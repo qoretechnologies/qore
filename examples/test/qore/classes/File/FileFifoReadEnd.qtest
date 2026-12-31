@@ -33,7 +33,7 @@ class FileFifoReadEndTest inherits QUnit::Test {
         #! the number of workers that run rounds at once
         const Workers = 4;
 
-        #! per-case wall-clock time budget so 4 cases stay well within the 600s runner limit on a busy host
+        #! soft budget for extra rounds after the minimum sample
         const CaseBudget = 45s;
 
         #! minimum total rounds required per case across all workers
@@ -82,7 +82,7 @@ class FileFifoReadEndTest inherits QUnit::Test {
         }
     }
 
-    #! runs the rounds of the given read in the workers at once until Rounds or CaseBudget is reached
+    #! runs the rounds of the given read in the workers at once, with a soft budget after MinRounds
     readEndTest(string name, code read) {
         if (!HAVE_UNIX_FILEMGT) {
             testSkip("no FIFOs on this platform");
@@ -128,13 +128,15 @@ class FileFifoReadEndTest inherits QUnit::Test {
             sprintf("%s: completed %d rounds (< minimum %d) in %.2fs", name, total_ends, MinRounds, elapsed_s));
     }
 
-    #! runs the rounds of one read in one worker until Rounds or deadline_us is reached; returns the number of reads
+    #! runs the rounds of one read in one worker with a soft deadline after its share of MinRounds; returns the reads
     #! that returned the end, whether the time budget was reached, and the first hang, if any
     private hash<auto> runRounds(string name, code read, int worker, int deadline_us) {
         int ends = 0;
         bool budget_reached = False;
         for (int i = 0; i < Rounds; ++i) {
-            if (clock_get_monotonic_us() >= deadline_us) {
+            # Only stop for time after each worker has contributed its share of MinRounds.
+            # The separate ReadTimeout still detects a reader stuck after the writer closed.
+            if (ends * Workers >= MinRounds && clock_get_monotonic_us() >= deadline_us) {
                 budget_reached = True;
                 break;
             }

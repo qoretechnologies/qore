@@ -2659,20 +2659,23 @@ static void qore_accept_deserialized_element(const QoreTypeInfo* ti, const char*
     }
 }
 
-//! returns true if \a val is a hash<auto> or list<auto> and \a ti is a plain hash or list type
-/** An assignment converts such a value to a plain hash or list by copying it.  %Qore functions written in C++ could
-    store it without the conversion, as get_module_hash() did, so data written by %Qore has such elements (#10222).
-    Both types take every value, so the value can be kept as it is.
+//! returns true if \a ti is a plain hash or list type and \a val is a hash or list with any element type
+/** A plain hash or list type takes every such value, so the value can be kept as it is.  %Qore stores a list with an
+    element type without converting it in a hash with the value type list that a hash literal made.  Functions written
+    in C++ could store a hash<auto> or list<auto> in this way, as get_module_hash() did (#10222).  So data written by
+    %Qore has such elements.
 
-    A hashdecl or a container with any other element type is refused.
+    A hash of a hashdecl is refused for a plain hash type, as is a hash or list for a container with an element type.
+    Not covered, and refused like any other value of another type: a weak reference to such a hash or list, and a union
+    with a plain hash or list type as one of its types.
 */
-static bool qore_deserialized_auto_container(const QoreTypeInfo* ti, const QoreValue& val) {
+static bool qore_deserialized_plain_container(const QoreTypeInfo* ti, const QoreValue& val) {
     switch (val.getType()) {
         case NT_HASH:
-            return (ti == hashTypeInfo || ti == hashOrNothingTypeInfo) && val.getTypeInfo() == autoHashTypeInfo;
+            return (ti == hashTypeInfo || ti == hashOrNothingTypeInfo) && !val.get<const QoreHashNode>()->getHashDecl();
         case NT_LIST:
-            return (ti == listTypeInfo || ti == listOrNothingTypeInfo || ti == softListTypeInfo
-                || ti == softListOrNothingTypeInfo) && val.getTypeInfo() == autoListTypeInfo;
+            return ti == listTypeInfo || ti == listOrNothingTypeInfo || ti == softListTypeInfo
+                || ti == softListOrNothingTypeInfo;
         default:
             return false;
     }
@@ -2684,8 +2687,8 @@ static bool qore_deserialized_auto_container(const QoreTypeInfo* ti, const QoreV
     read later.  Correct data never needs it, as the value was converted when it was stored.  The same applies to the
     target of a weak reference that the program put into the data.
 
-    A hash<auto> or list<auto> of the index for a plain hash or list type is kept as it is (see
-    qore_deserialized_auto_container()); a weak reference to one is refused like any other value of another type.
+    A hash or list of the index for a plain hash or list type is kept as it is, with its element type (see
+    qore_deserialized_plain_container()); a weak reference to one is refused like any other value of another type.
 
     @param key the key of the hash, or nullptr for a list
 */
@@ -2698,7 +2701,7 @@ static int qore_check_deserialized_element(const QoreTypeInfo* ti, const char* k
     // held until the check has ended
     ValueHolder target(qore_deserialized_index_target(*val), xsink);
     // val holds the target as well, unless it is a weak reference
-    if (*target && qore_deserialized_auto_container(ti, *val)) {
+    if (*target && qore_deserialized_plain_container(ti, *val)) {
         return 0;
     }
     const QoreValue& checked = *target ? *target : *val;

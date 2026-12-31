@@ -12293,6 +12293,11 @@ struct QoreModuleCleanupWork : public QoreForkHandler {
         return *state;
     }
 };
+
+// created during static initialization, so that its fork handler is not registered while another registered lock is
+// held: the first command of the module cleanup can be made with the lock of a poll operation held (see
+// design/fork-handlers.md)
+[[maybe_unused]] QoreModuleCleanupWork& module_cleanup_work_init = QoreModuleCleanupWork::get();
 }
 
 void qore_module_cleanup_work_begin() {
@@ -27955,7 +27960,7 @@ static void qore_exit_process_intern(int rc, bool last_thread) {
         if (!QSM.stopForExit()) {
             if (last_thread) {
                 // as below
-                fflush(nullptr);
+                qore_flush_streams_at_exit();
             }
             _Exit(rc);
         }
@@ -27977,8 +27982,8 @@ static void qore_exit_process_intern(int rc, bool last_thread) {
         qore_sandbox_watchdog_stop();
         // as is the condition waker; no other thread can be waiting any more
         qore_stop_cond_waker();
-        // in a child process whose modules use libraries with exit-time code that is not safe after fork(), the
-        // process ends with _exit() after the standard I/O streams are flushed (see qore_fork_child_exit_quickly())
+        // a child process created with fork() ends with _exit() after the standard I/O streams are flushed: exit() is
+        // not safe there (see qore_fork_child_exits_quickly())
         qore_fork_child_quick_exit(rc);
         exit(rc);
     }
@@ -27987,7 +27992,7 @@ static void qore_exit_process_intern(int rc, bool last_thread) {
     if (last_thread) {
         // no thread that runs Qore code is left to write to the streams: their buffers are written as when the last
         // thread of the process ends
-        fflush(nullptr);
+        qore_flush_streams_at_exit();
     }
     _Exit(rc);
 }
@@ -29646,10 +29651,7 @@ QoreValue do_op_background(const QoreValue left, ExceptionSink* xsink) {
     reaper; Qore code that runs afterwards (the destructors of the objects of a Program that outlives the modules: see
     qore_program_private::clearRemainingPrograms()) cannot start a thread at all (qore#6045)
 */
-//! raises SANDBOX-ISOLATION-ERROR if the sandboxes of different tenants govern the code that starts a thread
-/** Such code belongs to no tenant, and the thread would keep their composite for good (qore#7009)
-*/
-static int q_check_thread_start_isolation(ExceptionSink* xsink) {
+int qore_check_thread_start_isolation(ExceptionSink* xsink) {
     if (QoreSandboxComposition::callerIsMixed()) {
         xsink->raiseException("SANDBOX-ISOLATION-ERROR", "code that the sandboxes of more than one isolation domain "
             "govern together cannot start a thread");
@@ -29665,10 +29667,15 @@ static int q_check_thread_start_allowed(ExceptionSink* xsink, int flags) {
             "up");
         return -1;
     }
-    if (!(flags & QTF_NO_SANDBOX_INHERIT) && qore_sandbox_check_post_expiry_thread(xsink)) {
+    // a thread that serves every caller keeps nothing of the code that happens to start it: whether that code can use
+    // it must not depend on whether the thread is running already
+    if (flags & QTF_NO_SANDBOX_INHERIT) {
+        return 0;
+    }
+    if (qore_sandbox_check_post_expiry_thread(xsink)) {
         return -1;
     }
-    return q_check_thread_start_isolation(xsink);
+    return qore_check_thread_start_isolation(xsink);
 }
 
 //! raises THREAD-CREATION-FAILURE if a background thread cannot be started because the library is being cleaned up
@@ -29685,7 +29692,7 @@ static int q_check_background_start_allowed(ExceptionSink* xsink) {
     if (qore_sandbox_check_post_expiry_thread(xsink)) {
         return -1;
     }
-    return q_check_thread_start_isolation(xsink);
+    return qore_check_thread_start_isolation(xsink);
 }
 
 //! creates the parameters of a background thread with the arguments given

@@ -42,7 +42,7 @@
 module OpenApi3DataProvider {
     # the module registers process-wide functionality (data provider factories, types, apps or callbacks)
     domains = "PROCESS_CONTROL";
-    version = "1.11";
+    version = "1.12";
     desc = "user module providing a data provider API for OpenAPI 3.0 / 3.1 schemas";
     author = "David Nichols <david@qore.org>";
     url = "http://qore.org";
@@ -104,6 +104,9 @@ module OpenApi3DataProvider {
     - @ref OpenApi3DataProvider::OpenApi3RequestDataProvider "OpenApi3RequestDataProvider"
 
     @section openapi3dataprovider_relnotes Release Notes
+
+    @subsection openapi3dataprovider_v1_12 OpenApi3DataProvider v1.12
+    - serialize query objects according to the parameter style and validate the original properties (issue #10355).
 
     @subsection openapi3dataprovider_v1_11 OpenApi3DataProvider v1.11
     - the \c path field of a request takes arrays and objects in the \c simple, \c label and \c matrix styles, and a

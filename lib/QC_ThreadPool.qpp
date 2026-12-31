@@ -937,6 +937,8 @@ ThreadPool tp(max_threads: 10, min_idle_threads: 2, max_idle_threads: 4);
     pool's own thread counts against it, as do the idle workers that the pool keeps; a worker that the pool starts for a
     task counts against the sandbox of the code that submits the task (see
     @ref sandbox_resources), or the pool's thread cannot be started
+    @throw SANDBOX-ISOLATION-ERROR the sandboxes of more than one isolation domain govern the calling code together (see
+    @ref sandbox_isolation_domains): the pool would keep them
  */
 ThreadPool::constructor(int max_threads = 0, int min_idle_threads = 0, int max_idle_threads = 0,
         timeout idle_release_timeout = 5s) [flags=NAMED_ARGS] {
@@ -966,6 +968,11 @@ ThreadPool::constructor(int max_threads = 0, int min_idle_threads = 0, int max_i
         xsink->raiseException("THREADPOOL-ERROR",
             "cannot create a ThreadPool object with idle_release_timeout < 0 (value passed: " QLLD ")",
             (int64)idle_release_timeout);
+        return;
+    }
+
+    // the pool keeps the sandbox of its creator, which code of more than one isolation domain does not have
+    if (qore_check_thread_start_isolation(xsink)) {
         return;
     }
 

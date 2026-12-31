@@ -579,7 +579,7 @@ public class GoogleDriveDataProviderBase inherits DataProvider::AbstractDataProv
                 }
                 return resp;
             } catch (hash<ExceptionInfo> ex) {
-                if (ex.err == "THREAD-CANCELLED") {
+                if (DataProvider::WebhookDelivery::isStop(ex)) {
                     rethrow;
                 }
                 *hash<auto> arg = GoogleDriveDataProviderBase::getErrorArg(ex.arg);

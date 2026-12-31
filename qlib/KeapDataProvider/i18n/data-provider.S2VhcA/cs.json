@@ -552,8 +552,8 @@
           "message": "E-mailová adresa kontaktu"
         },
         "app.S2VhcA.action.dXBkYXRlLWNvbnRhY3Q.option.ZW1haWw.desc": {
-          "source": "The contact's email address",
-          "message": "E-mailová adresa kontaktu"
+          "source": "The contact's first email address. The other addresses of the contact stay as they are",
+          "message": "První e-mailová adresa kontaktu. Ostatní adresy kontaktu zůstanou beze změny"
         },
         "app.S2VhcA.action.dXBkYXRlLWNvbnRhY3Q.option.Z2l2ZW5fbmFtZQ.display_name": {
           "source": "First name",
@@ -580,8 +580,8 @@
           "message": "Telefonní číslo kontaktu"
         },
         "app.S2VhcA.action.dXBkYXRlLWNvbnRhY3Q.option.cGhvbmVfbnVtYmVy.desc": {
-          "source": "The contact's phone number",
-          "message": "Telefonní číslo kontaktu"
+          "source": "The contact's first phone number. The other numbers of the contact stay as they are",
+          "message": "První telefonní číslo kontaktu. Ostatní čísla kontaktu zůstanou beze změny"
         },
         "app.S2VhcA.action.dXBkYXRlLWNvbnRhY3Q.option.bWlkZGxlX25hbWU.display_name": {
           "source": "Middle name",
@@ -1031,6 +1031,10 @@
           "source": "Associated contact",
           "message": "Přiřazený kontakt"
         },
+        "app.S2VhcA.action.Y3JlYXRlLW9wcG9ydHVuaXR5.option.Y29udGFjdF9pZA.desc": {
+          "source": "The ID of the contact of the opportunity. Keap requires it",
+          "message": "ID kontaktu obchodní příležitosti. Keap ho vyžaduje"
+        },
         "app.S2VhcA.action.Y3JlYXRlLW9wcG9ydHVuaXR5.option.c3RhZ2VfaWQ.display_name": {
           "source": "Stage ID",
           "message": "ID fáze"
@@ -1038,6 +1042,10 @@
         "app.S2VhcA.action.Y3JlYXRlLW9wcG9ydHVuaXR5.option.c3RhZ2VfaWQ.short_desc": {
           "source": "Pipeline stage",
           "message": "Fáze pipeline"
+        },
+        "app.S2VhcA.action.Y3JlYXRlLW9wcG9ydHVuaXR5.option.c3RhZ2VfaWQ.desc": {
+          "source": "The ID of the pipeline stage of the opportunity. Keap requires it",
+          "message": "ID fáze pipeline obchodní příležitosti. Keap ho vyžaduje"
         },
         "app.S2VhcA.action.Y3JlYXRlLW9wcG9ydHVuaXR5.option.ZXN0aW1hdGVkX2Nsb3NlX3RpbWU.display_name": {
           "source": "Estimated close time",
@@ -1290,6 +1298,38 @@
         "app.S2VhcA.action.Y3JlYXRlLW9yZGVy.option.b3JkZXJfdGltZQ.short_desc": {
           "source": "Date/time of the order",
           "message": "Datum/čas objednávky"
+        },
+        "app.S2VhcA.action.Y3JlYXRlLW9yZGVy.option.b3JkZXJfdGltZQ.desc": {
+          "source": "The date and time of the order. If it is empty, the time of the step is used",
+          "message": "Datum a čas objednávky. Pokud je pole prázdné, použije se čas kroku"
+        },
+        "app.S2VhcA.action.Y3JlYXRlLW9yZGVy.option.b3JkZXJfdHlwZQ.display_name": {
+          "source": "Order type",
+          "message": "Typ objednávky"
+        },
+        "app.S2VhcA.action.Y3JlYXRlLW9yZGVy.option.b3JkZXJfdHlwZQ.short_desc": {
+          "source": "The order type",
+          "message": "Typ objednávky"
+        },
+        "app.S2VhcA.action.Y3JlYXRlLW9yZGVy.option.b3JkZXJfdHlwZQ.desc": {
+          "source": "The type of the order. If it is empty, `OFFLINE` is used",
+          "message": "Typ objednávky. Pokud je pole prázdné, použije se `OFFLINE`"
+        },
+        "app.S2VhcA.action.Y3JlYXRlLW9yZGVy.option.b3JkZXJfdHlwZQ.allowed-value.c3RyaW5nOk9GRkxJTkU.display_name": {
+          "source": "Offline",
+          "message": "Offline"
+        },
+        "app.S2VhcA.action.Y3JlYXRlLW9yZGVy.option.b3JkZXJfdHlwZQ.allowed-value.c3RyaW5nOk9GRkxJTkU.desc": {
+          "source": "Offline order",
+          "message": "Objednávka offline"
+        },
+        "app.S2VhcA.action.Y3JlYXRlLW9yZGVy.option.b3JkZXJfdHlwZQ.allowed-value.c3RyaW5nOk9OTElORQ.display_name": {
+          "source": "Online",
+          "message": "Online"
+        },
+        "app.S2VhcA.action.Y3JlYXRlLW9yZGVy.option.b3JkZXJfdHlwZQ.allowed-value.c3RyaW5nOk9OTElORQ.desc": {
+          "source": "Online order",
+          "message": "Objednávka online"
         },
         "app.S2VhcA.action.Y3JlYXRlLW9yZGVy.option.cHJvbW9fY29kZXM.display_name": {
           "source": "Promo codes",
@@ -1615,6 +1655,18 @@
           "source": "The type of note",
           "message": "Typ poznámky"
         },
+        "app.S2VhcA.action.Y3JlYXRlLW5vdGU.option.dXNlcl9pZA.display_name": {
+          "source": "User ID",
+          "message": "ID uživatele"
+        },
+        "app.S2VhcA.action.Y3JlYXRlLW5vdGU.option.dXNlcl9pZA.short_desc": {
+          "source": "The user who creates the note",
+          "message": "Uživatel, který poznámku vytváří"
+        },
+        "app.S2VhcA.action.Y3JlYXRlLW5vdGU.option.dXNlcl9pZA.desc": {
+          "source": "The ID of the user who creates the note. If it is empty, the user of the connection is used",
+          "message": "ID uživatele, který poznámku vytváří. Pokud je prázdné, použije se uživatel připojení"
+        },
         "app.S2VhcA.action.dXBkYXRlLW5vdGU.display_name": {
           "source": "Update a note",
           "message": "Aktualizovat poznámku"
@@ -1658,6 +1710,18 @@
         "app.S2VhcA.action.dXBkYXRlLW5vdGU.option.Ym9keQ.short_desc": {
           "source": "Note body",
           "message": "Text poznámky"
+        },
+        "app.S2VhcA.action.dXBkYXRlLW5vdGU.option.dXNlcl9pZA.display_name": {
+          "source": "User ID",
+          "message": "ID uživatele"
+        },
+        "app.S2VhcA.action.dXBkYXRlLW5vdGU.option.dXNlcl9pZA.short_desc": {
+          "source": "The user of the note",
+          "message": "Uživatel poznámky"
+        },
+        "app.S2VhcA.action.dXBkYXRlLW5vdGU.option.dXNlcl9pZA.desc": {
+          "source": "The ID of the user of the note. If it is empty, the user who created the note stays",
+          "message": "ID uživatele poznámky. Pokud je prázdné, zůstane uživatel, který poznámku vytvořil"
         },
         "app.S2VhcA.action.ZGVsZXRlLW5vdGU.display_name": {
           "source": "Delete a note",
@@ -2035,6 +2099,18 @@
           "source": "Associated contact",
           "message": "Přiřazený kontakt"
         },
+        "app.S2VhcA.action.dXBsb2FkLWZpbGU.option.ZmlsZV9hc3NvY2lhdGlvbg.display_name": {
+          "source": "File association",
+          "message": "Přiřazení souboru"
+        },
+        "app.S2VhcA.action.dXBsb2FkLWZpbGU.option.ZmlsZV9hc3NvY2lhdGlvbg.short_desc": {
+          "source": "What the file belongs to",
+          "message": "K čemu soubor patří"
+        },
+        "app.S2VhcA.action.dXBsb2FkLWZpbGU.option.ZmlsZV9hc3NvY2lhdGlvbg.desc": {
+          "source": "The kind of record that the file belongs to. If it is empty and there is a contact, `CONTACT` is used; without a contact, Keap requires a value here",
+          "message": "Druh záznamu, ke kterému soubor patří. Pokud je pole prázdné a je zadán kontakt, použije se `CONTACT`; bez kontaktu Keap hodnotu vyžaduje"
+        },
         "app.S2VhcA.action.dXBsb2FkLWZpbGU.option.aXNfcHVibGlj.display_name": {
           "source": "Is public",
           "message": "Je veřejný"
@@ -2116,20 +2192,36 @@
           "message": "Oprávnění"
         },
         "app.S2VhcA.action.bGlzdC1maWxlcw.option.cGVybWlzc2lvbg.short_desc": {
-          "source": "Filter by permission",
-          "message": "Filtrovat podle oprávnění"
+          "source": "Not used any more",
+          "message": "Již se nepoužívá"
+        },
+        "app.S2VhcA.action.bGlzdC1maWxlcw.option.cGVybWlzc2lvbg.desc": {
+          "source": "Only `BOTH` is possible, because Keap does not tell any more who owns a file; use **Is public** for the public or the private files",
+          "message": "Je možné pouze `BOTH`, protože Keap již nesděluje, komu soubor patří; pro veřejné nebo soukromé soubory použijte **Je veřejný**"
         },
         "app.S2VhcA.action.bGlzdC1maWxlcw.option.cGVybWlzc2lvbg.allowed-value.c3RyaW5nOlVTRVI.desc": {
-          "source": "Files owned by the user",
-          "message": "Soubory vlastněné uživatelem"
+          "source": "Not possible: Keap does not tell who owns a file",
+          "message": "Není možné: Keap nesděluje, komu soubor patří"
         },
         "app.S2VhcA.action.bGlzdC1maWxlcw.option.cGVybWlzc2lvbg.allowed-value.c3RyaW5nOkNPTVBBTlk.desc": {
-          "source": "Files owned by the company",
-          "message": "Soubory vlastněné společností"
+          "source": "Not possible: Keap does not tell who owns a file",
+          "message": "Není možné: Keap nesděluje, komu soubor patří"
         },
         "app.S2VhcA.action.bGlzdC1maWxlcw.option.cGVybWlzc2lvbg.allowed-value.c3RyaW5nOkJPVEg.desc": {
           "source": "Both user and company files",
           "message": "Uživatelské i firemní soubory"
+        },
+        "app.S2VhcA.action.bGlzdC1maWxlcw.option.aXNfcHVibGlj.display_name": {
+          "source": "Is public",
+          "message": "Je veřejný"
+        },
+        "app.S2VhcA.action.bGlzdC1maWxlcw.option.aXNfcHVibGlj.short_desc": {
+          "source": "Filter by public access",
+          "message": "Filtrovat podle veřejné přístupnosti"
+        },
+        "app.S2VhcA.action.bGlzdC1maWxlcw.option.aXNfcHVibGlj.desc": {
+          "source": "Filter files by public access (`True` for public files, `False` for private ones)",
+          "message": "Filtrovat soubory podle veřejné přístupnosti (`True` pro veřejné soubory, `False` pro soukromé)"
         },
         "app.S2VhcA.action.bGlzdC1maWxlcw.option.bGltaXQ.display_name": {
           "source": "Limit",
@@ -2524,12 +2616,12 @@
           "message": "ID kontaktu"
         },
         "app.S2VhcA.action.bm90ZS1hZGRlZA.option.Y29udGFjdF9pZA.short_desc": {
-          "source": "Contact to watch for new notes",
-          "message": "Kontakt, u kterého se sledují nové poznámky"
+          "source": "Contact to watch for new notes; if empty, all contacts",
+          "message": "Kontakt, u kterého se sledují nové poznámky; je-li pole prázdné, všechny kontakty"
         },
         "app.S2VhcA.action.bm90ZS1hZGRlZA.option.Y29udGFjdF9pZA.desc": {
-          "source": "The ID of the contact to watch for new notes; Keap returns notes by contact only",
-          "message": "ID kontaktu, u kterého se sledují nové poznámky; Keap vrací poznámky pouze podle kontaktu"
+          "source": "Only the new notes of this contact are reported. If this field is empty, the new notes of all contacts are reported",
+          "message": "Hlásí se pouze nové poznámky tohoto kontaktu. Pokud je pole prázdné, hlásí se nové poznámky všech kontaktů"
         }
       }
     }

@@ -1,0 +1,664 @@
+#!/usr/bin/env qore
+# -*- mode: qore; indent-tabs-mode: nil -*-
+# Copyright (C) 2026 Qore Technologies, s.r.o.
+# test-platform: macos - fork() with inherited TCP, UNIX and TLS sockets, and the wakeup of socket waits
+# test-timeout: 120
+
+/** A child process that closes or deletes a socket inherited from the process that called fork() closes its own
+    descriptor only: the parent's listeners and connections go on (qore#10143)
+*/
+
+%modern
+%no-child-restrictions
+
+%prepend-module-path "${SCRIPT_DIR}/../../../../../qlib"
+%requires QUnit
+%requires HttpServer
+%requires HttpServerUtil
+%requires HttpServerAsyncIo
+%requires ../../../PendingHttp3Request.qm
+%requires ../../../RawHttp2TestServer.qm
+%requires ../../../TestCertificates.qm
+%requires ../../../TestSocketDir.qm
+%requires ../../../TestSocketRecv.qm
+
+%exec-class ForkInheritedSocketsTest
+
+#! Answers each request with the client's port, which tells its connections apart
+class ConnectionHandler inherits AbstractHttpRequestHandler {
+    hash<HttpResponseInfo> handleRequest(hash<auto> cx, hash<auto> hdr, *data body) {
+        return makeResponse(200, cx."peer-info".port.toString());
+    }
+}
+
+class ForkInheritedSocketsTest inherits QUnit::Test {
+    public {
+        #! only a guard against a hang: the first request to an HTTP server can take 12 s under valgrind
+        const Deadline = 120s;
+
+        #! the ways to give up a socket
+        const Closes = ("close", "delete");
+
+        #! the kinds of sockets
+        const Kinds = ("tcp", "unix");
+    }
+
+    private {
+        #! receives the reports of the children
+        Socket control();
+        int control_port;
+        TestSocketDir dir();
+        int seq = 0;
+    }
+
+    constructor() : QUnit::Test("ForkInheritedSocketsTest", "1.0", \ARGV) {
+        control.bind("127.0.0.1:0");
+        control.listen();
+        control_port = control.getSocketInfo().port;
+
+        addTestCase("a listener", \listenerTest());
+        addTestCase("a listener that a thread of the parent waits on", \waitingListenerTest());
+        addTestCase("a connection", \connectionTest());
+        addTestCase("a connection that a thread of the parent reads", \waitingConnectionTest());
+        addTestCase("a thread of the child waits for an inherited connection that is closed", \childWaitTest());
+        addTestCase("Socket::shutdown() ends an inherited connection", \shutdownTest());
+        addTestCase("sockets of the child", \ownSocketTest());
+        addTestCase("an HTTP client's connection", \httpClientTest());
+        addTestCase("the server's side of an HTTP/2 connection", \http2ServerTest());
+        addTestCase("the server's side of an HTTP/3 connection", \http3ServerTest());
+        addTestCase("the client's side of an HTTP/2 connection", \http2ClientTest());
+        addTestCase("the client's side of an HTTP/3 connection", \http3ClientTest());
+        set_return_value(main());
+    }
+
+    #! Runs the code in a child process, which then waits until the returned socket is closed
+    /** @param child returns the report of the child
+        @param held the I/O thread is held (see holdNextWait()): it goes on once the child process has been made
+
+        @return the connection to the child, and its report
+    */
+    private hash<auto> runChild(code<string()> child, bool held = False) {
+        if (!Option::HAVE_FORK) {
+            testSkip("fork() is not available");
+        }
+        int pid = fork();
+        if (!pid) {
+            string report;
+            try {
+                report = child();
+            } catch (hash<ExceptionInfo> ex) {
+                report = sprintf("%s: %s", ex.err, ex.desc);
+            }
+            try {
+                Socket s();
+                s.connect("127.0.0.1:" + control_port, Deadline);
+                s.send(report + "\n");
+                # the child keeps its descriptors until the parent is done
+                s.recv(1, Deadline);
+            } catch (hash<ExceptionInfo> ex) {
+            }
+            exit(0);
+        }
+        if (held) {
+            # before any other I/O, which can need the I/O thread
+            # debug-builtin-guard: only the cases that call checkDebug() set held; it skips without library debugging
+            assertTrue(call_function("dbg_async_io_pause_wait_registration"), "the I/O thread was held");
+        }
+        assertGt(0, pid, "fork() succeeded");
+        Socket s = control.accept(Deadline);
+        string report = "";
+        while (!report.val() || report[report.size() - 1] != "\n") {
+            report += s.recv(1, Deadline);
+        }
+        return {"sock": s, "report": trim(report)};
+    }
+
+    #! Holds the I/O thread at the next wait of a blocking socket call, after the first step of the call
+    /** A child process that closes a socket waits forever if a thread of the parent held the lock of the socket when
+        the process was copied, as for each step of a call (see "What is not covered" in design/fork-handlers.md).  The
+        I/O thread holds no such lock here, so that the cases with a call that is in progress don't depend on the time
+        of the fork.
+
+        @param method the method of Socket that the call is made with
+    */
+    private holdNextWait(string method) {
+        call_function("dbg_async_io_pause_wait_registration", method);
+    }
+
+    #! Waits until the I/O thread is held
+    private waitHeld(string label) {
+        assertTrue(call_function("dbg_async_io_wait_wait_registration_paused", Deadline), label + ": the call waits");
+    }
+
+    private checkDebug() {
+        if (!Option::HAVE_LIBRARY_DEBUGGING) {
+            testSkip("dbg_async_io_pause_wait_registration() is only registered in a library-debug build");
+        }
+    }
+
+    private string getAddress(string kind) {
+        return kind == "tcp" ? "127.0.0.1:0" : dir.path + "/s" + (++seq);
+    }
+
+    private Socket getListener(string kind, reference<string> address) {
+        Socket listener();
+        address = getAddress(kind);
+        listener.bind(address);
+        listener.listen();
+        if (kind == "tcp") {
+            address = "127.0.0.1:" + listener.getSocketInfo().port;
+        }
+        return listener;
+    }
+
+    #! Returns both ends of a new connection
+    private hash<string, Socket> getConnection(string kind, bool ssl) {
+        string address;
+        Socket listener = getListener(kind, \address);
+        if (ssl) {
+            listener.setCertificate(TestCertificates::CertPem);
+            listener.setPrivateKey(TestCertificates::KeyPem);
+        }
+        Socket client();
+        Queue q();
+        background sub () {
+            try {
+                q.push(ssl ? listener.acceptSSL(Deadline) : listener.accept(Deadline));
+            } catch (hash<ExceptionInfo> ex) {
+                q.push(ex);
+            }
+        }();
+        if (ssl) {
+            # the certificate is self-signed
+            client.setSslVerifyMode(SSL_VERIFY_NONE);
+            client.connectSSL(address, Deadline);
+        } else {
+            client.connect(address, Deadline);
+        }
+        auto server = q.get(Deadline);
+        if (!(server instanceof Socket)) {
+            throw "ACCEPT-ERROR", sprintf("%y", server);
+        }
+        return {"client": client, "server": server};
+    }
+
+    #! Closes or deletes the socket
+    private static giveUp(string how, Socket s) {
+        if (how == "close") {
+            s.close();
+        } else {
+            delete s;
+        }
+    }
+
+    #! Checks that the connection works in both directions
+    private checkConnection(hash<string, Socket> conn, string label) {
+        foreach list<string> i in ((("client", "server"), ("server", "client"))) {
+            conn{i[0]}.send("ping " + i[0]);
+            assertEq("ping " + i[0], conn{i[1]}.recv(5 + i[0].size(), Deadline), label);
+        }
+    }
+
+    #! Checks that a new connection to the listener is accepted
+    private checkListener(Socket listener, string address, string label) {
+        Socket client();
+        client.connect(address, Deadline);
+        *Socket server = listener.accept(Deadline);
+        assertTrue(exists server, label);
+        checkConnection({"client": client, "server": server}, label);
+    }
+
+    listenerTest() {
+        foreach string kind in (Kinds) {
+            foreach string how in (Closes) {
+                string label = kind + " " + how;
+                string address;
+                Socket listener = getListener(kind, \address);
+                hash<auto> child = runChild(string sub () {
+                    ForkInheritedSocketsTest::giveUp(how, listener);
+                    return "closed";
+                });
+                assertEq("closed", child.report, label);
+                checkListener(listener, address, label);
+                if (kind == "unix") {
+                    assertTrue(is_socket(address), label + ": the socket's file");
+                    # the parent removes it
+                    listener.close();
+                    assertFalse(is_socket(address), label + ": the socket's file after the parent's close");
+                } else {
+                    # the child does not hold the port
+                    listener.close();
+                    assertThrows("SOCKET-CONNECT-ERROR", sub () {
+                        (new Socket()).connect(address, Deadline);
+                    });
+                }
+            }
+        }
+    }
+
+    waitingListenerTest() {
+        checkDebug();
+        # the I/O thread goes on also if the case fails
+        on_exit call_function("dbg_async_io_pause_wait_registration");
+        foreach string kind in (Kinds) {
+            string address;
+            Socket listener = getListener(kind, \address);
+            Queue q();
+            Counter go(1);
+            # one connection is accepted before fork(), so that the thread runs
+            background sub () {
+                try {
+                    q.push(listener.accept(Deadline));
+                    go.waitForZero();
+                    q.push(listener.accept(Deadline));
+                } catch (hash<ExceptionInfo> ex) {
+                    q.push(ex);
+                }
+            }();
+            Socket first();
+            first.connect(address, Deadline);
+            assertTrue(q.get(Deadline) instanceof Socket, kind);
+            holdNextWait("accept");
+            go.dec();
+            waitHeld(kind);
+            hash<auto> child = runChild(string sub () {
+                listener.close();
+                return "closed";
+            }, True);
+            assertEq("closed", child.report, kind);
+            Socket second();
+            second.connect(address, Deadline);
+            assertTrue(q.get(Deadline) instanceof Socket, kind + ": the thread still accepts");
+            if (kind == "tcp") {
+                listener.close();
+                assertThrows("SOCKET-CONNECT-ERROR", sub () {
+                    (new Socket()).connect(address, Deadline);
+                });
+            }
+        }
+    }
+
+    connectionTest() {
+        foreach string kind in (Kinds) {
+            foreach bool ssl in ((False, True)) {
+                foreach string how in (Closes) {
+                    string label = sprintf("%s, TLS %y, %s", kind, ssl, how);
+                    hash<string, Socket> conn = getConnection(kind, ssl);
+                    hash<auto> child = runChild(string sub () {
+                        if (how == "close") {
+                            map $1.close(), conn.values();
+                        }
+                        # the last references
+                        remove conn.server;
+                        remove conn.client;
+                        return "closed";
+                    });
+                    assertEq("closed", child.report, label);
+                    checkConnection(conn, label);
+                    # the child does not keep the connection open
+                    conn.server.close();
+                    checkEnd(conn.client, label);
+                }
+            }
+        }
+    }
+
+    #! Checks that the peer has closed the connection
+    private checkEnd(Socket s, string label) {
+        assertThrows("SOCKET-CLOSED", \s.recv(), (1, Deadline), label);
+    }
+
+    waitingConnectionTest() {
+        checkDebug();
+        # the I/O thread goes on also if the case fails
+        on_exit call_function("dbg_async_io_pause_wait_registration");
+        foreach string kind in (Kinds) {
+            hash<string, Socket> conn = getConnection(kind, False);
+            Queue q();
+            Socket server = conn.server;
+            Counter go(1);
+            background sub () {
+                try {
+                    q.push(server.recv(4, Deadline));
+                    go.waitForZero();
+                    q.push(server.recv(4, Deadline));
+                } catch (hash<ExceptionInfo> ex) {
+                    q.push(ex.err);
+                }
+            }();
+            conn.client.send("1234");
+            assertEq("1234", q.get(Deadline), kind);
+            holdNextWait("recv");
+            go.dec();
+            waitHeld(kind);
+            hash<auto> child = runChild(string sub () {
+                server.close();
+                conn.client.close();
+                return "closed";
+            }, True);
+            assertEq("closed", child.report, kind);
+            conn.client.send("5678");
+            assertEq("5678", q.get(Deadline), kind + ": the thread still reads");
+            server.close();
+            checkEnd(conn.client, kind);
+        }
+    }
+
+    #! There is no shutdown() that would end the wait
+    childWaitTest() {
+        foreach string kind in (Kinds) {
+            foreach bool ssl in ((False, True)) {
+                string label = sprintf("%s, TLS %y", kind, ssl);
+                hash<string, Socket> conn = getConnection(kind, ssl);
+                Socket server = conn.server;
+                hash<auto> child = runChild(string sub () {
+                    Queue q();
+                    background sub () {
+                        try {
+                            q.push(server.recv(4, Deadline));
+                            q.push("received " + server.recv(4, Deadline));
+                        } catch (hash<ExceptionInfo> ex) {
+                            q.push(ex.err);
+                        }
+                    }();
+                    # the first message shows that the thread runs
+                    conn.client.send("1234");
+                    q.get(Deadline);
+                    date start = now_us();
+                    server.close();
+                    string rv = q.get(Deadline);
+                    return now_us() - start < Deadline / 2 ? rv : "late " + rv;
+                });
+                assertRegex("^SOCKET-", child.report, label);
+                if (!ssl) {
+                    checkConnection(conn, label);
+                }
+            }
+        }
+    }
+
+    shutdownTest() {
+        hash<string, Socket> conn = getConnection("tcp", False);
+        hash<auto> child = runChild(string sub () {
+            conn.server.shutdown();
+            return "shut down";
+        });
+        assertEq("shut down", child.report);
+        checkEnd(conn.client, "the documented effect on every process that has the connection");
+    }
+
+    #! The sockets that the child opens itself are closed as in any process, also with an object that the parent used
+    ownSocketTest() {
+        foreach bool reuse in ((False, True)) {
+            string address;
+            Socket listener = getListener("tcp", \address);
+            string path = getAddress("unix");
+            Socket unix = reuse ? getListener("unix", \path) : new Socket();
+            Socket s = reuse ? getConnection("tcp", False).client : new Socket();
+            string own = path + "c";
+            hash<auto> child = runChild(string sub () {
+                unix.close();
+                unix.bind(own);
+                unix.listen();
+                bool made = is_socket(own);
+                unix.close();
+                s.close();
+                s.connect(address, Deadline);
+                s.send("1234");
+                s.close();
+                return sprintf("%y %y", made, is_socket(own));
+            });
+            assertEq("True False", child.report, sprintf("the child's socket file, reuse %y", reuse));
+            Socket conn = listener.accept(Deadline);
+            assertEq("1234", conn.recv(4, Deadline));
+            checkEnd(conn, sprintf("the child's connection, reuse %y", reuse));
+            if (reuse) {
+                assertTrue(is_socket(path), "the parent's socket file");
+                unix.close();
+            }
+        }
+    }
+
+    httpClientTest() {
+        HttpServer server(<HttpServerOptionInfo>{});
+        on_exit server.stop();
+        server.setDefaultHandler("conn", new ConnectionHandler());
+        foreach string scheme in ("http", "https") {
+            hash<HttpListenerOptionInfo> opts = <HttpListenerOptionInfo>{
+                "node": "127.0.0.1",
+                "service": 0,
+                # each request uses the TCP connection
+                "enable_h3": False,
+            };
+            if (scheme == "https") {
+                opts.cert = new SSLCertificate(TestCertificates::CertPem);
+                opts.key = new SSLPrivateKey(TestCertificates::KeyPem);
+            }
+            int port = server.addListener(opts).port;
+            foreach string how in (Closes) {
+                string label = scheme + " " + how;
+                HTTPClient client({
+                    "url": sprintf("%s://127.0.0.1:%d", scheme, port),
+                    "ssl_verify_cert": False,
+                    "timeout": Deadline,
+                });
+                string conn_port = client.get("/");
+                hash<auto> child = runChild(string sub () {
+                    if (how == "close") {
+                        client.disconnect();
+                    } else {
+                        delete client;
+                    }
+                    return "closed";
+                });
+                assertEq("closed", child.report, label);
+                assertEq(conn_port, client.get("/"), label + ": the parent's connection is still used");
+                client.disconnect();
+            }
+        }
+    }
+
+    #! A child that ends an inherited HTTP/2 connection as a server does sends nothing, also not what waits to be sent
+    /** A server that stops sends a GOAWAY frame and closes the connection; one that drains it announces the end and goes
+        on serving the open requests in the steps of the operation
+    */
+    http2ServerTest() {
+        http2ServerTest(string sub (Http2PollOperation op) {
+            op.sendShutdownGoaway();
+            op.abort();
+            return "ended";
+        }, True);
+        http2ServerTest(string sub (Http2PollOperation op) {
+            op.startDrain();
+            op.startReadNextRequest();
+            step(op);
+            op.abort();
+            return "ended";
+        }, False);
+    }
+
+    #! checks a server's connection that a child ends
+    /** @param end the code that ends the connection in the child
+        @param refuse if a frame that resets the stream waits to be sent
+    */
+    private http2ServerTest(code<string(Http2PollOperation)> end, bool refuse) {
+        hash<string, Socket> conn = getConnection("tcp", False);
+        RawHttp2Connection client(conn.client);
+        # a request with the static header table: GET http://localhost/
+        binary request = <828684> + <41> + <09> + binary("localhost");
+        conn.client.send("PRI * HTTP/2.0\r\n\r\nSM\r\n\r\n");
+        client.sendFrame(FrameSettings, 0, 0);
+        Http2PollOperation op(conn.server, False);
+        on_exit op.abort();
+        client.sendFrame(FrameHeaders, FlagEndHeaders | FlagEndStream, 1, request);
+        runOperation(op, bool sub () { return op.goalReached(); });
+        assertEq(1, op.getOutput().stream_id);
+        if (refuse) {
+            # the frame that resets the stream is sent with the next step of the operation
+            op.refuseStream(1);
+        }
+        hash<auto> child = runChild(string sub () { return end(op); });
+        assertEq("ended", child.report);
+        # the parent uses the connection: another request, and its frames once each
+        op.startReadNextRequest();
+        client.sendFrame(FrameHeaders, FlagEndHeaders | FlagEndStream, 3, request);
+        client.sendFrame(FramePing, 0, 0, <0102030405060708>);
+        runOperation(op, bool sub () { return op.goalReached(); });
+        assertEq(3, op.getOutput().stream_id, "the next request");
+        op.startReadNextRequest();
+        list<int> frames;
+        bool answered;
+        while (!answered) {
+            # the operation reads and writes only in its own steps
+            runOperation(op, bool sub () { return conn.client.isDataAvailable(0); });
+            hash<auto> f = client.readFrame(Deadline);
+            if (f.type == FrameRstStream || f.type == FrameGoaway) {
+                frames += f.type;
+            }
+            answered = (f.type == FramePing && (f.flags & FlagAck));
+        }
+        assertEq(refuse ? (FrameRstStream,) : (), frames ?? (), "the frames that end a stream or the connection");
+    }
+
+    #! A child that ends an inherited HTTP/3 connection as a server does sends nothing, also not what waits to be sent
+    http3ServerTest() {
+        if (!Option::HAVE_HTTP3) {
+            testSkip("no HTTP/3 support");
+        }
+        if (!Option::HAVE_LIBRARY_DEBUGGING) {
+            testSkip("needs a debug build of the library (dbg_quic_datagram_totals())");
+        }
+        # debug-builtin-guard: HAVE_LIBRARY_DEBUGGING at the start of the method
+        call_function("dbg_quic_count_datagrams");
+        PendingRequest req();
+        on_exit req.end();
+        req.settle();
+        Socket s = req.op.getSocket();
+        # the frame that resets the stream is sent with the next step of the operation
+        req.op.refuseStream(req.session_id, req.stream_id);
+        code sent = int sub () {
+            # debug-builtin-guard: HAVE_LIBRARY_DEBUGGING at the start of the method
+            return foldl $1 + $2, (0,) + call_function("dbg_quic_datagram_totals").sent_to.values();
+        };
+        assertGt(0, sent(), "the datagrams are counted");
+        hash<auto> child = runChild(string sub () {
+            int before = sent();
+            req.op.abort();
+            return sprintf("%d", sent() - before);
+        });
+        assertEq("0", child.report, "the datagrams that the child has sent");
+        # the parent uses the connection
+        req.run(bool sub () { return req.requestsDone(); });
+        assertEq("HTTP3-REQUEST-REJECTED", req.getResponse().err, "the request that the parent has refused");
+        int stream_id = req.addRequest();
+        assertGt(req.stream_id, stream_id, "the next request of the same connection");
+        s.submitQuicResponse(req.session_id, stream_id, 200, {"content-type": "text/plain"}, "OK");
+        req.run(bool sub () { return req.requestsDone(); });
+    }
+
+    #! A child that ends an inherited HTTP/2 client connection sends nothing, also not what waits to be sent
+    http2ClientTest() {
+        string address;
+        Socket listener = getListener("tcp", \address);
+        int port = listener.getSocketInfo().port;
+        Socket sock();
+        AbstractHttpPollConnection conn();
+        Http2ClientPollOperationBase op(sock, address, "127.0.0.1", port, False, False, conn);
+        on_exit op.abort();
+        *RawHttp2Connection server;
+        *Socket server_sock;
+        runOperation(op, bool sub () {
+            if (!server_sock && listener.isDataAvailable(0)) {
+                server_sock = listener.accept(Deadline);
+            }
+            if (!server && server_sock && server_sock.isDataAvailable(0)) {
+                server = new RawHttp2Connection(server_sock);
+                server.handshake(Deadline);
+            }
+            return op.isReady();
+        });
+        int first = op.submitRequest("GET", "/first", NOTHING, NOTHING, new Promise(), 100);
+        assertEq(first, readRequest(op, server, server_sock));
+        # the request is sent with the next step of the operation
+        int second = op.submitRequest("GET", "/second", NOTHING, NOTHING, new Promise(), 100);
+        hash<auto> child = runChild(string sub () {
+            op.abort();
+            return "ended";
+        });
+        assertEq("ended", child.report);
+        assertFalse(server_sock.isDataAvailable(0), "the child has sent nothing");
+        # the parent uses the connection
+        assertEq(second, readRequest(op, server, server_sock), "the request of the parent");
+        assertFalse(op.hasError());
+    }
+
+    #! A child that ends an inherited HTTP/3 client connection sends nothing, also not what waits to be sent
+    http3ClientTest() {
+        if (!Option::HAVE_HTTP3) {
+            testSkip("no HTTP/3 support");
+        }
+        if (!Option::HAVE_LIBRARY_DEBUGGING) {
+            testSkip("needs a debug build of the library (dbg_quic_datagram_totals())");
+        }
+        # debug-builtin-guard: HAVE_LIBRARY_DEBUGGING at the start of the method
+        call_function("dbg_quic_count_datagrams");
+        PendingRequest req();
+        on_exit req.end();
+        Socket sock();
+        sock.setSslVerifyMode(SSL_VERIFY_NONE);
+        AbstractHttpPollConnection conn();
+        Http3ClientPollOperationBase op(sock, "127.0.0.1", req.port, conn);
+        on_exit op.abort();
+        req.run(bool sub () { op.continuePoll(); return op.isReady(); });
+        hash<auto> headers = {":authority": "127.0.0.1:" + req.port};
+        int first = sock.submitQuicRequest("GET", "/first", headers, NOTHING, True);
+        req.run(bool sub () { op.continuePoll(); return req.op.goalReached(); });
+        assertEq(first, req.op.getOutput().stream_id);
+        # the request is sent with the next step of the operation
+        int second = sock.submitQuicRequest("GET", "/second", headers, NOTHING, True);
+        code sent = int sub () {
+            # debug-builtin-guard: HAVE_LIBRARY_DEBUGGING at the start of the method
+            return foldl $1 + $2, (0,) + call_function("dbg_quic_datagram_totals").sent_to.values();
+        };
+        hash<auto> child = runChild(string sub () {
+            int before = sent();
+            op.abort();
+            return sprintf("%d", sent() - before);
+        });
+        assertEq("0", child.report, "the datagrams that the child has sent");
+        # the parent uses the connection
+        req.run(bool sub () { op.continuePoll(); return req.op.goalReached(); });
+        assertEq(second, req.op.getOutput().stream_id, "the request of the parent");
+        assertFalse(op.hasError());
+    }
+
+    #! Runs a client operation until the server has a request, and returns its stream ID
+    private int readRequest(AbstractPollOperation op, RawHttp2Connection server, Socket sock) {
+        while (True) {
+            runOperation(op, bool sub () { return sock.isDataAvailable(0); });
+            hash<auto> f = server.readFrame(Deadline);
+            if (f.type == FrameHeaders) {
+                return f.stream_id;
+            }
+        }
+    }
+
+    #! One step of a poll operation
+    private step(AbstractPollOperation op) {
+        *hash<SocketPollInfo> info = op.continuePoll();
+        if (info) {
+            Socket::poll((info,), 10ms);
+        }
+    }
+
+    #! Runs the steps of a poll operation until \a stop returns True
+    private runOperation(AbstractPollOperation op, code<bool()> stop) {
+        date end = now_us() + Deadline;
+        while (!stop()) {
+            if (now_us() > end) {
+                throw "TEST-TIMEOUT", sprintf("state: %s", op.getState());
+            }
+            step(op);
+        }
+    }
+}

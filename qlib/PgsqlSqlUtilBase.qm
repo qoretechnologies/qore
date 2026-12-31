@@ -26,7 +26,7 @@
 %requires qore >= 1.14
 
 # requires the SqlUtil module
-%requires SqlUtil >= 3.40
+%requires SqlUtil >= 3.41
 
 # requires the DataProvider module, for the description of a value that is not valid in its encoding
 %requires DataProvider >= 3.14
@@ -40,7 +40,7 @@
 # enable all warnings
 
 module PgsqlSqlUtilBase {
-    version = "1.35";
+    version = "1.36";
     desc = "base user module for working with PostgreSQL SQL data";
     author = "David Nichols <david@qore.org>";
     url = "http://qore.org";
@@ -336,6 +336,10 @@ $function$
 */
 /** @page pgsql_relnotes Release Notes
 
+
+    @section pgsqlsqlutilbasev1_36 PgsqlSqlUtilBase v1.36
+    - an alias of an expression with bound values gives its values in each place where it is used
+      (see @ref sqlutilv3_41 "SqlUtil v3.41"; <a href="https://github.com/qoretechnologies/qore/issues/9798">issue 9798</a>)
 
     @section pgsqlsqlutilbasev1_35 PgsqlSqlUtilBase v1.35
     - the name \c Orders without quotes now means the table <tt>"Orders"</tt> if it exists, and otherwise \c orders, in
@@ -13122,7 +13126,7 @@ public class PgsqlTable inherits SqlUtil::AbstractTable {
     #! processes a string for use in SQL select statements when there is an "order by" and "offset" argument
     private doSelectOrderByWithOffsetSqlInternImpl(reference<hash<QueryInfo>> info, reference<string> sql,
             list<auto> coll) {
-        doSelectOrderBySqlIntern(info, \sql, coll);
+        doSelectOrderBySqlIntern(\info, \sql, coll);
         if (info.query_hash.limit) {
             sql += " limit %v";
             info.args += info.query_hash.limit.toInt();

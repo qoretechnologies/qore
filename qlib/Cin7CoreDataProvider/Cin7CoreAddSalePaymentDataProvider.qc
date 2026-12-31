@@ -73,22 +73,48 @@ public class Cin7CoreAddSalePaymentDataProvider inherits Cin7CoreDataProviderBas
     private auto doRequestImpl(auto req, *hash<auto> request_options) {
         @assert(req.SaleID.val(), "SaleID is required");
         @assert(exists req.Amount, "Amount is required");
+        @assert(req.Account.val(), "Account is required");
 
-        hash<auto> body = {
-            "SaleID": req.SaleID,
+        logNotTaken(req, "PaymentMethod");
+        hash<auto> invoice = getPaidInvoice(req.SaleID, req.InvoiceNumber);
+        hash<auto> body = getWithValues({
+            "TaskID": invoice.TaskID,
+            "Type": "PAYMENT",
+            "Reference": req.Reference,
             "Amount": req.Amount,
-        };
-
-        # Optional fields
-        if (exists req.DatePaid) body.DatePaid = Cin7CoreDataProviderBase::formatDate(req.DatePaid);
-        if (exists req.Account) body.Account = req.Account;
-        if (exists req.PaymentMethod) body.PaymentMethod = req.PaymentMethod;
-        if (exists req.Reference) body.Reference = req.Reference;
+            "DatePaid": Cin7CoreDataProviderBase::formatDate(req.DatePaid ?? now()),
+            "Account": req.Account,
+            "CurrencyRate": invoice.CurrencyConversionRate,
+        });
 
         @debug(log(LoggerLevel::DEBUG, "doRequestImpl: adding payment to sale %y", req.SaleID));
-        hash<auto> response = doPost("/SalePayment", body);
+        hash<auto> response = doPost("/sale/payment", body);
         @debug(log(LoggerLevel::DEBUG, "doRequestImpl: added payment %y", response.ID));
         return response;
+    }
+
+    #! Returns the invoice that is paid: the service takes a payment for an invoice, not for a sale
+    /** @param sale_id the ID of the sale
+        @param number the number of the invoice; without it, the sale must have exactly one that is authorised
+
+        @throw CIN7CORE-INVOICE-ERROR the sale has no such invoice, or it has several
+    */
+    private hash<auto> getPaidInvoice(string sale_id, *string number) {
+        *list<auto> all = doGet("/sale/invoice", {"SaleID": sale_id}).Invoices;
+        list<auto> found = (number.val()
+            ? (select all, $1.InvoiceNumber == number)
+            : (select all, $1.Status == "AUTHORISED")) ?? ();
+        if (found.size() == 1) {
+            return found[0];
+        }
+        if (!found) {
+            throw "CIN7CORE-INVOICE-ERROR", number.val()
+                ? sprintf("the sale %y has no invoice with the number %y; no payment was added", sale_id, number)
+                : sprintf("the sale %y has no authorised invoice; no payment was added", sale_id);
+        }
+        throw "CIN7CORE-INVOICE-ERROR", sprintf("the sale %y has %d authorised invoices; enter the number of the one "
+            "that is paid: %s; no payment was added", sale_id, found.size(),
+            (map $1.InvoiceNumber ?? $1.TaskID, found).join(", "));
     }
 
     #! Returns the request type

@@ -350,6 +350,7 @@ public class KatanaDataProviderTest inherits QUnit::Test {
         addTestCase("example event data", \testExampleEventData());
         addTestCase("times in requests", \testRequestTimes());
         addTestCase("dates are sent in UTC", \testUtcDates());
+        addTestCase("the texts of events and dates", \testEventAndDateTexts());
         addTestCase("watch deleted and received tests", \testWatchDeletedAndReceived());
 
         # Integration tests (require -c <connection> or -k <apikey>)
@@ -485,7 +486,7 @@ public class KatanaDataProviderTest inherits QUnit::Test {
             }
         }
 
-        # Native webhook events
+        # Events of orders
         assertTrue(event_actions{KatanaDataProvider::EVENT_SO_CREATED},
             "EVENT_SO_CREATED registered");
         assertTrue(event_actions{KatanaDataProvider::EVENT_PO_CREATED},
@@ -713,6 +714,53 @@ public class KatanaDataProviderTest inherits QUnit::Test {
             KatanaDataProvider::KatanaDataProviderBase::buildListParams({
                 "updated_at_min": 2026-07-01T12:30:15+02:00,
             }));
+    }
+
+    #! The texts say what the events and the dates do
+    testEventAndDateTexts() {
+        checkJson();
+        # every event polls Katana; none of them registers a webhook
+        list<hash<auto>> actions = DataProviderActionCatalog::getActions("Katana");
+        list<hash<auto>> events = select actions, $1.action_code == DPAT_EVENT;
+        assertEq(30, events.size());
+        foreach hash<auto> event in (events) {
+            assertRegex("\\(via polling\\)", event.desc, event.action);
+            assertNRegex("(?i)webhook", event.desc, event.action);
+        }
+        hash<auto> app = DataProviderActionCatalog::getAppEx("Katana");
+        assertRegex("event triggers, which ask Katana for changes every 120 seconds by default", app.desc);
+
+        # the dates of searches
+        int checked = 0;
+        foreach hash<auto> action in (actions) {
+            foreach string name in (("created_at_min", "created_at_max", "updated_at_min", "updated_at_max")) {
+                *hash<auto> option = action.options{name};
+                if (!option) {
+                    continue;
+                }
+                ++checked;
+                string msg = action.action + ": " + name;
+                assertNRegex("UTC", option.short_desc, msg);
+                assertNRegex("UTC", option.desc, msg);
+                assertRegex("a time without a time zone is in the server's time zone$", option.desc, msg);
+            }
+        }
+        assertEq(72, checked);
+        foreach string name in (("created_at_min", "created_at_max", "updated_at_min", "updated_at_max")) {
+            hash<auto> option = KatanaDataProvider::KatanaDataProviderBase::CommonSearchOptions{name};
+            assertNRegex("UTC", option.short_desc, name);
+            assertRegex("a time without a time zone is in the server's time zone$", option.desc, name);
+            # this is what is sent to Katana
+            foreach hash<auto> i in (({
+                "2026-07-01T10:30:15": gmtime(2026-07-01T10:30:15).format("YYYY-MM-DDTHH:mm:SS") + "Z",
+                "2026-07-01T10:30:15Z": "2026-07-01T10:30:15Z",
+                "2026-07-01T10:30:15-05:00": "2026-07-01T15:30:15Z",
+            }).pairIterator()) {
+                assertEq({name: i.value}, KatanaDataProvider::KatanaDataProviderBase::buildListParams({
+                    name: option.type[0].acceptsValue(i.key),
+                }), name);
+            }
+        }
     }
 
     #! Events whose list also has the records that changed for another reason

@@ -1,0 +1,544 @@
+#!/usr/bin/env qore
+# -*- mode: qore; indent-tabs-mode: nil -*-
+
+# Copyright (C) 2026 Qore Technologies, s.r.o.
+
+%modern
+
+%prepend-module-path "${SCRIPT_DIR}/../../../../qlib"
+
+%requires Util
+%requires QUnit
+%requires FsUtil
+%requires DataProvider
+%requires SqlUtil
+%requires ./ListValueTables.qm
+
+%try-module sqlite3
+%define NoSqlite3
+%endtry
+
+%exec-class SqlUtilArithmeticPrecedenceTest
+
+class SqlUtilArithmeticPrecedenceTest inherits QUnit::Test {
+    private {
+        hash<string, hash<auto>> tables;
+    }
+
+    constructor() : QUnit::Test("SqlUtilArithmeticPrecedence", "1.0", \ARGV) {
+        addTestCase("simple expressions unchanged across all drivers", \simpleUnchanged());
+        addTestCase("nested column operators parenthesized across all drivers", \nestedColumnOperators());
+        addTestCase("nested update operators parenthesized across all drivers", \nestedUpdateOperators());
+        addTestCase("nested expression operators parenthesized across all drivers", \nestedExpressionOperators());
+        addTestCase("concatenation vs arithmetic precedence across all drivers", \concatVsArithmetic());
+        addTestCase("numbered alias prefixes across all drivers", \numberedAliasPrefixes());
+        addTestCase("live SQLite values", \liveSqlite());
+
+        set_return_value(main());
+    }
+
+    globalSetUp() {
+        tables = get_list_value_tables(False, {
+            "a": {"qore_type": "integer"},
+            "b": {"qore_type": "integer"},
+            "c": {"qore_type": "integer"},
+            "s": {"qore_type": "string", "size": 20},
+        });
+    }
+
+    private static hash<DataProviderExpression> ex(string op, list<auto> args) {
+        return <DataProviderExpression>{"exp": op, "args": args};
+    }
+
+    private static hash<DataProviderFieldReference> f(string name) {
+        return <DataProviderFieldReference>{"field": name};
+    }
+
+    private static int placeholders(string sql) {
+        return (sql + " ").split("%v").size() - 1;
+    }
+
+    private assertSelectStartsWith(string drv, string expected_prefix, string sql, string label) {
+        string norm = drv == "firebird" ? regex_subst(sql, "\"([a-z0-9_]+)\"", "$1", RE_Global) : sql;
+        assertTrue(norm.startsWith(expected_prefix), sprintf("%s: %s: expected prefix %y, got %y", drv, label,
+            expected_prefix, sql));
+    }
+
+    simpleUnchanged() {
+        foreach hash<auto> i in (tables.pairIterator()) {
+            string drv = i.key;
+            AbstractTable t = i.value.table;
+            list<auto> args;
+
+            # Simple column operators must remain byte-for-byte unparenthesized
+            foreach hash<auto> tc in (
+                {"name": "cop_plus", "cop": cop_plus("a", "b"), "expect": "select a + b from "},
+                {"name": "cop_minus", "cop": cop_minus("a", "b"), "expect": "select a - b from "},
+                {"name": "cop_multiply", "cop": cop_multiply("a", "b"), "expect": "select a * b from "},
+                {"name": "cop_divide", "cop": cop_divide("a", "b"), "expect": "select a / b from "},
+                {"name": "cop_plus_val", "cop": cop_plus("a", cop_value(2)), "expect": "select a + 2 from "},
+            ) {
+                args = ();
+                string sql = t.getSelectSql({"columns": (tc.cop,)}, \args);
+                assertTrue(sql.startsWith(tc.expect), sprintf("%s: %s sql=%y", drv, tc.name, sql));
+                assertEq(0, args.size(), sprintf("%s: %s args", drv, tc.name));
+            }
+
+            # Simple update operators (no nest) must remain byte-for-byte unparenthesized
+            foreach hash<auto> uc in (
+                {"name": "uop_plus", "uop": uop_plus(5), "expect": " set a = a + 5"},
+                {"name": "uop_minus", "uop": uop_minus(5), "expect": " set a = a - 5"},
+                {"name": "uop_multiply", "uop": uop_multiply(2), "expect": " set a = a * 2"},
+                {"name": "uop_divide", "uop": uop_divide(2), "expect": " set a = a / 2"},
+            ) {
+                hash<SqlCommandInfo> u = t.getUpdateSql({"a": uc.uop});
+                assertTrue(u.sql.endsWith(uc.expect), sprintf("%s: %s sql=%y", drv, uc.name, u.sql));
+            }
+
+            # Simple expression operators must remain unchanged
+            foreach hash<auto> ec in (
+                {"name": "COP_PLUS", "e": ex(COP_PLUS, (f("a"), f("b"))), "expect": "select a + b from "},
+                {"name": "COP_MINUS", "e": ex(COP_MINUS, (f("a"), f("b"))), "expect": "select a - b from "},
+                {"name": "COP_MULTIPLY", "e": ex(COP_MULTIPLY, (f("a"), f("b"))), "expect": "select a * b from "},
+                {"name": "COP_DIVIDE", "e": ex(COP_DIVIDE, (f("a"), f("b"))), "expect": "select a / b from "},
+                {"name": "DP_OP_MINUS", "e": ex(DP_OP_MINUS, (f("a"), f("b"))), "expect": "select a - b from "},
+                {"name": "DP_OP_DIV", "e": ex(DP_OP_DIV, (f("a"), f("b"))), "expect": "select a / b from "},
+                {"name": "DP_OP_PLUS", "e": ex(DP_OP_PLUS, (f("a"), f("b"))), "expect": "select (a + b) from "},
+                {"name": "DP_OP_MULT", "e": ex(DP_OP_MULT, (f("a"), f("b"))), "expect": "select (a * b) from "},
+            ) {
+                args = ();
+                string sql = t.getSelectSql({"columns": (ec.e,)}, \args);
+                assertTrue(sql.startsWith(ec.expect), sprintf("%s: %s sql=%y", drv, ec.name, sql));
+            }
+        }
+    }
+
+    nestedColumnOperators() {
+        foreach hash<auto> i in (tables.pairIterator()) {
+            string drv = i.key;
+            AbstractTable t = i.value.table;
+            list<auto> args;
+
+            # Nested LHS: (a + b) * c, (a - b) / c, ((a + b) - c) * a
+            args = ();
+            string sql = t.getSelectSql({"columns": (cop_as(cop_multiply(cop_plus("a", "b"), "c"), "r"),)}, \args);
+            assertSelectStartsWith(drv, "select (a + b) * c as r from ", sql, "(a + b) * c");
+
+            args = ();
+            sql = t.getSelectSql({"columns": (cop_as(cop_divide(cop_minus("a", "b"), "c"), "r"),)}, \args);
+            assertSelectStartsWith(drv, "select (a - b) / c as r from ", sql, "(a - b) / c");
+
+            args = ();
+            sql = t.getSelectSql({
+                "columns": (cop_as(cop_multiply(cop_minus(cop_plus("a", "b"), "c"), "a"), "r"),),
+            }, \args);
+            assertSelectStartsWith(drv, "select ((a + b) - c) * a as r from ", sql, "3-level nested cop");
+
+            # Aliased RHS and LHS (cop_as): a - (b - c), a / (b / c), (a + b) * (b - c)
+            args = ();
+            sql = t.getSelectSql({
+                "columns": (cop_as(cop_minus("b", "c"), "sub_v"), cop_as(cop_minus("a", "sub_v"), "r")),
+            }, \args);
+            assertSelectStartsWith(drv, "select b - c as sub_v, a - (b - c) as r from ", sql, "a - (b - c)");
+
+            args = ();
+            sql = t.getSelectSql({
+                "columns": (cop_as(cop_divide("b", "c"), "div_v"), cop_as(cop_divide("a", "div_v"), "r")),
+            }, \args);
+            assertSelectStartsWith(drv, "select b / c as div_v, a / (b / c) as r from ", sql, "a / (b / c)");
+
+            args = ();
+            sql = t.getSelectSql({
+                "columns": (
+                    cop_as(cop_plus("a", "b"), "add_v"),
+                    cop_as(cop_minus("b", "c"), "sub_v"),
+                    cop_as(cop_multiply("add_v", "sub_v"), "r"),
+                ),
+            }, \args);
+            assertSelectStartsWith(drv, "select a + b as add_v, b - c as sub_v, (a + b) * (b - c) as r from ",
+                sql, "(a + b) * (b - c)");
+
+            # Chained alias: cop_as("sub_v", "sub_v2") preserves arithmetic status
+            args = ();
+            sql = t.getSelectSql({
+                "columns": (
+                    cop_as(cop_minus("b", "c"), "sub_v"),
+                    cop_as("sub_v", "sub_v2"),
+                    cop_as(cop_minus("a", "sub_v2"), "r"),
+                ),
+            }, \args);
+            assertSelectStartsWith(drv, "select b - c as sub_v, b - c as sub_v2, a - (b - c) as r from ",
+                sql, "chained alias a - (b - c)");
+
+            # Expression alias with bound args used in cop_minus: bound args stay aligned
+            args = ();
+            sql = t.getSelectSql({
+                "columns": (
+                    ex("as", (ex(DP_OP_MINUS, (f("b"), 1)), "l_v")),
+                    ex("as", (ex(DP_OP_MINUS, (f("b"), 2)), "r_v")),
+                    cop_as(cop_minus("l_v", "r_v"), "diff"),
+                ),
+            }, \args);
+            assertEq(placeholders(sql), args.size(), drv + ": bound alias cop_minus placeholders: " + sql);
+            assertEq((1, 2, 1, 2), args, drv + ": bound alias cop_minus args");
+            assertTrue(sql.find(") - (") >= 0, drv + ": bound alias cop_minus parenthesized: " + sql);
+        }
+    }
+
+    nestedUpdateOperators() {
+        foreach hash<auto> i in (tables.pairIterator()) {
+            string drv = i.key;
+            AbstractTable t = i.value.table;
+
+            hash<SqlCommandInfo> u = t.getUpdateSql({"a": uop_multiply(2, uop_plus(4))});
+            assertTrue(u.sql.endsWith(" set a = (a + 4) * 2"), drv + ": uop_multiply(uop_plus): " + u.sql);
+
+            u = t.getUpdateSql({"a": uop_divide(2, uop_minus(4))});
+            assertTrue(u.sql.endsWith(" set a = (a - 4) / 2"), drv + ": uop_divide(uop_minus): " + u.sql);
+
+            u = t.getUpdateSql({"a": uop_minus(1, uop_minus(2))});
+            assertTrue(u.sql.endsWith(" set a = (a - 2) - 1"), drv + ": uop_minus(uop_minus): " + u.sql);
+
+            u = t.getUpdateSql({"a": uop_plus(1, uop_multiply(2, uop_plus(3)))});
+            assertTrue(u.sql.endsWith(" set a = ((a + 3) * 2) + 1"), drv + ": 3-level nested uop: " + u.sql);
+        }
+    }
+
+    nestedExpressionOperators() {
+        foreach hash<auto> i in (tables.pairIterator()) {
+            string drv = i.key;
+            AbstractTable t = i.value.table;
+            list<auto> args;
+
+            # DP_OP_MINUS nested on RHS: a - (b - c)
+            args = ();
+            string sql = t.getSelectSql({
+                "columns": (ex("as", (ex(DP_OP_MINUS, (f("a"), ex(DP_OP_MINUS, (f("b"), f("c"))))), "r")),),
+            }, \args);
+            assertSelectStartsWith(drv, "select a - (b - c) as r from ", sql, "DP_OP_MINUS nested");
+
+            # DP_OP_DIV nested on RHS: a / (b / c)
+            args = ();
+            sql = t.getSelectSql({
+                "columns": (ex("as", (ex(DP_OP_DIV, (f("a"), ex(DP_OP_DIV, (f("b"), f("c"))))), "r")),),
+            }, \args);
+            assertSelectStartsWith(drv, "select a / (b / c) as r from ", sql, "DP_OP_DIV nested");
+
+            # DP_OP_MULT of DP_OP_MINUS: ((a - b) * c)
+            args = ();
+            sql = t.getSelectSql({
+                "columns": (ex("as", (ex(DP_OP_MULT, (ex(DP_OP_MINUS, (f("a"), f("b"))), f("c"))), "r")),),
+            }, \args);
+            assertSelectStartsWith(drv, "select ((a - b) * c) as r from ", sql, "DP_OP_MULT(DP_OP_MINUS)");
+
+            # DP_OP_MULT of DP_OP_PLUS: already parenthesized, no double parens -> ((a + b) * c)
+            args = ();
+            sql = t.getSelectSql({
+                "columns": (ex("as", (ex(DP_OP_MULT, (ex(DP_OP_PLUS, (f("a"), f("b"))), f("c"))), "r")),),
+            }, \args);
+            assertSelectStartsWith(drv, "select ((a + b) * c) as r from ", sql, "DP_OP_MULT(DP_OP_PLUS)");
+
+            # COP_MULTIPLY of COP_PLUS: (a + b) * c
+            args = ();
+            sql = t.getSelectSql({
+                "columns": (ex("as", (ex(COP_MULTIPLY, (ex(COP_PLUS, (f("a"), f("b"))), f("c"))), "r")),),
+            }, \args);
+            assertSelectStartsWith(drv, "select (a + b) * c as r from ", sql, "COP_MULTIPLY(COP_PLUS)");
+
+            # COP_MINUS of COP_MINUS: a - (b - c)
+            args = ();
+            sql = t.getSelectSql({
+                "columns": (ex("as", (ex(COP_MINUS, (f("a"), ex(COP_MINUS, (f("b"), f("c"))))), "r")),),
+            }, \args);
+            assertSelectStartsWith(drv, "select a - (b - c) as r from ", sql, "COP_MINUS(COP_MINUS)");
+
+            # Expression referencing an aliased arithmetic expression: a - (b - c)
+            args = ();
+            sql = t.getSelectSql({
+                "columns": (
+                    ex("as", (ex(DP_OP_MINUS, (f("b"), f("c"))), "sub_v")),
+                    ex("as", (ex(DP_OP_MINUS, (f("a"), f("sub_v"))), "r")),
+                ),
+            }, \args);
+            assertSelectStartsWith(drv, "select b - c as sub_v, a - (b - c) as r from ",
+                sql, "ex DP_OP_MINUS with alias");
+        }
+    }
+
+    concatVsArithmetic() {
+        foreach hash<auto> i in (tables.pairIterator()) {
+            string drv = i.key;
+            AbstractTable t = i.value.table;
+            bool uses_concat = (drv == "mysql" || drv == "mssql" || drv == "freetds");
+            list<auto> args;
+
+            # Simple concat stays unchanged (no extra parens)
+            args = ();
+            string sql = t.getSelectSql({"columns": (cop_append("s", "0"),)}, \args);
+            if (!uses_concat) {
+                assertTrue(sql.startsWith("select s || '0' from "), drv + ": simple cop_append: " + sql);
+            }
+            args = ();
+            sql = t.getSelectSql({"columns": (cop_append(cop_prepend("s", "a"), "b"),)}, \args);
+            if (!uses_concat) {
+                assertTrue(sql.startsWith("select 'a' || s || 'b' from "), drv + ": nested concat unchanged: " + sql);
+            }
+
+            # Arithmetic inside concat: cop_append(cop_plus(a, b), "0") and cop_prepend(cop_plus(a, b), "1")
+            args = ();
+            sql = t.getSelectSql({"columns": (cop_as(cop_append(cop_plus("a", "b"), "0"), "r"),)}, \args);
+            if (!uses_concat) {
+                assertSelectStartsWith(drv, "select (a + b) || '0' as r from ", sql, "cop_append(cop_plus)");
+            } else {
+                assertTrue(sql.find("(a + b)") >= 0, drv + ": cop_append(cop_plus) parenthesized: " + sql);
+            }
+
+            args = ();
+            sql = t.getSelectSql({"columns": (cop_as(cop_prepend(cop_plus("a", "b"), "1"), "r"),)}, \args);
+            if (!uses_concat) {
+                assertSelectStartsWith(drv, "select '1' || (a + b) as r from ", sql, "cop_prepend(cop_plus)");
+            } else {
+                assertTrue(sql.find("(a + b)") >= 0, drv + ": cop_prepend(cop_plus) parenthesized: " + sql);
+            }
+
+            # Concat inside arithmetic (direct and via alias)
+            args = ();
+            sql = t.getSelectSql({"columns": (cop_as(cop_plus(cop_append("s", "0"), "b"), "r"),)}, \args);
+            if (!uses_concat) {
+                assertSelectStartsWith(drv, "select (s || '0') + b as r from ", sql, "cop_plus(cop_append)");
+            }
+
+            args = ();
+            sql = t.getSelectSql({
+                "columns": (cop_as(cop_append("s", "0"), "cat_v"), cop_as(cop_plus("b", "cat_v"), "r")),
+            }, \args);
+            if (!uses_concat) {
+                assertSelectStartsWith(drv, "select s || '0' as cat_v, b + (s || '0') as r from ",
+                    sql, "cop_plus(b, cat_v)");
+            }
+
+            # Expression operators: COP_APPEND / COP_PREPEND with arithmetic operand, and arithmetic with concat operand
+            args = ();
+            sql = t.getSelectSql({
+                "columns": (ex("as", (ex(COP_APPEND, (ex(COP_PLUS, (f("a"), f("b"))), "0")), "r")),),
+            }, \args);
+            assertEq(placeholders(sql), args.size(), drv + ": ex COP_APPEND(COP_PLUS) placeholders");
+            if (!uses_concat) {
+                assertTrue(sql.find("(a + b) || ") >= 0, drv + ": ex COP_APPEND(COP_PLUS): " + sql);
+            }
+
+            args = ();
+            sql = t.getSelectSql({
+                "columns": (ex("as", (ex(COP_PREPEND, (ex(COP_PLUS, (f("a"), f("b"))), "1")), "r")),),
+            }, \args);
+            assertEq(placeholders(sql), args.size(), drv + ": ex COP_PREPEND(COP_PLUS) placeholders");
+            if (!uses_concat) {
+                assertTrue(sql.find(" || (a + b)") >= 0, drv + ": ex COP_PREPEND(COP_PLUS): " + sql);
+            }
+
+            args = ();
+            sql = t.getSelectSql({
+                "columns": (
+                    ex("as", (ex(COP_APPEND, (f("s"), "0")), "cat_v")),
+                    ex("as", (ex(COP_PLUS, (f("b"), f("cat_v"))), "r")),
+                ),
+            }, \args);
+            assertEq(placeholders(sql), args.size(), drv + ": ex COP_PLUS(b, cat_v) placeholders");
+            if (!uses_concat) {
+                assertTrue(sql.find("b + (s || ") >= 0, drv + ": ex COP_PLUS(b, cat_v): " + sql);
+            }
+
+            # Nested update operators: uop_append(uop_plus), uop_prepend(uop_plus), uop_plus(uop_append)
+            hash<SqlCommandInfo> u = t.getUpdateSql({"a": uop_append("0", uop_plus(4))});
+            if (!uses_concat) {
+                assertTrue(u.sql.endsWith(" set a = (a + 4) || '0'"), drv + ": uop_append(uop_plus): " + u.sql);
+            } else {
+                assertTrue(u.sql.find("(a + 4)") >= 0, drv + ": uop_append(uop_plus): " + u.sql);
+            }
+
+            u = t.getUpdateSql({"a": uop_prepend("1", uop_plus(4))});
+            if (!uses_concat) {
+                assertTrue(u.sql.endsWith(" set a = '1' || (a + 4)"), drv + ": uop_prepend(uop_plus): " + u.sql);
+            } else {
+                assertTrue(u.sql.find("(a + 4)") >= 0, drv + ": uop_prepend(uop_plus): " + u.sql);
+            }
+
+            u = t.getUpdateSql({"a": uop_plus(4, uop_append("0"))});
+            if (!uses_concat) {
+                assertTrue(u.sql.endsWith(" set a = (a || '0') + 4"), drv + ": uop_plus(uop_append): " + u.sql);
+            }
+        }
+    }
+
+    numberedAliasPrefixes() {
+        foreach hash<auto> i in (tables.pairIterator()) {
+            string drv = i.key;
+            AbstractTable t = i.value.table;
+            list<auto> args;
+
+            args = ();
+            string sql = t.getSelectSql({
+                "columns": (cop_as(cop_minus("b", "c"), "sub_v"), cop_as(cop_minus("a", "1:sub_v"), "r")),
+            }, \args);
+            assertSelectStartsWith(drv, "select b - c as sub_v, a - (b - c) as r from ",
+                sql, "cop_minus(a, 1:sub_v)");
+
+            args = ();
+            sql = t.getSelectSql({
+                "columns": (cop_as(cop_minus("b", "c"), "sub_v"), cop_as(cop_multiply("1:sub_v", "a"), "r")),
+            }, \args);
+            assertSelectStartsWith(drv, "select b - c as sub_v, (b - c) * a as r from ",
+                sql, "cop_multiply(1:sub_v, a)");
+
+            args = ();
+            sql = t.getSelectSql({
+                "columns": (
+                    ex("as", (ex(DP_OP_MINUS, (f("b"), f("c"))), "sub_v")),
+                    ex("as", (ex(DP_OP_MINUS, (f("a"), f("1:sub_v"))), "r")),
+                ),
+            }, \args);
+            assertSelectStartsWith(drv, "select b - c as sub_v, a - (b - c) as r from ",
+                sql, "ex DP_OP_MINUS(a, f(1:sub_v))");
+
+            # WHERE RHS with numbered alias prefix
+            args = ();
+            sql = t.getSelectSql({
+                "columns": (cop_as(cop_minus("b", "c"), "sub_v"),),
+                "where": {"a": cop_minus("a", "1:sub_v")},
+            }, \args);
+            assertTrue(sql.find("a = a - (b - c)") >= 0, drv + ": where RHS 1:sub_v: " + sql);
+
+            # DISTINCT alias preserving arithmetic and concatenation kind (#6332)
+            args = ();
+            sql = t.getSelectSql({
+                "columns": (cop_as(cop_distinct(cop_minus("b", "c")), "v"), cop_as(cop_minus("a", "v"), "r")),
+            }, \args);
+            assertSelectStartsWith(drv, "select distinct b - c as v, a - (b - c) as r from ",
+                sql, "distinct cop_minus alias");
+
+            args = ();
+            sql = t.getSelectSql({
+                "columns": (
+                    ex("as", (ex(COP_DISTINCT, (ex(COP_MINUS, (f("b"), f("c"))),)), "v")),
+                    cop_as(cop_minus("a", "v"), "r"),
+                ),
+            }, \args);
+            assertSelectStartsWith(drv, "select distinct b - c as v, a - (b - c) as r from ",
+                sql, "distinct ex(COP_MINUS) alias");
+
+            bool uses_concat = (drv == "mysql" || drv == "mssql" || drv == "freetds");
+            args = ();
+            sql = t.getSelectSql({
+                "columns": (cop_as(cop_distinct(cop_append("s", "0")), "cv"), cop_as(cop_plus("b", "cv"), "r")),
+            }, \args);
+            if (!uses_concat) {
+                assertSelectStartsWith(drv, "select distinct s || '0' as cv, b + (s || '0') as r from ",
+                    sql, "distinct cop_append alias in arithmetic");
+            }
+        }
+    }
+
+    liveSqlite() {
+%ifdef NoSqlite3
+        testSkip("no sqlite3 module");
+%else
+        TmpDir dir();
+        Datasource ds("sqlite3:x@" + dir.path + "/arith.db");
+        on_exit ds.rollback();
+        ds.exec("create table t (a integer, b integer, c integer, s varchar(20))");
+        ds.exec("insert into t values (10, 4, 2, '1')");
+        ds.commit();
+        AbstractTable t = (new Table(ds, "t")).getTable();
+
+        # Nested COPs
+        assertEq(28, t.selectRow({"columns": (cop_as(cop_multiply(cop_plus("a", "b"), "c"), "r"),)}).r,
+            "(10 + 4) * 2 = 28");
+        assertEq(3, t.selectRow({"columns": (cop_as(cop_divide(cop_minus("a", "b"), "c"), "r"),)}).r,
+            "(10 - 4) / 2 = 3");
+        assertEq(8, t.selectRow({
+            "columns": (cop_as(cop_minus("b", "c"), "sub_v"), cop_as(cop_minus("a", "sub_v"), "r")),
+        }).r, "10 - (4 - 2) = 8");
+        assertEq(5, t.selectRow({
+            "columns": (cop_as(cop_divide("b", "c"), "div_v"), cop_as(cop_divide("a", "div_v"), "r")),
+        }).r, "10 / (4 / 2) = 5");
+        assertEq(28, t.selectRow({
+            "columns": (
+                cop_as(cop_plus("a", "b"), "add_v"),
+                cop_as(cop_minus("b", "c"), "sub_v"),
+                cop_as(cop_multiply("add_v", "sub_v"), "r"),
+            ),
+        }).r, "(10 + 4) * (4 - 2) = 28");
+        assertEq(120, t.selectRow({
+            "columns": (cop_as(cop_multiply(cop_minus(cop_plus("a", "b"), "c"), "a"), "r"),),
+        }).r, "((10 + 4) - 2) * 10 = 120");
+
+        # Nested expressions
+        assertEq(8, t.selectRow({
+            "columns": (ex("as", (ex(DP_OP_MINUS, (f("a"), ex(DP_OP_MINUS, (f("b"), f("c"))))), "r")),),
+        }).r, "ex DP_OP_MINUS: 10 - (4 - 2) = 8");
+        assertEq(5, t.selectRow({
+            "columns": (ex("as", (ex(DP_OP_DIV, (f("a"), ex(DP_OP_DIV, (f("b"), f("c"))))), "r")),),
+        }).r, "ex DP_OP_DIV: 10 / (4 / 2) = 5");
+        assertEq(12, t.selectRow({
+            "columns": (ex("as", (ex(DP_OP_MULT, (ex(DP_OP_MINUS, (f("a"), f("b"))), f("c"))), "r")),),
+        }).r, "ex DP_OP_MULT(DP_OP_MINUS): (10 - 4) * 2 = 12");
+        assertEq(28, t.selectRow({
+            "columns": (ex("as", (ex(COP_MULTIPLY, (ex(COP_PLUS, (f("a"), f("b"))), f("c"))), "r")),),
+        }).r, "ex COP_MULTIPLY(COP_PLUS): (10 + 4) * 2 = 28");
+        assertEq(8, t.selectRow({
+            "columns": (
+                ex("as", (ex(DP_OP_MINUS, (f("b"), f("c"))), "sub_v")),
+                ex("as", (ex(DP_OP_MINUS, (f("a"), f("sub_v"))), "r")),
+            ),
+        }).r, "ex DP_OP_MINUS with alias: 10 - (4 - 2) = 8");
+
+        # Numbered alias prefixes & DISTINCT aliases (live SQLite)
+        assertEq(8, t.selectRow({
+            "columns": (cop_as(cop_minus("b", "c"), "sub_v"), cop_as(cop_minus("a", "1:sub_v"), "r")),
+        }).r, "10 - (4 - 2) via 1:sub_v = 8");
+        assertEq(20, t.selectRow({
+            "columns": (cop_as(cop_minus("b", "c"), "sub_v"), cop_as(cop_multiply("1:sub_v", "a"), "r")),
+        }).r, "(4 - 2) * 10 via 1:sub_v = 20");
+        assertEq(8, t.selectRow({
+            "columns": (cop_as(cop_distinct(cop_minus("b", "c")), "v"), cop_as(cop_minus("a", "v"), "r")),
+        }).r, "DISTINCT cop_minus alias: 10 - (4 - 2) = 8");
+        assertEq(8, t.selectRow({
+            "columns": (
+                ex("as", (ex(COP_DISTINCT, (ex(COP_MINUS, (f("b"), f("c"))),)), "v")),
+                cop_as(cop_minus("a", "v"), "r"),
+            ),
+        }).r, "DISTINCT ex(COP_MINUS) alias: 10 - (4 - 2) = 8");
+        assertEq(1, (t.selectRows({
+            "columns": (cop_as(cop_minus("b", "c"), "sub_v"),),
+            "where": {"a": cop_plus(cop_minus("a", "1:sub_v"), "c")},
+        }) ?? ()).size(), "WHERE RHS with 1:sub_v: 10 = (10 - (4 - 2)) + 2");
+
+        # Concatenation vs arithmetic (live SQLite: || binds tighter than +)
+        assertEq("140", t.selectRow({
+            "columns": (cop_as(cop_append(cop_plus("a", "b"), "0"), "r"),),
+        }).r, "(10 + 4) || '0' = '140' (not 50)");
+        assertEq("114", t.selectRow({
+            "columns": (cop_as(cop_prepend(cop_plus("a", "b"), "1"), "r"),),
+        }).r, "'1' || (10 + 4) = '114'");
+        assertEq("140", t.selectRow({
+            "columns": (ex("as", (ex(COP_APPEND, (ex(COP_PLUS, (f("a"), f("b"))), "0")), "r")),),
+        }).r, "ex COP_APPEND(COP_PLUS): (10 + 4) || '0' = '140'");
+        assertEq("16", t.selectRow({
+            "columns": (cop_as(cop_prepend(cop_plus("b", "c"), "1"), "r"),),
+        }).r, "'1' || (4 + 2) = '16' (not 16 vs 42)");
+        assertEq(14, t.selectRow({
+            "columns": (cop_as(cop_plus(cop_append("s", "0"), "b"), "r"),),
+        }).r, "('1' || '0') + 4 = 14");
+
+        # Nested UOPs (live update)
+        t.update({"a": uop_multiply(2, uop_plus(4))});
+        assertEq(28, t.selectRow().a, "uop_multiply(2, uop_plus(4)): (10 + 4) * 2 = 28");
+        t.update({"a": uop_divide(2, uop_minus(4))});
+        assertEq(12, t.selectRow().a, "uop_divide(2, uop_minus(4)): (28 - 4) / 2 = 12");
+        t.update({"a": uop_plus(1, uop_multiply(2, uop_plus(3)))});
+        assertEq(31, t.selectRow().a, "uop_plus(1, uop_multiply(2, uop_plus(3))): ((12 + 3) * 2) + 1 = 31");
+        t.update({"s": uop_append("0", uop_plus(4))});
+        assertEq("50", t.selectRow().s, "uop_append('0', uop_plus(4)): (1 + 4) || '0' = '50'");
+%endif
+    }
+}

@@ -50,7 +50,8 @@ print_usage () {
   echo "                           it is stopped by SIGTTOU."
   echo "  QORE_TEST_CGROUP         The cgroup directory whose cpu.stat and memory.events are printed then (default:"
   echo "                           the test's cgroup v2 directory under /sys/fs/cgroup). When set, limit parallel"
-  echo "                           tests to four when less than 1536 MiB remains under memory.max."
+  echo "                           tests to four when less than 1536 MiB remains under memory.max, and print"
+  echo "                           the \"anon\" memory of memory.stat after each test."
   echo "  QORE_TEST_UNHANDLED      'report' (default) lists unhandled Qore exceptions from successful tests at"
   echo "                           the end. 'fail' also fails those tests. 'off' disables the check."
   echo "                           See examples/test/runner/unhandled-known.tsv for exceptions printed on purpose."
@@ -4276,6 +4277,11 @@ print_test_footer() {
     if [ $PRINT_TEXT -eq 1 ]; then
         # read by update-test-durations.py
         echo "Test time: $1: $2s"
+        # the memory that the processes of the job need then ("anon", without the file cache that the peak counts too)
+        if [ -n "$QORE_TEST_CGROUP" ] && read -r anon_name anon < "$QORE_TEST_CGROUP/memory.stat" \
+                && [ "$anon_name" = anon ] && [ "$anon" -ge 0 ]; then
+            echo "Memory of the job after the test: anon $((anon / 1048576)) MiB"
+        fi 2>/dev/null
         echo "-------------------------------------"
         echo
     fi

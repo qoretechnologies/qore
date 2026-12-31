@@ -7962,6 +7962,150 @@
         "app.QXNzZW1ibHlBSQ.action.dHJhbnNjcmliZQ.option.dHJhbnNjcmlwdGlvbl90aW1lb3V0.desc": {
           "source": "Positive polling time budget. Defaults to 30 minutes. A timeout leaves the server job running; use its ID to retrieve or delete it.",
           "message": "積極的輪詢時間預算。預設為 30 分鐘。逾時使伺服器作業繼續運作；使用其 ID 來檢索或刪除它。"
+        },
+        "app.QXNzZW1ibHlBSQ.action.Y3JlYXRlLXN0cmVhbWluZy10b2tlbg.option.YWNjZXNz.field.ZW5hYmxlZA.display_name": {
+          "source": "Enabled",
+          "message": "已啟用"
+        },
+        "app.QXNzZW1ibHlBSQ.action.Y3JlYXRlLXN0cmVhbWluZy10b2tlbg.option.YWNjZXNz.field.ZW5hYmxlZA.short_desc": {
+          "source": "Set to 'false' to stop the token from opening this product",
+          "message": "設為 'false' 以禁止此權杖開啟此產品"
+        },
+        "app.QXNzZW1ibHlBSQ.action.Y3JlYXRlLXN0cmVhbWluZy10b2tlbg.option.YWNjZXNz.field.ZW5hYmxlZA.desc": {
+          "source": "Set to `false` to stop the token from opening this product.",
+          "message": "設為 `false` 以禁止此權杖開啟此產品。"
+        },
+        "app.QXNzZW1ibHlBSQ.action.Y3JlYXRlLXN0cmVhbWluZy10b2tlbg.option.YWNjZXNz.field.bW9kZWxz.display_name": {
+          "source": "Models",
+          "message": "模型"
+        },
+        "app.QXNzZW1ibHlBSQ.action.Y3JlYXRlLXN0cmVhbWluZy10b2tlbg.option.YWNjZXNz.field.bW9kZWxz.short_desc": {
+          "source": "Limits per model id",
+          "message": "各模型 ID 的限制"
+        },
+        "app.QXNzZW1ibHlBSQ.action.Y3JlYXRlLXN0cmVhbWluZy10b2tlbg.option.YWNjZXNz.field.bW9kZWxz.desc": {
+          "source": "Limits per model id. Only `llm_gateway` takes `models`.",
+          "message": "各模型 ID 的限制。僅 `llm_gateway` 接受 `models`。"
+        },
+        "app.QXNzZW1ibHlBSQ.type.YWN0aW9uOlkzSmxZWFJsTFhOMGNtVmhiV2x1WnkxMGIydGxiZzpNb2RlbExpbWl0I2M1ZmE4YjgyYTIwNDE5MzE0N2E3NGNkNDczNjg4NTRiYzZlODIwNjRhZjRjY2JjNzA0OTVmMGI3YzZlYTFmN2U.field.bWF4X3Byb21wdF9zaXpl.display_name": {
+          "source": "Max prompt size",
+          "message": "最大提示大小"
+        },
+        "app.QXNzZW1ibHlBSQ.type.YWN0aW9uOlkzSmxZWFJsTFhOMGNtVmhiV2x1WnkxMGIydGxiZzpNb2RlbExpbWl0I2M1ZmE4YjgyYTIwNDE5MzE0N2E3NGNkNDczNjg4NTRiYzZlODIwNjRhZjRjY2JjNzA0OTVmMGI3YzZlYTFmN2U.field.bWF4X3Byb21wdF9zaXpl.short_desc": {
+          "source": "The longest prompt, in characters",
+          "message": "最長提示長度（字元數）"
+        },
+        "app.QXNzZW1ibHlBSQ.type.YWN0aW9uOlkzSmxZWFJsTFhOMGNtVmhiV2x1WnkxMGIydGxiZzpNb2RlbExpbWl0I2M1ZmE4YjgyYTIwNDE5MzE0N2E3NGNkNDczNjg4NTRiYzZlODIwNjRhZjRjY2JjNzA0OTVmMGI3YzZlYTFmN2U.field.bWF4X3Byb21wdF9zaXpl.desc": {
+          "source": "The longest prompt, in characters. Unset, 5000.",
+          "message": "最長提示長度（字元數）。未設定時為 5000。"
+        },
+        "app.QXNzZW1ibHlBSQ.type.YWN0aW9uOlkzSmxZWFJsTFhOMGNtVmhiV2x1WnkxMGIydGxiZzpNb2RlbExpbWl0I2M1ZmE4YjgyYTIwNDE5MzE0N2E3NGNkNDczNjg4NTRiYzZlODIwNjRhZjRjY2JjNzA0OTVmMGI3YzZlYTFmN2U.field.bWF4X3Rva2Vucw.display_name": {
+          "source": "Max tokens",
+          "message": "最大權杖數"
+        },
+        "app.QXNzZW1ibHlBSQ.type.YWN0aW9uOlkzSmxZWFJsTFhOMGNtVmhiV2x1WnkxMGIydGxiZzpNb2RlbExpbWl0I2M1ZmE4YjgyYTIwNDE5MzE0N2E3NGNkNDczNjg4NTRiYzZlODIwNjRhZjRjY2JjNzA0OTVmMGI3YzZlYTFmN2U.field.bWF4X3Rva2Vucw.short_desc": {
+          "source": "The largest 'max_tokens' a request may set",
+          "message": "請求可設定的最大 'max_tokens'"
+        },
+        "app.QXNzZW1ibHlBSQ.type.YWN0aW9uOlkzSmxZWFJsTFhOMGNtVmhiV2x1WnkxMGIydGxiZzpNb2RlbExpbWl0I2M1ZmE4YjgyYTIwNDE5MzE0N2E3NGNkNDczNjg4NTRiYzZlODIwNjRhZjRjY2JjNzA0OTVmMGI3YzZlYTFmN2U.field.bWF4X3Rva2Vucw.desc": {
+          "source": "The largest `max_tokens` a request may set.",
+          "message": "請求可設定的最大 `max_tokens`。"
+        },
+        "app.QXNzZW1ibHlBSQ.type.YWN0aW9uOlkzSmxZWFJsTFhOMGNtVmhiV2x1WnkxMGIydGxiZzpNb2RlbExpbWl0I2M1ZmE4YjgyYTIwNDE5MzE0N2E3NGNkNDczNjg4NTRiYzZlODIwNjRhZjRjY2JjNzA0OTVmMGI3YzZlYTFmN2U.field.cnBt.display_name": {
+          "source": "Rpm",
+          "message": "RPM"
+        },
+        "app.QXNzZW1ibHlBSQ.type.YWN0aW9uOlkzSmxZWFJsTFhOMGNtVmhiV2x1WnkxMGIydGxiZzpNb2RlbExpbWl0I2M1ZmE4YjgyYTIwNDE5MzE0N2E3NGNkNDczNjg4NTRiYzZlODIwNjRhZjRjY2JjNzA0OTVmMGI3YzZlYTFmN2U.field.cnBt.short_desc": {
+          "source": "Requests per minute made with this token",
+          "message": "使用此權杖每分鐘發出的請求數"
+        },
+        "app.QXNzZW1ibHlBSQ.type.YWN0aW9uOlkzSmxZWFJsTFhOMGNtVmhiV2x1WnkxMGIydGxiZzpNb2RlbExpbWl0I2M1ZmE4YjgyYTIwNDE5MzE0N2E3NGNkNDczNjg4NTRiYzZlODIwNjRhZjRjY2JjNzA0OTVmMGI3YzZlYTFmN2U.field.cnBt.desc": {
+          "source": "Requests per minute made with this token. Unset, the model gets 10.",
+          "message": "使用此權杖每分鐘發出的請求數。未設定時，模型預設為 10。"
+        },
+        "app.QXNzZW1ibHlBSQ.type.YWN0aW9uOlkzSmxZWFJsTFhOMGNtVmhiV2x1WnkxMGIydGxiZzpNb2RlbExpbWl0I2M1ZmE4YjgyYTIwNDE5MzE0N2E3NGNkNDczNjg4NTRiYzZlODIwNjRhZjRjY2JjNzA0OTVmMGI3YzZlYTFmN2U.field.dHBt.display_name": {
+          "source": "Tpm",
+          "message": "TPM"
+        },
+        "app.QXNzZW1ibHlBSQ.type.YWN0aW9uOlkzSmxZWFJsTFhOMGNtVmhiV2x1WnkxMGIydGxiZzpNb2RlbExpbWl0I2M1ZmE4YjgyYTIwNDE5MzE0N2E3NGNkNDczNjg4NTRiYzZlODIwNjRhZjRjY2JjNzA0OTVmMGI3YzZlYTFmN2U.field.dHBt.short_desc": {
+          "source": "Tokens per minute made with this token",
+          "message": "使用此權杖每分鐘消耗的權杖數"
+        },
+        "app.QXNzZW1ibHlBSQ.type.YWN0aW9uOlkzSmxZWFJsTFhOMGNtVmhiV2x1WnkxMGIydGxiZzpNb2RlbExpbWl0I2M1ZmE4YjgyYTIwNDE5MzE0N2E3NGNkNDczNjg4NTRiYzZlODIwNjRhZjRjY2JjNzA0OTVmMGI3YzZlYTFmN2U.field.dHBt.desc": {
+          "source": "Tokens per minute made with this token. Unset, it is derived from `rpm`.",
+          "message": "使用此權杖每分鐘消耗的權杖數。未設定時會由 `rpm` 推算。"
+        },
+        "app.QXNzZW1ibHlBSQ.action.Y3JlYXRlLXZvaWNlLWFnZW50LXRva2Vu.option.YWNjZXNz.field.ZW5hYmxlZA.display_name": {
+          "source": "Enabled",
+          "message": "已啟用"
+        },
+        "app.QXNzZW1ibHlBSQ.action.Y3JlYXRlLXZvaWNlLWFnZW50LXRva2Vu.option.YWNjZXNz.field.ZW5hYmxlZA.short_desc": {
+          "source": "Set to 'false' to stop the token from opening this product",
+          "message": "設為 'false' 以禁止此權杖開啟此產品"
+        },
+        "app.QXNzZW1ibHlBSQ.action.Y3JlYXRlLXZvaWNlLWFnZW50LXRva2Vu.option.YWNjZXNz.field.ZW5hYmxlZA.desc": {
+          "source": "Set to `false` to stop the token from opening this product.",
+          "message": "設為 `false` 以禁止此權杖開啟此產品。"
+        },
+        "app.QXNzZW1ibHlBSQ.action.Y3JlYXRlLXZvaWNlLWFnZW50LXRva2Vu.option.YWNjZXNz.field.bW9kZWxz.display_name": {
+          "source": "Models",
+          "message": "模型"
+        },
+        "app.QXNzZW1ibHlBSQ.action.Y3JlYXRlLXZvaWNlLWFnZW50LXRva2Vu.option.YWNjZXNz.field.bW9kZWxz.short_desc": {
+          "source": "Limits per model id",
+          "message": "各模型 ID 的限制"
+        },
+        "app.QXNzZW1ibHlBSQ.action.Y3JlYXRlLXZvaWNlLWFnZW50LXRva2Vu.option.YWNjZXNz.field.bW9kZWxz.desc": {
+          "source": "Limits per model id. Only `llm_gateway` takes `models`.",
+          "message": "各模型 ID 的限制。僅 `llm_gateway` 接受 `models`。"
+        },
+        "app.QXNzZW1ibHlBSQ.type.YWN0aW9uOlkzSmxZWFJsTFhadmFXTmxMV0ZuWlc1MExYUnZhMlZ1Ok1vZGVsTGltaXQjYzVmYThiODJhMjA0MTkzMTQ3YTc0Y2Q0NzM2ODg1NGJjNmU4MjA2NGFmNGNjYmM3MDQ5NWYwYjdjNmVhMWY3ZQ.field.bWF4X3Byb21wdF9zaXpl.display_name": {
+          "source": "Max prompt size",
+          "message": "最大提示大小"
+        },
+        "app.QXNzZW1ibHlBSQ.type.YWN0aW9uOlkzSmxZWFJsTFhadmFXTmxMV0ZuWlc1MExYUnZhMlZ1Ok1vZGVsTGltaXQjYzVmYThiODJhMjA0MTkzMTQ3YTc0Y2Q0NzM2ODg1NGJjNmU4MjA2NGFmNGNjYmM3MDQ5NWYwYjdjNmVhMWY3ZQ.field.bWF4X3Byb21wdF9zaXpl.short_desc": {
+          "source": "The longest prompt, in characters",
+          "message": "最長提示長度（字元數）"
+        },
+        "app.QXNzZW1ibHlBSQ.type.YWN0aW9uOlkzSmxZWFJsTFhadmFXTmxMV0ZuWlc1MExYUnZhMlZ1Ok1vZGVsTGltaXQjYzVmYThiODJhMjA0MTkzMTQ3YTc0Y2Q0NzM2ODg1NGJjNmU4MjA2NGFmNGNjYmM3MDQ5NWYwYjdjNmVhMWY3ZQ.field.bWF4X3Byb21wdF9zaXpl.desc": {
+          "source": "The longest prompt, in characters. Unset, 5000.",
+          "message": "最長提示長度（字元數）。未設定時為 5000。"
+        },
+        "app.QXNzZW1ibHlBSQ.type.YWN0aW9uOlkzSmxZWFJsTFhadmFXTmxMV0ZuWlc1MExYUnZhMlZ1Ok1vZGVsTGltaXQjYzVmYThiODJhMjA0MTkzMTQ3YTc0Y2Q0NzM2ODg1NGJjNmU4MjA2NGFmNGNjYmM3MDQ5NWYwYjdjNmVhMWY3ZQ.field.bWF4X3Rva2Vucw.display_name": {
+          "source": "Max tokens",
+          "message": "最大權杖數"
+        },
+        "app.QXNzZW1ibHlBSQ.type.YWN0aW9uOlkzSmxZWFJsTFhadmFXTmxMV0ZuWlc1MExYUnZhMlZ1Ok1vZGVsTGltaXQjYzVmYThiODJhMjA0MTkzMTQ3YTc0Y2Q0NzM2ODg1NGJjNmU4MjA2NGFmNGNjYmM3MDQ5NWYwYjdjNmVhMWY3ZQ.field.bWF4X3Rva2Vucw.short_desc": {
+          "source": "The largest 'max_tokens' a request may set",
+          "message": "請求可設定的最大 'max_tokens'"
+        },
+        "app.QXNzZW1ibHlBSQ.type.YWN0aW9uOlkzSmxZWFJsTFhadmFXTmxMV0ZuWlc1MExYUnZhMlZ1Ok1vZGVsTGltaXQjYzVmYThiODJhMjA0MTkzMTQ3YTc0Y2Q0NzM2ODg1NGJjNmU4MjA2NGFmNGNjYmM3MDQ5NWYwYjdjNmVhMWY3ZQ.field.bWF4X3Rva2Vucw.desc": {
+          "source": "The largest `max_tokens` a request may set.",
+          "message": "請求可設定的最大 `max_tokens`。"
+        },
+        "app.QXNzZW1ibHlBSQ.type.YWN0aW9uOlkzSmxZWFJsTFhadmFXTmxMV0ZuWlc1MExYUnZhMlZ1Ok1vZGVsTGltaXQjYzVmYThiODJhMjA0MTkzMTQ3YTc0Y2Q0NzM2ODg1NGJjNmU4MjA2NGFmNGNjYmM3MDQ5NWYwYjdjNmVhMWY3ZQ.field.cnBt.display_name": {
+          "source": "Rpm",
+          "message": "RPM"
+        },
+        "app.QXNzZW1ibHlBSQ.type.YWN0aW9uOlkzSmxZWFJsTFhadmFXTmxMV0ZuWlc1MExYUnZhMlZ1Ok1vZGVsTGltaXQjYzVmYThiODJhMjA0MTkzMTQ3YTc0Y2Q0NzM2ODg1NGJjNmU4MjA2NGFmNGNjYmM3MDQ5NWYwYjdjNmVhMWY3ZQ.field.cnBt.short_desc": {
+          "source": "Requests per minute made with this token",
+          "message": "使用此權杖每分鐘發出的請求數"
+        },
+        "app.QXNzZW1ibHlBSQ.type.YWN0aW9uOlkzSmxZWFJsTFhadmFXTmxMV0ZuWlc1MExYUnZhMlZ1Ok1vZGVsTGltaXQjYzVmYThiODJhMjA0MTkzMTQ3YTc0Y2Q0NzM2ODg1NGJjNmU4MjA2NGFmNGNjYmM3MDQ5NWYwYjdjNmVhMWY3ZQ.field.cnBt.desc": {
+          "source": "Requests per minute made with this token. Unset, the model gets 10.",
+          "message": "使用此權杖每分鐘發出的請求數。未設定時，模型預設為 10。"
+        },
+        "app.QXNzZW1ibHlBSQ.type.YWN0aW9uOlkzSmxZWFJsTFhadmFXTmxMV0ZuWlc1MExYUnZhMlZ1Ok1vZGVsTGltaXQjYzVmYThiODJhMjA0MTkzMTQ3YTc0Y2Q0NzM2ODg1NGJjNmU4MjA2NGFmNGNjYmM3MDQ5NWYwYjdjNmVhMWY3ZQ.field.dHBt.display_name": {
+          "source": "Tpm",
+          "message": "TPM"
+        },
+        "app.QXNzZW1ibHlBSQ.type.YWN0aW9uOlkzSmxZWFJsTFhadmFXTmxMV0ZuWlc1MExYUnZhMlZ1Ok1vZGVsTGltaXQjYzVmYThiODJhMjA0MTkzMTQ3YTc0Y2Q0NzM2ODg1NGJjNmU4MjA2NGFmNGNjYmM3MDQ5NWYwYjdjNmVhMWY3ZQ.field.dHBt.short_desc": {
+          "source": "Tokens per minute made with this token",
+          "message": "使用此權杖每分鐘消耗的權杖數"
+        },
+        "app.QXNzZW1ibHlBSQ.type.YWN0aW9uOlkzSmxZWFJsTFhadmFXTmxMV0ZuWlc1MExYUnZhMlZ1Ok1vZGVsTGltaXQjYzVmYThiODJhMjA0MTkzMTQ3YTc0Y2Q0NzM2ODg1NGJjNmU4MjA2NGFmNGNjYmM3MDQ5NWYwYjdjNmVhMWY3ZQ.field.dHBt.desc": {
+          "source": "Tokens per minute made with this token. Unset, it is derived from `rpm`.",
+          "message": "使用此權杖每分鐘消耗的權杖數。未設定時會由 `rpm` 推算。"
         }
       }
     }

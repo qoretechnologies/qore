@@ -46,8 +46,8 @@ public class KeapCampaignDataType inherits HashDataType {
             "goals": {
                 "type": new ListDataType(new KeapGoalDataType(AutoHashOrNothingType), True),
                 "display_name": "Goals",
-                "short_desc": "The campaign goals",
-                "desc": "A list of goals defined for this campaign",
+                "short_desc": "Not filled: Keap does not give the goals",
+                "desc": "This field is not filled: version 2 of the Keap API does not give the goals",
             },
             "published_status": {
                 "type": BoolOrNothingType,
@@ -70,8 +70,8 @@ public class KeapCampaignDataType inherits HashDataType {
             "last_updated": {
                 "type": DateOrNothingType,
                 "display_name": "Last updated",
-                "short_desc": "When the campaign was last updated",
-                "desc": "The timestamp when the campaign was last updated",
+                "short_desc": "Not filled: Keap does not give this date",
+                "desc": "This field is not filled: version 2 of the Keap API does not give the date of the update",
             },
             "time_zone": {
                 "type": StringOrNothingType,

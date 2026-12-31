@@ -26,7 +26,7 @@
 %requires qore >= 1.0
 
 # requires the SqlUtil module
-%requires SqlUtil >= 3.39
+%requires SqlUtil >= 3.41
 
 # requires the DataProvider module, for the description of a value that is not valid in its encoding
 %requires DataProvider >= 3.14
@@ -42,7 +42,7 @@
 # enable all warnings
 
 module MssqlSqlUtilBase {
-    version = "1.8";
+    version = "1.9";
     desc = "user module for working with MS SQL databases";
     author = "David Nichols <david@qore.org>";
     url = "http://qore.org";
@@ -189,6 +189,10 @@ hash<auto> desc = {
     columns of either; one that references a unique index is described with its referenced columns, and a unique
     index that a foreign constraint references is dropped or recreated after the foreign constraint is dropped in a
     schema alignment.
+
+    @subsection MssqlSqlUtilBasev19 MssqlSqlUtilBase v1.9
+    - an alias of an expression with bound values gives its values in each place where it is used
+      (see @ref sqlutilv3_41 "SqlUtil v3.41"; <a href="https://github.com/qoretechnologies/qore/issues/9798">issue 9798</a>)
 
     @subsection MssqlSqlUtilBasev18 MssqlSqlUtilBase v1.8
     - startsWith, endsWith and contains now match literal text in values and columns
@@ -2829,6 +2833,9 @@ public class MssqlTable inherits SqlUtil::AbstractTable {
                 },
             ),
             COP_TRUNC_DATE: (
+                "column_uses": int sub (auto arg) {
+                    return MssqlTruncDateUses{arg} ?? 1;
+                },
                 "code": string sub(string arg1, auto arg) {
                     if (DataProvider::AbstractDataProvider::isEncodingInvalid(arg) || !MssqlTruncDate.hasKey(arg)) {
                         throw "COP-TRUNC-DATE-ERROR", sprintf("Not allowed format argument: %s: allowed: %n",
@@ -2840,6 +2847,16 @@ public class MssqlTable inherits SqlUtil::AbstractTable {
                     return replace(cmd, "%s", arg1);
                 }
             )
+        );
+
+        #! Number of times each MssqlTruncDate template references its column operand (qore#9798)
+        const MssqlTruncDateUses = (
+            DT_YEAR     : 1,
+            DT_MONTH    : 2,
+            DT_DAY      : 3,
+            DT_HOUR     : 4,
+            DT_MINUTE   : 5,
+            DT_SECOND   : 6,
         );
 
         #! Map @ref SqlUtil::cop_trunc_date() constants to Mssql internal masks
@@ -4728,7 +4745,7 @@ tc.constraint_name, c1.ordinal_position", schema, name);
             throw "UNIMPLEMENTED", "offset not yet implemented";
         }
 
-        doSelectOrderBySqlIntern(info, \sql, coll);
+        doSelectOrderBySqlIntern(\info, \sql, coll);
 
         sql += " offset %v rows";
         info.args += info.query_hash.offset.toInt();

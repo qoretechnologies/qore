@@ -138,6 +138,8 @@ class Row {
         *list<string> limits;
         #! True once the call has the block or the object whose cleanup is tested
         bool entered = False;
+        #! True if the call has a limit of processor time
+        bool cpu_limit = False;
     }
 
     constructor(string name, code<auto(Row)> body) {
@@ -171,7 +173,7 @@ class Row {
     setLimit(string kind) {
         switch (kind) {
             case "wall": sm.setWallTimeLimit(Limit); break;
-            case "cpu": sm.setCPUTimeLimit(Limit); break;
+            case "cpu": sm.setCPUTimeLimit(Limit); cpu_limit = True; break;
             case "memory": sm.setMemoryLimit(4 * 1024 * 1024); break;
             case "interrupt": break;
             default: throw "UNKNOWN", kind;
@@ -335,8 +337,20 @@ class Row {
     }
 
     #! says if the call ended between the two times
-    string took(int from, int to) {
-        return ms >= from && ms < to ? "in time" : sprintf("after %d ms, not in %d - %d ms", ms, from, to);
+    /** A limit of processor time says nothing about how long the call takes on a loaded machine, so such a call has no
+        latest time; its loops have no other end than the limit.
+
+        The latest time of the other calls is at least just before the end of the next cleanup time: a call that wrongly
+        gets one (more) ends after it, and a right one has room on a loaded machine.  A row where a wrong call ends
+        earlier has its own latest time ("exact").
+    */
+    string took(int from, int to, bool exact = False) {
+        if (!exact) {
+            to = max(to, (from < CleanupTime - 500 ? CleanupTime : 2 * CleanupTime) - 100);
+        }
+        return ms >= from && (cpu_limit || ms < to)
+            ? "in time"
+            : sprintf("after %d ms, not in %d - %d ms", ms, from, to);
     }
 }
 
@@ -924,7 +938,7 @@ add("the time of the inner sandbox's limit ends, that of the outer one's does no
     string err = r.call(sub () {
         inner.getProgram().callFunction("call", sub () { on_exit r.waitForLock(); r.exceed("wall"); });
     }, -1);
-    return sprintf("%s; %s; %s", err, r.left(), r.took(CleanupTime, CleanupTime + 2000));
+    return sprintf("%s; %s; %s", err, r.left(), r.took(CleanupTime, CleanupTime + 2900, True));
 });
 
 sub add_started(string form) {
@@ -1157,10 +1171,12 @@ foreach string kind in ("wall", "cpu", "interrupt") {
         }, Held);
     }
     add_work(kind, "a destructor that waits for a thread of the host", code sub (Row r) {
-        # the call has the only reference
-        r.getQueue().push(new ThreadOwner(r, 300));
+        # the call has the only reference; if its limit runs out before it takes the object, the object goes with this
+        # queue: in the queue of the row it would never go, as its thread holds the row
+        Queue owner();
+        owner.push(new ThreadOwner(r, 300));
         return sub () {
-            ThreadOwner o = r.getQueue().get();
+            ThreadOwner o = owner.get();
             r.exceed(kind);
         };
     });

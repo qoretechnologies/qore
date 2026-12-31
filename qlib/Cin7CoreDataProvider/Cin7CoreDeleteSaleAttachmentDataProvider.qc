@@ -76,7 +76,7 @@ public class Cin7CoreDeleteSaleAttachmentDataProvider inherits Cin7CoreDataProvi
 
         @debug(log(LoggerLevel::DEBUG, "doRequestImpl: deleting attachment %y from sale %y",
             req.AttachmentID, req.SaleID));
-        doDelete("/SaleAttachment", {"SaleID": req.SaleID, "AttachmentID": req.AttachmentID});
+        doDelete("/sale/attachment", {"ID": req.AttachmentID});
         @debug(log(LoggerLevel::DEBUG, "doRequestImpl: deleted attachment"));
         return {"success": True, "SaleID": req.SaleID, "AttachmentID": req.AttachmentID};
     }

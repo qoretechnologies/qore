@@ -26,7 +26,7 @@
 public namespace Cin7CoreDataProvider {
 
 #! Cin7Core sale fulfilments collection data provider
-public class Cin7CoreFindSaleFulfilmentDataProvider inherits Cin7CoreDataProviderBase {
+public class Cin7CoreFindSaleFulfilmentDataProvider inherits Cin7CoreSalePartsDataProviderBase {
     public {
         #! Provider info
         const ProviderInfo = <DataProviderInfo>{
@@ -45,18 +45,12 @@ public class Cin7CoreFindSaleFulfilmentDataProvider inherits Cin7CoreDataProvide
 
         #! Search options
         const SearchOptions = {
-            "SaleID": <DataProviderOptionInfo>{
-                "display_name": "Sale ID",
-                "short_desc": "Filter by sale ID",
-                "type": AbstractDataProviderType::get(StringOrNothingType),
-                "desc": "Return fulfilments for a specific sale",
-                "preselected": True,
-            },
+            "SaleID": SaleIdOption,
             "TaskID": <DataProviderOptionInfo>{
                 "display_name": "Task ID",
                 "short_desc": "Filter by task ID",
                 "type": AbstractDataProviderType::get(StringOrNothingType),
-                "desc": "Return a specific fulfilment task",
+                "desc": "Return a specific fulfilment task; needs the sale ID",
                 "preselected": True,
             },
             "Status": <DataProviderOptionInfo>{
@@ -65,29 +59,31 @@ public class Cin7CoreFindSaleFulfilmentDataProvider inherits Cin7CoreDataProvide
                 "type": AbstractDataProviderType::get(StringOrNothingType),
                 "desc": "Filter fulfilments by status",
                 "allowed_values": (
-                    <AllowedValueInfo>{"value": "Draft", "desc": "Draft fulfilment"},
-                    <AllowedValueInfo>{"value": "Authorized", "desc": "Authorized fulfilment"},
-                    <AllowedValueInfo>{"value": "Void", "desc": "Voided fulfilment"},
+                    <AllowedValueInfo>{
+                        "value": "NOT FULFILLED",
+                        "display_name": "Not fulfilled",
+                        "desc": "Nothing has been shipped yet",
+                    },
+                    <AllowedValueInfo>{
+                        "value": "PARTIALLY FULFILLED",
+                        "display_name": "Partially fulfilled",
+                        "desc": "Partially shipped",
+                    },
+                    <AllowedValueInfo>{
+                        "value": "FULFILLED",
+                        "display_name": "Fulfilled",
+                        "desc": "Completely shipped",
+                    },
+                    <AllowedValueInfo>{
+                        "value": "VOIDED",
+                        "display_name": "Voided",
+                        "desc": "Voided fulfilment",
+                    },
                 ),
             },
-            "ModifiedSince": <DataProviderOptionInfo>{
-                "display_name": "Modified since",
-                "short_desc": "Filter by modification date",
-                "type": AbstractDataProviderType::get(DateOrNothingType),
-                "desc": "Return fulfilments modified after this date/time",
-            },
-            "Page": <DataProviderOptionInfo>{
-                "display_name": "Page",
-                "short_desc": "Page number",
-                "type": AbstractDataProviderType::get(IntOrNothingType),
-                "desc": "Page number for pagination (starting at 1)",
-            },
-            "Limit": <DataProviderOptionInfo>{
-                "display_name": "Limit",
-                "short_desc": "Results per page",
-                "type": AbstractDataProviderType::get(IntOrNothingType),
-                "desc": "Number of results per page (default 100, max 1000)",
-            },
+            "ModifiedSince": ModifiedSinceOption,
+            "Page": PageOption,
+            "Limit": LimitOption,
         };
     }
 
@@ -97,15 +93,15 @@ public class Cin7CoreFindSaleFulfilmentDataProvider inherits Cin7CoreDataProvide
     }
 
     #! Creates the object with a REST client
-    constructor(Cin7CoreRestClient::Cin7CoreRestClientIo rest) : Cin7CoreDataProviderBase(rest) {
+    constructor(Cin7CoreRestClient::Cin7CoreRestClientIo rest) : Cin7CoreSalePartsDataProviderBase(rest) {
     }
 
     #! Creates the object with a connection
-    constructor(Cin7CoreRestClient::Cin7CoreRestConnection conn) : Cin7CoreDataProviderBase(conn) {
+    constructor(Cin7CoreRestClient::Cin7CoreRestConnection conn) : Cin7CoreSalePartsDataProviderBase(conn) {
     }
 
     #! Creates the object with options
-    constructor(*hash<auto> options) : Cin7CoreDataProviderBase(options) {
+    constructor(*hash<auto> options) : Cin7CoreSalePartsDataProviderBase(options) {
     }
 
     #! Returns the provider name
@@ -123,42 +119,37 @@ public class Cin7CoreFindSaleFulfilmentDataProvider inherits Cin7CoreDataProvide
         return recordType.getFields();
     }
 
+    #! Returns @ref True if a sale of the list has fulfilments
+    private bool hasParts(hash<auto> sale) {
+        return !inlist(sale.FulFilmentStatus, (NOTHING, "NOT AVAILABLE"));
+    }
+
+    #! Reads the fulfilments of a sale
+    private list<hash<auto>> getParts(hash<auto> sale) {
+        code get = hash<auto> sub (hash<auto> fulfilment) {
+            return getFulfilment(fulfilment, sale.SaleID, sale.OrderNumber, getShipment(fulfilment));
+        };
+        return (map get($1), doGet("/sale/fulfilment", {"SaleID": sale.SaleID}).Fulfilments) ?? ();
+    }
+
     #! Searches for sale fulfilments
     private AbstractDataProviderRecordIterator<hash<auto>> searchRecordsImpl(*hash<auto> where_cond,
             *hash<auto> search_options) {
-        hash<auto> params;
+        if (!search_options.SaleID.val()) {
+            checkFilters(search_options, "TaskID", "without a sale ID");
+        }
+        return Cin7CoreSalePartsDataProviderBase::searchRecordsImpl(where_cond, search_options);
+    }
 
-        # Build query parameters from search options
-        if (search_options.SaleID) {
-            params.SaleID = search_options.SaleID;
+    #! Returns the fulfilments that the search asks for
+    private *list<hash<auto>> filterParts(list<hash<auto>> parts, *hash<auto> search_options) {
+        if (search_options.TaskID.val()) {
+            parts = select parts, $1.TaskID == search_options.TaskID;
         }
-        if (search_options.TaskID) {
-            params.TaskID = search_options.TaskID;
+        if (search_options.Status.val()) {
+            parts = select parts, $1.Status == getStatus(search_options.Status);
         }
-        if (search_options.Status) {
-            params.Status = search_options.Status;
-        }
-        if (search_options.ModifiedSince) {
-            params.ModifiedSince = search_options.ModifiedSince;
-        }
-        if (search_options.Page) {
-            params.Page = search_options.Page;
-        } else {
-            params.Page = 1;
-        }
-        if (search_options.Limit) {
-            params.Limit = search_options.Limit;
-        } else {
-            params.Limit = DefaultPageSize;
-        }
-
-        @debug(log(LoggerLevel::DEBUG, "searchRecordsImpl: params=%y", http_mask_value(params)));
-
-        hash<auto> response = doGet("/SaleFulfilment", params);
-        list<hash<auto>> records = response.FulfilmentList ?? ();
-
-        return new DefaultRecordIterator<hash<auto>>(new ListHashIterator(records), where_cond, search_options,
-            recordType.getFields());
+        return parts;
     }
 
     #! Returns static provider info

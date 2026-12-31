@@ -2,6 +2,7 @@
 # -*- mode: qore; indent-tabs-mode: nil -*-
 # test-exec-mode: children - its checks run in qcc and in C++ hosts that link modules compiled with qcc
 # test-platform: macos - a .qo module statically linked into a C++ host by the system linker, its linked metadata
+# test-parallel: serial - qcc built with ThreadSanitizer needs up to 3.7 GB: two such tests never run beside each other
 
 # Copyright 2026 Qore Technologies, s.r.o.
 

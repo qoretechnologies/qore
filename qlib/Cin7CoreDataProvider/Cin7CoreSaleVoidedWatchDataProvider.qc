@@ -62,23 +62,23 @@ public class Cin7CoreSaleVoidedWatchDataProvider inherits Cin7CoreWatchDataProvi
         return "Triggers when a sale is voided";
     }
 
-    #! Poll for voided sales
-    list<hash<auto>> pollOnceImpl() {
-        hash<auto> params = {
-            "ModifiedSince": since,
-            "Status": "Voided",
-            "Page": 1,
-            "Limit": MaxPageSize,
+    #! Returns the request for the list
+    private hash<auto> getListRequest() {
+        return {
+            "path": "/saleList",
+            "params": {"UpdatedSince": since, "Status": "VOIDED"},
+            "list": "SaleList",
         };
-
-        @debug(log(LoggerLevel::DEBUG, "pollOnce: polling for voided sales since %y", since));
-        hash<auto> response = doGet("/SaleList", params);
-        return response.SaleList ?? ();
     }
 
     #! Get the unique ID from a sale record
     string getRecordId(hash<auto> record) {
-        return record.ID ?? record.SaleID ?? "";
+        return record.SaleID ?? "";
+    }
+
+    #! Returns the data of the event for a sale of the list
+    private hash<auto> getEventRecord(hash<auto> record) {
+        return getSaleFromList(record);
     }
 
     #! Get the event name
@@ -101,17 +101,20 @@ public class Cin7CoreSaleVoidedWatchDataProvider inherits Cin7CoreWatchDataProvi
         return {
             "ID": "12345678-1234-1234-1234-123456789012",
             "SaleOrderNumber": "SO-00001",
-            "Status": "Voided",
-            "Customer": "Acme Corporation",
+            "Status": "VOIDED",
+            "CombinedPickingStatus": "VOIDED",
+            "CombinedPackingStatus": "VOIDED",
+            "CombinedShippingStatus": "VOIDED",
+            "CombinedPaymentStatus": "VOIDED",
+            "CombinedInvoiceStatus": "VOIDED",
             "CustomerID": "abcdef12-3456-7890-abcd-ef1234567890",
-            "SaleOrderDate": "2026-01-10",
-            "ShipBy": "2026-01-20",
-            "Location": "Main Warehouse",
+            "CustomerName": "Acme Corporation",
+            "Customer": "Acme Corporation",
+            "SaleOrderDate": "2026-01-10T00:00:00",
+            "ShipBy": "2026-01-20T00:00:00",
             "Currency": "USD",
-            "Total": 1500.00,
-            "TotalPaid": 0.00,
-            "Comments": "Order cancelled by customer",
-            "LastModifiedOn": "2026-01-15T16:45:00Z",
+            "Paid": 0.00,
+            "LastModifiedOn": "2026-01-15T16:45:00",
         };
     }
 }

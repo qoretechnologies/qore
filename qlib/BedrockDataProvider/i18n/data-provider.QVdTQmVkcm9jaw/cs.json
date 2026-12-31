@@ -19022,6 +19022,18 @@
         "app.QVdTQmVkcm9jaw.action.aW52b2tlLW1vZGVs.option.cHJvamVjdElkZW50aWZpZXI.desc": {
           "source": "The ID or Amazon Resource Name (ARN) of the project to use for this invocation. The project must be active and belong to your AWS account and the AWS Region to which you send the request. Specify `default` or omit this field to use the default project for your account.\n\nFor a non-default project, the inference target must resolve to a foundation model or system-defined inference profile. Application inference profiles don't support non-default projects.",
           "message": "ID nebo název prostředku Amazon (ARN) projektu pro toto volání. Projekt musí být aktivní a patřit vašemu účtu AWS v cílovém regionu AWS. Pro výchozí projekt účtu zadejte `default` nebo pole vynechte.\n\nU jiného projektu musí být cílem inference základní model nebo systémový profil inference. Aplikační profily podporují jen výchozí projekt."
+        },
+        "app.QVdTQmVkcm9jaw.action.Y29udmVyc2U.option.cHJvbXB0VmFyaWFibGVz.field.dGV4dA.desc": {
+          "source": "The text value that the variable maps to.",
+          "message": "Textová hodnota, na kterou se proměnná mapuje."
+        },
+        "app.QVdTQmVkcm9jaw.action.Y29udmVyc2U.option.cHJvbXB0VmFyaWFibGVz.field.dGV4dA.display_name": {
+          "source": "Text",
+          "message": "Text"
+        },
+        "app.QVdTQmVkcm9jaw.action.Y29udmVyc2U.option.cHJvbXB0VmFyaWFibGVz.field.dGV4dA.short_desc": {
+          "source": "The text value that the variable maps to",
+          "message": "Textová hodnota, na kterou se proměnná mapuje"
         }
       }
     }

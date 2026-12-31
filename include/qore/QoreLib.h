@@ -344,12 +344,18 @@ struct QoreFormatBounds {
 
     //! the maximum number of elements expanded in any single container; 0 means unlimited
     size_t max_elements = 128;
+
+    //! if true, a container referenced more than once is expanded each time, without anchors and aliases
+    /** the output is then the same as that of the standard formatting functions as long as no bound is reached;
+        \a max_bytes should be set, as it is what bounds the cost of formatting a densely-shared value
+    */
+    bool expand_shared = false;
 };
 
 //! formats a value in the format given by the format offset, subject to the bounds given
 /** containers referenced more than once (including recursive references) are expanded only once and are rendered
     with a YAML anchor (ex: \c "&1 {...}"); further references to the same container are rendered as YAML aliases
-    (ex: \c "*1")
+    (ex: \c "*1"), unless \a expand_shared is set in the bounds
 
     @param val the value to format
     @param foff the format offset; one of \c FMT_NONE, \c FMT_NORMAL, \c FMT_YAML_SHORT, or \c FMT_YAML_LONG, or

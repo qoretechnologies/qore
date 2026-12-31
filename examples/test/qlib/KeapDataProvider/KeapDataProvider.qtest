@@ -112,6 +112,506 @@ class FakeKeapHandler inherits AbstractHttpRequestHandler {
     }
 }
 
+#! A local Keap API server that knows only the names that the documentation of version 2 has
+class KeapVersion2Handler inherits AbstractHttpRequestHandler {
+    public {
+        #! the records of the lists
+        hash<auto> data = {};
+        #! the requests received, decoded
+        list<string> requests = ();
+        #! if @ref False, a filter is accepted, but has no effect
+        bool use_filters = True;
+        #! called after a request was answered
+        *code after_request;
+        #! the address of the server
+        string url;
+        #! the bodies of the requests that write
+        list<hash<auto>> bodies = ();
+
+        #! The documented names of the lists: the fields that can be requested, the filters, and the orders
+        const Lists = {
+            "contacts": {
+                "fields": (
+                    "id", "links", "addresses", "company", "origin", "prefix", "suffix", "website", "groups",
+                    "update_time", "create_time", "score_value", "tag_ids", "anniversary_date", "birth_date",
+                    "contact_type", "custom_fields", "email_addresses", "family_name", "fax_numbers", "given_name",
+                    "job_title", "leadsource_id", "middle_name", "owner_id", "phone_numbers", "preferred_locale",
+                    "preferred_name", "referral_code", "social_accounts", "source_type", "spouse_name", "time_zone",
+                    "utm_parameters", "account_id", "assistant_name", "assistant_phone", "billing_information",
+                    "created_by", "last_updated_by", "notes",
+                ),
+                "filter": (
+                    "email", "given_name", "family_name", "middle_name", "company_id", "contact_ids", "ids",
+                    "start_update_time", "end_update_time", "phone_number", "phone_fields", "billing_address_line1",
+                    "billing_address_locality", "billing_address_region", "billing_address_postal_code",
+                    "billing_address_country_code", "shipping_address_line1", "shipping_address_locality",
+                    "shipping_address_region", "shipping_address_postal_code", "shipping_address_country_code",
+                    "other_address_line1", "other_address_locality", "other_address_region",
+                    "other_address_postal_code", "other_address_country_code", "city", "state", "website",
+                    "lead_source_name", "contact_id",
+                ),
+                "order_by": ("id", "create_time", "email", "update_time"),
+            },
+            "companies": {
+                "fields": (
+                    "id", "address", "notes", "website", "suffix", "title", "groups", "company_name", "custom_fields",
+                    "email_address", "fax_number", "phone_number", "update_time", "create_time", "anniversary_date",
+                    "assistant_name", "assistant_phone", "billing_information", "birth_date", "contact_type",
+                    "first_name", "job_title", "last_name", "middle_name", "preferred_name", "owner_id",
+                    "referral_code", "spouse_name", "account_id", "created_by", "last_updated_by",
+                ),
+                "filter": (
+                    "company_name", "name", "email", "city", "state", "since_time", "until_time", "company_id",
+                ),
+                "order_by": ("id", "create_time", "name", "email"),
+            },
+            "orders": {
+                "filter": (
+                    "id", "ids", "product_id", "contact_id", "invoice_id", "invoice_xid", "paid", "created_since_time",
+                    "created_until_time", "modified_since_time", "modified_until_time", "title", "order_type",
+                    "shipping_locality", "shipping_region_code", "shipping_postal_code", "shipping_country_code",
+                ),
+                "order_by": ("id", "order_time", "modification_time"),
+            },
+            "tasks": {
+                "filter": (
+                    "contact_id", "has_due_date", "is_completed", "user_id", "opportunity_id", "task_ids", "priority",
+                    "since_time", "until_time", "id", "title",
+                ),
+                "order_by": ("id", "create_time", "due_time", "update_time"),
+            },
+            "notes": {
+                "filter": (
+                    "id", "ids", "title", "contact_id", "assigned_to_user_id", "since_time", "until_time",
+                ),
+                "order_by": ("id", "create_time", "update_time"),
+            },
+            "opportunities": {
+                "filter": (
+                    "stage_id", "user_id", "contact_id", "opportunity_title", "lead_source_name", "affiliate_id",
+                    "opportunity_id", "ids", "contact_phone", "contact_city", "contact_state", "projected_revenue_high",
+                    "projected_revenue_low",
+                ),
+                "order_by": (
+                    "next_action_time", "contact_name", "opportunity_title", "created_time", "update_time",
+                ),
+            },
+            "tags": {
+                "filter": (
+                    "name", "description", "category_id", "tag_ids", "since_create_time", "until_create_time",
+                    "since_update_time", "until_update_time",
+                ),
+                "order_by": ("name", "create_time", "update_time"),
+            },
+            "campaigns": {
+                "filter": ("name",),
+                "order_by": (
+                    "name", "publisheddate", "id", "completedContactCount", "activeContacts", "datecreated",
+                    "lastupdated",
+                ),
+            },
+            "products": {
+                "filter": ("name", "sku", "description", "short_description", "product_id", "product_ids"),
+                "order_by": ("name", "sku", "last_updated_time"),
+            },
+            "files": {
+                "filter": (
+                    "is_public", "contact_id", "user_id", "category", "file_box_type", "file_name", "created_time",
+                    "updated_time",
+                ),
+                "order_by": ("file_name", "updated_time"),
+            },
+            "emails": {
+                "filter": ("contact_id", "email", "start_created_time", "end_created_time"),
+                "order_by": ("created_time",),
+            },
+            "affiliates": {
+                "filter": ("id", "name", "contact_id", "referral_contact_id", "status", "code", "Custom"),
+                "order_by": ("id", "date_created", "name", "status", "code"),
+            },
+            "users": {
+                "filter": ("email", "given_name", "include_inactive", "include_partners", "user_ids"),
+                "order_by": ("create_time", "email", "name"),
+            },
+        };
+
+        #! The documented fields of the requests that write, and the ones of them that are required
+        const Writes = {
+            "POST contacts:merge": {
+                "fields": ("contact_id", "duplicate_contact_id"),
+                "required": ("contact_id", "duplicate_contact_id"),
+            },
+            "PATCH contacts/*": {
+                "fields": ("given_name", "email_addresses", "phone_numbers"),
+            },
+            "POST contacts/*/notes": {
+                "fields": ("title", "text", "type", "user_id", "is_pinned", "custom_fields"),
+                "required": ("user_id",),
+                "one_of": ("title", "type"),
+            },
+            "PATCH contacts/*/notes/*": {
+                "fields": ("title", "text", "type", "user_id", "is_pinned", "custom_fields", "contact_id"),
+                "required": ("user_id",),
+                "one_of": ("title", "type"),
+            },
+            "POST tags": {
+                "fields": ("name", "description", "category"),
+            },
+            "POST tags/*/contacts:applyTags": {
+                "fields": ("contact_ids",),
+                "required": ("contact_ids",),
+            },
+            "POST tags/*/contacts:removeTags": {
+                "fields": ("contact_ids",),
+                "required": ("contact_ids",),
+            },
+            "POST orders": {
+                "fields": ("contact_id", "order_title", "order_items", "order_time", "order_type", "promo_codes"),
+                "required": ("contact_id", "order_title", "order_time", "order_type"),
+            },
+            "POST opportunities": {
+                "fields": ("opportunity_title", "contact_id", "stage_id", "opportunity_notes"),
+                "required": ("opportunity_title", "contact_id", "stage_id"),
+            },
+        };
+
+        #! The fields that a filter compares; a filter that is not here has no effect
+        const FilterFields = {
+            "contacts": {"email": "email_addresses.email", "given_name": "given_name", "family_name": "family_name",
+                "ids": "id", "start_update_time": "update_time"},
+            "companies": {"company_name": "company_name"},
+            "orders": {"contact_id": "contact.id", "created_since_time": "creation_time"},
+            "tasks": {"contact_id": "contact_id", "is_completed": "completed", "user_id": "assigned_to_user_id"},
+            "opportunities": {"contact_id": "contact.id", "stage_id": "stage.id"},
+            "tags": {"name": "name", "category_id": "category.id"},
+            "files": {"contact_id": "contact_id", "is_public": "is_public"},
+            "emails": {"contact_id": "contact_id", "email": "sent_to_address"},
+            "users": {"email": "email_addresses.email"},
+            "applied": {"tag_ids": "tag_id", "since_applied_time": "applied_at"},
+        };
+    }
+
+    hash<HttpResponseInfo> handleRequest(hash<auto> cx, hash<auto> hdr, *data body) {
+        if (TestConnectionCount::foreignTcpRequest(cx)) {
+            return <HttpResponseInfo>{"code": 404};
+        }
+        on_exit if (after_request) {
+            after_request();
+        }
+        list<string> parts = hdr.path.split("?");
+        string path = parts[0];
+        path =~ s/^\/?crm\/rest\/v2\///;
+        hash<auto> params = {};
+        foreach string part in ((parts[1] ?? "").split("&")) {
+            if (part.val()) {
+                int i = part.find("=");
+                params{part.substr(0, i)} = decode_url(part.substr(i + 1));
+            }
+        }
+        push requests, path + (params ? "?" + (map $1.key + "=" + $1.value, params.pairIterator()).join("&") : "");
+        list<string> names = path.split("/");
+        if (hdr.method == "POST" && path == "files") {
+            return upload(hdr, body);
+        }
+        if (hdr.method != "GET") {
+            return write(hdr.method, path, parse_json(body.toString()));
+        }
+        if (path == "oauth/connect/userinfo") {
+            return data.own_user
+                ? KeapVersion2Handler::reply(data.own_user)
+                : KeapVersion2Handler::refuse(path, 403);
+        }
+        if (names.size() == 4 && names[2] == "notes") {
+            *hash<auto> note = (select (data.notes ?? ()), $1.id == names[3])[0];
+            return note ? KeapVersion2Handler::reply(note) : KeapVersion2Handler::refuse(path, 404);
+        }
+        if (path == "tags/-/contacts") {
+            return !(params.filter =~ /(^|;)tag_ids==[^;]/)
+                || params.filter.split(";")[0].split(",").size() > 100
+                ? KeapVersion2Handler::refuse("tag_ids")
+                : getPage("contacts", filter("applied", data.applied ?? (), params.filter), params);
+        }
+        if (path == "opportunities/stages") {
+            return getPage("stages", data.stages ?? (), params);
+        }
+        hash<auto> lists = data;
+        if (names.size() == 3 && names[0] == "contacts" && names[2] == "notes") {
+            lists.notes = select (data.notes ?? ()), $1.contact_id == names[1];
+            names = ("notes",);
+        }
+        *hash<auto> known = Lists{names[0]};
+        if (!known || names.size() > 2) {
+            return KeapVersion2Handler::refuse(path, 404);
+        }
+        list<string> allowed = (names[1] ? () : ("filter", "order_by", "page_size", "page_token"))
+            + (known.fields ? ("fields",) : ());
+        if (*string wrong = (select keys params, !inlist($1, allowed))[0]) {
+            return KeapVersion2Handler::refuse(wrong);
+        }
+        if (*string wrong = (select (params.fields ?? "").split(","), $1.val() && !inlist($1, known.fields))[0]) {
+            return KeapVersion2Handler::refuse(wrong);
+        }
+        if (*string wrong = (select (params.filter ?? "").split(";"), $1.val()
+                && !($1 =~ /^\w+==./ && inlist($1.split("==")[0], known.filter)))[0]) {
+            return KeapVersion2Handler::refuse(wrong);
+        }
+        list<string> order = (params.order_by ?? known.order_by[0] + " asc").split(" ");
+        if (!inlist(order[0], known.order_by) || !inlist(order[1], ("asc", "desc")) || order.size() > 2) {
+            return KeapVersion2Handler::refuse(params.order_by);
+        }
+        list<auto> records = map KeapVersion2Handler::selected(names[0], $1, params.fields, names.size() == 2),
+            lists{names[0]} ?? ();
+        if (names[1]) {
+            *hash<auto> record = (select records, $1.id == names[1])[0];
+            return record ? KeapVersion2Handler::reply(record) : KeapVersion2Handler::refuse(path, 404);
+        }
+        records = filter(names[0], records, params.filter);
+        if (params.order_by && order[0] != "id") {
+            records = sort(records, int sub (auto l, auto r) { return l{order[0]} <=> r{order[0]}; });
+        }
+        return getPage(names[0], order[1] == "desc" ? reverse(records) : records, params);
+    }
+
+    #! Checks the parts of an upload
+    private hash<HttpResponseInfo> upload(hash<auto> hdr, *data body) {
+        if (hdr."content-type" !~ /^multipart\/form-data;/) {
+            return KeapVersion2Handler::refuse("content type " + hdr."content-type", 415);
+        }
+        list<hash<FormDataMessageInfo>> found
+            = Mime::MultiPartFormDataMessage::parseMessageParts(hdr."content-type", body);
+        hash<auto> parts = map {$1.name: $1}, found;
+        list<string> known = ("file", "file_name", "file_association", "contact_id", "is_public");
+        if (*string wrong = (select keys parts, !inlist($1, known))[0]) {
+            return KeapVersion2Handler::refuse(wrong);
+        }
+        if (*string missing = (select known[0..2] + (parts.file_association.body.toString() == "CONTACT"
+                ? ("contact_id",)
+                : ()), !parts{$1}.body.val())[0]) {
+            return KeapVersion2Handler::refuse("without " + missing);
+        }
+        push bodies, map {$1.key: $1.key == "file" ? $1.value : $1.value.body.toString()}, parts.pairIterator();
+        return KeapVersion2Handler::reply({
+            "id": "42", "file_name": parts.file_name.body.toString(), "created_time": "2026-04-01T10:00:00.000Z",
+        }, 201);
+    }
+
+    #! Checks a request that writes; the answer has the fields of the request
+    private hash<HttpResponseInfo> write(string method, string path, hash<auto> body) {
+        *hash<auto> known = Writes{method + " " + regex_subst(path, "/[0-9]+", "/*", RE_Global)};
+        if (!known) {
+            return KeapVersion2Handler::refuse(method + " " + path, 404);
+        }
+        if (*string wrong = (select keys body, !inlist($1, known.fields))[0]) {
+            return KeapVersion2Handler::refuse(wrong);
+        }
+        if (*string missing = (select (known.required ?? ()), !body{$1}.val())[0]) {
+            return KeapVersion2Handler::refuse("without " + missing);
+        }
+        if (known.one_of && !(select known.one_of, body{$1}.val())) {
+            return KeapVersion2Handler::refuse("without " + known.one_of.join(" and "));
+        }
+        push bodies, body;
+        if (method == "PATCH" && path =~ /^contacts\/[0-9]+$/) {
+            # a list replaces the one that the contact has
+            data.contacts = map $1.id == path.split("/")[1] ? $1 + body : $1, data.contacts;
+        }
+        return KeapVersion2Handler::reply({"id": "42"} + body, method == "POST" ? 201 : 200);
+    }
+
+    #! Leaves out the fields that the documentation says are left out if they are not requested
+    private static hash<auto> selected(string list_name, hash<auto> record, *string fields, bool single) {
+        list<string> optional = {
+            "contacts": ("job_title", "custom_fields", "leadsource_id"),
+            "companies": ("notes", "fax_number", "address", "email_address", "phone_number", "custom_fields")
+                + (single ? () : ("create_time", "update_time")),
+        }{list_name} ?? ();
+        return record - (select optional, !inlist($1, (fields ?? "").split(",")));
+    }
+
+    #! Returns the records that a filter finds
+    private list<auto> filter(string list_name, list<auto> records, *string filter) {
+        foreach string one in ((use_filters ? filter ?? "" : "").split(";")) {
+            list<string> words = one.split("==");
+            *string field = FilterFields{list_name}{words[0] ?? ""};
+            if (field) {
+                records = select records, KeapVersion2Handler::finds($1, field.split("."), words[0], words[1]);
+            }
+        }
+        return records;
+    }
+
+    private static bool finds(hash<auto> record, list<string> field, string name, string value) {
+        auto found = record{field[0]};
+        if (found.typeCode() == NT_LIST) {
+            found = found[0];
+        }
+        if (field[1]) {
+            found = found{field[1]};
+        }
+        if (name =~ /_time$/) {
+            return date(found) >= date(value);
+        }
+        if (found.typeCode() == NT_BOOLEAN) {
+            return found == (value == "true");
+        }
+        if (value =~ /\*$/) {
+            return string(found).lwr().equalPartial(value.substr(0, -1).lwr());
+        }
+        return inlist(string(found).lwr(), value.lwr().split(","));
+    }
+
+    private static hash<HttpResponseInfo> getPage(string name, list<auto> records, hash<auto> params) {
+        int first = (params.page_token ?? "0").toInt();
+        int size = (params.page_size ?? "100").toInt();
+        hash<auto> rv = {};
+        rv{name} = records[first..first + size - 1] ?? ();
+        if (first + size < records.size()) {
+            rv.next_page_token = string(first + size);
+        }
+        return KeapVersion2Handler::reply(rv);
+    }
+
+    private static hash<HttpResponseInfo> refuse(string name, int code = 400) {
+        return KeapVersion2Handler::reply({"message": "not in the documentation: " + name}, code);
+    }
+
+    private static hash<HttpResponseInfo> reply(hash<auto> answer, int code = 200) {
+        return <HttpResponseInfo>{
+            "code": code,
+            "hdr": {"Content-Type": MimeTypeJson},
+            "body": make_json(answer),
+        };
+    }
+}
+
+#! Records as version 2 of the Keap API gives them; the values are invented
+class KeapVersion2Records {
+    public {
+        #! A record of each kind with the fields of version 2
+        const Records = {
+            "contacts": {
+                "id": "101", "given_name": "a given name", "family_name": "a family name",
+                "middle_name": "a middle name", "preferred_name": "a preferred name", "prefix": "a prefix",
+                "suffix": "a suffix", "email_addresses": (
+                    {"email": "email@example.com", "field": "EMAIL1", "opt_in_reason": "a opt in reason"},
+                ),
+                "phone_numbers": (
+                    {"extension": "a extension", "number": "+14805550100", "type": "Call", "field": "PHONE1"},
+                ),
+                "addresses": (
+                    {
+                        "line1": "a line1", "line2": "a line2", "locality": "a locality", "region": "a region",
+                        "field": "BILLING", "country_code": "US", "zip_code": "a zip code",
+                    },
+                ),
+                "company": {"id": "105", "company_name": "a company name"}, "website": "a website",
+                "birth_date": "2026-04-01T10:47:00.000Z", "anniversary_date": "2026-04-01T10:47:00.000Z",
+                "spouse_name": "a spouse name", "time_zone": "a time zone", "tag_ids": ("107",), "owner_id": "110",
+                "source_type": "API", "job_title": "a job title", "custom_fields": ({"id": "108", "content": {}},),
+                "leadsource_id": "109", "create_time": "2026-04-01T10:46:00.000Z",
+                "update_time": "2026-04-01T10:46:00.000Z", "score_value": "a score value",
+            },
+            "companies": {
+                "id": "116", "company_name": "a company name", "website": "a website",
+                "email_address": {"email": "email@example.com", "field": "EMAIL1"}, "phone_number": {
+                    "extension": "a extension", "number": "+14805550100", "type": "Call", "field": "PHONE1",
+                },
+                "address": {
+                    "line1": "a line1", "line2": "a line2", "locality": "a locality", "region": "a region",
+                    "field": "BILLING", "country_code": "US", "zip_code": "a zip code",
+                },
+                "notes": "a notes", "create_time": "2026-04-01T10:58:00.000Z",
+                "update_time": "2026-04-01T10:58:00.000Z", "contact_type": "a contact type",
+            },
+            "opportunities": {
+                "id": "123", "opportunity_title": "a opportunity title", "contact": {
+                    "id": "124", "email": "email@example.com", "city": "a city", "state": "a state",
+                    "first_name": "a first name", "last_name": "a last name", "company_name": "a company name",
+                    "job_title": "a job title", "phone_number": "+14805550100",
+                },
+                "stage": {
+                    "id": "125", "name": "a name",
+                    "details": {"probability": 126, "stage_order": 127, "target_num_days": 128},
+                },
+                "opportunity_notes": "a opportunity notes", "next_action_notes": "a next action notes",
+                "next_action_time": "2026-04-01T10:12:00.000Z", "estimated_close_time": "2026-04-01T10:12:00.000Z",
+                "projected_revenue_low": 12.5, "projected_revenue_high": 12.5,
+                "created_time": "2026-04-01T10:13:00.000Z", "last_updated_time": "2026-04-01T10:13:00.000Z",
+                "include_in_forecast": True,
+            },
+            "orders": {
+                "id": "138", "title": "a title", "status": "PAID",
+                "total": {"amount": 4999, "currency_code": "USD", "formatted_amount": "$49.99"}, "contact": {
+                    "id": "140", "email": "email@example.com", "given_name": "a given name",
+                    "family_name": "a family name",
+                },
+                "order_items": (
+                    {
+                        "id": "147", "name": "a name", "description": "a description", "notes": "a notes",
+                        "quantity": 148, "product": {"id": "151", "name": "a name", "sku": "a sku"},
+                        "item_type": "PRODUCT", "cost_per_unit": {
+                            "amount": 4999, "currency_code": "USD", "formatted_amount": "a formatted amount",
+                        },
+                        "price_per_unit": {
+                            "amount": 4999, "currency_code": "USD", "formatted_amount": "a formatted amount",
+                        },
+                    },
+                ),
+                "shipping_information": {
+                    "id": "145", "address": {
+                        "line1": "a line1", "line2": "a line2", "locality": "a locality", "region": "a region",
+                        "field": "BILLING", "country_code": "US", "zip_code": "a zip code",
+                    },
+                    "company": "a company", "given_name": "a given name", "family_name": "a family name",
+                    "phone_number": "+14805550100",
+                },
+                "creation_time": "2026-04-01T10:20:00.000Z", "modification_time": "2026-04-01T10:20:00.000Z",
+                "order_time": "2026-04-01T10:20:00.000Z", "invoice_number": "a invoice number",
+            },
+            "tags": {
+                "id": "171", "name": "a name", "description": "a description", "category": {"id": "172"},
+                "create_time": "2026-04-01T10:52:00.000Z", "update_time": "2026-04-01T10:52:00.000Z",
+            },
+            "notes": {
+                "id": "173", "text": "a text", "title": "a title", "type": "Call", "contact_id": "174",
+                "assigned_to_user": {
+                    "id": "175", "given_name": "a given name", "family_name": "a family name",
+                    "email_address": "email-address@example.com",
+                },
+                "create_time": "2026-04-01T10:55:00.000Z", "update_time": "2026-04-01T10:55:00.000Z",
+                "created_by_user_id": "177",
+            },
+            "tasks": {
+                "id": "179", "title": "a title", "description": "a description", "type": "Call",
+                "priority": "CRITICAL", "completed": True, "create_time": "2026-04-01T10:59:00.000Z",
+                "modification_time": "2026-04-01T10:59:00.000Z", "completion_time": "2026-04-01T10:59:00.000Z",
+                "due_time": "2026-04-01T10:59:00.000Z", "assigned_to_user_id": "181", "contact_id": "184",
+            },
+            "emails": {
+                "id": "187", "subject": "a subject", "headers": "a headers", "contact_id": "188",
+                "sent_to_address": "sent-to-address@example.com", "sent_from_address": "sent-from-address@example.com",
+                "sent_time": "2026-04-01T10:08:00.000Z", "opened_time": "2026-04-01T10:08:00.000Z",
+                "clicked_time": "2026-04-01T10:08:00.000Z",
+            },
+            "files": {
+                "id": "191", "file_name": "a file name", "is_public": True, "contact_id": "192",
+                "file_box_type": "Image", "file_size": 194, "created_time": "2026-04-01T10:14:00.000Z",
+                "updated_time": "2026-04-01T10:14:00.000Z", "created_by_id": "193",
+            },
+            "products": {
+                "id": "195", "name": "a name",
+                "price": {"amount": 4999, "currency_code": "USD", "formatted_amount": "a formatted amount"},
+                "active": True, "description": "a description", "sku": "a sku", "subscription_only": True,
+            },
+            "campaigns": {
+                "id": "206", "name": "a name", "date_created": "2026-04-01T10:26:00.000Z",
+                "published_date": "2026-04-01T10:26:00.000Z", "published_status": True,
+                "error_message": "a error message", "time_zone": "a time zone",
+            },
+        };
+    }
+}
+
 #! Keeps the records that a watch provider reports
 class WatchObserver inherits Observer {
     public {
@@ -137,11 +637,6 @@ class LookKeapWatchOrdersDataProvider inherits KeapDataProvider::KeapWatchOrders
         pollOnce();
     }
 
-    #! Returns @ref True if IDs that are too many are forgotten from the lowest one on
-    bool forgetsLowestIds() {
-        return hasAscendingIds();
-    }
-
     private bool isOlderThanLook(hash<auto> record, date start) {
         return KeapWatchOrdersDataProvider::isOlderThanLook(record, start + passed);
     }
@@ -161,11 +656,6 @@ class LookKeapWatchTasksDataProvider inherits KeapDataProvider::KeapWatchTasksDa
         pollOnce();
     }
 
-    #! Returns @ref True if IDs that are too many are forgotten from the lowest one on
-    bool forgetsLowestIds() {
-        return hasAscendingIds();
-    }
-
     private bool isOlderThanLook(hash<auto> record, date start) {
         return KeapWatchTasksDataProvider::isOlderThanLook(record, start + passed);
     }
@@ -173,11 +663,20 @@ class LookKeapWatchTasksDataProvider inherits KeapDataProvider::KeapWatchTasksDa
 
 #! Watches one look at a time
 class LookKeapWatchContactsAddedDataProvider inherits KeapDataProvider::KeapWatchContactsAddedDataProvider {
+    public {
+        #! the time that has passed for the watch
+        date passed = 0s;
+    }
+
     constructor(object rest, *hash<auto> options) : KeapWatchContactsAddedDataProvider(rest, options) {
     }
 
     look() {
         pollOnce();
+    }
+
+    private bool isOlderThanLook(hash<auto> record, date start) {
+        return KeapWatchContactsAddedDataProvider::isOlderThanLook(record, start + passed);
     }
 }
 
@@ -193,31 +692,58 @@ class LookKeapWatchContactsUpdatedDataProvider inherits KeapDataProvider::KeapWa
 
 #! Watches one look at a time
 class LookKeapWatchTagAppliedDataProvider inherits KeapDataProvider::KeapWatchTagAppliedDataProvider {
+    public {
+        #! the time that has passed for the watch
+        date passed = 0s;
+    }
+
     constructor(object rest, *hash<auto> options) : KeapWatchTagAppliedDataProvider(rest, options) {
     }
 
     look() {
         pollOnce();
     }
+
+    private bool isOlderThanLook(hash<auto> record, date start) {
+        return KeapWatchTagAppliedDataProvider::isOlderThanLook(record, start + passed);
+    }
 }
 
 #! Watches one look at a time
 class LookKeapWatchOpportunitiesDataProvider inherits KeapDataProvider::KeapWatchOpportunitiesDataProvider {
+    public {
+        #! the time that has passed for the watch
+        date passed = 0s;
+    }
+
     constructor(object rest, *hash<auto> options) : KeapWatchOpportunitiesDataProvider(rest, options) {
     }
 
     look() {
         pollOnce();
     }
+
+    private bool isOlderThanLook(hash<auto> record, date start) {
+        return KeapWatchOpportunitiesDataProvider::isOlderThanLook(record, start + passed);
+    }
 }
 
 #! Watches one look at a time
 class LookKeapWatchNotesDataProvider inherits KeapDataProvider::KeapWatchNotesDataProvider {
+    public {
+        #! the time that has passed for the watch
+        date passed = 0s;
+    }
+
     constructor(object rest, *hash<auto> options) : KeapWatchNotesDataProvider(rest, options) {
     }
 
     look() {
         pollOnce();
+    }
+
+    private bool isOlderThanLook(hash<auto> record, date start) {
+        return KeapWatchNotesDataProvider::isOlderThanLook(record, start + passed);
     }
 }
 
@@ -260,7 +786,19 @@ public class KeapDataProviderTest inherits QUnit::Test {
         addTestCase("negative tests", \negativeTests());
         addTestCase("connection tests", \connectionTests());
         addTestCase("local server tests", \localServerTests());
-        addTestCase("watch order and task tests", \watchOrderTaskTests());
+        addTestCase("query tests", \queryTests());
+        addTestCase("list tests", \listTests());
+        addTestCase("page tests", \pageTests());
+        addTestCase("choice list tests", \choiceListTests());
+        addTestCase("record tests", \recordTests());
+        addTestCase("write tests", \writeTests());
+        addTestCase("upload tests", \uploadTests());
+        addTestCase("own user tests", \ownUserTests());
+        addTestCase("update contact tests", \updateContactTests());
+        addTestCase("watch tests", \watchTests());
+        addTestCase("contact of the trigger for notes", \noteContactTests());
+        addTestCase("watch while reading tests", \watchWhileReadingTests());
+        addTestCase("watch tag tests", \watchTagTests());
 
         # Integration tests (require Keap credentials)
         addTestCase("integration tests", \integrationTests());
@@ -516,7 +1054,7 @@ public class KeapDataProviderTest inherits QUnit::Test {
         assertEq("42", contact.id);
         assertEq("Jane", contact.given_name);
         assertEq("jane@example.com", contact.email);
-        assertFalse(contact.hasKey("email_addresses"));
+        assertEq("jane@example.com", contact.email_addresses[0].email);
         assertEq(2, handler.requests.size());
         assertEq("POST", handler.requests[0].method);
         assertEq("crm/rest/v2/contacts", handler.requests[0].path);
@@ -525,7 +1063,7 @@ public class KeapDataProviderTest inherits QUnit::Test {
         assertEq(({"email": "jane@example.com", "field": "EMAIL1"},),
             handler.requests[0].body.email_addresses);
         assertEq("GET", handler.requests[1].method);
-        assertRegex("^crm/rest/v2/contacts/42\\?optional_properties=", handler.requests[1].path);
+        assertRegex("^crm/rest/v2/contacts/42\\?fields=id,given_name,", decode_url(handler.requests[1].path));
         assertEq("Bearer test-token", handler.requests[1].authorization);
 
         # a DELETE request with an empty response
@@ -683,7 +1221,7 @@ public class KeapDataProviderTest inherits QUnit::Test {
         hash<auto> api_result = api_dp.doRequest({
             "method": "GET",
             "path": "contacts",
-            "query_args": {"limit": 1},
+            "query_args": {"page_size": 1},
         });
         assertEq(200, api_result.status, "generic API call should succeed");
         assertEq(True, api_result.body instanceof hash, "generic API call returned a hash body");
@@ -699,166 +1237,994 @@ public class KeapDataProviderTest inherits QUnit::Test {
         assertEq(True, True, "products list succeeded");
     }
 
-    #! New orders and tasks are found by their creation date, or by their ID if they have none
-    watchOrderTaskTests() {
-        RestActionServer server();
-        KeapRestClient::KeapRestClientIo rest({"url": server.url, "token": "test-token"});
-        date start = 2026-04-01T10:00:00Z;
-        foreach string key in (("orders", "tasks")) {
-            # the path of the request depends on the client
-            string request = "GET /" + key;
-            code create = object sub () {
-                hash<auto> opts = {"start_date": start};
-                return key == "orders"
-                    ? new LookKeapWatchOrdersDataProvider(rest, opts)
-                    : new LookKeapWatchTasksDataProvider(rest, opts);
-            };
-            list<hash<auto>> saved = ();
-            code saver = sub (hash<auto> checkpoint) {
-                push saved, checkpoint;
-            };
-            code answer = sub (list<auto> records) {
-                server.handler.setAnswer(request, {key: records, "count": records.size()});
-            };
+    #! Calls the code with a server that knows only the names that the documentation of version 2 has
+    private withVersion2(code<nothing(KeapVersion2Handler, KeapDataProvider::KeapDataProvider)> run) {
+        HttpServer server(<HttpServerOptionInfo>{
+            "logger": new Logger("server", LoggerLevel::getLevelError()),
+        });
+        on_exit server.stop();
+        int port = server.addListener(<HttpListenerOptionInfo>{"node": "localhost", "service": 0}).port;
+        KeapVersion2Handler handler();
+        server.setHandler("keap", "", NOTHING, handler);
+        server.setDefaultHandler("keap", handler);
+        handler.url = "http://localhost:" + port + "/crm/rest/v2";
+        run(handler, new KeapDataProvider::KeapDataProvider({
+            "keaprestclient_options": {
+                "url": handler.url,
+                "token": "test-token",
+            },
+        }));
+    }
 
-            # with a date
-            answer((
-                {"id": 1, "creation_date": "2026-04-01T09:00:00.000Z"},
-                {"id": 2, "creation_date": "2026-04-01T10:30:00.000Z"},
-            ));
-            object watch = create();
-            WatchObserver obs();
-            watch.registerObserver(obs);
-            watch.setCheckpointPersistence(NOTHING, saver);
-            watch.look();
-            watch.look();
-            assertEq((2,), (map $1.id, obs.records), key + " since the start date");
-            object restarted = create();
-            restarted.registerObserver(obs);
-            restarted.setCheckpointPersistence(saved.last(), saver);
-            restarted.look();
-            assertEq(1, obs.records.size(), "nothing is reported again after a restart");
-            # version 2 of the API has other names
-            string field = key == "orders" ? "creation_time" : "create_time";
-            answer((
-                {"id": 1, field: "2026-04-01T09:00:00.000Z"},
-                {"id": 2, field: "2026-04-01T10:30:00.000Z"},
-                {"id": 3, field: "2026-04-01T11:00:00.000Z"},
-            ));
-            restarted.look();
-            assertEq((2, 3), (map $1.id, obs.records));
+    #! Returns the IDs of the records that a search finds
+    private static list<string> search(KeapDataProvider::KeapDataProvider provider, string child, *hash<auto> options,
+            *hash<auto> where_cond) {
+        return map string($1.id), provider.getChildProvider(child).searchRecords(where_cond, options);
+    }
 
-            # a record comes after its page was read, and a moment later one that is on a later page
-            code record = hash<auto> sub (int id, date created) {
-                return {"id": id, field: gmtime(created).format("YYYY-MM-DDTHH:mm:SS") + "Z"};
-            };
-            date moment = now_us();
-            answer((record(4, moment - 2m), record(6, moment)));
-            restarted.look();
-            assertEq((2, 3, 4), (map $1.id, obs.records), "the newer one waits for the next look");
-            answer((record(4, moment - 2m), record(5, moment - 1s), record(6, moment)));
-            restarted.passed = 2m;
-            restarted.look();
-            assertEq((2, 3, 4, 5, 6), (map $1.id, obs.records), "none is lost");
+    #! Returns the requests without the names of the requested fields
+    private static list<string> takeRequests(KeapVersion2Handler handler) {
+        on_exit handler.requests = ();
+        return map regex_subst($1, "[?&]fields=[a-z_,]+", ""), handler.requests;
+    }
 
-            # without a date
-            answer(({"id": 1}, {"id": 2}));
-            watch = create();
-            WatchObserver obs2();
-            watch.registerObserver(obs2);
-            watch.setCheckpointPersistence(NOTHING, saver);
-            watch.look();
-            assertEq((), obs2.records);
-            answer(({"id": 1}, {"id": 2}, {"id": 3}));
-            watch.look();
-            watch.look();
-            assertEq((3,), (map $1.id, obs2.records));
-
-            # more than 1,000 records: none is left out, so none looks new later
-            list<auto> many = ();
-            foreach int id in (xrange(1, 101)) {
-                push many, {"id": id};
-            }
-            server.handler.setAnswer(request, {key: many, "count": 1100});
-            foreach int page in (xrange(1, 11)) {
-                list<auto> next = map $1 + {"id": $1.id + page * 100}, many;
-                server.handler.setAnswer(sprintf("%s?offset=%d", request, page * 100), {key: next, "count": 1100});
-            }
-            watch = create();
-            watch.registerObserver(obs2);
-            watch.setCheckpointPersistence(NOTHING, saver);
-            server.handler.takeRequests();
-            watch.look();
-            assertEq(11, server.handler.takeRequests().size());
-            assertEq(True, exists watch.getExampleEventData((keys watch.getEventTypes())[0]));
-            assertEq(1, server.handler.takeRequests().size(), "one page is enough for the example");
-            assertEq(1100, saved.last().undated_ids.size());
-            server.handler.setAnswer(request + "?offset=1000", {key: ({"id": 1101},), "count": 1001});
-            watch.look();
-            assertEq((3, 1101), (map $1.id, obs2.records));
-            assertTrue(watch.forgetsLowestIds(), key);
+    #! The texts of the filter and the order
+    queryTests() {
+        hash<string, hash<KeapFilterInfo>> filters = KeapContactsDataProvider::ListInfo.filters;
+        assertNothing(KeapQuery::getFilter(filters));
+        assertNothing(KeapQuery::getFilter(filters, {"email": "", "limit": 5}));
+        assertEq("email==a@example.com;family_name==Doe, Jr.",
+            KeapQuery::getFilter(filters, {"family_name": "Doe, Jr.", "email": "a@example.com"}));
+        assertEq("is_completed==false", KeapQuery::getFilter(KeapTasksDataProvider::ListInfo.filters,
+            {"completed": False}));
+        foreach string value in (("Doe;email==b@example.com", "Doe==", "a!=b", "a<b", "a>b", "=Doe")) {
+            assertThrows("SEARCH-OPTION-ERROR", "family_name", \KeapQuery::getFilter(),
+                (filters, {"family_name": value}), value);
         }
+        assertEq("family_name==a=b", KeapQuery::getFilter(filters, {"family_name": "a=b"}));
 
-        # the names of the dates in both versions of the API
-        foreach hash<auto> kind in ((
-            {"cls": "ContactsAdded", "key": "contacts", "fields": ("date_created", "create_time")},
-            {"cls": "ContactsUpdated", "key": "contacts", "fields": ("last_updated", "update_time")},
-            {"cls": "TagApplied", "key": "contacts", "fields": ("date_created",)},
-            {"cls": "Opportunities", "key": "opportunities", "fields": ("date_created", "created_time")},
-            {"cls": "Notes", "key": "notes", "path": "contacts/5/notes", "fields": ("date_created", "create_time")},
+        hash<auto> record = {
+            "given_name": "Zo\xc3\xab ",
+            "email_addresses": ({"email": "a@example.com"}, {"email": "B@example.com"}),
+        };
+        foreach hash<auto> i in ((
+            {"options": {"given_name": "Zo\xc3\xab"}, "found": True},
+            {"options": {"given_name": "zoe"}, "found": True},
+            {"options": {"given_name": "zo"}, "found": False},
+            {"options": {"given_name": "Z*"}, "found": True},
+            {"options": {"given_name": "Y*"}, "found": False},
+            {"options": {"email": "b@example.com"}, "found": True},
+            {"options": {"email": "c@example.com"}, "found": False},
+            {"options": {"email": "b@example.com", "given_name": "Ann"}, "found": False},
+            # the record does not have the field, so that only Keap can tell
+            {"options": {"family_name": "Doe"}, "found": True},
         )) {
-            foreach string field in (kind.fields) {
-                server.handler.setAnswer("GET /" + (kind.path ?? kind.key), {"count": 2, kind.key: (
-                    {"id": 1, field: "2026-04-01T09:00:00.000Z"},
-                    {"id": 2, field: "2026-04-01T10:30:00.000Z"},
-                )});
-                object watch = create_object("LookKeapWatch" + kind.cls + "DataProvider", rest,
-                    {"start_date": start} + (kind.cls == "Notes" ? {"contact_id": "5"} : NOTHING));
+            assertEq(i.found, KeapQuery::matches(record, filters, i.options), sprintf("%y", i.options));
+        }
+        # the name of a company has no wildcard
+        assertFalse(KeapQuery::matches({"company_name": "Acme"}, KeapCompaniesDataProvider::ListInfo.filters,
+            {"company_name": "A*"}));
+
+        foreach hash<auto> i in ((
+            {"by": NOTHING, "order": NOTHING},
+            {"by": "date_created", "order": "create_time asc"},
+            {"by": "date_created", "dir": "DESCENDING", "order": "create_time desc"},
+            {"by": "last_updated", "dir": "ASCENDING", "order": "update_time asc"},
+            {"by": "create_time desc", "order": "create_time desc"},
+            {"by": "date_created desc", "dir": "ASCENDING", "order": "create_time desc"},
+            {"by": "family_name", "order": "family_name asc"},
+            {"dir": "DESCENDING", "order": "create_time desc"},
+        )) {
+            assertEq(i.order, KeapQuery::getOrder(KeapContactsDataProvider::ListInfo, i.by, i.dir), sprintf("%y", i));
+        }
+    }
+
+    #! The search options of all lists
+    listTests() {
+        withVersion2(sub (KeapVersion2Handler handler, KeapDataProvider::KeapDataProvider provider) {
+            code records = list<auto> sub (code<hash<auto>(int)> get) {
+                return map {"id": string($1)} + get($1), (1, 2, 3, 4);
+            };
+            string address = "%s@example.com";
+            handler.data = {
+                "contacts": records(hash<auto> sub (int i) {
+                    return {
+                        "given_name": i < 3 ? "Ann" : "Anna", "family_name": "Doe" + i,
+                        "email_addresses": ({"email": sprintf(address, i), "field": "EMAIL1"},),
+                        "create_time": "2026-04-01T10:0" + i + ":00.000Z",
+                        "update_time": "2026-04-01T10:0" + (5 - i) + ":00.000Z",
+                    };
+                }),
+                "companies": records(hash<auto> sub (int i) {
+                    return {"company_name": "Company " + i, "create_time": "2026-04-01T10:0" + i + ":00.000Z"};
+                }),
+                "opportunities": records(hash<auto> sub (int i) {
+                    return {
+                        "contact": {"id": string(i % 2)}, "stage": {"id": string(i % 3)},
+                        "created_time": "2026-04-01T10:0" + i + ":00.000Z",
+                    };
+                }),
+                "orders": records(hash<auto> sub (int i) {
+                    return {"contact": {"id": string(i % 2)}, "order_time": "2026-04-01T10:0" + (5 - i) + ":00.000Z"};
+                }),
+                "tags": records(hash<auto> sub (int i) {
+                    return {"name": "Tag " + i, "category": {"id": string(i % 2)}};
+                }),
+                "notes": records(hash<auto> sub (int i) {
+                    return {"contact_id": string(i % 2)};
+                }),
+                "tasks": records(hash<auto> sub (int i) {
+                    return {
+                        "contact_id": string(i % 2), "completed": i < 3, "assigned_to_user_id": string(i % 3),
+                        "due_time": "2026-04-01T10:0" + (5 - i) + ":00.000Z",
+                    };
+                }),
+                "emails": records(hash<auto> sub (int i) {
+                    return {"contact_id": string(i % 2), "sent_to_address": sprintf(address, i)};
+                }),
+                "files": records(hash<auto> sub (int i) {
+                    return {"contact_id": string(i % 2), "is_public": i < 3};
+                }),
+                "products": records(hash<auto> sub (int i) {
+                    return {"name": "Product " + i};
+                }),
+                "campaigns": records(hash<auto> sub (int i) {
+                    return {"name": "Campaign " + i, "datecreated": i};
+                }),
+                "affiliates": records(hash<auto> sub (int i) {
+                    return {"name": "Affiliate " + i};
+                }),
+            };
+            list<string> all = ("1", "2", "3", "4");
+            list<string> back = ("4", "3", "2", "1");
+            list<hash<auto>> cases = (
+                {"list": "contacts", "ids": all},
+                {"list": "contacts", "options": {"email": "2@example.com"}, "query": "filter=email==2@example.com",
+                    "ids": ("2",)},
+                {"list": "contacts", "options": {"given_name": "Ann"}, "query": "filter=given_name==Ann",
+                    "ids": ("1", "2")},
+                {"list": "contacts", "options": {"given_name": "Ann*", "family_name": "doe3"},
+                    "query": "filter=given_name==Ann*;family_name==doe3", "ids": ("3",)},
+                {"list": "contacts", "options": {"order_by": "last_updated", "order_direction": "DESCENDING"},
+                    "query": "order_by=update_time desc", "ids": all},
+                {"list": "contacts", "options": {"order_by": "create_time desc"},
+                    "query": "order_by=create_time desc", "ids": back},
+                {"list": "companies", "options": {"company_name": "Company 3"},
+                    "query": "filter=company_name==Company 3", "ids": ("3",)},
+                {"list": "companies", "options": {"order_direction": "DESCENDING"},
+                    "query": "order_by=create_time desc", "ids": back},
+                {"list": "opportunities", "options": {"contact_id": "1", "stage_id": "0"},
+                    "query": "filter=contact_id==1;stage_id==0", "ids": ("3",)},
+                {"list": "opportunities", "options": {"order_by": "date_created", "order_direction": "DESCENDING"},
+                    "query": "order_by=created_time desc", "ids": back},
+                {"list": "orders", "options": {"contact_id": "0"}, "query": "filter=contact_id==0",
+                    "ids": ("2", "4")},
+                {"list": "orders", "options": {"order_by": "order_date"}, "query": "order_by=order_time asc",
+                    "ids": back},
+                {"list": "orders", "options": {"order_by": "creation_date", "order_direction": "DESCENDING"},
+                    "query": "order_by=id desc", "ids": back},
+                {"list": "tags", "options": {"name": "tag 2"}, "query": "filter=name==tag 2", "ids": ("2",)},
+                {"list": "tags", "options": {"category_id": "1"}, "query": "filter=category_id==1",
+                    "ids": ("1", "3")},
+                {"list": "notes", "options": {"contact_id": "1"}, "path": "contacts/1/notes", "ids": ("1", "3")},
+                {"list": "tasks", "options": {"contact_id": "0", "completed": False},
+                    "query": "filter=contact_id==0;is_completed==false", "ids": ("4",)},
+                {"list": "tasks", "options": {"user_id": "1"}, "query": "filter=user_id==1", "ids": ("1", "4")},
+                {"list": "tasks", "options": {"order_by": "due_date"}, "query": "order_by=due_time asc", "ids": back},
+                {"list": "emails", "options": {"contact_id": "1"}, "query": "filter=contact_id==1",
+                    "ids": ("1", "3")},
+                {"list": "emails", "options": {"email": "2@example.com"}, "query": "filter=email==2@example.com",
+                    "ids": ("2",)},
+                {"list": "files", "options": {"contact_id": "1", "permission": "BOTH"},
+                    "query": "filter=contact_id==1", "ids": ("1", "3")},
+                {"list": "files", "options": {"is_public": False}, "query": "filter=is_public==false",
+                    "ids": ("3", "4")},
+                {"list": "products", "ids": all},
+                {"list": "campaigns", "ids": all},
+                {"list": "campaigns", "options": {"order_by": "date_created", "order_direction": "DESCENDING"},
+                    "query": "order_by=datecreated desc", "ids": back},
+                {"list": "affiliates", "ids": all},
+            );
+            # a service that takes a filter and does not use it makes no difference
+            foreach bool use_filters in ((True, False)) {
+                handler.use_filters = use_filters;
+                foreach hash<auto> i in (cases) {
+                    string name = sprintf("%s %y, %y", i."list", i.options, use_filters);
+                    assertEq(i.ids, search(provider, i."list", i.options), name);
+                    assertEq((sprintf("%s?page_size=100%s", i.path ?? i."list", i.query ? "&" + i.query : ""),),
+                        takeRequests(handler), name);
+                }
+            }
+            # an order does not tell if it is paid
+            search(provider, "orders", {"paid": False});
+            assertEq(("orders?page_size=100&filter=paid==false",), takeRequests(handler));
+
+            # one record
+            foreach hash<auto> i in ({"contacts": "contact_id", "companies": "company_id", "tags": "tag_id",
+                "opportunities": "opportunity_id", "orders": "order_id", "tasks": "task_id", "files": "file_id",
+                "products": "product_id"}.pairIterator()) {
+                assertEq(("2",), search(provider, i.key, {i.value: "2"}), i.key);
+                assertEq((i.key + "/2",), takeRequests(handler));
+            }
+
+            # a value that Keap would read as another filter, and a filter that Keap does not have any more
+            foreach hash<auto> i in ((
+                {"list": "contacts", "options": {"family_name": "Doe;given_name==Ann"}},
+                {"list": "files", "options": {"permission": "USER"}},
+                {"list": "files", "options": {"permission": "COMPANY"}},
+            )) {
+                assertThrows("SEARCH-OPTION-ERROR", \KeapDataProviderTest::search(),
+                    (provider, i."list", i.options));
+            }
+            assertEq((), takeRequests(handler));
+
+            # the connection test
+            provider.getRestClient().restDoRequest("GET", KeapRestClient::KeapRestClientIo::DefaultPingPath);
+            assertEq(("contacts?page_size=1",), takeRequests(handler));
+        });
+    }
+
+    #! Lists with more than one page
+    pageTests() {
+        withVersion2(sub (KeapVersion2Handler handler, KeapDataProvider::KeapDataProvider provider) {
+            assertEq((), search(provider, "contacts"));
+            handler.requests = ();
+            handler.data.contacts = map ("id": string($1), "given_name": $1 % 100 ? "Ann" : "Bea"), xrange(1, 251);
+            string first = "contacts?page_size=100";
+            assertEq(250, search(provider, "contacts").size());
+            assertEq((first, first + "&page_token=100", first + "&page_token=200"), takeRequests(handler));
+            assertEq(150, search(provider, "contacts", {"limit": 150}).size());
+            assertEq((first, first + "&page_token=100"), takeRequests(handler));
+            assertEq(("1", "2", "3"), search(provider, "contacts", {"limit": 3}));
+            assertEq(("contacts?page_size=3",), takeRequests(handler));
+            assertEq((), search(provider, "contacts", {"limit": 0}));
+            assertEq((), takeRequests(handler));
+
+            # the limit counts the records that are asked for
+            string filter = "&filter=given_name==Bea";
+            assertEq(("100",), search(provider, "contacts", {"given_name": "Bea", "limit": 1}));
+            assertEq((first + filter,), takeRequests(handler));
+            handler.use_filters = False;
+            assertEq(("100", "200"), search(provider, "contacts", {"given_name": "Bea", "limit": 2}));
+            assertEq((first + filter, first + filter + "&page_token=100"), takeRequests(handler));
+            assertEq(("200",), search(provider, "contacts", {"limit": 1}, {"id": "200"}));
+            assertEq(2, takeRequests(handler).size());
+        });
+    }
+
+    #! The choice lists of the forms
+    choiceListTests() {
+        withVersion2(sub (KeapVersion2Handler handler, KeapDataProvider::KeapDataProvider provider) {
+            handler.data = {
+                "contacts": KeapVersion2Records::Records{"contacts",},
+                "companies": KeapVersion2Records::Records{"companies",},
+                "opportunities": KeapVersion2Records::Records{"opportunities",},
+                "tags": (map ("id": string($1), "name": "Tag " + $1), xrange(1, 151)),
+                "users": ({"id": "5", "email_addresses": ({"email": "user@example.com"},)},),
+                "stages": ({"id": "1", "name": "New"}, {"id": "2", "name": "Won"}),
+            };
+            handler.data = map {$1.key: $1.value.typeCode() == NT_HASH ? ($1.value.firstValue(),) : $1.value},
+                handler.data.pairIterator();
+            AbstractDataProvider contacts = provider.getChildProvider("contacts");
+            hash<string, int> sizes = {"contacts": 1, "companies": 1, "opportunities": 1, "tags": 150, "users": 1,
+                "stages": 2};
+            assertEq(sort(keys sizes), sort(keys contacts.getSupportedReferenceData()));
+            foreach hash<auto> i in (sizes.pairIterator()) {
+                list<hash<AllowedValueInfo>> choices = contacts.getReferenceData(i.key);
+                assertEq(i.value, choices.size(), i.key);
+                assertTrue(choices[0].display_name.val(), i.key);
+                assertEq(NT_STRING, choices[0].value.typeCode(), i.key);
+            }
+            assertEq("user@example.com", contacts.getReferenceData("users")[0].display_name);
+            assertTrue(inlist("opportunities/stages?page_size=100&order_by=stage_order asc", handler.requests));
+        });
+    }
+
+    #! Returns the offered fields that have no value, and the ones whose value does not fit
+    private static hash<string, list<string>> checkFields(AbstractDataProviderType type, *hash<auto> record,
+            string prefix = "") {
+        hash<string, list<string>> rv = {"empty": (), "wrong": ()};
+        foreach hash<auto> i in (type.getFields().pairIterator()) {
+            string name = prefix + i.key;
+            auto value = record{i.key};
+            if (!exists value) {
+                rv.empty += name;
+                continue;
+            }
+            AbstractDataProviderType field_type = i.value.getType();
+            if (*AbstractDataProviderType element_type = field_type.getElementType()) {
+                field_type = element_type;
+                value = value[0];
+            }
+            if (field_type.getFields()) {
+                hash<string, list<string>> sub_fields = KeapDataProviderTest::checkFields(field_type, value,
+                    name + ".");
+                rv.empty += sub_fields.empty;
+                rv.wrong += sub_fields.wrong;
+                continue;
+            }
+            try {
+                # JSON has no dates
+                field_type.acceptsValue(field_type.getName() =~ /date/ ? date(value) : value);
+            } catch (hash<ExceptionInfo> ex) {
+                rv.wrong += sprintf("%s (%s)", name, ex.err);
+            }
+        }
+        return rv;
+    }
+
+    #! Every field that is offered has a value: in the steps that list and that get records, and in the events
+    recordTests() {
+        withVersion2(sub (KeapVersion2Handler handler, KeapDataProvider::KeapDataProvider provider) {
+            hash<auto> kinds = {
+                "contacts": new KeapContactDataType(),
+                "companies": new KeapCompanyDataType(),
+                "opportunities": new KeapOpportunityDataType(),
+                "orders": new KeapOrderDataType(),
+                "tags": new KeapTagDataType(),
+                "notes": new KeapNoteDataType(),
+                "tasks": new KeapTaskDataType(),
+                "emails": new KeapEmailDataType(),
+                "files": new KeapFileDataType(),
+                "products": new KeapProductDataType(),
+                "campaigns": new KeapCampaignDataType(),
+            };
+            # the API does not give them, and the text of the field says so
+            hash<auto> not_filled = {
+                "emails": ("html_content",),
+                "campaigns": ("goals", "last_updated"),
+            };
+            hash<auto> id_options = {"contacts": "contact_id", "companies": "company_id", "orders": "order_id",
+                "opportunities": "opportunity_id", "tags": "tag_id", "tasks": "task_id", "files": "file_id",
+                "products": "product_id"};
+            code check = sub (string kind, AbstractDataProviderType type, *hash<auto> record, string name) {
+                assertEq({"empty": not_filled{kind} ?? (), "wrong": ()}, checkFields(type, record), name);
+                # the names of version 2 are not lost
+                assertEq((), (select keys KeapVersion2Records::Records{kind}, !record.hasKey($1)), name);
+            };
+            foreach hash<auto> i in (kinds.pairIterator()) {
+                hash<auto> record = KeapVersion2Records::Records{i.key};
+                handler.data = {i.key: (record,)};
+                AbstractDataProvider prov = provider.getChildProvider(i.key);
+                *hash<auto> options = i.key == "notes" ? {"contact_id": record.contact_id} : NOTHING;
+                check(i.key, i.value, (map $1, prov.searchRecords(NOTHING, options))[0], "list " + i.key);
+                if (*string id_option = id_options{i.key}) {
+                    check(i.key, i.value, prov.searchSingleRecord(NOTHING, {id_option: record.id}), "get " + i.key);
+                }
+            }
+
+            foreach hash<auto> i in ({"ContactsAdded": "contacts", "ContactsUpdated": "contacts",
+                "TagApplied": "contacts", "Opportunities": "opportunities", "Orders": "orders", "Tasks": "tasks",
+                "Notes": "notes"}.pairIterator()) {
+                hash<auto> record = KeapVersion2Records::Records{i.value};
+                handler.data = {
+                    i.value: (record,),
+                    "applied": ({"contact_id": record.id, "tag_id": "7", "applied_at": "2026-04-02T10:00:00.000Z"},),
+                };
+                object watch = create_object("LookKeapWatch" + i.key + "DataProvider", provider.getRestClient(),
+                    {"start_date": 2026-04-01Z} + (i.key == "TagApplied" ? {"tag_id": "7"} : NOTHING));
                 WatchObserver obs();
                 watch.registerObserver(obs);
                 watch.look();
-                assertEq((2,), (map $1.id, obs.records), kind.cls + ": " + field);
+                assertEq(1, obs.records.size(), i.key);
+                check(i.value, watch.getEventTypes().firstValue().type, obs.records[0], "event " + i.key);
             }
-        }
-        # the date of the last change goes before the one of the creation
-        server.handler.setAnswer("GET /contacts", {"count": 1, "contacts": (
-            {"id": 1, "create_time": "2026-04-01T09:00:00.000Z", "update_time": "2026-04-01T10:30:00.000Z"},
-        )});
-        LookKeapWatchContactsUpdatedDataProvider watch(rest, {"start_date": start});
-        WatchObserver obs();
-        watch.registerObserver(obs);
-        watch.look();
-        assertEq(1, obs.records.size());
-        # version 2 does not select contacts by a tag: a new contact is not an applied tag
-        server.handler.setAnswer("GET /contacts", {"contacts": (
-            {"id": 1, "create_time": "2026-04-01T10:30:00.000Z"},
-        )});
-        LookKeapWatchTagAppliedDataProvider tags(rest, {"start_date": start, "tag_id": "7"});
-        WatchObserver tag_obs();
-        tags.registerObserver(tag_obs);
-        tags.look();
-        assertEq((), tag_obs.records);
+        });
 
-        # version 2 gives no number of records, and the last page has no token: it is not requested again
-        list<auto> orders = ();
-        foreach int id in (xrange(1, 151)) {
-            push orders, {"id": id, "creation_time": "2026-04-01T10:30:00.000Z"};
+        # the amounts are in the smallest unit of their currency
+        foreach hash<auto> i in ((
+            {"amount": 4999, "currency": "USD", "total": 49.99},
+            {"amount": 4999, "currency": "JPY", "total": 4999.0},
+            {"amount": 4999, "currency": "KWD", "total": 4.999},
+            {"amount": 4999, "total": 49.99},
+            {"amount": 0, "currency": "EUR", "total": 0.0},
+        )) {
+            hash<auto> amount = {"amount": i.amount, "currency_code": i.currency};
+            hash<auto> order = KeapRecords::read("orders", {
+                "id": "1",
+                "total": amount,
+                "order_items": ({"price_per_unit": amount, "cost_per_unit": amount},),
+            });
+            assertEq(i.total, order.total, i.currency ?? "no currency");
+            assertEq(i.currency, order.currency_code);
+            assertEq((i.total, i.total), (order.order_items[0].price_per_unit, order.order_items[0].cost_per_unit));
+            hash<auto> product = KeapRecords::read("products", {"id": "1", "price": amount, "active": False});
+            assertEq(i.total, product.product_price);
+            assertEq(amount, product.price);
+            assertEq(0, product.status);
         }
-        server.handler.setAnswer("GET /orders", {"orders": orders});
-        LookKeapWatchOrdersDataProvider all(rest, {"start_date": start});
-        WatchObserver order_obs();
-        all.registerObserver(order_obs);
-        server.handler.takeRequests();
-        all.look();
-        assertEq(1, server.handler.takeRequests().size());
-        assertEq(150, order_obs.records.size());
-        # the same after a page with a token
-        server.handler.setAnswer("GET /orders", {"orders": orders[0..49], "next_page_token": "t2"});
-        server.handler.setAnswer("GET /orders?page_token=t2", {"orders": orders[50..149]});
-        LookKeapWatchOrdersDataProvider pages(rest, {"start_date": start});
-        pages.registerObserver(order_obs);
-        pages.look();
-        assertEq(2, server.handler.takeRequests().size());
-        assertEq(300, order_obs.records.size());
+
+        # a value that is there is kept, and nothing is added for one that is not there
+        hash<auto> record = {"id": "1", "email": "a@example.com", "email_addresses": ({"email": "b@example.com"},)};
+        assertEq(record, KeapRecords::read("contacts", record));
+        record = {"id": "1", "company": NOTHING, "email_addresses": ()};
+        assertEq(record, KeapRecords::read("contacts", record));
+        # the first address of a contact is the one of the first place, wherever it is in the list
+        hash<auto> contact = KeapRecords::read("contacts", {
+            "email_addresses": (
+                {"email": "two@example.com", "field": "EMAIL2"},
+                {"email": "one@example.com", "field": "EMAIL1"},
+            ),
+            "phone_numbers": ({"number": "+14805550102", "field": "PHONE2"},),
+        });
+        assertEq("one@example.com", contact.email);
+        assertEq("+14805550102", contact.phone1);
+        assertEq({"id": "1"}, KeapRecords::read("orders", {"id": "1"}));
+        assertEq({"id": "1"}, KeapRecords::read("affiliates", {"id": "1"}));
+    }
+
+    #! The steps that write use the documented addresses and names, with all fields that are required
+    writeTests() {
+        withVersion2(sub (KeapVersion2Handler handler, KeapDataProvider::KeapDataProvider provider) {
+            code run = auto sub (string list_name, string step, hash<auto> values) {
+                handler.requests = ();
+                handler.bodies = ();
+                return provider.getChildProvider(list_name).getChildProvider(step).doRequest(values);
+            };
+            code refused = sub (string error, *string text, string list_name, string step, hash<auto> values) {
+                assertThrows(error, text, sub () { run(list_name, step, values); });
+                assertEq((), handler.bodies);
+            };
+
+            run("contacts", "merge", {"contact_id": "5", "duplicate_contact_id": "6"});
+            assertRegex("^contacts:merge\\?fields=id,given_name,", handler.requests[0]);
+            assertEq(({"contact_id": "5", "duplicate_contact_id": "6"},), handler.bodies);
+
+            # the text of a note, and the user from the form: no user is looked up
+            hash<auto> note = run("notes", "create", {
+                "contact_id": "5", "title": "Call", "body": "Wants an offer", "type": "Call", "user_id": "33",
+            });
+            assertEq(("contacts/5/notes",), handler.requests);
+            assertEq(({"title": "Call", "text": "Wants an offer", "type": "Call", "user_id": "33"},), handler.bodies);
+            assertEq("Wants an offer", note.body);
+
+            # a note keeps what the form leaves open
+            handler.data = {"notes": (
+                {"id": "9", "title": "Old title", "type": "Call", "text": "Old", "created_by_user_id": "31"},
+                {"id": "10", "type": "Fax", "created_by_user_id": "31"},
+                {"id": "11", "text": "Old", "created_by_user_id": "31"},
+            )};
+            hash<auto> update = {"contact_id": "5", "note_id": "9"};
+            run("notes", "update", update + {"body": "New"});
+            assertEq(("contacts/5/notes/9", "contacts/5/notes/9"), handler.requests);
+            assertEq(({"user_id": "31", "title": "Old title", "type": "Call", "text": "New"},), handler.bodies);
+            run("notes", "update", update + {"title": "New title", "user_id": "33"});
+            assertEq(({"user_id": "33", "title": "New title", "type": "Call"},), handler.bodies);
+            run("notes", "update", update + {"note_id": "10", "body": ""});
+            assertEq(({"user_id": "31", "type": "Fax", "text": ""},), handler.bodies);
+            refused("KEAP-ERROR", "\"Title\"", "notes", "update", update + {"note_id": "11", "body": "New"});
+            run("notes", "update", update + {"note_id": "11", "title": "New title"});
+            assertEq(({"user_id": "31", "title": "New title"},), handler.bodies);
+            refused("REST-RESPONSE-ERROR", NOTHING, "notes", "update", update + {"note_id": "12", "title": "New"});
+
+            run("tags", "create", {"name": "VIP", "category_id": 3});
+            assertEq(({"name": "VIP", "category": {"id": "3"}},), handler.bodies);
+            run("tags", "create", {"name": "VIP", "description": "Text"});
+            assertEq(({"name": "VIP", "description": "Text"},), handler.bodies);
+            run("tags", "apply", {"contact_id": "5", "tag_ids": (7, "8")});
+            assertEq(("tags/7/contacts:applyTags", "tags/8/contacts:applyTags"), handler.requests);
+            assertEq(({"contact_ids": ("5",)}, {"contact_ids": ("5",)}), handler.bodies);
+            run("tags", "remove", {"contact_id": "5", "tag_id": "7"});
+            assertEq(("tags/7/contacts:removeTags",), handler.requests);
+            assertEq(({"contact_ids": ("5",)},), handler.bodies);
+
+            # an order always has a type and a time
+            hash<auto> order = {
+                "contact_id": "5", "order_title": "New order",
+                "order_items": ({"product_id": "11", "quantity": 1},),
+            };
+            date before = now_us();
+            run("orders", "create", order);
+            assertEq("OFFLINE", handler.bodies[0].order_type);
+            assertRegex("^[-0-9]{10}T[:0-9]{8}\\.[0-9]{3}Z$", handler.bodies[0].order_time);
+            date sent = date(handler.bodies[0].order_time);
+            assertTrue(sent >= before - 1s && sent <= now_us());
+            assertEq(order, handler.bodies[0] - ("order_type", "order_time"));
+            run("orders", "create", order + {"order_type": "ONLINE", "order_time": 2026-12-01T11:00:00+01:00});
+            assertEq(order + {"order_type": "ONLINE", "order_time": "2026-12-01T10:00:00.000Z"}, handler.bodies[0]);
+
+            hash<auto> opportunity = {"opportunity_title": "Ten chairs", "contact_id": "5", "stage_id": "2"};
+            run("opportunities", "create", opportunity);
+            assertEq((opportunity,), handler.bodies);
+            refused("KEAP-ERROR", "fill in: \"Contact ID\", \"Stage ID\"$", "opportunities", "create",
+                {"opportunity_title": "Ten chairs"});
+            assertEq((), handler.requests);
+            refused("KEAP-ERROR", "fill in: \"Stage ID\"$", "opportunities", "create",
+                opportunity + {"stage_id": ""});
+        });
+
+        # what Keap requires is not required in the forms, so that a saved automation stays valid
+        foreach hash<auto> i in ({"create-note": "user_id", "update-note": "user_id", "create-order": "order_type",
+            "create-opportunity": "stage_id"}.pairIterator()) {
+            hash<auto> option = DataProviderActionCatalog::getAppActionEx("Keap", i.key).options{i.value};
+            assertFalse(option.required ?? False, i.key);
+            assertTrue(option.desc.val(), i.key);
+        }
+    }
+
+    #! A file is uploaded as it is, with the documented parts
+    uploadTests() {
+        withVersion2(sub (KeapVersion2Handler handler, KeapDataProvider::KeapDataProvider provider) {
+            code run = hash<auto> sub (hash<auto> values) {
+                handler.bodies = ();
+                return provider.getChildProvider("files").getChildProvider("upload").doRequest(values);
+            };
+            # all bytes, also the ones of a line end and a boundary
+            binary content = <000102090a0d1f20227f80ff0d0a2d2d0d0a>;
+            hash<auto> file = {"file_name": "p\xc5\x99\xc3\xadloha 1.txt", "file_data": make_base64_string(content)};
+
+            hash<auto> answer = run(file + {"contact_id": "5"});
+            assertEq("42", answer.id);
+            assertEq("2026-04-01T10:00:00.000Z", answer.date_created);
+            assertEq(content, binary(handler.bodies[0].file.body));
+            assertEq("text/plain", handler.bodies[0].file.hdr."content-type");
+            assertEq({"file_name": file.file_name, "file_association": "CONTACT", "contact_id": "5"},
+                handler.bodies[0] - "file");
+            foreach hash<auto> i in ({"true": True, "false": False}.pairIterator()) {
+                run(file + {"contact_id": "5", "is_public": i.value});
+                assertEq(i.key, handler.bodies[0].is_public);
+            }
+            run(file + {"contact_id": "5", "file_name": "no extension"});
+            assertEq("application/octet-stream", handler.bodies[0].file.hdr."content-type");
+            assertEq(content, handler.bodies[0].file.body);
+            run(file + {"file_association": "OTHER"});
+            assertEq({"file_name": file.file_name, "file_association": "OTHER"}, handler.bodies[0] - "file");
+
+            # what the form leaves open is said before anything is sent
+            handler.requests = ();
+            foreach hash<auto> values in ({}, {"contact_id": ""}, {"file_association": "CONTACT"}) {
+                assertThrows("KEAP-ERROR", "\"Contact ID\".*\"File association\"", sub () { run(file + values); });
+            }
+            assertThrows("KEAP-ERROR", "\"File data\".*Base64", sub () {
+                run(file + {"contact_id": "5", "file_data": "no Base64!"});
+            });
+            assertEq((), handler.requests);
+        });
+        assertFalse(DataProviderActionCatalog::getAppActionEx("Keap", "upload-file").options.file_association.required
+            ?? False);
+    }
+
+    #! The user of a note is the one of the connection's sign-in, who is looked up once
+    ownUserTests() {
+        withVersion2(sub (KeapVersion2Handler handler, KeapDataProvider::KeapDataProvider provider) {
+            hash<auto> jane = {
+                "id": "31", "global_user_id": "9001",
+                "email_addresses": ({"email": "jane@example.com", "field": "EMAIL1"},),
+            };
+            hash<auto> joe = {
+                "id": "32", "global_user_id": "9002",
+                "email_addresses": ({"email": "joe@example.com", "field": "EMAIL1"},),
+            };
+            handler.data = {"users": (joe, jane), "own_user": {"email": "Jane@example.com", "id": "9001"}};
+            code add = sub (KeapRestClient::KeapRestClientIo rest) {
+                handler.requests = ();
+                handler.bodies = ();
+                (new KeapDataProvider::KeapDataProvider({"keaprestclient": rest})).getChildProvider("notes")
+                    .getChildProvider("create").doRequest({"contact_id": "5", "title": "Call"});
+            };
+            list<string> lookup = ("oauth/connect/userinfo", "users?page_size=100&filter=email==Jane@example.com");
+
+            code connect = KeapRestClient::KeapRestConnection sub (string token) {
+                return new KeapRestClient::KeapRestConnection("keap", "test", handler.url, {}, {
+                    "token": token, "oauth2_client_id": "id", "oauth2_client_secret": "secret",
+                });
+            };
+            KeapRestClient::KeapRestConnection conn = connect("first");
+            add(conn.getAsync());
+            assertEq(lookup + "contacts/5/notes", handler.requests);
+            assertEq(({"title": "Call", "user_id": "31"},), handler.bodies);
+            # the next step has another client of the same connection, or of a copy of it
+            foreach KeapRestClient::KeapRestConnection same in (conn, conn.copy()) {
+                add(same.getAsync());
+                assertEq(("contacts/5/notes",), handler.requests);
+                assertEq(({"title": "Call", "user_id": "31"},), handler.bodies);
+            }
+
+            # another user signs in, which makes another connection object
+            handler.data.own_user = {"email": "joe@example.com", "id": "9002"};
+            add(connect("second").getAsync());
+            assertEq(3, handler.requests.size());
+            assertEq("32", handler.bodies[0].user_id);
+            # a client without a connection
+            handler.data.own_user = {"email": "jane@example.com", "id": "9001"};
+            add(provider.getRestClient());
+            assertEq("31", handler.bodies[0].user_id);
+
+            # two users have the address: the one of the sign-in counts
+            code other = KeapRestClient::KeapRestClientIo sub (string token) {
+                return new KeapRestClient::KeapRestClientIo({"url": handler.url, "token": token});
+            };
+            handler.data.users = (joe + {"email_addresses": jane.email_addresses}, jane);
+            add(other("3"));
+            assertEq("31", handler.bodies[0].user_id);
+
+            # an answer with other users as well, and without their global IDs
+            handler.data.users = (joe - "global_user_id", jane - "global_user_id");
+            handler.use_filters = False;
+            add(other("4"));
+            assertEq("31", handler.bodies[0].user_id);
+            handler.use_filters = True;
+            handler.data.users = (joe + {"email_addresses": jane.email_addresses}, jane);
+
+            # without a user, nothing is written, and the next step looks again
+            code refused = sub (string reason) {
+                KeapRestClient::KeapRestClientIo client = other("5");
+                map assertThrows("KEAP-USER-ERROR", reason + ".*\"User ID\"", sub () { add(client); }), xrange(2);
+                assertEq("oauth/connect/userinfo", handler.requests[0]);
+                assertEq((), handler.bodies);
+            };
+            handler.data.own_user.id = "9009";
+            refused("0 users of the account");
+            handler.data.users = (jane,);
+            refused("0 users of the account");
+            handler.data.users = (joe,);
+            refused("0 users of the account");
+            handler.data.users = (jane - "global_user_id", jane + {"id": "33"} - "global_user_id");
+            refused("2 users of the account");
+            handler.data.own_user -= "id";
+            handler.data.users = (joe + {"email_addresses": jane.email_addresses}, jane);
+            refused("2 users of the account");
+
+            # Keap does not tell the global ID of the sign-in, or of the user
+            handler.data.users = (jane,);
+            add(other("6"));
+            assertEq("31", handler.bodies[0].user_id);
+            handler.data.own_user.id = "9001";
+            handler.data.users = (joe + {"email_addresses": jane.email_addresses}, jane - "global_user_id");
+            add(other("7"));
+            assertEq("31", handler.bodies[0].user_id);
+            handler.data.own_user = {"id": "9001"};
+            refused("no email address");
+            handler.data.own_user = {"email": "a;b@example.com"};
+            refused("SEARCH-OPTION-ERROR");
+            remove handler.data.own_user;
+            refused("REST-RESPONSE-ERROR");
+
+            # a note without a creator gets the user of the connection
+            handler.data = {
+                "users": (jane,),
+                "own_user": {"email": "jane@example.com"},
+                "notes": ({"id": "9", "title": "Old title"},),
+            };
+            provider.getChildProvider("notes").getChildProvider("update").doRequest({
+                "contact_id": "5", "note_id": "9", "body": "New",
+            });
+            assertEq({"user_id": "31", "title": "Old title", "text": "New"}, handler.bodies.last());
+        });
+    }
+
+    #! An update of the email address or the phone number of a contact keeps the other ones
+    updateContactTests() {
+        withVersion2(sub (KeapVersion2Handler handler, KeapDataProvider::KeapDataProvider provider) {
+            list<auto> emails = (
+                {"email": "two@example.com", "field": "EMAIL2", "opt_in_reason": "Fair"},
+                {"email": "one@example.com", "field": "EMAIL1", "opt_in_reason": "Form"},
+                {"email": "three@example.com", "field": "EMAIL3"},
+            );
+            list<auto> phones = (
+                {"number": "+14805550101", "field": "PHONE1", "type": "Work", "extension": "12"},
+                {"number": "+14805550102", "field": "PHONE2", "type": "Mobile", "number_e164": "+14805550102"},
+            );
+            code run = hash<auto> sub (hash<auto> values, *hash<auto> stored) {
+                handler.data = {"contacts": ({"id": "5"} + (stored ?? {
+                    # the answer has more fields than a request can have
+                    "email_addresses": (map $1 + {"is_opt_in": True, "email_opt_status": NOTHING}, emails),
+                    "phone_numbers": phones,
+                }),)};
+                handler.requests = ();
+                handler.bodies = ();
+                return provider.getChildProvider("contacts").getChildProvider("update")
+                    .doRequest({"contact_id": "5"} + values);
+            };
+
+            hash<auto> contact = run({"email": "new@example.com"});
+            assertEq("contacts/5?fields=email_addresses,phone_numbers", handler.requests[0]);
+            assertEq(({"email_addresses": ({"field": "EMAIL1", "email": "new@example.com"}, emails[0], emails[2])},),
+                handler.bodies);
+            assertEq("new@example.com", contact.email);
+            assertEq("+14805550101", contact.phone1);
+
+            # the extension of the other number does not stay
+            contact = run({"phone_number": "+14805550109", "given_name": "Jane"});
+            assertEq(({
+                "given_name": "Jane",
+                "phone_numbers": ({"field": "PHONE1", "number": "+14805550109"}, phones[1]),
+            },), handler.bodies);
+            assertEq("one@example.com", contact.email);
+
+            # the same values: nothing changes, also not the extension
+            run({"email": "one@example.com", "phone_number": "+14805550101"});
+            assertEq(({"email_addresses": emails, "phone_numbers": phones},), handler.bodies);
+
+            # no address or number, or none in the first place
+            run({"email": "new@example.com", "phone_number": "+14805550109"}, {"email_addresses": (emails[0],)});
+            assertEq(({
+                "email_addresses": ({"field": "EMAIL1", "email": "new@example.com"}, emails[0]),
+                "phone_numbers": ({"field": "PHONE1", "number": "+14805550109"},),
+            },), handler.bodies);
+
+            # neither of them in the form: nothing is read before
+            foreach hash<auto> values in ({}, {"email": NOTHING, "phone_number": ""}) {
+                run({"given_name": "Jane"} + values);
+                assertEq(2, handler.requests.size());
+                assertEq("contacts/5", handler.requests[0]);
+                assertEq(({"given_name": "Jane"},), handler.bodies);
+            }
+
+            # a contact that cannot be read is not written
+            assertThrows("REST-RESPONSE-ERROR", sub () { run({"contact_id": "6", "email": "new@example.com"}); });
+            assertEq(1, handler.requests.size());
+            assertEq((), handler.bodies);
+        });
+    }
+
+    #! New records are found by their date; the requests of the triggers
+    watchTests() {
+        withVersion2(sub (KeapVersion2Handler handler, KeapDataProvider::KeapDataProvider provider) {
+            date start = 2026-04-01T10:00:00Z;
+            foreach hash<auto> kind in ((
+                {"cls": "ContactsAdded", "list": "contacts", "field": "create_time",
+                    "query": "contacts?order_by=create_time desc&page_size=100"},
+                {"cls": "ContactsUpdated", "list": "contacts", "field": "update_time",
+                    "query": "contacts?filter=start_update_time==2026-04-01T10:30:00.000Z&order_by=update_time desc"
+                        "&page_size=100"},
+                {"cls": "Opportunities", "list": "opportunities", "field": "created_time",
+                    "query": "opportunities?order_by=created_time desc&page_size=100"},
+                {"cls": "Orders", "list": "orders", "field": "creation_time",
+                    "query": "orders?page_size=100&filter=created_since_time==2026-04-01T10:25:00.000Z"
+                        "&order_by=id asc"},
+                {"cls": "Tasks", "list": "tasks", "field": "create_time",
+                    "query": "tasks?order_by=create_time desc&page_size=100"},
+                {"cls": "Notes", "list": "notes", "field": "create_time",
+                    "query": "notes?order_by=create_time desc&page_size=100"},
+                {"cls": "Notes", "list": "notes", "field": "create_time", "options": {"contact_id": "5"},
+                    "query": "contacts/5/notes?order_by=create_time desc&page_size=100"},
+            )) {
+                string name = sprintf("%s %y", kind.cls, kind.options);
+                list<hash<auto>> saved = ();
+                code saver = sub (hash<auto> checkpoint) {
+                    push saved, checkpoint;
+                };
+                code create = object sub (*hash<auto> checkpoint) {
+                    object rv = create_object("LookKeapWatch" + kind.cls + "DataProvider", provider.getRestClient(),
+                        {"start_date": start} + kind.options);
+                    rv.setCheckpointPersistence(checkpoint, saver);
+                    return rv;
+                };
+                code record = hash<auto> sub (int id, string time) {
+                    return {"id": string(id), "contact_id": "5", "create_time": "2026-03-01T10:00:00.000Z"}
+                        + {kind.field: sprintf("2026-04-01T%s:00.000Z", time)};
+                };
+                handler.data = {kind."list": (record(1, "09:00"), record(2, "10:30"))};
+                object watch = create();
+                WatchObserver obs();
+                watch.registerObserver(obs);
+                watch.look();
+                handler.requests = ();
+                watch.look();
+                assertEq(("2",), (map $1.id, obs.records), name + " since the start date");
+                assertEq((kind.query,), takeRequests(handler), name);
+
+                object restarted = create(saved.last());
+                restarted.registerObserver(obs);
+                restarted.look();
+                assertEq(1, obs.records.size(), name + ": nothing is reported again after a restart");
+                handler.data{kind."list"} += record(3, "11:00");
+                restarted.look();
+                assertEq(("2", "3"), (map $1.id, obs.records), name);
+
+                # a position that version 1.5 stored; the one of orders and tasks has the start of the last look, which
+                # left the records of the minute before to the next one
+                obs.records = ();
+                bool has_scan_date = inlist(kind.cls, ("Orders", "Tasks"));
+                hash<auto> position = {"version": 1, "last_check": 2026-04-01T10:30:00Z, "last_ids": ("2",)}
+                    + (has_scan_date
+                        ? {"undated_ids": ("7", "8"), "scan_date": 2026-04-01T11:00:30Z}
+                        : NOTHING);
+                watch = create(position);
+                watch.registerObserver(obs);
+                watch.look();
+                assertEq(("3",), (map $1.id, obs.records), name + ": the position of version 1.5");
+                if (has_scan_date) {
+                    obs.records = ();
+                    handler.data{kind."list"} = map record($1, "11:00"), xrange(1, 251);
+                    watch = create(position);
+                    watch.registerObserver(obs);
+                    watch.look();
+                    # the position knows record 2 only with its earlier date
+                    assertEq(250, obs.records.size(), name + ": more than a page in the minute before the last look");
+                }
+
+                # more than ten pages of new records, and old ones that are not read
+                obs.records = ();
+                handler.data{kind."list"} = (map record($1, "09:00"), xrange(1, 501))
+                    + (map record($1, "10:30"), xrange(501, 1601));
+                watch = create();
+                watch.registerObserver(obs);
+                handler.requests = ();
+                watch.look();
+                assertEq(1100, obs.records.size(), name);
+                assertLe(12, handler.requests.size(), name);
+                # more than a page of records that can be the example
+                string yesterday = KeapDataProviderBase::formatDateTime(now_us() - 1D);
+                handler.data{kind."list"} = map record($1, "10:30") + {kind.field: yesterday}, xrange(1, 251);
+                handler.requests = ();
+                assertEq(yesterday, watch.getExampleEventData((keys watch.getEventTypes())[0]){kind.field}, name);
+                assertEq(1, handler.requests.size(), name + ": one page is enough for the example");
+            }
+        });
+    }
+
+    #! The contact of the trigger for new notes selects the address and belongs to the stored position
+    noteContactTests() {
+        withVersion2(sub (KeapVersion2Handler handler, KeapDataProvider::KeapDataProvider provider) {
+            code note = hash<auto> sub (string id, string contact, string time) {
+                return {"id": id, "contact_id": contact, "create_time": sprintf("2026-04-01T%s:00.000Z", time)};
+            };
+            handler.data = {"notes": (note("1", "5", "10:30"), note("2", "6", "10:40"), note("3", "6", "10:20"))};
+            hash<auto> saved;
+            code saver = sub (hash<auto> checkpoint) {
+                saved = checkpoint;
+            };
+            # returns the address that the first look of a new trigger asks, and the IDs that it reports
+            code look = list<auto> sub (*string contact, *hash<auto> position) {
+                LookKeapWatchNotesDataProvider watch(provider.getRestClient(),
+                    {"start_date": 2026-04-01T10:00:00Z, "contact_id": contact});
+                watch.setCheckpointPersistence(position, saver);
+                WatchObserver obs();
+                watch.registerObserver(obs);
+                handler.requests = ();
+                watch.look();
+                assertEq(1, handler.requests.size());
+                return (handler.requests[0].split("?")[0],) + (map $1.id, obs.records);
+            };
+
+            assertEq(("contacts/5/notes", "1"), look("5"));
+            hash<auto> of_contact = saved;
+            assertEq(("notes", "3", "1", "2"), look());
+            hash<auto> of_all = saved;
+            # the same choice goes on at its position
+            assertEq(("contacts/5/notes",), look("5", of_contact));
+            assertEq(("notes",), look(NOTHING, of_all));
+            assertEq(("notes",), look("", of_all), "an empty field is no contact");
+            # another one starts anew: the position says nothing about its records
+            assertEq(("notes", "3", "1", "2"), look(NOTHING, of_contact));
+            assertEq(("contacts/6/notes", "3", "2"), look("6", of_contact));
+            assertEq(("contacts/5/notes", "1"), look("5", of_all));
+        });
+    }
+
+    #! A record that comes while the pages are read is not lost
+    watchWhileReadingTests() {
+        withVersion2(sub (KeapVersion2Handler handler, KeapDataProvider::KeapDataProvider provider) {
+            date moment = now_us();
+            code time = string sub (date created) {
+                return gmtime(created).format("YYYY-MM-DDTHH:mm:SS.ms") + "Z";
+            };
+            # Keap lists a record later than one that was created after it
+            WatchObserver obs();
+            foreach hash<auto> kind in ((
+                {"cls": "Orders", "list": "orders", "field": "creation_time"},
+                {"cls": "Tasks", "list": "tasks", "field": "create_time"},
+                {"cls": "ContactsAdded", "list": "contacts", "field": "create_time"},
+                {"cls": "Opportunities", "list": "opportunities", "field": "created_time"},
+                {"cls": "Notes", "list": "notes", "field": "create_time"},
+                {"cls": "Notes", "list": "notes", "field": "create_time", "options": {"contact_id": "5"}},
+            )) {
+                string name = sprintf("%s %y", kind.cls, kind.options);
+                obs.records = ();
+                handler.data = {kind."list": (
+                    {"id": "4", "contact_id": "5", kind.field: time(moment - 2m)},
+                    {"id": "6", "contact_id": "5", kind.field: time(moment)},
+                )};
+                object watch = create_object("LookKeapWatch" + kind.cls + "DataProvider", provider.getRestClient(),
+                    {"start_date": moment - 1h} + kind.options);
+                watch.registerObserver(obs);
+                watch.look();
+                assertEq(("4",), (map $1.id, obs.records), name + ": the newer one waits for the next look");
+                handler.data{kind."list"} += {"id": "5", "contact_id": "5", kind.field: time(moment - 1s)};
+                watch.passed = 2m;
+                watch.look();
+                assertEq(("4", "5", "6"), (map $1.id, obs.records), name + ": no record is lost");
+                watch.look();
+                assertEq(3, obs.records.size(), name + ": and none is reported twice");
+            }
+
+            # a contact that changes all the time does not wait
+            obs.records = ();
+            handler.data = {"contacts": ({"id": "4", "update_time": time(moment)},)};
+            LookKeapWatchContactsUpdatedDataProvider updated(provider.getRestClient(), {"start_date": moment - 1h});
+            updated.registerObserver(obs);
+            updated.look();
+            assertEq(("4",), (map $1.id, obs.records));
+
+            # the newest task is the first one, so that a new one moves the others to the next page
+            obs.records = ();
+            handler.data.tasks = map ("id": string($1), "create_time": time(moment - 1h + seconds($1))),
+                xrange(1, 151);
+            handler.after_request = sub () {
+                remove handler.after_request;
+                handler.data.tasks += {"id": "151", "create_time": time(moment)};
+            };
+            LookKeapWatchTasksDataProvider tasks(provider.getRestClient(), {"start_date": moment - 2h});
+            tasks.registerObserver(obs);
+            tasks.look();
+            assertEq(150, obs.records.size(), "no task is reported twice");
+            tasks.passed = 2m;
+            tasks.look();
+            assertEq(151, obs.records.size());
+            assertEq("151", obs.records.last().id, "no task is lost");
+        });
+    }
+
+    #! Each time that a contact gets a tag is an event
+    watchTagTests() {
+        withVersion2(sub (KeapVersion2Handler handler, KeapDataProvider::KeapDataProvider provider) {
+            date start = 2026-04-01T10:00:00Z;
+            code applied = hash<auto> sub (string contact, string tag, string time) {
+                return {"contact_id": contact, "tag_id": tag, "applied_at": sprintf("2026-04-01T%s:00.000Z", time)};
+            };
+            code watch = object sub (WatchObserver obs, *hash<auto> options) {
+                object rv = new LookKeapWatchTagAppliedDataProvider(provider.getRestClient(),
+                    {"start_date": start} + options);
+                rv.registerObserver(obs);
+                return rv;
+            };
+            code events = list<string> sub (WatchObserver obs) {
+                on_exit obs.records = ();
+                return sort(map sprintf("%s %s %s", $1.id, $1.tag_id, $1.given_name ?? "-"), obs.records);
+            };
+            # the contacts are older than the watch
+            handler.data = {
+                "contacts": (map ("id": string($1), "given_name": "Ann" + $1,
+                    "create_time": "2025-01-01T10:00:00.000Z"), xrange(1, 151)),
+                "tags": (map ("id": string($1), "name": "Tag " + $1), xrange(1, 151)),
+                "applied": (applied("1", "7", "09:00"), applied("2", "7", "10:30"), applied("3", "8", "10:30")),
+            };
+            WatchObserver obs();
+            object one = watch(obs, {"tag_id": "7"});
+            one.look();
+            assertEq(("2 7 Ann2",), events(obs), "one tag");
+            string since = "tags/-/contacts?page_size=100&filter=tag_ids==7;since_applied_time==";
+            assertEq(since, handler.requests[0].substr(0, since.size()));
+            assertRegex("^contacts\\?page_size=100&filter=ids==2&fields=id,", handler.requests[1]);
+            handler.requests = ();
+            one.look();
+            assertEq((), events(obs), "it is reported once");
+            assertEq(1, handler.requests.size(), "the contact is not read again");
+            # the same contact gets the same tag again, and one that was deleted since
+            handler.data.applied += (applied("2", "7", "11:00"), applied("999", "7", "11:00"));
+            one.look();
+            assertEq(("2 7 Ann2", "999 7 -"), events(obs));
+
+            # all tags, a hundred in one request
+            object all = watch(obs);
+            handler.requests = ();
+            handler.data.applied = (applied("1", "7", "10:30"), applied("1", "150", "10:30"))
+                + (map applied(string($1), "9", "10:40"), xrange(1, 121));
+            all.look();
+            assertEq(122, obs.records.size());
+            assertEq(("1 150 Ann1", "1 7 Ann1", "1 9 Ann1"), (select events(obs), $1 =~ /^1 /));
+            # two pages of tags, two of the applied ones and another one for the last 50 tags, two times contacts
+            assertEq(7, handler.requests.size());
+
+            # a tag that was applied while the others were read waits for the next look
+            obs.records = ();
+            one = watch(obs, {"tag_id": "7", "start_date": now_us() - 1h});
+            string now = gmtime(now_us()).format("YYYY-MM-DDTHH:mm:SS.ms") + "Z";
+            handler.data.applied = ({"contact_id": "5", "tag_id": "7", "applied_at": now},);
+            one.look();
+            assertEq((), events(obs));
+            one.passed = 2m;
+            one.look();
+            assertEq(("5 7 Ann5",), events(obs));
+
+            # an account without tags, and the example
+            handler.data = {};
+            handler.requests = ();
+            all.look();
+            assertEq(("tags?page_size=100",), takeRequests(handler));
+            assertTrue(exists all.getExampleEventData((keys all.getEventTypes())[0]));
+        });
     }
 }

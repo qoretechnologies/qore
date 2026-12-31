@@ -20,7 +20,7 @@
 
 %requires qore >= 2.3
 
-%requires(reexport) DataProvider >= 3.27
+%requires(reexport) DataProvider >= 3.74
 %requires(reexport) FileLocationHandler >= 3.10
 %requires yaml
 
@@ -29,7 +29,7 @@
 module YamlDocumentDataProvider {
     # the module registers process-wide functionality (data provider factories, types, apps or callbacks)
     domains = "PROCESS_CONTROL";
-    version = "1.4";
+    version = "1.5";
     desc = "User module providing YAML document stream data providers";
     author = "Qore Technologies, s.r.o.";
     url = "https://qore.org";
@@ -232,6 +232,12 @@ while (iter.next()) {
 - @ref YamlDocumentDataProvider::YamlDocumentWriteDataProviderFactory "YamlDocumentWriteDataProviderFactory"
 
 @section yamldocumentdataprovider_relnotes Release Notes
+
+@subsection yamldocumentdataprovider_v1_5 YamlDocumentDataProvider v1.5
+    - the write provider asks the object given with
+      @ref DataProvider::AbstractDataProcessor::setKeepLimit() "setKeepLimit()"
+      before it keeps a document
+      (<a href="https://github.com/qoretechnologies/qore/issues/10454">issue 10454</a>)
 
 @subsection yamldocumentdataprovider_v1_4 YamlDocumentDataProvider v1.4
     - A failed @ref YamlDocumentDataProvider::YamlDocumentWriteDataProvider::commit() "commit()" to a location does not

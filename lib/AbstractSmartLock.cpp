@@ -31,6 +31,7 @@
 #include <qore/Qore.h>
 #include "qore/intern/QoreNeverDestroyed.h"
 #include <qore/AbstractSmartLock.h>
+#include "qore/intern/qore_var_rwlock_priv.h"
 #ifdef DEBUG
 #include "qore/intern/qore_thread_intern.h"
 #include "qore/intern/QoreThreadList.h"
@@ -376,7 +377,9 @@ void AbstractSmartLock::destructor(ExceptionSink* xsink) {
         if (mtid == tid) {
             xsink->raiseException("LOCK-ERROR", "TID %d deleted %s object while holding the lock", mtid, getName());
             remove_thread_resource(this);
-        } else {
+        } else if (!qore_tid_vanished(tid)) {
+            // in a child process created with fork(), a thread of the parent that held the lock then does not exist: no
+            // code that needs the lock is cut short by its end, and nothing could release the lock before
 #ifdef DEBUG
             qore_smart_lock_site_raise(this, xsink, mtid, tid);
 #else

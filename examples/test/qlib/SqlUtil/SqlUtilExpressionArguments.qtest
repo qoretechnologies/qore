@@ -16,6 +16,7 @@
 %requires SqlUtil
 %requires ./ListValueTables.qm
 %requires ./PgsqlTestIsolation.qm
+%requires ./MysqlTestIsolation.qm
 
 %try-module sqlite3
 %define NoSqlite3
@@ -23,6 +24,10 @@
 
 %try-module pgsql
 %define NoPgsql
+%endtry
+
+%try-module mysql
+%define NoMysql
 %endtry
 
 %exec-class SqlUtilExpressionArgumentsTest
@@ -46,8 +51,11 @@ class SqlUtilExpressionArgumentsTest inherits QUnit::Test {
         addTestCase("the order of the arguments of each expression", \order());
         addTestCase("literal text patterns", \literalPatterns());
         addTestCase("prepend and append", \prepend());
+        addTestCase("alias of expression with bound values in where/groupby/orderby", \aliasExpressionWithBoundArgs());
+        addTestCase("Firebird long in-list with bound expression", \firebirdLongInExpression());
         addTestCase("SQLite", \sqlite());
         addTestCase("PostgreSQL", \pgsql());
+        addTestCase("MySQL", \mysql());
 
         set_return_value(main());
     }
@@ -178,6 +186,391 @@ class SqlUtilExpressionArgumentsTest inherits QUnit::Test {
         }
     }
 
+    aliasExpressionWithBoundArgs() {
+        hash<DataProviderExpression> col_v = ex("as", (ex("prepend", (f("s"), "pre-")), "v"));
+        hash<DataProviderExpression> col_w = ex("as", (ex("prepend", (ex("append", (f("s"), "-post")), "pre-")), "w"));
+        foreach hash<auto> i in (tables.pairIterator()) {
+            AbstractTable t = i.value.table;
+            string drv = i.key;
+
+            # 1. Alias used in where hash
+            list<auto> args;
+            string sql = t.getSelectSql({"columns": (col_v,), "where": {"v": "pre-base"}}, \args);
+            assertEq(placeholders(sql), args.size(), drv + ": alias in where hash placeholders");
+            assertEq(("pre-", "pre-", "pre-base"), args, drv + ": alias in where hash args");
+
+            # 2. Alias used in where expression
+            args = ();
+            sql = t.getSelectSql({"columns": (col_v,), "where": ex("==", (f("v"), "pre-base"))}, \args);
+            assertEq(placeholders(sql), args.size(), drv + ": alias in where expr placeholders");
+            assertEq(("pre-", "pre-", "pre-base"), args, drv + ": alias in where expr args");
+
+            # 3. Alias used in orderby (by name, desc, and numeric position)
+            foreach auto ob in ((("v",), ("-v",), (1,))) {
+                args = ();
+                sql = t.getSelectSql({"columns": (col_v,), "orderby": ob}, \args);
+                assertEq(placeholders(sql), args.size(), sprintf("%s: alias in orderby %y placeholders", drv, ob));
+                assertEq(("pre-", "pre-"), args, sprintf("%s: alias in orderby %y args", drv, ob));
+            }
+
+            # 4. Alias with multiple bound args used in where + groupby + orderby + limit/offset
+            args = ();
+            sql = t.getSelectSql({
+                "columns": (col_w,),
+                "where": {"w": "pre-base-post"},
+                "groupby": ("w",),
+                "orderby": ("w", "id"),
+                "limit": 5,
+                "offset": 1,
+            }, \args);
+            assertEq(placeholders(sql), args.size(), drv + ": multi-bound alias in where+groupby+orderby+limit");
+            assertEq(("pre-", "-post", "pre-", "-post", "pre-base-post", "pre-", "-post", "pre-", "-post"),
+                args[0..8], drv + ": multi-bound alias prefix args");
+
+            # 5. Alias in op_ceq()
+            args = ();
+            sql = t.getSelectSql({"columns": (col_v,), "where": {"s": op_ceq("v")}}, \args);
+            assertEq(placeholders(sql), args.size(), drv + ": alias in op_ceq placeholders");
+            assertEq(("pre-", "pre-"), args, drv + ": alias in op_ceq args");
+
+            # 5b. Empty op_in(()) drops LHS column operand: must not leave surplus bound args
+            args = ();
+            try {
+                sql = t.getSelectSql({"columns": (col_v,), "where": {"v": op_in(())}}, \args);
+                assertEq(placeholders(sql), args.size(), drv + ": empty op_in(()) on alias placeholders");
+                assertEq(("pre-",), args, drv + ": empty op_in(()) on alias drops unused LHS bind");
+            } catch (hash<ExceptionInfo> e) {
+                # drivers that refuse empty op_in()
+                assertEq("WHERE-ERROR", e.err, drv + ": empty op_in(()) refused");
+            }
+
+            # 5c. Underscore-prefixed alias "_v" resolves to declared alias before technical-name fallback
+            hash<DataProviderExpression> col_uv = ex("as", (ex("prepend", (f("s"), "left-")), "_v"));
+            args = ();
+            sql = t.getSelectSql({"columns": (col_uv,), "where": {"_v": "left-q"}}, \args);
+            assertEq(placeholders(sql), args.size(), drv + ": underscore alias _v placeholders");
+            assertEq(("left-", "left-", "left-q"), args, drv + ": underscore alias _v args");
+
+            # 5d. General sweep across every where operator on an alias with a bound value
+            list<hash<auto>> op_cases = (
+                {"name": "eq", "val": op_eq("x"), "expected": ("pre-", "pre-", "x")},
+                {"name": "eq-null", "val": op_eq(NULL), "expected": ("pre-", "pre-")},
+                {"name": "ne", "val": op_ne("x"), "expected": ("pre-", "pre-", "x", "pre-")},
+                {"name": "ne-null", "val": op_ne(NULL), "expected": ("pre-", "pre-")},
+                {"name": "lt", "val": op_lt("x"), "expected": ("pre-", "pre-", "x")},
+                {"name": "le", "val": op_le("x"), "expected": ("pre-", "pre-", "x")},
+                {"name": "gt", "val": op_gt("x"), "expected": ("pre-", "pre-", "x")},
+                {"name": "ge", "val": op_ge("x"), "expected": ("pre-", "pre-", "x")},
+                {"name": "like", "val": op_like("x%"), "expected": ("pre-", "pre-", "x%")},
+                {"name": "between", "val": op_between("a", "z"), "expected": ("pre-", "pre-", "a", "z")},
+                {"name": "in", "val": op_in("a", "b"), "prefix": ("pre-", "pre-")},
+                {"name": "not-in", "val": op_not(op_in("a", "b")), "prefix": ("pre-", "pre-")},
+                {"name": "not-in-empty", "val": op_not(op_in(())), "expected": ("pre-",)},
+                {"name": "substr", "val": op_substr(1, 2, "ab"), "expected": ("pre-", "pre-", 1, 2, "ab")},
+                {"name": "ceq", "val": op_ceq("s"), "expected": ("pre-", "pre-")},
+                {"name": "cne", "val": op_cne("s"), "expected": ("pre-", "pre-")},
+                {"name": "clt", "val": op_clt("s"), "expected": ("pre-", "pre-")},
+                {"name": "cle", "val": op_cle("s"), "expected": ("pre-", "pre-")},
+                {"name": "cgt", "val": op_cgt("s"), "expected": ("pre-", "pre-")},
+                {"name": "cge", "val": op_cge("s"), "expected": ("pre-", "pre-")},
+                {"name": "null", "val": NULL, "expected": ("pre-", "pre-")},
+                {"name": "in-select", "val": op_in_select(t, {"columns": ("s",), "where": {"a": 9}}),
+                    "expected": ("pre-", "pre-", 9)},
+            );
+            foreach hash<auto> oc in (op_cases) {
+                args = ();
+                try {
+                    sql = t.getSelectSql({"columns": (col_v,), "where": {"v": oc.val}}, \args);
+                } catch (hash<ExceptionInfo> e) {
+                    assertTrue(oc.name == "not-in-empty" && e.err == "WHERE-ERROR",
+                        sprintf("%s: %s unexpected error: %s: %s", drv, oc.name, e.err, e.desc));
+                    continue;
+                }
+                assertEq(placeholders(sql), args.size(), sprintf("%s: op %s placeholders", drv, oc.name));
+                if (exists oc.expected) {
+                    assertEq(oc.expected, args, sprintf("%s: op %s args", drv, oc.name));
+                } else {
+                    assertEq(oc.prefix, args[0..(oc.prefix.size() - 1)], sprintf("%s: op %s prefix args", drv, oc.name));
+                }
+            }
+
+            # 5e. HAVING clause sweep across all 8 drivers (op_ne, op_in(()), nested op_not, etc.)
+            hash<DataProviderExpression> left_v = ex("as", (ex("prepend", (f("s"), "left-")), "left_v"));
+            list<hash<auto>> having_cases = (
+                {"name": "having-eq", "val": op_eq("x"), "expected": ("left-", "left-", "x")},
+                {"name": "having-ne", "val": op_ne("x"), "expected": ("left-", "left-", "x", "left-")},
+                {"name": "having-in-empty", "val": op_in(()), "expected": ("left-",)},
+                {"name": "having-not-ne", "val": op_not(op_ne("x")), "expected": ("left-", "left-", "x", "left-")},
+                {"name": "having-not-in-empty", "val": op_not(op_in(())), "expected": ("left-",)},
+                {"name": "having-not-not-ne", "val": op_not(op_not(op_ne("x"))),
+                    "expected": ("left-", "left-", "x", "left-")},
+                {"name": "having-not-not-in-empty", "val": op_not(op_not(op_in(()))), "expected": ("left-",)},
+                {"name": "having-between", "val": op_between("a", "z"), "expected": ("left-", "left-", "a", "z")},
+                {"name": "having-null", "val": NULL, "expected": ("left-", "left-")},
+            );
+            foreach hash<auto> hc in (having_cases) {
+                args = ();
+                sql = t.getSelectSql({
+                    "columns": (left_v,),
+                    "groupby": ("s",),
+                    "having": {"left_v": (COP_MAX, hc.val)},
+                }, \args);
+                assertEq(placeholders(sql), args.size(), sprintf("%s: %s placeholders", drv, hc.name));
+                assertEq(hc.expected, args, sprintf("%s: %s args", drv, hc.name));
+            }
+
+            # 5f. Other callers of doWhereExpressionIntern / getColumnExpressionIntern:
+            #     join cond, wop_or, orderby with cop, getUpdateSql, getDeleteSql
+            args = ();
+            sql = t.getSelectSql({
+                "columns": (col_v,),
+                "join": join_inner(t, "j", {"id": "id"}, {"v": op_ne("x")}),
+            }, \args);
+            assertEq(placeholders(sql), args.size(), drv + ": join cond op_ne placeholders");
+            assertEq(("pre-", "pre-", "x", "pre-"), args, drv + ": join cond op_ne args");
+
+            args = ();
+            sql = t.getSelectSql({
+                "columns": (col_v,),
+                "join": join_inner(t, "j", {"id": "id"}, {"v": op_in(())}),
+            }, \args);
+            assertEq(placeholders(sql), args.size(), drv + ": join cond op_in(()) placeholders");
+            assertEq(("pre-",), args, drv + ": join cond op_in(()) args");
+
+            args = ();
+            sql = t.getSelectSql({
+                "columns": (col_v,),
+                "where": wop_or({"v": op_ne("x")}, {"v": op_in(())}),
+            }, \args);
+            assertEq(placeholders(sql), args.size(), drv + ": wop_or op_ne + op_in(()) placeholders");
+            assertEq(("pre-", "pre-", "x", "pre-"), args, drv + ": wop_or op_ne + op_in(()) args");
+
+            args = ();
+            sql = t.getSelectSql({
+                "columns": (col_v,),
+                "orderby": (cop_lower("v"),),
+            }, \args);
+            assertEq(placeholders(sql), args.size(), drv + ": orderby cop_lower(alias) placeholders");
+            assertEq(("pre-", "pre-"), args, drv + ": orderby cop_lower(alias) args");
+
+            # getUpdateSql where clauses (op_ne, op_in(()), op_not)
+            foreach hash<auto> wc in (
+                {"name": "ne", "cond": {"s": op_ne("x")}, "expected_extra": ("x",)},
+                {"name": "in-empty", "cond": {"s": op_in(())}, "expected_extra": ()},
+                {"name": "not-ne", "cond": {"s": op_not(op_ne("x"))}, "expected_extra": ("x",)},
+                {"name": "not-in-empty", "cond": {"s": op_not(op_in(()))}, "expected_extra": ()},
+            ) {
+                hash<SqlCommandInfo> ucmd = t.getUpdateSql({"s": "new"}, wc.cond);
+                assertEq(placeholders(ucmd.sql), ucmd.args.size(),
+                    sprintf("%s: update %s placeholders", drv, wc.name));
+                assertEq(("new",) + wc.expected_extra, ucmd.args,
+                    sprintf("%s: update %s args", drv, wc.name));
+            }
+
+            # cmd.column_cop (op_trunc_date) with op_ne and op_in(()) on an alias with a bound value
+            # (MSSQL COP_TRUNC_DATE with DT_DAY repeats the column operand 3 times)
+            if (drv != "sqlite3") {
+                date dt = 2026-01-01;
+                args = ();
+                sql = t.getSelectSql({
+                    "columns": (col_v,),
+                    "where": {"v": op_trunc_date(DT_DAY, op_ne(dt))},
+                }, \args);
+                assertEq(placeholders(sql), args.size(), drv + ": op_trunc_date + op_ne placeholders");
+                list<auto> expected_trunc_ne = (drv == "mssql" || drv == "freetds")
+                    ? ("pre-", "pre-", "pre-", "pre-", dt, "pre-", "pre-", "pre-")
+                    : ("pre-", "pre-", dt, "pre-");
+                assertEq(expected_trunc_ne, args, drv + ": op_trunc_date + op_ne args");
+
+                args = ();
+                sql = t.getSelectSql({
+                    "columns": (col_v,),
+                    "where": {"v": op_trunc_date(DT_DAY, op_in(()))},
+                }, \args);
+                assertEq(placeholders(sql), args.size(), drv + ": op_trunc_date + op_in(()) placeholders");
+                assertEq(("pre-",), args, drv + ": op_trunc_date + op_in(()) args");
+
+                # cop_trunc_date in ORDER BY on an alias with a bound value (exercises doColumnOperatorIntern replay)
+                args = ();
+                sql = t.getSelectSql({
+                    "columns": (col_v,),
+                    "orderby": (cop_trunc_date("v", DT_DAY),),
+                }, \args);
+                assertEq(placeholders(sql), args.size(), drv + ": orderby cop_trunc_date placeholders");
+                list<auto> expected_trunc_ob = (drv == "mssql" || drv == "freetds")
+                    ? ("pre-", "pre-", "pre-", "pre-")
+                    : ("pre-", "pre-");
+                assertEq(expected_trunc_ob, args, drv + ": orderby cop_trunc_date args");
+
+                # cop_as(cop_trunc_date("v", DT_DAY), "tr") reused in HAVING with op_ne and numeric ORDER BY
+                args = ();
+                sql = t.getSelectSql({
+                    "columns": (col_v, cop_as(cop_trunc_date("v", DT_DAY), "tr")),
+                    "groupby": ("s",),
+                    "having": {"tr": (COP_MAX, op_ne(dt))},
+                    "orderby": (2,),
+                }, \args);
+                assertEq(placeholders(sql), args.size(), drv + ": cop_as(cop_trunc_date) in having+orderby placeholders");
+                list<auto> expected_cop_as_having = (drv == "mssql" || drv == "freetds")
+                    ? ("pre-", "pre-", "pre-", "pre-", "pre-", "pre-", "pre-", dt, "pre-", "pre-", "pre-",
+                        "pre-", "pre-", "pre-")
+                    : ("pre-", "pre-", "pre-", dt, "pre-", "pre-");
+                assertEq(expected_cop_as_having, args, drv + ": cop_as(cop_trunc_date) in having+orderby args");
+
+                # trunc_date of an operand that itself contains the same SQL sub-expression twice
+                hash<DataProviderExpression> dup_v = ex("as", (
+                    ex("+", (ex("+", (f("a"), 2)), ex("+", (f("a"), 3)))),
+                    "dup_v",
+                ));
+                args = ();
+                sql = t.getSelectSql({
+                    "columns": (dup_v,),
+                    "orderby": (cop_trunc_date("dup_v", DT_DAY),),
+                }, \args);
+                assertEq(placeholders(sql), args.size(), drv + ": orderby cop_trunc_date(dup_v) placeholders");
+                list<auto> expected_dup_ob = (drv == "mssql" || drv == "freetds")
+                    ? (2, 3, 2, 3, 2, 3, 2, 3)
+                    : (2, 3, 2, 3);
+                assertEq(expected_dup_ob, args, drv + ": orderby cop_trunc_date(dup_v) args");
+            }
+
+            # 5g. Arithmetic argcolumn COPs (+, -, *, /) with two identical-SQL aliases and same alias on both sides
+            hash<DataProviderExpression> num_l = ex("as", (ex("+", (f("a"), 2)), "num_l"));
+            hash<DataProviderExpression> num_r = ex("as", (ex("+", (f("a"), 3)), "num_r"));
+            foreach hash<auto> ac in (
+                {"name": "cop_plus", "fn": \cop_plus()},
+                {"name": "cop_minus", "fn": \cop_minus()},
+                {"name": "cop_multiply", "fn": \cop_multiply()},
+                {"name": "cop_divide", "fn": \cop_divide()},
+            ) {
+                args = ();
+                sql = t.getSelectSql({
+                    "columns": (num_l, num_r),
+                    "orderby": (ac.fn("num_l", "num_r"),),
+                }, \args);
+                assertEq(placeholders(sql), args.size(), sprintf("%s: %s(num_l, num_r) placeholders", drv, ac.name));
+                assertEq((2, 3, 2, 3), args, sprintf("%s: %s(num_l, num_r) args", drv, ac.name));
+
+                args = ();
+                sql = t.getSelectSql({
+                    "columns": (num_l, num_r),
+                    "orderby": (ac.fn("num_l", "num_l"),),
+                }, \args);
+                assertEq(placeholders(sql), args.size(), sprintf("%s: %s(num_l, num_l) placeholders", drv, ac.name));
+                assertEq((2, 3, 2, 2), args, sprintf("%s: %s(num_l, num_l) args", drv, ac.name));
+            }
+
+            # WHERE and HAVING with two identical-SQL aliases (num_l, num_r)
+            args = ();
+            sql = t.getSelectSql({
+                "columns": (num_l, num_r),
+                "where": {"num_l": op_ceq("num_r")},
+            }, \args);
+            assertEq(placeholders(sql), args.size(), drv + ": where op_ceq(num_l, num_r) placeholders");
+            assertEq((2, 3, 2, 3), args, drv + ": where op_ceq(num_l, num_r) args");
+
+            args = ();
+            sql = t.getSelectSql({
+                "columns": (num_l, num_r),
+                "where": {"num_l": op_cne("num_r")},
+            }, \args);
+            assertEq(placeholders(sql), args.size(), drv + ": where op_cne(num_l, num_r) placeholders");
+            assertEq((2, 3, 2, 3), args, drv + ": where op_cne(num_l, num_r) args");
+
+            args = ();
+            sql = t.getSelectSql({
+                "columns": (num_l, num_r),
+                "groupby": ("a",),
+                "having": {"num_l": (COP_MAX, op_ceq("num_r"))},
+            }, \args);
+            assertEq(placeholders(sql), args.size(), drv + ": having op_ceq(num_l, num_r) placeholders");
+            assertEq((2, 3, 2, 3), args, drv + ": having op_ceq(num_l, num_r) args");
+
+            args = ();
+            sql = t.getSelectSql({
+                "columns": (num_l, num_r),
+                "groupby": ("a",),
+                "having": {"num_l": (COP_MAX, op_ne(9))},
+            }, \args);
+            assertEq(placeholders(sql), args.size(), drv + ": having op_ne(num_l) with num_r placeholders");
+            assertEq((2, 3, 2, 9, 2), args, drv + ": having op_ne(num_l) with num_r args");
+
+            # 6. Oracle forupdate + limit + offset + orderby on expression alias (sort appears twice in SQL)
+            if (drv == "oracle") {
+                args = ();
+                sql = t.getSelectSql({
+                    "columns": (col_v,),
+                    "where": {"v": "pre-base"},
+                    "orderby": ("v", "id"),
+                    "limit": 5,
+                    "offset": 1,
+                    "forupdate": True,
+                }, \args);
+                assertEq(placeholders(sql), args.size(), "oracle: forupdate+limit+orderby alias placeholders");
+                assertEq(("pre-", "pre-", "pre-base", "pre-", 6, 1, "pre-"), args,
+                    "oracle: forupdate+limit+orderby alias args");
+            }
+        }
+    }
+
+    firebirdLongInExpression() {
+        AbstractTable fb = tables.firebird.table;
+        list<string> vals = map sprintf("pre-v%d", $1), xrange(1505);
+        list<auto> args;
+        string sql = fb.getSelectSql({
+            "columns": ("id",),
+            "where": ex(DP_SEARCH_OP_IN, (ex("prepend", (f("s"), "pre-")), vals)),
+        }, \args);
+        assertEq(placeholders(sql), args.size(), "firebird: >1500 in-list placeholders match args");
+        assertEq(1507, args.size(), "firebird: 2 slices -> 2 bound prefixes + 1505 values");
+        assertEq("pre-", args[0], "firebird: slice 0 prefix");
+        assertEq("pre-v0", args[1], "firebird: slice 0 first val");
+        assertEq("pre-v1499", args[1500], "firebird: slice 0 last val");
+        assertEq("pre-", args[1501], "firebird: slice 1 prefix");
+        assertEq("pre-v1500", args[1502], "firebird: slice 1 first val");
+        assertEq("pre-v1504", args[1506], "firebird: slice 1 last val");
+
+        # Also op_in() with >1500 values on an alias of a bound expression, including two aliases with identical SQL
+        hash<DataProviderExpression> left_v = ex("as", (ex("prepend", (f("s"), "left-")), "left_v"));
+        hash<DataProviderExpression> right_v = ex("as", (ex("prepend", (f("s"), "othr-")), "right_v"));
+        args = ();
+        sql = fb.getSelectSql({
+            "columns": (left_v, right_v),
+            "where": {"right_v": op_in(vals)},
+        }, \args);
+        assertEq(placeholders(sql), args.size(), "firebird: op_in >1500 on identical-SQL alias placeholders");
+        assertEq(("left-", "othr-", "othr-", "othr-"), args, "firebird: op_in >1500 replays exact right_v args");
+
+        # Firebird split op_in and nested op_not(op_in) in HAVING with identical-SQL aliases
+        args = ();
+        sql = fb.getSelectSql({
+            "columns": (left_v, right_v),
+            "groupby": ("s",),
+            "having": {"right_v": (COP_MAX, op_in(vals))},
+        }, \args);
+        assertEq(placeholders(sql), args.size(), "firebird: having op_in >1500 placeholders");
+        assertEq(("left-", "othr-", "othr-", "othr-"), args, "firebird: having op_in >1500 replays exact right_v args");
+
+        args = ();
+        sql = fb.getSelectSql({
+            "columns": (left_v, right_v),
+            "groupby": ("s",),
+            "having": {"right_v": (COP_MAX, op_not(op_in(vals)))},
+        }, \args);
+        assertEq(placeholders(sql), args.size(), "firebird: having op_not(op_in >1500) placeholders");
+        assertEq(("left-", "othr-", "othr-", "othr-"), args,
+            "firebird: having op_not(op_in >1500) replays exact right_v args");
+
+        args = ();
+        sql = fb.getSelectSql({
+            "columns": (left_v, right_v),
+            "join": join_inner(fb, "j", {"id": "id"}, {"right_v": op_in(vals)}),
+        }, \args);
+        assertEq(placeholders(sql), args.size(), "firebird: join cond op_in >1500 placeholders");
+        assertEq(("left-", "othr-", "othr-", "othr-"), args,
+            "firebird: join cond op_in >1500 replays exact right_v args");
+    }
+
     private checkDatabase(AbstractTable t) {
         code value = auto sub (auto column) {
             return t.selectRow({"columns": (column,), "where": {"id": 1}}).firstValue();
@@ -196,6 +589,39 @@ class SqlUtilExpressionArgumentsTest inherits QUnit::Test {
         assertEq(1, count(ex("==", (ex("prepend", ("base", "pre-")), "pre-base"))), "prepend in a condition");
         assertEq(0, count(ex("==", (ex("prepend", ("base", "pre-")), "basepre-"))), "prepend in a condition: no match");
         assertEq(1, count(ex("==", (ex("prepend", (f("s"), "pre-")), "pre-base"))), "a column in a condition");
+
+        # alias of bound expression used in where and orderby (qore#9798)
+        hash<DataProviderExpression> col_v = ex("as", (ex("prepend", (f("s"), "pre-")), "v"));
+        assertEq(({"v": "pre-base"},), t.selectRows({"columns": (col_v,), "where": {"v": "pre-base"}, "orderby": ("v",)}),
+            "alias with bound arg in where hash + orderby");
+        assertEq(({"v": "pre-base"},), t.selectRows({"columns": (col_v,), "where": ex("==", (f("v"), "pre-base")),
+            "orderby": (1,)}), "alias with bound arg in where expr + numeric orderby");
+        assertEq((), t.selectRows({"columns": (col_v,), "where": {"v": "no-match"}, "orderby": ("-v",)}),
+            "alias with bound arg no-match");
+        # HAVING with op_ne, op_in(()), and nested op_not on alias with bound arg (qore#9798)
+        assertEq(({"v": "pre-base"},), t.selectRows({
+            "columns": (col_v,),
+            "groupby": ("s",),
+            "having": {"v": (COP_MAX, op_ne("other"))},
+        }), "having op_ne on alias with bound arg");
+        assertEq((), t.selectRows({
+            "columns": (col_v,),
+            "groupby": ("s",),
+            "having": {"v": (COP_MAX, op_in(()))},
+        }), "having op_in(()) on alias with bound arg");
+        assertEq(({"v": "pre-base"},), t.selectRows({
+            "columns": (col_v,),
+            "groupby": ("s",),
+            "having": {"v": (COP_MAX, op_not(op_in(())))},
+        }), "having op_not(op_in(())) on alias with bound arg");
+        assertEq(({"v": "pre-base"},), t.selectRows({
+            "columns": (col_v,),
+            "groupby": ("s",),
+            "having": {"v": (COP_MAX, op_not(op_ne("pre-base")))},
+        }), "having op_not(op_ne) on alias with bound arg");
+        # del() with op_in(()) and op_ne() (non-destructive)
+        assertEq(0, t.del({"s": op_in(())}), "del op_in(()) deletes 0 rows");
+        assertEq(0, t.del({"s": op_ne("base")}), "del op_ne('base') deletes 0 rows");
     }
 
     sqlite() {
@@ -222,6 +648,25 @@ class SqlUtilExpressionArgumentsTest inherits QUnit::Test {
         PgsqlRunSchema::setup(ENV.QORE_DB_CONNSTR_PGSQL, "SqlUtilExpressionArguments");
         on_exit PgsqlRunSchema::teardown();
         Datasource ds(ENV.QORE_DB_CONNSTR_PGSQL);
+        on_exit ds.close();
+        on_exit ds.rollback();
+        ds.exec("create table ea_t (id integer, s varchar(20))");
+        ds.exec("insert into ea_t values (1, 'base')");
+        ds.commit();
+        checkDatabase((new Table(ds, "ea_t")).getTable());
+%endif
+    }
+
+    mysql() {
+%ifdef NoMysql
+        testSkip("no mysql module");
+%else
+        if (!ENV.QORE_DB_CONNSTR_MYSQL) {
+            testSkip("QORE_DB_CONNSTR_MYSQL is not set");
+        }
+        string conn = MysqlRunDatabase::getConnectionString(ENV.QORE_DB_CONNSTR_MYSQL, "SqlUtilExpressionArguments");
+        on_exit MysqlRunDatabase::teardown();
+        Datasource ds(conn);
         on_exit ds.close();
         on_exit ds.rollback();
         ds.exec("create table ea_t (id integer, s varchar(20))");

@@ -26,7 +26,7 @@
 %requires qore >= 1.14
 
 # requires the SqlUtil module
-%requires(reexport) SqlUtil >= 3.39
+%requires(reexport) SqlUtil >= 3.41
 
 # requires the DataProvider module, for the description of a value that is not valid in its encoding
 %requires DataProvider >= 3.14
@@ -47,7 +47,7 @@
 # enable all warnings
 
 module OracleSqlUtilBase {
-    version = "1.17";
+    version = "1.18";
     desc = "user module for working with Oracle SQL data";
     author = "David Nichols <david@qore.org>";
     url = "http://qore.org";
@@ -416,6 +416,10 @@ hash schema = (
     description hash keys.
 */
 /** @page ora_relnotes Release Notes
+
+    @section oracle118 OracleSqlUtilBase v1.18
+    - an alias of an expression with bound values gives its values in each place where it is used
+      (see @ref sqlutilv3_41 "SqlUtil v3.41"; <a href="https://github.com/qoretechnologies/qore/issues/9798">issue 9798</a>)
 
     @section oracle117 OracleSqlUtilBase v1.17
     - opening a table by a name such as \c Orders now raises \c TABLE-ERROR if there is a table whose quoted name is
@@ -4159,7 +4163,12 @@ public class OracleTable inherits SqlUtil::AbstractTable {
         const OracleOpMap = DefaultOpMap + (
             OP_IN: (
                 "code": string sub (reference<hash<QueryInfo>> info, string cn, softlist arg) {
-                    return OracleTable::getInSql(\info, cn, arg, "ORACLE-DRIVER-ERROR") ?? "1 != 1";
+                    *string sql = OracleTable::getInSql(\info, cn, arg, "ORACLE-DRIVER-ERROR");
+                    if (!exists sql) {
+                        info.where_col_dropped = True;
+                        return "1 != 1";
+                    }
+                    return sql;
                 },
             ),
             OP_SUBSTR: (
@@ -5656,7 +5665,7 @@ end;", getSqlValue(schema.upr()), getSqlValue(name.upr()), getSqlValue(interim),
         softint limit = info.query_hash.limit ?? 0;
         softint offset = info.query_hash.offset ?? 0;
         if (optimizedLimit(info.query_hash)) {
-            doSelectOrderBySqlIntern(info, \sql, coll);
+            doSelectOrderBySqlIntern(\info, \sql, coll);
 
             if (info.query_hash.offset) {
                 sql += " offset %v rows";
@@ -5671,10 +5680,12 @@ end;", getSqlValue(schema.upr()), getSqlValue(name.upr()), getSqlValue(interim),
             return;
         }
 
-        string sort = getOrderByExpressionIntern(info, coll);
+        int sort_arg_start = info.args.size();
+        string sort = getOrderByExpressionIntern(\info, coll);
+        *list<auto> sort_args = info.args.size() > sort_arg_start ? info.args[sort_arg_start..] : NOTHING;
 
         if (info.query_hash.forupdate) {
-            doSelectForUpdateWithLimitSqlIntern(\info, \sql, sort, limit, offset);
+            doSelectForUpdateWithLimitSqlIntern(\info, \sql, sort, limit, offset, sort_args);
             return;
         }
 
@@ -5704,8 +5715,8 @@ end;", getSqlValue(schema.upr()), getSqlValue(name.upr()), getSqlValue(interim),
 
         @return the comma-separated \c ORDER BY expressions, without the \c "order by" keywords
     */
-    private string getOrderByExpressionIntern(hash<QueryInfo> info, list<auto> coll) {
-        list<auto> ce = getOrderByListIntern(info, coll);
+    private string getOrderByExpressionIntern(reference<hash<QueryInfo>> info, list<auto> coll) {
+        list<auto> ce = getOrderByListIntern(\info, coll);
         list<string> ol;
         for (int i = 0; i < ce.size(); ++i) {
             string entry = ce[i];
@@ -5748,7 +5759,7 @@ end;", getSqlValue(schema.upr()), getSqlValue(name.upr()), getSqlValue(interim),
             attributed to a single base table in that case
     */
     private doSelectForUpdateWithLimitSqlIntern(reference<hash<QueryInfo>> info, reference<string> sql, string sort,
-            softint limit, softint offset) {
+            softint limit, softint offset, *list<auto> sort_args) {
         # the select generated so far is the select keyword, the select list and the rest of the select from the
         # from clause on
         string select_prefix = SelectKeyword + " " + info.select_list;
@@ -5787,6 +5798,9 @@ end;", getSqlValue(schema.upr()), getSqlValue(name.upr()), getSqlValue(interim),
         }
         info.args += limit;
         info.args += offset;
+        if (sort_args) {
+            info.args += sort_args;
+        }
     }
 
     #! NOWAIT and WAIT n are supported by every version; SKIP LOCKED needs Oracle 11g
@@ -6780,7 +6794,10 @@ group by p.index_name", schema.upr(), name.upr());
             args = (args[1], args[0]);
         }
         string column_name = args[0].field;
-        return getDateComparisonIntern(\info, getColumnNameIntern(info, column_name), column_name, NOTHING, op,
+        if (!getWhereColumnIntern(info, column_name, NOTHING)) {
+            return;
+        }
+        return getDateComparisonIntern(\info, getColumnNameIntern(\info, column_name), column_name, NOTHING, op,
             op == OP_BETWEEN ? (args[1], args[2]) : args[1]);
     }
 
