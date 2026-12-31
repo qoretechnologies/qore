@@ -7875,11 +7875,11 @@ DataProviderActionCatalog::checkSandboxAccess(app_name, True);
 
     #! Refuses the use of an app for a sandboxed caller, after the app's deferred initialization
     /** For an object that belongs to one app, before it does anything for a sandboxed caller; the caller of this method
-        has found that its own caller is sandboxed.  Makes the check of checkSandboxAccess(string, *bool), but a deferred
-        app that is not registered yet is initialized first, as initLoadedApps() does it, and is refused if it is not
-        registered then, also if the provider index describes it: its declarations are not known.  An app that is
-        registered is decided at once, also while its deferred initialization goes on.  An app that only the provider
-        index describes is decided by the index; no module is loaded for it.
+        has found that its own caller is sandboxed.  Makes the check of checkSandboxAccess(string, *bool), but a
+        deferred app that is not registered yet is initialized first, as initLoadedApps() does it, and is refused if
+        it is not registered then, also if the provider index describes it: its declarations are not known.  An app
+        that is registered is decided at once, also while its deferred initialization goes on.  An app that only the
+        provider index describes is decided by the index; no module is loaded for it.
 
         The error tells sandboxed code no more than checkSandboxAccess(string, *bool) does: an app whose deferred
         initialization failed gives the same error as one that is registered nowhere.
@@ -7903,8 +7903,8 @@ if (SandboxManager::isRestricted()) {
         @since %DataProvider 3.79
     */
     static checkDeferredSandboxAccess(string app) {
-        # an app that is registered does not wait for its start: a listener of the catalog, or the start itself, can wait
-        # for the thread that uses the app's object
+        # an app that is registered does not wait for its start: a listener of the catalog, or the start itself, can
+        # wait for the thread that uses the app's object
         if (!appcache{app}) {
             DataProviderActionCatalog::initLoadedApps((app,));
             if (DataProviderActionCatalog::isStartMissing(app)) {

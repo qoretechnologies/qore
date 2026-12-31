@@ -655,8 +655,8 @@ public class AbstractConnection inherits Qore::Serializable, Logger::LoggerWrapp
 
         The check of the connection's own app is that of
         @ref DataProvider::DataProviderActionCatalog::checkDeferredSandboxAccess()
-        "DataProviderActionCatalog::checkDeferredSandboxAccess()": it completes the deferred initialization of the app if
-        the app is not registered yet, and refuses the caller if this fails, or if the declarations of the app do not
+        "DataProviderActionCatalog::checkDeferredSandboxAccess()": it completes the deferred initialization of the app
+        if the app is not registered yet, and refuses the caller if this fails, or if the declarations of the app do not
         let sandboxed code use it.
 
         The methods of the connection classes that do I/O or give out a client call this method.  A connection subclass

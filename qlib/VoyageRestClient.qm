@@ -36,7 +36,7 @@
 %requires QoreRagTypes >= 1.4
 
 module VoyageRestClient {
-    version = "1.3.2";
+    version = "1.3.3";
     desc = "user module for calling Voyage AI REST API services";
     author = "David Nichols <david@qore.org>";
     url = "https://qore.org";
@@ -105,6 +105,10 @@ printf("%Y\n", ans.body);
     variables.
 
     @section VoyageRestClientRelnotes Release Notes
+
+    @subsection VoyageRestClientv1_3_3 VoyageRestClient v1.3.3
+    - the connection class checks a sandboxed caller with
+      @ref ConnectionProvider::AbstractConnection::requireSandboxAccess() "AbstractConnection::requireSandboxAccess()"
 
     @subsection VoyageRestClientv1_3_1 VoyageRestClient v1.3.1
     - fixed creating embeddings with a configured output dimension

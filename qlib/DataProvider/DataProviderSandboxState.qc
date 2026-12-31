@@ -1083,8 +1083,9 @@ class DataProviderSandboxState {
     }
 
     #! The module's deferred app is pending again, as its initialization was stopped or has to wait
-    /** The statement about its declarations counts only if this registration made one and the app is still known for the
-        module with one: the app can have been registered or removed meanwhile, or registered as pending by another call
+    /** The statement about its declarations counts only if this registration made one and the app is still known for
+        the module with one: the app can have been registered or removed meanwhile, or registered as pending by
+        another call
 
         No cancellation point; see setModuleUncontrolled()
 

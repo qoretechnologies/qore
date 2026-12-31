@@ -4,11 +4,11 @@
 AbstractConnection::requireSandboxAccess() decides whether a sandboxed caller may use a connection; the other methods
 that make this check are listed here, and none calls checkSandboxAccess(), which a subclass can replace.  get(),
 getAsync() and getLentDataProviderSource() make the check as their first statement, but getDataProvider() is overridden
-in each connection class, so the base class cannot make it for them.  This check reads every getDataProvider() of a connection
-class: before it creates an object, calls a method that is not known to be harmless, loads a module for a provider that
-it gives its members, or returns, it must have called one of the three methods in the same block or in one around it.
-It may also give the connection itself to a data provider whose constructor takes its client with get() or getAsync(),
-leave the call to the getDataProvider() of its base class, or throw.
+in each connection class, so the base class cannot make it for them.  This check reads every getDataProvider() of a
+connection class: before it creates an object, calls a method that is not known to be harmless, loads a module for a
+provider that it gives its members, or returns, it must have called one of the three methods in the same block or in
+one around it. It may also give the connection itself to a data provider whose constructor takes its client with get()
+or getAsync(), leave the call to the getDataProvider() of its base class, or throw.
 
 Not detected: a check that does not always run within its statement (with ?:, && or ||, in a closure, or in another case
 of a switch), and in a data provider that is given the connection: a second constructor for a connection that does not

@@ -37,7 +37,7 @@
 %modern
 
 module Pop3Client {
-    version = "2.6";
+    version = "2.7";
     desc = "POP3 client support module";
     author = "David Nichols <david@qore.org>";
     url = "http://qore.org";
@@ -96,6 +96,10 @@ if (!h) {
     @note based on http://tools.ietf.org/html/rfc1939 (POP3)
 
     @section pop3client_relnotes Pop3Client Module Release Notes
+
+    @subsection pop3client_v2_7 Pop3Client 2.7
+    - the connection class checks a sandboxed caller with
+      @ref ConnectionProvider::AbstractConnection::requireSandboxAccess() "AbstractConnection::requireSandboxAccess()"
 
     @subsection pop3client_v2_6 Pop3Client 2.6
     - the value of the \c tls option is shown in the information of a connection: it is a flag and no secret

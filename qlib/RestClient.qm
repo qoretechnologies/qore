@@ -57,7 +57,7 @@
 %requires json
 
 module RestClient {
-    version = "2.58";
+    version = "2.59";
     desc = "user module for calling REST services";
     author = "David Nichols <david@qore.org>";
     url = "http://qore.org";
@@ -517,6 +517,10 @@ auto status = rest.get("/status", NOTHING, \info, {"Authorization": NOTHING}).bo
     See @subpage restclientrelnotes "Release Notes" for the changes in each version.
 */
 /** @page restclientrelnotes Release Notes
+
+    @section restclientv2_59 RestClient v2.59
+    - the connection class checks a sandboxed caller with
+      @ref ConnectionProvider::AbstractConnection::requireSandboxAccess() "AbstractConnection::requireSandboxAccess()"
 
     @section restclientv2_58 RestClient v2.58
     - @ref RestClient::RestClient::setOAuth2Options() "RestClient::setOAuth2Options()" sets every OAuth2 option that it
