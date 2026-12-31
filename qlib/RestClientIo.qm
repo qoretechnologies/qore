@@ -2918,7 +2918,8 @@ RestClientIo rest2({"url": "https://api.example.com", "data": "xml"}, shared_mgr
                 };
             } catch (hash<ExceptionInfo> ex) {
                 # the answer itself is right, whatever its header is
-                log(LoggerLevel::DEBUG, "cannot take the time of the service from an answer: %s", ex.err);
+                log(LoggerLevel::DEBUG, "cannot take the time of the service from an answer: %s",
+                    log_get_masked_exception_code(ex));
             }
         }
 
