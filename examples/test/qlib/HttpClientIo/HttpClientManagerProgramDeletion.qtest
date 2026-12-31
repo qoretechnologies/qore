@@ -230,13 +230,13 @@ class HoldingLogger inherits LoggerInterface {
 
 #! Tests that a connection manager whose class a Program declares may outlive its request (qore#8879)
 /** The request of a manager is woken when its connection fails, before the manager has processed the failure in the
-    completion of the connection's poll operation.  A manager whose class a Program declares that is dropped without
-    closeAll() can therefore still process the failure, calling methods of its class, after the Program has been
-    deleted, which raises \c PROGRAM-ERROR in the completion (see "Threads in a Program That Is Deleted").  closeAll()
-    waits for the calls of other threads inside the manager, such as that processing, so a manager closed before its
-    Program is deleted raises nothing.  A host logger holds the processing of the failure, so that the failure is
-    processed after the request returned, and after the Program was deleted or while closeAll() is called, without
-    depending on timing.
+    completion of the connection's poll operation.  The processing of a failure keeps the manager: a manager whose class
+    a Program declares that is dropped without closeAll() while it processes the failure goes on after the Program has
+    been deleted, calling methods of its class, which raises \c PROGRAM-ERROR in the completion (see "Threads in a
+    Program That Is Deleted").  (A manager that is dropped before that is deleted, and processes no failure.)
+    closeAll() waits for the calls of other threads inside the manager, such as that processing, so a manager closed
+    before its Program is deleted raises nothing.  A host logger holds the processing of the failure, and the Program
+    drops or closes the manager only when the failure is held, so that the test does not depend on timing.
 */
 class HttpClientManagerProgramDeletionTest inherits QUnit::Test {
     private {
@@ -250,18 +250,23 @@ class HttpClientManagerProgramDeletionTest inherits QUnit::Test {
 
         #! the code of the Program: a manager of the Program's own class makes a request to a refused port
         /** With \a closing, the manager is closed before run() returns, and \a closing is given an entry when
-            closeAll() is called.  Returns the error of the request, which fails.
+            closeAll() is called.  With \a held, the manager is dropped only when \a held has an entry: when the
+            processing of the failure is held.  Returns the error of the request, which fails.
         */
         const Code = "%modern\n%requires Logger\n%requires HttpClientIo\n"
             "class M inherits HttpClientConnectionManager {\n"
             "    constructor(hash<HttpClientConnectionManagerOptions> opts) : HttpClientConnectionManager(opts) {}\n"
             "}\n"
-            "string sub run(int port, LoggerInterface logger, *Queue closing, *Queue may_close) {\n"
+            "string sub run(int port, LoggerInterface logger, *Queue closing, *Queue may_close,\n"
+            "        *Queue held) {\n"
             "    M m(<HttpClientConnectionManagerOptions>{\"logger\": logger});\n"
             "    on_exit if (exists closing) {\n"
             "        may_close.get();\n"
             "        closing.push(True);\n"
             "        m.closeAll();\n"
+            "    }\n"
+            "    on_exit if (exists held) {\n"
+            "        held.get(" + GuardMs + ");\n"
             "    }\n"
             "    try {\n"
             "        m.request(\"http://127.0.0.1:\" + port, \"GET\", \"/\", NOTHING, NOTHING, 2s);\n"
@@ -311,11 +316,11 @@ class HttpClientManagerProgramDeletionTest inherits QUnit::Test {
             Program p(PO_NEW_STYLE);
             p.setExecMode(Modes{mode});
             p.parse(Code, "manager");
-            # the request returns while the processing of its failure is held: the manager is still referenced by the
-            # completion
-            assertEq(RefusedErr, p.callFunction("run", refused.port, logger), "the request fails, " + mode);
-            assertEq(True, logger.entered.get(GuardMs), sprintf("the failure is processed after the request "
-                "returned, %s; the logger was given: %y", mode, logger.getSeen()));
+            # run() drops the manager and returns while the processing of the failure is held: the completion still
+            # keeps the manager.  A timeout raises QUEUE-TIMEOUT in run()
+            assertEq(RefusedErr, p.callFunction("run", refused.port, logger, NOTHING, NOTHING, logger.entered),
+                sprintf("the request fails, %s; the logger was given: %y", mode, logger.getSeen()));
+            assertEq((), reports.take(), "the failure is still being processed, " + mode);
             delete p;
         }
         logger.release();

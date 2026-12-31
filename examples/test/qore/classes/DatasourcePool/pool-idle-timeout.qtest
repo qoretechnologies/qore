@@ -90,34 +90,42 @@ class DatasourcePoolIdleTimeoutTest inherits QUnit::Test {
     }
 
     private hash<auto> idleInfo(DatasourcePool pool) {
+        # debug-builtin-guard: the callers check has_dbg first
         return call_function("dbg_dsp_idle_info", pool);
     }
 
     private bool waitIdleClosed(DatasourcePool pool, int count, int timeout_ms = 5000) {
+        # debug-builtin-guard: the callers check has_dbg first
         return call_function("dbg_dsp_idle_wait", pool, 0, count, timeout_ms);
     }
 
     private nothing pauseIdleClose(DatasourcePool pool, bool pause) {
+        # debug-builtin-guard: the callers check has_dbg first
         call_function("dbg_dsp_idle_ctrl", pool, 0, pause ? 1 : 0);
     }
 
     private bool waitIdleClosing(DatasourcePool pool, int timeout_ms = 5000) {
+        # debug-builtin-guard: the callers check has_dbg first
         return call_function("dbg_dsp_idle_wait", pool, 1, 0, timeout_ms);
     }
 
     private bool waitReaperStop(DatasourcePool pool, int timeout_ms = 5000) {
+        # debug-builtin-guard: the callers check has_dbg first
         return call_function("dbg_dsp_idle_wait", pool, 2, 0, timeout_ms);
     }
 
     private nothing failReaperStart(DatasourcePool pool, bool fail) {
+        # debug-builtin-guard: the callers check has_dbg first
         call_function("dbg_dsp_idle_ctrl", pool, 1, fail ? 1 : 0);
     }
 
     private nothing ageIdle(DatasourcePool pool, int us) {
+        # debug-builtin-guard: the callers check has_dbg first
         call_function("dbg_dsp_idle_ctrl", pool, 2, us);
     }
 
     private bool waitForWaiters(DatasourcePool pool, int count, int timeout_ms = 5000) {
+        # debug-builtin-guard: the callers check has_dbg first
         return call_function("dbg_dsp_wait_for_waiters", pool, count, timeout_ms);
     }
 
@@ -509,6 +517,7 @@ class DatasourcePoolIdleTimeoutTest inherits QUnit::Test {
         int base_live = liveConnections();
         DatasourcePool pool(DbiTestBase + "{min=1,max=3,idle_timeout_ms=40}");
         # Mode 2: pause reaper in its unlocked close window until destructor() sets reaper_stop, then proceed
+        # debug-builtin-guard: the check of has_dbg above skips the case without library debugging
         call_function("dbg_dsp_idle_ctrl", pool, 0, 2);
         burstPool(pool, 2);
 
@@ -604,6 +613,7 @@ class DatasourcePoolIdleTimeoutTest inherits QUnit::Test {
 
         # Wait until the reaper is paused in its unlocked close window for slot 1
         assertTrue(waitIdleClosing(pool, 15000), "reaper entered unlocked close window on slot 1");
+        # debug-builtin-guard: the check of has_dbg above skips the case without library debugging
         hash<auto> st_before = call_function("dbg_dsp_storage_info", pool);
         assertEq(2, st_before.connections, "cmax is 2 before concurrent growth");
         assertEq(2, st_before.capacity, "capacity is 2 so next growth must reallocate pool[]");
@@ -629,6 +639,7 @@ class DatasourcePoolIdleTimeoutTest inherits QUnit::Test {
             done.waitForZero();
         }
         ready.waitForZero();
+        # debug-builtin-guard: the check of has_dbg above skips the case without library debugging
         hash<auto> st_after = call_function("dbg_dsp_storage_info", pool);
         assertEq(4, st_after.connections, "pool grew to 4 slots during idle close");
         assertGe(4, st_after.capacity, "reserveStorage() grew and replaced pool[] while reaper was paused");
