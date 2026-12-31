@@ -21,6 +21,7 @@ class QorizeStringsTest inherits QUnit::Test {
             "street",
             'the "blue" house',
             'C:\temp\new',
+            "C:\\temp\\",
             '\d+\.\d+',
             'two characters: \n',
             "a tab:\tand a line\nend",
@@ -58,6 +59,7 @@ class QorizeStringsTest inherits QUnit::Test {
     private static hash<auto> getHash() {
         return {
             "street": "s",
+            '5" pipe': 2,
             'C:\temp\new': 'C:\temp\new',
             'two characters: \n': {'\d+': 1, "postal-code": ("a", 'the "blue" house')},
         };
