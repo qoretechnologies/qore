@@ -141,7 +141,7 @@ string sub operation(code maker, bool fail, *string refuse) {
     object op = make(object sub () { return maker(sock); }, fail);
     string key = sprintf("released-poll-operation-%d", getpid());
     on_exit AsyncIoController::cancelByOwner(key);
-    Queue rq();
+    Queue<hash<SocketPollResultInfo>> rq();
     AsyncIoController::submit(<SocketPollOperationInfo>{
         "sock": sock,
         "spop": op,
@@ -150,6 +150,11 @@ string sub operation(code maker, bool fail, *string refuse) {
         "to": -1s,
         "resultQueue": rq,
     });
+    # the I/O thread has made the first step and waits for the socket: an operation that is deleted before that ends with
+    # the error of the step, also if its destructor runs
+    if (!AsyncIoController::waitForProcessing(HangGuard)) {
+        return "the operation was not processed";
+    }
     string rv = end(op, refuse);
     hash<auto> r;
     try {

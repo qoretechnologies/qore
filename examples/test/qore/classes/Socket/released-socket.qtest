@@ -24,6 +24,19 @@ class ReleasedSocketTest inherits QUnit::Test {
         set_return_value(main());
     }
 
+    #! Checks that the call that waits ends with an exception, and that the peer sees the end of the connection
+    /** Which exception the call gets depends on where it is when the socket is closed, also for an ordinary deletion:
+        the wait is ended (\c SOCKET-CLOSED), or the call finds the object deleted
+    */
+    private checkEnd(string label, string deletion, int ends, *string result) {
+        list<string> l = (result ?? "none").split(" / ");
+        assertEq(deletion, l[0], label + ": the deletion");
+        assertEq(ends + 1, l.size(), label + ": the ends");
+        foreach string err in (l[1..]) {
+            assertFalse(err =~ /TIMEOUT|not ended|no exception|data/, sprintf("%s: %s", label, err));
+        }
+    }
+
     modesTest() {
         if (!Option::HAVE_LIBRARY_DEBUGGING) {
             testSkip("needs a debug build of the library: it refuses the call of a destructor");
@@ -38,16 +51,14 @@ class ReleasedSocketTest inherits QUnit::Test {
                 (map $1.split(": "), trim(out).split("\n"), $1.find(": ") >= 0);
             assertEq(11, results.size(), mode + ": the number of results");
             foreach string name in ("socket", "HTTP client", "FTP client", "alias") {
-                string deleted = results{name + ", deleted"} ?? "none";
-                # the call ends with the exception of the deletion, and the peer sees the end of the connection
-                assertRegex("^no exception /", deleted, sprintf("%s: %s", mode, name));
-                assertFalse(deleted =~ /TIMEOUT|not ended|no exception$|data$/, sprintf("%s: %s: %s", mode, name,
-                    deleted));
-                assertEq(regex_subst(deleted, "^no exception", "DBG-DESTRUCTOR-REFUSED"),
-                    results{name + ", destructor refused"}, sprintf("%s: %s, destructor refused", mode, name));
+                # an alias has no call that waits
+                int ends = name == "alias" ? 1 : 2;
+                checkEnd(sprintf("%s: %s, deleted", mode, name), "no exception", ends, results{name + ", deleted"});
+                checkEnd(sprintf("%s: %s, destructor refused", mode, name), "DBG-DESTRUCTOR-REFUSED", ends,
+                    results{name + ", destructor refused"});
                 if (name != "alias") {
-                    assertEq(deleted, results{name + ", constructor failed"},
-                        sprintf("%s: %s, constructor failed", mode, name));
+                    checkEnd(sprintf("%s: %s, constructor failed", mode, name), "no exception", ends,
+                        results{name + ", constructor failed"});
                 }
             }
         }

@@ -249,7 +249,7 @@ string sub end_object(hash<WaitCase> c, object o, bool refuse) {
         printf("%s: the thread does not wait\n", c.cls);
         exit(1);
     }
-    list<string> raised;
+    list<string> raised = ();
     try {
         if (refuse) {
             # debug-builtin-guard: as above
@@ -307,7 +307,7 @@ foreach hash<auto> i in (Cases.pairIterator()) {
 {
     Mutex m();
     AutoLock al(m);
-    list<string> raised;
+    list<string> raised = ();
     try {
         # debug-builtin-guard: as above
         call_function("dbg_refuse_destructor", "AutoLock");
