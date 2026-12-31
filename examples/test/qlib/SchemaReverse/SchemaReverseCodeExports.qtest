@@ -1,0 +1,361 @@
+#!/usr/bin/env qore
+# -*- mode: qore; indent-tabs-mode: nil -*-
+# Copyright (C) 2026 Qore Technologies, s.r.o.
+
+%modern
+
+%prepend-module-path "${SCRIPT_DIR}/../../../../qlib"
+%requires Util
+%requires SqlUtil
+%requires OracleSqlUtilBase
+%requires PgsqlSqlUtilBase
+%requires MssqlSqlUtilBase
+%requires Schema
+%requires SchemaReverse
+%requires yaml
+%requires QUnit
+
+%exec-class SchemaReverseCodeExportsTest
+
+#! Minimal mock AbstractDatasource for testing SchemaReverse with Oracle, PostgreSQL, and MSSQL drivers
+class MockCodeDatasource inherits AbstractDatasource {
+    private {
+        string drv;
+        string user;
+        hash<string, list<string>> objects;
+        hash<string, hash<auto>> views;
+        hash<string, hash<auto>> mviews;
+        hash<string, list<string>> sources;
+    }
+
+    constructor(string drv, *hash<string, list<string>> objects, *hash<string, hash<auto>> views,
+            *hash<string, hash<auto>> mviews, *hash<string, list<string>> sources, string user = "SCOTT") {
+        self.drv = drv;
+        self.user = user;
+        self.objects = objects ?? {};
+        self.views = views ?? {};
+        self.mviews = mviews ?? {};
+        self.sources = sources ?? {};
+    }
+
+    auto select(string sql, ...) { return vselect(sql, argv); }
+    auto selectRows(string sql, ...) { return vselectRows(sql, argv); }
+    *hash<auto> selectRow(string sql, ...) { return vselectRow(sql, argv); }
+    auto selectTyped(string sql, ...) { return vselect(sql, argv); }
+    auto selectRowsTyped(string sql, ...) { return vselectRows(sql, argv); }
+    auto vselectTyped(string sql, *softlist<auto> vargs) { return vselect(sql, vargs); }
+    auto vselectRowsTyped(string sql, *softlist<auto> vargs) { return vselectRows(sql, vargs); }
+
+    auto vselect(string sql, *softlist<auto> vargs) {
+        if (drv == "oracle") {
+            if (sql =~ /from user_tables/i) {
+                return {"table_name": ()};
+            }
+            if (sql =~ /from user_synonyms/i) {
+                return {"synonym_name": ()};
+            }
+            if (sql =~ /from user_objects where object_type = %v/i && vargs.size() >= 1) {
+                return {"object_name": objects{vargs[0]} ?? ()};
+            }
+            if (sql =~ /from user_mviews/i) {
+                return {"mview_name": objects{"MATERIALIZED VIEW"} ?? ()};
+            }
+            if (sql =~ /from user_source/i && vargs.size() >= 2) {
+                *list<string> l = sources{vargs[0] + ":" + vargs[1]};
+                return l ? {"text": l} : {};
+            }
+            if (sql =~ /from user_sequences/i) {
+                return {"sequence_name": ()};
+            }
+            if (sql =~ /from user_views/i) {
+                return {"view_name": objects{"VIEW"} ?? ()};
+            }
+        } else if (drv == "freetds" || drv == "mssql") {
+            if (sql =~ /information_schema\.routines/i) {
+                return {"routine_name": objects{"FUNCTION"} ?? ()};
+            }
+            if (sql =~ /from sysobjects/i) {
+                return {"name": ()};
+            }
+            if (sql =~ /from sys\.sequences/i) {
+                return {"name": ()};
+            }
+        } else if (drv == "pgsql") {
+            return {"name": ()};
+        }
+        return {};
+    }
+
+    auto vselectRows(string sql, *softlist<auto> vargs) { return (); }
+
+    *hash<auto> vselectRow(string sql, *softlist<auto> vargs) {
+        if (drv == "oracle") {
+            if (sql =~ /from all_views/i && vargs.size() >= 2) {
+                return views{vargs[1]};
+            }
+            if (sql =~ /from all_tab_comments/i) {
+                if (drv == "freetds" || drv == "mssql") {
+            if (sql =~ /schema_name\(\)/i) {
+                return {"schema": "dbo"};
+            }
+        }
+        return NOTHING;
+            }
+            if (sql =~ /from user_mviews/i && vargs.size() >= 1) {
+                return mviews{vargs[0]};
+            }
+        }
+        if (drv == "freetds" || drv == "mssql") {
+            if (sql =~ /schema_name\(\)/i) {
+                return {"schema": "dbo"};
+            }
+        }
+        return NOTHING;
+    }
+
+    auto exec(string sql, ...) { return NOTHING; }
+    auto vexec(string sql, *softlist<auto> vargs) { return NOTHING; }
+    auto execRaw(string sql) { return NOTHING; }
+    nothing beginTransaction() {}
+    nothing commit() {}
+    nothing rollback() {}
+    string getDriverName() { return drv; }
+    *string getUserName() { return user; }
+    *string getPassword() { return NOTHING; }
+    *string getDBName() { return "TESTDB"; }
+    *string getDBEncoding() { return "UTF8"; }
+    *string getOSEncoding() { return "UTF8"; }
+    *string getHostName() { return "localhost"; }
+    *int getPort() { return 0; }
+    auto getServerVersion() { return drv == "pgsql" ? 180000 : "19.0.0.0.0"; }
+    auto getClientVersion() { return drv == "pgsql" ? 180000 : "19.0.0.0.0"; }
+    bool inTransaction() { return False; }
+    bool currentThreadInTransaction() { return False; }
+    hash<auto> getConfigHash() { return {"type": drv, "user": user, "db": "TESTDB"}; }
+    string getConfigString() { return sprintf("%s:%s@TESTDB", drv, user); }
+    nothing clearWarningCallback() {}
+    nothing setWarningCallback(code callback, auto arg, timeout min_ms = 1000) {}
+    nothing setEventQueue(Queue queue, auto arg) {}
+    auto getOption(string opt) { return NOTHING; }
+    hash<auto> getOptionHash() { return {}; }
+    auto getServerVersion(bool compat) { return getServerVersion(); }
+}
+
+class SchemaReverseCodeExportsTest inherits QUnit::Test {
+    private {
+        *string pgsql_connstr;
+    }
+
+    constructor() : Test("SchemaReverseCodeExports", "1.0") {
+        pgsql_connstr = ENV.QORE_DB_CONNSTR_PGSQL;
+        if (!pgsql_connstr && ENV.QORE_DB_CONNSTR =~ /^pgsql:/) {
+            pgsql_connstr = ENV.QORE_DB_CONNSTR;
+        }
+        addTestCase("mock Oracle: all 5 hasCallableMethod sites, null lookup, and Form B filter", \mockOracleTest());
+        addTestCase("mock PostgreSQL: unsupported sections raise SCHEMA-REVERSE-UNSUPPORTED-ERROR", \mockPgsqlUnsupportedTest());
+        addTestCase("mock MSSQL: unsupported functions/procedures raise SCHEMA-REVERSE-UNSUPPORTED-ERROR", \mockMssqlUnsupportedTest());
+        addTestCase("live PostgreSQL: functions, defaults, aggregates, extensions, procedures, round-trip align", \livePgsqlTest());
+        set_return_value(main());
+    }
+
+    mockOracleTest() {
+        MockCodeDatasource ds("oracle",
+            {
+                "VIEW": ("V_DEMO",),
+                "MATERIALIZED VIEW": ("MV_DEMO",),
+                "FUNCTION": ("FN_DEMO",),
+                "PROCEDURE": ("PR_DEMO",),
+                "PACKAGE": ("PKG_OK", "PKG_UNREADABLE"),
+            },
+            {
+                "V_DEMO": {
+                    "view_name": "V_DEMO",
+                    "text": "select 1 as n from dual",
+                    "read_only": "N",
+                    "container_data": "N",
+                },
+            },
+            {
+                "MV_DEMO": {
+                    "mview_name": "MV_DEMO",
+                    "query": "select 1 as n from dual",
+                    "logging": "YES",
+                    "use_no_index": "N",
+                    "tablespace_name": "USERS",
+                },
+            },
+            {
+                "FUNCTION:FN_DEMO": ("function fn_demo return number is begin return 1; end;",),
+                "PROCEDURE:PR_DEMO": ("procedure pr_demo is begin null; end;",),
+                "PACKAGE:PKG_OK": ("package pkg_ok is procedure p; end;",),
+                "PACKAGE BODY:PKG_OK": ("package body pkg_ok is procedure p is begin null; end; end;",),
+            },
+        );
+
+        # Single-object reverse classes
+        assertEq("select 1 as n from dual", new ViewReverse(ds, "v_demo").toQore().src, "ViewReverse returns src");
+        assertEq({}, new ViewReverse(ds, "v_missing").toQore(), "ViewReverse returns {} when not found");
+        assertEq("select 1 as n from dual", new MViewReverse(ds, "mv_demo").toQore().src, "MViewReverse returns src");
+        assertEq({}, new MViewReverse(ds, "mv_missing").toQore(), "MViewReverse returns {} when not found");
+        assertRegex("fn_demo", new FunctionReverse(ds, "fn_demo").toQore(), "FunctionReverse returns src");
+        assertEq("", new FunctionReverse(ds, "fn_missing").toQore(), "FunctionReverse returns '' when not found");
+        assertRegex("pr_demo", new ProcedureReverse(ds, "pr_demo").toQore(), "ProcedureReverse returns src");
+        assertEq("", new ProcedureReverse(ds, "pr_missing").toQore(), "ProcedureReverse returns '' when not found");
+        hash<auto> pkg = new PackageReverse(ds, "pkg_ok").toQore();
+        assertRegex("pkg_ok", pkg.src, "PackageReverse returns spec src");
+        assertRegex("pkg_ok", pkg.body, "PackageReverse returns body src");
+        assertEq({}, new PackageReverse(ds, "pkg_unreadable").toQore(),
+            "PackageReverse returns {} when getPackage() returns NOTHING");
+
+        # Multi-object reverse classes
+        assertTrue(new ViewsReverse(ds).toQore().hasKey("v_demo"), "ViewsReverse lists v_demo");
+        assertTrue(new MViewsReverse(ds).toQore().hasKey("mv_demo"), "MViewsReverse lists mv_demo");
+        assertTrue(new FunctionsReverse(ds).toQore().hasKey("fn_demo"), "FunctionsReverse lists fn_demo");
+        assertTrue(new ProceduresReverse(ds).toQore().hasKey("pr_demo"), "ProceduresReverse lists pr_demo");
+        hash<auto> pkgs = new PackagesReverse(ds).toQore();
+        assertTrue(pkgs.hasKey("pkg_ok"), "PackagesReverse lists pkg_ok");
+        assertFalse(pkgs.hasKey("pkg_unreadable"), "PackagesReverse skips unreadable package returning {}");
+
+        # Form B: unfiltered SchemaReverse::toQore() omits functions, procedures, packages, materialized_views
+        SchemaReverse::SchemaReverse sr(ds, "TestOracleSchema");
+        hash<auto> unfilt = sr.toQore();
+        assertTrue(unfilt.hasKey("tables"));
+        assertTrue(unfilt.hasKey("sequences"));
+        assertFalse(unfilt.hasKey("functions"), "unfiltered toQore() omits functions");
+        assertFalse(unfilt.hasKey("procedures"), "unfiltered toQore() omits procedures");
+        assertFalse(unfilt.hasKey("packages"), "unfiltered toQore() omits packages");
+        assertFalse(unfilt.hasKey("materialized_views"), "unfiltered toQore() omits materialized_views");
+
+        # Filtered SchemaReverse::toQore() includes requested optional sections
+        hash<auto> filt = sr.toQore({
+            "functions": ".*",
+            "procedures": ".*",
+            "packages": ".*",
+            "materialized_views": ".*",
+        });
+        assertTrue(filt.functions.driver.oracle.hasKey("fn_demo") || filt.functions.hasKey("fn_demo"),
+            "filtered toQore() exports functions");
+        assertTrue(filt.procedures.driver.oracle.hasKey("pr_demo") || filt.procedures.hasKey("pr_demo"),
+            "filtered toQore() exports procedures");
+        assertTrue(filt.packages.driver.oracle.hasKey("pkg_ok") || filt.packages.hasKey("pkg_ok"),
+            "filtered toQore() exports packages");
+        assertTrue(filt.materialized_views.hasKey("mv_demo"),
+            "filtered toQore() exports materialized_views");
+    }
+
+    mockPgsqlUnsupportedTest() {
+        MockCodeDatasource ds("pgsql");
+        SchemaReverse::SchemaReverse sr(ds, "TestPgsqlSchema");
+        assertThrows("SCHEMA-REVERSE-UNSUPPORTED-ERROR", "packages", sub () {
+            sr.toQore({"packages": ".*"});
+        });
+        assertThrows("SCHEMA-REVERSE-UNSUPPORTED-ERROR", "materialized_views", sub () {
+            sr.toQore({"materialized_views": ".*"});
+        });
+        # MViewsReverse directly returns {} cleanly (does not crash despite materializedViewIterator existing)
+        assertEq({}, new MViewsReverse(ds).toQore());
+    }
+
+    mockMssqlUnsupportedTest() {
+        MockCodeDatasource ds("freetds", {"FUNCTION": ("fn_one",)});
+        SchemaReverse::SchemaReverse sr(ds, "TestMssqlSchema");
+        foreach string section in (("functions", "procedures", "packages", "materialized_views")) {
+            assertThrows("SCHEMA-REVERSE-UNSUPPORTED-ERROR", section, sub () {
+                sr.toQore({section: ".*"});
+            });
+        }
+        # toString() does not crash when MSSQL getFunction() throws UNIMPLEMENTED
+        string cls_src = sr.toString();
+        assertRegex("class TestMssqlSchema", cls_src);
+    }
+
+    livePgsqlTest() {
+        if (!pgsql_connstr) {
+            testSkip("no PostgreSQL connection string configured (QORE_DB_CONNSTR_PGSQL)");
+        }
+        string s1 = sprintf("qore_sr10469_a_%d", getpid());
+        string s2 = sprintf("qore_sr10469_b_%d", getpid());
+        Datasource ds(pgsql_connstr);
+        on_exit {
+            try {
+                ds.exec("drop schema if exists " + s1 + " cascade");
+                ds.exec("drop schema if exists " + s2 + " cascade");
+                ds.commit();
+            } catch () {
+                try { ds.rollback(); } catch () {}
+            }
+        }
+
+        ds.exec("create schema " + s1);
+        ds.exec("create schema " + s2);
+        ds.exec("set search_path to " + s1 + ", " + s2 + ", public");
+
+        # 1. Normal function in primary schema
+        ds.exec("create function " + s1 + ".sr_add(a integer, b integer) returns integer language sql as $$ select a + b $$");
+        # 2. Function with DEFAULT argument (previously not found because listFunctions used pg_get_function_arguments)
+        ds.exec("create function " + s1 + ".sr_with_default(a integer default 1) returns integer language sql as $$ select a + 10 $$");
+        # 3. Custom aggregate (previously listed by prokind <> 'p' and crashed pg_get_functiondef)
+        ds.exec("create function " + s1 + ".sr_agg_sfunc(state integer, val integer) returns integer language sql as $$ select coalesce(state, 0) + coalesce(val, 0) $$");
+        ds.exec("create aggregate " + s1 + ".sr_my_agg(integer) (sfunc = " + s1 + ".sr_agg_sfunc, stype = integer)");
+        # 4. Function in second schema on search_path
+        ds.exec("create function " + s2 + ".sr_other_fn(x integer) returns integer language sql as $$ select x * 2 $$");
+        # 5. Procedure in primary schema
+        ds.exec("create procedure " + s1 + ".sr_noop(a integer) language plpgsql as $$ begin perform a; end; $$");
+        ds.commit();
+
+        # Re-set search_path after commit (session-level, but explicit for clarity)
+        ds.exec("set search_path to " + s1 + ", " + s2 + ", public");
+        ds.commit();
+
+        SchemaReverse::SchemaReverse sr(ds, "LivePgsql10469");
+
+        # Form B: unfiltered export does NOT include functions or procedures
+        hash<auto> unfilt = sr.toQore();
+        assertFalse(unfilt.hasKey("functions"), "live pg: unfiltered toQore() omits functions");
+        assertFalse(unfilt.hasKey("procedures"), "live pg: unfiltered toQore() omits procedures");
+
+        # Unsupported sections raise SCHEMA-REVERSE-UNSUPPORTED-ERROR
+        assertThrows("SCHEMA-REVERSE-UNSUPPORTED-ERROR", "packages", sub () {
+            sr.toQore({"packages": ".*"});
+        });
+        assertThrows("SCHEMA-REVERSE-UNSUPPORTED-ERROR", "materialized_views", sub () {
+            sr.toQore({"materialized_views": ".*"});
+        });
+
+        # Filtered export of functions & procedures
+        hash<auto> filt = sr.toQore({"functions": ".*", "procedures": ".*"});
+        hash<auto> funcs = filt.functions.driver.pgsql ?? filt.functions ?? {};
+        hash<auto> procs = filt.procedures.driver.pgsql ?? filt.procedures ?? {};
+
+        assertTrue(funcs.hasKey("sr_add(a integer, b integer)"),
+            sprintf("live pg: sr_add exported; got keys: %y", keys funcs));
+        assertTrue(funcs.hasKey("sr_with_default(a integer default 1)"),
+            sprintf("live pg: sr_with_default exported with default preserved; got keys: %y", keys funcs));
+        assertTrue(funcs.hasKey(s2 + ".sr_other_fn(x integer)"),
+            sprintf("live pg: second-schema function exported; got keys: %y", keys funcs));
+        assertFalse(funcs.hasKey("sr_my_agg(integer)"),
+            "live pg: aggregate function excluded from functions export");
+        # No extension functions (e.g. pgvector's vector_in/l2_distance in public)
+        assertEq(4, funcs.size(),
+            sprintf("live pg: only our 4 user functions exported (no extension functions); got: %y", keys funcs));
+
+        # Procedures contain ONLY sr_noop (functions NOT duplicated into procedures!)
+        assertEq(("sr_noop(a integer)",), keys procs,
+            sprintf("live pg: only real procedure exported in procedures; got: %y", keys procs));
+
+        # Lookup works with identity args, DEFAULT, and default
+        Database db(ds);
+        assertTrue(exists db.getFunction("sr_with_default(a integer)"),
+            "live pg: getFunction works with identity arguments");
+        assertTrue(exists db.getFunction("sr_with_default(a integer DEFAULT 1)"),
+            "live pg: getFunction works with DEFAULT arguments");
+        assertTrue(exists db.getFunction("sr_with_default(a integer default 1)"),
+            "live pg: getFunction works with default arguments");
+
+        # Round-trip: export -> YAML -> parse_yaml -> DataSchemaLoader::loadHash -> align against same DB -> 0 SQL statements
+        string yml = sr.toYaml({"functions": "^sr_", "procedures": ".*"});
+        hash<auto> loaded = Schema::DataSchemaLoader::loadHash(parse_yaml(yml));
+        list<auto> align_sql = db.getAlignSql(loaded - "schema");
+        assertEq((), align_sql, sprintf("live pg: round-trip align produces 0 changes; got: %y", align_sql));
+    }
+}

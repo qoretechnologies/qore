@@ -6252,15 +6252,15 @@ public class PgsqlDatabase inherits SqlUtil::AbstractDatabase {
         @param procedure True to look for a procedure, False for a function
     */
     private *AbstractFunction getRoutineIntern(string name, bool procedure) {
-        # a procedure is a routine of kind 'p'; any other kind is a function; before PostgreSQL 11, which added
-        # procedures and pg_proc.prokind, every routine is a function
+        # a procedure is a routine of kind 'p'; aggregates ('a') are excluded because pg_get_functiondef() refuses
+        # them; before PostgreSQL 11, which added procedures and pg_proc.prokind, pg_aggregate marks aggregates
         string kind_cond;
         if (hasProcedures()) {
-            kind_cond = procedure ? " and p.prokind = 'p'" : " and p.prokind <> 'p'";
+            kind_cond = procedure ? " and p.prokind = 'p'" : " and p.prokind in ('f', 'w')";
         } else if (procedure) {
             return;
         } else {
-            kind_cond = "";
+            kind_cond = " and not exists (select 1 from pg_catalog.pg_aggregate agg where agg.aggfnoid = p.oid)";
         }
         # a name without a schema is looked up in the schema the connection resolves unqualified names in, as for
         # tables, views and sequences; matching on the function name alone found the functions of every schema,
@@ -6308,8 +6308,11 @@ public class PgsqlDatabase inherits SqlUtil::AbstractDatabase {
                 "'IMMUTABLE' when 's' then 'STABLE' when 'v' then 'VOLATILE' end stability from pg_proc p "
                 "join pg_catalog.pg_namespace n on n.oid = p.pronamespace "
                 "left join pg_type t1 on p.prorettype = t1.oid left join pg_roles a on p.proowner = a.oid "
-                "left join pg_language l on p.prolang = l.oid where p.proname = %v and n.nspname = %v and "
-                "regexp_replace(pg_catalog.pg_get_function_identity_arguments(p.oid), '(^|, )IN ', E'\\\\1', 'g') = %v"
+                "left join pg_language l on p.prolang = l.oid where p.proname = %v and n.nspname = %v and %v in ("
+                "regexp_replace(pg_catalog.pg_get_function_identity_arguments(p.oid), '(^|, )IN ', E'\\\\1', 'g'), "
+                "regexp_replace(pg_catalog.pg_get_function_arguments(p.oid), '(^|, )IN ', E'\\\\1', 'g'), "
+                "replace(regexp_replace(pg_catalog.pg_get_function_arguments(p.oid), '(^|, )IN ', E'\\\\1', 'g'), "
+                "' DEFAULT ', ' default '))"
                 + kind_cond, (name, schema, rn.args));
             if (!qh)
                 return;
@@ -6383,6 +6386,9 @@ public class PgsqlDatabase inherits SqlUtil::AbstractDatabase {
 
         #printf("args: %y\n", args);
         if (!native_case) {
+            if (args) {
+                args =~ s/ DEFAULT / default /g;
+            }
             row.hdr =~ s/^RETURNS /returns /;
             # a procedure has no RETURNS clause: its header starts with its language
             row.hdr =~ s/^LANGUAGE /language /;
@@ -6919,22 +6925,25 @@ public class PgsqlDatabase inherits SqlUtil::AbstractDatabase {
 
     #! returns the functions or the procedures of the schemas of the connection's \c search_path
     private list<string> listRoutinesIntern(bool procedure) {
-        # a procedure is a routine of kind 'p'; any other kind is a function; before PostgreSQL 11, which added
-        # procedures and pg_proc.prokind, every routine is a function
+        # a procedure is a routine of kind 'p'; aggregates ('a') are excluded because pg_get_functiondef() refuses
+        # them; before PostgreSQL 11, which added procedures and pg_proc.prokind, pg_aggregate marks aggregates
         string kind_cond;
         if (hasProcedures()) {
-            kind_cond = procedure ? " and p.prokind = 'p'" : " and p.prokind <> 'p'";
+            kind_cond = procedure ? " and p.prokind = 'p'" : " and p.prokind in ('f', 'w')";
         } else if (procedure) {
             return ();
         } else {
-            kind_cond = "";
+            kind_cond = " and not exists (select 1 from pg_catalog.pg_aggregate agg where agg.aggfnoid = p.oid)";
         }
-        # the functions of the search_path schemas; this listed the functions of the "public" schema whatever the
-        # connection's search_path, so the functions of any other schema could not be listed
+        # the functions of the search_path schemas, excluding extension-owned routines (deptype = 'e'); identity
+        # arguments match getRoutineIntern() so functions with DEFAULT values can be looked up by their listed name
         string sql = sprintf("select n.nspname as schema, %s as name, "
-            "regexp_replace(pg_catalog.pg_get_function_arguments(p.oid), '(^|, )IN ', E'\\\\1', 'g') as args"
+            "regexp_replace(pg_catalog.pg_get_function_identity_arguments(p.oid), '(^|, )IN ', E'\\\\1', 'g') as args"
             " from pg_catalog.pg_proc p join pg_catalog.pg_namespace n on n.oid = p.pronamespace"
-            " where n.nspname = any (current_schemas(false))%s order by 1, 2, 3",
+            " where n.nspname = any (current_schemas(false))%s"
+            " and not exists (select 1 from pg_catalog.pg_depend d"
+            " where d.classid = 'pg_catalog.pg_proc'::regclass and d.objid = p.oid and d.deptype = 'e')"
+            " order by 1, 2, 3",
             pgsql_relation_name_expr("n.nspname", "p.proname"), kind_cond);
         *hash qh = ds.select(sql);
 
