@@ -1123,10 +1123,14 @@ const QoreTypeInfo* QoreTombstoneBuilder::tombTypeIntern(const QoreTypeInfo* ti,
         return dynamic_cast<const QoreClassOrNothingTypeInfo*>(ti) ? t->getOrNothingTypeInfo() : t->getTypeInfo();
     }
     if (dynamic_cast<const QoreHashDeclTypeInfo*>(ti)) {
-        // a refused type, whose accept spec has no declaration, is not given a tombstone, so its declaration is kept
         const TypedHashDecl* hd = ti->getAcceptSpecs()[0].spec.getHashDecl();
         if (!hd) {
-            return ti;
+            // a refused type, whose accept spec has no declaration, is not given a tombstone.  A tombstone that named
+            // it (a member of a hashdecl, or a default of a type parameter, that names a form of a generic hashdecl
+            // that the loader of an AOT binary refused later, for example) could be used after its declaration is
+            // freed: the request fails, so what it was made for is kept until library cleanup, with what it names
+            const TypedHashDecl* rhd = ti->getNamingSpec().getHashDecl();
+            return rhd && !typed_hash_decl_private::get(*rhd)->isTypeOwnerSystem() ? fail() : ti;
         }
         if (typed_hash_decl_private::get(*hd)->isTypeOwnerSystem()) {
             noteNamed(typed_hash_decl_private::get(*hd));
@@ -1445,11 +1449,9 @@ TypedHashDecl* QoreTombstoneBuilder::tombHashDecl(const TypedHashDecl* hd, int d
         tp->setParentHashDecl(parent);
     }
     for (auto& i : p->members.member_list) {
-        // the tombstone would name a refused type whose declaration is not kept for it: only an instance of a generic
-        // declaration has members of such types, and its tombstone is made from that of the generic declaration
-        // (above); a refused type that stands for a text (NT_NEVER) names nothing
-        assert(!i.second || !QoreTypeInfo::isRefused(i.second->getTypeInfo())
-            || i.second->getTypeInfo()->getNamingSpec().getType() == NT_NEVER);
+        // fails for the refused type of a hashdecl of a Program: an instance of a generic declaration can have such
+        // members, but its tombstone is made from that of the generic declaration (above), and any other hashdecl has
+        // them only after the load of an AOT binary failed
         const QoreTypeInfo* mt = i.second ? tombType(i.second->getTypeInfo(), depth + 1) : nullptr;
         if (failed) {
             return nullptr;
