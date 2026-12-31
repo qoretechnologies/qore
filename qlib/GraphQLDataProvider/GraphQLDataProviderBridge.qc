@@ -23,14 +23,18 @@
 */
 
 public namespace GraphQLHandler {
-#! A child provider that is left out of a generated GraphQL schema
+#! A child provider that is left out of a generated GraphQL schema, or a field without a type of its own
 /** @see @ref GraphQLHandler::DataProviderGraphQLSchema::getSkippedChildren()
 
     @since %GraphQLDataProvider 1.1
 */
 public hashdecl GraphQLSkippedChildInfo {
-    #! the name of the child provider
-    string name;
+    #! the name of the child provider; no value for a field of the provider's own record
+    *string name;
+
+    #! the field that has the \c JSON custom scalar, with the GraphQL names of the fields that lead to it, for example
+    #! \c "a.b", or \c "a[].b" in a list; no value if the child provider is left out
+    *string field;
 
     #! the kind of the reason: one of the \c SKIPPED_* constants of
     #! @ref GraphQLHandler::DataProviderGraphQLSchema "DataProviderGraphQLSchema"
@@ -127,7 +131,8 @@ public class DataProviderGraphQLSchema {
         const SKIPPED_CHILD_NAME = "child-name";
 
         #! a child provider was left out because one of its types would have the name of a type that the schema already
-        #! has for the provider itself or for a child provider before it
+        #! has for the provider itself or for a child provider before it, or a field has the \c JSON custom scalar
+        #! because its type would have the name of another type of the same record
         const SKIPPED_TYPE_NAME = "type-name";
     }
 
@@ -166,8 +171,16 @@ public class DataProviderGraphQLSchema {
         hash<auto> output_field_resolvers();
         #! the child providers that are left out
         list<hash<GraphQLSkippedChildInfo>> skipped_children = ();
-        #! the names of the types that the schema has before those of the current child provider
-        *hash<string, bool> used_type_names;
+        #! the parts of type names for the parts of a path that are no field names; see getTypeName()
+        const TypeNameParts = {"*": "Child", "[]": "Item"};
+        #! the names of the types: the path of the field or the record that has the type by the name; see getTypeName()
+        hash<string, string> type_paths = {};
+        #! if an object has types of its own, by its path; see hasOwnTypes()
+        hash<string, bool> own_types = {};
+        #! the path of the current child provider
+        *string child_path;
+        #! the name of the current child provider
+        *string child_name;
         #! the maximum child-provider traversal depth
         int max_provider_depth = 1;
         #! the generated SDL
@@ -244,7 +257,7 @@ public class DataProviderGraphQLSchema {
         return sdl;
     }
 
-    #! returns the child providers that are left out of the schema, in the order of their names in the provider
+    #! returns the child providers that are left out of the schema, and the fields that have no type of their own
     /** A child provider is left out if it cannot be opened, if it has no record type, if two fields of its record or of
         an object in it have the same GraphQL name, or if its own GraphQL name is not unique: of several child providers
         whose GraphQL names differ at most in the case of the first letter, all are left out, as each of them would have
@@ -252,14 +265,20 @@ public class DataProviderGraphQLSchema {
         the schema already has: type names are made of the names of the child provider and the field, so the type of
         the field \c "b" of the child provider \c "a" has the same name as the type of the child provider \c "aB".
 
+        Two fields of one record can have types with the same name as well: the field \c "b" of the object \c "a", and
+        the object \c "aB".  The second one stays in the schema with the \c JSON custom scalar, for output and for input,
+        and is listed with its place in \c field; the same applies to a field whose type would have the name of a type
+        for operations, for example \c "set" and the input type for updates.  Its values are given as for the objects in
+        levels without generated types.
+
         @par Example:
         @code{.py}
 DataProviderGraphQLSchema schema(provider);
 map log(LoggerLevel::WARN, "table %y is not in the GraphQL schema: %s", $1.name, $1.desc),
-    schema.getSkippedChildren();
+    schema.getSkippedChildren(), !$1.field;
         @endcode
 
-        @return the child providers that are left out with their reasons; an empty list if there are none
+        @return the child providers that are left out and the fields with the reasons; an empty list if there are none
 
         @note The names and the texts are for the program that makes the schema: they can name tables and fields that
         clients are not meant to know, and the text of an error of the provider.  They are neither in the schema nor in
@@ -302,6 +321,22 @@ map log(LoggerLevel::WARN, "table %y is not in the GraphQL schema: %s", $1.name,
         list<string> whereLines();
         hash<string, bool> usedFilterKinds();
         object_type_depth = getObjectTypeDepth(record_type);
+        # the names of the types that are generated below for the record
+        list<string> suffixes = ();
+        if (info.supports_search_expressions) {
+            suffixes += "WhereInput";
+            if (info.supports_update) {
+                suffixes += ("SetInput", "UpdateOp");
+            }
+            if (info.supports_delete) {
+                suffixes += "DeleteOp";
+            }
+        }
+        if ((info.supports_create && info.supports_bulk_create)
+            || (info.supports_upsert && info.supports_bulk_upsert)) {
+            suffixes += "Input";
+        }
+        takeTypeNames(record_type_name, (map record_type_name + $1, suffixes));
         foreach string fname in (keys record_type) {
             string gqlName = sanitizeName(fname);
             # distinct provider field names must not collide to the same GraphQL name, or one
@@ -317,7 +352,7 @@ map log(LoggerLevel::WARN, "table %y is not in the GraphQL schema: %s", $1.name,
             if (gqlName != fname) {
                 output_field_resolvers{record_type_name}{gqlName} = makeFieldReader(fname);
             }
-            string nameHint = record_type_name + capitalize(gqlName);
+            string nameHint = record_type_name + "." + gqlName;
             push fieldLines, sprintf("  %s: %s", gqlName, mapFieldType(record_type{fname}, nameHint, False));
             push inputFieldLines, sprintf("  %s: %s", gqlName,
                 mapInputFieldType(record_type{fname}, nameHint, False));
@@ -402,7 +437,8 @@ map log(LoggerLevel::WARN, "table %y is not in the GraphQL schema: %s", $1.name,
                     continue;
                 }
                 hash<DataProviderInfo> cinfo = cp.getInfo();
-                string childTypeName = record_type_name + "Child" + capitalize(childField);
+                string path = record_type_name + ".*." + childField;
+                string childTypeName = getTypeName(path);
                 int record_depth = object_type_depth;
                 int child_depth = getObjectTypeDepth(crt);
                 # the object type of the child's record is level 0 here, and the types of its fields are level 1
@@ -412,7 +448,10 @@ map log(LoggerLevel::WARN, "table %y is not in the GraphQL schema: %s", $1.name,
                 hash<auto> field_resolvers = output_field_resolvers;
                 hash<string, string> input_defs = extra_input_defs;
                 hash<string, bool> scalars = needed_scalars;
-                used_type_names = map {$1: True}, keys (type_defs + input_defs);
+                hash<string, string> paths = type_paths;
+                list<hash<GraphQLSkippedChildInfo>> skipped = skipped_children;
+                child_path = path;
+                child_name = cn;
                 # child mutations (gated on the child provider's own capabilities). The child
                 # provider is re-fetched per call (it may be request-scoped), so the resolvers
                 # build a fresh child spec via makeChildSpec(). update/delete use the raw DPQL
@@ -420,7 +459,10 @@ map log(LoggerLevel::WARN, "table %y is not in the GraphQL schema: %s", $1.name,
                 # keeping the per-provider filter-operator gating unambiguous.
                 hash<auto> cm;
                 try {
-                    buildObjectType(childTypeName, crt, 0);
+                    takeTypeNames(path, cinfo.supports_update && cinfo.supports_search_expressions
+                        ? (childTypeName, childTypeName + "SetInput")
+                        : (childTypeName,));
+                    buildObjectType(path, crt, 0);
                     object_type_depth = child_depth;
                     cm = generateChildMutations(cn, childField, childTypeName, crt, cinfo, provider, allow_templates,
                         return_records);
@@ -428,6 +470,8 @@ map log(LoggerLevel::WARN, "table %y is not in the GraphQL schema: %s", $1.name,
                     if (ex.err != GRAPHQL_SCHEMA_ERROR) {
                         rethrow;
                     }
+                    skipped_children = skipped;
+                    type_paths = paths;
                     skipChild(cn, ex.arg == SKIPPED_TYPE_NAME ? SKIPPED_TYPE_NAME : SKIPPED_FIELD_NAMES, ex.desc);
                     extra_type_defs = type_defs;
                     extra_input_defs = input_defs;
@@ -831,9 +875,10 @@ map log(LoggerLevel::WARN, "table %y is not in the GraphQL schema: %s", $1.name,
     }
 
     #! notes a child provider that is left out of the schema
-    private skipChild(string name, string code, string desc) {
+    private skipChild(*string name, string code, string desc, *string field) {
         push skipped_children, <GraphQLSkippedChildInfo>{
             "name": name,
+            "field": field,
             "code": code,
             "desc": desc,
         };
@@ -865,7 +910,7 @@ map log(LoggerLevel::WARN, "table %y is not in the GraphQL schema: %s", $1.name,
         list<string> cSetLines();
         foreach string cfn in (keys crt) {
             string cgql = sanitizeName(cfn);
-            string hint = childTypeName + capitalize(cgql);
+            string hint = child_path + "." + cgql;
             cInputLines += sprintf("%s: %s", cgql, mapInputFieldType(crt{cfn}, hint, False));
             cSetLines += sprintf("  %s: %s", cgql, mapInputFieldType(crt{cfn}, hint, True));
         }
@@ -1486,7 +1531,7 @@ map log(LoggerLevel::WARN, "table %y is not in the GraphQL schema: %s", $1.name,
     #! recursively maps a data provider type to a GraphQL type reference, generating nested object
     #! types and registering custom scalars (\c DateTime, \c Base64, \c JSON) as needed
     /** @param t the data provider type
-        @param name_hint the name to use if a nested object type must be generated
+        @param name_hint the path that gives the name if a nested object type must be generated; see getTypeName()
         @param depth the current nesting depth; past @ref max_type_depth the type collapses to the
         \c JSON custom scalar (guards against unbounded/recursive types)
     */
@@ -1498,11 +1543,11 @@ map log(LoggerLevel::WARN, "table %y is not in the GraphQL schema: %s", $1.name,
         # a real list type has a single element type
         *AbstractDataProviderType et = DataProviderGraphQLSchema::getListElementType(t);
         if (et) {
-            return sprintf("[%s!]", mapType(et, name_hint + "Item", depth + 1));
+            return sprintf("[%s!]", mapType(et, name_hint + ".[]", depth + 1));
         }
         *hash<string, AbstractDataField> fields = t.getFields();
         if (fields) {
-            if (depth > object_type_depth) {
+            if (depth > object_type_depth || !hasOwnTypes(name_hint)) {
                 registerScalar("JSON");
                 return "JSON";
             }
@@ -1567,33 +1612,75 @@ map log(LoggerLevel::WARN, "table %y is not in the GraphQL schema: %s", $1.name,
         }
         *AbstractDataProviderType et = DataProviderGraphQLSchema::getListElementType(t);
         if (et) {
-            return sprintf("[%s!]", mapInputType(et, name_hint + "Item", depth + 1));
+            return sprintf("[%s!]", mapInputType(et, name_hint + ".[]", depth + 1));
         }
         *hash<string, AbstractDataField> fields = t.getFields();
         if (fields) {
-            if (depth > object_type_depth) {
+            if (depth > object_type_depth || !hasOwnTypes(name_hint)) {
                 registerScalar("JSON");
                 return "JSON";
             }
-            return buildInputType(name_hint + "Input", fields, depth);
+            return buildInputType(name_hint, fields, depth);
         }
         return mapScalarType(t);
     }
 
-    #! checks that a type of a child provider does not have the name of a type that the schema already has
-    private checkTypeName(string type_name) {
-        if (used_type_names{type_name}) {
-            throw GRAPHQL_SCHEMA_ERROR, sprintf("the GraphQL type name %y is already that of a type of the provider "
-                "itself or of another child provider", type_name), SKIPPED_TYPE_NAME;
+    #! returns the name of the generated type for a path
+    /** @param path the names that lead to the value, separated by dots: the name of the record type first, then GraphQL
+        field names, \c "*" for a child provider and \c "[]" for an element of a list
+        @param input if the name of the input type is returned; the names of the types that it is in also have
+        \c "Input"
+
+        Two paths can give the same name, for example \c "r.a.b" and \c "r.aB".
+    */
+    private static string getTypeName(string path, bool input = False) {
+        list<string> l = path.split(".");
+        string rv = l[0];
+        for (int i = 1; i < l.size(); ++i) {
+            rv += TypeNameParts{l[i]} ?? capitalize(l[i]);
+            # the record of a child provider has no input type
+            if (input && l[i] != "*" && l[i - 1] != "*" && l[i + 1] != "[]") {
+                rv += "Input";
+            }
         }
+        return rv;
+    }
+
+    #! takes names for types, if none of them is taken; otherwise the field with the given path has no types of its own
+    private bool takeTypeNames(string path, list<string> names) {
+        *string name = (select names, type_paths.hasKey($1))[0];
+        if (!name) {
+            map type_paths{$1} = path, names;
+            return True;
+        }
+        string owner = type_paths{name};
+        if (child_path && owner != child_path && owner.find(child_path + ".") != 0) {
+            throw GRAPHQL_SCHEMA_ERROR, sprintf("the GraphQL type name %y is already that of a type of the provider "
+                "itself or of another child provider", name), SKIPPED_TYPE_NAME;
+        }
+        # the place without the record
+        string field = replace(path.substr((child_path ?? record_type_name).size() + 1), ".[]", "[]");
+        skipChild(child_name, SKIPPED_TYPE_NAME, sprintf("the field %y has the type JSON, as the GraphQL type name %y "
+            "is already that of another type of the record", field, name), field);
+        return False;
+    }
+
+    #! returns True if the object with the given path has types of its own, for output and for input
+    /** This is decided once, for both types, so that a value that is read can be written.
+    */
+    private bool hasOwnTypes(string path) {
+        if (!own_types.hasKey(path)) {
+            own_types{path} = takeTypeNames(path, (getTypeName(path), getTypeName(path, True)));
+        }
+        return own_types{path};
     }
 
     #! generates (once) a nested GraphQL object type for a hash of fields and returns its name
     /** @throw GRAPHQL-SCHEMA-ERROR two fields have the same GraphQL name; the input type of the same fields is
         generated after this one
     */
-    private string buildObjectType(string type_name, hash<string, AbstractDataField> fields, int depth) {
-        checkTypeName(type_name);
+    private string buildObjectType(string path, hash<string, AbstractDataField> fields, int depth) {
+        string type_name = getTypeName(path);
         if (!exists extra_type_defs{type_name}) {
             # register a placeholder first so a recursive type does not loop indefinitely
             extra_type_defs{type_name} = "";
@@ -1609,7 +1696,7 @@ map log(LoggerLevel::WARN, "table %y is not in the GraphQL schema: %s", $1.name,
                 }
                 names{gqlfn} = fn;
                 lines += sprintf("  %s: %s", gqlfn,
-                    mapFieldTypeAtDepth(fields{fn}, type_name + capitalize(gqlfn), depth + 1, False));
+                    mapFieldTypeAtDepth(fields{fn}, path + "." + gqlfn, depth + 1, False));
                 # if the GraphQL field name was sanitized, the default resolver would read the wrong
                 # key from the record hash, so register a resolver that reads the provider's name
                 if (gqlfn != fn) {
@@ -1626,8 +1713,8 @@ map log(LoggerLevel::WARN, "table %y is not in the GraphQL schema: %s", $1.name,
     /** Input-side field-name round-tripping is handled structurally by @ref toProviderRecFields()
         (driven by the provider record type), so no per-field resolver registration is needed here.
     */
-    private string buildInputType(string type_name, hash<string, AbstractDataField> fields, int depth) {
-        checkTypeName(type_name);
+    private string buildInputType(string path, hash<string, AbstractDataField> fields, int depth) {
+        string type_name = getTypeName(path, True);
         if (!exists extra_input_defs{type_name}) {
             # register a placeholder first so a recursive type does not loop indefinitely
             extra_input_defs{type_name} = "";
@@ -1635,7 +1722,7 @@ map log(LoggerLevel::WARN, "table %y is not in the GraphQL schema: %s", $1.name,
             foreach string fn in (keys fields) {
                 string gqlfn = sanitizeName(fn);
                 lines += sprintf("  %s: %s", gqlfn,
-                    mapInputFieldTypeAtDepth(fields{fn}, type_name + capitalize(gqlfn), depth + 1, False));
+                    mapInputFieldTypeAtDepth(fields{fn}, path + "." + gqlfn, depth + 1, False));
             }
             extra_input_defs{type_name} = sprintf("input %s {\n%s\n}", type_name, lines.join("\n"));
         }
