@@ -4167,7 +4167,7 @@ class RestClientIoTest inherits QUnit::Test {
     }
 
     testOptionPkceInvalid() {
-        assertThrows("RESTCLIENTIO-OPTION-ERROR", "invalid oauth2_pkce option value",
+        assertThrows("RESTCLIENTIO-OPTION-ERROR", "Invalid 'oauth2_pkce' option value",
             sub () { createClient({"oauth2_pkce": "not-a-real-method"}); });
     }
 

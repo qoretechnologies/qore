@@ -519,6 +519,20 @@ auto status = rest.get("/status", NOTHING, \info, {"Authorization": NOTHING}).bo
 /** @page restclientrelnotes Release Notes
 
     @section restclientv2_58 RestClient v2.58
+    - @ref RestClient::RestClient::setOAuth2Options() "RestClient::setOAuth2Options()" sets every OAuth2 option that it
+      is given, also without a grant type, as @ref RestClientIo::RestClientIo::setOAuth2Options()
+      "RestClientIo::setOAuth2Options()" does; before, most options were ignored:
+      - an option that the grant type requires and that is not given is taken from the client
+      - if one is missing there too and the client has a token, the client keeps its grant type, all options that a
+        grant type can require and \c oauth2_alt_token_url, and logs a warning with the names of the missing options
+      - all options are checked first: an error changes nothing
+      - an \c oauth2_token_expiry that the client has already does not move the time from which the token is renewed
+    - the user name and password of the URL or the options stay with the connection after a token request, also in a
+      client that is created with a token, which lost them with the first token request; they are sent with requests
+      without an \c Authorization header, also if the token has a header of its own (\c token_api_key_header).  If the
+      client gets a URL of another origin during the token request, they are not set for its server
+    - @ref RestClient::RestClient::setUserPassword() "RestClient::setUserPassword()" also sets the user that the client
+      logs in as, for example with the \c password grant type
     - an operation that renews a shared login checks the settings of its request before the request is made: if the
       client is changed meanwhile, no request is sent, and the refresh token is not used; if the client is changed
       after that, the operation ends with \c REST-LOGIN-ERROR, and the other clients have the new login
@@ -1586,6 +1600,9 @@ thread_local *hash<string, hash<auto>> rest_client_sent_token_requests;
 
 # What takes the decoded answer to a token request that a client makes in the thread; see RestClient::runTokenRequest()
 thread_local *hash<string, code> rest_client_answer_receivers;
+
+#! Where the token request of the calling thread goes, by the unique hash of the client; see startTokenPlace()
+thread_local *hash<string, hash<auto>> rest_client_token_places;
 
 # the renewals of shared logins that the thread makes, by the unique hash of the client (qore#9811)
 thread_local *hash<auto> rest_shared_login_renewals;
@@ -6076,6 +6093,36 @@ class ConnectionSharedLogin {
     }
 }
 
+#! The OAuth2 options that setOAuth2Options() sets, with the types that they have when a client is created
+hashdecl OAuth2OptionValues {
+    *string username;
+    *string password;
+    *hash<auto> oauth2_alt_url_subst;
+    *string oauth2_alt_token_url;
+    *string oauth2_app;
+    *hash<auto> oauth2_auth_args;
+    *string oauth2_auth_url;
+    *bool oauth2_auto_refresh;
+    *string oauth2_client_assertion;
+    *code oauth2_client_assertion_provider;
+    *string oauth2_client_assertion_type;
+    *string oauth2_client_id;
+    *string oauth2_client_secret;
+    *string oauth2_grant_type;
+    *string oauth2_pkce;
+    *bool oauth2_redirect_passthrough_state;
+    *string oauth2_redirect_url;
+    *string oauth2_scope_separator_char;
+    *softlist<string> oauth2_scopes;
+    *SealedOAuth2Credentials oauth2_sealed_credentials;
+    *hash<auto> oauth2_token_args;
+    *bool oauth2_token_auth_secret_only;
+    *date oauth2_token_expiry;
+    *int oauth2_token_expiry_hint;
+    *string oauth2_token_url;
+    *bool oauth2_token_use_basic_auth;
+}
+
 #! Abstract interface for REST clients
 /** This class defines a common API for REST clients that can be implemented by both
     @ref RestClient (synchronous HTTP/1.x transport, built on @ref Qore::HTTPClient "HTTPClient")
@@ -6092,6 +6139,31 @@ class ConnectionSharedLogin {
 */
 public class AbstractRestClient inherits Serializable, Qore::Thread::AbstractPoolableResource,
         Logger::LoggerOwnerDelegation {
+    private:internal {
+        #! The options that are a login and are not used by setOAuth2Options()
+        const OAuth2LoginOptions = {"token": True, "token_type": True, "oauth2_refresh_token": True};
+
+        #! The options that decide how a token is requested with a grant type: all that a grant type can require, and
+        #! the other URL that the token requests can go to
+        /** They are set together with the grant type or not at all; see getOAuth2OptionsToSet()
+        */
+        const OAuth2AcquisitionOptions = {
+            "oauth2_alt_token_url": True,
+            "oauth2_auth_url": True,
+            "oauth2_client_assertion": True,
+            "oauth2_client_assertion_provider": True,
+            "oauth2_client_assertion_type": True,
+            "oauth2_client_id": True,
+            "oauth2_client_secret": True,
+            "oauth2_grant_type": True,
+            "oauth2_redirect_url": True,
+            "oauth2_sealed_credentials": True,
+            "oauth2_token_url": True,
+            "password": True,
+            "username": True,
+        };
+    }
+
     #! Sends an HTTP \c GET request and returns the response
     abstract hash<RestResponseInfo> restGet(string path, *hash<auto> hdr);
 
@@ -7517,6 +7589,133 @@ public class AbstractRestClient inherits Serializable, Qore::Thread::AbstractPoo
             && !AbstractRestClient::isCalledByTrustedCode()) {
             copy.callback_owner += {"unreported": True};
         }
+    }
+
+    #! Returns the options for setOAuth2Options() that have a value and that the client uses
+    /** An empty value is not given, as when a client is created; @ref False is a value.
+
+        @param opts the options given to the method; the boolean options are converted already
+        @param current the options that the client has, with a key for each option that it uses
+    */
+    final private static hash<auto> getGivenOAuth2Options(hash<auto> opts, hash<auto> current) {
+        return {} + (map {$1.key: $1.value}, opts.pairIterator(), ($1.key == "oauth2_sealed_credentials"
+            || (current.hasKey($1.key) && !OAuth2LoginOptions{$1.key}))
+            && AbstractRestClient::hasOptionValue($1.value));
+    }
+
+    #! Returns @ref True if a value is one: numbers and booleans always are, and a string that is not empty
+    private:internal static bool hasOptionValue(auto value) {
+        switch (value.typeCode()) {
+            case NT_NOTHING:
+            case NT_NULL:
+                return False;
+            case NT_STRING:
+                return value.size() > 0;
+            case NT_HASH:
+            case NT_LIST:
+                return !value.empty();
+        }
+        return True;
+    }
+
+    #! Returns @ref True if an option is given that decides how a token is requested with a grant type
+    /** Without one, the grant type of the client is not checked with setOAuth2Options()
+
+        @param given the options of getGivenOAuth2Options()
+    */
+    final private static bool hasGrantOption(hash<auto> given) {
+        foreach string opt in (keys given) {
+            if (OAuth2AcquisitionOptions{opt}) {
+                return True;
+            }
+        }
+        return False;
+    }
+
+    #! Returns @ref True if an option is given that decides where the token requests go
+    final private static bool hasTokenPlaceOption(hash<auto> given) {
+        return exists given.oauth2_sealed_credentials || exists given.oauth2_token_url
+            || exists given.oauth2_alt_token_url;
+    }
+
+    #! Returns the values to set in a client with setOAuth2Options(); changes nothing
+    /** @param given the options of getGivenOAuth2Options()
+        @param current the options that the client has
+        @param usable @ref False if an option that the grant type requires is missing and the client goes on with its
+        token: the options of #OAuth2AcquisitionOptions are left out then
+        @param err the error code for an invalid \c oauth2_pkce value
+
+        @throw RUNTIME-TYPE-ERROR an option has the wrong type, as when a client is created
+    */
+    final private static hash<auto> getOAuth2OptionsToSet(hash<auto> given, hash<auto> current, bool usable,
+            string err) {
+        # the errors are raised before the client is changed
+        hash<OAuth2OptionValues> values();
+        foreach string opt in (keys given) {
+            if (opt == "oauth2_token_expiry_hint") {
+                values.oauth2_token_expiry_hint = given.oauth2_token_expiry_hint.toInt();
+            } else if (opt == "oauth2_pkce") {
+                values.oauth2_pkce = AbstractRestClient::getPkceMethod(given.oauth2_pkce, err);
+            } else {
+                values{opt} = given{opt};
+            }
+        }
+        # as when a client is created
+        if (given.oauth2_sealed_credentials && !current.oauth2_sealed_credentials && !exists given.oauth2_client_id) {
+            values.oauth2_client_id = values.oauth2_sealed_credentials.getClientId();
+        }
+        # the same time does not change when the token is renewed
+        if (values.oauth2_token_expiry && current.oauth2_token_expiry == values.oauth2_token_expiry) {
+            remove values.oauth2_token_expiry;
+        }
+        return {} + (map {$1.key: $1.value}, values.pairIterator(), exists $1.value
+            && (usable || !OAuth2AcquisitionOptions{$1.key}));
+    }
+
+    #! Returns the names of the options that are missing for a grant type, for a log message
+    /** @param grant_type the grant type
+        @param effective the options of the client with those given
+    */
+    final private static string getMissingGrantOptionNames(string grant_type, hash<auto> effective) {
+        *hash<string, bool> satisfied;
+        if (effective.oauth2_sealed_credentials) {
+            satisfied = {"oauth2_client_id": True, "oauth2_client_secret": True, "oauth2_token_url": True};
+        }
+        if (grant_type == "client_credentials"
+            && (effective.oauth2_client_assertion.val() || effective.oauth2_client_assertion_provider)) {
+            satisfied.oauth2_client_secret = True;
+        }
+        return RestClient::getMissingOAuth2GrantOptions(grant_type, effective, satisfied).join(", ");
+    }
+
+    #! Returns the code challenge method for a value of the \c oauth2_pkce option
+    /** @param value the value; @ref True, @ref False, \c 1, \c 0, \c "1" and \c "0" are accepted for backwards
+        compatibility
+        @param err the error code for an invalid value
+    */
+    final private static string getPkceMethod(auto value, string err) {
+        if (value === True || value === 1) {
+            return "S256";
+        }
+        if (value === False || value === 0) {
+            return "none";
+        }
+        # a value that is not a string is not looked up (a list would be a slice), nor is a value that is not valid in
+        # its encoding, which would raise for a UTF-16 string
+        if (value.typeCode() == NT_STRING && !DataProvider::AbstractDataProvider::isEncodingInvalid(value)) {
+            # in any encoding
+            if (value == "1") {
+                return "S256";
+            }
+            if (value == "0") {
+                return "none";
+            }
+            if (RestClient::PkceValueSet{value}) {
+                return value;
+            }
+        }
+        throw err, sprintf("Invalid 'oauth2_pkce' option value %s; valid values: %y",
+            DataProvider::AbstractDataProvider::getErrorValue(value), keys RestClient::PkceValueSet);
     }
 
     #! Returns the callback of this client if its logins are reported to it; see stopLoginReportsOf()
@@ -9342,6 +9541,9 @@ public class RestClient inherits Qore::HTTPClient, Logger::LoggerWrapper, Connec
         */
         transient *SealedOAuth2Credentials sealed_creds;
 
+        #! The user name and password that a token request has removed from the connection; see removeUserPassword()
+        transient *hash<auto> removed_user;
+
         #! The program of the code that created the client (qore#7864)
         /** Copies made with copyWithUrl() have the owner of the original.  transient: a deserialized client has none;
             see checkUpdateOptionsCaller()
@@ -9497,6 +9699,11 @@ public class RestClient inherits Qore::HTTPClient, Logger::LoggerWrapper, Connec
             client before in \c given and \c given_refresh; see reportToOwner()
         */
         transient *hash<auto> dropped_callback;
+
+        #! The URL options of the token requests that were set by code that the client was lent to
+        /** Protected by \c login_report_lock; see getTokenPlaceIntern()
+        */
+        transient hash<string, bool> lent_token_places();
 
         #! How often the callback was removed because other code gave the client a login
         transient int callback_drops = 0;
@@ -10060,22 +10267,7 @@ RestClient rest({"url": "http://localhost:8001/rest"});
             rest_body_auth_error_check = opts.rest_body_auth_error_check;
         }
         if (opts.oauth2_pkce) {
-            # for backwards compatibility
-            if ((opts.oauth2_pkce === True) || (opts.oauth2_pkce == "1")) {
-                oauth2_pkce = "S256";
-            } else if (opts.oauth2_pkce === False || (opts.oauth2_pkce == "0")) {
-                oauth2_pkce = "none";
-            } else {
-                # a value that is not a string is not looked up (a list would be a slice), nor is a value that is
-                # not valid in its encoding, which would raise for a UTF-16 string
-                if (opts.oauth2_pkce.typeCode() != NT_STRING
-                        || DataProvider::AbstractDataProvider::isEncodingInvalid(opts.oauth2_pkce)
-                        || !PkceValueSet{opts.oauth2_pkce}) {
-                    throw "RESTCLIENT-ERROR", sprintf("Invalid 'oauth2_pkce' option value %s; valid values: %y",
-                        DataProvider::AbstractDataProvider::getErrorValue(opts.oauth2_pkce), keys PkceValueSet);
-                }
-                oauth2_pkce = opts.oauth2_pkce;
-            }
+            oauth2_pkce = AbstractRestClient::getPkceMethod(opts.oauth2_pkce, "RESTCLIENT-ERROR");
         }
         if (opts.allow_any_response) {
             allow_any_response = True;
@@ -10292,45 +10484,113 @@ RestClient rest({"url": "http://localhost:8001/rest"});
         has no refresh token then; the others keep their login.  To give it a login of its own that it can renew, call
         @ref setToken() with a refresh token.
 
-        Only these options are used: \c oauth2_grant_type with the options that this grant type requires, \c username
-        and \c password, \c oauth2_sealed_credentials, \c oauth2_token_expiry and \c oauth2_token_expiry_hint.  Other
-        options, such as \c oauth2_scopes or \c oauth2_auto_refresh, and all options of a grant type that is not in
-        \a new_opts are ignored; give them when the client is created.
+        Each option can be given alone; the others are kept.  An option without a value, or with an empty one, is not
+        given; @ref False is a value.  An option that the client does not have is ignored, as when it is created.  The
+        client keeps its token: the next request for a new one is made with the options set here.
 
-        If an option that the grant type requires is missing in \a new_opts, and the client has a token or
-        \a new_opts has one, no exception is raised: the client keeps its grant type and the options of it, and goes on
-        with its token.
+        If an option that the grant type in \a new_opts requires is missing there, the client's own one is used.  If the
+        client does not have it either, but has a token or \a new_opts has one, no exception is raised: the client keeps
+        its grant type and all options that a grant type can require, including \c username, \c password and
+        \c oauth2_sealed_credentials, and its \c oauth2_alt_token_url, and goes on with its token; the other options are
+        set.  A warning is logged with the grant type and the names of the missing options.
 
         @param new_opts a hash of OAuth2 options for the object
 
         @throw OAUTH2-ERROR the grant type is unknown, or an option that it requires is not a string, or is missing and
         there is no token; nothing is changed
+        @throw OAUTH2-SEALED-ERROR \c oauth2_sealed_credentials is not a @ref SealedOAuth2Credentials object, or the
+        client has another one; nothing is changed
+        @throw RESTCLIENT-ERROR the value of a boolean option or of \c oauth2_pkce is invalid; nothing is changed
+        @throw HTTP-CLIENT-URL-ERROR the connection refuses \c username or \c password, for example as it has a line
+        break; see @ref Qore::HTTPClient::setUserPassword() "HTTPClient::setUserPassword()"; nothing is changed
+        @throw RUNTIME-TYPE-ERROR another option has the wrong type; nothing is changed
 
-        @since RestClient 2.1
+        @since
+        - RestClient 2.1
+        - RestClient 2.58 sets every option that is given, also without a grant type; an incomplete grant type leaves
+          the options that a grant type can require as they are
     */
     setOAuth2Options(hash<auto> new_opts) {
-        # invalid options change nothing
+        # the options that the client has; the values that are replaced are released when no lock is held
+        hash<auto> current = getOAuth2OptionsIntern();
+        # everything is checked before anything is changed; in a new hash, as the caller's can be typed
+        new_opts = {} + new_opts + (map {$1: rest_bool_option($1, new_opts{$1})}, BoolOptions,
+            $1 =~ /^oauth2_/ && exists new_opts{$1});
         if (exists new_opts.oauth2_sealed_credentials) {
             checkSealedOAuth2Credentials(new_opts.oauth2_sealed_credentials);
         }
-        checkGrantOptions(new_opts, sealed_creds ?? new_opts.oauth2_sealed_credentials);
+        hash<auto> given = AbstractRestClient::getGivenOAuth2Options(new_opts, current);
+        foreach string opt in ("oauth2_auth_args", "oauth2_token_args") {
+            if (exists given{opt}) {
+                given{opt} = getHash(given, opt, True);
+            }
+        }
+        hash<auto> effective = current + given + {"token": current.token ?? new_opts.token};
+        if (!effective.oauth2_redirect_url.val()) {
+            # the default when the client is created, where a client without a grant type that requires it has none
+            effective.oauth2_redirect_url = DefaultOAuth2RedirectUrl;
+        }
+        bool usable = !AbstractRestClient::hasGrantOption(given)
+            || checkGrantOptions(effective, sealed_creds ?? given.oauth2_sealed_credentials);
+        if (given.oauth2_grant_type && !current.oauth2_redirect_url.val()
+            && inlist("oauth2_redirect_url", OAuth2GrantOptions{given.oauth2_grant_type} ?? ())) {
+            given.oauth2_redirect_url = effective.oauth2_redirect_url;
+        }
+        hash<auto> set = AbstractRestClient::getOAuth2OptionsToSet(given, current, usable, "RESTCLIENT-ERROR");
+        bool set_user = exists set.username || exists set.password;
+        *string new_username;
+        *string new_password;
+        hash<auto> user = getConnectionUser();
+        if (set_user) {
+            new_username = set.username ?? username ?? user.username;
+            new_password = set.password ?? password ?? user.password;
+            # another client raises the errors of the user name and password that setUserPassword() would raise here
+            HTTPClient check();
+            check.setUserPassword(new_username ?? "", new_password ?? "");
+        }
+        if (!usable) {
+            effective += {
+                "username": effective.username ?? user.username,
+                "password": effective.password ?? user.password,
+            };
+            warn("OAuth2 grant type %y requires options that are not set: %s; the client keeps its grant type and the "
+                "options for it, and goes on with its token", effective.oauth2_grant_type,
+                AbstractRestClient::getMissingGrantOptionNames(effective.oauth2_grant_type, effective));
+        }
         # the client can have a login of its own now; a refresh token in the options is not used, as before (qore#9811);
         # before anything is changed, so that no request for the clients that share the login has the new options
         leaveSharedLogin(SharedLoginAccess::get());
-        dropLentUpdateOptions(SandboxManager::getImmediateCaller());
-        if (exists new_opts.oauth2_sealed_credentials) {
-            setSealedOAuth2Credentials(new_opts.oauth2_sealed_credentials);
+        *hash<ImmediateCallerInfo> caller = SandboxManager::getImmediateCaller();
+        # also if such code has removed the callback before
+        bool lent = (!caller.library || caller.restricted)
+            && !isUpdateOptionsOwner(update_options ?? dropped_callback.callback, owner_pgm_id);
+        dropLentUpdateOptions(caller);
+        if (lent && AbstractRestClient::hasTokenPlaceOption(set)) {
+            # also in code that a login of the client calls: no later login goes to this place with the callback
+            removeLentUpdateOptions();
         }
-        if (new_opts.username.val()) {
-            setUserPassword(new_opts.username, new_opts.password ?? "");
+        if (set.oauth2_sealed_credentials) {
+            setSealedOAuth2Credentials(set.oauth2_sealed_credentials);
         }
-        checkOAuth2Options(new_opts);
+        if (set_user) {
+            if (new_username.val()
+                && (new_username !== (username ?? user.username) || new_password !== (password ?? user.password))) {
+                setUserPassword(new_username, new_password ?? "");
+            }
+            map self{$1} = set{$1}, ("username", "password"), exists set{$1};
+        }
+        AutoLock al(login_report_lock);
+        map noteTokenPlaceOptionIntern($1, self{$1}, set{$1}, lent), ("oauth2_token_url", "oauth2_alt_token_url"),
+            exists set{$1};
+        map self{$1} = set{$1}, keys (set - ("username", "password", "oauth2_sealed_credentials",
+            "oauth2_token_expiry"));
+        if (oauth2_grant_type == "none") {
+            # as when the client is created
+            remove oauth2_grant_type;
+        }
         # an expiry given here sets the time from which the token is renewed, as when the client is created
-        if (exists new_opts.oauth2_token_expiry_hint) {
-            oauth2_token_expiry_hint = new_opts.oauth2_token_expiry_hint.toInt();
-        }
-        if (new_opts.oauth2_token_expiry) {
-            setTokenExpiry(new_opts.oauth2_token_expiry);
+        if (set.oauth2_token_expiry) {
+            setTokenExpiry(set.oauth2_token_expiry);
         }
     }
 
@@ -10340,6 +10600,11 @@ RestClient rest({"url": "http://localhost:8001/rest"});
         @since RestClient 2.2
     */
     hash<auto> getOAuth2Options() {
+        return getOAuth2OptionsIntern();
+    }
+
+    #! The body of getOAuth2Options(), which a subclass can override
+    private:internal hash<auto> getOAuth2OptionsIntern() {
         # sealed credentials are given only when set: the object gives out no secret (qoretechnologies/qore#7248)
         return (sealed_creds ? {"oauth2_sealed_credentials": sealed_creds} : {}) + {
             "username": username,
@@ -11694,7 +11959,8 @@ hash<auto> ans = rest.del("/orders/1");
 
     #! Sets the username and password for the connection
     /** See @ref Qore::HTTPClient::setUserPassword() "HTTPClient::setUserPassword()".  If the client logs in with the
-        user name and password (the \c "password" grant, for example), another user is another login: a sandboxed
+        user name and password (the \c "password" grant, for example), its next login is made with these; as another
+        user is another login, a sandboxed
         %Program that was lent the client and sets it does not get it reported to the \c update_options callback; see
         @ref restclient_shared_login
 
@@ -11716,22 +11982,39 @@ hash<auto> ans = rest.del("/orders/1");
             exitTokenRequestGate();
         }
         if (!other_login) {
-            HTTPClient::setUserPassword(username, password);
+            setUserPasswordIntern(username, password);
             return;
         }
         defer_thread_cancel(sub () {
-            HTTPClient::setUserPassword(username, password);
+            setUserPasswordIntern(username, password);
             removeLentUpdateOptions();
         });
     }
 
+    #! Sets the user name and password of the connection, and those that the client logs in with
+    private:internal setUserPasswordIntern(string new_username, string new_password) {
+        bool login_user = exists username && isUserLogin();
+        changeConnectionUser(sub () {
+            HTTPClient::setUserPassword(new_username, new_password);
+            if (login_user) {
+                username = new_username;
+                password = new_password;
+            }
+        });
+    }
+
     #! Clears the username and password for the connection
-    /** See @ref Qore::HTTPClient::clearUserPassword() "HTTPClient::clearUserPassword()"
+    /** See @ref Qore::HTTPClient::clearUserPassword() "HTTPClient::clearUserPassword()"; a client that logs in with a
+        user name and password, for example with the \c "password" grant, still logs in with them
 
         @since %RestClient 2.54 this class reimplements the method
     */
     nothing setUserPassword() {
-        HTTPClient::clearUserPassword();
+        changeConnectionUser(sub () {
+            HTTPClient::clearUserPassword();
+            # also those that a token request would set again
+            remove removed_user;
+        });
     }
 
     #! Returns @ref True if the client logs in with the user name and password
@@ -13243,6 +13526,9 @@ hash<auto> ans = rest.doSignedRequest("X-Signature", signer, "DELETE", "/orders/
             "token_type": "Bearer",
             "access_token": resp.body,
         };
+        # not the place of an outer request of the thread
+        *hash<auto> outer_place = startTokenPlace();
+        on_exit endTokenPlace(outer_place);
         return runTokenRequest(False, hash<auto> sub () { return noteTokenAnswer(shared_request, rv); }, refresh);
     }
 
@@ -13834,8 +14120,9 @@ hash<auto> ans = rest.doSignedRequest("X-Signature", signer, "DELETE", "/orders/
             "custom_token_path": custom_token_path,
             "headers": getSharedLoginHeaders(headers, DefaultHeaders, token_api_key_header),
         };
+        hash<auto> user = getConnectionUser();
         settings += AbstractRestClient::getComparedUser(oauth2_grant_type, custom_token_auth,
-            username ?? HTTPClient::getUsername(), password ?? HTTPClient::getPassword(), saved_opts);
+            username ?? user.username, password ?? user.password, saved_opts);
         settings += getSharedLoginSigner();
         # who the requests go to, and through which connection
         hash<auto> transport = getTokenSignerTransport();
@@ -14274,7 +14561,8 @@ hash<auto> ans = rest.doSignedRequest("X-Signature", signer, "DELETE", "/orders/
                 new_headers.Authorization = auth;
                 headers = new_headers;
             }
-            if (opts.custom_token_auth) {
+            # the user name and password are needed for the next token
+            if (opts.custom_token_auth || opts.oauth2_grant_type == "password") {
                 setupUserPassword(opts);
             }
         } else {
@@ -14586,9 +14874,10 @@ hash<auto> ans = rest.doSignedRequest("X-Signature", signer, "DELETE", "/orders/
     private:internal bool checkGrantOptions(hash<auto> opts, *SealedOAuth2Credentials creds) {
         # the username and password of the "password" grant can also come from the URL; in a new hash, as the caller's
         # can have the type of its values
+        hash<auto> user = getConnectionUser();
         hash<auto> effective = {} + opts + {
-            "username": opts.username ?? username ?? getUsername(),
-            "password": opts.password ?? password ?? getPassword(),
+            "username": opts.username ?? username ?? user.username,
+            "password": opts.password ?? password ?? user.password,
         };
         # sealed credentials replace the client secret and the token URL (qoretechnologies/qore#7248)
         if (creds && !effective.oauth2_client_id.val()) {
@@ -14644,7 +14933,8 @@ hash<auto> ans = rest.doSignedRequest("X-Signature", signer, "DELETE", "/orders/
             }
             throw "OAUTH2-ERROR", sprintf("OAuth2 grant type %y requires option %y, but this option is not set or "
                 "is empty; options provided: %s", grant_type, opt,
-                DataProvider::AbstractDataProvider::getErrorNames(keys opts)),
+                DataProvider::AbstractDataProvider::getErrorNames(
+                    keys ({} + (map {$1.key: True}, opts.pairIterator(), exists $1.value)))),
                 {"grant_type": grant_type, "option": opt};
         }
         if (check_types) {
@@ -15029,17 +15319,22 @@ hash<auto> ans = rest.doSignedRequest("X-Signature", signer, "DELETE", "/orders/
         *hash<auto> answer;
         bool renewed = token.val();
         *string old_refresh_token = refresh_token;
-        *code callback = getOwnLoginCallback(update_options);
+        string id = get_object_unique_hash(self);
+        # as they were before the place of the request was read
+        # removed, so that a request that the code of this one makes is not one for this place
+        *hash<auto> place = remove rest_client_token_places{id};
+        *code callback = place ? place.callback : getOwnLoginCallback(update_options);
         # a shared login makes its reports itself
         bool published = False;
-        int drops = callback_drops;
+        int drops = place ? place.drops : callback_drops;
         int given = tokens_given;
         int given_refresh = refresh_tokens_given;
         bool started = startLoginAnswer();
         on_exit if (started) {
             endLoginAnswer();
         }
-        on_exit if (answer && !published) {
+        # the answer to a request with a token URL of other code is not a login of the owner
+        on_exit if (answer && !published && !place.lent) {
             defer_thread_cancel(sub () {
                 reportToOwner(callback, drops, given, given_refresh, answer, renewed, old_refresh_token);
             });
@@ -15054,7 +15349,6 @@ hash<auto> ans = rest.doSignedRequest("X-Signature", signer, "DELETE", "/orders/
             }
         }, $1.err);
         # the code of this class that makes the request gives the answer here as soon as it has it
-        string id = get_object_unique_hash(self);
         *code outer_receiver = rest_client_answer_receivers{id};
         on_exit {
             if (outer_receiver) {
@@ -15246,6 +15540,75 @@ hash<auto> ans = rest.doSignedRequest("X-Signature", signer, "DELETE", "/orders/
             found += login_found_opts;
             found += opts - LoginTokenOptions - LoginRefreshTokenOptions;
             login_found_opts = found;
+        }
+    }
+
+    #! Notes where the token requests go, and the callback of the client, before the place of a request is read
+    /** Code that the client is lent to removes the callback before it changes the place; see runTokenRequest()
+
+        @return the state of an outer request of the thread, for endTokenPlace()
+    */
+    private:internal *hash<auto> startTokenPlace() {
+        string id = get_object_unique_hash(self);
+        *hash<auto> outer = rest_client_token_places{id};
+        string url = getURL();
+        AutoLock al(login_report_lock);
+        rest_client_token_places{id} = getTokenPlaceIntern(url) + {
+            "lent": False,
+            "callback": getOwnLoginCallback(update_options),
+            "drops": callback_drops,
+        };
+        return outer;
+    }
+
+    #! Restores the state of an outer request; see startTokenPlace()
+    private:internal endTokenPlace(*hash<auto> outer) {
+        string id = get_object_unique_hash(self);
+        if (outer) {
+            rest_client_token_places{id} = outer;
+        } else {
+            remove rest_client_token_places{id};
+        }
+    }
+
+    #! Returns the token URL for a request, and notes if code that the client was lent to has set it meanwhile
+    /** Called after startTokenPlace()
+    */
+    private:internal *string noteTokenPlace() {
+        string id = get_object_unique_hash(self);
+        string url = getURL();
+        AutoLock al(login_report_lock);
+        hash<auto> place = getTokenPlaceIntern(url);
+        if (place.lent && rest_client_token_places{id}.target !== place.target) {
+            rest_client_token_places{id}.lent = True;
+        }
+        return oauth2_alt_token_url ?? oauth2_token_url;
+    }
+
+    #! Returns the URL that the token requests go to without sealed credentials; called with \c login_report_lock held
+    /** @param url the URL of the client
+
+        @return \c target: the URL; \c lent: @ref True if code that the client was lent to has set it
+    */
+    private:internal hash<auto> getTokenPlaceIntern(string url) {
+        string option = oauth2_alt_token_url.val() ? "oauth2_alt_token_url" : "oauth2_token_url";
+        *string target = oauth2_alt_token_url.val() ? oauth2_alt_token_url : oauth2_token_url;
+        if (target.val()) {
+            try {
+                target = RestClient::getTokenRequestUrl(url, target);
+            } catch () {
+                # compared as it is; the request raises the error
+            }
+        }
+        return {} + {"target": target, "lent": lent_token_places{option} ?? False};
+    }
+
+    #! Notes who has set an option for the place of the token requests; called with \c login_report_lock held
+    private:internal noteTokenPlaceOptionIntern(string option, auto old_value, auto new_value, bool lent) {
+        if (!lent) {
+            remove lent_token_places{option};
+        } else if (old_value !== new_value) {
+            lent_token_places{option} = True;
         }
     }
 
@@ -15506,7 +15869,9 @@ hash<auto> ans = rest.doSignedRequest("X-Signature", signer, "DELETE", "/orders/
         # before the rest of the client's state is changed
         checkOwnTokenRequest(login);
         # do not send a basic auth header with the username and password in the request
-        clearUserPassword();
+        *hash<auto> removed = removeUserPassword();
+        # restore the username and password on exit
+        on_exit restoreUserPassword(removed);
         hash<auto> auth_hdr = getOAuth2AuthHeaders() + {
             "Content-Type": MimeTypeFormUrlEncoded,
         };
@@ -15520,10 +15885,6 @@ hash<auto> ans = rest.doSignedRequest("X-Signature", signer, "DELETE", "/orders/
             }
         } else {
             as = getTokenSigner();
-        }
-        # restore the username and password on exit
-        on_exit if (username) {
-            setUserPassword(username, self.password ?? "");
         }
         # the request that is started has its own copy of the URL: the connection path of the client is restored for its
         # next requests, with thread cancellation deferred (see oauth2AuthIntern())
@@ -16628,12 +16989,93 @@ hash<auto> ans = rest.doSignedRequest("X-Signature", signer, "DELETE", "/orders/
         return oauth2_token_args.hasKey("refresh_token") ? NOTHING : login.refresh_token;
     }
 
+    #! Removes the user name and password from the connection for a token request
+    /** @return the values for restoreUserPassword(), if the connection had a user name
+    */
+    private:internal *hash<auto> removeUserPassword() {
+        *hash<auto> rv;
+        changeConnectionUser(sub () {
+            *string old_username = HTTPClient::getUsername();
+            if (old_username.val()) {
+                rv = {
+                    "username": old_username,
+                    "password": HTTPClient::getPassword(),
+                    "origin": getConnectionOrigin(),
+                };
+                # for other threads, until they are restored
+                removed_user = rv;
+            }
+            HTTPClient::clearUserPassword();
+        });
+        return rv;
+    }
+
+    #! Sets the user name and password again that a token request has removed from the connection
+    /** They are not set if the connection got other ones meanwhile, if they were cleared, or if it got a URL of another
+        origin: they were not given for its server
+
+        @param removed the return value of removeUserPassword()
+    */
+    private:internal restoreUserPassword(*hash<auto> removed) {
+        if (!removed) {
+            return;
+        }
+        changeConnectionUser(sub () {
+            if (removed_user && !HTTPClient::getUsername().val() && getConnectionOrigin() === removed.origin) {
+                # not a change by the calling code
+                HTTPClient::setUserPassword(removed.username, removed.password ?? "");
+            }
+            remove removed_user;
+        });
+    }
+
+    #! Runs code that changes the user of the connection in one step with the changes of its URL
+    /** The thread is not stopped in it, and the code calls no other code
+    */
+    private:internal changeConnectionUser(code<nothing ()> change) {
+        defer_thread_cancel(sub () {
+            bool lck = !origin_tls_lock.lockOwner();
+            if (lck) {
+                origin_tls_lock.lock();
+            }
+            on_exit if (lck) {
+                origin_tls_lock.unlock();
+            }
+            change();
+        });
+    }
+
+    #! Returns the user name and password of the connection, also while a token request has removed them
+    private:internal hash<auto> getConnectionUser() {
+        # read before: they are set again before this one is removed; and after: this one is set before they are removed
+        *hash<auto> removed = removed_user;
+        *string user = HTTPClient::getUsername();
+        *string pass = HTTPClient::getPassword();
+        removed = removed ?? removed_user;
+        if (!user.val() && !pass.val() && removed && getConnectionOrigin() === removed.origin) {
+            user = removed.username;
+            pass = removed.password;
+        }
+        return {} + {"username": user, "password": pass};
+    }
+
+    #! Returns the origin of the URL of the connection, if it has one
+    private:internal *string getConnectionOrigin() {
+        *string url = HTTPClient::getURL();
+        return url.val() ? getOriginKey(url) : NOTHING;
+    }
+
     #! Perform OAuth2 authentication
     /** @since %RestClient 2.0
     */
     private hash<auto> oauth2Auth(hash<auto> login, *reference<hash<auto>> info, *bool refresh) {
         # a request with sealed credentials is made by them, with a client of their own (qoretechnologies/qore#7248)
+        # they are never replaced, and code that the client was lent to removes the callback before it sets them: the
+        # callback that is read after them is not the owner's then
         if (*SealedOAuth2Credentials creds = sealed_creds) {
+            # not the place of an outer request of the thread
+            *hash<auto> outer_place = startTokenPlace();
+            on_exit endTokenPlace(outer_place);
             return runTokenRequest(login.refresh_token.val(), hash<auto> sub () {
                 *string proxy = getProxyURL();
                 *object shared_request = confirmSharedRenewal(SharedLoginAccess::get(),
@@ -16646,11 +17088,9 @@ hash<auto> ans = rest.doSignedRequest("X-Signature", signer, "DELETE", "/orders/
         int max_redirects = enterTokenRequest();
         on_exit exitTokenRequest(max_redirects);
         # do not send a basic auth header in the request
-        clearUserPassword();
+        *hash<auto> removed = removeUserPassword();
         # restore the username and password on exit
-        on_exit if (username) {
-            setUserPassword(username, password ?? "");
-        }
+        on_exit restoreUserPassword(removed);
 
         return oauth2AuthIntern(login, \info, refresh);
     }
@@ -16714,8 +17154,10 @@ hash<auto> ans = rest.doSignedRequest("X-Signature", signer, "DELETE", "/orders/
 
     #! Makes the token request with the settings of @ref runInTokenRequestState()
     private:internal hash<auto> oauth2AuthInState(hash<auto> login, *reference<hash<auto>> info, *bool refresh) {
+        *hash<auto> outer_place = startTokenPlace();
+        on_exit endTokenPlace(outer_place);
         # use oauth2_alt_token_url if it's set
-        string oauth2_token_url = oauth2_alt_token_url ?? self.oauth2_token_url;
+        string oauth2_token_url = noteTokenPlace();
         if (isSharedRenewal(SharedLoginAccess::get())) {
             # other code can change the URL of this client until the request is sent; see confirmSharedRenewal()
             oauth2_token_url = RestClient::getTokenRequestUrl(getURL(), oauth2_token_url);
@@ -17111,9 +17553,10 @@ hash<auto> ans = rest.doSignedRequest("X-Signature", signer, "DELETE", "/orders/
             };
         }
         if (grant_type == "password") {
+            hash<auto> user = getConnectionUser();
             login += {
-                "username": username ?? getUsername(),
-                "password": password ?? getPassword() ?? "",
+                "username": username ?? user.username,
+                "password": password ?? user.password ?? "",
             };
             used += AbstractRestClient::getComparedUser(grant_type, NOTHING, login.username, login.password,
                 saved_opts);

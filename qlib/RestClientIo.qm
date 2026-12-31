@@ -290,6 +290,12 @@ resp = rc.restGet("/api/data");
     @section restclientio_relnotes Release Notes
 
     @subsection restclientio_v1_44 Version 1.44
+    - @ref RestClientIo::RestClientIo::setOAuth2Options() "RestClientIo::setOAuth2Options()" also sets the options
+      \c oauth2_alt_url_subst, \c oauth2_app, \c oauth2_pkce and \c oauth2_redirect_passthrough_state, checks all
+      options before it changes the client, and does not move the time from which the token is renewed if it is given
+      the same \c oauth2_token_expiry; if an option that the grant type requires is missing and the client has a token,
+      the client keeps its grant type, all options that a grant type can require and \c oauth2_alt_token_url, where it
+      lost the grant type and got the options, and it logs a warning with the names of the missing options
     - no lock is held while the \c oauth2_client_assertion_provider callback runs for a non-blocking token request: it
       can use and change the client; the request has the settings that the client had when it was started
       (<a href="https://github.com/qoretechnologies/qore/issues/10243">issue 10243</a>)
@@ -2717,23 +2723,8 @@ RestClientIo rest2({"url": "https://api.example.com", "data": "xml"}, shared_mgr
                 oauth2_redirect_passthrough_state = opts.oauth2_redirect_passthrough_state;
             }
             if (exists opts.oauth2_pkce) {
-                # Accept RestClient's backwards-compatible True/False/1/0 shorthand
-                if ((opts.oauth2_pkce === True) || (opts.oauth2_pkce == "1")) {
-                    oauth2_pkce = "S256";
-                } else if ((opts.oauth2_pkce === False) || (opts.oauth2_pkce == "0")) {
-                    oauth2_pkce = "none";
-                } else {
-                    # a value that is not valid in its encoding is not looked up, which would raise for a UTF-16
-                    # string
-                    if (DataProvider::AbstractDataProvider::isEncodingInvalid(opts.oauth2_pkce)
-                            || !PkceValueSet{opts.oauth2_pkce}) {
-                        throw "RESTCLIENTIO-OPTION-ERROR",
-                            sprintf("invalid oauth2_pkce option value %s; valid values: %y",
-                                DataProvider::AbstractDataProvider::getErrorValue(opts.oauth2_pkce),
-                                keys PkceValueSet);
-                    }
-                    oauth2_pkce = opts.oauth2_pkce;
-                }
+                oauth2_pkce = RestClient::AbstractRestClient::getPkceMethod(opts.oauth2_pkce,
+                    "RESTCLIENTIO-OPTION-ERROR");
             }
             if (opts.username) {
                 username = opts.username;
@@ -10412,16 +10403,26 @@ rest.addSensitiveHeaders("Qorus-Token");
             and has no refresh token then; the others keep their login.  To give it a login of its own that it can
             renew, call @ref setToken() with a refresh token.
 
-            Each option can be given alone; the others are kept.  If an option that the grant type in \a new_opts
-            requires is missing there, and the client has it already, the client's one is used.  If the client does not
-            have it either, but has a token or \a new_opts has one, no exception is raised: the options given are set,
-            and the client has no grant type any more, so it goes on with its token and cannot request a new one.
+            Each option can be given alone; the others are kept. An option without a value, or with an empty one, is not
+            given; @ref False is a value. An option that the client does not have is ignored, as when it is created. The
+            client keeps its token: the next request for a new one is made with the options set here.
+
+            If an option that the grant type in \a new_opts requires is missing there, the client's own one is used. If
+            the client does not have it either, but has a token or \a new_opts has one, no exception is raised: the
+            client keeps its grant type and all options that a grant type can require, including \c username,
+            \c password and \c oauth2_sealed_credentials, and its \c oauth2_alt_token_url, and goes on with its token;
+            the other options are set. A warning is logged with the grant type and the names of the missing options.
 
             @param new_opts a hash of OAuth2 options to set
 
-            @throw OAUTH2-ERROR if the options are invalid
+            @throw OAUTH2-ERROR if the options are invalid; nothing is changed
+            @throw OAUTH2-SEALED-ERROR \c oauth2_sealed_credentials is not a
+            @ref RestClient::SealedOAuth2Credentials "SealedOAuth2Credentials" object, or the client has another one;
+            nothing is changed
             @throw RESTCLIENTIO-OPTION-ERROR a boolean option is not a boolean value (see
-            @ref HttpClientIo::http_client_bool_option() "http_client_bool_option()"); nothing is changed
+            @ref HttpClientIo::http_client_bool_option() "http_client_bool_option()"), or the value of \c oauth2_pkce
+            is invalid; nothing is changed
+            @throw RUNTIME-TYPE-ERROR another option has the wrong type; nothing is changed
             @throw SANDBOX-OBJECT-ACCESS-ERROR \a new_opts has the \c oauth2_client_assertion_provider option, and the
             caller is sandboxed and its sandbox did not create the client
         */
@@ -10435,89 +10436,42 @@ rest.addSensitiveHeaders("Qorus-Token");
             if (exists new_opts.oauth2_sealed_credentials) {
                 checkSealedOAuth2Credentials(new_opts.oauth2_sealed_credentials);
             }
-            bool grant_usable = checkOAuth2Options(new_opts);
+            # the options that the client has; the values that are replaced are released when no lock is held
+            hash<auto> current = getOAuth2OptionsIntern();
+            hash<auto> given = RestClient::AbstractRestClient::getGivenOAuth2Options(new_opts, current);
+            bool usable = !RestClient::AbstractRestClient::hasGrantOption(given)
+                || checkOAuth2Options(given + {"token": current.token ?? new_opts.token});
+            hash<auto> set = RestClient::AbstractRestClient::getOAuth2OptionsToSet(given, current, usable,
+                "RESTCLIENTIO-OPTION-ERROR");
+            if (!usable) {
+                hash<auto> effective = current + given;
+                log(LoggerLevel::WARN, "OAuth2 grant type %y requires options that are not set: %s; the client keeps "
+                    "its grant type and the options for it, and goes on with its token", effective.oauth2_grant_type,
+                    RestClient::AbstractRestClient::getMissingGrantOptionNames(effective.oauth2_grant_type,
+                        effective));
+            }
             leaveLogin();
             *hash<ImmediateCallerInfo> caller = SandboxManager::getImmediateCaller();
             # also if such code has removed the callback before
             bool lent = (!caller.library || caller.restricted)
                 && !isUpdateOptionsOwner(update_options ?? dropped_callback.callback, owner_pgm_id);
             dropLentUpdateOptions(caller);
-            {
-                AutoWriteLock al(config_lock);
-                if (exists new_opts.oauth2_sealed_credentials) {
-                    checkSealedOAuth2Credentials(new_opts.oauth2_sealed_credentials);
-                    noteTokenPlaceOptionIntern("oauth2_sealed_credentials", sealed_creds ? True : NOTHING, True, lent);
-                    sealed_creds = new_opts.oauth2_sealed_credentials;
-                }
-                if (!grant_usable) {
-                    # the token is used; the grant cannot be used to acquire a new one
-                    oauth2_grant_type = NOTHING;
-                } else if (new_opts.oauth2_grant_type) {
-                    oauth2_grant_type = new_opts.oauth2_grant_type;
-                }
-                if (new_opts.oauth2_client_id) {
-                    oauth2_client_id = new_opts.oauth2_client_id;
-                }
-                if (new_opts.oauth2_client_secret) {
-                    oauth2_client_secret = new_opts.oauth2_client_secret;
-                }
-                if (new_opts.oauth2_client_assertion_type) {
-                    oauth2_client_assertion_type = new_opts.oauth2_client_assertion_type;
-                }
-                if (new_opts.oauth2_client_assertion) {
-                    oauth2_client_assertion = new_opts.oauth2_client_assertion;
-                }
-                if (new_opts.oauth2_client_assertion_provider) {
-                    oauth2_client_assertion_provider = new_opts.oauth2_client_assertion_provider;
-                }
-                if (new_opts.oauth2_token_url) {
-                    noteTokenPlaceOptionIntern("oauth2_token_url", oauth2_token_url, new_opts.oauth2_token_url, lent);
-                    oauth2_token_url = new_opts.oauth2_token_url;
-                }
-                if (new_opts.oauth2_alt_token_url) {
-                    noteTokenPlaceOptionIntern("oauth2_alt_token_url", oauth2_alt_token_url,
-                        new_opts.oauth2_alt_token_url, lent);
-                    oauth2_alt_token_url = new_opts.oauth2_alt_token_url;
-                }
-                if (new_opts.oauth2_scopes) {
-                    oauth2_scopes = new_opts.oauth2_scopes;
-                }
-                if (new_opts.oauth2_scope_separator_char) {
-                    oauth2_scope_separator_char = new_opts.oauth2_scope_separator_char;
-                }
-                if (new_opts.oauth2_auth_args) {
-                    oauth2_auth_args = new_opts.oauth2_auth_args;
-                }
-                if (new_opts.oauth2_token_args) {
-                    oauth2_token_args = new_opts.oauth2_token_args;
-                }
-                if (new_opts.oauth2_auth_url) {
-                    oauth2_auth_url = new_opts.oauth2_auth_url;
-                }
-                if (new_opts.oauth2_redirect_url) {
-                    oauth2_redirect_url = new_opts.oauth2_redirect_url;
-                }
-                if (exists new_opts.oauth2_auto_refresh) {
-                    oauth2_auto_refresh = new_opts.oauth2_auto_refresh;
-                }
-                if (exists new_opts.oauth2_token_use_basic_auth) {
-                    oauth2_token_use_basic_auth = new_opts.oauth2_token_use_basic_auth;
-                }
-                if (exists new_opts.oauth2_token_auth_secret_only) {
-                    oauth2_token_auth_secret_only = new_opts.oauth2_token_auth_secret_only;
-                }
-                if (exists new_opts.oauth2_token_expiry_hint) {
-                    oauth2_token_expiry_hint = new_opts.oauth2_token_expiry_hint.toInt();
-                }
-                if (new_opts.oauth2_token_expiry) {
-                    setTokenExpiryIntern(new_opts.oauth2_token_expiry);
-                }
-                if (new_opts.username) {
-                    username = new_opts.username;
-                }
-                if (new_opts.password) {
-                    password = new_opts.password;
-                }
+            if (lent && RestClient::AbstractRestClient::hasTokenPlaceOption(set)) {
+                # also in code that a login of the client calls: no later login goes to this place with the callback
+                AutoLock al(login_report_lock);
+                removeLentUpdateOptionsIntern();
+            }
+            AutoWriteLock al(config_lock);
+            if (set.oauth2_sealed_credentials) {
+                checkSealedOAuth2Credentials(set.oauth2_sealed_credentials);
+                noteTokenPlaceOptionIntern("oauth2_sealed_credentials", sealed_creds ? True : NOTHING, True, lent);
+                sealed_creds = set.oauth2_sealed_credentials;
+            }
+            map noteTokenPlaceOptionIntern($1, self{$1}, set{$1}, lent), ("oauth2_token_url", "oauth2_alt_token_url"),
+                exists set{$1};
+            map self{$1} = set{$1}, keys (set - ("oauth2_sealed_credentials", "oauth2_token_expiry"));
+            if (set.oauth2_token_expiry) {
+                setTokenExpiryIntern(set.oauth2_token_expiry);
             }
         }
 

@@ -56,7 +56,7 @@ class RestClientIoOptionInvalidEncodingTest inherits QUnit::Test {
             checkException("RESTCLIENTIO-OPTION-ERROR", "oauth2_pkce " + e, getError(sub () {
                 new RestClientIo::RestClientIo({"url": "http://127.0.0.1:1", "do_not_connect": True,
                     "oauth2_pkce": str});
-            }), "^invalid oauth2_pkce option value " + Desc + "; valid values: ");
+            }), "^Invalid 'oauth2_pkce' option value " + Desc + "; valid values: ");
             checkException("NEGOTIATE-AUTH-ERROR", "negotiate_delegation_mode " + e, getError(sub () {
                 new RestClientIo::RestClientIo({"url": "http://127.0.0.1:1", "do_not_connect": True,
                     "negotiate_auth": True, "negotiate_delegation_mode": str});
@@ -77,7 +77,7 @@ class RestClientIoOptionInvalidEncodingTest inherits QUnit::Test {
         checkException("RESTCLIENTIO-OPTION-ERROR", "oauth2_pkce valid", getError(sub () {
             new RestClientIo::RestClientIo({"url": "http://127.0.0.1:1", "do_not_connect": True,
                 "oauth2_pkce": "zz"});
-        }), "^invalid oauth2_pkce option value \"zz\"; valid values: ");
+        }), "^Invalid 'oauth2_pkce' option value \"zz\"; valid values: ");
         assertEq("RestClientIo", new RestClientIo::RestClientIo({"url": "http://127.0.0.1:1",
             "do_not_connect": True, "oauth2_pkce": "S256"}).className());
         checkException("NEGOTIATE-AUTH-ERROR", "negotiate_delegation_mode valid", getError(sub () {
