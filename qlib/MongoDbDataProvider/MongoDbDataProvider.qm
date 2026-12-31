@@ -324,11 +324,11 @@ while (iter.next()) {
     @section mongodbdataprovider_relnotes Release Notes
 
     @subsection mongodbdataprovider_v1_5 MongoDbDataProvider v1.5
-    - @ref MongoDbDataProvider::MongoDbCollectionDataProvider "MongoDbCollectionDataProvider" now translates
-      read-only DPQL conditions (\c hash<DataProviderExpression>) to native MongoDB filters and implements
+    - @ref MongoDbDataProvider::MongoDbCollectionDataProvider "MongoDbCollectionDataProvider" now implements
       @ref DataProvider::AbstractDataProvider::getQueryCapabilities() "getQueryCapabilities()" and
       @ref DataProvider::AbstractDataProvider::searchQuery() "searchQuery()" with exact three-valued logic
-      pushdown (values are passed as typed BSON values; updates and deletes with DPQL conditions remain refused;
+      DPQL condition pushdown to native MongoDB filters (values are passed as typed BSON values; plain native
+      MongoDB filters in \c searchRecords() and refusal of DPQL conditions in updates/deletes remain unchanged;
       <a href="https://github.com/qoretechnologies/qore/issues/10458">issue 10458</a>)
 
     @subsection mongodbdataprovider_v1_4 MongoDbDataProvider v1.4

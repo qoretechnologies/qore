@@ -187,7 +187,6 @@ public class MongoDbCollectionDataProvider inherits DataProvider::AbstractDataPr
             "supports_upsert": True,
             "supports_delete": True,
             "supports_native_search": True,
-            "supports_search_expressions": True,
             "supports_bulk_create": True,
             "supports_bulk_upsert": False,
             "supports_children": True,
@@ -195,7 +194,6 @@ public class MongoDbCollectionDataProvider inherits DataProvider::AbstractDataPr
             "search_options": SearchOptions,
             "create_options": NOTHING,
             "upsert_options": UpsertOptions,
-            "expressions": AbstractDataProvider::GenericExpressions,
             "transaction_management": False,
             "has_record": True,
             "supports_schema": False,
@@ -383,33 +381,14 @@ public class MongoDbCollectionDataProvider inherits DataProvider::AbstractDataPr
         return NOTHING;
     }
 
-    #! Keeps plain hashes as native MongoDB filters while validating typed DPQL expressions
-    private *hash<auto> getSearchExpressionIntern(*hash<auto> where_cond, *hash<auto> search_options) {
-        if (where_cond instanceof hash<DataProviderExpression>) {
-            return processSearchParameters(where_cond, search_options);
-        }
-        return where_cond;
-    }
-
     #! Returns an iterator for zero or more records matching the search options
-    /** @param where_cond the search criteria: either a native MongoDB filter hash or a read-only DPQL
-        @ref DataProvider::DataProviderExpression "DataProviderExpression"
+    /** @param where_cond the search criteria
         @param search_options the search options after processing by validateSearchOptions()
 
         @see requestSearchRecordsImpl()
     */
     private AbstractDataProviderRecordIterator<hash<auto>> searchRecordsImpl(
             *hash<auto> where_cond, *hash<auto> search_options) {
-        if (where_cond instanceof hash<DataProviderExpression>) {
-            bool uses_text = False;
-            *hash<auto> mongo_filter = translateDpqlToMongo(
-                cast<hash<DataProviderExpression>>(where_cond), True, \uses_text);
-            if (!exists mongo_filter) {
-                throw "WHERE-ERROR", sprintf("DPQL expression %y cannot be translated directly to a MongoDB "
-                    "filter; use searchQuery() with allow_local=True for local evaluation", where_cond);
-            }
-            return new MongoDbRecordIterator(coll, mongo_filter, search_options);
-        }
         if (where_cond) {
             validate_mongo_filter_node(where_cond, "", "WHERE-ERROR", "searchRecords", False);
         }
@@ -422,8 +401,8 @@ public class MongoDbCollectionDataProvider inherits DataProvider::AbstractDataPr
         typed BSON values (never interpolated as text); anything not proven exact runs locally (or is refused when
         @c allow_local is @ref False).
 
-        @note Setting \c source_text to @ref True asserts that the collection has no collation that treats different
-        texts as equal. Regular expression operators (\c =~, \c !~) always stay local.
+        @note Setting \c source_text to @ref True asserts that the collection has no collation whose equality or
+        ordering differs from Unicode code-point order. Regular expression operators (\c =~, \c !~) always stay local.
 
         @since MongoDbDataProvider 1.5
     */
@@ -502,6 +481,11 @@ public class MongoDbCollectionDataProvider inherits DataProvider::AbstractDataPr
     private AbstractDataProviderRecordIterator searchQueryImpl(hash<DataProviderQueryPlan> plan) {
         hash<auto> spec = plan.execution_spec;
         hash<DataProviderQuery> query = spec.query;
+        hash<auto> mongo_opts = spec.search_options ?? {};
+        # MongoDB treats limit=0 as unlimited; short-circuit before touching the cursor
+        if (spec.limit_zero || (spec.push_limit && query.limit === 0)) {
+            return new DefaultRecordIterator(().iterator());
+        }
         bool allow_text = boolean(spec.query_opts && spec.query_opts.source_text);
 
         *hash<auto> mongo_filter;
@@ -514,7 +498,6 @@ public class MongoDbCollectionDataProvider inherits DataProvider::AbstractDataPr
             }
         }
 
-        hash<auto> mongo_opts = spec.search_options ?? {};
         if (spec.push_limit && exists query.limit) {
             mongo_opts.limit = query.limit;
         }
@@ -554,8 +537,8 @@ public class MongoDbCollectionDataProvider inherits DataProvider::AbstractDataPr
             return "bool";
         }
         if (tc == NT_DATE) {
-            # BSON Date has millisecond precision only
-            if ((val.microseconds() % 1000) != 0) {
+            # BSON Date stores absolute UTC milliseconds only (reject relative dates and sub-millisecond precision)
+            if (val.relative() || (val.microseconds() % 1000) != 0) {
                 return NOTHING;
             }
             return "date";
@@ -610,7 +593,9 @@ public class MongoDbCollectionDataProvider inherits DataProvider::AbstractDataPr
             return {(field): {"$exists": True}};
         }
 
-        # Logical NOT: only push 2-valued or NaN-free opposite operators (never $nor, which makes missing True)
+        # Logical NOT: only push 2-valued operators (!(exists), !(== NULL), !(!= NULL)); never $nor (which makes
+        # missing True), and never !(f op lit) on a schemaless collection because a document may hold NaN in f
+        # (under 3VL, NaN op lit is False so !(NaN op lit) is True)
         if (op == DP_SEARCH_OP_NOT) {
             if (args.size() != 1 || !(args[0] instanceof hash<DataProviderExpression>)) {
                 return NOTHING;
@@ -627,38 +612,11 @@ public class MongoDbCollectionDataProvider inherits DataProvider::AbstractDataPr
                 }
                 return {(field): {"$exists": False}};
             }
-            if (iop == DP_SEARCH_OP_EQ || iop == DP_SEARCH_OP_NE
-                    || iop == DP_SEARCH_OP_LT || iop == DP_SEARCH_OP_LE
-                    || iop == DP_SEARCH_OP_GT || iop == DP_SEARCH_OP_GE) {
-                if (inner.args.size() != 2) {
-                    return NOTHING;
-                }
-                # !(f == NULL) <=> f != NULL, and !(f != NULL) <=> f == NULL (2-valued)
-                if ((iop == DP_SEARCH_OP_EQ || iop == DP_SEARCH_OP_NE)
-                        && (inner.args[0].typeCode() == NT_NULL || inner.args[1].typeCode() == NT_NULL)) {
-                    hash<DataProviderExpression> flipped = <DataProviderExpression>{
-                        "exp": iop == DP_SEARCH_OP_EQ ? DP_SEARCH_OP_NE : DP_SEARCH_OP_EQ,
-                        "args": inner.args,
-                    };
-                    return translateDpqlToMongo(flipped, allow_text, \uses_text);
-                }
-                # For non-numeric types (bool, date, string) where NaN does not exist, !(a op v) <=> a opposite v
-                auto lit = inner.args[0] instanceof hash<DataProviderFieldReference> ? inner.args[1] : inner.args[0];
-                *string btype = mongoLiteralBsonType(lit, allow_text);
-                if (!exists btype || btype == "number") {
-                    # Numeric !(a op v) differs from opposite op when a is NaN (3VL: !(NaN == 5) is True)
-                    return NOTHING;
-                }
-                hash<string, string> opp_map = {
-                    DP_SEARCH_OP_EQ: DP_SEARCH_OP_NE,
-                    DP_SEARCH_OP_NE: DP_SEARCH_OP_EQ,
-                    DP_SEARCH_OP_LT: DP_SEARCH_OP_GE,
-                    DP_SEARCH_OP_LE: DP_SEARCH_OP_GT,
-                    DP_SEARCH_OP_GT: DP_SEARCH_OP_LE,
-                    DP_SEARCH_OP_GE: DP_SEARCH_OP_LT,
-                };
+            if ((iop == DP_SEARCH_OP_EQ || iop == DP_SEARCH_OP_NE)
+                    && inner.args.size() == 2
+                    && (inner.args[0].typeCode() == NT_NULL || inner.args[1].typeCode() == NT_NULL)) {
                 hash<DataProviderExpression> flipped = <DataProviderExpression>{
-                    "exp": opp_map{iop},
+                    "exp": iop == DP_SEARCH_OP_EQ ? DP_SEARCH_OP_NE : DP_SEARCH_OP_EQ,
                     "args": inner.args,
                 };
                 return translateDpqlToMongo(flipped, allow_text, \uses_text);
