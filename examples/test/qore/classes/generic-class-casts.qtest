@@ -1,0 +1,134 @@
+#!/usr/bin/env qore
+# -*- mode: qore; indent-tabs-mode: nil -*-
+# Copyright (C) 2026 Qore Technologies, s.r.o.
+# test-exec-mode: children - its checks run in child processes that set their own execution modes and in programs compiled with qcc
+
+%modern
+%no-child-restrictions
+
+%prepend-module-path "${SCRIPT_DIR}/../../../../qlib"
+%requires QUnit
+%requires FsUtil
+%requires ../../ExecModeHarness.qm
+%requires ../../TestInterpreter.qm
+
+%exec-class GenericClassCastsTest
+
+#! A cast to a generic class checks the type arguments of the object as an assignment does
+/** cast<Box<int>>(v) accepted every Box, also a Box<string>, and the parser took the result as a Box<int>.  The cast
+    now accepts the objects that an assignment to a variable of the type accepts, also those of subclasses and with
+    wildcards as type arguments, and raises the error of the assignment (RUNTIME-TYPE-ERROR) for the others.  A value
+    that is no object of the class still raises RUNTIME-CAST-ERROR.
+
+    The fixture casts to generic classes with written type arguments and with the type parameters of functions, methods
+    and classes, to builtin generic classes, and with one cast that gets objects of different types; its output must be
+    the one in generic-class-casts.expected in every execution mode, on the IR tier, in programs compiled with
+    qcc -O0 and -O3, and when its code is in a compiled module.
+*/
+class GenericClassCastsTest inherits QUnit::Test {
+    private {
+        const Name = "generic-class-casts";
+
+        #! the declaration that makes a module of the fixture; its code runs when the main program calls it
+        const ModuleHeader = "%modern
+
+module GenericClassCastsMod {
+    version = \"1.0\";
+    desc = \"test module: casts to generic classes\";
+    author = \"Qore Technologies, s.r.o.\";
+    url = \"https://qore.org\";
+    license = \"MIT\";
+}
+";
+
+        const ModuleUser = "%modern
+%requires GenericClassCastsMod
+run_casts();
+";
+
+        string qore_bin = TestInterpreter::qore_interpreter();
+        string fixture = get_script_dir() + "/" + Name + "/" + Name + ".q";
+        string expected = ReadOnlyFile::readTextFile(get_script_dir() + "/" + Name + "/" + Name + ".expected");
+    }
+
+    constructor() : QUnit::Test("casts to generic classes", "1.0", \ARGV) {
+        foreach string mode in (ExecModeHarness::ExecModes) {
+            string execution_mode = mode;
+            addTestCase("execution mode " + mode, sub () {
+                assertEq(expected, ExecModeHarness::run(command(execution_mode, fixture)));
+            });
+        }
+        addTestCase("IR tier", sub () {
+            assertEq(expected, ExecModeHarness::run_ir_tier(command("tiered", fixture)));
+        });
+        foreach int level in ((0, 3)) {
+            int opt = level;
+            addTestCase(sprintf("qcc -O%d", opt), sub () { checkQcc(opt); });
+            addTestCase(sprintf("compiled module, -O%d", opt), sub () { checkModule(opt); });
+        }
+
+        set_return_value(main());
+    }
+
+    private string command(string mode, string program, string env = "") {
+        return sprintf("%s%s --enable-debug --exec-mode=%s %s", env, shellQuote(qore_bin), mode, shellQuote(program));
+    }
+
+    private checkQcc(int opt) {
+        TmpDir tmp("qore-generic-class-casts-");
+        string program = tmp.path + "/" + Name;
+        hash<ExecModeHarness::ModeRunResult> r = ExecModeHarness::run_command(sprintf("%s -O%d -o %s %s",
+            shellQuote(TestInterpreter::require_qcc_compiler()), opt, shellQuote(program), shellQuote(fixture)),
+            NOTHING, "QORE_JIT_TIMING=1");
+        assertEq(0, r.rc, "the fixture compiles: " + r.out);
+        assertTrue(is_file(program), "the program is made");
+        # the program runs in its default environment
+        r = ExecModeHarness::run_command(shellQuote(program), NOTHING, "QORE_JIT_TIMING=1");
+        assertEq(0, r.rc, "exit status: " + r.out);
+        assertEq(expected, r.stdout, "stdout");
+        assertEq("", r.stderr, "stderr");
+    }
+
+    #! the code of the fixture in a module compiled without its source
+    private checkModule(int opt) {
+        TmpDir tmp("qore-generic-class-casts-");
+        string code_text = ReadOnlyFile::readTextFile(fixture);
+        assertTrue(code_text.find("\nsub main() {") != -1 && code_text.find("\nmain();\n") != -1,
+            "the fixture has its main function and the call of it");
+        code_text = replace(code_text, "\nmain();\n", "\n");
+        code_text = replace(code_text, "\nsub main() {", "\npublic sub run_casts() {");
+        code_text = replace(code_text, "%modern\n", "");
+
+        string source = tmp.path + "/GenericClassCastsMod.qm";
+        string user = tmp.path + "/user.q";
+        write(source, ModuleHeader + code_text);
+        write(user, ModuleUser);
+        string binary = tmp.path + "/GenericClassCastsMod.qmod";
+        hash<ExecModeHarness::ModeRunResult> r = ExecModeHarness::run_command(sprintf(
+            "%s -O%d --module --strip-source -o %s %s", shellQuote(TestInterpreter::require_qcc_compiler()), opt,
+            shellQuote(binary), shellQuote(source)), NOTHING, "QORE_JIT_TIMING=1");
+        assertEq(0, r.rc, "the module compiles: " + r.out);
+        assertTrue(is_file(binary), "the module is made");
+        # only the compiled module is left
+        unlink(source);
+
+        string env = sprintf("QORE_MODULE_DIR=%s ", shellQuote(tmp.path + (ENV.QORE_MODULE_DIR
+            ? ":" + ENV.QORE_MODULE_DIR : "")));
+        foreach string mode in (("ast", "ir", "jit", "tiered")) {
+            r = ExecModeHarness::run_command(command(mode, user, env), NOTHING, "QORE_JIT_TIMING=1");
+            assertEq(0, r.rc, mode + ": exit status: " + r.out);
+            assertEq(expected, r.stdout, mode + ": stdout");
+        }
+    }
+
+    private static write(string path, string text) {
+        File f();
+        f.open2(path, O_WRONLY | O_CREAT | O_TRUNC, 0644);
+        f.write(text);
+        f.close();
+    }
+
+    private static string shellQuote(string value) {
+        return "'" + replace(value, "'", "'\\''") + "'";
+    }
+}

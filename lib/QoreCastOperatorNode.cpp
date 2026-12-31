@@ -910,17 +910,44 @@ std::string QoreClassCastOperatorNode::getClassRef() const {
     return deferred_type ? qore_aot_deferred_class_path(deferred_type) : "object";
 }
 
-//! raises an exception if the type of a class cast in generic code cannot be made
-static QORE_INTERN_NOINLINE int qore_check_generic_class_cast(ExceptionSink* xsink, const QoreTypeInfo* type) {
+//! Returns the type of a class cast without type parameters; raises an exception if it cannot be made
+static QORE_INTERN_NOINLINE const QoreTypeInfo* qore_get_generic_class_cast_type(ExceptionSink* xsink,
+        const QoreTypeInfo* type) {
     const QoreTypeInfo* ti = qore_substitute_type_params_if_needed(type);
-    return QoreTypeInfo::isRefused(ti)
-        ? qore_raise_type_limit_error(xsink, "cast to", QoreTypeInfo::getName(type), ti) : 0;
+    if (QoreTypeInfo::isRefused(ti)) [[unlikely]] {
+        qore_raise_type_limit_error(xsink, "cast to", QoreTypeInfo::getName(type), ti);
+        return nullptr;
+    }
+    return ti;
+}
+
+int qore_check_class_cast_type_args(ExceptionSink* xsink, const QoreTypeInfo* type, const QoreValue& val) {
+    assert(val.getType() == NT_OBJECT);
+    if (!QoreTypeInfo::getParameterizedClassType(type)
+            || QoreTypeInfo::runtimeAcceptsValue(type, val) != QTI_NOT_EQUAL
+            || !val.get<const QoreObject>()->isValid()) {
+        return 0;
+    }
+    if (qore_type_info_contains_aot_deferred(type)) {
+        // a type argument is not declared here (yet), so the object cannot be checked against it
+        xsink->raiseException(qore_aot_source_parse_active() ? "AOT-PENDING-CLASS" : "IR-CAST-ERROR",
+            "cannot resolve cast type '%s'", QoreTypeInfo::getName(type));
+        return -1;
+    }
+    // raises the error of the assignment; an object is neither converted nor released
+    QoreValue v = val;
+    QoreTypeInfo::acceptAssignment(type, "<cast operator>", v, xsink);
+    return *xsink ? -1 : 0;
 }
 
 // checks if the value matches the expected type
 int QoreClassCastOperatorNode::checkValue(ExceptionSink* xsink, const QoreValue& val, bool lvalue) const {
-    if (generic_type && qore_check_generic_class_cast(xsink, generic_type)) {
-        return -1;
+    const QoreTypeInfo* type = nullptr;
+    if (generic_type) {
+        type = qore_get_generic_class_cast_type(xsink, generic_type);
+        if (!type) {
+            return -1;
+        }
     }
 
     // issue #3331: ignore nothing if it's an "or nothing" cast, or if broken-cast is in effect
@@ -960,6 +987,10 @@ int QoreClassCastOperatorNode::checkValue(ExceptionSink* xsink, const QoreValue&
         //printd(5, "QoreCastOperatorNode::evalImpl() %s -> %s priv: %d\n", oc->getName(), tc->getName(), priv);
         if (priv && !qore_class_private::runtimeCheckPrivateClassAccess(*tc)) {
             qore_class_private::raiseCastError(xsink, *oc, *target, true);
+            return -1;
+        }
+        // Box<string> is a Box but no Box<int>
+        if (type && qore_check_class_cast_type_args(xsink, type, val)) {
             return -1;
         }
     }

@@ -1097,7 +1097,8 @@ static constexpr const char AOT_CAST_TYPE_PREFIX[] = "@cast-type:";
 
 std::string qore_aot_encode_class_cast(const QoreClassCastOperatorNode& node) {
     std::string rv = node.getClassRef();
-    if (const QoreTypeInfo* ti = node.getGenericTypeInfo()) {
+    const QoreTypeInfo* ti = node.getGenericTypeInfo();
+    if (qore_type_contains_type_parameter(ti)) {
         rv = AOT_CAST_TYPE_PREFIX + qore_get_aot_serializable_type_path(ti) + "\n" + rv;
     }
     return rv;
@@ -40008,7 +40009,12 @@ class ExprTreeSerializer {
         // cast<type>(expr)
         if (auto* op = dynamic_cast<const QoreCastOperatorNode*>(node)) {
             writeU8(static_cast<uint8_t>(AOTExprNodeKind::EN_CAST));
+            // as qore_aot_encode_class_cast(): a class type is stored with its type arguments only if they have type
+            // parameters
             const QoreTypeInfo* ti = op->getRuntimeCastTypeInfo();
+            if (!qore_type_contains_type_parameter(ti)) {
+                ti = op->getCastTypeInfo();
+            }
             writeStr(getSlotTypePath(ti));
             writeU8(op->isOrNothing() ? 1 : 0);
             writeU16(1);
