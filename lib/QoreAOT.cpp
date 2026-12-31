@@ -800,6 +800,16 @@ const QoreClass* qore_reflection_find_class(QoreProgram* pgm, const char* path, 
     return pgm->findClass(path, xsink);
 }
 
+void qore_class_ref_handle(const QoreClass& qc) {
+    qore_class_private::refClass(const_cast<QoreClass&>(qc));
+}
+
+void qore_class_deref_handle(const QoreClass& qc, ExceptionSink* xsink) {
+    // the form of an object's reference (see qore_object_private): no reference to the constants, static variables or
+    // namespace data of the class is released
+    qore_class_private::derefClass(const_cast<QoreClass&>(qc), false, false, false, xsink);
+}
+
 const TypedHashDecl* qore_reflection_find_hashdecl(QoreProgram* pgm, const char* path, const QoreNamespace*& ns) {
     qore_program_private* p = qore_program_private::get(*pgm);
     if (p->parsing_in_progress || p->parse_commit_runtime_init) {

@@ -56,15 +56,19 @@
 #include "qore/intern/typed_hash_decl_private.h"
 #include "qore/intern/QoreTypeDeclPin.h"
 #include "qore/intern/QoreForkHandlers.h"
+#include "qore/intern/QorePendingClassIntern.h"
 
 #include <algorithm>
+#include <atomic>
 #include <cassert>
 #include <cinttypes>
 #include <cstdint>
 #include <map>
+#include <memory>
 #include <mutex>
 #include <set>
 #include <string>
+#include <utility>
 #include <vector>
 
 // (not in an anonymous namespace: QoreTombstoneBuilder is a friend of the declarations' private classes)
@@ -82,6 +86,25 @@ struct QoreTombstoneRegistry {
     std::map<std::string, size_t> fp_ids;
     //! the number of times that a declaration was written to a fingerprint
     size_t fp_written = 0;
+    //! the fingerprints of the tombstones, by their private data: a type that a retired declaration was replaced in names
+    //! the tombstone, which is fingerprinted as the declaration that it was made for.  The concrete declarations of
+    //! generic tombstones are not in it: they are fingerprinted from their generic hashdecl and their type arguments
+    std::map<const void*, std::string> refs;
+    //! the retired declarations whose tombstones could not be made: they are kept until library cleanup
+    //! (QoreTypeOwner::type_owner_unfreeable), and no other request is made for them, as each one leaves what it made
+    std::set<const QoreTypeOwner*> refused;
+    //! the tombstones of the type parameters of functions and methods: A, and *A with that A as its value type
+    struct FunctionTypeParams {
+        std::unique_ptr<const QoreTypeParameterTypeInfo> value;
+        std::unique_ptr<const QoreTypeParameterTypeInfo> or_nothing;
+    };
+    //! by the name and the index of the type parameter; freed after the types that name them, see
+    //! qore_free_type_param_tombstones()
+    /** They belong to no function from the start and are not in the cache of the type parameter types, which finds a
+        type by its owner: qore_get_signature_type_parameter_type(), from which each signature gets the types of its
+        type parameters, never returns one of them
+    */
+    std::map<std::pair<std::string, size_t>, FunctionTypeParams> function_type_params;
     //! true once library cleanup has freed the tombstones
     bool freed = false;
     //! making a tombstone takes leaf locks only; a child of fork() gets the lock free (qore#7549)
@@ -119,6 +142,63 @@ static void fp_str(std::string& fp, const std::string& s) {
     fp += s;
 }
 
+#ifdef DEBUG
+//! the number of type parameters of classes and hashdecls whose declaration a request did not find
+static std::atomic<int64_t> dbg_tombstone_type_param_misses{0};
+
+int64_t qore_dbg_tombstone_type_param_misses() {
+    return dbg_tombstone_type_param_misses.load(std::memory_order_relaxed);
+}
+
+//! the name of the declarations that qore_assert_tombstone_source() takes as freed; guarded by the registry lock
+static std::string& dbg_tombstone_refused_source = *new std::string;
+
+static const char* dbg_tombstone_source_name(const qore_class_private* p) {
+    return p->name.c_str();
+}
+
+static const char* dbg_tombstone_source_name(const typed_hash_decl_private* p) {
+    return p->getName();
+}
+
+static const char* dbg_tombstone_source_name(const qore_enum_decl_private* p) {
+    return p->getName();
+}
+
+//! Returns true if \a p was not freed; the caller holds the registry lock
+/** The name is read only once the declaration is known not to be freed
+*/
+template <typename T>
+static bool qore_tombstone_source_is_live(const T* p) {
+    return p && qore_type_owner_is_live(&p->type_owner)
+        && (dbg_tombstone_refused_source.empty() || dbg_tombstone_refused_source != dbg_tombstone_source_name(p));
+}
+
+void qore_dbg_type_tombstone_refuse_source(const char* name) {
+    std::lock_guard<std::mutex> lock(tombstone_registry().m);
+    dbg_tombstone_refused_source = name;
+}
+#endif
+
+//! Asserts in debug builds that a declaration that a tombstone is made from was not freed
+/** A tombstone can be made long after the Program of the declaration was deleted: all that it is made from is kept by
+    then (see type_owner_walk_names() and qore_type_owner_keep_names() in QoreTypeInfo.cpp)
+*/
+template <typename T>
+static inline void qore_assert_tombstone_source(const T* p) {
+    assert(qore_tombstone_source_is_live(p));
+}
+
+//! Returns true for the type parameter type of a function or method that was destroyed, or for the tombstone of one
+/** Its name, its index and "or nothing" are all that is left of it: it accepts no value, nothing is substituted for it,
+    and it has no bound.  So all Programs share one tombstone for those that agree in these.  One whose function exists
+    is not tombstoned: the code of the function still finds it by its signature.  A type parameter of a class or
+    hashdecl, which has a serial number, is always made from its declaration
+*/
+static bool qore_is_separated_function_type_param(const QoreTypeParameterTypeInfo* tpi) {
+    return !tpi->getOwnerSerial() && tpi->isOrphaned() && !QoreTypeInfo::isMortal(tpi);
+}
+
 //! Makes the tombstones for one request; the caller holds the registry lock
 /** A tombstone is registered before the tombstones that it refers to are made, so a declaration that refers back to
     one being made (a type parameter's bound naming its class, a hashdecl member naming its hashdecl) finds it
@@ -128,11 +208,14 @@ public:
     DLLLOCAL QoreTombstoneBuilder(QoreTombstoneRegistry& r) : r(r) {
     }
 
-    //! On failure, the tombstones registered by this request are unregistered (and leaked, as another one made by it
-    //! can refer to them)
+    //! On failure, also if an allocation failed, the tombstones registered by this request are unregistered (and
+    //! leaked, as another one made by it can refer to them)
     DLLLOCAL ~QoreTombstoneBuilder() {
-        if (!failed) {
+        if (done && !failed) {
             return;
+        }
+        for (const void* t : new_refs) {
+            r.refs.erase(t);
         }
         for (QoreTypeOwner* o : cached) {
             o->type_owner_tombstone = nullptr;
@@ -150,6 +233,20 @@ public:
 
     bool failed = false;
 
+    //! Ends the request; returns true if it did not fail
+    DLLLOCAL bool finish() {
+        done = true;
+        return !failed;
+    }
+
+    //! Ends the request made for a retired declaration, which is recorded if it failed; returns true if it did not
+    DLLLOCAL bool finish(const QoreTypeOwner* owner) {
+        if (failed) {
+            r.refused.insert(owner);
+        }
+        return finish();
+    }
+
     // fingerprints ---------------------------------------------------------------------------------------------------
 
     //! Appends the fingerprint of a type; \a user is set if it names a user declaration
@@ -165,10 +262,14 @@ public:
             failed = true;
             return;
         }
+        assert(qore_type_info_is_live(ti));
         size_t start = fp.size();
         bool u = false;
         fpTypeIntern(fp, ti, u, depth + 1);
         if (!u) {
+            // a type parameter belongs to a declaration or to a function: its address would make each Program's
+            // fingerprint another one
+            assert(failed || !dynamic_cast<const QoreTypeParameterTypeInfo*>(ti));
             // a type that names no user declaration is never retired: its address identifies it
             fp.resize(start);
             fp += 'B';
@@ -182,9 +283,13 @@ public:
         if (failed) {
             return;
         }
+        qore_assert_tombstone_source(p);
+        if (p->type_owner.type_owner_tombstone) {
+            // the types that the class names can name tombstones by now: it is read no more
+            p = qore_class_private::get(*static_cast<const QoreClass*>(p->type_owner.type_owner_tombstone));
+        }
         if (p->type_owner.isTypeOwnerSystem()) {
-            fp += 'S';
-            fp_ptr(fp, p);
+            fpSystem(fp, p);
             return;
         }
         if (refOrMemo(fp, p)) {
@@ -195,7 +300,7 @@ public:
             return;
         }
         size_t memo_start = fp.size();
-        size_t outer_min_ref = fpEnter({p, p, nullptr});
+        size_t outer_min_ref = fpEnter({p, p->getInstanceSerial(), p, nullptr});
         fp += "C{";
         fp_str(fp, p->path);
         fp_str(fp, p->name);
@@ -258,9 +363,13 @@ public:
         if (failed) {
             return;
         }
-        if (p->type_owner.isTypeOwnerSystem()) {
-            fp += 'S';
-            fp_ptr(fp, p);
+        qore_assert_tombstone_source(p);
+        if (p->type_owner.type_owner_tombstone) {
+            // as for a class
+            p = typed_hash_decl_private::get(*static_cast<const TypedHashDecl*>(p->type_owner.type_owner_tombstone));
+        }
+        if (p->type_owner.isTypeOwnerSystem() && !(p->parameterized_base && isTombstone(p))) {
+            fpSystem(fp, p);
             return;
         }
         if (refOrMemo(fp, p)) {
@@ -271,7 +380,7 @@ public:
             return;
         }
         size_t memo_start = fp.size();
-        size_t outer_min_ref = fpEnter({p, nullptr, p});
+        size_t outer_min_ref = fpEnter({p, p->getInstanceSerial(), nullptr, p});
         if (p->parameterized_base) {
             fp += "HP{";
             fpHashDeclRef(fp, typed_hash_decl_private::get(*p->parameterized_base), depth + 1);
@@ -315,9 +424,9 @@ public:
     }
 
     DLLLOCAL void fpEnumRef(std::string& fp, const qore_enum_decl_private* p) {
+        qore_assert_tombstone_source(p);
         if (p->type_owner.isTypeOwnerSystem()) {
-            fp += 'S';
-            fp_ptr(fp, p);
+            fpSystem(fp, p);
             return;
         }
         fp += "E{";
@@ -337,11 +446,15 @@ public:
 
     // tombstones -----------------------------------------------------------------------------------------------------
 
-    //! Returns the tombstone of a type: the type itself if it names no user declaration
-    /** A tombstone and the types that name it are kept until library cleanup, so the request fails for a type, at any
+    //! Returns the tombstone of a type: the type itself if it names no user declaration and no tombstone
+    /** A type of a Program whose pointer to a retired declaration was replaced by one to the tombstone is still an object
+        of its own, and the concrete declarations of a generic hashdecl are told apart by the addresses of their type
+        arguments: it is made from its parts too, which gives the one type that all Programs share
+
+        A tombstone and the types that name it are kept until library cleanup, so the request fails for a type, at any
         depth, that is freed with a declaration.  A mortal type names a user declaration, so it has a tombstone of its
-        own, unless each declaration that it names has been retired and what names them was replaced already: in a type
-        that it is built on and that was made immortal alone, or by the orphaning of a type parameter type.  A type of
+        own, also if each declaration that it names has been retired and what names them was replaced already (in a type
+        that it is built on and that was made immortal alone, for example): it is made from its parts again.  A type of
         a declaration that is not retired never fails here, except a refused type (QoreTypeInfo::isRefused()): most
         have no tombstone, so the declaration is kept until library cleanup
     */
@@ -363,6 +476,56 @@ public:
 private:
     QoreTombstoneRegistry& r;
 
+    //! true once the request has ended without an exception
+    bool done = false;
+
+    //! the tombstones whose fingerprints this request recorded in r.refs
+    std::vector<const void*> new_refs;
+
+    //! Records the fingerprint that a tombstone was made for
+    DLLLOCAL void addRef(const void* tp, const std::string& fp) {
+        new_refs.push_back(tp);
+        r.refs[tp] = fp;
+    }
+
+    DLLLOCAL bool isTombstone(const qore_class_private* p) const {
+        return r.refs.count(p);
+    }
+
+    DLLLOCAL bool isTombstone(const qore_enum_decl_private* p) const {
+        return r.refs.count(p);
+    }
+
+    DLLLOCAL bool isTombstone(const typed_hash_decl_private* p) const {
+        // a concrete declaration can also be made for a member of another one, which does not register it
+        return r.refs.count(p) || (p->parameterized_base && (r.tombs.count(p->thd)
+            || r.refs.count(typed_hash_decl_private::get(*p->parameterized_base))));
+    }
+
+    //! Appends the fingerprint of a builtin declaration or of a tombstone
+    /** A builtin declaration is identified by its address, which is the same for each Program; a tombstone by the
+        fingerprint of the declaration that it was made for, so that the fingerprint of a declaration that names
+        another one does not depend on which of them is retired first
+    */
+    DLLLOCAL void fpSystem(std::string& fp, const void* p) {
+        auto i = r.refs.find(p);
+        if (i != r.refs.end()) {
+            fp += i->second;
+            return;
+        }
+        fp += 'S';
+        fp_ptr(fp, p);
+    }
+
+    //! the number of times that tombType() found a tombstone in a type
+    size_t tombs_named = 0;
+
+    //! Counts a declaration that a type names if it is a tombstone
+    template <typename T>
+    DLLLOCAL void noteNamed(const T* p) {
+        tombs_named += isTombstone(p);
+    }
+
     //! tombType() without the check of the result
     DLLLOCAL const QoreTypeInfo* tombTypeIntern(const QoreTypeInfo* ti, int depth);
 
@@ -370,8 +533,9 @@ private:
     std::vector<QoreTypeOwner*> cached;
 
     DLLLOCAL void cache(QoreTypeOwner& o, const void* tomb) {
-        o.type_owner_tombstone = tomb;
+        // recorded first: if that fails, the declaration has no pointer that would not be cleared
         cached.push_back(&o);
+        o.type_owner_tombstone = tomb;
     }
 
     // A fingerprint is made in a walk that writes each declaration once, where it is first reached, and then names it.
@@ -384,6 +548,8 @@ private:
     //! A class or a hashdecl that was reached
     struct FpDecl {
         const void* p;
+        //! its serial number, by which its type parameters are found
+        uint64_t serial;
         const qore_class_private* cls;
         const typed_hash_decl_private* hd;
 
@@ -409,10 +575,16 @@ private:
     std::vector<FpDecl> reached;
     //! the positions of the declarations in \c reached
     std::map<const void*, size_t> positions;
+    //! the positions of the declarations in \c reached, by their serial numbers
+    std::map<uint64_t, size_t> serials;
     //! the lowest position that the fingerprint being made refers to
     size_t min_ref = SIZE_MAX;
     //! the names of the declarations of closed groups, which are valid in any fingerprint
     std::map<const void*, std::string> memo;
+    //! the closed groups that have more than one declaration
+    std::vector<std::vector<FpDecl>> groups;
+    //! the positions in \c groups of the groups of their declarations
+    std::map<const void*, size_t> group_of;
     //! true while a group is written again from the first one of its declarations
     bool rewriting = false;
 
@@ -448,16 +620,22 @@ private:
         if (i == positions.end()) {
             return false;
         }
-        fp += kind;
-        fp += std::to_string(reached.size() - 1 - i->second);
-        min_ref = std::min(min_ref, i->second);
+        fpNameReached(fp, i->second, kind);
         return true;
+    }
+
+    //! Appends the given text and the name of the declaration at the given position in \c reached
+    DLLLOCAL void fpNameReached(std::string& fp, size_t pos, const char* kind) {
+        fp += kind;
+        fp += std::to_string(reached.size() - 1 - pos);
+        min_ref = std::min(min_ref, pos);
     }
 
     //! Records that a declaration is reached; returns the state to give to fpLeave()
     DLLLOCAL size_t fpEnter(const FpDecl& d) {
         ++r.fp_written;
         positions[d.p] = reached.size();
+        serials.emplace(d.serial, reached.size());
         reached.push_back(d);
         size_t outer_min_ref = min_ref;
         min_ref = SIZE_MAX;
@@ -499,6 +677,12 @@ private:
             for (size_t j = pos, e = reached.size(); j < e; ++j) {
                 memo[reached[j].p] = id + std::to_string(j - pos) + ";";
             }
+            if (reached.size() - pos > 1) {
+                for (size_t j = pos, e = reached.size(); j < e; ++j) {
+                    group_of[reached[j].p] = groups.size();
+                }
+                groups.emplace_back(reached.begin() + pos, reached.end());
+            }
             fpForget(pos);
         }
         fp.resize(start);
@@ -532,12 +716,61 @@ private:
     DLLLOCAL void fpForget(size_t pos) {
         for (size_t i = pos, e = reached.size(); i < e; ++i) {
             positions.erase(reached[i].p);
+            auto s = serials.find(reached[i].serial);
+            if (s != serials.end() && s->second == i) {
+                serials.erase(s);
+            }
         }
         reached.erase(reached.begin() + pos, reached.end());
     }
 
+    //! Caches the tombstones of the other declarations of the group of \a p, whose tombstone was found by its name
+    /** They were made by the request that made that one.  Once \a p is replaced by its tombstone, the others are not
+        fingerprinted as a group with it anymore: each one would get another fingerprint, and so another tombstone.  The
+        concrete declarations of generic hashdecls are found by their generic hashdecl and their type arguments
+    */
+    DLLLOCAL void cacheGroup(const void* p) {
+        auto g = group_of.find(p);
+        if (g == group_of.end()) {
+            return;
+        }
+        for (const FpDecl& d : groups[g->second]) {
+            if (d.p == p || !d.canStart() || building.count(d.p)) {
+                continue;
+            }
+            const std::string& name = memo[d.p];
+            if (d.cls) {
+                auto i = r.classes.find(name);
+                if (i != r.classes.end()) {
+                    cache(const_cast<qore_class_private*>(d.cls)->type_owner, i->second);
+                }
+            } else {
+                auto i = r.hashdecls.find(name);
+                if (i != r.hashdecls.end()) {
+                    cache(const_cast<typed_hash_decl_private*>(d.hd)->type_owner, i->second);
+                }
+            }
+        }
+    }
+
     //! the tombstones made by this request, by declaration
     std::map<const void*, void*> building;
+
+    //! a declaration that this request makes a tombstone from: either \a qc or \a hd is set
+    struct Source {
+        uint64_t serial;
+        const QoreClass* qc;
+        const TypedHashDecl* hd;
+    };
+    //! the declarations that this request makes tombstones from, for the type parameters that they name
+    std::vector<Source> sources;
+
+    //! Returns the declaration that a type parameter belongs to; one with serial 0 if it is not found
+    /** It is found by its serial number, also once the type parameter is orphaned (when its declaration is retired),
+        among the declarations that this request reads and the ones that they keep: all of them are alive.  Only the
+        pointer of a type parameter that is not orphaned is followed
+    */
+    DLLLOCAL Source findOwner(const QoreTypeParameterTypeInfo* tpi) const;
     std::vector<std::string> new_classes, new_hashdecls, new_enums;
 
     DLLLOCAL void fpTypeIntern(std::string& fp, const QoreTypeInfo* ti, bool& user, int depth);
@@ -633,7 +866,13 @@ void QoreTombstoneBuilder::fpTypeIntern(std::string& fp, const QoreTypeInfo* ti,
     if (dynamic_cast<const QoreClassTypeInfo*>(ti)) {
         const QoreClass* qc = ti->getAcceptSpecs()[0].spec.getClass();
         const qore_class_private* p = qc ? qore_class_private::get(*qc) : nullptr;
-        if (!p || p->type_owner.isTypeOwnerSystem()) {
+        if (!p) {
+            return;
+        }
+        if (p->type_owner.isTypeOwnerSystem() && !isTombstone(p)) {
+            // the type of a Program's pending class would have another address in each Program: such a class is bound
+            // only to a class of the Program (QorePendingClass::bind())
+            assert(!static_cast<const QoreClassTypeInfo*>(ti)->getPendingPlaceholder());
             return;
         }
         user = true;
@@ -644,7 +883,7 @@ void QoreTombstoneBuilder::fpTypeIntern(std::string& fp, const QoreTypeInfo* ti,
     if (dynamic_cast<const QoreHashDeclTypeInfo*>(ti)) {
         const TypedHashDecl* hd = ti->getAcceptSpecs()[0].spec.getHashDecl();
         const typed_hash_decl_private* p = hd ? typed_hash_decl_private::get(*hd) : nullptr;
-        if (!p || p->type_owner.isTypeOwnerSystem()) {
+        if (!p || (p->type_owner.isTypeOwnerSystem() && !isTombstone(p))) {
             return;
         }
         user = true;
@@ -655,7 +894,7 @@ void QoreTombstoneBuilder::fpTypeIntern(std::string& fp, const QoreTypeInfo* ti,
     if (dynamic_cast<const QoreEnumTypeInfo*>(ti)) {
         const QoreEnumDecl* ed = ti->getAcceptSpecs()[0].spec.getEnum();
         const qore_enum_decl_private* p = ed ? qore_enum_decl_private::get(*ed) : nullptr;
-        if (!p || p->type_owner.isTypeOwnerSystem()) {
+        if (!p || (p->type_owner.isTypeOwnerSystem() && !isTombstone(p))) {
             return;
         }
         user = true;
@@ -667,7 +906,7 @@ void QoreTombstoneBuilder::fpTypeIntern(std::string& fp, const QoreTypeInfo* ti,
     if (const QoreParameterizedClassTypeInfo* pti = dynamic_cast<const QoreParameterizedClassTypeInfo*>(ti)) {
         const qore_class_private* p = qore_class_private::get(*pti->getBaseClass());
         fp += pti->isOrNothing() ? "P*" : "P";
-        if (!p->type_owner.isTypeOwnerSystem()) {
+        if (!p->type_owner.isTypeOwnerSystem() || isTombstone(p)) {
             user = true;
         }
         fpClassRef(fp, p, depth);
@@ -678,28 +917,33 @@ void QoreTombstoneBuilder::fpTypeIntern(std::string& fp, const QoreTypeInfo* ti,
         return;
     }
     if (const QoreTypeParameterTypeInfo* tpi = dynamic_cast<const QoreTypeParameterTypeInfo*>(ti)) {
-        const void* owner = nullptr;
-        if (const QoreClass* qc = tpi->getOwnerClass()) {
-            owner = qore_class_private::get(*qc);
-        } else if (const TypedHashDecl* hd = tpi->getOwnerHashDecl()) {
-            owner = typed_hash_decl_private::get(*hd);
-        } else if (tpi->getOwnerSignature()) {
-            // the type parameter of a function or method: not tombstoned
-            failed = true;
-            return;
-        } else {
-            // an orphaned type parameter type: its address identifies it while it lives; no tombstone is made from one
-            // that is freed with its declaration (see tombType())
+        // found by its declaration's serial number, which it keeps when it is orphaned: the fingerprint is the same
+        // before and after the declaration is retired.  The type parameter of a function or method, whose number is
+        // 0, is identified by all that is left of it once the function is destroyed, and is not tombstoned before
+        if (qore_is_separated_function_type_param(tpi)) {
+            user = true;
+            fp += tpi->isOrNothing() ? "A*" : "A";
+            fp_str(fp, tpi->getParameterName());
+            fp += '.';
+            fp += std::to_string(tpi->getIndex());
             return;
         }
-        // named as any other reference to its owner
-        if (fpReached(fp, owner, tpi->isOrNothing() ? "T*" : "T")) {
+        // named as any other reference to its declaration
+        uint64_t owner = tpi->getOwnerSerial();
+        auto i = serials.find(owner);
+        if (owner && i != serials.end()) {
             user = true;
+            fpNameReached(fp, i->second, tpi->isOrNothing() ? "T*" : "T");
             fp += '.';
             fp += std::to_string(tpi->getIndex());
             return;
         }
         // the type parameter of a declaration that is not being fingerprinted
+#ifdef DEBUG
+        if (owner) {
+            dbg_tombstone_type_param_misses.fetch_add(1, std::memory_order_relaxed);
+        }
+#endif
         failed = true;
         return;
     }
@@ -769,22 +1013,81 @@ void QoreTombstoneBuilder::fpTypeIntern(std::string& fp, const QoreTypeInfo* ti,
     }
 }
 
-const QoreTypeInfo* QoreTombstoneBuilder::tombTypeParam(const QoreTypeParameterTypeInfo* tpi, int depth) {
+QoreTombstoneBuilder::Source QoreTombstoneBuilder::findOwner(const QoreTypeParameterTypeInfo* tpi) const {
+    uint64_t serial = tpi->getOwnerSerial();
+    if (!serial) {
+        return {0, nullptr, nullptr};
+    }
+    for (const Source& s : sources) {
+        if (s.serial == serial) {
+            return s;
+        }
+    }
+    // a type parameter that is not orphaned leads to its declaration, which is not freed: a concrete declaration of a
+    // generic hashdecl keeps the ones of its type arguments (qore_type_owner_keep_names()), the pointer is cleared when
+    // the declaration is retired, before its epoch, and the caller published its own epoch before it read the pointer
     if (const QoreClass* qc = tpi->getOwnerClass()) {
-        QoreClass* t = tombClass(qc, depth);
+        return {serial, qc, nullptr};
+    }
+    if (const TypedHashDecl* hd = tpi->getOwnerHashDecl()) {
+        return {serial, nullptr, hd};
+    }
+    // a concrete declaration of a generic hashdecl keeps the declarations that its type arguments name
+    // (qore_type_owner_keep_names())
+    AutoLocker al(qore_complex_type_lock());
+    for (const Source& s : sources) {
+        if (!s.hd) {
+            continue;
+        }
+        for (const QoreTypeOwner* o : typed_hash_decl_private::get(*s.hd)->type_owner.type_owner_keeps) {
+            if (qore_get_type_identity_serial(o->getTypeOwnerType()) != serial) {
+                continue;
+            }
+            if (auto co = dynamic_cast<const QoreTypeOwnerOf<qore_class_private>*>(o)) {
+                return {serial, co->getOwner()->cls, nullptr};
+            }
+            if (auto ho = dynamic_cast<const QoreTypeOwnerOf<typed_hash_decl_private>*>(o)) {
+                return {serial, nullptr, ho->getOwner()->thd};
+            }
+        }
+    }
+    return {0, nullptr, nullptr};
+}
+
+const QoreTypeInfo* QoreTombstoneBuilder::tombTypeParam(const QoreTypeParameterTypeInfo* tpi, int depth) {
+    if (qore_is_separated_function_type_param(tpi)) {
+        // the one type for all functions; for a tombstone, the same one again
+        QoreTombstoneRegistry::FunctionTypeParams& t
+            = r.function_type_params[{tpi->getParameterName(), tpi->getIndex()}];
+        const char* name = tpi->getParameterName().c_str();
+        if (!t.value) {
+            t.value.reset(new QoreTypeParameterTypeInfo(tpi->getIndex(), name));
+        }
+        if (tpi->isOrNothing() && !t.or_nothing) {
+            t.or_nothing.reset(new QoreTypeParameterTypeInfo(tpi->getIndex(), name, t.value.get()));
+        }
+        return tpi->isOrNothing() ? t.or_nothing.get() : t.value.get();
+    }
+    Source owner = findOwner(tpi);
+    if (owner.qc) {
+        noteNamed(qore_class_private::get(*owner.qc));
+        QoreClass* t = tombClass(owner.qc, depth);
         return t ? qore_get_type_parameter_type(t, tpi->getIndex(), tpi->getParameterName().c_str(),
             tpi->isOrNothing()) : nullptr;
     }
-    if (const TypedHashDecl* hd = tpi->getOwnerHashDecl()) {
-        TypedHashDecl* t = tombHashDecl(hd, depth);
+    if (owner.hd) {
+        noteNamed(typed_hash_decl_private::get(*owner.hd));
+        TypedHashDecl* t = tombHashDecl(owner.hd, depth);
         return t ? qore_get_hashdecl_type_parameter_type(t, tpi->getIndex(), tpi->getParameterName().c_str(),
             tpi->isOrNothing()) : nullptr;
     }
-    if (tpi->getOwnerSignature()) {
-        return nullptr;
+#ifdef DEBUG
+    if (tpi->getOwnerSerial()) {
+        dbg_tombstone_type_param_misses.fetch_add(1, std::memory_order_relaxed);
     }
-    // orphaned: its declaration has been retired; tombType() refuses one that is freed with its declaration
-    return tpi;
+#endif
+    // the request fails: a tombstone never names a type parameter of the declaration that it is made from
+    return nullptr;
 }
 
 const QoreTypeInfo* QoreTombstoneBuilder::tombTypeIntern(const QoreTypeInfo* ti, int depth) {
@@ -795,6 +1098,7 @@ const QoreTypeInfo* QoreTombstoneBuilder::tombTypeIntern(const QoreTypeInfo* ti,
         failed = true;
         return nullptr;
     }
+    assert(qore_type_info_is_live(ti));
     ++depth;
     auto fail = [this]() -> const QoreTypeInfo* {
         failed = true;
@@ -805,7 +1109,11 @@ const QoreTypeInfo* QoreTombstoneBuilder::tombTypeIntern(const QoreTypeInfo* ti,
         // the type of a Program-scoped pending class belongs to its placeholder, not to the class that its specs name:
         // it is replaced by the type of that class's tombstone (the class itself if it is a builtin one), or by the
         // tombstone of the placeholder if it is not bound (qore#7703)
-        if (!qc || (!cti->getPendingPlaceholder() && qore_class_private::get(*qc)->type_owner.isTypeOwnerSystem())) {
+        if (!qc) {
+            return ti;
+        }
+        if (!cti->getPendingPlaceholder() && qore_class_private::get(*qc)->type_owner.isTypeOwnerSystem()) {
+            noteNamed(qore_class_private::get(*qc));
             return ti;
         }
         QoreClass* t = tombClass(qc, depth);
@@ -815,9 +1123,17 @@ const QoreTypeInfo* QoreTombstoneBuilder::tombTypeIntern(const QoreTypeInfo* ti,
         return dynamic_cast<const QoreClassOrNothingTypeInfo*>(ti) ? t->getOrNothingTypeInfo() : t->getTypeInfo();
     }
     if (dynamic_cast<const QoreHashDeclTypeInfo*>(ti)) {
-        // a refused type, whose accept spec has no declaration, is not given a tombstone, so its declaration is kept
         const TypedHashDecl* hd = ti->getAcceptSpecs()[0].spec.getHashDecl();
-        if (!hd || typed_hash_decl_private::get(*hd)->isTypeOwnerSystem()) {
+        if (!hd) {
+            // a refused type, whose accept spec has no declaration, is not given a tombstone.  A tombstone that named
+            // it (a member of a hashdecl, or a default of a type parameter, that names a form of a generic hashdecl
+            // that the loader of an AOT binary refused later, for example) could be used after its declaration is
+            // freed: the request fails, so what it was made for is kept until library cleanup, with what it names
+            const TypedHashDecl* rhd = ti->getNamingSpec().getHashDecl();
+            return rhd && !typed_hash_decl_private::get(*rhd)->isTypeOwnerSystem() ? fail() : ti;
+        }
+        if (typed_hash_decl_private::get(*hd)->isTypeOwnerSystem()) {
+            noteNamed(typed_hash_decl_private::get(*hd));
             return ti;
         }
         TypedHashDecl* t = tombHashDecl(hd, depth);
@@ -828,7 +1144,11 @@ const QoreTypeInfo* QoreTombstoneBuilder::tombTypeIntern(const QoreTypeInfo* ti,
     }
     if (dynamic_cast<const QoreEnumTypeInfo*>(ti)) {
         const QoreEnumDecl* ed = ti->getAcceptSpecs()[0].spec.getEnum();
-        if (!ed || qore_enum_decl_private::get(*ed)->isTypeOwnerSystem()) {
+        if (!ed) {
+            return ti;
+        }
+        if (qore_enum_decl_private::get(*ed)->isTypeOwnerSystem()) {
+            noteNamed(qore_enum_decl_private::get(*ed));
             return ti;
         }
         QoreEnumDecl* t = tombEnum(ed);
@@ -837,8 +1157,11 @@ const QoreTypeInfo* QoreTombstoneBuilder::tombTypeIntern(const QoreTypeInfo* ti,
         }
         return t->getTypeInfo(dynamic_cast<const QoreEnumOrNothingTypeInfo*>(ti) != nullptr);
     }
+    // a type built on others is made again if it names a tombstone already
+    const size_t named = tombs_named;
     if (const QoreParameterizedClassTypeInfo* pti = dynamic_cast<const QoreParameterizedClassTypeInfo*>(ti)) {
         const QoreClass* base = pti->getBaseClass();
+        noteNamed(qore_class_private::get(*base));
         const QoreClass* tbase = qore_class_private::get(*base)->type_owner.isTypeOwnerSystem()
             ? base : tombClass(base, depth);
         if (!tbase) {
@@ -854,7 +1177,8 @@ const QoreTypeInfo* QoreTombstoneBuilder::tombTypeIntern(const QoreTypeInfo* ti,
             changed = changed || targ != arg;
             args.push_back(targ);
         }
-        return changed ? qore_get_parameterized_class_type(tbase, args, pti->isOrNothing()) : ti;
+        return changed || tombs_named != named
+            ? qore_get_parameterized_class_type(tbase, args, pti->isOrNothing()) : ti;
     }
     if (const QoreTypeParameterTypeInfo* tpi = dynamic_cast<const QoreTypeParameterTypeInfo*>(ti)) {
         const QoreTypeInfo* rv = tombTypeParam(tpi, depth);
@@ -866,7 +1190,7 @@ const QoreTypeInfo* QoreTombstoneBuilder::tombTypeIntern(const QoreTypeInfo* ti,
         if (failed) {
             return nullptr;
         }
-        if (tbound == bound) {
+        if (tbound == bound && tombs_named == named) {
             return ti;
         }
         switch (wti->getKind()) {
@@ -889,7 +1213,7 @@ const QoreTypeInfo* QoreTombstoneBuilder::tombTypeIntern(const QoreTypeInfo* ti,
             changed = changed || tm != m;
             members.push_back(tm);
         }
-        if (!changed) {
+        if (!changed && tombs_named == named) {
             return ti;
         }
         const QoreTypeInfo* rv = qore_get_union_type(members, uti->isOrNothing());
@@ -911,7 +1235,8 @@ const QoreTypeInfo* QoreTombstoneBuilder::tombTypeIntern(const QoreTypeInfo* ti,
             changed = changed || tp != p;
             params.push_back(tp);
         }
-        return changed ? qore_get_complex_code_type(tret, params, cti->hasVarArgs(), cti->isOrNothing()) : ti;
+        return changed || tombs_named != named
+            ? qore_get_complex_code_type(tret, params, cti->hasVarArgs(), cti->isOrNothing()) : ti;
     }
     const QoreTypeSpec& spec = ti->getAcceptSpecs()[0].spec;
     const QoreTypeInfo* (*make)(const QoreTypeInfo*) = nullptr;
@@ -949,7 +1274,7 @@ const QoreTypeInfo* QoreTombstoneBuilder::tombTypeIntern(const QoreTypeInfo* ti,
         if (failed) {
             return nullptr;
         }
-        return telem == elem ? ti : make(telem);
+        return telem == elem && tombs_named == named ? ti : make(telem);
     }
     if (qore_type_names_user_decl(ti, 0)) {
         return fail();
@@ -959,6 +1284,7 @@ const QoreTypeInfo* QoreTombstoneBuilder::tombTypeIntern(const QoreTypeInfo* ti,
 
 QoreClass* QoreTombstoneBuilder::tombClass(const QoreClass* qc, int depth) {
     qore_class_private* p = qore_class_private::get(*const_cast<QoreClass*>(qc));
+    qore_assert_tombstone_source(p);
     if (p->type_owner.isTypeOwnerSystem()) {
         return const_cast<QoreClass*>(qc);
     }
@@ -975,6 +1301,7 @@ QoreClass* QoreTombstoneBuilder::tombClass(const QoreClass* qc, int depth) {
         failed = true;
         return nullptr;
     }
+    sources.push_back({p->getInstanceSerial(), qc, nullptr});
     std::string fp;
     assert(reached.empty());
     fpClassRef(fp, p, 0);
@@ -985,6 +1312,7 @@ QoreClass* QoreTombstoneBuilder::tombClass(const QoreClass* qc, int depth) {
         auto i = r.classes.find(fp);
         if (i != r.classes.end()) {
             cache(p->type_owner, i->second);
+            cacheGroup(p);
             return i->second;
         }
     }
@@ -995,9 +1323,10 @@ QoreClass* QoreTombstoneBuilder::tombClass(const QoreClass* qc, int depth) {
     // a tombstone belongs to no binary module (qore#7533)
     tp->not_module_decl = true;
     tp->committed = true;
+    new_classes.push_back(fp);
     r.classes[fp] = t;
     r.tombs.insert(t);
-    new_classes.push_back(fp);
+    addRef(tp, fp);
     building[p] = t;
 
     tp->type_params = p->type_params;
@@ -1044,6 +1373,7 @@ QoreClass* QoreTombstoneBuilder::tombClass(const QoreClass* qc, int depth) {
 
 TypedHashDecl* QoreTombstoneBuilder::tombHashDecl(const TypedHashDecl* hd, int depth) {
     typed_hash_decl_private* p = typed_hash_decl_private::get(*const_cast<TypedHashDecl*>(hd));
+    qore_assert_tombstone_source(p);
     if (p->type_owner.isTypeOwnerSystem()) {
         return const_cast<TypedHashDecl*>(hd);
     }
@@ -1060,6 +1390,7 @@ TypedHashDecl* QoreTombstoneBuilder::tombHashDecl(const TypedHashDecl* hd, int d
         failed = true;
         return nullptr;
     }
+    sources.push_back({p->getInstanceSerial(), nullptr, hd});
     if (p->parameterized_base) {
         // the concrete declaration of the generic hashdecl's tombstone, which caches it
         TypedHashDecl* base = tombHashDecl(p->parameterized_base, depth + 1);
@@ -1093,6 +1424,7 @@ TypedHashDecl* QoreTombstoneBuilder::tombHashDecl(const TypedHashDecl* hd, int d
         auto i = r.hashdecls.find(fp);
         if (i != r.hashdecls.end()) {
             cache(p->type_owner, i->second);
+            cacheGroup(p);
             return i->second;
         }
     }
@@ -1103,9 +1435,10 @@ TypedHashDecl* QoreTombstoneBuilder::tombHashDecl(const TypedHashDecl* hd, int d
     tp->setNotModuleDecl();
     tp->parse_init_done = true;
     tp->type_params = p->type_params;
+    new_hashdecls.push_back(fp);
     r.hashdecls[fp] = t;
     r.tombs.insert(t);
-    new_hashdecls.push_back(fp);
+    addRef(tp, fp);
     building[p] = t;
     if (p->parentHashDecl) {
         TypedHashDecl* parent = tombHashDecl(p->parentHashDecl, depth + 1);
@@ -1116,11 +1449,9 @@ TypedHashDecl* QoreTombstoneBuilder::tombHashDecl(const TypedHashDecl* hd, int d
         tp->setParentHashDecl(parent);
     }
     for (auto& i : p->members.member_list) {
-        // the tombstone would name a refused type whose declaration is not kept for it: only an instance of a generic
-        // declaration has members of such types, and its tombstone is made from that of the generic declaration
-        // (above); a refused type that stands for a text (NT_NEVER) names nothing
-        assert(!i.second || !QoreTypeInfo::isRefused(i.second->getTypeInfo())
-            || i.second->getTypeInfo()->getNamingSpec().getType() == NT_NEVER);
+        // fails for the refused type of a hashdecl of a Program: an instance of a generic declaration can have such
+        // members, but its tombstone is made from that of the generic declaration (above), and any other hashdecl has
+        // them only after the load of an AOT binary failed
         const QoreTypeInfo* mt = i.second ? tombType(i.second->getTypeInfo(), depth + 1) : nullptr;
         if (failed) {
             return nullptr;
@@ -1133,6 +1464,7 @@ TypedHashDecl* QoreTombstoneBuilder::tombHashDecl(const TypedHashDecl* hd, int d
 
 QoreEnumDecl* QoreTombstoneBuilder::tombEnum(const QoreEnumDecl* ed) {
     qore_enum_decl_private* p = qore_enum_decl_private::get(*const_cast<QoreEnumDecl*>(ed));
+    qore_assert_tombstone_source(p);
     if (p->type_owner.isTypeOwnerSystem()) {
         return const_cast<QoreEnumDecl*>(ed);
     }
@@ -1161,55 +1493,59 @@ QoreEnumDecl* QoreTombstoneBuilder::tombEnum(const QoreEnumDecl* ed) {
     for (const QoreEnumMember* m : p->getMembers()) {
         t->addMember(m->getName(), m->getValue().refSelf());
     }
+    new_enums.push_back(fp);
     r.enums[fp] = t;
     r.tombs.insert(t);
-    new_enums.push_back(fp);
+    addRef(tp, fp);
     cache(p->type_owner, t);
     return t;
 }
 const QoreClass* qore_class_tombstone(const QoreClass* qc) {
     QoreTombstoneRegistry& r = tombstone_registry();
     std::lock_guard<std::mutex> lock(r.m);
-    if (r.freed) {
+    const QoreTypeOwner* owner = &qore_class_private::get(*qc)->type_owner;
+    if (r.freed || r.refused.count(owner)) {
         return nullptr;
     }
     QoreTombstoneBuilder b(r);
     QoreClass* rv = b.tombClass(qc, 0);
-    return b.failed ? nullptr : rv;
+    return b.finish(owner) ? rv : nullptr;
 }
 
 const TypedHashDecl* qore_hashdecl_tombstone(const TypedHashDecl* hd) {
     QoreTombstoneRegistry& r = tombstone_registry();
     std::lock_guard<std::mutex> lock(r.m);
-    if (r.freed) {
+    const QoreTypeOwner* owner = &typed_hash_decl_private::get(*hd)->type_owner;
+    if (r.freed || r.refused.count(owner)) {
         return nullptr;
     }
     QoreTombstoneBuilder b(r);
     TypedHashDecl* rv = b.tombHashDecl(hd, 0);
-    return b.failed ? nullptr : rv;
+    return b.finish(owner) ? rv : nullptr;
 }
 
 const QoreEnumDecl* qore_enum_tombstone(const QoreEnumDecl* ed) {
     QoreTombstoneRegistry& r = tombstone_registry();
     std::lock_guard<std::mutex> lock(r.m);
-    if (r.freed) {
+    const QoreTypeOwner* owner = &qore_enum_decl_private::get(*ed)->type_owner;
+    if (r.freed || r.refused.count(owner)) {
         return nullptr;
     }
     QoreTombstoneBuilder b(r);
     QoreEnumDecl* rv = b.tombEnum(ed);
-    return b.failed ? nullptr : rv;
+    return b.finish(owner) ? rv : nullptr;
 }
 
-const QoreTypeInfo* qore_type_tombstone(const QoreTypeInfo* ti, bool& ok) {
+const QoreTypeInfo* qore_type_tombstone(const QoreTypeInfo* ti, bool& ok, const QoreTypeOwner* owner) {
     QoreTombstoneRegistry& r = tombstone_registry();
     std::lock_guard<std::mutex> lock(r.m);
-    if (r.freed) {
+    if (r.freed || (owner && r.refused.count(owner))) {
         ok = false;
         return ti;
     }
     QoreTombstoneBuilder b(r);
     const QoreTypeInfo* rv = b.tombType(ti, 0);
-    ok = !b.failed;
+    ok = owner ? b.finish(owner) : b.finish();
     return ok ? rv : ti;
 }
 
@@ -1246,6 +1582,8 @@ void qore_free_type_tombstones() {
         hashdecls.swap(r.hashdecls);
         enums.swap(r.enums);
         r.tombs.clear();
+        r.refs.clear();
+        r.refused.clear();
     }
     // the tombstones refer to each other only by references that their destruction releases (base classes, parent
     // hashdecls), or by pointers that are not read when they are freed
@@ -1263,10 +1601,24 @@ void qore_free_type_tombstones() {
 #ifdef DEBUG
 std::atomic<int64> qore_dbg_type_decl_pins{0};
 #endif
+void qore_free_type_param_tombstones() {
+    std::map<std::pair<std::string, size_t>, QoreTombstoneRegistry::FunctionTypeParams> params;
+    {
+        QoreTombstoneRegistry& r = tombstone_registry();
+        std::lock_guard<std::mutex> lock(r.m);
+        // no request makes one again
+        assert(r.freed);
+        params.swap(r.function_type_params);
+    }
+}
 
 bool qore_type_needs_decl_pin(const QoreTypeInfo* ti) {
     if (!ti) {
         return false;
+    }
+    // a mortal type is built on a declaration that can be freed, which its specs do not always lead to ("? super X")
+    if (QoreTypeInfo::isMortal(ti)) {
+        return true;
     }
     // on the path of every generic call (CodeEvaluationHelper::setTypeParamInstantiation()): classified with the
     // type's flag, not a dynamic_cast (issue #6126)

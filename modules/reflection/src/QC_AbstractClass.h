@@ -40,6 +40,8 @@ public:
     const QoreClass* cls;
     const QoreTypeInfo* receiver = nullptr;
     QoreExternalTypeDeclRefs receiver_refs{nullptr};
+    //! the count of \a cls
+    ReflectionClassRef cls_ref;
 
     DLLLOCAL QoreReflectionClass(ExceptionSink* xsink, const char* name, QoreProgram* pgm = getProgram(),
         const QoreProgramLocation* loc = nullptr);

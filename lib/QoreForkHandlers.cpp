@@ -574,16 +574,16 @@ void QoreForkThreadLock::child() noexcept {
     }
     // a lock that this thread acquired in prepare() is released, so that the release is seen (by ThreadSanitizer,
     // which otherwise considers it held for the rest of the child's life, and reports a lock order inversion for any
-    // lock that the child takes after it which was taken before it in the parent); a recursive lock cannot be released
-    // in the child on glibc (its owner is the parent's thread ID), and a lock that was not acquired here can be held
-    // by a thread that does not exist in the child: they are initialized again
-    if (acquired && !recursive) {
+    // lock that the child takes after it which was taken before it in the parent); a recursive or error-checking lock
+    // cannot be released in the child on glibc (its owner is the parent's thread ID), and a lock that was not acquired
+    // here can be held by a thread that does not exist in the child: they are initialized again
+    if (acquired && !recursive && !attr) {
         acquired = false;
         l.unlock();
         return;
     }
     acquired = false;
-    l.reinitAfterFork(recursive ? qore_recursive_mutex_attr() : nullptr);
+    l.reinitAfterFork(recursive ? qore_recursive_mutex_attr() : attr);
 }
 
 void QoreForkRWLock::prepare() noexcept {
