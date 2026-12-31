@@ -42,6 +42,11 @@ public class RestClientIoInputStreamTest inherits QUnit::Test {
         addTestCase("a stream that is not read to its end", \dropTest());
         addTestCase("HTTP/2", \http2Test());
         addTestCase("masked errors", \maskTest());
+        addTestCase("cross-origin redirect strips authorization", \crossOriginRedirectTest());
+        addTestCase("connection pool slot held by unread stream", \poolExhaustionTest());
+        addTestCase("destructor on another thread does not wait or raise", \crossThreadDropTest());
+        addTestCase("optional max_body_size counted after decompression", \maxBodySizeTest());
+        addTestCase("broken or truncated compressed body raises error", \brokenCompressedTest());
         set_return_value(main());
     }
 
@@ -482,5 +487,135 @@ public class RestClientIoInputStreamTest inherits QUnit::Test {
             } while (f.type != FrameRstStream);
             assertEq(id, f.stream_id);
         });
+    }
+
+    crossOriginRedirectTest() {
+        # second server on another port = different origin
+        StagedServer other();
+        on_exit other.stop();
+        server.answers."/cross" = <StagedAnswer>{
+            "status": 302,
+            "headers": {"Location": other.url + "/dest"},
+            "parts": (Part2,),
+        };
+        other.answers."/dest" = <StagedAnswer>{"parts": (Part1,)};
+
+        RestClientIo rest = client({"token": "secret-origin-token"});
+        hash<RestInputStreamInfo> r = rest.restDoRawRequestInputStream("GET", "/cross");
+        assertEq(200, r.info.status_code);
+        assertEq(Part1, all(r.stream));
+
+        list<hash<auto>> req1 = server.takeRequests();
+        list<hash<auto>> req2 = other.takeRequests();
+        assertEq(1, req1.size());
+        assertEq("Bearer secret-origin-token", req1[0].headers.authorization);
+        assertEq(1, req2.size());
+        assertNothing(req2[0].headers.authorization,
+            "cross-origin redirect must strip Authorization header");
+    }
+
+    poolExhaustionTest() {
+        # HTTP/1.1 pool with 1 connection slot: an unread stream holds the slot until closed/destroyed
+        RestClientIo rest = client({
+            "protocol": "h1",
+            "max_connections_per_host": 1,
+            "timeout": 1000,
+        });
+        server.answers."/hold" = <StagedAnswer>{"parts": (Part1, Part2), "hold": True};
+        server.answers."/next" = <StagedAnswer>{"parts": (Part2,)};
+
+        InputStream s1 = rest.restDoRawRequestInputStream("GET", "/hold").stream;
+        assertEq(Part1, take(s1, Part1.size()));
+
+        # All pool slots are held by unread stream s1: a second request fails with HTTPCLIENT-CAPACITY-ERROR
+        assertThrows("HTTPCLIENT-CAPACITY-ERROR", sub () {
+            rest.restDoRawRequestInputStream("GET", "/next", NOTHING, NOTHING, {"timeout": 300});
+        });
+
+        # Releasing the unread stream frees the slot so the next request succeeds
+        remove s1;
+        server.release();
+        assertEq(Part2, all(rest.restDoRawRequestInputStream("GET", "/next").stream));
+    }
+
+    crossThreadDropTest() {
+        RestClientIo rest = client();
+        server.answers."/drop-bg" = <StagedAnswer>{"parts": (Part1, Part2), "wait_close": True};
+        InputStream s = rest.restDoRawRequestInputStream("GET", "/drop-bg").stream;
+        assertEq(Part1, take(s, Part1.size()));
+
+        Queue q();
+        q.push(remove s);
+        Counter done(1);
+        *hash<ExceptionInfo> bg_ex;
+        background sub () {
+            on_exit done.dec();
+            try {
+                InputStream bg_s = q.get(5s);
+                remove bg_s;
+            } catch (hash<ExceptionInfo> ex) {
+                bg_ex = ex;
+            }
+        }();
+        assertEq(0, done.waitForZero(10s));
+        assertNothing(bg_ex, sprintf("destructor on another thread must not raise; got %y", bg_ex));
+        assertEq(0, server.dropped.waitForZero(10s));
+    }
+
+    maxBodySizeTest() {
+        # 200-byte repeating payload compresses to < 40 bytes with gzip
+        binary payload = binary(strmul("0123456789", 20));
+        binary gz = gzip(payload);
+        assertLt(60, gz.size(), "compressed payload is much smaller than limit");
+
+        RestClientIo rest = client();
+        server.answers."/gz-limit" = <StagedAnswer>{
+            "headers": {"Content-Encoding": "gzip"},
+            "parts": (gz,),
+        };
+
+        # Limit is counted AFTER decompression: 100 < 200 fails even though compressed size < 60
+        InputStream s = rest.restDoRawRequestInputStream("GET", "/gz-limit", NOTHING, NOTHING,
+            {"max_body_size": 100}).stream;
+        assertThrows("HTTP-CLIENT-RESPONSE-BODY-TOO-LARGE", sub () {
+            all(s);
+        });
+        # Subsequent read() and peek() continue to raise HTTP-CLIENT-RESPONSE-BODY-TOO-LARGE (never quiet EOF)
+        assertThrows("HTTP-CLIENT-RESPONSE-BODY-TOO-LARGE", \s.read(), 10);
+        assertThrows("HTTP-CLIENT-RESPONSE-BODY-TOO-LARGE", \s.peek());
+
+        # Exact decoded size succeeds
+        assertEq(payload, all(rest.restDoRawRequestInputStream("GET", "/gz-limit", NOTHING, NOTHING,
+            {"max_body_size": payload.size()}).stream));
+
+        # 0 means no limit
+        assertEq(payload, all(rest.restDoRawRequestInputStream("GET", "/gz-limit", NOTHING, NOTHING,
+            {"max_body_size": 0}).stream));
+
+        # Invalid max_body_size values are rejected
+        foreach auto bad in (-1, "100") {
+            assertThrows("RESTCLIENTIO-OPTION-ERROR", "max_body_size", \rest.restDoRawRequestInputStream(),
+                ("GET", "/gz-limit", NOTHING, NOTHING, {"max_body_size": bad}));
+        }
+    }
+
+    brokenCompressedTest() {
+        binary payload = binary(strmul("abcdefghij", 40));
+        binary truncated_gz = gzip(payload).substr(0, 12);
+        RestClientIo rest = client();
+        server.answers."/bad-gz" = <StagedAnswer>{
+            "headers": {"Content-Encoding": "gzip"},
+            "parts": (truncated_gz,),
+        };
+        InputStream s = rest.restDoRawRequestInputStream("GET", "/bad-gz").stream;
+        bool raised = False;
+        try {
+            binary got = all(s);
+            fail(sprintf("truncated gzip must not return quiet EOF; got %d bytes", got.size()));
+        } catch (hash<ExceptionInfo> ex) {
+            raised = True;
+            assertNeq("HTTPCLIENT-TIMEOUT", ex.err);
+        }
+        assertTrue(raised);
     }
 }
