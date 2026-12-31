@@ -349,7 +349,10 @@ OpenAiRestClientIo rest({"url": "https://llm.internal.example:8443", "token": ap
     @ref RestClient::RestClient::setToken() "setToken()" or
     @ref RestClient::RestClient::setOAuth2Options() "setOAuth2Options()": the others keep the login that they share, and
     do not get the new one.  If its request to the token server has been sent already, the answer is still for them, and
-    the client that has left does not get the refresh token of the answer.
+    the client that has left does not get the refresh token of the answer.  A token or refresh token in the options that
+    @ref RestClient::RestClient::setOAuth2Options() "setOAuth2Options()" gets is not used: only
+    @ref RestClient::RestClient::setToken() "setToken()" with a refresh token gives the client a login of its own that
+    it can renew.
 
     The \c update_options callback stores the login of its owner: the code that created the client, or the connection
     that made the client.  When a sandboxed %Program that was lent the client or the connection, or that made a copy of
@@ -535,7 +538,8 @@ auto status = rest.get("/status", NOTHING, \info, {"Authorization": NOTHING}).bo
       if the server refuses it; before, a copy of a client with an old token requested a token of its own
     - @ref RestClient::RestClient::setToken() "RestClient::setToken()" without a refresh token and
       @ref RestClient::RestClient::setOAuth2Options() "RestClient::setOAuth2Options()" remove the refresh token of a
-      client that shares its login, which the other clients go on with
+      client that shares its login, which the other clients go on with; a refresh token in the options is not used:
+      give it to @ref RestClient::RestClient::setToken() "RestClient::setToken()"
 
     @section restclientv2_53 RestClient v2.53
     - a new login is not lost if the thread is stopped after the token server has answered: it is reported to the
@@ -9833,10 +9837,27 @@ RestClient rest({"url": "http://localhost:8001/rest"});
     }
 
     #! Sets OAuth2 options
-    /** A client that shares its login with others (see @ref restclient_shared_login) does not share it any more, and
-        has no refresh token then; the others keep their login.
+    /** The options decide how the client gets a new token; they are not a login: \c token, \c token_type and
+        \c oauth2_refresh_token in \a new_opts are not used.  @ref setToken() gives the client a token and a refresh
+        token.
+
+        A client that shares its login with others (see @ref restclient_shared_login) does not share it any more, and
+        has no refresh token then; the others keep their login.  To give it a login of its own that it can renew, call
+        @ref setToken() with a refresh token.
+
+        Only these options are used: \c oauth2_grant_type with the options that this grant type requires, \c username
+        and \c password, \c oauth2_sealed_credentials, \c oauth2_token_expiry and \c oauth2_token_expiry_hint.  Other
+        options, such as \c oauth2_scopes or \c oauth2_auto_refresh, and all options of a grant type that is not in
+        \a new_opts are ignored; give them when the client is created.
+
+        If an option that the grant type requires is missing in \a new_opts, and the client has a token or
+        \a new_opts has one, no exception is raised: the client keeps its grant type and the options of it, and goes on
+        with its token.
 
         @param new_opts a hash of OAuth2 options for the object
+
+        @throw OAUTH2-ERROR the grant type is unknown, or an option that it requires is not a string, or is missing and
+        there is no token; nothing is changed
 
         @since RestClient 2.1
     */
