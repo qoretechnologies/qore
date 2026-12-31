@@ -25,6 +25,7 @@ class WeakContainerReadsTest inherits QUnit::Test {
         addTestCase("the text of a value that contains itself", \recursiveTextTest());
         addTestCase("comparisons", \compareTest());
         addTestCase("the initializer of a typed hash", \typedHashTest());
+        addTestCase("a cancelled thread", \cancelledTest());
         set_return_value(main());
     }
 
@@ -132,6 +133,57 @@ class WeakContainerReadsTest inherits QUnit::Test {
         assertThrows("HASHDECL-INIT-ERROR", "unknown key 'other'", sub () {
             h = cast<hash<WeakContainerNode>>(init);
         });
+    }
+
+    #! builtin code is not called in a cancelled thread, whichever list of its argument a weak reference designates
+    cancelledTest() {
+        # the lists of the argument are searched for designated ones, or copied, before the call
+        foreach *int i in ((0, 299, NOTHING)) {
+            list<auto!> l = ();
+            for (int n = 0; n < 300; ++n) {
+                list<auto!> e = (n,);
+                push l, e;
+            }
+            list<auto!> refs = ();
+            if (exists i) {
+                auto w := l[i];
+                assertEq(sprintf("%y", (i,)), sprintf("%y", w));
+                assertRegex("^THREAD-CANCELLED: weak reference", getCancelledError(l), sprintf("only list %d", i));
+            } else {
+                refs = designate(\l);
+                assertGt(300, refs.size());
+                assertRegex("^THREAD-CANCELLED: weak reference", getCancelledError(l), "each list");
+            }
+        }
+    }
+
+    #! returns the error of a call of a builtin function with \a l in a cancelled thread
+    private string getCancelledError(list<auto!> l) {
+        Queue rv();
+        background sub () {
+            string err = "no error";
+            on_exit {
+                clear_thread_cancel();
+                rv.push(err);
+            }
+            int tid = gettid();
+            Queue never();
+            background sub () { cancel_thread(tid); }();
+            try {
+                never.get(60s);
+            } catch (hash<ExceptionInfo> ex) {
+                if (ex.err != "THREAD-CANCELLED") {
+                    err = "not cancelled: " + ex.err;
+                    return;
+                }
+            }
+            try {
+                sprintf("%y", l).size();
+            } catch (hash<ExceptionInfo> ex) {
+                err = ex.err + ": " + ex.desc;
+            }
+        }();
+        return rv.get(120s);
     }
 }
 
