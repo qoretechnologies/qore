@@ -2168,10 +2168,15 @@ public class DataProviderActionCatalog {
         static *code delivery_test_hook;
 %endif
 
-        #! The jobs that catalog workers run: job ID -> the TID of the worker; set under @ref init_lck
+        #! The jobs that catalog workers run: job ID -> the TID of the worker
         /** For a job on a host thread, the TID of that thread; for one that was withdrawn from the workers (see
             settleBlockedJobs()), the TID of its reader until its host thread has started: a wait for the job leads
-            there
+            there.
+
+            The checks for cycles of waits read it with @ref init_lck held, and startJob() sets it under that lock.
+            startHostThread() and settleBlockedJobs() hold @ref lazy_worker_lck instead, as the two are never held
+            together: the reader of the job waits then, and its wait leads to the job and back to the reader, which is
+            not taken for a cycle
         */
         static hash<string, int> lazy_job_running = {};
 
