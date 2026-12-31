@@ -32,10 +32,10 @@
 # allow the use of the weak reference assignment operator: ':='
 %allow-weak-references
 
-%requires(reexport) DataProvider >= 3.67
+%requires(reexport) DataProvider >= 3.76
 %requires Logger >= 1.12
 %requires(reexport) RestSchemaValidator >= 2.26
-%requires(reexport) RestClientIo >= 1.9
+%requires(reexport) RestClientIo >= 1.43
 %requires HttpClientIo >= 1.6
 %requires(reexport) Swagger >= 2.32
 %requires(reexport) OpenApi3 >= 1.24
@@ -107,6 +107,9 @@ module RestSchemaDataProvider {
     @section restschemamdataprovider_relnotes Release Notes
 
     @subsection restschemamdataprovider_v2_17 RestSchemaDataProvider v2.17
+    - @ref DataProvider::AbstractDataProvider::updateConnectionObjects() "updateConnectionObjects()" raises
+      \c UPDATE-CONNECTION-UNSUPPORTED with the reason \c "client"; a renewed token is taken over with
+      @ref DataProvider::AbstractDataProvider::updateConnectionToken() "updateConnectionToken()"
     - @ref RestSchemaDataProvider::RestSchemaRequestDataProvider "RestSchemaRequestDataProvider" now exposes open path
       parameters in the \c path field of its request type for both Swagger 2.0 and OpenAPI 3 schemas (matching
       @ref OpenApi3DataProvider::OpenApi3RequestDataProvider "OpenApi3RequestDataProvider"), serializing each value as

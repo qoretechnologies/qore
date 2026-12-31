@@ -30,14 +30,16 @@
 # strict argument handling
 # enable all warnings
 
-%requires(reexport) DataProvider >= 3.67
+%requires(reexport) DataProvider >= 3.76
+
+%requires RestClientIo >= 1.43
 %requires Logger >= 1.7
 %requires(reexport) ServiceNowRestClient
 
 module ServiceNowRestDataProvider {
     # the module registers process-wide functionality (data provider factories, types, apps or callbacks)
     domains = "PROCESS_CONTROL";
-    version = "2.9";
+    version = "2.10";
     desc = "user module providing a data provider API for ServiceNow instances through the REST API";
     author = "David Nichols <david@qore.org>";
     url = "http://qore.org";
@@ -275,6 +277,11 @@ module ServiceNowRestDataProvider {
 
     The table search option \c groupby has been withdrawn because it did not group the returned
     rows. Remove it from table searches and group the retrieved records in the caller.
+
+    @subsection servicenowrestdataprovider_v2_10 ServiceNowRestDataProvider v2.10
+    - @ref DataProvider::AbstractDataProvider::updateConnectionObjects() "updateConnectionObjects()" raises
+      \c UPDATE-CONNECTION-UNSUPPORTED with the reason \c "client"; a renewed token is taken over with
+      @ref DataProvider::AbstractDataProvider::updateConnectionToken() "updateConnectionToken()"
 
     @subsection servicenowrestdataprovider_v2_9 ServiceNowRestDataProvider v2.9
     - table searches follow pages in stable order and detect repeated pages

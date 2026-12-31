@@ -88,7 +88,7 @@ module FilePoller {
 %allow-weak-references
 
 %requires Util >= 3.2
-%requires DataProvider >= 3.14
+%requires DataProvider >= 3.76
 
 /** @mainpage FilePoller Module
 
@@ -195,6 +195,12 @@ module FilePoller {
     @section file_poller_relnotes FilePoller Release Notes
 
     @subsection file_poller_2_7 FilePoller v2.7
+    - a running event source takes over a changed connection with
+      @ref DataProvider::AbstractDataProvider::updateConnectionObjects() "updateConnectionObjects()"
+    - a module that trusted code loaded by its path can change the directory of a data provider that was created in a
+      sandbox like the trusted code itself; the call raised \c PERMISSION-DENIED (see
+      @ref FilePoller::FilePollerDataProviderBase::updateConnectionObjects()
+      "FilePollerDataProviderBase::updateConnectionObjects()")
     - the event type is marked built-in so that tenant-isolated code can see it
       (<a href="https://github.com/qoretechnologies/qore/issues/10127">issue 10127</a>)
 
@@ -1563,6 +1569,11 @@ public class FilePollerDataProviderBase inherits DataProvider::AbstractDataProvi
         return "Provides an event-based file polling source";
     }
 
+    #! Opts in to in-place connection updates
+    private *string getUpdateConnectionUnsupportedReasonImpl() {
+        return NOTHING;
+    }
+
     #! Update any connection used by the data provider
     /** Sets the directory to poll to the directory of the given @ref Qore::Dir "Dir" object, which is then the
         directory that the poller is confined to (see @ref filepoller_confinement)
@@ -1579,8 +1590,9 @@ public class FilePollerDataProviderBase inherits DataProvider::AbstractDataProvi
         provider that was created in a sandbox
 
         @note Trusted code can change the directory of a provider that was created in a sandbox under the policy of
-        that sandbox, as its handlers then have only the access of that sandbox.  The call must come from trusted
-        code itself, not through a module.  It is refused with \c PERMISSION-DENIED:
+        that sandbox, as its handlers then have only the access of that sandbox.  The code of a module that is not a
+        library module (loaded by its path) counts as the code that loaded the module first; a call that a library
+        module makes is refused.  It is also refused with \c PERMISSION-DENIED:
         - if the code of another sandbox called the trusted code; also if the code of the same sandbox did, when
           trusted code created the provider for it
         - for a provider of a class of sandboxed code
@@ -1611,9 +1623,11 @@ public class FilePollerDataProviderBase inherits DataProvider::AbstractDataProvi
     }
 
     #! Returns @ref True if the policy of a sandbox applies to the running code
-    /** @ref False under a policy barrier, in a trusted build, and if it cannot be found out.  The call is made at run
-        time, as code with @ref Qore::PO_NO_UNCONTROLLED_APIS "PO_NO_UNCONTROLLED_APIS" could not load the module
-        otherwise; the options of the running code count then, so the answer to such code is @ref False
+    /** @ref False under a policy barrier in code that was created outside of the sandbox (a closure that was created
+        while sandboxed code was running stays governed there), in a trusted build, and if it cannot be found out.  The
+        call is made at run time, as code with @ref Qore::PO_NO_UNCONTROLLED_APIS "PO_NO_UNCONTROLLED_APIS" could not
+        load the module otherwise; the options of the running code count then, so the answer to such code is
+        @ref False
     */
     private:internal static bool isPolicyApplied() {
         try {
@@ -1636,8 +1650,8 @@ public class FilePollerDataProviderBase inherits DataProvider::AbstractDataProvi
             return False;
         }
         *hash<ImmediateCallerInfo> caller = SandboxManager::getImmediateCaller();
-        # the frames of a module that is not library code are not restricted, also if a sandbox loaded it by its path
-        return caller && !caller.restricted && !caller.library && !exists caller."module";
+        # a module that is not library code is restricted if sandboxed code loaded it first
+        return caller && !caller.restricted && !caller.library;
     }
 
     #! Calls the given code with its file-system access confined to the polled directory

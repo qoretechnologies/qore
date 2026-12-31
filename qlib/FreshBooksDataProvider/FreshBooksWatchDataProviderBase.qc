@@ -244,6 +244,16 @@ public class FreshBooksWatchDataProviderBase inherits FreshBooksDataProviderBase
     /** Subclasses must override to return the resource-specific record data type
     */
     abstract private AbstractDataProviderType getRecordDataType();
+
+    private *string getUpdateConnectionUnsupportedReasonImpl() {
+        return NOTHING;
+    }
+
+    private pollOnce(DataProvider::WatchCheckpointCommit commit) {
+        runWithRestSnapshot(sub () {
+            AbstractTimestampWatchDataProvider::pollOnce(commit);
+        });
+    }
 }
 
 } # namespace FreshBooksDataProvider

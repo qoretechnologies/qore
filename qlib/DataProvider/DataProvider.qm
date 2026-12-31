@@ -2615,6 +2615,18 @@ auto v = limit.acceptsValue(NOTHING);  # NOTHING, not 20
 
 
     @section dataprovider_v3_76 DataProvider v3.76
+    - event-source data providers now refuse @ref DataProvider::AbstractDataProvider::updateConnectionObjects()
+      "AbstractDataProvider::updateConnectionObjects()" by default with \c UPDATE-CONNECTION-UNSUPPORTED
+      (@ref DataProvider::UpdateConnectionUnsupportedReason "UpdateConnectionUnsupportedReason"), enforce caller
+      ownership, and support same-sign-in credential renewal via
+      @ref DataProvider::AbstractDataProvider::updateConnectionToken() "AbstractDataProvider::updateConnectionToken()"
+      and @ref DataProvider::ConnectionTokenInfo "ConnectionTokenInfo"
+    - added @ref DataProvider::DP_HAS_WATCH_ACCOUNT_CHECKPOINT "DP_HAS_WATCH_ACCOUNT_CHECKPOINT",
+      @ref DataProvider::WatchRestartReason "WatchRestartReason",
+      @ref DataProvider::WatchRestartInfo "WatchRestartInfo", and
+      @ref DataProvider::AbstractWatchDataProviderBase::setWatchRestartedHandler()
+      "AbstractWatchDataProviderBase::setWatchRestartedHandler()" for account-marked watch checkpoints and
+      refused-position recovery
     - tenant-isolated code (sandboxed, tenant-isolated, with one isolation domain) sees only its own per-tenant data
       provider types and the types the host marks as built-in, never the host's other process-wide types: the host
       registers a per-tenant type cache with @ref DataProvider::DataProvider::setTenantTypeCache() "setTenantTypeCache()"

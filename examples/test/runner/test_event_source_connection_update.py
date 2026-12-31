@@ -1,0 +1,463 @@
+#!/usr/bin/env python3
+"""Every concrete event-source AbstractDataProvider in qlib has an explicit connection-update classification.
+
+Enforces that every concrete Observable / DelayedObservable / supports_observable AbstractDataProvider subclass
+in qlib/ is listed in event-source-connection-update.txt with one of:
+
+  swap      - swaps the connection client in place (opts in via getUpdateConnectionUnsupportedReasonImpl() -> NOTHING
+              and implements updateConnectionObjects() / updateConnectionObjectsImpl())
+  webhook   - refuses with UPDATE-CONNECTION-UNSUPPORTED reason "webhook"
+  position  - refuses with UPDATE-CONNECTION-UNSUPPORTED reason "position"
+  client    - refuses with UPDATE-CONNECTION-UNSUPPORTED reason "client"
+  no-client - holds no connection client (opts in via NOTHING without an updateConnectionObjects implementation)
+
+Any new event-source class added to qlib/ fails this test until it is explicitly classified and its code matches
+that classification.
+
+Copyright (C) 2026 Qore Technologies, s.r.o.
+"""
+
+from pathlib import Path
+import re
+import tempfile
+import unittest
+
+
+ROOT = Path(__file__).resolve().parents[3]
+QLIB = ROOT / "qlib"
+CLASSIFICATION_FILE = Path(__file__).resolve().parent / "event-source-connection-update.txt"
+
+VALID_GROUPS = ("swap", "webhook", "position", "client", "no-client")
+CLASS_RE = re.compile(r"public\s+class\s+(\w+)(?:\s+inherits\s+([^{]+))?\s*\{")
+UCUR_RE = re.compile(
+    r"getUpdateConnectionUnsupportedReasonImpl\s*\(\s*\)\s*\{\s*"
+    r"return\s+(NOTHING|UCUR_CLIENT|UCUR_POSITION|UCUR_WEBHOOK)\s*;",
+    re.S,
+)
+ENTRY_RE = re.compile(r"^(swap|webhook|position|client|no-client)\s+([A-Za-z0-9_]+)::([A-Za-z0-9_]+)$")
+
+
+def strip_comments_and_strings(src: str) -> str:
+    """Replaces Qore comments with whitespace and string contents with empty quotes, preserving `$#`."""
+    out = []
+    i = 0
+    n = len(src)
+    while i < n:
+        c = src[i]
+        if c == "/" and i + 1 < n and src[i + 1] == "*":
+            end = src.find("*/", i + 2)
+            j = n if end == -1 else end + 2
+            out.append("\n" * src[i:j].count("\n"))
+            i = j
+            continue
+        if c == "#" and (i == 0 or src[i - 1] != "$"):
+            end = src.find("\n", i)
+            i = n if end == -1 else end
+            continue
+        if c in ('"', "'"):
+            q = c
+            i += 1
+            while i < n:
+                if src[i] == "\\":
+                    i += 2
+                    continue
+                if src[i] == q:
+                    i += 1
+                    break
+                i += 1
+            out.append(q + q)
+            continue
+        out.append(c)
+        i += 1
+    return "".join(out)
+
+
+def find_class_bodies(src: str):
+    """Yields (class_name, direct_base_short_names, class_body_text) for every public class in src."""
+    n = len(src)
+    for m in CLASS_RE.finditer(src):
+        line_start = src.rfind("\n", 0, m.start()) + 1
+        prefix = src[line_start:m.start()]
+        if re.search(r"(?<!\$)#", prefix) or "/*" in prefix or prefix.lstrip().startswith("*"):
+            continue
+        name = m.group(1)
+        bases_raw = m.group(2) or ""
+        bases = [b.strip().split()[-1].split("::")[-1] for b in bases_raw.split(",") if b.strip()]
+        i = m.end() - 1
+        depth = 0
+        while i < n:
+            c = src[i]
+            if c == "/" and i + 1 < n and src[i + 1] == "*":
+                end = src.find("*/", i + 2)
+                i = n if end == -1 else end + 2
+                continue
+            if c == "#" and (i == 0 or src[i - 1] != "$"):
+                end = src.find("\n", i)
+                i = n if end == -1 else end + 1
+                continue
+            if c in ('"', "'"):
+                q = c
+                i += 1
+                while i < n:
+                    if src[i] == "\\":
+                        i += 2
+                        continue
+                    if src[i] == q:
+                        i += 1
+                        break
+                    i += 1
+                continue
+            if c == "{":
+                depth += 1
+            elif c == "}":
+                depth -= 1
+                if depth == 0:
+                    yield name, bases, src[m.start():i + 1]
+                    break
+            i += 1
+
+
+def extract_methods(body: str):
+    """Returns (abstract_method_names, concrete_method_names) declared directly inside a class body."""
+    body_cs = strip_comments_and_strings(body)
+    abs_m = set()
+    def_m = set()
+    i = body_cs.find("{") + 1
+    n = len(body_cs)
+    depth = 1
+    stmt_start = i
+    skip_names = {"if", "while", "for", "foreach", "switch", "catch", "public", "private", "static",
+                  "constructor", "destructor", "copy"}
+    while i < n:
+        c = body_cs[i]
+        if c == "{":
+            if depth == 1:
+                hdr = body_cs[stmt_start:i].strip()
+                if "(" in hdr and ")" in hdr:
+                    ang = 0
+                    p_open = -1
+                    for k, ch in enumerate(hdr):
+                        if ch == "<":
+                            ang += 1
+                        elif ch == ">":
+                            ang = max(0, ang - 1)
+                        elif ch == "(" and ang == 0:
+                            p_open = k
+                            break
+                    if p_open != -1:
+                        m2 = re.search(r"(\w+)\s*$", hdr[:p_open])
+                        if m2 and m2.group(1) not in skip_names:
+                            def_m.add(m2.group(1))
+            depth += 1
+        elif c == "}":
+            depth -= 1
+            if depth == 1:
+                stmt_start = i + 1
+        elif c == ";" and depth == 1:
+            stmt = body_cs[stmt_start:i].strip()
+            if re.search(r"\babstract\b", stmt) and "(" in stmt:
+                ang = 0
+                p_open = -1
+                for k, ch in enumerate(stmt):
+                    if ch == "<":
+                        ang += 1
+                    elif ch == ">":
+                        ang = max(0, ang - 1)
+                    elif ch == "(" and ang == 0:
+                        p_open = k
+                        break
+                if p_open != -1:
+                    m2 = re.search(r"(\w+)\s*$", stmt[:p_open])
+                    if m2:
+                        abs_m.add(m2.group(1))
+            stmt_start = i + 1
+        i += 1
+    return abs_m, def_m
+
+
+def scan_qlib(qlib_dir: Path):
+    """Scans a qlib directory and returns ({ 'Module::Class': group }, scan_errors) for concrete event sources."""
+    classes = {}
+    scan_errors = []
+    for path in sorted(qlib_dir.rglob("*")):
+        if path.suffix not in (".qc", ".qm") or not path.is_file():
+            continue
+        rel = path.relative_to(qlib_dir)
+        mod = rel.parts[0]
+        if mod.endswith(".qm"):
+            mod = mod[:-3]
+        src = path.read_text(encoding="utf-8", errors="replace")
+        for name, bases, body in find_class_bodies(src):
+            abs_m, def_m = extract_methods(body)
+            body_nc = re.sub(r"/\*.*?\*/", "", body, flags=re.S)
+            body_nc = re.sub(r"(?<!\$)#[^\n]*", "", body_nc)
+            supp_obs = bool(re.search(r'"supports_observable"\s*:\s*True', body_nc))
+            um = UCUR_RE.search(body_nc)
+            own_ucur = um.group(1) if um else None
+            if (
+                name != "AbstractDataProvider"
+                and "getUpdateConnectionUnsupportedReasonImpl" in def_m
+                and own_ucur is None
+            ):
+                scan_errors.append(
+                    f"{mod}::{name} defines getUpdateConnectionUnsupportedReasonImpl() whose body does not "
+                    f"match a static return of NOTHING or UCUR_*"
+                )
+            has_update_impl = bool(re.search(r"\bupdateConnectionObjects(?:Impl)?\s*\(", body_nc))
+            classes[name] = {
+                "mod": mod,
+                "bases": bases,
+                "abs_methods": abs_m,
+                "def_methods": def_m,
+                "supp_obs": supp_obs,
+                "own_ucur": own_ucur,
+                "has_update_impl": has_update_impl,
+            }
+
+    memo_mro = {}
+
+    def mro(cls_name):
+        if cls_name in memo_mro:
+            return memo_mro[cls_name]
+        memo_mro[cls_name] = []
+        res = [cls_name]
+        if cls_name in classes:
+            for base in classes[cls_name]["bases"]:
+                for anc in mro(base):
+                    if anc not in res:
+                        res.append(anc)
+        memo_mro[cls_name] = res
+        return res
+
+    def is_abstract(cls_name):
+        req, have = set(), set()
+        for anc in mro(cls_name):
+            if anc in classes:
+                req |= classes[anc]["abs_methods"]
+                have |= classes[anc]["def_methods"]
+        return bool(req - have)
+
+    def effective_ucur(cls_name):
+        for anc in mro(cls_name):
+            if anc in classes and classes[anc]["own_ucur"] is not None:
+                return classes[anc]["own_ucur"]
+        return "UCUR_CLIENT"
+
+    def has_update_impl(cls_name):
+        for anc in mro(cls_name):
+            if anc in classes and anc != "AbstractDataProvider" and classes[anc]["has_update_impl"]:
+                return True
+        return False
+
+    discovered = {}
+    for cls_name in sorted(classes):
+        chain = mro(cls_name)
+        if "AbstractDataProvider" not in chain or is_abstract(cls_name):
+            continue
+        is_obs = (
+            "Observable" in chain
+            or "DelayedObservable" in chain
+            or any(classes[a]["supp_obs"] for a in chain if a in classes)
+        )
+        if not is_obs:
+            continue
+        u = effective_ucur(cls_name)
+        if u == "NOTHING":
+            grp = "swap" if has_update_impl(cls_name) else "no-client"
+        elif u == "UCUR_WEBHOOK":
+            grp = "webhook"
+        elif u == "UCUR_POSITION":
+            grp = "position"
+        else:
+            grp = "client"
+        discovered[f"{classes[cls_name]['mod']}::{cls_name}"] = grp
+    return discovered, scan_errors
+
+
+def logger_before_store(qlib_dir: Path):
+    """Returns the updateConnectionObjectsImpl() methods that give the new client a logger before they store it."""
+    found = []
+    for path in sorted(list(qlib_dir.rglob("*.qc")) + list(qlib_dir.rglob("*.qm"))):
+        text = path.read_text(encoding="utf-8")
+        if "updateConnectionObjectsImpl(" not in text:
+            continue
+        for part in strip_comments_and_strings(text).split("private updateConnectionObjectsImpl(")[1:]:
+            body = part.split("\n    }\n", 1)[0]
+            logger = re.search(r"\bsetLogger(?:Of)?\s*\(|\bsyncLazyClientLogger\s*\(", body)
+            stores = list(re.finditer(r"\brest\s*=[^=]", body))
+            if logger and stores and logger.start() < stores[-1].start():
+                found.append(path.name)
+    return found
+
+
+def load_classification(path: Path):
+    """Parses a classification file, returning (mapping, parse_errors)."""
+    mapping = {}
+    errors = []
+    for lineno, raw in enumerate(path.read_text(encoding="utf-8").splitlines(), 1):
+        line = raw.strip()
+        if not line or line.startswith("#"):
+            continue
+        m = ENTRY_RE.match(line)
+        if not m:
+            errors.append(f"{path.name}:{lineno}: malformed entry: {raw!r}")
+            continue
+        grp, mod, cls_name = m.group(1), m.group(2), m.group(3)
+        key = f"{mod}::{cls_name}"
+        if key in mapping:
+            errors.append(f"{path.name}:{lineno}: duplicate entry for {key}")
+            continue
+        mapping[key] = grp
+    return mapping, errors
+
+
+def check_classification(qlib_dir: Path, class_file: Path):
+    """Returns a list of error strings comparing scanned qlib event sources against class_file."""
+    expected, errors = load_classification(class_file)
+    actual, scan_errors = scan_qlib(qlib_dir)
+    errors.extend(scan_errors)
+
+    for key in sorted(set(actual) - set(expected)):
+        errors.append(
+            f"unclassified concrete event-source class {key} (code classifies as {actual[key]!r}); "
+            f"add it to {class_file.name}"
+        )
+    for key in sorted(set(expected) - set(actual)):
+        errors.append(f"stale entry {key} in {class_file.name} (no matching concrete event source in qlib)")
+    for key in sorted(set(actual) & set(expected)):
+        if actual[key] != expected[key]:
+            errors.append(
+                f"classification mismatch for {key}: listed as {expected[key]!r} in {class_file.name}, "
+                f"but code implements {actual[key]!r}"
+            )
+    return errors
+
+
+class EventSourceConnectionUpdateTest(unittest.TestCase):
+    def test_qlib_matches_classification_file(self):
+        errors = check_classification(QLIB, CLASSIFICATION_FILE)
+        self.assertEqual([], errors, "\n".join(errors))
+
+    def test_new_client_gets_its_logger_after_it_is_stored(self):
+        # a client that gets its logger first keeps an old one if setLogger() is called before it is stored
+        self.assertEqual([], logger_before_store(QLIB))
+        with tempfile.TemporaryDirectory() as tmp:
+            for name, body, expected in (
+                ("A.qc", "        syncLazyClientLogger(r, NOTHING, True);\n        rest = r;\n", ["A.qc"]),
+                ("A.qc", "        rest = r;\n        syncLazyClientLogger(r, NOTHING, True);\n", []),
+            ):
+                Path(tmp, name).write_text(
+                    "class A {\n    private updateConnectionObjectsImpl(object conn, object connobj) {\n"
+                    + body + "    }\n}\n", encoding="utf-8")
+                self.assertEqual(expected, logger_before_store(Path(tmp)))
+
+    def test_planted_fault_unclassified_event_source_fails(self):
+        with tempfile.TemporaryDirectory() as td:
+            qdir = Path(td) / "qlib"
+            (qdir / "DataProvider").mkdir(parents=True)
+            (qdir / "DataProvider" / "AbstractDataProvider.qc").write_text(
+                "public class AbstractDataProvider { abstract string getName(); }\n"
+                "public class Observable {}\n",
+                encoding="utf-8",
+            )
+            (qdir / "MyMod").mkdir()
+            (qdir / "MyMod" / "MyWatch.qc").write_text(
+                "public class MyNewWatch inherits AbstractDataProvider, Observable {\n"
+                "    string getName() { return \"w\"; }\n"
+                "}\n",
+                encoding="utf-8",
+            )
+            cfile = Path(td) / "classification.txt"
+            cfile.write_text("# empty\n", encoding="utf-8")
+            errors = check_classification(qdir, cfile)
+            self.assertEqual(1, len(errors))
+            self.assertIn("unclassified concrete event-source class MyMod::MyNewWatch", errors[0])
+
+    def test_planted_fault_mismatched_group_fails(self):
+        with tempfile.TemporaryDirectory() as td:
+            qdir = Path(td) / "qlib"
+            (qdir / "DataProvider").mkdir(parents=True)
+            (qdir / "DataProvider" / "AbstractDataProvider.qc").write_text(
+                "public class AbstractDataProvider { abstract string getName(); }\n"
+                "public class Observable {}\n",
+                encoding="utf-8",
+            )
+            (qdir / "MyMod").mkdir()
+            (qdir / "MyMod" / "MyEvent.qc").write_text(
+                "public class MyHook inherits AbstractDataProvider, Observable {\n"
+                "    string getName() { return \"h\"; }\n"
+                "    private *string getUpdateConnectionUnsupportedReasonImpl() { return UCUR_POSITION; }\n"
+                "}\n"
+                "public class MyFakeSwap inherits AbstractDataProvider, Observable {\n"
+                "    string getName() { return \"s\"; }\n"
+                "    private *string getUpdateConnectionUnsupportedReasonImpl() { return NOTHING; }\n"
+                "}\n",
+                encoding="utf-8",
+            )
+            cfile = Path(td) / "classification.txt"
+            cfile.write_text(
+                "webhook MyMod::MyHook\n"
+                "swap MyMod::MyFakeSwap\n"
+                "client MyMod::DeletedClass\n",
+                encoding="utf-8",
+            )
+            errors = check_classification(qdir, cfile)
+            self.assertEqual(3, len(errors), errors)
+            self.assertTrue(any("MyMod::MyHook" in e and "'webhook'" in e and "'position'" in e for e in errors))
+            self.assertTrue(any("MyMod::MyFakeSwap" in e and "'swap'" in e and "'no-client'" in e for e in errors))
+            self.assertTrue(any("stale entry MyMod::DeletedClass" in e for e in errors))
+
+    def test_qore_loop_index_dollar_hash_does_not_truncate_class(self):
+        with tempfile.TemporaryDirectory() as td:
+            qdir = Path(td) / "qlib"
+            (qdir / "DataProvider").mkdir(parents=True)
+            (qdir / "DataProvider" / "AbstractDataProvider.qc").write_text(
+                "public class AbstractDataProvider { abstract string getName(); }\n"
+                "public class Observable {}\n",
+                encoding="utf-8",
+            )
+            (qdir / "MyMod").mkdir()
+            (qdir / "MyMod" / "DollarHash.qc").write_text(
+                "public class DollarHashWatch inherits AbstractDataProvider, Observable {\n"
+                "    string getName() { return \"d\"; }\n"
+                "    private foo(list<auto> xs) { foreach auto x in (xs) { if (x == $#) { int y = $#; } } }\n"
+                "    private *string getUpdateConnectionUnsupportedReasonImpl() { return UCUR_POSITION; }\n"
+                "}\n",
+                encoding="utf-8",
+            )
+            cfile = Path(td) / "classification.txt"
+            cfile.write_text("position MyMod::DollarHashWatch\n", encoding="utf-8")
+            self.assertEqual([], check_classification(qdir, cfile))
+
+    def test_planted_fault_unrecognized_ucur_body_fails(self):
+        with tempfile.TemporaryDirectory() as td:
+            qdir = Path(td) / "qlib"
+            (qdir / "DataProvider").mkdir(parents=True)
+            (qdir / "DataProvider" / "AbstractDataProvider.qc").write_text(
+                "public class AbstractDataProvider { abstract string getName(); }\n"
+                "public class Observable {}\n",
+                encoding="utf-8",
+            )
+            (qdir / "MyMod").mkdir()
+            (qdir / "MyMod" / "DynamicUcur.qc").write_text(
+                "public class BaseWatch inherits AbstractDataProvider, Observable {\n"
+                "    private *string getUpdateConnectionUnsupportedReasonImpl() { return UCUR_POSITION; }\n"
+                "}\n"
+                "public class DynamicWatch inherits BaseWatch {\n"
+                "    string getName() { return \"dyn\"; }\n"
+                "    private *string getUpdateConnectionUnsupportedReasonImpl() {\n"
+                "        return \"position\";\n"
+                "    }\n"
+                "}\n",
+                encoding="utf-8",
+            )
+            cfile = Path(td) / "classification.txt"
+            cfile.write_text("position MyMod::DynamicWatch\n", encoding="utf-8")
+            errors = check_classification(qdir, cfile)
+            self.assertEqual(1, len(errors), errors)
+            self.assertIn("MyMod::DynamicWatch", errors[0])
+            self.assertIn("getUpdateConnectionUnsupportedReasonImpl()", errors[0])
+
+
+if __name__ == "__main__":
+    unittest.main()

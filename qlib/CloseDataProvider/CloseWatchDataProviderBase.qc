@@ -179,6 +179,16 @@ public class CloseWatchDataProviderBase inherits CloseDataProviderBase,
 
     #! Returns the data type for event records
     abstract private AbstractDataProviderType getRecordDataType();
+
+    private *string getUpdateConnectionUnsupportedReasonImpl() {
+        return NOTHING;
+    }
+
+    private pollOnce(DataProvider::WatchCheckpointCommit commit) {
+        runWithRestSnapshot(sub () {
+            AbstractTimestampWatchDataProvider::pollOnce(commit);
+        });
+    }
 }
 
 } # namespace CloseDataProvider

@@ -30,9 +30,9 @@
 %modern
 
 %requires Mime >= 1.3
-%requires(reexport) DataProvider >= 3.70
+%requires(reexport) DataProvider >= 3.76
 %requires LinkedInRestClient
-%requires RestClientIo >= 1.42
+%requires RestClientIo >= 1.43
 
 module LinkedInOrganizationsDataProvider {
     # the module registers process-wide functionality (data provider factories, types, apps or callbacks)
@@ -501,6 +501,9 @@ module LinkedInOrganizationsDataProvider {
       calling code may give it to the client; the log messages of the client now appear in that logger, and
       the client has no logger once that of the data provider is cleared
       (<a href="https://github.com/qoretechnologies/qore/issues/10242">issue 10242</a>)
+    - @ref DataProvider::AbstractDataProvider::updateConnectionObjects() "updateConnectionObjects()" raises
+      \c UPDATE-CONNECTION-UNSUPPORTED with the reason \c "client"; a renewed token is taken over with
+      @ref DataProvider::AbstractDataProvider::updateConnectionToken() "updateConnectionToken()"
 
     @subsection linkedinorganizationsdataproviderv1_4 LinkedInOrganizationsDataProvider v1.4
     - guarded transport retries with @ref RestClientIo::RestClientIo::canRepeatRequest() so non-idempotent requests are not repeated after they may have reached the server (<a href="https://github.com/qoretechnologies/qore/issues/10441">issue 10441</a>)

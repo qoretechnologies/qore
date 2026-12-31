@@ -1880,6 +1880,27 @@ public class KeapDataProviderTest inherits QUnit::Test {
             remove handler.data.own_user;
             refused("REST-RESPONSE-ERROR");
 
+            # the provider takes over the client of another user while it looks for the user
+            handler.data = {"users": (joe, jane), "own_user": {"email": "jane@example.com", "id": "9001"}};
+            KeapRestClient::KeapRestClientIo old_client = other("8");
+            KeapRestClient::KeapRestClientIo new_client = other("9");
+            object create = (new KeapDataProvider::KeapDataProvider({"keaprestclient": old_client}))
+                .getChildProvider("notes").getChildProvider("create");
+            handler.requests = ();
+            handler.bodies = ();
+            handler.after_request = sub () {
+                if (handler.requests.last() !~ /^users/) {
+                    return;
+                }
+                remove handler.after_request;
+                handler.data.own_user = {"email": "joe@example.com", "id": "9002"};
+                create.updateConnectionObjects(new_client, new_client);
+            };
+            create.doRequest({"contact_id": "5", "title": "Call"});
+            assertEq(("32",), (map $1.user_id, handler.bodies));
+            assertNothing(old_client.getUserId());
+            assertEq("32", new_client.getUserId());
+
             # a note without a creator gets the user of the connection
             handler.data = {
                 "users": (jane,),

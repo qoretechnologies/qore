@@ -90,6 +90,12 @@ public class XeroWatchDataProviderBase inherits DataProvider::AbstractTimestampW
     private {
         #! The REST client used for API calls
         *XeroRestClient::XeroRestClientIo rest;
+
+        #! Lock protecting @ref rest
+        transient Mutex rest_lock();
+
+        #! Cycle-scoped snapshot of @ref rest during a poll (owned by the polling thread)
+        *XeroRestClient::XeroRestClientIo active_poll_rest;
     }
 
     #! Creates the object
@@ -184,8 +190,8 @@ public class XeroWatchDataProviderBase inherits DataProvider::AbstractTimestampW
             if (where_cond.val()) {
                 args += "where=" + encode_url(where_cond, True);
             }
-            hash<RestClient::RestResponseInfo> resp = rest.restGet(prefix + path + "?" + join("&", args),
-                hdr);
+            hash<RestClient::RestResponseInfo> resp = getActiveRestClient().restGet(
+                prefix + path + "?" + join("&", args), hdr);
             auto records = resp.body{envelope};
             if (records.typeCode() != NT_LIST || !records) {
                 break;
@@ -259,7 +265,65 @@ public class XeroWatchDataProviderBase inherits DataProvider::AbstractTimestampW
         @ref Logger::LoggerWrapper::setLogger() "LoggerWrapper::setLogger()")
     */
     setLogger(*LoggerInterface logger) {
-        Logger::LoggerWrapper::setLoggerAndGiveTo(logger, (rest,));
+        bool locked = False;
+        on_exit if (locked) {
+            rest_lock.unlock();
+        }
+        rest_lock.lock();
+        locked = True;
+        *XeroRestClient::XeroRestClientIo cur_rest = rest;
+        *XeroRestClient::XeroRestClientIo cur_poll_rest = active_poll_rest;
+        rest_lock.unlock();
+        locked = False;
+        Logger::LoggerWrapper::setLoggerAndGiveTo(logger,
+            cur_poll_rest && cur_poll_rest != cur_rest ? (cur_rest, cur_poll_rest) : (cur_rest,));
+    }
+
+    private *string getUpdateConnectionUnsupportedReasonImpl() {
+        return NOTHING;
+    }
+
+    #! Returns the REST client under @ref rest_lock
+    *XeroRestClient::XeroRestClientIo getRestClient() {
+        AutoLock al(rest_lock);
+        return rest;
+    }
+
+    #! Returns the cycle-scoped REST client snapshot when polling, or snapshots @ref rest under @ref rest_lock
+    private *XeroRestClient::XeroRestClientIo getActiveRestClient() {
+        return active_poll_rest ?? getRestClient();
+    }
+
+    #! Snapshots @ref rest once for the entire poll cycle and releases it on exit
+    private pollOnce(DataProvider::WatchCheckpointCommit commit) {
+        active_poll_rest = getRestClient();
+        on_exit remove active_poll_rest;
+        AbstractTimestampWatchDataProvider::pollOnce(commit);
+    }
+
+    #! Replaces @ref rest in place under @ref rest_lock
+    private updateConnectionObjectsImpl(object conn, object connobj) {
+        if (!(connobj instanceof XeroRestClient::XeroRestClientIo)) {
+            throw "UPDATE-CONNECTION-ERROR", sprintf("Data provider %y requires a "
+                "\"XeroRestClient::XeroRestClientIo\" object; got %y instead",
+                self.className(), connobj.className());
+        }
+        XeroRestClient::XeroRestClientIo r = cast<XeroRestClient::XeroRestClientIo>(connobj);
+        {
+            AutoLock al(rest_lock);
+            rest = r;
+        }
+        # once it is stored, where setLogger() reaches it; it gets the provider's logger if the calling code may give it
+        syncLazyClientLogger(r, NOTHING, True);
+    }
+
+    #! Updates a renewed token in place on the running REST client
+    private bool updateConnectionTokenImpl(hash<DataProvider::ConnectionTokenInfo> info) {
+        *XeroRestClient::XeroRestClientIo r = getRestClient();
+        if (!r) {
+            return False;
+        }
+        return r.updateToken(info.token_type, info.token, info.refresh_token, info.token_expiry);
     }
 }
 
@@ -817,7 +881,7 @@ public class XeroNewEmployeeDataProvider inherits XeroWatchDataProviderBase {
             throw "XERO-EVENT-ERROR", "no REST client is available; this data provider was created "
                 "without one";
         }
-        string prefix = rest.getPayrollPrefix();
+        string prefix = getActiveRestClient().getPayrollPrefix();
         TimeZone utc(0);
         hash<auto> hdr = {"If-Modified-Since": utc.date(since).format("YYYY-MM-DDTHH:mm:SS")};
         list<hash<auto>> rv = ();
@@ -826,8 +890,8 @@ public class XeroNewEmployeeDataProvider inherits XeroWatchDataProviderBase {
             if (isStopping()) {
                 break;
             }
-            hash<RestClient::RestResponseInfo> resp = rest.restGet(sprintf("%s/Employees?page=%d", prefix,
-                page), hdr);
+            hash<RestClient::RestResponseInfo> resp = getActiveRestClient().restGet(
+                sprintf("%s/Employees?page=%d", prefix, page), hdr);
             list<auto> records = XeroEmployeesDataProvider::getEmployeeList(resp.body);
             if (!records) {
                 break;

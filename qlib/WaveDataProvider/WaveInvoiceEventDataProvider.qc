@@ -214,6 +214,10 @@ public class WaveInvoiceEventDataProvider inherits WaveDataProviderBase, DataPro
             payload.data.id ?? "<unknown>");
         notifyObservers(event_type, payload);
     }
+
+    private *string getUpdateConnectionUnsupportedReasonImpl() {
+        return NOTHING;
+    }
 }
 
 } # namespace WaveDataProvider
