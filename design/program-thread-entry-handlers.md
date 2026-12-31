@@ -60,6 +60,9 @@ Entries:
 
 A call within the entered Program is not an entry and runs no handler ("re-entry into the same Program").
 
+The runtime evaluates the body of a closure that only computes a value without entering the closure's Program
+(`tryExecClosureNativeLeaf()`), but not if that call is an entry and the Program has handlers.
+
 ### Nesting
 
 Entries nest. A calls the embedding code (core), which calls B, which calls core, which calls A:
@@ -229,6 +232,7 @@ All points that change `ThreadData::current_pgm` or `tlpd` were classified:
 | `ProgramRuntimeParseCommitContextHelper` | yes (initializers) | entry frame |
 | JIT direct calls that skip the helper when `exec_pgm == caller_pgm` (`qore_rt_call_fast*`, `qore_rt_call_direct_aot`) | yes | also take the helper when `thread_entry_pending()` |
 | a binary module that skips `QoreExternalProgramContextHelper` for a call within the current Program (ex: module-jni) | yes | also takes the helper when `qore_program_thread_entry_pending()` (exported; `_QORE_HAS_PROGRAM_THREAD_ENTRY_PENDING`) |
+| the evaluation of a closure's body without a call (`tryExecClosureNativeLeaf()`) | no (the library evaluates it) | not used when `thread_entry_pending()`, as the handlers must run and can refuse the call |
 | IR inline calls, JIT/AOT self-recursive and same-program direct native calls (`isApproachBEligible()`) | yes, but only from code already running in the same Program | none needed: the caller's entry covers them |
 | `QoreProgramContextHelper`, `ProgramRuntimeParseContextHelper`, `ProgramRuntimeParseAccessHelper`, `CurrentProgramRuntime*ParseContextHelper`, `thread_ensure_local_program_data()` | no (lookups, parsing, lazy IR build) | none; a call into the Program made under them is an entry through the not-entered path |
 | `QoreThreadList::activate()` | no (sets up the thread's data) | thread initialization moved to the background thread's entry |
