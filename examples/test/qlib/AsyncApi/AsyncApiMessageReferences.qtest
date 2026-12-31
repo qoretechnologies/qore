@@ -69,6 +69,10 @@ class AsyncApiMessageReferencesTest inherits QUnit::Test {
         assertEq(("r", "n", "t"), keys api.components.messages);
         # the operation has the messages of its channel
         assertEq(4, api.operations.op.messages.size());
+        # also if its name is escaped in the reference
+        api = load(NOTHING, {"with/~s": {"messages": {"a": Number, "b": Text}}}, "with~1~0s");
+        assertEq("with/~s", api.operations.op.channelName);
+        assertEq(2, api.operations.op.messages.size());
     }
 
     sameObjectTest() {
@@ -120,13 +124,14 @@ class AsyncApiMessageReferencesTest inherits QUnit::Test {
         return {"$ref": Prefix + name};
     }
 
-    private static AsyncApi::AsyncApi3Schema load(*hash<auto> named, hash<auto> channels) {
+    private static AsyncApi::AsyncApi3Schema load(*hash<auto> named, hash<auto> channels,
+            string op_channel = "main") {
         hash<auto> doc = {
             "asyncapi": "3.0.0",
             "defaultContentType": "application/json",
             "info": {"title": "References", "version": "1.0.0"},
             "channels": channels,
-            "operations": {"op": {"action": "receive", "channel": {"$ref": "#/channels/main"}}},
+            "operations": {"op": {"action": "receive", "channel": {"$ref": "#/channels/" + op_channel}}},
         };
         if (named) {
             doc.components.messages = named;

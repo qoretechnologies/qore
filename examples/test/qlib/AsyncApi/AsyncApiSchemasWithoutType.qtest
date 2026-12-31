@@ -127,6 +127,21 @@ class AsyncApiSchemasWithoutTypeTest inherits QUnit::Test {
         s.validateOutgoingMessage("events", \msg, \h);
         assertEq({"value": {"when": "2026-12-30T10:00:00+00:00", "data": "q80=",
             "list": ("2026-12-30T10:00:00+00:00",)}}, msg);
+        # a "not" decides about the parts of a list and of an object as they are sent
+        hash<auto> date_type = {"type": "string", "format": "date-time"};
+        hash<auto> this_year = {"type": "string", "pattern": "^2026"};
+        foreach hash<auto> i in (
+            {"schema": {"items": date_type, "not": {"type": "array", "items": this_year}},
+                "refused": (2026-12-30T10:00:00Z,), "sent": (2027-01-02T10:00:00Z,)},
+            {"schema": {"properties": {"a": date_type}, "not": {"type": "object", "properties": {"a": this_year}}},
+                "refused": {"a": 2026-12-30T10:00:00Z}, "sent": {"a": 2027-01-02T10:00:00Z}},
+        ) {
+            s = schema(i.schema);
+            msg = {"value": i.sent};
+            s.validateOutgoingMessage("events", \msg, \h);
+            msg = {"value": i.refused};
+            assertThrows(Err, "must not match", sub () { s.validateOutgoingMessage("events", \msg, \h); });
+        }
     }
 
     private check(AsyncApi3Schema s, auto value) {
