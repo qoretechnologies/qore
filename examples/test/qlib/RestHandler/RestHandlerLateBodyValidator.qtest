@@ -1,0 +1,149 @@
+#!/usr/bin/env qore
+# -*- mode: qore; indent-tabs-mode: nil -*-
+# Copyright (C) 2026 Qore Technologies, s.r.o.
+
+# A schema validator of a restricted Program gets a request whose body is read after the dispatch without its credentials
+
+%modern
+%no-child-restrictions
+
+%prepend-module-path "${SCRIPT_DIR}/../../../../qlib"
+%requires QUnit
+%requires Logger
+%requires HttpServerUtil
+%requires HttpServer
+%requires RestHandler
+%requires RestSchemaValidator
+%requires HttpClientIo
+%requires json
+
+%exec-class RestHandlerLateBodyValidatorTest
+
+#! the validator of the restricted Program: it records what it gets with a message body
+const ValidatorSource = "%modern
+%requires RestSchemaValidator
+
+class RecordingValidator inherits NullRestSchemaValidator {
+    private:internal {
+        list<string> records();
+    }
+
+    list<string> getRecords() {
+        return records;
+    }
+
+    private hash<RestRequestServerInfo> parseRequestImpl(string method, string path, *data http_body,
+            reference<hash> headers) {
+        if (exists http_body) {
+            records += sprintf('%s %s %y', method, path, headers);
+        }
+        return NullRestSchemaValidator::parseRequestImpl(method, path, http_body, \\headers);
+    }
+}
+
+RecordingValidator sub make_validator() {
+    return new RecordingValidator();
+}
+";
+
+#! Declares a header field and a query parameter as credentials
+class PlatformAuthenticator inherits AbstractAuthenticator {
+    *list<string> getPlatformCredentialHeaders() {
+        return ("x-platform-key",);
+    }
+
+    *list<string> getPlatformCredentialQueryParams() {
+        return ("token",);
+    }
+}
+
+#! Returns the message body
+class EchoRestClass inherits AbstractRestClass {
+    string name() {
+        return "echo";
+    }
+
+    hash<HttpHandlerResponseInfo> post(hash<auto> cx, *hash<auto> ah) {
+        return RestHandler::makeResponse(200, cx.body);
+    }
+}
+
+class RestHandlerLateBodyValidatorTest inherits QUnit::Test {
+    private {
+        Program owner;
+        object validator;
+    }
+
+    constructor() : Test("RestHandlerLateBodyValidatorTest", "1.0", \ARGV) {
+        addTestCase("a restricted validator gets no credentials with a late body", \validatorTest());
+
+        owner = new Program(PO_NEW_STYLE | PO_NO_CHILD_PO_RESTRICTIONS, True);
+        owner.parse(ValidatorSource, "owner");
+        owner.setSandboxManager(new SandboxManager());
+        validator = owner.callFunction("make_validator");
+
+        # exit() ends the process without deleting the Program, also after a failure or an exception
+        int rc = 1;
+        try {
+            rc = main();
+        } catch (hash<ExceptionInfo> ex) {
+            stderr.printf("%s: %s\n", ex.err, ex.desc);
+        }
+        flush();
+        exit(rc);
+    }
+
+    validatorTest() {
+        assertEq(True, SandboxManager::isFromRestrictedProgram(validator), "the validator is restricted");
+
+        RestHandler rest(new PlatformAuthenticator(), validator);
+        rest.setFilterRequests();
+        rest.addClass(new EchoRestClass());
+        HttpServer server(<HttpServerOptionInfo>{
+            "logger": new Logger("server", LoggerLevel::getLevelFatal()),
+        });
+        on_exit server.stop();
+        server.setDefaultHandler("rest", rest);
+        int port = server.addListener(<HttpListenerOptionInfo>{"node": "127.0.0.1", "service": 0}).port;
+        server.waitForAsyncIo();
+
+        HttpClientConnectionManager mgr(<HttpClientConnectionManagerOptions>{"protocol": "h1"});
+        on_exit mgr.closeAll();
+        HttpClientStreamHandle stream = mgr.acquireStream(sprintf("http://127.0.0.1:%d", port));
+        # a body without a length, which is read after the dispatch
+        stream.startStreaming("POST", "/echo?token=SECRET&note=a", {
+            "Content-Type": MimeTypeJson,
+            "Accept": MimeTypeJson,
+            "Cookie": "session=SECRET",
+            "X-Platform-Key": "SECRET",
+            "X-Plain": "p",
+        }, True);
+        stream.sendData("{\"b\": 2}", True);
+        string text = "";
+        date limit = now_us() + 30s;
+        while (True) {
+            if (now_us() > limit) {
+                throw "TEST-ERROR", "no complete response in 30 seconds";
+            }
+            auto chunk = stream.readData(5s);
+            if (chunk.typeCode() == NT_HASH) {
+                if (chunk.error) {
+                    throw "TEST-ERROR", sprintf("stream error: %y", chunk);
+                }
+                if (chunk.end_stream) {
+                    break;
+                }
+            } else if (exists chunk) {
+                text += chunk.typeCode() == NT_BINARY ? chunk.toString("UTF-8") : chunk;
+            }
+        }
+        assertEq(200, stream.getResponse().status_code, "status");
+        assertEq({"b": 2}, parse_json(text), "answer");
+
+        list<string> records = validator.getRecords();
+        assertEq(1, records.size(), "number of parses with a body");
+        assertRegex("^POST /?echo[?]note=a ", records[0], "the target without the withheld parameter");
+        assertRegex("x-plain", records[0], "the other fields are given");
+        assertEq(-1, records[0].find("SECRET"), "credential");
+    }
+}

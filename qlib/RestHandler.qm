@@ -585,6 +585,9 @@ Content-Length: 16
     @section rh_1_31 RestHandler v1.31
     - a REST class gets the same socket whether it is registered at the handler or chosen during the request (see
       @ref rest_context_argument)
+    - a request whose body is read after the dispatch is validated with its \c Referer, \c Destination and
+      \c Content-Location fields as received if the REST class gets them without a query parameter: such a request
+      could be refused with status 400 (Bad Request)
 
     @section rh_1_30 RestHandler v1.30
     - the handling of a request is split into several methods; its behaviour is the same
@@ -921,8 +924,8 @@ thread_local *list<*hash<auto>> rest_stream_body_info;
     RestHandler::handleRequest() also records the header of the request as received (\c received_hdr) and with the
     values of the schema validator (\c parsed_hdr), and the path that it parsed (\c parsed_path) of the raw request
     target (\c raw_path); RestHandler::getRestClassContext() adds the names of the header fields and of the query
-    parameters that it withheld from a REST class (\c withheld), and those of the header fields that it did not give
-    as they were (\c changed).  They are for RestHandler::processRequestBody()
+    parameters that it withheld from a REST class (\c withheld), and the header fields that it did not give as they
+    were with the values that it gave (\c changed).  They are for RestHandler::processRequestBody()
 */
 thread_local *list<hash<auto>> rest_query_args;
 
@@ -3744,7 +3747,7 @@ public namespace RestHandler {
         */
         final hash<auto> getRestClassContext(hash<auto> cx) {
             hash<HttpFilteredRequestInfo> filtered = filterRequestForHandler(cx, cx.hdr ?? {});
-            noteWithheld(filtered.withheld, RestHandler::getChangedFields(cx.hdr ?? {}, filtered.hdr));
+            noteWithheld(filtered.withheld, cx.hdr ?? {}, filtered.hdr);
             hash<auto> rcx = filtered.cx;
             # the handler's keys and the keys that the handler names: plain data only, never the server's objects or a
             # value that is or holds an object or code (qore#7303)
@@ -4069,17 +4072,21 @@ public namespace RestHandler {
         /** The names are added to those noted before, as a request that is filtered again has less to withhold
 
             @param names the names as in @ref HttpServer::HttpFilteredRequestInfo::withheld
-            @param changed the names from getChangedFields()
+            @param hdr the header fields
+            @param given the fields that the class gets
         */
-        private:internal noteWithheld(list<string> names, list<string> changed) {
+        private:internal noteWithheld(list<string> names, hash<auto> hdr, hash<auto> given) {
             for (int i = rest_query_args.size() - 1; i >= 0; --i) {
                 if (rest_query_args[i].handler === self) {
                     if (rest_query_args[i].received_hdr) {
                         foreach string name in (names) {
                             rest_query_args[i].withheld{name} = True;
                         }
-                        foreach string name in (changed) {
-                            rest_query_args[i].changed{name} = True;
+                        # a field that is noted already has the value that a class gave it since then: it is parsed so
+                        foreach hash<auto> field in (RestHandler::getChangedFields(hdr, given,
+                                rest_query_args[i].parsed_hdr).pairIterator()) {
+                            rest_query_args[i].changed{field.key}
+                                = rest_query_args[i].changed.hasKey(field.key) ? NOTHING : field.value;
                         }
                     }
                     return;
@@ -4087,18 +4094,27 @@ public namespace RestHandler {
             }
         }
 
-        #! Returns the names in lower case of the fields that a REST class does not get as they are, also those under
-        #! \c "headers"
+        #! Returns the fields that a REST class does not get as they are, also those under \c "headers"
         /** @param hdr the header fields
             @param given the fields that the class gets
+            @param parsed the fields after the first parse
+
+            @return the names in lower case with the value that the class gets; without a value if the class does not
+            get the field, if the field no longer has the value of the first parse, or if the values of the top level
+            and of \c "headers" are not the same
         */
-        private:internal static list<string> getChangedFields(hash<auto> hdr, hash<auto> given) {
-            list<string> rv = ();
+        private:internal static hash<auto> getChangedFields(hash<auto> hdr, hash<auto> given, hash<auto> parsed) {
+            hash<auto!> rv = {};
             foreach hash<auto> i in (hdr.pairIterator()) {
+                hash<auto!> fields = {};
                 if (i.key == "headers" && i.value.typeCode() == NT_HASH && given.headers.typeCode() == NT_HASH) {
-                    rv += RestHandler::getChangedFields(i.value, given.headers);
+                    fields = RestHandler::getChangedFields(i.value, given.headers,
+                        parsed.headers.typeCode() == NT_HASH ? parsed.headers : {});
                 } else if (!given.hasKey(i.key) || given{i.key} !== i.value) {
-                    rv += i.key.lwr();
+                    fields{i.key.lwr()} = parsed.hasKey(i.key) && parsed{i.key} === i.value ? given{i.key} : NOTHING;
+                }
+                foreach hash<auto> field in (fields.pairIterator()) {
+                    rv{field.key} = !rv.hasKey(field.key) || rv{field.key} === field.value ? field.value : NOTHING;
                 }
             }
             return rv;
@@ -4126,7 +4142,7 @@ public namespace RestHandler {
             }
             return {
                 "cx": cx + target,
-                "hdr": RestHandler::addWithheldFields(hdr, entry.received_hdr, entry.withheld),
+                "hdr": RestHandler::addWithheldFields(hdr, entry.received_hdr, entry.withheld, entry.changed),
                 "path": entry.parsed_path,
             };
         }
@@ -4134,16 +4150,26 @@ public namespace RestHandler {
         #! Returns header fields with the withheld ones as received, also under \c "headers"
         /** The top level and "headers" are taken separately: a field that the REST class set at both is given as it is,
             and one that it set at only one of them is added at the other as received.  The names are compared without
-            regard to case
+            regard to case.  A field that the class got with a part withheld, such as a query parameter of a URI, is
+            given as received if it still has the value that the class got, which the class knows
+
+            @param current the fields of the REST class
+            @param received the fields before the first parse
+            @param withheld the names in lower case of the fields that were withheld
+            @param changed the fields from getChangedFields()
+
+            @return the fields to parse
         */
         private:internal static hash<auto> addWithheldFields(hash<auto> current, hash<auto> received,
-                hash<auto> withheld) {
+                hash<auto> withheld, hash<auto> changed) {
             hash<string, bool> names = (map {$1.lwr(): True}, keys current) ?? {};
             hash<auto!> rv = current;
             foreach hash<auto> i in (received.pairIterator()) {
                 if (i.key == "headers" && i.value.typeCode() == NT_HASH && current.headers.typeCode() == NT_HASH) {
-                    rv.headers = RestHandler::addWithheldFields(current.headers, i.value, withheld);
+                    rv.headers = RestHandler::addWithheldFields(current.headers, i.value, withheld, changed);
                 } else if (withheld{i.key.lwr()} && !names{i.key.lwr()}) {
+                    rv{i.key} = i.value;
+                } else if (exists changed{i.key.lwr()} && current{i.key} === changed{i.key.lwr()}) {
                     rv{i.key} = i.value;
                 }
             }
@@ -4175,7 +4201,7 @@ public namespace RestHandler {
             @param current the fields to return
             @param parsed the fields after the first parse
             @param received the fields before it
-            @param changed the names in lower case of the fields that are given as they are
+            @param changed the fields from getChangedFields(), which are given as they are
 
             @return the fields of \a current with the received values
         */
@@ -4186,7 +4212,7 @@ public namespace RestHandler {
                 if (i.key == "headers" && i.value.typeCode() == NT_HASH && parsed.headers.typeCode() == NT_HASH) {
                     rv{i.key} = RestHandler::restoreFields(i.value, parsed.headers, received.headers ?? {},
                         changed);
-                } else if (changed{i.key.lwr()} || !parsed.hasKey(i.key) || parsed{i.key} !== i.value) {
+                } else if (changed.hasKey(i.key.lwr()) || !parsed.hasKey(i.key) || parsed{i.key} !== i.value) {
                     rv{i.key} = i.value;
                 } else if (received.hasKey(i.key)) {
                     rv{i.key} = received{i.key};
