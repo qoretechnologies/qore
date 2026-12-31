@@ -47,7 +47,10 @@ public class TableauPollEventDataProviderBase inherits TableauDataProviderBase,
         };
 
         #! The highest number of records that one look reads; the next look goes on with the newer ones
-        /** @since TableauDataProvider 1.8
+        /** The next look asks for the records from the second of the last one on.  Tableau gives the creation time in
+            seconds: if 10,000 or more records were created in the same second, the trigger cannot go on after them.
+
+            @since TableauDataProvider 1.8
         */
         const MaxLookRecords = 10000;
     }

@@ -2241,12 +2241,18 @@ public class TableauDataProviderTest inherits QUnit::Test {
             "token_secret": "pat-secret",
             "url": "http://127.0.0.1:" + port + "/api/3.27",
         });
-        handler.records = map getSiteRecord($1, $1), xrange(1, 10051);
+        # records of the same second lie on both sides of the end of a page and of the limit
+        handler.records = map getSiteRecord($1, $1 >= 95 && $1 <= 105 ? 95 : ($1 >= 9995 && $1 <= 10005 ? 9995 : $1)),
+            xrange(1, 10051);
         EventObserver observer();
         AbstractDataProvider trigger = getPollTrigger(rest, "projects", observer);
-        assertEq(10000, look(trigger, observer).size());
-        assertEq("10000", observer.events.last().data.id);
+        # the order of records of the same second is not defined
+        assertEq((map $1, xrange(1, 10001)), sort((map int($1), look(trigger, observer))));
+        handler.requests = ();
         assertEq((map string($1), xrange(10001, 10051)), look(trigger, observer));
+        # the second look asked again for the records of the last second, and left out those that it had reported
+        assertTrue(decode_url(handler.requests[0].path).find("createdAt:gte:"
+            + gmtime(WatchStart + 9995s).format("YYYY-MM-DDTHH:mm:SS") + "Z") > 0);
     }
 
     #! Requests against a local server
