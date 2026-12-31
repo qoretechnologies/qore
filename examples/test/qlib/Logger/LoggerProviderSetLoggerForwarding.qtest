@@ -415,6 +415,14 @@ class TestCustomerIoProvider inherits CustomerIoDataProvider::CustomerIoDataProv
         return "cio";
     }
 
+    #! Has the provider make its client, which gives it the logger, and returns one for a loopback address
+    /** So a request looks up no name
+    */
+    private RestClientIo::RestClientIo getTrackV2RestClient() {
+        CustomerIoDataProviderBase::getTrackV2RestClient();
+        return new RestClientIo::RestClientIo({"url": "http://127.0.0.1:1", "data": "json"});
+    }
+
     private hash<DataProviderInfo> getStaticInfoImpl() {
         return <DataProviderInfo>{"name": "cio", "type": "TestCustomerIoProvider"};
     }

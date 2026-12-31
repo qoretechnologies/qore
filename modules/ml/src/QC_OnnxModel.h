@@ -152,6 +152,7 @@ struct OnnxSessionSource {
 };
 
 struct OnnxBoundOrtValue;
+struct OnnxBoundOutput;
 class QoreOnnxIoBinding;
 class QoreOnnxRunOptions;
 
@@ -459,7 +460,16 @@ private:
     DLLLOCAL QoreValue convertOutputTensor(Ort::Value& tensor, ExceptionSink* xsink);
 
     //! Convert an Ort::Value output tensor to an ML::Tensor object
-    DLLLOCAL QoreValue convertOutputTensorToTensor(Ort::Value&& tensor, ExceptionSink* xsink);
+    /** @param name the name of the output
+        @param tensor the output
+        @param input_memory true if the memory of the output belongs to an input: a host output is copied, a device
+        output is refused
+        @param bound_tensor the Tensor that the memory of the output belongs to if it was bound by the caller; the
+        result holds a reference to it; otherwise nullptr
+        @param xsink exception sink
+    */
+    DLLLOCAL QoreValue convertOutputTensorToTensor(const char* name, Ort::Value&& tensor, bool input_memory,
+        QoreTensor* bound_tensor, ExceptionSink* xsink);
 
     //! Shared inference implementation
     DLLLOCAL QoreHashNode* runImpl(const QoreHashNode* inputs, bool return_tensors,
@@ -483,8 +493,22 @@ private:
     DLLLOCAL std::unique_ptr<OnnxBoundOrtValue> prepareOutputTensorValue(const TensorMeta& meta,
         const QoreObject* tensor_obj, ExceptionSink* xsink);
 
+    //! Gets the outputs of a binding after a run and binds each output again that has the memory of an input
+    /** @param binding the binding that was run
+        @param inputs the values bound as inputs
+        @param outputs the values bound as preallocated outputs
+        @param result the outputs of the run
+        @param xsink exception sink
+
+        @return 0 for OK, -1 if an exception was raised; then an output can still have the memory of an input
+    */
+    DLLLOCAL int getBoundOutputs(Ort::IoBinding& binding,
+        const std::vector<std::unique_ptr<OnnxBoundOrtValue>>& inputs,
+        const std::vector<std::unique_ptr<OnnxBoundOrtValue>>& outputs, std::vector<OnnxBoundOutput>& result,
+        ExceptionSink* xsink);
+
     //! Converts bound outputs to a Qore hash
-    DLLLOCAL QoreHashNode* collectBoundOutputs(Ort::IoBinding& binding, bool return_tensors,
+    DLLLOCAL QoreHashNode* convertBoundOutputs(std::vector<OnnxBoundOutput>& outputs, bool return_tensors,
         ExceptionSink* xsink);
     DLLLOCAL void recordInference(double elapsed_ms, uint64_t batch_items);
 
