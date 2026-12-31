@@ -664,7 +664,7 @@ module SmartSheetDataProvider {
       does; it found no row before (<a href="https://github.com/qoretechnologies/qore/issues/10434">issue 10434</a>)
     - behaviour change: a search compares the text of a cell as a number, a date or a boolean value if the column has
       that type, and a number with text as the number that the text stands for, as an update or a delete does: a search
-      for a date finds the cells with that date (see
+      for a date finds the cells with that date, and text that is not a number or a date has no order to one (see
       @ref DataProvider::DataProviderSearchCondition "DataProviderSearchCondition")
       (<a href="https://github.com/qoretechnologies/qore/issues/10434">issue 10434</a>)
 

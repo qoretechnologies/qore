@@ -784,8 +784,9 @@ module SharePointDataProvider {
 
     @subsection sharepointdataproviderv1_8 SharePointDataProvider v1.8
     - behaviour change: a search of list items whose condition is not given to the service compares text that the
-      service sends for a number, a date or a boolean column as a value of that type, as an update or a delete does
-      (see @ref DataProvider::DataProviderSearchCondition "DataProviderSearchCondition")
+      service sends for a number, a date or a boolean column as a value of that type, as an update or a delete does;
+      text that is not a number or a date has no order to one, so such an item does not fit (see
+      @ref DataProvider::DataProviderSearchCondition "DataProviderSearchCondition")
       (<a href="https://github.com/qoretechnologies/qore/issues/10434">issue 10434</a>)
 
     @subsection sharepointdataproviderv1_7 SharePointDataProvider v1.7
