@@ -1,0 +1,1117 @@
+#!/usr/bin/env qore
+# -*- mode: qore; indent-tabs-mode: nil -*-
+# Copyright (C) 2026 Qore Technologies, s.r.o.
+
+%modern
+
+%prepend-module-path "${SCRIPT_DIR}/../../../../qlib"
+%requires QUnit
+%requires FsUtil
+%requires DataProvider
+%requires EdifactUtil
+
+%exec-class EdifactOrdersReadTest
+
+#! Comprehensive tests for GS1 EANCOM 2002 S3 (D.01B) ORDERS reader and DataProvider actions
+class EdifactOrdersReadTest inherits QUnit::Test {
+    private {
+        TmpDir tmp();
+    }
+
+    constructor() : QUnit::Test("EdifactOrdersReadTest", "1.0", \ARGV) {
+        addTestCase("single order positive with full fields", \testSingleOrder());
+        addTestCase("multi-order sharing line numbers and references", \testMultiOrder());
+        addTestCase("UNA optional, decimal comma, custom delimiters, chunk-boundary release",
+            \testUnaAndChunkBoundary());
+        addTestCase("UNOA, UNOB, UNOC character sets and refusals", \testCharacterSets());
+        addTestCase("absent QTY unit defaults to piece", \testAbsentQtyUnit());
+        addTestCase("test indicator guard and accept_test option", \testTestIndicator());
+        addTestCase("date-only 102 stays date across timezones", \testDateTimezones());
+        addTestCase("partner_profile bounded overrides and check_quantity_sum", \testPartnerProfile());
+        addTestCase("DataProvider read-orders and read-orders-data actions", \testDataProviderActions());
+        addTestCase("profile and envelope refusals", \testProfileAndEnvelopeRefusals());
+        addTestCase("business validation and corrupt 2nd message yields 0 records",
+            \testBusinessValidationAndAtomicity());
+        addTestCase("limits and non-raisable hard caps", \testLimitsAndHardCaps());
+        addTestCase("error privacy never leaks raw element values", \testErrorPrivacy());
+        addTestCase("thread cancellation during parsing", \testCancellation());
+        addTestCase("peak RSS bounded on tiny-field expansion", \testPeakRss());
+        addTestCase("schema_release and schema_dir preserve strict validation", \testSchemaValidation());
+        set_return_value(main());
+    }
+
+    #! Helper to build a valid EANCOM 2002 S3 ORDERS interchange
+    private static string makeOrderInterchange(list<list<string>> messages, *string una, string syntax = "UNOC:3",
+            string ctrl_ref = "IC0001", *string unb_extra) {
+        string out = una ?? "";
+        string unb = sprintf("UNB+%s+5412345000013:14+5412345000020:14+260501:0930+%s%s'",
+            syntax, ctrl_ref, unb_extra ?? "");
+        out += unb;
+        for (int i = 0; i < messages.size(); ++i) {
+            string mref = sprintf("M%d", i + 1);
+            list<string> body = messages[i];
+            out += sprintf("UNH+%s+ORDERS:D:01B:UN:EAN010'", mref);
+            foreach string seg in (body) {
+                out += seg + "'";
+            }
+            out += sprintf("UNT+%d+%s'", body.size() + 2, mref);
+        }
+        out += sprintf("UNZ+%d+%s'", messages.size(), ctrl_ref);
+        return out;
+    }
+
+    private static list<string> minimalOrderBody(string po_num = "PO-2026-001", string qty = "10",
+            string price = "5.50") {
+        return (
+            sprintf("BGM+220+%s+9", po_num),
+            "DTM+137:20260501:102",
+            "NAD+BY+5412345000013::9++Acme Retail",
+            "LIN+1++4000862141404:SRV",
+            sprintf("QTY+21:%s:PCE", qty),
+            sprintf("PRI+AAA:%s", price),
+            "UNS+S",
+            "CNT+2:1",
+            sprintf("CNT+1:%s", qty),
+        );
+    }
+
+    testSingleOrder() {
+        list<string> body = (
+            "BGM+220+PO-2026-100+9",
+            "DTM+137:20260501:102",
+            "DTM+2:20260512:102",
+            "DTM+64:20260510:102",
+            "DTM+63:20260515:102",
+            "FTX+ZZZ+++Deliver before noon:Gate B",
+            "FTX+ZZZ+++Call on arrival",
+            "RFF+CT:CONTRACT-01",
+            "RFF+CT:CONTRACT-02",
+            "RFF+DQ:DELIV-REF-9",
+            "NAD+BY+5412345000013::9++Acme Retail+Main St 1+Zurich++8001+CH",
+            "NAD+SU+5412345000020::9++Alpine Foods",
+            "NAD+DP+5412345000037::9++Alpine Warehouse+Dock 4+Basel++4001+CH",
+            "NAD+IV+5412345000044::9++Acme AP",
+            "CUX+2:EUR:9",
+            "LIN+1++4000862141404:SRV",
+            "PIA+1+SUP-100:SA+BUY-100:BP",
+            "IMD+F++:::Organic Coffee 1kg",
+            "QTY+21:24:CS",
+            "DTM+2:20260511:102",
+            "PRI+AAA:18.75::::CS",
+            "RFF+LI:LINE-REF-A",
+            "FTX+ZZZ+++Keep dry",
+            "LIN+2++4000862141411:SRV",
+            "QTY+21:12:BX",
+            "PRI+AAB:9.25",
+            "UNS+S",
+            "CNT+2:2",
+            "CNT+1:36",
+        );
+        string edi = makeOrderInterchange((body,), "UNA:+.? '");
+        EdifactOrdersReader reader();
+        list<hash<EdiOrder>> orders = reader.readString(edi);
+
+        assertEq(1, orders.size());
+        hash<EdiOrder> o = orders[0];
+        assertEq("PO-2026-100", o.order_number);
+        assertEq(EdiOrderDocumentType::Standard, o.document_type);
+        assertEq("220", o.raw_document_type);
+        assertEq("2026-05-01", o.order_date.format("YYYY-MM-DD"));
+        assertEq("2026-05-12", o.requested_delivery_date.format("YYYY-MM-DD"));
+        assertEq("2026-05-10", o.earliest_delivery_date.format("YYYY-MM-DD"));
+        assertEq("2026-05-15", o.latest_delivery_date.format("YYYY-MM-DD"));
+        assertEq("EUR", o.currency);
+        assertEq("5412345000013", o.buyer.id);
+        assertEq("9", o.buyer.id_qualifier);
+        assertEq("Acme Retail", o.buyer.name);
+        assertEq("Main St 1", o.buyer.street);
+        assertEq("Zurich", o.buyer.city);
+        assertEq("8001", o.buyer.postal_code);
+        assertEq("CH", o.buyer.country_code);
+        assertEq("5412345000020", o.supplier.id);
+        assertEq("5412345000037", o.ship_to.id);
+        assertEq("5412345000044", o.invoice_to.id);
+
+        # Repeated RFFs preserved in wire order
+        assertEq(3, o.references.size());
+        assertEq("CT", o.references[0].qualifier);
+        assertEq("CONTRACT-01", o.references[0].value);
+        assertEq("CT", o.references[1].qualifier);
+        assertEq("CONTRACT-02", o.references[1].value);
+        assertEq("DQ", o.references[2].qualifier);
+        assertEq("DELIV-REF-9", o.references[2].value);
+
+        assertEq(("Deliver before noon Gate B", "Call on arrival"), o.notes);
+
+        assertEq(2, o.lines.size());
+        assertEq("1", o.lines[0].line_number);
+        assertEq("4000862141404", o.lines[0].gtin);
+        assertEq("SUP-100", o.lines[0].supplier_sku);
+        assertEq("BUY-100", o.lines[0].buyer_sku);
+        assertEq("Organic Coffee 1kg", o.lines[0].description);
+        assertEq(24n, o.lines[0].quantity_ordered);
+        assertEq(EdiUnitOfMeasure::Case, o.lines[0].unit_of_measure);
+        assertEq("CS", o.lines[0].raw_unit_of_measure);
+        assertEq(18.75n, o.lines[0].unit_price);
+        assertEq(EdiPriceBasis::Net, o.lines[0].price_basis);
+        assertEq(EdiUnitOfMeasure::Case, o.lines[0].price_unit);
+        assertEq("2026-05-11", o.lines[0].requested_delivery_date.format("YYYY-MM-DD"));
+        assertEq(1, o.lines[0].references.size());
+        assertEq(("Keep dry",), o.lines[0].notes);
+
+        assertEq("2", o.lines[1].line_number);
+        assertEq(12n, o.lines[1].quantity_ordered);
+        assertEq(EdiUnitOfMeasure::Box, o.lines[1].unit_of_measure);
+        assertEq(EdiPriceBasis::Gross, o.lines[1].price_basis);
+
+        assertEq("5412345000013", o.interchange.sender_id);
+        assertEq("14", o.interchange.sender_qualifier);
+        assertEq("5412345000020", o.interchange.recipient_id);
+        assertEq("IC0001", o.interchange.control_reference);
+        assertEq("M1", o.interchange.message_reference);
+        assertEq(Eancom2002S3D01BProfile, o.interchange.standard);
+        assertFalse(o.interchange.test_indicator);
+    }
+
+    testMultiOrder() {
+        # Two orders in one interchange sharing line numbers "1" and "2"
+        list<string> body1 = (
+            "BGM+220+PO-MULTI-1+9",
+            "NAD+BY+5412345000013::9",
+            "LIN+1++4000862141404:SRV",
+            "QTY+21:5:PCE",
+            "LIN+2++4000862141411:SRV",
+            "QTY+21:7:PCE",
+            "UNS+S",
+            "CNT+2:2",
+        );
+        list<string> body2 = (
+            "BGM+221+PO-MULTI-2+9",
+            "NAD+BY+5412345000099::9",
+            "LIN+1++4000862141428:SRV",
+            "QTY+21:3:KGM",
+            "LIN+2++4000862141435:SRV",
+            "QTY+21:4:LTR",
+            "UNS+S",
+            "CNT+2:2",
+        );
+        string edi = makeOrderInterchange((body1, body2));
+        EdifactOrdersReader reader();
+        list<hash<EdiOrder>> orders = reader.readString(edi);
+        assertEq(2, orders.size());
+        assertEq("PO-MULTI-1", orders[0].order_number);
+        assertEq("M1", orders[0].interchange.message_reference);
+        assertEq(("1", "2"), (map $1.line_number, orders[0].lines));
+        assertEq("PO-MULTI-2", orders[1].order_number);
+        assertEq(EdiOrderDocumentType::Blanket, orders[1].document_type);
+        assertEq("M2", orders[1].interchange.message_reference);
+        assertEq(("1", "2"), (map $1.line_number, orders[1].lines));
+        assertEq(EdiUnitOfMeasure::Kilogram, orders[1].lines[0].unit_of_measure);
+        assertEq(EdiUnitOfMeasure::Litre, orders[1].lines[1].unit_of_measure);
+    }
+
+    testUnaAndChunkBoundary() {
+        # Custom delimiters: comp='|', elem='*', dec=',', rel='\', term='~'
+        # Includes doubled release '\\', released terminator '\~', released element '\*', released comp '\|'
+        string edi = "UNA|*,\\ ~"
+            + "UNB*UNOC|3*5412345000013|14*5412345000020|14*260501|0930*IC9~"
+            + "UNH*1*ORDERS|D|01B|UN|EAN010~"
+            + "BGM*220*PO\\*1\\~A\\\\B*9~"
+            + "NAD*BY*5412345000013||9**Acme\\|Co~"
+            + "LIN*1**4000862141404|SRV~"
+            + "IMD*F**|||Item A\\*B\\\\C\\~D~"
+            + "QTY*21|12,5|KGM~"
+            + "PRI*AAA|4,25~"
+            + "UNS*S~"
+            + "CNT*2|1~"
+            + "CNT*1|12,5~"
+            + "UNT*11*1~"
+            + "UNZ*1*IC9~";
+
+        # Test with chunk_size = 1, 2, 3, 7 so every '\\' and '\~' crosses chunk boundaries
+        foreach int cs in ((1, 2, 3, 7)) {
+            EdifactOrdersReader reader({"chunk_size": cs});
+            list<hash<EdiOrder>> orders = reader.readStream(new BinaryInputStream(binary(edi)));
+            assertEq(1, orders.size());
+            assertEq("PO*1~A\\B", orders[0].order_number);
+            assertEq("Acme|Co", orders[0].buyer.name);
+            assertEq("Item A*B\\C~D", orders[0].lines[0].description);
+            assertEq(12.5n, orders[0].lines[0].quantity_ordered);
+            assertEq(4.25n, orders[0].lines[0].unit_price);
+        }
+
+        # Wrong decimal '.' under active decimal ',' must fail even standing alone
+        string bad_dec = replace(edi, "PRI*AAA|4,25~", "PRI*AAA|4.25~");
+        assertThrows("EDIFACT-ORDERS-ERROR", sub () {
+            EdifactOrdersReader reader();
+            reader.readString(bad_dec);
+        });
+
+        # Trailing unescaped release at EOF must fail
+        string trailing_rel = edi + "\\";
+        assertThrows("EDIFACT-ENVELOPE-ERROR", sub () {
+            EdifactOrdersReader reader({"chunk_size": 1});
+            reader.readStream(new BinaryInputStream(binary(trailing_rel)));
+        });
+
+        # Malformed UNA (< 9 chars, duplicate delimiter, control char)
+        assertThrows("EDIFACT-ENVELOPE-ERROR", sub () {
+            EdifactOrdersReader reader();
+            reader.readString("UNA:+.");
+        });
+        assertThrows("EDIFACT-ENVELOPE-ERROR", sub () {
+            EdifactOrdersReader reader();
+            reader.readString("UNA++.? 'UNB+UNOC:3+A+B+260501:0930+1'UNZ+1+1'");
+        });
+        assertThrows("EDIFACT-ENVELOPE-ERROR", sub () {
+            EdifactOrdersReader reader();
+            reader.readString("UNA:+.?\x01'UNB+UNOC:3+A+B+260501:0930+1'UNZ+1+1'");
+        });
+    }
+
+    testCharacterSets() {
+        # UNOA: uppercase ASCII succeeds
+        string unoa_ok = makeOrderInterchange((
+            (
+                "BGM+220+PO-UNOA-1+9",
+                "NAD+BY+5412345000013::9++ACME RETAIL",
+                "LIN+1++4000862141404:SRV",
+                "QTY+21:5:PCE",
+                "UNS+S",
+                "CNT+2:1",
+            ),
+        ), NOTHING, "UNOA:3");
+        EdifactOrdersReader reader();
+        list<hash<EdiOrder>> r_a = reader.readString(unoa_ok);
+        assertEq("ACME RETAIL", r_a[0].buyer.name);
+
+        # UNOA: lowercase rejected
+        string unoa_bad = replace(unoa_ok, "ACME RETAIL", "Acme Retail");
+        assertThrows("EDIFACT-ENVELOPE-ERROR", sub () {
+            reader.readString(unoa_bad);
+        });
+
+        # UNOB: lowercase ASCII succeeds
+        string unob_ok = makeOrderInterchange((minimalOrderBody("PO-UNOB-1"),), NOTHING, "UNOB:3");
+        assertEq("PO-UNOB-1", reader.readString(unob_ok)[0].order_number);
+
+        # UNOB with explicit encoding UTF-8 takes precedence over syntax repertoire (partners sending UTF-8 under UNOB)
+        EdifactOrdersReader utf8_reader({"encoding": "UTF-8"});
+        list<hash<EdiOrder>> unob_utf8 = utf8_reader.readBinary(binary(replace(unob_ok, "Acme Retail", "Müller")));
+        assertEq("Müller", unob_utf8[0].buyer.name);
+
+        # UNOB: non-ASCII byte rejected
+        binary unob_bad = binary(unob_ok);
+        binary latin1_name = binary("M") + <fc> + binary("ller");
+        string unob_tmpl = makeOrderInterchange((
+            (
+                "BGM+220+PO-UNOB-2+9",
+                "NAD+BY+5412345000013::9++PLACEHOLDER",
+                "LIN+1++4000862141404:SRV",
+                "QTY+21:5:PCE",
+            ),
+        ), NOTHING, "UNOB:3");
+        int pos = unob_tmpl.find("PLACEHOLDER");
+        binary unob_latin1 = binary(unob_tmpl.substr(0, pos)) + latin1_name + binary(unob_tmpl.substr(pos + 11));
+        assertThrows("EDIFACT-ENVELOPE-ERROR", sub () {
+            reader.readBinary(unob_latin1);
+        });
+
+        # UNOC: ISO-8859-1 raw wire bytes (0xFC = ü) decode cleanly without mojibake
+        string unoc_tmpl = makeOrderInterchange((
+            (
+                "BGM+220+PO-UNOC-1+9",
+                "NAD+BY+5412345000013::9++PLACEHOLDER",
+                "LIN+1++4000862141404:SRV",
+                "QTY+21:5:PCE",
+            ),
+        ), NOTHING, "UNOC:3");
+        pos = unoc_tmpl.find("PLACEHOLDER");
+        binary unoc_latin1 = binary(unoc_tmpl.substr(0, pos)) + latin1_name + binary(unoc_tmpl.substr(pos + 11));
+        list<hash<EdiOrder>> r_c = reader.readBinary(unoc_latin1);
+        assertEq("Müller", convert_encoding(r_c[0].buyer.name, "UTF-8"));
+
+        # UNOC: UTF-8 string with non-Latin-1 char (€) rejected
+        string unoc_euro = makeOrderInterchange((
+            (
+                "BGM+220+PO-UNOC-2+9",
+                "NAD+BY+5412345000013::9++Euro € Corp",
+                "LIN+1++4000862141404:SRV",
+                "QTY+21:5:PCE",
+            ),
+        ), NOTHING, "UNOC:3");
+        assertThrows("EDIFACT-ENVELOPE-ERROR", sub () {
+            reader.readString(unoc_euro);
+        });
+
+        # Unsupported syntax identifiers UNOD and UNOY refused by name
+        assertThrows("EDIFACT-PROFILE-ERROR", sub () {
+            reader.readString(makeOrderInterchange((minimalOrderBody(),), NOTHING, "UNOD:3"));
+        });
+        assertThrows("EDIFACT-PROFILE-ERROR", sub () {
+            reader.readString(makeOrderInterchange((minimalOrderBody(),), NOTHING, "UNOY:3"));
+        });
+        # Syntax version 4 refused
+        assertThrows("EDIFACT-PROFILE-ERROR", sub () {
+            reader.readString(makeOrderInterchange((minimalOrderBody(),), NOTHING, "UNOC:4"));
+        });
+    }
+
+    testAbsentQtyUnit() {
+        list<string> body = (
+            "BGM+220+PO-NO-UNIT+9",
+            "NAD+BY+5412345000013::9",
+            "LIN+1++4000862141404:SRV",
+            "QTY+21:15",
+            "LIN+2++4000862141411:SRV",
+            "QTY+21:8:ZZZ",
+        );
+        EdifactOrdersReader reader();
+        list<hash<EdiOrder>> orders = reader.readString(makeOrderInterchange((body,)));
+        assertEq(EdiUnitOfMeasure::Piece, orders[0].lines[0].unit_of_measure);
+        assertEq(NOTHING, orders[0].lines[0].raw_unit_of_measure);
+        assertEq(EdiUnitOfMeasure::Other, orders[0].lines[1].unit_of_measure);
+        assertEq("ZZZ", orders[0].lines[1].raw_unit_of_measure);
+    }
+
+    testTestIndicator() {
+        # UNB element 11 (DE 0035) = 1: 6 empty elements after control ref (indices 5..9), then "1" at index 10
+        string edi = makeOrderInterchange((minimalOrderBody(),), NOTHING, "UNOC:3", "IC-TEST", "++++++1");
+
+        # Refused by default
+        assertThrows("EDIFACT-ENVELOPE-ERROR", "accept_test", sub () {
+            EdifactOrdersReader reader();
+            reader.readString(edi);
+        });
+
+        # Accepted with accept_test: True
+        EdifactOrdersReader reader({"accept_test": True});
+        list<hash<EdiOrder>> orders = reader.readString(edi);
+        assertEq(1, orders.size());
+        assertTrue(orders[0].interchange.test_indicator);
+    }
+
+    testDateTimezones() {
+        string edi = makeOrderInterchange((
+            (
+                "BGM+220+PO-TZ-1+9",
+                "DTM+137:20260715:102",
+                "DTM+2:202607201430:203",
+                "NAD+BY+5412345000013::9",
+                "LIN+1++4000862141404:SRV",
+                "QTY+21:1:PCE",
+            ),
+        ));
+
+        foreach string tz_name in (("UTC", "America/New_York", "Asia/Tokyo")) {
+            EdifactOrdersReader reader({"timezone": tz_name});
+            list<hash<EdiOrder>> orders = reader.readString(edi);
+            # Date-only 102 must keep exact calendar date in configured timezone
+            assertEq("2026-07-15", orders[0].order_date.format("YYYY-MM-DD"));
+            assertEq("00:00:00", orders[0].order_date.format("HH:mm:SS"));
+            assertEq("2026-07-20 14:30", orders[0].requested_delivery_date.format("YYYY-MM-DD HH:mm"));
+        }
+    }
+
+    testPartnerProfile() {
+        # Custom party qualifier OB for buyer, custom item qualifier IN for supplier_sku,
+        # mixed units with CNT+1 disabled via check_quantity_sum: False
+        list<string> body = (
+            "BGM+220+PO-PROF-1+9",
+            "DTM+137:20260501:102",
+            "NAD+OB+5412345000013::9++Custom Buyer",
+            "LIN+1++4000862141404:SRV",
+            "PIA+1+SKU-99:IN",
+            "QTY+21:2:CS",
+            "PRI+AAB:100.00::::CS",
+            "PRI+AAA:90.00",
+            "LIN+2++4000862141411:SRV",
+            "QTY+21:5:PCE",
+            "UNS+S",
+            "CNT+2:2",
+            "CNT+1:999",
+        );
+        string edi = makeOrderInterchange((body,));
+
+        # Fails with check_quantity_sum True (default)
+        assertThrows("EDIFACT-ORDERS-ERROR", "CNT\\+1", sub () {
+            EdifactOrdersReader reader({
+                "partner_profile": {
+                    "party_qualifiers": {"buyer": "OB"},
+                },
+            });
+            reader.readString(edi);
+        });
+
+        # Succeeds when check_quantity_sum is False; CNT+2 is still enforced!
+        EdifactOrdersReader reader({
+            "partner_profile": {
+                "party_qualifiers": {"buyer": "OB"},
+                "item_id_qualifiers": {"supplier_sku": "IN"},
+                "price_qualifier": "AAA",
+                "check_quantity_sum": False,
+            },
+        });
+        list<hash<EdiOrder>> orders = reader.readString(edi);
+        assertEq("Custom Buyer", orders[0].buyer.name);
+        assertEq("SKU-99", orders[0].lines[0].supplier_sku);
+        assertEq(90.00n, orders[0].lines[0].unit_price);
+        assertEq(EdiPriceBasis::Net, orders[0].lines[0].price_basis);
+        assertEq(NOTHING, orders[0].lines[0].price_unit);
+
+        # Even with check_quantity_sum: False, wrong CNT+2 is STILL refused
+        string bad_cnt2 = replace(edi, "CNT+2:2", "CNT+2:3");
+        assertThrows("EDIFACT-ORDERS-ERROR", "CNT\\+2", sub () {
+            reader.readString(bad_cnt2);
+        });
+
+        # party_id_qualifier fallback when wire NAD C082/3055 is absent vs wire precedence
+        string no_pqual = makeOrderInterchange((
+            ("BGM+220+PO-PQ+9", "NAD+BY+5412345000013", "NAD+SU+5412345000020::92", "LIN+1", "QTY+21:1"),
+        ));
+        EdifactOrdersReader pq_reader({"partner_profile": {"party_id_qualifier": "9"}});
+        list<hash<EdiOrder>> pq_orders = pq_reader.readString(no_pqual);
+        assertEq("9", pq_orders[0].buyer.id_qualifier);
+        assertEq("92", pq_orders[0].supplier.id_qualifier);
+
+        # Invalid partner_profile qualifier code is refused without echoing raw value
+        assertThrows("EDIFACT-ORDERS-ERROR", "invalid qualifier", sub () {
+            new EdifactOrdersReader({"partner_profile": {"party_qualifiers": {"buyer": "BAD-VAL-999"}}});
+        });
+    }
+
+    testDataProviderActions() {
+        # Verify action catalog registration
+        *hash<DataProviderActionInfo> act_file = DataProviderActionCatalog::getAppAction(
+            EdifactUtil::AppName, "read-orders");
+        *hash<DataProviderActionInfo> act_data = DataProviderActionCatalog::getAppAction(
+            EdifactUtil::AppName, "read-orders-data");
+        assertNeq(NOTHING, act_file);
+        assertNeq(NOTHING, act_data);
+        assertEq(DPAT_FIND, act_file.action_code);
+        assertEq(DPAT_FIND, act_data.action_code);
+
+        string edi = makeOrderInterchange((minimalOrderBody("PO-DP-1"),));
+        string fpath = tmp.path + "/orders.edi";
+        File f();
+        f.open2(fpath, O_CREAT | O_TRUNC | O_WRONLY);
+        f.write(edi);
+        f.close();
+
+        # read-orders via path
+        EdifactOrdersReadDataProvider dp_file({"path": fpath});
+        assertTrue(dp_file.getRecordType().hasKey("order_number"));
+        assertTrue(dp_file.getRecordType().hasKey("lines"));
+        list<hash<auto>> recs = map $1, dp_file.searchRecords();
+        assertEq(1, recs.size());
+        assertEq("PO-DP-1", recs[0].order_number);
+
+        # read-orders via data:// URI
+        string data_uri = "data://" + edi;
+        EdifactOrdersReadDataProvider dp_uri({"path": data_uri});
+        recs = map $1, dp_uri.searchRecords();
+        assertEq(1, recs.size());
+        assertEq("PO-DP-1", recs[0].order_number);
+
+        # read-orders-data via inline string
+        EdifactOrdersReadDataProvider dp_str({"data": edi});
+        recs = map $1, dp_str.searchRecords();
+        assertEq(1, recs.size());
+        assertEq("PO-DP-1", recs[0].order_number);
+
+        # read-orders-data via inline binary
+        EdifactOrdersReadDataProvider dp_bin({"data": binary(edi)});
+        recs = map $1, dp_bin.searchRecords();
+        assertEq(1, recs.size());
+        assertEq("PO-DP-1", recs[0].order_number);
+
+        # stream supports one search, second raises EDIFACT-READ-ERROR
+        EdifactOrdersReadDataProvider dp_stream({"stream": new BinaryInputStream(binary(edi))});
+        recs = map $1, dp_stream.searchRecords();
+        assertEq(1, recs.size());
+        assertThrows("EDIFACT-READ-ERROR", sub () {
+            dp_stream.searchRecords();
+        });
+    }
+
+    testProfileAndEnvelopeRefusals() {
+        EdifactOrdersReader reader();
+
+        # X12 refused by name
+        assertThrows("EDIFACT-PROFILE-ERROR", "X12", sub () {
+            reader.readString("ISA*00*          *00*          *ZZ*SENDER         *ZZ*RECEIVER       ~");
+        });
+        # TRADACOMS refused by name
+        assertThrows("EDIFACT-PROFILE-ERROR", "TRADACOMS", sub () {
+            reader.readString("STX=ANA:1+5013546025065:ACME+5013546025072:SUPP+260501:093000+1'");
+        });
+        # D.96A refused
+        string d96a = replace(makeOrderInterchange((minimalOrderBody(),)), "ORDERS:D:01B:UN:EAN010", "ORDERS:D:96A:UN");
+        assertThrows("EDIFACT-PROFILE-ERROR", sub () {
+            reader.readString(d96a);
+        });
+        # Generic D.01B without EAN010 refused
+        string generic = replace(makeOrderInterchange((minimalOrderBody(),)),
+            "ORDERS:D:01B:UN:EAN010", "ORDERS:D:01B:UN");
+        assertThrows("EDIFACT-PROFILE-ERROR", sub () {
+            reader.readString(generic);
+        });
+        # Non-ORDERS message (INVOIC) refused
+        string invoic = replace(makeOrderInterchange((minimalOrderBody(),)),
+            "ORDERS:D:01B:UN:EAN010", "INVOIC:D:01B:UN:EAN010");
+        assertThrows("EDIFACT-PROFILE-ERROR", sub () {
+            reader.readString(invoic);
+        });
+
+        # UNG/UNE functional group refused
+        string ung = "UNB+UNOC:3+A+B+260501:0930+1'UNG+ORDERS+A+B+260501:0930+1+UN+D:01B'UNE+0+1'UNZ+1+1'";
+        assertThrows("EDIFACT-ENVELOPE-ERROR", "UNG/UNE", sub () {
+            reader.readString(ung);
+        });
+
+        # Missing UNZ
+        string base = makeOrderInterchange((minimalOrderBody(),));
+        assertThrows("EDIFACT-ENVELOPE-ERROR", sub () {
+            reader.readString(replace(base, "UNZ+1+IC0001'", ""));
+        });
+        # Trailing data after UNZ
+        assertThrows("EDIFACT-ENVELOPE-ERROR", sub () {
+            reader.readString(base + "BGM+220+EXTRA'");
+        });
+        # Duplicate UNB after UNZ
+        assertThrows("EDIFACT-ENVELOPE-ERROR", sub () {
+            reader.readString(base + base);
+        });
+        # Wrong UNZ count
+        assertThrows("EDIFACT-ENVELOPE-ERROR", sub () {
+            reader.readString(replace(base, "UNZ+1+IC0001'", "UNZ+2+IC0001'"));
+        });
+        # Wrong UNZ ref
+        assertThrows("EDIFACT-ENVELOPE-ERROR", sub () {
+            reader.readString(replace(base, "UNZ+1+IC0001'", "UNZ+1+WRONG'"));
+        });
+        # Wrong UNT count
+        assertThrows("EDIFACT-ENVELOPE-ERROR", sub () {
+            reader.readString(replace(base, "UNT+11+M1'", "UNT+99+M1'"));
+        });
+        # Wrong UNT ref
+        assertThrows("EDIFACT-ENVELOPE-ERROR", sub () {
+            reader.readString(replace(base, "UNT+11+M1'", "UNT+11+M9'"));
+        });
+        # Duplicate UNH ref
+        string two = makeOrderInterchange((minimalOrderBody("PO-1"), minimalOrderBody("PO-2")));
+        assertThrows("EDIFACT-ENVELOPE-ERROR", "duplicate message reference", sub () {
+            reader.readString(replace(replace(two, "UNH+M2+", "UNH+M1+"), "UNT+11+M2'", "UNT+11+M1'"));
+        });
+    }
+
+    testBusinessValidationAndAtomicity() {
+        EdifactOrdersReader reader();
+
+        # Corrupt 2nd message yields ZERO records (even through DataProvider iterator!)
+        list<string> good_body = minimalOrderBody("PO-GOOD-1");
+        list<string> bad_body = (
+            "BGM+220+PO-BAD-2+9",
+            "NAD+BY+5412345000013::9",
+            "LIN+1++4000862141404:SRV",
+            "QTY+21:0:PCE",
+        );
+        string two_bad = makeOrderInterchange((good_body, bad_body));
+        EdifactOrdersReadDataProvider dp({"data": two_bad});
+        int yielded = 0;
+        bool threw = False;
+        try {
+            AbstractDataProviderRecordIterator it = dp.searchRecords();
+            while (it.next()) {
+                ++yielded;
+            }
+        } catch (hash<ExceptionInfo> ex) {
+            threw = (ex.err == "EDIFACT-ORDERS-ERROR");
+        }
+        assertTrue(threw);
+        assertEq(0, yielded);
+
+        # Missing BGM order number
+        assertThrows("EDIFACT-ORDERS-ERROR", sub () {
+            reader.readString(makeOrderInterchange((("BGM+220++9", "NAD+BY+5412345000013::9", "LIN+1", "QTY+21:1"),)));
+        });
+        # Missing NAD+BY
+        assertThrows("EDIFACT-ORDERS-ERROR", sub () {
+            reader.readString(makeOrderInterchange((("BGM+220+PO-1+9", "LIN+1", "QTY+21:1"),)));
+        });
+        # 0 lines
+        assertThrows("EDIFACT-ORDERS-ERROR", sub () {
+            reader.readString(makeOrderInterchange((("BGM+220+PO-1+9", "NAD+BY+5412345000013::9"),)));
+        });
+        # Duplicate line_number
+        assertThrows("EDIFACT-ORDERS-ERROR", sub () {
+            reader.readString(makeOrderInterchange((
+                ("BGM+220+PO-1+9", "NAD+BY+5412345000013::9", "LIN+1", "QTY+21:1", "LIN+1", "QTY+21:2"),
+            )));
+        });
+        # QTY before LIN
+        assertThrows("EDIFACT-ORDERS-ERROR", sub () {
+            reader.readString(makeOrderInterchange((
+                ("BGM+220+PO-1+9", "NAD+BY+5412345000013::9", "QTY+21:1", "LIN+1", "QTY+21:1"),
+            )));
+        });
+        # PRI before LIN
+        assertThrows("EDIFACT-ORDERS-ERROR", sub () {
+            reader.readString(makeOrderInterchange((
+                ("BGM+220+PO-1+9", "NAD+BY+5412345000013::9", "PRI+AAA:5.00", "LIN+1", "QTY+21:1"),
+            )));
+        });
+        # Negative price
+        assertThrows("EDIFACT-ORDERS-ERROR", sub () {
+            reader.readString(makeOrderInterchange((
+                ("BGM+220+PO-1+9", "NAD+BY+5412345000013::9", "LIN+1", "QTY+21:1", "PRI+AAA:-1.00"),
+            )));
+        });
+        # Invalid calendar date (Feb 30)
+        assertThrows("EDIFACT-ORDERS-ERROR", sub () {
+            reader.readString(makeOrderInterchange((
+                ("BGM+220+PO-1+9", "DTM+137:20260230:102", "NAD+BY+5412345000013::9", "LIN+1", "QTY+21:1"),
+            )));
+        });
+        # Wrong decimal separator ',' when active is '.' (even standing alone)
+        assertThrows("EDIFACT-ORDERS-ERROR", sub () {
+            reader.readString(makeOrderInterchange((
+                ("BGM+220+PO-1+9", "NAD+BY+5412345000013::9", "LIN+1", "QTY+21:1,5"),
+            )));
+        });
+        # CNT+2 with no value must be rejected
+        assertThrows("EDIFACT-ORDERS-ERROR", "control_line_count", sub () {
+            reader.readString(makeOrderInterchange((
+                ("BGM+220+PO-1+9", "NAD+BY+5412345000013::9", "LIN+1", "QTY+21:1", "UNS+S", "CNT+2"),
+            )));
+        });
+        assertThrows("EDIFACT-ORDERS-ERROR", "control_line_count", sub () {
+            reader.readString(makeOrderInterchange((
+                ("BGM+220+PO-1+9", "NAD+BY+5412345000013::9", "LIN+1", "QTY+21:1", "UNS+S", "CNT+2:"),
+            )));
+        });
+        # Duplicate/conflicting CNT+2 (e.g. CNT+2:9 followed by CNT+2:1) rejected, incl. as 2nd message -> 0 records
+        list<string> dup_cnt2_body = (
+            "BGM+220+PO-DUP-CNT2+9",
+            "NAD+BY+5412345000013::9",
+            "LIN+1++4000862141404:SRV",
+            "QTY+21:1:PCE",
+            "UNS+S",
+            "CNT+2:9",
+            "CNT+2:1",
+        );
+        EdifactOrdersReadDataProvider dp_dup_cnt2({"data": makeOrderInterchange((good_body, dup_cnt2_body))});
+        yielded = 0;
+        threw = False;
+        try {
+            AbstractDataProviderRecordIterator it = dp_dup_cnt2.searchRecords();
+            while (it.next()) {
+                ++yielded;
+            }
+        } catch (hash<ExceptionInfo> ex) {
+            threw = (ex.err == "EDIFACT-ORDERS-ERROR");
+        }
+        assertTrue(threw);
+        assertEq(0, yielded);
+        # Duplicate/conflicting CNT+1 (CNT+1:99 followed by CNT+1:1) rejected
+        assertThrows("EDIFACT-ORDERS-ERROR", "control_quantity_sum", sub () {
+            reader.readString(makeOrderInterchange((
+                ("BGM+220+PO-DUP-CNT1+9", "NAD+BY+5412345000013::9", "LIN+1", "QTY+21:1", "UNS+S",
+                    "CNT+1:99", "CNT+1:1"),
+            )));
+        });
+        # Duplicate CNT+2 with the SAME matching value is allowed
+        list<hash<EdiOrder>> same_cnt2 = reader.readString(makeOrderInterchange((
+            ("BGM+220+PO-SAME-CNT2+9", "NAD+BY+5412345000013::9", "LIN+1", "QTY+21:1", "UNS+S",
+                "CNT+2:1", "CNT+2:1", "CNT+7:999"),
+        )));
+        assertEq(1, same_cnt2.size());
+
+        # CNT+1 with no value rejected
+        assertThrows("EDIFACT-ORDERS-ERROR", "control_quantity_sum", sub () {
+            reader.readString(makeOrderInterchange((
+                ("BGM+220+PO-EMPTY-CNT1+9", "NAD+BY+5412345000013::9", "LIN+1", "QTY+21:1", "UNS+S", "CNT+1"),
+            )));
+        });
+    }
+
+    testLimitsAndHardCaps() {
+        string edi = makeOrderInterchange((minimalOrderBody(),));
+
+        # max_input_bytes (inline and data:// URI)
+        assertThrows("EDIFACT-LIMIT-ERROR", "max_input_bytes", sub () {
+            EdifactOrdersReader reader({"limits": {"max_input_bytes": 50}});
+            reader.readString(edi);
+        });
+        assertThrows("EDIFACT-LIMIT-ERROR", "max_input_bytes", sub () {
+            string uri = "data://" + edi;
+            EdifactOrdersReadDataProvider dp({"path": uri, "limits": {"max_input_bytes": 50}});
+            dp.searchRecords();
+        });
+
+        # max_segment_bytes
+        assertThrows("EDIFACT-LIMIT-ERROR", "max_segment_bytes", sub () {
+            EdifactOrdersReader reader({"limits": {"max_segment_bytes": 20}});
+            reader.readString(edi);
+        });
+
+        # max_segments
+        assertThrows("EDIFACT-LIMIT-ERROR", "max_segments", sub () {
+            EdifactOrdersReader reader({"limits": {"max_segments": 5}});
+            reader.readString(edi);
+        });
+
+        # max_messages
+        string two = makeOrderInterchange((minimalOrderBody("PO-1"), minimalOrderBody("PO-2")));
+        assertThrows("EDIFACT-LIMIT-ERROR", "max_messages", sub () {
+            EdifactOrdersReader reader({"limits": {"max_messages": 1}});
+            reader.readString(two);
+        });
+
+        # max_lines_per_message
+        string two_lines = makeOrderInterchange((
+            ("BGM+220+PO-1+9", "NAD+BY+5412345000013::9", "LIN+1", "QTY+21:1", "LIN+2", "QTY+21:2"),
+        ));
+        assertThrows("EDIFACT-LIMIT-ERROR", "max_lines_per_message", sub () {
+            EdifactOrdersReader reader({"limits": {"max_lines_per_message": 1}});
+            reader.readString(two_lines);
+        });
+
+        # max_decoded_elements counts empty repeats (+++++ / :::::)
+        string empty_repeats = makeOrderInterchange((
+            ("BGM+220+PO-1+9", "NAD+BY+5412345000013::9", "FTX+ZZZ+++::::::::::", "LIN+1", "QTY+21:1"),
+        ));
+        assertThrows("EDIFACT-LIMIT-ERROR", "max_decoded_elements", sub () {
+            EdifactOrdersReader reader({"limits": {"max_decoded_elements": 20}});
+            reader.readString(empty_repeats);
+        });
+
+        # Recording stream verifies read() never requests more than min(chunk_size, MaxChunkSize, remaining + 1)
+        RecordingChunkInputStream rec_stream(binary(edi));
+        assertThrows("EDIFACT-LIMIT-ERROR", "max_input_bytes", sub () {
+            EdifactOrdersReader reader({"chunk_size": 10000000, "limits": {"max_input_bytes": 50}});
+            reader.readStream(rec_stream);
+        });
+        assertTrue(rec_stream.read_limits.size() >= 1);
+        foreach int req_lim in (rec_stream.read_limits) {
+            assertTrue(req_lim <= 51, sprintf("stream read limit %d exceeded remaining + 1 (51)", req_lim));
+        }
+
+        # Large-budget recording stream verifies MaxChunkSize (65536) ceiling even when chunk_size is huge
+        RecordingChunkInputStream big_stream(binary(edi));
+        EdifactOrdersReader big_reader({"chunk_size": 10000000});
+        assertEq(1, big_reader.readStream(big_stream).size());
+        assertTrue(big_stream.read_limits.size() >= 1);
+        foreach int req_lim in (big_stream.read_limits) {
+            assertTrue(req_lim <= EdifactEnvelopeValidator::MaxChunkSize,
+                sprintf("stream read limit %d exceeded MaxChunkSize (%d)", req_lim,
+                    EdifactEnvelopeValidator::MaxChunkSize));
+        }
+
+        # Decoded-text size limit enforced per segment BEFORE keeping (ISO-8859-1 0xFC -> 2-byte UTF-8)
+        binary latin1_hdr = binary("UNB+UNOC:3+5412345000013:14+5412345000020:14+260501:0930+IC0001'"
+            + "UNH+1+ORDERS:D:01B:UN:EAN010'BGM+220+PO-1+9'NAD+BY+5412345000013::9'FTX+ZZZ+++");
+        binary latin1_u = binary();
+        for (int i = 0; i < 110; ++i) {
+            latin1_u += <fc>;
+        }
+        binary latin1_tail = binary("'LIN+1'QTY+21:1'UNT+7+1'UNZ+1+IC0001'");
+        binary latin1_seg_over = latin1_hdr + latin1_u + latin1_tail;
+        assertThrows("EDIFACT-LIMIT-ERROR", "segment 5.*max_segment_bytes", sub () {
+            EdifactOrdersReader reader({"limits": {"max_segment_bytes": 120}});
+            reader.readBinary(latin1_seg_over);
+        });
+
+        # Decoded-text size limit enforced on explicit encoding + encoding_errors expansion (UTF-8 latin1)
+        binary latin1_80 = binary();
+        for (int i = 0; i < 110; ++i) {
+            latin1_80 += <80>;
+        }
+        binary utf8_latin1_over = latin1_hdr + latin1_80 + latin1_tail;
+        assertThrows("EDIFACT-LIMIT-ERROR", "segment 5.*max_segment_bytes", sub () {
+            EdifactOrdersReader reader({
+                "encoding": "UTF-8",
+                "encoding_errors": "latin1",
+                "limits": {"max_segment_bytes": 120},
+            });
+            reader.readBinary(utf8_latin1_over);
+        });
+
+        # Decoded-text size limit enforced across interchange (max_input_bytes on decoded UTF-8 bytes)
+        binary latin1_60 = binary();
+        for (int i = 0; i < 60; ++i) {
+            latin1_60 += <fc>;
+        }
+        binary latin1_ic_over = binary("UNB+UNOC:3+S+R+260501:0930+1'UNH+1+ORDERS:D:01B:UN:EAN010'"
+            + "BGM+220+P+9'NAD+BY+B::9'FTX+ZZZ+++") + latin1_60
+            + binary("'FTX+ZZZ+++") + latin1_60
+            + binary("'LIN+1'QTY+21:1'UNT+8+1'UNZ+1+1'");
+        # Raw bytes ~275, decoded UTF-8 bytes ~395 (> 320)
+        assertTrue(latin1_ic_over.size() < 320);
+        assertThrows("EDIFACT-LIMIT-ERROR", "max_input_bytes", sub () {
+            EdifactOrdersReader reader({"limits": {"max_input_bytes": 320, "max_segment_bytes": 250}});
+            reader.readBinary(latin1_ic_over);
+        });
+
+        # KeptData counts decoded UTF-8 byte sizes on both readStream() and readBinary()
+        binary latin1_small = binary("UNB+UNOC:3+S+R+260501:0930+1'UNH+1+ORDERS:D:01B:UN:EAN010'"
+            + "BGM+220+P+9'NAD+BY+B::9'FTX+ZZZ+++") + latin1_60
+            + binary("'LIN+1'QTY+21:1'UNT+7+1'UNZ+1+1'");
+        MockKeptData kept_counter();
+        EdifactOrdersReader kept_reader();
+        list<hash<EdiOrder>> kept_orders = kept_reader.readStream(new BinaryInputStream(latin1_small), kept_counter);
+        assertEq(1, kept_orders.size());
+        # 60 bytes of 0xFC decode to 120 UTF-8 bytes (+60 over raw segments)
+        assertTrue(kept_counter.total > latin1_small.size(),
+            sprintf("KeptData (%d) should reflect decoded UTF-8 bytes (> raw %d)",
+                kept_counter.total, latin1_small.size()));
+        MockKeptData kept_bin();
+        assertEq(1, kept_reader.readBinary(latin1_small, kept_bin).size());
+        assertEq(kept_counter.total, kept_bin.total);
+
+        # max_lines_per_message is enforced during streaming scan on LIN (names segment and LIN)
+        assertThrows("EDIFACT-LIMIT-ERROR", "segment .*\\(LIN\\).*max_lines_per_message", sub () {
+            EdifactOrdersReader reader({"limits": {"max_lines_per_message": 1}});
+            reader.readString(two_lines);
+        });
+
+        # Limit errors and EOF errors name segment/tag or byte position
+        assertThrows("EDIFACT-LIMIT-ERROR", "segment 5 \\(FTX\\).*max_decoded_elements", sub () {
+            EdifactOrdersReader reader({"limits": {"max_decoded_elements": 25}});
+            reader.readString(empty_repeats);
+        });
+        assertThrows("EDIFACT-LIMIT-ERROR", "segment .*\\(UNH\\).*max_messages", sub () {
+            EdifactOrdersReader reader({"limits": {"max_messages": 1}});
+            reader.readString(two);
+        });
+        assertThrows("EDIFACT-ENVELOPE-ERROR", "byte", sub () {
+            EdifactOrdersReader reader();
+            reader.readString("UNB+UNOC:3+S+R+260501:0930+1'UNH+1+ORDERS:D:01B:UN:EAN010'BGM+220+P+9");
+        });
+
+        # Escaped trailing space before segment terminator ("hi? '") is preserved, never stripped before unescaping
+        string escaped_space = makeOrderInterchange((
+            ("BGM+220+PO-SPC+9", "NAD+BY+5412345000013::9", "FTX+AAA+++hi? ", "LIN+1", "QTY+21:1"),
+        ));
+        EdifactOrdersReader spc_reader();
+        list<hash<EdiOrder>> spc_orders = spc_reader.readString(escaped_space);
+        assertEq(("hi ",), spc_orders[0].notes);
+
+        # Large UTF-8 segment and many IMD segments parse cleanly in linear time
+        string big_utf8_note = "ü" + strmul("A", 8192);
+        list<string> imd_body = ("BGM+220+PO-LIN+9", "NAD+BY+5412345000013::9",
+            "FTX+ZZZ+++" + big_utf8_note, "LIN+1", "QTY+21:1");
+        for (int i = 0; i < 200; ++i) {
+            push imd_body, sprintf("IMD+F++:::P%d", i);
+        }
+        list<hash<EdiOrder>> lin_orders = spc_reader.readString(makeOrderInterchange((imd_body,)));
+        assertEq(big_utf8_note, lin_orders[0].notes[0]);
+        assertTrue(lin_orders[0].lines[0].description.find("P0") == 0);
+        assertTrue(lin_orders[0].lines[0].description.find("P199") > 0);
+
+        # 0, negative, and hard_cap + 1 rejected for ALL six limits (values only, no large file)
+        hash<string, int> hard_caps = {
+            "max_input_bytes": HardMaxInputBytes,
+            "max_segment_bytes": HardMaxSegmentBytes,
+            "max_segments": HardMaxSegments,
+            "max_messages": HardMaxMessages,
+            "max_lines_per_message": HardMaxLinesPerMessage,
+            "max_decoded_elements": HardMaxDecodedElements,
+        };
+        foreach hash<auto> i in (hard_caps.pairIterator()) {
+            assertThrows("EDIFACT-LIMIT-ERROR", "positive", sub () {
+                new EdifactOrdersReader({"limits": {i.key: 0}});
+            });
+            assertThrows("EDIFACT-LIMIT-ERROR", "positive", sub () {
+                new EdifactOrdersReader({"limits": {i.key: -1}});
+            });
+            assertThrows("EDIFACT-LIMIT-ERROR", "hard cap", sub () {
+                new EdifactOrdersReader({"limits": {i.key: i.value + 1}});
+            });
+        }
+    }
+
+    testErrorPrivacy() {
+        EdifactOrdersReader reader();
+        string secret = "SECRET-SENTINEL-999";
+        list<string> bad_cases = (
+            # Bad quantity with sentinel
+            makeOrderInterchange((("BGM+220+PO-1+9", "NAD+BY+5412345000013::9", "LIN+1",
+                "QTY+21:" + secret),)),
+            # Bad date with sentinel
+            makeOrderInterchange((("BGM+220+PO-1+9", "DTM+137:" + secret + ":102", "NAD+BY+5412345000013::9",
+                "LIN+1", "QTY+21:1"),)),
+            # Bad UNZ ref with sentinel
+            replace(makeOrderInterchange((minimalOrderBody(),)), "UNZ+1+IC0001'", "UNZ+1:" + secret + "'"),
+            # Bad syntax id with sentinel
+            makeOrderInterchange((minimalOrderBody(),), NOTHING, secret + ":3"),
+            # Bad profile association code with sentinel
+            replace(makeOrderInterchange((minimalOrderBody(),)), "EAN010", secret),
+        );
+
+        foreach string payload in (bad_cases) {
+            bool threw = False;
+            try {
+                reader.readString(payload);
+            } catch (hash<ExceptionInfo> ex) {
+                threw = True;
+                assertEq(-1, ex.desc.find(secret), sprintf("error leaked raw value: %s", ex.desc));
+            }
+            assertTrue(threw);
+        }
+    }
+
+    testCancellation() {
+        # Build a 2,500-segment interchange so the 1,000-segment cancellation check triggers
+        list<string> body = ("BGM+220+PO-CANCEL+9", "NAD+BY+5412345000013::9");
+        for (int i = 1; i <= 1250; ++i) {
+            push body, sprintf("LIN+%d++4000862141404:SRV", i);
+            push body, "QTY+21:1:PCE";
+        }
+        string big = makeOrderInterchange((body,));
+
+        # Run in a background thread and cancel deterministically once the stream begins reading
+        Counter started(1);
+        Counter resume(1);
+        Counter done(1);
+        *string err_code;
+        int worker_tid = background sub () {
+            on_exit done.dec();
+            try {
+                EdifactOrdersReader reader({"chunk_size": 1024});
+                reader.readStream(new CancelSyncInputStream(binary(big), started, resume));
+            } catch (hash<ExceptionInfo> ex) {
+                err_code = ex.err;
+            }
+        }();
+        started.waitForZero();
+        cancel_thread(worker_tid, "test cancel");
+        resume.dec();
+        done.waitForZero();
+        assertEq("THREAD-CANCELLED", err_code);
+    }
+
+    testPeakRss() {
+        # Measure memory growth on a tiny-field expansion input approaching max_decoded_elements (100,000 elements)
+        list<string> body = ("BGM+220+PO-RSS+9", "NAD+BY+5412345000013::9", "LIN+1", "QTY+21:1:PCE");
+        string many_empty = "FTX+ZZZ+++" + strmul(":", 99); # 100 components per segment
+        for (int i = 0; i < 950; ++i) {
+            push body, many_empty;
+        }
+        string edi = makeOrderInterchange((body,));
+        int before_rss = getRssKb();
+        EdifactOrdersReader reader();
+        list<hash<EdiOrder>> orders = reader.readString(edi);
+        int after_rss = getRssKb();
+        assertEq(1, orders.size());
+        # Ensure RSS delta is bounded (well under 64 MiB for ~100k decoded elements)
+        if (before_rss > 0 && after_rss > 0) {
+            int delta_kb = after_rss - before_rss;
+            assertTrue(delta_kb < 65536, sprintf("RSS delta %d KiB exceeded 64 MiB bound", delta_kb));
+        }
+    }
+
+    private static int getRssKb() {
+        if (!is_readable("/proc/self/status")) {
+            return 0;
+        }
+        string st = File::readTextFile("/proc/self/status");
+        *list<*string> m = (st =~ x/VmRSS:\s+([0-9]+)\s+kB/);
+        return m ? m[0].toInt() : 0;
+    }
+
+    testSchemaValidation() {
+        # Empty/malformed directory must preserve #10420 strict EDIFACT-DIR-ERROR / EDIFACT-EDMD-ERROR
+        string bad_dir = tmp.path + "/empty-edifact-dir";
+        mkdir(bad_dir);
+        assertThrows("EDIFACT-DIR-ERROR", sub () {
+            new EdifactOrdersReader({
+                "schema_release": "D01B",
+                "schema_dir": bad_dir,
+            });
+        });
+        assertThrows("EDIFACT-DIR-ERROR", sub () {
+            new EdifactOrdersReader({
+                "schema_dir": bad_dir,
+            });
+        });
+    }
+}
+
+#! Deterministic synchronization stream for testing thread cancellation during parsing
+class CancelSyncInputStream inherits Qore::InputStream {
+    private {
+        binary data;
+        int pos = 0;
+        Counter started;
+        Counter resume;
+        bool synced = False;
+    }
+
+    constructor(binary data, Counter started, Counter resume) {
+        self.data = data;
+        self.started = started;
+        self.resume = resume;
+    }
+
+    *binary read(int limit) {
+        if (!synced) {
+            synced = True;
+            started.dec();
+            resume.waitForZero();
+        }
+        if (pos >= data.size()) {
+            return NOTHING;
+        }
+        int n = min(limit, data.size() - pos);
+        binary chunk = data.substr(pos, n);
+        pos += n;
+        return chunk;
+    }
+
+    int peek() {
+        return pos < data.size() ? data[pos] : -1;
+    }
+}
+
+#! Recording stream that logs every read(limit) argument to verify bounded streaming reads
+class RecordingChunkInputStream inherits Qore::InputStream {
+    public {
+        list<int> read_limits = ();
+    }
+
+    private {
+        binary data;
+        int pos = 0;
+    }
+
+    constructor(binary data) {
+        self.data = data;
+    }
+
+    *binary read(int limit) {
+        push read_limits, limit;
+        if (pos >= data.size()) {
+            return NOTHING;
+        }
+        int n = min(limit, data.size() - pos);
+        binary chunk = data.substr(pos, n);
+        pos += n;
+        return chunk;
+    }
+
+    int peek() {
+        return pos < data.size() ? data[pos] : -1;
+    }
+}
+
+#! Mock KeptData counter verifying decoded UTF-8 sizes are charged to KeptData
+class MockKeptData {
+    public {
+        int total = 0;
+    }
+
+    add(int n) {
+        total += n;
+    }
+}

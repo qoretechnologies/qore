@@ -1,0 +1,569 @@
+#!/usr/bin/env qore
+# -*- mode: qore; indent-tabs-mode: nil -*-
+# Copyright (C) 2026 Qore Technologies, s.r.o.
+
+%modern
+
+%prepend-module-path "${SCRIPT_DIR}/../../../../qlib"
+%requires QUnit
+%requires FsUtil
+%requires DataProvider
+%requires EdifactUtil
+
+%exec-class EdifactDespatchAdviceWriteTest
+
+#! Comprehensive tests for GS1 EANCOM 2002 S3 (D.01B, EAN007) DESADV writer and DataProvider actions
+class EdifactDespatchAdviceWriteTest inherits QUnit::Test {
+    private {
+        TmpDir tmp();
+    }
+
+    constructor() : QUnit::Test("EdifactDespatchAdviceWriteTest", "1.0", \ARGV) {
+        addTestCase("nested SSCC-18 package hierarchy and exact wire output", \testNestedPackagesAndExactWire());
+        addTestCase("unpackaged lines, batch/expiry, and multi-shipment interchange", \testUnpackagedAndMulti());
+        addTestCase("DataProvider write-despatch-advice and write-despatch-advice-data actions",
+            \testDataProviderActions());
+        addTestCase("package validation: unknown parent/package, self/2/3-cycles, bad SSCC-18",
+            \testPackageValidationAndCycles());
+        addTestCase("atomic 0-byte write on invalid final record and max_output_bytes on both sinks",
+            \testAtomicityAndLimits());
+        addTestCase("charset, GS1 lengths, profile refusal, and error privacy", \testCharsetLengthAndPrivacy());
+        set_return_value(main());
+    }
+
+    private static hash<EdiDespatchAdvice> makeNestedShipment(string ship_num = "DES-2026-001") {
+        return <EdiDespatchAdvice>{
+            "shipment_number": ship_num,
+            "despatch_date": 2026-05-05Z,
+            "estimated_delivery_date": 2026-05-07Z,
+            "order_number": "PO-2026-001",
+            "buyer": <EdiParty>{"id": "5412345000013", "id_qualifier": "9", "name": "Acme Retail"},
+            "supplier": <EdiParty>{"id": "5412345000020", "id_qualifier": "9", "name": "Alpine Foods"},
+            "ship_to": <EdiParty>{"id": "5412345000037", "id_qualifier": "9", "name": "Acme DC"},
+            "carrier": "DHL Freight",
+            "tracking_number": "TRK-998877",
+            "packages": (
+                # Intentionally list child carton BEFORE parent pallet to verify topological ordering!
+                <EdiPackage>{
+                    "package_id": "CARTON-1",
+                    "parent_package_id": "PALLET-1",
+                    "sscc": "354123450000000021",
+                    "package_type": "CT",
+                    "gross_weight": 12.5n,
+                    "weight_unit": EdiUnitOfMeasure::Kilogram,
+                },
+                <EdiPackage>{
+                    "package_id": "PALLET-1",
+                    "sscc": "354123450000000014",
+                    "package_type": "201",
+                    "gross_weight": 250n,
+                    "weight_unit": EdiUnitOfMeasure::Kilogram,
+                },
+            ),
+            "lines": (
+                <EdiDespatchLine>{
+                    "line_number": "1",
+                    "gtin": "4000862141404",
+                    "supplier_sku": "SUP-100",
+                    "quantity_despatched": 24n,
+                    "unit_of_measure": EdiUnitOfMeasure::Piece,
+                    "order_number": "PO-2026-001",
+                    "order_line_number": "1",
+                    "package_id": "CARTON-1",
+                    "batch_number": "LOT-2026A",
+                    "expiry_date": 2027-05-01Z,
+                },
+            ),
+        };
+    }
+
+    testNestedPackagesAndExactWire() {
+        EdifactDespatchAdviceWriter w({
+            "sender_id": "5412345000020",
+            "sender_qualifier": "14",
+            "recipient_id": "5412345000013",
+            "recipient_qualifier": "14",
+            "control_reference": "IC-DES-1",
+            "prepared_at": 2026-05-05T14:20:00Z,
+        });
+        w.addDespatchAdvice(makeNestedShipment());
+        binary wire = w.renderBinary();
+        string text = binary_to_string(wire, "ISO-8859-1");
+
+        # Verify pinned DESADV:D:01B:UN:EAN007, topological CPS+1 (pallet) before CPS+2+1 (carton),
+        # SSCC-18 PCI+33E / GIN+BJ, batch PCI+17 / DTM+36 / GIN+BX, exact UNT segment count
+        string expected = "UNA:+.? '"
+            + "UNB+UNOC:3+5412345000020:14+5412345000013:14+260505:1420+IC-DES-1'"
+            + "UNH+1+DESADV:D:01B:UN:EAN007'"
+            + "BGM+351+DES-2026-001+9'"
+            + "DTM+137:20260505:102'"
+            + "DTM+11:20260505:102'"
+            + "DTM+17:20260507:102'"
+            + "RFF+ON:PO-2026-001'"
+            + "RFF+CN:TRK-998877'"
+            + "NAD+BY+5412345000013::9++Acme Retail'"
+            + "NAD+SU+5412345000020::9++Alpine Foods'"
+            + "NAD+DP+5412345000037::9++Acme DC'"
+            + "TDT+20++++:::DHL Freight'"
+            + "CPS+1'"
+            + "PAC+1++201'"
+            + "MEA+PD+AAE+KGM:250'"
+            + "PCI+33E'"
+            + "GIN+BJ+354123450000000014'"
+            + "CPS+2+1'"
+            + "PAC+1++CT'"
+            + "MEA+PD+AAE+KGM:12.5'"
+            + "PCI+33E'"
+            + "GIN+BJ+354123450000000021'"
+            + "LIN+1++4000862141404:SRV'"
+            + "PIA+1+SUP-100:SA'"
+            + "QTY+12:24:PCE'"
+            + "RFF+ON:PO-2026-001:1'"
+            + "PCI+17'"
+            + "DTM+36:20270501:102'"
+            + "GIN+BX+LOT-2026A'"
+            + "CNT+2:1'"
+            + "UNT+30+1'"
+            + "UNZ+1+IC-DES-1'";
+        assertEq(expected, text);
+
+        # Round-trip validate generated envelope through EdifactEnvelopeValidator
+        EdifactEnvelopeValidator v();
+        hash<EdifactValidatedInterchange> ic = v.validateBinary(wire);
+        assertEq(1, ic.messages.size());
+        assertEq("DESADV", ic.messages[0].message_type);
+        assertEq("EAN007", ic.messages[0].association_code);
+    }
+
+    testUnpackagedAndMulti() {
+        hash<EdiDespatchAdvice> simple = <EdiDespatchAdvice>{
+            "shipment_number": "DES-SIMPLE-1",
+            "despatch_date": 2026-05-05Z,
+            "buyer": <EdiParty>{"id": "5412345000013"},
+            "supplier": <EdiParty>{"id": "5412345000020"},
+            "ship_to": <EdiParty>{"id": "5412345000037"},
+            "lines": (
+                <EdiDespatchLine>{
+                    "line_number": "1",
+                    "gtin": "4000862141404",
+                    "quantity_despatched": 5n,
+                    "unit_of_measure": EdiUnitOfMeasure::Case,
+                },
+            ),
+        };
+        EdifactDespatchAdviceWriter w();
+        w.addDespatchAdvice(simple);
+        w.addDespatchAdvice(makeNestedShipment("DES-MULTI-2"));
+        binary wire = w.renderBinary();
+        EdifactEnvelopeValidator v();
+        hash<EdifactValidatedInterchange> ic = v.validateBinary(wire);
+        assertEq(2, ic.messages.size());
+        assertEq("EAN007", ic.messages[0].association_code);
+        assertEq("EAN007", ic.messages[1].association_code);
+    }
+
+    testDataProviderActions() {
+        *hash<DataProviderActionInfo> act_file = DataProviderActionCatalog::getAppAction(
+            EdifactUtil::AppName, "write-despatch-advice");
+        *hash<DataProviderActionInfo> act_data = DataProviderActionCatalog::getAppAction(
+            EdifactUtil::AppName, "write-despatch-advice-data");
+        assertNeq(NOTHING, act_file);
+        assertNeq(NOTHING, act_data);
+        assertEq(DPAT_CREATE, act_file.action_code);
+        assertEq(DPAT_CREATE, act_data.action_code);
+        assertEq(False, act_data.mutates_state);
+        assertEq(DPAD_CREATE_OUTPUT, act_data.output_data_type);
+
+        # write-despatch-advice-data returns GeneratedDataInfo without writing a file
+        EdifactDespatchAdviceWriteDataProvider dp_data();
+        assertTrue(dp_data.getRecordType().hasKey("shipment_number"));
+        assertTrue(dp_data.getRecordType().hasKey("packages"));
+        dp_data.createRecord(makeNestedShipment("DES-DP-1"));
+        *hash<GeneratedDataInfo> out = dp_data.finishCreate();
+        assertNeq(NOTHING, out);
+        assertEq(1, out.record_count);
+        assertTrue(binary_to_string(out.data, "ISO-8859-1").find("DESADV:D:01B:UN:EAN007") >= 0);
+
+        # write-despatch-advice writes file in finishCreate()
+        string fpath = tmp.path + "/desadv.edi";
+        EdifactDespatchAdviceWriteDataProvider dp_file({"path": fpath});
+        dp_file.createRecord(makeNestedShipment("DES-DP-2"));
+        assertFalse(is_file(fpath));
+        assertNothing(dp_file.finishCreate());
+        assertTrue(is_file(fpath));
+        assertTrue(binary_to_string(File::readBinaryFile(fpath), "ISO-8859-1").find("BGM+351+DES-DP-2+9'") >= 0);
+    }
+
+    testPackageValidationAndCycles() {
+        EdifactDespatchAdviceWriter w();
+
+        # Unknown line.package_id
+        hash<EdiDespatchAdvice> bad_pkg = makeNestedShipment();
+        bad_pkg.lines[0].package_id = "NO-SUCH-PKG";
+        assertThrows("EDIFACT-VALIDATION-ERROR", "unknown package", sub () {
+            w.addDespatchAdvice(bad_pkg);
+        });
+
+        # Unknown parent_package_id
+        hash<EdiDespatchAdvice> bad_parent = makeNestedShipment();
+        bad_parent.packages[0].parent_package_id = "GHOST-PALLET";
+        assertThrows("EDIFACT-VALIDATION-ERROR", "unknown package", sub () {
+            w.addDespatchAdvice(bad_parent);
+        });
+
+        # Self-cycle (A -> A)
+        hash<EdiDespatchAdvice> self_cyc = makeNestedShipment();
+        self_cyc.packages[1].parent_package_id = "PALLET-1";
+        assertThrows("EDIFACT-VALIDATION-ERROR", "cycle", sub () {
+            w.addDespatchAdvice(self_cyc);
+        });
+
+        # 2-cycle (A -> B -> A)
+        hash<EdiDespatchAdvice> two_cyc = makeNestedShipment();
+        two_cyc.packages[1].parent_package_id = "CARTON-1";
+        assertThrows("EDIFACT-VALIDATION-ERROR", "cycle", sub () {
+            w.addDespatchAdvice(two_cyc);
+        });
+
+        # 3-cycle (A -> B -> C -> A)
+        hash<EdiDespatchAdvice> three_cyc = makeNestedShipment();
+        three_cyc.packages = (
+            <EdiPackage>{"package_id": "A", "parent_package_id": "B"},
+            <EdiPackage>{"package_id": "B", "parent_package_id": "C"},
+            <EdiPackage>{"package_id": "C", "parent_package_id": "A"},
+        );
+        three_cyc.lines[0].package_id = "A";
+        assertThrows("EDIFACT-VALIDATION-ERROR", "cycle", sub () {
+            w.addDespatchAdvice(three_cyc);
+        });
+
+        # Invalid SSCC-18 (wrong length AND wrong GS1 Mod-10 check digit)
+        hash<EdiDespatchAdvice> bad_sscc = makeNestedShipment();
+        bad_sscc.packages[0].sscc = "12345";
+        assertThrows("EDIFACT-VALIDATION-ERROR", "18 digits", sub () {
+            w.addDespatchAdvice(bad_sscc);
+        });
+        bad_sscc.packages[0].sscc = "354123450000000018"; # check digit should be 4, not 8
+        assertThrows("EDIFACT-VALIDATION-ERROR", "check digit", sub () {
+            w.addDespatchAdvice(bad_sscc);
+        });
+
+        # Disconnected cycle alongside a valid root must be refused
+        hash<EdiDespatchAdvice> disc_cyc = makeNestedShipment();
+        disc_cyc.packages = (
+            <EdiPackage>{"package_id": "ROOT"},
+            <EdiPackage>{"package_id": "X", "parent_package_id": "Y"},
+            <EdiPackage>{"package_id": "Y", "parent_package_id": "X"},
+        );
+        disc_cyc.lines[0].package_id = "ROOT";
+        assertThrows("EDIFACT-VALIDATION-ERROR", "cycle", sub () {
+            w.addDespatchAdvice(disc_cyc);
+        });
+
+        # Sibling order stability: grandchild of B before A, B sharing ROOT must emit ROOT -> A -> B -> grandchild
+        hash<EdiDespatchAdvice> sib = makeNestedShipment("DES-SIB");
+        sib.packages = (
+            <EdiPackage>{"package_id": "GC-B", "parent_package_id": "B", "package_type": "GC"},
+            <EdiPackage>{"package_id": "A", "parent_package_id": "ROOT", "package_type": "TA"},
+            <EdiPackage>{"package_id": "B", "parent_package_id": "ROOT", "package_type": "TB"},
+            <EdiPackage>{"package_id": "ROOT", "package_type": "TR"},
+        );
+        sib.lines[0].package_id = "GC-B";
+        EdifactDespatchAdviceWriter w_sib();
+        w_sib.addDespatchAdvice(sib);
+        string sib_txt = binary_to_string(w_sib.renderBinary(), "ISO-8859-1");
+        int pos_tr = sib_txt.find("PAC+1++TR'");
+        int pos_ta = sib_txt.find("PAC+1++TA'");
+        int pos_tb = sib_txt.find("PAC+1++TB'");
+        int pos_gc = sib_txt.find("PAC+1++GC'");
+        assertTrue(pos_tr > 0 && pos_tr < pos_ta && pos_ta < pos_tb && pos_tb < pos_gc,
+            sprintf("expected ROOT < A < B < GC-B, got %d < %d < %d < %d", pos_tr, pos_ta, pos_tb, pos_gc));
+
+        # Deep reverse chain (500 packages P500 -> P499 -> ... -> P1) handled iteratively without recursion overflow
+        hash<EdiDespatchAdvice> deep = makeNestedShipment("DES-DEEP");
+        list<hash<EdiPackage>> chain = ();
+        for (int i = 500; i >= 1; --i) {
+            push chain, <EdiPackage>{
+                "package_id": sprintf("P%d", i),
+                "parent_package_id": i > 1 ? sprintf("P%d", i - 1) : NOTHING,
+            };
+        }
+        deep.packages = chain;
+        deep.lines[0].package_id = "P500";
+        EdifactDespatchAdviceWriter w_deep();
+        w_deep.addDespatchAdvice(deep);
+        string deep_txt = binary_to_string(w_deep.renderBinary(), "ISO-8859-1");
+        assertTrue(deep_txt.find("CPS+1'") > 0);
+        assertTrue(deep_txt.find("CPS+500+499'") > 0);
+
+        # Line order_line_number falls back to header order_number (RFF+ON:PO1:7), and refuses orphan without either
+        hash<EdiDespatchAdvice> fb = makeNestedShipment("DES-FB");
+        fb.order_number = "PO1";
+        fb.lines[0].order_number = NOTHING;
+        fb.lines[0].order_line_number = "7";
+        EdifactDespatchAdviceWriter w_fb();
+        w_fb.addDespatchAdvice(fb);
+        assertTrue(binary_to_string(w_fb.renderBinary(), "ISO-8859-1").find("RFF+ON:PO1:7'") > 0);
+
+        hash<EdiDespatchAdvice> orphan = makeNestedShipment("DES-ORPH");
+        orphan.order_number = NOTHING;
+        orphan.lines[0].order_number = NOTHING;
+        orphan.lines[0].order_line_number = "7";
+        assertThrows("EDIFACT-VALIDATION-ERROR", "message 1, line 1, field order_line_number", sub () {
+            w.addDespatchAdvice(orphan);
+        });
+
+        # Package weight_unit without gross_weight is refused (never silently dropped)
+        hash<EdiDespatchAdvice> orphan_wu = makeNestedShipment("DES-WU");
+        orphan_wu.packages[0].gross_weight = NOTHING;
+        orphan_wu.packages[0].weight_unit = EdiUnitOfMeasure::Kilogram;
+        assertThrows("EDIFACT-VALIDATION-ERROR", "weight_unit.*gross_weight", sub () {
+            w.addDespatchAdvice(orphan_wu);
+        });
+
+        # Non-positive quantity_despatched
+        hash<EdiDespatchAdvice> zero_qty = makeNestedShipment();
+        zero_qty.lines[0].quantity_despatched = 0n;
+        assertThrows("EDIFACT-VALIDATION-ERROR", "positive", sub () {
+            w.addDespatchAdvice(zero_qty);
+        });
+    }
+
+    testAtomicityAndLimits() {
+        # Invalid 2nd record writes 0 bytes on path, stream, AND write-despatch-advice-data
+        string fpath = tmp.path + "/des-atomic.edi";
+        EdifactDespatchAdviceWriteDataProvider dp({"path": fpath});
+        dp.createRecord(makeNestedShipment("DES-OK-1"));
+        hash<EdiDespatchAdvice> bad = makeNestedShipment("DES-BAD-2");
+        bad.lines[0].quantity_despatched = -1n;
+        assertThrows("CREATE-RECORD-ERROR", "EDIFACT-VALIDATION-ERROR", sub () {
+            dp.createRecord(bad);
+        });
+        assertFalse(is_file(fpath));
+
+        BinaryOutputStream bos();
+        EdifactDespatchAdviceWriteDataProvider dp_stream({"stream": bos});
+        dp_stream.createRecord(makeNestedShipment("DES-OK-1"));
+        assertThrows("CREATE-RECORD-ERROR", "EDIFACT-VALIDATION-ERROR", sub () {
+            dp_stream.createRecord(bad);
+        });
+        assertEq(0, bos.getData().size());
+
+        EdifactDespatchAdviceWriteDataProvider dp_data_fail();
+        dp_data_fail.createRecord(makeNestedShipment("DES-OK-1"));
+        assertThrows("CREATE-RECORD-ERROR", "EDIFACT-VALIDATION-ERROR", sub () {
+            dp_data_fail.createRecord(bad);
+        });
+
+        # max_output_bytes enforced incrementally on BOTH path (0 bytes) and write-despatch-advice-data
+        string lim_path = tmp.path + "/des-limit.edi";
+        EdifactDespatchAdviceWriteDataProvider dp_lim_file({"path": lim_path, "limits": {"max_output_bytes": 50}});
+        assertThrows("CREATE-RECORD-ERROR", "max_output_bytes", sub () {
+            dp_lim_file.createRecord(makeNestedShipment());
+        });
+        assertFalse(is_file(lim_path));
+
+        EdifactDespatchAdviceWriteDataProvider dp_lim_data({"limits": {"max_output_bytes": 50}});
+        assertThrows("CREATE-RECORD-ERROR", "max_output_bytes", sub () {
+            dp_lim_data.createRecord(makeNestedShipment());
+        });
+
+        # Lowered max_lines_per_message caps package count BEFORE package validation
+        assertThrows("EDIFACT-LIMIT-ERROR", "package count.*max_lines_per_message", sub () {
+            EdifactDespatchAdviceWriter w_pkg_lim({"limits": {"max_lines_per_message": 1}});
+            w_pkg_lim.addDespatchAdvice(makeNestedShipment("DES-PKGLIM")); # 2 packages > 1
+        });
+
+        # keep_limit below max_output_bytes refuses at the record that exceeds it (during createRecord, before finishCreate)
+        EdifactDespatchAdviceWriteDataProvider dp_kl({"limits": {"max_output_bytes": 100000}});
+        dp_kl.setKeepLimit(new DesadvTestKeepLimit(800));
+        dp_kl.createRecord(makeNestedShipment("DES-KL-1"));
+        assertThrows("CREATE-RECORD-ERROR", "KEEP-LIMIT-ERROR", sub () {
+            dp_kl.createRecord(makeNestedShipment("DES-KL-2"));
+        });
+
+        # Exact ISO-8859-1 byte boundary with repeated umlauts (exact wire length succeeds, exact - 1 fails)
+        hash<EdiDespatchAdvice> uml = makeNestedShipment("DES-UML");
+        uml.buyer.name = strmul("ü", 30);
+        EdifactDespatchAdviceWriter w_probe({"prepared_at": 2026-05-03T11:00:00Z});
+        w_probe.addDespatchAdvice(uml);
+        int exact_wire = w_probe.renderBinary().size();
+        EdifactDespatchAdviceWriter w_exact({"prepared_at": 2026-05-03T11:00:00Z,
+            "limits": {"max_output_bytes": exact_wire}});
+        w_exact.addDespatchAdvice(uml);
+        assertEq(exact_wire, w_exact.renderBinary().size());
+        assertThrows("EDIFACT-LIMIT-ERROR", "max_output_bytes", sub () {
+            EdifactDespatchAdviceWriter w_short({"prepared_at": 2026-05-03T11:00:00Z,
+                "limits": {"max_output_bytes": exact_wire - 1}});
+            w_short.addDespatchAdvice(uml);
+        });
+
+        # Conflicting UNB envelope metadata across shipments refused for ALL 6 fields (naming record 2 and field)
+        hash<EdiDespatchAdvice> d1 = makeNestedShipment("DES-ENV-1");
+        d1.interchange = <EdiInterchangeMeta>{
+            "sender_id": "SUP1", "sender_qualifier": "14",
+            "recipient_id": "BUY1", "recipient_qualifier": "14",
+            "control_reference": "C1", "message_reference": "M1", "test_indicator": False,
+        };
+        list<hash<auto>> conflicts = (
+            {"field": "sender_id", "override": {"sender_id": "SUP-OTHER"}},
+            {"field": "sender_qualifier", "override": {"sender_qualifier": "ZZ"}},
+            {"field": "recipient_id", "override": {"recipient_id": "BUY-OTHER"}},
+            {"field": "recipient_qualifier", "override": {"recipient_qualifier": "ZZ"}},
+            {"field": "control_reference", "override": {"control_reference": "C-OTHER"}},
+            {"field": "test_indicator", "override": {"test_indicator": True}},
+        );
+        foreach hash<auto> c in (conflicts) {
+            hash<EdiDespatchAdvice> d2 = makeNestedShipment("DES-ENV-2");
+            d2.interchange = cast<hash<EdiInterchangeMeta>>(d1.interchange + c.override
+                + {"message_reference": "M2"});
+            assertThrows("EDIFACT-VALIDATION-ERROR", sprintf("message 2.*%s", c.field), sub () {
+                EdifactDespatchAdviceWriter w_env();
+                w_env.addDespatchAdvice(d1);
+                w_env.addDespatchAdvice(d2);
+            });
+        }
+
+        # Explicit constructor options take precedence over differing record metadata (no conflict)
+        hash<EdiDespatchAdvice> d2_diff = makeNestedShipment("DES-ENV-2");
+        d2_diff.interchange = <EdiInterchangeMeta>{
+            "sender_id": "SUP-DIFF", "sender_qualifier": "ZZ",
+            "recipient_id": "BUY-DIFF", "recipient_qualifier": "ZZ",
+            "control_reference": "C-DIFF", "message_reference": "M2", "test_indicator": True,
+        };
+        EdifactDespatchAdviceWriter w_pin({
+            "sender_id": "PIN-SUP", "sender_qualifier": "14",
+            "recipient_id": "PIN-BUY", "recipient_qualifier": "14",
+            "control_reference": "PIN-CTRL", "test_indicator": False,
+        });
+        w_pin.addDespatchAdvice(d1);
+        w_pin.addDespatchAdvice(d2_diff);
+        binary pin_wire = w_pin.renderBinary();
+        EdifactEnvelopeValidator v_pin();
+        hash<EdifactValidatedInterchange> pin_ic = v_pin.validateBinary(pin_wire);
+        assertEq("PIN-SUP", pin_ic.sender_id);
+        assertEq("PIN-BUY", pin_ic.recipient_id);
+        assertEq("PIN-CTRL", pin_ic.control_reference);
+        assertEq(2, pin_ic.messages.size());
+    }
+
+    testCharsetLengthAndPrivacy() {
+        EdifactDespatchAdviceWriter w();
+
+        # Numeric wire lengths (ISO 9735 digit count: QTY n..15, MEA n..18; decimal mark not counted)
+        hash<EdiDespatchAdvice> ok_num = makeNestedShipment("DES-NUM");
+        ok_num.lines[0].quantity_despatched = 123456789012.345n; # 15 digits + decimal -> OK
+        ok_num.packages[0].gross_weight = 123456789012345.678n; # 18 digits + decimal -> OK
+        EdifactDespatchAdviceWriter w_num();
+        w_num.addDespatchAdvice(ok_num);
+        assertTrue(w_num.renderBinary().size() > 0);
+
+        hash<EdiDespatchAdvice> big_qty = makeNestedShipment("DES-BIGQ");
+        big_qty.lines[0].quantity_despatched = 1000000000000000n; # 16 digits > n..15
+        assertThrows("EDIFACT-VALIDATION-ERROR", "maximum numeric length", sub () {
+            EdifactDespatchAdviceWriter w2();
+            w2.addDespatchAdvice(big_qty);
+        });
+        hash<EdiDespatchAdvice> big_wt = makeNestedShipment("DES-BIGW");
+        big_wt.packages[0].gross_weight = 1000000000000000000n; # 19 digits > n..18
+        assertThrows("EDIFACT-VALIDATION-ERROR", "maximum numeric length", sub () {
+            EdifactDespatchAdviceWriter w2();
+            w2.addDespatchAdvice(big_wt);
+        });
+
+        # Option and record-inherited qualifiers validated (1-3 ASCII letters/digits)
+        assertThrows("EDIFACT-VALIDATION-ERROR", "1 to 3 ASCII letters or digits", sub () {
+            new EdifactDespatchAdviceWriter({"sender_qualifier": "12345"});
+        });
+        assertThrows("EDIFACT-VALIDATION-ERROR", "1 to 3 ASCII letters or digits", sub () {
+            new EdifactDespatchAdviceWriter({"recipient_qualifier": "1\x07"});
+        });
+        hash<EdiDespatchAdvice> bad_qual = makeNestedShipment("DES-QUAL");
+        bad_qual.interchange = <EdiInterchangeMeta>{
+            "sender_id": "S", "sender_qualifier": "12345", "recipient_id": "R",
+            "control_reference": "1", "message_reference": "1",
+        };
+        assertThrows("EDIFACT-VALIDATION-ERROR", "1 to 3 ASCII letters or digits", sub () {
+            EdifactDespatchAdviceWriter w2();
+            w2.addDespatchAdvice(bad_qual);
+        });
+        bad_qual.interchange.sender_qualifier = "1\x07";
+        assertThrows("EDIFACT-VALIDATION-ERROR", "1 to 3 ASCII letters or digits", sub () {
+            EdifactDespatchAdviceWriter w2();
+            w2.addDespatchAdvice(bad_qual);
+        });
+
+        # GS1 Mod-10 check digit enforced on GLN (qualifier 9) and GTIN (SRV/EN); non-GS1 party qualifier allowed
+        hash<EdiDespatchAdvice> bad_gln = makeNestedShipment("DES-GLN");
+        bad_gln.buyer.id = "5412345000019"; # check digit should be 3, not 9
+        assertThrows("EDIFACT-VALIDATION-ERROR", "GS1 GLN check digit", sub () {
+            EdifactDespatchAdviceWriter w_gln();
+            w_gln.addDespatchAdvice(bad_gln);
+        });
+        hash<EdiDespatchAdvice> non_gs1 = makeNestedShipment("DES-NG");
+        non_gs1.buyer.id = "CUST-42";
+        non_gs1.buyer.id_qualifier = "92";
+        EdifactDespatchAdviceWriter w_ng();
+        w_ng.addDespatchAdvice(non_gs1);
+        assertTrue(w_ng.renderBinary().size() > 0);
+
+        hash<EdiDespatchAdvice> bad_gtin = makeNestedShipment("DES-GTIN");
+        bad_gtin.lines[0].gtin = "4000862141409"; # check digit should be 4, not 9
+        assertThrows("EDIFACT-VALIDATION-ERROR", "GS1 GTIN check digit", sub () {
+            EdifactDespatchAdviceWriter w_gtin();
+            w_gtin.addDespatchAdvice(bad_gtin);
+        });
+
+        # Unrepresentable character (€) refused without leaking sentinel
+        hash<EdiDespatchAdvice> bad_char = makeNestedShipment("SECRET-DES-€");
+        bool threw = False;
+        try {
+            w.addDespatchAdvice(bad_char);
+        } catch (hash<ExceptionInfo> ex) {
+            threw = True;
+            assertEq("EDIFACT-VALIDATION-ERROR", ex.err);
+            assertEq(-1, ex.desc.find("SECRET-DES"));
+        }
+        assertTrue(threw);
+
+        # Unsupported interchange.standard refused with EDIFACT-PROFILE-ERROR
+        hash<EdiDespatchAdvice> bad_std = makeNestedShipment();
+        bad_std.interchange = <EdiInterchangeMeta>{
+            "sender_id": "S",
+            "recipient_id": "R",
+            "control_reference": "1",
+            "message_reference": "1",
+            "standard": "TRADACOMS",
+        };
+        assertThrows("EDIFACT-PROFILE-ERROR", sub () {
+            w.addDespatchAdvice(bad_std);
+        });
+    }
+}
+
+class DesadvTestKeepLimit inherits DataProvider::AbstractDataKeepLimit {
+    private {
+        int max_bytes;
+        int cur_bytes = 0;
+    }
+
+    constructor(int max_bytes) {
+        self.max_bytes = max_bytes;
+    }
+
+    int keep(string what, auto value) {
+        return 0;
+    }
+
+    int keepSize(string what, int size) {
+        if (cur_bytes + size > max_bytes) {
+            throw "KEEP-LIMIT-ERROR", sprintf("keep_limit exceeded (%d + %d > %d)", cur_bytes, size, max_bytes);
+        }
+        cur_bytes += size;
+        return size;
+    }
+
+    release(string what, int count, int size) {
+        cur_bytes -= size;
+    }
+}
