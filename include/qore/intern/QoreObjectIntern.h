@@ -3208,6 +3208,21 @@ public:
             const qore_class_private* member_class_ctx, uint64_t bits, QoreValue& value,
             ExceptionSink* xsink) const;
 
+    //! Reads a member of the object itself, not one held in external storage, for a comparison with an object
+    /** The member is compared under the read lock without a reference: a reference taken and released again can
+        make the collector scan the graph of the object.  An opaque reference is compared by its target.
+
+        @param mem the name of the member
+        @param cls the class context for \c private:internal members, as for QoreObject::setMemberValue()
+        @param o the object to compare; nullptr to compare with no value
+        @param value the value of the member with a reference if it is another one
+
+        @return 1 if the member holds \a o (\a value is not set), 0 if \a value has the member's value, -1 if an
+        exception was raised (the deleted object)
+    */
+    DLLLOCAL int compareMemberObject(const char* mem, const QoreClass* cls, const QoreObject* o, QoreValue& value,
+            ExceptionSink* xsink) const;
+
     DLLLOCAL int getLValueResolved(const char* key,
             const QoreMemberInfo& info,
             const qore_class_private* class_ctx, LValueHelper& lvh,
