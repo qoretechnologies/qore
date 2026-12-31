@@ -113,6 +113,10 @@ public class DataProviderGraphQLSchema {
         bool return_records = False;
         #! the maximum nested-type generation depth before falling back to a JSON scalar
         int max_type_depth = 8;
+        #! the greatest number of GraphQL types generated for the types of the fields of a record
+        int max_generated_types = 10000;
+        #! the deepest level at which object types are generated for the record that is being mapped
+        int object_type_depth = 0;
         #! generated nested object type definitions, keyed by type name (de-duplicated)
         hash<string, string> extra_type_defs();
         #! generated nested input-object type definitions, keyed by type name (de-duplicated)
@@ -141,6 +145,13 @@ public class DataProviderGraphQLSchema {
         - \c return_records (bool): generate \c update and \c delete mutations that return the
           affected records (instead of an affected-row count); the records are read via a
           non-atomic follow-up search (default @ref False)
+        - \c max_type_depth (int): the maximum nesting depth of generated types; deeper values have the \c JSON
+          custom scalar (default 8)
+        - \c max_generated_types (int): the maximum number of object types generated for the types of the fields of a
+          record, and of input types as well (default 10000); a type that several fields refer to is generated for each
+          path to it.  Types are generated level by level, as long as all the types of a level are within the limit;
+          objects in deeper levels have the \c JSON custom scalar.  The types of the record's own fields are always
+          generated.  The limit applies to the provider and to each child provider
 
         @throw GRAPHQL-SCHEMA-ERROR the provider does not expose a record type
     */
@@ -161,6 +172,9 @@ public class DataProviderGraphQLSchema {
         }
         if (exists opts.max_type_depth) {
             max_type_depth = opts.max_type_depth;
+        }
+        if (exists opts.max_generated_types) {
+            max_generated_types = opts.max_generated_types;
         }
         if (exists opts.max_provider_depth) {
             max_provider_depth = opts.max_provider_depth;
@@ -203,6 +217,7 @@ public class DataProviderGraphQLSchema {
         list<string> setLines();
         list<string> whereLines();
         hash<string, bool> usedFilterKinds();
+        object_type_depth = getObjectTypeDepth(record_type);
         foreach string fname in (keys record_type) {
             string gqlName = sanitizeName(fname);
             # distinct provider field names must not collide to the same GraphQL name, or one
@@ -283,7 +298,11 @@ public class DataProviderGraphQLSchema {
                 hash<DataProviderInfo> cinfo = cp.getInfo();
                 string childField = sanitizeName(cn);
                 string childTypeName = record_type_name + "Child" + capitalize(childField);
+                int child_depth = getObjectTypeDepth(crt);
+                # the object type of the child's record is level 0 here, and the types of its fields are level 1
+                object_type_depth = child_depth + 1;
                 buildObjectType(childTypeName, crt, 0);
+                object_type_depth = child_depth;
                 queryFields += sprintf("  %s(limit: Int, offset: Int): [%s!]!", childField, childTypeName);
                 string cnCapture = cn;
                 AbstractDataProvider parentP = provider;
@@ -1157,6 +1176,44 @@ public class DataProviderGraphQLSchema {
         return base;
     }
 
+    #! returns the deepest level at which object types are generated for the fields of a record
+    /** The level is found before any type is generated, so that it depends neither on the order of the fields nor on
+        their number of nested types
+
+        @param record the fields of the record
+
+        @return the deepest level with at most \c max_generated_types object types in it and in the levels above it; 0,
+        the level of the types of the record's own fields, if there is no other
+    */
+    private int getObjectTypeDepth(hash<string, AbstractDataField> record) {
+        list<AbstractDataProviderType> level = map $1.getType(), record.iterator();
+        int count = 0;
+        for (int depth = 0; depth <= max_type_depth; ++depth) {
+            list<AbstractDataProviderType> next_level = ();
+            foreach AbstractDataProviderType t in (level) {
+                # as in mapType(): a list's element type and an object's fields are one level deeper
+                *AbstractDataProviderType et = t.getElementType();
+                if (t.isList() && exists et) {
+                    push next_level, et;
+                    continue;
+                }
+                *hash<string, AbstractDataField> fields = t.getFields();
+                if (!fields) {
+                    continue;
+                }
+                if (++count > max_generated_types && depth) {
+                    return depth - 1;
+                }
+                next_level += map $1.getType(), fields.iterator();
+            }
+            if (!next_level) {
+                break;
+            }
+            level = next_level;
+        }
+        return max_type_depth;
+    }
+
     #! recursively maps a data provider type to a GraphQL type reference, generating nested object
     #! types and registering custom scalars (\c DateTime, \c Base64, \c JSON) as needed
     /** @param t the data provider type
@@ -1177,6 +1234,10 @@ public class DataProviderGraphQLSchema {
         }
         *hash<string, AbstractDataField> fields = t.getFields();
         if (fields) {
+            if (depth > object_type_depth) {
+                registerScalar("JSON");
+                return "JSON";
+            }
             return buildObjectType(name_hint, fields, depth);
         }
         return mapScalarType(t);
@@ -1242,6 +1303,10 @@ public class DataProviderGraphQLSchema {
         }
         *hash<string, AbstractDataField> fields = t.getFields();
         if (fields) {
+            if (depth > object_type_depth) {
+                registerScalar("JSON");
+                return "JSON";
+            }
             return buildInputType(name_hint + "Input", fields, depth);
         }
         return mapScalarType(t);

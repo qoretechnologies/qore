@@ -1,0 +1,229 @@
+#!/usr/bin/env qore
+# -*- mode: qore; indent-tabs-mode: nil -*-
+
+# Copyright (C) 2026 Qore Technologies, s.r.o.
+#
+# the limit of the number of GraphQL types that DataProviderGraphQLSchema generates for a record
+
+%modern
+%enable-all-warnings
+
+%prepend-module-path "${SCRIPT_DIR}/../../../../qlib"
+%requires QUnit
+%requires DataProvider
+%requires GraphQLDataProvider
+
+%exec-class GraphQLTypeLimitTest
+
+#! a provider with the given record type that stores records, and optionally with a child of the same kind
+class LimitProvider inherits DataProvider::AbstractDataProvider {
+    public {
+        hash<string, AbstractDataField> record;
+        *LimitProvider child;
+        list<hash<auto>> data = ();
+    }
+
+    constructor(hash<string, AbstractDataField> record, *LimitProvider child) {
+        self.record = record;
+        self.child = child;
+    }
+
+    string getName() {
+        return child ? "parent" : "thing";
+    }
+
+    private hash<DataProviderInfo> getStaticInfoImpl() {
+        return <DataProviderInfo>{
+            "supports_read": True,
+            "supports_create": True,
+            "supports_children": exists child,
+            "has_record": True,
+        };
+    }
+
+    private *list<string> getChildProviderNamesImpl() {
+        return child ? ("thing",) : NOTHING;
+    }
+
+    private *AbstractDataProvider getChildProviderImpl(string name) {
+        return name == "thing" ? child : NOTHING;
+    }
+
+    private *hash<string, AbstractDataField> getRecordTypeImpl(*hash<auto> search_options) {
+        return record;
+    }
+
+    private AbstractDataProviderRecordIterator searchRecordsImpl(*hash<auto> where_cond, *hash<auto> search_options) {
+        return new DefaultRecordIterator(data.iterator(), where_cond, search_options, record);
+    }
+
+    private *hash<auto> createRecordImpl(hash<auto> rec, *hash<auto> create_options) {
+        push data, rec;
+        return rec;
+    }
+}
+
+class GraphQLTypeLimitTest inherits QUnit::Test {
+    constructor() : Test("GraphQLTypeLimit", "1.0") {
+        addTestCase("a record below the limit has all its types", \belowTest());
+        addTestCase("levels over the limit are JSON", \levelTest());
+        addTestCase("the order of the fields does not matter", \orderTest());
+        addTestCase("the types of the record's own fields are always generated", \ownFieldsTest());
+        addTestCase("a type that refers to itself", \ringTest());
+        addTestCase("a child provider", \childTest());
+        addTestCase("values of types that are not generated", \valueTest());
+        set_return_value(main());
+    }
+
+    private belowTest() {
+        # 3 types of the record's fields, 6 below them and 6 below those
+        string sdl = getSdl(getRecord());
+        assertEq(15, count("type", sdl));
+        assertEq(15, count("input", sdl));
+        assertEq(sdl, getSdl(getRecord(), {"max_generated_types": 15}));
+        assertNRegex("JSON", sdl);
+    }
+
+    private levelTest() {
+        string sdl = getSdl(getRecord(), {"max_generated_types": 14});
+        assertEq(9, count("type", sdl));
+        assertEq(9, count("input", sdl));
+        # lists of objects stay lists, and other values have their types
+        assertRegex("type thingRecordAB \\{\n  name: String!?\n  c: \\[JSON!\\]!?\n\\}", sdl);
+        assertRegex("scalar JSON", sdl);
+
+        assertEq(sdl, getSdl(getRecord(), {"max_generated_types": 9}));
+        sdl = getSdl(getRecord(), {"max_generated_types": 8});
+        assertEq(3, count("type", sdl));
+        assertEq(3, count("input", sdl));
+        assertRegex("type thingRecordA \\{\n  name: String!?\n  b: JSON!?\n  b2: JSON!?\n\\}", sdl);
+
+        # the limit of the depth stays
+        sdl = getSdl(getRecord(), {"max_type_depth": 0, "max_generated_types": 100});
+        assertEq(3, count("type", sdl));
+    }
+
+    private orderTest() {
+        # a field with many types below it and one with few
+        HashDataType wide("wide");
+        for (int i = 0; i < 5; ++i) {
+            wide.addField(new QoreDataField("w" + i, "w", getObject("leaf", {})));
+        }
+        AbstractDataProviderType small = getObject("small", {"s": getObject("leaf", {})});
+        hash<string, AbstractDataField> first = {};
+        first.wide = new QoreDataField("wide", "wide", wide);
+        first.small = new QoreDataField("small", "small", small);
+        hash<string, AbstractDataField> last = {};
+        last.small = first.small;
+        last.wide = first.wide;
+        foreach int limit in ((1, 2, 7, 8, 100)) {
+            hash<auto> opts = {"max_generated_types": limit};
+            int expected = limit < 8 ? 2 : 8;
+            string sdl = getSdl(first, opts);
+            assertEq(expected, count("type", sdl), "limit " + limit);
+            assertEq(getDefinitions(sdl), getDefinitions(getSdl(last, opts)), "limit " + limit);
+        }
+    }
+
+    private ownFieldsTest() {
+        foreach int limit in ((0, 1, 2)) {
+            string sdl = getSdl(getRecord(), {"max_generated_types": limit});
+            assertEq(3, count("type", sdl), "limit " + limit);
+            assertEq(3, count("input", sdl), "limit " + limit);
+        }
+    }
+
+    private ringTest() {
+        HashDataType node("node");
+        node.addField(new QoreDataField("name", "name", AbstractDataProviderTypeMap."string"));
+        node.addField(new QoreDataField("left", "left", node));
+        node.addField(new QoreDataField("right", "right", node));
+        hash<string, AbstractDataField> record = {};
+        record.root = new QoreDataField("root", "root", node);
+        # 1 + 2 + 4 + 8 types, and 16 in the next level
+        string sdl = getSdl(record, {"max_generated_types": 30});
+        assertEq(15, count("type", sdl));
+        assertEq(15, count("input", sdl));
+        # all 9 levels
+        assertEq(511, count("type", getSdl(record)));
+    }
+
+    private childTest() {
+        LimitProvider parent(getRecord(), new LimitProvider(getRecord()));
+        # the limit is one for the record and one for that of the child, whose own type is generated as well
+        string sdl = (new DataProviderGraphQLSchema(parent)).getSdl();
+        assertEq(15 + 16, count("type", sdl, "parentRecord"));
+        assertEq(15 + 15, count("input", sdl, "parentRecord"));
+        sdl = (new DataProviderGraphQLSchema(parent, {"max_generated_types": 9})).getSdl();
+        assertEq(9 + 10, count("type", sdl, "parentRecord"));
+        assertEq(9 + 9, count("input", sdl, "parentRecord"));
+        sdl = (new DataProviderGraphQLSchema(parent, {"max_generated_types": 1})).getSdl();
+        assertEq(3 + 4, count("type", sdl, "parentRecord"));
+        assertEq(3 + 3, count("input", sdl, "parentRecord"));
+    }
+
+    private valueTest() {
+        hash<string, AbstractDataField> record = getRecord();
+        remove record.a2;
+        remove record.a3;
+        LimitProvider provider(record);
+        DataProviderGraphQLSchema bridge(provider, {"max_generated_types": 1});
+        GraphQLExecutor ex = bridge.getExecutor();
+        hash<auto> b = {"name": "b", "c": ({"name": "c"},)};
+        hash<auto> r = ex.execute("mutation ($b: JSON!) { create(id: 1, a: {name: \"a\", b: $b, b2: $b}) "
+            "{ id a { name b } } }", {"b": b});
+        assertNothing(r.errors);
+        assertEq({"name": "a", "b": b}, r.data.create.a);
+        assertEq(b, provider.data[0].a.b);
+        r = ex.execute("{ search { a { name b } } }");
+        assertNothing(r.errors);
+        assertEq(b, r.data.search[0].a.b);
+    }
+
+    # returns a record with three objects of the same type, with 2 objects each, which have a list of objects
+    private hash<string, AbstractDataField> getRecord() {
+        AbstractDataProviderType c = getObject("c", {});
+        AbstractDataProviderType b = getObject("b", {"c": new ListDataType(c)});
+        AbstractDataProviderType a = getObject("a", {"b": b, "b2": b});
+        hash<string, AbstractDataField> rv = {};
+        rv.id = new QoreDataField("id", "id", AbstractDataProviderTypeMap."int");
+        foreach string name in (("a", "a2", "a3")) {
+            rv{name} = new QoreDataField(name, name, a);
+        }
+        return rv;
+    }
+
+    # returns a type with a name and the given fields
+    private AbstractDataProviderType getObject(string name, hash<string, AbstractDataProviderType> fields) {
+        HashDataType rv(name);
+        rv.addField(new QoreDataField("name", "name", AbstractDataProviderTypeMap."string"));
+        foreach hash<auto> i in (fields.pairIterator()) {
+            rv.addField(new QoreDataField(i.key, i.key, i.value));
+        }
+        return rv;
+    }
+
+    private string getSdl(hash<string, AbstractDataField> record, *hash<auto> opts) {
+        DataProviderGraphQLSchema bridge(new LimitProvider(record), opts);
+        # the executor checks the schema
+        bridge.getExecutor();
+        return bridge.getSdl();
+    }
+
+    # returns the definitions of the types generated for fields, sorted
+    private list<string> getDefinitions(string sdl) {
+        return sort((map $1, sdl.split("\n\n"), $1 =~ /^(type|input) thingRecord\w/));
+    }
+
+    # returns the number of the types generated for fields; the record's own types end with "Record"
+    private int count(string kind, string sdl, string record = "thingRecord") {
+        int rv = 0;
+        foreach string line in (sdl.split("\n")) {
+            *string name = (line =~ x/^(\w+ \w+) \{$/)[0];
+            if (name && name.equalPartial(kind + " " + record) && name != kind + " " + record) {
+                ++rv;
+            }
+        }
+        return rv;
+    }
+}
