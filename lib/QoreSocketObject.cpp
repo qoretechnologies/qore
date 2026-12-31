@@ -8542,7 +8542,7 @@ int qore_socket_object_private::setQuicStreamSendLimit(int64_t session_id, int64
 }
 
 //! Installs the consume hook on a client streaming action; returns false if the action takes none
-static bool qore_socket_object_set_action_consume_hook(AbstractAsyncAction* action,
+bool qore_http_action_set_consume_hook(AbstractAsyncAction* action,
         const std::shared_ptr<QoreConsumeHook>& hook) {
     // a WebSocket frame state installed on the ChannelAction later (installFrameState()) takes over its hook
     if (ChannelAction* a = dynamic_cast<ChannelAction*>(action)) {
@@ -8573,7 +8573,7 @@ void qore_socket_object_private::installHttp2StreamConsumeHook(int32_t stream_id
     std::shared_ptr<QoreConsumeHook> hook = std::make_shared<HttpStreamConsumeHook<Http2Session, int32_t>>(h2,
         stream_id, so->getIoIdentityHash());
     // the hook reports everything that the action delivers before the stream's credit is deferred
-    if (qore_socket_object_set_action_consume_hook(action, hook)) {
+    if (qore_http_action_set_consume_hook(action, hook)) {
         h2->setStreamCreditOnConsume(stream_id);
     }
 }
@@ -8598,7 +8598,7 @@ void qore_socket_object_private::installQuicStreamConsumeHook(int64_t session_id
     }
     std::shared_ptr<QoreConsumeHook> hook = std::make_shared<HttpStreamConsumeHook<QuicSession, int64_t>>(session,
         stream_id, so->getIoIdentityHash());
-    if (qore_socket_object_set_action_consume_hook(action, hook)) {
+    if (qore_http_action_set_consume_hook(action, hook)) {
         session->setStreamCreditOnConsume(stream_id);
     }
 }
