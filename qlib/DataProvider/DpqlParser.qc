@@ -985,14 +985,14 @@ scoped = map DpqlParser::isItemScopedArg(exp, $#), exp.args;
             }
             if (arg.typeCode() == NT_HASH) {
                 if (arg.hasKey("field")) {
-                    # Field reference - validate field exists
-                    string field_name = arg.field;
-                    # the first key of the path is a field of the record
-                    string base_field = AbstractDataProvider::getFieldPath(field_name)[0];
-                    if (!fields.hasKey(base_field)) {
+                    # Field reference - validate every segment while the level's type is known and closed
+                    hash<DataProviderFieldReference> ref = arg instanceof hash<DataProviderFieldReference>
+                        ? cast<hash<DataProviderFieldReference>>(arg)
+                        : <DataProviderFieldReference>{"field": arg.field};
+                    if (*string err = AbstractDataProvider::getFieldReferencePathProblem(ref, fields)) {
                         diags += <DpqlDiagnostic>{
                             "severity": "error",
-                            "message": sprintf("Unknown field '%s'", field_name),
+                            "message": err,
                             "code": "DPQL-E010",
                             "line": 1,
                             "column": 1,
