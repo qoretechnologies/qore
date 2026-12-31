@@ -13,7 +13,8 @@
 # The type matching families are globbed, so that a new file of a family is checked without being listed; the files
 # of the overload scoring and of the parse result types are listed.
 
-# sets <out> to the parse-decision sources of the source tree <source_dir>
+# sets <out> to the parse-decision sources of the source tree <source_dir>; fails when no file of the type matching
+# families is found there, as a glob that matches nothing would check nothing
 function(qore_parse_decision_sources out source_dir)
     # the type matching: type information and its accepts/match logic, the type specifications and their match
     # handlers and registry, and the parse-stage type resolution
@@ -25,6 +26,9 @@ function(qore_parse_decision_sources out source_dir)
         ${source_dir}/lib/QoreTypeInfo*.cpp
         ${source_dir}/lib/QoreTypeSpec*.cpp
     )
+    if (NOT _families)
+        message(FATAL_ERROR "no parse-decision sources found below ${source_dir}")
+    endif ()
     set(_sources ${_families}
         # the overload scoring and the resolution of the variant that a call binds to
         ${source_dir}/include/qore/intern/Function.h
@@ -77,13 +81,9 @@ function(qore_parse_decision_sources out source_dir)
 endfunction()
 
 # sets <out> to the parse-decision sources of <source_dir> that are not in the remaining arguments (the fingerprinted
-# sources); fails when there are none to check, as a glob that matches nothing would check nothing
+# sources); fails when there are none to check
 function(qore_check_parse_decision_sources out source_dir)
     qore_parse_decision_sources(_sources "${source_dir}")
-    list(LENGTH _sources _count)
-    if (_count LESS 13)
-        message(FATAL_ERROR "only ${_count} parse-decision sources found below ${source_dir}: ${_sources}")
-    endif ()
     # list(FIND) and not if(IN_LIST): IN_LIST needs policy CMP0057, which a script run with cmake -P or a project
     # without a minimum version of 3.3 does not set, and the check must not depend on the policies of its caller
     set(_fingerprinted ${ARGN})
