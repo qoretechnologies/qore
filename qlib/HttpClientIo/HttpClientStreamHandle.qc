@@ -74,6 +74,11 @@ if (stream.supportsStreaming()) {
     @endcode
 */
 public class HttpClientStreamHandle {
+    private:internal {
+        #! The connection manager that made the stream; see setManager()
+        *HttpClientConnectionManager manager;
+    }
+
     private {
         #! The connection this stream is on
         HttpClientConnection conn;
@@ -697,6 +702,20 @@ public class HttpClientStreamHandle {
         tls_required = required;
     }
 
+    #! Sets the connection manager that made the stream; for the code of this module
+    /** The stream holds its manager, whose destructor closes the connections, so that the connection of a stream stays
+        open for it also when every other holder of the manager has released it.
+
+        @param access the token of the module
+        @param manager the connection manager
+
+        @throw PERMISSION-DENIED the caller is not the code of this module
+    */
+    setManager(*object access, HttpClientConnectionManager manager) {
+        HttpClientStreamHandle::checkModuleAccess(access);
+        self.manager = manager;
+    }
+
     #! Checks that the connection has TLS exactly if the URL of the request asks for it
     /** Called right before a request is submitted, whatever connection the manager gave the stream
 
@@ -1096,6 +1115,10 @@ public class HttpClientStreamHandle {
     /** Code that a sandbox restricts and whose %Program does not own the connection manager gets the connection of its
         request only as a view (see getConnectionView()): the pool gives the connection to the manager's other requests,
         which the code must not act on (qore#7570)
+
+        @note The stream handle keeps its connection manager, the connection does not: the connection is closed when the
+        manager is deleted (see @ref HttpClientConnectionManager), unless its socket was taken over (see
+        @ref HttpClientConnection::getSocket())
 
         @throw PERMISSION-DENIED the calling code is restricted by a sandbox and does not own the connection manager;
         use getConnectionView()

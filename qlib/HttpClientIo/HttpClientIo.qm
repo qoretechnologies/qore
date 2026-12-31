@@ -341,6 +341,12 @@ if (state == HttpClientConnectionState::Draining) {
     - sending a QUIC datagram raises \c QUIC-DATAGRAM-BUFFER-FULL if too many wait to be sent on the connection, and
       \c QUIC-STREAM-CLOSED if the connection is closed; \c QUIC-DATAGRAM-SIZE-ERROR is raised for each datagram that is
       larger than a packet of the connection can be
+    - a @ref HttpClientIo::HttpClientConnectionManager "HttpClientConnectionManager" is deleted, and its connections
+      are closed, when its last holder releases it, in the thread that does so; before, an open connection kept its
+      manager until the connection had been idle for the idle timeout
+    - an @ref HttpClientIo::HttpClientConnection "HttpClientConnection" does not keep its manager: code that keeps only
+      the connection must also keep the manager or the stream handle; a connection whose socket was taken over after a
+      \c 101 response stays open
 
     @subsection httpclientio_v1_54 Version 1.54
     - added per-request physical HTTP attempt reporting via @ref HttpClientIo::HttpClientAttemptInfo
