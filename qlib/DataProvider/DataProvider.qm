@@ -2616,10 +2616,10 @@ auto v = limit.acceptsValue(NOTHING);  # NOTHING, not 20
     - fixed @ref DataProvider::AbstractDataProvider::updateRecords() "AbstractDataProvider::updateRecords()",
       @ref DataProvider::AbstractDataProvider::updateRecordsWithOptions() "updateRecordsWithOptions()", and
       @ref DataProvider::AbstractDataProvider::updateSingleRecord() "updateSingleRecord()" so that a key present in
-      \a set with @ref nothing sets the field to empty instead of substituting the field's default value (mandatory
-      fields raise an error and leave records unchanged; omitted keys continue to leave fields unchanged; search
-      conditions and @ref DataProvider::AbstractDataField::acceptsValue() "AbstractDataField::acceptsValue()" are
-      unchanged)
+      \a set with @ref nothing or @ref NULL sets the field to empty instead of substituting the field's default value
+      (mandatory fields raise an error and leave records unchanged; omitted keys continue to leave fields unchanged;
+      search conditions and @ref DataProvider::AbstractDataField::acceptsValue() "AbstractDataField::acceptsValue()"
+      are unchanged)
 
     @section dataprovider_v3_75 DataProvider v3.75
     - fixed @ref DataProvider::DataProviderPipeline "DataProviderPipeline": its destructor releases the processors, the

@@ -397,17 +397,39 @@ public class RestSchemaActionOperation inherits DataProvider::PublishedSchemaObj
         return flat_map;
     }
 
-    #! Returns @ref True if the schema for the named option allows JSON \c null
-    bool optionAllowsNull(string option) {
+    #! Returns @ref True if a schema object explicitly allows JSON \c null
+    /** A missing schema or a property declared without a type (whose \c nullable flag is not set) is refused so
+        both flat-body and list-body updates behave identically.
+    */
+    private static bool schemaAllowsNull(auto s) {
+        return s instanceof RestSchemaValidator::AbstractSchemaObject && boolean(s.nullable);
+    }
+
+    #! Returns the schema for the named action option, or @ref nothing if none is declared
+    private auto getOptionSchema(string option) {
         *hash<RestSchemaFlatFieldInfo> fi = flat_map{option};
         if (!fi) {
-            return False;
+            return NOTHING;
         }
-        auto s = fi.lift_into.val()
+        return fi.lift_into.val()
             ? RestSchemaActionOperation::getSchemaProperty(getValueSchema(fi.loc, fi.wire_path, fi.lift_into),
                 fi.wire_name)
             : getValueSchema(fi.loc, fi.wire_path, fi.wire_name);
-        return s instanceof RestSchemaValidator::AbstractSchemaObject && boolean(s.nullable);
+    }
+
+    #! Returns @ref True if the schema for the named option allows JSON \c null
+    bool optionAllowsNull(string option) {
+        return RestSchemaActionOperation::schemaAllowsNull(getOptionSchema(option));
+    }
+
+    #! Returns @ref True if the named property of a list option's element schema allows JSON \c null
+    bool listOptionPropertyAllowsNull(string list_option, string property) {
+        auto list_schema = getOptionSchema(list_option);
+        if (!(list_schema instanceof RestSchemaValidator::AbstractSchemaObject) || !exists list_schema.items) {
+            return False;
+        }
+        return RestSchemaActionOperation::schemaAllowsNull(
+            RestSchemaActionOperation::getSchemaProperty(list_schema.items, property));
     }
 
     #! Returns the action's request fields in presentation order

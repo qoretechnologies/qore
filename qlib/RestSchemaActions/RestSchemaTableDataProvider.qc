@@ -88,6 +88,12 @@ public namespace RestSchemaActions {
     is not known.  A sandbox or security policy denial is raised unchanged, so it does not say how many records were
     changed before it.
 
+    When an update supplies a key with no value (@ref nothing or @ref NULL), both flat-body and list-body
+    (@ref RestSchemaRecordTableInfo::write_list_options "write_list_options") updates inspect the update action's
+    schema for that field (for a list body, the property of the list option's element schema): if the schema
+    explicitly allows JSON \c null, \c null is sent; otherwise — including for a property declared without a type —
+    \c REST-SCHEMA-RECORD-ERROR is raised before any request is sent.
+
     If the answer to the request that creates a record is lost, for example with a timeout, if the answer cannot be
     read, or if the service answers with an internal error, the description of the error says that it is not known if
     the request had an effect: a caller that creates the record again without looking for it first can create it twice.
@@ -1333,26 +1339,24 @@ bool known = RestSchemaTableDataProvider::hasRecordField(provider.getRecordType(
                     rv{i.key} = i.value;
                     continue;
                 }
+                bool allows_null;
                 if (list_option.val()) {
-                    *AbstractDataField rf = getRecordTypeImpl(){i.key};
-                    if (rf && !rf.getType().isOrNothingType()) {
-                        throw "REST-SCHEMA-RECORD-ERROR", sprintf("table %y: field %y cannot be set to empty "
-                            "because action %y does not allow null for it", table.name, i.key, action);
+                    allows_null = op.listOptionPropertyAllowsNull(list_option, i.key);
+                } else {
+                    string opt_name = table.write_field_map{i.key} ?? i.key;
+                    if (!exists flat{opt_name}) {
+                        rv{i.key} = i.value;
+                        continue;
                     }
-                    rv{i.key} = NULL;
-                    continue;
+                    allows_null = op.optionAllowsNull(opt_name);
                 }
-                string opt_name = table.write_field_map{i.key} ?? i.key;
-                if (!exists flat{opt_name}) {
-                    rv{i.key} = i.value;
-                    continue;
-                }
-                if (!op.optionAllowsNull(opt_name)) {
+                if (!allows_null) {
                     throw "REST-SCHEMA-RECORD-ERROR", sprintf("table %y: field %y cannot be set to empty because "
                         "action %y does not allow null for it", table.name, i.key, action);
                 }
-                # wrap NULL as a wire value so request_type.acceptsValue() does not normalize it back to NOTHING
-                rv{i.key} = <RestSchemaRawValue>{"value": NULL};
+                # wrap NULL as a wire value for flat options so request_type.acceptsValue() does not normalize it
+                # back to NOTHING; list elements carry NULL directly inside the list
+                rv{i.key} = list_option.val() ? NULL : <RestSchemaRawValue>{"value": NULL};
             }
         } else {
             # a record arrives from a mapper with every column present, and a value that was never set is not a

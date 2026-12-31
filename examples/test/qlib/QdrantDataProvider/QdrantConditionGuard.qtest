@@ -116,6 +116,8 @@ public class QdrantConditionGuardTest inherits QUnit::Test {
         addTestCase("the count is the number of points that exist", \testPointCount());
         addTestCase("unknown point fields are refused before writing", \testPointFields());
         addTestCase("search comparisons with missing payload values", \testSearch());
+        addTestCase("empty vector or payload key is refused with 0 requests even when the other has a value",
+            \testEmptyVectorOrPayloadRefused());
         set_return_value(main());
     }
 
@@ -428,6 +430,27 @@ public class QdrantConditionGuardTest inherits QUnit::Test {
             assertEq(ids, body.operations[1].set_payload.points, label);
         } else {
             assertEq(ids, path =~ /vectors$/ ? (map $1.id, body.points) : body.points, label);
+        }
+    }
+
+    testEmptyVectorOrPayloadRefused() {
+%ifdef NoJson
+        testSkip("json module is not available");
+%endif
+        QdrantCollectionTableDataProvider dp = getProvider();
+        foreach auto empty in (NOTHING, NULL) {
+            string tag = exists empty ? "NULL" : "NOTHING";
+            handler.reset(makeDataset());
+            assertThrows("UPDATE-RECORDS-ERROR", "payload", \dp.updateRecords(),
+                ({"vector": (0.1, 0.2), "payload": empty}, {"id": 1}),
+                tag + ": empty payload with vector refused");
+            assertEq(0, handler.requests.size(), tag + ": 0 HTTP requests for empty payload");
+
+            handler.reset(makeDataset());
+            assertThrows("UPDATE-RECORDS-ERROR", "vector", \dp.updateRecords(),
+                ({"vector": empty, "payload": {"status": "x"}}, {"id": 1}),
+                tag + ": empty vector with payload refused");
+            assertEq(0, handler.requests.size(), tag + ": 0 HTTP requests for empty vector");
         }
     }
 }

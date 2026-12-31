@@ -40,7 +40,7 @@
 module JotformDataProvider {
     # the module registers process-wide functionality (data provider factories, types, apps or callbacks)
     domains = "PROCESS_CONTROL";
-    version = "1.9";
+    version = "1.11";
     desc = "User module providing a data provider API for JotForm form and submission management";
     author = "Qore Technologies <info@qoretechnologies.com>";
     url = "https://qore.org";
@@ -435,6 +435,11 @@ map printf("Submission %s: %y\n", $1.id, $1.answers),
     @endcode
 
     @section jotformdataproviderrelnotes Release Notes
+
+    @subsection jotformdataproviderv1_11 JotformDataProvider v1.11
+    - @ref JotformDataProvider::JotformSubmissionDataProvider::updateRecordsImpl() "updateRecords()" now raises
+      \c JOTFORM-UPDATE-ERROR naming the field before sending a request when a field is given with @ref nothing or
+      @ref NULL, because Jotform's form-encoded submission update endpoint has no documented way to clear a field
 
     @subsection jotformdataproviderv1_9 JotformDataProvider v1.9
     - a trigger for a payment that is stopped while it reads the details of the payment raises the error

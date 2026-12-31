@@ -656,6 +656,11 @@ module SmartSheetDataProvider {
 
     @section smartsheetdataproviderrelnotes Release Notes
 
+    @subsection smartsheetdataproviderv1_7 SmartSheetDataProvider v1.7
+    - @ref SmartSheetDataProvider::SmartSheetSheetDataProvider::updateRecordsImpl() "updateRecords()" now clears
+      cells given with @ref nothing or @ref NULL using <tt>"value": ""</tt> for ordinary columns and
+      <tt>"objectValue": null</tt> for \c MULTI_CONTACT_LIST, \c MULTI_PICKLIST, and \c PREDECESSOR columns
+
     @subsection smartsheetdataproviderv1_5 SmartSheetDataProvider v1.5
     - guarded transport retries with @ref RestClientIo::RestClientIo::canRepeatRequest() so non-idempotent requests are not repeated after they may have reached the server (<a href="https://github.com/qoretechnologies/qore/issues/10441">issue 10441</a>)
 

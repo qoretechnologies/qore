@@ -495,6 +495,7 @@ class UpdateEmptyFieldValuesTest inherits QUnit::Test {
                                         "properties": {
                                             "name": {"type": "string"},
                                             "note": {"type": "string", "nullable": True, "default": "d"},
+                                            "untyped": {},
                                         },
                                     },
                                 },
@@ -539,6 +540,7 @@ class UpdateEmptyFieldValuesTest inherits QUnit::Test {
                                         "properties": {
                                             "name": {"type": "string"},
                                             "note": {"type": "string", "nullable": True, "default": "d"},
+                                            "untyped": {},
                                         },
                                     },
                                 },
@@ -558,10 +560,50 @@ class UpdateEmptyFieldValuesTest inherits QUnit::Test {
                                                         "id": {"type": "string"},
                                                         "name": {"type": "string"},
                                                         "note": {"type": "string", "nullable": True},
+                                                        "untyped": {},
                                                     },
                                                 },
                                             },
                                         },
+                                    },
+                                },
+                            },
+                        },
+                    },
+                },
+                "/batch-items": {
+                    "patch": {
+                        "operationId": "updateBatchItems",
+                        "requestBody": {
+                            "required": True,
+                            "content": {
+                                "application/json": {
+                                    "schema": {
+                                        "type": "object",
+                                        "properties": {
+                                            "records": {
+                                                "type": "array",
+                                                "items": {
+                                                    "type": "object",
+                                                    "properties": {
+                                                        "id": {"type": "string"},
+                                                        "name": {"type": "string"},
+                                                        "note": {"type": "string", "nullable": True},
+                                                        "untyped": {},
+                                                    },
+                                                },
+                                            },
+                                        },
+                                    },
+                                },
+                            },
+                        },
+                        "responses": {
+                            "200": {
+                                "description": "ok",
+                                "content": {
+                                    "application/json": {
+                                        "schema": {"type": "object"},
                                     },
                                 },
                             },
@@ -585,6 +627,11 @@ class UpdateEmptyFieldValuesTest inherits QUnit::Test {
                 "operation_id": "updateItem", "display_name": "Update item", "short_desc": "update item",
                 "desc": "updates item",
             },
+            <RestSchemaActionInfo>{
+                "action": "update-batch-items", "method": "PATCH", "path": "/batch-items",
+                "operation_id": "updateBatchItems", "display_name": "Update batch items",
+                "short_desc": "update batch items", "desc": "updates batch items",
+            },
         );
         RestSchemaActionSet aset(schema, manifest);
         hash<RestSchemaRecordTableInfo> tinfo = <RestSchemaRecordTableInfo>{
@@ -607,6 +654,7 @@ class UpdateEmptyFieldValuesTest inherits QUnit::Test {
                     "type": StringOrNothingType,
                     "default_value": "d",
                 }),
+                "untyped": new QoreDataField({"name": "untyped", "type": AutoType}),
             },
         };
 
@@ -622,15 +670,57 @@ class UpdateEmptyFieldValuesTest inherits QUnit::Test {
             assertEq("{\"note\":null}", client.calls[0].body, tag + ": explicit JSON null in body");
         }
 
-        # Non-nullable property: NOTHING and NULL both refused before sending any request
+        # Non-nullable property and untyped property: NOTHING and NULL both refused before sending any request
+        foreach string fld in ("name", "untyped") {
+            foreach auto empty in (NOTHING, NULL) {
+                string tag = sprintf("flat %s %s", fld, exists empty ? "NULL" : "NOTHING");
+                RecordingRestClient client();
+                RestSchemaTableDataProvider tbl(aset, tinfo, client);
+                assertThrows("UPDATE-RECORDS-ERROR", fld, sub () {
+                    tbl.updateRecords({fld: empty}, {"id": "1"});
+                }, NOTHING, tag + ": refused");
+                assertEq(0, client.calls.size(), tag + ": no HTTP request sent on refusal");
+            }
+        }
+
+        # List-body table (write_list_options, as used by Xero/Pinecone)
+        hash<RestSchemaRecordTableInfo> ltinfo = <RestSchemaRecordTableInfo>{
+            "name": "batch_items",
+            "display_name": "Batch items",
+            "short_desc": "batch items",
+            "desc": "batch items",
+            "list_action": "list-items",
+            "records_path": ("data",),
+            "paging": <RestSchemaRecordPagingInfo>{"mode": RSRP_NONE},
+            "id_field": "id",
+            "update_action": "update-batch-items",
+            "write_list_options": {"update-batch-items": "records"},
+            "record_type": tinfo.record_type,
+        };
         foreach auto empty in (NOTHING, NULL) {
-            string tag = exists empty ? "NULL" : "NOTHING";
+            string tag = sprintf("list-body nullable %s", exists empty ? "NULL" : "NOTHING");
             RecordingRestClient client();
-            RestSchemaTableDataProvider tbl(aset, tinfo, client);
-            assertThrows("UPDATE-RECORDS-ERROR", "name", sub () {
-                tbl.updateRecords({"name": empty}, {"id": "1"});
-            }, NOTHING, tag + ": non-nullable property refused");
-            assertEq(0, client.calls.size(), tag + ": no HTTP request sent on refusal");
+            RestSchemaTableDataProvider tbl(aset, ltinfo, client);
+            assertEq(1, tbl.updateRecords({"note": empty}, {"id": "1"}), tag + ": nullable update");
+            assertEq(1, client.calls.size(), tag + ": one PATCH sent");
+            assertEq("PATCH", client.calls[0].method);
+            assertEq("/batch-items", client.calls[0].path);
+            hash<auto> sent = parse_json(client.calls[0].body);
+            assertEq(1, sent.records.size(), tag + ": one record in list");
+            assertTrue(sent.records[0].hasKey("note"), tag + ": note key present");
+            assertEq(NOTHING, sent.records[0].note, tag + ": note is JSON null");
+            assertEq("1", sent.records[0].id, tag + ": id included");
+        }
+        foreach string fld in ("name", "untyped") {
+            foreach auto empty in (NOTHING, NULL) {
+                string tag = sprintf("list-body %s %s", fld, exists empty ? "NULL" : "NOTHING");
+                RecordingRestClient client();
+                RestSchemaTableDataProvider tbl(aset, ltinfo, client);
+                assertThrows("UPDATE-RECORDS-ERROR", fld, sub () {
+                    tbl.updateRecords({fld: empty}, {"id": "1"});
+                }, NOTHING, tag + ": refused");
+                assertEq(0, client.calls.size(), tag + ": 0 HTTP requests sent on refusal");
+            }
         }
 
         # Create still omits NOTHING (existing create behaviour unchanged)
