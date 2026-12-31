@@ -931,11 +931,11 @@ QoreHashNode* Http1ClientPollOperationPriv::dispatchReqState(ExceptionSink* xsin
     // calls a helper such as readNextChunkSize(), which sets it) are seen here too.
     unsigned buffered_advances = 0;
     while (true) {
+        recv_dispatch_advance = false;
         if (streaming_active_io && recv_backpressure_io && isStreamingBodyRecvState(req_state)
                 && recv_backpressure_io->checkPause()) {
             return getSocketPollInfoHash(xsink, 0);
         }
-        recv_dispatch_advance = false;
         QoreHashNode* rv;
         switch (req_state) {
             case ReqState::IDLE:

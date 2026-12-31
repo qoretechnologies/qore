@@ -198,6 +198,48 @@ class BackpressureHandler inherits AbstractHttpRequestHandler {
                 },
             };
         }
+        if (path == "/sse-two-events") {
+            # Small event A in two separate writes (so progress() -> closeItem() leaves closed_advance > 0
+            # while A is unread), followed immediately by a 1.5 MiB event B
+            string big_line = strmul("b", 1536 * 1024);
+            string big_payload = "event: big\ndata: " + big_line + "\n\n";
+            ChunkCounter cc();
+            {
+                AutoLock al(state_lock);
+                delete last_stream;
+                last_counter = cc;
+            }
+            int stage = 0;
+            int off = 0;
+            return <HttpResponseInfo>{
+                "code": 200,
+                "hdr": {"Content-Type": "text/event-stream"},
+                "send_callback": *binary sub () {
+                    if (cc.isStopped()) {
+                        return NOTHING;
+                    }
+                    if (stage == 0) {
+                        stage = 1;
+                        binary part = binary("event: small\n");
+                        cc.add(part.size());
+                        return part;
+                    }
+                    if (stage == 1) {
+                        stage = 2;
+                        binary part = binary("data: hi\n\n");
+                        cc.add(part.size());
+                        return part;
+                    }
+                    if (off >= big_payload.size()) {
+                        return NOTHING;
+                    }
+                    binary chunk = binary(big_payload.substr(off, 65536));
+                    off += chunk.size();
+                    cc.add(chunk.size());
+                    return chunk;
+                },
+            };
+        }
         if (path == "/stall") {
             int calls = 0;
             return <HttpResponseInfo>{
@@ -311,6 +353,7 @@ public class HttpClientStreamBackpressureTest inherits QUnit::Test {
         addTestCase("HTTP/1.1 close-delimited slow reader backpressure", \h1CloseDelimitedSlowReaderTest());
         addTestCase("HTTP/1.1 TLS resume with buffered data when server stays silent", \h1TlsBufferedResumeTest());
         addTestCase("HTTP/1.1 SSE event larger than 1 MiB does not stall", \h1LargeSseEventTest());
+        addTestCase("HTTP/1.1 SSE unread small event in two writes followed by >1 MiB event", \h1SsePendingProgressAfterClosedAdvanceTest());
         addTestCase("HTTP/2 slow reader backpressure", \h2SlowReaderTest());
         addTestCase("HTTP/2 two streams on one connection, one paused", \h2TwoStreamsTest());
         addTestCase("HTTP/3 slow reader backpressure", \h3SlowReaderTest());
@@ -605,6 +648,46 @@ public class HttpClientStreamBackpressureTest inherits QUnit::Test {
         assertTrue(exists ev, "received >1 MiB SSE event without stalling");
         assertEq("big", ev.event);
         assertEq(1536 * 1024, ev.data.size());
+    }
+
+    h1SsePendingProgressAfterClosedAdvanceTest() {
+        # Regression test for open_pending when closed_advance > 0:
+        # Small event A arrives in two writes (leaving closed_advance > 0 while A is unread),
+        # followed by a 1.5 MiB event B. Wait until the server pauses or finishes sending,
+        # then consume A and verify B arrives completely within the 60s deadline.
+        HttpClientConnectionManager mgr(<HttpClientConnectionManagerOptions>{
+            "protocol": "h1",
+            "max_connections_per_host": 1,
+            "request_timeout": 60s,
+        });
+        on_exit mgr.closeAll();
+
+        HttpClientStreamHandle sh = mgr.acquireStream(sprintf("http://127.0.0.1:%d", http_port));
+        on_exit sh.cancel();
+        Queue sse_q = sh.startSseStreaming("GET", "/sse-two-events");
+
+        # Wait until the server has paused on backpressure while event A is still unread in sse_q
+        int paused_sent = waitForBackpressurePause();
+        assertGt(0, paused_sent, "server sent event A and started event B before pause");
+
+        list<hash<auto>> events = ();
+        while (events.size() < 2) {
+            auto item = sse_q.get(60s);
+            if (!exists item) {
+                break;
+            }
+            if (item.hasKey("err")) {
+                throw "SSE-ERROR", sprintf("%y", item);
+            }
+            if (item.hasKey("data")) {
+                push events, item;
+            }
+        }
+        assertEq(2, events.size(), "received both small event A and >1 MiB event B without deadlock");
+        assertEq("small", events[0].event);
+        assertEq("hi", events[0].data);
+        assertEq("big", events[1].event);
+        assertEq(1536 * 1024, events[1].data.size());
     }
 
     h2SlowReaderTest() {

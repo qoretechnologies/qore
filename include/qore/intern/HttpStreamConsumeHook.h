@@ -492,6 +492,9 @@ public:
     }
 
     //! Reports bytes consumed by the reader; wakes the I/O thread when unread bytes drop below LOW_WATER
+    /** Note: when installSseState() is called with an initial body already taken from the channel, those bytes are
+        reported once more when the parser emits their event; unread_bytes clamps at 0 without stalling.
+    */
     DLLLOCAL void onConsumed(size_t bytes) {
         bool wake = false;
         {
@@ -500,6 +503,11 @@ public:
             closed_advance -= repay;
             size_t net = bytes - repay;
             unread_bytes = (net >= unread_bytes) ? 0 : (unread_bytes - net);
+            if (!closed_advance && open_pending) {
+                open_advance += open_pending;
+                unread_bytes = (open_pending >= unread_bytes) ? 0 : (unread_bytes - open_pending);
+                open_pending = 0;
+            }
             if (paused && !deactivated && unread_bytes < LOW_WATER) {
                 paused = false;
                 wake = true;
@@ -515,9 +523,11 @@ public:
         bool wake = false;
         {
             std::lock_guard<std::mutex> lg(m);
+            open_pending += bytes;
             if (!closed_advance) {
-                open_advance += bytes;
-                unread_bytes = (bytes >= unread_bytes) ? 0 : (unread_bytes - bytes);
+                open_advance += open_pending;
+                unread_bytes = (open_pending >= unread_bytes) ? 0 : (unread_bytes - open_pending);
+                open_pending = 0;
                 if (paused && !deactivated && unread_bytes < LOW_WATER) {
                     paused = false;
                     wake = true;
@@ -533,21 +543,27 @@ public:
         std::lock_guard<std::mutex> lg(m);
         closed_advance += open_advance;
         open_advance = 0;
+        open_pending = 0;
     }
 
     DLLLOCAL void onEndStream() {
         std::lock_guard<std::mutex> lg(m);
         open_advance = 0;
+        open_pending = 0;
     }
 
 private:
-    DLLLOCAL void wakeIo() const {
+    DLLLOCAL void wakeIo() {
         try {
             if (!HttpStreamWakeDeferral::defer(sock_hash)) {
                 qore_http_stream_wake_socket(sock_hash);
             }
         } catch (...) {
-            // best-effort wake; never throw from consume hooks
+            // Restore paused so a subsequent consumption retries the wake; never throw from consume hooks
+            std::lock_guard<std::mutex> lg(m);
+            if (!deactivated) {
+                paused = true;
+            }
         }
     }
 
@@ -556,6 +572,7 @@ private:
     size_t unread_bytes = 0;
     size_t closed_advance = 0;
     size_t open_advance = 0;
+    size_t open_pending = 0;
     bool paused = false;
     bool deactivated = false;
 };
