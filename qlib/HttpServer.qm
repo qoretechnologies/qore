@@ -12063,21 +12063,6 @@ printf("/ready answered %d requests; %d took the normal path because a cell was 
                         };
                     }
 
-                    # test hook: deterministically widen the pre-start window between
-                    # registerDedicatedSocket() (which incremented the listener's dThreads
-                    # WaitGroup) and start() (which increments the handler's lh{lid}) so a
-                    # regression test can force a listener stop into it; compiled out of
-                    # release builds
-                    @debug {
-                        # a live test hook: read only for code that may read external information, as the environment is
-                        # (qore#9153)
-                        *string prestart_delay_ms = SandboxManager::callerMayReadExternalInfo()
-                            ? getenv("QORE_WS_PRESTART_DELAY_MS")
-                            : NOTHING;
-                        if (prestart_delay_ms) {
-                            usleep(prestart_delay_ms.toInt() * 1000);
-                        }
-                    }
                     try {
                         # the start of this connection is the server's: its socket, poll operation handle and context are
                         # granted to the handler (qore#9079)

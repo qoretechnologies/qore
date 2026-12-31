@@ -13,7 +13,7 @@
 
 %exec-class WebSocketHandlerRestrictedLoadTest
 
-#! WebSocketHandler and DpqlWebSocket load without process control, from source and compiled
+#! WebSocketHandler, DpqlWebSocket and HttpServerAsyncIo load without process control, from source and compiled
 /** A module that is not library code inherits the restrictions of the Program that loads it: its source is refused if
     its code uses a restricted domain, and so is the compiled module, which records the domains that its code uses.
     The compiled module of a debug build has the code of the \c \@debug blocks as well, so the modules are compiled
@@ -26,7 +26,7 @@
 class WebSocketHandlerRestrictedLoadTest inherits QUnit::Test {
     public {
         #! the modules, in the order in which they are compiled
-        const Modules = ("RlWebSocketHandler", "RlDpqlWebSocket", "RlSleep");
+        const Modules = ("RlWebSocketHandler", "RlDpqlWebSocket", "RlHttpServerAsyncIo", "RlSleep");
 
         #! the control: a module that uses process control
         const SleepSource = "%modern
@@ -95,6 +95,12 @@ try {
             copy_file(qlib_dir + "/DpqlWebSocket/" + name, src_dir + "/RlDpqlWebSocket/" + name);
         }
 
+        copy_tree(qlib_dir + "/HttpServerAsyncIo", src_dir + "/RlHttpServerAsyncIo");
+        unlink(src_dir + "/RlHttpServerAsyncIo/HttpServerAsyncIo.qm");
+        writeFile(src_dir + "/RlHttpServerAsyncIo/RlHttpServerAsyncIo.qm", replaceOnce(
+            ReadOnlyFile::readTextFile(qlib_dir + "/HttpServerAsyncIo/HttpServerAsyncIo.qm"),
+            "\nmodule HttpServerAsyncIo {", "\nmodule RlHttpServerAsyncIo {"));
+
         addTestCase("source modules", \testSource());
         addTestCase("compiled modules", \testCompiled());
         set_return_value(main());
@@ -122,7 +128,7 @@ try {
 
     #! checks which modules of a directory load in a Program without process control
     private checkModules(string dir, string ext) {
-        foreach string mod in ("RlWebSocketHandler", "RlDpqlWebSocket") {
+        foreach string mod in ("RlWebSocketHandler", "RlDpqlWebSocket", "RlHttpServerAsyncIo") {
             assertEq("loaded " + mod + ext + "\n", load(dir, mod), mod + ext);
         }
         # the control: the modules of the directory inherit the restriction

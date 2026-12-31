@@ -36,8 +36,8 @@
 #! The bound on a blocking wait: a hang guard only, never a timing assertion
 const HangGuard = 60s;
 
-#! The bound on the wait for the end of a connection whose session closed before its Queue was registered (the
-#! registration waits 1.5 s in the test hook): a hang guard only
+#! The bound on the wait for the end of a connection whose session closed before its Queue was registered: a hang guard
+#! only
 const StartGuard = 20s;
 
 #! The number of WebSocket connections that a case opens and closes on one QUIC session
@@ -1379,10 +1379,11 @@ class HttpServerH3StreamQueueReleaseTest inherits QUnit::Test {
 
     #! A WebSocket connection whose session the client closes after the server has read its CONNECT request and
     #! before the server has registered the stream's Queue (qore#7836)
-    /** The window is widened by the QORE_H3_CONNECT_QUEUE_DELAY_MS hook of HttpAsyncSocketIoController, which is
-        compiled out without --enable-debug; the client closes the session once the server has logged the request,
-        which it does before the hook.  Without the hook, or if the close arrives after the registration, the close of
-        the session ends the stream as for the other cases.
+    /** In a debug build of the library, the registration of the Queue is held where the server has the Queue's object
+        and has not registered the Queue yet ("h3-queue-object-stored"), until another WebSocket connection of the
+        same session has ended: the server has then handled the close of the session.  In another build, the client
+        closes the session once the server has logged the request, which it does before the registration, and the close
+        of the session ends the stream as for the other cases if it arrives after the registration.
     */
     testQueueAfterSessionClose() {
         ConnectSeen seen();
@@ -1395,20 +1396,36 @@ class HttpServerH3StreamQueueReleaseTest inherits QUnit::Test {
         on_exit hs.stop();
         int port = startServer(hs);
 
-        setenv("QORE_H3_CONNECT_QUEUE_DELAY_MS", "1500");
-        on_exit unsetenv("QORE_H3_CONNECT_QUEUE_DELAY_MS");
         {
             HttpClientIo::HttpClientConnectionManager mgr = getManager();
+            on_exit delete mgr;
+            # the first connection of the session, whose end tells that the server has handled the session's close
+            HttpClientIo::HttpClientStreamHandle first = open(mgr, port);
+            assertEq(True, seen.connect.get(StartGuard), "the server reads the first CONNECT request");
+
+            Counter reached(1);
+            Counter release(1);
+            # run in reverse order: the registration goes on also if an assertion fails
+            on_exit if (Option::HAVE_LIBRARY_DEBUGGING) { call_function("dbg_http_hold_clear"); }
+            on_exit if (release.getCount()) { release.dec(); }
+            if (Option::HAVE_LIBRARY_DEBUGGING) {
+                call_function("dbg_http_hold_at", "h3-queue-object-stored", reached, release, getServerOperation(hs));
+            }
             HttpClientIo::HttpClientStreamHandle stream = mgr.acquireStream(sprintf("https://127.0.0.1:%d/ws", port));
             stream.startStreaming("CONNECT", "/ws", {
                 ":protocol": "websocket",
                 "Sec-WebSocket-Key": get_random_string(16).toBase64(),
                 "Sec-WebSocket-Version": "13",
             }, True);
-            # the server has read the request: the client closes its QUIC session while the server waits before it
-            # registers the stream's Queue
+            # the server has read the request: the client closes its QUIC session before the server registers the
+            # stream's Queue
             assertEq(True, seen.connect.get(StartGuard), "the server reads the CONNECT request");
+            if (Option::HAVE_LIBRARY_DEBUGGING) {
+                assertEq(0, reached.waitForZero(StartGuard), "the registration of the Queue is held");
+            }
             delete mgr;
+            assertTrue(exists ws_handler.closed.get(StartGuard), "the first connection of the session closed");
+            release.dec();
         }
         # the stream's handler gets the end of the stream: without the fix, it never did, and waited until the hang
         # guard
