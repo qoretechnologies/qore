@@ -144,10 +144,9 @@ class QoreProgramObjectCache;
 // never destroyed: code run at exit can use it (qore#8458)
 QoreNeverDestroyed<std::mutex> qore_program_cache_registry_lock_storage;
 std::mutex& qore_program_cache_registry_lock = qore_program_cache_registry_lock_storage.value;
-// a child process created with fork() can take the lock (see QoreForkHandlers.h)
-QoreNeverDestroyed<QoreForkStdMutex> qore_program_cache_registry_fork_handler(qore_program_cache_registry_lock,
-    QFLR_LEAF, "program_caches");
-std::set<QoreProgramObjectCache*> qore_program_caches;
+// never destroyed: the fork handler can use it at exit
+QoreNeverDestroyed<std::set<QoreProgramObjectCache*>> qore_program_caches_storage;
+std::set<QoreProgramObjectCache*>& qore_program_caches = qore_program_caches_storage.value;
 
 // The per-Program cache of library classes: values that an owner object keeps for the code of one Program
 /* Each owner has its own values, which no other owner can read; the owner object is held with a weak reference, so
@@ -485,7 +484,47 @@ private:
     std::vector<OwnerValues> pending;
     // true if the Program of the cache is sandboxed
     std::atomic<bool> sandboxed;
+
+    friend class QoreProgramCachesForkHandler;
 };
+
+// a child process created with fork() can take the lock of the registry and that of each cache (see
+// QoreForkHandlers.h)
+/* The locks of the caches are acquired too, in the order above: a cache is changed in several steps, so a child could
+    not use one that a thread of the parent was changing.  Their holders wait for nothing and take no registered lock
+*/
+class QoreProgramCachesForkHandler : public QoreForkStdMutex {
+public:
+    QoreProgramCachesForkHandler() : QoreForkStdMutex(qore_program_cache_registry_lock_storage.value, QFLR_LEAF,
+        "program_caches") {
+    }
+
+    void prepare() noexcept override {
+        QoreForkStdMutex::prepare();
+        for (QoreProgramObjectCache* cache : qore_program_caches) {
+            cache->m.lock();
+        }
+    }
+
+    void parent() noexcept override {
+        unlockCaches();
+        QoreForkStdMutex::parent();
+    }
+
+    void child() noexcept override {
+        unlockCaches();
+        QoreForkStdMutex::child();
+    }
+
+private:
+    static void unlockCaches() noexcept {
+        for (QoreProgramObjectCache* cache : qore_program_caches) {
+            cache->m.unlock();
+        }
+    }
+};
+
+QoreNeverDestroyed<QoreProgramCachesForkHandler> qore_program_cache_registry_fork_handler;
 }
 
 void qore_program_cache_release_values(QoreProgram* pgm, ExceptionSink* xsink) {

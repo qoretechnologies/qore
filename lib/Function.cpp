@@ -1904,12 +1904,16 @@ CodeEvaluationHelper::~CodeEvaluationHelper() {
     }
 }
 
+//! the name of a frame of a call that did not start (see CodeEvaluationHelper::setCallName())
+/** Never destroyed: code run by static destructors and atexit handlers can still use it (qore#8424); not a
+    function-local static, see "One-time initialization" in design/fork-handlers.md
+*/
+static const QoreNeverDestroyed<std::string> no_call_name_storage;
+static const std::string& no_call_name = no_call_name_storage.value;
+
 const std::string& CodeEvaluationCallName::build(const qore_class_private* qc, const QoreFunction* func) const {
-    // the name of a frame of a call that did not start (see CodeEvaluationHelper::setCallName()); never destroyed: code
-    // run by static destructors and atexit handlers can still use it (qore#8424)
-    static const std::string& no_name = *new std::string;
     if (!func) {
-        return no_name;
+        return no_call_name;
     }
     std::unique_ptr<std::string> n(new std::string);
     if (qc) {

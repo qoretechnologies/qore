@@ -401,12 +401,15 @@ namespace {
 */
 struct NamedNamespaceRegistry {
     std::mutex m;
+    // a child process created with fork() can take the lock (see QoreForkHandlers.h)
+    QoreForkStdMutex fork_handler{m, QFLR_TYPE_DEBUG_REGISTRIES, "named_namespaces"};
     std::set<const QoreNamespace*> set;
 };
 
+QoreNeverDestroyed<NamedNamespaceRegistry> named_ns_registry_storage;
+
 NamedNamespaceRegistry& named_ns_registry() {
-    static NamedNamespaceRegistry* reg = new NamedNamespaceRegistry;
-    return *reg;
+    return named_ns_registry_storage.value;
 }
 }
 #endif

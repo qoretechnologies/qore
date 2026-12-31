@@ -90,6 +90,84 @@ nothing sub flush_host_callbacks() {
     AsyncIoController::flushHostCallbacks();
 }
 
+# waits in its destructor
+class WaitingEnd {
+    private {
+        Queue go;
+        Queue entered;
+        Queue release;
+        Queue ended;
+    }
+
+    constructor(Queue go, Queue entered, Queue release, Queue ended) {
+        self.go = go;
+        self.entered = entered;
+        self.release = release;
+        self.ended = ended;
+    }
+
+    destructor() {
+        entered.push('entered');
+        release.get();
+        ended.push('ended');
+    }
+
+    # the operation ends after the host has let it go on
+    nothing step() {
+        go.get();
+    }
+}
+
+# when this function has returned, nothing but the operation holds the object, and nothing but the controller holds the
+# operation
+nothing sub start_waiting_release(Queue go, Queue entered, Queue release, Queue ended, string key) {
+    WaitingEnd end(go, entered, release, ended);
+    # a closure holds the object; a reference to its method does not
+    submit_steps(key, sub () { end.step(); }, 1);
+}
+
+# returns an object that waits in its destructor
+WaitingEnd sub get_waiting_end(Queue entered, Queue release, Queue ended) {
+    return new WaitingEnd(new Queue(), entered, release, ended);
+}
+
+# returns an operation with C++ steps that waits for a client that does not come
+hash<auto> sub start_accept() {
+    Socket listener();
+    listener.bindINET('127.0.0.1', '0', True);
+    listener.listen();
+    return {'sock': listener, 'op': listener.startPollAccept()};
+}
+
+auto sub submit_accept(hash<auto> accept, string key) {
+    return AsyncIoController::submit(<SocketPollOperationInfo>{
+        'sock': accept.sock,
+        'spop': accept.op,
+        'owner': key,
+        'key': key,
+        'to': 60s,
+    });
+}
+
+# starts a request, and returns the code that submits it
+code sub start_request(string url, string key) {
+    HTTPClient hc({'url': url, 'timeout': 60s});
+    AbstractPollOperation op = hc.startPollSendRecv('GET', '/first');
+    return auto sub () {
+        return AsyncIoController::submit(<SocketPollOperationInfo>{
+            'sock': hc,
+            'spop': op,
+            'owner': key,
+            'key': key,
+            'to': 60s,
+        });
+    };
+}
+
+auto sub submit_request(code request) {
+    return request();
+}
+
 auto sub start_waiting_step(Queue entered, Queue release, string key, *string owner) {
     return submit_steps(key, sub () {
         entered.push('entered');
@@ -123,6 +201,12 @@ class AsyncIoSandboxLaneTest inherits QUnit::Test {
         addTestCase("a callback of shared code of the host is one of the host", \sharedCodeTest());
         addTestCase("a callback of the host that waits does not hold up a sandbox's", \hostCallbackTest());
         addTestCase("a step of a sandbox that waits does not hold up the host's", \sandboxStepTest());
+        addTestCase("a destructor of a sandbox that waits does not hold up the host's work", \sandboxReleaseTest());
+        addTestCase("a socket that a C++ step of a sandbox drops does not hold up the host's work",
+            \sandboxStepSocketTest(), False);
+        addTestCase("a socket that a C++ step of a sandbox closes does not hold up the host's work",
+            \sandboxStepSocketTest(), True);
+        addTestCase("a redirect of a sandbox's request does not hold up the host's work", \sandboxRedirectTest());
         addTestCase("a flush of the host waits for the callbacks of a sandbox", \flushTest());
         addTestCase("a flush in a callback of the host waits for the callbacks of a sandbox", \flushInCallbackTest());
         addTestCase("a sandbox waits for its own application in any case", \sandboxFlushHostCallbacksTest());
@@ -140,6 +224,7 @@ class AsyncIoSandboxLaneTest inherits QUnit::Test {
         SandboxManager sm();
         sm.setEnforcementLevel(QSEL_TENANT_ISOLATION);
         sm.setNetworkDefaultPolicy(True);
+        sm.setNetworkBindDefaultPolicy(True);
         sm.setIsolationDomain("sandbox-lane-test");
         p.setSandboxManager(sm);
         p.setParseOptions(PO_NO_MODULES);
@@ -231,6 +316,111 @@ class AsyncIoSandboxLaneTest inherits QUnit::Test {
         assertEq(0, sandbox_result.size(), "the sandbox's step still waits");
         release.push(True);
         assertFalse(sandbox_result.get(HangTimeout).canceled ?? False, "the sandbox's operation ends");
+    }
+
+    #! Checks that the callbacks of the host run
+    private checkHostRuns(string label) {
+        Queue host_done();
+        for (int i = 0; i < 3; ++i) {
+            AsyncIoController::addTimerDelay(0s, sub () { host_done.push("host"); });
+            assertEq("host", host_done.get(HangTimeout), label);
+        }
+    }
+
+    #! The controller drops the last reference of an operation of a sandbox: its destructors run for the sandbox
+    sandboxReleaseTest() {
+        Program p = getSandbox();
+        Queue go();
+        Queue entered();
+        Queue release();
+        Queue ended();
+        on_exit {
+            go.push(True);
+            release.push(True);
+        }
+        p.callFunction("start_waiting_release", go, entered, release, ended, getName("release"));
+        # the step ends after the call above, so that the destructor cannot run in this thread
+        go.push(True);
+        assertEq("entered", entered.get(HangTimeout), "the destructor runs");
+        checkHostRuns("a callback of the host runs while the destructor waits");
+        assertEq(0, ended.size(), "the destructor still waits");
+        release.push(True);
+        assertEq("ended", ended.get(HangTimeout), "the destructor ends");
+    }
+
+    #! A C++ step has no sandbox context of its own: what it gives up is released for the submitter of its operation
+    /** @param close False: the step drops the last reference to a socket; True: the close that it queues has it
+    */
+    sandboxStepSocketTest(bool close) {
+        skipIfNoDebugging();
+        Program p = getSandbox();
+        Queue entered();
+        Queue release();
+        Queue ended();
+        on_exit release.push(True);
+        string key = getName("step-socket");
+        hash<auto> accept = p.callFunction("start_accept");
+        # only the socket holds the argument of its event queue when this call has returned
+        call_function("dbg_async_io_drop_socket_in_step", accept.op, new Queue(),
+            p.callFunction("get_waiting_end", entered, release, ended), close);
+        Queue result = p.callFunction("submit_accept", accept, key);
+        on_exit AsyncIoController::cancelByKey(key);
+        assertEq("entered", entered.get(HangTimeout), "the destructor runs");
+        checkHostRuns("a callback of the host runs while the destructor waits");
+        assertEq(0, ended.size(), "the destructor still waits");
+        release.push(True);
+        assertEq("ended", ended.get(HangTimeout), "the destructor ends");
+        assertEq(0, result.size(), "the operation still waits");
+    }
+
+    #! A callback worker acquires the connection for a redirect
+    sandboxRedirectTest() {
+        skipIfNoDebugging();
+        Socket listener();
+        listener.bindINET("127.0.0.1", "0", True);
+        listener.listen();
+        Counter served(1);
+        background sub () {
+            on_exit served.dec();
+            try {
+                Socket conn = listener.accept(HangTimeout);
+                conn.readHTTPHeader(HangTimeout);
+                conn.sendHTTPResponse(302, "Found", "1.1", {"Location": "/next", "Connection": "close"}, "x");
+                conn.close();
+                conn = listener.accept(HangTimeout);
+                conn.readHTTPHeader(HangTimeout);
+                conn.sendHTTPResponse(200, "OK", "1.1", {"Connection": "close"}, "end");
+            } catch (hash<ExceptionInfo> ex) {
+                # the request ended early: its result shows it
+            }
+        }();
+        on_exit {
+            listener.close();
+            served.waitForZero(HangTimeout);
+        }
+        Program p = getSandbox();
+        code request = p.callFunction("start_request", "http://127.0.0.1:" + listener.getSocketInfo().port,
+            getName("redirect"));
+        Counter reached(1);
+        Counter release(1);
+        bool released;
+        on_exit {
+            call_function("dbg_http_hold_clear");
+            if (!released) {
+                release.dec();
+            }
+        }
+        # the first request has its connection: the next one is that of the redirect
+        call_function("dbg_http_hold_at", "acquire-start", reached, release);
+        Queue result = p.callFunction("submit_request", request);
+        assertEq(0, reached.waitForZero(HangTimeout), "a worker acquires the connection");
+        checkHostRuns("a callback of the host runs while the connection is acquired");
+        assertEq(0, result.size(), "the request has not ended");
+        released = True;
+        release.dec();
+        hash<SocketPollResultInfo> res = result.get(HangTimeout);
+        assertFalse(res.canceled ?? False, "the request ends");
+        assertNothing(res.ex, "without an error");
     }
 
     private skipIfNoDebugging() {

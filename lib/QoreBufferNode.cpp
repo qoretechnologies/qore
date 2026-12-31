@@ -33,6 +33,8 @@
 #include "qore/intern/LexicalSemanticPolicy.h"
 #include "qore/intern/QoreBufferNodePrivate.h"
 #include "qore/intern/qore_list_private.h"
+#include "qore/intern/QoreForkHandlers.h"
+#include "qore/intern/QoreNeverDestroyed.h"
 #ifdef DEBUG
 #include "qore/intern/ql_debug.h"
 #endif
@@ -1562,6 +1564,8 @@ struct BufferTrack {
 
 struct BufferTrackState {
     std::mutex mutex;
+    // a child process created with fork() can take the lock (see QoreForkHandlers.h)
+    QoreForkStdMutex fork_handler{mutex, QFLR_SIDE_TABLES, "buffer_tracks"};
     std::unordered_map<const QoreBufferNode*, BufferTrack> map;
 };
 
@@ -1569,9 +1573,10 @@ struct BufferTrackState {
 constinit std::atomic<size_t> buffer_track_count{0};
 
 // never destroyed, so that a buffer that a static object releases at exit finds it
+QoreNeverDestroyed<BufferTrackState> buffer_track_state_storage;
+
 BufferTrackState& buffer_track_state() {
-    static BufferTrackState* st = new BufferTrackState;
-    return *st;
+    return buffer_track_state_storage.value;
 }
 
 using BufferTrackMap = std::unordered_map<const QoreBufferNode*, BufferTrack>;

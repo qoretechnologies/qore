@@ -1,0 +1,740 @@
+#!/usr/bin/env qore
+# -*- mode: qore; indent-tabs-mode: nil -*-
+# test-platform: macos - fork() while another thread is inside a lock or queue object, and the mutexes of those objects
+# Copyright (C) 2026 Qore Technologies, s.r.o.
+
+# A child process made with fork() has only the thread that called it.  A thread of the parent can be inside a lock or
+# queue object at that moment, holding the object's own mutex, which is then never released in the child.  The child
+# makes that mutex new at the first use of the object, and gives up only what the other thread can have left half
+# changed (qore#9941)
+
+%modern
+%no-child-restrictions
+
+%prepend-module-path "${SCRIPT_DIR}/../../../../qlib"
+%requires QUnit
+
+%exec-class LockInternalForkTest
+
+class LifSync {
+    synchronized int get() {
+        return 1;
+    }
+
+    synchronized auto call(code c) {
+        return c();
+    }
+}
+
+class LockInternalForkTest inherits QUnit::Test {
+    public {
+        #! the time limit for what a child reports; a child that waits for ever is killed
+        const Timeout = 30s;
+
+        #! a timeout that must not be waited for
+        const LongTimeout = 20s;
+
+        #! the number of threads that use an object first at the same time
+        const Threads = 8;
+
+        #! the error of a lock whose holder does not exist
+        const Refused = "^LOCK-ERROR: TID [0-9]+ cannot acquire the ";
+
+        #! the error of a read-write lock whose holders are not known
+        const Unknown = "^LOCK-ERROR: TID [0-9]+ cannot use the RWLock object: another thread was changing it when "
+            "this process was created with fork\\(\\)";
+
+        #! the error of a queue whose values are not known
+        const Lost = "^QUEUE-ERROR: the Queue cannot be used: another thread was using it when this process was "
+            "created with fork\\(\\)";
+    }
+
+    constructor() : QUnit::Test("LockInternalForkTest", "1.0", \ARGV) {
+        addTestCase("free locks", \freeTest());
+        addTestCase("locks of the forking thread", \ownTest());
+        addTestCase("locks of a third thread", \thirdTest());
+        addTestCase("RWLock with readers", \readersTest());
+        addTestCase("Condition", \conditionTest());
+        addTestCase("Queue", \queueTest());
+        addTestCase("deleted Queue and copies", \queueCopyTest());
+        addTestCase("first use in several threads", \threadsTest());
+        addTestCase("a child of the child", \grandchildTest());
+        addTestCase("isolation domain", \domainTest());
+        set_return_value(main());
+    }
+
+    globalSetUp() {
+        if (!Option::HAVE_FORK) {
+            testSkip("fork() is not available");
+        }
+        if (!Option::HAVE_LIBRARY_DEBUGGING) {
+            testSkip("a hook of debug builds keeps a thread inside an object");
+        }
+    }
+
+    #! Creates a child with fork() that runs the code given and returns what it reported
+    private static string forkChild(code child_work) {
+        hash<PipeInfo> p = File::getPipe();
+        flush();
+        int pid = fork();
+        if (!pid) {
+            on_exit Qore::exit(0);
+            p.read.close();
+            p.write.write(runCode(child_work) + "\n");
+            p.write.close();
+            return "";
+        }
+        p.write.close();
+        string report;
+        try {
+            while (*binary b = p.read.readBinary(4096, Timeout)) {
+                report += b.toString();
+            }
+        } catch (hash<ExceptionInfo> ex) {
+            kill(pid, SIGKILL);
+            return sprintf("the child did not end: %s; reported: %y", ex.err, report);
+        }
+        return trim(report);
+    }
+
+    private static string runCode(code c) {
+        try {
+            return call_function(c) ?? "ok";
+        } catch (hash<ExceptionInfo> ex) {
+            return sprintf("%s: %s", ex.err, ex.desc);
+        }
+    }
+
+    #! Runs \a child_work in a child made while another thread is inside \a obj
+    /** \a changing: the thread is changing the object: what it can change is not valid at the fork */
+    private static string forkInside(object obj, bool changing, code child_work) {
+        # debug-builtin-guard: globalSetUp() skips the test without library debugging
+        return dbg_call_while_internal_lock_held(obj, string sub () {
+            return forkChild(child_work);
+        }, changing);
+    }
+
+    #! Returns what is wrong if one of the calls does not raise the error given
+    private static *string checkError(string rx, hash<string, code> calls) {
+        foreach hash<auto> i in (calls.pairIterator()) {
+            string rv = runCode(i.value);
+            if (!regex(rv, rx)) {
+                return sprintf("%s: %y", i.key, rv);
+            }
+        }
+    }
+
+    #! Returns what \a c returned in a thread of its own
+    private static string inThread(code c) {
+        Queue q();
+        Counter ended(1);
+        background sub () {
+            on_exit ended.dec();
+            q.push(runCode(c));
+        }();
+        string rv = q.get(LongTimeout);
+        ended.waitForZero();
+        return rv;
+    }
+
+    #! uses each way of taking and releasing a free lock
+    private static *string useMutex(Mutex m) {
+        m.lock();
+        if (!m.lockOwner()) {
+            return "Mutex: not the owner";
+        }
+        m.unlock();
+        if (m.trylock()) {
+            return "Mutex: trylock() failed";
+        }
+        m.unlock();
+        if (m.lock(LongTimeout)) {
+            return "Mutex: lock() with a timeout failed";
+        }
+        m.unlock();
+    }
+
+    private static *string useRWLock(RWLock l) {
+        l.writeLock();
+        if (!l.writeLockOwner()) {
+            return "RWLock: not the owner";
+        }
+        l.writeUnlock();
+        l.readLock();
+        if (l.numReaders() != 1 || !l.readLockOwner()) {
+            return sprintf("RWLock: %d readers", l.numReaders());
+        }
+        l.readUnlock();
+        if (l.tryReadLock()) {
+            return "RWLock: tryReadLock() failed";
+        }
+        l.readUnlock();
+        if (l.tryWriteLock()) {
+            return "RWLock: tryWriteLock() failed";
+        }
+        l.writeUnlock();
+    }
+
+    private static *string useGate(Gate g) {
+        g.enter();
+        g.enter();
+        if (g.numInside() != 2) {
+            return sprintf("Gate: %d inside", g.numInside());
+        }
+        g.exit();
+        g.exit();
+        if (g.numInside()) {
+            return sprintf("Gate: %d inside after the end", g.numInside());
+        }
+        if (g.tryEnter()) {
+            return "Gate: tryEnter() failed";
+        }
+        g.exit();
+    }
+
+    #! a lock that nobody holds is free in the child, whatever the thread inside it was doing
+    freeTest() {
+        foreach bool changing in (False, True) {
+            string label = changing ? "changed" : "not changed";
+            Mutex m();
+            assertEq("ok", forkInside(m, changing, *string sub () {
+                if (*string err = useMutex(m)) {
+                    return err;
+                }
+                # also in another thread of the child
+                if ((string rv = inThread(*string sub () { return useMutex(m); })) != "ok") {
+                    return rv;
+                }
+                delete m;
+            }), "Mutex, " + label);
+            assertNothing(useMutex(m), "Mutex of the parent, " + label);
+
+            RWLock l();
+            assertEq("ok", forkInside(l, changing, *string sub () {
+                if (*string err = useRWLock(l)) {
+                    return err;
+                }
+                delete l;
+            }), "RWLock, " + label);
+            assertNothing(useRWLock(l), "RWLock of the parent, " + label);
+
+            Gate g();
+            assertEq("ok", forkInside(g, changing, *string sub () {
+                if (*string err = useGate(g)) {
+                    return err;
+                }
+                delete g;
+            }), "Gate, " + label);
+            assertNothing(useGate(g), "Gate of the parent, " + label);
+
+            # the first use is the deletion, or a question
+            Mutex d();
+            assertEq("ok", forkInside(d, changing, nothing sub () { delete d; }), "deleted, " + label);
+            assertEq("ok", forkInside(d, changing, *string sub () {
+                if (d.lockOwner()) {
+                    return "lockOwner()";
+                }
+                if (d.lockTID() >= 0) {
+                    return sprintf("lockTID(): %d", d.lockTID());
+                }
+            }), "asked, " + label);
+            RWLock r();
+            assertEq("ok", forkInside(r, changing, *string sub () {
+                if (r.lockOwner() || r.readLockOwner() || r.writeLockOwner()) {
+                    return "an owner";
+                }
+                if (r.numReaders() || r.getReadWaiting() || r.getWriteWaiting()) {
+                    return "readers or waiting threads";
+                }
+            }), "RWLock asked, " + label);
+        }
+    }
+
+    #! what the forking thread holds stays its own in the child
+    ownTest() {
+        foreach bool changing in (False, True) {
+            string label = changing ? "changed" : "not changed";
+            Mutex m();
+            {
+                m.lock();
+                on_exit m.unlock();
+                assertEq("ok", forkInside(m, changing, *string sub () {
+                    if (!m.lockOwner()) {
+                        return "not the owner";
+                    }
+                    string rv = runCode(sub () { m.lock(); });
+                    if (rv !~ /twice without an intervening/) {
+                        return "lock() twice: " + rv;
+                    }
+                    if ((rv = inThread(*string sub () { return m.trylock() ? NOTHING : "taken"; })) != "ok") {
+                        return "another thread: " + rv;
+                    }
+                    m.unlock();
+                    *string err = useMutex(m);
+                    if (err) {
+                        return err;
+                    }
+                    # taken again, as the code of the parent releases it at the end of the block
+                    m.lock();
+                }), "Mutex, " + label);
+                assertTrue(m.lockOwner(), "Mutex of the parent, " + label);
+            }
+
+            RWLock l();
+            {
+                l.writeLock();
+                on_exit l.writeUnlock();
+                assertEq("ok", forkInside(l, changing, *string sub () {
+                    if (!l.writeLockOwner()) {
+                        return "not the owner";
+                    }
+                    l.writeUnlock();
+                    if (*string err = useRWLock(l)) {
+                        return err;
+                    }
+                    l.writeLock();
+                }), "RWLock, " + label);
+                assertTrue(l.writeLockOwner(), "RWLock of the parent, " + label);
+            }
+
+            Gate g();
+            {
+                g.enter();
+                on_exit g.exit();
+                g.enter();
+                on_exit g.exit();
+                assertEq("ok", forkInside(g, changing, *string sub () {
+                    if (g.numInside() != 2) {
+                        return sprintf("%d inside", g.numInside());
+                    }
+                    g.exit();
+                    g.exit();
+                    if (*string err = useGate(g)) {
+                        return err;
+                    }
+                    g.enter();
+                    g.enter();
+                }), "Gate, " + label);
+                assertEq(2, g.numInside(), "Gate of the parent, " + label);
+            }
+        }
+
+        # a synchronized method can still be called again by the forking thread, which is inside one
+        LifSync s();
+        assertEq("ok", s.call(string sub () {
+            return forkChild(*string sub () {
+                return s.get() == 1 ? NOTHING : "no value";
+            });
+        }));
+    }
+
+    #! Runs \a c while a thread is between \a take and \a release
+    private static auto whileHeld(code take, code release, code c) {
+        Queue ready();
+        Counter go(1);
+        Counter done(1);
+        background sub () {
+            on_exit done.dec();
+            take();
+            on_exit release();
+            ready.push(True);
+            go.waitForZero();
+        }();
+        ready.get(Timeout);
+        on_exit {
+            go.dec();
+            done.waitForZero();
+        }
+        return c();
+    }
+
+    #! a lock held by a thread that does not exist in the child is refused, also if another one was inside it
+    thirdTest() {
+        foreach bool changing in (False, True) {
+            string label = changing ? "changed" : "not changed";
+            Mutex m();
+            assertEq("ok", whileHeld(sub () { m.lock(); }, sub () { m.unlock(); }, string sub () {
+                return forkInside(m, changing, *string sub () {
+                    if (*string err = checkError(Refused, {
+                        "lock": sub () { m.lock(); },
+                        "lock with a timeout": sub () { m.lock(LongTimeout); },
+                    })) {
+                        return err;
+                    }
+                    if (!m.trylock()) {
+                        return "trylock() took the lock";
+                    }
+                    delete m;
+                });
+            }), "Mutex, " + label);
+
+            RWLock l();
+            assertEq("ok", whileHeld(sub () { l.writeLock(); }, sub () { l.writeUnlock(); }, string sub () {
+                return forkInside(l, changing, *string sub () {
+                    if (*string err = checkError(Refused, {
+                        "writeLock": sub () { l.writeLock(); },
+                        "readLock": sub () { l.readLock(); },
+                        "readLock with a timeout": sub () { l.readLock(LongTimeout); },
+                    })) {
+                        return err;
+                    }
+                    delete l;
+                });
+            }), "RWLock, " + label);
+
+            Gate g();
+            assertEq("ok", whileHeld(sub () { g.enter(); }, sub () { g.exit(); }, string sub () {
+                return forkInside(g, changing, *string sub () {
+                    if (*string err = checkError(Refused, {
+                        "enter": sub () { g.enter(); },
+                        "enter with a timeout": sub () { g.enter(LongTimeout); },
+                    })) {
+                        return err;
+                    }
+                    if (!g.tryEnter()) {
+                        return "tryEnter() took the lock";
+                    }
+                    delete g;
+                });
+            }), "Gate, " + label);
+        }
+    }
+
+    #! Returns what is wrong if a read-write lock whose holders are not known can be used
+    private static *string checkUnknown(RWLock l) {
+        if (*string err = checkError(Unknown, {
+            "readLock": sub () { l.readLock(); },
+            "readLock with a timeout": sub () { l.readLock(LongTimeout); },
+            "writeLock": sub () { l.writeLock(); },
+            "writeLock with a timeout": sub () { l.writeLock(LongTimeout); },
+            "readUnlock": sub () { l.readUnlock(); },
+            "writeUnlock": sub () { l.writeUnlock(); },
+        })) {
+            return err;
+        }
+        if (!l.tryReadLock() || !l.tryWriteLock()) {
+            return "a try method took the lock";
+        }
+        if (l.lockOwner() || l.readLockOwner() || l.writeLockOwner()) {
+            return "an owner";
+        }
+    }
+
+    #! the records of who reads can be half changed: the lock is refused for good, and nothing waits for it
+    readersTest() {
+        foreach bool changing in (False, True) {
+            string label = changing ? "changed" : "not changed";
+            RWLock l();
+            # a reader that does not exist in the child
+            assertEq("ok", whileHeld(sub () { l.readLock(); }, sub () { l.readUnlock(); }, string sub () {
+                return forkInside(l, changing, *string sub () {
+                    if (*string err = checkUnknown(l)) {
+                        return err;
+                    }
+                    delete l;
+                });
+            }), "another reader, " + label);
+
+            # the forking thread reads: its record is lost, too, and the end of the thread is not an error
+            {
+                l.readLock();
+                on_exit l.readUnlock();
+                assertEq("ok", forkInside(l, changing, *string sub () {
+                    return checkUnknown(l);
+                }), "own read lock, " + label);
+                # the same, and the lock is deleted: the thread's own list of locks does not keep it
+                assertEq("ok", forkInside(l, changing, *string sub () {
+                    # debug-builtin-guard: globalSetUp() skips the test without library debugging
+                    int held = dbg_held_lock_count();
+                    delete l;
+                    throw_thread_resource_exceptions();
+                    # debug-builtin-guard: globalSetUp() skips the test without library debugging
+                    if (dbg_held_lock_count() != held - 1) {
+                        return sprintf("%d locks after the deletion, %d before", dbg_held_lock_count(), held);
+                    }
+                    RWLock n();
+                    n.readLock();
+                    n.readUnlock();
+                    return useRWLock(n);
+                }), "own read lock, then deleted, " + label);
+                assertTrue(l.readLockOwner(), "the parent, " + label);
+                assertEq(1, l.numReaders(), "readers of the parent, " + label);
+            }
+            assertNothing(useRWLock(l), "used by the parent, " + label);
+        }
+    }
+
+    conditionTest() {
+        Mutex m();
+        Condition c();
+        foreach bool changing in (False, True) {
+            assertEq("ok", forkInside(m, changing, *string sub () {
+                if (int n = c.wait_count(m)) {
+                    return sprintf("%d threads wait", n);
+                }
+                AutoLock al(m);
+                if (!c.wait(m, 1ms)) {
+                    return "woken up";
+                }
+                if (!m.lockOwner()) {
+                    return "not the owner after the wait";
+                }
+            }), changing ? "changed" : "not changed");
+        }
+    }
+
+    #! what a queue held is not known if a thread was using it; it can be made an empty one
+    queueTest() {
+        foreach bool changing in (False, True) {
+            string label = changing ? "changed" : "not changed";
+            Queue q();
+            q.push("a value that is not stored inline");
+            q.push({"a": 1});
+            assertEq("ok", forkInside(q, changing, *string sub () {
+                if (*string err = checkError(Lost, {
+                    "get": sub () { q.get(LongTimeout); },
+                    "get without a timeout": sub () { q.get(); },
+                    "pop": sub () { q.pop(LongTimeout); },
+                    "push": sub () { q.push(1); },
+                    "insert": sub () { q.insert(1); },
+                    "clear": sub () { q.clear(); },
+                })) {
+                    return err;
+                }
+                if (q.size() || !q.empty() || q.getReadWaiting() || q.getWriteWaiting()) {
+                    return sprintf("size %d", q.size());
+                }
+                q.clearError();
+                q.push("new");
+                q.push("values");
+                list<auto> all = (q.get(LongTimeout), q.pop(LongTimeout));
+                if (all != ("new", "values")) {
+                    return sprintf("%y", all);
+                }
+                delete q;
+            }), label);
+            assertEq(2, q.size(), "the parent, " + label);
+            assertEq("a value that is not stored inline", q.get(Timeout), "first value of the parent, " + label);
+            assertEq({"a": 1}, q.get(Timeout), "second value of the parent, " + label);
+        }
+
+        # an error that the program set is not known either
+        Queue e();
+        e.setError("MY-ERROR", "a description that is not stored inline");
+        assertEq("ok", forkInside(e, True, *string sub () {
+            return checkError(Lost, {"get": sub () { e.get(LongTimeout); }});
+        }));
+        assertThrows("MY-ERROR", "a description", \e.get(), Timeout);
+    }
+
+    queueCopyTest() {
+        Queue q();
+        q.push("a value that is not stored inline");
+        # the first use is the deletion
+        assertEq("ok", forkInside(q, True, nothing sub () { delete q; }));
+        # a copy of a queue that cannot be used is one, too
+        assertEq("ok", forkInside(q, True, *string sub () {
+            Queue c = q.copy();
+            if (*string err = checkError(Lost, {
+                "get": sub () { c.get(LongTimeout); },
+                "push": sub () { c.push(1); },
+            })) {
+                return err;
+            }
+            c.clearError();
+            c.push(1);
+            if (c.get(LongTimeout) != 1) {
+                return "no value";
+            }
+            # the first one has its error still
+            return checkError(Lost, {"get": sub () { q.get(LongTimeout); }});
+        }));
+        assertEq("a value that is not stored inline", q.get(Timeout));
+
+        # the copy has the error of the queue that it was made from
+        q.setError("MY-ERROR", "a description that is not stored inline");
+        Queue c = q.copy();
+        assertThrows("MY-ERROR", "a description", \c.get(), Timeout);
+    }
+
+    #! only one of the threads that use an object first at the same time makes its mutex new
+    threadsTest() {
+        foreach bool changing in (False, True) {
+            string label = changing ? "changed" : "not changed";
+            Mutex m();
+            assertEq("ok", forkInside(m, changing, *string sub () {
+                int n = 0;
+                if (*string err = inThreads(sub () {
+                    for (int i = 0; i < 50; ++i) {
+                        AutoLock al(m);
+                        int v = n;
+                        thread_yield();
+                        n = v + 1;
+                    }
+                })) {
+                    return err;
+                }
+                return n == Threads * 50 ? NOTHING : sprintf("%d", n);
+            }), "Mutex, " + label);
+
+            Gate g();
+            assertEq("ok", forkInside(g, changing, *string sub () {
+                int n = 0;
+                if (*string err = inThreads(sub () {
+                    for (int i = 0; i < 50; ++i) {
+                        AutoGate ag(g);
+                        int v = n;
+                        thread_yield();
+                        n = v + 1;
+                    }
+                })) {
+                    return err;
+                }
+                return n == Threads * 50 ? NOTHING : sprintf("%d", n);
+            }), "Gate, " + label);
+
+            RWLock l();
+            assertEq("ok", forkInside(l, changing, *string sub () {
+                int n = 0;
+                if (*string err = inThreads(sub () {
+                    for (int i = 0; i < 50; ++i) {
+                        {
+                            AutoReadLock al(l);
+                            thread_yield();
+                        }
+                        AutoWriteLock al(l);
+                        int v = n;
+                        thread_yield();
+                        n = v + 1;
+                    }
+                })) {
+                    return err;
+                }
+                return n == Threads * 50 ? NOTHING : sprintf("%d", n);
+            }), "RWLock, " + label);
+
+            Queue q();
+            assertEq("ok", forkInside(q, changing, *string sub () {
+                return inThreads(*string sub () {
+                    return checkError(Lost, {"get": sub () { q.get(LongTimeout); }});
+                });
+            }), "Queue, " + label);
+        }
+    }
+
+    #! Runs \a c in several threads that begin at the same time and returns the first error
+    private static *string inThreads(code c) {
+        Counter begin(1);
+        Counter ended(Threads);
+        Queue result();
+        for (int i = 0; i < Threads; ++i) {
+            background sub () {
+                on_exit ended.dec();
+                begin.waitForZero();
+                result.push(runCode(c));
+            }();
+        }
+        begin.dec();
+        *string rv;
+        for (int i = 0; i < Threads; ++i) {
+            string r = result.get(LongTimeout);
+            if (r != "ok" && !rv) {
+                rv = r;
+            }
+        }
+        ended.waitForZero();
+        return rv;
+    }
+
+    grandchildTest() {
+        Mutex m();
+        RWLock l();
+        Queue q();
+        # not used in the child: the thread of the parent is still inside it in the child of the child
+        assertEq("ok", forkInside(m, True, string sub () {
+            return forkChild(*string sub () { return useMutex(m); });
+        }));
+        # used in the child, and then a thread of the child is inside it
+        assertEq("ok", forkInside(m, True, *string sub () {
+            if (*string err = useMutex(m)) {
+                return err;
+            }
+            return forkInside(m, True, *string sub () { return useMutex(m); });
+        }));
+        # holders that are not known in the child are not known in its child
+        l.readLock();
+        on_exit l.readUnlock();
+        assertEq("ok", forkInside(l, True, *string sub () {
+            if (*string err = checkUnknown(l)) {
+                return err;
+            }
+            string rv = forkChild(*string sub () { return checkUnknown(l); });
+            if (rv != "ok") {
+                return "in its child: " + rv;
+            }
+            rv = forkInside(l, True, *string sub () { return checkUnknown(l); });
+            return rv == "ok" ? NOTHING : "with a thread inside: " + rv;
+        }));
+        assertEq("ok", forkInside(q, True, *string sub () {
+            string rv = forkChild(*string sub () {
+                return checkError(Lost, {"get": sub () { q.get(LongTimeout); }});
+            });
+            if (rv != "ok") {
+                return "in its child: " + rv;
+            }
+            q.clearError();
+            q.push("a value of the child");
+            return forkChild(*string sub () {
+                auto v = q.get(LongTimeout);
+                return v == "a value of the child" ? NOTHING : sprintf("%y", v);
+            });
+        }));
+    }
+
+    #! the isolation domain of a sandbox is set in one step: another thread and a child find the whole domain or none
+    domainTest() {
+        const string Domain = "a domain that is too long to be stored inline";
+
+        # not set: it is not known in the child that a thread was about to set it, and the child can set it
+        SandboxManager none();
+        assertEq("ok", forkInside(none, False, *string sub () {
+            if (exists none.getIsolationDomain()) {
+                return sprintf("domain %y", none.getIsolationDomain());
+            }
+            none.setIsolationDomain(Domain);
+            if (none.getIsolationDomain() != Domain) {
+                return sprintf("domain %y", none.getIsolationDomain());
+            }
+            if (*string err = checkError("^SANDBOX-CONFIG-ERROR: .*is already set to", {
+                "set again": sub () { none.setIsolationDomain("other"); },
+            })) {
+                return err;
+            }
+            return none.copy().getIsolationDomain() == Domain ? NOTHING : "the copy has another domain";
+        }), "no domain");
+        assertNothing(none.getIsolationDomain(), "the parent sets none");
+
+        SandboxManager set();
+        set.setIsolationDomain(Domain);
+        # a read does not wait for a thread that holds the lock of the changes
+        # debug-builtin-guard: globalSetUp() skips the test without library debugging
+        assertEq(Domain, dbg_call_while_internal_lock_held(set, *string sub () { return set.getIsolationDomain(); },
+            False), "read beside a change");
+        assertEq("ok", forkInside(set, False, *string sub () {
+            if (set.getIsolationDomain() != Domain) {
+                return sprintf("domain %y", set.getIsolationDomain());
+            }
+            # code that the sandbox governs belongs to the domain
+            Program p(PO_NEW_STYLE);
+            p.setSandboxManager(set);
+            p.parse("*string sub get() { return SandboxManager::getCallerIsolationDomain(); }", "domain");
+            if (p.callFunction("get") != Domain) {
+                return sprintf("caller's domain %y", p.callFunction("get"));
+            }
+            return checkError("^SANDBOX-CONFIG-ERROR: .*is already set to", {
+                "set again": sub () { set.setIsolationDomain("other"); },
+            });
+        }), "a domain");
+        assertEq(Domain, set.getIsolationDomain(), "the parent");
+    }
+}
