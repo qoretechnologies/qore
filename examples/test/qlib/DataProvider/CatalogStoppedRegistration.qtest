@@ -64,6 +64,7 @@ class CatalogStoppedRegistrationTest inherits QUnit::Test {
         addTestCase("a thread that ends while a new builder processes the waiting applications", \endedBacklogTest());
         addTestCase("a stop between the publication of the application and the registration of its action",
             \listenerTest());
+        addTestCase("a stop while an action is registered", \actionTest());
         addTestCase("a stop while the module with the builder is loaded", \moduleLoadTest());
         addTestCase("a stop after the publication of an application, before the module with the builder is loaded",
             \moduleListenerTest());
@@ -245,6 +246,56 @@ class CatalogStoppedRegistrationTest inherits QUnit::Test {
             }
         }();
         return result;
+    }
+
+    #! An action is stored as a whole if the thread that registers it is stopped before the store
+    actionTest() {
+%ifndef QoreDebug
+        testSkip("requires a debug build (dbgSetPublicationHooks())");
+%else
+        string name = "StoppedAction";
+        hash<DataProviderAppInfo> info = getApp(name);
+        info.scheme = "invented-list";
+        DataProviderActionCatalog::registerApp(info);
+        on_exit drop(name);
+        list<auto> stops = ();
+        # the hook runs on the thread that registers, with its cancellation deferred
+        DataProviderActionCatalog::dbgSetPublicationHooks(NOTHING, sub (list<string> apps, *list<string> reserved) {
+            if (apps[0] == name) {
+                int tid = gettid();
+                Queue done();
+                background sub () { done.push(cancel_thread(tid, "test")); }();
+                stops += done.get(Deadline);
+            }
+        });
+        on_exit DataProviderActionCatalog::dbgSetPublicationHooks();
+        Queue result();
+        background sub () {
+            string res = "ended";
+            on_exit result.push(res);
+            try {
+                DataProviderActionCatalog::registerAction(<DataProviderActionInfo>{
+                    "app": name,
+                    "action": "act",
+                    "display_name": "act",
+                    "short_desc": "an invented action",
+                    "desc": "an invented action",
+                    "action_code": DPAT_API,
+                    "path": "/act",
+                });
+                res = "registered";
+            } catch (hash<ExceptionInfo> ex) {
+                res = ex.err;
+            }
+        }();
+        string res = result.get(Deadline);
+        # the stop is raised at the next cancellation point, if the thread reaches one
+        assertTrue(inlist(res, ("THREAD-CANCELLED", "registered")), res);
+        assertEq((True,), stops, "premise: the thread was stopped while it published the action");
+        assertEq("act", DataProviderActionCatalog::getAppAction(name, "act").action);
+        assertEq(("act",), (map $1.action, DataProviderActionCatalog::getActionsForScheme("invented-list")),
+            "the action is found by the scheme of its application");
+%endif
     }
 
     cancelledThreadTest() {

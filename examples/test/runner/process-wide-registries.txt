@@ -373,6 +373,7 @@ unchecked never-handed-out qlib/DataProvider/DataProviderActionCatalog.qc DataPr
 unchecked never-handed-out qlib/DataProvider/DataProviderActionCatalog.qc DataProviderActionCatalog::beginDiscovery discovery  # sessions and tokens go only to the code that makes them
 helper - qlib/DataProvider/DataProviderActionCatalog.qc DataProviderActionCatalog::callOwnerHook
 helper - qlib/DataProvider/DataProviderActionCatalog.qc DataProviderActionCatalog::checkActionDestination
+gate - qlib/DataProvider/DataProviderActionCatalog.qc DataProviderActionCatalog::checkActionSandboxAccess
 getter handed-out-live:d+code qlib/DataProvider/DataProviderActionCatalog.qc DataProviderActionCatalog::checkAppActionOptions
 gate - qlib/DataProvider/DataProviderActionCatalog.qc DataProviderActionCatalog::checkModuleContext
 gate - qlib/DataProvider/DataProviderActionCatalog.qc DataProviderActionCatalog::checkModuleSandboxAccess
@@ -390,6 +391,7 @@ entry never-handed-out+code qlib/DataProvider/DataProviderActionCatalog.qc DataP
 entry never-handed-out+code qlib/DataProvider/DataProviderActionCatalog.qc DataProviderActionCatalog::dbgSetPublicationHooks publication-test-hooks
 entry never-handed-out+code qlib/DataProvider/DataProviderActionCatalog.qc DataProviderActionCatalog::dbgSetPublicationOwnerHook publication-test-hooks
 entry never-handed-out+code qlib/DataProvider/DataProviderActionCatalog.qc DataProviderActionCatalog::dbgSetTrustedDeferredHostStart trusted-deferred-host-start
+entry never-handed-out+code qlib/DataProvider/DataProviderActionCatalog.qc DataProviderActionCatalog::dbgSetWorkerJobHooks worker-test-hooks
 entry never-handed-out+code qlib/DataProvider/DataProviderActionCatalog.qc DataProviderActionCatalog::dbgSetWorkerStartHook worker-test-hooks
 entry never-handed-out+code qlib/DataProvider/DataProviderActionCatalog.qc DataProviderActionCatalog::dbgSetWorkerStopHook worker-test-hooks
 gate - qlib/DataProvider/DataProviderActionCatalog.qc DataProviderActionCatalog::deliverCatalogChanges
@@ -418,6 +420,7 @@ gate - qlib/DataProvider/DataProviderActionCatalog.qc DataProviderActionCatalog:
 reader - qlib/DataProvider/DataProviderActionCatalog.qc DataProviderActionCatalog::getDiscoveryInventoryFailures
 reader - qlib/DataProvider/DataProviderActionCatalog.qc DataProviderActionCatalog::getInitializationFailures
 reader - qlib/DataProvider/DataProviderActionCatalog.qc DataProviderActionCatalog::copyInitializationFailures
+gate - qlib/DataProvider/DataProviderActionCatalog.qc DataProviderActionCatalog::getHostThreadsStarted
 gate - qlib/DataProvider/DataProviderActionCatalog.qc DataProviderActionCatalog::getLazyInitsQueued
 getter handed-out-live:f+code qlib/DataProvider/DataProviderActionCatalog.qc DataProviderActionCatalog::getLazyValue lazy-values
 gate - qlib/DataProvider/DataProviderActionCatalog.qc DataProviderActionCatalog::getLazyWorkers
@@ -500,6 +503,7 @@ entry never-handed-out+code qlib/DataProvider/DataProviderActionCatalog.qc DataP
 reader - qlib/DataProvider/DataProviderActionCatalog.qc DataProviderActionCatalog::throwOptionsFailure
 reader - qlib/DataProvider/DataProviderActionCatalog.qc DataProviderActionCatalog::throwOutputTypeFailures
 gate - qlib/DataProvider/DataProviderActionCatalog.qc DataProviderActionCatalog::unlockCatalog
+gate - qlib/DataProvider/DataProviderActionCatalog.qc DataProviderActionCatalog::waitForHostJobWait
 gate - qlib/DataProvider/DataProviderActionCatalog.qc DataProviderActionCatalog::waitForInitWait
 gate - qlib/DataProvider/DataProviderActionCatalog.qc DataProviderActionCatalog::waitForLazyInitsQueued
 gate - qlib/DataProvider/DataProviderActionCatalog.qc DataProviderActionCatalog::waitForOutputTypeWaits
@@ -509,6 +513,7 @@ gate - qlib/DataProvider/DataProviderPipeline.qc PipelineQueue::isOtherSubmitter
 gate - qlib/DataProvider/DataProviderPipeline.qc PipelineQueue::submit
 entry data-only qlib/DataProvider/DataProviderRetryUtil.qc DataProviderRetryUtil::setTransportRetryDelayUnit
 gate - qlib/DataProvider/DataProviderSandboxCheck.qc DataProviderSandboxCheck::check
+entry never-handed-out+code qlib/DataProvider/DataProviderSandboxCheck.qc DataProviderSandboxCheck::dbgSetReadHook sandbox-check-read-hook
 gate - qlib/DataProvider/DataProviderSandboxCheck.qc DataProviderSandboxCheck::needsCheck
 gate - qlib/DataProvider/DataProviderSandboxState.qc DataProviderSandboxState::callerHasTenant
 helper - qlib/DataProvider/DataProviderSandboxState.qc DataProviderSandboxState::checkDeferredInitOf

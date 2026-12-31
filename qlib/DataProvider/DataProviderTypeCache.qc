@@ -242,40 +242,45 @@ public class DataProviderTypeCache inherits Qore::Serializable {
             rwlock.writeUnlock();
         }
 
-        hash<Priv::TypeCachePathEntries> attached = attachPathEntry(type_path, leaf);
-        DataProviderTypeEntry type_entry = attached.entry;
-        # the entries that this registration created (qore#8961)
-        *list<DataProviderTypeEntry> created;
-        bool added;
-        if (type_entry == leaf) {
-            added = True;
-            created = attached.created;
-        } else {
-            # the cache has an entry at the path: it gets the type, checked again, as the code of the type can have
-            # set one on it; a refused type stays frozen and published by setType(), which is harmless: only trusted
-            # code stores types in the process-wide cache, the type is not in the cache, and its code can still change
-            # it (see DataProviderTypeEntry::freezeShared())
-            added = DataProviderTypeEntryPrivate::commitType(type_entry, leaf, type_name);
-        }
-        if (added) {
-            # the entries that rolled-back registrations left, which this registration now uses (qore#8961)
-            *list<DataProviderTypeEntry> orphans = indexAdded(type_entry, type_path);
-
-            if (set_rollback) {
-                # the registration is undone if module initialization fails: the type and the entries that it
-                # created or took over (qore#8961); a registration of a type that the entry already had added nothing
-                list<DataProviderTypeEntry> owned = ();
-                if (orphans) {
-                    owned += orphans;
-                }
-                if (created) {
-                    owned += created;
-                }
-                ImplicitModuleTransaction::add(sub () {
-                    rollbackRegistration(type_entry, type, owned);
-                });
+        # the entry and the indexes are changed as a whole: a stop of the thread is raised after it, and no code of the
+        # type runs in it
+        defer_thread_cancel(sub () {
+            hash<Priv::TypeCachePathEntries> attached = attachPathEntry(type_path, leaf);
+            DataProviderTypeEntry type_entry = attached.entry;
+            # the entries that this registration created (qore#8961)
+            *list<DataProviderTypeEntry> created;
+            bool added;
+            if (type_entry == leaf) {
+                added = True;
+                created = attached.created;
+            } else {
+                # the cache has an entry at the path: it gets the type, checked again, as the code of the type can have
+                # set one on it; a refused type stays frozen and published by setType(), which is harmless: only
+                # trusted code stores types in the process-wide cache, the type is not in the cache, and its code can
+                # still change it (see DataProviderTypeEntry::freezeShared())
+                added = DataProviderTypeEntryPrivate::commitType(type_entry, leaf, type_name);
             }
-        }
+            if (added) {
+                # the entries that rolled-back registrations left, which this registration now uses (qore#8961)
+                *list<DataProviderTypeEntry> orphans = indexAdded(type_entry, type_path);
+
+                if (set_rollback) {
+                    # the registration is undone if module initialization fails: the type and the entries that it
+                    # created or took over (qore#8961); a registration of a type that the entry already had added
+                    # nothing
+                    list<DataProviderTypeEntry> owned = ();
+                    if (orphans) {
+                        owned += orphans;
+                    }
+                    if (created) {
+                        owned += created;
+                    }
+                    ImplicitModuleTransaction::add(sub () {
+                        rollbackRegistration(type_entry, type, owned);
+                    });
+                }
+            }
+        });
     }
 
     #! Register or replaces a data provider type in the cache
@@ -350,19 +355,23 @@ public class DataProviderTypeCache inherits Qore::Serializable {
             rwlock.writeUnlock();
         }
 
-        DataProviderTypeEntry type_entry = attachPathEntry(type_path, leaf).entry;
         *AbstractDataProviderType old_type;
-        # the ID of the type that is replaced, if any
-        *int old_id;
-        if (type_entry != leaf) {
-            old_id = type_entry.getEpheremalTypeId();
-            # the cache has an entry at the path: it gets the type, checked again, as in registerType()
-            old_type = DataProviderTypeEntryPrivate::commitReplaceType(type_entry, leaf, inherited_id);
-        } else if (inherited_id && exists tmap{leaf.getEpheremalTypeId()}) {
-            # if the inherited ID is already bound to another entry after the unlocked window, allocate a fresh ID
-            DataProviderTypeEntryPrivate::renewTypeId(leaf);
-        }
-        indexReplaced(type_entry, type, old_type, old_id, type_path);
+        # the entry and the indexes are changed as a whole: a stop of the thread is raised after it, and no code of the
+        # type runs in it
+        defer_thread_cancel(sub () {
+            DataProviderTypeEntry type_entry = attachPathEntry(type_path, leaf).entry;
+            # the ID of the type that is replaced, if any
+            *int old_id;
+            if (type_entry != leaf) {
+                old_id = type_entry.getEpheremalTypeId();
+                # the cache has an entry at the path: it gets the type, checked again, as in registerType()
+                old_type = DataProviderTypeEntryPrivate::commitReplaceType(type_entry, leaf, inherited_id);
+            } else if (inherited_id && exists tmap{leaf.getEpheremalTypeId()}) {
+                # if the inherited ID is already bound to another entry after the unlocked window, allocate a fresh ID
+                DataProviderTypeEntryPrivate::renewTypeId(leaf);
+            }
+            indexReplaced(type_entry, type, old_type, old_id, type_path);
+        });
         return old_type != type;
     }
 
@@ -1684,12 +1693,15 @@ public class DataProviderTypeCache inherits Qore::Serializable {
             throw "TYPE-LOCK-ERROR", sprintf("%s/%s is an attribute of the type and cannot be removed", prev.getPath(),
                 node);
         }
-        unindexEntry(type_entry);
-        DataProviderTypeEntryPrivate::detachChild(prev, type_entry);
-        # the types of the entries below it go with it: the cache no longer has them (qore#8950)
-        unindexDescendants(type_entry);
-        # the entries above it that registrations that were rolled back left and that now hold nothing (qore#8961)
-        pruneOrphans(chain);
+        # removed as a whole: a stop of the thread is raised after it
+        defer_thread_cancel(sub () {
+            unindexEntry(type_entry);
+            DataProviderTypeEntryPrivate::detachChild(prev, type_entry);
+            # the types of the entries below it go with it: the cache no longer has them (qore#8950)
+            unindexDescendants(type_entry);
+            # the entries above it that registrations that were rolled back left and that now hold nothing (qore#8961)
+            pruneOrphans(chain);
+        });
         return type_entry;
     }
 

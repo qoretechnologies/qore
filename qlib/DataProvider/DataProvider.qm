@@ -2615,6 +2615,23 @@ auto v = limit.acceptsValue(NOTHING);  # NOTHING, not 20
 
 
     @section dataprovider_v3_76 DataProvider v3.76
+    - code that a sandbox governs gets what it needs from the catalog also when a catalog worker waits for its thread: a
+      thread that no sandbox governs runs the job then; before, the code got \c SHARED-INIT-CYCLE, and a pending
+      registration that this error ended did not run again; the other reads that would close a cycle of waits still
+      raise \c SHARED-INIT-CYCLE (see @ref dataprovider_lazy_actions;
+      <a href="https://github.com/qoretechnologies/qore/issues/10132">issue 10132</a>)
+    - a reader has at most one such thread: if an interrupt or limit ended its wait and it reads again, it waits for
+      the end of the first job; it gets \c SHARED-INIT-CYCLE if that job waits for it (see
+      @ref dataprovider_lazy_actions)
+    - when a catalog worker ends, another one is started if every worker left waits for the reader of a queued job
+      (<a href="https://github.com/qoretechnologies/qore/issues/10061">issue 10061</a>)
+    - in the child of a \c fork() made while another thread ran the static initializers, those that had not begun run
+      with the next check (see @ref DataProvider::DataProvider::checkStaticInit() "DataProvider::checkStaticInit()")
+    - a check of whether sandboxed code may use an object of a module (@ref DataProvider::DataProviderSandboxCheck)
+      that reads the state of the module while it changes decides again, and refuses the object if the state changed
+      each of the 100 times that it was read
+    - a stop of a thread that registers or removes an application, an action or a type is raised after the change is
+      made as a whole
     - event-source data providers now refuse @ref DataProvider::AbstractDataProvider::updateConnectionObjects()
       "AbstractDataProvider::updateConnectionObjects()" by default with \c UPDATE-CONNECTION-UNSUPPORTED
       (@ref DataProvider::UpdateConnectionUnsupportedReason "UpdateConnectionUnsupportedReason"), enforce caller
