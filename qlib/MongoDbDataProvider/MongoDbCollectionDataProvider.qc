@@ -402,7 +402,9 @@ public class MongoDbCollectionDataProvider inherits DataProvider::AbstractDataPr
         @c allow_local is @ref False).
 
         @note Setting \c source_text to @ref True asserts that the collection has no collation whose equality or
-        ordering differs from Unicode code-point order. Regular expression operators (\c =~, \c !~) always stay local.
+        ordering differs from Unicode code-point order, and that text values are stored as BSON strings (not
+        deprecated BSON symbol or JavaScript code types). Regular expression operators (\c =~, \c !~) always stay
+        local.
 
         @since MongoDbDataProvider 1.5
     */
@@ -509,12 +511,26 @@ public class MongoDbCollectionDataProvider inherits DataProvider::AbstractDataPr
         return new DataProviderQueryRecordIterator(src, spec);
     }
 
-    #! Returns @ref True if a field name can be pushed directly to a MongoDB filter
+    #! Maximum expression nesting depth pushed to MongoDB (stays well below MongoDB's ~100-level BSON filter limit)
+    const MaxMongoFilterDepth = 32;
+
+    #! Returns @ref True if a decoded single-segment field key can be pushed directly to a MongoDB filter
     /** Rejects empty names, names starting with \c $, names containing \c . (nested paths traverse arrays in
         MongoDB, differing from local evaluation), and names containing NUL bytes.
     */
     static bool isPushableMongoField(string field) {
         return field.val() && !field.startsWith("$") && field.find(".") < 0 && field.find("\0") < 0;
+    }
+
+    #! Resolves a @ref DataProvider::DataProviderFieldReference "DataProviderFieldReference" the same way as
+    #! @ref DataProvider::DataProviderQueryEvaluator "DataProviderQueryEvaluator" and returns its single key if pushable
+    static *string resolvePushableMongoField(hash<DataProviderFieldReference> ref) {
+        list<string> path = ref.field_path ?? AbstractDataProvider::getFieldPath(ref.field);
+        if (path.size() != 1) {
+            return NOTHING;
+        }
+        string key = path[0];
+        return isPushableMongoField(key) ? key : NOTHING;
     }
 
     #! Returns the BSON \c $type name for a scalar literal that can be compared with exact 3VL semantics in MongoDB,
@@ -555,7 +571,10 @@ public class MongoDbCollectionDataProvider inherits DataProvider::AbstractDataPr
         matches array elements or values of incompatible types, and numeric inequality/ordering excludes \c NaN.
     */
     static *hash<auto> translateDpqlToMongo(hash<DataProviderExpression> exp, bool allow_text,
-            reference<bool> uses_text) {
+            reference<bool> uses_text, int depth = 0) {
+        if (depth > MaxMongoFilterDepth) {
+            return NOTHING;
+        }
         string op = exp.exp;
         list<auto> args = exp.args;
 
@@ -569,7 +588,8 @@ public class MongoDbCollectionDataProvider inherits DataProvider::AbstractDataPr
                 if (!(a instanceof hash<DataProviderExpression>)) {
                     return NOTHING;
                 }
-                *hash<auto> sf = translateDpqlToMongo(cast<hash<DataProviderExpression>>(a), allow_text, \uses_text);
+                *hash<auto> sf = translateDpqlToMongo(cast<hash<DataProviderExpression>>(a), allow_text, \uses_text,
+                    depth + 1);
                 if (!exists sf) {
                     return NOTHING;
                 }
@@ -581,13 +601,13 @@ public class MongoDbCollectionDataProvider inherits DataProvider::AbstractDataPr
             return {(op == DP_OP_AND ? "$and" : "$or"): sub_filters};
         }
 
-        # Field existence (top-level non-dotted field only)
+        # Field existence (top-level non-dotted single-segment field only)
         if (op == DP_OP_EXISTS) {
             if (args.size() != 1 || !(args[0] instanceof hash<DataProviderFieldReference>)) {
                 return NOTHING;
             }
-            string field = cast<hash<DataProviderFieldReference>>(args[0]).field;
-            if (!isPushableMongoField(field)) {
+            *string field = resolvePushableMongoField(cast<hash<DataProviderFieldReference>>(args[0]));
+            if (!exists field) {
                 return NOTHING;
             }
             return {(field): {"$exists": True}};
@@ -606,8 +626,8 @@ public class MongoDbCollectionDataProvider inherits DataProvider::AbstractDataPr
                 if (inner.args.size() != 1 || !(inner.args[0] instanceof hash<DataProviderFieldReference>)) {
                     return NOTHING;
                 }
-                string field = cast<hash<DataProviderFieldReference>>(inner.args[0]).field;
-                if (!isPushableMongoField(field)) {
+                *string field = resolvePushableMongoField(cast<hash<DataProviderFieldReference>>(inner.args[0]));
+                if (!exists field) {
                     return NOTHING;
                 }
                 return {(field): {"$exists": False}};
@@ -619,7 +639,7 @@ public class MongoDbCollectionDataProvider inherits DataProvider::AbstractDataPr
                     "exp": iop == DP_SEARCH_OP_EQ ? DP_SEARCH_OP_NE : DP_SEARCH_OP_EQ,
                     "args": inner.args,
                 };
-                return translateDpqlToMongo(flipped, allow_text, \uses_text);
+                return translateDpqlToMongo(flipped, allow_text, \uses_text, depth + 1);
             }
             return NOTHING;
         }
@@ -637,12 +657,12 @@ public class MongoDbCollectionDataProvider inherits DataProvider::AbstractDataPr
             if (args[0] instanceof hash<DataProviderFieldReference>
                     && !(args[1] instanceof hash<DataProviderFieldReference>)
                     && !(args[1] instanceof hash<DataProviderExpression>)) {
-                field = cast<hash<DataProviderFieldReference>>(args[0]).field;
+                field = resolvePushableMongoField(cast<hash<DataProviderFieldReference>>(args[0]));
                 lit = args[1];
             } else if (args[1] instanceof hash<DataProviderFieldReference>
                     && !(args[0] instanceof hash<DataProviderFieldReference>)
                     && !(args[0] instanceof hash<DataProviderExpression>)) {
-                field = cast<hash<DataProviderFieldReference>>(args[1]).field;
+                field = resolvePushableMongoField(cast<hash<DataProviderFieldReference>>(args[1]));
                 lit = args[0];
                 if (op == DP_SEARCH_OP_LT) {
                     eff_op = DP_SEARCH_OP_GT;
@@ -656,16 +676,24 @@ public class MongoDbCollectionDataProvider inherits DataProvider::AbstractDataPr
             } else {
                 return NOTHING;
             }
-            if (!isPushableMongoField(field)) {
+            if (!exists field) {
                 return NOTHING;
             }
-            # Explicit NULL comparisons (Section 3.1: == NULL matches null and missing, NOT arrays containing null)
+            # Explicit NULL comparisons: match null, missing, and deprecated BSON undefined (which Qore maps to
+            # NOTHING and MongoDB 8.0+ no longer matches via $eq: null), while never matching arrays containing null
+            # or undefined
             if (lit.typeCode() == NT_NULL) {
                 if (eff_op == DP_SEARCH_OP_EQ) {
-                    return {(field): {"$eq": NULL, "$not": {"$type": "array"}}};
+                    return {"$or": (
+                        {(field): {"$eq": NULL, "$not": {"$type": "array"}}},
+                        {(field): {"$type": "undefined", "$not": {"$type": "array"}}},
+                    )};
                 }
                 if (eff_op == DP_SEARCH_OP_NE) {
-                    return {"$or": ({(field): {"$type": "array"}}, {(field): {"$ne": NULL}})};
+                    return {"$or": (
+                        {(field): {"$type": "array"}},
+                        {(field): {"$ne": NULL, "$not": {"$type": "undefined"}}},
+                    )};
                 }
                 return NOTHING;
             }
@@ -707,8 +735,8 @@ public class MongoDbCollectionDataProvider inherits DataProvider::AbstractDataPr
             if (args.size() < 2 || !(args[0] instanceof hash<DataProviderFieldReference>)) {
                 return NOTHING;
             }
-            string field = cast<hash<DataProviderFieldReference>>(args[0]).field;
-            if (!isPushableMongoField(field)) {
+            *string field = resolvePushableMongoField(cast<hash<DataProviderFieldReference>>(args[0]));
+            if (!exists field) {
                 return NOTHING;
             }
             list<auto> items = (args.size() == 2 && args[1].typeCode() == NT_LIST) ? args[1] : args[1..];
@@ -738,8 +766,8 @@ public class MongoDbCollectionDataProvider inherits DataProvider::AbstractDataPr
             if (args.size() != 3 || !(args[0] instanceof hash<DataProviderFieldReference>)) {
                 return NOTHING;
             }
-            string field = cast<hash<DataProviderFieldReference>>(args[0]).field;
-            if (!isPushableMongoField(field)) {
+            *string field = resolvePushableMongoField(cast<hash<DataProviderFieldReference>>(args[0]));
+            if (!exists field) {
                 return NOTHING;
             }
             *string lo_type = mongoLiteralBsonType(args[1], allow_text);
