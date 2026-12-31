@@ -5728,14 +5728,14 @@ void QoreIRToLLVM::preCreateLocalAllocas(llvm::Module& module, llvm::Function* l
                 preinstantiated_entry_cleanup_allocas.push_back(boxed_cleanup);
                 preinstantiated_entry_cleanup_by_local[key] = boxed_cleanup;
             }
-            // a parameter that takes its argument over, with IR storage (see take_over_params above)
-            // (a parameter that can be given a reference, untyped or `auto`, is never IR-only when it is written:
-            // QoreIRFunction::computeIROnlyLocals() keeps it on the runtime stack, so no taken parameter has a
-            // reference flag)
+            // a parameter that takes its argument over, with IR storage (see take_over_params above);
+            // a reference-slot parameter uses qore_rt_take_param_raw[_aot]() which moves non-reference values out
+            // and leaves an NT_REFERENCE in the runtime variable while returning a ref to it (A7)
+            const bool is_ref_slot_param = isReferenceSlotLocal(key);
             const bool take_over = boxed_cleanup && take_over_params.count(key)
-                && current_ir_func->ir_only_locals.count(key);
-            assert(!take_over || !usesReferenceFlag(key));
-            const bool take_param = take_over && !usesReferenceFlag(key);
+                && (current_ir_func->ir_only_locals.count(key) || is_ref_slot_param);
+            assert(!take_over || !usesReferenceFlag(key) || is_ref_slot_param);
+            const bool take_param = take_over && (!usesReferenceFlag(key) || is_ref_slot_param);
             if (take_param) {
                 taken_param_cleanups.emplace_back(var, boxed_cleanup);
             }
@@ -13429,19 +13429,35 @@ llvm::Value* QoreIRToLLVM::emitLocalCacheLoad(const void* key, llvm::IRBuilder<>
 
 // documented in QoreIRToLLVM.h
 llvm::Value* QoreIRToLLVM::emitParamTake(const void* key, llvm::IRBuilder<>& b, llvm::Module& module) {
-    // a taken parameter has no reference flag (see preCreateLocalAllocas())
-    assert(!usesReferenceFlag(key));
+    // a taken parameter has no reference flag unless it is in reference_slot_locals (A7)
+    const bool is_ref_slot = isReferenceSlotLocal(key);
+    assert(!usesReferenceFlag(key) || is_ref_slot);
+    llvm::Function* llvm_func = b.GetInsertBlock()->getParent();
+    llvm::AllocaInst* ref_flag = is_ref_slot ? localReferenceFlag(key, llvm_func) : nullptr;
+    llvm::Value* taken;
     if (aot_mode) {
         int32_t slot = const_cast<AOTSlotMap*>(aot_slots)->getLocalSlot(key);
-        auto take_fn = module.getOrInsertFunction("qore_rt_take_param_aot",
-            llvm::FunctionType::get(i64_type, {ptr_type, i32_type, ptr_type}, false));
-        return b.CreateCall(take_fn, {aot_ctx_arg, llvm::ConstantInt::get(i32_type, slot), xsink_arg});
+        if (ref_flag) {
+            auto take_fn = qore_llvm_get_take_param_raw_aot(module);
+            taken = b.CreateCall(take_fn, {aot_ctx_arg, llvm::ConstantInt::get(i32_type, slot), xsink_arg});
+        } else {
+            auto take_fn = module.getOrInsertFunction("qore_rt_take_param_aot",
+                llvm::FunctionType::get(i64_type, {ptr_type, i32_type, ptr_type}, false));
+            taken = b.CreateCall(take_fn, {aot_ctx_arg, llvm::ConstantInt::get(i32_type, slot), xsink_arg});
+        }
+    } else {
+        llvm::Value* var_as_ptr = b.CreateIntToPtr(llvm::ConstantInt::get(i64_type, reinterpret_cast<uint64_t>(key)),
+            ptr_type);
+        auto take_fn = module.getOrInsertFunction(ref_flag ? "qore_rt_take_param_raw" : "qore_rt_take_param",
+            llvm::FunctionType::get(i64_type, {ptr_type, ptr_type}, false));
+        taken = b.CreateCall(take_fn, {var_as_ptr, xsink_arg});
     }
-    llvm::Value* var_as_ptr = b.CreateIntToPtr(llvm::ConstantInt::get(i64_type, reinterpret_cast<uint64_t>(key)),
-        ptr_type);
-    auto take_fn = module.getOrInsertFunction("qore_rt_take_param",
-        llvm::FunctionType::get(i64_type, {ptr_type, ptr_type}, false));
-    return b.CreateCall(take_fn, {var_as_ptr, xsink_arg});
+    if (ref_flag) {
+        auto is_ref_fn = module.getOrInsertFunction("qore_rt_value_is_reference",
+            llvm::FunctionType::get(llvm::Type::getInt8Ty(ctx), {i64_type}, false));
+        b.CreateStore(b.CreateCall(is_ref_fn, {taken}), ref_flag);
+    }
+    return taken;
 }
 
 // documented in QoreIRToLLVM.h
@@ -13894,20 +13910,30 @@ llvm::Value* QoreIRToLLVM::emitValueIsReference(llvm::Value* value, QoreIRValue 
     if (current_ir_func && current_ir_func->valueNeverReference(value_id)) {
         return llvm::ConstantInt::get(i8_type, 0);
     }
-    llvm::BasicBlock* from_bb = builder->GetInsertBlock();
-    llvm::BasicBlock* node_bb = llvm::BasicBlock::Create(ctx, "value_node", llvm_func);
-    llvm::BasicBlock* done_bb = llvm::BasicBlock::Create(ctx, "value_is_reference", llvm_func);
-    builder->CreateCondBr(hasNodeInline(value), node_bb, done_bb);
-    builder->SetInsertPoint(node_bb);
-    auto is_ref_fn = module.getOrInsertFunction("qore_rt_value_is_reference",
-        llvm::FunctionType::get(i8_type, {i64_type}, false));
-    llvm::Value* node_is_ref = builder->CreateCall(is_ref_fn, {value});
-    builder->CreateBr(done_bb);
-    builder->SetInsertPoint(done_bb);
-    llvm::PHINode* is_ref = builder->CreatePHI(i8_type, 2, "is_reference");
-    is_ref->addIncoming(llvm::ConstantInt::get(i8_type, 0), from_bb);
-    is_ref->addIncoming(node_is_ref, node_bb);
-    return is_ref;
+    return emitWithValueLayout(module, llvm_func, i8_type,
+        [&](const QoreValueLayout& l) -> llvm::Value* {
+            llvm::BasicBlock* from_bb = builder->GetInsertBlock();
+            llvm::BasicBlock* node_bb = llvm::BasicBlock::Create(ctx, "value_node", llvm_func);
+            llvm::BasicBlock* done_bb = llvm::BasicBlock::Create(ctx, "value_is_reference", llvm_func);
+            builder->CreateCondBr(hasNodeInline(value), node_bb, done_bb);
+            builder->SetInsertPoint(node_bb);
+            llvm::Value* ptr = builder->CreateIntToPtr(
+                builder->CreateAnd(value, llvm::ConstantInt::get(i64_type, 0xFFFFFFFFFFFFULL)), ptr_type);
+            llvm::Value* type = emitNodeTypeInline(module, ptr, l);
+            llvm::Value* node_is_ref = builder->CreateZExt(
+                builder->CreateICmpEQ(type, llvm::ConstantInt::get(i32_type, NT_REFERENCE)), i8_type);
+            builder->CreateBr(done_bb);
+            builder->SetInsertPoint(done_bb);
+            llvm::PHINode* is_ref = builder->CreatePHI(i8_type, 2, "is_reference");
+            is_ref->addIncoming(llvm::ConstantInt::get(i8_type, 0), from_bb);
+            is_ref->addIncoming(node_is_ref, node_bb);
+            return is_ref;
+        },
+        [&]() -> llvm::Value* {
+            auto is_ref_fn = module.getOrInsertFunction("qore_rt_value_is_reference",
+                llvm::FunctionType::get(i8_type, {i64_type}, false));
+            return builder->CreateCall(is_ref_fn, {value});
+        });
 }
 
 // documented in QoreIRToLLVM.h
@@ -13917,18 +13943,13 @@ llvm::Value* QoreIRToLLVM::emitReferenceLocalRead(const void* key, llvm::Value* 
     assert(ref_flag);
     llvm::Type* i8_type = llvm::Type::getInt8Ty(ctx);
     // the value read at this site and the one read before it, which a consumer can still use, released at the
-    // following reads, at the end of the statement and at the exit of the function: they are temporaries of the
+    // following reads, at the end of the statement and at the exit of the function (note: at function exit, these
+    // rarely-held read slots are released after the other local/invoke cleanups): they are temporaries of the
     // statement, as the AST interpreter holds the value that it reads through the reference for the expression only
     // (as persistent cleanups, they kept an object read through the reference alive until the end of the frame:
     // auto v = \o; v.name(); remove o; destroyed the object at the exit of the function)
-    llvm::BasicBlock* entry = &llvm_func->getEntryBlock();
-    llvm::IRBuilder<> alloca_builder(entry, entry->begin());
-    llvm::AllocaInst* current = alloca_builder.CreateAlloca(i64_type, nullptr, "reference_read");
-    alloca_builder.CreateStore(llvm::ConstantInt::get(i64_type, VAL_NOTHING), current);
-    llvm::AllocaInst* previous = alloca_builder.CreateAlloca(i64_type, nullptr, "reference_read_previous");
-    alloca_builder.CreateStore(llvm::ConstantInt::get(i64_type, VAL_NOTHING), previous);
-    registerInvokeCleanupAlloca(current);
-    registerInvokeCleanupAlloca(previous);
+    llvm::AllocaInst* current = createRarelyHeldSlot(llvm_func, "reference_read");
+    llvm::AllocaInst* previous = createRarelyHeldSlot(llvm_func, "reference_read_previous");
     last_reference_read_slot = current;
     reference_read_previous_slots[current] = previous;
 
@@ -13954,6 +13975,7 @@ llvm::Value* QoreIRToLLVM::emitReferenceLocalRead(const void* key, llvm::Value* 
     old_current->setMetadata(llvm::LLVMContext::MD_noundef, noundef);
     builder->CreateStore(old_current, previous);
     builder->CreateStore(read, current);
+    builder->CreateStore(llvm::ConstantInt::get(i8_type, 1), element_read_held_flag);
     // the value released often holds no reference (an int read through the reference), which is checked inline; an
     // enum value holds a reference to its declaration (qore#6091)
     llvm::BasicBlock* release_bb = llvm::BasicBlock::Create(ctx, "reference_local_release", llvm_func);
@@ -29726,8 +29748,7 @@ bool QoreIRToLLVM::lowerInstruction(const QoreIRInstruction* inst, llvm::Functio
         // a local whose type allows a reference reads the referenced lvalue if it holds one, which raises an
         // exception if the lvalue is gone: the runtime reads below are followed by the check that takes the fused
         // instruction's exception edge, as for LoadLocal; a local of another type cannot raise, and is not checked
-        const bool may_hold_reference = local && (!QoreTypeInfo::hasType(local->getTypeInfo())
-            || QoreTypeInfo::isReference(local->getTypeInfo()));
+        const bool may_hold_reference = local && QoreTypeInfo::mayBeReference(specializeType(local->getTypeInfo()));
         auto check_reference_read = [&]() {
             if (may_hold_reference) {
                 emitExceptionCheck(module, llvm_func, inst);
@@ -30919,8 +30940,7 @@ bool QoreIRToLLVM::lowerInstruction(const QoreIRInstruction* inst, llvm::Functio
             // runtime helpers that read it are followed by the check that takes the load's exception edge, as the
             // AST interpreter handles the exception at the read
             bool may_hold_reference = linst->local
-                && (!QoreTypeInfo::hasType(linst->local->getTypeInfo())
-                    || QoreTypeInfo::isReference(linst->local->getTypeInfo()));
+                && QoreTypeInfo::mayBeReference(specializeType(linst->local->getTypeInfo()));
 
             // A load that asks for no reference (auto_ref == false) is the load of a container that a store changes in
             // place (HashKeyStore, ListIndexStore, ...): the store decides by the container's references whether it is
@@ -31618,10 +31638,10 @@ bool QoreIRToLLVM::lowerInstruction(const QoreIRInstruction* inst, llvm::Functio
             // referenced lvalue with that lvalue's type (qore_rt_assign_local_through()), as the AST interpreter
             // assigns it (LocalVarValue::getLValue() resolves the reference), instead of applying the local's own
             // type, the weak store check of qore#7572 and the weak or opaque wrapper to it first
-            auto store_through_reference = [&](bool plain_any) -> bool {
+            auto store_through_reference = [&](bool plain_any, bool typed_coerce = false) -> bool {
                 return linst->is_ref && linst->mode != AssignmentMode::Element
                     && (qore_assignment_mode_converts_value(linst->mode)
-                        || (linst->mode == AssignmentMode::Normal && plain_any));
+                        || (linst->mode == AssignmentMode::Normal && (plain_any || typed_coerce)));
             };
             // emits the test of whether the local holds a reference at run time; returns the i1 result
             auto emit_local_holds_reference = [&]() -> llvm::Value* {
@@ -31790,7 +31810,7 @@ bool QoreIRToLLVM::lowerInstruction(const QoreIRInstruction* inst, llvm::Functio
                 // the operand before any conversion, which the statement holds until its end (see
                 // emitAssignmentModeValue())
                 llvm::Value* const weak_operand = boxed;
-                if (store_through_reference(needs_plain_any_outer)) {
+                if (store_through_reference(needs_plain_any_outer, needs_value_coerce_outer)) {
                     through_cleanup_outer = create_store_through_cleanup("through_cleanup_outer");
                     llvm::Value* holds_ref = emit_local_holds_reference();
                     through_bb_outer = llvm::BasicBlock::Create(ctx, "store_through_reference_outer", llvm_func);
@@ -32493,7 +32513,7 @@ bool QoreIRToLLVM::lowerInstruction(const QoreIRInstruction* inst, llvm::Functio
             // the value of the store on this path, given where the paths join
             llvm::Value* through_value_result = nullptr;
             if (!is_ir_only && linst->local && !mode_store_through_runtime
-                    && store_through_reference(needs_plain_any)) {
+                    && store_through_reference(needs_plain_any, needs_value_coerce)) {
                 through_cleanup = create_store_through_cleanup("through_cleanup");
                 if (block_scoped_locals.count(key)) {
                     local_cleanup_allocas[key].push_back(through_cleanup);
@@ -32524,6 +32544,54 @@ bool QoreIRToLLVM::lowerInstruction(const QoreIRInstruction* inst, llvm::Functio
                 builder->SetInsertPoint(value_bb);
                 // the value that an earlier store through the reference kept
                 clear_cleanup_alloca(through_cleanup);
+            }
+
+            // Reference-slot local (QoreIRFunction::reference_slot_locals): test ref_flag BEFORE the conversion block
+            // (A2/B5) so that writing to a *T / T parameter holding a reference skips *T conversion and writes the
+            // original value through the reference. Promote any SSA temporary operand cleanup BEFORE branching (A2) so
+            // both the write-through path and the store path have a valid cleanup slot.
+            llvm::AllocaInst* ref_slot_flag = (is_ir_only && isReferenceSlotLocal(key)
+                && linst->mode == AssignmentMode::Normal) ? localReferenceFlag(key, llvm_func) : nullptr;
+            llvm::Value* pre_promoted_operand_slot = nullptr;
+            llvm::Value* ref_slot_old_cache_val = nullptr;
+            llvm::BasicBlock* ref_slot_write_end_bb = nullptr;
+            llvm::BasicBlock* ref_slot_done_bb = nullptr;
+            if (ref_slot_flag && !linst->initial_assignment) {
+                if (operand_bits && !weak_store_results.count(inst->operands[0].id)) {
+                    auto uses_it = operand_remaining_uses.find(inst->operands[0].id);
+                    if (uses_it == operand_remaining_uses.end() || uses_it->second <= 1) {
+                        auto alloca_it = invoke_alloca_map.find(inst->operands[0].id);
+                        if (alloca_it != invoke_alloca_map.end()) {
+                            pre_promoted_operand_slot = alloca_it->second ? alloca_it->second
+                                : promoteSsaEntryToAlloca(inst->operands[0].id, module, llvm_func);
+                        }
+                    }
+                }
+                llvm::Type* i8_type = llvm::Type::getInt8Ty(ctx);
+                llvm::Value* holds_ref = builder->CreateICmpNE(builder->CreateLoad(i8_type, ref_slot_flag),
+                    llvm::ConstantInt::get(i8_type, 0));
+                llvm::BasicBlock* write_bb = llvm::BasicBlock::Create(ctx, "reference_slot_write", llvm_func);
+                llvm::BasicBlock* store_bb = llvm::BasicBlock::Create(ctx, "reference_slot_store", llvm_func);
+                ref_slot_done_bb = llvm::BasicBlock::Create(ctx, "reference_slot_done", llvm_func);
+                builder->CreateCondBr(holds_ref, write_bb, store_bb,
+                    llvm::MDBuilder(ctx).createBranchWeights(1, 1000));
+
+                builder->SetInsertPoint(write_bb);
+                ref_slot_old_cache_val = builder->CreateLoad(i64_type, it->second.storage());
+                auto write_fn = module.getOrInsertFunction("qore_rt_reference_slot_write",
+                    llvm::FunctionType::get(void_type, {i64_type, i64_type, ptr_type}, false));
+                builder->CreateCall(write_fn, {ref_slot_old_cache_val, emitHelperRef(module, original_boxed),
+                    xsink_arg});
+                // the referenced lvalue can be a variable whose value another cache holds
+                llvm::AllocaInst* epoch_alloca = getOrCreateLocalReloadEpoch(llvm_func);
+                builder->CreateStore(builder->CreateAdd(builder->CreateLoad(i64_type, epoch_alloca),
+                    llvm::ConstantInt::get(i64_type, 1)), epoch_alloca);
+                // on exception, owner, cache and ref_slot_flag (1) remain unchanged
+                emitExceptionCheck(module, llvm_func, inst);
+                ref_slot_write_end_bb = builder->GetInsertBlock();
+                builder->CreateBr(ref_slot_done_bb);
+
+                builder->SetInsertPoint(store_bb);
             }
 
             // IR-only locals still need their cached alloca value to match
@@ -32705,12 +32773,16 @@ bool QoreIRToLLVM::lowerInstruction(const QoreIRInstruction* inst, llvm::Functio
                 llvm::Value* steal_cleanup = nullptr;
                 // the value of a weak or opaque store stays held by the statement (qore#7342)
                 if (operand_bits && boxed == operand_bits && !weak_store_results.count(inst->operands[0].id)) {
-                    auto uses_it = operand_remaining_uses.find(inst->operands[0].id);
-                    if (uses_it == operand_remaining_uses.end() || uses_it->second <= 1) {
-                        auto alloca_it = invoke_alloca_map.find(inst->operands[0].id);
-                        if (alloca_it != invoke_alloca_map.end()) {
-                            steal_cleanup = alloca_it->second ? alloca_it->second
-                                : promoteSsaEntryToAlloca(inst->operands[0].id, module, llvm_func);
+                    if (pre_promoted_operand_slot) {
+                        steal_cleanup = pre_promoted_operand_slot;
+                    } else {
+                        auto uses_it = operand_remaining_uses.find(inst->operands[0].id);
+                        if (uses_it == operand_remaining_uses.end() || uses_it->second <= 1) {
+                            auto alloca_it = invoke_alloca_map.find(inst->operands[0].id);
+                            if (alloca_it != invoke_alloca_map.end()) {
+                                steal_cleanup = alloca_it->second ? alloca_it->second
+                                    : promoteSsaEntryToAlloca(inst->operands[0].id, module, llvm_func);
+                            }
                         }
                     }
                 }
@@ -32724,13 +32796,15 @@ bool QoreIRToLLVM::lowerInstruction(const QoreIRInstruction* inst, llvm::Functio
                     // the operand's temporary, whose last use is the store, its own: a weakly designated container
                     // that nothing else holds is taken from them, so that the share check below moves it, as the
                     // interpreters do (qore#7342)
-                    llvm::Value* operand_slot = nullptr;
-                    auto uses_it = operand_remaining_uses.find(inst->operands[0].id);
-                    if (uses_it == operand_remaining_uses.end() || uses_it->second <= 1) {
-                        auto alloca_it = invoke_alloca_map.find(inst->operands[0].id);
-                        if (alloca_it != invoke_alloca_map.end()) {
-                            operand_slot = alloca_it->second ? alloca_it->second
-                                : promoteSsaEntryToAlloca(inst->operands[0].id, module, llvm_func);
+                    llvm::Value* operand_slot = pre_promoted_operand_slot;
+                    if (!operand_slot) {
+                        auto uses_it = operand_remaining_uses.find(inst->operands[0].id);
+                        if (uses_it == operand_remaining_uses.end() || uses_it->second <= 1) {
+                            auto alloca_it = invoke_alloca_map.find(inst->operands[0].id);
+                            if (alloca_it != invoke_alloca_map.end()) {
+                                operand_slot = alloca_it->second ? alloca_it->second
+                                    : promoteSsaEntryToAlloca(inst->operands[0].id, module, llvm_func);
+                            }
                         }
                     }
                     llvm::Value* null_ptr = llvm::ConstantPointerNull::get(
@@ -32759,75 +32833,63 @@ bool QoreIRToLLVM::lowerInstruction(const QoreIRInstruction* inst, llvm::Functio
                         llvm::FunctionType::get(void_type, {i64_type, ptr_type}, false));
 
                 auto preinst_cleanup = preinstantiated_entry_cleanup_by_local.find(key);
-                if (preinst_cleanup != preinstantiated_entry_cleanup_by_local.end()) {
+                if (ref_slot_flag) {
+                    // Reference-slot local store path (ref_flag was 0 or initial_assignment):
+                    // load old_val from the owner (cleanup slot if present, else local alloca), write new value
+                    // to owner, cache and flag, and release old_val LAST (A2/A3).
+                    const bool has_preinst = preinst_cleanup != preinstantiated_entry_cleanup_by_local.end();
+                    llvm::Value* owner_slot = has_preinst ? static_cast<llvm::Value*>(preinst_cleanup->second)
+                        : it->second.storage();
+                    llvm::Value* old_val = builder->CreateLoad(i64_type, owner_slot);
+                    if (has_preinst) {
+                        builder->CreateStore(owned_boxed, preinst_cleanup->second);
+                    }
+                    builder->CreateStore(owned_boxed, it->second.storage());
+                    llvm::Value* is_ref_val = emitValueIsReference(owned_boxed, inst->operands[0], module, llvm_func);
+                    const auto* is_ref_const = llvm::dyn_cast<llvm::ConstantInt>(is_ref_val);
+                    if (!ref_slot_done_bb || !is_ref_const || !is_ref_const->isZero()) {
+                        builder->CreateStore(is_ref_val, ref_slot_flag);
+                    }
+                    {
+                        llvm::BasicBlock* decref_bb = llvm::BasicBlock::Create(ctx, "reference_slot_decref", llvm_func);
+                        llvm::BasicBlock* decref_done_bb = llvm::BasicBlock::Create(ctx, "reference_slot_decref_done",
+                            llvm_func);
+                        builder->CreateCondBr(needsRefInline(old_val), decref_bb, decref_done_bb);
+                        builder->SetInsertPoint(decref_bb);
+                        builder->CreateCall(decref_fn, {old_val, xsink_arg});
+                        // covers any exception raised by old_val's destructor
+                        emitExceptionCheck(module, llvm_func, inst);
+                        builder->CreateBr(decref_done_bb);
+                        builder->SetInsertPoint(decref_done_bb);
+                    }
+                    if (!has_preinst && !fast_entry_param_allocas_by_local.count(key)
+                            && owned_ir_local_alloca_keys.insert(key).second) {
+                        if (auto* local_ai = llvm::dyn_cast<llvm::AllocaInst>(it->second.storage())) {
+                            owned_ir_local_allocas.push_back(local_ai);
+                        }
+                    }
+                    if (ref_slot_done_bb) {
+                        llvm::BasicBlock* store_end_bb = builder->GetInsertBlock();
+                        builder->CreateBr(ref_slot_done_bb);
+
+                        builder->SetInsertPoint(ref_slot_done_bb);
+                        llvm::PHINode* cache_val = builder->CreatePHI(i64_type, 2, "reference_slot_value");
+                        cache_val->addIncoming(ref_slot_old_cache_val, ref_slot_write_end_bb);
+                        cache_val->addIncoming(owned_boxed, store_end_bb);
+                        llvm::PHINode* store_res = builder->CreatePHI(i64_type, 2, "reference_slot_result");
+                        store_res->addIncoming(original_boxed, ref_slot_write_end_bb);
+                        store_res->addIncoming(boxed, store_end_bb);
+                        reference_slot_store_value = store_res;
+                        owned_boxed = cache_val;
+                    } else {
+                        reference_slot_store_value = boxed;
+                    }
+                } else if (preinst_cleanup != preinstantiated_entry_cleanup_by_local.end()) {
                     // Pre-instantiated params keep ownership in their cleanup slot;
                     // the local alloca borrows the same value.
                     llvm::Value* old_val = builder->CreateLoad(i64_type, preinst_cleanup->second);
                     builder->CreateStore(owned_boxed, preinst_cleanup->second);
                     builder->CreateCall(decref_fn, {old_val, xsink_arg});
-                } else if (llvm::AllocaInst* ref_flag = (isReferenceSlotLocal(key)
-                        && linst->mode == AssignmentMode::Normal) ? localReferenceFlag(key, llvm_func) : nullptr) {
-                    // a local that keeps a reference it holds in its cache (see
-                    // QoreIRFunction::reference_slot_locals): while it holds one, a store that is not its
-                    // declaration assigns the referenced lvalue and the cache keeps the reference, as
-                    // LocalVarValue::getLValue() resolves an assignment to a variable holding one; otherwise the
-                    // cache takes the value, and holds a reference if the value is one
-                    llvm::Type* i8_type = llvm::Type::getInt8Ty(ctx);
-                    // raw local cache: the reference the local holds is assigned through or the stored value released
-                    llvm::Value* old_val = builder->CreateLoad(i64_type, it->second.storage());
-                    llvm::Value* holds_ref = linst->initial_assignment
-                        ? static_cast<llvm::Value*>(llvm::ConstantInt::getFalse(ctx))
-                        : builder->CreateICmpNE(builder->CreateLoad(i8_type, ref_flag),
-                            llvm::ConstantInt::get(i8_type, 0));
-                    llvm::BasicBlock* write_bb = llvm::BasicBlock::Create(ctx, "reference_slot_write", llvm_func);
-                    llvm::BasicBlock* store_bb = llvm::BasicBlock::Create(ctx, "reference_slot_store", llvm_func);
-                    llvm::BasicBlock* done_bb = llvm::BasicBlock::Create(ctx, "reference_slot_done", llvm_func);
-                    builder->CreateCondBr(holds_ref, write_bb, store_bb,
-                        llvm::MDBuilder(ctx).createBranchWeights(1, 1000));
-
-                    builder->SetInsertPoint(write_bb);
-                    auto write_fn = module.getOrInsertFunction("qore_rt_reference_slot_write",
-                        llvm::FunctionType::get(void_type, {i64_type, i64_type, ptr_type}, false));
-                    // a weak or opaque store target is never IR-only (QoreIRFunction::computeIROnlyLocals())
-                    assert(linst->mode == AssignmentMode::Normal);
-                    if (original_boxed != boxed) {
-                        // the referenced lvalue's type is applied to the original value, as the AST interpreter
-                        // applies it, not the value that the local's own type converted (qore#7617), which is
-                        // released; the helper takes the new reference, and the cache keeps the reference it holds
-                        builder->CreateCall(write_fn, {old_val, emitHelperRef(module, original_boxed), xsink_arg});
-                        builder->CreateCall(decref_fn, {owned_boxed, xsink_arg});
-                    } else {
-                        // the helper takes the new reference; the cache keeps the reference it holds
-                        builder->CreateCall(write_fn, {old_val, owned_boxed, xsink_arg});
-                    }
-                    // the referenced lvalue can be a variable whose value another cache holds
-                    llvm::AllocaInst* epoch_alloca = getOrCreateLocalReloadEpoch(llvm_func);
-                    builder->CreateStore(builder->CreateAdd(builder->CreateLoad(i64_type, epoch_alloca),
-                        llvm::ConstantInt::get(i64_type, 1)), epoch_alloca);
-                    // the assignment raises the exception of the referenced lvalue (a type error); the cache still
-                    // holds the reference, and the helper took the value
-                    emitExceptionCheck(module, llvm_func, inst);
-                    llvm::BasicBlock* write_end_bb = builder->GetInsertBlock();
-                    builder->CreateBr(done_bb);
-
-                    builder->SetInsertPoint(store_bb);
-                    builder->CreateCall(decref_fn, {old_val, xsink_arg});
-                    builder->CreateStore(emitValueIsReference(owned_boxed, inst->operands[0], module, llvm_func), ref_flag);
-                    llvm::BasicBlock* store_end_bb = builder->GetInsertBlock();
-                    builder->CreateBr(done_bb);
-
-                    builder->SetInsertPoint(done_bb);
-                    llvm::PHINode* cache_val = builder->CreatePHI(i64_type, 2, "reference_slot_value");
-                    cache_val->addIncoming(old_val, write_end_bb);
-                    cache_val->addIncoming(owned_boxed, store_end_bb);
-                    if (owned_ir_local_alloca_keys.insert(key).second) {
-                        if (auto* local_ai = llvm::dyn_cast<llvm::AllocaInst>(it->second.storage())) {
-                            owned_ir_local_allocas.push_back(local_ai);
-                        }
-                    }
-                    // the value of the assignment is the value assigned (the operand, which its own owner keeps)
-                    reference_slot_store_value = boxed;
-                    owned_boxed = cache_val;
                 } else if (element_store && !QoreTypeInfo::hasType(local_ti)) {
                     // the variable of a foreach loop that holds a reference, given by an earlier element, assigns
                     // the element to the referenced lvalue and keeps the reference, as the AST interpreter assigns

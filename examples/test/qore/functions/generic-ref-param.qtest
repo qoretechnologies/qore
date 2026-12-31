@@ -1,0 +1,524 @@
+#!/usr/bin/env qore
+# -*- mode: qore; indent-tabs-mode: nil -*-
+
+%modern
+
+%prepend-module-path "${SCRIPT_DIR}/../../../../qlib"
+%requires QUnit
+
+%exec-class GenericRefParamTest
+
+our list<string> dtor_log;
+our int global_val;
+
+class Tracked {
+    public {
+        string label;
+    }
+
+    constructor(string l) {
+        label = l;
+    }
+
+    destructor() {
+        push dtor_log, "dtor:" + label;
+    }
+}
+
+class Holder {
+    public {
+        *int m = 1;
+        *Tracked obj;
+    }
+
+    list<auto> writeSelfMember<T>(*T x, auto val) {
+        *int before = self.m;
+        x = val;
+        *int after = self.m;
+        return (before, after);
+    }
+}
+
+class OptionalArg<T> {
+    write(*T x, auto value) {
+        x = value;
+    }
+}
+
+class CtorGeneric<T> {
+    public {
+        auto seen;
+    }
+
+    constructor(*T x, auto value) {
+        x = value;
+        seen = x;
+    }
+}
+
+class CycleNode {
+    public {
+        *CycleNode peer;
+        string name;
+    }
+
+    constructor(string n) {
+        name = n;
+    }
+
+    destructor() {
+        push dtor_log, "cycle:" + name;
+    }
+}
+
+class ThrowingDtor {
+    public {
+        string label;
+    }
+
+    constructor(string l) {
+        label = l;
+    }
+
+    destructor() {
+        push dtor_log, "throw-dtor:" + label;
+        throw "DTOR-ERR", label;
+    }
+}
+
+sub write_throwing_dtor<T>(*T p) {
+    on_exit {
+        push dtor_log, "on_exit";
+    }
+    try {
+        p = 1;
+        push dtor_log, "after_assign";
+    } catch (hash<ExceptionInfo> ex) {
+        push dtor_log, "caught:" + ex.err + ":" + ex.desc;
+    }
+}
+
+sub write_temp_list<T>(*T p) {
+    p = (1, 2, 3);
+}
+
+sub write_temp_obj<T>(*T p, string lbl) {
+    p = new Tracked(lbl);
+}
+
+sub write_optional<T>(*T x, auto value) {
+    x = value;
+}
+
+sub write_required<T>(T x, auto value) {
+    x = value;
+}
+
+sub write_plain(*reference<*int> x, auto value) {
+    x = value;
+}
+
+auto sub write_and_return<T>(*T x, auto value) {
+    auto y = (x = value);
+    return y;
+}
+
+sub write_wrong_then_right<T>(*T x, auto bad_val, auto good_val, reference<bool> caught) {
+    try {
+        x = bad_val;
+    } catch (hash<ExceptionInfo> ex) {
+        if (ex.err == "RUNTIME-TYPE-ERROR") {
+            caught = True;
+        }
+    }
+    x = good_val;
+}
+
+sub write_nonref_to_ref_loop<T>(*T x, reference<int> target, int n) {
+    for (int i = 0; i < n; ++i) {
+        if (i == 1) {
+            x = \target;
+        } else if (i > 1) {
+            x = i;
+        }
+    }
+}
+
+list<auto> sub write_aliased_params<T>(*T x, *T y, auto val) {
+    auto before = y;
+    x = val;
+    auto after = y;
+    return (before, after);
+}
+
+sub take_over_generic<T>(*T p) {
+    p = NOTHING;
+    push dtor_log, "after";
+}
+
+sub rec_write_ref<T>(*T x, int depth, list<auto> refs) {
+    if (depth > 0) {
+        rec_write_ref<T>(refs[depth - 1], depth - 1, refs);
+    }
+    x = depth + 100;
+}
+
+sub rec_write_val<T>(*T x, int depth) {
+    if (depth > 0) {
+        rec_write_val<T>(x, depth - 1);
+    }
+    x = depth + 100;
+}
+
+auto sub write_default<T>(*T x = NOTHING, auto val = 7) {
+    x = val;
+    return x;
+}
+
+sub write_with_local_ref<T>(*T x, auto val) {
+    int local_v = 10;
+    reference<int> r = \local_v;
+    r = 20;
+    x = val;
+}
+
+sub write_in_closure<T>(*T x, auto val) {
+    code c = sub () {
+        x = val;
+    };
+    c();
+}
+
+sub write_union_ref_first(union<reference<int>, int> x, int val) {
+    x = val;
+}
+
+sub write_union_int_first(union<int, reference<int>> x, int val) {
+    x = val;
+}
+
+sub write_auto_param(auto x, auto val) {
+    x = val;
+}
+
+sub write_any_param(any x, auto val) {
+    x = val;
+}
+
+sub compound_plus_opt<T>(*T x, auto delta) {
+    x += delta;
+}
+
+sub compound_plus_req<T>(T x, auto delta) {
+    x += delta;
+}
+
+int sub inc_opt<T>(*T x) {
+    ++x;
+    return x++;
+}
+
+int sub inc_req<T>(T x) {
+    ++x;
+    return x++;
+}
+
+sub push_opt<T>(*T x, auto val) {
+    push x, val;
+}
+
+sub write_elem_opt<T>(*T x, int idx, auto val) {
+    x[idx] = val;
+}
+
+sub write_member_opt<T>(*T x, auto val) {
+    x.m = val;
+}
+
+auto sub remove_opt<T>(*T x) {
+    return remove x;
+}
+
+sub forward_to_second_generic<T>(*T x, auto val) {
+    write_optional<reference<auto>>(\x, val);
+}
+
+public class GenericRefParamTest inherits QUnit::Test {
+    constructor() : Test("GenericRefParamTest", "1.0") {
+        addTestCase("issue forms: generic function and generic method", \testIssueForms());
+        addTestCase("value types, auto, and unions", \testValueTypesAndUnions());
+        addTestCase("target kinds: local, member, element, global", \testTargetKinds());
+        addTestCase("NOTHING given and non-ref to ref transition in loop", \testNothingAndTransitions());
+        addTestCase("assignment value conversion and error preserves flag", \testAssignmentValueAndError());
+        addTestCase("cache invalidation: self member, aliased params, caller", \testCacheInvalidation());
+        addTestCase("destructor during write-through and temp arg take-over", \testDestructorAndTakeOver());
+        addTestCase("recursive call, default arg, and fallback cases", \testRecursiveDefaultAndFallbacks());
+        addTestCase("IK operators: +=, ++, push, element/member write, remove, forward", \testIkOperatorsAndForward());
+        set_return_value(main());
+    }
+
+    testIssueForms() {
+        *int v = 1;
+        write_optional<reference<*int>>(\v, 3);
+        assertEq(3, v);
+
+        write_optional<*reference<*int>>(\v, 5);
+        assertEq(5, v);
+
+        write_plain(\v, 7);
+        assertEq(7, v);
+
+        write_required<reference<*int>>(\v, 9);
+        assertEq(9, v);
+
+        OptionalArg<reference<*int>> c();
+        c.write(\v, 23);
+        assertEq(23, v);
+
+        OptionalArg<*reference<*int>> c2();
+        c2.write(\v, 29);
+        assertEq(29, v);
+    }
+
+    testValueTypesAndUnions() {
+        write_optional<int>(1, 42);
+        write_optional<string>("a", "b");
+        write_optional<hash<auto>>({"a": 1}, {"b": 2});
+        write_optional<list<int>>((1, 2), (3, 4));
+
+        int v = 1;
+        write_optional<reference<int>>(\v, 11);
+        assertEq(11, v);
+
+        write_auto_param(\v, 12);
+        assertEq(12, v);
+
+        write_any_param(\v, 15);
+        assertEq(15, v);
+
+        write_union_ref_first(\v, 13);
+        assertEq(13, v);
+
+        write_union_int_first(\v, 14);
+        assertEq(14, v);
+    }
+
+    testTargetKinds() {
+        # local
+        int lv = 0;
+        write_optional<reference<int>>(\lv, 101);
+        assertEq(101, lv);
+
+        # object member
+        Holder h();
+        write_optional<reference<*int>>(\h.m, 102);
+        assertEq(102, h.m);
+
+        # hash element & list element
+        hash<string, int> hm = {"k": 0};
+        write_optional<reference<int>>(\hm.k, 103);
+        assertEq(103, hm.k);
+
+        list<int> ls = (0, 1);
+        write_optional<reference<int>>(\ls[0], 104);
+        assertEq(104, ls[0]);
+
+        # global
+        global_val = 0;
+        write_optional<reference<int>>(\global_val, 105);
+        assertEq(105, global_val);
+    }
+
+    testNothingAndTransitions() {
+        # NOTHING given with reference<*int>: writing an int must fail with RUNTIME-TYPE-ERROR
+        assertThrows("RUNTIME-TYPE-ERROR", sub () {
+            write_optional<reference<*int>>(NOTHING, 3);
+        });
+
+        # non-ref (NOTHING) -> ref (\target) -> write through ref in a loop
+        int target = 0;
+        write_nonref_to_ref_loop<reference<int>>(NOTHING, \target, 5);
+        assertEq(4, target);
+    }
+
+    testAssignmentValueAndError() {
+        # assignment result where target converts value (softint)
+        softint si = 0;
+        auto y = write_and_return<reference<softint>>(\si, "42");
+        assertEq(42, si);
+        assertEq(42, y);
+
+        # wrong type raises RUNTIME-TYPE-ERROR and leaves ref_flag & reference intact
+        int iv = 5;
+        bool caught = False;
+        write_wrong_then_right<reference<int>>(\iv, "not-an-int", 77, \caught);
+        assertTrue(caught);
+        assertEq(77, iv);
+    }
+
+    testCacheInvalidation() {
+        # x refers to self.m read before and after the write
+        Holder h();
+        h.m = 10;
+        list<auto> res = h.writeSelfMember<reference<*int>>(\h.m, 55);
+        assertEq((10, 55), res);
+        assertEq(55, h.m);
+
+        # two parameters referring to the same variable
+        int shared = 1;
+        list<auto> aliased = write_aliased_params<reference<int>>(\shared, \shared, 88);
+        assertEq((1, 88), aliased);
+        assertEq(88, shared);
+
+        # caller reads v before and after generic ref call
+        *int cv = 2;
+        assertEq(2, cv);
+        write_optional<reference<*int>>(\cv, 66);
+        assertEq(66, cv);
+    }
+
+    testDestructorAndTakeOver() {
+        # destructor runs during write-through without UAF/double-free
+        dtor_log = ();
+        Holder h();
+        h.obj = new Tracked("old");
+        write_optional<reference<*Tracked>>(\h.obj, new Tracked("new"));
+        assertEq(("dtor:old",), dtor_log);
+        assertEq("new", h.obj.label);
+        delete h;
+        assertEq(("dtor:old", "dtor:new"), dtor_log);
+
+        # A7: temporary argument take-over releases object immediately on p = NOTHING
+        dtor_log = ();
+        take_over_generic<*Tracked>(new Tracked("tmp"));
+        assertEq(("dtor:tmp", "after"), dtor_log);
+
+        # A2 temporaries: temporary list & temporary object with p holding value AND p holding reference
+        write_temp_list<*list<int>>(NOTHING);
+        *list<int> tlist = (9,);
+        write_temp_list<reference<*list<int>>>(\tlist);
+        assertEq((1, 2, 3), tlist);
+
+        dtor_log = ();
+        write_temp_obj<*Tracked>(NOTHING, "valtmp");
+        assertEq(("dtor:valtmp",), dtor_log);
+
+        dtor_log = ();
+        *Tracked tobj = new Tracked("prev");
+        write_temp_obj<reference<*Tracked>>(\tobj, "reftmp");
+        assertEq(("dtor:prev",), dtor_log);
+        assertEq("reftmp", tobj.label);
+        delete tobj;
+        assertEq(("dtor:prev", "dtor:reftmp"), dtor_log);
+
+        # A2 order in store_bb: p = 1 with throwing destructor inside try + on_exit
+        dtor_log = ();
+        write_throwing_dtor<union<ThrowingDtor, int>>(new ThrowingDtor("boom"));
+        assertEq(("throw-dtor:boom", "caught:DTOR-ERR:boom", "on_exit"), dtor_log);
+    }
+
+    testRecursiveDefaultAndFallbacks() {
+        # recursive call (ref and value, no \var inside callee so stays in reference_slot_locals)
+        int rv0 = 0;
+        int rv1 = 0;
+        int rv2 = 0;
+        int rv3 = 0;
+        rec_write_ref<reference<int>>(\rv3, 3, (\rv0, \rv1, \rv2));
+        assertEq((100, 101, 102, 103), (rv0, rv1, rv2, rv3));
+        rec_write_val<int>(0, 3);
+
+        # default / missing arg
+        assertEq(7, write_default<int>());
+
+        # fallback: \var in same function
+        int fv = 0;
+        write_with_local_ref<reference<int>>(\fv, 31);
+        assertEq(31, fv);
+
+        # fallback: closure capture
+        int clv = 0;
+        write_in_closure<reference<int>>(\clv, 32);
+        assertEq(32, clv);
+
+        # fallback: written constructor argument
+        int ctv = 0;
+        CtorGeneric<reference<int>> cg(\ctv, 33);
+        assertEq(33, ctv);
+        assertEq(33, cg.seen);
+
+        # B8: object cycle row (manual break)
+        dtor_log = ();
+        {
+            CycleNode a("a");
+            CycleNode b("b");
+            a.peer = b;
+            b.peer = a;
+            write_optional<*CycleNode>(a, NOTHING);
+            delete a.peer;
+        }
+        assertEq(("cycle:b", "cycle:a"), dtor_log);
+
+        # B8: object in a reference cycle that nobody breaks by hand; reference_slot_locals
+        # parameters do not take a QoreObject::realRef(), so the cycle collector collects both
+        # objects once the cycle leaves scope
+        dtor_log = ();
+        {
+            CycleNode a("c1");
+            CycleNode b("c2");
+            a.peer = b;
+            b.peer = a;
+            write_optional<*CycleNode>(a, NOTHING);
+            *CycleNode slot = a;
+            write_optional<reference<*CycleNode>>(\slot, NOTHING);
+        }
+        assertEq(2, dtor_log.size());
+        assertTrue(inlist("cycle:c1", dtor_log));
+        assertTrue(inlist("cycle:c2", dtor_log));
+    }
+
+    testIkOperatorsAndForward() {
+        # += on *T and plain T (int, string)
+        int iv = 10;
+        compound_plus_opt<reference<int>>(\iv, 5);
+        assertEq(15, iv);
+        compound_plus_req<reference<int>>(\iv, 7);
+        assertEq(22, iv);
+
+        string sv = "hi";
+        compound_plus_opt<reference<string>>(\sv, "!");
+        assertEq("hi!", sv);
+        compound_plus_req<reference<string>>(\sv, "?");
+        assertEq("hi!?", sv);
+
+        # ++ on *T and plain T
+        int cnt = 1;
+        assertEq(2, inc_opt<reference<int>>(\cnt));
+        assertEq(3, cnt);
+        assertEq(4, inc_req<reference<int>>(\cnt));
+        assertEq(5, cnt);
+
+        # push through *T
+        list<int> lv = (1, 2);
+        push_opt<reference<list<int>>>(\lv, 3);
+        assertEq((1, 2, 3), lv);
+
+        # element write through *T
+        write_elem_opt<reference<list<int>>>(\lv, 1, 99);
+        assertEq((1, 99, 3), lv);
+
+        # member write through *T
+        Holder h();
+        write_member_opt<reference<Holder>>(\h, 77);
+        assertEq(77, h.m);
+
+        # remove through *T
+        *int remv = 42;
+        assertEq(42, remove_opt<reference<*int>>(\remv));
+        assertNothing(remv);
+
+        # passing on to a second generic function
+        *int fv = 1;
+        forward_to_second_generic<reference<*int>>(\fv, 123);
+        assertEq(123, fv);
+    }
+}
