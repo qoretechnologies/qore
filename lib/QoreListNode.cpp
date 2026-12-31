@@ -715,20 +715,30 @@ bool QoreListNode::is_equal_soft(const AbstractQoreNode* v, ExceptionSink* xsink
     return QoreLogicalEqualsOperatorNode::softEqualNative(QoreValue(this), QoreValue(v), xsink);
 }
 
+//! QoreListNode::is_equal_hard() if weak references designate one of the lists (see qore_list_private::isDesignated())
+static QORE_INTERN_NOINLINE __attribute__((cold)) bool equal_hard_designated(const QoreListNode* list,
+        const QoreListNode* other, ExceptionSink* xsink) {
+    QoreWeakReadSnapshot<QoreListNode, qore_list_private> l(other, xsink);
+    QoreWeakReadSnapshot<QoreListNode, qore_list_private> self(list, xsink);
+    return self->is_equal_hard(*l, xsink);
+}
+
 bool QoreListNode::is_equal_hard(const AbstractQoreNode* v, ExceptionSink* xsink) const {
     if (!v || v->getType() != NT_LIST) {
         return false;
     }
+    const QoreListNode* l = reinterpret_cast<const QoreListNode*>(v);
     if (qore_weak_ever_pinned.load(std::memory_order_seq_cst) && !(xsink && *xsink)) [[unlikely]] {
-        int rc = qore_weak_compare_lists(reinterpret_cast<const QoreListNode*>(v), this);
+        int rc = qore_weak_compare_lists(l, this);
         if (rc >= 0) {
             return rc;
         }
     }
     // the elements can run code when they are compared, so the lists must not change meanwhile (qore#9670)
-    QoreWeakReadSnapshot<QoreListNode, qore_list_private> l(reinterpret_cast<const QoreListNode*>(v), xsink);
-    QoreWeakReadSnapshot<QoreListNode, qore_list_private> self(this, xsink);
-    if (l->size() != self->size()) {
+    if (l->priv->isDesignated() || priv->isDesignated()) [[unlikely]] {
+        return equal_hard_designated(this, l, xsink);
+    }
+    if (l->size() != size()) {
         return false;
     }
 
@@ -740,10 +750,10 @@ bool QoreListNode::is_equal_hard(const AbstractQoreNode* v, ExceptionSink* xsink
     for (size_t i = 0; i < l->size(); i++) {
         // the sink is optional in this API: without one, an exception means that the lists are not equal
         if (xsink) {
-            if (!l->retrieveEntry(i).isEqualHard(self->retrieveEntry(i), xsink) || *xsink) {
+            if (!l->retrieveEntry(i).isEqualHard(retrieveEntry(i), xsink) || *xsink) {
                 return false;
             }
-        } else if (!l->retrieveEntry(i).isEqualHard(self->retrieveEntry(i))) {
+        } else if (!l->retrieveEntry(i).isEqualHard(retrieveEntry(i))) {
             return false;
         }
     }
@@ -1752,32 +1762,86 @@ QoreListNode* QoreListNode::reverse() const {
     return l.release();
 }
 
-int QoreListNode::getAsString(QoreString &str, int foff, ExceptionSink* xsink) const {
-    // formatting recurses with the nesting of the value, which is unbounded
-    if (xsink && q_check_stack(xsink)) {
-        return -1;
-    }
+//! formats a hash with members as an element of a list in the multi-line YAML format, after the "-" of the element
+/** @param hash the element
+    @param h the hash whose members are read: \a hash, or a copy if weak references designate it (qore#9670)
+    @param str the string to add the text to
+    @param foff the format of the list
+    @param fbh the bounds of the list
+    @param xsink for exceptions
 
-    // applies any format bounds active in this thread; when bounds are active, a recursive reference is rendered
-    // as an alias to the anchor rendered with the container, so this check is made before the recursion check
-    QoreFormatBoundsHelper fbh(str, this, empty() ? "[]" : "[...]");
-    if (fbh.elided()) {
-        return 0;
+    @return 0 for OK, 1 if the bounds of the list end it here, -1 for an exception
+*/
+static QORE_INTERN_ALWAYS_INLINE int format_yaml_list_hash(const QoreHashNode* hash, const QoreHashNode* h,
+        QoreString& str, int foff, QoreFormatBoundsHelper& fbh, ExceptionSink* xsink) {
+    const int indent = FMT_YAML_LONG - foff;
+    // Check if this is a simple single-key hash with non-complex value; an empty hash is a simple value
+    // ("- {}"), formatted below (qore#7936)
+    if (h->size() == 1) {
+        ConstHashIterator hi(h);
+        hi.next();
+        QoreValue hv = hi.get();
+        qore_type_t hvtype = hv.getType();
+        if (!q_yaml_block_value(hvtype) || q_yaml_empty_container(hv)) {
+            // Simple single-key hash: output inline "- key: value"; an empty container is inline too
+            // ("- key: []"), as in a hash of several keys (qore#7997)
+            str.concat(' ');
+            if (fbh.elideKey(str, hi.getKey(), true)) {
+                return 1;
+            }
+            q_concat_yaml_key(str, hi.getKey());
+            str.concat(": ");
+            if (hv.getAsString(str, FMT_YAML_SHORT, xsink))
+                return -1;
+        } else {
+            // Single-key hash with complex value: newline then indented
+            str.concat('\n');
+            if (hash->getAsString(str, foff - 2, xsink))
+                return -1;
+        }
+    } else {
+        // Multi-key hash: first key inline, rest indented on new lines; a key is only read for a position that
+        // the iterator has reached (qore#7936)
+        str.concat(' ');
+        ConstHashIterator hhi(h);
+        size_t hcount = 0;
+        while (hhi.next()) {
+            if (hcount) {
+                str.concat('\n');
+                str.addch(' ', indent + 2);
+            }
+            // the bounds apply to this hash as to one that is not in a list
+            if (fbh.elideElements(str, hcount, h->size()) || fbh.elideKey(str, hhi.getKey(), true)) {
+                break;
+            }
+            ++hcount;
+            q_concat_yaml_key(str, hhi.getKey());
+            str.concat(':');
+            // the value as in a hash that is not in a list: an empty container is inline ("a: {}"), a
+            // container with entries on lines of its own (qore#7997)
+            if (q_yaml_block_entry_value(str, hhi.get(), foff - 4, xsink)) {
+                return -1;
+            }
+        }
     }
+    return 0;
+}
 
-    QoreContainerHelper cch(this);
-    if (!cch) {
-        str.sprintf("[ERROR: recursive reference to list %p]", this);
-        return 0;
-    }
+//! format_yaml_list_hash() if weak references designate the hash (see qore_hash_private::isDesignated())
+static QORE_INTERN_NOINLINE __attribute__((cold)) int format_yaml_list_hash_designated(const QoreHashNode* hash,
+        QoreString& str, int foff, QoreFormatBoundsHelper& fbh, ExceptionSink* xsink) {
+    QoreWeakReadSnapshot<QoreHashNode, qore_hash_private> snapshot(hash, xsink);
+    return format_yaml_list_hash(hash, *snapshot, str, foff, fbh, xsink);
+}
 
-    // see QoreHashNode::getAsString() (qore#9670)
-    QoreWeakReadSnapshot<QoreListNode, qore_list_private> snapshot(this, xsink);
-    const size_t elements = snapshot->size();
+//! formats the elements of \a list: a list that does not change meanwhile (see QoreListNode::getAsString())
+static QORE_INTERN_ALWAYS_INLINE int format_list(const QoreListNode* list, QoreString& str, int foff,
+        QoreFormatBoundsHelper& fbh, ExceptionSink* xsink) {
+    const size_t elements = list->size();
 
     if (foff == FMT_YAML_SHORT) {
         str.concat('[');
-        ConstListIterator li(*snapshot);
+        ConstListIterator li(list);
         size_t count = 0;
         while (li.next()) {
             if (fbh.elideElements(str, count, elements)) {
@@ -1804,7 +1868,7 @@ int QoreListNode::getAsString(QoreString &str, int foff, ExceptionSink* xsink) c
             str.concat("[]");
             return 0;
         }
-        ConstListIterator li(*snapshot);
+        ConstListIterator li(list);
         size_t count = 0;
         while (li.next()) {
             if (fbh.elideElements(str, count, elements)) {
@@ -1823,56 +1887,15 @@ int QoreListNode::getAsString(QoreString &str, int foff, ExceptionSink* xsink) c
                 if (v.getAsString(str, foff - 2, xsink))
                     return -1;
             } else if (vtype == NT_HASH && !v.get<const QoreHashNode>()->empty()) {
-                // Check if this is a simple single-key hash with non-complex value; an empty hash is a simple value
-                // ("- {}"), formatted below (qore#7936)
-                QoreWeakReadSnapshot<QoreHashNode, qore_hash_private> hash_snapshot(v.get<const QoreHashNode>(), xsink);
-                const QoreHashNode* h = *hash_snapshot;
-                if (h->size() == 1) {
-                    ConstHashIterator hi(h);
-                    hi.next();
-                    QoreValue hv = hi.get();
-                    qore_type_t hvtype = hv.getType();
-                    if (!q_yaml_block_value(hvtype) || q_yaml_empty_container(hv)) {
-                        // Simple single-key hash: output inline "- key: value"; an empty container is inline too
-                        // ("- key: []"), as in a hash of several keys (qore#7997)
-                        str.concat(' ');
-                        if (fbh.elideKey(str, hi.getKey(), true)) {
-                            break;
-                        }
-                        q_concat_yaml_key(str, hi.getKey());
-                        str.concat(": ");
-                        if (hv.getAsString(str, FMT_YAML_SHORT, xsink))
-                            return -1;
-                    } else {
-                        // Single-key hash with complex value: newline then indented
-                        str.concat('\n');
-                        if (v.getAsString(str, foff - 2, xsink))
-                            return -1;
-                    }
-                } else {
-                    // Multi-key hash: first key inline, rest indented on new lines; a key is only read for a position that
-                    // the iterator has reached (qore#7936)
-                    str.concat(' ');
-                    ConstHashIterator hhi(h);
-                    size_t hcount = 0;
-                    while (hhi.next()) {
-                        if (hcount) {
-                            str.concat('\n');
-                            str.addch(' ', indent + 2);
-                        }
-                        // the bounds apply to this hash as to one that is not in a list
-                        if (fbh.elideElements(str, hcount, h->size()) || fbh.elideKey(str, hhi.getKey(), true)) {
-                            break;
-                        }
-                        ++hcount;
-                        q_concat_yaml_key(str, hhi.getKey());
-                        str.concat(':');
-                        // the value as in a hash that is not in a list: an empty container is inline ("a: {}"), a
-                        // container with entries on lines of its own (qore#7997)
-                        if (q_yaml_block_entry_value(str, hhi.get(), foff - 4, xsink)) {
-                            return -1;
-                        }
-                    }
+                const QoreHashNode* h = v.get<const QoreHashNode>();
+                int rc = qore_hash_private::get(*h)->isDesignated()
+                    ? format_yaml_list_hash_designated(h, str, foff, fbh, xsink)
+                    : format_yaml_list_hash(h, h, str, foff, fbh, xsink);
+                if (rc < 0) {
+                    return -1;
+                }
+                if (rc) {
+                    break;
                 }
             } else {
                 // Simple value: space then value in YAML short format
@@ -1905,7 +1928,7 @@ int QoreListNode::getAsString(QoreString &str, int foff, ExceptionSink* xsink) c
             str.sprintf("[%lu]=", i);
         }
 
-        QoreValue n = snapshot->retrieveEntry(i);
+        QoreValue n = list->retrieveEntry(i);
         if (n.getAsString(str, foff != FMT_NONE ? foff + 2 : foff, xsink)) {
             return -1;
         }
@@ -1924,6 +1947,37 @@ int QoreListNode::getAsString(QoreString &str, int foff, ExceptionSink* xsink) c
     }
 
     return 0;
+}
+
+//! format_list() if weak references designate the list (see qore_list_private::isDesignated())
+static QORE_INTERN_NOINLINE __attribute__((cold)) int format_list_designated(const QoreListNode* list,
+        QoreString& str, int foff, QoreFormatBoundsHelper& fbh, ExceptionSink* xsink) {
+    QoreWeakReadSnapshot<QoreListNode, qore_list_private> snapshot(list, xsink);
+    return format_list(*snapshot, str, foff, fbh, xsink);
+}
+
+int QoreListNode::getAsString(QoreString &str, int foff, ExceptionSink* xsink) const {
+    // formatting recurses with the nesting of the value, which is unbounded
+    if (xsink && q_check_stack(xsink)) {
+        return -1;
+    }
+
+    // applies any format bounds active in this thread; when bounds are active, a recursive reference is rendered
+    // as an alias to the anchor rendered with the container, so this check is made before the recursion check
+    QoreFormatBoundsHelper fbh(str, this, empty() ? "[]" : "[...]");
+    if (fbh.elided()) {
+        return 0;
+    }
+
+    QoreContainerHelper cch(this);
+    if (!cch) {
+        str.sprintf("[ERROR: recursive reference to list %p]", this);
+        return 0;
+    }
+
+    // see QoreHashNode::getAsString() (qore#9670)
+    return priv->isDesignated() ? format_list_designated(this, str, foff, fbh, xsink)
+        : format_list(this, str, foff, fbh, xsink);
 }
 
 // get string representation (for %n and %N), foff is for multi-line formatting offset, -1 = no line breaks

@@ -1478,11 +1478,23 @@ QoreHashNode* typed_hash_decl_private::newHash(const QoreParseListNode* args, bo
     return newHash(init, runtime_check, xsink, policy);
 }
 
+//! calls \a f with a copy of \a init, the initializer of a typed hash that weak references designate
+template <typename F>
+static QORE_INTERN_NOINLINE __attribute__((cold)) QoreHashNode* with_designated_init(const QoreHashNode* init,
+        ExceptionSink* xsink, F&& f) {
+    QoreWeakReadSnapshot<QoreHashNode, qore_hash_private> copy(init, xsink);
+    return f(*copy);
+}
+
 QoreHashNode* typed_hash_decl_private::newHash(const QoreHashNode* init, bool runtime_check, ExceptionSink* xsink,
         QoreHashNode* rv) const {
-    // the initializer is read more than once, and conversions and default values can run code meanwhile (qore#9670)
-    QoreWeakReadSnapshot<QoreHashNode, qore_hash_private> init_copy(init, xsink);
-    init = *init_copy;
+    // the initializer is read more than once, and conversions and default values can run code meanwhile; the copy is
+    // made in a function of its own, as this function recurses with the nesting of the value (qore#9670)
+    if (init && qore_hash_private::get(*init)->isDesignated()) [[unlikely]] {
+        return with_designated_init(init, xsink, [&](const QoreHashNode* init_copy) {
+            return newHash(init_copy, runtime_check, xsink, rv);
+        });
+    }
     if (runtime_check) {
         ConstHashIterator i(init);
         while (i.next()) {
@@ -1635,9 +1647,13 @@ int typed_hash_decl_private::getDirectMemberOffset(const char* key) const {
 }
 
 QoreHashNode* typed_hash_decl_private::newHashFromType(const QoreHashNode* init, ExceptionSink* xsink) const {
-    // the initializer is read more than once, and conversions and default values can run code meanwhile (qore#9670)
-    QoreWeakReadSnapshot<QoreHashNode, qore_hash_private> init_copy(init, xsink);
-    init = *init_copy;
+    // the initializer is read more than once, and conversions and default values can run code meanwhile; the copy is
+    // made in a function of its own, as this function recurses with the nesting of the value (qore#9670)
+    if (init && qore_hash_private::get(*init)->isDesignated()) [[unlikely]] {
+        return with_designated_init(init, xsink, [&](const QoreHashNode* init_copy) {
+            return newHashFromType(init_copy, xsink);
+        });
+    }
     QoreDeclaringProgramHelper src_pgm_helper;
     if (enterSourceProgramsForApi(src_pgm_helper, init, nullptr, xsink)) {
         if (xsink && *xsink) {
@@ -1650,9 +1666,13 @@ QoreHashNode* typed_hash_decl_private::newHashFromType(const QoreHashNode* init,
 
 QoreHashNode* typed_hash_decl_private::newHashFromType(const QoreHashNode* init, ExceptionSink* xsink,
         LexicalSemanticPolicy policy) const {
-    // the initializer is read more than once, and conversions and default values can run code meanwhile (qore#9670)
-    QoreWeakReadSnapshot<QoreHashNode, qore_hash_private> init_copy(init, xsink);
-    init = *init_copy;
+    // the initializer is read more than once, and conversions and default values can run code meanwhile; the copy is
+    // made in a function of its own, as this function recurses with the nesting of the value (qore#9670)
+    if (init && qore_hash_private::get(*init)->isDesignated()) [[unlikely]] {
+        return with_designated_init(init, xsink, [&](const QoreHashNode* init_copy) {
+            return newHashFromType(init_copy, xsink, policy);
+        });
+    }
     // Like the canonical API entry, keep every declaring Program before evaluating any default initializer.
     QoreDeclaringProgramHelper src_pgm_helper;
     if (enterSourceProgramsForApi(src_pgm_helper, init, nullptr, xsink)) {
@@ -1666,9 +1686,13 @@ QoreHashNode* typed_hash_decl_private::newHashFromType(const QoreHashNode* init,
 
 QoreHashNode* typed_hash_decl_private::newHash(const QoreHashNode* init, bool runtime_check, ExceptionSink* xsink,
         LexicalSemanticPolicy policy) const {
-    // the initializer is read more than once, and conversions and default values can run code meanwhile (qore#9670)
-    QoreWeakReadSnapshot<QoreHashNode, qore_hash_private> init_copy(init, xsink);
-    init = *init_copy;
+    // the initializer is read more than once, and conversions and default values can run code meanwhile; the copy is
+    // made in a function of its own, as this function recurses with the nesting of the value (qore#9670)
+    if (init && qore_hash_private::get(*init)->isDesignated()) [[unlikely]] {
+        return with_designated_init(init, xsink, [&](const QoreHashNode* init_copy) {
+            return newHash(init_copy, runtime_check, xsink, policy);
+        });
+    }
     ConstHashIterator i(init);
     size_t count = 0;
     while (runtime_check && i.next()) {

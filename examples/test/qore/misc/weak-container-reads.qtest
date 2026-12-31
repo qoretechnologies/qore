@@ -1,0 +1,142 @@
+#!/usr/bin/env qore
+# -*- mode: qore; indent-tabs-mode: nil -*-
+
+# Copyright (C) 2026 Qore Technologies, s.r.o.
+
+%modern
+%allow-weak-references
+
+%prepend-module-path "${SCRIPT_DIR}/../../../../qlib"
+%requires QUnit
+
+%exec-class WeakContainerReadsTest
+
+#! The functions that recurse with the nesting of a value read a copy of a container that weak references designate.
+/** The copy is made in a function of its own (see qore_list_private::isDesignated() in the library), so both ways have
+    to give the same results: each value is compared with an equal one that no weak reference designates (qore#9670)
+*/
+class WeakContainerReadsTest inherits QUnit::Test {
+    private {
+        const Formats = ("%y", "%Y", "%n", "%N");
+    }
+
+    constructor() : QUnit::Test("weak container reads", "1.0", \ARGV) {
+        addTestCase("the text of a value", \textTest());
+        addTestCase("the text of a value that contains itself", \recursiveTextTest());
+        addTestCase("comparisons", \compareTest());
+        addTestCase("the initializer of a typed hash", \typedHashTest());
+        set_return_value(main());
+    }
+
+    #! returns new lists and hashes with the same contents each time
+    private static list<auto!> getValues() {
+        date now = 2026-12-31T10:11:12Z;
+        list<auto!> rv = (
+            (),
+            (1, "two", 3.5, now),
+            ((), {}, (1, (2, (3, ()))), {"a": {}}),
+            # hashes as elements: one key with a simple value, an empty container and a container; several keys
+            ({"a": 1}, {"a": ()}, {"a": {}}, {"a": (1, 2)}, {"a": {"b": 2}}),
+            ({"a": 1, "b": (1, {"c": 3}), "d": {}}, {"a": {"b": {"c": (4, 5)}}, "e": "text"}),
+            {},
+            {"a": 1, "b": "two", "c": now},
+            {"a": (), "b": {}, "c": (1, {"d": (2, 3)}), "e": {"f": {"g": ()}}},
+        );
+        return rv;
+    }
+
+    #! makes weak references to \a v and to all lists and hashes in it, and returns them
+    private static list<auto!> designate(reference<auto> v) {
+        list<auto!> refs();
+        auto w := v;
+        push refs, auto sub () { return w; };
+        if (v.typeCode() == NT_LIST) {
+            for (int i = 0; i < v.size(); ++i) {
+                if (v[i].typeCode() == NT_LIST || v[i].typeCode() == NT_HASH) {
+                    refs += designate(\v[i]);
+                }
+            }
+        } else {
+            foreach string key in (keys v) {
+                if (v{key}.typeCode() == NT_LIST || v{key}.typeCode() == NT_HASH) {
+                    refs += designate(\v{key});
+                }
+            }
+        }
+        return refs;
+    }
+
+    textTest() {
+        for (int i = 0; i < getValues().size(); ++i) {
+            auto plain = getValues()[i];
+            auto designated = getValues()[i];
+            list<auto!> refs = designate(\designated);
+            assertGt(0, refs.size());
+            foreach string format in (Formats) {
+                assertEq(sprintf(format, plain), sprintf(format, designated), sprintf("%d: %s", i, format));
+            }
+        }
+    }
+
+    recursiveTextTest() {
+        # the recursion is found by the address of the container itself, not of the copy that is read
+        hash<auto!> h = {"a": 1};
+        auto w := h;
+        h.list = (w,);
+        string text = sprintf("%y", h);
+        assertRegex("a: 1", text);
+        assertLt(1000, text.size(), "the text ends");
+    }
+
+    compareTest() {
+        int count = getValues().size();
+        for (int i = 0; i < count; ++i) {
+            auto designated = getValues()[i];
+            list<auto!> refs = designate(\designated);
+            assertGt(0, refs.size());
+            for (int j = 0; j < count; ++j) {
+                auto plain = getValues()[j];
+                string label = sprintf("%d and %d", i, j);
+                assertEq(i == j, designated === plain, label + ": ===, left side");
+                assertEq(i == j, plain === designated, label + ": ===, right side");
+                assertEq(i == j, designated == plain, label + ": ==, left side");
+                assertEq(i == j, plain == designated, label + ": ==, right side");
+            }
+        }
+
+        # a difference in the deepest value, and one that only the soft comparison converts
+        list<auto!> l1 = (1, {"a": (1, {"b": "5"})});
+        list<auto!> l2 = (1, {"a": (1, {"b": 5})});
+        list<auto!> l3 = (1, {"a": (1, {"b": 6})});
+        list<auto!> refs = designate(\l1);
+        assertGt(0, refs.size());
+        assertTrue(l1 == l2);
+        assertTrue(l2 == l1);
+        assertFalse(l1 === l2);
+        assertFalse(l2 === l1);
+        assertFalse(l1 == l3);
+        assertFalse(l3 == l1);
+    }
+
+    typedHashTest() {
+        auto init = {"a": 1, "subs": ({"a": 3}, {"a": 4})};
+        list<auto!> refs = designate(\init);
+        assertGt(0, refs.size());
+        hash<WeakContainerNode> h = cast<hash<WeakContainerNode>>(init);
+        assertEq("{a: 1, subs: [{a: 3, text: \"text\"}, {a: 4, text: \"text\"}], text: \"text\"}", sprintf("%y", h));
+        assertEq("list<hash<WeakContainerNode>>", h.subs.fullType());
+        # the initializer is not changed
+        assertEq("{a: 1, subs: [{a: 3}, {a: 4}]}", sprintf("%y", init));
+
+        init.other = 1;
+        assertThrows("HASHDECL-INIT-ERROR", "unknown key 'other'", sub () {
+            h = cast<hash<WeakContainerNode>>(init);
+        });
+    }
+}
+
+hashdecl WeakContainerNode {
+    int a;
+    *list<hash<WeakContainerNode>> subs;
+    string text = "text";
+}
