@@ -398,6 +398,9 @@ layout and the virtual functions are unchanged.  A module built with the earlier
 previous code and works as before; it uses a lock that a thread of the parent held at a `fork()` in the child only
 after it is rebuilt.
 
+`qore_cancellable_openat()` and `qore_enable_open_cancellation()`, with the feature macro `_QORE_HAS_CANCELLABLE_OPEN`,
+add exported functions under API 2.4.
+
 ## Guard
 
 `tools/qore-module-api-headers.py` hashes the installed public header set: the files that
