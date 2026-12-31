@@ -85,6 +85,7 @@ MODULES=(
     # base 5
     "qlib/ProviderIndex ProviderIndex"
     "qlib/ServerSentEventClient ServerSentEventClient"
+    "qlib/ServiceLifecycle.qm ServiceLifecycle"
     "qlib/MssqlSqlUtilBase.qm MssqlSqlUtilBase"
     "qlib/MysqlSqlUtil.qm MysqlSqlUtil"
     "qlib/OracleSqlUtilBase.qm OracleSqlUtilBase"
