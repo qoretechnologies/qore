@@ -157,6 +157,12 @@ class AsyncApiReceivedMessagesTest inherits QUnit::Test {
             assertEq(msg, receive(s, msg), make_json(msg));
         }
         assertEq("YWJj", receive(schema(File), "YWJj"));
+        # so does a text with the format "binary", alone and as a property
+        hash<auto> bytes = {"type": "string", "format": "binary"};
+        auto text = receive(schema(bytes), "text");
+        assertEq(("string", "text"), (text.type(), text));
+        text = receive(schema({"type": "object", "properties": {"b": bytes}}), {"b": "text"}).b;
+        assertEq(("string", "text"), (text.type(), text));
         # a value that a deserializer has converted stays as it is, too
         assertEq({"day": 2026-12-30Z}, receive(s, {"day": 2026-12-30Z}));
         assertEq({"file": <616263>}, receive(s, {"file": <616263>}));

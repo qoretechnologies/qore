@@ -114,7 +114,8 @@ module AsyncApi {
       not found (see @ref asyncapi_headers)
     - a received message is checked as it was received and is not changed: before, it was checked as a message to send,
       so that the base64 text of a value with the format \c byte was encoded once more, and a text that is not base64
-      text was accepted (see @ref asyncapi_received)
+      text was accepted; a text with the format \c binary, which was given to the caller as binary data, stays text
+      (see @ref asyncapi_received)
     - the limits \c enum, \c pattern, \c minLength and \c maxLength of a header given as text are those of this text,
       also for the formats \c date, \c date-time and \c byte
 
@@ -358,12 +359,12 @@ wsc.setAsyncApiValidator(asyncapi, "myChannel");
     A message that is sent can have Qore values, which are converted in the caller's variable: a date to its text, a
     string or a binary value for the format \c byte to base64 text, and a single value for an \c array to a list.
 
-    A message that is received is checked as it is on the wire, and the application gets it as it came: a date and
-    base64 text stay text, and a single value that is accepted for an \c array stays a single value.  Text for the
-    format \c byte that is not base64 text is refused with \c SCHEMA-VALIDATION-ERROR.  This is the same for the
-    WebSocket and server-sent event classes and for the module \c AsyncApiDataProvider.  There is no option to get the
-    values converted to Qore types.  The check itself uses a copy, in which a single value for an \c array is a list; a
-    \c not beside the type \c array decides about that list.
+    A message that is received is checked as it is on the wire, and the application gets it as it came: a date, base64
+    text and a text with the format \c binary stay text, and a single value that is accepted for an \c array stays a
+    single value.  Text for the format \c byte that is not base64 text is refused with \c SCHEMA-VALIDATION-ERROR.
+    This is the same for the WebSocket and server-sent event classes and for the module \c AsyncApiDataProvider.  There
+    is no option to get the values converted to Qore types. The check itself uses a copy, in which a single value for an
+    \c array is a list; a \c not beside the type \c array decides about that list.
 
     @section asyncapi_headers Message Headers
     The headers given with a message are checked together with the \c headers schema of the message, including
