@@ -534,7 +534,8 @@ public:
         // sink holds an exception already; they are all passed to the caller's sink
         ExceptionSink parse_sink;
         parse_intern(url, options, strict, xsink ? &parse_sink : nullptr);
-        if (parse_sink) {
+        // it has an exception only if the caller gave a sink; xsink is tested for the compiler (-Wnonnull)
+        if (xsink && parse_sink) {
             xsink->assimilate(parse_sink);
             return -1;
         }
