@@ -21,7 +21,7 @@
     refused by all restricted code, from source and compiled, also by code that has the option.  The sources take these
     options from the Program that loads them instead: \c enable-debug, so that the code of their \c \@debug blocks
     counts, and \c allow-opaque-references, for which the directive is taken out of the copy of HttpServerAsyncIo.
-    The compiled modules here are those that set none of them.
+    The compiled module here is the one that sets none of them and requires no module of the same directory.
 
     The modules are copies with names of their own, in a directory that only the restricted Program adds to its module
     path: the modules of the process's module path are library code, which does not inherit the restrictions.  A module
@@ -30,7 +30,7 @@
 class WebSocketHandlerRestrictedLoadTest inherits QUnit::Test {
     public {
         #! the modules that are compiled, in this order
-        const CompiledModules = ("RlWebSocketHandler", "RlDpqlWebSocket", "RlSleep");
+        const CompiledModules = ("RlWebSocketHandler", "RlSleep");
 
         #! the control: a module that uses process control
         const SleepSource = "%modern
@@ -153,7 +153,7 @@ try {
                 \rc);
             assertEq(0, rc, mod + ": " + output);
         }
-        checkModules(mod_dir, ".qmod", ("RlWebSocketHandler", "RlDpqlWebSocket"), ("RlSleep",), "");
+        checkModules(mod_dir, ".qmod", ("RlWebSocketHandler",), ("RlSleep",), "");
     }
 
     #! checks which modules of a directory load in a Program without process control
