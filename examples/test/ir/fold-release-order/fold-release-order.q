@@ -2,7 +2,7 @@
 %allow-debugger
 %allow-weak-references
 # operators whose body raises an exception, with and without a handler in the function: the order in which their
-# accumulators, elements and sources are released must be that of the AST interpreter; see fold-release-order.qtest
+# accumulators, elements and sources are released must be that of the AST interpreter; see fold-release-order-*.qtest
 # (qore#7930, qore#7976, qore#7974, qore#8006, qore#8050, qore#8076, qore#8095, qore#8096), and folds whose expression
 # gives the accumulator through a Phi on the normal path (qore#8075), and operators whose predicate is a Phi that can
 # only give the element (qore#8242).  With the argument "debug", the cases run with a debugger attached, so that the
