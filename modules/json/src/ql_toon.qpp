@@ -2400,6 +2400,9 @@ private:
                     return QoreValue();
                 }
                 l->push(v, xsink);
+                if (*xsink) {
+                    return QoreValue();
+                }
             }
             if (strict && static_cast<long>(l->size()) != hdr.length) {
                 err(hline.line_no, "inline array element count does not match declared length");
@@ -2467,6 +2470,9 @@ private:
                     rh->setKeyValue(hdr.fields[f].c_str(), cv, xsink);
                 }
                 l->push(rh.release(), xsink);
+                if (*xsink) {
+                    return QoreValue();
+                }
                 ++rows;
                 ++pos;
             }
@@ -2508,6 +2514,9 @@ private:
                 return QoreValue();
             }
             l->push(iv, xsink);
+            if (*xsink) {
+                return QoreValue();
+            }
             ++items;
         }
         if (strict && items != hdr.length) {
