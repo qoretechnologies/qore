@@ -1131,14 +1131,17 @@ DLLEXPORT int qore_cancellable_poll(struct pollfd* fds, unsigned nfds, int timeo
 /** An open of a named pipe (FIFO) without \c O_NONBLOCK waits until another process or thread opens its other end.  A
     cancellation request (@ref qore_cancel_thread()), a program interrupt (\c SandboxManager::requestInterrupt()) or a
     sandbox limit ends this wait at once, also when it is made just before it starts; no file is created then.  Any
-    other open is that of openat(2): a request that is pending does not refuse it.
+    other open is that of openat(2): a request that is pending does not refuse it.  A request that is made in the
+    instant of such an open can end it with the exception if an exception sink is given; without one, the file is
+    opened.
 
     @param dirfd the directory that a relative \a path starts from (ex: that of a pinned path), or \c AT_FDCWD
     @param path the file
     @param flags the flags of open(2); \c O_CLOEXEC is added
     @param mode the mode of a file created
-    @param xsink the exception sink for the cancellation exception; with nullptr, a request makes the call fail with
-    \c errno set to \c ECANCELED, and the next cancellation point of the thread raises the exception
+    @param xsink the exception sink for the cancellation exception; with nullptr, a request makes the open of a
+    named pipe fail with \c errno set to \c ECANCELED, and the next cancellation point of the thread raises the
+    exception
     @param operation the operation named in the cancellation exception
 
     @return

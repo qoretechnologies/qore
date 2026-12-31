@@ -1702,7 +1702,8 @@ int qore_qf_private::openPinned(QoreSandboxManager& sm, const char* fn, int ofla
     }
     int nfd;
     if (pin.alias) {
-        return qore_cancellable_openat(AT_FDCWD, fn, oflags, mode, xsink, "file open");
+        nfd = qore_cancellable_openat(AT_FDCWD, fn, oflags, mode, xsink, "file open");
+        return nfd == QORE_OPEN_CANCELLED ? -2 : nfd;
     }
     // a name that requires a directory, pinned as the object, is opened as a directory: an object replaced by another
     // file after it was checked is not opened

@@ -170,6 +170,10 @@ void qore_open_signal_del() {
     int sig = open_signal.exchange(0, std::memory_order_acq_rel);
     if (sig) {
         struct sigaction sa;
+        // a handler that another component of the process has set since is left to it
+        if (sigaction(sig, nullptr, &sa) || (sa.sa_flags & SA_SIGINFO) || sa.sa_handler != qore_open_signal_handler) {
+            return;
+        }
         memset(&sa, 0, sizeof sa);
         sa.sa_handler = SIG_DFL;
         sigemptyset(&sa.sa_mask);

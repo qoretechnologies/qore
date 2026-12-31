@@ -34837,6 +34837,11 @@ int qore_cancellable_openat(int dirfd, const char* path, int flags, int mode, Ex
             return fd;
         }
         if (err == EINTR || (err == ENOENT && emptied)) {
+            // without an exception sink, the caller cannot tell a request that came during the open of a file that
+            // never waits from an error of the file: the file is opened, as with a request that was pending before
+            if (!xsink && !qore_open_can_wait(dirfd, path)) {
+                continue;
+            }
             if (qore_check_cancel(xsink, operation)) {
                 return cancelled_result();
             }

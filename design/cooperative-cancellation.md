@@ -591,7 +591,9 @@ writer yet" from "the writer has closed".  `qore_cancellable_openat()` therefore
   again with a fresh copy.
 - **What it ends:** in the destructor of a trusted class only a sandbox limit (`QIO_LIMITS_ONLY`); nothing while
   cancellation is deferred.  A request made before the open ends only the open of a FIFO (checked with `fstatat()`
-  when a request is pending), so a cancelled thread can open other files in its cleanup.
+  when a request is pending), so a cancelled thread can open other files in its cleanup.  A request made
+  during the open of another file ends it only for a caller with an exception sink; for one without, which would take
+  `ECANCELED` for an error of the file, the open is tried again.
 - **Signal masks:** the library's threads leave the signal unblocked.  A foreign thread that blocks it gets it
   unblocked for the time of the open only.
 - **Other waits** of the thread see at most one `EINTR` for a signal delivered late, which they retry; the handler is

@@ -49,6 +49,7 @@ printf(\"%s\\n\", done.get(30s));
         addTestCase("files", \fileTest());
         addTestCase("a cancellation raises an exception", \sinkTest());
         addTestCase("a cancellation without an exception sink", \noSinkTest());
+        addTestCase("a cancellation during the open of a regular file", \regularFileTest());
         addTestCase("a thread that blocks all signals", \blockedTest());
         addTestCase("a process without signal handling", \enableTest());
         set_return_value(main());
@@ -84,6 +85,41 @@ printf(\"%s\\n\", done.get(30s));
         hash<auto> rv = cancelOpen(False, False);
         assertEq({"fd": -1, "err": "ECANCELED", "cloexec": False, "mask_kept": True}, rv.result);
         assertEq("THREAD-CANCELLED", rv.err, "the next cancellation point raises the exception");
+    }
+
+    regularFileTest() {
+        checkSupport();
+        string path = dir.path + "/regular";
+        {
+            File f();
+            f.open2(path, O_CREAT | O_WRONLY);
+        }
+        # with an exception sink, the request raises its exception; without one, the file is opened
+        hash<auto> ok = {"fd": 1, "cloexec": True, "mask_kept": True};
+        foreach hash<auto> i in ({"sink": False, "result": ok}, {"sink": True}) {
+            Counter reached(1);
+            Counter release(1);
+            call_function("dbg_http_hold_at", "file-open", reached, release);
+            Queue done();
+            int tid = background sub () {
+                hash<auto> rv;
+                try {
+                    rv.result = cpp_api_cancellable_open(path, O_RDONLY, i.sink, False);
+                    usleep(1);
+                } catch (hash<ExceptionInfo> ex) {
+                    rv.err = ex.err;
+                }
+                done.push(rv);
+            }();
+            {
+                on_exit release.dec();
+                assertEq(0, reached.waitForZero(WaitTimeout));
+                cancel_thread(tid, "open test");
+            }
+            hash<auto> rv = done.get(WaitTimeout);
+            assertEq(i.result, rv.result, sprintf("sink: %y", i.sink));
+            assertEq("THREAD-CANCELLED", rv.err, sprintf("sink: %y", i.sink));
+        }
     }
 
     blockedTest() {

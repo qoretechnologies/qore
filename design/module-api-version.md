@@ -203,6 +203,11 @@ pointer): it holds a Program against its deletion without entering it, so that t
 values of a Program that another thread deletes.  No existing declaration or layout changes, and a module built with
 the previous headers does not use it.
 
+`qore_cancellable_openat()` and `qore_enable_open_cancellation()` (with the feature macro `_QORE_HAS_CANCELLABLE_OPEN`,
+qore/qore_thread.h) add two exported functions under API 2.4: an open of a named pipe that a cancellation ends, and
+the signal for it in an application that disables the library's signal handling.  No existing declaration or layout
+changes, and a module built with the previous headers does not use them.
+
 `QoreCallerCodeMark` (with the feature macro `QORE_HAVE_CALLER_CODE_MARK`, qore/QoreSandboxManager.h) and
 `qore_get_location_for_caller_and_receiver()` (with the feature macro `_QORE_HAS_CALLER_AND_RECEIVER_LOCATION_VIEW`,
 qore/qore_thread.h) add an exported class and an exported function under API 2.4 (#9613): library code marks the code
