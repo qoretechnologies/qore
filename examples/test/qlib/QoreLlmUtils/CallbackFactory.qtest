@@ -1,0 +1,42 @@
+#!/usr/bin/env qore
+%modern
+%prepend-module-path "${SCRIPT_DIR}/../../../../qlib"
+%requires QUnit
+%requires QoreLlmTypes
+%requires QoreLlmUtils
+
+%exec-class CallbackFactoryTest
+
+class CallbackFactoryTest inherits QUnit::Test {
+    constructor() : Test("CallbackFactory", "1.0", \ARGV) {
+        addTestCase("factory forwards a user message to the supplied callback", \dispatch());
+        addTestCase("callback mode requires a dispatcher", \missing());
+        set_return_value(main());
+    }
+
+    dispatch() {
+        CallbackLlmProviderFactory factory();
+        auto info = factory.getInfo();
+        assertEq("callback", factory.getMode());
+        assertEq(factory.getMode(), info.mode);
+        assertEq(factory.getDisplayName(), info.display_name);
+        assertTrue(info.supports_streaming);
+        assertTrue(info.supports_tools);
+        assertTrue(info.supports_structured_output);
+        assertTrue(info.supports_multimodal);
+        auto provider = factory.create(<LlmBackendConfig>{
+            "mode": "callback",
+            "api_callback": hash<auto> sub(string method, string path, hash<auto> body) {
+                return {"choices": ({"message": {"role": "assistant", "content": body.messages[0].content},
+                    "finish_reason": "stop"},), "usage": {"prompt_tokens": 1, "completion_tokens": 1}};
+            },
+        });
+        auto response = provider.chat((<ChatMessage>{"role": "user", "content": "hello"},), NOTHING, NOTHING);
+        assertEq("hello", response.content);
+    }
+
+    missing() {
+        CallbackLlmProviderFactory factory();
+        assertThrows("LLM-CONFIG-ERROR", sub() { factory.create(<LlmBackendConfig>{"mode": "callback"}); });
+    }
+}
