@@ -97,6 +97,13 @@ class TestChannel inherits Channel {
     }
 }
 
+# a Promise cannot be copied; its end wakes the thread that waits on its Future
+class TestPromise inherits Promise<auto> {
+    constructor() {
+        Kept::check(self);
+    }
+}
+
 # what is tested with an object of each class
 hashdecl WaitCase {
     # the builtin class
@@ -194,6 +201,16 @@ const Cases = {
         "copies": False,
         "derived": False,
     },
+    "Promise": <WaitCase>{
+        "cls": "Promise",
+        "make": object sub () { return new TestPromise(); },
+        "wait": sub (object o) {
+            # the thread keeps only the Future
+            Future<auto> future = cast<Promise<auto>>(o).getFuture();
+            future.get();
+        },
+        "copies": False,
+    },
 };
 
 our *Promise promise;
@@ -283,5 +300,24 @@ foreach hash<auto> i in (Cases.pairIterator()) {
         printf("%s, copy failed: %s\n", i.key, end_object(c, failed(object sub () { return orig.copy(); }), False));
         # the original is not concerned
         printf("%s, the original: %s\n", i.key, end_object(c, orig, False));
+    }
+}
+
+# the lock that an AutoLock holds is released
+{
+    Mutex m();
+    AutoLock al(m);
+    list<string> raised;
+    try {
+        # debug-builtin-guard: as above
+        call_function("dbg_refuse_destructor", "AutoLock");
+        delete al;
+    } catch (hash<ExceptionInfo> ex) {
+        raised = codes(ex);
+    }
+    bool free = !m.trylock();
+    printf("AutoLock, destructor refused: %s / %s\n", raised.join(","), free ? "free" : "held");
+    if (free) {
+        m.unlock();
     }
 }

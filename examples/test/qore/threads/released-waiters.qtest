@@ -20,7 +20,7 @@
 */
 class ReleasedWaitersTest inherits QUnit::Test {
     public {
-        #! the exception of each class, and if its objects can be derived from and copied
+        #! the exception of each class, if its objects can be derived from and copied, and if deleting one raises it
         const Classes = (
             ("Counter", "COUNTER-ERROR", True, True),
             ("Semaphore", "SEMAPHORE-ERROR", True, True),
@@ -35,6 +35,8 @@ class ReleasedWaitersTest inherits QUnit::Test {
             ("Channel receiver", "CHANNEL-ERROR", True, False),
             ("Channel sender", "CHANNEL-ERROR", True, False),
             ("Future", "FUTURE-ERROR", False, False),
+            # the thread waits on the Future: the deletion of the Promise itself raises nothing
+            ("Promise", "PROMISE-ERROR", True, False, False),
         );
     }
 
@@ -56,16 +58,20 @@ class ReleasedWaitersTest inherits QUnit::Test {
         foreach list<auto> c in (Classes) {
             string name = c[0];
             string err = c[1];
-            l += sprintf("%s, deleted: %s / %s", name, err, err);
-            l += sprintf("%s, destructor refused: DBG-DESTRUCTOR-REFUSED,%s / %s", name, err, err);
+            # what the deletion raises itself
+            string raised = c[4] ?? True ? err : "";
+            l += sprintf("%s, deleted: %s / %s", name, raised, err);
+            l += sprintf("%s, destructor refused: DBG-DESTRUCTOR-REFUSED%s / %s", name, raised ? "," + raised : "",
+                err);
             if (c[2]) {
-                l += sprintf("%s, constructor failed: %s / %s", name, err, err);
+                l += sprintf("%s, constructor failed: %s / %s", name, raised, err);
             }
             if (c[3]) {
                 l += sprintf("%s, copy failed: %s / %s", name, err, err);
                 l += sprintf("%s, the original: %s / %s", name, err, err);
             }
         }
+        l += "AutoLock, destructor refused: DBG-DESTRUCTOR-REFUSED / free";
         return l;
     }
 

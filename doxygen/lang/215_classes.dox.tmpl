@@ -747,9 +747,10 @@ class CountedFile {
     This also holds for what the \c copy() method of a base class acquired, although that method had ended: if the
     \c copy() method of a derived class fails afterwards, the destructor of the base class is not called either.  A
     \c copy() method that can fail in a class derived from such a base class must therefore give this back with a method
-    of the base class.  A transaction that was started with the copy itself is otherwise open until the resources of the
-    thread are released.  A lock that is held on the copy itself ends with it, and threads that wait on the copy are
-    woken with the exception that they get when an object is deleted.
+    of the base class.  A transaction that was started with the copy itself is rolled back when the copy ends, with a
+    \c DATASOURCE-TRANSACTION-EXCEPTION, as when a @ref Qore::SQL::Datasource "Datasource" is deleted.  A lock that is
+    held on the copy itself ends with it, and threads that wait on the copy are woken with the exception that they get
+    when an object is deleted.
 
     An exception that is raised after all \c copy() methods have ended, while the parameter of the last one is released,
     does not make the copy incomplete: its destructor is called as usual.

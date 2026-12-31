@@ -111,6 +111,7 @@ string sub in_use(code maker, code call, bool fail, *string refuse) {
         }
     }(obj);
     Socket server = accept(listener);
+    # debug-builtin-guard: released-socket.qtest skips without library debugging
     if (!call_function("dbg_wait_for_cancellable_wait", tid, 60000)) {
         return "the thread does not wait";
     }
