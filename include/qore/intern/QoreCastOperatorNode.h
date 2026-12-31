@@ -118,8 +118,8 @@ public:
     }
 
     //! Returns the type whose type parameters are resolved when the cast runs
-    /** The same as getCastTypeInfo(), except for a cast to a class type with type parameters in its type arguments: the
-        value is checked against the class only, but no value is cast to a type that cannot be made
+    /** The same as getCastTypeInfo(), except for a cast to a class type with type arguments, which the object is checked
+        against after its class
     */
     DLLLOCAL virtual const QoreTypeInfo* getRuntimeCastTypeInfo() const {
         return getTypeInfo();
@@ -185,19 +185,32 @@ protected:
     DLLLOCAL virtual QoreValue evalImpl(bool& needs_deref, ExceptionSink* xsink) const;
 };
 
+//! Checks an object that is cast to a class type with type arguments against them
+/** The object is accepted if an assignment to a variable of the type accepts it, and the error is that of the
+    assignment.  A deleted object is not refused, as by a cast to a class without type arguments.
+
+    @param xsink an exception is raised here if the object does not have the type
+    @param type the type of the cast without type parameters; one without type arguments accepts the object
+    @param val an object whose class was checked against the class of the type
+
+    @return 0 if the object has the type, -1 if an exception was raised
+*/
+DLLLOCAL int qore_check_class_cast_type_args(ExceptionSink* xsink, const QoreTypeInfo* type, const QoreValue& val);
+
 class QoreClassCastOperatorNode : public QoreCastOperatorNode {
 public:
     //! creates the node
-    /** @param cast_type the type of the cast: with a class, it is only used if it has type parameters in its type
-        arguments, which are substituted when the cast runs; without one, it is the placeholder of the class that is
-        resolved when the cast runs, or nullptr for cast<object>.  A class with type arguments
-        is no placeholder in source code; the cast raises an exception if a compiled file names one that the program does
-        not have
+    /** @param cast_type the type of the cast: with a class, it is only used if it has type arguments, which the object
+        is checked against, or type parameters, which are substituted when the cast runs; without one, it is the
+        placeholder of the class that is resolved when the cast runs, or nullptr for cast<object>.  A class with type
+        arguments is no placeholder in source code; the cast raises an exception if a compiled file names one that the
+        program does not have
     */
     DLLLOCAL QoreClassCastOperatorNode(const QoreProgramLocation* loc, const QoreClass* qc, QoreValue exp,
             bool or_nothing, const QoreTypeInfo* cast_type = nullptr)
             : QoreCastOperatorNode(loc, exp), qc(qc),
-            generic_type(qc && qore_type_contains_type_parameter(cast_type) ? cast_type : nullptr),
+            generic_type(qc && (QoreTypeInfo::getParameterizedClassType(cast_type)
+                || qore_type_contains_type_parameter(cast_type)) ? cast_type : nullptr),
             or_nothing(or_nothing), deferred_type(qc ? nullptr : cast_type) {
         assert(!deferred_type || qore_type_info_is_aot_deferred(deferred_type));
     }
@@ -212,7 +225,7 @@ public:
         return generic_type ? generic_type : getTypeInfo();
     }
 
-    //! Returns the type of the cast if it has type parameters in its type arguments, or nullptr
+    //! Returns the type of the cast if it has type arguments or type parameters, or nullptr
     DLLLOCAL const QoreTypeInfo* getGenericTypeInfo() const {
         return generic_type;
     }
@@ -236,6 +249,7 @@ public:
 
 protected:
     const QoreClass* qc;
+    //! the type of the cast if it has type arguments or type parameters, which are substituted when the cast runs
     const QoreTypeInfo* generic_type;
     bool or_nothing;
     // A named type from the source manifest is distinct from the unrestricted cast<object>.
