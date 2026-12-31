@@ -1370,10 +1370,11 @@ public class DataProviderQueryPlanner {
             }
         }
 
-        # 10. Order by (blocked from pushdown if local_where or local group or local having)
+        # 10. Order by (blocked from pushdown if local_where, local group, local having, or local output projection)
         bool push_order = False;
         if (query.order_by) {
-            bool local_prev = boolean(local_where) || (is_grouped && !push_group) || (query.having && !push_having);
+            bool local_prev = boolean(local_where) || (is_grouped && !push_group) || (query.having && !push_having)
+                || (!is_grouped && query.output && !push_output);
             if (!local_prev && canPushOrder(query.order_by, caps, opts)) {
                 push_order = True;
                 push steps, <DataProviderQueryStep>{
