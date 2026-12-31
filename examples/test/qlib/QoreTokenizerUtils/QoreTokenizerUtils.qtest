@@ -101,6 +101,8 @@ public class QoreTokenizerUtilsTest inherits QUnit::Test {
         addTestCase("CrossEncoderReranker RerankerScoredHit hashdecl", \rerankerScoredHitHashdeclTest());
         addTestCase("EmbeddingModel content identity", \embeddingContentIdentityTest());
         addTestCase("CrossEncoderReranker content identity", \rerankerContentIdentityTest());
+        addTestCase("SemanticDocumentChunker sentence splitting and chunking",
+            \semanticChunkerSentenceSplitTest());
         set_return_value(main());
     }
 
@@ -1270,6 +1272,161 @@ public class QoreTokenizerUtilsTest inherits QUnit::Test {
         # list<hash<...>> construction must type-check
         list<hash<QoreTokenizerUtils::RerankerScoredHit>> hits = (h,);
         assertEq(1, hits.size());
+    }
+
+    semanticChunkerSentenceSplitTest() {
+        # Helper that runs chunkTextSemantic() with an in-test embedder (segment_size=1, orthogonal
+        # embeddings so every sentence becomes its own chunk, and records the exact segments passed to
+        # embedBatch()). No external service is contacted.
+        code run_split = list<string> sub (string text) {
+            MockEmbeddingModel mock_emb();
+            MockSemanticDocumentChunker chunker(tokenizer_config, mock_emb, {
+                "chunk_size": 512,
+                "segment_size": 1,
+                "similarity_threshold": 0.5,
+            });
+            list<hash<QoreTokenizerUtils::StructuredChunkInfo>> chunks = chunker.chunkTextSemantic(text);
+            if (mock_emb.seen_batches) {
+                assertEq(1, mock_emb.seen_batches.size(), "embedBatch called once for multi-sentence input");
+                assertEq(mock_emb.seen_batches[0].size(), chunks.size(),
+                    "orthogonal embeddings split every sentence into its own chunk");
+                return mock_emb.seen_batches[0];
+            }
+            return map $1.text, chunks;
+        };
+
+        # 1. One sentence (including no terminal punctuation: exact PCRE2 < 10.43 regression)
+        assertEq(("One Two",), run_split("One Two"), "single sentence without punctuation");
+        assertEq(("Just one sentence.",), run_split("Just one sentence."), "single sentence with period");
+
+        # 2. Several sentences
+        assertEq(("First sentence.", "Second sentence.", "Third sentence."),
+            run_split("First sentence. Second sentence. Third sentence."), "several sentences");
+
+        # 3. Each kind of abbreviation (titles, latin/misc, companies, citations, months) stays intact
+        assertEq(("Dr. Smith met Prof. Jones today.", "Mrs. Davis and Mr. Brown joined Ms. Lee."),
+            run_split("Dr. Smith met Prof. Jones today. Mrs. Davis and Mr. Brown joined Ms. Lee."),
+            "title abbreviations (2-, 3-, and 4-char)");
+        assertEq(("Rev. Clark, Gen. Grant, Gov. Adams, and Sgt. Mills spoke.",
+            "Smith Sr. and Smith Jr. live on St. James Road."),
+            run_split("Rev. Clark, Gen. Grant, Gov. Adams, and Sgt. Mills spoke. "
+                "Smith Sr. and Smith Jr. live on St. James Road."),
+            "honorific, suffix, and street abbreviations");
+        assertEq(("Compare A vs. B and Smith et al. Notes, etc. More detail follows.", "Done now."),
+            run_split("Compare A vs. B and Smith et al. Notes, etc. More detail follows. Done now."),
+            "latin and misc abbreviations");
+        assertEq(("Acme Inc. Works with Foo Corp. Labs, Bar Ltd. Group, and Baz Co. Staff.", "End of report."),
+            run_split("Acme Inc. Works with Foo Corp. Labs, Bar Ltd. Group, and Baz Co. Staff. End of report."),
+            "company abbreviations");
+        assertEq(("See Vol. 3, Fig. 2, Eq. 5, and No. 9 here.", "Next section begins."),
+            run_split("See Vol. 3, Fig. 2, Eq. 5, and No. 9 here. Next section begins."),
+            "citation abbreviations");
+        assertEq(("Meetings in Jan. Feb. Mar. Apr. Jun. Jul. Aug. Sep. Oct. Nov. and Dec. Are scheduled.",
+            "Attendance is required."),
+            run_split("Meetings in Jan. Feb. Mar. Apr. Jun. Jul. Aug. Sep. Oct. Nov. and Dec. Are scheduled. "
+                "Attendance is required."),
+            "month abbreviations");
+
+        # 4. Single-letter initials stay intact while sentence boundary after full word splits
+        assertEq(("J. K. Rowling wrote books.", "A. Smith reviewed them."),
+            run_split("J. K. Rowling wrote books. A. Smith reviewed them."),
+            "single-letter initials");
+
+        # 5. Decimal number stays intact (no whitespace after decimal point), while sentence after it splits
+        assertEq(("Pi is 3.14 in geometry.", "Euler used 2.718 too."),
+            run_split("Pi is 3.14 in geometry. Euler used 2.718 too."),
+            "decimal numbers stay intact");
+        assertEq(("The constant is 3.14.", "The next line explains it."),
+            run_split("The constant is 3.14. The next line explains it."),
+            "decimal number at sentence end splits");
+
+        # 6. Year / number at end of a sentence splits cleanly
+        assertEq(("It shipped in 2024.", "The next release followed."),
+            run_split("It shipped in 2024. The next release followed."),
+            "year at end of sentence splits");
+
+        # 7. Combined punctuation "?!"
+        assertEq(("What happened?!", "Tell me now!"),
+            run_split("What happened?! Tell me now!"),
+            "combined ?! punctuation splits");
+
+        # 8. Quotes (opening quote on next sentence, closing quote after terminal punctuation, single quotes)
+        assertEq(("First sentence.", "\"Quoted second sentence.\""),
+            run_split("First sentence. \"Quoted second sentence.\""),
+            "opening double quote on next sentence");
+        assertEq(("He said \"Hello.\"", "She replied."),
+            run_split("He said \"Hello.\" She replied."),
+            "closing double quote after terminal punctuation");
+        assertEq(("She asked \"Ready?\"", "\"Always,\" he answered."),
+            run_split("She asked \"Ready?\" \"Always,\" he answered."),
+            "closing and opening double quotes");
+        assertEq(("He shouted 'Stop!'", "'Wait,' she called."),
+            run_split("He shouted 'Stop!' 'Wait,' she called."),
+            "single quotes at sentence boundary");
+
+        # 9. End-to-end semantic merging when embeddings are identical (cosine similarity 1.0 >= threshold)
+        MockEmbeddingModel same_emb(True);
+        MockSemanticDocumentChunker merge_chunker(tokenizer_config, same_emb, {
+            "chunk_size": 512,
+            "segment_size": 1,
+            "similarity_threshold": 0.5,
+        });
+        list<hash<QoreTokenizerUtils::StructuredChunkInfo>> merged =
+            merge_chunker.chunkTextSemantic("First topic. Same topic.");
+        assertEq(1, merged.size(), "identical embeddings merge sentences into one chunk");
+        assertEq("First topic. Same topic.", merged[0].text);
+    }
+}
+
+#! Test-only EmbeddingModel returning deterministic vectors without contacting any service
+public class MockEmbeddingModel inherits QoreTokenizerUtils::EmbeddingModel {
+    public {
+        list<list<string>> seen_batches = ();
+    }
+    private {
+        bool constant_vec;
+    }
+
+    constructor(bool constant_vec = False)
+            : QoreTokenizerUtils::EmbeddingModel(<QoreTokenizerUtils::EmbeddingConfig>{
+                "mode": "http",
+                "url": "http://127.0.0.1:1",
+                "model": "mock",
+            }) {
+        self.constant_vec = constant_vec;
+    }
+
+    list<list<float>> embedBatch(list<string> texts) {
+        push seen_batches, texts;
+        list<list<float>> rv = ();
+        int dim = max(texts.size(), 2);
+        for (int i = 0; i < texts.size(); ++i) {
+            list<float> vec = ();
+            for (int d = 0; d < dim; ++d) {
+                if (constant_vec) {
+                    push vec, d == 0 ? 1.0 : 0.0;
+                } else {
+                    push vec, d == i ? 1.0 : 0.0;
+                }
+            }
+            push rv, vec;
+        }
+        return rv;
+    }
+}
+
+#! Test-only SemanticDocumentChunker injecting a MockEmbeddingModel
+public class MockSemanticDocumentChunker inherits QoreTokenizerUtils::SemanticDocumentChunker {
+    constructor(hash<auto> tok_config, MockEmbeddingModel mock_emb, *hash<auto> options)
+            : QoreTokenizerUtils::SemanticDocumentChunker(
+                tok_config,
+                <QoreTokenizerUtils::EmbeddingConfig>{
+                    "mode": "http",
+                    "url": "http://127.0.0.1:1",
+                    "model": "mock",
+                },
+                options) {
+        embedder = mock_emb;
     }
 }
 
