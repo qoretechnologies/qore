@@ -137,7 +137,8 @@ private:
 //! The references to the constants and static variables of the ancestors that a class got after it was in use
 /** For the class itself (see qore_class_private::late_parents), unlike QoreClassParentRefs, which is for the entry of a
     class in a class list.  The ancestors themselves are not referenced here: the list of ancestors of the class
-    references each of them, also when it is built again, until the class is deleted.  A reference to them here would
+    references each of them until the class is deleted; if a list that is built again leaves one out, the reference to
+    its data is given up as well (dropMissing()).  A reference to them here would
     have to be one of those that the class holds as the owner of its types (QoreTypeOwner::getTypeOwnerHeldRefs()),
     which are released with the class when it is retired, or given up while only the members of its group hold it, so
     that nothing else may release them.
@@ -158,22 +159,26 @@ public:
     }
 
     //! Finds the ancestors in \a next, the list that replaces that of \a cls, that are not in the current one
-    /** Makes room for them, so that take() cannot fail; takes no reference
+    /** Makes room for them, so that take() cannot fail, and in \a gone, so that dropMissing() cannot; takes no
+        reference
 
         @throw std::bad_alloc nothing is changed then
     */
     DLLLOCAL void prepare(const qore_class_private& cls, const BCSMList& next,
-            std::vector<qore_class_private*>& late);
+            std::vector<qore_class_private*>& late, QoreClassLateParentRefs& gone);
 
     //! Takes the references to the data of the classes that prepare() found; allocates nothing
     /** A reference to constants or variables that have been released already is not taken
     */
     DLLLOCAL void take(const std::vector<qore_class_private*>& late) noexcept;
 
-#ifdef DEBUG
-    //! Returns true if the list of ancestors of \a cls has all classes whose data is referenced, and so keeps them
-    DLLLOCAL bool keptBy(const qore_class_private& cls) const;
-#endif
+    //! Moves the references for the classes that the new list of ancestors of \a cls does not have to \a gone
+    /** A list that is built again can have another class with the same ID, for example an import copy that a parent
+        class listed earlier got meanwhile.  The caller releases \a gone without the lock of the registry, as this can
+        run code, and before the references of the replaced list, which keep the classes until then.  prepare() has
+        made the room
+    */
+    DLLLOCAL void dropMissing(const qore_class_private& cls, QoreClassLateParentRefs& gone) noexcept;
 
     //! Gives back all references; exceptions raised by destructors are reported when the last one was given back
     DLLLOCAL void release();

@@ -5668,9 +5668,10 @@ public:
     //! Builds the list of ancestors again as a build from scratch builds it, and publishes it (qore#7614)
     /** Called with the lock of the registry of ancestries held, when parent classes got base classes after this class
         inherited them; on an error the list is not changed (and -1 is returned).  The classes of the replaced entries,
-        whose references the caller takes over, are added to \a released, to be released without the lock
+        whose references the caller takes over, are added to \a released, to be released without the lock, and the
+        references to the data of late ancestors that the new list does not have to \a gone, to be released before them
     */
-    DLLLOCAL int rebuildAncestors(std::vector<QoreClass*>& released);
+    DLLLOCAL int rebuildAncestors(std::vector<QoreClass*>& released, QoreClassLateParentRefs& gone);
 
     //! Locks the registry of ancestries if the class's list of ancestors can be appended to by another thread
     /** The list of ancestors of a class inheriting a class whose ancestry is not final is appended to by the thread

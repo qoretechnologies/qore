@@ -45,6 +45,7 @@ class BuiltinAncestryTest inherits QUnit::Test {
         addTestCase("rescanning that reaches a registered class through out-of-date lists", \rescanDeepTest());
         addTestCase("import and subclass in another Program in the gap", \gapProgramTest());
         addTestCase("a type that is kept after its class got later ancestors", \lateParentTypeKeptTest());
+        addTestCase("a later ancestor that is replaced by its import copy", \lateParentReplacedTest());
         addTestCase("a failed import copy of a user class", \copyFaultTest());
         addTestCase("a failed injected import copy of a user class", \copyFaultInjectTest());
         addTestCase("a failed import copy of a builtin class in the gap", \copyFaultGapTest());
@@ -1676,6 +1677,53 @@ object sub make_sub() { return new GapSub(); }", "gap-program");
             # the last other holder of the later ancestors
             delete src;
             remove value;
+            dbg_type_retirement_free();
+            assertEq(retired, dbg_retired_type_declarations(), label);
+        }
+%endif
+    }
+
+    #! a class gets a later ancestor, and then an import copy of it in its place: the class gives back the references
+    #! to the data of the first one, which its list of ancestors does not keep any more, and references the copy's
+    lateParentReplacedTest() {
+        if (!Option::HAVE_LIBRARY_DEBUGGING) {
+            testSkip("requires a debug build: the references to the classes are counted");
+        }
+%ifdef QoreDebug
+        foreach bool source_first in ((False, True)) {
+            string label = source_first ? "the source Program ends first" : "the Program of the copy ends first";
+            dbg_type_retirement_free();
+            int retired = dbg_retired_type_declarations();
+
+            Program src(PO_NEW_STYLE);
+            src.parse("%requires ancestryprobe
+hash<auto> sub run(Program p, code cb) {
+    return AncestryProbe::lateReplaced(p, sub (string stage, string path) {
+        if (stage == 'import') {
+            p.importClass(path, 'LateCopy');
+        }
+        cb(stage, path);
+    });
+}", "late-replaced");
+            Program p(PO_NEW_STYLE);
+            hash<string, hash<auto>> late();
+            hash<string, hash<auto>> copy();
+            hash<auto> h = src.callFunction("run", p, sub (string stage, string path) {
+                late{stage} = dbg_class_data_refs(src, path);
+                copy{stage} = dbg_class_data_refs(p, "LateCopy");
+            });
+            assertEq({"copy_same_id": True, "first_late": True, "second_copy": True}, h, label);
+            assertEq((late."import".consts + 1, late."import".data + 1), (late.first.consts, late.first.data), label);
+            assertEq((late.b.consts - 1, late.b.data - 1), (late.second.consts, late.second.data), label);
+            assertEq((copy.b.consts + 1, copy.b.data + 1), (copy.second.consts, copy.second.data), label);
+
+            if (source_first) {
+                delete src;
+                delete p;
+            } else {
+                delete p;
+                delete src;
+            }
             dbg_type_retirement_free();
             assertEq(retired, dbg_retired_type_declarations(), label);
         }

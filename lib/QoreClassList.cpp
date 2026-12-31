@@ -179,7 +179,7 @@ void QoreClassParentRefs::take(const qore_class_private& cls) {
 }
 
 void QoreClassLateParentRefs::prepare(const qore_class_private& cls, const BCSMList& next,
-        std::vector<qore_class_private*>& late) {
+        std::vector<qore_class_private*>& late, QoreClassLateParentRefs& gone) {
     assert(late.empty());
     BCSMList::View cur = cls.scl->sml.view();
     for (const class_virt_pair_t& i : next.view()) {
@@ -194,6 +194,7 @@ void QoreClassLateParentRefs::prepare(const qore_class_private& cls, const BCSML
         }
         late.push_back(p);
     }
+    gone.refs.reserve(gone.refs.size() + refs.size());
     refs.reserve(refs.size() + late.size());
 }
 
@@ -207,13 +208,17 @@ void QoreClassLateParentRefs::take(const std::vector<qore_class_private*>& late)
     }
 }
 
-#ifdef DEBUG
-bool QoreClassLateParentRefs::keptBy(const qore_class_private& cls) const {
-    return std::all_of(refs.begin(), refs.end(), [&cls](const Ref& r) {
-        return cls.referencesAncestor(*r.cls);
+void QoreClassLateParentRefs::dropMissing(const qore_class_private& cls, QoreClassLateParentRefs& gone) noexcept {
+    auto missing = std::remove_if(refs.begin(), refs.end(), [&cls, &gone](const Ref& r) {
+        if (cls.referencesAncestor(*r.cls)) {
+            return false;
+        }
+        assert(gone.refs.size() < gone.refs.capacity());
+        gone.refs.push_back(r);
+        return true;
     });
+    refs.erase(missing, refs.end());
 }
-#endif
 
 void QoreClassLateParentRefs::release() {
     // the list is taken first, as a destructor that is run here can run code

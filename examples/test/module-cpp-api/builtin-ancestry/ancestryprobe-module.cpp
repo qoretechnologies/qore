@@ -35,6 +35,9 @@
       \c cb is called in the gap with the path of \c B (to import \c B into another Program and to parse a subclass
       of it there); <tt>AncestryProbe::checkObject(object o)</tt> checks an object of such a class afterwards; the
       hash has the path of \c B and the names of the later ancestors too
+    - <tt>AncestryProbe::lateReplaced(Program target, code cb)</tt>: \c C inherits \c A and \c B; \c B gets a later
+      base class, and then \c A gets the import copy of that class from \a target, which has the same class ID: the
+      list of \c C keeps the copy instead; \c cb is called at each stage with its name and the path of the later class
     - <tt>AncestryProbe::copyFault(Program target, Program source, string path, *string new_name, bool inject,
       int step)</tt>: imports a class with a fault (std::bad_alloc) at the numbered point \a step of its copy, with the
       libqore debug function \c qore_dbg_class_copy_fault(), which returns the state of the source class before and
@@ -1097,6 +1100,67 @@ QoreValue f_gap_program(const QoreListNode* args, RuntimeConfig&, ExceptionSink*
     rv->setKeyValue("b_path", new QoreStringNode(s.path(b)), nullptr);
     rv->setKeyValue("late_name", new QoreStringNode(late->getName()), nullptr);
     rv->setKeyValue("late_parent_name", new QoreStringNode(late_parent->getName()), nullptr);
+    return rv.release();
+}
+
+QoreProgram* get_program(QoreObject* obj, ExceptionSink* xsink);
+
+//! AncestryProbe::lateReplaced(Program target, code cb): a later ancestor that a class loses again to an import copy
+/** The list of ancestors of \c C, which inherits \c A and then \c B, has one entry for each class ID, that of the first
+    base class that has it.  \a cb(string stage, string path) is called with the path of the later class: with
+    \c "import", to import it into \a target as \c LateCopy; with \c "first", when \c C has got it from \c B; with
+    \c "b", when \c B is registered as well; and with \c "second", when \c C has got the copy from \c A in its place
+*/
+QoreValue f_late_replaced(const QoreListNode* args, RuntimeConfig&, ExceptionSink* xsink) {
+    ReferenceHolder<QoreProgram> target(get_program(HARD_QORE_VALUE_OBJECT(args, 0), xsink), xsink);
+    if (*xsink) {
+        return QoreValue();
+    }
+    HARD_QORE_VALUE_PARAM(cb, const ResolvedCallReferenceNode, args, 1);
+    ReferenceHolder<QoreHashNode> rv(new QoreHashNode(autoTypeInfo), xsink);
+    Scenario s(getProgram()->getRootNS()->findCreateNamespacePath("AncestryProbeLateReplaced"));
+    QoreClass* late = s.create("Late");
+    s.add(late);
+    auto call = [&](const char* stage) {
+        if (*xsink) {
+            return;
+        }
+        ReferenceHolder<QoreListNode> cb_args(new QoreListNode(autoTypeInfo), xsink);
+        cb_args->push(new QoreStringNode(stage), xsink);
+        cb_args->push(new QoreStringNode(s.path(late)), xsink);
+        ValueHolder v(cb->invoke(*cb_args, xsink), xsink);
+    };
+    call("import");
+    const QoreClass* copy = *xsink ? nullptr : target->findClass("LateCopy", xsink);
+    if (!copy) {
+        if (!*xsink) {
+            xsink->raiseException("ANCESTRY-PROBE-ERROR", "class 'LateCopy' not found in the target Program");
+        }
+        return QoreValue();
+    }
+    rv->setKeyValue("copy_same_id", copy != late && copy->getID() == late->getID(), xsink);
+    QoreClass* a = s.create("A");
+    QoreClass* b = s.create("B");
+    QoreClass* c = s.create("C");
+    c->addBaseClass(a, true);
+    c->addBaseClass(b, true);
+    c->initializeBuiltin();
+    s.add(c);
+    // the classes are completed also if a callback raised an exception
+    b->addBaseClass(late, true);
+    b->initializeBuiltin();
+    rv->setKeyValue("first_late", c->getClass(late->getID()) == late, xsink);
+    call("first");
+    s.add(b);
+    call("b");
+    a->addBaseClass(const_cast<QoreClass*>(copy), true);
+    a->initializeBuiltin();
+    rv->setKeyValue("second_copy", c->getClass(late->getID()) == copy, xsink);
+    call("second");
+    s.add(a);
+    if (*xsink) {
+        return QoreValue();
+    }
     return rv.release();
 }
 
@@ -6336,6 +6400,8 @@ static void ancestryprobe_module_init(QoreModuleInitContext& ctx, ExceptionSink&
     module_ns->addBuiltinVariant("rescanDeep", f_rescan_deep, QCF_NO_FLAGS, QDOM_DEFAULT, autoHashTypeInfo);
     module_ns->addBuiltinVariant("gapProgram", f_gap_program, QCF_NO_FLAGS, QDOM_DEFAULT, autoHashTypeInfo, 1,
         codeTypeInfo, QORE_PARAM_NO_ARG, "cb");
+    module_ns->addBuiltinVariant("lateReplaced", f_late_replaced, QCF_NO_FLAGS, QDOM_DEFAULT, autoHashTypeInfo, 2,
+        objectTypeInfo, QORE_PARAM_NO_ARG, "target", codeTypeInfo, QORE_PARAM_NO_ARG, "cb");
     module_ns->addBuiltinVariant("checkObject", f_check_object, QCF_NO_FLAGS, QDOM_DEFAULT, autoHashTypeInfo, 1,
         objectTypeInfo, QORE_PARAM_NO_ARG, "o");
     module_ns->addBuiltinVariant("copyFault", f_copy_fault, QCF_NO_FLAGS, QDOM_DEFAULT, autoHashOrNothingTypeInfo,
