@@ -3275,7 +3275,8 @@ public class HttpAsyncSocketIoController {
         is released in the handler-pool task that calls it (qore#7989).
 
         If the poll operation refuses the callback (see the exception below), it is not called: the caller gets the
-        exception, and the response can be sent without the watch.
+        exception, and the response can be sent without the watch.  The same applies if the connection is closed and
+        no thread can be started to call the callback: the exception is that of the thread that was not started.
 
         @param target the async target of the connection
         @param callback the callback for the result; the caller hands it over (<tt>remove</tt>)
@@ -3307,7 +3308,8 @@ public class HttpAsyncSocketIoController {
                 log_get_masked_exception_summary(ex));
         }
         if (!watched) {
-            dispatchResponseSendResult(target, after_send, False);
+            # this is the request's thread: its caller can report the result there if no other thread can be started
+            dispatchResponseSendResult(target, after_send, False, True);
         }
     }
 
@@ -3346,15 +3348,17 @@ public class HttpAsyncSocketIoController {
     /** User code must not run on the I/O thread or on a controller worker.  Only the first report of a holder's
         result calls its callback; the others do nothing.  The callback is taken from its holder by the handler-pool
         task that calls it, so that it is released there, inside the worker's active count, whatever else still holds
-        the holder (qore#7989); when the handler pool no longer accepts tasks (it is stopping), it is called, and
-        released, in a thread of its own.
+        the holder (qore#7989); when the handler pool does not take the task (it is stopping), it is called, and
+        released, in a thread of its own; if that thread cannot be started either, it is not called, and an error is
+        logged, or raised if \a raise_error is @ref True "True".
 
         @param target the async target of the connection
         @param after_send the holder of the callback
         @param sent the transmission result
+        @param raise_error the caller handles the error of a callback that gets no thread
     */
     private:internal dispatchResponseSendResult(HttpAsyncTarget target, Priv::HttpAfterSendHolder after_send,
-            bool sent) {
+            bool sent, bool raise_error = False) {
         if (!after_send.claim()) {
             # the result was reported already
             return;
@@ -3384,7 +3388,17 @@ public class HttpAsyncSocketIoController {
             }
             # the callback runs in a closure of this module, as on the handler pool: a callable that restricted
             # code created is not scheduled onto another thread itself (qore#7056)
-            background c();
+            try {
+                background c();
+            } catch (hash<ExceptionInfo> bg_ex) {
+                if (raise_error) {
+                    rethrow;
+                }
+                # the callers still have to handle the connection.  Nor is the callback called here: this can be an
+                # I/O thread, or run with locks held
+                logIntern(LoggerLevel::ERROR, "cannot call the after_send callback: no thread can be started for it: "
+                    "%s", log_get_masked_exception_summary(bg_ex));
+            }
         }
     }
 

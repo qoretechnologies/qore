@@ -510,6 +510,24 @@ class PoolController inherits HttpAsyncSocketIoController {
         }
     }
 
+    #! Returns the code that reports the transmission result of a response to its after_send callback, as the
+    #! transport calls it
+    code<nothing(bool)> getSendReport(HttpAsyncTarget t, code<nothing(bool)> after_send) {
+        *code<nothing(bool)> rv;
+        watchMultiplexedResponseSend(t, after_send, bool sub (code<nothing(bool)> report) {
+            rv = report;
+            return True;
+        });
+        return rv;
+    }
+
+    #! Watches the transmission of a response on a connection that is closed already
+    watchClosed(HttpAsyncTarget t, code<nothing(bool)> after_send) {
+        watchMultiplexedResponseSend(t, after_send, bool sub (code<nothing(bool)> report) {
+            return False;
+        });
+    }
+
     #! Returns the counter of the active tasks of the handler pool
     Counter getActive() {
         return handler_pool.active;
@@ -571,13 +589,15 @@ class PoolController inherits HttpAsyncSocketIoController {
     }
 }
 
-#! Pushes the controller's log message of a handler pool that it could not stop, and of a preparation of a request
-#! that it could not cancel
+#! Pushes the controller's log message of a handler pool that it could not stop, of a preparation of a request that it
+#! could not cancel, and of an after_send callback that it could not call
 class PoolStopFailureSignal inherits LoggerAppenderWithLayout {
     public {
         Queue failed();
         #! receives each message of a preparation of a request that could not be canceled (qore#8600)
         Queue cancel_failed();
+        #! receives each message of an after_send callback for which no thread could be started
+        Queue report_failed();
     }
 
     constructor() : LoggerAppenderWithLayout("pool-stop-failure", new LoggerLayoutPattern("%m")) {
@@ -590,6 +610,9 @@ class PoolStopFailureSignal inherits LoggerAppenderWithLayout {
         }
         if (type == EVENT_LOG && params =~ /Failed to cancel .*preparation/) {
             cancel_failed.push(params);
+        }
+        if (type == EVENT_LOG && params =~ /cannot call the after_send callback/) {
+            report_failed.push(params);
         }
     }
 }
@@ -761,6 +784,7 @@ class HttpServerHandlerPoolOutlivesControllerTest inherits QUnit::Test {
             "preparation", \refusedDispatchStopTest());
         addTestCase("a task whose runner is never called and whose code must run once can stop the server",
             \refusedTaskStopTest());
+        addTestCase("a thread limit when the result of a response is reported", \reportThreadLimitTest());
         set_return_value(main());
     }
 
@@ -2322,5 +2346,77 @@ class HttpServerHandlerPoolOutlivesControllerTest inherits QUnit::Test {
         assertEq("stopped", ran.get(HangTimeout), "the stop of the server returns");
         assertEq(0, active.waitForZero(HangTimeout), "no task counts as active");
         assertEq(0, ran.size(), "the code runs once");
+    }
+
+    #! the handler pool refuses the call of an after_send callback, and no thread can be started for it: the report,
+    #! whose caller still has to handle the connection, raises no exception
+    reportThreadLimitTest() {
+        PoolStopFailureSignal sig();
+        Logger logger("pool-outlives-controller", LoggerLevel::getLevelError());
+        logger.addAppender(sig);
+        TestServer srv(<HttpServerOptionInfo>{
+            "logger": logger,
+            "drain_timeout": LongDrain,
+        });
+        on_exit stopServer(srv);
+        srv.addListener(<HttpListenerOptionInfo>{"node": "127.0.0.1", "service": 0});
+        srv.waitForAsyncIo();
+        PoolController ctl = srv.getPoolController();
+
+        Queue results();
+        code<nothing(bool)> report = ctl.getSendReport(new NoTarget(), sub (bool sent) {
+            results.push(sent);
+        });
+
+        SandboxManager sm();
+        sm.setMaxThreads(1);
+        Program p(PO_NEW_STYLE);
+        p.parse("auto sub run(code c) { return c(); }", "limited");
+        p.setSandboxManager(sm);
+
+        Counter release(1);
+        Counter ended(1);
+        on_exit {
+            release.dec();
+            assertEq(0, ended.waitForZero(HangTimeout), "the thread that takes the limit ends");
+        }
+        *string limit;
+        *string watch_error;
+        p.callFunction("run", sub () {
+            # the one thread that the sandbox may have
+            background sub () {
+                on_exit ended.dec();
+                release.waitForZero();
+            }();
+            try {
+                background sub () {}();
+            } catch (hash<ExceptionInfo> ex) {
+                limit = ex.err;
+            }
+            ctl.fail_next_submit = True;
+            report(True);
+            # in the request's own thread, whose caller can report the result itself
+            ctl.fail_next_submit = True;
+            try {
+                ctl.watchClosed(new NoTarget(), sub (bool sent) {
+                    results.push(sent);
+                });
+            } catch (hash<ExceptionInfo> ex) {
+                watch_error = ex.err;
+            }
+        });
+        assertTrue(exists limit, "the thread limit is reached");
+        assertFalse(ctl.fail_next_submit, "the handler pool refused the call");
+        assertRegex(limit, sig.report_failed.get(HangTimeout), "the error is logged");
+        assertEq(limit, watch_error, "the request's thread gets the error of the response that it cannot watch");
+        assertEq(0, sig.report_failed.size(), "that error is not logged by the controller");
+        assertEq(0, results.size(), "the callback is not called");
+
+        # another response is reported as before
+        report = ctl.getSendReport(new NoTarget(), sub (bool sent) {
+            results.push(sent);
+        });
+        report(True);
+        assertEq(True, results.get(HangTimeout));
     }
 }

@@ -134,7 +134,8 @@ module HttpServer {
     for example to send a reply to a separate address only after the client has received the response to its
     request, set the \c after_send key of the @ref HttpServer::HttpResponseInfo "HttpResponseInfo" hash.  The
     callback is called exactly once with the request context and @ref True "True" if the response has been completely
-    sent, or @ref False "False" if it could not be sent:
+    sent, or @ref False "False" if it could not be sent (for the one exception, when no thread can be started for
+    the callback, see \c after_send there):
 
     @code{.py}
 # accepts a request with 202 Accepted and sends the reply to the address in the request's "Reply-To" header once
