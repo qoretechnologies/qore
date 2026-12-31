@@ -1519,9 +1519,17 @@ class WebSocketClientStaleShutdownBase inherits QUnit::Test {
     }
 
     #! checks that the client's connection works
-    private checkEcho(LifecycleCtx ctx, string msg) {
+    /** @param ctx the client and its queues
+        @param msg the message to send
+        @param late_greeting the greeting of an earlier connection can still be delivered: it is skipped once
+    */
+    private checkEcho(LifecycleCtx ctx, string msg, bool late_greeting = False) {
         ctx.wsc.send(msg);
-        assertEq("ECHO:" + msg, ctx.msgs.get(LifecycleWsClient::HandoffTimeout));
+        auto got = ctx.msgs.get(LifecycleWsClient::HandoffTimeout);
+        if (late_greeting && got == "HELLO") {
+            got = ctx.msgs.get(LifecycleWsClient::HandoffTimeout);
+        }
+        assertEq("ECHO:" + msg, got);
     }
 
     #! gets the given events, in any order
@@ -1540,9 +1548,10 @@ class WebSocketClientStaleShutdownBase inherits QUnit::Test {
     }
 
     #! checks that the current connection works and that disconnect() closes it and reports it closed once
-    private checkCurrentConnection(LifecycleCtx ctx, int closed_before, string msg = "check") {
+    private checkCurrentConnection(LifecycleCtx ctx, int closed_before, string msg = "check",
+            bool late_greeting = False) {
         assertEq(closed_before, ctx.closed.getCount(), "the connection is not reported closed");
-        checkEcho(ctx, msg);
+        checkEcho(ctx, msg, late_greeting);
         ctx.wsc.disconnect();
         assertFalse(ctx.wsc.isOpen(), "the connection is closed");
         assertEq(closed_before + 1, ctx.closed.getCount(), "the connection is reported closed once");
@@ -3526,9 +3535,9 @@ class WebSocketClientStaleShutdownBase inherits QUnit::Test {
         assertEq(1, ctx.wsc.opened_cids.size(), "the connection was reported open");
         assertEq(1, ctx.closed.getCount(), "and it is reported closed");
         assertFalse(ctx.wsc.isOpen(), "the client is not connected");
-        ctx.msgs.clear();
         ctx.wsc.connect();
-        checkCurrentConnection(ctx, 1);
+        # the greeting of the failed connection is delivered by its delivery task, at any time
+        checkCurrentConnection(ctx, 1, "check", True);
     }
 
     #! The connection replaced by a connect whose start fails is reported closed before the connect's own connection
@@ -3923,6 +3932,8 @@ class WebSocketClientStaleShutdownBase inherits QUnit::Test {
         }
         hash<auto> hdr = {"X-Discord": "1", "X-Hbi": "100"};
         d.force_zombie = True;
+        # the new connection must not be closed for an acknowledgement that takes longer than the interval of 100 ms
+        d.ignore_late_ack = True;
         d.fail_reconnect = True;
         d.connect({"hdr": hdr});
         int cid_a = d.getCurrentConnectionId();
