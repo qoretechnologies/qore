@@ -167,13 +167,23 @@ public class MongoDbCollectionDataProviderQueryTest inherits QUnit::Test {
 %ifdef NoMongoDb
         testSkip("mongodb module is not available");
 %else
-        # 1. Field name allowlist
+        # 1. Field name allowlist & path resolution (H1)
         assertTrue(MongoDbCollectionDataProvider::isPushableMongoField("qty"));
         assertTrue(MongoDbCollectionDataProvider::isPushableMongoField("_id"));
+        assertTrue(MongoDbCollectionDataProvider::isPushableMongoField("a\\b"));
         assertFalse(MongoDbCollectionDataProvider::isPushableMongoField(""));
         assertFalse(MongoDbCollectionDataProvider::isPushableMongoField("$ne"));
         assertFalse(MongoDbCollectionDataProvider::isPushableMongoField("a.b"));
         assertFalse(MongoDbCollectionDataProvider::isPushableMongoField("a\0b"));
+        # H1: field_path and escaped field names resolved the same way as DataProviderQueryEvaluator
+        assertEq("a\\b", MongoDbCollectionDataProvider::resolvePushableMongoField(
+            <DataProviderFieldReference>{"field": "a\\\\b"}));
+        assertNothing(MongoDbCollectionDataProvider::resolvePushableMongoField(
+            <DataProviderFieldReference>{"field": "a\\.b"}));
+        assertNothing(MongoDbCollectionDataProvider::resolvePushableMongoField(
+            <DataProviderFieldReference>{"field": "x", "field_path": ("a", "b")}));
+        assertEq("real_key", MongoDbCollectionDataProvider::resolvePushableMongoField(
+            <DataProviderFieldReference>{"field": "x", "field_path": ("real_key",)}));
 
         # 2. Scalar literal BSON type allowlist
         assertEq("number", MongoDbCollectionDataProvider::mongoLiteralBsonType(5, False));
@@ -230,15 +240,27 @@ public class MongoDbCollectionDataProviderQueryTest inherits QUnit::Test {
                 "args": (<DataProviderFieldReference>{"field": "flag"}, True),
             },),
         }, False, \u));
-        # 2-valued !(f != NULL) translates cleanly to f == NULL
-        assertEq({"val": {"$eq": NULL, "$not": {"$type": "array"}}},
-            MongoDbCollectionDataProvider::translateDpqlToMongo(<DataProviderExpression>{
-                "exp": DP_SEARCH_OP_NOT,
-                "args": (<DataProviderExpression>{
-                    "exp": DP_SEARCH_OP_NE,
-                    "args": (<DataProviderFieldReference>{"field": "val"}, NULL),
-                },),
-            }, False, \u));
+        # 2-valued !(f != NULL) translates cleanly to f == NULL (including BSON undefined guard)
+        assertEq({"$or": (
+            {"val": {"$eq": NULL, "$not": {"$type": "array"}}},
+            {"val": {"$type": "undefined", "$not": {"$type": "array"}}},
+        )}, MongoDbCollectionDataProvider::translateDpqlToMongo(<DataProviderExpression>{
+            "exp": DP_SEARCH_OP_NOT,
+            "args": (<DataProviderExpression>{
+                "exp": DP_SEARCH_OP_NE,
+                "args": (<DataProviderFieldReference>{"field": "val"}, NULL),
+            },),
+        }, False, \u));
+
+        # Nesting depth limit (MaxMongoFilterDepth = 32): 35-level nested AND stays local
+        hash<DataProviderExpression> deep = <DataProviderExpression>{
+            "exp": DP_SEARCH_OP_EQ,
+            "args": (<DataProviderFieldReference>{"field": "val"}, 5),
+        };
+        for (int d = 0; d < 35; ++d) {
+            deep = <DataProviderExpression>{"exp": DP_OP_AND, "args": (deep,)};
+        }
+        assertNothing(MongoDbCollectionDataProvider::translateDpqlToMongo(deep, False, \u));
 
         # Dotted field, $ field, empty IN, mixed IN, and all regex operators stay local
         assertNothing(MongoDbCollectionDataProvider::translateDpqlToMongo(<DataProviderExpression>{
@@ -498,7 +520,170 @@ public class MongoDbCollectionDataProviderQueryTest inherits QUnit::Test {
             sort((map $1._id, collect(ref_prov.searchQuery(q_not_txt, local_opts)))),
             sort((map $1._id, collect(live_prov.searchQuery(q_not_txt, local_opts))))
         );
+        # H1 live: key with backslash, field_path of two keys (local), escaped dot (local)
+        {
+            string h1_cname = sprintf("dpq_h1_%d_%d", getpid(), rand() % 1000000);
+            MongoCollection h1_coll = live_db.getCollection(h1_cname);
+            h1_coll.drop();
+            on_exit {
+                try {
+                    h1_coll.drop();
+                } catch () {
+                }
+            }
+            h1_coll.insertMany((
+                {"_id": 1, "a\\b": 42, "a": {"b": 7}, "x": 99},
+                {"_id": 2, "a\\b": 10, "a": {"b": 8}, "x": 7},
+                {"_id": 3, "a\\\\b": 42, "a": {"b": 9}, "x": 7},
+            ));
+            MongoDbCollectionDataProvider h1_prov(live_client, live_db, h1_cname);
+            ReferenceMemoryProvider h1_ref(collect(h1_prov.searchRecords({}, {"sort": {"_id": 1}})));
+
+            # Backslash key: field "a\\b" (DPQL-escaped for key "a\b") pushes as key "a\b" and matches ONLY doc 1
+            hash<DataProviderQuery> q_bs = <DataProviderQuery>{
+                "where_cond": <DataProviderExpression>{
+                    "exp": DP_SEARCH_OP_EQ,
+                    "args": (<DataProviderFieldReference>{"field": "a\\\\b"}, 42),
+                },
+                "output": (<DataProviderQueryOutput>{"name": "id", "expression": <DataProviderFieldReference>{"field": "_id"}},),
+                "order_by": (<DataProviderQueryOrder>{"name": "id", "desc": False},),
+            };
+            assertTrue(h1_prov.getQueryCapabilities(q_bs).supports_where, "H1 backslash key pushes");
+            assertEq(({"id": 1},), collect(h1_prov.searchQuery(q_bs, local_opts)));
+            assertEq(collect(h1_ref.searchQuery(q_bs, local_opts)), collect(h1_prov.searchQuery(q_bs, local_opts)));
+
+            # Explicit field_path ("a", "b") with field "x": must NOT push as "x"; runs locally and matches doc 1
+            hash<DataProviderQuery> q_fp = <DataProviderQuery>{
+                "where_cond": <DataProviderExpression>{
+                    "exp": DP_SEARCH_OP_EQ,
+                    "args": (<DataProviderFieldReference>{"field": "x", "field_path": ("a", "b")}, 7),
+                },
+                "output": (<DataProviderQueryOutput>{"name": "id", "expression": <DataProviderFieldReference>{"field": "_id"}},),
+                "order_by": (<DataProviderQueryOrder>{"name": "id", "desc": False},),
+            };
+            assertFalse(h1_prov.getQueryCapabilities(q_fp).supports_where, "H1 2-segment field_path stays local");
+            assertEq(({"id": 1},), collect(h1_prov.searchQuery(q_fp, local_opts)));
+            assertEq(collect(h1_ref.searchQuery(q_fp, local_opts)), collect(h1_prov.searchQuery(q_fp, local_opts)));
+
+            # Escaped dot key "a\.b": stays local
+            hash<DataProviderQuery> q_edot = <DataProviderQuery>{
+                "where_cond": <DataProviderExpression>{
+                    "exp": DP_SEARCH_OP_EQ,
+                    "args": (<DataProviderFieldReference>{"field": "a\\.b"}, 1),
+                },
+            };
+            assertFalse(h1_prov.getQueryCapabilities(q_edot).supports_where, "H1 escaped dot stays local");
+        }
+
+        # H2 live: BSON undefined (0x06) scalar and array element via raw OP_MSG insert on plain loopback MongoDB
+        *hash<UrlInfo> uinfo = parse_url(ENV.QORE_MONGODB_TEST_URL);
+        if (uinfo && uinfo.protocol == "mongodb" && !uinfo.username && uinfo.host && uinfo.port) {
+            string u_cname = sprintf("dpq_undef_%d_%d", getpid(), rand() % 1000000);
+            MongoCollection u_coll = live_db.getCollection(u_cname);
+            u_coll.drop();
+            on_exit {
+                try {
+                    u_coll.drop();
+                } catch () {
+                }
+            }
+            insertRawBsonUndefinedDocs(uinfo.host, uinfo.port, "qore_dpq_test_db", u_cname);
+            MongoDbCollectionDataProvider u_prov(live_client, live_db, u_cname);
+            ReferenceMemoryProvider u_ref(collect(u_prov.searchRecords({}, {"sort": {"_id": 1}})));
+
+            list<hash<auto>> u_cases = (
+                {"name": "H2 val == NULL", "exp": <DataProviderExpression>{
+                    "exp": DP_SEARCH_OP_EQ, "args": (<DataProviderFieldReference>{"field": "val"}, NULL),
+                }, "ids": (2, 3, 4)},
+                {"name": "H2 val != NULL", "exp": <DataProviderExpression>{
+                    "exp": DP_SEARCH_OP_NE, "args": (<DataProviderFieldReference>{"field": "val"}, NULL),
+                }, "ids": (1, 5, 6, 7)},
+                {"name": "H2 !(val == NULL)", "exp": <DataProviderExpression>{
+                    "exp": DP_SEARCH_OP_NOT, "args": (<DataProviderExpression>{
+                        "exp": DP_SEARCH_OP_EQ, "args": (<DataProviderFieldReference>{"field": "val"}, NULL),
+                    },),
+                }, "ids": (1, 5, 6, 7)},
+                {"name": "H2 !(val != NULL)", "exp": <DataProviderExpression>{
+                    "exp": DP_SEARCH_OP_NOT, "args": (<DataProviderExpression>{
+                        "exp": DP_SEARCH_OP_NE, "args": (<DataProviderFieldReference>{"field": "val"}, NULL),
+                    },),
+                }, "ids": (2, 3, 4)},
+            );
+            foreach hash<auto> uc in (u_cases) {
+                hash<DataProviderQuery> uq = <DataProviderQuery>{
+                    "where_cond": uc.exp,
+                    "output": (<DataProviderQueryOutput>{"name": "id", "expression": <DataProviderFieldReference>{"field": "_id"}},),
+                    "order_by": (<DataProviderQueryOrder>{"name": "id", "desc": False},),
+                };
+                assertTrue(u_prov.getQueryCapabilities(uq).supports_where, uc.name + ": pushed");
+                list<hash<auto>> u_actual = collect(u_prov.searchQuery(uq, local_opts));
+                assertEq(uc.ids, (map $1.id, u_actual), uc.name + ": expected IDs");
+                assertEq(collect(u_ref.searchQuery(uq, local_opts)), u_actual, uc.name + ": matches ReferenceMemoryProvider");
+            }
+        }
 %endif
+    }
+
+    private insertRawBsonUndefinedDocs(string host, int port, string db_name, string coll_name) {
+        code bson_doc = binary sub (list<binary> elems) {
+            binary body = binary();
+            foreach binary e in (elems) {
+                body += e;
+            }
+            body += <00>;
+            return encode_int32_le(body.size() + 4) + body;
+        };
+        code b_str = binary sub (string k, string v) {
+            binary vb = binary(v) + <00>;
+            return <02> + binary(k) + <00> + encode_int32_le(vb.size()) + vb;
+        };
+        code b_i32 = binary sub (string k, int v) {
+            return <10> + binary(k) + <00> + encode_int32_le(v);
+        };
+        code b_null = binary sub (string k) {
+            return <0a> + binary(k) + <00>;
+        };
+        code b_undef = binary sub (string k) {
+            return <06> + binary(k) + <00>;
+        };
+        code b_arr = binary sub (string k, list<binary> items) {
+            return <04> + binary(k) + <00> + bson_doc(items);
+        };
+
+        list<binary> docs = (
+            bson_doc((b_i32("_id", 1), b_i32("val", 5))),
+            bson_doc((b_i32("_id", 2), b_null("val"))),
+            bson_doc((b_i32("_id", 3),)),
+            bson_doc((b_i32("_id", 4), b_undef("val"))),
+            bson_doc((b_i32("_id", 5), b_arr("val", (b_i32("0", 1), b_undef("1"))))),
+            bson_doc((b_i32("_id", 6), b_arr("val", (b_i32("0", 1), b_null("1"))))),
+            bson_doc((b_i32("_id", 7), b_arr("val", ()))),
+        );
+        list<binary> arr_elems = ();
+        for (int i = 0; i < docs.size(); ++i) {
+            push arr_elems, <03> + binary(string(i)) + <00> + docs[i];
+        }
+        binary cmd = bson_doc((
+            b_str("insert", coll_name),
+            b_arr("documents", arr_elems),
+            b_str("$db", db_name),
+        ));
+        binary payload = encode_int32_le(0) + <00> + cmd;
+        binary hdr = encode_int32_le(16 + payload.size()) + encode_int32_le(1) + encode_int32_le(0)
+            + encode_int32_le(2013);
+        Socket sock();
+        sock.connect(sprintf("%s:%d", host, port), 5s);
+        on_exit sock.close();
+        sock.send(hdr + payload);
+        binary rlen_b = sock.recvBinary(4, 5s);
+        int rlen = rlen_b[0] | (rlen_b[1] << 8) | (rlen_b[2] << 16) | (rlen_b[3] << 24);
+        if (rlen > 4) {
+            sock.recvBinary(rlen - 4, 5s);
+        }
+    }
+
+    private binary encode_int32_le(int v) {
+        return binary(chr(v & 0xff) + chr((v >> 8) & 0xff) + chr((v >> 16) & 0xff) + chr((v >> 24) & 0xff));
     }
 
     testLiveHybridDifferential() {
