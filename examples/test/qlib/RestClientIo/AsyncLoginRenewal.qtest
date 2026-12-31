@@ -292,6 +292,10 @@ class FirstStepOperation inherits AbstractPollOperation {
 
     constructor(AbstractPollOperation op) {
         self.op = op;
+        # a step must not wait, as the controller can make it: so the answer is here before the first one
+        while (*hash<SocketPollInfo> info = op.continuePoll()) {
+            Socket::poll((info,), 30s);
+        }
     }
 
     string getGoal() {
@@ -307,9 +311,6 @@ class FirstStepOperation inherits AbstractPollOperation {
     }
 
     *hash<SocketPollInfo> continuePoll() {
-        while (*hash<SocketPollInfo> info = op.continuePoll()) {
-            Socket::poll((info,), 30s);
-        }
     }
 
     auto getOutput() {

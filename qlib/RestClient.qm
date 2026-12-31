@@ -5392,6 +5392,124 @@ class SharedLoginResult {
     }
 }
 
+#! The token request of a renewal of a shared login in the asynchronous I/O controller (qore#9811)
+/** The controller gets the operation before the request is made, as making it can send it already: a request whose
+    operation the controller refuses, as at the end of the process, would use a refresh token whose answer is lost.
+*/
+class SharedLoginRequestPollOperation inherits Qore::AbstractPollOperation<auto> {
+    private:internal {
+        #! signaled when the operation has its request, or gets none
+        EventNotifier ready();
+        #! the request; see AbstractRestClient::startSharedLoginRequest()
+        *hash<auto> req;
+        #! the monotonic time in microseconds at which the request times out
+        *int deadline;
+        bool ended = False;
+        Mutex m();
+    }
+
+    #! Returns the object that the operation waits for until it has its request
+    EventNotifier getNotifier() {
+        return ready;
+    }
+
+    #! Raises an exception if the operation has ended, so that no request is made for it
+    /** @throw REST-LOGIN-ERROR the operation has ended already
+    */
+    checkWaiting() {
+        AutoLock al(m);
+        checkWaitingUnlocked();
+    }
+
+    private:internal checkWaitingUnlocked() {
+        if (ended) {
+            throw "REST-LOGIN-ERROR", "the request to renew the login was canceled";
+        }
+    }
+
+    #! Gives the operation its request
+    /** @throw REST-LOGIN-ERROR the operation has ended already
+    */
+    setRequest(hash<auto> req) {
+        {
+            AutoLock al(m);
+            checkWaitingUnlocked();
+            self.req = req;
+            if (req.timeout > 0) {
+                deadline = clock_get_monotonic_us() + req.timeout * 1000;
+            }
+        }
+        ready.notify();
+    }
+
+    #! Ends the operation; returns its request, or @ref nothing if it has none and gets none
+    *hash<auto> end() {
+        *hash<auto> rv;
+        {
+            AutoLock al(m);
+            ended = True;
+            rv = req;
+        }
+        ready.notify();
+        return rv;
+    }
+
+    #! Returns the request; @ref nothing until the operation has it
+    private:internal *hash<auto> getRequest() {
+        AutoLock al(m);
+        return req;
+    }
+
+    string getGoal() {
+        return "renew-login";
+    }
+
+    string getState() {
+        return getRequest() ? "renewing" : "waiting";
+    }
+
+    bool goalReached() {
+        if (*hash<auto> r = getRequest()) {
+            return r.poll.goalReached();
+        }
+        AutoLock al(m);
+        return ended;
+    }
+
+    *hash<SocketPollInfo> continuePoll() {
+        *hash<auto> r;
+        {
+            AutoLock al(m);
+            r = req;
+            if (!r) {
+                return ended ? NOTHING : <SocketPollInfo>{"events": SOCK_POLLIN, "socket": ready};
+            }
+        }
+        *hash<SocketPollInfo> info = r.poll.continuePoll();
+        if (info && exists deadline) {
+            int left = deadline - clock_get_monotonic_us();
+            if (left <= 0) {
+                r.poll.abort();
+                throw "SOCKET-TIMEOUT", sprintf("the request to renew the login timed out after %d ms", r.timeout);
+            }
+            # rounded up, so that the operation is not continued just before the deadline
+            left = (left + 999) / 1000;
+            info.poll_timeout_ms = exists info.poll_timeout_ms ? min(info.poll_timeout_ms, left) : left;
+        }
+        return info;
+    }
+
+    nothing abort() {
+        if (*hash<auto> r = end()) {
+            r.poll.abort();
+        }
+    }
+
+    auto getOutput() {
+        return getRequest().poll.getOutput();
+    }
+}
+
 #! The operation that a caller gets for the renewal of a shared login (qore#9811)
 /** The caller does not make the request: the asynchronous I/O controller does, so that the login is renewed for all
     clients also if the operation is aborted, or is not continued any more.  The operation waits for the result, or for
@@ -5490,27 +5608,6 @@ class SharedLoginPollOperation inherits Qore::AbstractPollOperation<auto> {
     auto getOutput() {
         AutoLock al(m);
         return output;
-    }
-}
-
-#! The operation for a token request that ended in its first step: it has nothing left to do
-class EndedRequestPollOperation inherits Qore::AbstractPollOperation<auto> {
-    string getGoal() {
-        return "renew-login";
-    }
-
-    string getState() {
-        return "complete";
-    }
-
-    bool goalReached() {
-        return True;
-    }
-
-    *hash<SocketPollInfo> continuePoll() {
-    }
-
-    auto getOutput() {
     }
 }
 
@@ -7034,50 +7131,50 @@ public class AbstractRestClient inherits Serializable, Qore::Thread::AbstractPoo
     #! Gives a renewal of the shared login to the asynchronous I/O controller
     private:internal static sendSharedRenewal(object access, AbstractRestClient client, OAuth2SharedLogin shared,
             int ticket, SharedLoginResult result) {
-        # the other clients do not wait for a request that was not sent
-        on_error defer_thread_cancel(sub () { shared.end(ticket); });
+        *SharedLoginRequestPollOperation op;
+        # the other clients do not wait for a request that was not sent; an operation that has its request ends the
+        # renewal itself, also if this thread is stopped
+        on_error defer_thread_cancel(sub () {
+            if (!op || !op.end()) {
+                shared.end(ticket);
+            }
+        });
+        op = new SharedLoginRequestPollOperation();
         AbstractRestClient::checkCallbackInPool(shared.update_options);
         # an answer without a usable login can have replaced the refresh token
         client.takeNewSharedLogin(access);
+        # The controller gets the operation before the request is made: if it refuses the operation, as at the end of
+        # the process, no refresh token is used whose answer would be lost.  A thread of the controller also processes
+        # the answer, and calls the "update_options" callback, as the caller can hold a lock.  A task of the controller
+        # must not do it, as all threads for tasks can be waiting for the renewal
+        AsyncSocketIo::getGlobalAsyncIoController().submit(<SocketPollOperationInfo>{
+            "sock": op.getNotifier(),
+            "spop": new DelegatingPollOperation(op, sub (hash<SocketPollResultInfo> r) {
+                # without a request, this method ends the renewal; the answer is not lost if the thread is stopped here
+                *hash<auto> req = defer_thread_cancel(*hash<auto> sub () { return op.end(); });
+                if (req) {
+                    AbstractRestClient::endSharedRenewal(access, client, shared, ticket, req, result, r.ex,
+                        r.canceled.toBool());
+                }
+            }),
+            "poll_info": <SocketPollInfo>{"events": SOCK_POLLIN, "socket": op.getNotifier()},
+            # the time to make the request does not count
+            "to": -1,
+            "owner": "shared-login:" + get_object_unique_hash(shared),
+        });
+        # a request can be sent while it is made: none is made for an operation that was canceled already.  If it is
+        # canceled while the request is made, the answer is lost, as that of any request at the end of the process
+        op.checkWaiting();
         # the refresh token of the shared login, as another thread of the client can be about to give it to the client
         hash<auto> req = client.startSharedLoginRequest(access, shared.getLogin().refresh_token);
-        # no request goes out with other settings than the shared ones; see confirmSharedRenewal()
-        if (client.checkSharedLogin(access) != shared) {
-            AbstractRestClient::throwLoginNotShared();
-        }
-        AbstractRestClient::checkUsedSettings(shared, req.used);
-        AbstractPollOperation poller = req.poll;
-        result.signed = poller instanceof OAuth2TokenPollOperation;
-        *hash<SocketPollInfo> info = poller.continuePoll();
-        if (!info) {
-            # also a request that has ended already is processed in a thread of the controller, as any other one: the
-            # caller can hold a lock, and the "update_options" callback always runs in such a thread.  A task of the
-            # controller must not do it, as all threads for tasks can be waiting for the renewal
-            # If the operation cannot be given to the controller, because the controller is being stopped, the answer is
-            # dropped, also a new refresh token in it; that happens only at the end of the process
-            EventNotifier ready();
-            ready.notify();
-            AsyncSocketIo::getGlobalAsyncIoController().submit(<SocketPollOperationInfo>{
-                "sock": ready,
-                "spop": new DelegatingPollOperation(new EndedRequestPollOperation(),
-                    sub (hash<SocketPollResultInfo> r) {
-                        AbstractRestClient::endSharedRenewal(access, client, shared, ticket, req, result);
-                    }),
-                "poll_info": <SocketPollInfo>{"events": SOCK_POLLIN, "socket": ready},
-                "to": -1,
-                "owner": "shared-login:" + get_object_unique_hash(shared),
-            });
-            return;
-        }
-        AsyncSocketIo::getGlobalAsyncIoController().submit(<SocketPollOperationInfo>{
-            "sock": info.socket,
-            "spop": new DelegatingPollOperation(poller, sub (hash<SocketPollResultInfo> r) {
-                AbstractRestClient::endSharedRenewal(access, client, shared, ticket, req, result, r.ex,
-                    r.canceled.toBool());
-            }),
-            "poll_info": info,
-            "to": req.timeout > 0 ? milliseconds(req.timeout) : -1,
-            "owner": "shared-login:" + get_object_unique_hash(shared),
+        defer_thread_cancel(sub () {
+            # other code can have changed the client meanwhile: the answer to its request is not for the others then
+            if (client.checkSharedLogin(access) != shared) {
+                AbstractRestClient::throwLoginNotShared();
+            }
+            AbstractRestClient::checkUsedSettings(shared, req.used);
+            result.signed = req.poll instanceof OAuth2TokenPollOperation;
+            op.setRequest(req);
         });
     }
 
@@ -13754,8 +13851,9 @@ hash<auto> ans = rest.doSignedRequest("X-Signature", signer, "DELETE", "/orders/
                     oauth2_alt_token_url ?? oauth2_token_url))
             ? cast<RestClient>(copyWithUrl(getURL()))
             : self;
-        return {} + {
-            "poll": sender.startOAuth2AuthPoll(login),
+        # everything else is computed before the request is made, as it can be sent then: a thread that is stopped after
+        # that must not lose it.  A client that gets other options meanwhile does not share the login any more
+        hash<auto> req = {} + {
             "timeout": getTimeout(),
             "used": sealed_creds ? NOTHING : {} + {
                 "oauth2_token_url": RestClient::getTokenRequestUrl(sender.getURL(),
@@ -13764,6 +13862,8 @@ hash<auto> ans = rest.doSignedRequest("X-Signature", signer, "DELETE", "/orders/
             # the operation does not keep it
             "sender": sender,
         };
+        req.poll = sender.startOAuth2AuthPoll(login);
+        return req;
     }
 
     #! Takes a newer shared login over, unless another thread renews the login of this client (qore#9811)
@@ -15371,6 +15471,8 @@ hash<auto> ans = rest.doSignedRequest("X-Signature", signer, "DELETE", "/orders/
                 auth_hdr{as.alt_token_signer_header} = signature;
             }
         }
+        # before the request is made, as a thread that is canceled after that must not lose it
+        list<auto> form_secrets = as.alt_token_signer ? RestDiagnostics::getSecretFieldValues(login) : ();
         AbstractPollOperation op = token_client
             ? token_client.startPollSendRecv("POST", path, request_body, auth_hdr)
             : startPollSendRecv("POST", path, request_body, auth_hdr);
@@ -15381,7 +15483,6 @@ hash<auto> ans = rest.doSignedRequest("X-Signature", signer, "DELETE", "/orders/
         hash<string, bool> sensitive = {} + sensitive_headers
             + (exists signature ? {as.alt_token_signer_header.lwr(): True} : NOTHING);
         *hash<string, bool> value_headers = redacted_value_headers;
-        list<auto> form_secrets = RestDiagnostics::getSecretFieldValues(login);
         return new OAuth2TokenPollOperation(op, auto sub (auto value) {
             return RestDiagnostics::redact(value, auth_hdr, sensitive, value_headers, form_secrets);
         }, auto sub (auto value) {

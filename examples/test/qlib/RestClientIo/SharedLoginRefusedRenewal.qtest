@@ -1,0 +1,314 @@
+#!/usr/bin/env qore
+# -*- mode: qore; indent-tabs-mode: nil -*-
+# test-exec-mode: parent - the renewals that are not answered run in this process
+# Copyright 2026 Qore Technologies, s.r.o.
+
+/*  A token server can accept a refresh token once.  If the asynchronous I/O controller refuses the operation that
+    renews a shared login, the token request must not have been sent: its answer, with the next refresh token, would be
+    lost.  The controller refuses it in a child process, at the end of which an operation is canceled in the
+    module cleanup, and its end renews the login (SharedLoginRefusedRenewal/AaLateRenewal.qm).
+*/
+
+%modern
+
+%prepend-module-path "${SCRIPT_DIR}/../../../../qlib"
+
+%requires QUnit
+%requires Util
+%requires HttpServer
+%requires json
+%requires RestClient
+%requires RestClientIo
+%requires ../../TestInterpreter.qm
+
+%exec-class SharedLoginRefusedRenewalTest
+
+#! A token endpoint that records the refresh tokens that it gets
+class TokenServer inherits AbstractHttpRequestHandler {
+    private {
+        Mutex m();
+        list<string> tokens = ();
+        *Counter held;
+    }
+
+    #! The next request is answered when the counter has reached zero
+    hold(Counter held) {
+        AutoLock al(m);
+        self.held = held;
+    }
+
+    list<string> takeTokens() {
+        AutoLock al(m);
+        on_exit tokens = ();
+        return tokens;
+    }
+
+    hash<HttpResponseInfo> handleRequest(HttpListenerInterface listener, Socket s, hash<auto> cx, hash<auto> hdr,
+            *data body) {
+        *hash<auto> args = parse_uri_query("?" + (body ?? "").toString()).params;
+        *Counter wait;
+        {
+            AutoLock al(m);
+            tokens += args.refresh_token ?? "none";
+            wait = remove held;
+        }
+        if (wait) {
+            wait.waitForZero(30s);
+        }
+        return <HttpResponseInfo>{
+            "code": 200,
+            "hdr": {"Content-Type": "application/json"},
+            "body": make_json({
+                "access_token": "token-1",
+                "token_type": "Bearer",
+                "refresh_token": "refresh-1",
+                "expires_in": 3600,
+            }),
+        };
+    }
+}
+
+#! An operation that waits for ever
+class EndlessOperation inherits AbstractPollOperation<auto> {
+    public {
+        static int aborted = 0;
+    }
+    private {
+        EventNotifier notifier();
+    }
+
+    string getGoal() {
+        return "wait";
+    }
+
+    string getState() {
+        return "waiting";
+    }
+
+    bool goalReached() {
+        return False;
+    }
+
+    *hash<SocketPollInfo> continuePoll() {
+        return <SocketPollInfo>{"events": SOCK_POLLIN, "socket": notifier};
+    }
+
+    nothing abort() {
+        ++aborted;
+    }
+
+    auto getOutput() {
+    }
+}
+
+#! A client whose next token request is made by the code of a test
+class HookedClient inherits RestClient::RestClient {
+    public {
+        #! gets the code that makes the request
+        static *code<AbstractPollOperation (code<AbstractPollOperation ()>)> hook;
+    }
+
+    constructor(hash<auto> opts) : RestClient(opts, True) {
+    }
+
+    AbstractPollOperation startPollSendRecv(string method, *string path, *data body, *hash<auto> hdr,
+            *softbool stream) {
+        code<AbstractPollOperation ()> make = AbstractPollOperation sub () {
+            return RestClient::RestClient::startPollSendRecv(method, path, body, hdr);
+        };
+        if (*code<AbstractPollOperation (code<AbstractPollOperation ()>)> call = remove hook) {
+            return call(make);
+        }
+        return make();
+    }
+
+    private RestClient::AbstractRestClient copySelf(hash<auto> opts) {
+        return new HookedClient(opts);
+    }
+}
+
+class SharedLoginRefusedRenewalTest inherits QUnit::Test {
+    private {
+        TokenServer handler();
+        HttpServer server(<HttpServerOptionInfo>{});
+        string url;
+        string qore_bin;
+        string module_dir;
+        string dir;
+    }
+
+    constructor() : QUnit::Test("SharedLoginRefusedRenewal", "1.0", \ARGV) {
+        qore_bin = TestInterpreter::qore_interpreter();
+        dir = get_script_dir() + DirSep + "SharedLoginRefusedRenewal";
+        module_dir = dir + PathSep + normalize_dir(get_script_dir() + "/../../../../qlib")
+            + (ENV.QORE_MODULE_DIR.val() ? PathSep + ENV.QORE_MODULE_DIR : "");
+        server.setDefaultHandler("token", handler);
+        url = sprintf("http://127.0.0.1:%d", server.addListener(<HttpListenerOptionInfo>{
+            "node": "127.0.0.1",
+            "service": 0,
+        }).port);
+        foreach string mode in (("ast", "ir", "jit", "tiered")) {
+            string m = mode;
+            foreach string cls in (("RestClient", "RestClientIo")) {
+                string c = cls;
+                # only RestClient can send a request while it is made; RestClientIo is to give the same result
+                # to check that the test server sees the request
+                if (mode == "ir") {
+                    addTestCase(cls + ": a renewal sends its request", sub () { runCase(m, "now", c); });
+                }
+                addTestCase(sprintf("%s, %s: a renewal that is refused sends no request", mode, cls),
+                    sub () { runCase(m, "late", c); });
+            }
+        }
+        addTestCase("RestClient: a renewal that is not answered", sub () {
+            timeoutCase(new RestClient::RestClient(getOptions(), True));
+        });
+        addTestCase("RestClientIo: a renewal that is not answered", sub () {
+            timeoutCase(new RestClientIo::RestClientIo(getOptions()));
+        });
+        addTestCase("a request without a time limit of its own", \deadlineTest());
+        addTestCase("a request that can not be made", \failedRequestTest());
+        addTestCase("the thread is canceled while the request is made", \canceledThreadTest());
+        set_return_value(main());
+    }
+
+    globalTearDown() {
+        delete server;
+    }
+
+    private runCase(string mode, string when, string cls) {
+        handler.takeTokens();
+        int status;
+        string out = backquote(sprintf("QORE_MODULE_DIR=%s QORE_MODULE_CLEANUP_TIMEOUT=600000 %s --exec-mode=%s %s "
+            "%s %s %s 2>&1", shellQuote(module_dir), shellQuote(qore_bin), mode,
+            shellQuote(dir + DirSep + "late-renewal.qr"), when, cls, shellQuote(make_json(getOptions()))), \status);
+        assertEq(0, status, out);
+        list<string> tokens = handler.takeTokens();
+        if (when == "now") {
+            assertRegex("(^|\n)renewal: renewed\n", out);
+            assertEq(("refresh-0",), tokens);
+            return;
+        }
+        assertRegex("(^|\n)canceled: True\nrenewal: ASYNC-IO-SHUTDOWN-ERROR\nrefresh token: refresh-0\n", out);
+        assertEq((), tokens, "the refresh token has not been used: " + out);
+        assertNRegex("unhandled exception|PROGRAM-ERROR", out);
+    }
+
+    private hash<auto> getOptions() {
+        return {
+            "url": url,
+            "data": "json",
+            "oauth2_client_id": "client",
+            "oauth2_client_secret": "secret",
+            "oauth2_token_url": url + "/oauth/token",
+            "oauth2_grant_type": "authorization_code",
+            "token": "given",
+            "oauth2_refresh_token": "refresh-0",
+            "oauth2_auth_url": url + "/oauth/auth",
+            "oauth2_redirect_url": url + "/redirect",
+            "skip_login": True,
+        };
+    }
+
+    #! The time limit of a request counts from the time at which it was made
+    private timeoutCase(object client) {
+        # the login is shared with the copy
+        object other = client.copyWithUrl(url);
+        client.setTimeout(1500ms);
+        handler.takeTokens();
+        Counter held(1);
+        handler.hold(held);
+        {
+            on_exit held.dec();
+            string err = "none";
+            try {
+                renew(client);
+            } catch (hash<ExceptionInfo> ex) {
+                err = ex.err;
+            }
+            assertRegex("TIMEOUT", err);
+        }
+        assertEq("refresh-0", other.getOAuth2Options().oauth2_refresh_token);
+        # the next renewal is a new request
+        client.setTimeout(60s);
+        renew(client);
+        assertEq(("refresh-0", "refresh-0"), handler.takeTokens());
+    }
+
+    #! The operation of the controller has the time limit of the client, and aborts the request
+    private deadlineTest() {
+        HookedClient client(getOptions());
+        object other = client.copyWithUrl(url);
+        client.setTimeout(200ms);
+        handler.takeTokens();
+        int aborted = EndlessOperation::aborted;
+        HookedClient::hook = AbstractPollOperation sub (code<AbstractPollOperation ()> make) {
+            return new EndlessOperation();
+        };
+        assertThrows("SOCKET-TIMEOUT", "the request to renew the login timed out after 200 ms", \renew(), client);
+        assertEq(aborted + 1, EndlessOperation::aborted);
+        # the other client does not wait for this renewal
+        renew(other);
+        assertEq(("refresh-0",), handler.takeTokens());
+    }
+
+    private failedRequestTest() {
+        HookedClient client(getOptions());
+        object other = client.copyWithUrl(url);
+        handler.takeTokens();
+        HookedClient::hook = AbstractPollOperation sub (code<AbstractPollOperation ()> make) {
+            throw "TEST-ERROR", "no request";
+        };
+        assertThrows("TEST-ERROR", \renew(), client);
+        renew(other);
+        assertEq(("refresh-0",), handler.takeTokens());
+    }
+
+    #! The request can have been sent: its answer is not lost
+    private canceledThreadTest() {
+        Queue tids();
+        Counter canceled(1);
+        HookedClient client(getOptions());
+        object other = client.copyWithUrl(url);
+        handler.takeTokens();
+        HookedClient::hook = AbstractPollOperation sub (code<AbstractPollOperation ()> make) {
+            AbstractPollOperation op = make();
+            # a thread can not cancel itself
+            defer_thread_cancel(sub () {
+                tids.push(gettid());
+                canceled.waitForZero(30s);
+            });
+            return op;
+        };
+        Queue q();
+        background sub () {
+            string err = "none";
+            try {
+                renew(client);
+            } catch (hash<ExceptionInfo> ex) {
+                err = ex.err;
+            }
+            defer_thread_cancel(sub () { q.push(err); });
+        }();
+        cancel_thread(tids.get(30s));
+        canceled.dec();
+        assertEq("THREAD-CANCELLED", q.get(30s));
+        # the other client gets the login of the only request
+        renew(other);
+        assertEq(("refresh-0",), handler.takeTokens());
+        assertEq("refresh-1", other.getOAuth2Options().oauth2_refresh_token);
+    }
+
+    private renew(object client) {
+        auto h = client.startOAuth2PollRefreshToken();
+        # RestClientIo returns a hash
+        AbstractPollOperation op = h.typeCode() == NT_HASH ? h.poll : h;
+        while (*hash<SocketPollInfo> info = op.continuePoll()) {
+            Socket::poll((info,), 30s);
+        }
+    }
+
+    private static string shellQuote(string str) {
+        return "'" + replace(str, "'", "'\\''") + "'";
+    }
+}
