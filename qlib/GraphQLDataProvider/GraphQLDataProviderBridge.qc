@@ -23,6 +23,23 @@
 */
 
 public namespace GraphQLHandler {
+#! A child provider that is left out of a generated GraphQL schema
+/** @see @ref GraphQLHandler::DataProviderGraphQLSchema::getSkippedChildren()
+
+    @since %GraphQLDataProvider 1.1
+*/
+public hashdecl GraphQLSkippedChildInfo {
+    #! the name of the child provider
+    string name;
+
+    #! the kind of the reason: one of the \c SKIPPED_* constants of
+    #! @ref GraphQLHandler::DataProviderGraphQLSchema "DataProviderGraphQLSchema"
+    string code;
+
+    #! the reason as text
+    string desc;
+}
+
 #! Generates a GraphQL schema and resolvers automatically from a @ref dataproviderintro "DataProvider"
 /** This bridge maps a data provider's record type and capabilities onto a GraphQL schema:
     - the record type's fields become a GraphQL object type (Qore types are mapped to GraphQL
@@ -94,6 +111,20 @@ public class DataProviderGraphQLSchema {
             "nin": "notIn",
             "like": "like",
         };
+
+        #! a child provider was left out because it cannot be opened
+        const SKIPPED_NOT_ACCESSIBLE = "not-accessible";
+
+        #! a child provider was left out because it has no record type
+        const SKIPPED_NO_RECORD_TYPE = "no-record-type";
+
+        #! a child provider was left out because two fields of its record, or of an object in it, have the same GraphQL
+        #! name
+        const SKIPPED_FIELD_NAMES = "field-names";
+
+        #! a child provider was left out because its GraphQL name is also that of another child provider, or of the
+        #! \c search field
+        const SKIPPED_CHILD_NAME = "child-name";
     }
 
     private {
@@ -129,6 +160,8 @@ public class DataProviderGraphQLSchema {
         #! output field resolvers for fields whose GraphQL name differs from the provider field
         #! name, keyed by object type name then GraphQL field name
         hash<auto> output_field_resolvers();
+        #! the child providers that are left out
+        list<hash<GraphQLSkippedChildInfo>> skipped_children = ();
         #! the maximum child-provider traversal depth
         int max_provider_depth = 1;
         #! the generated SDL
@@ -158,9 +191,11 @@ public class DataProviderGraphQLSchema {
         provider's own names.  As for an object with a generated type, a name that no field has is an error, and so are
         two names for one field; an object whose type accepts other fields keeps them as they are given.
 
-        @throw GRAPHQL-SCHEMA-ERROR the provider does not expose a record type, two fields of the record or of an
-        object with a generated type have the same GraphQL name, or \c max_type_depth or \c max_generated_types is not
-        an integer greater than 0
+        A child provider that cannot be mapped is left out; see @ref getSkippedChildren().
+
+        @throw GRAPHQL-SCHEMA-ERROR the provider does not expose a record type, two fields of its record or of an
+        object in it with a generated type have the same GraphQL name, or \c max_type_depth or \c max_generated_types is
+        not an integer greater than 0
     */
     constructor(DataProvider::AbstractDataProvider n_provider, *hash<auto> opts) {
         provider = n_provider;
@@ -201,6 +236,31 @@ public class DataProviderGraphQLSchema {
     #! returns the generated SDL schema
     string getSdl() {
         return sdl;
+    }
+
+    #! returns the child providers that are left out of the schema, in the order of their names in the provider
+    /** A child provider is left out if it cannot be opened, if it has no record type, if two fields of its record or of
+        an object in it have the same GraphQL name, or if its own GraphQL name is not unique: of several child providers
+        whose GraphQL names differ at most in the case of the first letter, all are left out, as each of them would have
+        the same type names.
+
+        @par Example:
+        @code{.py}
+DataProviderGraphQLSchema schema(provider);
+map log(LoggerLevel::WARN, "table %y is not in the GraphQL schema: %s", $1.name, $1.desc),
+    schema.getSkippedChildren();
+        @endcode
+
+        @return the child providers that are left out with their reasons; an empty list if there are none
+
+        @note The names and the texts are for the program that makes the schema: they can name tables and fields that
+        clients are not meant to know, and the text of an error of the provider.  They are neither in the schema nor in
+        a response.
+
+        @since %GraphQLDataProvider 1.1
+    */
+    list<hash<GraphQLSkippedChildInfo>> getSkippedChildren() {
+        return skipped_children;
     }
 
     #! returns the generated resolver map
@@ -292,33 +352,70 @@ public class DataProviderGraphQLSchema {
         hash<auto> child_mut_resolvers();
         list<string> child_mutation_fields();
         if (max_provider_depth >= 1) {
-            foreach string cn in (provider.getChildProviderNames() ?? ()) {
+            list<string> child_names = provider.getChildProviderNames() ?? ();
+            # the child providers by the name used in their type names, in which the first letter is a capital
+            hash<auto> same_names = {};
+            foreach string cn in (child_names) {
+                same_names{capitalize(sanitizeName(cn))}{cn} = True;
+            }
+            foreach string cn in (child_names) {
+                string childField = sanitizeName(cn);
+                list<string> same = keys same_names{capitalize(childField)};
+                if (same.size() > 1) {
+                    skipChild(cn, SKIPPED_CHILD_NAME, sprintf("the child providers %s have the same GraphQL name",
+                        AbstractDataProvider::getErrorNames(same)));
+                    continue;
+                }
+                if (info.supports_read && childField == "search") {
+                    skipChild(cn, SKIPPED_CHILD_NAME, "the GraphQL name \"search\" is that of the field for the "
+                        "records of the provider itself");
+                    continue;
+                }
                 *AbstractDataProvider cp;
+                string error = "the provider gives no child provider with this name";
                 try {
                     cp = provider.getChildProvider(cn);
                 } catch (hash<ExceptionInfo> ex) {
-                    # inaccessible child provider; skip it
+                    error = sprintf("%s: %s", ex.err, ex.desc);
                 }
                 if (!cp) {
+                    skipChild(cn, SKIPPED_NOT_ACCESSIBLE, error);
                     continue;
                 }
                 *hash<string, AbstractDataField> crt;
+                error = "the child provider has no record type";
                 try {
                     crt = cp.getRecordType();
                 } catch (hash<ExceptionInfo> ex) {
-                    # child without a record type; skip it
+                    error = sprintf("%s: %s", ex.err, ex.desc);
                 }
                 if (!crt) {
+                    skipChild(cn, SKIPPED_NO_RECORD_TYPE, error);
                     continue;
                 }
                 hash<DataProviderInfo> cinfo = cp.getInfo();
-                string childField = sanitizeName(cn);
                 string childTypeName = record_type_name + "Child" + capitalize(childField);
                 int record_depth = object_type_depth;
                 int child_depth = getObjectTypeDepth(crt);
                 # the object type of the child's record is level 0 here, and the types of its fields are level 1
                 object_type_depth = child_depth + 1;
-                buildObjectType(childTypeName, crt, 0);
+                # nothing of a child that is left out stays in the schema
+                hash<string, string> type_defs = extra_type_defs;
+                hash<auto> field_resolvers = output_field_resolvers;
+                hash<string, bool> scalars = needed_scalars;
+                try {
+                    buildObjectType(childTypeName, crt, 0);
+                } catch (hash<ExceptionInfo> ex) {
+                    if (ex.err != GRAPHQL_SCHEMA_ERROR) {
+                        rethrow;
+                    }
+                    skipChild(cn, SKIPPED_FIELD_NAMES, ex.desc);
+                    extra_type_defs = type_defs;
+                    output_field_resolvers = field_resolvers;
+                    needed_scalars = scalars;
+                    object_type_depth = record_depth;
+                    continue;
+                }
                 object_type_depth = child_depth;
                 queryFields += sprintf("  %s(limit: Int, offset: Int): [%s!]!", childField, childTypeName);
                 string cnCapture = cn;
@@ -719,6 +816,15 @@ public class DataProviderGraphQLSchema {
         AbstractDataProviderRecordIterator it = p.searchRecords(dpql, {});
         map out += $1, it;
         return out;
+    }
+
+    #! notes a child provider that is left out of the schema
+    private skipChild(string name, string code, string desc) {
+        push skipped_children, <GraphQLSkippedChildInfo>{
+            "name": name,
+            "code": code,
+            "desc": desc,
+        };
     }
 
     #! generates the create/update/delete/upsert mutation fields and resolvers for a child provider

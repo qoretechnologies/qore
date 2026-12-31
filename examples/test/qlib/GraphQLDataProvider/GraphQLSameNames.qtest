@@ -92,7 +92,11 @@ class GraphQLSameNamesTest inherits QUnit::Test {
             foreach string name in (names) {
                 child{name} = new QoreDataField(name, name, AbstractDataProviderTypeMap."*string");
             }
-            checkError(names, new RecordProvider(record, new RecordProvider(child)));
+            # only the child is left out
+            DataProviderGraphQLSchema schema = getSchema(new RecordProvider(record, new RecordProvider(child)));
+            assertNRegex("thing", schema.getSdl());
+            assertEq((("thing", DataProviderGraphQLSchema::SKIPPED_FIELD_NAMES),),
+                (map ($1.name, $1.code), schema.getSkippedChildren()));
         }
     }
 

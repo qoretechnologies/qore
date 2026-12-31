@@ -226,7 +226,11 @@ whose type accepts other fields keeps them as they are given.
   prefixed `<child>Create`/`<child>Update`/`<child>Delete`/`<child>Upsert` mutations gated on the
   *child's* own capability flags. Child `update`/`delete` use the raw DPQL `where` selector (not a
   typed filter) so per-provider operator gating stays unambiguous; each child resolver re-fetches
-  the child provider and builds a fresh spec at call time (the child may be request-scoped).
+  the child provider and builds a fresh spec at call time (the child may be request-scoped). A child that
+  cannot be mapped is left out and listed with its reason by `getSkippedChildren()`: it cannot be opened, has no
+  record type, has two fields with the same GraphQL name, or has itself the GraphQL name of another child (then
+  all of them are left out) or of the `search` field. The list is for the program that makes the schema and is in
+  no response.
 
 **Filtering** uses DPQL (Data Provider Query Language) as the where-condition mechanism, since the
 DataProvider layer consumes DPQL natively. Two forms are offered and combined (AND-ed): a raw `where`
