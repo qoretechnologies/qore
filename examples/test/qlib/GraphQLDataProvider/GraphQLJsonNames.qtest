@@ -1,0 +1,114 @@
+#!/usr/bin/env qore
+# -*- mode: qore; indent-tabs-mode: nil -*-
+
+# Copyright (C) 2026 Qore Technologies, s.r.o.
+#
+# the field names in JSON values that the GraphQL schema of a data provider accepts for objects
+
+%modern
+%enable-all-warnings
+
+%prepend-module-path "${SCRIPT_DIR}/../../../../qlib"
+%requires QUnit
+%requires DataProvider
+%requires GraphQLDataProvider
+
+%exec-class GraphQLJsonNamesTest
+
+#! a provider that stores records with an object in an object, whose fields have names that are no GraphQL names
+class NamesProvider inherits DataProvider::AbstractDataProvider {
+    public {
+        hash<string, AbstractDataField> record = {};
+        list<hash<auto>> data = ();
+    }
+
+    constructor() {
+        HashDataType inner("inner");
+        foreach string name in (("postal-code", "a-b", "a_b", "street")) {
+            inner.addField(new QoreDataField(name, name, AbstractDataProviderTypeMap."*string"));
+        }
+        HashDataType outer("outer");
+        outer.addField(new QoreDataField("inner", "inner", inner));
+        outer.addField(new QoreDataField("list", "list", new ListDataType(inner, True)));
+        record.id = new QoreDataField("id", "id", AbstractDataProviderTypeMap."int");
+        record.outer = new QoreDataField("outer", "outer", outer);
+    }
+
+    string getName() {
+        return "names";
+    }
+
+    private hash<DataProviderInfo> getStaticInfoImpl() {
+        return <DataProviderInfo>{
+            "supports_read": True,
+            "supports_create": True,
+            "has_record": True,
+        };
+    }
+
+    private *hash<string, AbstractDataField> getRecordTypeImpl(*hash<auto> search_options) {
+        return record;
+    }
+
+    private AbstractDataProviderRecordIterator searchRecordsImpl(*hash<auto> where_cond, *hash<auto> search_options) {
+        return new DefaultRecordIterator(data.iterator(), where_cond, search_options, record);
+    }
+
+    private *hash<auto> createRecordImpl(hash<auto> rec, *hash<auto> create_options) {
+        push data, rec;
+        return rec;
+    }
+}
+
+class GraphQLJsonNamesTest inherits QUnit::Test {
+    private {
+        # the inner object is a JSON value with this option
+        const Options = {"max_type_depth": 0};
+    }
+
+    constructor() : Test("GraphQLJsonNames", "1.0") {
+        addTestCase("the provider's names in a JSON value", \providerNamesTest());
+        addTestCase("GraphQL names in a JSON value", \graphqlNamesTest());
+        addTestCase("a JSON value that was read can be written", \readWriteTest());
+        set_return_value(main());
+    }
+
+    private providerNamesTest() {
+        hash<auto> inner = {"postal-code": "1", "street": "s"};
+        assertEq(inner, create(inner));
+        # two names with the same GraphQL name
+        inner = {"a-b": "1", "a_b": "2"};
+        assertEq(inner, create(inner));
+        inner = {"a-b": "1"};
+        assertEq(inner, create(inner));
+        inner = {"a_b": "2"};
+        assertEq(inner, create(inner));
+    }
+
+    private graphqlNamesTest() {
+        assertEq({"postal-code": "1", "street": "s"}, create({"postal_code": "1", "street": "s"}));
+    }
+
+    private readWriteTest() {
+        NamesProvider provider();
+        hash<auto> inner = {"postal-code": "1", "street": "s"};
+        provider.data = ({"id": 1, "outer": {"inner": inner}},);
+        GraphQLExecutor ex = DataProviderGraphQLSchema::createExecutor(provider, Options);
+        hash<auto> r = ex.execute("{ search { outer { inner } } }");
+        assertNothing(r.errors);
+        assertEq(inner, r.data.search[0].outer.inner);
+        assertEq(inner, create(r.data.search[0].outer.inner));
+    }
+
+    # creates a record with the given object and returns the object that the provider was given
+    private auto create(hash<auto> inner) {
+        NamesProvider provider();
+        GraphQLExecutor ex = DataProviderGraphQLSchema::createExecutor(provider, Options);
+        hash<auto> r = ex.execute("mutation ($v: JSON!, $l: JSON!) "
+            "{ create(id: 1, outer: {inner: $v, list: $l}) { id } }", {"v": inner, "l": (inner,)});
+        assertNothing(r.errors);
+        auto rv = provider.data[0].outer;
+        assertEq(rv.inner, rv.list[0]);
+        return rv.inner;
+    }
+}

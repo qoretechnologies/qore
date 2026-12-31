@@ -1085,7 +1085,8 @@ public class DataProviderGraphQLSchema {
     #! schema (so nested object and list-of-object arguments round-trip their sanitized names too)
     /** @param fields the provider field schema (gql names are derived from these via
         @ref sanitizeName()); if @ref NOTHING the input is passed through unchanged
-        @param gqlArgs the coerced GraphQL input hash (keyed by sanitized GraphQL names)
+        @param gqlArgs the coerced GraphQL input hash (keyed by sanitized GraphQL names); an object that is a \c JSON
+        value in the schema can also have the provider's own field names, as in the \c JSON values that are returned
 
         @return a hash keyed by the provider's native field names
     */
@@ -1095,12 +1096,15 @@ public class DataProviderGraphQLSchema {
         }
         hash<auto> out();
         foreach string fname in (keys fields) {
-            string gqlName = DataProviderGraphQLSchema::sanitizeName(fname);
-            if (!gqlArgs.hasKey(gqlName)) {
+            string name = DataProviderGraphQLSchema::sanitizeName(fname);
+            # a JSON value can have the provider's own name, and a GraphQL name can be the name of another field
+            if (gqlArgs.hasKey(fname) || fields.hasKey(name)) {
+                name = fname;
+            }
+            if (!gqlArgs.hasKey(name)) {
                 continue;
             }
-            out{fname} = DataProviderGraphQLSchema::convertInputValue(fields{fname}.getType(),
-                gqlArgs{gqlName});
+            out{fname} = DataProviderGraphQLSchema::convertInputValue(fields{fname}.getType(), gqlArgs{name});
         }
         return out;
     }
