@@ -1121,15 +1121,17 @@ SandboxManager::copy() {
     of its own does, counts against the limit of the sandbox that governs the code calling into the module, for the
     whole life of the pool (code that submits tasks to it later does not change that sandbox).  Code that runs under
     a composition of sandboxes (see @ref Qore::SandboxManager::callGovernedComposed() "callGovernedComposed()") counts
-    its threads against the limit of each of them.  The thread that calls into the sandbox, the threads
-    of the async I/O controller, and the threads that deliver the events of WebSocket clients and event streams to an
-    application (at most 16 for an isolation domain; see the module \c AsyncSocketIo) are not counted.
+    its threads against the limit of each of them, and with nested sandboxes a thread counts against the limit of the
+    sandbox of every enclosing call as well (see @ref sandbox_resources).  The thread that calls into the sandbox, the
+    threads of the async I/O controller, and the threads that deliver the events of WebSocket clients and event streams
+    to an application (at most 16 for an isolation domain; see the module \c AsyncSocketIo) are not counted.
 
     Starting a thread at the limit raises \c THREAD-CREATION-FAILURE in the code that starts it.  A thread stops
     counting when it ends, after its data has been released and before its \c "FINISHED" event is published (see
     @ref Qore::Program::waitForThreads() "Program::waitForThreads()"), and, for a thread that Qore joins later, when it
     has been joined, so that the operating system threads of a sandbox, not only its running ones, stay within the
-    limit.  Lowering the limit does not affect threads already running.
+    limit.  Lowering the limit does not affect threads already running; a limit that is set, raised or lowered holds
+    from the next start on.
 
     @note An ending thread still counts while the destructors of its values run: such a destructor must not wait for
     a task or a thread that needs the slot of its own thread to start

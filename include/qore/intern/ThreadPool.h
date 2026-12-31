@@ -942,7 +942,9 @@ protected:
 
         //! Returns true if \a sm was found to have no free slot
         DLLLOCAL bool isFull(const QoreSandboxManager* sm) const {
-            return std::find(full.begin(), full.end(), sm) != full.end();
+            return std::any_of(full.begin(), full.end(), [sm](const QoreSandboxManager* m) {
+                return QoreSandboxComposition::same(m, sm);
+            });
         }
 
         //! Notes that \a sm has no free slot, before a slot is tried, and registers the pool as waiting for one
@@ -1059,7 +1061,8 @@ protected:
     */
     DLLLOCAL bool acquireWorkerSlotUnlocked(QoreSandboxManager* sm, QoreSandboxManager*& charged) {
         charged = nullptr;
-        if (reserved_sbx && sm == reserved_sbx) {
+        // the managers are compared by their members: with enclosing sandboxes, each task has a composition of its own
+        if (reserved_sbx && QoreSandboxComposition::same(sm, reserved_sbx)) {
             // the slot that submit() took, of this submitter's sandbox: it starts a worker only for a task of that
             // sandbox (qore#9437)
             charged = reserved_sbx;
@@ -1110,7 +1113,7 @@ protected:
             return;
         }
         for (ThreadTask* t : q) {
-            if (t->sandboxManager() == reserved_sbx) {
+            if (QoreSandboxComposition::same(t->sandboxManager(), reserved_sbx)) {
                 return;
             }
         }

@@ -1453,8 +1453,10 @@ DLLEXPORT bool qore_sandbox_allows_raw_datasources(QoreSandboxManagerHelper::Pur
     Keep the numbers with what was counted, and give it back for exactly these; do not call the function again for that:
     a destructor can run on another thread or in host code, for which the list is another one or empty.
 
-    The sandboxes are those that QoreSandboxManagerHelper gives for QoreSandboxManagerHelper::All.  There is no list for
-    a check of a policy, as library code can add a sandbox to the policy for one call.
+    The sandboxes are those that QoreSandboxManagerHelper gives for QoreSandboxManagerHelper::All, and those of the
+    calls that the code is in: a sandbox that calls a Program with a sandbox of its own is in the list as well, as it is
+    for the limit on threads.  There is no list for a check of a policy, as library code can add a sandbox to the policy
+    for one call.
 
     A copy of a SandboxManager object is another sandbox, with a number of its own.  A Program that sandboxed code has
     created keeps the sandbox of that code, so its code has the same numbers wherever it runs.  Whether code is
