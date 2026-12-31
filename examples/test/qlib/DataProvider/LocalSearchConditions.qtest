@@ -1,0 +1,323 @@
+#!/usr/bin/env qore
+# -*- mode: qore; indent-tabs-mode: nil -*-
+# Copyright (C) 2026 Qore Technologies, s.r.o.
+
+# Compares searches, updates and deletes with the same condition for the providers whose searches compare values in
+# memory with the operators, while their updates and deletes use DataProviderCondition
+
+%modern
+
+%prepend-module-path "${SCRIPT_DIR}/../../../../qlib"
+%requires Util
+%requires QUnit
+%requires DataProvider
+%requires Logger
+%requires Mime
+%requires HttpServerUtil
+%requires HttpServer
+%requires RestClientIo
+%requires JotformRestClient
+%requires JotformDataProvider
+%requires SharePointDataProvider
+%requires SmartSheetDataProvider
+
+%try-module json
+%define NoJson
+%endtry
+
+%exec-class LocalSearchConditionsTest
+
+#! Answers the requests of the three providers with one record each
+class StandInHandler inherits AbstractHttpRequestHandler {
+    public {
+        #! The columns of the SharePoint item
+        hash<auto> item = {};
+
+        #! The cells of the Smartsheet row, by column ID
+        hash<auto> cells = {};
+
+        #! Fields of the Smartsheet row that are not cells
+        hash<auto> row = {};
+
+        #! Fields of the Jotform submission
+        hash<auto> submission = {};
+    }
+
+    hash<HttpResponseInfo> handleRequest(hash<auto> cx, hash<auto> hdr, *data body) {
+%ifdef NoJson
+        return <HttpResponseInfo>{"code": 500, "body": "no json"};
+%else
+        string path = hdr.path;
+        path =~ s/\?.*$//;
+        *hash<auto> rv;
+        if (hdr.method != "GET") {
+            rv = {"message": "SUCCESS", "resultCode": 0, "responseCode": 200, "content": {"submissionID": "sub1"}};
+        } else if (path =~ /\/columns$/) {
+            rv = {
+                "value": (
+                    {"name": "Title", "displayName": "Title", "text": {}},
+                    {"name": "Person", "displayName": "Person", "personOrGroup": {}},
+                    {"name": "Count", "displayName": "Count", "number": {}},
+                    {"name": "DueDate", "displayName": "Due Date", "dateTime": {}},
+                ),
+            };
+        } else if (path =~ /\/items$/) {
+            rv = {
+                "value": ({
+                    "id": "1",
+                    "createdDateTime": "2026-01-10T08:00:00Z",
+                    "lastModifiedDateTime": "2026-01-11T08:00:00Z",
+                    "webUrl": "https://example.com/items/1",
+                    "fields": item,
+                },),
+            };
+        } else if (path =~ /\/sheets\/1$/) {
+            rv = {
+                "id": 1,
+                "name": "Tasks",
+                "totalRowCount": 1,
+                "rows": ({
+                    "id": 101,
+                    "rowNumber": 1,
+                    "cells": map ("columnId": $1.key.toInt(), "value": $1.value), cells.pairIterator(),
+                } + row,),
+            };
+        } else if (path =~ /submission\/sub1$/) {
+            rv = {
+                "responseCode": 200,
+                "message": "success",
+                "content": {"id": "sub1", "form_id": "form1", "status": "ACTIVE", "answers": {}} + submission,
+            };
+        }
+        if (!rv) {
+            return <HttpResponseInfo>{"code": 404, "body": "not found: " + path};
+        }
+        return <HttpResponseInfo>{
+            "code": 200,
+            "hdr": {"Content-Type": MimeTypeJson},
+            "body": make_json(rv),
+        };
+%endif
+    }
+}
+
+public class LocalSearchConditionsTest inherits QUnit::Test {
+    private {
+        HttpServer server;
+        StandInHandler handler;
+        string url;
+    }
+
+    constructor() : Test("LocalSearchConditions", "1.0", \ARGV) {
+        addTestCase("SharePoint: number and date columns", \sharePointTest());
+        addTestCase("SharePoint: a text column that accepts numbers", \sharePointTextTest());
+        addTestCase("Smartsheet: number and date fields", \smartSheetTest());
+        addTestCase("Smartsheet: a text column that accepts numbers", \smartSheetTextTest());
+        addTestCase("Smartsheet: a template reference to a number", \smartSheetReferenceTest());
+        addTestCase("Jotform: text fields and answers", \jotformTest());
+        addTestCase("Jotform: a number in an answer", \jotformNumberTest());
+        set_return_value(main());
+    }
+
+    globalSetUp() {
+%ifndef NoJson
+        handler = new StandInHandler();
+        server = new HttpServer(<HttpServerOptionInfo>{
+            "logger": new Logger("test", LoggerLevel::getLevelError()),
+        });
+        server.setHandler("standin", "", NOTHING, handler);
+        server.setDefaultHandler("standin", handler);
+        int port = server.addListener(<HttpListenerOptionInfo>{"service": 0, "node": "127.0.0.1"}).port;
+        url = sprintf("http://127.0.0.1:%d", port);
+%endif
+    }
+
+    globalTearDown() {
+        if (server) {
+            server.stop();
+            delete server;
+        }
+    }
+
+    #! Returns the number of records that a search finds, an update changes and a delete removes, as "1/1/1"
+    private string getCounts(AbstractDataProvider p, hash<auto> set, hash<auto> cond) {
+        int found = (map $1, p.searchRecords(cond)).size();
+        return sprintf("%d/%d/%d", found, p.updateRecords(set, cond), p.deleteRecords(cond));
+    }
+
+    #! Compares all results at once, so that an error shows each of them
+    /** @param rows the rows with a label, the condition and the numbers expected for a search, an update and a delete
+        @param run returns the numbers for a row
+    */
+    private checkRows(list<hash<auto>> rows, code run) {
+        list<string> expected = map $1.label + ": " + $1.counts, rows;
+        list<string> result = map $1.label + ": " + run($1), rows;
+        assertEq(expected, result);
+    }
+
+    #! Where the numbers differ, the search compares the text of the record, and the update reads it as the field's type
+    sharePointTest() {
+%ifdef NoJson
+        testSkip("no json module");
+%endif
+        SharePointRecordTableDataProvider p = getSharePoint();
+        # an operator is compared in memory
+        checkRows((
+            {"label": "0.30 == 0.3", "v": "0.30", "c": dp_op_eq("0.3"), "counts": "0/1/1"},
+            {"label": "0.30 != 0.3", "v": "0.30", "c": dp_op_ne("0.3"), "counts": "1/0/0"},
+            {"label": "0.30 in 0.3", "v": "0.30", "c": dp_op_in("0.3", "7"), "counts": "0/1/1"},
+            {"label": "10 < 9", "v": "10", "c": dp_op_lt("9"), "counts": "1/0/0"},
+            {"label": "10 > 9", "v": "10", "c": dp_op_gt("9"), "counts": "0/1/1"},
+            {"label": "10 between 9 and 11", "v": "10", "c": dp_op_between("9", "11"), "counts": "0/1/1"},
+            {"label": "10 == 10", "v": "10", "c": dp_op_eq("10"), "counts": "1/1/1"},
+            {"label": "10 == 9", "v": "10", "c": dp_op_eq("9"), "counts": "0/0/0"},
+        ), string sub (hash<auto> i) {
+            handler.item = {"Count": i.v};
+            return getCounts(p, {"Title": "x"}, {"Count": i.c});
+        });
+        const string Due = "2026-01-15T10:00:00Z";
+        checkRows((
+            {"label": "a date", "c": 2026-01-15T10:00:00Z, "counts": "0/1/1"},
+            {"label": "== the same text", "c": dp_op_eq(Due), "counts": "1/1/1"},
+            {"label": "== the same time as other text", "c": dp_op_eq("2026-01-15T11:00:00+01:00"),
+                "counts": "0/1/1"},
+            {"label": "== another date", "c": dp_op_eq(2026-01-16T10:00:00Z), "counts": "0/0/0"},
+        ), string sub (hash<auto> i) {
+            handler.item = {"DueDate": Due};
+            return getCounts(p, {"Title": "x"}, {"DueDate": i.c});
+        });
+    }
+
+    sharePointTextTest() {
+%ifdef NoJson
+        testSkip("no json module");
+%endif
+        SharePointRecordTableDataProvider p = getSharePoint();
+        checkRows((
+            {"label": "7.0 == 7", "v": "7.0", "c": dp_op_eq(7), "counts": "1/1/1"},
+            {"label": "10 < 9", "v": "10", "c": dp_op_lt(9), "counts": "0/0/0"},
+            {"label": "text 7.0 == text 7", "v": "7.0", "c": dp_op_eq("7"), "counts": "0/0/0"},
+        ), string sub (hash<auto> i) {
+            handler.item = {"Person": i.v};
+            return getCounts(p, {"Title": "x"}, {"Person": i.c});
+        });
+    }
+
+    #! A search has no operators; the value of the condition is converted to the type of the field
+    smartSheetTest() {
+%ifdef NoJson
+        testSkip("no json module");
+%endif
+        SmartSheetSheetDataProvider p = getSmartSheet();
+        checkRows((
+            {"label": "parentId 10.0, 10", "row": {"parentId": "10.0"}, "c": {"parentId": "10"}, "counts": "0/1/1"},
+            {"label": "parentId 10, 10.0", "row": {"parentId": "10"}, "c": {"parentId": "10.0"}, "counts": "1/1/1"},
+            {"label": "parentId 10, 9", "row": {"parentId": "10"}, "c": {"parentId": "9"}, "counts": "0/0/0"},
+            {"label": "a date as text", "row": {}, "c": {"Due": "2026-01-15"}, "counts": "0/1/1"},
+            {"label": "a date", "row": {}, "c": {"Due": 2026-01-15}, "counts": "0/1/1"},
+        ), string sub (hash<auto> i) {
+            handler.row = i.row;
+            handler.cells = {"1001": "Alpha", "1003": "2026-01-15"};
+            return getCounts(p, {"Title": "x"}, i.c);
+        });
+    }
+
+    smartSheetTextTest() {
+%ifdef NoJson
+        testSkip("no json module");
+%endif
+        SmartSheetSheetDataProvider p = getSmartSheet();
+        handler.row = {};
+        checkRows((
+            {"label": "5, text 5.0", "v": 5, "c": "5.0", "counts": "0/1/1"},
+            {"label": "5, 5", "v": 5, "c": 5, "counts": "1/1/1"},
+            {"label": "text 5.0, 5", "v": "5.0", "c": 5, "counts": "0/0/0"},
+            {"label": "text 5.0, text 5", "v": "5.0", "c": "5", "counts": "0/0/0"},
+        ), string sub (hash<auto> i) {
+            handler.cells = {"1001": i.v};
+            return getCounts(p, {"Title": "x"}, {"Title": i.c});
+        });
+    }
+
+    #! Shows a difference that is known and not wanted: a search does not resolve a template reference
+    /** An update and a delete resolve it, and a number that it gives is compared with text as a number.  The number
+        written in the condition is converted to the text "5" for this column, and finds nothing in the text "5.0".
+    */
+    smartSheetReferenceTest() {
+%ifdef NoJson
+        testSkip("no json module");
+%endif
+        SmartSheetSheetDataProvider p = getSmartSheet();
+        handler.row = {};
+        AbstractDataProvider::clearTemplateCallbacks();
+        AbstractDataProvider::setTemplateCallbacks(auto sub (string ctx, string val, *hash<auto> tc) {
+            return 5;
+        });
+        on_exit AbstractDataProvider::clearTemplateCallbacks();
+        hash<DataProviderTemplateReference> ref = <DataProviderTemplateReference>{
+            "tmpl_context": "static", "tmpl_value": "v", "raw": "$static:v",
+        };
+        checkRows((
+            {"label": "text 5, reference to 5", "v": "5", "counts": "0/1/1"},
+            {"label": "text 5.0, reference to 5", "v": "5.0", "counts": "0/1/1"},
+        ), string sub (hash<auto> i) {
+            handler.cells = {"1001": i.v};
+            return getCounts(p, {"Title": "x"}, {"Title": ref});
+        });
+    }
+
+    #! A submission has no number or date field: text is compared as text by a search, an update and a delete
+    jotformTest() {
+%ifdef NoJson
+        testSkip("no json module");
+%endif
+        JotformSubmissionDataProvider p = getJotform();
+        checkRows((
+            {"label": "0.30 == 0.3", "v": "0.30", "c": dp_op_eq("0.3"), "counts": "0/0/0"},
+            {"label": "0.30 != 0.3", "v": "0.30", "c": dp_op_ne("0.3"), "counts": "1/1/1"},
+            {"label": "10 < 9", "v": "10", "c": dp_op_lt("9"), "counts": "1/1/1"},
+            {"label": "10 == 10", "v": "10", "c": dp_op_eq("10"), "counts": "1/1/1"},
+        ), string sub (hash<auto> i) {
+            handler.submission = {"notes": i.v};
+            return getCounts(p, {"status": "NEW"}, {"notes": i.c});
+        });
+        handler.submission = {"answers": {"1": {"answer": "0.30"}}};
+        assertEq("0/0/0", getCounts(p, {"status": "NEW"}, {"answers": {"1": {"answer": "0.3"}}}));
+        assertEq("1/1/1", getCounts(p, {"status": "NEW"}, {"answers": {"1": {"answer": "0.30"}}}));
+    }
+
+    jotformNumberTest() {
+%ifdef NoJson
+        testSkip("no json module");
+%endif
+        JotformSubmissionDataProvider p = getJotform();
+        handler.submission = {"answers": {"1": {"answer": 42}}};
+        checkRows((
+            {"label": "42, text 42", "c": "42", "counts": "1/1/1"},
+            {"label": "42, text 42.0", "c": "42.0", "counts": "1/1/1"},
+        ), string sub (hash<auto> i) {
+            return getCounts(p, {"status": "NEW"}, {"answers": {"1": {"answer": i.c}}});
+        });
+    }
+
+    private SharePointRecordTableDataProvider getSharePoint() {
+        RestClientIo rest({"url": url, "data": "json", "validator": NOTHING});
+        return new SharePointRecordTableDataProvider(rest, "Tasks", "root", "list1");
+    }
+
+    private SmartSheetSheetDataProvider getSmartSheet() {
+        RestClientIo rest({"url": url + "/2.0", "data": "json", "validator": NOTHING});
+        return new SmartSheetSheetDataProvider(rest, {
+            "id": 1,
+            "name": "Tasks",
+            "columns": (
+                {"id": 1001, "title": "Title", "type": "TEXT_NUMBER", "primary": True},
+                {"id": 1003, "title": "Due", "type": "DATE"},
+            ),
+        });
+    }
+
+    private JotformSubmissionDataProvider getJotform() {
+        return new JotformSubmissionDataProvider(new JotformRestClientIo({"url": url, "apikey": "test"}), "sub1");
+    }
+}
