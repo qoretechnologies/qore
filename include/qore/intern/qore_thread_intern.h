@@ -3449,6 +3449,12 @@ public:
     bool origin_sandboxed = false;
     //! the ID of the sandboxed Program of that code, or 0 if it is not known
     qore_program_id_t origin_pgm_id = 0;
+    //! The owner of the asynchronous operation or timer that the context was captured for, or an empty string
+    /** Set by capture_async_io_sandbox_context() only, and only in a context with a sandbox.  The references that are
+        released in this context count for the owner (see QoreCallDispatchTypes::AsyncWorkItem::release_counted).  Not
+        copied with the governing properties: other work that runs in a copy isn't work of the operation
+    */
+    std::string async_owner;
     //! The functional-domain restrictions of the code that captured the context (qore_get_calling_code_restrictions())
     /** Work that the context continues on another thread (a step of a poll operation on a worker of the async I/O
         controller, a task of a pool that applies a QoreSandboxCapture) runs for that code: the restrictions replace

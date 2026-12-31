@@ -20887,7 +20887,8 @@ QoreSandboxContext::QoreSandboxContext(bool capture_budgets) {
 }
 
 QoreSandboxContext::QoreSandboxContext(const QoreSandboxContext* src, ModuleCleanupWork kind)
-        : module_cleanup_delegate(true), module_cleanup_work(true),
+        // the context of the same operation; copied first, as it can throw std::bad_alloc
+        : async_owner(src ? src->async_owner : std::string()), module_cleanup_delegate(true), module_cleanup_work(true),
         module_cleanup_canceled(kind == ModuleCleanupWork::Canceled) {
     copyGoverning(src);
 }

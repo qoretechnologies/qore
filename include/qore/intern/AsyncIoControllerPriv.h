@@ -636,8 +636,11 @@ DLLLOCAL inline QoreParseOptions async_io_lent_to_restrictions(
 //! and the thread does not run the module cleanup or work that the cleanup handed over
 /** A nested capture keeps a context that is applied, so work submitted by a step of another operation inherits that
     operation's sandbox.
+
+    @param owner the owner of the operation or timer that the context is captured for, or nullptr (see
+    QoreSandboxContext::async_owner)
 */
-DLLLOCAL AsyncIoSandboxContext capture_async_io_sandbox_context();
+DLLLOCAL AsyncIoSandboxContext capture_async_io_sandbox_context(const char* owner = nullptr);
 
 //! The operations that the calling code may cancel or flush by key or owner (qore#7010)
 /** Code that is sandboxed acts only on the operations of the application it runs for (see
@@ -725,6 +728,12 @@ struct QoreCallDispatchTypes {
         int64_t timer_id = 0;
         AsyncIoDeferredRelease* release = nullptr; //!< For DT_RELEASE: owned references to release (or nullptr)
         AsyncIoNativeTask* native_task = nullptr; //!< For DT_NATIVE_TASK: owned task (or nullptr)
+        //! For DT_RELEASE: true if the item counts in the callbacks of the owner of the work that it releases
+        /** Only in the governed lane, where flushHostCallbacks() waits for the work of the given owners alone (see
+            getReleaseOwner()).  The item has no @ref owner: a mark of the owner must not drop a release, and
+            waitForOwnerIdle() does not wait for it
+        */
+        bool release_counted = false;
         bool sent = false;                   //!< For DT_STREAM_SEND_RESULT_NOTIFY: the transmission result
         //! The sandbox context of the poll operation's submitter, applied while the item runs; see
         //! AsyncIoSandboxContext
@@ -861,11 +870,17 @@ public:
     //! that was dropped, with m held; the caller wakes the threads that wait for it (@ref idle_cond)
     DLLLOCAL void decOwnerCallbackLocked(const std::string& owner);
 
+    //! Returns the owner of the work of a sandbox whose references a DT_RELEASE item releases, or nullptr
+    DLLLOCAL static const std::string* getReleaseOwner(const AsyncWorkItem& item);
+
     //! Counts an item to be queued for its owner, if it has one, with m held
-    DLLLOCAL void countOwnerItemLocked(const AsyncWorkItem& item);
+    /** A release counts in the callbacks of the owner only (AsyncWorkItem::release_counted); one that cannot be counted
+        for lack of memory is queued without the count, as it must not be lost
+    */
+    DLLLOCAL void countOwnerItemLocked(AsyncWorkItem& item);
 
     //! Takes an item that no worker will process out of the counts of its owner, if it has one, with m held
-    DLLLOCAL void uncountOwnerItemLocked(const AsyncWorkItem& item);
+    DLLLOCAL void uncountOwnerItemLocked(AsyncWorkItem& item);
 
     //! Upper bound for automatic worker sizing; explicit setMaxCallbackWorkers() values may be higher
     static constexpr int DEFAULT_WORKER_CAP = 512;
@@ -1042,7 +1057,8 @@ private:
     struct OwnerCount {
         //! All items; a worker takes the item that it processes out of this count before it releases its references
         int items = 0;
-        //! The callbacks (not continuePoll() calls), until their references have been released
+        //! The callbacks (not continuePoll() calls), until their references have been released, and the releases of the
+        //! references of its operations and timers in the governed lane (AsyncWorkItem::release_counted)
         int callbacks = 0;
     };
     typedef std::unordered_map<std::string, OwnerCount> owner_count_map_t;

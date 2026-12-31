@@ -3358,8 +3358,12 @@ static thread_local std::function<void()> dbg_release_hook;
 
 #endif
 
-AsyncIoSandboxContext capture_async_io_sandbox_context() {
+AsyncIoSandboxContext capture_async_io_sandbox_context(const char* owner) {
     std::shared_ptr<QoreSandboxContext> ctx = std::make_shared<QoreSandboxContext>();
+    // only the governed lane needs it
+    if (owner && ctx->manager) {
+        ctx->async_owner = owner;
+    }
     // the exceptions of the operation's C++ steps on the async I/O thread are raised for a sandboxed submitter
     // (qore#7232)
     // (also an operation that such a step submits on the I/O thread, which inherits the step's origin)
@@ -4638,8 +4642,27 @@ void QoreCallDispatchLane::decOwnerCallbackLocked(const std::string& owner) {
     }
 }
 
-void QoreCallDispatchLane::countOwnerItemLocked(const AsyncWorkItem& item) {
+const std::string* QoreCallDispatchLane::getReleaseOwner(const AsyncWorkItem& item) {
+    if (item.type != DT_RELEASE) {
+        return nullptr;
+    }
+    // an item that was turned into a release has the context of its operation (see enqueue())
+    const QoreSandboxContext* ctx = item.release ? item.release->sandbox_ctx.get() : item.sandbox_ctx.get();
+    return ctx && ctx->manager && !ctx->async_owner.empty() ? &ctx->async_owner : nullptr;
+}
+
+void QoreCallDispatchLane::countOwnerItemLocked(AsyncWorkItem& item) {
     if (item.owner.empty()) {
+        assert(!item.release_counted);
+        const std::string* release_owner = getReleaseOwner(item);
+        if (release_owner) {
+            try {
+                ++active_per_owner[*release_owner].callbacks;
+                item.release_counted = true;
+            } catch (const std::bad_alloc&) {
+                // the references are released without the count
+            }
+        }
         return;
     }
     OwnerCount& count = active_per_owner[item.owner];
@@ -4649,7 +4672,11 @@ void QoreCallDispatchLane::countOwnerItemLocked(const AsyncWorkItem& item) {
     }
 }
 
-void QoreCallDispatchLane::uncountOwnerItemLocked(const AsyncWorkItem& item) {
+void QoreCallDispatchLane::uncountOwnerItemLocked(AsyncWorkItem& item) {
+    if (item.release_counted) {
+        item.release_counted = false;
+        decOwnerCallbackLocked(*getReleaseOwner(item));
+    }
     if (item.owner.empty()) {
         return;
     }
@@ -5437,6 +5464,15 @@ void QoreCallDispatchLane::workerLoop(ExceptionSink* xsink) {
                         owner_entry = &*it;
                         counted_callback_owner = &owner_entry->first;
                         counted_callback_item = true;
+                    }
+                } else if (async_item.release_counted) {
+                    // the release of references of the owner's work, which counts as a callback only
+                    auto it = active_per_owner.find(*getReleaseOwner(async_item));
+                    assert(it != active_per_owner.end() && it->second.callbacks > 0);
+                    if (it != active_per_owner.end()) {
+                        owner_entry = &*it;
+                        counted_callback_owner = &owner_entry->first;
+                        counted_callback_item = false;
                     }
                 }
                 // the callbacks of an application, which waitForAppIdle() waits for (qore#6750); an item that cannot
@@ -7075,7 +7111,9 @@ QoreObject* AsyncIoControllerPriv::submit(QoreObject* self, QoreHashNode* info, 
 
     // the sandbox of the code that submits the operation governs its steps on callback workers (see
     // AsyncIoSandboxContext)
-    AsyncIoSandboxContext sandbox_ctx = capture_async_io_sandbox_context();
+    // a short name is held in the value itself (issue #7038)
+    const QoreStringDataHelper owner_name(info->getKeyValue("owner"));
+    AsyncIoSandboxContext sandbox_ctx = capture_async_io_sandbox_context(owner_name.c_str());
     // and the view of that code, which receives the exceptions of the operation (see AsyncIoReceiverView): it is
     // submitted only with it (fails closed)
     AsyncIoReceiverView receiver_view;
@@ -10899,7 +10937,7 @@ int64_t AsyncIoControllerPriv::addTimerIntern(int64_t deadline_us, bool monotoni
     int64_t id = next_ctrl_timer_id.fetch_add(1);
 
     // captured outside the lock: capturing resolves the sandbox through the thread's Program context
-    AsyncIoSandboxContext sandbox_ctx = capture_async_io_sandbox_context();
+    AsyncIoSandboxContext sandbox_ctx = capture_async_io_sandbox_context(owner.c_str());
     // the place of the timer among those of its sandbox: that of the timer whose callback adds it, or a new one, which
     // the limit of the sandbox can refuse; the former goes back if the timer is not added
     struct TimerSlotHolder {

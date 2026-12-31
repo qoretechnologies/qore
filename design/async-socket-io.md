@@ -2347,7 +2347,12 @@ What covers the work of the whole controller covers both lanes:
   callback of a sandbox that has nothing to do with the server can take any time.  Called by governed code it is a
   general flush.  The callbacks of an owner are counted in its entry of `active_per_owner` (`OwnerCount::callbacks`)
   from the time that they are queued until their references have been released, so one that runs for no application
-  (the code of a thread that a module started) is waited for too, and a worker allocates nothing to count it.
+  (the code of a thread that a module started) is waited for too, and a worker allocates nothing to count it.  A
+  release in the governed lane counts there as well (`AsyncWorkItem::release_counted`), as the destructors that it runs
+  can use the server: its owner is that of the operation or timer whose references it releases, which the context
+  captured at the submission holds (`QoreSandboxContext::async_owner`).  It has no owner of its own: a mark of the
+  owner does not drop it, and `flushCallbacksByOwner()` does not wait for it.  One that is parked for a Program that
+  ends is not counted: the thread that ends the Program releases it.
   `asyncio_flush_host_callbacks.qtest` checks it.
 - **Program marks:** `markProgramShuttingDown()` marks and drains both lanes in one critical section; all memory is
   reserved before the first change, so a failure to allocate leaves both queues and marks as they were.

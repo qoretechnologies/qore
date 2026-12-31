@@ -801,7 +801,8 @@ static bool AsyncIoController::onTaskWorker() [flags=RET_VALUE_ONLY] {
 /** As @ref flushCallbacks(), except that of the callbacks of sandboxed code, which run on workers of their own (see
     @ref setMaxCallbackWorkers()), only those of operations and timers with one of the given owners are waited for.  A
     server or another object of the host that ends waits with this method for the callbacks that can use it, and not for
-    a callback of a sandbox that has nothing to do with it and can take any time.
+    a callback of a sandbox that has nothing to do with it and can take any time.  The destructors that run when the
+    controller releases the references of such operations and timers are waited for as well.
 
     Called by code that is sandboxed, or that acts for sandboxed code, it is the same as @ref flushCallbacks().
 
