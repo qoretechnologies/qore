@@ -797,6 +797,17 @@ class EdifactOrdersReadTest inherits QUnit::Test {
             assertTrue(req_lim <= 51, sprintf("stream read limit %d exceeded remaining + 1 (51)", req_lim));
         }
 
+        # Large-budget recording stream verifies MaxChunkSize (65536) ceiling even when chunk_size is huge
+        RecordingChunkInputStream big_stream(binary(edi));
+        EdifactOrdersReader big_reader({"chunk_size": 10000000});
+        assertEq(1, big_reader.readStream(big_stream).size());
+        assertTrue(big_stream.read_limits.size() >= 1);
+        foreach int req_lim in (big_stream.read_limits) {
+            assertTrue(req_lim <= EdifactEnvelopeValidator::MaxChunkSize,
+                sprintf("stream read limit %d exceeded MaxChunkSize (%d)", req_lim,
+                    EdifactEnvelopeValidator::MaxChunkSize));
+        }
+
         # Hard caps cannot be raised
         assertThrows("EDIFACT-LIMIT-ERROR", "hard cap", sub () {
             new EdifactOrdersReader({"limits": {"max_input_bytes": HardMaxInputBytes + 1}});

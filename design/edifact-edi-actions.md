@@ -17,13 +17,15 @@ scanner and DataProvider framework. Version 1 implements a single pinned profile
 - **Existing generic example:** `examples/edifact-orders.qr` uses the low-level segment iterator and accepts
   generic UN/EDIFACT `ORDERS` without EANCOM association codes; it remains unchanged.
 
-## Implemented Actions (Commit 1)
+## Implemented Actions
 
-- `Edifact/read-orders` (`DPAT_FIND`, `path` via `FileLocationHandler`)
-- `Edifact/read-orders-data` (`DPAT_FIND`, inline `data` or `stream`)
-
-Both actions wrap `EdifactOrdersReader` and `EdifactEnvelopeValidator`, validating the entire interchange
-before yielding the first `EdiOrder` record.
+- **Commit 1 (`ORDERS`):** `Edifact/read-orders` (`DPAT_FIND`, `path` via `FileLocationHandler`) and
+  `Edifact/read-orders-data` (`DPAT_FIND`, inline `data` or `stream`), backed by `EdifactOrdersReader` and
+  `EdifactEnvelopeValidator`.
+- **Commit 2 (`ORDRSP`):** `Edifact/write-order-response` (`DPAT_CREATE`, `path`) and
+  `Edifact/write-order-response-data` (`DPAT_CREATE`, `mutates_state: False`, `DPAD_CREATE_OUTPUT`,
+  `GeneratedDataOutputDataType`), backed by `EdifactOrderResponseWriter`. Validates and stages all responses
+  in memory before writing or returning bytes (`max_output_bytes` enforced on both sinks; 0 bytes on failure).
 
 ## GS1 EANCOM 2002 S3 (`D.01B`) Field Mapping Table
 

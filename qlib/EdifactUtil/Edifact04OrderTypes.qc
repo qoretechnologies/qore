@@ -296,7 +296,7 @@ public namespace EdifactUtil {
             };
         }
 
-        constructor() : HashDataType("EdiInterchangeMeta") {
+        constructor(*Type base_type) : HashDataType(base_type ?? AutoHashType, "EdiInterchangeMeta") {
             addQoreFields(Fields);
         }
     }

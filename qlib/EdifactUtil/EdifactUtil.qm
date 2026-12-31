@@ -45,6 +45,7 @@ module EdifactUtil {
         DataProvider::registerFactory(new EdifactWriteDataProviderFactory());
         DataProvider::registerFactory(new EdifactSchemaDataProviderFactory());
         DataProvider::registerFactory(new EdifactOrdersReadDataProviderFactory());
+        DataProvider::registerFactory(new EdifactOrderResponseWriteDataProviderFactory());
 
         # register the data provider application
         DataProviderActionCatalog::registerApp(<DataProviderAppInfo>{
@@ -197,6 +198,51 @@ module EdifactUtil {
                 }
             ),
         };
+        push actions, <DataProviderActionInfo>{
+            "app": EdifactUtil::AppName,
+            "path": "/",
+            "action": "write-order-response",
+            "subtype": "edifactordrspwrite",
+            "display_name": "Write EDIFACT order response file",
+            "short_desc": "Write GS1 EANCOM 2002 S3 (D.01B, EAN009) ORDRSP order responses to a file location",
+            "desc": "Validate and stage GS1 EANCOM 2002 S3 (`ORDRSP:D:01B:UN:EAN009`) order response records and "
+                "write the interchange to a file path or FileLocationHandler URI in `finishCreate()`. An invalid "
+                "record or size-limit breach writes zero bytes.",
+            "action_code": DPAT_CREATE,
+            "cls": "EdifactUtil::EdifactOrderResponseWriteDataProvider",
+            "options": DataProviderActionCatalog::getActionOptionFromFields(
+                EdifactOrderResponseWriteDataProvider::ConstructorOptions{"path",}, {
+                    "preselected": True,
+                    "required": True,
+                    "loc": "constructor",
+                }
+            ) + DataProviderActionCatalog::getActionOptionFromFields(
+                EdifactOrderResponseWriteDataProvider::ConstructorOptions - ("path", "stream"), {
+                    "loc": "constructor",
+                }
+            ),
+        };
+        push actions, <DataProviderActionInfo>{
+            "app": EdifactUtil::AppName,
+            "path": "/",
+            "action": "write-order-response-data",
+            "subtype": "edifactordrspwrite",
+            "display_name": "Create EDIFACT order response data",
+            "short_desc": "Generate GS1 EANCOM 2002 S3 (D.01B, EAN009) ORDRSP order response bytes in memory",
+            "desc": "Validate and stage GS1 EANCOM 2002 S3 (`ORDRSP:D:01B:UN:EAN009`) order response records and "
+                "return the generated interchange bytes and record count as `GeneratedDataInfo` without writing a "
+                "file. An invalid record or size-limit breach fails before returning data.",
+            "action_code": DPAT_CREATE,
+            "mutates_state": False,
+            "output_data_type": DPAD_CREATE_OUTPUT,
+            "output_type": GeneratedDataOutputDataType,
+            "cls": "EdifactUtil::EdifactOrderResponseWriteDataProvider",
+            "options": DataProviderActionCatalog::getActionOptionFromFields(
+                EdifactOrderResponseWriteDataProvider::ConstructorOptions - ("path", "stream"), {
+                    "loc": "constructor",
+                }
+            ),
+        };
         DataProviderActionCatalog::registerActions(actions);
     };
 }
@@ -284,14 +330,18 @@ module EdifactUtil {
     - @ref EdifactUtil::EdifactReadDataProvider "EdifactReadDataProvider": Data provider for reading
     - @ref EdifactUtil::EdifactOrdersReadDataProvider "EdifactOrdersReadDataProvider": Ready data provider for
       reading GS1 EANCOM 2002 S3 (\c ORDERS:D:01B:UN:EAN010) purchase orders as transport-neutral @ref EdiOrder records
+    - @ref EdifactUtil::EdifactOrderResponseWriteDataProvider "EdifactOrderResponseWriteDataProvider": Ready data
+      provider for writing GS1 EANCOM 2002 S3 (\c ORDRSP:D:01B:UN:EAN009) order responses to a file or in-memory bytes
     - @ref EdifactUtil::EdifactWriteDataProvider "EdifactWriteDataProvider": Data provider for writing
     - @ref EdifactUtil::EdifactSchemaDataProvider "EdifactSchemaDataProvider": Data provider for loading schemas
 
-    <b>Ready EDI Business Readers</b>
+    <b>Ready EDI Business Readers and Writers</b>
     - @ref EdifactUtil::EdifactEnvelopeValidator "EdifactEnvelopeValidator": Streaming scanner, limit enforcer, and
       envelope validator for profile \c eancom-2002-s3-d01b
     - @ref EdifactUtil::EdifactOrdersReader "EdifactOrdersReader": Whole-interchange GS1 EANCOM 2002 S3 \c ORDERS
       reader returning @ref EdiOrder records
+    - @ref EdifactUtil::EdifactOrderResponseWriter "EdifactOrderResponseWriter": Staged GS1 EANCOM 2002 S3 \c ORDRSP
+      writer emitting pinned \c ORDRSP:D:01B:UN:EAN009 interchanges
 
     See @subpage edifactutil_relnotes "Release Notes" for the changes in each version.
 */
@@ -584,12 +634,53 @@ list<hash<EdiOrder>> orders = reader.readString(edi);
 printf("Order %s: %d line(s)\n", orders[0].order_number, orders[0].lines.size());
     @endcode
 
+    @section edifactutil_usage_ordrsp Write GS1 EANCOM 2002 S3 ORDRSP order responses
+
+    The ready actions \c write-order-response and \c write-order-response-data (backed by
+    @ref EdifactUtil::EdifactOrderResponseWriter "EdifactOrderResponseWriter") validate and stage all
+    @ref EdifactUtil::EdiOrderResponse "EdiOrderResponse" records before emitting pinned
+    \c ORDRSP:D:01B:UN:EAN009 interchanges, enforcing character repertoire, GS1 element lengths, header/line
+    status coherence, and \c max_output_bytes on both sinks.
+
+    @code{.py}
+%requires EdifactUtil
+
+EdifactOrderResponseWriter writer({
+    "sender_id": "5412345000020",
+    "recipient_id": "5412345000013",
+    "control_reference": "IC-ORSP-1",
+});
+writer.addResponse(<EdiOrderResponse>{
+    "response_number": "ORSP-2026-001",
+    "order_number": "PO-2026-001",
+    "response_status": EdiOrderResponseStatus::Accepted,
+    "response_date": 2026-05-02Z,
+    "currency": "EUR",
+    "buyer": <EdiParty>{"id": "5412345000013", "id_qualifier": "9"},
+    "supplier": <EdiParty>{"id": "5412345000020", "id_qualifier": "9"},
+    "lines": (
+        <EdiOrderResponseLine>{
+            "line_number": "1",
+            "gtin": "4000862141404",
+            "line_status": EdiOrderResponseLineStatus::Accepted,
+            "quantity_confirmed": 24n,
+            "unit_of_measure": EdiUnitOfMeasure::Piece,
+            "unit_price": 12.50n,
+            "price_basis": EdiPriceBasis::Net,
+        },
+    ),
+});
+binary wire = writer.renderBinary();
+    @endcode
+
     @section edifactutil_usage_qdp DataProvider usage
 
     @verbatim
 qdp '@Edifact/read{path=/tmp/in.edi}' search {}
 qdp '@Edifact/read-orders{path=/tmp/orders.edi}' search {}
 qdp '@Edifact/read-orders-data{data="..."}' search {}
+qdp '@Edifact/write-order-response{path=/tmp/ordrsp.edi}' create ...
+qdp '@Edifact/write-order-response-data{}' create ...
 qdp '@Edifact/write{path=/tmp/out.edi}' create ("messages": $data)
 qdp '@Edifact/schema{release=D21A,dir=/path/to/edifact/D21A,skip_cache_read=true,cache_error=warn}' search {}
     @endverbatim
