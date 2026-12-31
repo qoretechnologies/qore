@@ -38,12 +38,32 @@
 // forward references
 class QoreLoggerLayoutPattern;
 
+//! The state of an appender that a copy takes over, referenced in one locked section of the original
+struct QoreLoggerAppenderCopyState {
+    ReferenceHolder<QoreListNode> filters;
+    ReferenceHolder<QoreObject> queue;
+    ReferenceHolder<QoreLoggerAppenderQueue> qqueue;
+    //! the state of an appender with a layout
+    ReferenceHolder<QoreObject> layout;
+    ReferenceHolder<QoreLoggerLayoutPattern> llp;
+    bool host_info = false;
+    std::shared_ptr<QoreLocationReceiverView> location_view;
+
+    DLLLOCAL QoreLoggerAppenderCopyState(ExceptionSink* xsink);
+    DLLLOCAL ~QoreLoggerAppenderCopyState();
+};
+
 class QoreLoggerAppenderWithLayout : public QoreLoggerAppender {
 public:
     DLLLOCAL QoreLoggerAppenderWithLayout(QoreObject* self, const QoreObject* layout, ExceptionSink* xsink);
 
     DLLLOCAL QoreLoggerAppenderWithLayout(QoreObject* self, const QoreStringNode* n, const QoreObject* layout,
             ExceptionSink* xsink);
+
+    //! Creates the private data of a copy; see QoreLoggerAppender
+    DLLLOCAL QoreLoggerAppenderWithLayout(ExceptionSink* xsink, QoreObject* self,
+            const QoreLoggerAppenderWithLayout& old) : QoreLoggerAppender(xsink, self, old) {
+    }
 
     DLLLOCAL void setLayout(ExceptionSink* xsink, const QoreObject* layout);
 
@@ -94,6 +114,16 @@ protected:
         locations that it would get from its own call stack, whatever code logs through it (qore#9255)
     */
     std::shared_ptr<QoreLocationReceiverView> location_view;
+
+    DLLLOCAL virtual void getCopyStateLocked(QoreLoggerAppenderCopyState& state) const override;
+
+    //! Sets the state in a copy
+    /** The code that makes the copy counts as well as the code that set the layout of the original, so that a copy
+        gives its code nothing that the code could not get from an appender of its own: the values of the host are
+        formatted only if both may have them, and code that may not have the secrets of the host (sandboxed code, or
+        code restricted from external information) gets the locations that it sees itself
+    */
+    DLLLOCAL virtual int setCopyState(QoreLoggerAppenderCopyState& state, ExceptionSink* xsink) override;
 
     using QoreLoggerAppender::derefIntern;
     DLLLOCAL virtual void derefIntern(ExceptionSink* xsink) override;

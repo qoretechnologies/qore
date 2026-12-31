@@ -65,6 +65,14 @@ public:
     DLLLOCAL QoreLoggerPattern(QoreObject* self) : self(self) {
     }
 
+    //! Creates the private data of a copy of a pattern
+    DLLLOCAL QoreLoggerPattern(QoreObject* self, const QoreLoggerPattern& old) : self(self) {
+        AutoLocker al(old.m);
+        // neither is changed after it is set: setPattern() sets new ones
+        parsedPattern = old.parsedPattern ? old.parsedPattern->listRefSelf() : nullptr;
+        origPattern = old.origPattern ? old.origPattern->stringRefSelf() : nullptr;
+    }
+
     DLLLOCAL virtual ~QoreLoggerPattern() {
     }
 

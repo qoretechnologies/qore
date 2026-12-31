@@ -560,6 +560,10 @@ string sub appender_file_markers(string key) {
     return run(sub () { kept{key}.getAppenders()[0].setLifecycleMarkers(True); return 'changed'; });
 }
 
+string sub appender_copy(string key) {
+    return run(sub () { kept{key}.getAppenders()[0].copy(); return 'copied'; });
+}
+
 string sub lazy_get(string key) {
     return run(sub () { return kept{key}.get().className(); });
 }
@@ -1986,6 +1990,9 @@ string sub weak_swap(string key) {
         }
         # an attach-class change of restricted code: refused
         assertEq("error: SANDBOX-REGISTRATION-ERROR", rp.callFunction("file_call", k, "event-queue"), "restricted");
+        # a copy has the filters, the queue and the layout of the registered appender, and is not registered itself
+        assertEq("error: SANDBOX-REGISTRATION-ERROR", p.callFunction("appender_copy", k), "copy");
+        assertEq("error: SANDBOX-REGISTRATION-ERROR", rp.callFunction("appender_copy", k), "copy: restricted");
     }
 
     appenderFileTest() {

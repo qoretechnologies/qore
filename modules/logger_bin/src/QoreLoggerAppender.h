@@ -50,12 +50,36 @@ constexpr int EVENT_CLOSE = 3;
 // forward references
 class QoreLoggerAppenderQueue;
 class QoreLoggerAppenderWithLayout;
+struct QoreLoggerAppenderCopyState;
+
+//! Checks if the calling code can copy an appender
+/** A copy writes where the original does, so code that cannot change the original (one that is shared or that a
+    process-wide registration accepted) cannot copy it
+
+    @return 0 if the appender can be copied, -1 if an exception was raised
+*/
+DLLLOCAL int qore_logger_check_appender_copy(const QoreObject* old, ExceptionSink* xsink);
 
 class QoreLoggerAppender : public AbstractPrivateData {
 public:
     DLLLOCAL QoreLoggerAppender(ExceptionSink* xsink, QoreObject* self);
 
     DLLLOCAL QoreLoggerAppender(ExceptionSink* xsink, QoreObject* self, const QoreStringNode* n);
+
+    //! Creates the private data of a copy of an appender: closed, with the name of the original
+    /** @param self the copy, which already has the members of the original
+
+        The filters, the queue and the layout are set with copyState()
+    */
+    DLLLOCAL QoreLoggerAppender(ExceptionSink* xsink, QoreObject* self, const QoreLoggerAppender& old);
+
+    //! Gives a copy the filters, the queue and the layout of the original
+    /** They are read in one locked section of the original, and also written to the internal members of the copy, whose
+        values were copied before, when another thread could change the original in between
+
+        @return 0 for OK, -1 if an exception was raised
+    */
+    DLLLOCAL int copyState(QoreLoggerAppender& old, ExceptionSink* xsink);
 
     using AbstractPrivateData::deref;
     DLLLOCAL virtual void deref(ExceptionSink* xsink) {
@@ -220,6 +244,12 @@ protected:
 
     //! True if the references to filters, queue and layout are held by the private data
     bool owns_refs = false;
+
+    //! References the state that a copy takes over; called with the lock held
+    DLLLOCAL virtual void getCopyStateLocked(QoreLoggerAppenderCopyState& state) const;
+
+    //! Sets the state in a copy, which no other thread can use yet; returns -1 if an exception was raised
+    DLLLOCAL virtual int setCopyState(QoreLoggerAppenderCopyState& state, ExceptionSink* xsink);
 
     //! Takes over the references held by the internal members of the subclasses; called with the lock held
     DLLLOCAL virtual void takeRefsLocked() {

@@ -34,7 +34,7 @@
 %requires(reexport) logger_bin
 
 module Logger {
-    version = "1.13";
+    version = "1.14";
     desc = "user module implementing Log4q logger library";
     author = "Tomas Mandys <tomas.mandys@qoretechnologies.com>";
     url = "http://qore.org";
@@ -349,6 +349,10 @@ if (laq.isFull()) {
 /** @page loggerreleasenotes Logger Module Release Notes
 
     @tableofcontents
+
+    @section logger_v1_14 v1.14
+    - appenders can be copied, except @ref Logger::LoggerAppenderStream "LoggerAppenderStream", whose copy method raises
+      an exception: a copy is an appender of its own, which is closed at first
 
     @section logger_v1_13 v1.13
     - @ref Logger::log_mask_value() "log_mask_value()" and the functions and classes that use it give only a masked
@@ -2300,6 +2304,18 @@ public class LoggerAppenderStream inherits LoggerAppenderWithLayout {
         assignThread = writer.getOutputStream().getThreadId() == -1;
     }
 
+    #! Raises an exception: an appender for an output stream cannot be copied
+    /** A copy would write to the stream of the original, and close it when it is closed
+
+        @throw LOGGER-ERROR an appender for an output stream cannot be copied
+
+        @since %Logger 1.14
+    */
+    copy() {
+        throw "LOGGER-ERROR", "an appender for an output stream cannot be copied: the copy would write to the stream "
+            "of the original and close it";
+    }
+
     #! Returns the stream writer object
     /** @throw SHARED-OBJECT-ERROR the appender is shared (see @ref Qore::SandboxManager::shareObject()
         "SandboxManager::shareObject()"), such as an appender of a published logger, and the calling code is restricted
@@ -2549,6 +2565,16 @@ public class LoggerAppenderFileRotate inherits public AbstractLoggerAppenderFile
         setPattern(archive);
     }
 
+    #! Creates a copy of the appender: an appender of its own, which is closed at first
+    /** See @ref Qore::Logger::LoggerAppenderFile::copy() "LoggerAppenderFile::copy()"; the \c %%E field of the
+        pattern of the copy is empty if code restricted from external information makes the copy
+
+        @since %Logger 1.14
+    */
+    copy() {
+        env_allowed = env_allowed && SandboxManager::callerMayReadExternalInfo();
+    }
+
     #! Returns a string for a format field for a pattern-based filename
     /**
         @param data input context reference data
@@ -2737,6 +2763,16 @@ public class LoggerAppenderFileRing inherits public AbstractLoggerAppenderFileRo
         patternData.count = count;
         patternData.index = 0;
         setFileName(format(patternData));
+    }
+
+    #! Creates a copy of the appender: an appender of its own, which is closed at first
+    /** See @ref Qore::Logger::LoggerAppenderFile::copy() "LoggerAppenderFile::copy()"; the \c %%E field of the
+        pattern of the copy is empty if code restricted from external information makes the copy
+
+        @since %Logger 1.14
+    */
+    copy() {
+        env_allowed = env_allowed && SandboxManager::callerMayReadExternalInfo();
     }
 
     #! Returns a string for a format field for a pattern-based filename
@@ -2932,6 +2968,19 @@ public class LoggerAppenderFileArchive inherits public LoggerAppenderFile, priva
             : LoggerAppenderFile(name, layout, filename, encoding), LoggerPattern(filename) {
         setFileName(format(NOTHING));  # no dynamic vars as timestamp
         setPattern(archive);
+    }
+
+    #! Creates a copy of the appender: an appender of its own, which is closed at first
+    /** See @ref Qore::Logger::LoggerAppenderFile::copy() "LoggerAppenderFile::copy()"; the \c %%E field of the
+        pattern of the copy is empty if code restricted from external information makes the copy
+
+        @since %Logger 1.14
+    */
+    copy() {
+        env_allowed = env_allowed && SandboxManager::callerMayReadExternalInfo();
+        # the archive events of the original are its own
+        pending_archives = {};
+        pending_lock = new Mutex();
     }
 
     #! Returns a string for a format field for a pattern-based filename or archive file name

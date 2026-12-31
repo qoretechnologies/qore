@@ -31043,14 +31043,23 @@ QoreHashNode* qore_get_parent_caller_location_pids(size_t offset, QoreCallStackF
 //! std::bad_alloc
 /** With \a also (qore#9613), as code that has both views sees it: the location only if both views see it, the
     \c programid of a redacted location only if both views see that Program, and the file names only if either view
-    is restricted from external information
+    is restricted from external information; the views in \a further restrict the location in the same way
 */
 static QoreHashNode* qore_get_location_for_view(const QoreHashNode& loc, const QoreCallStackFramePids& pids,
         QoreCallStackLocationView& view, bool no_external_info, QoreCallStackLocationView* also = nullptr,
-        bool also_no_external_info = false) {
+        bool also_no_external_info = false, const std::vector<QoreReceiverLocationView>* further = nullptr) {
     bool keep = !view.isRestricted() || view.keepLocation(pids);
     if (keep && also && also->isRestricted()) {
         keep = also->keepLocation(pids);
+    }
+    if (further) {
+        for (const QoreReceiverLocationView& i : *further) {
+            if (keep && i.restricted) {
+                QoreCallStackLocationView v(i);
+                keep = v.keepLocation(pids);
+            }
+            no_external_info = no_external_info || i.no_external_info;
+        }
     }
     if (!keep) {
         // the Program of the frame's code only if every restricted view sees it (qore#9219)
@@ -31061,8 +31070,18 @@ static QoreHashNode* qore_get_location_for_view(const QoreHashNode& loc, const Q
         if (pid && also && also->isRestricted() && also->redactedProgramId(pids) != pid) {
             pid = 0;
         }
+        if (further) {
+            for (const QoreReceiverLocationView& i : *further) {
+                if (pid && i.restricted) {
+                    QoreCallStackLocationView v(i);
+                    if (v.redactedProgramId(pids) != pid) {
+                        pid = 0;
+                    }
+                }
+            }
+        }
         // an unrestricted view keeps every location: a redacted one is redacted by a restricted view
-        assert(view.isRestricted() || (also && also->isRestricted()));
+        assert(view.isRestricted() || (also && also->isRestricted()) || (further && !further->empty()));
         return QoreCallStackLocationView::getRedactedHash(loc, pid);
     }
     if (!no_external_info && !also_no_external_info) {
@@ -31092,6 +31111,28 @@ QoreHashNode* qore_get_location_for_caller(const QoreHashNode* loc, const QoreCa
 //! The public form of QoreReceiverLocationView (qore#9255)
 struct QoreLocationReceiverView {
     QoreReceiverLocationView view;
+    //! more views, which restrict the locations as well (qore_location_receiver_view_combine())
+    std::vector<QoreReceiverLocationView> further;
+
+    //! Adds a view, unless it restricts no location more than the views here do; throws std::bad_alloc
+    DLLLOCAL void add(const QoreReceiverLocationView& v) {
+        if ((!v.restricted && !v.no_external_info) || sameLocations(view, v)) {
+            return;
+        }
+        for (const QoreReceiverLocationView& i : further) {
+            if (sameLocations(i, v)) {
+                return;
+            }
+        }
+        further.push_back(v);
+    }
+
+private:
+    //! true if both views give the same locations; the members for the text of exceptions do not count
+    DLLLOCAL static bool sameLocations(const QoreReceiverLocationView& a, const QoreReceiverLocationView& b) {
+        return a.restricted == b.restricted && a.no_external_info == b.no_external_info
+            && (!a.restricted || (a.scope_pgm_id == b.scope_pgm_id && a.tenant == b.tenant));
+    }
 };
 
 QoreLocationReceiverView* qore_location_receiver_view_capture(ExceptionSink* xsink) {
@@ -31109,6 +31150,21 @@ void qore_location_receiver_view_delete(QoreLocationReceiverView* view) {
     delete view;
 }
 
+QoreLocationReceiverView* qore_location_receiver_view_combine(const QoreLocationReceiverView& view,
+        const QoreLocationReceiverView& other, ExceptionSink* xsink) {
+    try {
+        std::unique_ptr<QoreLocationReceiverView> rv(new QoreLocationReceiverView(view));
+        rv->add(other.view);
+        for (const QoreReceiverLocationView& i : other.further) {
+            rv->add(i);
+        }
+        return rv.release();
+    } catch (const std::bad_alloc&) {
+        qore_raise_allocation_failure(xsink, "qore_location_receiver_view_combine()");
+        return nullptr;
+    }
+}
+
 QoreHashNode* qore_get_location_for_receiver(const QoreHashNode* loc, const QoreCallStackFramePids& pids,
         const QoreLocationReceiverView& rv, ExceptionSink* xsink) {
     if (!loc) {
@@ -31116,7 +31172,7 @@ QoreHashNode* qore_get_location_for_receiver(const QoreHashNode* loc, const Qore
     }
     try {
         QoreCallStackLocationView view(rv.view);
-        return qore_get_location_for_view(*loc, pids, view, rv.view.no_external_info);
+        return qore_get_location_for_view(*loc, pids, view, rv.view.no_external_info, nullptr, false, &rv.further);
     } catch (const std::bad_alloc&) {
         qore_raise_allocation_failure(xsink, "qore_get_location_for_receiver()");
         return nullptr;
@@ -31141,7 +31197,7 @@ QoreHashNode* qore_get_location_for_caller_and_receiver(const QoreHashNode* loc,
         if (!thread_data.get() || (mark && !mark->sandboxedCodeEntered()) || !qore_get_sandbox_visibility_intern(vis)) {
             // without a mark, the whole stack counts for the file names (qore#9613)
             return qore_get_location_for_view(*loc, pids, receiver, rv.view.no_external_info
-                || (!mark && !QoreCallerCodeMark::stackMayReadExternalInfo()));
+                || (!mark && !QoreCallerCodeMark::stackMayReadExternalInfo()), nullptr, false, &rv.further);
         }
         // the view of restricted code, which reads the location, and the view of the receiver that it reads it for:
         // the location is given as both see it, so that neither view can widen the other (qore#9613)
@@ -31150,7 +31206,8 @@ QoreHashNode* qore_get_location_for_caller_and_receiver(const QoreHashNode* loc,
         // information below the host's code that runs (qore#9613)
         bool no_external_info = runtime_no_external_info()
             || (!mark && !QoreCallerCodeMark::stackMayReadExternalInfo());
-        return qore_get_location_for_view(*loc, pids, view, no_external_info, &receiver, rv.view.no_external_info);
+        return qore_get_location_for_view(*loc, pids, view, no_external_info, &receiver, rv.view.no_external_info,
+            &rv.further);
     } catch (const std::bad_alloc&) {
         qore_raise_allocation_failure(xsink, "qore_get_location_for_caller_and_receiver()");
         return nullptr;
