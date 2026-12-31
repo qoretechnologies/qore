@@ -539,7 +539,7 @@ auto status = rest.get("/status", NOTHING, \info, {"Authorization": NOTHING}).bo
       client is changed meanwhile, no request is sent, and the refresh token is not used; if the client is changed
       after that, the operation ends with \c REST-LOGIN-ERROR, and the other clients have the new login
     - an answer of the token server with an empty or blank \c access_token raises \c REST-LOGIN-ERROR, as one without a
-      token does, and an empty or blank \c refresh_token is ignored; before, both were used
+      token does, and an empty or blank \c refresh_token is ignored
 
     @section restclientv2_57 RestClient v2.57
     - @ref RestClient::RestClient::setLogger() "RestClient::setLogger()" releases the old logger, and
@@ -9580,13 +9580,12 @@ public class RestClient inherits Qore::HTTPClient, Logger::LoggerWrapper, Connec
         #! The user name and password that a token request has removed from the connection; see removeUserPassword()
         transient *hash<auto> removed_user;
 
-        #! The user name and password that the connection lost when it got a URL of another origin, with their origin
-        /** Those of the options if the connection had been cleared before, and also \c login_username,
-            \c login_password and \c login_origin: those of the options at the last change of the origin, with the
-            origin that the client left when it first had them.  Until the connection gets a user or is cleared; see
-            isLeftUser()
+        #! The user names and passwords that the client had when it got a URL of another origin: a list of hashes
+        /** Each with \c username, \c password and \c origin, the origin that they belong to: those that the connection
+            lost, those of the options, and a user name that was given alone to @ref setOAuth2Options() since then, with
+            the password in the options.  Until the connection gets a user or is cleared; see getLeftOrigin()
         */
-        transient *hash<auto> left_user;
+        transient *list<auto> left_users;
 
         #! The program of the code that created the client (qore#7864)
         /** Copies made with copyWithUrl() have the owner of the original.  transient: a deserialized client has none;
@@ -10537,8 +10536,9 @@ RestClient rest({"url": "http://localhost:8001/rest"});
         \c password given alone is that of the user in the options, and is set for the connection if it has this user.
         After a move to another server (see @ref setURL()) the connection does not get the user name and password here
         that it had for the first server, or that the options had at the move, for example with the options of
-        @ref getOAuth2Options(), and no user with a \c username that is given without a \c password: only the options
-        are set, and a warning is logged.  Another user name and password are set, and
+        @ref getOAuth2Options().  A \c username that is given without a \c password does not get there either if the
+        options have the password of the first server, and neither do the options that have the two then.  Only the
+        options are set, and a warning is logged.  Another user name and password are set, and
         @ref setUserPassword(string, string) "setUserPassword()" sets any.  This holds until the client gets a URL with
         a user, or @ref setUserPassword(string, string) "setUserPassword()" or @ref clearUserPassword() is called; the
         options can still have the user name and password of the first server then, and setting them here sets them for
@@ -10690,8 +10690,14 @@ RestClient rest({"url": "http://localhost:8001/rest"});
             }
             # the user of another server is not given to this one with options that were only passed on, and neither is
             # its password with another user name that is given alone
-            if (isLeftUser(new_username, password_given ? new_password ?? "" : NOTHING)) {
+            if (password_given) {
+                rv = !getLeftOrigin(new_username, new_password);
+            } else if (*string origin = getLeftOrigin(username, password)) {
+                # the options have the user name with this password now, and can be passed on later
+                noteLeftUser(new_username, password, origin);
                 rv = False;
+            }
+            if (!rv) {
                 return;
             }
             setUserPasswordIntern(new_username, new_password ?? "");
@@ -12117,7 +12123,7 @@ hash<auto> ans = rest.del("/orders/1");
             HTTPClient::setUserPassword(new_username, new_password);
             # a token request that is under way does not set the old ones again, also if these are empty
             remove removed_user;
-            remove left_user;
+            remove left_users;
             if (login_user) {
                 username = new_username;
                 password = new_password;
@@ -12149,7 +12155,7 @@ hash<auto> ans = rest.del("/orders/1");
         changeConnectionUser(sub () {
             HTTPClient::clearUserPassword();
             remove removed_user;
-            remove left_user;
+            remove left_users;
         });
     }
 
@@ -12177,25 +12183,15 @@ hash<auto> ans = rest.del("/orders/1");
         }
         hash<auto> old_user = getConnectionUser() + {"origin": getConnectionOrigin()};
         on_success if (HTTPClient::getUsername().val()) {
-            remove left_user;
+            remove left_users;
         } else if (old_user.origin && old_user.origin !== getConnectionOrigin()) {
-            *hash<auto> left = left_user;
-            if (old_user.username.val()) {
-                left = old_user;
-            } else if (!left && username.val()) {
-                # the connection was cleared before; the options still have the user of the other server
-                left = {} + {"username": username, "password": password, "origin": old_user.origin};
+            if (old_user.username.val() || old_user.password.val()) {
+                noteLeftUser(old_user.username, old_user.password, old_user.origin);
             }
-            if (left) {
-                # those that the options have had since an earlier move belong to the origin that was left then
-                if (!left.login_origin || username !== left.login_username || password !== left.login_password) {
-                    left += {
-                        "login_username": username,
-                        "login_password": password,
-                        "login_origin": old_user.origin,
-                    };
-                }
-                left_user = left;
+            # the options can have another user, also if the connection was cleared before; one that they have had only
+            # since an earlier move belongs to the origin that is left now
+            if (username.val() || password.val()) {
+                noteLeftUser(username, password, old_user.origin);
             }
         }
         # the new URL has its own user, or none: the one that another thread has removed for its token request is not
@@ -17228,17 +17224,34 @@ hash<auto> ans = rest.doSignedRequest("X-Signature", signer, "DELETE", "/orders/
         return {} + {"username": user, "password": pass};
     }
 
-    #! Returns @ref True if the connection had a user name and password for another origin, and lost them when it left
+    #! Returns the origin that a user name and password belong to, if they are of another origin than the present one
     /** @param user the user name
-        @param pass the password; if not given, any user name and password of another origin count
+        @param pass the password
     */
-    private:internal bool isLeftUser(string user, *string pass) {
-        *hash<auto> left = left_user;
+    private:internal *string getLeftOrigin(*string user, *string pass) {
         *string origin = getConnectionOrigin();
-        return left && ((left.origin !== origin
-                && (!exists pass || (user == left.username && pass == (left.password ?? ""))))
-            || (left.login_origin !== origin
-                && (!exists pass || (user == left.login_username && pass == (left.login_password ?? "")))));
+        foreach hash<auto> left in (left_users) {
+            if (left.origin !== origin && left.username == (user ?? "") && left.password == (pass ?? "")) {
+                return left.origin;
+            }
+        }
+        return NOTHING;
+    }
+
+    #! Notes a user name and password of an origin that the connection has left
+    /** Called with \c origin_tls_lock held
+
+        @param user the user name
+        @param pass the password
+        @param origin the origin that they belong to; not used if they are noted already
+    */
+    private:internal noteLeftUser(*string user, *string pass, string origin) {
+        foreach hash<auto> left in (left_users) {
+            if (left.username == (user ?? "") && left.password == (pass ?? "")) {
+                return;
+            }
+        }
+        left_users = (left_users ?? ()) + ({} + {"username": user ?? "", "password": pass ?? "", "origin": origin},);
     }
 
     #! Returns the origin of the URL of the connection, if it has one

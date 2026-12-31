@@ -691,6 +691,81 @@ class SetOAuth2OptionsTest inherits QUnit::Test {
             assertEq(("u", "p3"), (client.getUsername(), client.getPassword()));
         }
 
+        # a user name that is given alone after the move is refused, and so are the options that have it with the
+        # password of the first server then, passed on or written anew
+        {
+            code<object ()> moved = object sub () {
+                object client = make(False, Full + Login + {"url": url});
+                client.setOAuth2Options({"username": "u", "password": "p"});
+                client.setURL(other_url);
+                client.setOAuth2Options({"username": "u2"});
+                assertEq((NOTHING, NOTHING), (client.getUsername(), client.getPassword()));
+                assertEq({"username": "u2", "password": "p"}, client.getOAuth2Options(){"username", "password"});
+                return client;
+            };
+            code<nothing (object, string)> refused = nothing sub (object client, string label) {
+                foreach hash<auto> opts in ((client.getOAuth2Options(), {"username": "u2", "password": "p"},
+                    {"username": "u2"}, {"username": "u", "password": "p"})) {
+                    client.setOAuth2Options(opts);
+                    assertEq((NOTHING, NOTHING), (client.getUsername(), client.getPassword()),
+                        sprintf("%s, options %d", label, $#));
+                }
+            };
+            object client = moved();
+            refused(client, "after the move");
+            # another user name after that one, and the first one again
+            client.setOAuth2Options({"username": "u3"});
+            client.setOAuth2Options(client.getOAuth2Options());
+            assertEq((NOTHING, NOTHING), (client.getUsername(), client.getPassword()));
+            refused(client, "after another user name");
+            # on a third server
+            client.setOAuth2Options({"username": "u2"});
+            client.setURL("http://127.0.0.2:1");
+            refused(client, "after another move");
+            # a password that is given for this server
+            client.setOAuth2Options({"username": "u2", "password": "new"});
+            assertEq(("u2", "new"), (client.getUsername(), client.getPassword()));
+            client.setOAuth2Options(client.getOAuth2Options());
+            assertEq(("u2", "new"), (client.getUsername(), client.getPassword()));
+
+            # the password belongs to the first server
+            foreach bool third in (False, True) {
+                client = moved();
+                if (third) {
+                    client.setURL("http://127.0.0.2:1");
+                }
+                client.setURL(url);
+                client.setOAuth2Options(client.getOAuth2Options());
+                assertEq(("u2", "p"), (client.getUsername(), client.getPassword()), sprintf("third: %y", third));
+            }
+            client = moved();
+            client.setURL(url);
+            client.setOAuth2Options({"username": "u2", "password": "new"});
+            assertEq(("u2", "new"), (client.getUsername(), client.getPassword()));
+
+            # a password that was given alone after the move belongs to this server, also with a user name given alone
+            client = moved();
+            client.setOAuth2Options({"password": "p2"});
+            client.setOAuth2Options({"username": "u3"});
+            assertEq(("u3", "p2"), (client.getUsername(), client.getPassword()));
+
+            # without a move
+            client = make(False, Full + Login + {"url": url});
+            client.setOAuth2Options({"username": "u", "password": "p"});
+            client.setOAuth2Options({"username": "u2"});
+            assertEq(("u2", "p"), (client.getUsername(), client.getPassword()));
+            client.setOAuth2Options(client.getOAuth2Options());
+            assertEq(("u2", "p"), (client.getUsername(), client.getPassword()));
+
+            # the options had a password without a user name
+            client = make(False, Full + Login + {"url": url});
+            client.setOAuth2Options({"password": "p"});
+            client.setURL(other_url);
+            client.setOAuth2Options({"username": "u2"});
+            client.setOAuth2Options(client.getOAuth2Options());
+            assertEq((NOTHING, NOTHING), (client.getUsername(), client.getPassword()));
+        }
+
         # a client that had no URL has left no server
         {
             SyncClient client(Full + Login);
