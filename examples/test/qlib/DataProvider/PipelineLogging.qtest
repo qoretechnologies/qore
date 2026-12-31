@@ -22,6 +22,13 @@ class LogProbe {
 }
 
 class LogPass inherits AbstractDataProcessor {
+    public { int names = 0; }
+
+    string className() {
+        ++names;
+        return "LogPass";
+    }
+
     private bool supportsBulkApiImpl() { return False; }
     private submitImpl(code<nothing(auto)> enqueue, auto r) { enqueue(r); }
 }
@@ -47,7 +54,14 @@ class LogOverride inherits DataProvider::DataProviderPipeline {
 # The unqualified class name alone cannot identify the base implementation.
 namespace Other {
     class DataProviderPipeline inherits LogOverride {
+        public { static int type_calls = 0; }
+
         constructor(hash<PipelineOptionInfo> opts) : LogOverride(opts) {}
+
+        private string fullType(*bool qualified) {
+            ++type_calls;
+            return "object<::DataProvider::DataProviderPipeline>";
+        }
     }
 }
 
@@ -103,7 +117,9 @@ class PipelineLoggingTest inherits QUnit::Test {
     }
 
     sameName() {
+        Other::DataProviderPipeline::type_calls = 0;
         Other::DataProviderPipeline p(<PipelineOptionInfo>{"synchronous": True});
+        assertEq(0, Other::DataProviderPipeline::type_calls);
         LogProbe r();
         exercise(p, r);
         assertEq(1, p.info.size());
@@ -120,7 +136,12 @@ class PipelineLoggingTest inherits QUnit::Test {
     disabled(bool sync) {
         LogProbe r();
         DataProvider::DataProviderPipeline p(<PipelineOptionInfo>{"synchronous": sync, "output_callback": sub (auto v) {}});
-        exercise(p, r);
+        LogPass processor();
+        p.append(processor);
+        processor.names = 0;
+        p.submit(r);
+        p.waitDone();
+        assertEq(0, processor.names);
         assertEq(0, r.log_types);
     }
 }

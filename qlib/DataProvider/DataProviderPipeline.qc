@@ -1192,10 +1192,9 @@ class PipelineQueue {
     /** In a queue thread of the pipeline, the reference is kept in the \c thread_hold of the queue that the thread
         runs (DataProviderPipelinePriv::running_queue), which can be another queue than this one (a parent queue's
         thread submits records to a child queue), until the thread no longer holds the pipeline's lock (see
-        releasePipeline())
+        releasePipeline()). A queue thread also takes this reference when it skips a disabled debug log,
+        so that the pipeline is released at the same point regardless of logging.
     */
-    # A queue thread must also take this reference when it skips a disabled debug log, so that the
-    # pipeline is released at the same point regardless of logging.
     private *DataProviderPipeline getPipeline() {
         *DataProviderPipeline p = parent;
         if (p) {
@@ -3058,8 +3057,7 @@ public class DataProviderPipeline {
     constructor(*hash<PipelineOptionInfo> opts) {
         # Use the qualified type so that a subclass with the same name also gets the calls.
         # Never invoke a subclass's fullType() during construction.
-        subclass = get_class_name(self) != "DataProviderPipeline" || has_callable_method(self, "fullType")
-            || self.fullType(True) != "object<::DataProvider::DataProviderPipeline>";
+        subclass = call_pseudo(self, "fullType", True) != "object<::DataProvider::DataProviderPipeline>";
         info_log = opts.info_log;
         info_enabled = subclass || exists info_log;
         error_log = opts.error_log;
