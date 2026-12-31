@@ -26,6 +26,8 @@
       it is
     - \c members.q: the same on the member of a hashdecl behind a reference, and through a class member that is declared
       as a reference
+    - \c member-names.q: the operators on a class member that is declared as a reference and read by its bare name, also
+      if it is inherited or read in a closure, and on the other ways to name such a reference
     - \c comparisons.q: division and the comparisons
     - \c buffers.q: == and != with a buffer behind the reference, whose elements are compared
 
@@ -37,7 +39,7 @@ class ReferenceOperatorsTest inherits QUnit::Test {
         string dir = get_script_dir() + "/reference-operators";
 
         #! the programs; the output of each is in its .expected file
-        const Programs = ("assignments", "members", "comparisons", "buffers");
+        const Programs = ("assignments", "members", "member-names", "comparisons", "buffers");
     }
 
     constructor() : QUnit::Test("ReferenceOperatorsTest", "1.0", \ARGV) {
