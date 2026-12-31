@@ -3302,6 +3302,7 @@ if (errors) {
 
         @par Example:
         @code{.py}
+%requires json
 hash<IndexedDataProviderInfo> indexed = DataProvider::getIndexedInfo(provider.getInfo());
 string json = make_json(indexed);
         @endcode

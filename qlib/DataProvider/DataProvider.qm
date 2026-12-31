@@ -2424,6 +2424,7 @@ private *list<hash<AllowedValueInfo>> getReferenceDataImpl(string type, *hash<au
     (\c cls) with the options that the class takes in its constructor (those with \c loc \c "constructor") and
     removes them from the options:
     @code{.py}
+%requires ConnectionProvider
 # an app without a scheme
 hash<DataProviderActionInfo> action = DataProviderActionCatalog::getAppActionEx("Csv", "read-data");
 hash<auto> opts = {"data": "sku,qty\nA,1\nB,2\n", "header_names": True};
@@ -2446,6 +2447,7 @@ auto rv = prov.doRequest({"to": "ops@example.com", "subject": "Nightly import", 
     (@ref DataProvider::DataProviderDataContextHelper "DataProviderDataContextHelper") and then gets the provider at the
     path; the parent of the event takes them from there when it creates the provider:
     @code{.py}
+%requires ConnectionProvider
 hash<DataProviderActionInfo> action = DataProviderActionCatalog::getAppActionEx("Gitlab", "new_issue");
 AbstractDataProvider prov = get_connection("my-gitlab").getDataProvider(action.subtype);
 {

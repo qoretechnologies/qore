@@ -807,6 +807,7 @@ public class DataProviderPresentation {
 
         @par Example
         @code{.qore}
+        %requires json
         hash<auto> result =
             DataProviderPresentation::inspectTranslationCatalogs(
                 domain, generated.locales.root.messages,
