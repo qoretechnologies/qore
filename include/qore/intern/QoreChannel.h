@@ -630,11 +630,11 @@ private:
         struct WaitingHelper {
             int& waiting;
 
-            DLLLOCAL explicit WaitingHelper(int& waiting) : waiting(waiting) {
+            explicit WaitingHelper(int& waiting) : waiting(waiting) {
                 ++waiting;
             }
 
-            DLLLOCAL ~WaitingHelper() {
+            ~WaitingHelper() {
                 --waiting;
             }
         } wh(recv_waiting);
