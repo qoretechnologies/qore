@@ -41,12 +41,12 @@
 # request bodies via NdjsonStringWriter (O(n) streaming buffer) instead of
 # hand-rolled O(n²) string concatenation
 %requires NdjsonDataProvider
-%requires SearchIndexDataProvider >= 1.4
+%requires SearchIndexDataProvider >= 1.5
 
 module ElasticSearchDataProvider {
     # the module registers process-wide functionality (data provider factories, types, apps or callbacks)
     domains = "PROCESS_CONTROL";
-    version = "1.11";
+    version = "1.12";
     desc = "user module providing a data provider API for ElasticSearch instances";
     author = "David Nichols <david@qore.org>";
     url = "http://qore.org";
@@ -262,6 +262,18 @@ module ElasticSearchDataProvider {
     @endverbatim
 
     @section elasticsearchdataprovider_relnotes Release Notes
+
+    @subsection elasticsearchdataprovider_v1_12 ElasticSearchDataProvider v1.12
+    - added the \c highlight request parameter to
+      @ref ElasticSearchDataProvider::ElasticSearchIndexSearchRequestDataType "ElasticSearchIndexSearchRequestDataType"
+      and typed hit results (including \c highlight) to
+      @ref ElasticSearchDataProvider::ElasticSearchIndexSearchResponseDataType "ElasticSearchIndexSearchResponseDataType"
+    - fixed @ref ElasticSearchDataProvider::ElasticSearchIndexTableDataProvider "ElasticSearchIndexTableDataProvider"
+      record creation with an explicit \c _id to send the encoded ID in the request path (\c PUT \c <index>/_create/<id>
+      by default, raising \c DUPLICATE-RECORD on HTTP 409, or \c PUT \c <index>/_doc/<id> when \c op_type is \c "index")
+      instead of inside the document body, and rejected read-only engine metadata fields (\c _score, \c _index, etc.)
+      with \c INVALID-DOCUMENT-FIELD in create, upsert, bulk, and update operations while preserving writable
+      \c _doc_count
 
     @subsection elasticsearchdataprovider_v1_11 ElasticSearchDataProvider v1.11
     - the record iterators of a scrolling search cannot be copied: a copy raises a

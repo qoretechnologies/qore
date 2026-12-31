@@ -89,6 +89,8 @@ public class SendCloudRestClientOAuth2Test inherits QUnit::Test {
         HttpServer server;
         SendCloudStandInHandler handler();
         string base;
+        #! the same server under another origin
+        string other_base;
     }
 
     constructor() : Test("SendCloudRestClientOAuth2", "1.0", \ARGV, Opts) {
@@ -99,6 +101,8 @@ public class SendCloudRestClientOAuth2Test inherits QUnit::Test {
         int port = server.addListener(<HttpListenerOptionInfo>{"node": "localhost", "service": 0}).port;
         server.setDefaultHandler("sendcloud", handler);
         base = "http://localhost:" + port;
+        port = server.addListener(<HttpListenerOptionInfo>{"node": "localhost", "service": 0}).port;
+        other_base = "http://localhost:" + port;
 
         addTestCase("scheme", \schemeTest());
         addTestCase("grant type", \grantTypeTest());
@@ -252,6 +256,16 @@ public class SendCloudRestClientOAuth2Test inherits QUnit::Test {
         handler.requests = ();
         hash<auto> body = dp.doAbsoluteGet(base + "/api/v2/service-points", {"country": "NL"});
         assertEq("api/v2/service-points?country=NL", body.path);
+        # a client for the same origin shares the login of the provider's client, which already has a token
+        int tokens = handler.tokens;
+        assertEq("Bearer " + "access-" + tokens, body.authorization);
+        assertEq(1, handler.requests.size());
+
+        # a client for another origin requests a token of its own with the credentials
+        handler.requests = ();
+        body = dp.doAbsoluteGet(other_base + "/api/v2/service-points", {"country": "NL"});
+        assertEq("api/v2/service-points?country=NL", body.path);
+        assertEq(tokens + 1, handler.tokens);
         assertEq("Bearer " + "access-" + handler.tokens, body.authorization);
         assertEq(2, handler.requests.size());
         checkTokenRequest(handler.requests[0]);

@@ -282,7 +282,7 @@ class LentClientCodeLibraryPathsTest inherits QUnit::Test {
         return p;
     }
 
-    connectionSignerTest() {
+    private RestConnection getSignedConnection() {
         RestConnection conn({
             "name": "lent",
             "desc": "lent",
@@ -296,13 +296,19 @@ class LentClientCodeLibraryPathsTest inherits QUnit::Test {
             },
         });
         conn.setAltTokenSigner(string sub (hash<auto> h) { return "host-signature"; }, "X-Sig");
+        return conn;
+    }
+
+    connectionSignerTest() {
+        RestConnection conn = getSignedConnection();
         Program p = tenant();
         assertEq(Refused, p.callFunction("setConnectionSigner", conn, False));
         assertEq(Refused, p.callFunction("setConnectionSigner", conn, True));
         # the clients that the connection creates for the borrower have the signer of the host
         foreach bool async in ((True, False)) {
             handler.take();
-            object client = p.callFunction("getClient", conn, async);
+            # the clients of a connection share their login, so each kind of client has a connection of its own
+            object client = p.callFunction("getClient", getSignedConnection(), async);
             assertEq("t1", p.callFunction("getToken", client), sprintf("async: %y", async));
             assertEq(({"path": "alt-token", "signature": "host-signature"}, {"path": "x", "signature": NOTHING}),
                 handler.take(), sprintf("async: %y", async));

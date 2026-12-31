@@ -108,7 +108,7 @@ public class SquareWatchNewEventsDataProvider inherits SquareWatchDataProviderBa
             if (cursor) {
                 req_body.cursor = cursor;
             }
-            hash<auto> response = doPost("events", req_body);
+            hash<auto> response = doPost("events", req_body, True);
             if (response.events) {
                 results += response.events;
             }

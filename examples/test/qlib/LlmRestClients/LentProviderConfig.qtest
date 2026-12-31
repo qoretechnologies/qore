@@ -556,7 +556,10 @@ list<auto> sub contexts(object p, string kind, *hash<auto> ctx) {
             hash<LlmBackendConfig> base = config("http", {"azure_deployment": "d", "gcp_project_id": "p"});
             base.url = sprintf("http://127.0.0.1:%d/%s", server_port, Hidden);
             base.max_retries = 0;
-            base.timeout_ms = 200;
+            # only the server that never answers needs a short time limit: a refusal ends the request itself
+            if (kind.key == "timeout") {
+                base.timeout_ms = 200;
+            }
             foreach hash<auto> i in ({
                 "http": new OpenAiLlmProvider(base),
                 "anthropic": new AnthropicLlmProvider(base),
@@ -573,6 +576,7 @@ list<auto> sub contexts(object p, string kind, *hash<auto> ctx) {
                     string msg = sprintf("%s: %s %s", kind.key, i.key, how);
                     hash<auto> got = p.callFunction("error", i.value, how);
                     assertEq("LLM-ERROR", got.err, msg);
+                    assertEq(kind.key == "timeout", got.text =~ /TIMEOUT|deadline/, msg + ": ended by the time limit");
                     checkText(got.text, server_port, msg);
                 }
             }

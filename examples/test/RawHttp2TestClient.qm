@@ -391,7 +391,7 @@ public class RawHttp2Client {
         @return the result of each stream, keyed by its ID
     */
     hash<string, hash<RawHttp2StreamResult>> readStreamsPaced(list<int> stream_ids, int rate, timeout max_time,
-            timeout tick = 50ms) {
+            timeout tick = 50ms, *int post_reset_rate) {
         hash<string, hash<RawHttp2StreamResult>> rv;
         foreach int id in (stream_ids) {
             rv{id} = <RawHttp2StreamResult>{};
@@ -453,6 +453,10 @@ public class RawHttp2Client {
                     if (rv{key}) {
                         rv{key}.reset_code = u32val(f.payload, 0);
                         rv{key}.reset_us = clock_get_monotonic_us();
+                        if (exists post_reset_rate) {
+                            rate = remove post_reset_rate;
+                            next_grant_us = clock_get_monotonic_us();
+                        }
                     }
                     break;
                 case FrameData:

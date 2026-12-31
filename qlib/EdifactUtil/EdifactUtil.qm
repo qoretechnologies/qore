@@ -27,14 +27,14 @@
 
 %requires Util
 %requires(reexport) DataProvider >= 3.74
-%requires(reexport) FileLocationHandler >= 3.6
+%requires(reexport) FileLocationHandler >= 3.27
 
 %modern
 
 module EdifactUtil {
     # the module registers process-wide functionality (data provider factories, types, apps or callbacks)
     domains = "PROCESS_CONTROL";
-    version = "1.6";
+    version = "1.7";
     desc = "user module for working with UN/EDIFACT messages";
     author = "David Nichols <david@qore.org>";
     url = "https://qore.org";
@@ -632,6 +632,11 @@ auto schema = EdifactSchemaRegistry::loadRelease("D01B", (
     @endverbatim
 */
 /** @page edifactutil_relnotes Release Notes
+
+    @section edifactutil_v1_7 Version 1.7
+    - a path of \c EdifactReadDataProvider that is not a regular file, such as a named pipe, can be searched once, and
+      a second search raises \c EDIFACT-READ-ERROR; before, the search waited without an end
+      (<a href="https://github.com/qoretechnologies/qore/issues/10454">issue 10454</a>)
 
     @section edifactutil_v1_6 Version 1.6
     - \c EdifactReadDataProvider asks the object given with

@@ -927,6 +927,18 @@
           "source": "Starting document offset (default `0`). Needs to be non-negative and defaults to `0`.\n\nBy default, you cannot page through more than 10,000 hits using the from and size parameters. To page through more hits, use the `search_after` parameter",
           "message": "시작 문서 오프셋(기본값 `0`)입니다. 음수가 아니어야 하며 기본값은 `0`입니다.\n\n기본적으로 from 및 size 매개변수를 사용하여 10,000개 이상의 적중 항목을 페이징할 수 없습니다. 더 많은 적중 항목을 페이징하려면 `search_after` 매개변수를 사용하세요."
         },
+        "app.T3BlblNlYXJjaA.action.c2VhcmNoLWluZGV4.option.aGlnaGxpZ2h0.display_name": {
+          "source": "Highlight",
+          "message": "하이라이트"
+        },
+        "app.T3BlblNlYXJjaA.action.c2VhcmNoLWluZGV4.option.aGlnaGxpZ2h0.short_desc": {
+          "source": "Highlight matching snippets",
+          "message": "일치하는 스니펫 하이라이트"
+        },
+        "app.T3BlblNlYXJjaA.action.c2VhcmNoLWluZGV4.option.aGlnaGxpZ2h0.desc": {
+          "source": "Retrieves highlighted snippets from one or more fields in the search results.\n\nCommon properties of the `highlight` object:\n- `fields`: (Required, object) Maps field names (wildcards supported) to per-field highlighter configuration objects (use `{}` for defaults)\n- `pre_tags`: (Optional, list of strings) Opening tags used to wrap highlighted text (default `[\"<em>\"]`)\n- `post_tags`: (Optional, list of strings) Closing tags used to wrap highlighted text (default `[\"</em>\"]`)\n- `fragment_size`: (Optional, integer) Size of each highlighted fragment in characters (default `100`)\n- `number_of_fragments`: (Optional, integer) Maximum number of fragments to return per field (default `5`; `0` returns the entire field)\n- `type`: (Optional, string) Highlighter type: `unified` (default), `plain`, or `fvh`\n- `order`: (Optional, string) Set to `score` to sort highlighted fragments by score\n- `encoder`: (Optional, string) Encoding for highlighted text: `default` or `html`\n- `require_field_match`: (Optional, boolean) If `true` (default), highlights only fields that matched the query\n- `highlight_query`: (Optional, object) Custom query to use for highlighting instead of the search query",
+          "message": "검색 결과의 하나 이상의 필드에서 하이라이트된 스니펫을 가져옵니다.\n\n`highlight` 객체의 주요 속성:\n- `fields`: (필수, 객체) 필드 이름(와일드카드 지원)을 필드별 하이라이터 구성 객체에 매핑합니다(기본값은 `{}` 사용)\n- `pre_tags`: (선택, 문자열 목록) 하이라이트된 텍스트를 감싸는 여는 태그(기본값 `[\"<em>\"]`)\n- `post_tags`: (선택, 문자열 목록) 하이라이트된 텍스트를 감싸는 닫는 태그(기본값 `[\"</em>\"]`)\n- `fragment_size`: (선택, 정수) 각 하이라이트 조각의 문자 크기(기본값 `100`)\n- `number_of_fragments`: (선택, 정수) 필드당 반환할 최대 조각 수(기본값 `5`; `0`은 전체 필드를 반환)\n- `type`: (선택, 문자열) 하이라이터 유형: `unified`(기본값), `plain` 또는 `fvh`\n- `order`: (선택, 문자열) `score`로 설정하면 하이라이트된 조각을 점수순으로 정렬합니다\n- `encoder`: (선택, 문자열) 하이라이트된 텍스트의 인코딩: `default` 또는 `html`\n- `require_field_match`: (선택, 불리언) `true`(기본값)이면 쿼리와 일치한 필드만 하이라이트합니다\n- `highlight_query`: (선택, 객체) 검색 쿼리 대신 하이라이트에 사용할 사용자 지정 쿼리"
+        },
         "app.T3BlblNlYXJjaA.action.c2VhcmNoLWluZGV4.option.aW5kaWNlc19ib29zdA.display_name": {
           "source": "Indices boost",
           "message": "Indices Boost"

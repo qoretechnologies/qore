@@ -283,7 +283,7 @@ public class TableauDataProviderBase inherits DataProvider::AbstractDataProvider
                 checkResponse(response);
                 return response.body ?? {};
             } catch (hash<ExceptionInfo> ex) {
-                if (retryRequest(ex, \retries)) {
+                if (retryRequest(method, ex, \retries)) {
                     continue;
                 }
                 rethrow;
@@ -300,8 +300,10 @@ public class TableauDataProviderBase inherits DataProvider::AbstractDataProvider
         (see @ref waitForRateLimit()).  Nothing is retried while
         @ref DataProvider::DataProviderRetryUtil::retriesSuppressed() "retries are suppressed".
     */
-    private bool retryRequest(hash<ExceptionInfo> ex, reference<int> retries) {
-        if (retries >= MaxRetries || DataProviderRetryUtil::retriesSuppressed()) {
+    private bool retryRequest(string method, hash<ExceptionInfo> ex, reference<int> retries) {
+        if (retries >= MaxRetries || DataProviderRetryUtil::retriesSuppressed()
+                || (ex.err != "TABLEAU-SESSION-TIMEOUT"
+                    && !RestClientIo::RestClientIo::canRepeatRequest(method, ex))) {
             return False;
         }
         if (DataProviderRetryUtil::isRetriableTransportError(ex, RetrySet)) {

@@ -2076,12 +2076,24 @@
           "message": "輪詢間隔"
         },
         "app.U3F1YXJl.action.Y3VzdG9tZXItY3JlYXRlZA.option.cG9sbF9pbnRlcnZhbA.short_desc": {
-          "source": "Polling interval in seconds",
-          "message": "輪詢間隔（秒）"
+          "source": "How often to poll for new records (seconds)",
+          "message": "輪詢新記錄的頻率（秒）"
         },
         "app.U3F1YXJl.action.Y3VzdG9tZXItY3JlYXRlZA.option.cG9sbF9pbnRlcnZhbA.desc": {
-          "source": "How often to check for new records (minimum 30 seconds)",
-          "message": "檢查新記錄的頻率（至少 30 秒）"
+          "source": "Polling interval in seconds (minimum 30)",
+          "message": "輪詢間隔，以秒為單位（最少 30）"
+        },
+        "app.U3F1YXJl.action.Y3VzdG9tZXItY3JlYXRlZA.option.c3RhcnRfZGF0ZQ.display_name": {
+          "source": "Start date",
+          "message": "開始日期"
+        },
+        "app.U3F1YXJl.action.Y3VzdG9tZXItY3JlYXRlZA.option.c3RhcnRfZGF0ZQ.short_desc": {
+          "source": "Only detect records created after this date",
+          "message": "僅偵測在此日期之後建立的記錄"
+        },
+        "app.U3F1YXJl.action.Y3VzdG9tZXItY3JlYXRlZA.option.c3RhcnRfZGF0ZQ.desc": {
+          "source": "Only detect records created after this date/time",
+          "message": "僅偵測在此日期/時間之後建立的記錄"
         },
         "app.U3F1YXJl.action.b3JkZXItY3JlYXRlZC1vci11cGRhdGVk.display_name": {
           "source": "Order created/updated",
@@ -2100,12 +2112,24 @@
           "message": "輪詢間隔"
         },
         "app.U3F1YXJl.action.b3JkZXItY3JlYXRlZC1vci11cGRhdGVk.option.cG9sbF9pbnRlcnZhbA.short_desc": {
-          "source": "Polling interval in seconds",
-          "message": "輪詢間隔（秒）"
+          "source": "How often to poll for new records (seconds)",
+          "message": "輪詢新記錄的頻率（秒）"
         },
         "app.U3F1YXJl.action.b3JkZXItY3JlYXRlZC1vci11cGRhdGVk.option.cG9sbF9pbnRlcnZhbA.desc": {
-          "source": "How often to check for new records (minimum 30 seconds)",
-          "message": "檢查新記錄的頻率（至少 30 秒）"
+          "source": "Polling interval in seconds (minimum 30)",
+          "message": "輪詢間隔，以秒為單位（最少 30）"
+        },
+        "app.U3F1YXJl.action.b3JkZXItY3JlYXRlZC1vci11cGRhdGVk.option.c3RhcnRfZGF0ZQ.display_name": {
+          "source": "Start date",
+          "message": "開始日期"
+        },
+        "app.U3F1YXJl.action.b3JkZXItY3JlYXRlZC1vci11cGRhdGVk.option.c3RhcnRfZGF0ZQ.short_desc": {
+          "source": "Only detect records created after this date",
+          "message": "僅偵測在此日期之後建立的記錄"
+        },
+        "app.U3F1YXJl.action.b3JkZXItY3JlYXRlZC1vci11cGRhdGVk.option.c3RhcnRfZGF0ZQ.desc": {
+          "source": "Only detect records created after this date/time",
+          "message": "僅偵測在此日期/時間之後建立的記錄"
         },
         "app.U3F1YXJl.action.cGF5bWVudC1jcmVhdGVkLW9yLXVwZGF0ZWQ.display_name": {
           "source": "Payment created/updated",
@@ -2124,12 +2148,24 @@
           "message": "輪詢間隔"
         },
         "app.U3F1YXJl.action.cGF5bWVudC1jcmVhdGVkLW9yLXVwZGF0ZWQ.option.cG9sbF9pbnRlcnZhbA.short_desc": {
-          "source": "Polling interval in seconds",
-          "message": "輪詢間隔（秒）"
+          "source": "How often to poll for new records (seconds)",
+          "message": "輪詢新記錄的頻率（秒）"
         },
         "app.U3F1YXJl.action.cGF5bWVudC1jcmVhdGVkLW9yLXVwZGF0ZWQ.option.cG9sbF9pbnRlcnZhbA.desc": {
-          "source": "How often to check for new records (minimum 30 seconds)",
-          "message": "檢查新記錄的頻率（至少 30 秒）"
+          "source": "Polling interval in seconds (minimum 30)",
+          "message": "輪詢間隔，以秒為單位（最少 30）"
+        },
+        "app.U3F1YXJl.action.cGF5bWVudC1jcmVhdGVkLW9yLXVwZGF0ZWQ.option.c3RhcnRfZGF0ZQ.display_name": {
+          "source": "Start date",
+          "message": "開始日期"
+        },
+        "app.U3F1YXJl.action.cGF5bWVudC1jcmVhdGVkLW9yLXVwZGF0ZWQ.option.c3RhcnRfZGF0ZQ.short_desc": {
+          "source": "Only detect records created after this date",
+          "message": "僅偵測在此日期之後建立的記錄"
+        },
+        "app.U3F1YXJl.action.cGF5bWVudC1jcmVhdGVkLW9yLXVwZGF0ZWQ.option.c3RhcnRfZGF0ZQ.desc": {
+          "source": "Only detect records created after this date/time",
+          "message": "僅偵測在此日期/時間之後建立的記錄"
         },
         "app.U3F1YXJl.action.bmV3LWFwcG9pbnRtZW50.display_name": {
           "source": "New appointment",
@@ -2148,12 +2184,24 @@
           "message": "輪詢間隔"
         },
         "app.U3F1YXJl.action.bmV3LWFwcG9pbnRtZW50.option.cG9sbF9pbnRlcnZhbA.short_desc": {
-          "source": "Polling interval in seconds",
-          "message": "輪詢間隔（秒）"
+          "source": "How often to poll for new records (seconds)",
+          "message": "輪詢新記錄的頻率（秒）"
         },
         "app.U3F1YXJl.action.bmV3LWFwcG9pbnRtZW50.option.cG9sbF9pbnRlcnZhbA.desc": {
-          "source": "How often to check for new records (minimum 30 seconds)",
-          "message": "檢查新記錄的頻率（至少 30 秒）"
+          "source": "Polling interval in seconds (minimum 30)",
+          "message": "輪詢間隔，以秒為單位（最少 30）"
+        },
+        "app.U3F1YXJl.action.bmV3LWFwcG9pbnRtZW50.option.c3RhcnRfZGF0ZQ.display_name": {
+          "source": "Start date",
+          "message": "開始日期"
+        },
+        "app.U3F1YXJl.action.bmV3LWFwcG9pbnRtZW50.option.c3RhcnRfZGF0ZQ.short_desc": {
+          "source": "Only detect records created after this date",
+          "message": "僅偵測在此日期之後建立的記錄"
+        },
+        "app.U3F1YXJl.action.bmV3LWFwcG9pbnRtZW50.option.c3RhcnRfZGF0ZQ.desc": {
+          "source": "Only detect records created after this date/time",
+          "message": "僅偵測在此日期/時間之後建立的記錄"
         },
         "app.U3F1YXJl.action.bmV3LWNhdGFsb2ctaXRlbQ.display_name": {
           "source": "New catalog item",
@@ -2172,12 +2220,24 @@
           "message": "輪詢間隔"
         },
         "app.U3F1YXJl.action.bmV3LWNhdGFsb2ctaXRlbQ.option.cG9sbF9pbnRlcnZhbA.short_desc": {
-          "source": "Polling interval in seconds",
-          "message": "輪詢間隔（秒）"
+          "source": "How often to poll for new records (seconds)",
+          "message": "輪詢新記錄的頻率（秒）"
         },
         "app.U3F1YXJl.action.bmV3LWNhdGFsb2ctaXRlbQ.option.cG9sbF9pbnRlcnZhbA.desc": {
-          "source": "How often to check for new records (minimum 30 seconds)",
-          "message": "檢查新記錄的頻率（至少 30 秒）"
+          "source": "Polling interval in seconds (minimum 30)",
+          "message": "輪詢間隔，以秒為單位（最少 30）"
+        },
+        "app.U3F1YXJl.action.bmV3LWNhdGFsb2ctaXRlbQ.option.c3RhcnRfZGF0ZQ.display_name": {
+          "source": "Start date",
+          "message": "開始日期"
+        },
+        "app.U3F1YXJl.action.bmV3LWNhdGFsb2ctaXRlbQ.option.c3RhcnRfZGF0ZQ.short_desc": {
+          "source": "Only detect records created after this date",
+          "message": "僅偵測在此日期之後建立的記錄"
+        },
+        "app.U3F1YXJl.action.bmV3LWNhdGFsb2ctaXRlbQ.option.c3RhcnRfZGF0ZQ.desc": {
+          "source": "Only detect records created after this date/time",
+          "message": "僅偵測在此日期/時間之後建立的記錄"
         },
         "app.U3F1YXJl.action.bmV3LWludm9pY2U.display_name": {
           "source": "New invoice",
@@ -2196,12 +2256,24 @@
           "message": "輪詢間隔"
         },
         "app.U3F1YXJl.action.bmV3LWludm9pY2U.option.cG9sbF9pbnRlcnZhbA.short_desc": {
-          "source": "Polling interval in seconds",
-          "message": "輪詢間隔（秒）"
+          "source": "How often to poll for new records (seconds)",
+          "message": "輪詢新記錄的頻率（秒）"
         },
         "app.U3F1YXJl.action.bmV3LWludm9pY2U.option.cG9sbF9pbnRlcnZhbA.desc": {
-          "source": "How often to check for new records (minimum 30 seconds)",
-          "message": "檢查新記錄的頻率（至少 30 秒）"
+          "source": "Polling interval in seconds (minimum 30)",
+          "message": "輪詢間隔，以秒為單位（最少 30）"
+        },
+        "app.U3F1YXJl.action.bmV3LWludm9pY2U.option.c3RhcnRfZGF0ZQ.display_name": {
+          "source": "Start date",
+          "message": "開始日期"
+        },
+        "app.U3F1YXJl.action.bmV3LWludm9pY2U.option.c3RhcnRfZGF0ZQ.short_desc": {
+          "source": "Only detect records created after this date",
+          "message": "僅偵測在此日期之後建立的記錄"
+        },
+        "app.U3F1YXJl.action.bmV3LWludm9pY2U.option.c3RhcnRfZGF0ZQ.desc": {
+          "source": "Only detect records created after this date/time",
+          "message": "僅偵測在此日期/時間之後建立的記錄"
         },
         "app.U3F1YXJl.action.bmV3LWV2ZW50cw.display_name": {
           "source": "New events",
@@ -2215,29 +2287,41 @@
           "source": "Fires when new events are detected via the Square Events API. Supports filtering by event type. Uses polling with 28-day event retention.",
           "message": "透過 Square Events API 偵測到新事件時觸發。支援依事件類型篩選。使用輪詢並具備 28 天事件保留期。"
         },
-        "app.U3F1YXJl.action.bmV3LWV2ZW50cw.option.ZXZlbnRfdHlwZXM.display_name": {
-          "source": "Event types",
-          "message": "事件類型"
-        },
-        "app.U3F1YXJl.action.bmV3LWV2ZW50cw.option.ZXZlbnRfdHlwZXM.short_desc": {
-          "source": "Event types to watch",
-          "message": "要監視的事件類型"
-        },
-        "app.U3F1YXJl.action.bmV3LWV2ZW50cw.option.ZXZlbnRfdHlwZXM.desc": {
-          "source": "List of Square event types to watch (e.g. 'payment.created'). Defaults to all supported event types.",
-          "message": "要監視的 Square 事件類型清單（例如 'payment.created'）。預設為所有支援的事件類型。"
-        },
         "app.U3F1YXJl.action.bmV3LWV2ZW50cw.option.cG9sbF9pbnRlcnZhbA.display_name": {
           "source": "Poll interval",
           "message": "輪詢間隔"
         },
         "app.U3F1YXJl.action.bmV3LWV2ZW50cw.option.cG9sbF9pbnRlcnZhbA.short_desc": {
-          "source": "Polling interval in seconds",
-          "message": "輪詢間隔（秒）"
+          "source": "How often to poll for new records (seconds)",
+          "message": "輪詢新記錄的頻率（秒）"
         },
         "app.U3F1YXJl.action.bmV3LWV2ZW50cw.option.cG9sbF9pbnRlcnZhbA.desc": {
-          "source": "How often to check for new events (minimum 30 seconds)",
-          "message": "檢查新事件的頻率（至少 30 秒）"
+          "source": "Polling interval in seconds (minimum 30)",
+          "message": "輪詢間隔，以秒為單位（最少 30）"
+        },
+        "app.U3F1YXJl.action.bmV3LWV2ZW50cw.option.c3RhcnRfZGF0ZQ.display_name": {
+          "source": "Start date",
+          "message": "開始日期"
+        },
+        "app.U3F1YXJl.action.bmV3LWV2ZW50cw.option.c3RhcnRfZGF0ZQ.short_desc": {
+          "source": "Only detect records created after this date",
+          "message": "僅偵測在此日期之後建立的記錄"
+        },
+        "app.U3F1YXJl.action.bmV3LWV2ZW50cw.option.c3RhcnRfZGF0ZQ.desc": {
+          "source": "Only detect records created after this date/time",
+          "message": "僅偵測在此日期/時間之後建立的記錄"
+        },
+        "app.U3F1YXJl.action.bmV3LWV2ZW50cw.option.ZXZlbnRfdHlwZXM.display_name": {
+          "source": "Event types",
+          "message": "事件類型"
+        },
+        "app.U3F1YXJl.action.bmV3LWV2ZW50cw.option.ZXZlbnRfdHlwZXM.short_desc": {
+          "source": "Square event types to watch",
+          "message": "要監看的 Square 事件類型"
+        },
+        "app.U3F1YXJl.action.bmV3LWV2ZW50cw.option.ZXZlbnRfdHlwZXM.desc": {
+          "source": "List of Square event types to watch (e.g. 'payment.created', 'order.updated'). Defaults to all supported event types. Supported types: inventory.count.updated, invoice.created, invoice.updated, payment.created, payment.updated, dispute.created, dispute.state.changed, order.created, order.updated, labor.shift.created, labor.shift.updated, booking.created, catalog.version.updated, customer.created, customer.updated, refund.created, refund.updated",
+          "message": "要監看的 Square 事件類型清單（例如 'payment.created'、'order.updated'）。預設監看所有支援的類型。支援的類型: inventory.count.updated, invoice.created, invoice.updated, payment.created, payment.updated, dispute.created, dispute.state.changed, order.created, order.updated, labor.shift.created, labor.shift.updated, booking.created, catalog.version.updated, customer.created, customer.updated, refund.created, refund.updated"
         }
       }
     }

@@ -137,8 +137,7 @@ list<auto> <hash>::values() [flags=CONSTANT] {
     @see <hash>::lastKey()
  */
 *string <hash>::firstKey() [const;flags=CONSTANT] {
-   const char *key = h->getFirstKey();
-   return key ? new QoreStringNode(key) : 0;
+   return qore_hash_private::get(*h)->getEndKeyString(true);
 }
 
 //! Returns the value assigned to the first key in the hash if any or @ref nothing if the hash has no keys
@@ -155,7 +154,7 @@ auto v = h.firstValue();
     @see <hash>::lastValue()
  */
 auto <hash>::firstValue() [flags=CONSTANT] {
-    return qore_hash_private::getFirstKeyValue(h).refSelf();
+    return qore_hash_private::get(*h)->getReferencedEndValue(true);
 }
 
 //! Returns the last key name in the hash or @ref nothing if the hash has no keys
@@ -172,8 +171,7 @@ auto <hash>::firstValue() [flags=CONSTANT] {
     @see <hash>::firstKey()
  */
 *string <hash>::lastKey() [const;flags=CONSTANT] {
-   const char *key = h->getLastKey();
-   return key ? new QoreStringNode(key) : 0;
+   return qore_hash_private::get(*h)->getEndKeyString(false);
 }
 
 //! Returns the value assigned to the last key in the hash if any or @ref nothing if the hash has no keys
@@ -190,7 +188,7 @@ auto v = h.lastValue();
     @see <hash>::firstValue()
  */
 auto <hash>::lastValue() [flags=CONSTANT] {
-    return qore_hash_private::getLastKeyValue(h).refSelf();
+    return qore_hash_private::get(*h)->getReferencedEndValue(false);
 }
 
 //! Returns @ref True if the key exists in the hash (may or may not be assigned a value), @ref False if not
@@ -292,12 +290,12 @@ auto <hash>::at(softstring key) [flags=RET_VALUE_ONLY,NAMED_ARGS] {
     }
 
     bool exists = false;
-    QoreValue rv = h->getKeyValueExistence(str.c_str(), exists);
+    ValueHolder rv(qore_hash_private::get(*h)->getReferencedKeyValueIntern(str.c_str(), exists), xsink);
     if (!exists) {
         xsink->raiseException("HASH-KEY-ERROR", "key '%s' is not in the hash", str.c_str());
         return QoreValue();
     }
-    return rv.refSelf();
+    return rv.release();
 }
 
 //! Returns the value of the given key, or the given default value if the hash has no such key
@@ -353,8 +351,8 @@ auto <hash>::get(softstring key, auto default_value) [flags=RET_VALUE_ONLY,NAMED
     }
 
     bool exists = false;
-    QoreValue rv = h->getKeyValueExistence(str.c_str(), exists);
-    return exists ? rv.refSelf() : default_value.refSelf();
+    ValueHolder rv(qore_hash_private::get(*h)->getReferencedKeyValueIntern(str.c_str(), exists), xsink);
+    return exists ? rv.release() : default_value.refSelf();
 }
 
 //! Returns @ref True if the hash has no keys, @ref False if it does
@@ -497,22 +495,26 @@ bool b = h.compareKeys(other_hash);
     @since %Qore 0.8.8
  */
 bool <hash>::compareKeys(hash<auto> other_hash) [const;flags=RET_VALUE_ONLY,NAMED_ARGS] {
-   if (h->size() != other_hash->size())
-      return false;
+    // another thread can change the hash through a weak reference while its keys are compared (qore#9670)
+    QoreWeakReadSnapshot<QoreHashNode, qore_hash_private> snapshot(h, xsink);
+    if (snapshot->size() != other_hash->size()) {
+        return false;
+    }
 
-   ConstHashIterator hi1(h);
-   ConstHashIterator hi2(other_hash);
-   size_t i = 0;
-   while (hi1.next()) {
-      if (i && !(i % 100) && qore_check_cancel(xsink, "comparing hash keys"))
-         return false;
-      ++i;
-      hi2.next();
-      if (strcmp(hi1.getKey(), hi2.getKey()))
-         return false;
-   }
+    ConstHashIterator hi1(*snapshot);
+    ConstHashIterator hi2(other_hash);
+    size_t i = 0;
+    while (hi1.next()) {
+        if (i && !(i % 100) && qore_check_cancel(xsink, "comparing hash keys")) {
+            return false;
+        }
+        ++i;
+        if (!hi2.next() || strcmp(hi1.getKey(), hi2.getKey())) {
+            return false;
+        }
+    }
 
-   return true;
+    return true;
 }
 
 //! Returns @ref True "True" if the argument is the same hash value as the current hash (identity, not equality)

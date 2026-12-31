@@ -31,6 +31,7 @@
 # enable all warnings
 
 %requires(reexport) DataProvider >= 3.67
+%requires RestClientIo >= 1.42
 %requires Logger >= 1.7
 %requires(reexport) PdfCoRestClient >= 1.2
 %requires json
@@ -38,7 +39,7 @@
 module PdfCoDataProvider {
     # the module registers process-wide functionality (data provider factories, types, apps or callbacks)
     domains = "PROCESS_CONTROL";
-    version = "1.5";
+    version = "1.6";
     desc = "User module providing a data provider API for PDF.co document processing";
     author = "Qore Technologies <info@qoretechnologies.com>";
     url = "https://qore.org";
@@ -832,6 +833,9 @@ module PdfCoDataProvider {
       the data provider factory for PDF.co
 
     @section pdfcodataproviderrelnotes Release Notes
+
+    @subsection pdfcodataproviderv1_6 PdfCoDataProvider v1.6
+    - guarded transport retries with @ref RestClientIo::RestClientIo::canRepeatRequest() so non-idempotent requests are not repeated after they may have reached the server (<a href="https://github.com/qoretechnologies/qore/issues/10441">issue 10441</a>)
 
     @subsection pdfcodataproviderv1_5 PdfCoDataProvider v1.5
     - Conversions report an error if no usable result is returned. An asynchronous request may return a job ID.

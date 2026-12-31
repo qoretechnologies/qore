@@ -275,9 +275,8 @@ public class HuggingFaceDataProviderCommon inherits DataProvider::AbstractDataPr
     #! Returns True if the error indicates that the operation should be retried
     private bool retry(string method, hash<ExceptionInfo> ex, reference<int> retries,
             reference<*string> redirect_path) {
-        # A bare TLS error can occur after submission. Only an explicit false proves the write never left.
-        if (DataProviderRetryUtil::isRetriableTransportError(ex, RetrySet)
-                && (method =~ /^(GET|HEAD|PUT|DELETE)$/i || get_exception_arg_hash(ex.arg).request_sent === False)) {
+        if (RestClientIo::RestClientIo::canRepeatRequest(method, ex)
+                && DataProviderRetryUtil::isRetriableTransportError(ex, RetrySet)) {
             if (++retries == MaxIoRetries) {
                 LoggerWrapper::error("Maximum retries exceeded (%d)", retries);
                 return False;
@@ -298,6 +297,7 @@ public class HuggingFaceDataProviderCommon inherits DataProvider::AbstractDataPr
         }
         # retry on rate limit (429), unless retries are suppressed (see DataProviderRetryUtil::runWithoutRetries())
         if (ex.err == "REST-RESPONSE-ERROR" && ex.arg.status_code == 429
+                && RestClientIo::RestClientIo::canRepeatRequest(method, ex)
                 && !DataProviderRetryUtil::retriesSuppressed()) {
             if (++retries == MaxIoRetries) {
                 LoggerWrapper::error("Maximum retries exceeded (%d)", retries);

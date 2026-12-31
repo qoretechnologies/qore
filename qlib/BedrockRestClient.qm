@@ -42,7 +42,7 @@
 %requires json
 
 module BedrockRestClient {
-    version = "1.9.0";
+    version = "1.10.0";
     desc = "REST client and LLM provider for AWS Bedrock — speaks the unified "
         "Converse API across Anthropic, Llama, Mistral, "
         "Cohere, AI21, Titan, and DeepSeek-on-Bedrock model families";
@@ -184,6 +184,12 @@ hash<ChatResponse> r = p.chat((
     without the opt-out, which keeps its other settings and its trust options (or else takes those of the client).
 
     @section bedrockrestclientrelnotes Release Notes
+
+    @subsection bedrockrestclient_v1_10_0 BedrockRestClient v1.10.0
+    - a tool choice in the OpenAI form is sent in the form of the Converse API together with the tools; models that
+      refuse a forced choice select a tool automatically
+    - the tool choice \c none leaves out the tools of the caller, and raises \c LLM-REQUEST-ERROR before the request
+      is sent if earlier messages have tool calls or results, as the API needs their definitions
 
     @subsection bedrockrestclient_v1_9_0 BedrockRestClient v1.9.0
     - JSON documents of the service are read with at most 224 nesting levels, as \c json_peer_parse_options() of the
@@ -1031,8 +1037,28 @@ class BedrockAsyncStreamObserver inherits DataProvider::Observer {
       Opus 5.5 refuses a forced tool choice with HTTP 400), and the model is told to answer by calling it; the input
       of that tool call is returned as the JSON content of the answer, not as a tool call; a streamed answer
       (@ref chatStream()) delivers it as text deltas as they arrive (see @ref streamStructuredOutput()).
+
+    Converse takes the tool choice alongside the tools. Claude models that reject a forced choice use
+    automatic selection. A named choice still selects the caller's tool when the structured output tool is
+    present. With \c required either kind of tool can satisfy the request. With \c none only the structured
+    output tool remains, if needed. If earlier messages contain tool calls or results, \c none raises
+    \c LLM-REQUEST-ERROR before sending the request because Converse requires the tool definitions and
+    cannot disable them. Omit the choice or provide the earlier results as text.
 */
 public class BedrockLlmProvider inherits QoreLlmUtils::AbstractLlmProvider, HttpClientIo::AbstractOwnedObjects {
+    #! Converts an OpenAI tool choice for this provider
+    applyOpenAiToolChoice(reference<hash<auto!>> body_options, auto choice) {
+        if (choice.function.name.val()) {
+            body_options.toolConfig = {"toolChoice": {"tool": {"name": choice.function.name}}};
+        } else if (choice == "none") {
+            body_options.tool_choice = "none";
+        } else if (choice == "required") {
+            body_options.toolConfig = {"toolChoice": {"any": {}}};
+        } else if (choice == "auto") {
+            body_options.toolConfig = {"toolChoice": {"auto": {}}};
+        }
+    }
+
     public {
         #! The description of the error of a stream that no data arrives on within the request timeout
         /** As @ref AwsRestClient::AwsSignedEventStream::readFrame() "AwsSignedEventStream::readFrame()" gives it
@@ -1792,6 +1818,7 @@ public class BedrockLlmProvider inherits QoreLlmUtils::AbstractLlmProvider, Http
             *hash<QoreLlmUtils::LlmRequestOptions> opts,
             *string extra_system_prompt,
             *hash<auto> output_schema) {
+        bool has_tool_history = False;
         list<hash<auto>> wire_messages = ();
         list<hash<auto>> system_blocks = ();
 
@@ -1827,6 +1854,7 @@ public class BedrockLlmProvider inherits QoreLlmUtils::AbstractLlmProvider, Http
                 }
             }
             if (msg.role == "tool") {
+                has_tool_history = True;
                 hash<auto> result = {
                     "toolResult": {
                         "toolUseId": msg.tool_call_id
@@ -1877,6 +1905,7 @@ public class BedrockLlmProvider inherits QoreLlmUtils::AbstractLlmProvider, Http
             }
 
             if (msg.role == "assistant" && msg.tool_calls) {
+                has_tool_history = True;
                 foreach hash<QoreLlmUtils::ChatToolCall> tc
                         in (msg.tool_calls) {
                     push content_blocks, {
@@ -1907,7 +1936,13 @@ public class BedrockLlmProvider inherits QoreLlmUtils::AbstractLlmProvider, Http
             body.system = system_blocks;
         }
 
-        if (tools && tools.size()) {
+        if (has_tool_history && opts.body_options.tool_choice == "none") {
+            throw "LLM-REQUEST-ERROR", "Bedrock Converse requires the tools used in earlier calls and has no "
+                "tool choice 'none'. Omit tool_choice or provide the earlier results as text.";
+        }
+
+        # Suppress only the caller's tools, before adding any structured output tool.
+        if (tools && tools.size() && opts.body_options.tool_choice != "none") {
             list<hash<auto>> tool_specs = ();
             foreach hash<QoreLlmUtils::ToolDefinition> td in (tools) {
                 push tool_specs, {
@@ -1974,7 +2009,26 @@ public class BedrockLlmProvider inherits QoreLlmUtils::AbstractLlmProvider, Http
             }
         }
 
-        return mergeRequestBodyOptions(body, opts);
+        hash<auto> merged = mergeRequestBodyOptions(body, opts);
+        if (merged.tool_choice == "none") {
+            remove merged.tool_choice;
+            if (merged.toolConfig.tools) {
+                merged.toolConfig = {"tools": merged.toolConfig.tools, "toolChoice": {"auto": {}}};
+            }
+        } else if (merged.toolConfig.toolChoice) {
+            # A request with just a choice must retain the generated tool specifications.
+            hash<auto!> tool_config = {};
+            tool_config += merged.toolConfig;
+            if (!exists tool_config.tools && body.toolConfig.tools) {
+                tool_config.tools = body.toolConfig.tools;
+            }
+            *string claude_id = claudeModelId(getBedrockModelId(opts));
+            if (claude_id && AnthropicRestClient::AnthropicLlmProvider::rejectsForcedToolChoice(claude_id)) {
+                tool_config.toolChoice = {"auto": {}};
+            }
+            merged.toolConfig = tool_config;
+        }
+        return merged;
     }
 
     #! Posts a Converse request and returns the deserialized response

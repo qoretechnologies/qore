@@ -195,15 +195,20 @@ class LentClientSignedCopiesTest inherits QUnit::Test {
     }
 
     signedCopyTest() {
-        RestConnection conn = rest(signedOptions());
-        conn.setAltTokenSigner(string sub (hash<auto> h) { return "host"; }, "X-Sig");
+        RestConnection conn;
         Program p = tenant();
         foreach bool async in ((True, False)) {
+            # the clients of a connection share their login, so each kind of client has a connection of its own
+            conn = rest(signedOptions());
+            conn.setAltTokenSigner(string sub (hash<auto> h) { return "host"; }, "X-Sig");
             string label = sprintf("async: %y", async);
             object client = async ? conn.getAsync(False) : conn.get(False);
             list<object> copies = (client.copyWithUrl(url),);
             if (async) {
-                copies += client.copyWithValidator(new NullRestSchemaValidator());
+                # of another client: the copies of a client share its login, so only the first one makes a token request
+                RestConnection other = rest(signedOptions());
+                other.setAltTokenSigner(string sub (hash<auto> h) { return "host"; }, "X-Sig");
+                copies += other.getAsync(False).copyWithValidator(new NullRestSchemaValidator());
             }
             foreach object copy in (copies) {
                 handler.take();
@@ -213,6 +218,8 @@ class LentClientSignedCopiesTest inherits QUnit::Test {
             }
         }
         # a data provider uses a lent client in a copy
+        conn = rest(signedOptions());
+        conn.setAltTokenSigner(string sub (hash<auto> h) { return "host"; }, "X-Sig");
         object lent = conn.getAsync(False);
         handler.take();
         p.callFunction("request", lent, SwaggerSource);
@@ -222,10 +229,11 @@ class LentClientSignedCopiesTest inherits QUnit::Test {
     #! A connection gives its signer to a client again after the host cleared or changed that of the client
     returnedClientTest() {
         foreach bool async in ((True, False)) {
-            CachingConnection conn({"name": "c", "desc": "c", "url": url, "opts": signedOptions()});
-            conn.setAltTokenSigner(string sub (hash<auto> h) { return "host"; }, "X-Sig");
-            object client = async ? conn.getAsync(False) : conn.get(False);
             foreach bool clear in ((True, False)) {
+                # a connection for each: the client shares the login that a copy gets
+                CachingConnection conn({"name": "c", "desc": "c", "url": url, "opts": signedOptions()});
+                conn.setAltTokenSigner(string sub (hash<auto> h) { return "host"; }, "X-Sig");
+                object client = async ? conn.getAsync(False) : conn.get(False);
                 string label = sprintf("async: %y clear: %y", async, clear);
                 if (clear) {
                     client.clearAltTokenSigner();

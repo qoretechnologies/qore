@@ -28,9 +28,11 @@
 #ifndef _QLS_ASTHIGHLIGHTER_H
 #define _QLS_ASTHIGHLIGHTER_H
 
+#include <qore/Qore.h>
+#include "qore/intern/QoreCheckedRegex.h"
+
 #include <cstdint>
 #include <memory>
-#include <regex>
 #include <string>
 #include <vector>
 
@@ -38,6 +40,35 @@
 
 class AstParseResult;
 class CSTCancelCheck;
+
+//! The checks of the searches for the patterns of the highlight query; see QoreCheckedRegex
+/** A failed check raises an exception in the current sink and throws Abort
+*/
+class AstHighlighterRegexCheck {
+public:
+    //! Ends a search after a check raised a Qore exception
+    struct Abort {
+    };
+
+    //! Sets the exception sink of the current thread for the checks, as long as it exists
+    class Helper {
+    public:
+        DLLLOCAL explicit Helper(ExceptionSink* xsink);
+        DLLLOCAL ~Helper();
+        Helper(const Helper&) = delete;
+        Helper& operator=(const Helper&) = delete;
+
+    private:
+        ExceptionSink* old;
+    };
+
+    //! Checks nothing: the patterns are those of the module's own query, which is compiled once
+    DLLLOCAL static void compile(const char* pattern, size_t len) {
+    }
+    DLLLOCAL static QoreRegexSearchState& state();
+    DLLLOCAL static void stack(size_t bytes);
+    DLLLOCAL static void cancel();
+};
 
 //! A highlighted range of the source: byte offsets and the index of the capture name
 struct AstHighlightSpan {
@@ -121,6 +152,8 @@ private:
         Match,
     };
 
+    typedef QoreCheckedRegex<AstHighlighterRegexCheck> Regex;
+
     //! A text predicate of a pattern: #eq?, #any-of? or #match?, or their negations
     struct Predicate {
         PredicateKind kind;
@@ -133,7 +166,7 @@ private:
         //! the strings of #eq? and #any-of?
         std::vector<std::string> values;
         //! the regular expression of #match?
-        std::shared_ptr<std::regex> regex;
+        std::shared_ptr<const Regex> regex;
     };
 
     TSQuery* query = nullptr;
@@ -150,7 +183,9 @@ private:
     bool initPredicates(uint32_t pattern, std::string& err);
 
     //! Returns true if all predicates of the pattern of the match are satisfied
-    bool matchesPredicates(const TSQueryMatch& match, const std::string& source) const;
+    /** Also returns false if the operation was cancelled; CSTCancelCheck::failed() is true in this case
+    */
+    bool matchesPredicates(const TSQueryMatch& match, const std::string& source, CSTCancelCheck& cancel) const;
 };
 
 #endif // _QLS_ASTHIGHLIGHTER_H

@@ -371,7 +371,7 @@ public class QoreExtractionProcessor inherits AbstractDataProviderMLProcessor {
         if (!results) {
             return;
         }
-        hash<auto> bulk = DataProvider::AbstractDataProcessor::recordsToHashList(results);
+        hash<auto> bulk = DataProvider::AbstractDataProcessor::alignedRecordsToHashList(results);
         return AbstractDataProviderMLProcessor::convertBulkOutputShape(bulk, shape);
     }
 

@@ -8,11 +8,22 @@
 %modern
 
 class O {}
+# an object whose destructor raises an exception
+class D {
+    public {
+        int x = 1;
+    }
+    destructor() {
+        throw "DTOR-D";
+    }
+}
 int sub inc(int i) { return i + 1; }
 list<int> l = (1, 2, 3);
 list<float> lf = (1.0, 2.0);
 list<string> ls = ("a", "b");
 list<list<int>> ll = ((1, 2), (3, 4));
+list<O> lo = (new O(),);
+list<auto> la = (1, 2);
 int t = 0;
 auto x;
 
@@ -30,6 +41,9 @@ try {
     x = (map $1 + "x", ls);
     t += foldl $1 + $2.size(), ll;
     x = (map $1[0], ll);
+    # a select over a list of ints, whose loop reads its list through a capture as the maps above do
+    x = (select l, $1 > 1);
+    t += foldl $1 + $2, l;
 } catch () {
 }
 printf("int loops end\n");
@@ -39,3 +53,23 @@ try {
 } catch () {
 }
 printf("object loops end\n");
+try {
+    # a map of ints over a list of objects, read through its capture: its body keeps its check, as the element can
+    # hold an object
+    x = (map 1, lo);
+} catch () {
+}
+printf("object list end\n");
+try {
+    # a map over a list of objects whose destructor raises, read through its capture: the check stays
+    list<D> ld = (new D(),);
+    x = (map $1.x, ld);
+} catch () {
+}
+printf("object member end\n");
+try {
+    # a list<auto> that holds ints can hold an object: the check stays
+    x = (map $1 + 1, la);
+} catch () {
+}
+printf("auto list end\n");

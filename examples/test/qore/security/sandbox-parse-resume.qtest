@@ -1,0 +1,176 @@
+#!/usr/bin/env qore
+# -*- mode: qore; indent-tabs-mode: nil -*-
+# Copyright (C) 2026 Qore Technologies, s.r.o.
+
+# The code that sandboxed code parses in a Program is governed by the sandbox of that code once it is committed, also
+# the code after a module whose initializer parses in the same Program.  The sandbox refuses nothing here: the test asks
+# whether a sandbox governs the code, and whether a class of the code may read a private member of a base class that
+# trusted code declares.  One process, a few seconds; run it with limits of 600 seconds and 8 GB.
+
+%modern
+%no-child-restrictions
+
+%prepend-module-path "${SCRIPT_DIR}/../../../../qlib"
+%requires QUnit
+%requires Util
+%requires FsUtil
+
+%exec-class SandboxParseResumeTest
+
+#! returns True if a sandbox governs the calling code; imported into the Programs
+bool sub governed() {
+    return SandboxManager::isGoverned();
+}
+
+class SandboxParseResumeTest inherits QUnit::Test {
+    private {
+        #! for the modules that the test writes
+        TmpDir tmp("sandbox-parse-resume-");
+        #! the object that the modules share with the test
+        object shared;
+        #! the Program whose code is sandboxed
+        Program parser(PO_NEW_STYLE);
+    }
+
+    constructor() : QUnit::Test("SandboxParseResume", "1.0", \ARGV) {
+        shared = getSharedModule();
+        SandboxManager sm();
+        sm.setFilesystemDefaultPolicy(True);
+        parser.setSandboxManager(sm);
+        parser.parse("sub parse_in(Program p, string code) { p.parse(code, \"rest\"); }", "parser");
+
+        addTestCase("no module", \resumeTest());
+        addTestCase("the initializer commits code", \resumeTest(), ("SprCommit",
+            "p.parse(\"int sub inner() { return 1; }\", \"inner\");"));
+        addTestCase("the initializer rolls code back", \resumeTest(), ("SprRollback", "p.parseRollback();"));
+        addTestCase("private access, no module", \privateAccessTest(), True);
+        addTestCase("private access, the initializer commits code", \privateAccessTest(), (True, "SprPrivCommit",
+            "p.parse(\"int sub inner() { return 1; }\", \"inner\");"));
+        addTestCase("private access, the initializer rolls code back", \privateAccessTest(), (True,
+            "SprPrivRollback", "p.parseRollback();"));
+        addTestCase("private access, parsed for trusted code", \privateAccessTest(), (False, "SprPrivTrusted",
+            "p.parseRollback();"));
+        set_return_value(main());
+    }
+
+    #! writes a module and returns its path
+    private string writeModule(string name, string init, string code = "") {
+        string path = sprintf("%s/%s.qm", tmp.path, name);
+        File f();
+        f.open2(path, O_CREAT | O_WRONLY | O_TRUNC);
+        f.printf("%%modern
+%smodule %s {
+    version = \"1.0\";
+    desc = \"test\";
+    author = \"test\";
+    url = \"http://qore.org\";
+    license = \"MIT\";
+%s}
+%s", init ? "%requires " + tmp.path + "/SprTarget.qm\n" : "", name, init, code);
+        f.close();
+        return path;
+    }
+
+    #! loads the module that the modules share with the test, and returns its object
+    /** loaded at run time, so that the test and the modules have the same one also when this file is compiled
+    */
+    private object getSharedModule() {
+        load_module(writeModule("SprTarget", "", "public class SprTarget {
+    public {
+        #! the Program in which the initializers parse code
+        *Program target;
+        #! the number of initializers that ran to their end
+        int done = 0;
+
+        static SprTarget state();
+    }
+}
+#! a class of trusted code; the private member is only a mark
+public class SprBase {
+    private {
+        int marker = 1;
+    }
+}
+public object sub spr_target() {
+    return SprTarget::state;
+}
+"));
+        return call_function("spr_target");
+    }
+
+    resumeTest(*string name, *string init) {
+        Program p(PO_NEW_STYLE | PO_NO_CHILD_PO_RESTRICTIONS | PO_ALLOW_REPARSE);
+        shared.target = p;
+        on_exit remove shared.target;
+        shared.done = 0;
+        p.importFunction("governed");
+        p.parse("bool sub first() { return governed(); }", "first");
+        assertFalse(p.callFunction("first"), "the code of the test has no sandbox");
+
+        string code = getCode("bool sub rest() { return governed(); }", name, init);
+        parser.callFunction("parse_in", p, code);
+        assertEq(name ? 1 : 0, shared.done, "the initializer ran to its end");
+        assertTrue(p.callFunction("rest"), "the sandbox of the code that parses governs the rest");
+    }
+
+    #! returns the code, after a module with the given initializer if there is a name
+    private string getCode(string code, *string name, *string init) {
+        if (!name) {
+            return code;
+        }
+        return "%requires " + writeModule(name, sprintf("    init = sub () {
+        SprTarget t = SprTarget::state;
+        Program p = t.target;
+        %s
+        ++t.done;
+    };
+", init)) + "\n" + code + "\n";
+    }
+
+    #! returns a sandbox that trusts its code, as a host's for its own Programs
+    private SandboxManager getTrustedSandbox() {
+        SandboxManager sm();
+        sm.setFilesystemDefaultPolicy(True);
+        sm.setNetworkDefaultPolicy(True);
+        sm.setUncontrolledApiPolicy(True);
+        return sm;
+    }
+
+    #! code of a Program whose sandbox trusts it parses a class, for restricted code or for the test itself
+    /** The sandbox of the code that parses does not tell the two apart: the class may read the private member of its
+        base class only if no restricted code called the code that parses (qore#7635)
+    */
+    privateAccessTest(bool for_restricted, *string name, *string init) {
+        Program p(PO_NEW_STYLE | PO_NO_CHILD_PO_RESTRICTIONS | PO_ALLOW_REPARSE);
+        p.loadModule(tmp.path + "/SprTarget.qm");
+        p.setSandboxManager(getTrustedSandbox());
+        shared.target = p;
+        on_exit remove shared.target;
+        shared.done = 0;
+
+        Program trusted(PO_NEW_STYLE | PO_NO_CHILD_PO_RESTRICTIONS);
+        trusted.setSandboxManager(getTrustedSandbox());
+        trusted.parse("sub parse_in(Program p, string code) { p.parse(code, \"rest\"); }", "trusted");
+
+        # the member is read through a value without a type, so that the access is decided when the code runs
+        string code = getCode("class SprSub inherits SprBase { auto get() { auto o = self; return o.marker; } } "
+            "auto sub rest() { return (new SprSub()).get(); }", name, init);
+        if (for_restricted) {
+            Program restricted(PO_NEW_STYLE | PO_NO_CHILD_PO_RESTRICTIONS);
+            SandboxManager sm();
+            sm.setFilesystemDefaultPolicy(True);
+            restricted.setSandboxManager(sm);
+            restricted.parse("sub go(Program t, Program p, string code) { t.callFunction(\"parse_in\", p, code); }",
+                "restricted");
+            restricted.callFunction("go", trusted, p, code);
+        } else {
+            trusted.callFunction("parse_in", p, code);
+        }
+        assertEq(name ? 1 : 0, shared.done, "the initializer ran to its end");
+        if (for_restricted) {
+            assertThrows("PRIVATE-MEMBER", \p.callFunction(), "rest");
+        } else {
+            assertEq(1, p.callFunction("rest"), "a class of trusted code reads the private member");
+        }
+    }
+}

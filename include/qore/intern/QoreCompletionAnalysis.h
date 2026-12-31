@@ -32,6 +32,8 @@
 #ifndef _QORE_INTERN_QORECOMPLETIONANALYSIS_H
 #define _QORE_INTERN_QORECOMPLETIONANALYSIS_H
 
+#include "qore/intern/QoreForkHandlers.h"
+
 #include <cstdint>
 #include <mutex>
 #include <unordered_map>
@@ -87,7 +89,7 @@ public:
 
     //! Returns true and what a call of the variant with the given serial can do if it has been analyzed
     DLLLOCAL bool get(uint64_t serial, unsigned char& returns, unsigned char& thr) const {
-        std::lock_guard<std::mutex> lock(cache_lock);
+        std::lock_guard<std::mutex> lock(qore_cache_stripe_lock(this));
         auto i = cache.find(serial);
         if (i == cache.end()) {
             return false;
@@ -99,22 +101,21 @@ public:
 
     //! Keeps what a call of the variant with the given serial can do
     DLLLOCAL void set(uint64_t serial, unsigned char returns, unsigned char thr) {
-        std::lock_guard<std::mutex> lock(cache_lock);
+        std::lock_guard<std::mutex> lock(qore_cache_stripe_lock(this));
         cache[serial] = std::make_pair(returns, thr);
     }
 
     //! Forgets what calls of the code of the Program can do
     DLLLOCAL void clearCache() noexcept {
-        std::lock_guard<std::mutex> lock(cache_lock);
+        std::lock_guard<std::mutex> lock(qore_cache_stripe_lock(this));
         cache.clear();
     }
 
 private:
     std::vector<AbstractQoreFunctionVariant*> pending;
-    //! what the calls of the variants can do, by the serial of the variant
+    //! what the calls of the variants can do, by the serial of the variant; protected by qore_cache_stripe_lock():
+    //! code can be initialized at run time in several threads (ex: Expression objects)
     std::unordered_map<uint64_t, std::pair<unsigned char, unsigned char>> cache;
-    //! protects the cache: code can be initialized at run time in several threads (ex: Expression objects)
-    mutable std::mutex cache_lock;
     bool active = false;
 };
 

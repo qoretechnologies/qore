@@ -66,6 +66,12 @@ static int condition_wait_impl(Condition* c, AbstractSmartLock* lock, int64 time
 /** Condition objects, when used along with an AbstractSmartLock object (such as RWLock and Mutex objects), allow
     %Qore threads to sleep until a certain condition becomes @ref True.
 
+    @note
+    In a child process created with @ref Qore::fork() "fork()", the threads of the parent process that waited do not
+    exist: they are not counted, and a wake-up goes only to threads of the child.  A thread of the child that waits for a
+    wake-up that only a thread of the parent would have given waits for ever, or until its timeout: this cannot be told
+    apart from a wake-up that is still to come.
+
     @note This class is not available with the @ref PO_NO_THREAD_CLASSES parse option.
  */
 qclass Condition [

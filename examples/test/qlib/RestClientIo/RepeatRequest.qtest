@@ -1,0 +1,568 @@
+#!/usr/bin/env qore
+# -*- mode: qore; indent-tabs-mode: nil -*-
+# Copyright (C) 2026 Qore Technologies, s.r.o., all rights reserved
+
+%modern
+%prepend-module-path "${SCRIPT_DIR}/../../../../qlib"
+%requires QUnit
+%requires json
+%requires RestClientIo
+%requires DataStreamClientIo
+%requires DataStreamClient
+%exec-class RepeatRequestTest
+
+#! The ways to send a request that is sent again with a new login
+const RenewalWays = ("io", "signed", "async", "cancellable", "signed-async", "poll", "data-stream", "sync",
+    "sync-signed", "sync-poll");
+
+#! The ways to send a request to a server that redirects it; a cancellable request gives the response to its caller
+const RedirectWays = ("io", "signed", "async", "signed-async", "poll", "data-stream", "sync", "sync-signed",
+    "sync-poll", "sync-data-stream");
+
+#! A client that answers a Negotiate challenge with a fixed token
+class NegotiatingClient inherits RestClientIo::RestClientIo {
+    constructor(hash<auto> opts) : RestClientIo::RestClientIo(opts) {
+    }
+
+    private *hash<auto> findNegotiateChallenge(hash<auto> response_headers) {
+        return response_headers."www-authenticate" ? {"header": "Negotiate", "has_token": False} : NOTHING;
+    }
+
+    private hash<auto> buildNegotiateClientAuthorization(*string www_authenticate_header, *auto gss_context) {
+        return {"authorization_header": "Negotiate dGVzdA==", "context": "test"};
+    }
+}
+
+#! Gives the error of an event stream that could not be started
+class EndObserver inherits DataProvider::Observer {
+    private {
+        Queue errors;
+    }
+
+    constructor(Queue errors) {
+        self.errors = errors;
+    }
+
+    update(string event, hash<auto> data) {
+        if (event == HttpClientStreamingIo::EVENT_SSE_CLOSED) {
+            errors.push(data.error);
+        }
+    }
+}
+
+class RepeatRequestTest inherits QUnit::Test {
+    constructor() : Test("RepeatRequest", "1.0", \ARGV) {
+        addTestCase("the peer receives the write and closes without answering", \closed());
+        addTestCase("a refused connection never received the request", \refused());
+        addTestCase("the redirect target refuses the connection after a write", \redirected());
+        addTestCase("redirects preserve the response and the first failure", \evidence());
+        foreach bool redirect in ((False, True)) {
+            foreach string way in (RenewalWays) {
+                addTestCase(sprintf("%s: the server answers a write%s, refuses the login, and cannot be reached with "
+                    "the new one", way, redirect ? " with a redirect" : ""), \renewed(), (way, redirect));
+                if (way != "cancellable") {
+                    addTestCase(sprintf("%s: the server answers a write%s, refuses the login, and then has too many "
+                        "requests", way, redirect ? " with a redirect" : ""), \renewed(),
+                        (way, redirect, "POST", True));
+                }
+            }
+        }
+        foreach string way in (RedirectWays) {
+            addTestCase(way + ": the target of the redirect that answers a write has too many requests",
+                \redirectedBusy(), (way,));
+        }
+        foreach string way in (("io", "async", "sync", "sync-poll")) {
+            addTestCase(way + ": an idempotent request can be sent again", \renewed(), (way, False, "PUT"));
+            addTestCase(way + ": a login that fails before the request is sent", \loginFailed(), (way,));
+        }
+        foreach string auth in (("Basic", "Digest")) {
+            addTestCase(sprintf("sync: the server answers a write with a %s challenge, and cannot be reached with the "
+                "answer", auth), \challengedByServer(), (auth,));
+        }
+        foreach string way in (("sse", "sse-poll")) {
+            addTestCase(way + ": the server answers a write with a challenge, and cannot be reached with the answer",
+                \challenged(), (way,));
+        }
+        addTestCase("submission evidence and HTTP responses", \decisions());
+        set_return_value(main());
+    }
+
+    private hash<ExceptionInfo> post(Socket listener, string api = "io", string method = "POST",
+            bool limited = False) {
+        if (api == "sync") {
+            RestClient::RestClient sync_client({"url":sprintf("http://127.0.0.1:%d", listener.getSocketInfo().port),
+                "data":"json", "timeout":10000}, True);
+            try {
+                if (method == "PATCH") {
+                    sync_client.restPatch("create", {"id":42});
+                } else {
+                    sync_client.restPost("create", {"id":42});
+                }
+            } catch (hash<ExceptionInfo> ex) {
+                return ex;
+            }
+            fail("expected a synchronous transport failure");
+        }
+        hash<auto> options = {"url":sprintf("http://127.0.0.1:%d", listener.getSocketInfo().port),
+            "data":"json", "timeout":10000};
+        if (limited) {
+            options.max_response_body_size = 100000;
+        }
+        RestClientIo client(options);
+        on_exit client.getConnectionManager().closeAll();
+        try {
+            if (api == "async") {
+                if (method == "PATCH") {
+                    client.restPatchAsync("create", {"id":42}).get(10s);
+                } else {
+                    client.restPostAsync("create", {"id":42}).get(10s);
+                }
+            } else if (api == "poll") {
+                RepeatRequestTest::poll(client.startPollRequest(method, "create", {"id":42}));
+            } else if (api == "cancellable") {
+                client.restDoRequestCancellableAsync(method, "create", {"id":42}).get(10s);
+            } else if (api == "response-limit") {
+                client.restDoRequestWithResponseLimit(method, "create", {"id":42}, 100000);
+            } else if (method == "PATCH") {
+                client.restPatch("create", {"id":42});
+            } else {
+                client.restPost("create", {"id":42});
+            }
+        } catch (hash<ExceptionInfo> ex) {
+            return ex;
+        }
+        fail("expected a transport failure");
+        return <ExceptionInfo>{};
+    }
+
+    closed() {
+        Socket listener();
+        listener.bind("127.0.0.1:0");
+        listener.listen();
+        Queue seen();
+        background sub () {
+            Socket peer = listener.accept(10s);
+            on_exit peer.close();
+            hash<auto> hdr = peer.readHTTPHeader(10s);
+            seen.push(parse_json(peer.recvBinary(int(hdr."content-length"), 10s).toString()));
+        }();
+        hash<ExceptionInfo> ex = post(listener);
+        assertEq({"id":42}, seen.get(10s));
+        assertFalse(RestClientIo::canRepeatRequest("POST", ex), ex.err);
+        assertTrue(RestClientIo::canRepeatRequest("POST", ex, True));
+    }
+
+    refused() {
+        Socket listener();
+        listener.bind("127.0.0.1:0");
+        hash<ExceptionInfo> ex = post(listener);
+        assertTrue(RestClientIo::canRepeatRequest("POST", ex), ex.err);
+        hash<ExceptionInfo> sync_ex = post(listener, "sync");
+        assertTrue(RestClientIo::canRepeatRequest("POST", sync_ex), sync_ex.err);
+    }
+
+    redirected() {
+        foreach string method in (("POST", "PATCH")) {
+            foreach string api in (("io", "sync", "poll")) {
+                checkRedirect(api, method, False, (301, 302, 303, 307, 308));
+            }
+            foreach string api in (("async", "cancellable", "response-limit")) {
+                foreach bool limited in ((False, True)) {
+                    checkRedirect(api, method, limited, (303, 307));
+                }
+            }
+        }
+    }
+
+    private checkRedirect(string api, string method, bool limited, list<int> statuses) {
+        Socket target();
+        target.bind("127.0.0.1:0");
+        foreach int status in (statuses) {
+            Socket listener();
+            listener.bind("127.0.0.1:0");
+            listener.listen();
+            Queue seen();
+            background sub () {
+                Socket peer = listener.accept(10s);
+                on_exit peer.close();
+                hash<auto> hdr = peer.readHTTPHeader(10s);
+                seen.push(parse_json(peer.recvBinary(int(hdr."content-length"), 10s).toString()));
+                peer.send(binary(sprintf("HTTP/1.1 %d Redirect\r\nLocation: http://127.0.0.1:%d/result\r\n"
+                    "Content-Length: 0\r\nConnection: close\r\n\r\n", status, target.getSocketInfo().port)));
+            }();
+            hash<ExceptionInfo> ex = post(listener, api, method, limited);
+            assertEq({"id":42}, seen.get(10s));
+            string label = sprintf("%s %s limited=%y redirect %d", api, method, limited, status);
+            assertEq(api == "sync" ? "SOCKET-CONNECT-ERROR" : "HTTPCLIENT-CONNECT-ERROR", ex.err, label + ex.desc);
+            assertEq(True, ex.arg.request_sent, label);
+            assertFalse(RestClientIo::canRepeatRequest(method, ex), label);
+        }
+    }
+
+    #! Reads a request with its body; returns its method and path
+    private static string readRequest(Socket peer) {
+        hash<auto> info;
+        hash<auto> hdr = peer.readHTTPHeader(10s, \info);
+        if (hdr."content-length" > 0) {
+            peer.recvBinary(int(hdr."content-length"), 10s);
+        }
+        return sprintf("%s %s", hdr.method, hdr.path);
+    }
+
+    private static respond(Socket peer, string status, string headers = "", string body = "") {
+        peer.send(binary(sprintf("HTTP/1.1 %s\r\n%sContent-Length: %d\r\nConnection: close\r\n\r\n%s", status,
+            headers, body.size(), body)));
+    }
+
+    #! Closes the listener, and returns a socket that holds its port, on which nothing listens
+    private static Socket closeListener(Socket listener) {
+        int port = listener.getSocketInfo().port;
+        listener.close();
+        Socket rv();
+        rv.bind("127.0.0.1:" + port, True);
+        return rv;
+    }
+
+    #! The server got the write, refuses the login and is gone when the request is sent with the new login
+    /** With \a busy, it is not gone, and answers this request with status 429
+    */
+    renewed(string way, bool redirect, string method = "POST", bool busy = False) {
+        Socket listener();
+        listener.bind("127.0.0.1:0");
+        listener.listen();
+        Socket tokens();
+        tokens.bind("127.0.0.1:0");
+        tokens.listen();
+        string url = sprintf("http://127.0.0.1:%d", listener.getSocketInfo().port);
+        string token_url = sprintf("http://127.0.0.1:%d", tokens.getSocketInfo().port);
+        Queue seen();
+        # holds the port of the server that is gone until the end
+        Queue held();
+        Counter done(2);
+        on_exit assertEq(0, done.waitForZero(30s));
+        background sub () {
+            on_exit done.dec();
+            on_error seen.push($1.err);
+            Socket peer = listener.accept(10s);
+            seen.push(RepeatRequestTest::readRequest(peer));
+            if (redirect) {
+                RepeatRequestTest::respond(peer, "303 See Other", "Location: /result\r\n");
+                peer.close();
+                peer = listener.accept(10s);
+                seen.push(RepeatRequestTest::readRequest(peer));
+            }
+            # nothing listens any more when the client gets the answer
+            if (!busy) {
+                held.push(RepeatRequestTest::closeListener(listener));
+            }
+            RepeatRequestTest::respond(peer, "401 Unauthorized");
+            peer.close();
+            if (busy) {
+                peer = listener.accept(10s);
+                RepeatRequestTest::readRequest(peer);
+                RepeatRequestTest::respond(peer, "429 Too Many Requests");
+                peer.close();
+            }
+        }();
+        background sub () {
+            on_exit done.dec();
+            on_error seen.push($1.err);
+            Socket peer = tokens.accept(10s);
+            seen.push(RepeatRequestTest::readRequest(peer));
+            RepeatRequestTest::respond(peer, "200 OK", "Content-Type: application/json\r\n",
+                make_json({"access_token": "new", "token_type": "Bearer", "expires_in": 3600}));
+            peer.close();
+        }();
+
+        hash<auto> opts = {
+            "url": url,
+            "data": "json",
+            "timeout": 10000,
+            "oauth2_client_id": "client",
+            "oauth2_client_secret": "secret",
+            "oauth2_token_url": token_url + "/token",
+            "oauth2_grant_type": "authorization_code",
+            "token": "given",
+            "oauth2_refresh_token": "refresh",
+            "oauth2_auth_url": token_url + "/auth",
+            "oauth2_redirect_url": token_url + "/redirect",
+            "skip_login": True,
+        };
+        hash<ExceptionInfo> ex = send(way, opts, method);
+        list<string> requests = map seen.get(10s), xrange(redirect ? 3 : 2);
+        assertEq(redirect
+            ? (method + " /create", "GET /result", "POST /token")
+            : (method + " /create", "POST /token"), requests);
+        if (busy) {
+            assertEq(429, ex.arg.status_code, ex.err + ": " + ex.desc);
+            # the server refused the write itself, or only the request for the result of the write
+            assertEq(!redirect, RestClientIo::canRepeatRequest(method, ex));
+            return;
+        }
+        assertEq(way =~ /^sync/ ? "SOCKET-CONNECT-ERROR" : "HTTPCLIENT-CONNECT-ERROR", ex.err, ex.desc);
+        if (method == "PUT") {
+            assertNothing(ex.arg.request_sent);
+            assertTrue(RestClientIo::canRepeatRequest(method, ex));
+            return;
+        }
+        assertEq(True, ex.arg.request_sent);
+        assertFalse(RestClientIo::canRepeatRequest("POST", ex));
+        assertTrue(RestClientIo::canRepeatRequest("POST", ex, True));
+        # the note is about a redirect that answered the request
+        assertEq(redirect, ex.desc =~ /already answered with status 303/, ex.desc);
+    }
+
+    #! The server got the write, and only the request for its result was refused
+    redirectedBusy(string way) {
+        Socket listener();
+        listener.bind("127.0.0.1:0");
+        listener.listen();
+        Queue seen();
+        Counter done(1);
+        on_exit assertEq(0, done.waitForZero(30s));
+        background sub () {
+            on_exit done.dec();
+            on_error seen.push($1.err);
+            foreach string answer in (("303 See Other", "429 Too Many Requests")) {
+                Socket peer = listener.accept(10s);
+                on_exit peer.close();
+                seen.push(RepeatRequestTest::readRequest(peer));
+                RepeatRequestTest::respond(peer, answer, answer =~ /^303/ ? "Location: /result\r\n" : "");
+            }
+        }();
+        hash<ExceptionInfo> ex = send(way, {
+            "url": sprintf("http://127.0.0.1:%d", listener.getSocketInfo().port),
+            "data": "json",
+            "timeout": 10000,
+        });
+        assertEq(("POST /create", "GET /result"), (seen.get(10s), seen.get(10s)));
+        assertEq(429, ex.arg.status_code, ex.err + ": " + ex.desc);
+        assertFalse(RestClientIo::canRepeatRequest("POST", ex), ex.err);
+    }
+
+    #! Nothing was sent if the login that the request needs fails
+    loginFailed(string way) {
+        # nothing listens on the port
+        Socket target();
+        target.bind("127.0.0.1:0");
+        string url = sprintf("http://127.0.0.1:%d", target.getSocketInfo().port);
+        hash<ExceptionInfo> ex = send(way, {
+            "url": url,
+            "data": "json",
+            "timeout": 10000,
+            "oauth2_client_id": "client",
+            "oauth2_client_secret": "secret",
+            "oauth2_token_url": url + "/token",
+            "oauth2_grant_type": "client_credentials",
+            "skip_login": True,
+        });
+        assertNothing(ex.arg.request_sent, ex.err);
+        assertTrue(RestClientIo::canRepeatRequest("POST", ex), ex.err);
+    }
+
+    #! HTTPClient answers the challenge itself
+    challengedByServer(string auth) {
+        Socket listener();
+        listener.bind("127.0.0.1:0");
+        listener.listen();
+        Queue seen();
+        Queue held();
+        Counter done(1);
+        on_exit assertEq(0, done.waitForZero(30s));
+        background sub () {
+            on_exit done.dec();
+            on_error seen.push($1.err);
+            Socket peer = listener.accept(10s);
+            seen.push(RepeatRequestTest::readRequest(peer));
+            held.push(RepeatRequestTest::closeListener(listener));
+            RepeatRequestTest::respond(peer, "401 Unauthorized", sprintf("WWW-Authenticate: %s realm=\"test\"%s\r\n",
+                auth, auth == "Digest" ? ", nonce=\"abc\", qop=\"auth\"" : ""));
+            peer.close();
+        }();
+        hash<ExceptionInfo> ex = send("sync", {
+            "url": sprintf("http://user:pass@127.0.0.1:%d", listener.getSocketInfo().port),
+            "data": "json",
+            "timeout": 10000,
+        });
+        assertEq("POST /create", seen.get(10s));
+        if (auth == "Basic") {
+            # the credentials were already sent with the request, so that the client does not answer the challenge
+            assertEq(401, ex.arg.status_code, ex.err + ": " + ex.desc);
+        } else {
+            assertEq("SOCKET-CONNECT-ERROR", ex.err, ex.desc);
+            assertEq(True, ex.arg.request_sent);
+        }
+        assertFalse(RestClientIo::canRepeatRequest("POST", ex));
+    }
+
+    #! The server got a write for an event stream, asks for a login and is gone when the answer is sent
+    challenged(string way) {
+        Socket listener();
+        listener.bind("127.0.0.1:0");
+        listener.listen();
+        Queue seen();
+        Queue held();
+        Counter done(1);
+        on_exit assertEq(0, done.waitForZero(30s));
+        background sub () {
+            on_exit done.dec();
+            on_error seen.push($1.err);
+            Socket peer = listener.accept(10s);
+            seen.push(RepeatRequestTest::readRequest(peer));
+            held.push(RepeatRequestTest::closeListener(listener));
+            RepeatRequestTest::respond(peer, "401 Unauthorized", "WWW-Authenticate: Negotiate\r\n");
+            peer.close();
+        }();
+        NegotiatingClient client({
+            "url": sprintf("http://127.0.0.1:%d", listener.getSocketInfo().port),
+            "data": "json",
+            "timeout": 10000,
+            "negotiate_auth": True,
+        });
+        on_exit client.getConnectionManager().closeAll();
+        *hash<auto> ex;
+        if (way == "sse") {
+            try {
+                client.restSseReader("POST", "/create", NOTHING, make_json({"id": 42}));
+            } catch (hash<ExceptionInfo> e) {
+                ex = e;
+            }
+        } else {
+            Queue errors();
+            HttpClientStreamingIo::SseObservable obs = client.restObserveSse("POST", "/create", {"id": 42});
+            EndObserver observer(errors);
+            obs.registerObserver(observer);
+            try {
+                obs.observersReady();
+                ex = errors.get(20s);
+            } catch (hash<ExceptionInfo> e) {
+                ex = e;
+            }
+        }
+        assertEq("POST /create", seen.get(10s));
+        assertEq("HTTPCLIENT-CONNECT-ERROR", ex.err, sprintf("%y", ex));
+        assertEq(True, ex.arg.request_sent, sprintf("%y", ex.arg));
+        assertFalse(RestClientIo::canRepeatRequest("POST",
+            <ExceptionInfo>{"err": ex.err, "desc": ex.desc, "arg": ex.arg}));
+    }
+
+    #! Sends a request in the given way, and returns its exception
+    private hash<ExceptionInfo> send(string way, hash<auto> opts, string method = "POST") {
+        code signer = string sub (hash<auto> h) { return "signed"; };
+        hash<auto> body = {"id": 42};
+        try {
+            if (way =~ /^sync/) {
+                RestClient::RestClient client = way == "sync-data-stream"
+                    ? new DataStreamClient::DataStreamClient(opts, True)
+                    : new RestClient::RestClient(opts, True);
+                switch (way) {
+                    case "sync":
+                    case "sync-data-stream": client.restDoRequest(method, "create", body); break;
+                    case "sync-signed": client.doSignedRequest("X-Sign", signer, method, "create", body); break;
+                    case "sync-poll":
+                        RepeatRequestTest::poll(client.startPollDoRequest(method, "create", body));
+                        break;
+                    default: throw "TEST-ERROR", way;
+                }
+            } else {
+                RestClientIo::RestClientIo client = way == "data-stream"
+                    ? new DataStreamClientIo(opts)
+                    : new RestClientIo::RestClientIo(opts);
+                on_exit client.getConnectionManager().closeAll();
+                switch (way) {
+                    case "io":
+                    case "data-stream": client.restDoRequest(method, "create", body); break;
+                    case "signed": client.doSignedRequest("X-Sign", signer, method, "/create", body); break;
+                    case "async": client.restDoRequestAsync(method, "create", body).get(20s); break;
+                    case "cancellable": client.restDoRequestCancellableAsync(method, "create", body).get(20s); break;
+                    case "signed-async":
+                        client.doSignedRequestAsync("X-Sign", signer, method, "/create", body).get(20s);
+                        break;
+                    case "poll": RepeatRequestTest::poll(client.startPollRequest(method, "create", body)); break;
+                    default: throw "TEST-ERROR", way;
+                }
+            }
+        } catch (hash<ExceptionInfo> ex) {
+            return ex;
+        }
+        throw "TEST-ERROR", "expected a connect error";
+    }
+
+    private static poll(AbstractPollOperation op) {
+        while (*hash<SocketPollInfo> info = op.continuePoll()) {
+            if (!Socket::poll((info,), 20s)) {
+                throw "TEST-ERROR", "the operation does not go on in state " + op.getState();
+            }
+        }
+    }
+
+    evidence() {
+        hash<RestClient::RestResponseInfo> response = <RestClient::RestResponseInfo>{
+            "status_code":429, "headers":{}, "body":"slow down",
+            "redirects":(<HttpRedirectInfo>{"status_code":303, "location":"/result",
+                "request_url":"http://rest.example/create", "target_url":"http://rest.example/result"},),
+        };
+        auto arg = HttpClientIo::HttpClientConnectionManager::afterSubmission("REST-RESPONSE-ERROR", response);
+        assertEq(response.fullType(), arg.fullType());
+        assertEq(response, arg);
+        assertFalse(RestClientIo::canRepeatRequest("POST", <ExceptionInfo>{"err":"REST-RESPONSE-ERROR", "arg":arg}));
+
+        # The target of a 303 is a GET. Close it once after receiving it and refuse the next connection.
+        Socket listener();
+        listener.bind("127.0.0.1:0");
+        listener.listen();
+        background sub () {
+            Socket peer = listener.accept(10s);
+            hash<auto> hdr = peer.readHTTPHeader(10s);
+            peer.recvBinary(int(hdr."content-length"), 10s);
+            peer.send(binary("HTTP/1.1 303 See Other\r\nLocation: /result\r\nContent-Length: 0\r\n"
+                "Connection: close\r\n\r\n"));
+            peer.close();
+            Socket target = listener.accept(10s);
+            target.readHTTPHeader(10s);
+            listener.close();
+            target.close();
+        }();
+        hash<ExceptionInfo> ex = post(listener);
+        assertEq("HTTPCLIENT-CONNECT-ERROR", ex.err, ex.desc);
+        assertEq("SOCKET-CLOSED", ex.arg.last_attempt_error.err);
+        assertEq(True, ex.arg.request_sent);
+        assertFalse(RestClientIo::canRepeatRequest("POST", ex));
+    }
+
+    decisions() {
+        foreach string method in (("POST", "patch")) {
+            hash<ExceptionInfo> ex = <ExceptionInfo>{"err":"SOCKET-CLOSED"};
+            assertFalse(RestClientIo::canRepeatRequest(method, ex));
+            ex.arg = {"request_sent":False};
+            assertTrue(RestClientIo::canRepeatRequest(method, ex));
+            foreach string err in (("SOCKET-CONNECT-ERROR", "HTTPCLIENT-CONNECT-ERROR")) {
+                ex.err = err;
+                ex.arg = {};
+                assertTrue(RestClientIo::canRepeatRequest(method, ex));
+                ex.arg = {"request_sent":True};
+                assertFalse(RestClientIo::canRepeatRequest(method, ex));
+            }
+            foreach string err in (("HTTP2-STREAM-REFUSED", "HTTP3-REQUEST-REJECTED", "SOCKET-TIMEOUT")) {
+                ex.err = err;
+                ex.arg = {};
+                assertEq(err != "SOCKET-TIMEOUT", RestClientIo::canRepeatRequest(method, ex));
+                assertTrue(RestClientIo::canRepeatRequest(method, ex, True));
+            }
+            ex.err = "REST-RESPONSE-ERROR";
+            foreach int status in ((429, 500, 502, 503, 504)) {
+                ex.arg = {"status_code":status};
+                assertEq(status == 429, RestClientIo::canRepeatRequest(method, ex));
+                ex.arg = {"status_code":status, "headers":{"Retry-After":"0"}};
+                assertEq(status == 429, RestClientIo::canRepeatRequest(method, ex));
+            }
+            foreach string value in (("", "later", "Wed, 21 Oct 2015 07:28:00 GMT")) {
+                ex.arg = {"status_code":503, "headers":{"retry-after":value}};
+                assertFalse(RestClientIo::canRepeatRequest(method, ex));
+            }
+        }
+        foreach string method in (("GET", "PUT", "DELETE")) {
+            assertTrue(RestClientIo::canRepeatRequest(method, <ExceptionInfo>{"err":"SOCKET-TIMEOUT"}));
+        }
+    }
+}

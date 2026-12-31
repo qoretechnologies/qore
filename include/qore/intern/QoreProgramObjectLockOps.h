@@ -420,6 +420,19 @@ public:
         reinitAfterForkImpl(b);
     }
 
+    //! returns true if a process that this one descends from initialized the condition: its waiters do not exist here
+    DLLLOCAL static bool isStaleImpl(const QoreCondition* b);
+
+    //! initializes a stale condition again; for the first use in a child process, by one of its threads
+    DLLLOCAL static void renewImpl(QoreCondition* b);
+
+    //! makes the condition usable in a child process created with fork(); every use of a condition calls it first
+    DLLLOCAL void renewIfStale() {
+        if (isStaleImpl(b)) [[unlikely]] {
+            renewImpl(b);
+        }
+    }
+
 };
 
 //! The library-internal operations of QoreRWLock (qore#4380)
@@ -550,6 +563,24 @@ public:
 
     DLLLOCAL explicit qore_rwlock_intern_ops(const RWLock& r) : b(const_cast<RWLock*>(&r)) {
     }
+
+    //! drops the counts of the waiting threads of a process that this one descends from (qore_smart_lock_ops)
+    /** @return true if they were dropped
+    */
+    DLLLOCAL static bool dropVanishedWaitersImpl(RWLock* b);
+    DLLLOCAL bool dropVanishedWaiters() {
+        return dropVanishedWaitersImpl(b);
+    }
+
+    //! returns the number of threads of this process that wait to read or to write; takes the lock's internal mutex
+    DLLLOCAL int getWaiting(bool readers) const;
+
+    //! returns the thread that holds the read lock with the TID of the current thread, but does not exist here
+    /** Only the signal thread has the same TID (0) in each process
+
+        @return nullptr if there is no such thread
+    */
+    DLLLOCAL const VLock* getVanishedNamesake(int mtid) const;
 
     // 0 = last read lock in this thread released
     DLLLOCAL static int cleanup_read_lock_internImpl(RWLock* b, tid_map_t::iterator i);

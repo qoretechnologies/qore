@@ -1,0 +1,455 @@
+#!/usr/bin/env qore
+# -*- mode: qore; indent-tabs-mode: nil -*-
+# Copyright (C) 2026 Qore Technologies, s.r.o.
+
+%modern
+
+%prepend-module-path "${SCRIPT_DIR}/../../../../qlib"
+%requires QUnit
+%requires Util
+%requires DataProvider
+%requires SqlUtil
+%requires PgsqlSqlUtilBase
+%requires PgsqlSqlUtil
+
+%prepend-module-path "${SCRIPT_DIR}"
+%requires ./PgsqlTestIsolation.qm
+
+%try-module pgsql
+%define NoPgsql
+%endtry
+
+%exec-class PgsqlForeignConstraintDescriptionTest
+
+#! Live PostgreSQL tests for AbstractTable::describeForeignConstraints()
+public class PgsqlForeignConstraintDescriptionTest inherits QUnit::Test {
+    private {
+        bool m_live = False;
+        list<string> extra_schemas = ();
+    }
+
+    constructor() : Test("PgsqlForeignConstraintDescriptionTest", "1.0", \ARGV) {
+        addTestCase("basic, composite, self-ref, duplicate targets, actions, deferrable, unique index", \basicAndEdgeCases());
+        addTestCase("cross-schema targets and same key name in two schemas", \crossSchemaCollision());
+        addTestCase("mixed-case quoted schema, tables, columns, and constraint names", \mixedCaseQuoted());
+        addTestCase("NOT VALID and PG 18 NOT ENFORCED states", \validationAndEnforcementStates());
+        addTestCase("PG 18 PERIOD temporal foreign constraint", \temporalPeriodFk());
+        addTestCase("partitioned source and partitioned target tables", \partitionedTables());
+        addTestCase("getForeignConstraints() and alignment remain unchanged", \legacyAlignmentUnchanged());
+        set_return_value(main());
+    }
+
+    globalTearDown() {
+        if (m_live) {
+            if (extra_schemas) {
+                try {
+                    Datasource ds(ENV.QORE_DB_CONNSTR_PGSQL);
+                    on_exit ds.close();
+                    foreach string s in (extra_schemas) {
+                        ds.exec(sprintf("drop schema if exists %s cascade", quoteIdent(s)));
+                    }
+                    ds.commit();
+                } catch (hash<ExceptionInfo> ex) {
+                    # best-effort cleanup before primary schema teardown
+                }
+            }
+            PgsqlRunSchema::teardown();
+        }
+    }
+
+    private Datasource connectOrSkip() {
+%ifdef NoPgsql
+        testSkip("pgsql module unavailable");
+%endif
+        if (!ENV.QORE_DB_CONNSTR_PGSQL) {
+            testSkip("live disposable PostgreSQL database required (QORE_DB_CONNSTR_PGSQL)");
+        }
+        if (!m_live) {
+            PgsqlRunSchema::setup(ENV.QORE_DB_CONNSTR_PGSQL, "PgsqlForeignConstraintDescription");
+            m_live = True;
+        }
+        return new Datasource(ENV.QORE_DB_CONNSTR_PGSQL);
+    }
+
+    private static string quoteIdent(string ident) {
+        return "\"" + replace(ident, "\"", "\"\"") + "\"";
+    }
+
+    private static int pgVersionNum(Datasource ds) {
+        auto v = ds.getServerVersion();
+        if (v.typeCode() == NT_HASH) {
+            return v.major_version.toInt() * 10000 + v.minor_version.toInt() * 100;
+        }
+        return v.toInt();
+    }
+
+    private string currentSchema(Datasource ds) {
+        return string(ds.selectRow("select current_schema() as s").s);
+    }
+
+    private string makeExtraSchema(Datasource ds, string base_name) {
+        string uniq = sprintf("%s_%d_%d", base_name, getpid(), clock_getmicros() % 1000000);
+        ds.exec(sprintf("create schema %s", quoteIdent(uniq)));
+        ds.commit();
+        extra_schemas += uniq;
+        return uniq;
+    }
+
+    private basicAndEdgeCases() {
+        Datasource ds = connectOrSkip();
+        on_exit ds.close();
+        string sch = currentSchema(ds);
+        int ver = pgVersionNum(ds);
+
+        ds.exec("drop table if exists fkdesc_child, fkdesc_parent, fkdesc_uix_parent cascade");
+        ds.exec("create table fkdesc_parent (b_col integer not null, a_col integer not null, "
+            "constraint pk_fkdesc_parent primary key (b_col, a_col))");
+        ds.exec("create table fkdesc_uix_parent (id integer not null, code text not null)");
+        ds.exec("create unique index uix_fkdesc_code on fkdesc_uix_parent (code)");
+        ds.exec("create table fkdesc_child ("
+            "id integer primary key, "
+            "z_ref integer, "
+            "a_ref integer, "
+            "self_id integer, "
+            "p2_b integer, "
+            "p2_a integer, "
+            "uix_code text, "
+            "constraint fk_composite foreign key (z_ref, a_ref) references fkdesc_parent (b_col, a_col) "
+                "on delete cascade on update set null deferrable initially deferred, "
+            "constraint fk_second_same_target foreign key (p2_b, p2_a) references fkdesc_parent (b_col, a_col) "
+                "on delete restrict on update set default deferrable initially immediate, "
+            "constraint fk_self foreign key (self_id) references fkdesc_child (id), "
+            "constraint fk_uix foreign key (uix_code) references fkdesc_uix_parent (code)"
+            ")");
+        ds.commit();
+        on_exit {
+            ds.exec("drop table if exists fkdesc_child, fkdesc_parent, fkdesc_uix_parent cascade");
+            ds.commit();
+        }
+
+        # Table with no FKs returns {}
+        Table parent_t(ds, "fkdesc_parent");
+        assertEq({}, parent_t.describeForeignConstraints());
+
+        # Both PgsqlTable and Table wrapper work identically
+        PgsqlTable child_abs(ds, "fkdesc_child");
+        Table child_t(ds, "fkdesc_child");
+        hash<string, hash<ForeignConstraintInfo>> fks = child_abs.describeForeignConstraints();
+        assertEq(fks, child_t.describeForeignConstraints());
+        assertEq(4, fks.size());
+
+        # Composite non-alphabetical ordered pairs + actions + deferrable
+        hash<ForeignConstraintInfo> comp = fks.fk_composite;
+        assertEq("fk_composite", comp.name);
+        assertEq(sch, comp.source_owner);
+        assertEq("fkdesc_child", comp.source_table);
+        assertEq(sch, comp.target_owner);
+        assertEq("fkdesc_parent", comp.target_table);
+        assertEq(sch, comp.referenced_key_owner);
+        assertEq("pk_fkdesc_parent", comp.referenced_key);
+        assertEq((
+            <ForeignConstraintColumnPairInfo>{"source_column": "z_ref", "target_column": "b_col"},
+            <ForeignConstraintColumnPairInfo>{"source_column": "a_ref", "target_column": "a_col"},
+        ), comp.columns);
+        assertEq(ver >= 180000 ? True : NOTHING, comp.enforced);
+        assertEq(True, comp.validated);
+        assertEq(True, comp.deferrable);
+        assertEq(True, comp.initially_deferred);
+        assertEq(FK_CASCADE, comp.on_delete);
+        assertEq(FK_SET_NULL, comp.on_update);
+
+        # Second FK to same target table
+        hash<ForeignConstraintInfo> fk2 = fks.fk_second_same_target;
+        assertEq("fkdesc_parent", fk2.target_table);
+        assertEq("pk_fkdesc_parent", fk2.referenced_key);
+        assertEq(True, fk2.deferrable);
+        assertEq(False, fk2.initially_deferred);
+        assertEq(FK_RESTRICT, fk2.on_delete);
+        assertEq(FK_SET_DEFAULT, fk2.on_update);
+
+        # Self-reference
+        hash<ForeignConstraintInfo> fks_self = fks.fk_self;
+        assertEq(sch, fks_self.target_owner);
+        assertEq("fkdesc_child", fks_self.target_table);
+        assertEq((
+            <ForeignConstraintColumnPairInfo>{"source_column": "self_id", "target_column": "id"},
+        ), fks_self.columns);
+        assertEq(False, fks_self.deferrable);
+        assertEq(False, fks_self.initially_deferred);
+        assertEq(NOTHING, fks_self.on_delete);
+        assertEq(NOTHING, fks_self.on_update);
+
+        # FK referencing standalone UNIQUE INDEX (no pg_constraint on target)
+        hash<ForeignConstraintInfo> fk_uix = fks.fk_uix;
+        assertEq(sch, fk_uix.referenced_key_owner);
+        assertEq("uix_fkdesc_code", fk_uix.referenced_key);
+        assertEq((
+            <ForeignConstraintColumnPairInfo>{"source_column": "uix_code", "target_column": "code"},
+        ), fk_uix.columns);
+    }
+
+    private crossSchemaCollision() {
+        Datasource ds = connectOrSkip();
+        on_exit ds.close();
+        string sch1 = currentSchema(ds);
+        string sch2 = makeExtraSchema(ds, "fkdesc_other");
+
+        ds.exec("drop table if exists fkdesc_xchild, fkdesc_xparent cascade");
+        ds.exec("create table fkdesc_xparent (id integer not null, constraint pk_shared_key primary key (id))");
+        ds.exec(sprintf("create table %s.fkdesc_xparent (k2 integer not null, k1 integer not null, "
+            "constraint pk_shared_key primary key (k2, k1))", quoteIdent(sch2)));
+        ds.exec(sprintf("create table fkdesc_xchild ("
+            "id integer primary key, "
+            "local_id integer, "
+            "ext_2 integer, "
+            "ext_1 integer, "
+            "constraint fk_to_local foreign key (local_id) references fkdesc_xparent (id), "
+            "constraint fk_to_other foreign key (ext_2, ext_1) references %s.fkdesc_xparent (k2, k1)"
+            ")", quoteIdent(sch2)));
+        ds.commit();
+        on_exit {
+            ds.exec("drop table if exists fkdesc_xchild, fkdesc_xparent cascade");
+            ds.exec(sprintf("drop table if exists %s.fkdesc_xparent cascade", quoteIdent(sch2)));
+            ds.commit();
+        }
+
+        PgsqlTable t(ds, "fkdesc_xchild");
+        hash<string, hash<ForeignConstraintInfo>> fks = t.describeForeignConstraints();
+        assertEq(2, fks.size());
+
+        assertEq(sch1, fks.fk_to_local.source_owner);
+        assertEq(sch1, fks.fk_to_local.target_owner);
+        assertEq(sch1, fks.fk_to_local.referenced_key_owner);
+        assertEq("pk_shared_key", fks.fk_to_local.referenced_key);
+
+        assertEq(sch1, fks.fk_to_other.source_owner);
+        assertEq(sch2, fks.fk_to_other.target_owner);
+        assertEq("fkdesc_xparent", fks.fk_to_other.target_table);
+        assertEq(sch2, fks.fk_to_other.referenced_key_owner);
+        assertEq("pk_shared_key", fks.fk_to_other.referenced_key);
+        assertEq((
+            <ForeignConstraintColumnPairInfo>{"source_column": "ext_2", "target_column": "k2"},
+            <ForeignConstraintColumnPairInfo>{"source_column": "ext_1", "target_column": "k1"},
+        ), fks.fk_to_other.columns);
+    }
+
+    private mixedCaseQuoted() {
+        Datasource ds = connectOrSkip();
+        on_exit ds.close();
+        string mixed_sch = makeExtraSchema(ds, "FkDescMixedSchema");
+        string qsch = quoteIdent(mixed_sch);
+
+        ds.exec(sprintf("create table %s.\"ParentTable\" (\"KeyColB\" integer not null, \"KeyColA\" integer not null, "
+            "constraint \"Pk_Mixed_Parent\" primary key (\"KeyColB\", \"KeyColA\"))", qsch));
+        ds.exec(sprintf("create table %s.\"ChildTable\" (\"Id\" integer primary key, "
+            "\"RefColB\" integer, \"RefColA\" integer, "
+            "constraint \"Fk_Mixed_Case\" foreign key (\"RefColB\", \"RefColA\") "
+            "references %s.\"ParentTable\" (\"KeyColB\", \"KeyColA\"))", qsch, qsch));
+        ds.commit();
+        on_exit {
+            ds.exec(sprintf("drop table if exists %s.\"ChildTable\", %s.\"ParentTable\" cascade", qsch, qsch));
+            ds.commit();
+        }
+
+        # Open directly by quoted name and call describeForeignConstraints() before describe()
+        PgsqlTable t(ds, sprintf("%s.\"ChildTable\"", qsch));
+        hash<string, hash<ForeignConstraintInfo>> fks = t.describeForeignConstraints();
+        assertEq(("Fk_Mixed_Case",), keys fks);
+        hash<ForeignConstraintInfo> fk = fks."Fk_Mixed_Case";
+        assertEq("Fk_Mixed_Case", fk.name);
+        assertEq(mixed_sch, fk.source_owner);
+        assertEq("ChildTable", fk.source_table);
+        assertEq(mixed_sch, fk.target_owner);
+        assertEq("ParentTable", fk.target_table);
+        assertEq(mixed_sch, fk.referenced_key_owner);
+        assertEq("Pk_Mixed_Parent", fk.referenced_key);
+        assertEq((
+            <ForeignConstraintColumnPairInfo>{"source_column": "RefColB", "target_column": "KeyColB"},
+            <ForeignConstraintColumnPairInfo>{"source_column": "RefColA", "target_column": "KeyColA"},
+        ), fk.columns);
+    }
+
+    private validationAndEnforcementStates() {
+        Datasource ds = connectOrSkip();
+        on_exit ds.close();
+        int ver = pgVersionNum(ds);
+
+        ds.exec("drop table if exists fkdesc_state_child, fkdesc_state_parent cascade");
+        ds.exec("create table fkdesc_state_parent (id integer primary key)");
+        ds.exec("create table fkdesc_state_child (id integer primary key, p_valid integer, p_notvalid integer, "
+            "p_notenforced integer)");
+        ds.exec("alter table fkdesc_state_child add constraint fk_valid foreign key (p_valid) "
+            "references fkdesc_state_parent (id)");
+        ds.exec("alter table fkdesc_state_child add constraint fk_not_valid foreign key (p_notvalid) "
+            "references fkdesc_state_parent (id) not valid");
+        if (ver >= 180000) {
+            ds.exec("alter table fkdesc_state_child add constraint fk_not_enforced foreign key (p_notenforced) "
+                "references fkdesc_state_parent (id) not enforced");
+        }
+        ds.commit();
+        on_exit {
+            ds.exec("drop table if exists fkdesc_state_child, fkdesc_state_parent cascade");
+            ds.commit();
+        }
+
+        PgsqlTable t(ds, "fkdesc_state_child");
+        hash<string, hash<ForeignConstraintInfo>> fks = t.describeForeignConstraints();
+
+        assertEq(ver >= 180000 ? True : NOTHING, fks.fk_valid.enforced);
+        assertEq(True, fks.fk_valid.validated);
+
+        assertEq(ver >= 180000 ? True : NOTHING, fks.fk_not_valid.enforced);
+        assertEq(False, fks.fk_not_valid.validated);
+
+        if (ver >= 180000) {
+            assertEq(False, fks.fk_not_enforced.enforced);
+            assertEq(False, fks.fk_not_enforced.validated);
+            assertEq("fkdesc_state_parent", fks.fk_not_enforced.target_table);
+            assertEq("fkdesc_state_parent_pkey", fks.fk_not_enforced.referenced_key);
+        }
+    }
+
+    private temporalPeriodFk() {
+        Datasource ds = connectOrSkip();
+        on_exit ds.close();
+        int ver = pgVersionNum(ds);
+        if (ver < 180000) {
+            testSkip("PostgreSQL 18+ required for PERIOD temporal foreign keys");
+        }
+        string sch = currentSchema(ds);
+
+        # Temporal PK/FK with int + daterange requires btree_gist; skip only if extension cannot be created
+        bool created_ext = False;
+        try {
+            *hash<auto> ext = ds.selectRow("select 1 as v from pg_extension where extname = 'btree_gist'");
+            if (!ext) {
+                ds.exec("create extension if not exists btree_gist");
+                ds.commit();
+                created_ext = True;
+            }
+        } catch (hash<ExceptionInfo> ex) {
+            ds.rollback();
+            testSkip(sprintf("btree_gist extension unavailable: %s", ex.desc));
+        }
+
+        ds.exec("drop table if exists fkdesc_temp_child, fkdesc_temp_parent cascade");
+        ds.exec("create table fkdesc_temp_parent ("
+            "id integer not null, "
+            "valid_time daterange not null, "
+            "constraint pk_temp_parent primary key (id, valid_time without overlaps))");
+        ds.exec("create table fkdesc_temp_child ("
+            "cid integer primary key, "
+            "parent_id integer not null, "
+            "child_period daterange not null, "
+            "constraint fk_temp_period foreign key (parent_id, period child_period) "
+                "references fkdesc_temp_parent (id, period valid_time))");
+        ds.commit();
+        on_exit {
+            ds.exec("drop table if exists fkdesc_temp_child, fkdesc_temp_parent cascade");
+            ds.commit();
+        }
+
+        PgsqlTable t(ds, "fkdesc_temp_child");
+        hash<string, hash<ForeignConstraintInfo>> fks = t.describeForeignConstraints();
+        assertEq(("fk_temp_period",), keys fks);
+        hash<ForeignConstraintInfo> fk = fks.fk_temp_period;
+        assertEq("fk_temp_period", fk.name);
+        assertEq(sch, fk.target_owner);
+        assertEq("fkdesc_temp_parent", fk.target_table);
+        assertEq(sch, fk.referenced_key_owner);
+        assertEq("pk_temp_parent", fk.referenced_key);
+        assertEq((
+            <ForeignConstraintColumnPairInfo>{"source_column": "parent_id", "target_column": "id"},
+            <ForeignConstraintColumnPairInfo>{"source_column": "child_period", "target_column": "valid_time"},
+        ), fk.columns);
+        assertEq(True, fk.enforced);
+        assertEq(True, fk.validated);
+    }
+
+    private partitionedTables() {
+        Datasource ds = connectOrSkip();
+        on_exit ds.close();
+        string sch = currentSchema(ds);
+
+        ds.exec("drop table if exists fkdesc_part_child, fkdesc_plain_ref_part, fkdesc_part_parent cascade");
+        ds.exec("create table fkdesc_part_parent (id integer not null, part_key integer not null, "
+            "constraint pk_part_parent primary key (id, part_key)) partition by range (part_key)");
+        ds.exec("create table fkdesc_part_parent_p1 partition of fkdesc_part_parent for values from (0) to (100)");
+        ds.exec("create table fkdesc_part_parent_p2 partition of fkdesc_part_parent for values from (100) to (200)");
+
+        ds.exec("create table fkdesc_part_child (cid integer not null, pid integer not null, pkey integer not null, "
+            "constraint fk_part_to_part foreign key (pid, pkey) references fkdesc_part_parent (id, part_key)) "
+            "partition by range (pkey)");
+        ds.exec("create table fkdesc_part_child_p1 partition of fkdesc_part_child for values from (0) to (100)");
+        ds.exec("create table fkdesc_part_child_p2 partition of fkdesc_part_child for values from (100) to (200)");
+
+        ds.exec("create table fkdesc_plain_ref_part (cid integer primary key, pid integer not null, pkey integer not null, "
+            "constraint fk_plain_to_part foreign key (pid, pkey) references fkdesc_part_parent (id, part_key))");
+        ds.commit();
+        on_exit {
+            ds.exec("drop table if exists fkdesc_part_child, fkdesc_plain_ref_part, fkdesc_part_parent cascade");
+            ds.commit();
+        }
+
+        # Partitioned child referencing partitioned parent: exactly 1 FK (no derived partition rows)
+        PgsqlTable pc(ds, "fkdesc_part_child");
+        hash<string, hash<ForeignConstraintInfo>> pc_fks = pc.describeForeignConstraints();
+        assertEq(("fk_part_to_part",), keys pc_fks);
+        assertEq("fkdesc_part_parent", pc_fks.fk_part_to_part.target_table);
+        assertEq("pk_part_parent", pc_fks.fk_part_to_part.referenced_key);
+        assertEq(sch, pc_fks.fk_part_to_part.referenced_key_owner);
+        assertEq((
+            <ForeignConstraintColumnPairInfo>{"source_column": "pid", "target_column": "id"},
+            <ForeignConstraintColumnPairInfo>{"source_column": "pkey", "target_column": "part_key"},
+        ), pc_fks.fk_part_to_part.columns);
+
+        # Plain child referencing partitioned parent: exactly 1 FK (no derived rows per target partition)
+        PgsqlTable plain(ds, "fkdesc_plain_ref_part");
+        hash<string, hash<ForeignConstraintInfo>> pl_fks = plain.describeForeignConstraints();
+        assertEq(("fk_plain_to_part",), keys pl_fks);
+        assertEq("fkdesc_part_parent", pl_fks.fk_plain_to_part.target_table);
+        assertEq("pk_part_parent", pl_fks.fk_plain_to_part.referenced_key);
+    }
+
+    private legacyAlignmentUnchanged() {
+        Datasource ds = connectOrSkip();
+        on_exit ds.close();
+
+        ds.exec("drop table if exists fkdesc_align_child, fkdesc_align_parent cascade");
+        ds.exec("create table fkdesc_align_parent (id bigint primary key)");
+        ds.exec("create table fkdesc_align_child (id bigint primary key, pid bigint, "
+            "constraint fk_align foreign key (pid) references fkdesc_align_parent (id) on delete cascade)");
+        ds.commit();
+        on_exit {
+            ds.exec("drop table if exists fkdesc_align_child, fkdesc_align_parent cascade");
+            ds.commit();
+        }
+
+        PgsqlTable db_child(ds, "fkdesc_align_child");
+        hash<string, hash<ForeignConstraintInfo>> desc = db_child.describeForeignConstraints();
+        assertEq(("fk_align",), keys desc);
+
+        # Legacy getForeignConstraints() and getAlignSql() remain unaffected
+        ForeignConstraints fcs = db_child.getForeignConstraints();
+        assertEq(("fk_align",), fcs.keys());
+        assertEq(FK_CASCADE, fcs.fk_align.on_delete);
+
+        PgsqlTable tmpl(ds, "fkdesc_align_child");
+        tmpl.setupTable({
+            "columns": {
+                "id": {"qore_type": "integer", "notnull": True},
+                "pid": {"qore_type": "integer"},
+            },
+            "primary_key": {"name": "fkdesc_align_child_pkey", "columns": ("id",)},
+            "foreign_constraints": {
+                "fk_align": {
+                    "columns": ("pid",),
+                    "table": "fkdesc_align_parent",
+                    "target_columns": ("id",),
+                    "on_delete": FK_CASCADE,
+                },
+            },
+        });
+        assertEq((), db_child.getAlignSql(tmpl));
+    }
+}

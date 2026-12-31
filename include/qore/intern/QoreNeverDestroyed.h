@@ -63,7 +63,12 @@ union QoreNeverDestroyed {
     DLLLOCAL QoreNeverDestroyed& operator=(const QoreNeverDestroyed&) = delete;
 
     //! does not destroy the object
-    DLLLOCAL ~QoreNeverDestroyed() {
+    /** constexpr: a compiler that knows that the destruction is constant does not register the destructor with
+        __cxa_atexit().  Without it, clang does so in debug builds, and the first use of such an object in a function
+        then takes the lock of the C library's atexit() handlers, for which a child created with fork() waits forever
+        if a thread of the parent held it (qore#9941).  gcc leaves the empty destructor out when it optimizes (-Og).
+    */
+    DLLLOCAL constexpr ~QoreNeverDestroyed() {
     }
 };
 

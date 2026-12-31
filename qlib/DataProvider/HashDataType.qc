@@ -1033,11 +1033,8 @@ response.setFieldList((id_field, name_field));
 
     #! returns a description of the type as a hash
     hash<DataTypeInfo> getInfo(*bool simple) {
-        # one count for the description, as the parts below are made after the base method has ended
-        bool first_part = Priv::open_type_parts(self);
-        on_exit if (first_part) {
-            remove Priv::iroot;
-        }
+        # the base method describes the type of other fields as well (see getDefaultFieldTypeForInfo()), counts the
+        # description and keeps it, so there is nothing to count or to keep here
         hash<DataTypeInfo> rv = QoreDataType::getInfo(simple);
         # a reference in a type graph description describes nothing else
         if (rv.type_ref) {
@@ -1069,6 +1066,9 @@ response.setFieldList((id_field, name_field));
         bool first_part = Priv::open_type_parts(self);
         on_exit if (first_part) {
             remove Priv::iroot;
+            remove Priv::imap;
+            remove Priv::itrunc;
+            remove Priv::union_results;
         }
         bool first_identity = Priv::open_type_identities();
         on_exit if (first_identity) {
@@ -1077,11 +1077,6 @@ response.setFieldList((id_field, name_field));
         hash<DataTypeInfo> rv = QoreDataType::getConfigInfo();
         if (!fields && default_other_field_type) {
             string uh = Priv::get_described_identity(self);
-            bool toplevel = !rimap;
-            on_exit if (toplevel) {
-                remove imap;
-                remove itrunc;
-            }
             bool added = !exists rimap{uh};
             if (added) {
                 rimap{uh} = get_object_unique_hash(self);

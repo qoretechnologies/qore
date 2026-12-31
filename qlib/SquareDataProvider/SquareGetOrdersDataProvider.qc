@@ -109,7 +109,7 @@ public class SquareGetOrdersDataProvider inherits SquareDataProviderBase {
         if (req.location_id) {
             body.location_id = req.location_id;
         }
-        return doPost("orders/batch-retrieve", body);
+        return doPost("orders/batch-retrieve", body, True);
     }
 
     private hash<DataProviderInfo> getStaticInfoImpl() {

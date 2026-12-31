@@ -431,7 +431,7 @@ public class ZohoInventoryDataProviderBase inherits DataProvider::AbstractDataPr
                 checkResponse(response);
                 return response.body;
             } catch (hash<ExceptionInfo> ex) {
-                if (retryRequest(ex, \retries)) {
+                if (retryRequest(method, ex, \retries)) {
                     continue;
                 }
                 rethrow;
@@ -452,12 +452,14 @@ public class ZohoInventoryDataProviderBase inherits DataProvider::AbstractDataPr
     }
 
     #! Checks if a request should be retried
-    /** @param ex the exception info
+    /** @param method the HTTP method
+        @param ex the exception info
         @param retries reference to retry counter
         @return True if the request should be retried
     */
-    private bool retryRequest(hash<ExceptionInfo> ex, reference<int> retries) {
-        if (retries >= MaxRetries || DataProviderRetryUtil::retriesSuppressed()) {
+    private bool retryRequest(string method, hash<ExceptionInfo> ex, reference<int> retries) {
+        if (retries >= MaxRetries || DataProviderRetryUtil::retriesSuppressed()
+                || !RestClientIo::RestClientIo::canRepeatRequest(method, ex)) {
             return False;
         }
         # Retry on certain socket errors

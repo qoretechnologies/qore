@@ -285,7 +285,7 @@ public class InsightlyDataProviderBase inherits DataProvider::AbstractDataProvid
                 }
                 return InsightlyDataProviderBase::markUtcDates(response.body);
             } catch (hash<ExceptionInfo> ex) {
-                if (retryRequest(ex, \retries)) {
+                if (retryRequest(method, ex, \retries)) {
                     continue;
                 }
                 rethrow ex.err, getApiErrorDesc(ex), ex.arg;
@@ -353,7 +353,10 @@ public class InsightlyDataProviderBase inherits DataProvider::AbstractDataProvid
     }
 
     #! Checks if a request should be retried
-    private bool retryRequest(hash<ExceptionInfo> ex, reference<int> retries) {
+    private bool retryRequest(string method, hash<ExceptionInfo> ex, reference<int> retries) {
+        if (!RestClientIo::RestClientIo::canRepeatRequest(method, ex)) {
+            return False;
+        }
         if (retries >= MaxRetries || DataProviderRetryUtil::retriesSuppressed()) {
             return False;
         }

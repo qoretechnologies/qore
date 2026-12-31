@@ -153,6 +153,8 @@ public class RestConnectionSignerAttributeTest inherits QUnit::Test {
     private checkSigned(RestConnection conn, string label) {
         foreach bool async in ((False, True)) {
             object client = async ? conn.getAsync(False) : conn.get(False);
+            # the clients of a connection share one login (qore#9811): this one makes its own token request
+            client.setOAuth2Options({});
             handler.take();
             client.restDoRequest("GET", "/x");
             assertEq(({"path": "alt-token", "signature": "host"}, {"path": "x", "signature": NOTHING}),

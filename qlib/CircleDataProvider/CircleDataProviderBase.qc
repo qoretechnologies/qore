@@ -213,7 +213,7 @@ public class CircleDataProviderBase inherits DataProvider::AbstractDataProvider 
                 }
                 return response.body ?? {};
             } catch (hash<ExceptionInfo> ex) {
-                if (retryRequest(ex, \retries)) {
+                if (retryRequest(ex, \retries, method)) {
                     continue;
                 }
                 rethrow ex.err, getApiErrorDesc(ex), ex.arg;
@@ -277,8 +277,9 @@ public class CircleDataProviderBase inherits DataProvider::AbstractDataProvider 
     }
 
     #! Checks if a request should be retried
-    private bool retryRequest(hash<ExceptionInfo> ex, reference<int> retries) {
-        if (retries >= MaxRetries || DataProviderRetryUtil::retriesSuppressed()) {
+    private bool retryRequest(hash<ExceptionInfo> ex, reference<int> retries, string method) {
+        if (retries >= MaxRetries || DataProviderRetryUtil::retriesSuppressed()
+                || !RestClientIo::RestClientIo::canRepeatRequest(method, ex)) {
             return False;
         }
         # Retry on certain socket errors

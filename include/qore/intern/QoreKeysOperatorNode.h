@@ -90,7 +90,8 @@ public:
 
 class QoreFunctionalKeysOperator : public FunctionalOperatorInterface, public ConstHashIterator {
 public:
-    DLLLOCAL QoreFunctionalKeysOperator(QoreHashNode* h, ExceptionSink* xs) : ConstHashIterator(h), xsink(xs) {
+    DLLLOCAL QoreFunctionalKeysOperator(QoreHashNode* h, ExceptionSink* xs)
+            : ConstHashIterator(qore_weak_loop_hash(h, xs)), xsink(xs) {
     }
 
     DLLLOCAL virtual ~QoreFunctionalKeysOperator() {

@@ -80,6 +80,7 @@ class FakeConvertApiHandler inherits AbstractHttpRequestHandler {
         int rate_limited;
         #! the status of the throttling responses: 429 Too Many Requests, or 503 Service Unavailable as ConvertAPI does
         int throttle_code = 429;
+        bool proxy_error = False;
         #! the Retry-After header of the throttling responses; there is none when it is empty
         string retry_after = "1";
         #! how long a conversion request takes before it is answered, in milliseconds
@@ -110,7 +111,7 @@ class FakeConvertApiHandler inherits AbstractHttpRequestHandler {
             return <HttpResponseInfo>{
                 "code": throttle_code,
                 "hdr": throttle_hdr,
-                "body": make_json(throttle_code == 503
+                "body": make_json(proxy_error ? {"Message":"Upstream unavailable"} : throttle_code == 503
                     ? {"Code": 503, "Message": "No available conversion PODs. Please retry after a few seconds."}
                     : {"Code": 4290, "Message": "Too many requests"}),
             };
@@ -757,8 +758,11 @@ public class ConvertApiDataProviderTest inherits QUnit::Test {
             "parameters": {"url": "https://example.com"},
         }, NOTHING, "Url"));
 
-        # a conversion (POST) is not sent again after a transport error, which can come after ConvertAPI performed
-        # the conversion; other requests are
+        # A conversion may already have incurred a charge unless the transport proves it was unsent.
+        assertTrue(ConvertApiDataProvider::ConvertApiDataProviderBase::isRetriableTransportError(
+            {"err":"SOCKET-CLOSED", "desc":"closed", "arg":{"request_sent":False}}, "POST"));
+        assertFalse(ConvertApiDataProvider::ConvertApiDataProviderBase::isRetriableTransportError(
+            {"err":"SOCKET-CLOSED", "desc":"closed"}, "PATCH"));
         assertFalse(ConvertApiDataProvider::ConvertApiDataProviderBase::isRetriableTransportError(
             {"err": "SOCKET-CLOSED", "desc": "closed"}, "POST"));
         assertFalse(ConvertApiDataProvider::ConvertApiDataProviderBase::isRetriableTransportError(
@@ -1072,6 +1076,17 @@ public class ConvertApiDataProviderTest inherits QUnit::Test {
                 handler.rate_limited = 0;
                 handler.retry_after = "1";
             }
+
+            # A generic proxy error lacks the service's throttle code.
+            handler.requests = ();
+            handler.proxy_error = True;
+            on_exit handler.proxy_error = False;
+            handler.rate_limited = 1;
+            assertThrows("CONVERTAPI-API-ERROR", sub () {
+                provider.getChildProviderEx("compress-pdf").doRequest({"url":"https://example.com/a.pdf"});
+            });
+            assertEq(1, handler.requests.size());
+            handler.proxy_error = False;
 
             # the conversion is sent again after the time that the server gives, until the server accepts it
             handler.requests = ();

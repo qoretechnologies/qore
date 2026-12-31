@@ -15,6 +15,7 @@ class AstParserSandboxTest inherits QUnit::Test {
         addTestCase("File access follows the sandbox of the calling program", \sandboxedFileAccess());
         addTestCase("File access requires the filesystem domain", \filesystemDomain());
         addTestCase("A tree that cannot be written raises an error", \printTreeErrors());
+        addTestCase("A name that needs more than the stack raises an error", \longNames());
         set_return_value(main());
     }
 
@@ -84,6 +85,19 @@ int sub run() {
 }
 ", "no-filesystem");
         assertEq(0, p.callFunction("run"));
+    }
+
+    longNames() {
+        AstParser parser();
+        code captures = list<string> sub (string source) {
+            return map $1.capture, parser.parseString(source).getHighlights();
+        };
+        # the text of a name is compared with a pattern, which recurses for each character
+        list<string> expected = captures("const ABC = 1;\n");
+        assertTrue(inlist("constant", expected), sprintf("%y", expected));
+        assertEq(expected, captures("const " + strmul("A", 500) + " = 1;\n"));
+        assertThrows("STACK-LIMIT-EXCEEDED", captures, "const " + strmul("A", 200000) + " = 1;\n");
+        assertEq(expected, captures("const ABC = 1;\n"));
     }
 
     printTreeErrors() {

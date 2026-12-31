@@ -408,10 +408,51 @@ public namespace TestConnectionCount {
     }
 
     #! Filter unrelated loopback TCP connections before recording a request in a test handler.
-    /** HTTP/3 runs over UDP and a Unix socket has no TCP port. Neither has a TCP client to look up. */
+    /** HTTP/3 runs over UDP and a Unix socket has no TCP port. Neither has a TCP client to look up.
+
+        A connection keeps its client, so only its first request looks for the owner: other systems than Linux
+        start lsof for that, which takes a second and more on a loaded host. The server gives each connection an ID
+        of its own, so a later connection from the same port is looked up again.
+    */
     public bool sub foreignTcpRequest(hash<auto> cx) {
-        return !cx."header-info".http3 && cx."socket-info".port
-            && !ownsClient(cx."peer-info", cx."socket-info");
+        if (cx."header-info".http3 || !cx."socket-info".port) {
+            return False;
+        }
+        *string key;
+        if (exists cx.id) {
+            *string conn = connectionKey(cx."peer-info", cx."socket-info");
+            if (conn) {
+                key = sprintf("%y/%y/%s", cx."listener-id", cx.id, conn);
+                if (OwnConnections::has(key)) {
+                    return False;
+                }
+            }
+        }
+        if (!ownsClient(cx."peer-info", cx."socket-info")) {
+            return True;
+        }
+        if (key) {
+            OwnConnections::add(key);
+        }
+        return False;
+    }
+
+    #! The server connections whose client was found in this process
+    class OwnConnections {
+        private:internal {
+            static Mutex lock();
+            static hash<string, bool> known = {};
+        }
+
+        static bool has(string key) {
+            AutoLock al(lock);
+            return known{key} ?? False;
+        }
+
+        static add(string key) {
+            AutoLock al(lock);
+            known{key} = True;
+        }
     }
 
     #! Check the reverse TCP connection of a live request or accepted socket, including a named child client.

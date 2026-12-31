@@ -74,6 +74,55 @@ DLLLOCAL QoreValue qore_eval_builtin_call(ExceptionSink* xsink, F&& call) {
     return rv;
 }
 
+//! returns a copy of the arguments \a args of builtin code in which each list and hash that a weak reference
+//! designates, and each container on the path to one, is a copy; nullptr if there is none or with an exception raised
+/** Other threads change such a container in place, whatever holds it, while the builtin code reads it (qore#9670).
+    It has the lock of these changes while it copies, so that the arguments are read at one time.
+*/
+DLLLOCAL QORE_INTERN_NOINLINE __attribute__((cold)) QoreListNode* qore_weak_read_args(const QoreListNode* args,
+        ExceptionSink* xsink);
+
+//! the arguments that builtin code is called with: see qore_weak_read_args()
+/** Costs one test of the global count of designated containers for each call while there is none.  If an exception was
+    raised in the sink, the builtin code must not be called.
+*/
+class QoreBuiltinArgs {
+public:
+    //! \a by_identity is read only once a container was pinned: true for code that gets the caller's containers, as it
+    //! only tests which container an argument is (<hash>::isSame()), or marks the containers that the caller stores
+    //! and reads them under the weak lock (the registration checks of SandboxManager)
+    DLLLOCAL QORE_INTERN_ALWAYS_INLINE QoreBuiltinArgs(const QoreListNode* args, ExceptionSink* xsink,
+            const bool& by_identity = NotByIdentity)
+            : args(args), xsink(xsink) {
+        if (args && qore_weak_ever_pinned.load(std::memory_order_seq_cst) && !by_identity) [[unlikely]] {
+            copy = qore_weak_read_args(args, xsink);
+            if (copy) {
+                this->args = copy;
+            }
+        }
+    }
+
+    DLLLOCAL QORE_INTERN_ALWAYS_INLINE ~QoreBuiltinArgs() {
+        if (copy) [[unlikely]] {
+            copy->deref(xsink);
+        }
+    }
+
+    DLLLOCAL const QoreListNode* operator*() const {
+        return args;
+    }
+
+    QoreBuiltinArgs(const QoreBuiltinArgs&) = delete;
+    QoreBuiltinArgs& operator=(const QoreBuiltinArgs&) = delete;
+
+private:
+    static constexpr bool NotByIdentity = false;
+
+    const QoreListNode* args;
+    QoreListNode* copy = nullptr;
+    ExceptionSink* const xsink;
+};
+
 class BuiltinSignature : public AbstractFunctionSignature {
 public:
     DLLLOCAL BuiltinSignature(bool extra_args, const QoreTypeInfo* n_returnTypeInfo, const type_vec_t& n_typeList,
@@ -214,6 +263,10 @@ protected:
     q_func_t func;
 
 public:
+    //! true for a function that must be given the caller's own lists and hashes: see QoreBuiltinArgs and
+    //! qore_set_function_args_by_identity() (qore#9670)
+    bool args_by_identity = false;
+
     DLLLOCAL BuiltinFunctionValueVariant(q_func_t m, int64 n_flags, int64 n_functionality,
             const QoreTypeInfo* n_returnTypeInfo = 0, const type_vec_t& n_typeList = type_vec_t(),
             const arg_vec_t& n_defaultArgList = arg_vec_t(), const name_vec_t& n_names = name_vec_t()) :
@@ -231,7 +284,11 @@ public:
     DLLLOCAL virtual QoreValue evalFunction(ExceptionSink* xsink, CodeEvaluationHelper& ceh) const override {
         CodeContextHelper cch(xsink, CT_BUILTIN, ceh.getName());
         return qore_eval_builtin_call(xsink, [&]() -> QoreValue {
-            return func(ceh.getArgs(), ceh.getRuntimeConfig(), xsink);
+            QoreBuiltinArgs args(ceh.getArgs(), xsink, args_by_identity);
+            if (*xsink) {
+                return QoreValue();
+            }
+            return func(*args, ceh.getRuntimeConfig(), xsink);
         });
     }
 };
@@ -249,7 +306,11 @@ public:
     DLLLOCAL QoreValue evalLexicalFunction(ExceptionSink* xsink, CodeEvaluationHelper& ceh) const override {
         CodeContextHelper cch(xsink, CT_BUILTIN, ceh.getName());
         return qore_eval_builtin_call(xsink, [&]() -> QoreValue {
-            return lexical_func(ceh.getArgs(), ceh.getRuntimeConfig(), xsink);
+            QoreBuiltinArgs args(ceh.getArgs(), xsink, args_by_identity);
+            if (*xsink) {
+                return QoreValue();
+            }
+            return lexical_func(*args, ceh.getRuntimeConfig(), xsink);
         });
     }
 
@@ -289,9 +350,19 @@ public:
     DLLLOCAL virtual QoreValue evalFunction(ExceptionSink* xsink, CodeEvaluationHelper& ceh) const override {
         CodeContextHelper cch(xsink, CT_BUILTIN, ceh.getName());
         return qore_eval_builtin_call(xsink, [&]() -> QoreValue {
-            return func(ptr, ceh.getArgs(), ceh.getRuntimeConfig(), xsink);
+            QoreBuiltinArgs args(ceh.getArgs(), xsink);
+            if (*xsink) {
+                return QoreValue();
+            }
+            return func(ptr, *args, ceh.getRuntimeConfig(), xsink);
         });
     }
 };
+
+//! Has the only variant of the builtin function \a name of \a ns given the caller's own lists and hashes, not copies of
+//! those that weak references designate (see QoreBuiltinArgs); called once when the function is made (qore#9670)
+/** Only for a function that does not read their contents, or that reads them as QoreWeakReadGuard describes
+*/
+DLLLOCAL void qore_set_function_args_by_identity(QoreNamespace& ns, const char* name);
 
 #endif // _QORE_BUILTIN_FUNCTION

@@ -82,8 +82,9 @@ enum Refusal {
 const ServerFiles = (
     "A2aServerHandler/A2aServerHandler.qc",
     "Connect/JsonConnectCodec.qc",
+    # the reader of the deliveries of webhooks
+    "DataProvider/WebhookSupport.qc",
     "DpqlWebSocket/DpqlWebSocketConnection.qc",
-    "EasyPostDataProvider/EasyPostBaseEventDataProvider.qc",
     "GitHubDataProvider/GitHubBaseEventDataProvider.qc",
     "GraphQLHandler/GraphQLHandlerImpl.qc",
     "GraphQLHandler/GraphQLWsHandler.qc",
@@ -91,10 +92,8 @@ const ServerFiles = (
     "McpServerHandler/McpRequestState.qc",
     "McpServerHandler/McpServerHandler.qc",
     "OneRecordServerHandler/OneRecordServerHandler.qc",
-    "PaddleDataProvider/PaddleBaseEventDataProvider.qc",
     "QoreRepl/QoreReplWebSocketConnection.qc",
     "RestSchemaValidator.qm",
-    "StripeDataProvider/StripeBaseEventDataProvider.qc",
 );
 
 #! The readers in these files of documents that the server has written itself
