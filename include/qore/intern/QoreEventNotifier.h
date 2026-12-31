@@ -82,7 +82,7 @@
       notify() and acknowledge() do nothing.  It must not be called from a notify() or acknowledge() call on the
       same thread.
 */
-class QoreEventNotifier : public AbstractPollableIoObjectBase {
+class QoreEventNotifier : public AbstractPollableIoObjectBase, public AbstractDestructorPrivateData {
 public:
     //! Creates a new event notifier
     /** @param xsink exception sink for error reporting
@@ -148,6 +148,11 @@ public:
         a closed descriptor can be given to another connection.
     */
     DLLLOCAL void closeFd();
+
+    //! Does what the destructor does for an object whose destructor is not run (its constructor failed, for example)
+    DLLLOCAL void objectReleased([[maybe_unused]] ExceptionSink* xsink) override {
+        closeFd();
+    }
 
     //! Signals the notifier (thread-safe)
     /** This method can be called from any thread to wake up the event loop.

@@ -1507,6 +1507,8 @@ The classes that threads wait on (`Counter`, `Semaphore`, `WaitGroup`, `Mutex`, 
 
 `ThreadPool` stops its threads there (`ThreadPool::objectEnded()`), as releasing its private data alone would wait for them: without an end in a task of the pool, which would wait for itself, and in a child process created with `fork()`, which has no threads of the pool.  In a task, the manager thread stops the pool; in a child process, the pool is kept.
 
+A poll operation that an async I/O controller continues is canceled when its object is deleted, as the controller holds references to the object and to the operation, and an operation without a timeout would wait on.  `SocketPollOperationBase` is a type of the public API and has no such interface, so the core does this itself for an object whose destructor is not run (`KeyList::releaseWithoutDestructor()` in `lib/QoreObject.cpp`): for each C++ operation it releases the socket and the goal kept with it (`qore_poll_op_release_members()`) and reports the deletion to the controller (`qore_socket_poll_op_object_deleted()`), and for an operation implemented in Qore it does the latter by the object (`qore_poll_op_qore_object_deleted()`).  Only the entry that owns the private data is used, never the alias that a virtual base class has: an alias can be left of an operation that the destructor of another class released.  The work is done before the reference of the entry is released, with no lock held.  `EventNotifier` closes its descriptor and `Http1Connection` its connection in `objectReleased()`.
+
 ## Deleting long chains
 
 Deleting an object releases the objects and closures it references, and deleting a closure-bound variable releases

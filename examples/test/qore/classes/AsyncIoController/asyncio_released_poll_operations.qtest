@@ -1,0 +1,65 @@
+#!/usr/bin/env qore
+# -*- mode: qore; indent-tabs-mode: nil -*-
+# Copyright (C) 2026 Qore Technologies, s.r.o.
+# test-exec-mode: children - its checks run in child processes that set their own execution modes
+# test-platform: macos - the I/O thread's cancellation of an operation and the descriptors of an event notifier
+
+%modern
+
+%prepend-module-path "${SCRIPT_DIR}/../../../../../qlib"
+%requires QUnit
+%requires ../../../TestInterpreter.qm
+%requires ../../../ExecModeHarness.qm
+
+%exec-class AsyncIoReleasedPollOperationsTest
+
+#! A submitted poll operation is canceled if its object is deleted and its destructor is not run
+/** The program released-poll-operations/probes.q submits operations without a timeout and deletes their objects, whose
+    destructor ran, was refused, or is not called as their constructor failed.  The controller ends each of them as
+    canceled; an operation that waits on reports it after its hang guard.  The descriptor of an EventNotifier that other
+    code holds is closed, and the peer of an Http1Connection sees its end, in the same cases.
+*/
+class AsyncIoReleasedPollOperationsTest inherits QUnit::Test {
+    private {
+        const Refused = "DBG-DESTRUCTOR-REFUSED";
+
+        const Expected = (
+            "notifier, deleted: no exception / 1 closed",
+            "notifier, destructor refused: " + Refused + " / 1 closed",
+            "notifier, constructor failed: no exception / 1 closed",
+            "C++ operation, deleted: no exception / canceled",
+            "C++ operation, destructor refused: " + Refused + " / canceled",
+            "C++ operation, constructor failed: no exception / canceled",
+            "socket operation, deleted: no exception / canceled",
+            "socket operation, destructor refused: " + Refused + " / canceled",
+            "two operations, deleted: no exception / canceled",
+            "two operations, first destructor refused: " + Refused + " / canceled",
+            "two operations, second destructor refused: " + Refused + " / canceled",
+            "two operations, constructor failed: no exception / canceled",
+            "Qore operation, deleted: no exception / canceled",
+            "Qore operation, destructor refused: " + Refused + " / canceled",
+            "Qore operation, constructor failed: no exception / canceled",
+            "connection, deleted: no exception / SOCKET-CLOSED",
+            "connection, destructor refused: " + Refused + " / SOCKET-CLOSED",
+        );
+    }
+
+    constructor() : QUnit::Test("AsyncIoReleasedPollOperations", "1.0", \ARGV) {
+        addTestCase("execution modes", \modesTest());
+        set_return_value(main());
+    }
+
+    modesTest() {
+        if (!Option::HAVE_LIBRARY_DEBUGGING) {
+            testSkip("needs a debug build of the library: it refuses the call of a destructor");
+        }
+        string qore_bin = TestInterpreter::qore_interpreter();
+        string libqore_dir = ENV.QORE_LIBDIR ?? dirname(qore_bin);
+        string file = get_script_dir() + DirSep + "released-poll-operations" + DirSep + "probes.q";
+        string env = sprintf("LD_LIBRARY_PATH=%s DYLD_LIBRARY_PATH=%s", libqore_dir, libqore_dir);
+        foreach string mode in (ExecModeHarness::ExecModes) {
+            string out = ExecModeHarness::run(sprintf("%s %s --exec-mode=%s %s", env, qore_bin, mode, file));
+            assertEq(Expected, trim(out).split("\n"), mode);
+        }
+    }
+}

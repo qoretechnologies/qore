@@ -1151,16 +1151,16 @@ public:
             str->sprintf("%d=<%p>, ", i->first, i->second.first);
     }
 
-    //! Releases the private data that the destructors have not taken, when the object is deleted
+    //! Releases the private data that the destructors have not taken, when the object \a obj is deleted
     /** The list is empty at the ordinary deletion, as the default destructor of a builtin class takes the private data
         too (except for QoreClass::setReleasePrivateDataAfterDestructors()).  The list is searched, instead of a flag
         for a destructor that was not run, as a constructor can still set private data while another thread deletes the
         object and the turn of the class's destructor has passed.
     */
-    DLLLOCAL void derefAll(ExceptionSink* xsink) const {
+    DLLLOCAL void derefAll(QoreObject* obj, ExceptionSink* xsink) const {
         for (const auto& i : keymap) {
             if (!i.second.second && i.second.first) {
-                releaseWithoutDestructor(xsink);
+                releaseWithoutDestructor(obj, xsink);
                 break;
             }
         }
@@ -1175,7 +1175,13 @@ public:
     //! Calls AbstractDestructorPrivateData::objectReleased() for each private data that has it; the destructor of a
     //! builtin class takes the private data of the class from the list, so what is still there was not told: no
     //! destructor was run (the constructor failed), or the call of the destructor was refused
-    DLLLOCAL void releaseWithoutDestructor(ExceptionSink* xsink) const;
+    /** Does the same for a poll operation, whose public base class has no such interface: a controller that continues the
+        operation cancels it, as after the destructor
+
+        @param obj the object, which is marked as deleted; no lock of it is held
+        @param xsink for the exceptions of the values that are released
+    */
+    DLLLOCAL void releaseWithoutDestructor(QoreObject* obj, ExceptionSink* xsink) const;
 
     DLLLOCAL AbstractPrivateData* getAndClearPtr(qore_classid_t key) {
         keymap_t::iterator i = keymap.find(key);
