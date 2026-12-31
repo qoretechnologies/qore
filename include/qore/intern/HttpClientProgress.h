@@ -48,10 +48,26 @@
 class HttpClientConnectionBase;
 
 //! The longest wait in milliseconds for the read pass of a late I/O thread; see HttpClientProgressWait
-/** Not derived from the limit of the request: a multiple of a long limit would keep the caller waiting for minutes, and
-    one of a short limit would be too short for a loaded machine
-*/
 constexpr int64 QORE_HTTP_READ_PASS_WAIT_MS = 5000;
+
+//! The same for a request whose limit is shorter than QORE_HTTP_READ_PASS_WAIT_MS
+constexpr int64 QORE_HTTP_SHORT_READ_PASS_WAIT_MS = 1000;
+
+//! Returns the longest wait in microseconds for the read pass after the given limit in microseconds
+/** A short limit must end the request soon after it: the wait is then no longer than the limit and
+    QORE_HTTP_SHORT_READ_PASS_WAIT_MS.  The cost is that data that arrived in time is missed if the I/O thread is later
+    than that.  A long limit does not keep the caller waiting for minutes.
+*/
+constexpr int64 qore_http_read_pass_wait_us(int64 limit_us) {
+    return limit_us < QORE_HTTP_READ_PASS_WAIT_MS * 1000
+        ? std::min<int64>(limit_us, QORE_HTTP_SHORT_READ_PASS_WAIT_MS * 1000)
+        : QORE_HTTP_READ_PASS_WAIT_MS * 1000;
+}
+
+static_assert(qore_http_read_pass_wait_us(100 * 1000) == 100 * 1000);
+static_assert(qore_http_read_pass_wait_us(4 * 1000 * 1000) == 1000 * 1000);
+static_assert(qore_http_read_pass_wait_us(5 * 1000 * 1000) == 5 * 1000 * 1000);
+static_assert(qore_http_read_pass_wait_us(300 * 1000 * 1000) == 5 * 1000 * 1000);
 
 //! The time when data of one HTTP request was last sent or received
 /** Written by the I/O thread when the data of the request's own stream is sent or arrives, and read by the thread that
@@ -129,9 +145,9 @@ DLLLOCAL bool qore_http_client_request_read_pass(HttpClientConnectionBase* conn,
     the limit could have passed, and then looks at the record.
 
     Data can have arrived that a late I/O thread has not read yet.  When the limit has passed, the I/O thread is asked
-    for one more read pass, which is waited for no longer than QORE_HTTP_READ_PASS_WAIT_MS: there is no answer while the
-    connection has more to read, as with other streams of a busy HTTP/2 or HTTP/3 connection.  So a wait without any
-    data of the request ends after the limit at the earliest, and QORE_HTTP_READ_PASS_WAIT_MS later at the latest.
+    for one more read pass, which is waited for no longer than qore_http_read_pass_wait_us(): there is no answer while
+    the connection has more to read, as with other streams of a busy HTTP/2 or HTTP/3 connection.  So a wait without
+    any data of the request ends after the limit at the earliest, and that time later at the latest.
 */
 class HttpClientProgressWait {
 public:
@@ -171,7 +187,7 @@ public:
                 if (left_us <= 0) {
                     if (asked_last_us != last_us) {
                         asked_last_us = last_us;
-                        pass_end_us = now_us + QORE_HTTP_READ_PASS_WAIT_MS * 1000;
+                        pass_end_us = now_us + qore_http_read_pass_wait_us(limit_us);
                         if (!pass.request(cond, conn)) {
                             return ready() ? 0 : QORE_COND_RESULT_TIMEOUT;
                         }

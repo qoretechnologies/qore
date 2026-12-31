@@ -266,11 +266,13 @@ socket operation had it. A future or a channel has no socket operations, so the 
   wait and the last data. The I/O thread wakes nobody for progress: the caller sleeps until the limit could have passed
   and then looks at the record.
 - When it has passed, data can still be in the socket's buffer because the I/O thread is late. The caller asks the
-  I/O thread for one more read pass (`HttpClientIdleCheck::requestPass()`) and waits for its end, at most
-  `QORE_HTTP_READ_PASS_WAIT_MS` (5 s): a connection that is busy with other streams gives no answer. So a silent
-  request fails between the limit and the limit plus 5 s, and a request whose data arrived in time does not fail on a
-  loaded machine. A read of the next part of a streamed response has no connection to ask: it fails at the limit, and
-  data that comes later stays in the channel for the next read.
+  I/O thread for one more read pass (`HttpClientIdleCheck::requestPass()`) and waits for its end, no longer than
+  `qore_http_read_pass_wait_us()`: the limit itself and at most 1 s with a limit below 5 s, 5 s from there on. A
+  connection that is busy with other streams gives no answer. So a silent request fails at the limit at the earliest,
+  and that time later at the latest; a request whose data arrived in time does not fail unless the I/O thread is later
+  than that. A read of the next part of a streamed
+  response has no connection to ask: it fails at the limit, and data that comes later stays in the channel for the next
+  read.
 
 Lock order: the lock of `HttpClientReadPassWaiter`, then the lock of the future or the channel. The I/O thread tells
 the waiters after a read pass, without a lock of the poll operation or its session.

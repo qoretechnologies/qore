@@ -228,6 +228,9 @@ rest.restDoRequestTarget("GET", <RestRequestTarget>{
 
     A timeout raises \c HTTPCLIENT-TIMEOUT instead of \c SOCKET-TIMEOUT.
 
+    In %Qore 2.1.1, a \c timeout of 0 of @ref Qore::HTTPClient "HTTPClient" and \c RestClient raised \c SOCKET-TIMEOUT
+    at once if no data had arrived yet, and only a negative value meant no limit; now 0 also means no limit.
+
     @section http_client_migration_redirects Redirects
 
     All request APIs that return a whole response follow redirects with the rules of

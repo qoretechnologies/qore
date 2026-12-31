@@ -29,7 +29,8 @@
     A transfer that has to succeed takes longer than the timeout of its client as a whole, while its longest pause is
     much shorter than that: a thread that waits for a CPU for up to two seconds does not end it (see Limit and Pause).
     A request that has to fail gets no more data until the test ends, so load can only make it fail later.  It fails
-    after the limit, and at most five seconds later if the I/O thread is late; the tests allow for that and for load
+    after the limit, and at most one second later, with the limits here, if the I/O thread is late; the tests allow for
+    load
     (see EndsWithin).
 */
 
@@ -64,7 +65,7 @@ const Pauses = 10;
 #! The timeout of the clients whose request must fail
 const ShortLimit = 1s;
 
-#! The time in which a request without data has failed: the limit, five seconds for a late I/O thread, and load
+#! The time in which a request without data has failed: at most one second more, and load
 const EndsWithin = 30s;
 
 const Part = "0123456789";
