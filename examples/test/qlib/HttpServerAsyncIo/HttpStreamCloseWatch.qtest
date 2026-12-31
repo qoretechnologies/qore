@@ -1,0 +1,1016 @@
+#!/usr/bin/env qore
+# -*- mode: qore; indent-tabs-mode: nil -*-
+/*  HttpStreamCloseWatch.qtest Copyright (C) 2026 Qore Technologies, s.r.o.
+
+    Permission is hereby granted, free of charge, to any person obtaining a
+    copy of this software and associated documentation files (the "Software"),
+    to deal in the Software without restriction, including without limitation
+    the rights to use, copy, modify, merge, publish, distribute, sublicense,
+    and/or sell copies of the Software, and to permit persons to whom the
+    Software is furnished to do so, subject to the following conditions:
+
+    The above copyright notice and this permission notice shall be included in
+    all copies or substantial portions of the Software.
+
+    THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR
+    IMPLIED, INCLUDING BUT NOT LIMITED TO THE WARRANTIES OF MERCHANTABILITY,
+    FITNESS FOR A PARTICULAR PURPOSE AND NONINFRINGEMENT. IN NO EVENT SHALL THE
+    AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER
+    LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING
+    FROM, OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER
+    DEALINGS IN THE SOFTWARE.
+
+    Verifies watch_stream_close() and is_stream_peer_closed() on HTTP/2 and HTTP/3
+    ordinary requests: peer reset, connection loss, normal end, GOAWAY with open
+    streams, multiplexed sibling isolation, slot exclusivity, deferred-body slot
+    release, throwing callbacks, and restricted-handler withholding.
+*/
+
+%no-child-restrictions
+
+%prepend-module-path "${SCRIPT_DIR}/../../../../qlib"
+%requires Util
+%requires QUnit
+%requires HttpServerUtil
+%requires HttpServer
+%requires AsyncSocketIo
+%requires HttpServerAsyncIo
+%requires HttpClientIo
+%requires ServerSentEventHandler
+%requires ../../RawHttp2TestServer.qm
+%requires ../../TestCertificates.qm
+
+%exec-class HttpStreamCloseWatchTest
+
+#! Hang guard for deterministic waits — never a timing assertion
+const HangGuard = 60s;
+
+#! HPACK block: :method GET, :scheme http, :path /, :authority localhost
+const GetHeaders = <82868441096c6f63616c686f7374>;
+
+#! HPACK block: :method POST, :scheme http, :path /, :authority localhost
+const PostHeaders = <83868441096c6f63616c686f7374>;
+
+#! Minimal HttpListenerInterface backed by a bound Socket for direct controller tests
+class TestListener inherits Socket, HttpListenerInterface {
+    constructor(string host = "127.0.0.1", int port = 0) {
+        bind(host + ":" + port);
+        listen();
+    }
+    hash<auto> getInfo() { return {"port": getPort()}; }
+    addUserThreadContext(hash<auto> uctx) {}
+    *auto removeUserThreadContext(*string k) {}
+    log(string fmt, ...) {}
+    logError(string fmt, ...) {}
+    bool isActive() { return True; }
+}
+
+#! Raw HTTP/2 client connected to a plain-TCP HTTP/2 listener
+class RawH2Client {
+    public {
+        Socket sock();
+        RawHttp2Connection conn;
+    }
+
+    constructor(int port, bool tls = False) {
+        sock.connect("127.0.0.1:" + port, HangGuard);
+        if (tls) {
+            sock.setSslVerifyMode(SSL_VERIFY_NONE);
+            sock.setAlpnProtocols(("h2",));
+            sock.upgradeClientToSSL(HangGuard);
+        }
+        conn = new RawHttp2Connection(sock);
+        sock.send("PRI * HTTP/2.0\r\n\r\nSM\r\n\r\n");
+        conn.sendFrame(FrameSettings, 0, 0);
+        # Consume server's initial SETTINGS (RawHttp2Connection::readFrame() sends the ACK automatically)
+        while (True) {
+            hash<auto> f = conn.readFrame(HangGuard);
+            if (f.type == FrameSettings && !(f.flags & FlagAck)) {
+                break;
+            }
+        }
+    }
+
+    sendRequest(int stream_id, binary headers = GetHeaders, int flags = FlagEndHeaders | FlagEndStream) {
+        conn.sendFrame(FrameHeaders, flags, stream_id, headers);
+    }
+
+    sendData(int stream_id, binary payload, bool end_stream = True) {
+        conn.sendFrame(FrameData, end_stream ? FlagEndStream : 0, stream_id, payload);
+    }
+
+    sendReset(int stream_id, int error_code = 8) {
+        conn.sendFrame(FrameRstStream, 0, stream_id, parse_hex_string(sprintf("%08x", error_code)));
+    }
+
+    sendGoaway(int last_stream_id, int error_code = 0) {
+        conn.sendFrame(FrameGoaway, 0, 0, parse_hex_string(sprintf("%08x%08x", last_stream_id, error_code)));
+    }
+
+    #! Sends a PING and waits for its ACK, ensuring prior frames were processed by the server I/O thread
+    syncPing() {
+        binary payload = <0102030405060708>;
+        conn.sendFrame(FramePing, 0, 0, payload);
+        while (True) {
+            hash<auto> f = conn.readFrame(HangGuard);
+            if (f.type == FramePing && (f.flags & FlagAck) && f.payload == payload) {
+                return;
+            }
+        }
+    }
+
+    #! Reads frames until END_STREAM is received on @a stream_id
+    hash<auto> readResponse(int stream_id) {
+        binary body = binary();
+        bool got_headers = False;
+        while (True) {
+            hash<auto> f = conn.readFrame(HangGuard);
+            if (f.stream_id != stream_id) {
+                continue;
+            }
+            if (f.type == FrameHeaders) {
+                got_headers = True;
+            } else if (f.type == FrameData) {
+                body += f.payload;
+            }
+            if (f.flags & FlagEndStream) {
+                return {"headers": got_headers, "body": body.toString()};
+            }
+        }
+    }
+
+    close() {
+        try { sock.close(); } catch () {}
+    }
+}
+
+#! Pluggable HttpAsyncTarget for controller-level HTTP/2 tests
+class DispatchTarget inherits HttpAsyncTarget {
+    private {
+        code<hash<HttpRequestResultInfo>(hash<HttpConnectionInfo>)> handler;
+    }
+
+    constructor(code<hash<HttpRequestResultInfo>(hash<HttpConnectionInfo>)> handler) {
+        self.handler = handler;
+    }
+
+    hash<HttpRequestResultInfo> onHttpRequest(hash<HttpConnectionInfo> info) {
+        return handler(info);
+    }
+
+    onIdleTimeout(Socket sock, *HttpListenerInterface listener, hash<auto> cx) {
+        try { sock.close(); } catch () {}
+    }
+
+    onError(Socket sock, hash<ExceptionInfo> ex, *HttpListenerInterface listener, *hash<auto> cx) {
+        try { sock.close(); } catch () {}
+    }
+
+    onSseDisconnect(Socket sock, *HttpListenerInterface listener, hash<auto> cx) {}
+    onWebSocketFrame(Socket sock, hash<WebSocketFrameInfo> frame, *HttpListenerInterface listener, hash<auto> cx) {}
+    onWebSocketClose(Socket sock, int code, string reason, *HttpListenerInterface listener, hash<auto> cx) {}
+}
+
+#! HttpServer handler that accepts a deferred request body and exercises watch_stream_close
+class DeferredWatchHandler inherits AbstractHttpRequestHandler {
+    public {
+        Queue ready();
+        Queue closed();
+        Queue result();
+        *code<nothing()> unblock_wait;
+    }
+
+    bool wantsBodyStreaming(hash<auto> cx, hash<auto> hdr) {
+        return False;
+    }
+
+    hash<HttpResponseInfo> handleRequest(HttpListenerInterface listener, Socket s, hash<auto> cx, hash<auto> hdr,
+            *data body) {
+        code<bool()> is_closed = cx."header-info".is_stream_peer_closed;
+        code<code<nothing()>(code<nothing()>)> watch = cx."header-info".watch_stream_close;
+        bool open_at_start = !is_closed();
+        code<nothing()> unwatch = watch(sub () {
+            closed.push(True);
+        });
+        on_exit unwatch();
+        ready.push({"body": body.toString(), "open_at_start": open_at_start});
+        closed.get(HangGuard);
+        result.push({"closed_after_reset": is_closed()});
+        return makeResponse(200, "done");
+    }
+}
+
+class DummyH3Listener {
+    public {
+        int calls = 0;
+        *code<nothing()> on_notify;
+    }
+    constructor(*code<nothing()> on_notify) {
+        self.on_notify = on_notify;
+    }
+    nothing notifyIo() {
+        ++calls;
+        if (on_notify) {
+            on_notify();
+        }
+    }
+}
+
+#! HttpServer handler for HTTP/3 stream-close watch tests
+class H3WatchHandler inherits AbstractHttpRequestHandler {
+    public {
+        Queue events();
+        Queue release();
+    }
+
+    hash<HttpResponseInfo> handleRequest(HttpListenerInterface listener, Socket s, hash<auto> cx, hash<auto> hdr,
+            *data body) {
+        code<bool()> is_closed = cx."header-info".is_stream_peer_closed;
+        code<code<nothing()>(code<nothing()>)> watch = cx."header-info".watch_stream_close;
+        if (hdr.path =~ /raw-replace-deliver/) {
+            code<nothing(object)> reg = cx."header-info".register_stream_listener;
+            code<nothing()> dereg = cx."header-info".deregister_stream_listener;
+            Queue delivered();
+            int l1_closed_calls = 0;
+            int l2_closed_calls = 0;
+            DummyH3Listener l1(sub () {
+                if (is_closed()) {
+                    ++l1_closed_calls;
+                    delivered.push("l1");
+                }
+            });
+            DummyH3Listener l2(sub () {
+                if (is_closed()) {
+                    ++l2_closed_calls;
+                    delivered.push("l2");
+                }
+            });
+            on_exit dereg();
+            # Second raw registration replaces l1 with l2; subsequent close must reach l2 and not l1
+            reg(l1);
+            reg(l2);
+            events.push("raw-deliver-ready");
+            string who = delivered.get(HangGuard);
+            events.push({
+                "who": who,
+                "l1_closed": l1_closed_calls,
+                "l2_closed": l2_closed_calls,
+                "extra": delivered.size(),
+            });
+            return makeResponse(200, "done");
+        }
+        if (hdr.path =~ /raw-replace/) {
+            code<nothing(object)> reg = cx."header-info".register_stream_listener;
+            code<nothing()> dereg = cx."header-info".deregister_stream_listener;
+            DummyH3Listener l1();
+            DummyH3Listener l2();
+            # Calling register_stream_listener twice replaces the previous raw listener (no error)
+            reg(l1);
+            reg(l2);
+            # Exclusive watch_stream_close is refused while a raw listener holds the slot
+            string err_watch_over_raw = "";
+            try {
+                watch(sub () {});
+            } catch (hash<ExceptionInfo> ex) {
+                err_watch_over_raw = ex.err;
+            }
+            dereg();
+            # After deregistering raw listener, watch_stream_close succeeds and blocks register_stream_listener
+            code<nothing()> unwatch = watch(sub () {});
+            on_exit unwatch();
+            string err_raw_over_watch = "";
+            try {
+                reg(l1);
+            } catch (hash<ExceptionInfo> ex) {
+                err_raw_over_watch = ex.err;
+            }
+            return makeResponse(200, err_watch_over_raw + ":" + err_raw_over_watch);
+        }
+        if (hdr.path =~ /slot-conflict/) {
+            Queue wakes();
+            code<nothing()> unwatch = watch(sub () { wakes.push(True); });
+            on_exit unwatch();
+            string err = "";
+            try {
+                watch(sub () {});
+            } catch (hash<ExceptionInfo> ex) {
+                err = ex.err;
+            }
+            return makeResponse(200, err);
+        }
+        if (hdr.path =~ /wait-cancel/) {
+            Queue wakes();
+            bool open_before = !is_closed();
+            code<nothing()> unwatch = watch(sub () { wakes.push(True); });
+            on_exit unwatch();
+            events.push({"open_before": open_before});
+            wakes.get(HangGuard);
+            events.push({"closed_after": is_closed()});
+            return makeResponse(200, "cancelled");
+        }
+        # Normal end
+        Queue wakes();
+        bool open_before = !is_closed();
+        code<nothing()> unwatch = watch(sub () { wakes.push(True); });
+        unwatch();
+        # Idempotent second unwatch
+        unwatch();
+        events.push({"open_before": open_before, "wake_count": wakes.size()});
+        return makeResponse(200, "ok");
+    }
+}
+
+class HttpStreamCloseWatchTest inherits QUnit::Test {
+    constructor() : QUnit::Test("HttpStreamCloseWatch", "1.0", \ARGV) {
+        addTestCase("H2: peer RST_STREAM wakes watch_stream_close and flips is_stream_peer_closed", \h2PeerResetTest());
+        addTestCase("H2: connection loss wakes watch_stream_close", \h2ConnectionLostTest());
+        addTestCase("H2: normal end does not fire watch_stream_close", \h2NormalEndTest());
+        addTestCase("H2: normal end racing with peer close finishes cleanly", \h2NormalEndCloseRaceTest());
+        addTestCase("H2: cancelled handler thread unwatches cleanly in on_exit (0 calls, 0 listeners)",
+            \h2CancelledHandlerUnwatchTest());
+        addTestCase("H2: two streams on one connection, one cancelled", \h2SiblingIsolationTest());
+        addTestCase("H2: many streams on one connection lost — each woken once", \h2ManyStreamsLostTest());
+        addTestCase("H2: client GOAWAY leaves open stream open and response arrives", \h2GoawayOpenStreamTest());
+        addTestCase("H2: peer reset before watch_stream_close replays immediately", \h2ResetBeforeWatchTest());
+        addTestCase("H2: slot exclusivity — double watch and SSE conflict refuse without replacing",
+            \h2SlotExclusivityTest());
+        addTestCase("H2: throwing watch callback does not break sibling streams", \h2ThrowingCallbackTest());
+        addTestCase("H2: deferred body releases slot before handler watches stream close", \h2DeferredBodyWatchTest());
+        addTestCase("H2: restricted handler does not receive watch closures and restricted callback is refused",
+            \h2RestrictedHandlerTest());
+        if (Option::HAVE_HTTP3) {
+            addTestCase("H3: watch_stream_close and is_stream_peer_closed (normal, slot conflict, cancel)",
+                \h3WatchTest());
+        }
+        set_return_value(main());
+    }
+
+    private hash<auto> startH2Controller(code<hash<HttpRequestResultInfo>(hash<HttpConnectionInfo>)> fn) {
+        AsyncSocketIoController io(True);
+        HttpAsyncSocketIoController ctl(io);
+        ctl.start();
+        TestListener listener();
+        DispatchTarget target(fn);
+        ctl.addListener(listener, target, False, NOTHING, NOTHING, HttpVersionMode::H2c);
+        return {"io": io, "ctl": ctl, "listener": listener, "target": target, "port": listener.getPort()};
+    }
+
+    private stopH2Controller(hash<auto> env) {
+        try { env.ctl.stop(); } catch () {}
+        try { env.io.stopClear(); } catch () {}
+    }
+
+    h2PeerResetTest() {
+        Queue ready();
+        Queue wakes();
+        Queue done();
+        hash<auto> env = startH2Controller(hash<HttpRequestResultInfo> sub (hash<HttpConnectionInfo> info) {
+            assertFalse(info.header_info.hasKey("register_stream_listener"),
+                "ordinary H2 header_info must not expose raw register_stream_listener");
+            assertFalse(info.header_info.hasKey("deregister_stream_listener"),
+                "ordinary H2 header_info must not expose raw deregister_stream_listener");
+            code<bool()> is_closed = info.header_info.is_stream_peer_closed;
+            code<code<nothing()>(code<nothing()>)> watch = info.header_info.watch_stream_close;
+            bool open_before = !is_closed();
+            code<nothing()> unwatch = watch(sub () { wakes.push("closed"); });
+            on_exit unwatch();
+            ready.push(open_before);
+            string msg = wakes.get(HangGuard);
+            done.push({"msg": msg, "closed_after": is_closed(), "extra": wakes.size()});
+            return <HttpRequestResultInfo>{"code": 200, "body": "x"};
+        });
+        on_exit stopH2Controller(env);
+
+        RawH2Client client(env.port);
+        on_exit client.close();
+        client.sendRequest(1);
+        assertTrue(ready.get(HangGuard));
+        client.sendReset(1);
+        hash<auto> res = done.get(HangGuard);
+        assertEq("closed", res.msg);
+        assertTrue(res.closed_after);
+        assertEq(0, res.extra, "callback must fire only once");
+    }
+
+    h2ConnectionLostTest() {
+        Queue ready();
+        Queue wakes();
+        Queue done();
+        hash<auto> env = startH2Controller(hash<HttpRequestResultInfo> sub (hash<HttpConnectionInfo> info) {
+            code<bool()> is_closed = info.header_info.is_stream_peer_closed;
+            code<nothing()> unwatch = info.header_info.watch_stream_close(sub () { wakes.push(True); });
+            on_exit unwatch();
+            ready.push(!is_closed());
+            wakes.get(HangGuard);
+            done.push({"closed": is_closed(), "extra": wakes.size()});
+            return <HttpRequestResultInfo>{"code": 200, "body": "x"};
+        });
+        on_exit stopH2Controller(env);
+
+        RawH2Client client(env.port);
+        client.sendRequest(1);
+        assertTrue(ready.get(HangGuard));
+        client.close();
+        hash<auto> res = done.get(HangGuard);
+        assertTrue(res.closed);
+        assertEq(0, res.extra);
+    }
+
+    h2NormalEndTest() {
+        Queue wakes();
+        Queue done();
+        hash<auto> env = startH2Controller(hash<HttpRequestResultInfo> sub (hash<HttpConnectionInfo> info) {
+            code<bool()> is_closed = info.header_info.is_stream_peer_closed;
+            code<nothing()> unwatch = info.header_info.watch_stream_close(sub () { wakes.push(True); });
+            bool open_during = !is_closed();
+            unwatch();
+            unwatch();
+            done.push({"open_during": open_during, "wakes": wakes.size()});
+            return <HttpRequestResultInfo>{"code": 200, "body": "ok"};
+        });
+        on_exit stopH2Controller(env);
+
+        RawH2Client client(env.port);
+        on_exit client.close();
+        client.sendRequest(1);
+        hash<auto> resp = client.readResponse(1);
+        assertEq("ok", resp.body);
+        hash<auto> res = done.get(HangGuard);
+        assertTrue(res.open_during);
+        assertEq(0, res.wakes);
+    }
+
+    h2NormalEndCloseRaceTest() {
+        # Repeat across multiple streams on one connection so unwatch() and RST_STREAM race tightly
+        int iterations = 8;
+        Queue ready();
+        Queue go();
+        Queue results();
+        hash<auto> env = startH2Controller(hash<HttpRequestResultInfo> sub (hash<HttpConnectionInfo> info) {
+            int sid = info.header_info.stream_id;
+            Queue wq();
+            int wakes = 0;
+            Mutex wm();
+            code<nothing()> unwatch = info.header_info.watch_stream_close(sub () {
+                AutoLock al(wm);
+                ++wakes;
+            });
+            ready.push(sid);
+            go.get(HangGuard);
+            unwatch();
+            unwatch();
+            int c;
+            {
+                AutoLock al(wm);
+                c = wakes;
+            }
+            results.push({"sid": sid, "wakes": c});
+            return <HttpRequestResultInfo>{"code": 200, "body": "race-ok"};
+        });
+        on_exit stopH2Controller(env);
+
+        RawH2Client client(env.port);
+        on_exit client.close();
+        for (int i = 0; i < iterations; ++i) {
+            int sid = 1 + (i * 2);
+            client.sendRequest(sid);
+            assertEq(sid, ready.get(HangGuard));
+            # Release handler to unwatch/respond concurrently with peer RST_STREAM
+            go.push(True);
+            client.sendReset(sid);
+            hash<auto> r = results.get(HangGuard);
+            assertEq(sid, r.sid);
+            assertTrue(r.wakes == 0 || r.wakes == 1, "callback must run at most once during unwatch/reset race");
+        }
+        client.syncPing();
+    }
+
+    h2CancelledHandlerUnwatchTest() {
+        Queue tid_q();
+        Queue exited();
+        Queue blocked();
+        Queue s3_ready();
+        Queue s3_closed();
+        Mutex cm();
+        int cb_calls = 0;
+        hash<auto> env = startH2Controller(hash<HttpRequestResultInfo> sub (hash<HttpConnectionInfo> info) {
+            int sid = info.header_info.stream_id;
+            if (sid == 1) {
+                code<nothing()> unwatch = info.header_info.watch_stream_close(sub () {
+                    AutoLock al(cm);
+                    ++cb_calls;
+                });
+                on_exit {
+                    # Call unwatch() directly in the cancelled thread (not wrapped in defer_thread_cancel)
+                    unwatch();
+                    defer_thread_cancel(sub () { exited.push(True); });
+                }
+                tid_q.push(gettid());
+                # Wait until cancelled with cancel_thread()
+                blocked.get(HangGuard);
+                return <HttpRequestResultInfo>{"code": 200, "body": "unreachable"};
+            }
+            # Stream 3 acts as a deterministic barrier proving notifyStreamListenersClosed() ran on this connection
+            code<nothing()> unwatch3 = info.header_info.watch_stream_close(sub () {
+                s3_closed.push(True);
+            });
+            on_exit unwatch3();
+            s3_ready.push(True);
+            s3_closed.get(HangGuard);
+            return <HttpRequestResultInfo>{"code": 200, "body": "s3"};
+        });
+        on_exit stopH2Controller(env);
+
+        RawH2Client client(env.port);
+        client.sendRequest(1);
+        int handler_tid = tid_q.get(HangGuard);
+        cancel_thread(handler_tid);
+        exited.get(HangGuard);
+
+        # Listener must already have been removed despite the thread being cancelled
+        list<hash<string, int>> reg_info = env.ctl.getHttp2StreamRegistrationInfo();
+        int total_listeners = 0;
+        map total_listeners += $1.listeners, reg_info;
+        assertEq(0, total_listeners, "getHttp2StreamRegistrationInfo() must report 0 listeners after cancelled unwatch");
+
+        # Open stream 3, then close the connection and wait deterministically for connection-close notification
+        client.sendRequest(3);
+        s3_ready.get(HangGuard);
+        client.close();
+        # Ensure connection-close notification ran (stream 3 watched and observed close, then ended)
+        env.ctl.stop();
+        int calls;
+        {
+            AutoLock al(cm);
+            calls = cb_calls;
+        }
+        assertEq(0, calls, "callback must not be called after cancelled handler unwatched");
+    }
+
+    h2SiblingIsolationTest() {
+        Queue ready();
+        Queue wake1();
+        Queue wake3();
+        Queue release3();
+        Queue done1();
+        Queue done3();
+        hash<auto> env = startH2Controller(hash<HttpRequestResultInfo> sub (hash<HttpConnectionInfo> info) {
+            int sid = info.header_info.stream_id;
+            code<bool()> is_closed = info.header_info.is_stream_peer_closed;
+            Queue wq = sid == 1 ? wake1 : wake3;
+            code<nothing()> unwatch = info.header_info.watch_stream_close(sub () { wq.push(sid); });
+            on_exit unwatch();
+            ready.push(sid);
+            if (sid == 1) {
+                int got = wake1.get(HangGuard);
+                done1.push({"got": got, "closed": is_closed()});
+                return <HttpRequestResultInfo>{"code": 200, "body": "s1"};
+            }
+            release3.get(HangGuard);
+            bool closed3 = is_closed();
+            unwatch();
+            done3.push({"closed": closed3, "wakes": wake3.size()});
+            return <HttpRequestResultInfo>{"code": 200, "body": "s3-ok"};
+        });
+        on_exit stopH2Controller(env);
+
+        RawH2Client client(env.port);
+        on_exit client.close();
+        client.sendRequest(1);
+        client.sendRequest(3);
+        hash<string, bool> started = {};
+        started{ready.get(HangGuard)} = True;
+        started{ready.get(HangGuard)} = True;
+        assertTrue(started."1" && started."3");
+
+        client.sendReset(1);
+        hash<auto> r1 = done1.get(HangGuard);
+        assertEq(1, r1.got);
+        assertTrue(r1.closed);
+
+        # Confirm stream 3 is unaffected and completes normally
+        release3.push(True);
+        hash<auto> resp3 = client.readResponse(3);
+        assertEq("s3-ok", resp3.body);
+        hash<auto> r3 = done3.get(HangGuard);
+        assertFalse(r3.closed);
+        assertEq(0, r3.wakes);
+    }
+
+    h2ManyStreamsLostTest() {
+        list<int> sids = (1, 3, 5, 7);
+        Queue ready();
+        Mutex m();
+        hash<string, int> wake_counts = {};
+        Counter all_woken(sids.size());
+        hash<auto> env = startH2Controller(hash<HttpRequestResultInfo> sub (hash<HttpConnectionInfo> info) {
+            int sid = info.header_info.stream_id;
+            code<bool()> is_closed = info.header_info.is_stream_peer_closed;
+            Queue wq();
+            code<nothing()> unwatch = info.header_info.watch_stream_close(sub () {
+                {
+                    AutoLock al(m);
+                    wake_counts{sid} = (wake_counts{sid} ?? 0) + 1;
+                }
+                wq.push(True);
+            });
+            on_exit unwatch();
+            ready.push(sid);
+            wq.get(HangGuard);
+            assertTrue(is_closed());
+            all_woken.dec();
+            return <HttpRequestResultInfo>{"code": 200, "body": "x"};
+        });
+        on_exit stopH2Controller(env);
+
+        RawH2Client client(env.port);
+        foreach int sid in (sids) {
+            client.sendRequest(sid);
+        }
+        for (int i = 0; i < sids.size(); ++i) {
+            ready.get(HangGuard);
+        }
+        client.close();
+        assertEq(0, all_woken.waitForZero(HangGuard));
+        foreach int sid in (sids) {
+            assertEq(1, wake_counts{sid}, sprintf("stream %d must wake exactly once", sid));
+        }
+    }
+
+    h2GoawayOpenStreamTest() {
+        Queue ready();
+        Queue go();
+        Queue wakes();
+        Queue done();
+        hash<auto> env = startH2Controller(hash<HttpRequestResultInfo> sub (hash<HttpConnectionInfo> info) {
+            code<bool()> is_closed = info.header_info.is_stream_peer_closed;
+            code<nothing()> unwatch = info.header_info.watch_stream_close(sub () { wakes.push(True); });
+            on_exit unwatch();
+            ready.push(!is_closed());
+            go.get(HangGuard);
+            bool still_open = !is_closed();
+            int wake_count = wakes.size();
+            unwatch();
+            done.push({"still_open": still_open, "wake_count": wake_count});
+            return <HttpRequestResultInfo>{"code": 200, "body": "after-goaway"};
+        });
+        on_exit stopH2Controller(env);
+
+        RawH2Client client(env.port);
+        on_exit client.close();
+        client.sendRequest(1);
+        assertTrue(ready.get(HangGuard));
+        # Send client GOAWAY with NO_ERROR (last_stream_id=0: no server-initiated streams) allowing stream 1 to
+        # complete, and sync via PING ACK
+        client.sendGoaway(0, 0);
+        client.syncPing();
+        go.push(True);
+        hash<auto> resp = client.readResponse(1);
+        assertEq("after-goaway", resp.body);
+        hash<auto> res = done.get(HangGuard);
+        assertTrue(res.still_open, "is_stream_peer_closed() must remain False after client GOAWAY");
+        assertEq(0, res.wake_count, "watch_stream_close must not fire on client GOAWAY");
+    }
+
+    h2ResetBeforeWatchTest() {
+        Queue arrived();
+        Queue proceed();
+        Queue done();
+        hash<auto> env = startH2Controller(hash<HttpRequestResultInfo> sub (hash<HttpConnectionInfo> info) {
+            arrived.push(True);
+            proceed.get(HangGuard);
+            code<bool()> is_closed = info.header_info.is_stream_peer_closed;
+            bool closed_before = is_closed();
+            int count = 0;
+            code<nothing()> unwatch = info.header_info.watch_stream_close(sub () { ++count; });
+            unwatch();
+            done.push({"closed_before": closed_before, "count": count});
+            return <HttpRequestResultInfo>{"code": 200, "body": "x"};
+        });
+        on_exit stopH2Controller(env);
+
+        RawH2Client client(env.port);
+        on_exit client.close();
+        client.sendRequest(1);
+        arrived.get(HangGuard);
+        client.sendReset(1);
+        client.syncPing();
+        proceed.push(True);
+        hash<auto> res = done.get(HangGuard);
+        assertTrue(res.closed_before);
+        assertEq(1, res.count, "watch_stream_close must replay immediately when already peer-closed");
+    }
+
+    h2SlotExclusivityTest() {
+        Queue ready1();
+        Queue wake1();
+        Queue done1();
+        Queue done3();
+        hash<auto> env = startH2Controller(hash<HttpRequestResultInfo> sub (hash<HttpConnectionInfo> info) {
+            int sid = info.header_info.stream_id;
+            code<code<nothing()>(code<nothing()>)> watch = info.header_info.watch_stream_close;
+            if (sid == 1) {
+                # First watch takes the slot
+                code<nothing()> unwatch1 = watch(sub () { wake1.push("first"); });
+                on_exit unwatch1();
+                # Second watch must be refused without replacing the first
+                string err_double = "";
+                try {
+                    watch(sub () { wake1.push("second"); });
+                } catch (hash<ExceptionInfo> ex) {
+                    err_double = ex.err;
+                }
+                # SSE close notify on the same stream must also be refused without replacing the first
+                string err_sse = "";
+                try {
+                    Http2SseStream sse(info.sock, sid, info.header_info.io_wake, True);
+                    info.header_info.register_sse_close_notify(sse);
+                } catch (hash<ExceptionInfo> ex) {
+                    err_sse = ex.err;
+                }
+                ready1.push({"err_double": err_double, "err_sse": err_sse});
+                string who = wake1.get(HangGuard);
+                done1.push({"who": who, "extra": wake1.size()});
+                return <HttpRequestResultInfo>{"code": 200, "body": "x"};
+            }
+            # Stream 3: watch, unwatch, then watch again must succeed; SSE then watch must be refused
+            code<nothing()> u1 = watch(sub () {});
+            u1();
+            code<nothing()> u2 = watch(sub () {});
+            u2();
+            Http2SseStream sse(info.sock, sid, info.header_info.io_wake, True);
+            info.header_info.register_sse_close_notify(sse);
+            string err_after_sse = "";
+            try {
+                watch(sub () {});
+            } catch (hash<ExceptionInfo> ex) {
+                err_after_sse = ex.err;
+            }
+            sse.close();
+            done3.push({"err_after_sse": err_after_sse});
+            return <HttpRequestResultInfo>{"code": 200, "body": "ok"};
+        });
+        on_exit stopH2Controller(env);
+
+        RawH2Client client(env.port);
+        on_exit client.close();
+        client.sendRequest(1);
+        hash<auto> r1_init = ready1.get(HangGuard);
+        assertEq("HTTP-STREAM-LISTENER-ERROR", r1_init.err_double);
+        assertEq("HTTP-STREAM-LISTENER-ERROR", r1_init.err_sse);
+
+        # Verify first watch was NOT replaced
+        client.sendReset(1);
+        hash<auto> r1 = done1.get(HangGuard);
+        assertEq("first", r1.who);
+        assertEq(0, r1.extra);
+
+        client.sendRequest(3);
+        hash<auto> r3 = done3.get(HangGuard);
+        assertEq("HTTP-STREAM-LISTENER-ERROR", r3.err_after_sse);
+    }
+
+    h2ThrowingCallbackTest() {
+        Queue ready();
+        Queue go3();
+        Queue done1();
+        Queue logged();
+        hash<auto> env = startH2Controller(hash<HttpRequestResultInfo> sub (hash<HttpConnectionInfo> info) {
+            int sid = info.header_info.stream_id;
+            cast<HttpRequestLogContext>(info.cx."log-context").setValue("request-" + sid);
+            code<bool()> is_closed = info.header_info.is_stream_peer_closed;
+            if (sid == 1) {
+                Queue triggered();
+                code<nothing()> unwatch = info.header_info.watch_stream_close(sub () {
+                    triggered.push(True);
+                    throw "TEST-CALLBACK-ERR", "simulated callback failure";
+                });
+                on_exit unwatch();
+                ready.push(1);
+                triggered.get(HangGuard);
+                done1.push(is_closed());
+                return <HttpRequestResultInfo>{"code": 200, "body": "s1"};
+            }
+            ready.push(3);
+            go3.get(HangGuard);
+            return <HttpRequestResultInfo>{"code": 200, "body": "s3-healthy"};
+        });
+        on_exit stopH2Controller(env);
+        env.ctl.setLogCallback(sub (int level, string msg, auto value) {
+            if (msg =~ /stream close watch callback failed/) {
+                logged.push({"msg": msg, "value": value});
+            }
+        }, LoggerLevel::DEBUG);
+
+        RawH2Client client(env.port);
+        on_exit client.close();
+        client.sendRequest(1);
+        client.sendRequest(3);
+        ready.get(HangGuard);
+        ready.get(HangGuard);
+        client.sendReset(1);
+        assertTrue(done1.get(HangGuard));
+        # the error is logged as a message about the request whose callback raised it
+        hash<auto> message = logged.get(HangGuard);
+        assertRegex("TEST-CALLBACK-ERR", message.msg);
+        assertEq("request-1", message.value);
+        go3.push(True);
+        assertEq("s3-healthy", client.readResponse(3).body);
+    }
+
+    h2DeferredBodyWatchTest() {
+        HttpServer server(<HttpServerOptionInfo>{"max_connection_handler_threads": 2});
+        DeferredWatchHandler handler();
+        server.setDefaultHandler("deferred", handler);
+        int port = server.addListener(<HttpListenerOptionInfo>{
+            "node": "127.0.0.1",
+            "service": 0,
+            "cert": new SSLCertificate(TestCertificates::CertPem),
+            "key": new SSLPrivateKey(TestCertificates::KeyPem),
+        }).port;
+        server.waitForAsyncIo();
+        on_exit server.stop();
+
+        RawH2Client client(port, True);
+        on_exit client.close();
+        # Send POST headers without END_STREAM so deferHttp2Request() collects the body first
+        client.sendRequest(1, PostHeaders, FlagEndHeaders);
+        client.syncPing();
+        client.sendData(1, binary("hello-deferred"), True);
+
+        hash<auto> r = handler.ready.get(HangGuard);
+        assertEq("hello-deferred", r.body);
+        assertTrue(r.open_at_start);
+
+        client.sendReset(1);
+        hash<auto> res = handler.result.get(HangGuard);
+        assertTrue(res.closed_after_reset);
+    }
+
+    h2RestrictedHandlerTest() {
+        # 1. Unit check: AbstractStreamRequest::withholdServerValues() removes both closures
+        hash<auto> raw_cx = {
+            "id": 1,
+            "header-info": {
+                "http2": True,
+                "watch_stream_close": code<nothing()> sub (code<nothing()> cb) { return sub () {}; },
+                "is_stream_peer_closed": bool sub () { return False; },
+            },
+        };
+        hash<auto> filtered = AbstractStreamRequest::withholdServerValues(raw_cx, True);
+        assertFalse(filtered."header-info".hasKey("watch_stream_close"));
+        assertFalse(filtered."header-info".hasKey("is_stream_peer_closed"));
+        assertTrue(filtered."header-info".http2);
+
+        # 2. Live HttpServer dispatch to a sandboxed/restricted handler
+        string src = "%modern
+%requires HttpServerUtil
+class RestrictedHandler inherits AbstractHttpRequestHandler {
+    public { Queue seen(); }
+    hash<HttpResponseInfo> handleRequest(hash<auto> cx, hash<auto> hdr, *data body) {
+        seen.push({
+            'has_watch': cx.'header-info'.hasKey('watch_stream_close'),
+            'has_closed': cx.'header-info'.hasKey('is_stream_peer_closed'),
+            'http2': cx.'header-info'.http2 ?? False,
+        });
+        return makeResponse(200, 'ok');
+    }
+}
+object sub make_handler() { return new RestrictedHandler(); }
+";
+        Program pgm(PO_NEW_STYLE | PO_STRICT_ARGS | PO_REQUIRE_TYPES);
+        pgm.setSandboxManager(new SandboxManager());
+        pgm.parse(src, "restricted-watch");
+        object restricted_handler = pgm.callFunction("make_handler");
+
+        Program thread_pgm(PO_NEW_STYLE | PO_NO_CHILD_PO_RESTRICTIONS | PO_NO_THREAD_CONTROL);
+        thread_pgm.parse("%modern\ncode<nothing()> sub make_restricted_cb() { return sub () {}; }\n",
+            "no-thread-control-cb");
+        code<nothing()> restricted_cb = thread_pgm.callFunction("make_restricted_cb");
+
+        HttpServer server(<HttpServerOptionInfo>{});
+        server.setHandler("restricted", "/restricted", NOTHING, restricted_handler);
+        int port = server.addListener(<HttpListenerOptionInfo>{
+            "node": "127.0.0.1",
+            "service": 0,
+            "cert": new SSLCertificate(TestCertificates::CertPem),
+            "key": new SSLPrivateKey(TestCertificates::KeyPem),
+        }).port;
+        server.waitForAsyncIo();
+        on_exit server.stop();
+
+        HttpClientIo::HttpClientConnectionManager mgr(<HttpClientIo::HttpClientConnectionManagerOptions>{
+            "protocol": "h2",
+            "ssl_verify_mode": SSL_VERIFY_NONE,
+        });
+        on_exit mgr.closeAll();
+        hash<auto> resp = mgr.request("https://127.0.0.1:" + port, "GET", "/restricted");
+        assertEq(200, resp.status_code);
+        hash<auto> seen = restricted_handler.seen.get(HangGuard);
+        assertTrue(seen.http2);
+        assertFalse(seen.has_watch, "restricted handler must not receive watch_stream_close");
+        assertFalse(seen.has_closed, "restricted handler must not receive is_stream_peer_closed");
+
+        # 3. Direct watch_stream_close() call with a restricted callback raises PERMISSION-DENIED and leaves slot free
+        Queue cb_err();
+        hash<auto> env = startH2Controller(hash<HttpRequestResultInfo> sub (hash<HttpConnectionInfo> info) {
+            string err = "";
+            try {
+                info.header_info.watch_stream_close(restricted_cb);
+            } catch (hash<ExceptionInfo> ex) {
+                err = ex.err;
+            }
+            # Slot must still be free for a trusted callback
+            code<nothing()> unwatch = info.header_info.watch_stream_close(sub () {});
+            unwatch();
+            cb_err.push(err);
+            return <HttpRequestResultInfo>{"code": 200, "body": "ok"};
+        });
+        on_exit stopH2Controller(env);
+
+        RawH2Client client(env.port);
+        on_exit client.close();
+        client.sendRequest(1);
+        assertEq("ok", client.readResponse(1).body);
+        assertEq("PERMISSION-DENIED", cb_err.get(HangGuard));
+    }
+
+    h3WatchTest() {
+        HttpServer server(<HttpServerOptionInfo>{});
+        H3WatchHandler handler();
+        server.setDefaultHandler("h3watch", handler);
+        int port = server.addListener(<HttpListenerOptionInfo>{
+            "node": "127.0.0.1",
+            "service": 0,
+            "cert": new SSLCertificate(TestCertificates::CertPem),
+            "key": new SSLPrivateKey(TestCertificates::KeyPem),
+            "enable_h3": True,
+        }).port;
+        server.waitForAsyncIo();
+        on_exit server.stop();
+
+        HttpClientIo::HttpClientConnectionManager mgr(<HttpClientIo::HttpClientConnectionManagerOptions>{
+            "protocol": "h3",
+            "ssl_verify_mode": SSL_VERIFY_NONE,
+        });
+        on_exit mgr.closeAll();
+
+        # 1. Normal end on HTTP/3
+        hash<auto> resp = mgr.request("https://127.0.0.1:" + port, "GET", "/normal");
+        assertEq(200, resp.status_code);
+        assertEq("ok", resp.body);
+        hash<auto> ev = handler.events.get(HangGuard);
+        assertTrue(ev.open_before);
+        assertEq(0, ev.wake_count);
+
+        # 2. Slot conflict on HTTP/3
+        resp = mgr.request("https://127.0.0.1:" + port, "GET", "/slot-conflict");
+        assertEq(200, resp.status_code);
+        assertEq("HTTP-STREAM-LISTENER-ERROR", resp.body);
+
+        # 2b. HTTP/3 register_stream_listener replaces another raw listener, while exclusive watch refuses both ways
+        resp = mgr.request("https://127.0.0.1:" + port, "GET", "/raw-replace");
+        assertEq(200, resp.status_code);
+        assertEq("HTTP-STREAM-LISTENER-ERROR:HTTP-STREAM-LISTENER-ERROR", resp.body);
+
+        # 2c. Close/reset after second raw registration reaches l2 and not l1
+        HttpClientIo::HttpClientConnectionManager mgr3(<HttpClientIo::HttpClientConnectionManagerOptions>{
+            "protocol": "h3",
+            "ssl_verify_mode": SSL_VERIFY_NONE,
+        });
+        Queue req3_done();
+        background sub () {
+            try {
+                mgr3.request("https://127.0.0.1:" + port, "GET", "/raw-replace-deliver");
+            } catch () {}
+            req3_done.push(True);
+        }();
+        assertEq("raw-deliver-ready", handler.events.get(HangGuard));
+        mgr3.closeAll();
+        hash<auto> deliv = handler.events.get(HangGuard);
+        assertEq("l2", deliv.who, "close after raw replacement must reach l2");
+        assertEq(0, deliv.l1_closed, "replaced listener l1 must not receive close notification");
+        assertEq(1, deliv.l2_closed, "replacement listener l2 must receive close notification once");
+        assertEq(0, deliv.extra);
+        req3_done.get(HangGuard);
+
+        # 3. Peer cancel / connection close on HTTP/3
+        HttpClientIo::HttpClientConnectionManager mgr2(<HttpClientIo::HttpClientConnectionManagerOptions>{
+            "protocol": "h3",
+            "ssl_verify_mode": SSL_VERIFY_NONE,
+        });
+        Queue req_done();
+        background sub () {
+            try {
+                mgr2.request("https://127.0.0.1:" + port, "GET", "/wait-cancel");
+            } catch () {}
+            req_done.push(True);
+        }();
+        hash<auto> start_ev = handler.events.get(HangGuard);
+        assertTrue(start_ev.open_before);
+        mgr2.closeAll();
+        hash<auto> end_ev = handler.events.get(HangGuard);
+        assertTrue(end_ev.closed_after);
+        req_done.get(HangGuard);
+    }
+}

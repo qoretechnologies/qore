@@ -275,6 +275,9 @@ public class HttpAsyncSocketIoController {
 
         #! Protects @ref recent_closes
         Mutex recent_closes_lock();
+
+        #! Protects lazy creation of per-stream @ref Priv::StreamListenerSlot instances
+        Mutex stream_slot_init_lck();
     }
 
     private {
@@ -3429,6 +3432,73 @@ if (cx."log-context") {
     #! Waits for all I/O threads to stop
     waitStop() {
         controller.waitStop();
+    }
+
+    #! Lazily initializes and returns the per-stream listener slot for an HTTP/2 stream
+    private:internal Priv::StreamListenerSlot getH2StreamSlot(reference<*Priv::StreamListenerSlot> slot_ref,
+            Http2PollOperation h2op, int stream_id) {
+        if (slot_ref) {
+            return slot_ref;
+        }
+        AutoLock al(stream_slot_init_lck);
+        if (!slot_ref) {
+            slot_ref = new Priv::StreamListenerSlot(
+                sub (object listener) {
+                    h2op.registerStreamListener(stream_id, listener);
+                },
+                sub () {
+                    h2op.deregisterStreamListener(stream_id);
+                });
+        }
+        return slot_ref;
+    }
+
+    #! Lazily initializes and returns the per-stream listener slot for an HTTP/3 stream
+    private:internal Priv::StreamListenerSlot getH3StreamSlot(reference<*Priv::StreamListenerSlot> slot_ref,
+            Http3ServerPollOperation h3op, int session_id, int stream_id) {
+        if (slot_ref) {
+            return slot_ref;
+        }
+        AutoLock al(stream_slot_init_lck);
+        if (!slot_ref) {
+            slot_ref = new Priv::StreamListenerSlot(
+                sub (object listener) {
+                    h3op.registerStreamListener(session_id, stream_id, listener);
+                },
+                sub () {
+                    h3op.deregisterStreamListener(session_id, stream_id);
+                });
+        }
+        return slot_ref;
+    }
+
+    #! Watches a multiplexed stream for peer close/reset or connection end
+    /** Validates @a callback with check_thread_callable(), reserves the stream's exclusive listener slot
+        (throwing @c HTTP-STREAM-LISTENER-ERROR without replacing any existing listener if already taken),
+        and registers a one-shot watcher.  Returns an idempotent unwatch closure that releases the slot and
+        suppresses any future callback invocation.  An exception that the callback raises is logged as a message
+        about the request of @a log_context.
+    */
+    private code<nothing()> watchStreamClose(Priv::StreamListenerSlot slot, code<nothing()> callback,
+            code<bool()> closed_check, auto log_context) {
+        check_thread_callable(callback, "HttpAsyncSocketIoController::watch_stream_close()");
+        int token = slot.reserve();
+        Priv::StreamCloseWatcher watcher(remove callback, closed_check, slot, token,
+            getStreamCloseWatchLogCall(log_context));
+        slot.register(token, watcher);
+        return sub () {
+            watcher.unwatch();
+        };
+    }
+
+    #! Returns the call that logs an exception raised by the callback of a stream close watch; see watchStreamClose()
+    /** Created by a method of its own, so that it keeps no reference to the callback
+    */
+    private:internal code<nothing(hash<ExceptionInfo>)> getStreamCloseWatchLogCall(auto log_context) {
+        return sub (hash<ExceptionInfo> ex) {
+            logRequest(log_context, LoggerLevel::DEBUG, "stream close watch callback failed: %s",
+                log_get_masked_exception_summary(ex));
+        };
     }
 
     #! Watches the transmission of the response on an HTTP/2 or HTTP/3 stream
@@ -8121,6 +8191,10 @@ if (cx."log-context") {
                 sub () { controller.wakeSocket(listener); });
         };
 
+        # Lazily allocated only if this stream uses watch_stream_close, register_sse_close_notify,
+        # or register_stream_listener (zero per-request allocation on ordinary requests).
+        *Priv::StreamListenerSlot stream_slot;
+
         # Convert to HttpConnectionInfo (same dispatch chain as HTTP/2)
         hash<HttpConnectionInfo> conn_info = <HttpConnectionInfo>{
             "sock": listener,
@@ -8147,12 +8221,29 @@ if (cx."log-context") {
                             return h3op.watchResponseSend(session_id, stream_id, cb);
                         }, log_context);
                 },
+                "watch_stream_close": code<nothing()> sub (code<nothing()> callback) {
+                    Priv::StreamListenerSlot slot = getH3StreamSlot(\stream_slot, h3op, session_id, stream_id);
+                    return watchStreamClose(slot, remove callback,
+                        bool sub () {
+                            return h3op.isStreamPeerClosed(session_id, stream_id);
+                        }, log_context);
+                },
+                "is_stream_peer_closed": bool sub () {
+                    return h3op.isStreamPeerClosed(session_id, stream_id);
+                },
                 "register_stream_listener": sub (object listener) {
-                    h3op.registerStreamListener(session_id, stream_id, listener);
+                    check_thread_callable(listener, "Http3ServerPollOperation::registerStreamListener()");
+                    Priv::StreamListenerSlot slot = getH3StreamSlot(\stream_slot, h3op, session_id, stream_id);
+                    # Preserves existing replacement semantics among register_stream_listener callers while
+                    # refusing a slot held by watch_stream_close or register_sse_close_notify.
+                    int token = slot.reserve(True);
+                    slot.register(token, listener);
                 },
                 # removes the listener of a stream that has ended
                 "deregister_stream_listener": sub () {
-                    h3op.deregisterStreamListener(session_id, stream_id);
+                    if (stream_slot) {
+                        stream_slot.releaseRaw();
+                    }
                 },
                 # Wires an SSE response stream to the QUIC stream-teardown
                 # notification.  QUIC multiplexes every session onto the shared
@@ -8160,6 +8251,9 @@ if (cx."log-context") {
                 # can report that this one stream (or its session) died; see
                 # HttpServerAsyncIo::SseStreamCloseNotifier.
                 "register_sse_close_notify": sub (object sse_conn) {
+                    Priv::StreamListenerSlot slot = getH3StreamSlot(\stream_slot, h3op, session_id, stream_id);
+                    int token = slot.reserve();
+                    on_error slot.release(token);
                     HttpServerAsyncIo::AbstractSseConnection sse = cast<HttpServerAsyncIo::AbstractSseConnection>(
                         sse_conn);
                     HttpServerAsyncIo::SseStreamCloseNotifier notifier(sse,
@@ -8167,11 +8261,11 @@ if (cx."log-context") {
                             return h3op.isStreamPeerClosed(session_id, stream_id);
                         },
                         getSseDeregistration(uh, sse, sub () {
-                            h3op.deregisterStreamListener(session_id, stream_id);
+                            slot.release(token);
                         }));
                     bool drains = registerSseStream(uh, linfo.http_listener, sse);
                     on_error deregisterSseStream(uh, get_object_unique_hash(sse));
-                    h3op.registerStreamListener(session_id, stream_id, notifier);
+                    slot.register(token, notifier);
                     watchSseServerEnd(new_cinfo.target, sse, notifier, log_context);
                     sse.setHeartbeatRunner(getSseHeartbeatRunner(new_cinfo.target, listener,
                         new_cinfo.listener, session_id, log_context));
@@ -12905,6 +12999,10 @@ if (cx."log-context") {
             }
         }
 
+        # Lazily allocated only if this stream uses watch_stream_close or register_sse_close_notify
+        # (zero per-request allocation on ordinary requests).
+        *Priv::StreamListenerSlot stream_slot;
+
         # Convert HTTP/2 request to HttpConnectionInfo format
         hash<HttpConnectionInfo> conn_info = <HttpConnectionInfo>{
             "sock": dispatch_sock,
@@ -12925,12 +13023,25 @@ if (cx."log-context") {
                             return dispatch_h2op.watchResponseSend(dispatch_stream_id, cb);
                         }, log_context);
                 },
+                "watch_stream_close": code<nothing()> sub (code<nothing()> callback) {
+                    Priv::StreamListenerSlot slot = getH2StreamSlot(\stream_slot, dispatch_h2op, dispatch_stream_id);
+                    return watchStreamClose(slot, remove callback,
+                        bool sub () {
+                            return dispatch_h2op.isStreamPeerClosed(dispatch_stream_id);
+                        }, log_context);
+                },
+                "is_stream_peer_closed": bool sub () {
+                    return dispatch_h2op.isStreamPeerClosed(dispatch_stream_id);
+                },
                 # Wires an SSE response stream to the HTTP/2 stream-teardown
                 # notification.  HTTP/2 multiplexes streams onto one connection,
                 # so neither a socket close nor a failed write can report that
                 # this one stream died; see
                 # HttpServerAsyncIo::SseStreamCloseNotifier.
                 "register_sse_close_notify": sub (object sse_conn) {
+                    Priv::StreamListenerSlot slot = getH2StreamSlot(\stream_slot, dispatch_h2op, dispatch_stream_id);
+                    int token = slot.reserve();
+                    on_error slot.release(token);
                     HttpServerAsyncIo::AbstractSseConnection sse = cast<HttpServerAsyncIo::AbstractSseConnection>(
                         sse_conn);
                     HttpServerAsyncIo::SseStreamCloseNotifier notifier(sse,
@@ -12938,11 +13049,11 @@ if (cx."log-context") {
                             return dispatch_h2op.isStreamPeerClosed(dispatch_stream_id);
                         },
                         getSseDeregistration(dispatch_uh, sse, sub () {
-                            dispatch_h2op.deregisterStreamListener(dispatch_stream_id);
+                            slot.release(token);
                         }));
                     bool drains = registerSseStream(dispatch_uh, dispatch_listener, sse);
                     on_error deregisterSseStream(dispatch_uh, get_object_unique_hash(sse));
-                    dispatch_h2op.registerStreamListener(dispatch_stream_id, notifier);
+                    slot.register(token, notifier);
                     watchSseServerEnd(dispatch_target, sse, notifier, log_context);
                     sse.setHeartbeatRunner(getSseHeartbeatRunner(dispatch_target, dispatch_sock,
                         dispatch_listener, NOTHING, log_context));
@@ -17468,6 +17579,199 @@ class HttpServerResumeNotifierOp inherits AsyncSocketIo::NotifierPollOperation {
             return;
         }
         on_signal();
+    }
+}
+
+#! Coordinates ownership of a multiplexed stream's single poll-operation listener slot.
+class StreamListenerSlot {
+    private {
+        const KindFree = 0;
+        const KindRaw = 1;
+        const KindExclusive = 2;
+
+        Mutex lck();
+        #! Non-zero token of the current listener owning the slot; 0 when free
+        int active_token = 0;
+        #! Ownership kind of active_token (KindFree, KindRaw, or KindExclusive)
+        int active_kind = KindFree;
+        #! True once register_fn has been entered for active_token
+        bool registered = False;
+        #! True while deregister_fn is running for active_token (blocks new claims until removed)
+        bool releasing = False;
+        int next_token = 0;
+        code<nothing(object)> register_fn;
+        code<nothing()> deregister_fn;
+    }
+
+    constructor(code<nothing(object)> register_fn, code<nothing()> deregister_fn) {
+        self.register_fn = register_fn;
+        self.deregister_fn = deregister_fn;
+    }
+
+    #! Reserves the slot and returns a positive token.
+    /** @param replaceable if True (used by HTTP/3 \c register_stream_listener), replaces an existing
+        \c KindRaw registration without error while still refusing a slot held by \c KindExclusive
+        (\c watch_stream_close or \c register_sse_close_notify) or currently being released.
+        @throw HTTP-STREAM-LISTENER-ERROR the slot is occupied and cannot be replaced
+    */
+    int reserve(bool replaceable = False) {
+        AutoLock al(lck);
+        if (active_token) {
+            if (replaceable && active_kind == KindRaw && !releasing) {
+                active_token = ++next_token;
+                # Keep registered unchanged: the previous raw listener is still installed in the poll
+                # operation, so a concurrent deregister_stream_listener() arriving before register()
+                # still removes it.
+                return active_token;
+            }
+            throw "HTTP-STREAM-LISTENER-ERROR",
+                "a stream listener is already registered for this stream";
+        }
+        active_token = ++next_token;
+        active_kind = replaceable ? KindRaw : KindExclusive;
+        registered = False;
+        return active_token;
+    }
+
+    #! Registers @a listener for @a token. On error, removes from poll op first, then frees the slot
+    #! inside defer_thread_cancel() so cancelled threads cannot leave a stale listener behind.
+    register(int token, object listener) {
+        {
+            AutoLock al(lck);
+            if (active_token != token || releasing) {
+                return;
+            }
+            registered = True;
+        }
+        try {
+            register_fn(listener);
+        } catch () {
+            defer_thread_cancel(sub () {
+                release(token);
+            });
+            rethrow;
+        }
+    }
+
+    #! Removes the listener from the poll operation first, then frees the slot. Cancellation-safe and idempotent.
+    release(int token) {
+        defer_thread_cancel(sub () {
+            bool do_deregister = False;
+            {
+                AutoLock al(lck);
+                if (active_token != token || releasing) {
+                    return;
+                }
+                releasing = True;
+                do_deregister = registered;
+            }
+            on_exit {
+                AutoLock al(lck);
+                if (active_token == token) {
+                    active_token = 0;
+                    active_kind = KindFree;
+                    registered = False;
+                    releasing = False;
+                }
+            }
+            if (do_deregister) {
+                try {
+                    deregister_fn();
+                } catch () {}
+            }
+        });
+    }
+
+    #! Releases a KindRaw slot (HTTP/3 deregister_stream_listener) without disturbing an exclusive watch/SSE slot.
+    releaseRaw() {
+        defer_thread_cancel(sub () {
+            int tok = 0;
+            {
+                AutoLock al(lck);
+                if (active_token && active_kind == KindRaw && !releasing) {
+                    tok = active_token;
+                }
+            }
+            if (tok) {
+                release(tok);
+            }
+        });
+    }
+}
+
+#! One-shot stream-close listener for watch_stream_close.
+class StreamCloseWatcher {
+    private {
+        Mutex lck();
+        *code<nothing()> callback;
+        bool done = False;
+        code<bool()> closed_check;
+        StreamListenerSlot slot;
+        int token;
+        #! logs an exception of the callback; it holds the controller, so it is released with the callback
+        *code<nothing(hash<ExceptionInfo>)> log_error;
+    }
+
+    constructor(code<nothing()> callback, code<bool()> closed_check, StreamListenerSlot slot, int token,
+            code<nothing(hash<ExceptionInfo>)> log_error) {
+        self.callback = callback;
+        self.closed_check = closed_check;
+        self.slot = slot;
+        self.token = token;
+        self.log_error = log_error;
+    }
+
+    #! Called on registration, peer reset/close, connection/session close, or stream data wakeup.
+    /** Ignores wakeups while the stream is still open; when peer-closed, marks done, removes the listener
+        before freeing the slot, and invokes the callback at most once inside defer_thread_cancel()
+        (logging any callback exception at DEBUG so controller workers and sibling streams are unaffected).
+    */
+    nothing notifyIo() {
+        if (!closed_check()) {
+            return;
+        }
+        defer_thread_cancel(sub () {
+            *code<nothing()> cb;
+            *code<nothing(hash<ExceptionInfo>)> log_cb;
+            {
+                AutoLock al(lck);
+                if (done) {
+                    return;
+                }
+                done = True;
+                cb = remove callback;
+                log_cb = remove log_error;
+            }
+            slot.release(token);
+            if (cb) {
+                try {
+                    cb();
+                } catch (hash<ExceptionInfo> ex) {
+                    try {
+                        log_cb(ex);
+                    } catch () {}
+                }
+            }
+        });
+    }
+
+    #! Stops watching the stream and suppresses any future callback delivery. Cancellation-safe and idempotent.
+    nothing unwatch() {
+        defer_thread_cancel(sub () {
+            bool need_release = False;
+            {
+                AutoLock al(lck);
+                if (!done) {
+                    done = True;
+                    remove callback;
+                    remove log_error;
+                    need_release = True;
+                }
+            }
+            if (need_release) {
+                slot.release(token);
+            }
+        });
     }
 }
 

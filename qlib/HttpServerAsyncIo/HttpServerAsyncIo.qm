@@ -308,6 +308,10 @@ module HttpServerAsyncIo {
       logged with a value of the application, also after the handler has returned
       (<a href="https://github.com/qoretechnologies/qore/issues/10377">issue 10377</a>)
     - the method and the field \c :protocol of a request are masked in the log messages
+    - added \c watch_stream_close and \c is_stream_peer_closed to the \c header_info of ordinary HTTP/2 and HTTP/3
+      requests so streaming handlers can detect peer stream reset or connection loss without polling; the watch
+      shares the stream's exclusive listener slot with SSE and refuses concurrent exclusive registrations with
+      \c HTTP-STREAM-LISTENER-ERROR without replacing the existing listener
 
     @subsection httpserverasyncio_v1_27 Version 1.27
     - the stop of a server or a listener no longer waits for a request whose task the handler pool could not run
@@ -772,6 +776,21 @@ public namespace HttpServerAsyncIo {
           server and the callback is refused as code of a sandboxed %Program (see @ref sandbox_registered_objects); a
           handler catches it to send its response without the watch: \c HttpServer sends the text of an exception that
           a handler raises to the client, with a \c 500 response
+        - \c watch_stream_close: a closure \c code<code<nothing()>(code<nothing()>)> that registers a one-shot
+          callback to run when the peer resets or closes this stream or the connection closes, and returns an
+          idempotent \c code<nothing()> closure that removes the watch; ignores wakeups while the stream is still open
+          (including a client \c GOAWAY while open streams remain) and invokes the callback at most once, on a
+          controller worker thread, a dedicated shutdown thread, or the registering thread if already peer-closed
+          (never the I/O thread), so the callback must not block (for example, push to an unbounded \c Queue or signal
+          a \c Counter); the watch lasts until it is removed or has fired, also after the end of the request, so the
+          handler must call the returned closure when it ends (\c on_exit \c unwatch();), as the callback otherwise
+          runs later when the connection closes; raises \c PERMISSION-DENIED if the callback is code of a %Program
+          that may not control threads, and raises \c HTTP-STREAM-LISTENER-ERROR without replacing the existing
+          listener if the stream's listener slot is already in use (for example by SSE or another watch);
+          added in %HttpServerAsyncIo 1.28
+        - \c is_stream_peer_closed: a closure \c code<bool()> that returns @ref True "True" once the peer has reset
+          this stream or the connection has closed, and @ref False "False" while the stream can still carry data to
+          the peer (including after a client \c GOAWAY while open streams remain); added in %HttpServerAsyncIo 1.28
 
         For HTTP/3 connections, \c header_info contains:
         - \c http3: \c True for HTTP/3 requests
@@ -791,6 +810,11 @@ public namespace HttpServerAsyncIo {
           server and the callback is refused as code of a sandboxed %Program (see @ref sandbox_registered_objects); a
           handler catches it to send its response without the watch: \c HttpServer sends the text of an exception that
           a handler raises to the client, with a \c 500 response
+        - \c watch_stream_close: as for HTTP/2, watching peer stream reset or QUIC session/listener close on this
+          stream, sharing the stream's listener slot with SSE and \c register_stream_listener, and lasting until
+          removed (\c on_exit \c unwatch();) or fired; added in %HttpServerAsyncIo 1.28
+        - \c is_stream_peer_closed: as for HTTP/2, returning @ref True "True" once the peer has reset this stream or
+          its QUIC session has closed; added in %HttpServerAsyncIo 1.28
 
         When \c body_streaming is \c True, the following additional key is available after
         the request is dispatched through \c HttpServer:
