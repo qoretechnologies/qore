@@ -40,6 +40,9 @@
 #include <shared_mutex>
 #include <vector>
 
+#include <sys/types.h>
+#include <unistd.h>
+
 /** @file QoreForkHandlers.h
     The process-wide locks of the library and the fork handlers that make them usable in a child process created
     with fork(); see design/fork-handlers.md.
@@ -348,6 +351,30 @@ DLLLOCAL int qore_fork_get_tid();
     do not exist
 */
 DLLLOCAL unsigned qore_fork_get_generation();
+
+//! tells a process from its ancestors and from the processes that it creates with fork()
+/** The process ID alone does not: a child in a PID namespace of its own can have the ID of its parent.  The fork
+    generation alone does not tell a child that was created without the fork handlers.
+*/
+struct QoreProcessIdentity {
+    //! the process ID; 0 is no process
+    pid_t pid = 0;
+    //! see qore_fork_get_generation()
+    unsigned generation = 0;
+
+    //! returns the identity of the calling process
+    DLLLOCAL static QoreProcessIdentity current() {
+        return {static_cast<pid_t>(getpid()), qore_fork_get_generation()};
+    }
+
+    DLLLOCAL bool operator==(const QoreProcessIdentity& other) const {
+        return pid == other.pid && generation == other.generation;
+    }
+
+    DLLLOCAL bool operator!=(const QoreProcessIdentity& other) const {
+        return !(*this == other);
+    }
+};
 
 struct QoreStdStreamState;
 

@@ -52368,7 +52368,12 @@ private:
         UT_ASSERT(c, qore_dbg_process_end_cbs_add(cbs, record, reinterpret_cast<void*>(2), 2000) > 0,
             "process end: a child process registers its own callbacks after its parent's ran");
         UT_ASSERT(c, qore_dbg_process_end_cbs_run(cbs, QPE_EXIT, 2000), "process end: the child's callbacks run");
-        std::vector<std::pair<int, int>> expected = {{1, QPE_EXIT}, {2, QPE_EXIT}};
+        // a child in a PID namespace of its own can have the process ID of its parent
+        UT_ASSERT(c, qore_dbg_process_end_cbs_add(cbs, record, reinterpret_cast<void*>(3), 2000, 1) > 0,
+            "process end: a child process with its parent's process ID registers its own callbacks");
+        UT_ASSERT(c, qore_dbg_process_end_cbs_run(cbs, QPE_EXIT, 2000, 1),
+            "process end: the callbacks of a child process with its parent's process ID run");
+        std::vector<std::pair<int, int>> expected = {{1, QPE_EXIT}, {2, QPE_EXIT}, {3, QPE_EXIT}};
         UT_ASSERT(c, calls == expected, "process end: a child process runs only its own callbacks");
         qore_dbg_process_end_cbs_delete(cbs);
     }

@@ -326,6 +326,8 @@ class ExecModeMarkerTest(unittest.TestCase):
         #   as the binding of the symbols of a library is fixed when the process loads it
         # - caller-ambient-repeated (#8154): its checks run in child interpreters whose script makes the calls in each
         #   execution mode itself, as the answers of a lent object's method are compared over repeated calls
+        # - fork-process-identity: each case runs in a child process of the qore interpreter started without an execution
+        #   mode, which is the first process of a PID namespace
         # - HttpServerUtilMaskNoJit (#8498): its checks run in a child process of the qore interpreter started without
         #   an execution mode and without PCRE2 JIT, which a process can turn off only from its start
         # - command-line long-options (#8528): its checks run in child interpreters started with command-line options
@@ -362,6 +364,7 @@ class ExecModeMarkerTest(unittest.TestCase):
                                  "examples/test/module-cpp-api/module-deps/module-deps-hash.qtest",
                                  "examples/test/module-cpp-api/module-isolation/module-isolation.qtest",
                                  "examples/test/module-cpp-api/teardown-class-statics/teardown-class-statics.qtest",
+                                 "examples/test/module-cpp-api/fork-process-identity/fork-process-identity.qtest",
                                  "examples/test/ir/AOTGuardedMethodEntryReturnKind.qtest",
                                  "examples/test/qore/classes/enum-decl-copy-outlives-original/enum-decl-copy-outlives-original.qtest",
                                  "examples/test/qore/classes/type-retirement-aot-parent.qtest",

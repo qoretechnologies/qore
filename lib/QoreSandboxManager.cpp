@@ -2353,7 +2353,7 @@ QoreObject* qore_sandbox_grant_network_lease(const QoreObject* receiver, QoreSan
     }
     state->port = (int)port_value;
     state->proto = (int)proto_value;
-    state->pid = getpid();
+    state->process = QoreProcessIdentity::current();
     state->owner = &sm->network();
     int64_t now = qore_sandbox_network_lease_now_us();
     state->deadline_us = timeout_ms > (INT64_MAX - now) / 1000 ? INT64_MAX : now + timeout_ms * 1000;
