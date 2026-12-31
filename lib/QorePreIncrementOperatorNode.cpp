@@ -39,8 +39,10 @@ QoreString& QorePreIncrementOperatorNode::op_str = QorePreIncrementOperatorNode_
 int QorePreIncrementOperatorNode::parseInitImpl(QoreValue& val, QoreParseContext& parse_context) {
     int err = parseInitIntern("++ (pre-increment)", parse_context);
 
-    // version for local var
-    if ((parse_context.typeInfo == bigIntTypeInfo || parse_context.typeInfo == softBigIntTypeInfo)) {
+    // version for an int lvalue; an inferred type (ParseNode::hasInferredType()) is no fact about the lvalue's value,
+    // which decides at runtime
+    if ((parse_context.typeInfo == bigIntTypeInfo || parse_context.typeInfo == softBigIntTypeInfo)
+            && !valueHasInferredType(exp)) {
         val = makeSpecialization<QoreIntPreIncrementOperatorNode>();
         if (val.hasNode()) {
             auto* parse_node = dynamic_cast<ParseNode*>(val.getInternalNode());
