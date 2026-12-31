@@ -9857,6 +9857,17 @@ static QORE_IR_COLD_NOINLINE bool irDotEvalResolvedMethod(QoreObject* self, cons
     return true;
 }
 
+//! Runs a method call by name on the object \a self of a weak reference, which the caller does not hold
+/** The receiver is a weak reference itself (an element of a list that map, select or a fold gives as $1, or a selection
+    or cast of it): the call keeps the object until it returns, as the AST interpreter does
+    (qore_object_private::startCall()), so that a method that removes the last strong reference to its object can still
+    use it.  Out of line, so that the hold does not enlarge the frame of the other calls
+*/
+template <bool GIVEN, typename DotEvalInst>
+static QORE_IR_COLD_NOINLINE bool tryExecuteInterpreterInlineIRWeakReceiver(DotEvalInst* inst, QoreObject* self,
+    const char* method_name, QoreProgram* caller_pgm, uint64_t* args, int nargs, QoreValue& result,
+    ExceptionSink* xsink, bool* may_invalidate_external_caches, uint64_t** arg_cleanups, bool complete_resolved_call);
+
 //! Runs a method call by name inline in the interpreter, if it can
 /** @param complete_resolved_call if true, a call by name (an instruction without a method) whose method was looked up
     here but cannot run inline is made here as the generic call makes it, with the Program entry of the lookup
@@ -9884,6 +9895,8 @@ static bool tryExecuteInterpreterInlineIRDotEvalMethod(DotEvalInst* inst, QoreVa
             result = QoreValue();
             return true;
         }
+        return tryExecuteInterpreterInlineIRWeakReceiver<GIVEN>(inst, self, method_name, caller_pgm, args, nargs,
+            result, xsink, may_invalidate_external_caches, arg_cleanups, complete_resolved_call);
     } else {
         return false;
     }
@@ -10095,6 +10108,27 @@ resolved_call:
         method_name, method, dispatch_epoch);
     return irDotEvalResolvedMethod<GIVEN>(self, method_name, method, pseudo, *dispatch_entry, class_ctx, args,
         nargs, result, xsink, may_invalidate_external_caches, arg_cleanups);
+}
+
+// documented where it is declared
+template <bool GIVEN, typename DotEvalInst>
+static QORE_IR_COLD_NOINLINE bool tryExecuteInterpreterInlineIRWeakReceiver(DotEvalInst* inst, QoreObject* self,
+        const char* method_name, QoreProgram* caller_pgm, uint64_t* args, int nargs, QoreValue& result,
+        ExceptionSink* xsink, bool* may_invalidate_external_caches, uint64_t** arg_cleanups,
+        bool complete_resolved_call) {
+    QoreValue held(self);
+    held.ref();
+    bool made = tryExecuteInterpreterInlineIRDotEvalMethod<GIVEN>(inst, held, method_name, nullptr, caller_pgm, args,
+        nargs, result, xsink, may_invalidate_external_caches, arg_cleanups, complete_resolved_call);
+    held.discard(xsink);
+    if (made) {
+        // the destructor of the object can have raised an exception
+        result = qore_release_value_with_exception(result, xsink);
+    } else if (*xsink) {
+        result = QoreValue();
+        return true;
+    }
+    return made;
 }
 
 #ifdef DEBUG
@@ -27139,7 +27173,11 @@ load_local_done:
                         cleanupLocalCaches();
                         return exitAfterUnwind();
                     }
-                    base = QoreValue(o);
+                    // a call of a method of the object is given the weak reference, as the code that enters the
+                    // method keeps the object until the call returns
+                    if (direct_inst->pseudo) {
+                        base = QoreValue(o);
+                    }
                 }
 
                 // Build NaN-boxed args array from operands[1..n-1]

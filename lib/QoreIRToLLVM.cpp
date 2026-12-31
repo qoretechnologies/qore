@@ -14366,6 +14366,137 @@ void QoreIRToLLVM::consumeValueUse(uint32_t value_id, llvm::Module& module,
     }
 }
 
+//! Returns true for an instruction that releases a value also in the cleanup of an exception that stays raised
+/** The lowering of such an instruction decides itself where an exception is checked.
+*/
+static bool releasesOnExceptionPath(QoreIROpcode op) {
+    switch (op) {
+        case QoreIROpcode::ReleaseOwnedTemp:
+        case QoreIROpcode::ReleaseCallArgSource:
+        case QoreIROpcode::ReleasePlainLocalRead:
+        case QoreIROpcode::ReleaseHandedOverReturn:
+            return true;
+        default:
+            return false;
+    }
+}
+
+// documented in QoreIRToLLVM.h
+bool QoreIRToLLVM::callHasArgs(const QoreIRInstruction* inst) const {
+    const QoreIROpcode op = inst->opcode == QoreIROpcode::Invoke
+        ? static_cast<const QoreIRInvokeInstruction*>(inst)->invoke_opcode : inst->opcode;
+    // operand 0 is the receiver; the arguments of the other calls are not all operands
+    return (op != QoreIROpcode::DotEvalMethodDirect && op != QoreIROpcode::InvokeDotEvalMethodDirect)
+        || inst->operands.size() > 1;
+}
+
+// documented in QoreIRToLLVM.h
+bool QoreIRToLLVM::isLastWeakLoadUse(const QoreIRInstruction* inst, uint32_t value_id) {
+    if (!weak_load_result_ids.count(value_id) || receiver_value_ids.count(value_id)
+            || invoke_alloca_map.find(value_id) == invoke_alloca_map.end()) {
+        return false;
+    }
+    auto uses_it = operand_remaining_uses.find(value_id);
+    // the uses by this instruction are counted down only after it is lowered
+    return uses_it != operand_remaining_uses.end()
+        && uses_it->second <= std::count_if(inst->operands.begin(), inst->operands.end(),
+            [value_id](const QoreIRValue& op) { return op.id == value_id; })
+        && !weakLoadUsedInLoop(value_id);
+}
+
+// documented in QoreIRToLLVM.h
+bool QoreIRToLLVM::usesWeakLoadLast(const QoreIRInstruction* inst) {
+    return !weak_load_result_ids.empty() && (std::any_of(inst->operands.begin(), inst->operands.end(),
+        [this, inst](const QoreIRValue& op) { return isLastWeakLoadUse(inst, op.id); })
+            || !findMergedWeakLoads(inst, true).empty());
+}
+
+// documented in QoreIRToLLVM.h
+std::vector<uint32_t> QoreIRToLLVM::findMergedWeakLoads(const QoreIRInstruction* inst, bool use_pending) {
+    std::vector<uint32_t> rv;
+    const int arg_start = weak_load_result_ids.empty() ? -1 : qore_ir_call_arg_start(inst);
+    if (arg_start < 0) {
+        return rv;
+    }
+    size_t count = 0;
+    // the Phis whose values only this call uses; a Phi of a chain (a ?? b ?? c) is used only by the next one
+    std::vector<uint32_t> work;
+    std::unordered_set<uint32_t> seen;
+    auto get_phi = [this](uint32_t id) -> const QoreIRPhiInstruction* {
+        auto def = value_definitions.find(id);
+        return def != value_definitions.end() && def->second && def->second->opcode == QoreIROpcode::Phi
+            ? static_cast<const QoreIRPhiInstruction*>(def->second) : nullptr;
+    };
+    auto get_uses = [this](uint32_t id) {
+        auto uses = operand_remaining_uses.find(id);
+        return uses == operand_remaining_uses.end() ? -1 : static_cast<int>(uses->second);
+    };
+    for (size_t i = arg_start; i < inst->operands.size(); ++i) {
+        const uint32_t id = inst->operands[i].id;
+        if (single_use_phis.count(id) && get_uses(id) == (use_pending ? 1 : 0) && !weakLoadUsedInLoop(id)
+                && seen.insert(id).second) {
+            work.push_back(id);
+        }
+    }
+    while (!work.empty()) {
+        const QoreIRPhiInstruction* phi = get_phi(work.back());
+        work.pop_back();
+        assert(phi);
+        for (const auto& inc : phi->incoming) {
+            if (!(++count % 100)) {
+                (void)qore_check_cancel(nullptr, "LLVM merged weak load scan");
+            }
+            const uint32_t id = inc.value.id;
+            // uses by a Phi are never counted down: the only one left is that of this Phi
+            if (!id || get_uses(id) != 1 || weakLoadUsedInLoop(id) || !seen.insert(id).second) {
+                continue;
+            }
+            if (get_phi(id)) {
+                work.push_back(id);
+                continue;
+            }
+            // the slot must exist on every path to the call
+            auto slot = invoke_alloca_map.find(id);
+            if (weak_load_result_ids.count(id) && !receiver_value_ids.count(id) && slot != invoke_alloca_map.end()
+                    && slot->second && llvm::isa<llvm::AllocaInst>(slot->second)) {
+                rv.push_back(id);
+            }
+        }
+    }
+    return rv;
+}
+
+// documented in QoreIRToLLVM.h
+bool QoreIRToLLVM::releaseMergedWeakLoads(const QoreIRInstruction* inst, llvm::Module& module, bool use_pending) {
+    const std::vector<uint32_t> ids = findMergedWeakLoads(inst, use_pending);
+    for (uint32_t id : ids) {
+        releaseCleanupForValueId(id, module);
+        weak_load_result_ids.erase(id);
+    }
+    return !ids.empty();
+}
+
+// documented in QoreIRToLLVM.h
+bool QoreIRToLLVM::releaseWeakLoadsAtInvoke(const QoreIRInstruction* inst, llvm::Module& module) {
+    if (weak_load_result_ids.empty()) {
+        return false;
+    }
+    bool released = releaseMergedWeakLoads(inst, module, true);
+    size_t count = 0;
+    for (const auto& op : inst->operands) {
+        if (!(++count % 100)) {
+            (void)qore_check_cancel(nullptr, "LLVM weak load release");
+        }
+        // a value that is an operand twice is released once: the release removes it from weak_load_result_ids
+        if (isLastWeakLoadUse(inst, op.id)) {
+            releaseCleanupForValueId(op.id, module);
+            weak_load_result_ids.erase(op.id);
+            released = true;
+        }
+    }
+    return released;
+}
+
 // documented in QoreIRToLLVM.h
 bool QoreIRToLLVM::weakLoadReleasedByOwner(uint32_t value_id) {
     return weak_load_result_ids.count(value_id) && !receiver_value_ids.count(value_id);
@@ -14411,20 +14542,19 @@ bool QoreIRToLLVM::weakLoadUsedInLoop(uint32_t value_id) {
             }
             return false;
         };
+        // a Phi uses its incoming value at the end of the block that the value comes from
+        auto phi_uses = phi_use_blocks.find(value_id);
         for (const auto& block : current_ir_func->blocks) {
             if (block.get() == def_block) {
                 continue;
             }
-            bool used = false;
-            for (const auto& inst : block->instructions) {
-                for (const auto& op : inst->operands) {
+            bool used = phi_uses != phi_use_blocks.end() && phi_uses->second.count(block.get());
+            for (auto i = block->instructions.begin(), e = block->instructions.end(); !used && i != e; ++i) {
+                for (const auto& op : (*i)->operands) {
                     if (op.id == value_id) {
                         used = true;
                         break;
                     }
-                }
-                if (used) {
-                    break;
                 }
             }
             if (!used) {
@@ -25845,6 +25975,9 @@ bool QoreIRToLLVM::lowerFunctionIntern(const QoreIRFunction& func, llvm::Module&
     owned_weak_load_ids.clear();
     weak_load_loop_use.clear();
     receiver_value_ids.clear();
+    receiver_args_value_ids.clear();
+    single_use_phis.clear();
+    phi_use_blocks.clear();
     weak_receiver_holds.clear();
     conditional_weak_receiver_holds.clear();
     native_boolean_result_values.clear();
@@ -26261,6 +26394,35 @@ bool QoreIRToLLVM::lowerFunctionIntern(const QoreIRFunction& func, llvm::Module&
     for (const auto& [pin_id, orig_id] : pin_fallback_base) {
         if (receiver_value_ids.count(pin_id)) {
             receiver_value_ids.insert(orig_id);
+        }
+    }
+    // the receivers of the calls with an argument (receiver_args_value_ids), and the uses of and by Phis
+    if (!weak_assigned_locals.empty()) {
+        size_t receiver_count = 0;
+        for (const auto& block : func.blocks) {
+            for (const auto& inst_ptr : block->instructions) {
+                if (!(++receiver_count % 100)) {
+                    (void)qore_check_cancel(nullptr, "LLVM call receiver scan");
+                }
+                if (inst_ptr->opcode == QoreIROpcode::Phi && inst_ptr->result.isValid()) {
+                    for (const auto& inc : static_cast<const QoreIRPhiInstruction*>(inst_ptr.get())->incoming) {
+                        phi_use_blocks[inc.value.id].insert(inc.block);
+                    }
+                    auto uses = operand_remaining_uses.find(inst_ptr->result.id);
+                    if (uses != operand_remaining_uses.end() && uses->second == 1) {
+                        single_use_phis.insert(inst_ptr->result.id);
+                    }
+                }
+                const uint32_t receiver_id = qore_ir_call_receiver_id(inst_ptr.get());
+                if (!receiver_id || !callHasArgs(inst_ptr.get())) {
+                    continue;
+                }
+                receiver_args_value_ids.insert(receiver_id);
+                auto pin = pin_fallback_base.find(receiver_id);
+                if (pin != pin_fallback_base.end()) {
+                    receiver_args_value_ids.insert(pin->second);
+                }
+            }
         }
     }
     for (const auto& block : func.blocks) {
@@ -28003,6 +28165,7 @@ bool QoreIRToLLVM::lowerFunctionIntern(const QoreIRFunction& func, llvm::Module&
             // referent alive and weak refs never observe deletion.
             if (!weak_load_result_ids.empty()
                     && !qoreGetTerminator(builder->GetInsertBlock())) {
+                bool released = releaseMergedWeakLoads(inst, module, false);
                 // a receiver lives until the end of its statement (receiver_value_ids)
                 for (const auto& op : inst->operands) {
                     if (!weak_load_result_ids.count(op.id) || receiver_value_ids.count(op.id)
@@ -28014,7 +28177,15 @@ bool QoreIRToLLVM::lowerFunctionIntern(const QoreIRFunction& func, llvm::Module&
                             && uses_it->second <= 0) {
                         releaseCleanupForValueId(op.id, module);
                         weak_load_result_ids.erase(op.id);
+                        released = true;
                     }
+                }
+                // the destructor of a value that the local held itself can raise; not after a release instruction,
+                // which also runs on the path of an exception that stays raised (see ReleaseOwnedTemp), nor in a
+                // function without weakly assigned locals, whose loads recorded here own a value only for a reference
+                if (released && !weak_assigned_locals.empty() && !releasesOnExceptionPath(inst->opcode)) {
+                    skip_next_exception_check = false;
+                    emitExceptionCheck(module, llvm_func, inst);
                 }
             }
 
@@ -30509,6 +30680,9 @@ bool QoreIRToLLVM::lowerInstruction(const QoreIRInstruction* inst, llvm::Functio
                 // the receiver of a call keeps the object of a weak reference until the call returns, as the AST
                 // interpreter keeps the object of a method call (qore_rt_load_local_weak_receiver(), qore#6590)
                 const bool receiver_hold = receiver_value_ids.count(inst->result.id) > 0;
+                // a value that the local holds itself is kept, too, while arguments are evaluated
+                // (qore_rt_load_local_weak_receiver_args())
+                const bool receiver_args = receiver_hold && receiver_args_value_ids.count(inst->result.id);
                 // a load that owns its value (auto_ref) takes a reference to a value that the local holds itself, as
                 // the owned load of any other local does: an expression that keeps the value while it runs other code
                 // (ex: the list that map iterates while it calls its expression) keeps it also when that code assigns
@@ -30519,7 +30693,8 @@ bool QoreIRToLLVM::lowerInstruction(const QoreIRInstruction* inst, llvm::Functio
                 auto emitWeakLoad = [&]() -> llvm::Value* {
                     if (aot_mode) {
                         auto load_fn = module.getOrInsertFunction(receiver_hold
-                                ? "qore_rt_load_local_weak_receiver_aot"
+                                ? (receiver_args ? "qore_rt_load_local_weak_receiver_args_aot"
+                                    : "qore_rt_load_local_weak_receiver_aot")
                                 : (owned_load ? "qore_rt_load_local_weak_owned_aot" : "qore_rt_load_local_weak_aot"),
                             llvm::FunctionType::get(i64_type,
                                 {ptr_type, i32_type, ptr_type, ptr_type}, false));
@@ -30533,7 +30708,8 @@ bool QoreIRToLLVM::lowerInstruction(const QoreIRInstruction* inst, llvm::Functio
                     // the borrowed target and reports through owned_flag whether an owning value had
                     // to be returned instead (the local did not hold a weak reference).
                     auto load_fn = module.getOrInsertFunction(receiver_hold
-                            ? "qore_rt_load_local_weak_receiver"
+                            ? (receiver_args ? "qore_rt_load_local_weak_receiver_args"
+                                : "qore_rt_load_local_weak_receiver")
                             : (owned_load ? "qore_rt_load_local_weak_owned" : "qore_rt_load_local_weak"),
                         llvm::FunctionType::get(i64_type, {ptr_type, ptr_type, ptr_type}, false));
                     return builder->CreateCall(load_fn, {builder->CreateIntToPtr(llvm::ConstantInt::get(i64_type,
@@ -36624,8 +36800,10 @@ bool QoreIRToLLVM::lowerInstruction(const QoreIRInstruction* inst, llvm::Functio
                 error = "invoke exception target block not found";
                 return false;
             }
-            // the release of the object kept for the call can raise (endWeakReceiverCall())
-            if (result_proven_nothrow && !weak_receiver_holds.count(effectiveCallReceiverId(inst))) {
+            // the release of the object kept for the call can raise (endWeakReceiverCall()), and so can that of the
+            // read of a weakly assigned local (releaseWeakLoadsAtInvoke())
+            if (result_proven_nothrow && !weak_receiver_holds.count(effectiveCallReceiverId(inst))
+                    && !usesWeakLoadLast(inst)) {
                 if (QORE_ENV_IS_SET("QORE_AOT_DEBUG")) {
                     qore_stderr_printf(
                         "AOT: eliding exception edge for imported pure"
@@ -36648,6 +36826,10 @@ bool QoreIRToLLVM::lowerInstruction(const QoreIRInstruction* inst, llvm::Functio
             // both edges, as in the AST; the release can raise, so the exception is checked after it
             bool call_temps_released = releaseConsumedCallArgs(inst, module, true);
             if (endWeakReceiverCall(inst, module, &has_exception)) {
+                call_temps_released = true;
+            }
+            // then the references of the reads of weakly assigned locals whose last use the call is
+            if (releaseWeakLoadsAtInvoke(inst, module)) {
                 call_temps_released = true;
             }
             if (call_temps_released) {
@@ -39736,6 +39918,10 @@ bool QoreIRToLLVM::lowerInstruction(const QoreIRInstruction* inst, llvm::Functio
             if (endWeakReceiverCall(inst, module, &has_exception)) {
                 call_temps_released = true;
             }
+            // then the references of the reads of weakly assigned locals whose last use the call is
+            if (releaseWeakLoadsAtInvoke(inst, module)) {
+                call_temps_released = true;
+            }
             if (call_temps_released) {
                 ex_check = builder->CreateCall(has_ex, {xsink_arg});
                 has_exception = builder->CreateICmpNE(ex_check, llvm::ConstantInt::get(i64_type, 0));
@@ -42241,8 +42427,10 @@ bool QoreIRToLLVM::lowerInstruction(const QoreIRInstruction* inst, llvm::Functio
                 error = "invoke.dot.eval.method.direct exception target block not found";
                 return false;
             }
-            // the release of the object kept for the call can raise (endWeakReceiverCall())
-            if (!call_may_throw && !weak_receiver_holds.count(effectiveCallReceiverId(inst))) {
+            // the release of the object kept for the call can raise (endWeakReceiverCall()), and so can that of the
+            // read of a weakly assigned local (releaseWeakLoadsAtInvoke())
+            if (!call_may_throw && !weak_receiver_holds.count(effectiveCallReceiverId(inst))
+                    && !usesWeakLoadLast(inst)) {
                 builder->CreateBr(normal_it->second);
                 return true;
             }
@@ -42258,6 +42446,10 @@ bool QoreIRToLLVM::lowerInstruction(const QoreIRInstruction* inst, llvm::Functio
             // both edges, as in the AST; the release can raise, so the exception is checked after it
             bool call_temps_released = releaseConsumedCallArgs(inst, module, true);
             if (endWeakReceiverCall(inst, module, &has_exception)) {
+                call_temps_released = true;
+            }
+            // then the references of the reads of weakly assigned locals whose last use the call is
+            if (releaseWeakLoadsAtInvoke(inst, module)) {
                 call_temps_released = true;
             }
             if (call_temps_released) {
@@ -45655,7 +45847,8 @@ bool QoreIRToLLVM::lowerInstruction(const QoreIRInstruction* inst, llvm::Functio
             }
             if (receiver_flag && aot_mode) {
                 int32_t slot = const_cast<AOTSlotMap*>(aot_slots)->getLocalSlot(key);
-                auto load_fn = module.getOrInsertFunction("qore_rt_load_local_weak_receiver_aot",
+                auto load_fn = module.getOrInsertFunction(receiver_args_value_ids.count(inst->result.id)
+                        ? "qore_rt_load_local_weak_receiver_args_aot" : "qore_rt_load_local_weak_receiver_aot",
                     llvm::FunctionType::get(i64_type, {ptr_type, i32_type, ptr_type, ptr_type}, false));
                 result = builder->CreateCall(load_fn,
                     {aot_ctx_arg, llvm::ConstantInt::get(i32_type, slot), receiver_flag, xsink_arg});
@@ -45684,7 +45877,8 @@ bool QoreIRToLLVM::lowerInstruction(const QoreIRInstruction* inst, llvm::Functio
                     builder->CreateCall(instantiate, {var_as_ptr});
                 }
                 if (receiver_flag) {
-                    auto load_fn = module.getOrInsertFunction("qore_rt_load_local_weak_receiver",
+                    auto load_fn = module.getOrInsertFunction(receiver_args_value_ids.count(inst->result.id)
+                            ? "qore_rt_load_local_weak_receiver_args" : "qore_rt_load_local_weak_receiver",
                         llvm::FunctionType::get(i64_type, {ptr_type, ptr_type, ptr_type}, false));
                     result = builder->CreateCall(load_fn, {var_as_ptr, receiver_flag, xsink_arg});
                 } else {

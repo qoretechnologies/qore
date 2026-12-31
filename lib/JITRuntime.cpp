@@ -661,6 +661,9 @@ static const QoreJITRuntimeSymbolInfo qore_jit_runtime_symbols[] = {
     { "qore_rt_load_local_weak_owned_aot", reinterpret_cast<void*>(&qore_rt_load_local_weak_owned_aot) },
     { "qore_rt_load_local_weak_receiver", reinterpret_cast<void*>(&qore_rt_load_local_weak_receiver) },
     { "qore_rt_load_local_weak_receiver_aot", reinterpret_cast<void*>(&qore_rt_load_local_weak_receiver_aot) },
+    { "qore_rt_load_local_weak_receiver_args", reinterpret_cast<void*>(&qore_rt_load_local_weak_receiver_args) },
+    { "qore_rt_load_local_weak_receiver_args_aot",
+        reinterpret_cast<void*>(&qore_rt_load_local_weak_receiver_args_aot) },
     { "qore_rt_end_weak_receiver_call", reinterpret_cast<void*>(&qore_rt_end_weak_receiver_call) },
     { "qore_rt_weak_load_cleanup_value", reinterpret_cast<void*>(&qore_rt_weak_load_cleanup_value) },
     { "qore_rt_read_element_local_receiver", reinterpret_cast<void*>(&qore_rt_read_element_local_receiver) },
@@ -4386,8 +4389,9 @@ extern "C" DLLEXPORT uint64_t qore_rt_load_local_weak(LocalVar* var, int8_t* own
     returned with a reference of its own, and \a owned_out is set to 2: the receiver of a method call is kept until
     the call returns, as the AST interpreter keeps the object of a call (qore_object_private::startCall()), so that a
     method that removes the last strong reference to its object can still use it (qore#6590);
-    qore_rt_end_weak_receiver_call() releases it when the call returns.  Any other value (the target of a weak
-    reference to a hash or a list) is returned as qore_rt_load_local_weak() returns it.
+    qore_rt_end_weak_receiver_call() releases it when the call returns.  Any other value is returned as
+    qore_rt_load_local_weak() returns it: a list or a hash that the local holds itself is borrowed, so that the code
+    called can change it in place.
 */
 extern "C" DLLEXPORT uint64_t qore_rt_load_local_weak_receiver(LocalVar* var, int8_t* owned_out,
         ExceptionSink* xsink) {
@@ -4395,6 +4399,25 @@ extern "C" DLLEXPORT uint64_t qore_rt_load_local_weak_receiver(LocalVar* var, in
     if (!*owned_out) {
         QoreValue val = fromBits(rv);
         if (val.getType() == NT_OBJECT) {
+            val.refSelf();
+            *owned_out = 2;
+        }
+    }
+    return rv;
+}
+
+//! Loads a weak-assigned local that is the receiver of a call with arguments
+/** As qore_rt_load_local_weak_receiver(), except that a list, hash, string or other value with a reference that the
+    local holds itself is kept in the same way, as the AST interpreter keeps the borrowed receiver of a call with
+    arguments (QoreDotEvalOperatorNode): an argument can assign the local, which releases the value before the call uses
+    it.
+*/
+extern "C" DLLEXPORT uint64_t qore_rt_load_local_weak_receiver_args(LocalVar* var, int8_t* owned_out,
+        ExceptionSink* xsink) {
+    uint64_t rv = qore_rt_load_local_weak(var, owned_out, xsink);
+    if (!*owned_out) {
+        QoreValue val = fromBits(rv);
+        if (val.needsRef()) {
             val.refSelf();
             *owned_out = 2;
         }
@@ -4425,8 +4448,9 @@ extern "C" DLLEXPORT uint64_t qore_rt_load_local_weak_owned(LocalVar* var, int8_
 
 //! Releases the object that qore_rt_load_local_weak_receiver() kept for a method call, when the call returns
 /** @param slot the cleanup slot of the value loaded, which holds it if the load owns it
-    @param owned_flag the flag set by the load: only an object of a weak reference (2) is released here and its slot
-    cleared; a value that the local held itself (1) is a temporary of the statement, released at its end
+    @param owned_flag the flag set by the load: only a value that the load kept for the call (2) is released here and
+    its slot cleared; a value that the read of the local gave with a reference (1) is a temporary of the statement,
+    released at its end
 */
 // documented in JITRuntime.h
 extern "C" DLLEXPORT uint64_t qore_rt_weak_load_cleanup_value(uint64_t val, const int8_t* owned_flag) {
@@ -4435,6 +4459,8 @@ extern "C" DLLEXPORT uint64_t qore_rt_weak_load_cleanup_value(uint64_t val, cons
     }
     QoreValue v = fromBits(val);
     if (v.getType() != NT_OBJECT) {
+        // a load for a use that owns the value took a reference to a value that the local holds itself
+        // (qore_rt_load_local_weak_owned()); one for a change in place borrows it
         return toBits(QoreValue());
     }
     // the weak reference takes QoreObject::tRef(); its release runs no Qore code
@@ -22828,6 +22854,12 @@ extern "C" DLLEXPORT uint64_t qore_rt_load_local_weak_receiver_aot(QoreAOTContex
     return qore_rt_load_local_weak_receiver(ctx->locals[idx], owned_out, xsink);
 }
 
+extern "C" DLLEXPORT uint64_t qore_rt_load_local_weak_receiver_args_aot(QoreAOTContext* ctx, int32_t idx,
+        int8_t* owned_out, ExceptionSink* xsink) {
+    assert(ctx && idx >= 0 && idx < ctx->num_locals);
+    return qore_rt_load_local_weak_receiver_args(ctx->locals[idx], owned_out, xsink);
+}
+
 extern "C" DLLEXPORT void qore_rt_reload_local_if_stale_aot(QoreAOTContext* ctx, int32_t idx,
         uint64_t* cache, uint64_t* tracker, uint64_t* deferred, uint64_t* valid_epoch,
         uint64_t epoch, ExceptionSink* xsink) {
@@ -27967,7 +27999,11 @@ extern "C" DLLEXPORT int qore_rt_value_is_live(uint64_t value) {
 
 extern "C" DLLEXPORT void qore_rt_check_valid_object_call_receiver(
         uint64_t value, ExceptionSink* xsink) {
+    // the receiver can be a weak reference itself (an element that is given as $1): its object is the receiver
     QoreValue receiver = fromBits(value);
+    if (receiver.getType() == NT_WEAKREF) {
+        receiver = qore_rt_get_weak_reference_target(receiver);
+    }
     if (receiver.getType() == NT_OBJECT
             && receiver.get<QoreObject>()->isValid()) {
         return;
@@ -30271,18 +30307,29 @@ static uint64_t qore_rt_dot_eval_method_direct_impl(uint64_t base_bits, const Qo
                     qc->getName(), method->getName());
                 return toBits(QoreValue());
             }
-            // Try fast path for JIT-compiled user methods (avoids building QoreListNode)
-            uint64_t result;
-            if (!explicit_type_param_instantiation
-                    && try_dispatch_method_fast(o, method, qc, variant, args, arg_cleanups, nargs, xsink, result)) {
-                return result;
-            }
-            // a call that gives its arguments of a method of another class, found by name, takes them over
-            if constexpr (CONSUME) {
-                if (arg_cleanups && !explicit_type_param_instantiation
-                        && qore_rt_try_dispatch_method_given_by_name(o, method, qc, args, arg_cleanups, nargs, xsink,
-                            result)) {
-                    return result;
+            if (!explicit_type_param_instantiation) {
+                // the receiver is a weak reference itself (an element of a list that map, select or a fold gives as $1,
+                // or a selection or cast of it), so the caller holds no reference to its object: the call keeps the
+                // object until it returns, as the AST interpreter does (qore_object_private::startCall()), so that a
+                // method that removes the last strong reference to its object can still use it; the calls below keep
+                // it themselves
+                QoreValue held(o);
+                held.ref();
+                uint64_t result;
+                // Try fast path for JIT-compiled user methods (avoids building QoreListNode)
+                bool made = try_dispatch_method_fast(o, method, qc, variant, args, arg_cleanups, nargs, xsink, result);
+                // a call that gives its arguments of a method of another class, found by name, takes them over
+                if constexpr (CONSUME) {
+                    made = made || (arg_cleanups && qore_rt_try_dispatch_method_given_by_name(o, method, qc, args,
+                        arg_cleanups, nargs, xsink, result));
+                }
+                held.discard(xsink);
+                if (made) {
+                    // the destructor of the object can have raised an exception
+                    return toBits(qore_release_value_with_exception(fromBits(result), xsink));
+                }
+                if (*xsink) {
+                    return toBits(QoreValue());
                 }
             }
             ReferenceHolder<QoreListNode> arg_list(buildArgListFromNanBoxed(args, nargs, xsink), xsink);
