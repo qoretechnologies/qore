@@ -902,11 +902,15 @@ class AsyncLoginRenewalTest inherits QUnit::Test {
         TokenServer server();
         run(server, sub (string url) {
             InterruptedClient client = cast<InterruptedClient>(getClient(url, NOTHING, cls));
-            # all workers but one are busy
-            Counter busy(Workers - 1);
-            Counter ended(Workers - 1);
+            # all workers are busy; the first one is released before the others
+            Counter busy(Workers);
+            Counter ended(Workers);
+            Counter release_first(1);
             Counter release(1);
             on_exit {
+                if (release_first.getCount()) {
+                    release_first.dec();
+                }
                 release.dec();
                 ended.waitForZero(30s);
             }
@@ -915,6 +919,11 @@ class AsyncLoginRenewalTest inherits QUnit::Test {
                 busy.dec();
                 release.waitForZero(60s);
             }), xrange(0, Workers - 1);
+            AsyncIoController::submitTask(sub () {
+                on_exit ended.dec();
+                busy.dec();
+                release_first.waitForZero(60s);
+            });
             assertEq(0, busy.waitForZero(30s));
 
             SandboxManager sm();
@@ -947,7 +956,16 @@ class AsyncLoginRenewalTest inherits QUnit::Test {
             }
             assertNothing(client.sm, "the interrupt was requested");
             assertEq("renewing-login", op.getState());
+            # a second request waits for the same renewal
+            AbstractPollOperation second = client.startPollRequest("GET", "/api");
+            while (second.getState() != "renewing-login") {
+                *hash<SocketPollInfo> info = second.continuePoll();
+                if (second.getState() != "renewing-login" && (!info || !Socket::poll((info,), 30s))) {
+                    throw "TEST-ERROR", "the second request does not wait: " + second.getState();
+                }
+            }
             # the only free worker takes the tasks in turn: the renewal, which it refuses, and this one
+            release_first.dec();
             Counter next(1);
             AsyncIoController::submitTask(sub () { next.dec(); });
             assertEq(0, next.waitForZero(30s));
@@ -962,7 +980,15 @@ class AsyncLoginRenewalTest inherits QUnit::Test {
                 }
                 op.getOutput();
             });
-            # the next request renews the login
+            # the second request renews the login itself
+            while (*hash<SocketPollInfo> info = second.continuePoll()) {
+                if (!Socket::poll((info,), 30s)) {
+                    throw "TEST-ERROR", "the second request still waits";
+                }
+            }
+            assertEq({"ok": True, "path": "api"}, second.getOutput().body);
+            assertEq(("refresh-0",), server.getTokenRequests());
+            # the next request uses the new token
             assertEq({"body": {"ok": True, "path": "api"}}, getResult(client.restGetAsync("/api")));
         });
         assertEq(("refresh-0",), server.getTokenRequests());
