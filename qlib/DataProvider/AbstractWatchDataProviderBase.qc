@@ -194,6 +194,12 @@ public class AbstractWatchDataProviderBase inherits DataProvider::DelayedObserva
         */
         *WatchCheckpointCommit current_commit;
 
+        #! The REST client of the current look, which knows the time of the service; see @ref getServiceClockOffset()
+        /** internal: it is taken when the look first asks for the time and released when the look ends, as the client
+            of the provider can be replaced while it polls
+        */
+        *object service_client;
+
         #! True if the valid commit object is for one item, which commits once
         bool commit_per_item = False;
 
@@ -378,6 +384,72 @@ constructor(RestClientIo::RestClientIo rest, *hash<auto> options)
         }
         return !exists start_date || start_date >= position
             || (stored_start_date.typeCode() == NT_DATE && start_date >= stored_start_date);
+    }
+
+    #! Returns how far the clock of the service is from the local one
+    /** The local clock can be ahead.  A position in the feed that is taken from it is then later than the time of the
+        service, and what happens there in between would never be reported.
+
+        The number comes from the REST client of the provider (see
+        @ref DataProvider::AbstractDataProvider::getRestClientForGenericCall()
+        "AbstractDataProvider::getRestClientForGenericCall()"), which takes it from the answers of the service, so
+        call this method after a request.
+
+        A look uses the client that the provider has when this method is first called in it: a client that replaces it
+        while the look runs has no answer yet.  A provider whose look asks for the time only after its request calls
+        this method before the request, too.  A provider that keeps the client of the look itself has it in a member
+        named \c active_poll_rest while the look runs (see
+        @ref DataProvider::AbstractDataProvider::ActivePollRestMemberName "ActivePollRestMemberName"): this client is
+        always asked first.
+
+        @return a relative date/time value to add to a local time, negative if the local clock is ahead; 0 if the
+        provider has no REST client, or if no answer has given the time of the service yet
+
+        @see getServiceTime()
+
+        @since DataProvider 3.77
+    */
+    private date getServiceClockOffset() {
+        if (self instanceof AbstractDataProvider) {
+            # the client that the requests of the look use, also if the time was asked for before the look took it
+            service_client = getActivePollClient()
+                ?? service_client
+                ?? cast<AbstractDataProvider>(self).getRestClientForGenericCall();
+        }
+        *object client = service_client;
+        return client && client.hasCallableMethod("getServiceClockOffset")
+            ? client.getServiceClockOffset()
+            : 0s;
+    }
+
+    #! Returns the client that the provider keeps for the current look, if any
+    private:internal *object getActivePollClient() {
+        if (!SandboxManager::isObjectOwnedByCaller(self)) {
+            return;
+        }
+        try {
+            *AbstractClassMember m = Class::getClass(self).getMember(AbstractDataProvider::ActivePollRestMemberName);
+            if (m) {
+                auto val = m.getValue(self);
+                # a member that is used for something else does not take the place of the client
+                return val.typeCode() == NT_OBJECT && val.hasCallableMethod("getServiceClockOffset") ? val : NOTHING;
+            }
+        } catch (hash<ExceptionInfo> ex) {
+            if (AbstractDataProviderType::isCheckEnded(ex.err)) {
+                rethrow;
+            }
+            # as for the member "rest": without reflection there is no such client
+        }
+        return NOTHING;
+    }
+
+    #! Returns the current time of the service, as far as it is known, otherwise the local time
+    /** @see getServiceClockOffset()
+
+        @since DataProvider 3.77
+    */
+    private date getServiceTime() {
+        return now_us() + getServiceClockOffset();
     }
 
     #! Returns the polling interval in seconds
@@ -597,7 +669,11 @@ constructor(RestClientIo::RestClientIo rest, *hash<auto> options)
                 if (!item_commits) {
                     AbstractWatchDataProviderBase::openCommit(commit, False);
                 }
-                on_exit AbstractWatchDataProviderBase::closeCommit(NOTHING);
+                on_exit {
+                    # the client can be replaced before the next look; the old one must not be kept until then
+                    remove service_client;
+                    AbstractWatchDataProviderBase::closeCommit(NOTHING);
+                }
                 pollOnce(commit);
             } catch (hash<ExceptionInfo> ex) {
                 # the request of the polling loop's scope made when polling is stopped is handled by pollThread(); it
@@ -1042,6 +1118,7 @@ constructor(RestClientIo::RestClientIo rest, *hash<auto> options)
         started = False;
         remove poll_tid;
         remove current_commit;
+        remove service_client;
         commit_per_item = False;
         commit_done = False;
     }

@@ -27,9 +27,9 @@
 # assume local scope for variables, do not use "$" signs
 %modern
 
-%requires(reexport) DataProvider >= 3.76
+%requires(reexport) DataProvider >= 3.77
 %requires(reexport) TallyRestClient
-%requires RestClientIo >= 1.43
+%requires RestClientIo >= 1.44
 %requires Logger >= 1.12
 %try-module uuid
 %define NoUuid
@@ -38,7 +38,7 @@
 module TallyDataProvider {
     # the module registers process-wide functionality (data provider factories, types, apps or callbacks)
     domains = "PROCESS_CONTROL";
-    version = "1.8";
+    version = "1.9";
     desc = "user module providing a data provider API for Tally.so form management services";
     author = "David Nichols <david@qore.org>";
     url = "http://qore.org";
@@ -718,6 +718,13 @@ module TallyDataProvider {
     - @ref TallyDataProvider::TallyWatchFormSubmissionDataProvider "TallyWatchFormSubmissionDataProvider" - watch submissions
 
     @section tallydataproviderrelnotes Release Notes
+
+    @subsection tallydataproviderv1_9 TallyDataProvider v1.9
+    - a new trigger starts at the time of the service, if its answers give it; before, it
+      started at the local time, and with a local clock that is ahead, what happened in the first time after the start
+      was not reported
+    - the time of the service is only known to the second, so the start can be some seconds too early, but never too
+      late; an event from just before the start can be reported
 
     @subsection tallydataproviderv1_8 TallyDataProvider v1.8
     - the \c setLogger() method of the data providers gives the logger to their REST client, also to a

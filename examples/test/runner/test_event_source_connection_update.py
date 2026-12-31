@@ -294,6 +294,23 @@ def logger_not_after_store(qlib_dir: Path):
     return found
 
 
+def poll_client_faults(qlib_dir: Path):
+    """Returns the files with a runWithRestSnapshot() method that does not keep the client of the look as the framework
+    expects it: in the member active_poll_rest (AbstractDataProvider::ActivePollRestMemberName), which is emptied when
+    the look ends, also after an error."""
+    found = []
+    for path in sorted(list(qlib_dir.rglob("*.qc")) + list(qlib_dir.rglob("*.qm"))):
+        text = path.read_text(encoding="utf-8")
+        if "runWithRestSnapshot" not in text:
+            continue
+        code = strip_comments_and_strings(text)
+        for part in re.split(r"\brunWithRestSnapshot\s*\((?=\s*code\b[^)]*\)\s*\{)", code)[1:]:
+            body = part.split("\n    }\n", 1)[0]
+            if not re.search(r"\bactive_poll_rest\s*=[^=][^;]*;\s*on_exit\s+remove\s+active_poll_rest\s*;", body):
+                found.append(path.name)
+    return found
+
+
 def load_classification(path: Path):
     """Parses a classification file, returning (mapping, parse_errors)."""
     mapping = {}
@@ -362,6 +379,27 @@ class EventSourceConnectionUpdateTest(unittest.TestCase):
                         "class A {\n    " + head + "updateConnectionObjectsImpl(object conn, object connobj) {\n"
                         + body + "    }\n}\n", encoding="utf-8")
                     self.assertEqual(expected, logger_not_after_store(Path(tmp)))
+
+    def test_client_of_a_look_has_the_name_that_the_framework_reads(self):
+        source = (QLIB / "DataProvider" / "AbstractDataProvider.qc").read_text(encoding="utf-8")
+        self.assertIn('const string ActivePollRestMemberName = "active_poll_rest";', source)
+        self.assertEqual([], poll_client_faults(QLIB))
+        # the methods are found
+        self.assertGreater(sum("runWithRestSnapshot(code" in p.read_text(encoding="utf-8")
+                               for p in QLIB.rglob("*.qc")), 20)
+        with tempfile.TemporaryDirectory() as tmp:
+            for body, expected in (
+                ("active_poll_rest = getRestClient();\n on_exit remove active_poll_rest;\n return call();", []),
+                ("poll_client = getRestClient();\n on_exit remove poll_client;\n return call();", ["A.qc"]),
+                ("active_poll_rest = getRestClient();\n return call();", ["A.qc"]),
+                ("active_poll_rest = getRestClient();\n auto v = call();\n remove active_poll_rest;\n return v;",
+                    ["A.qc"]),
+            ):
+                with self.subTest(body=body):
+                    Path(tmp, "A.qc").write_text(
+                        "class A {\n    private auto runWithRestSnapshot(code call) {\n        " + body
+                        + "\n    }\n}\n", encoding="utf-8")
+                    self.assertEqual(expected, poll_client_faults(Path(tmp)))
 
     def test_planted_fault_unclassified_event_source_fails(self):
         with tempfile.TemporaryDirectory() as td:

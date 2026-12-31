@@ -38,6 +38,11 @@ public namespace GoogleDriveDataProvider {
     survives a restart along with it -- keeping it only in memory would make every restart re-classify the
     whole backlog as new.
 
+    That moment is the time of the service just before the first request, if the answer gives it.  It is only known to
+    the second, so it is set back by the time that the request took and the full second of the \c Date header: a file
+    that was created and changed again just around the start of the watch can be reported, but none after the start is
+    left out.
+
     @par Delivery
     The replacement page token is made durable only once every change it supersedes has been delivered.
     Storing it first would skip the whole batch if delivery then failed, so delivery is at-least-once.
@@ -189,13 +194,16 @@ public class GoogleDriveWatchDataProviderBase inherits GoogleDriveDataProviderBa
     }
 
     #! Durably advances the page token
-    private commitCheckpoint(string next_page_token) {
+    /** @param next_page_token the page token to store
+        @param established the instant the cursor is established, when it is stored for the first time
+    */
+    private commitCheckpoint(string next_page_token, *date established) {
         if (!next_page_token.val()) {
             throw "WATCH-CHECKPOINT-ERROR", "cannot persist an empty Google Drive change page token";
         }
         # the instant the cursor was established never moves; it is what separates a file created since the
         # watch started from one that merely changed
-        date established = since ?? now_us();
+        established = since ?? established ?? getServiceTime();
         persistCheckpoint({
             "version": 1,
             "page_token": next_page_token,
@@ -211,7 +219,13 @@ public class GoogleDriveWatchDataProviderBase inherits GoogleDriveDataProviderBa
             if (!page_token.val()) {
                 # seed the cursor without reporting anything: an existing drive would otherwise produce a flood
                 # of events the first time the watch runs
-                commitCheckpoint(getStartPageToken());
+                # from before the request, as the token can cover a file that is made while it runs; the answer gives
+                # the time of the service, which the times of the files are compared with
+                date look = now_us();
+                # the look keeps the client that makes the request, whose answer gives the time
+                getServiceClockOffset();
+                string token = getStartPageToken();
+                commitCheckpoint(token, look + getServiceClockOffset());
                 noteWatchPositionSucceeded();
                 return;
             }
@@ -258,6 +272,8 @@ public class GoogleDriveWatchDataProviderBase inherits GoogleDriveDataProviderBa
                     && GoogleDriveWatchDataProviderBase::isCandidatePositionRefusal(ex)) {
                 # Probe a fresh start page token first: only reset if the login/drive itself works
                 *string fresh_token;
+                # from before the request, as in the first look
+                date look = now_us();
                 try {
                     fresh_token = getStartPageToken();
                 } catch (hash<ExceptionInfo> probe_ex) {
@@ -266,7 +282,7 @@ public class GoogleDriveWatchDataProviderBase inherits GoogleDriveDataProviderBa
                 if (fresh_token.val()
                         && handleRefusedWatchPosition("Google Drive page token expired or invalid")) {
                     try {
-                        commitCheckpoint(fresh_token);
+                        commitCheckpoint(fresh_token, look + getServiceClockOffset());
                         return;
                     } catch (hash<ExceptionInfo> seed_ex) {
                         LoggerWrapper::error("Error persisting %s watch checkpoint after page token reset: %s",

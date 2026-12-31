@@ -2599,6 +2599,18 @@ public class AbstractDataProvider inherits Logger::LoggerWrapper, Qore::Serializ
         */
         const string GenericApiCallRestMemberName = "rest";
 
+        #! Convention-based member name of the REST client that a watch data provider uses for its current look
+        /** A provider whose client can be replaced while it polls takes the client in
+            @ref GenericApiCallRestMemberName "rest" when a look starts, and makes all requests of the look with it.  It
+            has it in a member with this name while the look runs, and only then: the member is empty again when the
+            look has ended, also after an error.
+            @ref DataProvider::AbstractWatchDataProviderBase::getServiceClockOffset()
+            "AbstractWatchDataProviderBase::getServiceClockOffset()" takes the time of the service from this client.
+
+            @since DataProvider 3.77
+        */
+        const string ActivePollRestMemberName = "active_poll_rest";
+
         #! Convention-based connection member name used by reflective REST-client discovery
         /** Some frameworks (notably the @c TypeScriptActionInterface module in module-v8) hold an
             @c AbstractConnection in a member named @c "conn" rather than storing the REST client
@@ -10542,7 +10554,8 @@ AbstractDataProvider::checkFieldPathOption("CONSTRUCTOR-ERROR", "fields", fields
 
         @note
         - Reflection failures are swallowed and treated as "no rest client" — providers that genuinely
-          lack a REST client (DB, file, queue, etc.) get @ref NOTHING with no error.
+          lack a REST client (DB, file, queue, etc.) get @ref NOTHING with no error.  Only an error that ends the
+          calling code is raised: the thread was cancelled, the %Program was stopped, or a limit was reached.
         - This method is also called for restricted code that the host lent the provider to; the value that it returns
           is used for the generic API call child only and is not given to that code
 
@@ -10556,6 +10569,9 @@ AbstractDataProvider::checkFieldPathOption("CONSTRUCTOR-ERROR", "fields", fields
                 return val;
             }
         } catch (hash<ExceptionInfo> ex) {
+            if (AbstractDataProviderType::isCheckEnded(ex.err)) {
+                rethrow;
+            }
             # ignore; fall through to the connection-member fallback
         }
 
@@ -10587,6 +10603,9 @@ AbstractDataProvider::checkFieldPathOption("CONSTRUCTOR-ERROR", "fields", fields
                 }
             }
         } catch (hash<ExceptionInfo> ex) {
+            if (AbstractDataProviderType::isCheckEnded(ex.err)) {
+                rethrow;
+            }
             # silent fall-through; reflection or connection issues just mean "no rest client discovered"
         }
         return NOTHING;

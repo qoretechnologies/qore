@@ -1,0 +1,619 @@
+#!/usr/bin/env qore
+# -*- mode: qore; indent-tabs-mode: nil -*-
+#
+# Copyright 2026 Qore Technologies, s.r.o.
+#
+# Tests timestamp watch data providers whose local clock differs from the one of the service
+
+%prepend-module-path "${SCRIPT_DIR}/../../../../qlib"
+%requires QUnit
+%requires json
+%requires DataProvider
+%requires RestClientIo
+%requires ../RestClientIo/StagedHttpServer.qm
+
+%exec-class WatchServiceClockTest
+
+#! A service with a clock of its own that lists its records from a time on
+class Service {
+    public {
+        StagedServer server();
+        #! how far its clock is from the local one
+        date differs;
+        #! if its answers have a Date header
+        bool tells = True;
+        list<hash<auto>> records = ();
+        #! the times of the requests
+        list<date> since = ();
+        #! another date for the header
+        *date date_header;
+        #! called at each request
+        *code on_request;
+    }
+
+    constructor(date differs) {
+        self.differs = differs;
+        server.other_answer = <StagedAnswer>{};
+        server.answers{"/records"} = hash<StagedAnswer> sub (hash<auto> hdr) { return answer(hdr); };
+    }
+
+    destructor() {
+        server.stop();
+    }
+
+    date time() {
+        return now_us() + differs;
+    }
+
+    add(string id, *date created) {
+        push records, {"id": id, "created_at": created ?? time()};
+    }
+
+    private hash<StagedAnswer> answer(hash<auto> hdr) {
+        date from = date(hdr."x-since", "YYYY-MM-DDTHH:mm:SS.us");
+        push since, from;
+        if (on_request) {
+            on_request();
+        }
+        list<hash<auto>> l = map $1 + {"created_at": $1.created_at.format("YYYY-MM-DDTHH:mm:SS.us")},
+            (select records, $1.created_at >= from);
+        hash<auto> headers = {"Content-Type": "application/json"};
+        if (tells || date_header) {
+            headers.Date = gmtime(date_header ?? time()).format("Dy, DD Mon YYYY HH:mm:SS") + " GMT";
+        }
+        return <StagedAnswer>{"headers": headers, "parts": (binary(make_json(l)),)};
+    }
+}
+
+class ClockWatch inherits AbstractDataProvider, DataProvider::AbstractTimestampWatchDataProvider {
+    public {
+        #! the IDs of the reported records
+        list<string> reported = ();
+        list<hash<auto>> stored = ();
+        #! the margin of the list is used
+        bool margin = False;
+        string undated = WUR_IGNORE;
+
+        #! this difference instead of the one that the client knows
+        *date known_offset;
+        #! this time of the service instead of the one that the client knows
+        *date known_time;
+        #! the errors that were logged
+        list<string> errors = ();
+
+        const ProviderInfo = <DataProviderInfo>{"name": "clock", "type": "ClockWatch"};
+    }
+
+    private {
+        *RestClientIo::RestClientIo rest;
+        #! the client of the current look
+        *RestClientIo::RestClientIo look_rest;
+        #! the polling loop ends after one look
+        bool one_look = False;
+    }
+
+    public {
+        #! how far the clock of the service was from the local one at the end of each look of loop()
+        list<date> offsets = ();
+    }
+
+    constructor(*RestClientIo::RestClientIo rest, *date start_date)
+            : AbstractTimestampWatchDataProvider(30, start_date) {
+        self.rest = rest;
+        setCheckpointPersistence(NOTHING, sub (hash<auto> cp) { push stored, cp; });
+    }
+
+    string getName() {
+        return "clock";
+    }
+
+    private hash<DataProviderInfo> getStaticInfoImpl() {
+        return ProviderInfo;
+    }
+
+    string getSourceOrdering() {
+        return WSO_UNKNOWN;
+    }
+
+    look() {
+        pollOnce();
+    }
+
+    #! Runs the polling loop for one look
+    loop() {
+        one_look = True;
+        on_exit {
+            one_look = stop_flag = False;
+        }
+        pollLoop();
+    }
+
+    #! Replaces the client; a look that runs goes on with the one that it has
+    setClient(RestClientIo::RestClientIo rest) {
+        self.rest = rest;
+    }
+
+    private pollOnce(WatchCheckpointCommit commit) {
+        look_rest = rest;
+        on_exit {
+            remove look_rest;
+            stop_flag = one_look;
+        }
+        AbstractTimestampWatchDataProvider::pollOnce(commit);
+        push offsets, getServiceClockOffset();
+    }
+
+    toZone(date differs) {
+        last_check += differs;
+    }
+
+    date getOffset() {
+        return getServiceClockOffset();
+    }
+
+    private date getServiceClockOffset() {
+        return known_offset ?? AbstractTimestampWatchDataProvider::getServiceClockOffset();
+    }
+
+    private date getServiceTime() {
+        return known_time ?? AbstractTimestampWatchDataProvider::getServiceTime();
+    }
+
+    private logWatchError(string fmt, ...) {
+        push errors, vsprintf(fmt, argv);
+    }
+
+    private string getUndatedRecords() {
+        return undated;
+    }
+
+    private list<hash<auto>> fetchRecords(date since) {
+        date look = now_us();
+        list<hash<auto>> l = (look_rest ?? rest).restDoRequest("GET", "/records", NOTHING,
+            {"X-Since": since.format("YYYY-MM-DDTHH:mm:SS.us")}).body;
+        l = map $1 + {"created_at": date($1.created_at, "YYYY-MM-DDTHH:mm:SS.us")}, l;
+        return margin ? (select l, isOlderThanLook($1, look)) : l;
+    }
+
+    string getEventName() {
+        return "CLOCK-RECORD";
+    }
+
+    private hash<string, hash<DataProviderMessageInfo>> getEventTypesImpl() {
+        return {};
+    }
+
+    private dispatchWatchItem(hash<WatchItemInfo> item, auto payload, list<hash<WatchItemInfo>> superseded) {
+        push reported, item.id;
+    }
+
+    private logPollError(hash<ExceptionInfo> ex) {
+    }
+
+    private logWatchInfo(string fmt, ...) {
+    }
+}
+
+#! Reports its end
+class EndingClient inherits RestClientIo::RestClientIo {
+    private {
+        Counter ended;
+    }
+
+    constructor(string url, Counter ended) : RestClientIo({"url": url}) {
+        self.ended = ended;
+    }
+
+    destructor() {
+        ended.dec();
+    }
+}
+
+public class WatchServiceClockTest inherits QUnit::Test {
+    constructor() : Test("WatchServiceClock", "1.0") {
+        addTestCase("local clock ahead", \aheadTest());
+        addTestCase("local clock behind", \behindTest());
+        addTestCase("equal clocks", \equalTest());
+        addTestCase("how much earlier the first look asks", \startMarginTest());
+        addTestCase("the start stays a whole second", \wholeSecondTest());
+        addTestCase("parts of a second", \partsTest());
+        addTestCase("no date header", \noHeaderTest());
+        addTestCase("known before the first look", \knownTest());
+        addTestCase("a start date is not changed", \startDateTest());
+        addTestCase("a stored position is not changed", \checkpointTest());
+        addTestCase("first look that fails", \failTest());
+        addTestCase("start in another time zone", \zoneTest());
+        addTestCase("margin of a look", \marginTest());
+        addTestCase("the next look", \nextLookTest());
+        addTestCase("a clock that changes later", \laterTest());
+        addTestCase("a clock that is set back", \setBackTest());
+        addTestCase("a local clock that is set", \localStepTest());
+        addTestCase("another client", \otherClientTest());
+        addTestCase("another client during the first look", \otherClientInLookTest());
+        addTestCase("a copy", \copyTest());
+        set_return_value(main());
+    }
+
+    private ClockWatch getWatch(Service service, *date start_date) {
+        return new ClockWatch(new RestClientIo({"url": service.server.url}), start_date);
+    }
+
+    aheadTest() {
+        Service service(-10m);
+        service.add("old", service.time() - 1m);
+        ClockWatch w = getWatch(service);
+        # made after the start, but by the service's clock ten minutes before the local start
+        service.add("new");
+        w.look();
+        assertEq(("new",), w.reported);
+        # one more request, as the first one asked for records from the local time on
+        assertEq(2, service.since.size());
+        assertTrue(service.since[0] - service.since[1] > 9m);
+        # nothing that was stored has the local time
+        assertGt(0, w.stored.size());
+        map assertTrue($1.last_check < now_us() - 9m), w.stored;
+        service.add("newer");
+        w.look();
+        assertEq(("new", "newer"), w.reported);
+        assertEq(3, service.since.size());
+    }
+
+    behindTest() {
+        Service service(10m);
+        # before the start, but later than the local time
+        service.add("old", service.time() - 5m);
+        ClockWatch w = getWatch(service);
+        service.add("new");
+        w.look();
+        assertEq(("new",), w.reported);
+        assertEq(1, service.since.size());
+        service.add("newer");
+        w.look();
+        assertEq(("new", "newer"), w.reported);
+    }
+
+    equalTest() {
+        Service service(0s);
+        # the time of the service is only known to the second
+        service.add("old", service.time() - 1m);
+        ClockWatch w = getWatch(service);
+        date start = w.getLastCheck();
+        w.look();
+        # not later than before, and not earlier than the header and the time of the request allow
+        assertTrue(w.getLastCheck() <= start);
+        assertTrue(w.getLastCheck() >= start - 2s - (now_us() - start));
+        assertEq(start - AbstractTimestampWatchDataProvider::StartMargin, service.since[0]);
+        service.add("new");
+        w.look();
+        assertEq(("new",), w.reported);
+    }
+
+    startMarginTest() {
+        # a difference up to the margin does not need another request
+        foreach hash<auto> i in ({"offset": -4s, "requests": 1}, {"offset": -5s, "requests": 1},
+                {"offset": -6s, "requests": 2}) {
+            Service service(0s);
+            ClockWatch w = getWatch(service);
+            date start = w.getLastCheck();
+            w.known_offset = 0s;
+            service.on_request = sub () { w.known_offset = i.offset; };
+            # the list has both, but the first one is from before the start
+            service.add("before", start + i.offset - 1us);
+            service.add("at", start + i.offset);
+            w.look();
+            assertEq(("at",), w.reported, sprintf("%y", i));
+            assertEq(i.requests, service.since.size(), sprintf("%y", i));
+        }
+    }
+
+    wholeSecondTest() {
+        foreach date differs in ((-10m - 300ms, 10m + 300ms)) {
+            Service service(differs);
+            ClockWatch w = getWatch(service);
+            # a service that gives the times of its records without a fraction
+            date created = service.time();
+            service.add("new", created - microseconds(get_microseconds(created)));
+            w.look();
+            assertEq(("new",), w.reported);
+
+            Service empty(differs);
+            w = getWatch(empty);
+            w.look();
+            assertEq(0, get_microseconds(w.getLastCheck()));
+        }
+    }
+
+    partsTest() {
+        # what is known before the first request and after it: the start moves by the whole seconds of the last one
+        foreach hash<auto> i in (
+            {"before": 800ms, "after": 1200ms, "seconds": 1},
+            {"before": 1200ms, "after": 800ms, "seconds": 0},
+            {"before": -200ms, "after": -400ms, "seconds": -1},
+            {"before": -800ms, "after": -1200ms, "seconds": -2},
+            {"before": -1200ms, "after": 1200ms, "seconds": 1},
+            {"before": 0s, "after": -2s, "seconds": -2},
+        ) {
+            Service service(0s);
+            ClockWatch w = getWatch(service);
+            date start = w.getLastCheck();
+            w.known_offset = i.before;
+            service.on_request = sub () { w.known_offset = i.after; };
+            w.look();
+            assertEq(start + seconds(i.seconds), w.getLastCheck(), sprintf("%y", i));
+        }
+    }
+
+    noHeaderTest() {
+        Service service(-10m);
+        service.tells = False;
+        ClockWatch w = getWatch(service);
+        date start = w.getLastCheck();
+        w.look();
+        assertEq(start, w.getLastCheck());
+        assertEq((start - AbstractTimestampWatchDataProvider::StartMargin,), service.since);
+        # a provider without a client uses the local time as well
+        ClockWatch none();
+        assertEq(0s, none.getOffset());
+    }
+
+    knownTest() {
+        Service service(-10m);
+        RestClientIo rest({"url": service.server.url});
+        # another provider with the same client had an answer
+        (new ClockWatch(rest)).look();
+        service.since = ();
+        ClockWatch w(rest);
+        service.add("new");
+        w.look();
+        assertEq(("new",), w.reported);
+        assertEq(1, service.since.size());
+    }
+
+    startDateTest() {
+        foreach date differs in (-10m, 10m) {
+            Service service(differs);
+            date start = now_us() - 1h;
+            ClockWatch w = getWatch(service, start);
+            service.add("at", start);
+            service.add("before", start - 1us);
+            w.look();
+            assertEq(("at",), w.reported);
+            assertEq((start,), service.since);
+        }
+    }
+
+    checkpointTest() {
+        Service service(-10m);
+        ClockWatch w = getWatch(service);
+        date position = now_us() - 2h;
+        w.setCheckpointPersistence({
+            "version": 1,
+            "last_check": position,
+            "last_ids": ("a",),
+        }, sub (hash<auto> cp) {});
+        w.look();
+        assertEq(position, w.getLastCheck());
+        assertEq((position,), service.since);
+    }
+
+    failTest() {
+        Service service(-10m);
+        ClockWatch w = getWatch(service);
+        service.add("new");
+        # the second request of the first look fails, also if the client repeats it
+        int count = 0;
+        bool broken = True;
+        service.on_request = sub () {
+            if (broken && ++count > 1) {
+                throw "TEST-ERROR";
+            }
+        };
+        try {
+            w.look();
+            fail("no error");
+        } catch (hash<ExceptionInfo> ex) {
+            assertEq("SOCKET-CLOSED", ex.err);
+        }
+        broken = False;
+        assertEq((), w.reported);
+        assertEq((), w.stored);
+        w.look();
+        assertEq(("new",), w.reported);
+    }
+
+    zoneTest() {
+        # FreshBooks has the time of New York in its records and changes the start to it
+        Service service(-10m - 5h);
+        ClockWatch w = getWatch(service);
+        w.toZone(-5h);
+        service.tells = False;
+        service.add("new");
+        service.on_request = sub () {
+            # the date header has the right time, the records the one of the other zone
+            service.date_header = now_us() - 10m;
+        };
+        w.look();
+        assertEq(("new",), w.reported);
+        assertEq(2, service.since.size());
+        assertTrue(service.since[1] > now_us() - 5h - 11m);
+    }
+
+    marginTest() {
+        foreach date differs in (-10m, 10m) {
+            Service service(differs);
+            # the start is fixed, so that only the margin counts
+            ClockWatch w = getWatch(service, service.time() - 1h);
+            w.margin = True;
+            service.add("safe", service.time() - 2m);
+            service.add("fresh", service.time() - 10s);
+            w.look();
+            assertEq(("safe",), w.reported, string(differs));
+        }
+    }
+
+    otherClientTest() {
+        # the next look asks the new client, and nothing keeps the old one
+        Service service(-10m);
+        Service other(20m);
+        Counter ended(1);
+        ClockWatch w(new EndingClient(service.server.url, ended));
+        w.loop();
+        assertLt(-9m, w.offsets[0]);
+        w.setClient(new RestClientIo({"url": other.server.url}));
+        assertEq(0, ended.getCount(), "the old client has ended");
+        w.loop();
+        assertEq(2, w.offsets.size());
+        assertGt(19m, w.offsets[1]);
+    }
+
+    otherClientInLookTest() {
+        # the look goes on with the client that it has, and its answer corrects the start
+        Service service(-10m);
+        Service other(20m);
+        Counter ended(1);
+        ClockWatch w(new EndingClient(service.server.url, ended));
+        service.add("new");
+        service.on_request = sub () { w.setClient(new RestClientIo({"url": other.server.url})); };
+        w.loop();
+        remove service.on_request;
+        assertEq(("new",), w.reported);
+        assertEq(2, service.since.size());
+        assertEq(0, other.since.size());
+        assertLt(-9m, w.offsets[0]);
+        assertEq(0, ended.getCount(), "the old client has ended");
+        w.loop();
+        assertEq(1, other.since.size());
+        assertGt(19m, w.offsets[1]);
+    }
+
+    copyTest() {
+        # a copy asks its own client, also if it is made while a look runs
+        Service service(-10m);
+        Service other(20m);
+        ClockWatch w = getWatch(service);
+        w.look();
+        assertLt(-9m, w.getOffset());
+        ClockWatch c = w.copy();
+        c.setClient(new RestClientIo({"url": other.server.url}));
+        c.loop();
+        assertGt(19m, c.offsets.last());
+    }
+
+    nextLookTest() {
+        # the next look of a complete list goes on at the start of this one, by the service's clock
+        Service service(-1h);
+        ClockWatch w = getWatch(service);
+        w.undated = WUR_FULL_LIST;
+        w.look();
+        w.look();
+        service.since = ();
+        w.look();
+        assertTrue(service.since[0] < now_us() - 1h);
+        assertTrue(service.since[0] > now_us() - 2h);
+        # if the clock is set back, the position that is logged is the one that the look asked from
+        string position = sprintf("%y", w.getScanDate());
+        assertNeq(w.getLastCheck(), w.getScanDate());
+        service.differs = -3h;
+        w.look();
+        assertEq(1, w.errors.size());
+        assertTrue(w.errors[0].find(position) > 0);
+    }
+
+    laterTest() {
+        # only the start is corrected: a later look goes on where the one before it ended
+        Service service(-10m);
+        ClockWatch w = getWatch(service);
+        service.add("new");
+        w.look();
+        date position = w.getLastCheck();
+        service.differs = -30m;
+        w.look();
+        w.look();
+        assertEq(position, w.getLastCheck());
+        assertEq(("new",), w.reported);
+        assertEq(4, service.since.size());
+    }
+
+    setBackTest() {
+        Service service(-10m);
+        ClockWatch w = getWatch(service);
+        service.add("new");
+        w.look();
+        w.look();
+        assertEq((), w.errors);
+        # records that the service dates before the position are not reported until its clock has reached it again
+        service.differs = -30m;
+        service.add("back");
+        w.look();
+        w.look();
+        assertEq(("new",), w.reported);
+        # that is logged, once each time
+        assertEq(1, w.errors.size());
+        assertRegex("CLOCK-RECORD.*set back", w.errors[0]);
+        service.differs = -50m;
+        w.look();
+        assertEq(2, w.errors.size());
+        service.differs = -5m;
+        service.add("again");
+        w.look();
+        assertEq(("new", "again"), w.reported);
+        assertEq(2, w.errors.size());
+
+        # the clocks were equal before, or are now
+        foreach list<date> i in ((0s, -20m), (20m, 0s)) {
+            Service other(i[0]);
+            w = getWatch(other);
+            w.look();
+            other.differs = i[1];
+            w.look();
+            assertEq(1, w.errors.size(), sprintf("%y", i));
+        }
+
+        # it was ahead, and is exactly the local time now
+        Service same(0s);
+        w = getWatch(same);
+        w.known_offset = 20m;
+        w.known_time = now_us() + 20m;
+        w.look();
+        w.known_offset = 0s;
+        w.known_time = now_us();
+        w.look();
+        assertEq(1, w.errors.size());
+
+        # the time between the looks counts: 59.9 seconds before the last look are more than a minute behind now
+        Service between(0s);
+        w = getWatch(between);
+        w.known_offset = 10m;
+        w.known_time = now_us() + 10m;
+        w.look();
+        w.known_time -= 59900ms;
+        usleep(200ms);
+        w.look();
+        assertEq(1, w.errors.size());
+
+        # less than the margin
+        Service little(-10m);
+        w = getWatch(little);
+        w.look();
+        little.differs = -10m - 30s;
+        w.look();
+        assertEq((), w.errors);
+    }
+
+    localStepTest() {
+        # another local time does not change the one of the service
+        Service service(-10m);
+        ClockWatch w = getWatch(service);
+        w.look();
+        w.known_offset = 1h;
+        w.look();
+        assertEq((), w.errors);
+        # without the time of the service nothing is known about its clock when the local one is set back
+        ClockWatch none = getWatch(service);
+        none.known_offset = 0s;
+        none.look();
+        none.known_time = now_us() - 1h;
+        none.look();
+        assertEq((), none.errors);
+    }
+}

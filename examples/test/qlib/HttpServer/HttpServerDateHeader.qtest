@@ -1,0 +1,80 @@
+#!/usr/bin/env qore
+# -*- mode: qore; indent-tabs-mode: nil -*-
+# Copyright (C) 2026 Qore Technologies, s.r.o.
+
+%modern
+
+%prepend-module-path "${SCRIPT_DIR}/../../../../qlib"
+%requires QUnit
+%requires HttpServer
+
+%exec-class HttpServerDateHeaderTest
+
+#! The Date header has the second in which it is asked for, also right after the second has changed
+/** The text is kept for the rest of its second: a text that is made with a clock that is a few milliseconds behind is
+    then wrong for the whole second
+*/
+class HttpServerDateHeaderTest inherits QUnit::Test {
+    private {
+        const Threads = 4;
+        const Seconds = 5;
+    }
+
+    constructor() : Test("HttpServerDateHeaderTest", "1.0", \ARGV) {
+        addTestCase("at the change of the second", \changeTest());
+        addTestCase("in several threads", \threadTest());
+        set_return_value(main());
+    }
+
+    changeTest() {
+        string last = "";
+        for (int i = 0; i < Seconds; ++i) {
+            int second = clock_getseconds();
+            # the first moments of the next second are needed, so that nothing else can be waited for
+            while (clock_getseconds() == second) {
+            }
+            hash<auto> h = getHeader();
+            assertEq((), h.wrong);
+            assertNeq(last, h.header, "a new text for each second");
+            last = h.header;
+        }
+    }
+
+    threadTest() {
+        list<Promise> results = map background_headers($1), xrange(0, Threads);
+        foreach Promise p in (results) {
+            assertEq((), p.getFuture().get(60s), "thread " + $#);
+        }
+    }
+
+    #! Returns the headers of a thread that have another second than that of the call
+    private static Promise background_headers(int number) {
+        Promise rv();
+        background sub () {
+            try {
+                list<auto> wrong = ();
+                int end = clock_getseconds() + Seconds;
+                while (clock_getseconds() < end) {
+                    wrong += HttpServerDateHeaderTest::getHeader().wrong;
+                }
+                rv.set(wrong);
+            } catch (hash<ExceptionInfo> ex) {
+                rv.setError(ex.err, ex.desc);
+            }
+        }();
+        return rv;
+    }
+
+    #! Returns the header, and a list with it if it has not the second of the call
+    private static hash<auto> getHeader() {
+        int before = clock_getseconds();
+        string header = HttpServer::getDateHeader();
+        int after = clock_getseconds();
+        foreach int second in (range(before, after + 1)) {
+            if (header == gmtime(second).format("Dy, DD Mon YYYY HH:mm:SS") + " GMT") {
+                return {"header": header, "wrong": ()};
+            }
+        }
+        return {"header": header, "wrong": ({"before": before, "after": after, "header": header},)};
+    }
+}

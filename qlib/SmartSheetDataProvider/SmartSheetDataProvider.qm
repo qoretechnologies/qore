@@ -27,9 +27,9 @@
 # assume local scope for variables, do not use "$" signs
 %modern
 
-%requires(reexport) DataProvider >= 3.76
+%requires(reexport) DataProvider >= 3.77
 %requires(reexport) SmartSheetRestClient
-%requires RestClientIo >= 1.43
+%requires RestClientIo >= 1.44
 %requires Logger >= 1.12
 
 module SmartSheetDataProvider {
@@ -660,6 +660,14 @@ module SmartSheetDataProvider {
     - @ref SmartSheetDataProvider::SmartSheetSheetDataProvider::updateRecordsImpl() "updateRecords()" now clears
       cells given with @ref nothing or @ref NULL using <tt>"value": ""</tt> for ordinary columns and
       <tt>"objectValue": null</tt> for \c MULTI_CONTACT_LIST, \c MULTI_PICKLIST, and \c PREDECESSOR columns
+    - a new trigger starts at the time of the service, if its answers give it; before, it
+      started at the local time, and with a local clock that is ahead, what happened in the first time after the start
+      was not reported
+    - the time of the service is only known to the second, so the start can be some seconds too early, but never too
+      late; an event from just before the start can be reported
+    - the start is stored before the first request and counts until the first events have been reported; before, events
+      could be lost if that request failed or if the event source was stopped at that time
+    - after the service has refused the stored position, an event of the last five minutes can be reported twice
 
     @subsection smartsheetdataproviderv1_6 SmartSheetDataProvider v1.6
     - the stored position of an event source has a mark of its account: with another account, or if the service

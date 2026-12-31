@@ -2635,6 +2635,22 @@ auto v = limit.acceptsValue(NOTHING);  # NOTHING, not 20
       (mandatory fields raise an error and leave records unchanged; omitted keys continue to leave fields unchanged;
       search conditions and @ref DataProvider::AbstractDataField::acceptsValue() "AbstractDataField::acceptsValue()"
       are unchanged)
+    - a trigger on an @ref DataProvider::AbstractTimestampWatchDataProvider "AbstractTimestampWatchDataProvider" without
+      a start date starts at the time of the service, if the answers of the service give it; it started at the local
+      time, and with a local clock that is ahead, what happened in the first time after the start was not reported.
+      The time of the service is only known to the second, so the start can be some seconds too early, but never too
+      late
+    - @ref DataProvider::AbstractTimestampWatchDataProvider::isOlderThanLook() "isOlderThanLook()" and the start of the
+      next look use the time of the service, too
+    - such a trigger logs an error if the clock of the service is more than one minute behind the time that it should
+      have after the last look, as new records that the service dates before the position of the trigger are not
+      reported
+    - added
+      @ref DataProvider::AbstractWatchDataProviderBase::getServiceClockOffset()
+      "AbstractWatchDataProviderBase::getServiceClockOffset()"
+      and
+      @ref DataProvider::AbstractWatchDataProviderBase::getServiceTime()
+      "AbstractWatchDataProviderBase::getServiceTime()"
 
     @section dataprovider_v3_76 DataProvider v3.76
     - code that a sandbox governs gets what it needs from the catalog also when a catalog worker waits for its thread: a

@@ -48,7 +48,7 @@
 %requires json
 
 module RestClientIo {
-    version = "1.43";
+    version = "1.44";
     desc = "REST client over HTTP/1.1, HTTP/2, and HTTP/3 connections";
     author = "Qore Technologies, s.r.o.";
     url = "https://qore.org";
@@ -288,6 +288,10 @@ resp = rc.restGet("/api/data");
     it is in the I/O threads for the messages of every asynchronous request.
 
     @section restclientio_relnotes Release Notes
+
+    @subsection restclientio_v1_44 Version 1.44
+    - added @ref RestClientIo::RestClientIo::getServiceClockOffset() "getServiceClockOffset()", which returns how far
+      the clock of the service is from the local one, as the \c Date headers of its answers show
 
     @subsection restclientio_v1_43 Version 1.43
     - an asynchronous request with cookies that sandboxed code starts for a target that this code may use returns its
@@ -1642,6 +1646,15 @@ RestClientIo rest2({"url": "https://api.example.com", "data": "xml"}, shared_mgr
             #! True once copyWithUrl() has applied owner state to this freshly constructed copy (qore#8630)
             transient bool copy_owner_sealed = False;
 
+            #! How far the clock of the service is from the local one; see @ref getServiceClockOffset()
+            /** \c url is the URL of the client whose service the number is of, and \c offset the time of the service
+                minus the local time, in microseconds.  Only the answers to the requests of this client set it
+            */
+            transient *hash<auto> service_clock;
+
+            #! True if it was logged that a \c Date header cannot be used
+            transient bool service_date_logged = False;
+
             #! Global monotonic sequence for fresh-copy verification (qore#8630)
             static Sequence copy_seq(1);
 
@@ -2844,6 +2857,83 @@ RestClientIo rest2({"url": "https://api.example.com", "data": "xml"}, shared_mgr
         #! Returns the target URL
         string getUrl() {
             return url;
+        }
+
+        #! Returns how far the clock of the service is from the local one
+        /** Add it to a local time to get the time of the service: <tt>now_us() + rest.getServiceClockOffset()</tt>.
+
+            It comes from the \c Date header (and the \c Age header, if a cache answered) of the answers to the
+            synchronous requests of this client.  The header has whole seconds and an answer takes its time, so the
+            clock of the service is only known to be in a range, and the earliest time that is possible is taken.  So
+            the time of the service is never too late by it, but it can be too early by one second and the time that the
+            request took, also if both clocks are equal.  Only the last answer counts, so the value can change a little
+            with each answer.
+
+            The answer of another server, after a redirect, does not count, and neither does a date that cannot be read
+            or that is more than a day away from the local time.
+
+            @return a relative date/time value, negative if the local clock is ahead of the one of the service; 0 if
+            no answer has given the time of the service yet
+
+            @since RestClientIo 1.44
+        */
+        date getServiceClockOffset() {
+            *hash<auto> clock = service_clock;
+            return microseconds(clock && HttpRedirectFollower::isSameOrigin(clock.url, url) ? clock.offset : 0);
+        }
+
+        #! Takes the time of the service from an answer; never raises an exception
+        /** @param response the raw response
+
+            @see getServiceClockOffset()
+        */
+        private:internal noteServiceClock(hash<auto> response) {
+            date received = now_us();
+            try {
+                auto header = response.headers.date;
+                if (!exists header || (response.redirects
+                        && !HttpRedirectFollower::isSameOrigin(response.effective_url, url))) {
+                    return;
+                }
+                *date answered = RestClientIo::parseServiceDate(header);
+                if (exists answered && response.headers.age =~ /^[0-9]{1,5}$/) {
+                    answered += seconds(response.headers.age.toInt());
+                }
+                if (!exists answered || answered > received + 1D || answered < received - 1D) {
+                    if (!service_date_logged) {
+                        service_date_logged = True;
+                        log(LoggerLevel::WARN, "the \"Date\" header of an answer cannot be used as the time of the "
+                            "service, as it %s; %s is used; this is logged once",
+                            exists answered ? "is more than a day away from the local time" : "is no HTTP date",
+                            service_clock && HttpRedirectFollower::isSameOrigin(service_clock.url, url)
+                                ? "the time that an earlier answer gave" : "the local time");
+                    }
+                    return;
+                }
+                # the service answered before the answer was received, and the header lacks the part of a second.  What
+                # an earlier answer gave does not count: the service can have set its clock back since then
+                service_clock = {
+                    "url": url,
+                    "offset": (answered - received).durationMicroseconds(),
+                };
+            } catch (hash<ExceptionInfo> ex) {
+                # the answer itself is right, whatever its header is
+                log(LoggerLevel::DEBUG, "cannot take the time of the service from an answer: %s", ex.err);
+            }
+        }
+
+        #! Returns the date of a \c Date header, or @ref nothing if it is no HTTP date
+        private:internal static *date parseServiceDate(auto header) {
+            # all three forms start with the name of the day; date() reads many other texts, too
+            if (header.typeCode() != NT_STRING
+                || header !~ /^(Mon|Tue|Wed|Thu|Fri|Sat|Sun)[a-z]*,? .*[0-9]{2}:[0-9]{2}/) {
+                return;
+            }
+            try {
+                return date(header);
+            } catch () {
+                return;
+            }
         }
 
         #! Returns the target URL with any password masked for safe display/logging
@@ -5505,6 +5595,7 @@ hash<RestClient::RestResponseInfo> resp = client.restDoRequestWithResponseLimit(
                 on_error remove raw_resp.body_stream;
                 RestClientIo::checkWriteRedirect(raw_resp, allow_resume);
             }
+            noteServiceClock(raw_resp);
 
             refused = RestClient::RedirectedRequest::getRefused(method, raw_resp.redirects);
             add_note = refused && isRefusedResponse(raw_resp);
@@ -5788,6 +5879,7 @@ hash<RestClient::RestResponseInfo> resp = client.restDoRequestWithResponseLimit(
                 on_error remove rv.body_stream;
                 RestClientIo::checkWriteRedirect(rv, allow_resume);
             }
+            noteServiceClock(rv);
             if (refused) {
                 rv.redirects = response.redirects + (rv.redirects ?? ());
             } else {
@@ -8416,6 +8508,7 @@ hash<RestClient::RestResponseInfo> resp = client.restDoRequestWithResponseLimit(
             if (exists allow_resume) {
                 RestClientIo::checkWriteRedirect(raw, allow_resume);
             }
+            noteServiceClock(raw);
 
             refused = RestClient::RedirectedRequest::getRefused(method, raw.redirects);
             add_note = refused && isRefusedResponse(raw);
