@@ -4495,6 +4495,7 @@ HttpClientStreamHandle stream = mgr.acquireAndStartStreaming(url, "GET", "/event
         while (True) {
             *HttpClientStreamHandle stream;
             int attempt_start_us = attempt_cb ? clock_get_monotonic_us() : 0;
+            bool attempt_reported = False;
             # A refusal on its own is repeatable. After resubmission, conservatively retain
             # the first submission even if it ended with an explicit stream refusal.
             bool retrying = False;
@@ -4528,7 +4529,8 @@ HttpClientStreamHandle stream = mgr.acquireAndStartStreaming(url, "GET", "/event
                     hash<ExceptionInfo> full = withStreamConnectionError(stream, ex);
                     rethrow full.err, full.desc, full.arg;
                 }
-                if (attempt_cb) {
+                if (attempt_cb && !attempt_reported) {
+                    attempt_reported = True;
                     int dur_ms = max(0, (clock_get_monotonic_us() - attempt_start_us) / 1000);
                     http_client_emit_attempt(attempt_cb, <HttpClientAttemptInfo>{
                         "host": attempt_ep.host,
@@ -4543,7 +4545,8 @@ HttpClientStreamHandle stream = mgr.acquireAndStartStreaming(url, "GET", "/event
                 checkAltSvc(url, resp);
                 return resp;
             } catch (hash<ExceptionInfo> ex) {
-                if (attempt_cb) {
+                if (attempt_cb && !attempt_reported) {
+                    attempt_reported = True;
                     int dur_ms = max(0, (clock_get_monotonic_us() - attempt_start_us) / 1000);
                     *int observed_status;
                     if (stream) {

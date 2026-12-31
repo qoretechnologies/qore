@@ -58,57 +58,6 @@ module RestClientIo {
     domains = "PROCESS_CONTROL,THREAD_CONTROL";
 }
 
-#! Safely invokes a per-request attempt callback, ignoring any exception raised by it; module-private (qore#9838)
-sub rest_io_emit_attempt(*code<nothing(hash<HttpClientIo::HttpClientAttemptInfo>)> cb,
-        hash<HttpClientIo::HttpClientAttemptInfo> info) {
-    if (!cb) {
-        return;
-    }
-    try {
-        cb(info);
-    } catch () {
-    }
-}
-
-#! Extracts host and effective port from a URL (strips userinfo, path, query, fragment); module-private (qore#9838)
-hash<auto> sub rest_io_extract_attempt_endpoint(string url) {
-    try {
-        hash<UrlInfo> u = parse_url(url);
-        hash<auto!> rv = {};
-        if (u.host.val()) {
-            rv.host = u.host;
-        }
-        if (exists u.port) {
-            rv.port = u.port;
-        } else if (u.host.val()) {
-            string proto = (u.protocol ?? "").lwr();
-            if (proto == "https" || proto == "wss") {
-                rv.port = 443;
-            } else if (proto == "http" || proto == "ws") {
-                rv.port = 80;
-            }
-        }
-        return rv;
-    } catch () {
-        return {};
-    }
-}
-
-#! Determines send_state for a failed physical attempt; module-private (qore#9838)
-string sub rest_io_classify_failed_send_state(*HttpClientIo::HttpClientStreamHandle stream, hash<ExceptionInfo> ex) {
-    if (ex.arg.typeCode() == NT_HASH && ex.arg.hasKey("request_sent")
-            && ex.arg.request_sent === False) {
-        return "nothing_sent";
-    }
-    if (!stream || !stream.isSubmitted()) {
-        return "nothing_sent";
-    }
-    if (ex.err == "SOCKET-SEND-ERROR") {
-        return "partly_sent";
-    }
-    return "unknown";
-}
-
 #! Sets the masked chain of the exception being handled, or drops it if it cannot be set (qoretechnologies/qore#8755)
 /** A value that the masking rewrote can be invalid in an @ref Qore::ExceptionInfo "ExceptionInfo" hash; the masked
     exception is then handed on with no chained exceptions, instead of with the error of the invalid chain, which
@@ -4204,10 +4153,9 @@ printf("server negotiated HTTP/%s\n", ver ?? "unknown");
             @endcode
         */
         hash<RestClient::RestResponseInfo> restPostWithTimeout(string path,
-                auto body, *hash<auto> hdr, int timeout_ms,
-                *code<nothing(hash<HttpClientIo::HttpClientAttemptInfo>)> attempt_callback) {
+                auto body, *hash<auto> hdr, int timeout_ms) {
             return restDoRequestWithTimeout("POST", path, body, hdr,
-                timeout_ms, NOTHING, attempt_callback);
+                timeout_ms);
         }
 
         #! Sends an explicitly retriable POST with bounded backoff
@@ -4340,20 +4288,22 @@ while (*hash<SseMessageInfo> evt = reader.readEvent(30s)) {
         */
         HttpClientStreamingIo::SseStreamReader restSseReaderWithTimeout(
                 string method, string path, *hash<auto> hdr, *data body,
-                int timeout_ms, *code<nothing(HttpClientIo::HttpClientStreamHandle)> on_stream,
-                *code<nothing(hash<HttpClientIo::HttpClientAttemptInfo>)> attempt_callback) {
+                int timeout_ms, *code<nothing(HttpClientIo::HttpClientStreamHandle)> on_stream) {
             if (timeout_ms <= 0) {
                 throw "RESTCLIENTIO-OPTION-ERROR", "timeout_ms must be greater than zero";
             }
             return restSseReaderIntern(method, path, hdr, body,
-                clock_get_monotonic_us() + timeout_ms * 1000, on_stream, NOTHING, attempt_callback);
+                clock_get_monotonic_us() + timeout_ms * 1000, on_stream);
         }
 
         private HttpClientStreamingIo::SseStreamReader restSseReaderIntern(
                 string method, string path, *hash<auto> hdr, *data body,
                 *int deadline, *code<nothing(HttpClientIo::HttpClientStreamHandle)> on_stream,
-                *hash<RestClient::RestRequestContext> request_context,
-                *code<nothing(hash<HttpClientIo::HttpClientAttemptInfo>)> attempt_cb) {
+                *hash<RestClient::RestRequestContext> request_context) {
+            bool entered = enterRequestOptions();
+            on_exit leaveRequestOptions(entered);
+            *hash<auto> call_opts = getActiveCallOptions(request_context);
+            *code<nothing(hash<HttpClientIo::HttpClientAttemptInfo>)> attempt_cb = call_opts.attempt_callback;
             # secret URL path segments are masked in every exception that leaves the request (setUrlPathMask())
             on_error {
                 *hash<auto> mex = MaskingLoggerWrapper::maskHandledException($1, auto sub (hash<ExceptionInfo> ex) {
@@ -4425,9 +4375,9 @@ while (*hash<SseMessageInfo> evt = reader.readEvent(30s)) {
                         answered = True;
                         if (attempt_cb) {
                             attempt_reported = True;
-                            hash<auto> ep = rest_io_extract_attempt_endpoint(origin);
+                            hash<auto> ep = HttpClientIo::http_client_extract_attempt_endpoint(origin);
                             int dur_ms = max(0, (clock_get_monotonic_us() - attempt_start_us) / 1000);
-                            rest_io_emit_attempt(attempt_cb, <HttpClientIo::HttpClientAttemptInfo>{
+                            HttpClientIo::http_client_emit_attempt(attempt_cb, <HttpClientIo::HttpClientAttemptInfo>{
                                 "host": ep.host,
                                 "port": ep.port,
                                 "http_status": response.status_code,
@@ -4498,12 +4448,12 @@ while (*hash<SseMessageInfo> evt = reader.readEvent(30s)) {
                 } catch (hash<ExceptionInfo> ex) {
                     if (attempt_cb && !attempt_reported) {
                         attempt_reported = True;
-                        hash<auto> ep = rest_io_extract_attempt_endpoint(origin);
+                        hash<auto> ep = HttpClientIo::http_client_extract_attempt_endpoint(origin);
                         int dur_ms = max(0, (clock_get_monotonic_us() - attempt_start_us) / 1000);
-                        rest_io_emit_attempt(attempt_cb, <HttpClientIo::HttpClientAttemptInfo>{
+                        HttpClientIo::http_client_emit_attempt(attempt_cb, <HttpClientIo::HttpClientAttemptInfo>{
                             "host": ep.host,
                             "port": ep.port,
-                            "send_state": rest_io_classify_failed_send_state(stream, ex),
+                            "send_state": HttpClientIo::http_client_classify_failed_send_state(stream, ex),
                             "error_code": ex.err,
                             "duration_ms": dur_ms,
                             "cause": attempt_cause,
@@ -4660,6 +4610,33 @@ rest.restSseStream("GET", "/events", sub (hash<SseMessageInfo> evt) {
             pushActiveCallOptions(getCheckedCallOptions(call_opts));
             on_exit popActiveCallOptions();
             return restDoRequest(method, path, body, hdr);
+        }
+
+        #! Executes \a call with per-call options scoped to the single next request on this client instance
+        /** Allows callers to attach per-call options such as \c attempt_callback to any request method
+            (including timed, cancellable, async, SSE, and subclass-overridden methods) without mutating shared
+            client state or bypassing subclass overrides.  Options apply only to this client instance on the
+            calling thread and are consumed by the single request initiated inside \a call; nested requests on
+            this client, requests on other clients, and OAuth2 token requests do not inherit them.
+
+            @param call_opts per-call options (see @ref restDoRequestWithOptions()); when @ref nothing or empty,
+            \a call runs directly with no extra allocations
+            @param call closure performing the request
+
+            @return the value returned by \a call
+
+            @throw RESTCLIENTIO-OPTION-ERROR an option in \a call_opts has an invalid value
+            @throw HTTPCLIENT-OPTION-ERROR \c max_redirects is negative
+
+            @since RestClientIo 1.43
+        */
+        auto withCallOptions(*hash<auto> call_opts, code<auto()> call) {
+            if (!call_opts) {
+                return call();
+            }
+            pushActiveCallOptions(getCheckedCallOptions(call_opts));
+            on_exit popActiveCallOptions();
+            return call();
         }
 
         #! Sends a request with a pre-serialized body with options for this request only
@@ -5008,25 +4985,21 @@ while (*binary chunk = resp.stream.read(64 * 1024)) {
             @see restDoRequestWithTimeout(), RestClient::RestRequestTarget
         */
         hash<RestClient::RestResponseInfo> restDoRequestTargetWithTimeout(string method,
-                hash<RestClient::RestRequestTarget> target, auto body, *hash<auto> hdr, int timeout_ms,
-                *code<nothing(hash<HttpClientIo::HttpClientAttemptInfo>)> attempt_callback) {
+                hash<RestClient::RestRequestTarget> target, auto body, *hash<auto> hdr, int timeout_ms) {
             return restDoRequestWithTimeout(method, target.path, body, hdr, timeout_ms,
-                resolveRequestTarget(target, method), attempt_callback);
+                resolveRequestTarget(target, method));
         }
 
         #! Sends a request with a deadline and lets the caller register a callback to abort its transport
         /** @param register_cancel called with the abort callback after submission; its return value unregisters
             that callback when the request ends, including on error
-            @param attempt_callback optional per-request callback receiving @ref HttpClientIo::HttpClientAttemptInfo
-            for each physical wire attempt (may run on an I/O thread; must not block)
             @see restDoRequestTargetWithTimeout() for the target and timeout semantics
         */
         hash<RestClient::RestResponseInfo> restDoCancellableRequestTarget(string method,
                 hash<RestClient::RestRequestTarget> target, auto body, *hash<auto> hdr, int timeout_ms,
-                code<code<nothing()>(code<nothing()>)> register_cancel,
-                *code<nothing(hash<HttpClientIo::HttpClientAttemptInfo>)> attempt_callback) {
+                code<code<nothing()>(code<nothing()>)> register_cancel) {
             return waitForSubmittedRequest(method, target.path, body, hdr, timeout_ms,
-                resolveRequestTarget(target, method), register_cancel, attempt_callback);
+                resolveRequestTarget(target, method), register_cancel);
         }
 
         #! Starts an async request with explicit path semantics
@@ -5036,25 +5009,18 @@ while (*binary chunk = resp.stream.read(64 * 1024)) {
             @param hdr additional headers
             @param raw True for an already serialized body
             @param timeout_ms optional positive transport deadline in milliseconds
-            @param attempt_callback optional per-request callback receiving @ref HttpClientIo::HttpClientAttemptInfo
-            for each physical wire attempt (may run on an I/O thread; must not block)
             @return a cancellable future containing the deserialized REST response
             @throw REST-REQUEST-TARGET-ERROR the path or API root is invalid
             @throw RESTCLIENTIO-OPTION-ERROR the timeout is not positive
             @see RestClient::RestRequestTarget for examples
         */
         RestFuture restDoRequestAsyncTarget(string method, hash<RestClient::RestRequestTarget> target,
-                auto body, *hash<auto> hdr, bool raw = False, *int timeout_ms,
-                *code<nothing(hash<HttpClientIo::HttpClientAttemptInfo>)> attempt_callback) {
+                auto body, *hash<auto> hdr, bool raw = False, *int timeout_ms) {
             if (exists timeout_ms && timeout_ms <= 0) {
                 throw "RESTCLIENTIO-OPTION-ERROR", "timeout_ms must be positive";
             }
-            hash<RestClient::RestRequestContext> ctx = resolveRequestTarget(target, method);
-            if (attempt_callback) {
-                ctx.call_options = (ctx.call_options ?? {}) + {"attempt_callback": attempt_callback};
-            }
             hash<auto> async_info = startAsyncRequestOperation(method, target.path, body, hdr,
-                raw, False, NOTHING, NOTHING, NOTHING, timeout_ms, ctx);
+                raw, False, NOTHING, NOTHING, NOTHING, timeout_ms, resolveRequestTarget(target, method));
             RestClientIoAsyncRequestOperation op = async_info.operation;
             return new RestFuture(async_info.future, bool sub () {
                 return op.cancel();
@@ -5097,17 +5063,12 @@ hash<RestResponseInfo> response = future.get();
             @since RestClientIo 1.0
         */
         RestFuture restDoRequestAsyncTargetWithNotifier(string method, hash<RestClient::RestRequestTarget> target,
-                auto body, *hash<auto> hdr, int timeout_ms, EventNotifier notifier,
-                *code<nothing(hash<HttpClientIo::HttpClientAttemptInfo>)> attempt_callback) {
+                auto body, *hash<auto> hdr, int timeout_ms, EventNotifier notifier) {
             if (timeout_ms <= 0) {
                 throw "RESTCLIENTIO-OPTION-ERROR", "timeout_ms must be positive";
             }
-            hash<RestClient::RestRequestContext> ctx = resolveRequestTarget(target, method);
-            if (attempt_callback) {
-                ctx.call_options = (ctx.call_options ?? {}) + {"attempt_callback": attempt_callback};
-            }
             hash<auto> async_info = startAsyncRequestOperation(method, target.path, body, hdr,
-                False, False, notifier, NOTHING, NOTHING, timeout_ms, ctx);
+                False, False, notifier, NOTHING, NOTHING, timeout_ms, resolveRequestTarget(target, method));
             RestClientIoAsyncRequestOperation op = async_info.operation;
             return new RestFuture(async_info.future, bool sub () {
                 return op.cancel();
@@ -5146,14 +5107,13 @@ hash<RestResponseInfo> response = future.get();
         */
         HttpClientStreamingIo::SseStreamReader restSseReaderTarget(string method,
                 hash<RestClient::RestRequestTarget> target, *hash<auto> hdr, *data body, *int timeout_ms,
-                *code<nothing(HttpClientIo::HttpClientStreamHandle)> on_stream,
-                *code<nothing(hash<HttpClientIo::HttpClientAttemptInfo>)> attempt_callback) {
+                *code<nothing(HttpClientIo::HttpClientStreamHandle)> on_stream) {
             if (exists timeout_ms && timeout_ms <= 0) {
                 throw "RESTCLIENTIO-OPTION-ERROR", "timeout_ms must be positive";
             }
             return restSseReaderIntern(method, target.path, hdr, body,
                 exists timeout_ms ? clock_get_monotonic_us() + timeout_ms * 1000 : NOTHING, on_stream,
-                resolveRequestTarget(target, method), attempt_callback);
+                resolveRequestTarget(target, method));
         }
 
         #! Sends a generic REST request with a call-local timeout
@@ -5194,16 +5154,13 @@ hash<RestResponseInfo> response = future.get();
         */
         hash<RestClient::RestResponseInfo> restDoRequestWithTimeout(
                 string method, string path, auto body, *hash<auto> hdr,
-                int timeout_ms, *hash<RestClient::RestRequestContext> request_context,
-                *code<nothing(hash<HttpClientIo::HttpClientAttemptInfo>)> attempt_callback) {
-            return waitForSubmittedRequest(method, path, body, hdr, timeout_ms, request_context, NOTHING,
-                attempt_callback);
+                int timeout_ms, *hash<RestClient::RestRequestContext> request_context) {
+            return waitForSubmittedRequest(method, path, body, hdr, timeout_ms, request_context, NOTHING);
         }
 
         private hash<RestClient::RestResponseInfo> waitForSubmittedRequest(string method, string path,
                 auto body, *hash<auto> hdr, int timeout_ms, *hash<RestClient::RestRequestContext> request_context,
-                *code<code<nothing()>(code<nothing()>)> register_cancel,
-                *code<nothing(hash<HttpClientIo::HttpClientAttemptInfo>)> attempt_callback) {
+                *code<code<nothing()>(code<nothing()>)> register_cancel) {
             # secret URL path segments are masked in every exception that leaves the request (setUrlPathMask())
             on_error {
                 *hash<auto> mex = MaskingLoggerWrapper::maskHandledException($1, auto sub (hash<ExceptionInfo> ex) {
@@ -5221,12 +5178,6 @@ hash<RestResponseInfo> response = future.get();
                     "timeout_ms must be positive and fit a monotonic deadline";
             }
             int deadline = started + timeout_ms * 1000;
-            if (attempt_callback) {
-                request_context = request_context ?? resolveRequestTarget(
-                    <RestClient::RestRequestTarget>{"path": path}, method);
-                request_context.call_options = (request_context.call_options ?? {})
-                    + {"attempt_callback": attempt_callback};
-            }
             RestFuture future = restDoRequestAsyncWithTimeout(method, path, body, hdr, timeout_ms, request_context);
             *code<nothing()> unregister;
             on_exit { if (unregister) { unregister(); } }
@@ -6036,8 +5987,6 @@ hash<RestClient::RestResponseInfo> resp = client.restDoRequestWithResponseLimit(
             @param hdr the prepared headers of the rejected request, with lowercase names
         */
         private refreshTokenForRequest(*hash<auto> hdr) {
-            pushActiveCallOptions(NOTHING);
-            on_exit popActiveCallOptions();
             renewLogin("refused", hdr);
         }
 
@@ -6072,6 +6021,8 @@ hash<RestClient::RestResponseInfo> resp = client.restDoRequestWithResponseLimit(
             @return the response to the token request, if one was made for a login that is to be replaced
         */
         private:internal *hash<auto> renewLogin(string why, *hash<auto> hdr) {
+            pushActiveCallOptions(NOTHING);
+            on_exit popActiveCallOptions();
             bool waited;
             int renewals;
             {
@@ -6897,6 +6848,14 @@ hash<RestClient::RestResponseInfo> resp = client.restDoRequestWithResponseLimit(
                     rethrow mex.err, mex.desc, mex.arg;
                 }
             }
+            bool entered = enterRequestOptions();
+            on_exit leaveRequestOptions(entered);
+            *hash<auto> active_opts = getActiveCallOptions(request_context);
+            if (active_opts) {
+                request_context = request_context ?? resolveRequestTarget(
+                    <RestClient::RestRequestTarget>{"path": path}, method);
+                request_context.call_options = active_opts + (request_context.call_options ?? {});
+            }
             if (!skip_ensure_token) {
                 ensureRequestToken(hdr);
             }
@@ -7333,7 +7292,11 @@ hash<RestClient::RestResponseInfo> resp = client.restDoRequestWithResponseLimit(
             *hash<auto> call_opts = getPendingCallOptions();
             bool entered = enterRequestOptions();
             on_exit leaveRequestOptions(entered);
-
+            if (call_opts) {
+                if (request_context) {
+                    request_context.call_options = call_opts + (request_context.call_options ?? {});
+                }
+            }
             if (!skip_ensure_token) {
                 ensureRequestToken(hdr);
             }
@@ -10571,8 +10534,6 @@ rest.addSensitiveHeaders("Qorus-Token");
         /** The client logs in in any case if it has no login yet, as its URL can come with the login
         */
         private:internal ensureTokenFor(*hash<auto> hdr) {
-            pushActiveCallOptions(NOTHING);
-            on_exit popActiveCallOptions();
             if (hasOwnAuthentication(hdr)) {
                 checkLogin();
             } else {
@@ -11795,7 +11756,9 @@ obs.observersReady();
                 obs_opts.serialization = "none";
             }
             *int start_timeout_ms = remove obs_opts.start_timeout;
-            *code<nothing(hash<HttpClientIo::HttpClientAttemptInfo>)> attempt_cb = remove obs_opts.attempt_callback;
+            *hash<auto> pending_opts = getPendingCallOptions();
+            *code<nothing(hash<HttpClientIo::HttpClientAttemptInfo>)> attempt_cb
+                = (remove obs_opts.attempt_callback) ?? pending_opts.attempt_callback;
             return new RestClientIoSseObservable(self, mgr, url, <RestClientIoStreamRequest>{
                 "method": method,
                 "path": path,
@@ -13462,13 +13425,13 @@ public class RestClientIoAsyncRequestOperation inherits Qore::AbstractPollOperat
             promise_done = True;
             if (attempt_cb && !attempt_reported) {
                 attempt_reported = True;
-                hash<auto> ep = rest_io_extract_attempt_endpoint(
+                hash<auto> ep = HttpClientIo::http_client_extract_attempt_endpoint(
                     isRedirected() ? rf.getOrigin() : rcio.getUrl());
                 int dur_ms = max(0, (clock_get_monotonic_us() - attempt_start_us) / 1000);
                 cancel_attempt = <HttpClientIo::HttpClientAttemptInfo>{
                     "host": ep.host,
                     "port": ep.port,
-                    "send_state": rest_io_classify_failed_send_state(pending_stream,
+                    "send_state": HttpClientIo::http_client_classify_failed_send_state(pending_stream,
                         <ExceptionInfo>{"err": "HTTPCLIENT-CANCELLED", "desc": "async request was canceled"}),
                     "error_code": "HTTPCLIENT-CANCELLED",
                     "duration_ms": dur_ms,
@@ -13485,7 +13448,7 @@ public class RestClientIoAsyncRequestOperation inherits Qore::AbstractPollOperat
             }
         }
         if (cancel_attempt) {
-            rest_io_emit_attempt(attempt_cb, cancel_attempt);
+            HttpClientIo::http_client_emit_attempt(attempt_cb, cancel_attempt);
         }
         {
             AutoLock al(m);
@@ -13811,10 +13774,10 @@ public class RestClientIoAsyncRequestOperation inherits Qore::AbstractPollOperat
             return;
         }
         attempt_reported = True;
-        hash<auto> ep = rest_io_extract_attempt_endpoint(
+        hash<auto> ep = HttpClientIo::http_client_extract_attempt_endpoint(
             isRedirected() ? rf.getOrigin() : rcio.getUrl());
         int dur_ms = max(0, (clock_get_monotonic_us() - attempt_start_us) / 1000);
-        rest_io_emit_attempt(attempt_cb, <HttpClientIo::HttpClientAttemptInfo>{
+        HttpClientIo::http_client_emit_attempt(attempt_cb, <HttpClientIo::HttpClientAttemptInfo>{
             "host": ep.host,
             "port": ep.port,
             "http_status": status_code,
@@ -13830,13 +13793,26 @@ public class RestClientIoAsyncRequestOperation inherits Qore::AbstractPollOperat
             return;
         }
         attempt_reported = True;
-        hash<auto> ep = rest_io_extract_attempt_endpoint(
+        hash<auto> ep = HttpClientIo::http_client_extract_attempt_endpoint(
             isRedirected() ? rf.getOrigin() : rcio.getUrl());
         int dur_ms = max(0, (clock_get_monotonic_us() - attempt_start_us) / 1000);
-        rest_io_emit_attempt(attempt_cb, <HttpClientIo::HttpClientAttemptInfo>{
+        *int observed_status;
+        if (pending_stream) {
+            *hash<auto> sr = pending_stream.getResponse();
+            if (sr && sr.status_code) {
+                observed_status = sr.status_code.toInt();
+            }
+        }
+        if (!exists observed_status && ex.arg.typeCode() == NT_HASH && ex.arg.status_code) {
+            observed_status = ex.arg.status_code.toInt();
+        }
+        HttpClientIo::http_client_emit_attempt(attempt_cb, <HttpClientIo::HttpClientAttemptInfo>{
             "host": ep.host,
             "port": ep.port,
-            "send_state": rest_io_classify_failed_send_state(pending_stream, ex),
+            "http_status": observed_status,
+            "send_state": exists observed_status
+                ? "completely_sent"
+                : HttpClientIo::http_client_classify_failed_send_state(pending_stream, ex),
             "error_code": ex.err,
             "duration_ms": dur_ms,
             "cause": attempt_cause,
@@ -14591,10 +14567,10 @@ public class RestClientIoSseObservableStartOperation inherits Qore::AbstractPoll
             return;
         }
         attempt_reported = True;
-        hash<auto> ep = rest_io_extract_attempt_endpoint(
+        hash<auto> ep = HttpClientIo::http_client_extract_attempt_endpoint(
             isRedirected() ? rf.getOrigin() : rcio.getUrl());
         int dur_ms = max(0, (clock_get_monotonic_us() - attempt_start_us) / 1000);
-        rest_io_emit_attempt(attempt_cb, <HttpClientIo::HttpClientAttemptInfo>{
+        HttpClientIo::http_client_emit_attempt(attempt_cb, <HttpClientIo::HttpClientAttemptInfo>{
             "host": ep.host,
             "port": ep.port,
             "http_status": status_code,
@@ -14610,13 +14586,13 @@ public class RestClientIoSseObservableStartOperation inherits Qore::AbstractPoll
             return;
         }
         attempt_reported = True;
-        hash<auto> ep = rest_io_extract_attempt_endpoint(
+        hash<auto> ep = HttpClientIo::http_client_extract_attempt_endpoint(
             isRedirected() ? rf.getOrigin() : rcio.getUrl());
         int dur_ms = max(0, (clock_get_monotonic_us() - attempt_start_us) / 1000);
-        rest_io_emit_attempt(attempt_cb, <HttpClientIo::HttpClientAttemptInfo>{
+        HttpClientIo::http_client_emit_attempt(attempt_cb, <HttpClientIo::HttpClientAttemptInfo>{
             "host": ep.host,
             "port": ep.port,
-            "send_state": rest_io_classify_failed_send_state(pending_stream, ex),
+            "send_state": HttpClientIo::http_client_classify_failed_send_state(pending_stream, ex),
             "error_code": ex.err,
             "duration_ms": dur_ms,
             "cause": attempt_cause,

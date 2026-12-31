@@ -1581,14 +1581,18 @@ public class OpenAiLlmProvider inherits QoreLlmUtils::AbstractLlmProvider, HttpC
         body = strict_context.body;
         hash<auto> wire = prepareOpenAiWireRequest(body);
 
-        *code<nothing(hash<HttpClientIo::HttpClientAttemptInfo>)> attempt_cb = opts.transport_attempt_callback
-            ? sub (hash<HttpClientIo::HttpClientAttemptInfo> info) { opts.transport_attempt_callback(info); }
+        *hash<auto> attempt_call_opts = opts.transport_attempt_callback
+            ? {"attempt_callback": sub (hash<HttpClientIo::HttpClientAttemptInfo> info) {
+                opts.transport_attempt_callback(info);
+            }}
             : NOTHING;
         hash<auto> resp;
         try {
             resp = withRetry(hash<auto> sub () {
-                return rest_client.restDoRequestTargetWithTimeout("POST", wire.target, wire.body,
-                    buildAuthHeader(), getRequestTimeoutMs(opts), attempt_cb);
+                return rest_client.withCallOptions(attempt_call_opts, hash<auto> sub () {
+                    return rest_client.restDoRequestTargetWithTimeout("POST", wire.target, wire.body,
+                        buildAuthHeader(), getRequestTimeoutMs(opts));
+                });
             }, opts);
         } catch (hash<ExceptionInfo> ex) {
             if (ex.err == "LLM-CANCELLED") {
@@ -1624,18 +1628,22 @@ public class OpenAiLlmProvider inherits QoreLlmUtils::AbstractLlmProvider, HttpC
         hash<auto> body = strict_context.body;
         hash<auto> wire = prepareOpenAiWireRequest(body);
 
-        *code<nothing(hash<HttpClientIo::HttpClientAttemptInfo>)> attempt_cb = opts.transport_attempt_callback
-            ? sub (hash<HttpClientIo::HttpClientAttemptInfo> info) { opts.transport_attempt_callback(info); }
+        *hash<auto> attempt_call_opts = opts.transport_attempt_callback
+            ? {"attempt_callback": sub (hash<HttpClientIo::HttpClientAttemptInfo> info) {
+                opts.transport_attempt_callback(info);
+            }}
             : NOTHING;
         hash<auto> resp;
         try {
             resp = withRetry(hash<auto> sub () {
-                if (opts.cancellation) {
-                    return rest_client.restDoCancellableRequestTarget("POST", wire.target, wire.body,
-                        buildAuthHeader(), getRequestTimeoutMs(opts), getRequestCancelRegistration(opts), attempt_cb);
-                }
-                return rest_client.restDoRequestTargetWithTimeout("POST", wire.target, wire.body,
-                    buildAuthHeader(), getRequestTimeoutMs(opts), attempt_cb);
+                return rest_client.withCallOptions(attempt_call_opts, hash<auto> sub () {
+                    if (opts.cancellation) {
+                        return rest_client.restDoCancellableRequestTarget("POST", wire.target, wire.body,
+                            buildAuthHeader(), getRequestTimeoutMs(opts), getRequestCancelRegistration(opts));
+                    }
+                    return rest_client.restDoRequestTargetWithTimeout("POST", wire.target, wire.body,
+                        buildAuthHeader(), getRequestTimeoutMs(opts));
+                });
             }, opts);
         } catch (hash<ExceptionInfo> ex) {
             if (ex.err == "LLM-CANCELLED") {
@@ -1691,15 +1699,20 @@ public class OpenAiLlmProvider inherits QoreLlmUtils::AbstractLlmProvider, HttpC
                 cancel_ids += addRequestCancelHandler(opts, sub () { stream.cancel(); });
             }
             : NOTHING;
-        *code<nothing(hash<HttpClientIo::HttpClientAttemptInfo>)> attempt_cb = opts.transport_attempt_callback
-            ? sub (hash<HttpClientIo::HttpClientAttemptInfo> info) { opts.transport_attempt_callback(info); }
+        *hash<auto> attempt_call_opts = opts.transport_attempt_callback
+            ? {"attempt_callback": sub (hash<HttpClientIo::HttpClientAttemptInfo> info) {
+                opts.transport_attempt_callback(info);
+            }}
             : NOTHING;
         HttpClientStreamingIo::SseStreamReader reader;
         try {
             reader = withRetry(HttpClientStreamingIo::SseStreamReader sub () {
-                return rest_client.restSseReaderTarget("POST",
-                    wire.target, hdr, json_body,
-                    remainingStreamTimeout(getRequestTimeoutMs(opts), request_deadline), on_stream, attempt_cb);
+                return rest_client.withCallOptions(attempt_call_opts,
+                        HttpClientStreamingIo::SseStreamReader sub () {
+                    return rest_client.restSseReaderTarget("POST",
+                        wire.target, hdr, json_body,
+                        remainingStreamTimeout(getRequestTimeoutMs(opts), request_deadline), on_stream);
+                });
             }, opts);
         } catch (hash<ExceptionInfo> ex) {
             if (ex.err == "LLM-CANCELLED") {
@@ -1963,12 +1976,17 @@ public class OpenAiLlmProvider inherits QoreLlmUtils::AbstractLlmProvider, HttpC
             error_cb(ex);
             return;
         }
-        *code<nothing(hash<HttpClientIo::HttpClientAttemptInfo>)> attempt_cb = opts.transport_attempt_callback
-            ? sub (hash<HttpClientIo::HttpClientAttemptInfo> info) { opts.transport_attempt_callback(info); }
+        *hash<auto> attempt_call_opts = opts.transport_attempt_callback
+            ? {"attempt_callback": sub (hash<HttpClientIo::HttpClientAttemptInfo> info) {
+                opts.transport_attempt_callback(info);
+            }}
             : NOTHING;
         startRequestAsync(op, opts, hash<QoreLlmUtils::LlmAsyncSubmission> sub (EventNotifier notifier) {
-            RestClientIo::RestFuture future = rest_client.restDoRequestAsyncTargetWithNotifier("POST", wire.target,
-                wire.body, buildAuthHeader(), getRequestTimeoutMs(opts), notifier, attempt_cb);
+            RestClientIo::RestFuture future = rest_client.withCallOptions(attempt_call_opts,
+                    RestClientIo::RestFuture sub () {
+                return rest_client.restDoRequestAsyncTargetWithNotifier("POST", wire.target,
+                    wire.body, buildAuthHeader(), getRequestTimeoutMs(opts), notifier);
+            });
             return <QoreLlmUtils::LlmAsyncSubmission>{
                 "cancel": sub () { future.cancel(); },
                 "is_done": bool sub () { return future.isDone(); },

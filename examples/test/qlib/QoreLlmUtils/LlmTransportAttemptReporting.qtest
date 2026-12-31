@@ -88,6 +88,31 @@ class MockLlmHttpHandler inherits AbstractHttpRequestHandler {
                 "Content-Type": "application/json",
             });
         }
+        if (path =~ /^\/redirect\/model\/.*\/converse$/) {
+            string target_path = path.substr(9);
+            return makeResponse(307, "", {
+                "Location": target_path,
+                "Content-Type": "text/plain",
+            });
+        }
+        if (path =~ /^\/model\/.*\/converse$/) {
+            return makeResponse(200, make_json({
+                "output": {
+                    "message": {
+                        "role": "assistant",
+                        "content": ({"text": "hello from bedrock mock"},),
+                    },
+                },
+                "stopReason": "end_turn",
+                "usage": {
+                    "inputTokens": 9,
+                    "outputTokens": 4,
+                    "totalTokens": 13,
+                },
+            }), {
+                "Content-Type": "application/json",
+            });
+        }
         if (path == "/redirect/v1/chat/completions") {
             return makeResponse(307, "", {
                 "Location": "/v1/chat/completions",
@@ -236,6 +261,23 @@ class MockLlmHttpHandler inherits AbstractHttpRequestHandler {
     }
 }
 
+class OldSigOverrideRestClientIo inherits RestClientIo {
+    public {
+        int override_calls = 0;
+    }
+
+    constructor(hash<auto> opts) : RestClientIo(opts) {
+    }
+
+    hash<RestClient::RestResponseInfo> restPostWithTimeout(string path, auto body, *hash<auto> hdr, int timeout_ms) {
+        ++override_calls;
+        return <RestClient::RestResponseInfo>{
+            "status_code": 200,
+            "body": {"mocked_by_override": True, "path": path},
+        };
+    }
+}
+
 public class LlmTransportAttemptReportingTest inherits QUnit::Test {
     private {
         HttpServer server;
@@ -263,6 +305,10 @@ public class LlmTransportAttemptReportingTest inherits QUnit::Test {
             \testLlmHttpStreaming());
         addTestCase("LlmBackend HTTP chatCompletionsAsync(): 307 redirect -> 200 emits 2 records",
             \testLlmHttpAsyncRedirect());
+        addTestCase("RestClientIo subclass with old-signature override still runs with attempt_callback",
+            \testOldSignatureOverrideWithListener());
+        addTestCase("LlmBackend Bedrock chat(): host, port, and 307 redirect -> 200 emits 2 records",
+            \testLlmBedrockRedirect());
         addTestCase("LlmBackend HTTP zero-listener fast path allocates no tracker",
             \testLlmHttpZeroListener());
         set_return_value(main());
@@ -520,11 +566,15 @@ public class LlmTransportAttemptReportingTest inherits QUnit::Test {
         });
         on_exit rc_oauth_async.close();
         attempts = ();
-        RestFuture af = rc_oauth_async.restDoRequestAsyncTarget("GET", <RestClient::RestRequestTarget>{
-            "mode": RestClient::RestPathMode::OriginAbsolute,
-            "path": "/ok-get",
-        }, NOTHING, NOTHING, False, 10000, sub (hash<HttpClientAttemptInfo> info) {
-            push attempts, info;
+        RestFuture af = rc_oauth_async.withCallOptions({
+            "attempt_callback": sub (hash<HttpClientAttemptInfo> info) {
+                push attempts, info;
+            },
+        }, RestFuture sub () {
+            return rc_oauth_async.restDoRequestAsyncTarget("GET", <RestClient::RestRequestTarget>{
+                "mode": RestClient::RestPathMode::OriginAbsolute,
+                "path": "/ok-get",
+            }, NOTHING, NOTHING, False, 10000);
         });
         r = af.get(10s);
         assertEq(200, r.status_code);
@@ -541,11 +591,15 @@ public class LlmTransportAttemptReportingTest inherits QUnit::Test {
         });
         on_exit rc.close();
         attempts = ();
-        r = rc.restDoRequestTargetWithTimeout("GET", <RestClient::RestRequestTarget>{
-            "mode": RestClient::RestPathMode::OriginAbsolute,
-            "path": "/redirect-get",
-        }, NOTHING, NOTHING, 10000, sub (hash<HttpClientAttemptInfo> info) {
-            push attempts, info;
+        r = rc.withCallOptions({
+            "attempt_callback": sub (hash<HttpClientAttemptInfo> info) {
+                push attempts, info;
+            },
+        }, hash<RestResponseInfo> sub () {
+            return rc.restDoRequestTargetWithTimeout("GET", <RestClient::RestRequestTarget>{
+                "mode": RestClient::RestPathMode::OriginAbsolute,
+                "path": "/redirect-get",
+            }, NOTHING, NOTHING, 10000);
         });
         assertEq(200, r.status_code);
         assertEq(2, attempts.size());
@@ -890,6 +944,71 @@ public class LlmTransportAttemptReportingTest inherits QUnit::Test {
         assertEq("http_307", recs[1].cause_reason);
         assertEq(200, recs[1].http_status);
         assertEq(LlmAttemptOutcome::Succeeded, recs[1].outcome);
+    }
+
+    testOldSignatureOverrideWithListener() {
+        # Point 1: a subclass with the old 4-arg restPostWithTimeout() signature pointing at a closed port;
+        # with attempt_callback set via withCallOptions(), the subclass override MUST run and NO connection is made.
+        int closed_port = getClosedLoopbackPort();
+        OldSigOverrideRestClientIo rc({
+            "url": sprintf("http://127.0.0.1:%d", closed_port),
+            "data": "json",
+        });
+        on_exit rc.close();
+        list<hash<HttpClientAttemptInfo>> attempts = ();
+        hash<RestResponseInfo> resp = rc.withCallOptions({
+            "attempt_callback": sub (hash<HttpClientAttemptInfo> info) {
+                push attempts, info;
+            },
+        }, hash<RestResponseInfo> sub () {
+            return rc.restPostWithTimeout("/mock-endpoint", {"hello": "world"}, NOTHING, 5000);
+        });
+        assertEq(1, rc.override_calls);
+        assertEq(200, resp.status_code);
+        assertTrue(resp.body.mocked_by_override);
+        assertEq("/mock-endpoint", resp.body.path);
+        assertEq(0, attempts.size());
+    }
+
+    testLlmBedrockRedirect() {
+        # Point 2: BedrockLlmProvider reports host, port, and 307 redirect -> 200
+        list<hash<LlmAttemptRecord>> recs = ();
+        LlmBackend backend(<LlmBackendConfig>{
+            "mode": "bedrock",
+            "url": base_url + "/redirect",
+            "model": "anthropic.claude-test",
+            "provider_options": {
+                "aws_keyid": "AKIAIOSFODNN7EXAMPLE",
+                "aws_secret": "wJalrXUtnFEMI/K7MDENG/bPxRfiCYEXAMPLEKEY",
+                "aws_region": "us-east-1",
+            },
+            "max_retries": 0,
+        });
+        hash<ChatResponse> res = backend.chat((<ChatMessage>{"role": "user", "content": "hi bedrock"},), NOTHING,
+            <LlmRequestOptions>{
+                "telemetry_observer": <LlmTelemetryObserver>{
+                    "attempt_callback": sub (hash<LlmAttemptRecord> r) {
+                        push recs, r;
+                    },
+                },
+            });
+        assertEq("hello from bedrock mock", res.content);
+        assertEq(2, recs.size());
+        assertEq(recs[0].correlation_id, recs[1].correlation_id);
+        assertEq(1, recs[0].ordinal);
+        assertEq(LlmAttemptCause::First, recs[0].cause);
+        assertEq(307, recs[0].http_status);
+        assertEq("127.0.0.1", recs[0].host);
+        assertEq(port, recs[0].port);
+        assertEq(2, recs[1].ordinal);
+        assertEq(LlmAttemptCause::Redirect, recs[1].cause);
+        assertEq("http_307", recs[1].cause_reason);
+        assertEq(200, recs[1].http_status);
+        assertEq(LlmAttemptOutcome::Succeeded, recs[1].outcome);
+        assertEq("127.0.0.1", recs[1].host);
+        assertEq(port, recs[1].port);
+        assertEq(9, recs[1].usage.input_tokens);
+        assertEq(4, recs[1].usage.output_tokens);
     }
 
     testLlmHttpZeroListener() {

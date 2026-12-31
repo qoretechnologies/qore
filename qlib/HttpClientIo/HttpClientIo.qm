@@ -1178,8 +1178,9 @@ public namespace HttpClientIo {
         *string cause_reason;
     }
 
-    #! Safely invokes a per-request attempt callback, ignoring any exception raised by it; module-private (qore#9838)
-    sub http_client_emit_attempt(*code<nothing(hash<HttpClientAttemptInfo>)> cb, hash<HttpClientAttemptInfo> info) {
+    #! Safely invokes a per-request attempt callback, ignoring any exception raised by it (qore#9838)
+    public sub http_client_emit_attempt(*code<nothing(hash<HttpClientAttemptInfo>)> cb,
+            hash<HttpClientAttemptInfo> info) {
         if (!cb) {
             return;
         }
@@ -1189,8 +1190,8 @@ public namespace HttpClientIo {
         }
     }
 
-    #! Extracts host and effective port from a URL (strips userinfo, path, query, fragment); module-private (qore#9838)
-    hash<auto> sub http_client_extract_attempt_endpoint(string url) {
+    #! Extracts host and effective port from a URL (strips userinfo, path, query, fragment) (qore#9838)
+    public hash<auto> sub http_client_extract_attempt_endpoint(string url) {
         try {
             hash<UrlInfo> u = parse_url(url);
             hash<auto!> rv = {};
@@ -1213,8 +1214,8 @@ public namespace HttpClientIo {
         }
     }
 
-    #! Determines send_state for a failed physical attempt; module-private (qore#9838)
-    string sub http_client_classify_failed_send_state(*HttpClientStreamHandle stream, hash<ExceptionInfo> ex) {
+    #! Determines send_state for a failed physical attempt (qore#9838)
+    public string sub http_client_classify_failed_send_state(*HttpClientStreamHandle stream, hash<ExceptionInfo> ex) {
         if (ex.arg.typeCode() == NT_HASH && ex.arg.hasKey("request_sent")
                 && ex.arg.request_sent === False) {
             return "nothing_sent";
