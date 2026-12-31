@@ -28,7 +28,7 @@ import unittest
 
 ROOT = Path(__file__).resolve().parents[3]
 sys.path.insert(0, str(Path(__file__).resolve().parent))
-from test_watchdog import STAND_IN_VERSION, end_session, stand_in_build  # noqa: E402
+from test_watchdog import STAND_IN_VERSION, end_session, release_fifo, stand_in_build  # noqa: E402
 
 # runs the test file given (the argument ending in .qtest) as a shell script
 QORE_STANDIN = """#!/bin/sh
@@ -64,8 +64,12 @@ class ParallelRunnerTest(unittest.TestCase):
         stand_in_build(self.root, self.bin)
         self.shared = self.root / "shared"
         self.shared.mkdir()
+        # the pipes at which the processes that make_leaving_test() leaves wait
+        self.unopened = []
 
     def tearDown(self):
+        for pipe in self.unopened:
+            release_fifo(pipe)
         self.directory.cleanup()
 
     def fifo(self, name):
@@ -81,6 +85,19 @@ class ParallelRunnerTest(unittest.TestCase):
         path.parent.mkdir(parents=True, exist_ok=True)
         path.write_text("#!/bin/sh\n" + header + script)
         return path
+
+    def make_leaving_test(self, name, redirect="", script=""):
+        """Makes a test that leaves a process with an environment of its own, and returns the name of a file that is only
+        in the process's arguments.
+
+        The process is a cat that opens two pipes one after the other.  The test opens the first one for writing, which
+        waits until cat has opened it, so the process is no copy of the shell and no env any more when the test ends.
+        Nobody opens the second one before tearDown(), so cat waits there until the runner kills it.
+        """
+        started, unopened = self.fifo(name + "-started"), self.fifo(name + "-unopened")
+        self.unopened.append(unopened)
+        self.make_test(name, f"env -i /bin/cat '{started}' '{unopened}'{redirect} &\n: > '{started}'\n{script}")
+        return unopened.name
 
     def runner_env(self, jobs, path=None):
         return {
@@ -212,12 +229,12 @@ class ParallelRunnerTest(unittest.TestCase):
     @unittest.skipUnless(os.path.isdir("/proc/self/task"), "Linux output holder detection")
     def test_unhandled_serial_output_holder(self):
         # The shell exits while a process with no test mark still has the runner's private output open.
-        self.make_test("leaves.qtest", "env -i /bin/sleep 90 &\necho left\n")
+        argument = self.make_leaving_test("leaves.qtest", script="echo left\n")
         result = self.run_runner(1, timeout=15, end_left=True)
         self.assertEqual(1, result.returncode, result.stdout + result.stderr)
         self.assertIn("left processes running", result.stdout)
-        self.assertRegex(result.stdout, r"comm (env|sleep), test \./examples/test/leaves\.qtest")
-        self.assertNotIn("sleep 90", result.stdout)
+        self.assertRegex(result.stdout, r"comm cat, test \./examples/test/leaves\.qtest")
+        self.assertNotIn(argument, result.stdout)
 
     @unittest.skipUnless(sys.platform.startswith("linux"), "Linux capture FIFO ownership")
     def test_unhandled_paused_reader(self):
@@ -236,14 +253,14 @@ class ParallelRunnerTest(unittest.TestCase):
     def test_unhandled_held_descriptor(self):
         # A writer on fd 3 evades checks for inherited stdout and stderr.  With the per-test subreaper helper it is
         # killed and reported as a leftover process before capture drains, affecting only its own test.
-        self.make_test("a.qtest", "env -i /bin/sleep 45 3>&1 >/dev/null 2>&1 &\n")
+        argument = self.make_leaving_test("a.qtest", redirect=" 3>&1 >/dev/null 2>&1")
         self.make_test("b.qtest", "echo second\n")
         self.make_test("c.qtest", "echo third\n")
         result = self.run_runner(1, timeout=30, end_left=True)
         self.assertEqual(1, result.returncode, result.stdout + result.stderr)
         self.assertIn("Passed 2 out of 3", result.stdout)
         self.assertIn("left processes running", result.stdout)
-        self.assertNotIn("sleep 45", result.stdout)
+        self.assertNotIn(argument, result.stdout)
 
     def test_unhandled_exceptions(self):
         user = "unhandled QORE User exception thrown in TID 2 at first.q:17"
@@ -805,15 +822,15 @@ kill -9 $shells
         # a process that the test leaves with an environment of its own (no QORE_TEST_PROCESS_MARK) still holds the
         # test's output, and is found by it, although it has left the runner's process tree (init adopted it when the
         # test ended): the log of a parallel run's test is the run's own, so no other runner holds it
-        self.make_test("leaves.qtest", "env -i /bin/sleep 300 &\necho \"out leaves.qtest: left\"\n")
+        argument = self.make_leaving_test("leaves.qtest", script="echo \"out leaves.qtest: left\"\n")
         self.make_test("ok.qtest", "exit 0\n")
-        result = self.run_runner(2)
+        result = self.run_runner(2, end_left=True)
         self.assertEqual(1, result.returncode, result.stdout + result.stderr)
         blocks = self.blocks(result.stdout)
         self.assertIn("*** FAILURE: the test left processes running; they are killed: ***", blocks["leaves.qtest"])
-        self.assertTrue(any(re.search(r"comm (env|sleep), test \./examples/test/leaves\.qtest", line)
+        self.assertTrue(any(re.search(r"comm cat, test \./examples/test/leaves\.qtest", line)
                             for line in blocks["leaves.qtest"]), blocks["leaves.qtest"])
-        self.assertFalse(any("sleep 300" in line for line in blocks["leaves.qtest"]), blocks["leaves.qtest"])
+        self.assertFalse(any(argument in line for line in blocks["leaves.qtest"]), blocks["leaves.qtest"])
         self.assertEqual(["./examples/test/leaves.qtest"],
                          result.stdout.split("Failed tests:\n", 1)[1].split("\n*")[0].split())
 
