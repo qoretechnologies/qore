@@ -3181,7 +3181,11 @@ else:
         except OSError:
             pass
 
+child_reaped = False
+
 def kill_group(sig):
+    if child_reaped:
+        return
     # child_pid is kept unreaped until cleanup finishes, so its PGID cannot be reused.
     try:
         os.killpg(child_pid, sig)
@@ -3310,9 +3314,11 @@ else:
                 if p == child_pid:
                     child_status = st
                     child_exited = True
+                    child_reaped = True
             except InterruptedError:
                 continue
             except ChildProcessError:
+                child_reaped = True
                 break
 
 def reap_other_children(pids):
@@ -3555,6 +3561,14 @@ else:
 _, _, _, _final_zombies = scan_owned()
 reap_other_children(_final_zombies)
 
+# Block forwarded signals before reaping child_pid so on_signal() cannot signal its PGID after it is reaped.
+# (The re-raise path below unblocks the single signal needed to repeat the fatal signal of the child.)
+try:
+    signal.pthread_sigmask(signal.SIG_BLOCK, fwd_sigs)
+except OSError:
+    pass
+child_reaped = True
+
 # Reap child_pid LAST so its PID and process group could never be reused during cleanup.
 if child_status is None:
     try:
@@ -3764,7 +3778,7 @@ print_helper_excused() {
 # Ends the processes the current test left (fallback mode; when helper is active it kills and reaps them before exiting)
 end_test_survivors() {
     print_helper_excused
-    if [ "$TEST_HELPER_TOOL" = python3 ]; then
+    if [ "$TEST_HELPER_TOOL" = python3 ] && [ "$2" != force ]; then
         return
     fi
     if [ -z "$TEST_PROCESS_MARK" ]; then
@@ -3828,10 +3842,16 @@ runner_signaled() {
     end_test_survivors "$test_pid"
     # the group of a test that has ended and been waited for, whose processes were not ended yet; when the per-test
     # helper ran, it already ended the test's group before reaping the test process, so do not signal test_group
-    # afterwards (without the helper, keep the existing group kill)
+    # afterwards (without the helper, keep the existing group kill).  If the helper died before writing helper-done,
+    # report it as the normal path does and end remaining owned processes by the runner's mark/descendants, not group.
     if [ -z "$test_pid" ] && [ -n "$test_group" ]; then
         if [ "$TEST_HELPER_TOOL" != python3 ]; then
             end_test_group $test_group
+        elif [ $PLAIN_TIMEOUT -eq 0 ] && [ $MEASURE_TIME -eq 0 ] && [ -n "$TIMEOUT_CMD" ] \
+                && [ -n "$TEST_EVENT_DIR" ] && [ ! -s "$TEST_EVENT_DIR/helper-done" ]; then
+            echo "*** FAILURE: the per-test helper did not finish cleanup (it was killed or aborted); processes the test started may still be running ***"
+            TEST_PID=""
+            end_test_survivors "" force
         fi
         test_group=""
     fi
@@ -3881,10 +3901,16 @@ runner_signaled() {
         wait $test_pid 2>/dev/null
         # what is left of the test's group: processes that handle or ignore the signal; when the per-test helper ran,
         # it already ended the test's group before reaping the test process, so do not signal it afterwards (without
-        # the helper, keep the existing group kill)
+        # the helper, keep the existing group kill).  If the helper died before writing helper-done, report it as the
+        # normal path does and end remaining owned processes via end_test_survivors (without a group kill).
+        helper_incomplete=0
         if [ "$TEST_HELPER_TOOL" != python3 ]; then
             sig_real_group=`resolve_real_test_pid "$test_pid"`
             end_test_group "$sig_real_group"
+        elif [ $PLAIN_TIMEOUT -eq 0 ] && [ $MEASURE_TIME -eq 0 ] && [ -n "$TIMEOUT_CMD" ] \
+                && [ -n "$TEST_EVENT_DIR" ] && [ ! -s "$TEST_EVENT_DIR/helper-done" ]; then
+            helper_incomplete=1
+            echo "*** FAILURE: the per-test helper did not finish cleanup (it was killed or aborted); processes the test started may still be running ***"
         fi
         test_pid=""
         test_group=""
@@ -3894,7 +3920,12 @@ runner_signaled() {
             exec 5>&-
         fi
         rm -f "$interrupt_fifo"
-        end_test_survivors
+        if [ $helper_incomplete -eq 1 ]; then
+            TEST_PID=""
+            end_test_survivors "" force
+        else
+            end_test_survivors
+        fi
     fi
     if [ "$3" = job ]; then
         exit $((128 + $2))

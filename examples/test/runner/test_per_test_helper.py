@@ -79,6 +79,73 @@ class PerTestHelperHelpAndStaticTest(unittest.TestCase):
         self.assertNotRegex(code, r"\btest_has_mark\b")
         self.assertNotRegex(code, r"\bps\b[^\n]*-o\s+command=")
 
+    def test_helper_kill_group_noop_after_child_reaped_and_signals_blocked(self):
+        # Verify (1) kill_group() and on_signal() do nothing once child_reaped is True (with os.killpg/os.kill
+        # replaced by a recorder so no real signal is ever sent), (2) forwarded signals are blocked and
+        # child_reaped is set before the final os.waitpid(child_pid, 0), and (3) the fallback waitpid loop sets
+        # child_reaped before cleanup runs.
+        script_text = RUN_TESTS.read_text()
+        m = re.search(r"^TEST_HELPER_SCRIPT='\n(.*?)\n'$", script_text, re.M | re.S)
+        self.assertIsNotNone(m, "TEST_HELPER_SCRIPT not found in run_tests.sh")
+        helper_src = m.group(1)
+
+        # Extract the exact child_reaped / kill_group / on_signal definitions from TEST_HELPER_SCRIPT.
+        m_defs = re.search(
+            r"^(child_reaped = False\n.*?^def on_signal\(signum, _frame\):\n(?:    [^\n]*\n)+)",
+            helper_src, re.M | re.S,
+        )
+        self.assertIsNotNone(m_defs, "kill_group / on_signal definitions not found in TEST_HELPER_SCRIPT")
+
+        calls = []
+
+        class FakeOs:
+            @staticmethod
+            def killpg(pgid, sig):
+                calls.append(("killpg", pgid, sig))
+
+            @staticmethod
+            def kill(pid, sig):
+                calls.append(("kill", pid, sig))
+
+            @staticmethod
+            def getppid():
+                return 99999
+
+        ns = {
+            "os": FakeOs,
+            "signal": signal,
+            "IS_LINUX": False,
+            "shell_pid": 99999,
+            "child_pid": 424242,
+        }
+        exec(compile(m_defs.group(1), "TEST_HELPER_SCRIPT", "exec"), ns)
+
+        # Before child_reaped is set, kill_group() signals child_pid's process group.
+        ns["kill_group"](signal.SIGTERM)
+        self.assertEqual([("killpg", 424242, signal.SIGTERM)], calls)
+
+        # Once child_reaped is True, neither kill_group() nor on_signal() sends any signal.
+        calls.clear()
+        ns["child_reaped"] = True
+        ns["kill_group"](signal.SIGKILL)
+        ns["on_signal"](signal.SIGTERM, None)
+        ns["IS_LINUX"] = True
+        ns["shell_pid"] = 1
+        ns["on_signal"](signal.SIGHUP, None)
+        self.assertEqual([], calls, "kill_group() / on_signal() must not signal after child_reaped is True")
+
+        # Structural checks: SIG_BLOCK + child_reaped = True precede the final os.waitpid(child_pid, 0),
+        # and the fallback waitpid loop sets child_reaped = True before cleanup's kill_group(SIGKILL).
+        final_idx = helper_src.index("_, child_status = os.waitpid(child_pid, 0)")
+        block_idx = helper_src.rindex("signal.pthread_sigmask(signal.SIG_BLOCK, fwd_sigs)", 0, final_idx)
+        reaped_idx = helper_src.rindex("child_reaped = True", 0, final_idx)
+        self.assertLess(block_idx, final_idx)
+        self.assertLess(reaped_idx, final_idx)
+
+        fallback_idx = helper_src.index("p, st = os.waitpid(child_pid, 0)")
+        cleanup_idx = helper_src.index("if suppress_report:")
+        self.assertIn("child_reaped = True", helper_src[fallback_idx:cleanup_idx])
+
 
 @unittest.skipUnless(HAVE_TIMEOUT, "run_tests.sh runs tests through the helper with a timeout command")
 class PerTestHelperBehaviorTest(unittest.TestCase):
@@ -552,6 +619,105 @@ class PerTestHelperBehaviorTest(unittest.TestCase):
             self.assertEqual(0, res.returncode, res.output)
             self.assertIn("fallback-ok", res.output)
             self.assertIn("per-test subreaper helper unavailable", res.output)
+
+    @unittest.skipUnless(IS_LINUX, "Linux interrupted missing helper-done check")
+    def test_interrupted_run_missing_helper_done_reports_and_ends_by_mark(self):
+        # When the per-test helper dies during an interrupted run (helper-done is missing after wait $test_pid),
+        # runner_signaled() must print the normal-path failure message and fall back to end_test_survivors (not a
+        # group kill on the reaped helper/test PGID).
+        with tempfile.TemporaryDirectory(prefix="qore-helper-int-dead-") as directory:
+            tree = RunnerTree(directory)
+            helper_pid_file = tree.root / "helper.pid"
+            trap_report = tree.root / "trap.state"
+            # Test ignores SIGTERM, records the helper PID (os.getppid()), and waits so the harness can interrupt
+            # run_tests.sh and then SIGKILL the helper while runner_signaled() is in wait $test_pid.
+            tree.add_test("hang_for_helper_kill.qtest", f"""\
+                import os, signal, time
+                signal.signal(signal.SIGTERM, signal.SIG_IGN)
+                tmp = {str(helper_pid_file) + '.tmp'!r}
+                with open(tmp, 'w') as f:
+                    f.write(str(os.getppid()) + '\\n')
+                os.replace(tmp, {str(helper_pid_file)!r})
+                time.sleep(60)
+                """)
+            env = tree.env(
+                QORE_TEST_RUNNER_TRAP_REPORT=str(trap_report),
+                QORE_TEST_ALLOW_BUILD_MISMATCH="1",
+            )
+            runner = start_in_session(
+                ["sh", str(RUN_TESTS)], cwd=tree.root, env=env,
+                stdout=subprocess.PIPE, stderr=subprocess.STDOUT, text=True,
+            )
+            self.addCleanup(runner.stdout.close)
+            self.addCleanup(end_session, runner)
+            try:
+                deadline = time.monotonic() + 15
+                while not helper_pid_file.is_file() and time.monotonic() < deadline:
+                    time.sleep(0.02)
+                self.assertTrue(helper_pid_file.is_file(), "test did not write helper.pid")
+                helper_pid = int(helper_pid_file.read_text().strip())
+
+                # Interrupt run_tests.sh and wait until runner_signaled() reports it is waiting on $test_pid.
+                runner.send_signal(signal.SIGTERM)
+                deadline = time.monotonic() + 15
+                while (not trap_report.is_file() or "waiting" not in trap_report.read_text()) \
+                        and time.monotonic() < deadline:
+                    time.sleep(0.02)
+                self.assertTrue(trap_report.is_file() and "waiting" in trap_report.read_text(),
+                                "runner_signaled() did not enter wait")
+
+                # Kill the helper abruptly so helper-done is never written.
+                try:
+                    os.kill(helper_pid, signal.SIGKILL)
+                except ProcessLookupError:
+                    pass
+                out, _ = runner.communicate(timeout=20)
+            finally:
+                if runner.poll() is None:
+                    end_session(runner)
+
+            self.assertIn(
+                "*** FAILURE: the per-test helper did not finish cleanup (it was killed or aborted); "
+                "processes the test started may still be running ***",
+                out,
+            )
+            self.assertNotEqual(0, runner.returncode, out)
+
+            # Also verify end_test_survivors "" force ends a live owned descendant when TEST_HELPER_TOOL=python3
+            # and TEST_PID is empty (no group kill).
+            script_text = RUN_TESTS.read_text()
+            m_desc = re.search(r"^(runner_descendants\(\) \{.*?^\})", script_text, re.M | re.S)
+            m_find = re.search(r"^(find_test_survivors\(\) \{.*?^\})", script_text, re.M | re.S)
+            m_end = re.search(r"^(end_test_survivors\(\) \{.*?^\})", script_text, re.M | re.S)
+            self.assertIsNotNone(m_desc)
+            self.assertIsNotNone(m_find)
+            self.assertIsNotNone(m_end)
+            probe_pid_file = tree.root / "desc.pid"
+            harness = "\n".join([
+                "TEST_HELPER_TOOL=python3",
+                "TEST_PROCESS_MARK=99.1",
+                "TEST_PID=",
+                "TEST_OUTPUT_PIPES=",
+                "TEST_LOG=",
+                "RUN_TESTS_ANCESTORS=",
+                "RUNNER_SHELL_PID=$$",
+                "watchdog_pid=",
+                "out_pid=",
+                "err_pid=",
+                "print_helper_excused() { :; }",
+                "qore_ci_running_processes() { for _p in \"$@\"; do echo \"running $_p sleep\"; done; }",
+                m_desc.group(1),
+                m_find.group(1),
+                m_end.group(1),
+                f"sleep 60 </dev/null >/dev/null 2>&1 & child=$!; echo $child > {str(probe_pid_file)!r}",
+                "end_test_survivors \"\" force",
+                "wait $child 2>/dev/null || true",
+            ])
+            res_force = subprocess.run(["sh", "-c", harness], capture_output=True, text=True, timeout=15)
+            self.assertEqual(0, res_force.returncode, res_force.stderr)
+            desc_pid = int(probe_pid_file.read_text().strip())
+            self.assertFalse(process_alive(desc_pid),
+                             f"end_test_survivors force did not terminate live descendant {desc_pid}")
 
 
 if __name__ == "__main__":
