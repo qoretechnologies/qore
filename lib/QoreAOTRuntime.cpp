@@ -6516,6 +6516,9 @@ static QoreAOTContext* buildContextFromSlotMap(
                 bool closure_sig_has_varargs = false;
                 bool closure_synced = false;
                 bool closure_reads_implicit_args = false;
+                bool closure_has_parse_options = false;
+                bool closure_parse_options_vary = false;
+                QoreParseOptions closure_parse_options;
                 int64 closure_code_flags = QCF_NO_FLAGS;
                 const char* closure_deprecation_msg = nullptr;
                 const uint8_t* slot_boundary = entry_end ? entry_end : end;
@@ -6580,6 +6583,24 @@ static QoreAOTContext* buildContextFromSlotMap(
                             delete ctx;
                             return nullptr;
                         }
+                    }
+                    closure_has_parse_options = (closure_flags & QORE_AOT_CLOSURE_FLAG_PARSE_OPTIONS) != 0;
+                    closure_parse_options_vary = (closure_flags & QORE_AOT_CLOSURE_FLAG_PARSE_OPTIONS_VARY) != 0;
+                    if ((closure_parse_options_vary && !closure_has_parse_options)
+                            || (closure_has_parse_options && !slotHave(16))) {
+                        for (QoreValue& v : defaults) {
+                            v.discard(nullptr);
+                        }
+                        setBuildError("closure expression slot " + std::to_string(i)
+                            + (closure_has_parse_options ? " truncated closure parse options"
+                                : " varying closure parse options without parse options"));
+                        delete ctx;
+                        return nullptr;
+                    }
+                    if (closure_has_parse_options) {
+                        int64_t po_lo = QoreAOTBinaryReader::readI64(ptr);
+                        int64_t po_hi = QoreAOTBinaryReader::readI64(ptr);
+                        closure_parse_options = QoreParseOptions(po_lo, po_hi);
                     }
                 } else {
                     bool old_varargs = QoreAOTBinaryReader::readU8(ptr) != 0;
@@ -6668,6 +6689,9 @@ static QoreAOTContext* buildContextFromSlotMap(
                 // (qore#8613)
                 if (closure_reads_implicit_args) {
                     closure_variant->setReadsImplicitArgs();
+                }
+                if (closure_has_parse_options) {
+                    closure_variant->setAOTParseOptions(closure_parse_options, closure_parse_options_vary);
                 }
                 UserSignature* closure_sig = closure_variant->getUserSignature();
                 // the closure names the type parameters of the function that creates it (qore#5733)

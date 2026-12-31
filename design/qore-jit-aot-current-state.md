@@ -96,8 +96,8 @@ use of the facts of a callee, and `qore_aot_find_nested_callee()` for the facts 
 function that rely on its own direct calls, such as that its entry needs no context: a
 call that is made through the runtime after all would make such a fact wrong.  The options
 of a body are those of its block (`UserVariantBase::getUniformParseOptions()`), recorded in
-an AOT image with the function, never those of its Program, which each parse can change.
-They are not known if a parse directive changes them inside the body
+an AOT image with the function or closure, never those of its Program, which each parse can
+change.  They are not known if a parse directive changes them inside the body
 (`StatementBlock::parse_options_vary`).  The native entry of a call through a reference
 compares the options of the body with those in effect
 (`qore_rt_try_call_jit_callref_entry_t()`), as does a closure that the IR interpreter runs

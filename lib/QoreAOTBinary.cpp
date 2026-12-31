@@ -14084,9 +14084,21 @@ void qore_aot_write_closure_flags(QoreAOTBinaryWriter& writer, const UserClosure
             closure_flags |= QORE_AOT_CLOSURE_FLAG_HAS_DEPRECATION_MSG;
         }
     }
+    // the closure's code runs with the options of its own source, which the image has nowhere else
+    const StatementBlock* body = variant->getStatementBlock();
+    if (body) {
+        closure_flags |= QORE_AOT_CLOSURE_FLAG_PARSE_OPTIONS;
+        if (body->parse_options_vary) {
+            closure_flags |= QORE_AOT_CLOSURE_FLAG_PARSE_OPTIONS_VARY;
+        }
+    }
     writer.writeU16(closure_flags);
     if (closure_flags & QORE_AOT_CLOSURE_FLAG_HAS_DEPRECATION_MSG) {
         writer.writeStringRef(dep_msg->c_str());
+    }
+    if (body) {
+        writer.writeI64(body->pwo.parse_options.getLo());
+        writer.writeI64(body->pwo.parse_options.getHi());
     }
 }
 

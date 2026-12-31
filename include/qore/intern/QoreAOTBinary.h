@@ -1102,7 +1102,7 @@ constexpr uint16_t QORE_AOT_SIG_FLAG_READS_IMPLICIT_ARGS = 0x0040;
 //! block, are not the ones of all of its code, and no direct native call is made of it or by it
 constexpr uint16_t QORE_AOT_SIG_FLAG_PARSE_OPTIONS_VARY = 0x0080;
 //! Closure-flags bits of CLOSURE_CREATE records (QORE_AOT_FEAT_CLOSURE_VARARGS_FLAGS; bits 1, 3, and 4 added in v57,
-//! qore#8236; bit 5 added in v58, qore#8613)
+//! qore#8236; bit 5 added in v58, qore#8613; bits 7 and 8: the options of the closure's own code)
 constexpr uint16_t QORE_AOT_CLOSURE_FLAG_USES_EXTRA_ARGS     = 0x0001; //!< variant->hasVarargs() (QCF_USES_EXTRA_ARGS)
 constexpr uint16_t QORE_AOT_CLOSURE_FLAG_SYNCHRONIZED        = 0x0002; //!< variant->isSynchronized() (per-closure VRMutex gate)
 constexpr uint16_t QORE_AOT_CLOSURE_FLAG_SIG_VARARGS         = 0x0004; //!< sig->hasVarargs() (literal `...` in signature)
@@ -1111,12 +1111,21 @@ constexpr uint16_t QORE_AOT_CLOSURE_FLAG_HAS_DEPRECATION_MSG = 0x0010; //!< u32 
 //! the closure reads the implicit arguments of its own call ($1, $$): the reader marks its variant
 //! (UserVariantBase::readsImplicitArgs(), see v58 above, qore#8613)
 constexpr uint16_t QORE_AOT_CLOSURE_FLAG_READS_IMPLICIT_ARGS = 0x0020;
+//! the parse options of the closure's block follow the deprecation message, if any, as two i64 words; the closure runs
+//! with them, and not with those of its Program, as the functions of the image do (UserClosureVariant::
+//! setAOTParseOptions()); bit 6 is unknown (aot-closure-flags.qtest)
+constexpr uint16_t QORE_AOT_CLOSURE_FLAG_PARSE_OPTIONS       = 0x0080;
+//! only with QORE_AOT_CLOSURE_FLAG_PARSE_OPTIONS: they change inside the closure, as in
+//! QORE_AOT_SIG_FLAG_PARSE_OPTIONS_VARY
+constexpr uint16_t QORE_AOT_CLOSURE_FLAG_PARSE_OPTIONS_VARY  = 0x0100;
 constexpr uint16_t QORE_AOT_CLOSURE_FLAG_VALID_MASK = QORE_AOT_CLOSURE_FLAG_USES_EXTRA_ARGS
     | QORE_AOT_CLOSURE_FLAG_SYNCHRONIZED
     | QORE_AOT_CLOSURE_FLAG_SIG_VARARGS
     | QORE_AOT_CLOSURE_FLAG_DEPRECATED
     | QORE_AOT_CLOSURE_FLAG_HAS_DEPRECATION_MSG
-    | QORE_AOT_CLOSURE_FLAG_READS_IMPLICIT_ARGS;
+    | QORE_AOT_CLOSURE_FLAG_READS_IMPLICIT_ARGS
+    | QORE_AOT_CLOSURE_FLAG_PARSE_OPTIONS
+    | QORE_AOT_CLOSURE_FLAG_PARSE_OPTIONS_VARY;
 static_assert(QORE_AOT_CLOSURE_FLAG_USES_EXTRA_ARGS
     && (QORE_AOT_CLOSURE_FLAG_USES_EXTRA_ARGS & (QORE_AOT_CLOSURE_FLAG_USES_EXTRA_ARGS - 1)) == 0
     && QORE_AOT_CLOSURE_FLAG_SYNCHRONIZED
@@ -1128,7 +1137,11 @@ static_assert(QORE_AOT_CLOSURE_FLAG_USES_EXTRA_ARGS
     && QORE_AOT_CLOSURE_FLAG_HAS_DEPRECATION_MSG
     && (QORE_AOT_CLOSURE_FLAG_HAS_DEPRECATION_MSG & (QORE_AOT_CLOSURE_FLAG_HAS_DEPRECATION_MSG - 1)) == 0
     && QORE_AOT_CLOSURE_FLAG_READS_IMPLICIT_ARGS
-    && (QORE_AOT_CLOSURE_FLAG_READS_IMPLICIT_ARGS & (QORE_AOT_CLOSURE_FLAG_READS_IMPLICIT_ARGS - 1)) == 0,
+    && (QORE_AOT_CLOSURE_FLAG_READS_IMPLICIT_ARGS & (QORE_AOT_CLOSURE_FLAG_READS_IMPLICIT_ARGS - 1)) == 0
+    && QORE_AOT_CLOSURE_FLAG_PARSE_OPTIONS
+    && (QORE_AOT_CLOSURE_FLAG_PARSE_OPTIONS & (QORE_AOT_CLOSURE_FLAG_PARSE_OPTIONS - 1)) == 0
+    && QORE_AOT_CLOSURE_FLAG_PARSE_OPTIONS_VARY
+    && (QORE_AOT_CLOSURE_FLAG_PARSE_OPTIONS_VARY & (QORE_AOT_CLOSURE_FLAG_PARSE_OPTIONS_VARY - 1)) == 0,
     "closure flag constants must each be a single non-zero bit");
 static_assert(static_cast<uint32_t>(QORE_AOT_CLOSURE_FLAG_VALID_MASK)
     == static_cast<uint32_t>(QORE_AOT_CLOSURE_FLAG_USES_EXTRA_ARGS)
@@ -1137,6 +1150,8 @@ static_assert(static_cast<uint32_t>(QORE_AOT_CLOSURE_FLAG_VALID_MASK)
         + static_cast<uint32_t>(QORE_AOT_CLOSURE_FLAG_DEPRECATED)
         + static_cast<uint32_t>(QORE_AOT_CLOSURE_FLAG_HAS_DEPRECATION_MSG)
         + static_cast<uint32_t>(QORE_AOT_CLOSURE_FLAG_READS_IMPLICIT_ARGS)
+        + static_cast<uint32_t>(QORE_AOT_CLOSURE_FLAG_PARSE_OPTIONS)
+        + static_cast<uint32_t>(QORE_AOT_CLOSURE_FLAG_PARSE_OPTIONS_VARY)
     && static_cast<uint32_t>(QORE_AOT_CLOSURE_FLAG_VALID_MASK) <= 0xFFFFu,
     "closure flag constants must be pairwise distinct and fit in uint16_t");
 //! First format version with source locations of calls, members and default arguments (see v26 above).

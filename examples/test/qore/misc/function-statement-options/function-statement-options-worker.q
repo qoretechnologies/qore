@@ -4,12 +4,12 @@
 
 # the checks of function-statement-options.qtest: the statements of a function run with their own parse options, also
 # when a parse directive between two of them changes the options; the line of each case has the options that its
-# expressions run with: 1 with %negative-offsets, 0 without
+# expressions run with: 1 with %strict-parse-errors, 0 without
 
-# %modern does not allow the options that it implies to be changed
-%new-style
-%require-types
-%strict-args
+# %modern sets %strict-parse-errors, but allows it to be switched off
+%modern
+%no-strict-parse-errors
+%disable-warning unreferenced-variable
 
 our string out;
 
@@ -21,126 +21,124 @@ bool sub rec(bool opt, bool rv = True) {
 
 #! returns the option that this function runs with
 bool sub own() {
-    return Program::hasParseOption("negative-offsets");
+    return Program::hasParseOption("strict-parse-errors");
 }
 
 sub straight() {
-    rec(Program::hasParseOption("negative-offsets"));
-%negative-offsets
-    rec(Program::hasParseOption("negative-offsets"));
+    rec(Program::hasParseOption("strict-parse-errors"));
+%strict-parse-errors
+    rec(Program::hasParseOption("strict-parse-errors"));
     rec(own());
-%no-negative-offsets
-    rec(Program::hasParseOption("negative-offsets"));
+%no-strict-parse-errors
+    rec(Program::hasParseOption("strict-parse-errors"));
 }
 
-# the option is read at run time by the assignment
+# the value of an assignment and its target's index are evaluated with the options of the statement
 sub assignment() {
     list<int> l = (1, 2, 3);
-    try {
-        l[-1] = 7;
-    } catch (hash<ExceptionInfo> ex) {
-        out += ex.err + " ";
-    }
-%negative-offsets
-    l[-1] = 8;
+    l[rec(Program::hasParseOption("strict-parse-errors")) ? 1 : 0]
+        = Program::hasParseOption("strict-parse-errors") ? 7 : 8;
+%strict-parse-errors
+    l[rec(Program::hasParseOption("strict-parse-errors")) ? 2 : 0]
+        = Program::hasParseOption("strict-parse-errors") ? 7 : 8;
     out += sprintf("%y", l);
-%no-negative-offsets
+%no-strict-parse-errors
 }
 
 # the options of a statement with a block are those at its end
 sub branches(bool cond) {
     if (cond) {
-        rec(Program::hasParseOption("negative-offsets"));
-%negative-offsets
-        rec(Program::hasParseOption("negative-offsets"));
+        rec(Program::hasParseOption("strict-parse-errors"));
+%strict-parse-errors
+        rec(Program::hasParseOption("strict-parse-errors"));
     } else {
-        rec(Program::hasParseOption("negative-offsets"));
-%no-negative-offsets
-        rec(Program::hasParseOption("negative-offsets"));
+        rec(Program::hasParseOption("strict-parse-errors"));
+%no-strict-parse-errors
+        rec(Program::hasParseOption("strict-parse-errors"));
     }
-    rec(Program::hasParseOption("negative-offsets"));
+    rec(Program::hasParseOption("strict-parse-errors"));
 }
 
 # the condition runs after the body again, with the options of the loop
 sub while_loop() {
     int i;
-    while (rec(Program::hasParseOption("negative-offsets"), i < 2)) {
-%negative-offsets
-        rec(Program::hasParseOption("negative-offsets"));
+    while (rec(Program::hasParseOption("strict-parse-errors"), i < 2)) {
+%strict-parse-errors
+        rec(Program::hasParseOption("strict-parse-errors"));
         ++i;
-%no-negative-offsets
+%no-strict-parse-errors
     }
-    rec(Program::hasParseOption("negative-offsets"));
+    rec(Program::hasParseOption("strict-parse-errors"));
 }
 
 sub do_while_loop() {
     int i;
     do {
-%negative-offsets
-        rec(Program::hasParseOption("negative-offsets"));
+%strict-parse-errors
+        rec(Program::hasParseOption("strict-parse-errors"));
         ++i;
         if (i == 1) {
             continue;
         }
-%no-negative-offsets
-        rec(Program::hasParseOption("negative-offsets"));
-    } while (rec(Program::hasParseOption("negative-offsets"), i < 2));
+%no-strict-parse-errors
+        rec(Program::hasParseOption("strict-parse-errors"));
+    } while (rec(Program::hasParseOption("strict-parse-errors"), i < 2));
 }
 
 sub for_loop() {
-    for (int i = 0; rec(Program::hasParseOption("negative-offsets"), i < 2);
-            i += rec(Program::hasParseOption("negative-offsets")) ? 1 : 0) {
-%negative-offsets
-        rec(Program::hasParseOption("negative-offsets"));
-%no-negative-offsets
+    for (int i = 0; rec(Program::hasParseOption("strict-parse-errors"), i < 2);
+            i += rec(Program::hasParseOption("strict-parse-errors")) ? 1 : 0) {
+%strict-parse-errors
+        rec(Program::hasParseOption("strict-parse-errors"));
+%no-strict-parse-errors
     }
-    rec(Program::hasParseOption("negative-offsets"));
+    rec(Program::hasParseOption("strict-parse-errors"));
 }
 
 sub foreach_loops() {
-    foreach int i in (map rec(Program::hasParseOption("negative-offsets")) ? $1 : 0, (1, 2)) {
-%negative-offsets
-        rec(Program::hasParseOption("negative-offsets"));
-%no-negative-offsets
+    foreach int i in (map rec(Program::hasParseOption("strict-parse-errors")) ? $1 : 0, (1, 2)) {
+%strict-parse-errors
+        rec(Program::hasParseOption("strict-parse-errors"));
+%no-strict-parse-errors
     }
     list<int> l = (1, 2);
     foreach int i in (\l) {
-%negative-offsets
-        i += Program::hasParseOption("negative-offsets") ? 10 : 20;
+%strict-parse-errors
+        i += Program::hasParseOption("strict-parse-errors") ? 10 : 20;
         if (i > 11) {
             break;
         }
-%no-negative-offsets
+%no-strict-parse-errors
     }
     out += sprintf(" %y ", l);
-    rec(Program::hasParseOption("negative-offsets"));
+    rec(Program::hasParseOption("strict-parse-errors"));
 }
 
 # the loop variable is stored, and the list written back, with the options of the loop also when the body returns
 sub foreach_return(reference<list<auto>> ll, bool leave) {
-%negative-offsets
+%strict-parse-errors
     foreach int i in (\ll[1]) {
-%no-negative-offsets
-        rec(Program::hasParseOption("negative-offsets"));
+%no-strict-parse-errors
+        rec(Program::hasParseOption("strict-parse-errors"));
         i += 10;
         if (leave) {
             return;
         }
-%negative-offsets
+%strict-parse-errors
     }
-%no-negative-offsets
+%no-strict-parse-errors
 }
 
 # the same with the options exchanged
 sub foreach_return_other(reference<list<auto>> ll, bool leave) {
     foreach int i in (\ll[1]) {
-%negative-offsets
-        rec(Program::hasParseOption("negative-offsets"));
+%strict-parse-errors
+        rec(Program::hasParseOption("strict-parse-errors"));
         i += 10;
         if (leave) {
             return;
         }
-%no-negative-offsets
+%no-strict-parse-errors
     }
 }
 
@@ -157,114 +155,114 @@ sub foreach_returns(code c, bool leave) {
 sub context_loop() {
     hash<auto> h = {"a": (1, 2, 3)};
     context (h) {
-%negative-offsets
-        rec(Program::hasParseOption("negative-offsets"));
+%strict-parse-errors
+        rec(Program::hasParseOption("strict-parse-errors"));
         if (%a == 2) {
             continue;
         }
-%no-negative-offsets
-        rec(Program::hasParseOption("negative-offsets"));
+%no-strict-parse-errors
+        rec(Program::hasParseOption("strict-parse-errors"));
     }
-    rec(Program::hasParseOption("negative-offsets"));
+    rec(Program::hasParseOption("strict-parse-errors"));
 }
 
 # the stages of the source run between the iterations, with the options of the loop
 sub pipeline_loop() {
-    foreach int i in (map $1 + (rec(Program::hasParseOption("negative-offsets")) ? 1 : 1), (1, 2, 3, 4), $1 != 2) {
-%negative-offsets
-        rec(Program::hasParseOption("negative-offsets"));
+    foreach int i in (map $1 + (rec(Program::hasParseOption("strict-parse-errors")) ? 1 : 1), (1, 2, 3, 4), $1 != 2) {
+%strict-parse-errors
+        rec(Program::hasParseOption("strict-parse-errors"));
         if (i == 4) {
             continue;
         }
-%no-negative-offsets
-        rec(Program::hasParseOption("negative-offsets"));
+%no-strict-parse-errors
+        rec(Program::hasParseOption("strict-parse-errors"));
     }
-    rec(Program::hasParseOption("negative-offsets"));
+    rec(Program::hasParseOption("strict-parse-errors"));
 }
 
 sub nested_loops() {
     foreach int i in (1, 2) {
-        while (rec(Program::hasParseOption("negative-offsets"))) {
-%negative-offsets
-            rec(Program::hasParseOption("negative-offsets"));
+        while (rec(Program::hasParseOption("strict-parse-errors"))) {
+%strict-parse-errors
+            rec(Program::hasParseOption("strict-parse-errors"));
             break;
-%no-negative-offsets
+%no-strict-parse-errors
         }
-        rec(Program::hasParseOption("negative-offsets"));
+        rec(Program::hasParseOption("strict-parse-errors"));
     }
 }
 
 sub switches(int v) {
     switch (v) {
         case 1:
-            rec(Program::hasParseOption("negative-offsets"));
-%negative-offsets
+            rec(Program::hasParseOption("strict-parse-errors"));
+%strict-parse-errors
         case 2:
-            rec(Program::hasParseOption("negative-offsets"));
-%no-negative-offsets
+            rec(Program::hasParseOption("strict-parse-errors"));
+%no-strict-parse-errors
             break;
         default:
-            rec(Program::hasParseOption("negative-offsets"));
+            rec(Program::hasParseOption("strict-parse-errors"));
     }
-    rec(Program::hasParseOption("negative-offsets"));
+    rec(Program::hasParseOption("strict-parse-errors"));
 }
 
 sub exceptions() {
     try {
-%negative-offsets
-        rec(Program::hasParseOption("negative-offsets"));
-        throw "X", rec(Program::hasParseOption("negative-offsets"));
-%no-negative-offsets
+%strict-parse-errors
+        rec(Program::hasParseOption("strict-parse-errors"));
+        throw "X", rec(Program::hasParseOption("strict-parse-errors"));
+%no-strict-parse-errors
     } catch (hash<ExceptionInfo> ex) {
-        rec(Program::hasParseOption("negative-offsets"));
+        rec(Program::hasParseOption("strict-parse-errors"));
     }
-    rec(Program::hasParseOption("negative-offsets"));
+    rec(Program::hasParseOption("strict-parse-errors"));
 }
 
 # a handler runs with the options of the statement that declares it
 sub handlers(bool fail) {
-    on_exit rec(Program::hasParseOption("negative-offsets"));
-%negative-offsets
+    on_exit rec(Program::hasParseOption("strict-parse-errors"));
+%strict-parse-errors
     on_exit {
-        rec(Program::hasParseOption("negative-offsets"));
-%no-negative-offsets
-        rec(Program::hasParseOption("negative-offsets"));
+        rec(Program::hasParseOption("strict-parse-errors"));
+%no-strict-parse-errors
+        rec(Program::hasParseOption("strict-parse-errors"));
     }
-    on_error rec(Program::hasParseOption("negative-offsets"));
-%negative-offsets
-    on_success rec(Program::hasParseOption("negative-offsets"));
-%no-negative-offsets
+    on_error rec(Program::hasParseOption("strict-parse-errors"));
+%strict-parse-errors
+    on_success rec(Program::hasParseOption("strict-parse-errors"));
+%no-strict-parse-errors
     if (fail) {
         throw "FAIL";
     }
-    rec(Program::hasParseOption("negative-offsets"));
+    rec(Program::hasParseOption("strict-parse-errors"));
 }
 
 # each call starts with the options of the function, also a call that the function makes itself
 sub recursive(int n) {
-    rec(Program::hasParseOption("negative-offsets"));
-%negative-offsets
+    rec(Program::hasParseOption("strict-parse-errors"));
+%strict-parse-errors
     if (n) {
         recursive(n - 1);
     }
-    rec(Program::hasParseOption("negative-offsets"));
-%no-negative-offsets
+    rec(Program::hasParseOption("strict-parse-errors"));
+%no-strict-parse-errors
 }
 
 int sub recursive_value(int n) {
-    int v = Program::hasParseOption("negative-offsets") ? 1000 : 1;
-%negative-offsets
+    int v = Program::hasParseOption("strict-parse-errors") ? 1000 : 1;
+%strict-parse-errors
     return n ? v + recursive_value(n - 1) : v;
-%no-negative-offsets
+%no-strict-parse-errors
 }
 
 int sub returned(int i) {
     if (i == 1) {
-%negative-offsets
-        return i + (rec(Program::hasParseOption("negative-offsets")) ? 1 : 0);
-%no-negative-offsets
+%strict-parse-errors
+        return i + (rec(Program::hasParseOption("strict-parse-errors")) ? 1 : 0);
+%no-strict-parse-errors
     }
-    return i + (rec(Program::hasParseOption("negative-offsets")) ? 2 : 0);
+    return i + (rec(Program::hasParseOption("strict-parse-errors")) ? 2 : 0);
 }
 
 class C {
@@ -273,88 +271,140 @@ class C {
     }
 
     constructor() {
-        rec(Program::hasParseOption("negative-offsets"));
-%negative-offsets
-        v = rec(Program::hasParseOption("negative-offsets")) ? 1 : 0;
-%no-negative-offsets
+        rec(Program::hasParseOption("strict-parse-errors"));
+%strict-parse-errors
+        v = rec(Program::hasParseOption("strict-parse-errors")) ? 1 : 0;
+%no-strict-parse-errors
     }
 
     method() {
-        rec(Program::hasParseOption("negative-offsets"));
-%negative-offsets
-        rec(Program::hasParseOption("negative-offsets"));
-%no-negative-offsets
+        rec(Program::hasParseOption("strict-parse-errors"));
+%strict-parse-errors
+        rec(Program::hasParseOption("strict-parse-errors"));
+%no-strict-parse-errors
         ++v;
     }
 
     static smethod() {
-%negative-offsets
-        rec(Program::hasParseOption("negative-offsets"));
-%no-negative-offsets
-        rec(Program::hasParseOption("negative-offsets"));
+%strict-parse-errors
+        rec(Program::hasParseOption("strict-parse-errors"));
+%no-strict-parse-errors
+        rec(Program::hasParseOption("strict-parse-errors"));
     }
 }
 
 # the body of a closure has options of its own, and the code that makes and calls it keeps its own
 sub closures() {
     code c = sub () {
-        rec(Program::hasParseOption("negative-offsets"));
-%negative-offsets
-        rec(Program::hasParseOption("negative-offsets"));
-%no-negative-offsets
+        rec(Program::hasParseOption("strict-parse-errors"));
+%strict-parse-errors
+        rec(Program::hasParseOption("strict-parse-errors"));
+%no-strict-parse-errors
     };
     c();
-    rec(Program::hasParseOption("negative-offsets"));
+    rec(Program::hasParseOption("strict-parse-errors"));
 }
 
 # closures whose code has other options than all of the code that makes and calls them
 sub closure_options() {
     code c = sub () {
-%negative-offsets
-        rec(Program::hasParseOption("negative-offsets"));
+%strict-parse-errors
+        rec(Program::hasParseOption("strict-parse-errors"));
     }
-%no-negative-offsets
+%no-strict-parse-errors
     ;
     c();
-    rec(Program::hasParseOption("negative-offsets"));
+    rec(Program::hasParseOption("strict-parse-errors"));
     code<bool(bool)> d = bool sub (bool b) {
-%negative-offsets
-        return rec(Program::hasParseOption("negative-offsets") && b);
+%strict-parse-errors
+        return rec(Program::hasParseOption("strict-parse-errors") && b);
     }
-%no-negative-offsets
+%no-strict-parse-errors
     ;
     d(True);
-    rec(Program::hasParseOption("negative-offsets"));
+    rec(Program::hasParseOption("strict-parse-errors"));
 }
 
 int sub closure_value(int i) {
     code<int(int)> c = int sub (int n) {
-%negative-offsets
-        return n * 10 + (Program::hasParseOption("negative-offsets") ? 1 : 0);
+%strict-parse-errors
+        return n * 10 + (Program::hasParseOption("strict-parse-errors") ? 1 : 0);
     }
-%no-negative-offsets
+%no-strict-parse-errors
     ;
-    return c(i) * 10 + (Program::hasParseOption("negative-offsets") ? 1 : 0);
+    return c(i) * 10 + (Program::hasParseOption("strict-parse-errors") ? 1 : 0);
 }
 
 int sub closure_immediate(int i) {
     return (int sub (int n) {
-%negative-offsets
-        return n * 10 + (Program::hasParseOption("negative-offsets") ? 1 : 0);
+%strict-parse-errors
+        return n * 10 + (Program::hasParseOption("strict-parse-errors") ? 1 : 0);
     }
-%no-negative-offsets
-    )(i) * 10 + (Program::hasParseOption("negative-offsets") ? 1 : 0);
+%no-strict-parse-errors
+    )(i) * 10 + (Program::hasParseOption("strict-parse-errors") ? 1 : 0);
 }
 
 int sub closure_capture(int i) {
     int k = i;
     code<int(int)> c = int sub (int n) {
-%negative-offsets
-        return n * 10 + k + (Program::hasParseOption("negative-offsets") ? 1 : 0);
+%strict-parse-errors
+        return n * 10 + k + (Program::hasParseOption("strict-parse-errors") ? 1 : 0);
     }
-%no-negative-offsets
+%no-strict-parse-errors
     ;
-    return c(i) * 10 + (Program::hasParseOption("negative-offsets") ? 1 : 0);
+    return c(i) * 10 + (Program::hasParseOption("strict-parse-errors") ? 1 : 0);
+}
+
+# a closure in a function whose own options change
+int sub closure_varying(int i) {
+    int before = (Program::hasParseOption("strict-parse-errors") ? 1 : 0);
+%strict-parse-errors
+    int inside = (Program::hasParseOption("strict-parse-errors") ? 1 : 0);
+    code<int(int)> c = int sub (int n) {
+        return n * 10 + (Program::hasParseOption("strict-parse-errors") ? 1 : 0);
+    };
+%no-strict-parse-errors
+    return c(i) * 1000 + before * 100 + inside * 10 + (Program::hasParseOption("strict-parse-errors") ? 1 : 0);
+}
+
+# a closure in a closure with other options
+int sub closure_nested(int i) {
+    code<int(int)> c = int sub (int n) {
+%strict-parse-errors
+        code<int(int)> d = int sub (int m) {
+%no-strict-parse-errors
+            return m * 10 + (Program::hasParseOption("strict-parse-errors") ? 1 : 0);
+        }
+%strict-parse-errors
+        ;
+        return d(n) * 10 + (Program::hasParseOption("strict-parse-errors") ? 1 : 0);
+    }
+%no-strict-parse-errors
+    ;
+    return c(i) * 10 + (Program::hasParseOption("strict-parse-errors") ? 1 : 0);
+}
+
+%strict-parse-errors
+# closures of declarations: a member's default value and a parameter's
+class ClosureMember {
+    public {
+        code<int(int)> c = int sub (int n) {
+            return n * 10 + (Program::hasParseOption("strict-parse-errors") ? 1 : 0);
+        };
+    }
+}
+
+int sub closure_parameter(int i, code<int(int)> c = int sub (int n) {
+            return n * 10 + (Program::hasParseOption("strict-parse-errors") ? 1 : 0);
+        }) {
+    return c(i) * 10 + (Program::hasParseOption("strict-parse-errors") ? 1 : 0);
+}
+%no-strict-parse-errors
+
+int sub closure_member(int i) {
+    ClosureMember m();
+    code<int(int)> c = m.c;
+    return c(i) * 10 + (Program::hasParseOption("strict-parse-errors") ? 1 : 0);
 }
 
 #! runs a case, and records the option of this function after it
@@ -365,7 +415,7 @@ sub run(string name, code c) {
     } catch (hash<ExceptionInfo> ex) {
         out += " " + ex.err + " ";
     }
-    rec(Program::hasParseOption("negative-offsets"));
+    rec(Program::hasParseOption("strict-parse-errors"));
 }
 
 sub main() {
@@ -401,6 +451,10 @@ sub main() {
         ("closure value", sub () { out += closure_value(2) + " "; }),
         ("closure immediate", sub () { out += closure_immediate(2) + " "; }),
         ("closure capture", sub () { out += closure_capture(2) + " "; }),
+        ("closure varying", sub () { out += closure_varying(2) + " "; }),
+        ("closure nested", sub () { out += closure_nested(2) + " "; }),
+        ("closure member", sub () { out += closure_member(2) + " "; }),
+        ("closure parameter", sub () { out += closure_parameter(2) + " "; }),
     );
     # each case runs often enough to run on every tier; every run gives the same
     foreach list<auto> i in (cases) {

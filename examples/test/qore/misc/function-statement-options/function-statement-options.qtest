@@ -26,7 +26,7 @@
 class FunctionStatementOptionsTest inherits QUnit::Test {
     public {
         const Expected = "straight: 01000\n"
-            "assignment: NEGATIVE-LIST-INDEX [1, 2, 8]0\n"
+            "assignment: 01[1, 8, 7]0\n"
             "branch taken: 0100\n"
             "branch not taken: 1000\n"
             "while: 0101000\n"
@@ -55,7 +55,11 @@ class FunctionStatementOptionsTest inherits QUnit::Test {
             "closure options: 10100\n"
             "closure value: 210 0\n"
             "closure immediate: 210 0\n"
-            "closure capture: 230 0\n";
+            "closure capture: 230 0\n"
+            "closure varying: 21010 0\n"
+            "closure nested: 2010 0\n"
+            "closure member: 210 0\n"
+            "closure parameter: 211 0\n";
 
         #! a module with a function and a method whose options change inside; they give the restriction that they run
         #! with at four places, and the option that changes at their start and at their end
@@ -194,8 +198,8 @@ run_other_program();
         writeFile(script, ModuleScript);
 
         string qmod = qmod_dir + DirSep + "FunctionStatementOptionsMod.qmod";
-        string out = backquote(sprintf("LD_LIBRARY_PATH=%s QORE_LIBDIR=%s %s -b --compile-module %s -o %s 2>&1",
-            libqore_dir, libqore_dir, qore_bin, src, qmod));
+        string out = backquote(sprintf("LD_LIBRARY_PATH=%s QORE_LIBDIR=%s %s -m -O3 -o %s %s 2>&1", libqore_dir,
+            libqore_dir, TestInterpreter::require_qcc_compiler(), qmod, src));
         assertTrue(is_file(qmod), "compiled module: " + out);
 
         # the source module with the AST interpreter is the reference

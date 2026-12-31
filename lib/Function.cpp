@@ -10727,12 +10727,28 @@ QoreParseOptions UserVariantBase::getParseOptions(const QoreParseOptions& po) co
     if (aot_entry_statement) {
         return aot_entry_statement->pwo.parse_options;
     }
+    if (is_closure) {
+        if (const QoreParseOptions* closure_po = static_cast<const UserClosureVariant*>(this)->getAOTParseOptions()) {
+            return *closure_po;
+        }
+    }
     return po;
 }
 
 const QoreParseOptions* UserVariantBase::getUniformParseOptions() const {
     const StatementBlock* block = statements ? statements : aot_entry_statement;
+    if (!block && is_closure) {
+        const auto* closure = static_cast<const UserClosureVariant*>(this);
+        return closure->aotParseOptionsVary() ? nullptr : closure->getAOTParseOptions();
+    }
     return block && !block->parse_options_vary ? &block->pwo.parse_options : nullptr;
+}
+
+void UserClosureVariant::setAOTParseOptions(const QoreParseOptions& po, bool vary) {
+    assert(!statements && !aot_entry_statement && pgm);
+    aot_parse_options = po | qore_program_private::getAOTInheritedParseOptions(*pgm);
+    aot_parse_options_set = true;
+    aot_parse_options_vary = vary;
 }
 
 void UserVariantBase::registerPrecompiledAOTFunction(

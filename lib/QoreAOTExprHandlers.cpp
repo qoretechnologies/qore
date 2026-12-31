@@ -1974,6 +1974,9 @@ static QoreValue read_expr_closure_create(AOTExprReadCtx& ctx) {
     bool closure_sig_has_varargs = false;
     bool closure_synced = false;
     bool closure_reads_implicit_args = false;
+    bool closure_has_parse_options = false;
+    bool closure_parse_options_vary = false;
+    QoreParseOptions closure_parse_options;
     int64 closure_code_flags = QCF_NO_FLAGS;
     const char* closure_deprecation_msg = nullptr;
     const bool has_varargs_flags = (ctx.reader.getHeader().feature_flags & QORE_AOT_FEAT_CLOSURE_VARARGS_FLAGS) != 0;
@@ -2014,6 +2017,19 @@ static QoreValue read_expr_closure_create(AOTExprReadCtx& ctx) {
             if (!closure_deprecation_msg) {
                 return fail_malformed("invalid deprecation message string ref");
             }
+        }
+        closure_has_parse_options = (closure_flags & QORE_AOT_CLOSURE_FLAG_PARSE_OPTIONS) != 0;
+        closure_parse_options_vary = (closure_flags & QORE_AOT_CLOSURE_FLAG_PARSE_OPTIONS_VARY) != 0;
+        if (closure_parse_options_vary && !closure_has_parse_options) {
+            return fail_malformed("varying parse options without parse options");
+        }
+        if (closure_has_parse_options) {
+            if (!have(16)) {
+                return fail("parse options");
+            }
+            int64_t po_lo = QoreAOTBinaryReader::readI64(ctx.ptr);
+            int64_t po_hi = QoreAOTBinaryReader::readI64(ctx.ptr);
+            closure_parse_options = QoreParseOptions(po_lo, po_hi);
         }
     } else {
         bool old_varargs = QoreAOTBinaryReader::readU8(ctx.ptr) != 0;
@@ -2125,6 +2141,9 @@ static QoreValue read_expr_closure_create(AOTExprReadCtx& ctx) {
     // keeps the closure off the call paths that do not set its implicit arguments, as when parsed (qore#8613)
     if (closure_reads_implicit_args) {
         closure_variant->setReadsImplicitArgs();
+    }
+    if (closure_has_parse_options) {
+        closure_variant->setAOTParseOptions(closure_parse_options, closure_parse_options_vary);
     }
     UserSignature* closure_sig = closure_variant->getUserSignature();
     closure_sig->enclosing_signature = closure_type_param_owner;
