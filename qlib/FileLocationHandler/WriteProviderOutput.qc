@@ -32,16 +32,23 @@ public namespace FileLocationHandler {
     The output is a location, a @ref Qore::OutputStream "OutputStream", or neither (when the provider only returns data
     via @c getData() or @c finishCreate()).
 
-    Two location modes are supported:
+    Two modes are supported:
     - **Single-use mode** (@c repeatable = @ref False, the default): wraps a location in
       @ref FileLocationHandler::ProviderOutputStream "ProviderOutputStream" so that the creator's access policy and
       working directory are bound at construction (and a confined local file is opened immediately), and @ref write()
-      consumes the destination once, opening it before the caller serializes its data and cancelling it on error.
-    - **Repeatable mode** (@c repeatable = @ref True): prepares a location with
+      consumes the destination once, opening it before the caller serializes its data and cancelling it on error or
+      thread termination.
+    - **Repeatable mode** (@c repeatable = @ref True, or created with @ref forDeferred()): prepares a location with
       @ref FileLocationHandler::FileLocationHandler::prepareOutputStreamForLocation()
       "FileLocationHandler::prepareOutputStreamForLocation()" and records the creator's @ref url_parse_modes
-      "URL parse mode" as a floor, so @ref writeData() can write complete binary payloads repeatedly (and open an
-      updated location if a derived class changed the path or after deserialization via @ref forDeferred()).
+      "URL parse mode" as a floor, so @ref writeData() can write complete binary payloads to a location repeatedly and
+      @ref writeStream() can write to a caller-supplied stream.  For a path changed by a derived class or restored by
+      deserialization, only the creator's URL parse mode is kept as a floor; the location is opened with the access
+      policy of the code that writes.
+
+    When writing to a local file location fails or is interrupted, cancellation removes the incomplete file; an
+    existing file at the path is emptied when the location is opened and is gone after a failed write (it is not
+    restored).
 
     @par Example: Single-use streaming writer
     @code{.py}
@@ -82,8 +89,11 @@ public final class WriteProviderOutput {
         #! Caller-provided output stream, if any
         *Qore::OutputStream stream;
 
-        #! Whether the output location can be written repeatedly
+        #! Whether the output can be written repeatedly via @ref writeData() / @ref writeStream()
         bool repeatable = False;
+
+        #! Whether a single-use location has already been consumed by @ref write()
+        bool consumed = False;
 
         #! Whether there is a location or a stream
         bool has_output = False;
@@ -91,7 +101,7 @@ public final class WriteProviderOutput {
         #! The number of records that were neither written, returned nor given up
         int pending = 0;
 
-        #! The error of @ref write(), if it failed
+        #! The error of @ref write(), @ref writeData(), or @ref writeStream(), if it failed
         *hash<ExceptionInfo> error;
 
         #! The number of exceptions that were active when this output was created and still are
@@ -108,9 +118,10 @@ public final class WriteProviderOutput {
     /** @param path the output location, if any; checked with the access policy of the calling code
         @param stream the caller-provided output stream, if any
         @param repeatable if @ref False (default), wraps \a path in a single-use
-        @ref FileLocationHandler::ProviderOutputStream "ProviderOutputStream"; if @ref True, prepares a repeatable
-        opener with @ref FileLocationHandler::FileLocationHandler::prepareOutputStreamForLocation()
-        "prepareOutputStreamForLocation()"
+        @ref FileLocationHandler::ProviderOutputStream "ProviderOutputStream" for @ref write(); if @ref True, prepares
+        a repeatable opener with
+        @ref FileLocationHandler::FileLocationHandler::prepareOutputStreamForLocation()
+        "prepareOutputStreamForLocation()" for @ref writeData() / @ref writeStream()
 
         @throw WRITE-PROVIDER-OUTPUT-ERROR both \a path and \a stream were given
         @throw FILESYSTEM-ACCESS-DENIED the file-system policy in force does not allow a local file location
@@ -136,12 +147,12 @@ public final class WriteProviderOutput {
     }
 
     #! Creates a repeatable output helper for a deserialized provider without re-running location preparation
-    /** The returned helper has no prepared opener: @ref writeData() opens the supplied path with \a url_mode as the
-        @ref url_parse_modes "URL parse mode" floor.
+    /** The returned helper has no prepared opener and captures the calling code's @ref url_parse_modes
+        "URL parse mode" as its floor: @ref writeData() opens the supplied path with the writing code's access policy
+        and at least that URL parse mode.
 
         @param has_location @ref True if the deserialized provider has a configured output path
         @param stream caller-provided output stream, if any
-        @param url_mode the @ref url_parse_modes "URL parse mode" floor to apply when opening a location
 
         @return a new @ref WriteProviderOutput instance with zero pending records
 
@@ -149,8 +160,7 @@ public final class WriteProviderOutput {
 
         @since %FileLocationHandler 3.28
     */
-    static WriteProviderOutput forDeferred(bool has_location = True, *Qore::OutputStream stream,
-            UrlParseMode url_mode = get_url_parse_mode()) {
+    static WriteProviderOutput forDeferred(bool has_location, *Qore::OutputStream stream) {
         if (has_location && exists stream) {
             throw "WRITE-PROVIDER-OUTPUT-ERROR", "cannot provide both a location and an output stream";
         }
@@ -158,7 +168,6 @@ public final class WriteProviderOutput {
         rv.repeatable = True;
         rv.stream = stream;
         rv.has_output = has_location || exists stream;
-        rv.creator_url_mode = url_mode;
         return rv;
     }
 
@@ -195,8 +204,9 @@ public final class WriteProviderOutput {
         remove error;
     }
 
-    #! Re-raises the error of @ref write() if it failed
-    /** Ensures that a subsequent call after a failed write does not appear to succeed when buffered data are lost.
+    #! Re-raises the error of @ref write(), @ref writeData(), or @ref writeStream() if it failed
+    /** Ensures that a subsequent call after a failed or interrupted write does not appear to succeed when buffered
+        data are lost.
     */
     checkWritten() {
         if (error) {
@@ -204,45 +214,56 @@ public final class WriteProviderOutput {
         }
     }
 
-    #! Writes the complete document to the configured location or stream using a streaming callback
+    #! Writes the complete document to a single-use location or stream using a streaming callback
     /** All errors of the output are raised, including errors of a background transfer.  If writing to a location
-        fails, the location is cancelled so the receiver does not treat partial data as complete (see
-        @ref filelocationhandler_cancel).
+        fails or the thread exits during the write, the location is cancelled so the receiver does not treat partial
+        data as complete (see @ref filelocationhandler_cancel; cancelling a local file removes the incomplete file
+        without restoring any older file), and the error is retained so @ref checkWritten() and any subsequent
+        @ref write() call re-raise it.
 
-        In single-use mode, the prepared @ref FileLocationHandler::ProviderOutputStream "ProviderOutputStream" is
-        consumed on the first call and opened before \a write_to is invoked so open failures are reported before
-        serialization begins.  If a single-use write previously failed, calling this method again re-raises the retained
-        error.
+        The prepared @ref FileLocationHandler::ProviderOutputStream "ProviderOutputStream" is consumed on the first
+        call and opened before \a write_to is invoked so open failures are reported before serialization begins.
+        Calling this method a second time on a single-use location after a successful write raises
+        \c WRITE-PROVIDER-OUTPUT-ERROR so subsequent records are not silently lost.
 
         @param write_to callback invoked with the target @ref Qore::OutputStream "OutputStream" to write the document;
         the callback must not close the stream (closing and background I/O completion are managed by this method)
 
-        @throw WRITE-PROVIDER-OUTPUT-ERROR called on a deferred helper created by @ref forDeferred() that has no
-        prepared opener (use @ref writeData() with the current path instead)
+        @throw WRITE-PROVIDER-OUTPUT-ERROR called on a repeatable helper (use @ref writeData() or @ref writeStream()
+        instead), or called more than once on a single-use location after a successful write
     */
     write(code<nothing (Qore::OutputStream)> write_to) {
         updateExceptionCount();
-        if (repeatable && has_output && !opener && !stream) {
-            throw "WRITE-PROVIDER-OUTPUT-ERROR", "deferred output has no prepared opener; pass the current path to "
-                "writeData()";
+        if (repeatable) {
+            throw "WRITE-PROVIDER-OUTPUT-ERROR", "write() is for single-use outputs; use writeData() or "
+                "writeStream() for repeatable outputs";
         }
-        if (!repeatable && error) {
+        if (error) {
             checkWritten();
+        }
+        if (consumed) {
+            throw "WRITE-PROVIDER-OUTPUT-ERROR", "single-use output location has already been written";
         }
         # an error of the output is raised here, so that the destructor does not report the records again
         pending = 0;
-        remove error;
         on_error {
             error = $1;
         }
         if (location) {
+            consumed = True;
             ProviderOutputStream os = remove location;
             # a location that cannot be opened is reported before the data are made
             os.open();
             bool finished = False;
             bool cancelled = False;
             on_exit if (!finished && !cancelled) {
-                os.cancel();
+                if (!error) {
+                    error = <ExceptionInfo>{
+                        "err": "STREAM-INTERRUPTED-ERROR",
+                        "desc": "the output was interrupted and is not complete",
+                    };
+                }
+                os.cancel(error);
             }
             try {
                 write_to(os);
@@ -250,96 +271,66 @@ public final class WriteProviderOutput {
                 finished = True;
             } catch (hash<ExceptionInfo> ex) {
                 cancelled = True;
-                os.cancel(ex);
+                try {
+                    os.cancel(ex);
+                } catch (hash<ExceptionInfo> cex) {
+                    if (ex.err == "BROKEN-PIPE-ERROR" && cex.err != "OUTPUT-STREAM-BUSY-ERROR") {
+                        rethrow;
+                    }
+                }
                 rethrow;
             }
-        } else if (opener) {
-            OutputStreamWrapper os = opener();
-            {
-                bool closed = False;
-                bool cancelled = False;
-                on_exit if (!closed && !cancelled) {
-                    os.cancel(<ExceptionInfo>{
-                        "err": "STREAM-INTERRUPTED-ERROR",
-                        "desc": "the output was interrupted and is not complete",
-                    });
-                }
-                try {
-                    write_to(os);
-                    os.close();
-                    closed = True;
-                } catch (hash<ExceptionInfo> ex) {
-                    cancelled = True;
-                    os.cancel(ex);
-                    if (ex.err == "BROKEN-PIPE-ERROR") {
-                        # raises the error of the transfer, which may not have been known yet
-                        os.waitForIo();
-                    }
-                    rethrow;
-                }
-            }
-            os.waitForIo();
         } else if (stream) {
             write_to(stream);
         }
     }
 
-    #! Writes complete binary data to a repeatable location or direct stream
-    /** If \a current_path matches the location prepared at construction, the prepared opener is used; otherwise the
-        location is opened with the creator's @ref url_parse_modes "URL parse mode" as a floor (covering deserialized
-        providers and derived classes that updated their path).
+    #! Writes complete binary data to a repeatable location
+    /** If \a path matches the location prepared at construction, the prepared opener is used; otherwise the location
+        is opened with the writing code's access policy and at least the creator's @ref url_parse_modes
+        "URL parse mode" (covering deserialized providers and derived classes that updated their path).
 
-        When writing to a location, delegates to
-        @ref FileLocationHandler::ProviderOutputStream::writeAll() "ProviderOutputStream::writeAll()" so partial
-        uploads are cancelled on failure and background transfer errors are raised.
+        Delegates to @ref FileLocationHandler::ProviderOutputStream::writeAll() "ProviderOutputStream::writeAll()" so
+        partial uploads are cancelled on failure (removing an incomplete local file without restoring any older file)
+        and background transfer errors are raised.
 
         @param data the complete binary document to write
-        @param current_path the active location string, if any (defaults to the prepared path when omitted)
+        @param path the active location string to write to
         @param completed optional callback invoked after the location stream is closed and before waiting for
-        background I/O completion (or after writing to a direct stream)
-        @param close_stream if @ref True and writing to a direct @ref Qore::OutputStream "OutputStream", closes the
-        stream (cancelling and waiting for I/O if it is an @ref FileLocationHandler::OutputStreamWrapper
-        "OutputStreamWrapper")
+        background I/O completion
 
-        @throw WRITE-PROVIDER-OUTPUT-ERROR called on a single-use location helper, with \a current_path on a
-        single-use helper, or on a deferred location helper without \a current_path
+        @throw WRITE-PROVIDER-OUTPUT-ERROR called on a single-use helper (use @ref write() instead, or construct with
+        \a repeatable = @ref True)
     */
-    writeData(binary data, *string current_path, *code completed, bool close_stream = False) {
+    writeData(binary data, string path, *code completed) {
         updateExceptionCount();
-        if (!repeatable && (location || exists current_path || (has_output && !stream))) {
-            throw "WRITE-PROVIDER-OUTPUT-ERROR", "writeData() cannot be used with a single-use location; use write() "
-                "or construct WriteProviderOutput with repeatable = True";
-        }
-        *string target_path = exists current_path ? current_path : prepared_path;
-        if (has_output && !exists target_path && !stream) {
-            throw "WRITE-PROVIDER-OUTPUT-ERROR", "deferred output has no prepared path; pass current_path to "
-                "writeData()";
-        }
-        if (!repeatable && error) {
-            checkWritten();
+        if (!repeatable) {
+            throw "WRITE-PROVIDER-OUTPUT-ERROR", "writeData() requires a repeatable WriteProviderOutput; use write() "
+                "or construct with repeatable = True";
         }
         pending = 0;
         remove error;
         on_error {
             error = $1;
         }
-        if (exists target_path) {
-            OutputStreamWrapper os = (exists prepared_path && prepared_path == target_path && opener)
-                ? opener()
-                : openChangedPath(target_path);
-            ProviderOutputStream::writeAll(os, data, completed);
-        } else if (stream) {
-            writeStreamIntern(stream, data, close_stream);
-            if (completed) {
-                completed();
-            }
-        }
+        OutputStreamWrapper os = (exists prepared_path && prepared_path == path && opener)
+            ? opener()
+            : openChangedPath(path);
+        ProviderOutputStream::writeAll(os, data, completed);
     }
 
     #! Writes complete binary data to a caller-supplied output stream
-    /** @param target the output stream to write to
+    /** The caller owns \a target: if writing fails, \a target is not cancelled here (a thread-bound
+        @ref FileLocationHandler::OutputStreamWrapper "OutputStreamWrapper" that refuses a foreign thread with
+        \c STREAM-THREAD-ERROR remains usable by its owning thread, and a real write error on an
+        @ref FileLocationHandler::OutputStreamWrapper "OutputStreamWrapper" is recorded by the wrapper so closing it
+        cancels it).  If \a close_stream is @ref True and closing an
+        @ref FileLocationHandler::OutputStreamWrapper "OutputStreamWrapper" fails, the wrapper is cancelled so another
+        call cannot append data and complete both.
+
+        @param target the output stream to write to
         @param data the complete binary document to write
-        @param close_stream if @ref True, closes \a target after writing; if \a target is an
+        @param close_stream if @ref True, closes \a target after writing and, for an
         @ref FileLocationHandler::OutputStreamWrapper "OutputStreamWrapper", cancels it if closing fails and calls
         @ref FileLocationHandler::OutputStreamWrapper::waitForIo() "waitForIo()"
     */
@@ -353,7 +344,25 @@ public final class WriteProviderOutput {
         on_error {
             error = $1;
         }
-        writeStreamIntern(target, data, close_stream);
+        # keep a local reference: code of the stream can delete the owning provider
+        Qore::OutputStream s = target;
+        s.write(data);
+        if (close_stream) {
+            if (s instanceof OutputStreamWrapper) {
+                OutputStreamWrapper wrapper = cast<OutputStreamWrapper>(s);
+                {
+                    # another call must not add the data again and complete both
+                    on_error {
+                        wrapper.cancel($1);
+                    }
+                    wrapper.close();
+                }
+                # raises the error of a transfer in the background
+                wrapper.waitForIo();
+            } else {
+                s.close();
+            }
+        }
     }
 
     #! Raises an exception if there is an output and created records were not written, returned, or discarded
@@ -382,34 +391,14 @@ public final class WriteProviderOutput {
     /** Providers that compute their own lost-record count rather than calling @ref recordCreated() can call this
         method when records are created or committed so an already-handled outer exception does not hide a later
         exception during unwinding.
+
+        @return the remaining active-exception baseline count (0 once no creation-time exceptions remain active)
     */
-    updateExceptionCount() {
+    int updateExceptionCount() {
         if (exception_count && gettid() == exception_tid) {
             exception_count = min(exception_count, active_exception_count());
         }
-    }
-
-    #! Writes binary data to \a target and optionally closes it
-    private:internal writeStreamIntern(Qore::OutputStream target, binary data, bool close_stream) {
-        # keep a local reference: code of the stream can delete the owning provider
-        Qore::OutputStream s = target;
-        s.write(data);
-        if (close_stream) {
-            if (s instanceof OutputStreamWrapper) {
-                OutputStreamWrapper wrapper = cast<OutputStreamWrapper>(s);
-                {
-                    # another call must not add the data again and complete both
-                    on_error {
-                        wrapper.cancel($1);
-                    }
-                    wrapper.close();
-                }
-                # raises the error of a transfer in the background
-                wrapper.waitForIo();
-            } else {
-                s.close();
-            }
-        }
+        return exception_count;
     }
 
     #! Opens a location without a prepared opener, applying the creator's URL parse mode as a floor

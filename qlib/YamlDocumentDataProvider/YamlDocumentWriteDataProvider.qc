@@ -168,17 +168,12 @@ public class YamlDocumentWriteDataProvider inherits DataProvider::AbstractDataPr
     }
 
     private:internal {
-        #! The URL parse mode of the code that created or deserialized the provider
-        /** The location is read in at least this mode; it is not serialized, and a derived class cannot set it
-        */
-        transient UrlParseMode creator_url_mode = get_url_parse_mode();
-
         #! Manages the output destination
         /** When a provider is deserialized, @ref opts is restored before this member is initialized, so a deferred
-            helper is created with @ref creator_url_mode as its floor
+            helper is created capturing the deserializer's URL parse mode as its floor
         */
         transient WriteProviderOutput output = WriteProviderOutput::forDeferred(boolean(opts.path.val()),
-            opts.stream, creator_url_mode);
+            opts.stream);
     }
 
     #! Creates the provider from typed options

@@ -173,24 +173,21 @@ public class JsonFileWriteDataProvider inherits DataProvider::AbstractDataProvid
     }
 
     private:internal {
-        #! The URL parse mode of the code that created or deserialized the provider
-        /** The location is read in at least this mode; it is not serialized, and a derived class cannot set it
-        */
-        transient UrlParseMode creator_url_mode = get_url_parse_mode();
-
         #! Manages the output destination and exception-unwinding baseline
         /** When a provider is deserialized, @ref path and @ref output_stream are restored before this member is
-            initialized, so a deferred helper is created with @ref creator_url_mode as its floor and captures the
-            exception baseline at deserialization time
+            initialized, so a deferred helper is created capturing the deserializer's URL parse mode as its floor and
+            the exception baseline at deserialization time
         */
-        transient WriteProviderOutput output = WriteProviderOutput::forDeferred(exists path, output_stream,
-            creator_url_mode);
+        transient WriteProviderOutput output = WriteProviderOutput::forDeferred(exists path, output_stream);
 
         #! The number of records that the destructor does not report
         /** They are in data that were generated for a call, were given up, or belong to another object: when a provider
             is deserialized, @ref records is restored before this is initialized
         */
         transient int known_records = records.size();
+
+        #! Cached active-exception baseline to avoid a method call into @ref output on every record
+        transient int exception_count = active_exception_count();
     }
 
     #! Creates the provider from constructor options
@@ -221,6 +218,7 @@ public class JsonFileWriteDataProvider inherits DataProvider::AbstractDataProvid
     copy(JsonFileWriteDataProvider old) {
         known_records = records.size();
         output = output.copy();
+        exception_count = active_exception_count();
     }
 
     #! Destroys the provider; nothing is written
@@ -264,7 +262,9 @@ public class JsonFileWriteDataProvider inherits DataProvider::AbstractDataProvid
         @return the data written to the data provider
     */
     private *hash<auto> createRecordImpl(hash<auto> rec, *hash<auto> create_options) {
-        output.updateExceptionCount();
+        if (exception_count) {
+            exception_count = output.updateExceptionCount();
+        }
         if (keep_limited) {
             keepValue("json-file-write", rec);
             on_error cancelKeptRecord();
@@ -297,7 +297,9 @@ public class JsonFileWriteDataProvider inherits DataProvider::AbstractDataProvid
         The records stay in memory until the provider ends.
     */
     commit() {
-        output.updateExceptionCount();
+        if (exception_count) {
+            exception_count = output.updateExceptionCount();
+        }
         binary json_data = getJsonData();
         if (exists path) {
             output.writeData(json_data, path, sub () { committed = True; });

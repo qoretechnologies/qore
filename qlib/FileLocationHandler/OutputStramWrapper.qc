@@ -1138,7 +1138,14 @@ public class ProviderOutputStream inherits Qore::OutputStream {
         completed; the call has no effect
     */
     close() {
-        lock();
+        try {
+            lock();
+        } catch (hash<ExceptionInfo> ex) {
+            if (ex.err == "THREAD-CANCELLED" || ex.err == "PROGRAM-INTERRUPTED") {
+                cancel(ex);
+            }
+            rethrow;
+        }
         on_exit lck.unlock();
         closeIntern();
     }
@@ -1200,25 +1207,36 @@ public class ProviderOutputStream inherits Qore::OutputStream {
     }
 
     #! Cancels an open destination whose output is not complete
-    /** Has no effect if the destination is not open, was already completed, or was already cancelled.  If \a ex is a
-        \c BROKEN-PIPE-ERROR on a background transfer, calls @ref OutputStreamWrapper::waitForIo() "waitForIo()" after
-        cancelling so the transfer error is raised instead.
+    /** Has no effect if the destination is not open, was already completed, or was already cancelled.  Runs the
+        cancellation under @ref Qore::Thread::defer_thread_cancel() "defer_thread_cancel()" so a cancelled thread still
+        cleans up an incomplete output.  If \a ex is a \c BROKEN-PIPE-ERROR on a background transfer, calls
+        @ref OutputStreamWrapper::waitForIo() "waitForIo()" after cancelling so the transfer error is raised instead
+        and recorded on this stream.
 
         @param ex the error that caused the cancellation, if any
 
         @since %FileLocationHandler 3.28
     */
     cancel(*hash<ExceptionInfo> ex) {
-        lock();
-        on_exit lck.unlock();
-        if (closed || !opened) {
-            return;
-        }
-        closed = True;
-        giveUp(ex ?? error ?? ProviderOutputStream::getInterruptedError());
-        if (ex.err == "BROKEN-PIPE-ERROR" && output instanceof OutputStreamWrapper) {
+        bool broken_pipe = False;
+        *OutputStreamWrapper wrapper;
+        defer_thread_cancel(sub () {
+            lock();
+            on_exit lck.unlock();
+            if (closed || !opened) {
+                return;
+            }
+            closed = True;
+            hash<ExceptionInfo> reason = ex ?? error ?? ProviderOutputStream::getInterruptedError();
+            giveUp(reason);
+            if (reason.err == "BROKEN-PIPE-ERROR" && output instanceof OutputStreamWrapper) {
+                broken_pipe = True;
+                wrapper = cast<OutputStreamWrapper>(output);
+            }
+        });
+        if (broken_pipe && wrapper) {
             on_error error = $1;
-            cast<OutputStreamWrapper>(output).waitForIo();
+            wrapper.waitForIo();
         }
     }
 
@@ -1233,7 +1251,14 @@ public class ProviderOutputStream inherits Qore::OutputStream {
         completed; the call has no effect
     */
     finish(bool more = False) {
-        lock();
+        try {
+            lock();
+        } catch (hash<ExceptionInfo> ex) {
+            if (ex.err == "THREAD-CANCELLED" || ex.err == "PROGRAM-INTERRUPTED") {
+                cancel(ex);
+            }
+            rethrow;
+        }
         on_exit lck.unlock();
         if (!error) {
             if (closed) {
@@ -1265,6 +1290,7 @@ public class ProviderOutputStream inherits Qore::OutputStream {
                 os.cancel();
             }
             on_error {
+                closed = True;
                 os.cancel($1);
             }
             os.close();
@@ -1290,6 +1316,7 @@ public class ProviderOutputStream inherits Qore::OutputStream {
         try {
             os.write(data);
         } catch (hash<ExceptionInfo> ex) {
+            ok = True;
             os.cancel(ex);
             if (ex.err == "BROKEN-PIPE-ERROR") {
                 # raises the error of the transfer, which may not have been known yet
