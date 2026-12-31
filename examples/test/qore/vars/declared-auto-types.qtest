@@ -39,6 +39,8 @@
       element type, with and without a value, the same output in every mode
     - \c arguments.q: arguments whose element type a loop changes, which a parameter with an element type refuses, the
       same output in every mode
+    - \c map-typed-code.q: the map operators over a list with an element type, whose expression calls a typed code
+      reference that gives a value of another type, the same output in every mode
 
     The programs are in \c declared-auto-types/.
 */
@@ -59,11 +61,12 @@ class DeclaredAutoTypesTest inherits QUnit::Test {
             "operators-hash": ("operators-hash.expected", "operators-hash.expected"),
             "containers": ("containers.expected", "containers.expected"),
             "arguments": ("arguments.expected", "arguments.expected"),
+            "map-typed-code": ("map-typed-code.expected", "map-typed-code.expected"),
         };
 
         #! the programs that are also compiled with qcc
         const CompiledPrograms = ("rows", "variant-kept", "literal", "references", "operators", "operators-hash",
-            "containers", "arguments");
+            "containers", "arguments", "map-typed-code");
     }
 
     constructor() : QUnit::Test("DeclaredAutoTypesTest", "1.0", \ARGV) {
