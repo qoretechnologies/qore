@@ -5,6 +5,8 @@
 %prepend-module-path "${SCRIPT_DIR}/../../../../qlib"
 
 %requires QUnit
+# without the credentials of external services: no test here calls one
+%requires ../../LiveProviderTest.qm
 %requires json
 %requires DataProvider
 %requires HttpServer
