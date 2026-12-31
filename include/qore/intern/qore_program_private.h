@@ -2472,6 +2472,13 @@ public:
     */
     std::atomic<QoreThreadEntryHandlers*> thread_entry_handlers{nullptr};
 
+    //! true while thread entry handlers are set or if the Program had them when it was deleted (qore#9709)
+    /** Cleared only when handlers are explicitly cleared with setThreadEntryHandler(NOTHING, NOTHING) while the
+        Program is alive; kept across destruction so a call reference created by a Program that had handlers still
+        takes the gated creator-entry path and fails with PROGRAM-ERROR after deletion.
+    */
+    std::atomic<bool> had_thread_entry_handlers{false};
+
     //! the Program object that reports thr_init and the thread entry and exit handlers to the garbage collector
     /** Held with a weak reference and changed only under tlock; nullptr for a Program without a Program object, and
         once the object has been destroyed or has given up the Program.  See design/dgc.md Pattern B and
@@ -8286,10 +8293,11 @@ public:
     DLLLOCAL bool setThreadInit(const ResolvedCallReferenceNode* n_thr_init, ExceptionSink* xsink);
 
     //! sets, replaces or clears (both arguments null) the thread entry and exit handlers
-    /** @return true if the Program had handlers before
+    /** @param for_delete true when called during Program destruction (preserves had_thread_entry_handlers; qore#9709)
+        @return true if the Program had handlers before
     */
     DLLLOCAL bool setThreadEntryHandler(const ResolvedCallReferenceNode* on_enter,
-            const ResolvedCallReferenceNode* on_exit, ExceptionSink* xsink);
+            const ResolvedCallReferenceNode* on_exit, ExceptionSink* xsink, bool for_delete = false);
 
     //! sets the Program object that reports the Program's user code to the garbage collector
     /** Called once the object holds the Program as its private data.  See scan_holder.
@@ -8323,6 +8331,11 @@ public:
     //! returns true if the Program has thread entry and exit handlers
     DLLLOCAL bool hasThreadEntryHandlers() const {
         return thread_entry_handlers.load(std::memory_order_relaxed);
+    }
+
+    //! returns true if the Program has thread entry handlers or had them when it was deleted (qore#9709)
+    DLLLOCAL bool hasOrHadThreadEntryHandlers() const {
+        return had_thread_entry_handlers.load(std::memory_order_relaxed);
     }
 
     //! returns a reference to the thread entry and exit handlers, or nullptr if there are none
@@ -9134,6 +9147,10 @@ public:
 
     DLLLOCAL static bool hasThreadEntryHandlers(const QoreProgram& pgm) {
         return pgm.priv->hasThreadEntryHandlers();
+    }
+
+    DLLLOCAL static bool hasOrHadThreadEntryHandlers(const QoreProgram& pgm) {
+        return pgm.priv->hasOrHadThreadEntryHandlers();
     }
 
     DLLLOCAL static QoreThreadEntryHandlers* refThreadEntryHandlers(const QoreProgram& pgm) {

@@ -1,0 +1,5 @@
+%modern
+
+string sub format_parts(string left, int value, string right) {
+    return left + ":" + string(value) + "ž" + right;
+}

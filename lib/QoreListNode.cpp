@@ -89,6 +89,42 @@ void QoreListNodeEvalOptionalRefHolder::releaseTmpSourceValues(const QoreListNod
     }
 }
 
+void QoreListNodeEvalOptionalRefHolder::takeOffered() {
+    qore_list_private* l = qore_list_private::get(*val);
+    if (l->args_offered && val->is_unique()) {
+        // the offer is for one call
+        l->args_offered = false;
+        tmp_source = true;
+    }
+}
+
+QoreCallArgsOffer::QoreCallArgsOffer(QoreListNodeEvalOptionalRefHolder& args)
+        : list(args.needsDeref() && args.canEdit() ? *args : nullptr) {
+    if (list) {
+        qore_list_private::get(*list)->args_offered = true;
+    }
+}
+
+QoreCallArgsOffer::QoreCallArgsOffer(QoreListNode* args) : list(args && args->is_unique() ? args : nullptr) {
+    if (list) {
+        qore_list_private::get(*list)->args_offered = true;
+    }
+}
+
+void QoreCallArgsOffer::withdraw(const QoreListNode* args) {
+    // only the calling thread holds a list that is offered
+    if (args && qore_list_private::get(*args)->args_offered) {
+        qore_list_private::get(*const_cast<QoreListNode*>(args))->args_offered = false;
+    }
+}
+
+QoreCallArgsOffer::~QoreCallArgsOffer() {
+    // the offer is withdrawn if no call took it; a list that a call took can belong to other code by now
+    if (list && qore_list_private::get(*list)->args_offered) {
+        qore_list_private::get(*list)->args_offered = false;
+    }
+}
+
 void QoreListNodeEvalOptionalRefHolder::evalIntern(QoreListNode* exp) {
     assert(!exp || exp->reference_count() == 1);
     tmp_source = false;

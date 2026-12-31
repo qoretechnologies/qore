@@ -1,0 +1,45 @@
+%modern
+%ifdef QoreDebug
+sub fail(int n) {
+    # Arm the failure after creating the original exception, just before the catch builds its hash.
+    on_exit dbg_fail_allocation(n, 1);
+    throw "FIRST", "first";
+}
+sub inner(int n) {
+    on_exit printf("exit ");
+    on_error printf("error ");
+    try {
+        fail(n);
+    } catch (hash<ExceptionInfo> ex) {
+        dbg_fail_allocation(0, 1);
+        printf("entered %s ", ex.err);
+    }
+}
+sub outer(int n) {
+    try {
+        inner(n);
+    } catch (hash<ExceptionInfo> ex) {
+        dbg_fail_allocation(0, 1);
+        printf("caught %s %y ", ex.err, ex.next);
+    }
+    printf("done\n");
+}
+outer(0);
+outer(1);
+outer(0);
+
+# The caller's active catch must still own its original exception after the nested failure.
+sub nested() {
+    try {
+        throw "ENCLOSING", "outer";
+    } catch (hash<ExceptionInfo> ex) {
+        outer(1);
+        rethrow;
+    }
+}
+try {
+    nested();
+} catch (hash<ExceptionInfo> ex) {
+    printf("rethrow %s %y\n", ex.err, ex.next);
+}
+%endif

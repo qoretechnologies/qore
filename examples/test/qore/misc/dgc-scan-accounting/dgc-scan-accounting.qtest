@@ -76,6 +76,7 @@ class DgcScanAccountingTest inherits QUnit::Test {
         addTestCase("accounting is written to one file per process", \filePerProcess());
         addTestCase("no accounting when not enabled", \disabled());
         addTestCase("roots beyond the table's rows are counted together", \overflow());
+        addTestCase("captured variables are counted under one name", \captured());
         addTestCase("a scan waiting for another thread is reported", \scanWait());
         addTestCase("the unsealed nodes do not depend on the current regions", \regions());
         set_return_value(main());
@@ -129,6 +130,24 @@ class DgcScanAccountingTest inherits QUnit::Test {
         assertEq(1024, rows.total, "the table's rows, including the one for all other roots");
         assertEq(1100, rows.named_scans + rows.other_scans, "every scan counted");
         assertEq(1100 - 1023, rows.other_scans, "the roots without a row of their own");
+    }
+
+    #! scans that start at captured variables are reported under one fixed name, never under the variable's name
+    captured() {
+        TmpDir tmp("qore-scan-accounting-");
+        string base = tmp.path + DirSep + "stats";
+        hash<auto> rv = runWorker(base, "captured");
+        hash<string, int> rows = rv.accounting.AcctCaptured;
+        assertEq(1, rows.fixed, "one row for all captured variables");
+        assertEq(0, rows.own, "no row with the variable's name");
+        assertGt(0, rows.started, "scans started at the variable");
+
+        # the table written at exit has the same name, in one column
+        list<string> lines = File::readTextFile(sprintf("%s.%d", base, rv.pid)).split("\n");
+        list<string> found = select lines, $1 =~ /^<closure-variable> /;
+        assertEq(1, found.size(), "one row in the file");
+        assertEq(11, (select found[0].split(" "), $1.val()).size(), "the columns of the row");
+        assertEq((), (select lines, $1 =~ /acct_captured/), "the file does not name the variable");
     }
 
     #! a scan does not enter a current closed region, which changes the nodes it enters but not its unsealed nodes

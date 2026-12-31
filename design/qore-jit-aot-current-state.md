@@ -492,7 +492,22 @@ stage composes must be one that the first one lowered without binding.  That sta
 function runs without a context of its own (`BatchCalleeInfo::context_independent_fast_entry`): each of its calls must
 then be proven, as no check at run time can take the binding path in such a function.
 
-An argument that is not proven takes the fast entry all the same if its value has the type of the parameter:
+A list or hash literal with elements that are evaluated is not proven either: its value is always a list or a hash, but
+the type of the value follows from the elements when the literal is evaluated (a literal of the parse-time type
+`list<auto>` gives a `list<int>` if both elements are ints).  The three rules above for containers (unused, plain,
+insensitive read) take any container of the parameter's kind, so they admit such a literal all the same
+(`qore_ir_fast_entry_arg_is_container_literal()`), if the callee writes no parameter that could take a temporary over
+(`qore_ir_fast_entry_refuses_given_args()`).  The parse-time type of the literal is never compared with that of the
+parameter, so the call of a function that copies, returns or passes on a `list<auto>` or `hash<auto>` parameter is bound
+as well.  The value of such a literal is never NOTHING, so the call needs no check for it
+(`QoreIRToLLVM::fastEntryArgumentKnownNotNothing()`): the value facts of a list literal say so, and a hash literal is
+known by the instruction that makes it.
+
+Known limit: the guard for an optional int, float or bool parameter and the guarded calls of a call reference ask for a
+proven argument themselves: such a call with a list or hash literal is bound, which is correct but not faster (a literal
+beside an optional int argument, for example).
+
+An argument that is not proven also takes the fast entry if its value has the type of the parameter:
 
 - a value that the code holds as a native int, float or bool has that type, whatever its expression
   (`QoreIRToLLVM::getLoweredNativeOperandFacts()`); it needs no check

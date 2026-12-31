@@ -1711,7 +1711,8 @@ which objects, how much of the graph they walk and whom they wait for.
 
 **Scan accounting** (`QORE_SCAN_STATS=<path>`, read once at startup, so it is enabled for the whole process or not
 at all; when off, a scan costs one branch on a constant and a node one more). Each scan is accounted by the name of
-its root — an object's class name or a closure-bound variable's name — in a fixed table of 1,024 rows claimed
+its root — an object's class name, or `<closure-variable>` for all closure-bound variables, as the collector does
+not keep the names of variables — in a fixed table of 1,024 rows claimed
 without a lock (the last row, `<other>`, collects every root that does not fit). A scan accumulates its counts
 locally and adds them with relaxed atomic operations when it ends, so accounting adds no lock and no shared write
 per node. The columns: scans that ran; scans deferred because the root had real references; scans skipped because

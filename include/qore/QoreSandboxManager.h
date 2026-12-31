@@ -2044,7 +2044,8 @@ DLLEXPORT QoreProgram* qore_get_caller_program();
       This also holds for a call reference or closure that the Program's own code creates while sandboxed code called
       it, which records that sandbox; Program::callFunction() of the same user function by the sandboxed code still
       reports the Program, as the builtin calls of that function are the Program's code.  The call of a reference to a
-      builtin method or static method is judged as a whole, as the builtin's frame records the calling code's Program.
+      builtin method or static method runs in the Program that created the reference if that Program is sandboxed, and
+      is its code; otherwise it is judged as a whole, as the builtin's frame records the calling code's Program.
       A builtin call in an argument expression of a call of a closure or of a reference to user code (a function or
       method with no builtin variant) is the calling code's own call (the Program that that code runs in) in every
       execution mode, as the calling code evaluates the arguments before the call, also when the call enters the

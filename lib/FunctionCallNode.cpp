@@ -658,14 +658,17 @@ __attribute__((noinline, cold)) QoreValue AbstractMethodCallNode::execNamed(Lexi
                         static_cast<const ResolvedCallReferenceNode*>(code->getInternalNode());
                     if (tmp_args) {
                         ReferenceHolder<QoreListNode> args_copy(xsink);
-                        return qore_call_ref_invoke_named(ref, getEvalTmpArgs(args_copy), *runtime_arg_names,
-                            policy, xsink);
+                        QoreListNode* call_args = getEvalTmpArgs(args_copy);
+                        // the code takes the values over, as a method that is called with them does
+                        QoreCallArgsOffer offer(call_args);
+                        return qore_call_ref_invoke_named(ref, call_args, *runtime_arg_names, policy, xsink);
                     }
                     // the object is checked again after the arguments (issue #6056)
                     QoreListNodeEvalOptionalRefHolder call_args(xsink);
                     if (evalArgsCheckObject(o, c_str, ctx, call_args, xsink)) {
                         return QoreValue();
                     }
+                    QoreCallArgsOffer offer(call_args);
                     return qore_call_ref_invoke_named(ref, *call_args, *runtime_arg_names, policy, xsink);
                 }
             }

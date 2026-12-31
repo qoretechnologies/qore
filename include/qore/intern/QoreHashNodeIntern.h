@@ -733,6 +733,8 @@ public:
     bool refuse_saves = false;
     //! true while the hash keeps the declarations that the common type of its values names (see pinCommonType())
     bool common_type_pinned = false;
+    //! true if nothing is left to be done to keep the current common type (see keepCommonType())
+    bool common_type_kept = false;
     //! the estimated memory of the members (see sbMemberSize()); always kept, so that it is right when charged
     size_t sb_bytes = 0;
     //! the sandbox memory charge of the members (see design/sandbox-resource-limits.md); synced with sb_bytes
@@ -796,13 +798,58 @@ public:
 
     //! Keeps the declarations that \a ti names instead of the ones kept before, until unpinCommonType() is called or
     //! the hash is freed, in this thread
-    /** For the result of a hash map operator in compiled code, whose state between two elements is the common type of
+    /** For the result of a hash map operator or a hash literal, whose state between two values is the common type of
         the values so far: a value that replaces the value of a key can release the last value of that type (see
-        QoreTypeDeclPin, which the AST interpreter keeps in its own frame).  The result is not visible to other code
+        QoreTypeDeclPin).  The result is not visible to other code
         while it is built, and it is released on every path that leaves the operator before its end.  Nothing is
         allocated for a type that names no user declaration.
+
+        A type that was read from a hash, a list or an object needs this only when the value leaves the hash, as the
+        value itself keeps its type (see startCommonType() and keepCommonType()).
     */
     DLLLOCAL void pinCommonType(const QoreTypeInfo* ti);
+
+    //! Starts the common type of the values with \a ti, the type of the first value \a v, which the hash has stored
+    /** Nothing is allocated for a hash, a list or an object: keepCommonType() is called before such a value is
+        replaced.  A weak reference and an enum value do not own the declaration that their type names.
+    */
+    DLLLOCAL void startCommonType(const QoreValue& v, const QoreTypeInfo* ti) {
+        common_type_kept = false;
+        if (!v.isEnum()) {
+            constexpr uint64_t Keepers = (1ULL << NT_NOTHING) | (1ULL << NT_NULL) | (1ULL << NT_INT)
+                | (1ULL << NT_FLOAT) | (1ULL << NT_BOOLEAN) | (1ULL << NT_STRING) | (1ULL << NT_NUMBER)
+                | (1ULL << NT_DATE) | (1ULL << NT_BINARY) | (1ULL << NT_HASH) | (1ULL << NT_LIST)
+                | (1ULL << NT_OBJECT);
+            qore_type_t t = v.getType();
+            if (t >= 0 && t < 64 && ((Keepers >> t) & 1)) {
+                return;
+            }
+        }
+        pinCommonType(ti);
+    }
+
+    //! Keeps the common type \a ti of the values before a value of the hash is released
+    /** @param ti the common type of the values so far, or nullptr if there is none
+    */
+    DLLLOCAL void keepCommonType(const QoreTypeInfo* ti) {
+        if (ti && !common_type_kept) {
+            pinCommonType(ti);
+        }
+    }
+
+    //! QoreTypeInfo::matchCommonType() for a value after the first one; keeps the common type if it changes, as it is
+    //! then no longer the type of a value, and releases what is kept if there is no common type anymore
+    DLLLOCAL bool matchCommonType(const QoreTypeInfo*& ctype, const QoreTypeInfo* vtype) {
+        const QoreTypeInfo* old = ctype;
+        if (!QoreTypeInfo::matchCommonType(ctype, vtype)) {
+            unpinCommonType();
+            return false;
+        }
+        if (ctype != old) {
+            pinCommonType(ctype);
+        }
+        return true;
+    }
 
     //! Releases what pinCommonType() keeps, if anything
     DLLLOCAL void unpinCommonType() {
@@ -1295,35 +1342,30 @@ public:
     DLLLOCAL static int setKeyValueCanonicalBorrowed(QoreHashNode& hash, const char* key, const QoreValue& value,
         ExceptionSink* xsink, QoreValue* res = nullptr);
 
-    //! assigns a key as setKeyValueCanonical() does; \a res takes a reference to the value stored after a successful
-    //! assignment, which the value type of the hash can convert (the value of an assignment, qore#7589)
-    DLLLOCAL static int setKeyValueCanonical(QoreHashNode& hash, const char* key, QoreValue value,
-        ExceptionSink* xsink, QoreValue& res);
-
     DLLLOCAL static int setKeyValueLexical(QoreHashNode& hash, const char* key, QoreValue value,
         ExceptionSink* xsink, LexicalSemanticPolicy policy);
 
-    //! assigns a key of the result of a hash map operator; \a stored_type is the type of the value stored after a
-    //! successful assignment, which the value type of the hash can convert
+    //! assigns a key as setKeyValueCanonicalBorrowed() does and gives the value stored, which the hash holds, and which
+    //! its value type can convert; for the result of a hash map operator in compiled code
+    /** @param common_type the common type of the values of the hash so far, or nullptr if there is none; it is kept
+        (see keepCommonType()) before a value of the key is released
+        @param stored the value stored after a successful assignment, without a reference
+
+        @return 0 for OK, -1 if the value was not stored
+    */
+    DLLLOCAL static int setKeyValueKeepType(QoreHashNode& hash, const char* key, const QoreValue& value,
+        const QoreTypeInfo* common_type, QoreValue& stored, ExceptionSink* xsink);
+
+    //! assigns a key of the result of a hash map operator of the AST interpreter as setKeyValueKeepType() does; takes
+    //! the reference of \a value
     template <bool Lexical>
     DLLLOCAL static int setMappedKeyValue(QoreHashNode& hash, const char* key, QoreValue value,
-            const QoreTypeInfo*& stored_type, ExceptionSink* xsink, LexicalSemanticPolicy policy) {
-        if constexpr (Lexical) {
-            if (setKeyValueLexical(hash, key, value, xsink, policy)) {
-                return -1;
-            }
-            stored_type = get(hash)->getKeyValueIntern(key).getTypeInfo();
-        } else {
-            QoreValue stored;
-            if (setKeyValueCanonical(hash, key, value, xsink, stored)) {
-                return -1;
-            }
-            stored_type = stored.getTypeInfo();
-            // the hash holds the value
-            stored.discard(xsink);
-        }
-        return 0;
-    }
+        const QoreTypeInfo* common_type, QoreValue& stored, ExceptionSink* xsink, LexicalSemanticPolicy policy);
+
+    //! assigns a key of a hash literal as setMappedKeyValue() does; the value stored is not needed there
+    template <bool Lexical>
+    DLLLOCAL static int setLiteralKeyValue(QoreHashNode& hash, const char* key, QoreValue value,
+        const QoreTypeInfo* common_type, ExceptionSink* xsink, LexicalSemanticPolicy policy);
 
     // to be called when a lock is held to avoid dereferencing in the lock
     DLLLOCAL void merge(const qore_hash_private& h, SafeDerefHelper& sdh, ExceptionSink* xsink);

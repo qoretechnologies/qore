@@ -91,8 +91,4 @@ private:
     const QoreTypeInfo* pinned = nullptr;
 };
 
-//! QoreTypeInfo::matchCommonType() that keeps the declarations that the common type names when it changes
-DLLLOCAL bool qore_match_common_type_pinned(const QoreTypeInfo*& ctype, const QoreTypeInfo* ntype,
-        QoreTypeDeclPin& pin);
-
 #endif

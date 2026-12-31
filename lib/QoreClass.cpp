@@ -14868,7 +14868,7 @@ QoreValue qore_class_private::evalMethodGivenArgs(QoreObject* self, const char* 
         if (w) {
             return qore_method_private::evalGivenArgs(*w, xsink, rc, self, args, class_ctx, pgm_ctx);
         }
-        return evalMissingMethod(self, nme, args, class_ctx, rc, xsink, !pgm_ctx);
+        return evalMissingMethod(self, nme, args, class_ctx, rc, xsink, true);
     }
     // anything else is called as evalMethod() calls it
     return evalMethodFallback(self, nme, args, class_ctx, rc, xsink, pgm_ctx, fallback_ctx);
@@ -14989,13 +14989,20 @@ static QORE_INTERN_NOINLINE QoreValue qore_eval_missing_method(const qore_class_
                     // the parameters of a closure or of a reference to user code take the values of the call's own
                     // list over, so that a write to a parameter releases its argument (issue #5882); a closure runs
                     // Qore code, which takes no policy, but it takes the step of a call of a sandbox capability
-                    // (qore#9731)
-                    if (call_args.needsDeref()
+                    // (qore#9731); the list can also be one that the holder took over from the code that evaluated it
+                    // (QoreCallArgsOffer)
+                    if (*call_args && call_args.canEdit()
                             && (!Lexical || (ref->getType() == NT_RUNTIME_CLOSURE && !policy.hasCallStep()))) {
                         return qore_invoke_call_ref_given_args(ref, *call_args, xsink);
                     }
-                    if constexpr (Lexical) return qore_resolved_call_reference_node_ops(ref).invokeLexical(*call_args, xsink, policy);
-                    else return ref->invoke(*call_args, xsink);
+                    if constexpr (Lexical) {
+                        // the values are offered again, as the holder took the offer; not for a step of a call of a
+                        // sandbox capability, as each step reads them
+                        QoreCallArgsOffer offer(!policy.hasCallStep() && call_args.canEdit() ? *call_args : nullptr);
+                        return qore_resolved_call_reference_node_ops(ref).invokeLexical(*call_args, xsink, policy);
+                    } else {
+                        return ref->invoke(*call_args, xsink);
+                    }
                 }
             }
         }
@@ -20287,8 +20294,18 @@ bool UserCopyVariant::evalCopyImpl(const QoreClass& thisclass, QoreObject* self,
     // there can only be max 1 param
     assert(signature.numParams() <= 1);
 
-    ReferenceHolder<QoreListNode> args(new QoreListNode(autoTypeInfo), xsink);
-    args->push(old->refSelf(), nullptr);
+    // A previous base copy can leave the next allocation to fail. Do not let a bad_alloc escape into
+    // native code or install a partial argument list. The raising push releases its reference on failure.
+    ReferenceHolder<QoreListNode> args(xsink);
+    try {
+        args = new QoreListNode(autoTypeInfo);
+        if (qore_list_private::pushCanonicalRaising(**args, old->refSelf(), xsink)) {
+            return;
+        }
+    } catch (const std::bad_alloc&) {
+        qore_raise_allocation_failure(xsink, "the argument of a copy method");
+        return;
+    }
     ceh.setArgs(args.release());
 
     UserVariantExecHelper uveh(this, &ceh, xsink);

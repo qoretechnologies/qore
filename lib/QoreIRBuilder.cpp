@@ -1388,6 +1388,10 @@ QoreIRBackgroundInstruction* QoreIRBuilder::createBackground(QoreIRBackgroundKin
     return inst;
 }
 
+std::unique_ptr<LocalVar, QoreIROwnedLocalVarDeleter> qore_ir_make_local(const char* name, const QoreTypeInfo* ti) {
+    return std::unique_ptr<LocalVar, QoreIROwnedLocalVarDeleter>(new LocalVar(name, ti));
+}
+
 void QoreIROwnedLocalVarDeleter::operator()(LocalVar* lv) const {
     delete lv;
 }
