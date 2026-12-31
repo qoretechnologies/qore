@@ -94,6 +94,7 @@ int VRMutex::grabImpl(int mtid, VLock *nvl, ExceptionSink *xsink, int64 timeout_
             --waiting;
             // if rc is non-zero there was a timeout or deadlock
             if (rc) {
+                qore_smart_lock_ops(this).passSignalOn();
                 return -1;
             }
         }

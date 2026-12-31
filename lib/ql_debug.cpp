@@ -27932,6 +27932,43 @@ static void ut_future_get_blocking_timeout(UnitTestCounters& c) {
     UT_ASSERT(c, !xsink, "cleanup succeeds");
 }
 
+#ifdef DEBUG
+//! The deletion of a Future object rejects only a state that has no result, and ends also a get() that comes later
+static void ut_future_deleted(UnitTestCounters& c) {
+    {
+        // a thread that waits was woken for the value, and has not run since
+        ExceptionSink xsink;
+        SimpleRefHolder<qore_future_private> f(new qore_future_private);
+        f->dbgCountWaiter(1);
+        f->set(QoreValue((int64)42), &xsink);
+        f->futureDestroyed(&xsink);
+        f->dbgCountWaiter(-1);
+        UT_ASSERT(c, !xsink, "the deletion of a Future with a result raises no exception for a thread that has it");
+        QoreValue v = f->get(60000, &xsink);
+        UT_ASSERT(c, !xsink, "the thread gets the result, and no exception");
+        UT_ASSERT_EQ(c, (int64)42, v.getAsBigInt(), "the result that was set before the deletion");
+        xsink.clear();
+    }
+    {
+        // a thread has called get(), and is not counted yet
+        ExceptionSink xsink;
+        SimpleRefHolder<qore_future_private> f(new qore_future_private);
+        f->futureDestroyed(&xsink);
+        UT_ASSERT(c, !xsink, "the deletion of a Future that no thread waits for raises no exception");
+        // the time only guards against a hang
+        QoreValue v = f->get(60000, &xsink);
+        UT_ASSERT(c, xsink.isException() && v.isNothing(), "a wait after the deletion ends with an exception");
+        QoreStringValueHelper err(xsink.getExceptionErr());
+        UT_ASSERT(c, err && !strcmp(err->c_str(), "FUTURE-ERROR"), "the exception is FUTURE-ERROR");
+        xsink.clear();
+        // the Promise can still be used
+        f->set(QoreValue((int64)1), &xsink);
+        UT_ASSERT(c, !xsink, "a value can still be set");
+        xsink.clear();
+    }
+}
+#endif
+
 static void ut_future_get_blocking_error(UnitTestCounters& c) {
     ExceptionSink xsink;
     ReferenceHolder<QorePromise> promise(new QorePromise(), &xsink);
@@ -52661,6 +52698,9 @@ static QoreValue f_run_unit_tests(const QoreListNode* params, RuntimeConfig& rc,
     ut_future_get_blocking_resolved(c);
     ut_future_get_blocking_timeout(c);
     ut_future_get_blocking_error(c);
+#ifdef DEBUG
+    ut_future_deleted(c);
+#endif
     ut_promise_action_execute_then_get(c);
     ut_promise_action_execute_error(c);
     ut_promise_notifier_action_lifetime(c);
@@ -57331,6 +57371,48 @@ static QoreValue f_dbg_cancel_in_cancellable_wait(const QoreListNode* params, Ru
     const QoreStringNode* reason = *reason_param;
     return q_cancel_in_cancellable_wait(static_cast<int>(get_param_value(params, 0).getAsBigInt()), reason->c_str(),
         get_param_value(params, 2).getAsBigInt());
+}
+
+//! Debug-only: releases a lock that the thread holds and does the work of its destructor, in one step
+/** A thread that the release woke cannot run in between, which it does in this order only by chance otherwise; the
+    object is deleted by the caller afterwards
+*/
+static QoreValue f_dbg_release_and_destroy_lock(const QoreListNode* params, RuntimeConfig& rc, ExceptionSink* xsink) {
+    const QoreObject* obj = get_param_value(params, 0).get<const QoreObject>();
+    // a Gate has its private data under its own class only
+    ReferenceHolder<AbstractSmartLock> asl(static_cast<AbstractSmartLock*>(obj->getReferencedPrivateData(
+        obj->getClass(CID_GATE) ? CID_GATE : CID_ABSTRACTSMARTLOCK, xsink)), xsink);
+    if (!*xsink) {
+        qore_smart_lock_ops(*asl).dbgReleaseAndDestroy(xsink);
+    }
+    return QoreValue();
+}
+
+//! the threads of dbg_cancel_first_woken(), or -1; the first one whose wait ends takes both
+static std::atomic<int> dbg_woken_tid[2] = {-1, -1};
+
+static void dbg_cancel_woken_hook() {
+    int tid = q_gettid();
+    if (dbg_woken_tid[0].load() != tid && dbg_woken_tid[1].load() != tid) {
+        return;
+    }
+    // called with the mutex of the wait held, which the other thread needs to get here
+    dbg_woken_tid[0] = -1;
+    dbg_woken_tid[1] = -1;
+    qore_cond_wait_woken_hook = nullptr;
+    qore_cancel_thread(tid, "woken wait test");
+}
+
+//! Debug-only: the first of two threads that wait with the same lock is cancelled when its wait has ended
+/** The request comes when the thread has been woken, and before it looks at the state that it waited for: this is the
+    order in which nobody else is woken for what the wake-up was about
+*/
+static QoreValue f_dbg_cancel_first_woken(const QoreListNode* params, RuntimeConfig& rc, ExceptionSink* xsink) {
+    for (int i = 0; i < 2; ++i) {
+        dbg_woken_tid[i] = static_cast<int>(get_param_value(params, i).getAsBigInt());
+    }
+    qore_cond_wait_woken_hook = dbg_cancel_woken_hook;
+    return QoreValue();
 }
 
 static QoreValue f_dbg_wait_for_cancellable_wait(const QoreListNode* params, RuntimeConfig& rc,
@@ -71810,6 +71892,10 @@ void init_debug_functions(QoreNamespace& qns) {
     qns.addBuiltinVariant("dbg_cancel_in_cancellable_wait", f_dbg_cancel_in_cancellable_wait, QCF_NO_FLAGS,
         QDOM_DEBUG_HOOK, boolTypeInfo, 3, bigIntTypeInfo, QORE_PARAM_NO_ARG, "tid", stringTypeInfo,
         QORE_PARAM_NO_ARG, "reason", bigIntTypeInfo, QORE_PARAM_NO_ARG, "timeout_ms");
+    qns.addBuiltinVariant("dbg_release_and_destroy_lock", f_dbg_release_and_destroy_lock, QCF_NO_FLAGS,
+        QDOM_DEBUG_HOOK, nothingTypeInfo, 1, objectTypeInfo, QORE_PARAM_NO_ARG, "lock");
+    qns.addBuiltinVariant("dbg_cancel_first_woken", f_dbg_cancel_first_woken, QCF_NO_FLAGS, QDOM_DEBUG_HOOK,
+        nothingTypeInfo, 2, bigIntTypeInfo, QORE_PARAM_NO_ARG, "tid1", bigIntTypeInfo, QORE_PARAM_NO_ARG, "tid2");
     qns.addBuiltinVariant("dbg_wait_for_cancellable_wait", f_dbg_wait_for_cancellable_wait, QCF_NO_FLAGS,
         QDOM_DEBUG_HOOK, boolTypeInfo, 2, bigIntTypeInfo, QORE_PARAM_NO_ARG, "tid", bigIntTypeInfo,
         QORE_PARAM_NO_ARG, "timeout_ms");

@@ -59,6 +59,10 @@ public:
             int rc = cond.waitWithInterrupt(&lock, cond_timeout, xsink);
             if (rc == QORE_COND_RESULT_INTERRUPTED) {
                 --waiting;
+                // the signal of a permit can have woken this thread: it is for the next one then
+                if (waiting && permits > 0) {
+                    cond.signal();
+                }
                 return -1;
             }
             if (deleted) {

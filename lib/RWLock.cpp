@@ -320,8 +320,10 @@ int RWLock::grabImpl(int mtid, VLock *nvl, ExceptionSink *xsink, int64 timeout_m
         else  // otherwise the read lock is grabbed, so send vmap (many threads own the lock)
             rc = nvl->waitOn((AbstractSmartLock *)this, vmap, xsink, wait_ms);
         --waiting;
-        if (rc)
+        if (rc) {
+            qore_smart_lock_ops(this).passSignalOn();
             return -1;
+        }
     }
     if (tid == Lock_Deleted) {
         xsink->raiseException("LOCK-ERROR", "The %s object has been deleted in another thread", getName());
@@ -360,9 +362,6 @@ void RWLock::destructorImpl(ExceptionSink *xsink) {
         for (; i != e; i++)
             i->first->broadcast();
     }
-
-    if (num_readers)
-        asl_cond.broadcast();
 
     num_readers = 0;
 
@@ -544,8 +543,10 @@ int qore_rwlock_intern_ops::grab_read_lock_internImpl(RWLock* b, int mtid, VLock
             int rc;
             rc = nvl->waitOn((AbstractSmartLock *)b, &b->read, b->vl, xsink, wait_ms);
             --b->readRequests;
-            if (rc)
+            if (rc) {
+                qore_smart_lock_ops(b).passSignalOn();
                 return -1;
+            }
         } while (b->tid >= 0);
 
         if (b->tid == b->Lock_Deleted) {

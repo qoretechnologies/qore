@@ -305,6 +305,12 @@ QoreValue qore_future_private::get(int64 timeout_ms, ExceptionSink* xsink) {
     AutoLocker al(&lock);
     ++waiting;
     while (state == PENDING) {
+        // the object was deleted before this thread was counted: nothing would wake it
+        if (future_destroyed) {
+            --waiting;
+            xsink->raiseException("FUTURE-ERROR", "Future has been deleted in another thread");
+            return QoreValue();
+        }
         int64 cond_timeout_ms;
         if (has_deadline) {
             int64 now_us = q_clock_getmicros_monotonic();

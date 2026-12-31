@@ -766,6 +766,8 @@ private:
             }
             handoff = handoffs_completed;
             storeUnbufferedLocked(val);
+            // from here on, also before this sender waits: a deletion in between reports it too
+            handoff_waiting = true;
             wnh.addAll(external_waiters);
         }
 
@@ -780,12 +782,7 @@ private:
             // and an exception means that it was not
             int rc = QORE_COND_RESULT_TIMEOUT;
             if (wait_ms) {
-                handoff_waiting = true;
                 rc = send_cond.waitWithInterrupt(&lck, wait_ms);
-                // after the handoff, the flag is that of the sender that has filled the slot again
-                if (handoffs_completed == handoff) {
-                    handoff_waiting = false;
-                }
             }
             if (handoffs_completed != handoff || deleted) {
                 // a cancellation of a thread whose value was taken is raised at its next cancellation point
@@ -800,6 +797,7 @@ private:
             assert(unbuffered_has_value);
             unbuffered_value = QoreValue();
             unbuffered_has_value = false;
+            handoff_waiting = false;
             // no other sender waits for a handoff now: all of them wait for the slot
             send_cond.signal();
             // nor a send case of channel_select(), which can hand its value to a receiver that waits: the wake-up of

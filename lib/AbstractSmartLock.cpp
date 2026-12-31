@@ -415,6 +415,12 @@ int qore_smart_lock_ops::getWaiting() const {
     return l->waiting;
 }
 
+void qore_smart_lock_ops::passSignalOn() {
+    if (l->tid == AbstractSmartLock::Lock_Unlocked) {
+        l->signalImpl();
+    }
+}
+
 int qore_smart_lock_ops::getConditionWaiting(QoreCondition* cond) const {
     qore_smart_lock_guard al(l);
     cond_map_t::const_iterator i = l->cmap.find(cond);
@@ -459,41 +465,55 @@ void AbstractSmartLock::release_intern() {
 void AbstractSmartLock::destructorImpl(ExceptionSink* xsink) {
 }
 
-void AbstractSmartLock::destructor(ExceptionSink* xsink) {
-    qore_smart_lock_guard al(this);
+void qore_smart_lock_ops::destroy(ExceptionSink* xsink) {
     // a second call finds nothing left to do
-    if (tid == Lock_Deleted) {
+    if (l->tid == AbstractSmartLock::Lock_Deleted) {
         return;
     }
-    destructorImpl(xsink);
-    if (tid >= 0) {
+    l->destructorImpl(xsink);
+    if (l->tid >= 0) {
         // in a child process created with fork(), a thread of the parent that held the lock then does not exist: no code
         // that needs the lock is cut short by its end, and nothing could release the lock before
-        bool vanished = vl->isVanished();
-        vl->pop(this);
+        bool vanished = l->vl->isVanished();
+        l->vl->pop(l);
 
         int mtid = q_gettid();
         if (vanished) {
             // no error
-        } else if (mtid == tid) {
-            xsink->raiseException("LOCK-ERROR", "TID %d deleted %s object while holding the lock", mtid, getName());
-            remove_thread_resource(this);
+        } else if (mtid == l->tid) {
+            xsink->raiseException("LOCK-ERROR", "TID %d deleted %s object while holding the lock", mtid, l->getName());
+            remove_thread_resource(l);
         } else {
 #ifdef DEBUG
-            qore_smart_lock_site_raise(this, xsink, mtid, tid);
+            qore_smart_lock_site_raise(l, xsink, mtid, l->tid);
 #else
             xsink->raiseException("LOCK-ERROR", "TID %d deleted %s object while TID %d was holding the lock", mtid,
-                getName(), tid);
+                l->getName(), l->tid);
 #endif
         }
-
-        signalAllImpl();
     }
-    tid = Lock_Deleted;
+    l->tid = AbstractSmartLock::Lock_Deleted;
+    // also if no thread holds the lock: a release wakes only one of the threads that wait, which may not have run yet
+    l->signalAllImpl();
 #ifdef DEBUG
-    qore_smart_lock_site_clear(this);
+    qore_smart_lock_site_clear(l);
 #endif
 }
+
+void AbstractSmartLock::destructor(ExceptionSink* xsink) {
+    qore_smart_lock_guard al(this);
+    qore_smart_lock_ops(this).destroy(xsink);
+}
+
+#ifdef DEBUG
+void qore_smart_lock_ops::dbgReleaseAndDestroy(ExceptionSink* xsink) {
+    qore_smart_lock_guard al(l);
+    if (!l->releaseImpl(xsink)) {
+        l->release_intern();
+        destroy(xsink);
+    }
+}
+#endif
 
 // grab return values:
 //    0   = grabbed the lock

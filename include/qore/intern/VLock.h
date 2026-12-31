@@ -245,10 +245,23 @@ public:
     //! Returns the number of threads of this process that wait on the condition with the lock; takes the internal mutex
     DLLLOCAL int getConditionWaiting(QoreCondition* cond) const;
 
+    //! The work of AbstractSmartLock::destructor(); a second call finds nothing left to do
+    DLLLOCAL void destroy(ExceptionSink* xsink);
+
 #ifdef DEBUG
+    //! Releases the lock that the current thread holds and does the work of its destructor in one hold of the internal
+    //! mutex, which this call takes: no thread that the release woke runs in between
+    DLLLOCAL void dbgReleaseAndDestroy(ExceptionSink* xsink);
+
     //! Makes the lock look as if the thread that holds the internal mutex were changing it; see QoreDbgHalfChanged
     DLLLOCAL void dbgHalfChange(QoreDbgHalfChanged& state) const;
 #endif
+
+    //! Wakes the next waiting thread if the lock is free; called in the lock by a thread that gives up its wait
+    /** The release of the lock can have woken this thread, whose wait then ended with an exception: no other thread
+        would be woken.  The thread must not be counted as waiting any more
+    */
+    DLLLOCAL void passSignalOn();
 
     //! Returns true if the holder has the TID of the current thread, but is a thread that does not exist here
     /** Only the signal thread has the same TID (0) in each process

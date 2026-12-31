@@ -275,7 +275,7 @@ public:
         }
     }
 
-    //! Called from Future destructor: wake waiting threads with error
+    //! Called from Future destructor: wake waiting threads with error; a later call of get() does not wait
     DLLLOCAL void futureDestroyed(ExceptionSink* xsink) {
         AutoLocker al(&lock);
         // a second call finds nothing left to do
@@ -283,7 +283,8 @@ public:
             return;
         }
         future_destroyed = true;
-        if (waiting > 0) {
+        // a thread that waits gets a result that is there already, also if it has not run since
+        if (waiting > 0 && state == PENDING) {
             xsink->raiseException("FUTURE-ERROR",
                 "Future deleted while %d thread%s blocked on it",
                 waiting, waiting == 1 ? " is" : "s are");
@@ -293,6 +294,14 @@ public:
             cond.broadcast();
         }
     }
+
+#ifdef DEBUG
+    //! Counts \a n waiting threads, as a thread that was woken and has not run yet still is; for tests
+    DLLLOCAL void dbgCountWaiter(int n) {
+        AutoLocker al(&lock);
+        waiting += n;
+    }
+#endif
 
     //! Mark that the future object has been retrieved
     DLLLOCAL bool markFutureRetrieved() {

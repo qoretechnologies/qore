@@ -33307,6 +33307,11 @@ static int qore_cond_wait_cancellable_intern(void* cond, QoreCondBroadcastFn bro
 #endif
     int rc = wait();
     thread_list.unregisterCondWait(tid, m);
+#ifdef DEBUG
+    if (void (*woken_hook)() = qore_cond_wait_woken_hook.load()) {
+        woken_hook();
+    }
+#endif
     // woken by a request, or a request made while waking up
     if (qore_check_cancel(xsink, operation)) {
         return QORE_COND_RESULT_INTERRUPTED;
@@ -33347,6 +33352,7 @@ int qore_cond_wait_cancellable(std::condition_variable& cond, std::unique_lock<s
 
 #ifdef DEBUG
 std::atomic<void (*)()> qore_cond_wait_window_hook{nullptr};
+std::atomic<void (*)()> qore_cond_wait_woken_hook{nullptr};
 std::atomic<void (*)()> qore_cond_wait_register_hook{nullptr};
 #endif
 

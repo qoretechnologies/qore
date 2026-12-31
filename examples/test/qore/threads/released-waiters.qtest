@@ -15,8 +15,10 @@
 #! A thread that waits on an object is woken when the object ends, also if its destructor is not run
 /** The probes (released-waiters/probes.q) delete an object of each class that threads wait on while a thread is blocked
     in a call: an object that was made, one whose constructor or copy() failed and that other code kept, and one whose
-    destructor could not be called.  The waiting call raises the same exception each time.  The program ends itself with
-    an error if a thread is not woken.
+    destructor could not be called.  The waiting call raises the same exception each time.  Then two threads wait for
+    one lock: both are woken if it is released and deleted before the first one has run, and the second one gets it if
+    the first one is cancelled when the release has woken it.  The program ends itself with an error if a thread is not
+    woken.
 */
 class ReleasedWaitersTest inherits QUnit::Test {
     public {
@@ -37,6 +39,16 @@ class ReleasedWaitersTest inherits QUnit::Test {
             ("Future", "FUTURE-ERROR", False, False),
             # the thread waits on the Future: the deletion of the Promise itself raises nothing
             ("Promise", "PROMISE-ERROR", True, False, False),
+        );
+
+        #! two threads that wait for the same object, and if it is a lock
+        const Pairs = (
+            ("Mutex", True),
+            ("Gate", True),
+            ("RWLock writers", True),
+            ("RWLock readers", True),
+            ("RWLock reader and writer", True),
+            ("Semaphore", False),
         );
     }
 
@@ -70,6 +82,12 @@ class ReleasedWaitersTest inherits QUnit::Test {
                 l += sprintf("%s, copy failed: %s / %s", name, err, err);
                 l += sprintf("%s, the original: %s / %s", name, err, err);
             }
+        }
+        foreach list<auto> c in (Pairs) {
+            if (c[1]) {
+                l += sprintf("%s, released and deleted: LOCK-ERROR,LOCK-ERROR", c[0]);
+            }
+            l += sprintf("%s, the woken thread cancelled: THREAD-CANCELLED,no exception", c[0]);
         }
         l += "AutoLock, destructor refused: DBG-DESTRUCTOR-REFUSED / free";
         return l;

@@ -7154,6 +7154,9 @@ DLLLOCAL void qore_stop_cond_waker();
 #ifdef DEBUG
 //! Test hook called by qore_cond_wait_cancellable() after its final check for a request and before it blocks
 DLLLOCAL extern std::atomic<void (*)()> qore_cond_wait_window_hook;
+//! called by a thread whose cancellable condition wait has ended, before it checks for a request again, with the mutex
+//! held
+DLLLOCAL extern std::atomic<void (*)()> qore_cond_wait_woken_hook;
 //! Test hook called by qore_cond_wait_cancellable() before it registers a wait that it can register for a wakeup
 DLLLOCAL extern std::atomic<void (*)()> qore_cond_wait_register_hook;
 #endif
