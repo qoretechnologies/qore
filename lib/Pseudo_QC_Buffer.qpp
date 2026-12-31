@@ -130,7 +130,7 @@ int <buffer>::size() [const;flags=CONSTANT] {
 
     @par Example:
     @code{.py}
-foreach int offset in (range(0, values.lsize() - 1)) {
+foreach int offset in (range(0, values.lsize())) {
     process_value(values[offset]);
 }
     @endcode
