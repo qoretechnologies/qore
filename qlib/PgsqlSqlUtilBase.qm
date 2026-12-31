@@ -11659,7 +11659,7 @@ public class PgsqlTable inherits SqlUtil::AbstractTable {
         # the index name, and below the option names, as an error writes them: a name that is not valid in its
         # encoding is described (qore#9006)
         string name = DataProvider::AbstractDataProvider::getErrorName(iname);
-        if (exists opt.method && (opt.method.typeCode() != NT_STRING
+        if (exists opt.method && (Qore::type(opt.method) != Type::String
                 || DataProvider::AbstractDataProvider::isEncodingInvalid(opt.method)
                 || !regex(opt.method, PgsqlIndexOptionNameRegex))) {
             throw "INDEX-OPTION-ERROR", sprintf("index %s: the access method %s is not a name", name,
@@ -11686,7 +11686,7 @@ public class PgsqlTable inherits SqlUtil::AbstractTable {
             }
         }
         foreach hash<auto> i in (opt.opclass.pairIterator()) {
-            if (i.value.typeCode() != NT_STRING || DataProvider::AbstractDataProvider::isEncodingInvalid(i.value)
+            if (Qore::type(i.value) != Type::String || DataProvider::AbstractDataProvider::isEncodingInvalid(i.value)
                     || !regex(i.value, PgsqlOpclassRegex)) {
                 throw "INDEX-OPTION-ERROR", sprintf("index %s: the operator class %s of %s is not an operator class "
                     "name", name, DataProvider::AbstractDataProvider::getErrorValue(i.value),
@@ -11700,7 +11700,7 @@ public class PgsqlTable inherits SqlUtil::AbstractTable {
         foreach auto col in (opt.include) {
             # a column name that is not valid in its encoding is not looked up, which raises for a UTF-16 string,
             # and is described without its bytes (qore#9006)
-            if (col.typeCode() != NT_STRING || DataProvider::AbstractDataProvider::isEncodingInvalid(col)
+            if (Qore::type(col) != Type::String || DataProvider::AbstractDataProvider::isEncodingInvalid(col)
                     || !columns.hasKey(col)) {
                 throw "INDEX-OPTION-ERROR", sprintf("Unknown INCLUDE column %s",
                     DataProvider::AbstractDataProvider::getErrorValue(col));

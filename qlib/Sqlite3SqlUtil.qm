@@ -2537,7 +2537,10 @@ string sql = pk.getTableConstraintSql();
             that give the same double (an infinity as a literal that SQLite reads as one, NaN, which SQLite stores as
             \c NULL, as \c null); any other value is written as @ref getSqlValue() writes it (issue #6634)
         */
-        static *string getInValue(auto v) {
+        static *string getInValue(auto value) {
+            # the value is read once
+            auto v;
+            v = value;
             # an object has no literal, also if its class has a typeCode() method of its own
             switch (Qore::type(v) == Type::Object ? NT_OBJECT : v.typeCode()) {
                 case NT_DATE: return "'" + v.format("IF") + "'";

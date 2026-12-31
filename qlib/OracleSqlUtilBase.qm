@@ -6529,7 +6529,7 @@ group by p.index_name", schema.upr(), name.upr());
         # encoding is described (qore#9006)
         string name = DataProvider::AbstractDataProvider::getErrorName(iname);
         # the method and the domain parameter names are written into the DDL as they are (qore#6577)
-        if (exists opt.method && (opt.method.typeCode() != NT_STRING
+        if (exists opt.method && (Qore::type(opt.method) != Type::String
                 || DataProvider::AbstractDataProvider::isEncodingInvalid(opt.method)
                 || !regex(opt.method, "\\A[A-Za-z_][A-Za-z0-9_$#]*(?:\\.[A-Za-z_][A-Za-z0-9_$#]*)?\\z"))) {
             throw "INDEX-OPTION-ERROR", sprintf("index %s: the index method %s is not bitmap, btree, normal, reverse "
@@ -7002,7 +7002,7 @@ group by p.index_name", schema.upr(), name.upr());
         - other values, such as binary values and the collection that the \c "in" operator binds with the oracle
           driver, are refused
 
-        @param v the value
+        @param value the value
         @param tz the time zone of the datasource, in which a date is given (the current time zone if not given)
 
         @return the SQL literal of the value
@@ -7017,7 +7017,10 @@ group by p.index_name", schema.upr(), name.upr());
 
         @since OracleSqlUtilBase 1.7
     */
-    static string getInlineSqlValue(auto v, *TimeZone tz) {
+    static string getInlineSqlValue(auto value, *TimeZone tz) {
+        # the value is read once
+        auto v;
+        v = value;
         # an object has no literal, also if its class has a typeCode() method of its own
         switch (Qore::type(v) == Type::Object ? NT_OBJECT : v.typeCode()) {
             case NT_NOTHING:
