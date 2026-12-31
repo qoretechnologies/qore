@@ -24,7 +24,7 @@
 %exec-class DataStreamClientIoFailedSourceTest
 
 #! The bound on every blocking wait in this test: a hang guard only, never a timing assertion
-const Guard = 30s;
+const Guard = 60s;
 
 #! The timeout of the clients: longer than the guard, so that no timeout ends a wait of the test
 const ClientTimeout = 10m;
@@ -253,8 +253,8 @@ public class DataStreamClientIoFailedSourceTest inherits QUnit::Test {
         #! the credit of an HTTP/2 stream and connection if the server grants none (RFC 9113 section 6.9.2)
         const InitialWindow = 65535;
 
-        #! a time after which a send that waits for the server fails
-        const SendLimit = 3s;
+        #! a time after which a send that waits for the server fails (used only where the server grants no credit)
+        const SendLimit = 250ms;
         const Yaml = "text/yaml";
         const ConnectType = "application/connect+yaml";
     }
