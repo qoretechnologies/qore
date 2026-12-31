@@ -83,7 +83,7 @@ SYMBOLS = {
     },
 }
 
-IR_RUN = re.compile(r"\bQoreIRInterpreter::execute\(\*([\w.>-]+)")
+IR_RUN = re.compile(r"\bQoreIRInterpreter::execute\(\*?([\w.>-]+),")
 
 # file: {IR that is run: number of runs}
 IR_RUNS = {
@@ -105,6 +105,10 @@ IR_RUNS = {
         # a handler of a block, with the options that its statements set
         "handler.handler_ir": 1,
     },
+    # QoreJIT::executeWithFallback(): its two callers, evalTiered() and top-level code, have set the options
+    "lib/QoreJIT.cpp": {"func": 1},
+    # top-level code, with the options that ToplevelCodeParseOptionsHelper and its statements set
+    "lib/StatementBlock.cpp": {"ir_func": 1},
 }
 
 
@@ -136,6 +140,10 @@ class CalleeLookupsTest(unittest.TestCase):
             LOOKUP.findall("auto info = aot_batch_callee_map->find(callee);"))
         self.assertEqual([("batch_callees", "call.variant")], LOOKUP.findall("batch_callees.find(call.variant)"))
         self.assertEqual([], LOOKUP.findall("qore_aot_find_nested_callee(batch_callees, func, callee)"))
+        self.assertEqual(["_fast"], SYMBOL.findall('name = ir_func->name + "_fast";'))
+        self.assertEqual(["ir", "code.ir", "func"], IR_RUN.findall("QoreIRInterpreter::execute(*ir, rv);"
+            "QoreIRInterpreter::execute(*code.ir, rv); QoreIRInterpreter::execute(func, rv)"))
+        self.assertEqual([], IR_RUN.findall("bool QoreIRInterpreter::execute(const QoreIRFunction& func, QoreValue& v)"))
 
 
 if __name__ == "__main__":
