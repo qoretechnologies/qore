@@ -148,6 +148,9 @@ module QoreLlmTypes {
       and failover correlation fields on @ref QoreLlmUtils::LlmRequestOptions "LlmRequestOptions"
       for per-physical-attempt reporting
       (<a href="https://github.com/qoretechnologies/qore/issues/9838">issue 9838</a>)
+    - the shutdown of a \c QoreLlmUtils::LlmThreadPoolExecutor tells the workers to end also if its caller is ended
+      from outside (a cancellation of its thread, or an interrupt or a limit of its sandbox)
+    - the handler of a request in a cancelled thread is removed from its \c QoreLlmUtils::LlmCancellation
 
     @subsection qorellmtypes_1_6_2 QoreLlmTypes 1.6.2
     - more of the internal cleanup that takes a lock completes in a thread that is canceled

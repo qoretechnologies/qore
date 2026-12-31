@@ -733,6 +733,8 @@ private OutputStreamWrapper getOutputStreamImpl(string scheme, string location, 
     - added @ref FileLocationHandler::ProviderOutputStream::cancel() "ProviderOutputStream::cancel()", which cancels an
       open output that is not complete; if the thread is cancelled while \c close() waits for another call to end, the
       output is now cancelled, too (<a href="https://github.com/qoretechnologies/qore/issues/10273">issue 10273</a>)
+    - the exemption of a connection location from the check of the calling code ends with its call also if the calling
+      code has used up the time that its cleanups have after a sandbox limit
 
     @section filelocationhandler_v3_27 FileLocationHandler v3.27
     - added @ref FileLocationHandler::FileLocationHandler::isReadOnceLocation()

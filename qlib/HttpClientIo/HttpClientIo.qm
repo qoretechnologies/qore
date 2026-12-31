@@ -347,6 +347,11 @@ if (state == HttpClientConnectionState::Draining) {
     - an @ref HttpClientIo::HttpClientConnection "HttpClientConnection" does not keep its manager: code that keeps only
       the connection must also keep the manager or the stream handle; a connection whose socket was taken over after a
       \c 101 response stays open
+    - the end of a persistent session gives its connection back also if its caller is ended from outside (a cancellation
+      of its thread, or an interrupt or a limit of its sandbox), and it clears only the pin of its own connection
+    - a response stream is cancelled also in a cancelled thread
+    - the records of a creator proof, of its grants and of a caller exemption are removed also if the calling code has
+      used up the time that its cleanups have after a sandbox limit
 
     @subsection httpclientio_v1_54 Version 1.54
     - added per-request physical HTTP attempt reporting via @ref HttpClientIo::HttpClientAttemptInfo
