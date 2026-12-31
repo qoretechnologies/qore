@@ -2632,7 +2632,8 @@ auto v = limit.acceptsValue(NOTHING);  # NOTHING, not 20
     - added @ref DataProvider::AbstractClock, @ref DataProvider::SystemClock and
       @ref DataProvider::ManualClock for deadlines and tests with controlled time
       (<a href="https://github.com/qoretechnologies/qore/issues/10457">issue 10457</a>)
-    - added the \c statement_time expression for database and in-memory record expressions
+    - added @ref DataProvider::DP_FUNC_STATEMENT_TIME "statement_time()" for database and in-memory record expressions:
+      it reads the clock at statement start or later, or on each evaluation in memory
       (<a href="https://github.com/qoretechnologies/qore/issues/8841">issue 8841</a>)
     - @ref DataProvider::DataProviderPipeline "DataProviderPipeline" skips unused logging and reuses the submitted
       record shape
@@ -2814,8 +2815,6 @@ auto v = limit.acceptsValue(NOTHING);  # NOTHING, not 20
       providers for JSON, YAML, CSV, EDIFACT and fixed-length files keep in memory
 
     @section dataprovider_v3_73 DataProvider v3.73
-    - added @ref DataProvider::DP_FUNC_STATEMENT_TIME "statement_time()" to read the clock at statement start or
-      later, or on each evaluation in memory (<a href="https://github.com/qoretechnologies/qore/issues/8841">issue 8841</a>)
     - added @ref DataProvider::AbstractDataKeepLimit "AbstractDataKeepLimit" and
       @ref DataProvider::AbstractDataProcessor::setKeepLimit() "AbstractDataProcessor::setKeepLimit()": trusted code can
       count and limit the values that the processors without a bound of their own keep until a flush

@@ -894,7 +894,8 @@ SandboxManager::transferObjectToProgram(ds, tenant_pgm);
 /** @page sqlutil_relnotes Release Notes for the SqlUtil Module
 
     @section sqlutilv3_44 SqlUtil v3.44
-    - added support for the \c statement_time database clock expression (see @ref sqlutil_statement_time;
+    - added support for the \c statement_time database clock expression, which reads the clock no earlier than the
+      start of the statement (see @ref sqlutil_statement_time;
       <a href="https://github.com/qoretechnologies/qore/issues/8841">issue 8841</a>)
     - added code-object export and reserved-word catalog name support in database reverse-engineering helpers
       (<a href="https://github.com/qoretechnologies/qore/issues/10469">issue 10469</a>,
@@ -937,8 +938,6 @@ SandboxManager::transferObjectToProgram(ds, tenant_pgm);
       (<a href="https://github.com/qoretechnologies/qore/issues/9798">issue 9798</a>)
 
     @section sqlutilv3_40 SqlUtil v3.40
-    - @ref sqlutil_statement_time "statement_time()" reads the database clock no earlier than the start of the
-      statement (<a href="https://github.com/qoretechnologies/qore/issues/8841">issue 8841</a>)
     - a table object asks its driver module for the name of the table in the catalog before each statement that it makes,
       so that PostgreSQL tables with capital letters in their names are found also after a rollback
       (<a href="https://github.com/qoretechnologies/qore/issues/10432">issue 10432</a>)

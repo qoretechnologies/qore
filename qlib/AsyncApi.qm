@@ -95,16 +95,14 @@ module AsyncApi {
 
 
     @section asyncapi_1_13 AsyncApi v1.13
-    - preserve full numeric precision in enumeration and const checks
+    - numeric \c enum and \c const values preserve full precision beyond 9 digits and integers outside 64-bit signed
+      range in schema validation and generated data provider types
       (<a href="https://github.com/qoretechnologies/qore/issues/10431">issue 10431</a>)
 
     @section asyncapi_1_12 AsyncApi v1.12
     - checking a value takes less work if its schema has no \c not, and so does loading a document
 
     @section asyncapi_1_11 AsyncApi v1.11
-    - numeric \c enum and \c const values preserve full precision beyond 9 digits and integers outside 64-bit signed
-      range in schema validation and generated data provider types
-      (<a href="https://github.com/qoretechnologies/qore/issues/10431">issue 10431</a>)
     - values retain the conversions made by the matching oneOf or first matching anyOf alternative (issue #10341)
 
     @section asyncapi_1_10 AsyncApi v1.10

@@ -115,7 +115,11 @@ module RestSchemaValidator {
     @section restschemavalidator_relnotes RestSchemaValidator Module Release Notes
 
     @subsection restschemavalidator_2_28 RestSchemaValidator v2.28
-    - numeric enumeration and bound checks preserve full decimal precision and reject non-finite bounded numbers
+    - numeric enumeration checks, schema cache hashing, and JSON value comparisons preserve full numeric precision
+      beyond 9 digits instead of rounding through string formatting; added
+      @ref RestSchemaValidator::schema_value_sha256() and @ref RestSchemaValidator::equal_json_value()
+      (<a href="https://github.com/qoretechnologies/qore/issues/10431">issue 10431</a>)
+    - numeric bound checks preserve full decimal precision and reject non-finite bounded numbers
       (<a href="https://github.com/qoretechnologies/qore/issues/10431">issue 10431</a>)
 
     @subsection restschemavalidator_2_27 RestSchemaValidator v2.27
@@ -133,10 +137,6 @@ module RestSchemaValidator {
     - deserialized schemas: a transient member keeps its default when the serialized data have a value for it
 
     @subsection restschemavalidator_2_25 RestSchemaValidator v2.25
-    - numeric enumeration checks, schema cache hashing, and JSON value comparisons preserve full numeric precision
-      beyond 9 digits instead of rounding through string formatting; added
-      @ref RestSchemaValidator::schema_value_sha256() and @ref RestSchemaValidator::equal_json_value()
-      (<a href="https://github.com/qoretechnologies/qore/issues/10431">issue 10431</a>)
     - added shared boolean formatting for query and header parameters and case-insensitive header override checks
       (issue #10355).
 
