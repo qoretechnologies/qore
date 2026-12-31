@@ -3098,6 +3098,8 @@ struct QoreModuleLoadFrame {
     QoreSandboxManager* owner;
     //! the ID of the Program of that code if it has no sandbox
     qore_program_id_t owner_pgm_id;
+    //! the ID of the Program that the code of the module acts for (see qore_module_owner_program_id())
+    qore_program_id_t code_pgm_id;
     //! the frame of the enclosing load in this thread, if any
     QoreModuleLoadFrame* prev;
     //! the canonical directory of library code of a library module loaded into a container of code that is not
@@ -3144,7 +3146,8 @@ public:
     //! takes over the reference of \a owner
     QoreModuleLoadFrameHelper(const char* feature, bool trusted, bool tenant_chosen = false,
             QoreSandboxManager* owner = nullptr, qore_program_id_t owner_pgm_id = QORE_NO_PROGRAM_ID)
-            : frame{feature, trusted, tenant_chosen, owner, owner_pgm_id, module_load_frame} {
+            : frame{feature, trusted, tenant_chosen, owner, owner_pgm_id,
+                (tenant_chosen && !owner) ? qore_module_owner_program_id() : QORE_NO_PROGRAM_ID, module_load_frame} {
         module_load_frame = &frame;
     }
 
@@ -6451,6 +6454,13 @@ static void inherit_module_sandbox_manager(QoreProgram& module_pgm, QoreProgram*
     }
 }
 
+void QoreModuleManager::setModuleOwnerProgram(QoreProgram& module_pgm, const char* feature) const {
+    const QoreModuleLoadFrame* f = module_load_frame;
+    if (f && feature && !strcmp(f->feature, feature)) {
+        qore_program_private::get(module_pgm)->module_owner_pgm_id = f->code_pgm_id;
+    }
+}
+
 void QoreModuleManager::inheritAOTModuleSandbox(QoreProgram& module_pgm, QoreProgram* loader_pgm,
         const char* feature, const char* path) const {
     // whether the module is library code was decided when its load started (every load by the module manager,
@@ -7023,6 +7033,8 @@ QoreAbstractModule* QoreModuleManager::loadSeparatedModule(ExceptionSink& xsink,
         qore_program_private::get(*mpgm)->module_program.store(true, std::memory_order_release);
     } else {
         pholder = mpgm = new QoreProgram(parseOptions);
+        // before the module's code is parsed and its requirements are loaded
+        setModuleOwnerProgram(*mpgm, feature);
         // the only lock that the new Program can have is that of the same restrictions (qore#7860)
         q_module_lock_caller_restrictions(*mpgm, caller_restrictions, false);
         qore_program_private::setModuleMaskAddedParseOptions(*mpgm, mask_added);
@@ -8609,6 +8621,8 @@ QoreAbstractModule* QoreModuleManager::loadUserModuleFromPath(ExceptionSink& xsi
         qore_program_private::get(*mpgm)->module_program.store(true, std::memory_order_release);
     } else {
         pholder = mpgm = new QoreProgram(po);
+        // before the module's code is parsed and its requirements are loaded
+        setModuleOwnerProgram(*mpgm, feature);
         // the only lock that the new Program can have is that of the same restrictions (qore#7860)
         q_module_lock_caller_restrictions(*mpgm, caller_restrictions, false);
         qore_program_private::setModuleMaskAddedParseOptions(*mpgm, mask_added);
@@ -8799,6 +8813,8 @@ QoreAbstractModule* QoreModuleManager::loadUserModuleFromSource(ExceptionSink& x
         qore_program_private::get(*mpgm)->module_program.store(true, std::memory_order_release);
     } else {
         pholder = mpgm = new QoreProgram(po);
+        // before the module's code is parsed and its requirements are loaded
+        setModuleOwnerProgram(*mpgm, feature);
         // the only lock that the new Program can have is that of the same restrictions (qore#7860)
         q_module_lock_caller_restrictions(*mpgm, caller_restrictions, false);
         qore_program_private::setModuleMaskAddedParseOptions(*mpgm, mask_added);

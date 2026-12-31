@@ -184,7 +184,19 @@ orders (`QoreModuleManager::checkShadowingLoad()`):
   not trusted and has the same sandbox, or the same Program (`mayUseTenantModule()`); never to library code while it
   is initialized or while a library module's children are attached (`attachChildModules()` sets a barrier for a
   library parent), so a module that a tenant loaded first does not satisfy a library module's `%requires`,
-  `%try-module` or `%try-child-module`; a request from other code, a reload included, raises `LOAD-MODULE-ERROR`.
+  `%try-module` or `%try-child-module`; a request from other code, a reload included, raises `LOAD-MODULE-ERROR`;
+- the code of a module that code with no sandbox chose acts for the Program that chose it: the module's Program holds
+  that Program's ID (`module_owner_pgm_id`, set by `QoreModuleManager::setModuleOwnerProgram()` from the load frame
+  before the module is parsed or initialized), and `qore_caller_owner_program_id()` returns it, so that the module can
+  require, or load at run time, another module of that Program.  `qore_module_owner_program_id()` gives the ID only
+  when restricted code loads the module into its own Program, or the code of such a module does; never for a load by
+  any other module (library code included), by unrestricted code that serves restricted code, or during the
+  initialization of library code, as these can load modules for several callers whose modules must stay apart; a
+  Program container keeps its own ID.  Both functions give the ID only if all restricted code on the call stack
+  belongs to that Program, itself or as the code of its modules (`qore_restricted_callers_owner()`): code that runs for
+  another caller can load what that caller chose.  Code with a sandbox, also one that trusts its code, counts as other
+  code, and a module initialization barrier or a trusted build hides none of it.  Restrictions recorded without their
+  Program (those of a thread's starter, or of the creator of an object or call reference) count as other code, too.
 
 Two more rules close the remaining routes:
 

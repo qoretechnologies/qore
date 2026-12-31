@@ -1703,6 +1703,8 @@ public:
     const QoreCallerSandboxHelper* restricted_caller = nullptr;
     //! the innermost QoreCallerSandboxHelper of the thread that switches to a target Program, or nullptr (qore#7860)
     const QoreCallerSandboxHelper* switch_helper = nullptr;
+    //! qore_restricted_callers_owner() of the callers that parses and module loads in other Programs hide
+    qore_program_id_t hidden_callers_owner = QORE_NO_PROGRAM_ID;
     //! the Program that the next user call is made on behalf of, or nullptr; see QoreCallbackCallerHelper
     const QoreProgram* callback_caller_pgm = nullptr;
     //! the Program running on the thread when callback_caller_pgm was set
@@ -20434,10 +20436,94 @@ static QoreParseOptions qore_get_creation_origin_restrictions(ThreadData* td) {
     return qore_get_calling_code_restrictions_by_walk(td, true);
 }
 
+//! returns the current Program of the thread, or nullptr
+static const QoreProgram* qore_current_program(const ThreadData* td) {
+    return td->current_pgm ? td->current_pgm : td->call_program_context;
+}
+
 //! returns the ID of the current Program of the thread, or QORE_NO_PROGRAM_ID
-static qore_program_id_t qore_current_program_id(ThreadData* td) {
-    QoreProgram* pgm = td->current_pgm ? td->current_pgm : td->call_program_context;
+static qore_program_id_t qore_current_program_id(const ThreadData* td) {
+    const QoreProgram* pgm = qore_current_program(td);
     return pgm ? pgm->getProgramId() : QORE_NO_PROGRAM_ID;
+}
+
+//! no ID of a Program: the restricted code on a call stack is not that of one Program, or its Program is not known
+static constexpr qore_program_id_t QORE_SEVERAL_PROGRAMS_ID = QORE_NO_PROGRAM_ID - 1;
+
+//! adds a Program to the Program that the restricted code on a call stack belongs to; other code does not count
+static void qore_add_restricted_owner(qore_program_id_t& owner, const QoreProgram* pgm) {
+    // sandboxed code is other code, also if its sandbox trusts it, and if a barrier hides it from
+    // qore_caller_is_sandboxed(); no lock is taken for this
+    if (qore_program_is_sandboxed(pgm)) {
+        owner = QORE_SEVERAL_PROGRAMS_ID;
+        return;
+    }
+    // the options of a library module's Program say nothing about the code that calls it
+    if (!pgm || qore_program_is_library_module(pgm) || !qore_program_code_is_restricted_or_untrusted(pgm)) {
+        return;
+    }
+    const qore_program_id_t module_owner
+        = qore_program_private::get(*const_cast<QoreProgram*>(pgm))->module_owner_pgm_id;
+    const qore_program_id_t id = module_owner != QORE_NO_PROGRAM_ID ? module_owner : pgm->getProgramId();
+    if (owner == QORE_NO_PROGRAM_ID) {
+        owner = id;
+    } else if (owner != id) {
+        owner = QORE_SEVERAL_PROGRAMS_ID;
+    }
+}
+
+//! returns the ID of the Program that all restricted code on the call stack belongs to, itself or as the code of a
+//! module that acts for it (qore_program_private::module_owner_pgm_id)
+/** The Programs are those that qore_caller_program_creation_restrictions_intern() walks, but no Program and no record
+    below a module initialization barrier is left out, a sandboxed Program always counts, and so does a Program that
+    may lift the restrictions of its children.  Takes no lock that that walk does not take
+
+    @return QORE_NO_PROGRAM_ID if there is no restricted code; QORE_SEVERAL_PROGRAMS_ID if the code belongs to more
+    than one Program, or if it is not known which one it belongs to (fails closed): sandboxed code, and restrictions
+    that are recorded without their Program, as those of the code that started the thread or that created an object
+    or a call reference
+*/
+static qore_program_id_t qore_restricted_callers_owner(ThreadData* td) {
+    // a sandbox that governs the thread, and a sandboxed caller that a parse or module load hides
+    if (qore_caller_is_sandboxed()) {
+        return QORE_SEVERAL_PROGRAMS_ID;
+    }
+    // that check ends at a module initialization barrier: the sandboxes that the thread and the objects and call
+    // references of the code below it carry, and the sandboxed Programs there, are looked at here
+    if (!qore_sandbox_context_is_clear(td->sandbox_context)
+            || !qore_sandbox_context_is_clear(td->inherited_sandbox_context)) {
+        return QORE_SEVERAL_PROGRAMS_ID;
+    }
+    const QoreParseOptions restricting = qore_restricting_domain_options();
+    if (((td->runtime_po_state.caller_restrictions | td->thread_caller_restrictions | td->thread_lent_to_restrictions)
+            & restricting) || td->thread_program_creation.carries()) {
+        return QORE_SEVERAL_PROGRAMS_ID;
+    }
+    for (const auto* frame = td->sandbox_provenance; frame; frame = frame->getPrevious()) {
+        const QoreSandboxContext* ctx = frame->getContext();
+        if (!qore_sandbox_context_is_clear(ctx) || (ctx->origin_restrictions & restricting)
+                || ctx->program_creation.carries()) {
+            return QORE_SEVERAL_PROGRAMS_ID;
+        }
+    }
+    qore_program_id_t owner = td->hidden_callers_owner;
+    // code compiled in another Program than the one it runs in is the code of the Program that compiled it
+    qore_add_restricted_owner(owner, td->runtime_po_state.code_pgm);
+    for (const QoreProgram* pgm : td->foreign_code_entries) {
+        qore_add_restricted_owner(owner, pgm);
+    }
+    qore_add_restricted_owner(owner, td->current_pgm);
+    qore_add_restricted_owner(owner, td->call_program_context);
+    for (const ProgramThreadCountContextHelper* ch = td->current_pgm_ctx; ch; ch = ch->getOldContext()) {
+        qore_add_restricted_owner(owner, ch->getOldProgram());
+    }
+    return owner;
+}
+
+//! returns true if no restricted code on the call stack belongs to another Program than that with the given ID
+static bool qore_restricted_callers_belong_to(ThreadData* td, qore_program_id_t id) {
+    const qore_program_id_t owner = qore_restricted_callers_owner(td);
+    return owner == QORE_NO_PROGRAM_ID || owner == id;
 }
 
 qore_program_id_t qore_caller_owner_program_id() {
@@ -20453,7 +20539,43 @@ qore_program_id_t qore_caller_owner_program_id() {
             return mib.loader_pgm_id;
         }
     }
-    return qore_current_program_id(td);
+    // the code of a module that code with no sandbox chose acts for the Program of that code, unless it runs for the
+    // restricted code of another Program
+    if (const QoreProgram* pgm = qore_current_program(td)) {
+        const qore_program_id_t id = qore_program_private::get(*const_cast<QoreProgram*>(pgm))->module_owner_pgm_id;
+        return (id != QORE_NO_PROGRAM_ID && qore_restricted_callers_belong_to(td, id)) ? id : pgm->getProgramId();
+    }
+    return QORE_NO_PROGRAM_ID;
+}
+
+qore_program_id_t qore_module_owner_program_id() {
+    ThreadData* td = thread_data.get();
+    if (!td) {
+        return QORE_NO_PROGRAM_ID;
+    }
+    // library code, while it is initialized, is used by every caller, and so is what it loads
+    if (!td->module_init_barriers.empty()) {
+        const ThreadData::ModuleInitBarrier& mib = td->module_init_barriers.back();
+        if (mib.lift || mib.loader_untrusted) {
+            return QORE_NO_PROGRAM_ID;
+        }
+    }
+    const QoreProgram* pgm = qore_current_program(td);
+    if (!pgm) {
+        return QORE_NO_PROGRAM_ID;
+    }
+    const qore_program_private* pp = qore_program_private::get(*const_cast<QoreProgram*>(pgm));
+    qore_program_id_t id = pp->module_owner_pgm_id;
+    if (id == QORE_NO_PROGRAM_ID) {
+        // any other module can be called for different callers, and code that is not restricted can serve them
+        if (pp->module_program.load(std::memory_order_acquire)
+                || !qore_program_code_is_restricted_or_untrusted(pgm)) {
+            return QORE_NO_PROGRAM_ID;
+        }
+        id = pgm->getProgramId();
+    }
+    // the restricted code of another Program that called this code can have chosen the module
+    return qore_restricted_callers_belong_to(td, id) ? id : QORE_NO_PROGRAM_ID;
 }
 
 bool qore_module_init_untrusted_loader() {
@@ -23576,6 +23698,8 @@ QoreCallerSandboxHelper::QoreCallerSandboxHelper(const QoreProgram* target, Exce
             caller_restrictions = qore_restricting_domain_options();
         }
     }
+    // the Program that the restricted callers belong to, before the caller's sandbox is applied below
+    const qore_program_id_t callers_owner = qore_restricted_callers_owner(td);
     // A caller can restrict uncontrolled APIs through its parse options alone. Preserve its native-load
     // decision before the target Program takes its place, independently of whether it has a sandbox manager.
     const bool native_load_restricted = !qore_caller_may_load_native_code();
@@ -23618,6 +23742,8 @@ QoreCallerSandboxHelper::QoreCallerSandboxHelper(const QoreProgram* target, Exce
         td->restricted_caller = this;
         restrictions_pushed = true;
     }
+    previous_callers_owner = td->hidden_callers_owner;
+    td->hidden_callers_owner = callers_owner;
     switch_target = target;
     switch_ctx = td->current_pgm_ctx;
     previous_switch = td->switch_helper;
@@ -23640,6 +23766,7 @@ QoreCallerSandboxHelper::~QoreCallerSandboxHelper() {
     if (switch_target) {
         assert(td->switch_helper == this);
         td->switch_helper = previous_switch;
+        td->hidden_callers_owner = previous_callers_owner;
     }
 }
 
