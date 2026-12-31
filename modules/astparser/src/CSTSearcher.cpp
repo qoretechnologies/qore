@@ -5563,7 +5563,7 @@ std::vector<std::string>* CSTSearcher::getSuperclassNames(
 
 //! Set of Qore keywords for semantic token classification.
 static const std::unordered_set<std::string>& getQoreKeywords() {
-    static const QoreNeverDestroyed<std::unordered_set<std::string>> kw(std::initializer_list<std::string>{
+    static const QoreNeverDestroyedLocal<std::unordered_set<std::string>> kw(std::initializer_list<std::string>{
         "abstract", "background", "break", "case", "catch", "class", "const",
         "constructor", "continue", "default", "delete", "deprecated", "destructor",
         "do", "else", "enum", "exists", "final", "foldl", "foldr", "for",
@@ -5575,7 +5575,7 @@ static const std::unordered_set<std::string>& getQoreKeywords() {
         "thread_exit", "thread_local", "throw", "trim", "try", "typedef",
         "unshift", "where", "while",
     });
-    return kw.value;
+    return kw.get();
 }
 
 //! Check if a node type string is a Qore keyword.

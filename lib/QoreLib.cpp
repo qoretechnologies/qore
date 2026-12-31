@@ -3813,9 +3813,9 @@ void q_strerror(QoreString &str, int err) {
 #else
    // global static lock for strerror() access
    // never destroyed: code run at exit can still format errors (qore#8450)
-   static QoreNeverDestroyed<QoreThreadLock> strerror_m;
+   static QoreNeverDestroyedLocal<QoreThreadLock> strerror_m;
 
-   AutoLocker al(strerror_m.value);
+   AutoLocker al(strerror_m.get());
    str.concat(strerror(err));
 #endif
 }
@@ -7506,32 +7506,21 @@ bool qore_dbg_dgc_allocation_fails() {
 }
 #endif
 
-namespace {
-//! holds the lock of stderr, so that a write is not split by those of other threads' stdio calls
-class QoreStderrLockHelper {
-public:
-    QoreStderrLockHelper() noexcept {
-        flockfile(stderr);
-    }
-
-    ~QoreStderrLockHelper() {
-        funlockfile(stderr);
-    }
-
-    QoreStderrLockHelper(const QoreStderrLockHelper&) = delete;
-    QoreStderrLockHelper& operator=(const QoreStderrLockHelper&) = delete;
-};
-}
-
 void qore_stderr_write(const char* buf, size_t len) noexcept {
     if (!len) {
         return;
     }
     const int saved_errno = errno;
     {
-        // one fwrite() of an unbuffered stream is one write()
-        QoreStderrLockHelper lock;
-        fwrite(buf, 1, len, stderr);
+        QoreStdStreamLocker lock(stderr);
+        if (lock.isLost()) {
+            lock.writeLost(buf, len);
+        } else {
+            // one fwrite() of an unbuffered stream is one write(); a program that embeds the library can have given the
+            // stream a buffer, which is written here, as no caller may call fflush() (see QoreStdStreamLocker)
+            fwrite(buf, 1, len, stderr);
+            fflush(stderr);
+        }
     }
     errno = saved_errno;
 }
@@ -7553,7 +7542,15 @@ void qore_stderr_vprintf(const char* fmt, va_list args) noexcept {
             }
         } else {
             // the line is still written, if not in one write
-            vfprintf(stderr, fmt, args2);
+            QoreStdStreamLocker lock(stderr);
+            if (!lock.isLost()) {
+                vfprintf(stderr, fmt, args2);
+                fflush(stderr);
+#ifndef _Q_WINDOWS
+            } else {
+                vdprintf(lock.getDescriptor(), fmt, args2);
+#endif
+            }
         }
     }
     va_end(args2);

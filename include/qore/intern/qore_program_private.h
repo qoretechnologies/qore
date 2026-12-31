@@ -6495,7 +6495,7 @@ public:
         }
 
         if (skipped)
-            fprintf(stderr, "\n%d exception(s) skipped\n\n", skipped);
+            qore_stderr_printf("\n%d exception(s) skipped\n\n", skipped);
     }
 
     DLLLOCAL void parse(const QoreString *str, const QoreString *lstr, ExceptionSink* xsink, ExceptionSink* wS,

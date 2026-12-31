@@ -38,6 +38,7 @@
 #include "qore/intern/qore_encoding_private.h"
 #include "qore/intern/qore_thread_intern.h"
 #include "qore/intern/QoreDiagnosticOutput.h"
+#include "qore/intern/QoreForkHandlers.h"
 #include "qore/intern/xxhash.h"
 #include "qore/intern/QoreNeverDestroyed.h"
 #include "qore/intern/QoreIoClassesOps.h"
@@ -2537,9 +2538,16 @@ struct UrlParseWarningRecord {
 UrlParseWarningRecord& url_parse_warning_record() {
     // never destroyed: a URL can be parsed by code that runs while the static objects of the process are destroyed
     // (qore#8450); its queue is released by qore_url_parse_warning_cleanup()
-    static QoreNeverDestroyed<UrlParseWarningRecord> record;
-    return record.value;
+    static QoreNeverDestroyedLocal<UrlParseWarningRecord> record;
+    return record.get();
 }
+
+// every child process created with fork() that ends its main program takes the lock in qore_cleanup(); the handler also
+// creates the record when the library is loaded, so that no thread can be creating it when the process is copied.  The
+// order in which the files are initialized does not matter: the record and the registry of the handlers are created at
+// their first use
+QoreNeverDestroyed<QoreForkStdMutex> url_parse_warning_fork_handler(url_parse_warning_record().m, QFLR_LEAF,
+    "url_parse_warnings");
 }
 
 //! reports the warning; \a xsink takes the exceptions of the queue, which are not the caller's

@@ -59,6 +59,7 @@ extern "C" {
 #include <vector>
 
 #include "qore/intern/SyncParseOptions.h"
+#include "qore/intern/QoreDiagnosticOutput.h"
 
 // parse options set while parsing the module's header (init & del)
 #define MOD_HEADER_PO (PO_LOCKDOWN & ~(PO_NO_MODULES | PO_NO_REFLECTION))
@@ -1936,10 +1937,10 @@ public:
             } catch (const std::exception& e) {
                 // a destructor cannot throw (for example std::bad_alloc while purging); whatever was not released is
                 // released by the C++ static destructor of the namespace
-                fprintf(stderr, "module '%s': the module's namespace could not be released: %s\n", name.c_str(),
+                qore_stderr_printf("module '%s': the module's namespace could not be released: %s\n", name.c_str(),
                     e.what());
             } catch (...) {
-                fprintf(stderr, "module '%s': the module's namespace could not be released\n", name.c_str());
+                qore_stderr_printf("module '%s': the module's namespace could not be released\n", name.c_str());
             }
         }
         set_module_context_name(old_ctx_name);

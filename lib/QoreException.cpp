@@ -504,8 +504,8 @@ QoreException* QoreException::rethrow() {
         l->insert(QoreThreadList::getCallStackHash(CT_RETHROW, fn, *loc), nullptr);
     } else {
         // never destroyed: code run at exit can still rethrow (qore#8450)
-        static const QoreNeverDestroyed<QoreProgramLocation> default_loc;
-        l->insert(QoreThreadList::getCallStackHash(CT_RETHROW, fn, default_loc.value), nullptr);
+        static const QoreNeverDestroyedLocal<QoreProgramLocation> default_loc;
+        l->insert(QoreThreadList::getCallStackHash(CT_RETHROW, fn, default_loc.get()), nullptr);
     }
     return e.release();
 }
@@ -1065,8 +1065,8 @@ struct DbgHostPathScrubHold {
 } // namespace
 
 static DbgHostPathScrubHold& dbg_host_path_scrub_hold_state() {
-    static QoreNeverDestroyed<DbgHostPathScrubHold> state;
-    return state.value;
+    static QoreNeverDestroyedLocal<DbgHostPathScrubHold> state;
+    return state.get();
 }
 
 void qore_dbg_host_path_scrub_hold_arm() {

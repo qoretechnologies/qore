@@ -1,0 +1,136 @@
+#!/usr/bin/env qore
+# -*- mode: qore; indent-tabs-mode: nil -*-
+# test-platform: macos - the locks of the C library's standard streams in a child process created with fork()
+# Copyright (C) 2026 Qore Technologies, s.r.o.
+# test-exec-mode: children - its checks run in child processes that set their own execution modes
+
+# The forkexita and cppapiuser test modules (examples/test/module-cpp-api) are built into the build tree and never
+# installed, so QORE_MODULE_DIR must include the build tree (run_tests.sh does this)
+
+%modern
+
+%requires ../../ExecModeHarness.qm
+%requires QUnit
+%requires ../../TestInterpreter.qm
+%requires FsUtil
+
+%exec-class ForkStreamsTest
+
+#! Tests the standard streams of the C library in a child process that was created while another thread wrote to them
+/** fork() does not wait for the lock of a stream, which a thread holds while it waits for the reader of a pipe.  The
+    child can write to the stream all the same, neither waits for the lock nor writes the text of the parent, and so can
+    its own children (see "The standard streams" in design/fork-handlers.md).
+*/
+class ForkStreamsTest inherits QUnit::Test {
+    private {
+        string qore_bin = TestInterpreter::qore_interpreter();
+        string scenario = get_script_dir() + DirSep + "ForkStreamsScenario.qr";
+
+        #! see the constants of the scenario
+        const BigSize = 400000;
+        const Children = 200;
+        const Texts = 8 * 20;
+        const TextSize = 9000;
+
+        #! ExecModeHarness::TraceEnv without the trace, which is written to standard error
+        const QuietEnv = "QORE_JIT_SYNC_COMPILE=1 QORE_IR_THRESHOLD=1 QORE_JIT_THRESHOLD=1";
+    }
+
+    constructor() : QUnit::Test("fork streams", "1.0", \ARGV) {
+        addTestCase("a thread of the child writes when the child creates a child", \testControl());
+        addTestCase("a thread writes to the stream", \testHeld());
+        addTestCase("a thread writes the text that was in the buffer of the stream", \testBuffered());
+        addTestCase("a text in the buffer of a stream that no thread uses", \testFree());
+        addTestCase("a thread writes without end while children are created that write", \testEndless());
+        set_return_value(main());
+    }
+
+    testControl() {
+        check("control", "stdout", ExecModeHarness::TraceEnv, 0, 0, False);
+        check("control", "stderr", QuietEnv, 0, 0, False);
+    }
+
+    testHeld() {
+        check("held", "stdout", ExecModeHarness::TraceEnv, 0, BigSize, True);
+        # the scenario itself would wait for the full pipe if native compilation wrote its trace there
+        check("held", "stderr", QuietEnv, 0, BigSize, True);
+    }
+
+    testBuffered() {
+        check("buffered", "stdout", ExecModeHarness::TraceEnv, BigSize, 0, True);
+    }
+
+    testFree() {
+        # both processes have the text, and each writes it: the ordinary behavior of a buffered stream after fork()
+        foreach string mode in (ExecModeHarness::ExecModes) {
+            TmpDir dir("qore-fork-streams-");
+            list<string> r = run(mode, "free", "stdout", ExecModeHarness::TraceEnv, dir);
+            has(r, "child status=7", mode);
+            has(r, "both: buffered=2000 written=0 end=True child=True", mode);
+        }
+    }
+
+    #! an additional check with many children: which of them is created while the thread has the lock depends on chance
+    testEndless() {
+        foreach string stream in ("stdout", "stderr") {
+            foreach string env in ((QuietEnv, ExecModeHarness::TraceEnv)) {
+                foreach string mode in (ExecModeHarness::ExecModes) {
+                    TmpDir dir("qore-fork-streams-");
+                    string label = sprintf("%s %s %s", stream, mode, env == QuietEnv ? "without trace" : "with trace");
+                    list<string> r = run(mode, "endless", stream, env, dir);
+                    has(r, sprintf("ended=%d", Children), label);
+                    # every child wrote its text, once
+                    hash<string, int> found;
+                    map ++found{$1}, (ReadOnlyFile::readTextFile(dir.path + DirSep + "endless") =~ x/(<[0-9]+>)/g) ?? ();
+                    assertEq(Children, (select found.values(), $1 == 1).size(), label + ": the texts of the children");
+                }
+            }
+        }
+    }
+
+    #! checks a case in which the child redirects the stream, writes, creates a child of its own and writes with threads
+    private check(string test_case, string stream, string env, int l, int b, bool writer) {
+        foreach string mode in (ExecModeHarness::ExecModes) {
+            TmpDir dir("qore-fork-streams-");
+            string label = sprintf("%s %s %s", test_case, stream, mode);
+            list<string> r = run(mode, test_case, stream, env, dir);
+            has(r, sprintf("forked writer=%d", writer ? 1 : 0), label);
+            has(r, "grandchild status=7", label);
+            has(r, sprintf("texts=%d size=%d", Texts, Texts * TextSize), label);
+            has(r, "child status=7", label);
+            # the text of the writing thread, and what was in the buffer, is written once, by the process of the thread
+            has(r, sprintf("parent: buffered=%d written=%d end=%y child=False", l, b, writer), label);
+            has(r, sprintf("child: buffered=0 written=%d end=True child=False", BigSize), label);
+            foreach string name in ("child", "grandchild") {
+                string text = ReadOnlyFile::readTextFile(dir.path + DirSep + name) ?? "";
+                if (stream == "stdout") {
+                    assertEq(name + "-text\n", text, sprintf("%s: the output of the %s", label, name));
+                } else {
+                    # the report of the exception
+                    assertEq(2, text.split(name + "-text").size(), sprintf("%s: the output of the %s", label, name));
+                    assertEq(-1, text.find("@"), sprintf("%s: no text of another process", label));
+                }
+            }
+        }
+    }
+
+    private has(list<string> result, string line, string label) {
+        assertEq(1, (select result, $1 == line).size(), sprintf("%s: %s", label, line));
+    }
+
+    #! runs the scenario and returns the lines of its result
+    private list<string> run(string mode, string test_case, string stream, string env, TmpDir dir) {
+        if (!Option::HAVE_FORK) {
+            testSkip("fork() is not available");
+        }
+        hash<ExecModeHarness::ModeRunResult> r = ExecModeHarness::run_command(sprintf("%s --exec-mode=%s '%s' %s %s '%s'",
+            qore_bin, mode, scenario, test_case, stream, dir.path), NOTHING, env);
+        string result = ReadOnlyFile::readTextFile(dir.path + DirSep + "result") ?? "";
+        list<string> lines = result.split("\n");
+        if (r.rc || !inlist("done", lines) || inlist("HANG", lines)) {
+            printf("%s %s %s: result:\n%s\noutput:\n%s\n", test_case, stream, mode, result, r.out);
+        }
+        assertEq(0, r.rc, sprintf("%s %s %s: the scenario ended normally", test_case, stream, mode));
+        return lines;
+    }
+}

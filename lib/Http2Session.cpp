@@ -6252,8 +6252,8 @@ struct QoreDbgHttp2BoundChecks {
 
     static QoreDbgHttp2BoundChecks& get() {
         // never destroyed: code run at exit can still use an HTTP/2 connection (qore#8450)
-        static QoreNeverDestroyed<QoreDbgHttp2BoundChecks> state;
-        return state.value;
+        static QoreNeverDestroyedLocal<QoreDbgHttp2BoundChecks> state;
+        return state.get();
     }
 };
 

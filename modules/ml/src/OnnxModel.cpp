@@ -2474,11 +2474,11 @@ void QoreOnnxModel::autoDetectProvider(Ort::SessionOptions& opts) {
     }
 
     // Priority order: CUDA (Linux), CoreML (macOS), then CPU fallback
-    static const QoreNeverDestroyed<std::vector<std::string>> preferred_storage(std::initializer_list<std::string>{
+    static const QoreNeverDestroyedLocal<std::vector<std::string>> preferred_storage(std::initializer_list<std::string>{
         "CUDAExecutionProvider",
         "CoreMLExecutionProvider",
     });
-    const auto& preferred = preferred_storage.value;
+    const auto& preferred = preferred_storage.get();
 
     for (const auto& pref : preferred) {
         OnnxProviderDiagnostic& diag = providerDiagnostic(pref);

@@ -35,6 +35,7 @@
 #include "qore/intern/qore_thread_intern.h"
 #include "qore/intern/QoreSandboxPollOps.h"
 #include "qore/intern/QoreForkHandlers.h"
+#include "qore/intern/QoreDiagnosticOutput.h"
 
 #include <algorithm>
 #include <atomic>
@@ -1413,13 +1414,12 @@ public:
         }
         start_failure_reported = true;
         if (queued) {
-            fprintf(stderr, "WARNING: ThreadPool %p: a worker thread could not be allocated (out of memory); "
+            qore_stderr_printf("WARNING: ThreadPool %p: a worker thread could not be allocated (out of memory); "
                 "the start is retried within %d ms\n", static_cast<void*>(this), retry_ms);
         } else {
-            fprintf(stderr, "WARNING: ThreadPool %p: a worker thread could not be allocated (out of memory); the start is "
-                "retried\n", static_cast<void*>(this));
+            qore_stderr_printf("WARNING: ThreadPool %p: a worker thread could not be allocated (out of memory); the "
+                "start is retried\n", static_cast<void*>(this));
         }
-        fflush(stderr);
     }
 
     //! Reports a worker start that failed and clears \a xsink; \a m must be held

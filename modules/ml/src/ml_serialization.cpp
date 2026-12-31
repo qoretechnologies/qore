@@ -38,8 +38,8 @@ namespace MLSerialization {
 // --- Algorithm registry ---
 
 static std::map<std::string, DeserializeFunc>& getRegistry() {
-    static QoreNeverDestroyed<std::map<std::string, DeserializeFunc>> registry;
-    return registry.value;
+    static QoreNeverDestroyedLocal<std::map<std::string, DeserializeFunc>> registry;
+    return registry.get();
 }
 
 void registerAlgorithm(const std::string& name, DeserializeFunc func) {

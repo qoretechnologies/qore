@@ -4502,8 +4502,8 @@ public:
     // for debugging only; uses a static buffer
     DLLLOCAL const char* debugToString() const {
         // never destroyed: code run at exit can still call it (qore#8450)
-        static QoreNeverDestroyed<QoreString> str_storage;
-        QoreString& str = str_storage.value;
+        static QoreNeverDestroyedLocal<QoreString> str_storage;
+        QoreString& str = str_storage.get();
         str.clear();
         for (unsigned i = 0; i < SH_SIZE; ++i) {
             str.sprintf("%02x", buf[i]);

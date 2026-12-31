@@ -112,6 +112,7 @@
 #include "qore/intern/QoreMiscMembersOps.h"
 #include "qore/intern/ql_debug.h"
 #include "qore/intern/QoreObjectIntern.h"
+#include "qore/intern/QoreDiagnosticOutput.h"
 
 #include <string.h>
 
@@ -291,7 +292,7 @@ static void qore_dbg_hold_thread_start() {
     dbg_start_hold->cv.wait_for(l, std::chrono::milliseconds(ms), [] () { return dbg_start_hold->released; });
     if (!dbg_start_hold->released) {
         // reported, as a test releases the thread it holds before the timeout
-        fputs("qore-dbg: a starting thread hold ended by its timeout\n", stderr);
+        qore_stderr_printf("qore-dbg: a starting thread hold ended by its timeout\n");
     }
     dbg_start_hold->held = false;
     dbg_start_hold->cv.notify_all();
@@ -3968,7 +3969,7 @@ static void qore_quiescent_scope_misuse(const char* what) {
         qore_quiescent_misuse_count.fetch_add(1, std::memory_order_relaxed);
         return;
     }
-    fprintf(stderr, "%s (qore#8758)\n", what);
+    qore_stderr_printf("%s (qore#8758)\n", what);
     assert(false);
 }
 
@@ -3983,7 +3984,7 @@ void qore_quiescent_wait_check_entry(const char* what) {
         qore_quiescent_misuse_count.fetch_add(1, std::memory_order_relaxed);
         return;
     }
-    fprintf(stderr, "%s %s (depth %u): no Qore code runs there (qore#8758)\n", what,
+    qore_stderr_printf("%s %s (depth %u): no Qore code runs there (qore#8758)\n", what,
         in_wait ? "in a quiescent wait" : "while retired declarations are freed",
         td ? td->quiescent_wait_depth : 0);
     assert(false);
@@ -8508,7 +8509,7 @@ static void stack_walk_barrier() {
     if (rc) {
         // the threads that rely on this barrier have only a compiler barrier of their own, and cannot switch to a
         // full fence now: continuing could free memory that they still read (qore#7459)
-        fprintf(stderr, "qore: membarrier(MEMBARRIER_CMD_PRIVATE_EXPEDITED) failed: %s; aborting\n",
+        qore_stderr_printf("qore: membarrier(MEMBARRIER_CMD_PRIVATE_EXPEDITED) failed: %s; aborting\n",
             strerror(errno));
         abort();
     }
@@ -11949,9 +11950,8 @@ void qore_init_module_cleanup_timeout() {
     errno = 0;
     long long v = *env >= '0' && *env <= '9' ? strtoll(env, &end, 10) : -1;
     if (v < 0 || errno || !end || *end) {
-        fprintf(stderr, "error: QORE_MODULE_CLEANUP_TIMEOUT='%s' is not valid: expecting a non-negative integer "
+        qore_stderr_printf("error: QORE_MODULE_CLEANUP_TIMEOUT='%s' is not valid: expecting a non-negative integer "
             "number of milliseconds; the default of %d ms is used\n", env, QORE_DEFAULT_MODULE_CLEANUP_TIMEOUT_MS);
-        fflush(stderr);
         return;
     }
     module_cleanup_timeout_ms.store(v, std::memory_order_relaxed);
@@ -11970,9 +11970,8 @@ void qore_init_module_cleanup_handover_grace() {
     errno = 0;
     long long v = *env >= '0' && *env <= '9' ? strtoll(env, &end, 10) : -1;
     if (v < 0 || errno || !end || *end) {
-        fprintf(stderr, "error: QORE_MODULE_CLEANUP_HANDOVER_GRACE='%s' is not valid: expecting a non-negative integer "
-            "number of milliseconds; the default is used\n", env);
-        fflush(stderr);
+        qore_stderr_printf("error: QORE_MODULE_CLEANUP_HANDOVER_GRACE='%s' is not valid: expecting a non-negative "
+            "integer number of milliseconds; the default is used\n", env);
         return;
     }
     module_cleanup_handover_grace_ms.store(v, std::memory_order_relaxed);
@@ -12305,16 +12304,15 @@ static void qore_module_cleanup_report_dropped_handles(const std::vector<std::st
             msg += names[i];
         }
         msg += '\n';
-        fputs(msg.c_str(), stderr);
+        qore_stderr_printf("%s", msg.c_str());
     } catch (std::bad_alloc&) {
-        fputs(head, stderr);
+        qore_stderr_printf("%s", head);
         for (size_t i = 0; i < names.size(); ++i) {
-            fputs(i ? ", " : " ", stderr);
-            fputs(names[i].c_str(), stderr);
+            qore_stderr_printf("%s", i ? ", " : " ");
+            qore_stderr_printf("%s", names[i].c_str());
         }
-        fputc('\n', stderr);
+        qore_stderr_write("\n", 1);
     }
-    fflush(stderr);
 }
 
 void qore_module_cleanup_report_canceled(int kind, const std::vector<std::string>& names) {
@@ -12336,17 +12334,16 @@ void qore_module_cleanup_report_canceled(int kind, const std::vector<std::string
             msg += names[i];
         }
         msg += '\n';
-        fputs(msg.c_str(), stderr);
+        qore_stderr_printf("%s", msg.c_str());
     } catch (std::bad_alloc&) {
         // without memory for the message, its parts are written one after the other
-        fputs(head, stderr);
+        qore_stderr_printf("%s", head);
         for (size_t i = 0; i < names.size(); ++i) {
-            fputs(i ? ", " : " ", stderr);
-            fputs(names[i].c_str(), stderr);
+            qore_stderr_printf("%s", i ? ", " : " ");
+            qore_stderr_printf("%s", names[i].c_str());
         }
-        fputc('\n', stderr);
+        qore_stderr_write("\n", 1);
     }
-    fflush(stderr);
 }
 
 //! runs a cancel round of the module cleanup; at or after its deadline, writes a warning that names the operations
@@ -27068,9 +27065,17 @@ private:
         Done,
     };
 
+public:
+    //! no callback is called, and no other lock is taken, while it is held (QFLR_PROCESS_END_CALLBACKS)
     std::mutex m;
     //! signaled when the callbacks have run
     std::condition_variable cond;
+#ifdef DEBUG
+    std::condition_variable started_cond;
+    std::condition_variable waiter_cond;
+#endif
+
+private:
     std::vector<Entry> entries;
     int64 next_id = 0;
     State state = Idle;
@@ -27082,8 +27087,6 @@ private:
     int64 running_id = 0;
     int64 wait_ms;
 #ifdef DEBUG
-    std::condition_variable started_cond;
-    std::condition_variable waiter_cond;
     int waiters = 0;
 #endif
 
@@ -27110,6 +27113,17 @@ QoreProcessEndCallbacks* qore_process_end_callbacks() {
     static QoreProcessEndCallbacks* cbs = new QoreProcessEndCallbacks(QORE_PROCESS_END_WAIT_MS);
     return cbs;
 }
+
+// every child process created with fork() takes the lock when it ends; the handler also creates the object when the
+// library is loaded, so that no thread can be creating it when the process is copied.  The order in which the files are
+// initialized does not matter: the object and the registry of the handlers are created at their first use
+QoreNeverDestroyed<QoreForkStdMutex> process_end_callbacks_fork_handler(qore_process_end_callbacks()->m,
+    QFLR_PROCESS_END_CALLBACKS, "process_end_callbacks", QFLM_ACQUIRE, std::initializer_list<std::condition_variable*>{
+        &qore_process_end_callbacks()->cond,
+#ifdef DEBUG
+        &qore_process_end_callbacks()->started_cond, &qore_process_end_callbacks()->waiter_cond,
+#endif
+    });
 }
 
 int64_t qore_register_process_end_callback(qore_process_end_callback_t callback, void* arg) {
@@ -27250,7 +27264,7 @@ static void qore_dbg_exit_race_hold(int point) {
     if (!dbg_exit_race->cv.wait_for(l, std::chrono::milliseconds(dbg_exit_race->timeout_ms),
             [] () { return dbg_exit_race->released; })) {
         // reported, as the test releases the thread it holds before the timeout
-        fputs("qore-dbg: an exit race hold ended by its timeout\n", stderr);
+        qore_stderr_printf("qore-dbg: an exit race hold ended by its timeout\n");
     }
     dbg_exit_race->held = false;
     dbg_exit_race->cv.notify_all();
@@ -27294,7 +27308,7 @@ static void qore_dbg_exit_race_registrar(bool reserve) {
 
 //! Writes a line of the result of a race to stdout, after the output of the script
 static void qore_dbg_exit_race_write(const char* buf, int len) {
-    fflush(stdout);
+    qore_stdio_flush(stdout);
     if (len > 0 && write(STDOUT_FILENO, buf, len) != len) {
         // nothing can be reported: the test sees the output missing
     }
@@ -27728,7 +27742,7 @@ struct QoreDbgTlsHold {
                 [] () { return dbg_finish_hold->released; });
             if (!dbg_finish_hold->released) {
                 // the test fails on this output: the hold must end by the exit() wait or the static releaser
-                fputs("qore-dbg: a finishing thread hold ended by its timeout\n", stderr);
+                qore_stderr_printf("qore-dbg: a finishing thread hold ended by its timeout\n");
             }
             dbg_finish_hold->held = false;
             dbg_finish_hold->cv.notify_all();
@@ -27761,7 +27775,7 @@ static void qore_dbg_hold_finishing_thread(std::unique_lock<std::mutex>& l, int 
     dbg_finish_hold->cv.wait_for(l, std::chrono::milliseconds(ms), [] () { return dbg_finish_hold->released; });
     if (!dbg_finish_hold->released) {
         // the test fails on this output: the hold must end by the exit() wait or the static releaser
-        fputs("qore-dbg: a finishing thread hold ended by its timeout\n", stderr);
+        qore_stderr_printf("qore-dbg: a finishing thread hold ended by its timeout\n");
     }
     dbg_finish_hold->held = false;
     dbg_finish_hold->cv.notify_all();
@@ -27849,7 +27863,7 @@ static void qore_dbg_hold_reaper_release() {
     dbg_reaper_hold->cv.wait_for(l, std::chrono::milliseconds(ms), [] () { return dbg_reaper_hold->released; });
     if (!dbg_reaper_hold->released) {
         // the test fails on this output
-        fputs("qore-dbg: a reaper release hold ended by its timeout\n", stderr);
+        qore_stderr_printf("qore-dbg: a reaper release hold ended by its timeout\n");
     }
     dbg_reaper_hold->held = false;
     dbg_reaper_hold->cv.notify_all();
@@ -28323,7 +28337,7 @@ public:
         // external counter means that no worker can still publish completion.
         stop();
         if (head || tail || counted_head) {
-            fputs("qore: native thread cleanup queue is not empty during static destruction\n", stderr);
+            qore_stderr_printf("qore: native thread cleanup queue is not empty during static destruction\n");
             abort();
         }
     }
@@ -28415,7 +28429,7 @@ public:
     // qore_cleanup or by a quiescent qore_exit_process.
     void stop() {
         if (tp_thread_counter.getCount()) {
-            fputs("qore: external native threads still active while stopping the cleanup worker\n", stderr);
+            qore_stderr_printf("qore: external native threads still active while stopping the cleanup worker\n");
             abort();
         }
         {
@@ -28562,7 +28576,7 @@ private:
         if (rc) {
             // Join failure means an internal ownership invariant was broken;
             // continuing teardown could unload code still used by a native thread.
-            fprintf(stderr, "qore: cannot join native thread cleanup worker: %s\n", strerror(rc));
+            qore_stderr_printf("qore: cannot join native thread cleanup worker: %s\n", strerror(rc));
             abort();
         }
     }
@@ -28665,7 +28679,7 @@ private:
                 lock.unlock();
                 int rc = pthread_join(t->native_id, nullptr);
                 if (rc) {
-                    fprintf(stderr, "qore: cannot join completed native thread: %s\n", strerror(rc));
+                    qore_stderr_printf("qore: cannot join completed native thread: %s\n", strerror(rc));
                     abort();
                 }
                 // The count of the OS thread against its sandbox's limit is released here, without the mutex: the
@@ -28701,7 +28715,7 @@ private:
             lock.unlock();
             int rc = pthread_join(arg->native_id, nullptr);
             if (rc) {
-                fprintf(stderr, "qore: cannot join completed native thread: %s\n", strerror(rc));
+                qore_stderr_printf("qore: cannot join completed native thread: %s\n", strerror(rc));
                 abort();
             }
             arg.reset();
@@ -31318,8 +31332,8 @@ struct DbgCallStackFilterHold {
 };
 
 static DbgCallStackFilterHold& dbg_call_stack_filter_hold_state() {
-    static QoreNeverDestroyed<DbgCallStackFilterHold> state;
-    return state.value;
+    static QoreNeverDestroyedLocal<DbgCallStackFilterHold> state;
+    return state.get();
 }
 } // namespace
 
@@ -32679,7 +32693,7 @@ public:
         }
         int rc = pthread_join(native_id, nullptr);
         if (rc) {
-            fprintf(stderr, "qore: cannot join the condition waker thread: %s\n", strerror(rc));
+            qore_stderr_printf("qore: cannot join the condition waker thread: %s\n", strerror(rc));
             abort();
         }
         AutoLocker al(lck);
@@ -33018,9 +33032,8 @@ namespace qore_fast_route_guard {
             ++*probe;
             return;
         }
-        fprintf(stderr, "FATAL: %s() was reached from inside an HTTP fast route: fast routes run on an async I/O "
+        qore_stderr_printf("FATAL: %s() was reached from inside an HTTP fast route: fast routes run on an async I/O "
             "thread and must not run Qore code or block (see design/http-server-fast-routes.md)\n", where);
-        fflush(stderr);
         abort();
     }
 }

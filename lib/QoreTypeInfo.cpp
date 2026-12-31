@@ -1140,8 +1140,8 @@ private:
 
 //! never destroyed, so never unregistered
 QoreDbgTestTypeCache& qore_dbg_test_type_cache() {
-    static QoreNeverDestroyed<QoreDbgTestTypeCache> c;
-    return c.value;
+    static QoreNeverDestroyedLocal<QoreDbgTestTypeCache> c;
+    return c.get();
 }
 }
 

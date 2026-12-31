@@ -924,8 +924,8 @@ public:
     DLLLOCAL QoreListNode* getOutputInfo(ExceptionSink*) const { return nullptr; }
     DLLLOCAL bool isLoaded() const { return false; }
     DLLLOCAL const std::string& getActiveProvider() const {
-        static const QoreNeverDestroyed<std::string> empty;
-        return empty.value;
+        static const QoreNeverDestroyedLocal<std::string> empty;
+        return empty.get();
     }
     DLLLOCAL QoreListNode* getProviders(ExceptionSink*) const { return nullptr; }
     DLLLOCAL QoreHashNode* getProviderOptions(ExceptionSink*) const { return nullptr; }

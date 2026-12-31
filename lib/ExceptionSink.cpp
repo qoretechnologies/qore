@@ -717,7 +717,10 @@ void ExceptionSink::assimilate(ExceptionSink& xs) {
 }
 
 void ExceptionSink::outOfMemory() {
-    printf("OUT OF MEMORY: aborting\n");
+    static const char msg[] = "OUT OF MEMORY: aborting\n";
+    // allocates no memory on Linux.  The text is written before the process ends, which does not write the buffers of
+    // the streams; as any output, it can wait for the reader of a pipe, and the wait is not cancelled
+    qore_stdio_write(stdout, msg, sizeof(msg) - 1, nullptr, "outOfMemory");
     _Exit(1);
 }
 
