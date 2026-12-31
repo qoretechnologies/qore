@@ -61,7 +61,7 @@ module DataProvider {
     # of lazy registrations and the restore of a pending one, the second copy of a failure that a stop ended, the
     # removal of a thread's frame of a lazy value or an app, and the wait for the static initializers
     domains = "DATABASE,PROCESS_CONTROL,THREAD_CONTROL,EMBEDDED_LOGIC";
-    version = "3.77";
+    version = "3.78";
     desc = "user module for data integration patterns and data and API introspection";
     author = "David Nichols <david@qore.org>";
     url = "http://qore.org";
@@ -2620,7 +2620,7 @@ auto v = limit.acceptsValue(NOTHING);  # NOTHING, not 20
 /** @page dataprovider_relnotes Release Notes
 
 
-    @section dataprovider_v3_77 DataProvider v3.77
+    @section dataprovider_v3_78 DataProvider v3.78
     - numeric enumeration constraints, numeric bounds, display names, error messages, and allowed-value maps compare
       and format values by exact decimal representation instead of truncated string formatting, preserving full
       precision for numbers with more than 9 digits and rejecting integers outside 64-bit signed range and non-finite
@@ -2629,6 +2629,16 @@ auto v = limit.acceptsValue(NOTHING);  # NOTHING, not 20
       @ref DataProvider::AbstractDataProviderType::getEnumValueKey() "AbstractDataProviderType::getEnumValueKey()", and
       @ref DataProvider::AbstractDataProviderType::formatConstraintValue() "AbstractDataProviderType::formatConstraintValue()"
       (<a href="https://github.com/qoretechnologies/qore/issues/10431">issue 10431</a>)
+    - added @ref DataProvider::AbstractClock, @ref DataProvider::SystemClock and
+      @ref DataProvider::ManualClock for deadlines and tests with controlled time
+      (<a href="https://github.com/qoretechnologies/qore/issues/10457">issue 10457</a>)
+    - added the \c statement_time expression for database and in-memory record expressions
+      (<a href="https://github.com/qoretechnologies/qore/issues/8841">issue 8841</a>)
+    - @ref DataProvider::DataProviderPipeline "DataProviderPipeline" skips unused logging and reuses the submitted
+      record shape
+      (<a href="https://github.com/qoretechnologies/qore/issues/10470">issue 10470</a>)
+
+    @section dataprovider_v3_77 DataProvider v3.77
     - added typed query objects (@ref DataProvider::DataProviderQuery "DataProviderQuery",
       @ref DataProvider::DataProviderAggregate "DataProviderAggregate",
       @ref DataProvider::DataProviderQueryOutput "DataProviderQueryOutput",
@@ -2761,8 +2771,6 @@ auto v = limit.acceptsValue(NOTHING);  # NOTHING, not 20
       describe
 
     @section dataprovider_v3_74 DataProvider v3.74
-    - added @ref DataProvider::AbstractClock, @ref DataProvider::SystemClock and
-      @ref DataProvider::ManualClock for deadlines and tests with controlled time
     - @ref DataProvider::SensitiveOptionEntries "SensitiveOptionEntries" takes a value of more than
       @ref DataProvider::SensitiveOptionEntries::MaximumParts "MaximumParts" parts for sensitive as a whole; a list or
       hash counts in each place where it is used

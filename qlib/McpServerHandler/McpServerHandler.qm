@@ -44,7 +44,7 @@
 %modern
 
 module McpServerHandler {
-    version = "1.11";
+    version = "1.12";
     desc = "McpServerHandler module for use with the Qore HttpServer module";
     author = "David Nichols <david@qore.org>";
     url = "http://qore.org";
@@ -424,7 +424,7 @@ hash<auto> sub myTool(*hash<auto> args) {
 
     @section McpServerHandler_relnotes McpServerHandler Release Notes
 
-    @subsection McpServerHandler_1_11 McpServerHandler v1.11
+    @subsection McpServerHandler_1_12 McpServerHandler v1.12
     - the instructions of the server (see
       @ref McpServerHandler::McpServerHandler::setInstructions() "McpServerHandler::setInstructions()") are also returned
       to clients that open the connection with \c initialize

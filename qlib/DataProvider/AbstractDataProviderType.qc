@@ -839,7 +839,7 @@ public class AbstractDataProviderType inherits Qore::Serializable {
 
         @return the canonical decimal string, or @ref nothing for @c NaN or non-numeric values
 
-        @since DataProvider 3.77
+        @since DataProvider 3.78
     */
     static *string getNumericEnumKey(auto value) {
         switch (Qore::type(value) == Type::Object ? NT_OBJECT : value.typeCode()) {
@@ -870,7 +870,7 @@ public class AbstractDataProviderType inherits Qore::Serializable {
 
         @return the canonical key string, or @ref nothing for @ref nothing, @c NaN, or non-stringifiable values
 
-        @since DataProvider 3.77
+        @since DataProvider 3.78
     */
     static *string getEnumValueKey(auto value) {
         if (!exists value || Qore::type(value) == Type::Object) {
@@ -892,7 +892,7 @@ public class AbstractDataProviderType inherits Qore::Serializable {
 
         @return a string representation preserving full precision for finite floats and numbers
 
-        @since DataProvider 3.77
+        @since DataProvider 3.78
     */
     static string formatConstraintValue(auto value) {
         int tc = Qore::type(value) == Type::Object ? NT_OBJECT : value.typeCode();

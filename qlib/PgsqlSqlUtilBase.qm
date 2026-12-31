@@ -26,7 +26,7 @@
 %requires qore >= 1.14
 
 # requires the SqlUtil module
-%requires SqlUtil >= 3.43
+%requires SqlUtil >= 3.44
 
 # requires the DataProvider module, for the description of a value that is not valid in its encoding
 %requires DataProvider >= 3.14
@@ -40,7 +40,7 @@
 # enable all warnings
 
 module PgsqlSqlUtilBase {
-    version = "1.38";
+    version = "1.39";
     desc = "base user module for working with PostgreSQL SQL data";
     author = "David Nichols <david@qore.org>";
     url = "http://qore.org";
@@ -336,6 +336,12 @@ $function$
 */
 /** @page pgsql_relnotes Release Notes
 
+
+    @section pgsqlsqlutilbasev1_39 PgsqlSqlUtilBase v1.39
+    - added support for the \c statement_time database clock expression
+      (<a href="https://github.com/qoretechnologies/qore/issues/8841">issue 8841</a>)
+    - fixed code-object exports and optional filter sections
+      (<a href="https://github.com/qoretechnologies/qore/issues/10473">issue 10473</a>)
 
     @section pgsqlsqlutilbasev1_38 PgsqlSqlUtilBase v1.38
     - fixed bulk inserts into tables with array columns only when a block starts with \c NULL

@@ -26,7 +26,7 @@
 %requires qore >= 1.0
 
 # requires the SqlUtil module
-%requires SqlUtil >= 3.42
+%requires SqlUtil >= 3.44
 
 # don't use "$" signs for variables and class members, assume local variable scope
 %modern
@@ -39,7 +39,7 @@
 # enable all warnings
 
 module MysqlSqlUtil {
-    version = "1.16";
+    version = "1.17";
     desc = "user module for working with MySQL SQL data";
     author = "David Nichols <david@qore.org>";
     url = "http://qore.org";
@@ -206,6 +206,12 @@ hash<auto> desc = {
 */
 /** @page mysql_relnotes Release Notes
 
+
+    @section mysqlsqlutilv117 MysqlSqlUtil v1.17
+    - added support for the \c statement_time database clock expression
+      (<a href="https://github.com/qoretechnologies/qore/issues/8841">issue 8841</a>)
+    - updated database code-object reverse-engineering support
+      (<a href="https://github.com/qoretechnologies/qore/issues/10473">issue 10473</a>)
 
     @section mysqlsqlutilv116 MysqlSqlUtil v1.16
     - an object given as a value is refused with \c VALUE-ERROR

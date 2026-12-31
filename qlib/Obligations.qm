@@ -23,7 +23,7 @@
 */
 
 %modern
-%requires DataProvider
+%requires DataProvider >= 3.78
 %requires WorkCalendar >= 1.0
 %requires json
 

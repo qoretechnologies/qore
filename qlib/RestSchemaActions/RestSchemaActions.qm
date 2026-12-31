@@ -28,9 +28,9 @@
 # don't use "$" for vars, members, and methods, assume local variable scope
 %modern
 
-%requires(reexport) DataProvider >= 3.77
+%requires(reexport) DataProvider >= 3.78
 %requires(reexport) RestSchemaDataProvider >= 2.15
-%requires(reexport) OpenApi3 >= 1.22
+%requires(reexport) OpenApi3 >= 1.25
 %requires(reexport) RestClient >= 2.32
 %requires RestClientIo >= 1.19
 %requires FileLocationHandler
@@ -42,7 +42,7 @@
 module RestSchemaActions {
     # the module registers process-wide functionality (data provider factories, types, apps or callbacks)
     domains = "PROCESS_CONTROL";
-    version = "1.18";
+    version = "1.19";
     desc = "user module for registering data provider app actions from REST schemas";
     author = "Qore Technologies <info@qoretechnologies.com>";
     url = "https://qore.org";
@@ -504,6 +504,10 @@ module RestSchemaActions {
 */
 
 /** @page restschemaactionsrelnotes Release Notes
+
+    @section restschemaactionsv1_19 RestSchemaActions v1.19
+    - preserve full numeric precision in enumeration and const checks
+      (<a href="https://github.com/qoretechnologies/qore/issues/10431">issue 10431</a>)
 
     @section restschemaactionsv1_18 RestSchemaActions v1.18
     - updates on @ref RestSchemaActions::RestSchemaTableDataProvider "RestSchemaTableDataProvider" that pass a field

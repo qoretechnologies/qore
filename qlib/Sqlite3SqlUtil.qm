@@ -26,7 +26,7 @@
 %requires qore >= 1.8
 
 # requires the SqlUtil module
-%requires SqlUtil >= 3.42
+%requires SqlUtil >= 3.44
 
 # compare_version()
 %requires Util >= 1.0
@@ -42,7 +42,7 @@
 # enable all warnings
 
 module Sqlite3SqlUtil {
-    version = "1.13";
+    version = "1.14";
     desc = "user module for working with Sqlite3 SQL data";
     author = "David Nichols <david@qore.org>";
     url = "http://qore.org";
@@ -262,6 +262,12 @@ hash<auto> desc = {
     See @subpage sqlite3_relnotes "Release Notes" for the changes in each version.
 */
 /** @page sqlite3_relnotes Release Notes
+
+    @section sqlite3sqlutilv114 Sqlite3SqlUtil Module v1.14
+    - added support for the \c statement_time database clock expression
+      (<a href="https://github.com/qoretechnologies/qore/issues/8841">issue 8841</a>)
+    - updated database code-object reverse-engineering support
+      (<a href="https://github.com/qoretechnologies/qore/issues/10473">issue 10473</a>)
 
     @section sqlite3sqlutilv113 Sqlite3SqlUtil_1_13 Sqlite3SqlUtil Module v1.13
     - an object given as a value is refused with \c VALUE-ERROR

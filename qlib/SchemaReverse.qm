@@ -26,7 +26,7 @@
 %requires qore >= 0.8.13
 
 # requires the SqlUtil module
-%requires SqlUtil >= 3.12
+%requires SqlUtil >= 3.44
 
 # requires the Util module
 %requires Util >= 1.1
@@ -43,7 +43,7 @@
 %modern
 
 module SchemaReverse {
-    version = "1.6";
+    version = "1.7";
     # the module\'s code operates on the datasource of its caller
     domains = "DATABASE";
     desc = "user module for reverse engineering of database SQL schemas";
@@ -173,6 +173,10 @@ The output will be:
     @endcode
 
     @section schemareverse_relnotes SchemaReverse Module Release History
+
+    @subsection schemareverse_v1_7 SchemaReverse Module v1.7
+    - fixed code-object exports and optional filter sections
+      (<a href="https://github.com/qoretechnologies/qore/issues/10473">issue 10473</a>)
 
     @subsection schemareverse_v1_6 SchemaReverse Module v1.6
     - the generated source code gives the original values of strings, dates and numbers (\c Qorize 0.1.4)

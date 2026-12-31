@@ -40,7 +40,7 @@
 %requires(reexport) Mime >= 1.9
 
 # supports using the DataProvider module to describe input and output records
-%requires(reexport) DataProvider >= 3.77
+%requires(reexport) DataProvider >= 3.78
 
 # supports loading files from URLs
 %requires(reexport) FileLocationHandler >= 3.13
@@ -66,7 +66,7 @@ module RestSchemaValidator {
     # the module's own code defers thread cancellation while it undoes the writes of a type build
     # (defer_thread_cancel())
     domains = "LOCALE_CONTROL,THREAD_CONTROL";
-    version = "2.27";
+    version = "2.28";
     desc = "RestSchemaValidator module providing an abstract REST schema validation API";
     author = "David Nichols <david.nichols@qoretechnologies.com>";
     url = "http://qore.org";
@@ -113,6 +113,10 @@ module RestSchemaValidator {
       registering it
 
     @section restschemavalidator_relnotes RestSchemaValidator Module Release Notes
+
+    @subsection restschemavalidator_2_28 RestSchemaValidator v2.28
+    - numeric enumeration and bound checks preserve full decimal precision and reject non-finite bounded numbers
+      (<a href="https://github.com/qoretechnologies/qore/issues/10431">issue 10431</a>)
 
     @subsection restschemavalidator_2_27 RestSchemaValidator v2.27
     - @ref RestSchemaValidator::AbstractRestSchemaValidator::parseRequest() "parseRequest()" takes a \c Content-Type
@@ -1440,7 +1444,7 @@ public namespace RestSchemaValidator {
     /** @param value the schema definition or cache key value to hash
         @return a lowercase hexadecimal SHA-256 digest
 
-        @since RestSchemaValidator 2.25
+        @since RestSchemaValidator 2.28
     */
     public string sub schema_value_sha256(auto value) {
         try {
@@ -1456,7 +1460,7 @@ public namespace RestSchemaValidator {
         @return @ref True if both values are equal under JSON value semantics
         @throw SCHEMA-VALIDATION-ERROR nested containers exceed the supported depth limit (128)
 
-        @since RestSchemaValidator 2.25
+        @since RestSchemaValidator 2.28
     */
     public bool sub equal_json_value(auto left, auto right) {
         return equal_json_value_intern(left, right, 0);

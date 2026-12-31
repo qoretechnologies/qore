@@ -26,7 +26,7 @@
 %requires qore >= 1.14
 
 # requires the SqlUtil module
-%requires(reexport) SqlUtil >= 3.43
+%requires(reexport) SqlUtil >= 3.44
 
 # requires the DataProvider module, for the description of a value that is not valid in its encoding
 %requires DataProvider >= 3.14
@@ -47,7 +47,7 @@
 # enable all warnings
 
 module OracleSqlUtilBase {
-    version = "1.20";
+    version = "1.21";
     desc = "user module for working with Oracle SQL data";
     author = "David Nichols <david@qore.org>";
     url = "http://qore.org";
@@ -416,6 +416,14 @@ hash schema = (
     description hash keys.
 */
 /** @page ora_relnotes Release Notes
+
+    @section oracle121 OracleSqlUtilBase v1.21
+    - added support for the \c statement_time database clock expression
+      (<a href="https://github.com/qoretechnologies/qore/issues/8841">issue 8841</a>)
+    - fixed looking up reserved-word object names using their SQL catalog name and updated code-object
+      reverse-engineering support
+      (<a href="https://github.com/qoretechnologies/qore/issues/10469">issue 10469</a>,
+      <a href="https://github.com/qoretechnologies/qore/issues/10473">issue 10473</a>)
 
     @section oracle120 OracleSqlUtilBase v1.20
     - an object given as a value is refused with \c VALUE-ERROR, or with

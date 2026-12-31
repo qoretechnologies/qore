@@ -34,15 +34,15 @@
 
 %requires(reexport) Mime >= 1.4
 %requires(reexport) Util >= 3.13
-%requires(reexport) RestSchemaValidator >= 2.26
+%requires(reexport) RestSchemaValidator >= 2.28
 %requires(reexport) FileLocationHandler
-%requires(reexport) DataProvider >= 3.77
+%requires(reexport) DataProvider >= 3.78
 %requires(reexport) Logger
 
 %allow-weak-references
 
 module AsyncApi {
-    version = "1.12";
+    version = "1.13";
     desc = "AsyncApi module providing functionality for AsyncAPI 3.0 schema definitions";
     author = "David Nichols <david@qore.org>";
     url = "http://qore.org";
@@ -93,6 +93,10 @@ module AsyncApi {
 */
 /** @page asyncapi_relnotes AsyncApi Module Release Notes
 
+
+    @section asyncapi_1_13 AsyncApi v1.13
+    - preserve full numeric precision in enumeration and const checks
+      (<a href="https://github.com/qoretechnologies/qore/issues/10431">issue 10431</a>)
 
     @section asyncapi_1_12 AsyncApi v1.12
     - checking a value takes less work if its schema has no \c not, and so does loading a document

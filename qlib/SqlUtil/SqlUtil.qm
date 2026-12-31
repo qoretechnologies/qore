@@ -29,7 +29,7 @@
 %requires Util >= 3.0
 
 # requires the DataProvider module
-%requires(reexport) DataProvider >= 3.50
+%requires(reexport) DataProvider >= 3.78
 
 # don't use "$" signs for variables and class members, assume local variable scope
 %modern
@@ -45,7 +45,7 @@
 # enable all warnings
 
 module SqlUtil {
-    version = "3.43";
+    version = "3.44";
     desc = "user module for working with SQL data";
     author = "David Nichols <david@qore.org>";
     url = "http://qore.org";
@@ -892,6 +892,13 @@ SandboxManager::transferObjectToProgram(ds, tenant_pgm);
     filtering is enabled, a filter that needs this clock must evaluate it on the database.
 */
 /** @page sqlutil_relnotes Release Notes for the SqlUtil Module
+
+    @section sqlutilv3_44 SqlUtil v3.44
+    - added support for the \c statement_time database clock expression (see @ref sqlutil_statement_time;
+      <a href="https://github.com/qoretechnologies/qore/issues/8841">issue 8841</a>)
+    - added code-object export and reserved-word catalog name support in database reverse-engineering helpers
+      (<a href="https://github.com/qoretechnologies/qore/issues/10469">issue 10469</a>,
+      <a href="https://github.com/qoretechnologies/qore/issues/10473">issue 10473</a>)
 
     @section sqlutilv3_43 SqlUtil v3.43
     - tables and databases restored from serialized data take from it exactly the members that the module writes: the
