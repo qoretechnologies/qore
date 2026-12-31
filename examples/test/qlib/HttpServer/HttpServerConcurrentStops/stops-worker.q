@@ -128,6 +128,23 @@ class HeldServer inherits HttpServer {
         }
     }
 
+    #! adds a listener on a free port of the loopback address
+    hash<auto> listen(bool tls = False, bool h3 = False, *hash<HttpListenerOptionInfo> more) {
+        hash<HttpListenerOptionInfo> info = <HttpListenerOptionInfo>{"node": "127.0.0.1", "service": 0};
+        if (tls) {
+            info += <HttpListenerOptionInfo>{
+                "cert": new SSLCertificate(TestCertificates::CertPem),
+                "key": new SSLPrivateKey(TestCertificates::KeyPem),
+                "http_version": "auto",
+                "enable_h3": h3,
+            };
+        }
+        if (more) {
+            info += more;
+        }
+        return addListener(info);
+    }
+
     private HttpListener getListener(HttpServer server, int id, hash<HttpListenerOptionInfo> info) {
         HeldListener l(server, \handleRequest(), id, seqSessions, info);
         held{id} = l;
@@ -207,19 +224,6 @@ class StopsWorker {
         return "returned";
     }
 
-    private static hash<HttpListenerOptionInfo> getListenerOptions(bool tls, bool h3 = False) {
-        hash<HttpListenerOptionInfo> rv = <HttpListenerOptionInfo>{"node": "127.0.0.1", "service": 0};
-        if (tls) {
-            rv += <HttpListenerOptionInfo>{
-                "cert": new SSLCertificate(TestCertificates::CertPem),
-                "key": new SSLPrivateKey(TestCertificates::KeyPem),
-                "http_version": "auto",
-                "enable_h3": h3,
-            };
-        }
-        return rv;
-    }
-
     #! prints the result, or ends the process if there is none
     private static report(string what, Queue results) {
         string result;
@@ -264,8 +268,8 @@ class StopsWorker {
         CallHandler h();
         HeldServer server(<HttpServerOptionInfo>{"drain_timeout": 100ms});
         server.setDefaultHandler("call", h);
-        hash<auto> a = server.addListener(getListenerOptions(proto != "h1", proto == "h3"));
-        hash<auto> b = server.addListener(getListenerOptions(False));
+        hash<auto> a = server.listen(proto != "h1", proto == "h3");
+        hash<auto> b = server.listen();
         HeldListener al = server.held{a.id};
         HeldListener bl = server.held{b.id};
         server.clearHeld();
@@ -335,7 +339,7 @@ class StopsWorker {
         list<int> ids;
         Queue results();
         for (int i = 0; i < 3; ++i) {
-            ids += server.addListener(getListenerOptions(False) + <HttpListenerOptionInfo>{
+            ids += server.listen(False, False, <HttpListenerOptionInfo>{
                 "stopc": sub (string name) {
                     # the listeners that have been removed raise INVALID-LISTENER-ERROR
                     map StopsWorker::getResult(sub () { server.stopListenerID($1); }), ids;
@@ -360,8 +364,8 @@ class StopsWorker {
         Counter go(1);
         {
             HeldServer server(<HttpServerOptionInfo>{"drain_timeout": 100ms});
-            hash<auto> li = server.addListener(getListenerOptions(False));
-            server.addListener(getListenerOptions(False));
+            hash<auto> li = server.listen();
+            server.listen();
             l = server.held{li.id};
             server.clearHeld();
             server.destructor_go = go;
@@ -395,7 +399,7 @@ class StopsWorker {
 
     private deletedTest() {
         HeldServer server(<HttpServerOptionInfo>{"drain_timeout": 100ms});
-        list<int> ids = map server.addListener(getListenerOptions(False)).id, xrange(3);
+        list<int> ids = map server.listen().id, xrange(3);
         HeldListener first = server.held{ids[0]};
         HeldListener last = server.held{ids[2]};
         server.clearHeld();
@@ -432,8 +436,8 @@ class StopsWorker {
 
     private cancelledTest() {
         HeldServer server(<HttpServerOptionInfo>{"drain_timeout": 100ms});
-        int id = server.addListener(getListenerOptions(False)).id;
-        server.addListener(getListenerOptions(False));
+        int id = server.listen().id;
+        server.listen();
         HeldListener l = server.held{id};
         server.clearHeld();
         # the thread that stops the listener for stopListenerID() is cancelled before it begins the stop
@@ -466,7 +470,7 @@ class StopsWorker {
     private crossTest(string order) {
         HeldServer server(<HttpServerOptionInfo>{"drain_timeout": 100ms});
         list<CallHandler> h = (new CallHandler(), new CallHandler());
-        list<hash<auto>> l = map server.addListener(getListenerOptions(False) + <HttpListenerOptionInfo>{
+        list<hash<auto>> l = map server.listen(False, False, <HttpListenerOptionInfo>{
             "own_handlers_only": True,
         }), xrange(2);
         map server.addHandlerToListenerID(l[$1].id, "call", <HttpHandlerConfigInfo>{"path": "", "handler": h[$1]}),
@@ -492,8 +496,8 @@ class StopsWorker {
         Queue handoff();
         {
             HeldServer server(<HttpServerOptionInfo>{"drain_timeout": 100ms});
-            server.addListener(getListenerOptions(False));
-            hash<auto> li = server.addListener(getListenerOptions(True, True));
+            server.listen();
+            hash<auto> li = server.listen(True, True);
             server.clearHeld();
             server.stopListenerIDNoWait(li.id);
             handoff.push(server);
@@ -508,7 +512,7 @@ class StopsWorker {
 
     private listenerTest(bool partner) {
         HeldServer server(<HttpServerOptionInfo>{"drain_timeout": 100ms});
-        hash<auto> li = server.addListener(getListenerOptions(partner, partner));
+        hash<auto> li = server.listen(partner, partner);
         int id = li.id;
         if (partner) {
             id = (select keys server.getListeners(), $1.toInt() != li.id)[0].toInt();
