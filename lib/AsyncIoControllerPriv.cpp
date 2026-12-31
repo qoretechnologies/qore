@@ -55,6 +55,7 @@
 #include "qore/intern/QoreValueExceptionOps.h"
 #include "qore/intern/QoreMiscMembersOps.h"
 #include "qore/intern/QoreAllocFailure.h"
+#include "qore/intern/QoreDiagnosticOutput.h"
 #include "qore/intern/qore_list_private.h"
 
 #include <algorithm>
@@ -4558,16 +4559,17 @@ void QoreCallDispatchLane::enqueue(AsyncWorkItem&& item) {
         // logged with the async I/O logger, or else reported on the standard error output, as an exception of a
         // callback is (qore#6275): a callback that waits is never silent
         const char* what = worker_start_error.empty() ? "unknown error" : worker_start_error.c_str();
-        const char* fmt = worker_start_wanted
-            ? "AsyncIoController: no callback worker runs, and none could be started; the callback (type=%s owner=%s) "
-                "waits until one can start: %s"
-            : "AsyncIoController: a callback worker could not be started; the callback (type=%s owner=%s) is queued "
-                "for the workers running: %s";
-        if (!ctrl || !ctrl->log(worker_start_wanted ? QORE_LOG_LEVEL_ERROR : QORE_LOG_LEVEL_WARN, fmt,
-                worker_start_type, worker_start_owner.c_str(), what)) {
-            fprintf(stderr, fmt, worker_start_type, worker_start_owner.c_str(), what);
-            fputc('\n', stderr);
-            fflush(stderr);
+        const char* state = worker_start_wanted
+            ? "no callback worker runs, and none could be started"
+            : "a callback worker could not be started";
+        const char* effect = worker_start_wanted
+            ? "waits until one can start"
+            : "is queued for the workers running";
+        if (!ctrl || !ctrl->log(worker_start_wanted ? QORE_LOG_LEVEL_ERROR : QORE_LOG_LEVEL_WARN,
+                "AsyncIoController: %s; the callback (type=%s owner=%s) %s: %s", state, worker_start_type,
+                worker_start_owner.c_str(), effect, what)) {
+            qore_stderr_printf("AsyncIoController: %s; the callback (type=%s owner=%s) %s: %s\n", state,
+                worker_start_type, worker_start_owner.c_str(), effect, what);
         }
     }
 
