@@ -915,24 +915,42 @@ public class SandboxCallLimitsBase inherits QUnit::Test {
     deepCleanupTest(ExecMode mode) {
         SandboxManager sm();
         # each block releases its lock, which is no call of user code, and then makes calls until the rest is used up
-        Program p = tenant(mode, "our RWLock rw(); our int left = 0; our int calls = 0; our bool endless = False;"
-            " sub u() { ++calls; } sub start() { calls = 0; endless = True; }"
-            " sub f(int n) { rw.readLock(); ++left; on_exit { rw.readUnlock(); --left; u(); u(); u(); u(); u(); }"
+        Program p = tenant(mode, "our RWLock rw(); our int left = 0; our int calls = 0; our int entered = 0;"
+            " our bool endless = False;"
+            " sub u() { ++calls; } sub start() { calls = 0; entered = 0; endless = True; }"
+            " sub f(int n) { rw.readLock(); ++left; ++entered;"
+            " on_exit { rw.readUnlock(); --left; u(); u(); u(); u(); u(); }"
             " if (n) { f(n - 1); } else { while (endless) { } } }"
             " sub t(int n) { f(n); } int sub get_left() { return left; } int sub get_calls() { return calls; }"
+            " int sub get_entered() { return entered; }"
             " int sub readers() { return rw.numReaders(); }", sm);
         # the code is compiled before the limit is set: a compilation can take longer than the limit
         p.callFunction("t", 1);
-        p.callFunction("start");
-        sm.setWallTimeLimit(WallMs);
-        date start = now_us();
-        assertThrows("SANDBOX-TIMEOUT", \p.callFunction(), ("t", 300));
-        # the rest ends after 1000 calls or after a second, which cannot have passed if the whole call took less
-        bool in_time = now_us() - start < 1s;
+        int ms = WallMs;
+        bool in_time;
+        int entered;
+        while (True) {
+            sm.setWallTimeLimit(0);
+            p.callFunction("start");
+            sm.setWallTimeLimit(ms);
+            date start = now_us();
+            assertThrows("SANDBOX-TIMEOUT", \p.callFunction(), ("t", 300));
+            # the rest ends after 1000 calls or a second after the limit, which cannot have passed if the whole call
+            # took less
+            in_time = now_us() - start < milliseconds(ms) + 1s;
+            # the wait for a lock raises the exception if the limit was exceeded before: there are fewer blocks then
+            entered = p.callFunction("get_entered");
+            if (entered) {
+                break;
+            }
+            # again with more time, as the limit ended before the first block
+            ms *= 2;
+            assertLt(60000, ms, "a block is entered in time");
+        }
         assertEq(0, p.callFunction("get_left"));
         assertEq(0, p.callFunction("readers"));
         int calls = p.callFunction("get_calls");
-        assertGt(in_time ? 100 : -1, calls);
+        assertGe(in_time ? min(entered * 5, 500) : 0, calls, sprintf("blocks: %d", entered));
         assertLe(1000, calls);
     }
 
@@ -1902,15 +1920,26 @@ public class SandboxCallLimitsBase inherits QUnit::Test {
                 p.callFunction("first", q, sub () { });
                 ms += 10 * (now_us() - start).durationMilliseconds();
                 sm.setWallTimeLimit(ms);
-                over = sub () { defer_thread_cancel(sub () { usleep(ms * 2000); }); };
+                over = LimitWait::get(ms);
             }
-            q.push(new HostGuard(h, released));
-            run("release", (q, over));
+            # runs the code with an object, again with more time if the limit ended before the code took the object
+            auto take = sub (string func) {
+                q.push(new HostGuard(h, released));
+                run(func, (q, over));
+                while (q.size()) {
+                    assertEq("time", limit, func + ": the object is taken");
+                    ms *= 2;
+                    assertLt(60000, ms, func + ": the object is taken in time");
+                    sm.setWallTimeLimit(ms);
+                    over = LimitWait::get(ms);
+                    run(func, (q, over));
+                }
+            };
+            take("release");
             assertEq(1, released.getCount(), limit + ": destructor");
             assertEq(0, h.held(), limit + ": lock released by a destructor");
             # the destructor is the first code that runs after the limit
-            q.push(new HostGuard(h, released));
-            run("first", (q, over));
+            take("first");
             assertEq(2, released.getCount(), limit + ": destructor first");
             assertEq(0, h.held(), limit + ": lock released by a destructor first");
         }
@@ -1942,7 +1971,7 @@ public class SandboxCallLimitsBase inherits QUnit::Test {
             p.callFunction("t", first, sub () { });
             int ms = WallMs + 10 * (now_us() - start).durationMilliseconds();
             sm.setWallTimeLimit(ms);
-            checkHostFirst("SANDBOX-TIMEOUT", p, sub () { defer_thread_cancel(sub () { usleep(ms * 2000); }); });
+            checkHostFirst("SANDBOX-TIMEOUT", p, LimitWait::get(ms));
         }
         {
             SandboxManager sm();
@@ -2033,7 +2062,7 @@ public class SandboxCallLimitsBase inherits QUnit::Test {
                         break;
                     case "SANDBOX-TIMEOUT":
                         sm.setWallTimeLimit(WallMs);
-                        pass = sub () { defer_thread_cancel(sub () { usleep(WallMs * 2000); }); };
+                        pass = LimitWait::get(WallMs);
                         break;
                     default:
                         sm.setMemoryLimit(16 * 1024 * 1024);
@@ -2063,13 +2092,13 @@ public class SandboxCallLimitsBase inherits QUnit::Test {
         code pass = sub () { sm.requestInterrupt(); };
         if (limit == "time") {
             sm.setWallTimeLimit(WallMs);
-            pass = sub () { defer_thread_cancel(sub () { usleep(WallMs * 2000); }); };
+            pass = LimitWait::get(WallMs);
         }
         Program p = tenant(mode, "our int calls = 0; sub f() { ++calls; } sub t(ThreadPool pool, code pass) {"
             " pass(); try { while (True) { } } catch () { } pool.submit(sub () { f(); }, sub () { f(); }); }",
             sm);
         if (slow_start) {
-            p.setThreadInit(sub () { defer_thread_cancel(sub () { usleep(WallMs * 2000); }); });
+            p.setThreadInit(LimitWait::get(WallMs));
         }
         ThreadPool pool(1);
         Queue errors();
@@ -2196,7 +2225,7 @@ public class SandboxCallLimitsBase inherits QUnit::Test {
             } else {
                 sm.setWallTimeLimit(WallMs);
                 if (err == "SANDBOX-TIMEOUT") {
-                    pass = sub () { defer_thread_cancel(sub () { usleep(WallMs * 2000); }); };
+                    pass = LimitWait::get(WallMs);
                 } else if (!Option::HAVE_LIBRARY_DEBUGGING) {
                     continue;
                 }
@@ -2721,7 +2750,7 @@ public class SandboxCallLimitsBase inherits QUnit::Test {
                     break;
                 case "SANDBOX-TIMEOUT":
                     sm.setWallTimeLimit(WallMs);
-                    pass = sub () { defer_thread_cancel(sub () { usleep(WallMs * 2000); }); };
+                    pass = LimitWait::get(WallMs);
                     break;
                 default:
                     sm.setMemoryLimit(16 * 1024 * 1024);
@@ -2741,8 +2770,9 @@ public class SandboxCallLimitsBase inherits QUnit::Test {
                 " sub t(object h, code make, code pass) { h.call(sub () { auto o = make(); pass(); o = 1;"
                 + Spend + " }); }", sm);
             HostLock h();
+            code wait = LimitWait::get(WallMs);
             exceptions(p, "t", (h, object sub () { return new HostEnding(); }, sub () {
-                defer_thread_cancel(sub () { usleep(WallMs * 2000); });
+                wait();
                 sm.requestInterrupt();
             }));
             assertEq(0, h.held(), "destructor");
@@ -3201,7 +3231,7 @@ public class SandboxCallLimitsBase inherits QUnit::Test {
                         break;
                     case "SANDBOX-TIMEOUT":
                         sm.setWallTimeLimit(WallMs);
-                        pass = sub () { defer_thread_cancel(sub () { usleep(WallMs * 2000); }); };
+                        pass = LimitWait::get(WallMs);
                         break;
                     default:
                         sm.setMemoryLimit(16 * 1024 * 1024);
