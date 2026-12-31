@@ -26,7 +26,7 @@
 %requires qore >= 1.14
 
 # requires the SqlUtil module
-%requires(reexport) SqlUtil >= 3.42
+%requires(reexport) SqlUtil >= 3.43
 
 # requires the DataProvider module, for the description of a value that is not valid in its encoding
 %requires DataProvider >= 3.14
@@ -47,7 +47,7 @@
 # enable all warnings
 
 module OracleSqlUtilBase {
-    version = "1.19";
+    version = "1.20";
     desc = "user module for working with Oracle SQL data";
     author = "David Nichols <david@qore.org>";
     url = "http://qore.org";
@@ -416,6 +416,14 @@ hash schema = (
     description hash keys.
 */
 /** @page ora_relnotes Release Notes
+
+    @section oracle120 OracleSqlUtilBase v1.20
+    - an object given as a value is refused with \c VALUE-ERROR, or with
+      \c INDEX-OPTION-ERROR for an index option
+    - implemented @ref OracleSqlUtilBase::OracleTableBase::getReturningBindArgs() "getReturningBindArgs()" and
+      @ref OracleSqlUtilBase::OracleTableBase::normalizeReturningOutput() "normalizeReturningOutput()" so
+      @ref BulkSqlUtil::BulkInsertOperation "BulkInsertOperation" binds column-typed \c "returning" output
+      placeholders and maps renamed placeholder names consistently from the second block onward
 
     @section oracle119 OracleSqlUtilBase v1.19
     - implemented @ref SqlUtil::AbstractTable::describeForeignConstraints() "OracleTable::describeForeignConstraints()"
@@ -4421,8 +4429,13 @@ public class OracleTable inherits SqlUtil::AbstractTable {
         @throw MISSING-ORACLE-DRIVER the \c oracle driver is used without the \c oracle module
     */
     static *string getInSql(reference<hash<QueryInfo>> info, string exp, list<auto> l, string err) {
-        # a list is no value of the "in" operator, wherever it is in the list of values
+        # a list or an object is no value of the "in" operator, wherever it is in the list of values; the class of an
+        # object can have a typeCode() method of its own
         foreach auto v in (l) {
+            if (Qore::type(v) == Type::Object) {
+                throw err, sprintf("the \"in\" operator: unexpected list element: an object of class %y; only simple "
+                    "types are supported", get_class_name(v));
+            }
             if (v.typeCode() == NT_LIST) {
                 throw err, sprintf("the \"in\" operator: unexpected list element type: %s; only simple types are "
                     "supported", v.fullType());
@@ -6619,7 +6632,7 @@ group by p.index_name", schema.upr(), name.upr());
         # encoding is described (qore#9006)
         string name = DataProvider::AbstractDataProvider::getErrorName(iname);
         # the method and the domain parameter names are written into the DDL as they are (qore#6577)
-        if (exists opt.method && (opt.method.typeCode() != NT_STRING
+        if (exists opt.method && (Qore::type(opt.method) != Type::String
                 || DataProvider::AbstractDataProvider::isEncodingInvalid(opt.method)
                 || !regex(opt.method, "\\A[A-Za-z_][A-Za-z0-9_$#]*(?:\\.[A-Za-z_][A-Za-z0-9_$#]*)?\\z"))) {
             throw "INDEX-OPTION-ERROR", sprintf("index %s: the index method %s is not bitmap, btree, normal, reverse "
@@ -6633,8 +6646,8 @@ group by p.index_name", schema.upr(), name.upr());
                     DataProvider::AbstractDataProvider::getErrorName(i.key));
             }
             # a value is one word: one with a space would add other parameters to the parameters string
-            if (!exists i.value || i.value.typeCode() == NT_HASH || i.value.typeCode() == NT_LIST
-                    || i.value.typeCode() == NT_OBJECT || DataProvider::AbstractDataProvider::isEncodingInvalid(i.value)
+            if (!exists i.value || Qore::type(i.value) == Type::Object || i.value.typeCode() == NT_HASH
+                    || i.value.typeCode() == NT_LIST || DataProvider::AbstractDataProvider::isEncodingInvalid(i.value)
                     || !regex(i.value.toString(), "\\A[A-Za-z0-9_.$#]+\\z")) {
                 throw "INDEX-OPTION-ERROR", sprintf("index %s: the value %s of the domain index parameter %s is not "
                     "one word", name, DataProvider::AbstractDataProvider::getErrorValue(i.value),
@@ -7035,7 +7048,7 @@ group by p.index_name", schema.upr(), name.upr());
     /** @since OracleSqlUtilBase 1.7
     */
     private string getCreateAsSelectInlineValueImpl(auto v) {
-        return OracleTable::getInlineSqlValue(v, v.typeCode() == NT_DATE ? OracleTable::getDatasourceTimeZone(ds)
+        return OracleTable::getInlineSqlValue(v, v instanceof date ? OracleTable::getDatasourceTimeZone(ds)
             : NOTHING);
     }
 
@@ -7095,7 +7108,7 @@ group by p.index_name", schema.upr(), name.upr());
         - other values, such as binary values and the collection that the \c "in" operator binds with the oracle
           driver, are refused
 
-        @param v the value
+        @param value the value
         @param tz the time zone of the datasource, in which a date is given (the current time zone if not given)
 
         @return the SQL literal of the value
@@ -7110,8 +7123,12 @@ group by p.index_name", schema.upr(), name.upr());
 
         @since OracleSqlUtilBase 1.7
     */
-    static string getInlineSqlValue(auto v, *TimeZone tz) {
-        switch (v.typeCode()) {
+    static string getInlineSqlValue(auto value, *TimeZone tz) {
+        # the value is read once
+        auto v;
+        v = value;
+        # an object has no literal, also if its class has a typeCode() method of its own
+        switch (Qore::type(v) == Type::Object ? NT_OBJECT : v.typeCode()) {
             case NT_NOTHING:
             case NT_NULL:
                 return "null";
@@ -7202,7 +7219,7 @@ group by p.index_name", schema.upr(), name.upr());
                 return "UNISTR('" + str + "')";
             }
         }
-        throw "VALUE-ERROR", sprintf("a value of type %y cannot be given in the SQL", v.type());
+        throw "VALUE-ERROR", sprintf("a value of type %y cannot be given in the SQL", Qore::type(v));
     }
 
     #! Returns a numeric literal, in parentheses if it is negative, so that a minus sign before it cannot make a comment
@@ -7212,7 +7229,8 @@ group by p.index_name", schema.upr(), name.upr());
 
     #! returns a string for use in SQL queries representing the DB-specific value of the argument; returns NOTHING if the type cannot be converted to an SQL string
     private *string getSqlValueImpl(auto v) {
-        switch (v.typeCode()) {
+        # an object has no literal, also if its class has a typeCode() method of its own
+        switch (Qore::type(v) == Type::Object ? NT_OBJECT : v.typeCode()) {
             case NT_FLOAT:
             case NT_NUMBER:
             case NT_INT: return v.toString();
@@ -8052,8 +8070,9 @@ group by p.index_name", schema.upr(), name.upr());
         return True;
     }
 
-    private *hash doReturningImpl(hash<auto> opt, reference<string> sql, list<auto> args) {
-        list l = ();
+    private hash<auto> getReturningInfo(hash<auto> opt) {
+        list<string> cols = ();
+        list<auto> bind_types = ();
         foreach auto v in (opt.returning) {
             hash rh;
             switch (v.typeCode()) {
@@ -8061,8 +8080,9 @@ group by p.index_name", schema.upr(), name.upr());
                 case NT_HASH: rh = v; break;
                 default: throw "RETURNING-ERROR", sprintf("got type %y in \"returning\" option; expected \"string\" or \"hash\"", v.type());
             }
-            if (!rh.key.val() || rh.key.typeCode() != NT_STRING)
+            if (!rh.key.val() || rh.key.typeCode() != NT_STRING) {
                 throw "RETURNING-ERROR", sprintf("got %y for \"returning\" option key value instead of name of output column", rh.key.type());
+            }
 
             # a name that is not valid in its encoding is not looked up, which raises for a UTF-16 string; it gets
             # the KEY-ERROR of the lookup of an unknown column, without its bytes (qore#9006)
@@ -8071,17 +8091,18 @@ group by p.index_name", schema.upr(), name.upr());
                     DataProvider::AbstractDataProvider::getErrorName(rh.key), columns.keys());
             }
             *OracleColumn c = columns{rh.key};
-            if (!c)
+            if (!c) {
                 throw "COLUMN-ERROR", sprintf("%s.%s is not a valid column for the \"returning\" clause (valid columns: %y)", name, rh.key, columns.keys());
-            l += rh.key;
-            args += rh.type ?* c.qore_type ?* Type::String;
+            }
+            cols += rh.key;
+            bind_types += rh.type ?* c.qore_type ?* Type::String;
         }
         # each column is returned into a placeholder of its name; a column whose name is not a placeholder name
         # (a letter, then letters, digits and underscores) is returned into a placeholder of another name, which is
         # renamed to the column's name in the result
         hash<string, string> placeholder_map;
         list<string> placeholders = ();
-        foreach string col in (l) {
+        foreach string col in (cols) {
             if (col =~ /\A[A-Za-z][A-Za-z0-9_]*\z/) {
                 placeholders += ":" + col;
             } else {
@@ -8090,12 +8111,47 @@ group by p.index_name", schema.upr(), name.upr());
                 placeholders += ":" + ph;
             }
         }
-        sql += sprintf(" returning %s into %s", (foldl $1 + "," + $2, getColumnSqlNames(l)),
-            (foldl $1 + "," + $2, placeholders));
+        return {
+            "cols": cols,
+            "bind_types": bind_types,
+            "placeholders": placeholders,
+            "placeholder_map": placeholder_map,
+        };
+    }
+
+    #! Returns trailing output placeholder bind types for Oracle \c RETURNING ... \c INTO
+    /** @since OracleSqlUtilBase 1.20
+    */
+    list<auto> getReturningBindArgs(*hash<auto> opt) {
+        if (!opt.returning) {
+            return ();
+        }
+        return getReturningInfo(opt).bind_types;
+    }
+
+    #! Maps renamed Oracle \c RETURNING output placeholder names back to column names
+    /** @since OracleSqlUtilBase 1.20
+    */
+    *hash<auto> normalizeReturningOutput(*hash<auto> rv, *hash<auto> opt) {
+        if (!opt.returning || !rv || rv.typeCode() != NT_HASH) {
+            return rv;
+        }
+        *hash<string, string> placeholder_map = getReturningInfo(opt).placeholder_map;
+        if (placeholder_map) {
+            return map {placeholder_map{$1.key} ?? $1.key: $1.value}, rv.pairIterator();
+        }
+        return rv;
+    }
+
+    private *hash doReturningImpl(hash<auto> opt, reference<string> sql, list<auto> args) {
+        hash<auto> info = getReturningInfo(opt);
+        args += info.bind_types;
+        sql += sprintf(" returning %s into %s", (foldl $1 + "," + $2, getColumnSqlNames(info.cols)),
+            (foldl $1 + "," + $2, info.placeholders));
 
         auto rv = execData(opt, sql, args);
-        if (placeholder_map && rv.typeCode() == NT_HASH) {
-            rv = map {placeholder_map{$1.key} ?? $1.key: $1.value}, rv.pairIterator();
+        if (info.placeholder_map && rv.typeCode() == NT_HASH) {
+            rv = map {info.placeholder_map{$1.key} ?? $1.key: $1.value}, rv.pairIterator();
         }
         return rv;
     }
