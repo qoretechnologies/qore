@@ -58255,6 +58255,11 @@ std::vector<ObjectCleanupHold>& object_cleanup_holds = object_cleanup_holds_stor
 static QoreNeverDestroyed<std::vector<ObjectCleanupHold>> object_private_data_holds_storage;
 std::vector<ObjectCleanupHold>& object_private_data_holds = object_private_data_holds_storage.value;
 
+//! the same for the holds after the object got the private data
+// never destroyed: code run at exit can use it (qore#8458)
+static QoreNeverDestroyed<std::vector<ObjectCleanupHold>> object_private_data_set_holds_storage;
+std::vector<ObjectCleanupHold>& object_private_data_set_holds = object_private_data_set_holds_storage.value;
+
 //! holds the calling thread if a hold is armed in \a holds for the object; the hold is used once
 void dbg_run_object_hold(std::vector<ObjectCleanupHold>& holds, const QoreObject& obj) {
     ExceptionSink xsink;
@@ -58288,6 +58293,11 @@ void dbg_object_cleanup_hold_hook(QoreObject& obj) {
 //! runs before an object is given private data; holds the thread if a hold is armed for the object
 void dbg_object_private_data_hold_hook(QoreObject& obj) {
     dbg_run_object_hold(object_private_data_holds, obj);
+}
+
+//! runs when an object was given private data; holds the thread if a hold is armed for the object
+void dbg_object_private_data_set_hold_hook(QoreObject& obj) {
+    dbg_run_object_hold(object_private_data_set_holds, obj);
 }
 
 //! arms a hold in \a holds from the arguments of dbg_hold_object_cleanup() or dbg_hold_object_private_data()
@@ -58330,7 +58340,7 @@ static QoreValue f_dbg_hold_object_cleanup(const QoreListNode* params, RuntimeCo
     return QoreValue();
 }
 
-//! holds the thread that gives an object private data the next time, before it takes the object's lock
+//! holds the thread that gives an object private data the next time, before or after the object gets it
 /** The thread waits until \a release reaches zero; tests use this to delete an object from another thread while the
     constructor or the copy method of a builtin base class runs.  The hold is used once; the caller makes sure that the
     object gets private data after the call (the hold matches the object by its address).
@@ -58338,8 +58348,16 @@ static QoreValue f_dbg_hold_object_cleanup(const QoreListNode* params, RuntimeCo
     @param obj the object
     @param held decremented once the thread is held
     @param release the thread goes on when this Counter reaches zero
+    @param after if true, the thread is held when the object has the private data, otherwise before
 */
 static QoreValue f_dbg_hold_object_private_data(const QoreListNode* params, RuntimeConfig& rc, ExceptionSink* xsink) {
+    if (get_param_value(params, 3).getAsBool()) {
+        if (!dbg_arm_object_hold(object_private_data_set_holds, params, xsink)) {
+            qore_object_private::dbg_private_set_hook.store(dbg_object_private_data_set_hold_hook,
+                std::memory_order_release);
+        }
+        return QoreValue();
+    }
     if (!dbg_arm_object_hold(object_private_data_holds, params, xsink)) {
         // the hook stays installed; it does nothing while no hold is armed
         qore_object_private::dbg_set_private_hook.store(dbg_object_private_data_hold_hook, std::memory_order_release);
@@ -71999,8 +72017,9 @@ void init_debug_functions(QoreNamespace& qns) {
         nothingTypeInfo, 3, objectTypeInfo, QORE_PARAM_NO_ARG, "obj", QC_COUNTER->getTypeInfo(), QORE_PARAM_NO_ARG,
         "held", QC_COUNTER->getTypeInfo(), QORE_PARAM_NO_ARG, "release");
     qns.addBuiltinVariant("dbg_hold_object_private_data", f_dbg_hold_object_private_data, QCF_NO_FLAGS,
-        QDOM_DEBUG_HOOK, nothingTypeInfo, 3, objectTypeInfo, QORE_PARAM_NO_ARG, "obj", QC_COUNTER->getTypeInfo(),
-        QORE_PARAM_NO_ARG, "held", QC_COUNTER->getTypeInfo(), QORE_PARAM_NO_ARG, "release");
+        QDOM_DEBUG_HOOK, nothingTypeInfo, 4, objectTypeInfo, QORE_PARAM_NO_ARG, "obj", QC_COUNTER->getTypeInfo(),
+        QORE_PARAM_NO_ARG, "held", QC_COUNTER->getTypeInfo(), QORE_PARAM_NO_ARG, "release", boolTypeInfo,
+        QORE_PARAM_NO_ARG, "after");
     qns.addBuiltinVariant("dbg_hold_program_take_over", f_dbg_hold_program_take_over, QCF_NO_FLAGS, QDOM_DEBUG_HOOK,
         nothingTypeInfo, 4, QC_PROGRAM->getTypeInfo(), QORE_PARAM_NO_ARG, "obj", bigIntTypeInfo, QORE_PARAM_NO_ARG,
         "phase", QC_COUNTER->getTypeInfo(), QORE_PARAM_NO_ARG, "held", QC_COUNTER->getTypeInfo(), QORE_PARAM_NO_ARG,

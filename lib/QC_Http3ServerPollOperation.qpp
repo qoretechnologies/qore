@@ -1554,7 +1554,6 @@ Http3ServerPollOperation::constructor(Socket[QoreSocketObject] socket,
     sock_ptr->ref();
     Http3ServerPollOperationPriv* p = new Http3ServerPollOperationPriv(self, sock_ptr,
         std::chrono::microseconds(drain_timeout), (bool)headers_only);
-    self->setPrivate(CID_HTTP3SERVERPOLLOPERATION, p);
 
     // Start accepting QUIC connection and reading HTTP/3 request
     Http3ServerPollOperationPriv::ReplacedRefs replaced(xsink);
@@ -1564,6 +1563,9 @@ Http3ServerPollOperation::constructor(Socket[QoreSocketObject] socket,
     if (!*xsink && max_request_body_size > 0) {
         p->setMaxRequestBodySize(max_request_body_size);
     }
+
+    // last, also after an error: other code that has the object already can use and delete it from now on
+    self->setPrivate(CID_HTTP3SERVERPOLLOPERATION, p);
 }
 
 //! Destroys the object

@@ -86,8 +86,11 @@ LoggerAppenderWithLayout::copy() {
     if (qore_logger_check_appender_copy(old, xsink)) {
         return;
     }
+    // keeps what the members of the copy hold until the copy has its private data, as other code that has the copy
+    // already can delete it, and its members with it, at any time
+    QoreLoggerAppenderCopyState state(xsink);
     ReferenceHolder<QoreLoggerAppenderWithLayout> na(new QoreLoggerAppenderWithLayout(xsink, self, *a), xsink);
-    if (*xsink || na->copyState(*a, xsink)) {
+    if (*xsink || na->copyState(*a, state, xsink)) {
         return;
     }
     self->setPrivate(CID_LOGGERAPPENDERWITHLAYOUT, na.release());

@@ -74,9 +74,10 @@ static void ColumnarResult_deserializer(QoreObject& self, const QoreHashNode* sd
     ReferenceHolder<QoreColumnarResult> result(
         QoreColumnarResult::deserialize(payload->get<const QoreHashNode>(), xsink), xsink);
     if (!*xsink) {
-        QoreColumnarResult* r = result.release();
-        self.setPrivate(CID_COLUMNARRESULT, r);
-        qore_columnar_result_private(r).attach(self);
+        // this function keeps its reference: other code that has the object already can delete it at any time
+        result->ref();
+        self.setPrivate(CID_COLUMNARRESULT, *result);
+        qore_columnar_result_private(*result).attach(self);
     }
 }
 

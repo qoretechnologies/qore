@@ -32,6 +32,7 @@
 
 #include "QC_LoggerAppender.h"
 #include "QC_LoggerAppenderQueue.h"
+#include "QoreLoggerAppenderWithLayout.h"
 #include "QC_LoggerFilter.h"
 
 //! Abstract class that defines the interface for logger appenders
@@ -78,8 +79,11 @@ LoggerAppender::copy() {
     if (qore_logger_check_appender_copy(old, xsink)) {
         return;
     }
+    // keeps what the members of the copy hold until the copy has its private data, as other code that has the copy
+    // already can delete it, and its members with it, at any time
+    QoreLoggerAppenderCopyState state(xsink);
     ReferenceHolder<QoreLoggerAppender> na(new QoreLoggerAppender(xsink, self, *a), xsink);
-    if (*xsink || na->copyState(*a, xsink)) {
+    if (*xsink || na->copyState(*a, state, xsink)) {
         return;
     }
     self->setPrivate(CID_LOGGERAPPENDER, na.release());

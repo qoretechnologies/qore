@@ -698,6 +698,7 @@ void qore_object_private::cleanupInValidSet(ExceptionSink* xsink, KeyList* pd, Q
 #ifdef DEBUG
 std::atomic<qore_object_private::dbg_cleanup_t> qore_object_private::dbg_cleanup_hook{nullptr};
 std::atomic<qore_object_private::dbg_cleanup_t> qore_object_private::dbg_set_private_hook{nullptr};
+std::atomic<qore_object_private::dbg_cleanup_t> qore_object_private::dbg_private_set_hook{nullptr};
 #endif
 
 void QoreInternalDataSet::releaseIntern(ExceptionSink* xsink) {
@@ -764,7 +765,7 @@ static void release_without_destructor(ExceptionSink* xsink, Release release) {
     }
 }
 
-void KeyList::releaseWithoutDestructor(QoreObject* obj, ExceptionSink* xsink) const {
+void KeyList::releaseWithoutDestructor(QoreObject* obj, ExceptionSink* xsink, const qore_classid_t* only) const {
     // the C++ poll operation that a controller continues for the object, if any: controllers take it from this entry
     // (see AsyncIoControllerPriv::submit()), which aliases the entry of the class that made it.  The pointer is only
     // compared here: an operation is used through the entry that owns it, as an alias can be left of one that another
@@ -774,7 +775,7 @@ void KeyList::releaseWithoutDestructor(QoreObject* obj, ExceptionSink* xsink) co
     const AbstractPrivateData* op_data = op_entry == keymap.end() ? nullptr : op_entry->second.first;
     for (const auto& i : keymap) {
         AbstractPrivateData* pd = i.second.first;
-        if (i.second.second || !pd) {
+        if (i.second.second || !pd || (only && i.first != *only)) {
             continue;
         }
         // an object can have operations of more than one base class
@@ -7244,6 +7245,11 @@ void qore_object_private::doDeleteIntern(ExceptionSink* xsink, bool ref_taken) {
     obj->deref(xsink);
 }
 
+void qore_object_private::tellLatePrivateData(qore_classid_t key) {
+    ExceptionSink xsink;
+    privateData->releaseWithoutDestructor(obj, &xsink, &key);
+}
+
 // add virtual IDs for private data to class list
 void qore_object_private::addVirtualPrivateData(qore_classid_t key, AbstractPrivateData* apd) {
     // first get parent class corresponding to "key"
@@ -7335,13 +7341,13 @@ void qore_object_private::customDeref(ExceptionSink* xsink, bool real) {
 
 //! Releases the private data that an object got after it was deleted (see qore_object_private::setPrivate())
 struct LatePrivateData {
-    QoreObject* obj;
     ExceptionSink* xsink;
     KeyList* list = nullptr;
 
     DLLLOCAL ~LatePrivateData() {
         if (list) [[unlikely]] {
-            list->derefAll(obj, xsink);
+            // it was told when it was set that the object is deleted
+            list->derefTold(xsink);
             delete list;
         }
     }
@@ -7368,7 +7374,7 @@ void qore_object_private::customDerefSlow(ExceptionSink* xsink, bool real, int f
     RObjectDerefGuard deref_guard(this, xsink);
 
     // releases its list when this dereference has ended, while the object is still allocated and no lock is held
-    LatePrivateData late_private{obj, xsink};
+    LatePrivateData late_private{xsink};
 
     RSetDerefHelper cycle_cleanup(xsink);
 

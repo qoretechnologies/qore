@@ -77,9 +77,14 @@ public:
     /** They are read in one locked section of the original, and also written to the internal members of the copy, whose
         values were copied before, when another thread could change the original in between
 
+        @param old the original
+        @param state gets the state of the original; it holds references to what the members of the copy hold, and the
+        caller keeps it until the copy has its private data
+        @param xsink for exceptions
+
         @return 0 for OK, -1 if an exception was raised
     */
-    DLLLOCAL int copyState(QoreLoggerAppender& old, ExceptionSink* xsink);
+    DLLLOCAL int copyState(QoreLoggerAppender& old, QoreLoggerAppenderCopyState& state, ExceptionSink* xsink);
 
     using AbstractPrivateData::deref;
     DLLLOCAL virtual void deref(ExceptionSink* xsink) override {

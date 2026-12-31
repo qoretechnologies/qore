@@ -819,8 +819,6 @@ FtpControlPollOperation::constructor(string host, int port = 21, bool secure = F
         username ? username->c_str() : nullptr,
         password ? password->c_str() : nullptr);
 
-    self->setPrivate(CID_FTPCONTROLPOLLOPERATION, ftp_priv);
-
     // Wire the self reference into the inner connect op so that
     // SocketPollOperationBase::getReferencedSocketObject() can fetch the
     // "sock" member via `qore_poll_op_get_referenced_member(self, "sock", ...)`
@@ -832,6 +830,9 @@ FtpControlPollOperation::constructor(string host, int port = 21, bool secure = F
     // does the same wiring for its async-login path; this QPP direct-
     // construction path was just missing it.
     connect_op->setSelf(self);
+
+    // last: other code that has the object already can delete it, and the operations with it, from now on
+    self->setPrivate(CID_FTPCONTROLPOLLOPERATION, ftp_priv);
 }
 
 //! Destroys the object, releasing internal resources

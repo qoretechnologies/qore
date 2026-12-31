@@ -2930,14 +2930,21 @@ void qore_program_private::scanValuesChangedIntern(bool removed,
 
 void qore_program_private::setScanHolder(QoreObject& obj) {
     qore_object_private* o = qore_object_private::get(obj);
-    AutoLocker al(tlock);
-    assert(!scan_holder);
-    assert(!scan_registered);
-    o->tRef();
-    scan_holder = o;
-    // code set before the object held the Program
-    QoreThreadEntryHandlers* h = thread_entry_handlers.load(std::memory_order_relaxed);
-    scanValuesChangedIntern(false, {thr_init, h ? h->on_enter : nullptr, h ? h->on_exit : nullptr});
+    {
+        AutoLocker al(tlock);
+        assert(!scan_holder);
+        assert(!scan_registered);
+        o->tRef();
+        scan_holder = o;
+        // code set before the object held the Program
+        QoreThreadEntryHandlers* h = thread_entry_handlers.load(std::memory_order_relaxed);
+        scanValuesChangedIntern(false, {thr_init, h ? h->on_enter : nullptr, h ? h->on_exit : nullptr});
+    }
+    // another thread can have deleted the object since it got the Program: a release of the Program that is still to
+    // come clears the holder (qore_object_private_data_released()), one that was made before did not find it
+    if (!o->checkData(CID_PROGRAM)) {
+        clearScanHolder();
+    }
 }
 
 void qore_program_private::clearScanHolder() {

@@ -1504,9 +1504,16 @@ If you rely on Pattern A's invariant, verify that the internal-member slot is ac
 An object can also be deleted while it is still constructed or copied, as a constructor or a `copy()` method of a class
 inherited before can give it to other code.  `qore_object_private::setPrivate()` therefore takes the object's lock, and
 private data that is given to an object already marked deleted stays in the object's list until the last reference is
-released (`customDerefSlow()`): the constructor that gave it holds a reference to the object and can go on using it, and
-no reader finds it, as each one looks at the status first.  `setPrivateUnlocked()` is only for an object that no other
-code has yet, such as the one that the `QoreObject` constructor with private data makes.
+released (`customDerefSlow()`), and no reader finds it, as each one looks at the status first.  An object that is deleted
+right after `setPrivate()` can release the private data at once, so a constructor connects the private data to the object
+before the call (scan counts, a pointer to the object), or keeps a reference of its own for what it does afterwards.
+References handed over to members (Pattern A) are released with the members if the object is deleted before the call: the
+constructor holds references of its own until the call has returned, and `setPrivate()` tells the private data of a
+deleted object at once (`AbstractDestructorPrivateData::objectReleased()`), so that it takes its references back while
+they still exist;
+`qore_program_private::setScanHolder()` looks again whether the object still has the Program. `setPrivateUnlocked()` is
+only for an object that no other code has yet, such as the one that the `QoreObject` constructor with private data
+makes.
 
 The object can be deleted while a method of the class still runs in another thread, which holds a reference to the private data only.  The private data therefore takes over the references of the raw pointers when the object is deleted: in the class's `destructor()`, and in `AbstractDestructorPrivateData::objectReleased()` (`include/qore/AbstractPrivateData.h`), which the core calls in its place for an object whose destructor is not run (its constructor or its `copy()` failed, it could not be deserialized, or the call of its destructor was refused).  The same interface serves private data that holds what only the destructor releases, such as a reference to its own object, and private data that other threads wait on.
 
