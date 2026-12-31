@@ -131,6 +131,7 @@ module AsyncApi {
     - the headers of a message are checked as one object: before, each value was checked with the schema of all
       headers, so that a schema with the type \c object refused every message with a header, and missing headers were
       not found (see @ref asyncapi_headers)
+    - percent-encoded text in a \c "$ref" is decoded; a \c "%" in a name is written \c "%25"
     - a received message is checked as it was received and is not changed: before, it was checked as a message to send,
       so that the base64 text of a value with the format \c byte was encoded once more, and a text that is not base64
       text was accepted; a text with the format \c binary, which was given to the caller as binary data, stays text
@@ -1285,11 +1286,12 @@ public class MessageObject inherits ObjectBase {
 
         # Parse headers schema
         if (oh.hasKey("headers")) {
-            if (oh.headers.typeCode() == NT_HASH) {
-                if (oh.headers."$ref") {
-                    headers = asyncapi.getReferencedSchema(oh.headers."$ref");
+            *hash<auto> source = AsyncApi3Schema::getSchemaSource(oh.headers);
+            if (exists source) {
+                if (source."$ref") {
+                    headers = asyncapi.getReferencedSchema(source."$ref");
                 } else {
-                    headers = new SchemaObject("headers", oh.headers, asyncapi);
+                    headers = new SchemaObject("headers", source, asyncapi);
                 }
             }
         }
@@ -1585,7 +1587,10 @@ public class MessageObject inherits ObjectBase {
         it.  The names of HTTP and WebSocket headers do not depend on case.
     */
     private:internal bool hasCaseSensitiveHeaders() {
-        list<string> protocols = keys bindings ?? (map $1.protocol, asyncapi.servers.iterator()) ?? ();
+        # an empty "bindings" names no protocol
+        list<string> protocols = bindings
+            ? keys bindings
+            : ((map $1.protocol, asyncapi.servers.iterator()) ?? ());
         return protocols && !(select protocols, !CaseSensitiveProtocols{$1.lwr()});
     }
 
@@ -3381,9 +3386,10 @@ public class AsyncApi3Schema inherits ObjectBase, Logger::LoggerWrapper, Qore::S
     }
 
     #! Returns a part of a reference as it is in the document
+    /** @see RestSchemaValidator::AbstractRestSchemaValidator::decodeReferenceToken()
+    */
     static string unescapeReference(string part) {
-        # RFC 6901 section 4: "~1" is '/', then "~0" is '~'
-        return replace(replace(part, "~1", "/"), "~0", "~");
+        return AbstractRestSchemaValidator::decodeReferenceToken(part);
     }
 
     #! Resolves a message reference

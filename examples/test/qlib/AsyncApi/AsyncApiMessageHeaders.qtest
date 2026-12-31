@@ -35,6 +35,7 @@ class AsyncApiMessageHeadersTest inherits QUnit::Test {
         addTestCase("the headers are one object", \objectTest());
         addTestCase("the names of headers", \nameTest());
         addTestCase("the protocol decides if names depend on case", \protocolTest());
+        addTestCase("the schemas true and false for the headers", \booleanTest());
         addTestCase("values given as text", \textTest());
         addTestCase("values that are sent", \outgoingTest());
         addTestCase("parts and references", \compositionTest());
@@ -89,6 +90,17 @@ class AsyncApiMessageHeadersTest inherits QUnit::Test {
         check(schema(Headers, "kafka", {"http": {}}), given);
         refuse(schema(Headers, "ws", {"kafka": {}}), given, "X-Request-ID");
         check(schema(Headers, "ws", {"kafka": {}, "ws": {}}), given);
+        # empty bindings name no protocol
+        refuse(schema(Headers, "kafka", {}), given, "X-Request-ID");
+        check(schema(Headers, "ws", {}), given);
+    }
+
+    booleanTest() {
+        check(schema(True), {"x-any": "1"});
+        check(schema(True), {});
+        refuse(schema(False), {"x-any": "1"});
+        # a caller without headers
+        check(schema(False), {});
     }
 
     textTest() {
@@ -200,12 +212,12 @@ class AsyncApiMessageHeadersTest inherits QUnit::Test {
             label ?? sprintf("%y", headers));
     }
 
-    private static AsyncApi3Schema schema(*hash<auto> headers, *string protocol, *hash<auto> bindings) {
+    private static AsyncApi3Schema schema(auto headers, *string protocol, *hash<auto> bindings) {
         hash<auto!> message = {"payload": {"type": "object"}};
-        if (headers) {
+        if (exists headers) {
             message.headers = headers;
         }
-        if (bindings) {
+        if (exists bindings) {
             message.bindings = bindings;
         }
         hash<auto!> doc = {
