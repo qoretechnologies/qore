@@ -295,6 +295,11 @@ class EdifactOrdersReadTest inherits QUnit::Test {
         string unob_ok = makeOrderInterchange((minimalOrderBody("PO-UNOB-1"),), NOTHING, "UNOB:3");
         assertEq("PO-UNOB-1", reader.readString(unob_ok)[0].order_number);
 
+        # UNOB with explicit encoding UTF-8 takes precedence over syntax repertoire (partners sending UTF-8 under UNOB)
+        EdifactOrdersReader utf8_reader({"encoding": "UTF-8"});
+        list<hash<EdiOrder>> unob_utf8 = utf8_reader.readBinary(binary(replace(unob_ok, "Acme Retail", "Müller")));
+        assertEq("Müller", unob_utf8[0].buyer.name);
+
         # UNOB: non-ASCII byte rejected
         binary unob_bad = binary(unob_ok);
         binary latin1_name = binary("M") + <fc> + binary("ller");
@@ -418,7 +423,7 @@ class EdifactOrdersReadTest inherits QUnit::Test {
             "LIN+1++4000862141404:SRV",
             "PIA+1+SKU-99:IN",
             "QTY+21:2:CS",
-            "PRI+AAB:100.00",
+            "PRI+AAB:100.00::::CS",
             "PRI+AAA:90.00",
             "LIN+2++4000862141411:SRV",
             "QTY+21:5:PCE",
@@ -452,11 +457,26 @@ class EdifactOrdersReadTest inherits QUnit::Test {
         assertEq("SKU-99", orders[0].lines[0].supplier_sku);
         assertEq(90.00n, orders[0].lines[0].unit_price);
         assertEq(EdiPriceBasis::Net, orders[0].lines[0].price_basis);
+        assertEq(NOTHING, orders[0].lines[0].price_unit);
 
         # Even with check_quantity_sum: False, wrong CNT+2 is STILL refused
         string bad_cnt2 = replace(edi, "CNT+2:2", "CNT+2:3");
         assertThrows("EDIFACT-ORDERS-ERROR", "CNT\\+2", sub () {
             reader.readString(bad_cnt2);
+        });
+
+        # party_id_qualifier fallback when wire NAD C082/3055 is absent vs wire precedence
+        string no_pqual = makeOrderInterchange((
+            ("BGM+220+PO-PQ+9", "NAD+BY+5412345000013", "NAD+SU+5412345000020::92", "LIN+1", "QTY+21:1"),
+        ));
+        EdifactOrdersReader pq_reader({"partner_profile": {"party_id_qualifier": "9"}});
+        list<hash<EdiOrder>> pq_orders = pq_reader.readString(no_pqual);
+        assertEq("9", pq_orders[0].buyer.id_qualifier);
+        assertEq("92", pq_orders[0].supplier.id_qualifier);
+
+        # Invalid partner_profile qualifier code is refused without echoing raw value
+        assertThrows("EDIFACT-ORDERS-ERROR", "invalid qualifier", sub () {
+            new EdifactOrdersReader({"partner_profile": {"party_qualifiers": {"buyer": "BAD-VAL-999"}}});
         });
     }
 
@@ -659,6 +679,60 @@ class EdifactOrdersReadTest inherits QUnit::Test {
                 ("BGM+220+PO-1+9", "NAD+BY+5412345000013::9", "LIN+1", "QTY+21:1,5"),
             )));
         });
+        # CNT+2 with no value must be rejected
+        assertThrows("EDIFACT-ORDERS-ERROR", "control_line_count", sub () {
+            reader.readString(makeOrderInterchange((
+                ("BGM+220+PO-1+9", "NAD+BY+5412345000013::9", "LIN+1", "QTY+21:1", "UNS+S", "CNT+2"),
+            )));
+        });
+        assertThrows("EDIFACT-ORDERS-ERROR", "control_line_count", sub () {
+            reader.readString(makeOrderInterchange((
+                ("BGM+220+PO-1+9", "NAD+BY+5412345000013::9", "LIN+1", "QTY+21:1", "UNS+S", "CNT+2:"),
+            )));
+        });
+        # Duplicate/conflicting CNT+2 (e.g. CNT+2:9 followed by CNT+2:1) rejected, incl. as 2nd message -> 0 records
+        list<string> dup_cnt2_body = (
+            "BGM+220+PO-DUP-CNT2+9",
+            "NAD+BY+5412345000013::9",
+            "LIN+1++4000862141404:SRV",
+            "QTY+21:1:PCE",
+            "UNS+S",
+            "CNT+2:9",
+            "CNT+2:1",
+        );
+        EdifactOrdersReadDataProvider dp_dup_cnt2({"data": makeOrderInterchange((good_body, dup_cnt2_body))});
+        yielded = 0;
+        threw = False;
+        try {
+            AbstractDataProviderRecordIterator it = dp_dup_cnt2.searchRecords();
+            while (it.next()) {
+                ++yielded;
+            }
+        } catch (hash<ExceptionInfo> ex) {
+            threw = (ex.err == "EDIFACT-ORDERS-ERROR");
+        }
+        assertTrue(threw);
+        assertEq(0, yielded);
+        # Duplicate/conflicting CNT+1 (CNT+1:99 followed by CNT+1:1) rejected
+        assertThrows("EDIFACT-ORDERS-ERROR", "control_quantity_sum", sub () {
+            reader.readString(makeOrderInterchange((
+                ("BGM+220+PO-DUP-CNT1+9", "NAD+BY+5412345000013::9", "LIN+1", "QTY+21:1", "UNS+S",
+                    "CNT+1:99", "CNT+1:1"),
+            )));
+        });
+        # Duplicate CNT+2 with the SAME matching value is allowed
+        list<hash<EdiOrder>> same_cnt2 = reader.readString(makeOrderInterchange((
+            ("BGM+220+PO-SAME-CNT2+9", "NAD+BY+5412345000013::9", "LIN+1", "QTY+21:1", "UNS+S",
+                "CNT+2:1", "CNT+2:1", "CNT+7:999"),
+        )));
+        assertEq(1, same_cnt2.size());
+
+        # CNT+1 with no value rejected
+        assertThrows("EDIFACT-ORDERS-ERROR", "control_quantity_sum", sub () {
+            reader.readString(makeOrderInterchange((
+                ("BGM+220+PO-EMPTY-CNT1+9", "NAD+BY+5412345000013::9", "LIN+1", "QTY+21:1", "UNS+S", "CNT+1"),
+            )));
+        });
     }
 
     testLimitsAndHardCaps() {
@@ -711,6 +785,17 @@ class EdifactOrdersReadTest inherits QUnit::Test {
             EdifactOrdersReader reader({"limits": {"max_decoded_elements": 20}});
             reader.readString(empty_repeats);
         });
+
+        # Recording stream verifies read() never requests more than min(chunk_size, MaxChunkSize, remaining + 1)
+        RecordingChunkInputStream rec_stream(binary(edi));
+        assertThrows("EDIFACT-LIMIT-ERROR", "max_input_bytes", sub () {
+            EdifactOrdersReader reader({"chunk_size": 10000000, "limits": {"max_input_bytes": 50}});
+            reader.readStream(rec_stream);
+        });
+        assertTrue(rec_stream.read_limits.size() >= 1);
+        foreach int req_lim in (rec_stream.read_limits) {
+            assertTrue(req_lim <= 51, sprintf("stream read limit %d exceeded remaining + 1 (51)", req_lim));
+        }
 
         # Hard caps cannot be raised
         assertThrows("EDIFACT-LIMIT-ERROR", "hard cap", sub () {
@@ -850,6 +935,37 @@ class CancelSyncInputStream inherits Qore::InputStream {
             started.dec();
             resume.waitForZero();
         }
+        if (pos >= data.size()) {
+            return NOTHING;
+        }
+        int n = min(limit, data.size() - pos);
+        binary chunk = data.substr(pos, n);
+        pos += n;
+        return chunk;
+    }
+
+    int peek() {
+        return pos < data.size() ? data[pos] : -1;
+    }
+}
+
+#! Recording stream that logs every read(limit) argument to verify bounded streaming reads
+class RecordingChunkInputStream inherits Qore::InputStream {
+    public {
+        list<int> read_limits = ();
+    }
+
+    private {
+        binary data;
+        int pos = 0;
+    }
+
+    constructor(binary data) {
+        self.data = data;
+    }
+
+    *binary read(int limit) {
+        push read_limits, limit;
         if (pos >= data.size()) {
             return NOTHING;
         }

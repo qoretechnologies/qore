@@ -109,3 +109,10 @@ before yielding the first `EdiOrder` record.
 - **Error privacy:** User-facing error messages name position and field only (for example,
   `message 2, segment 14 (QTY), field quantity_ordered: invalid decimal value`), never raw element values
   or raw segment text.
+- **Strict directory option (`schema_release` / `schema_dir`):** Strictly loads and validates the local
+  UN/EDIFACT directory via `EdifactSchemaRegistry::loadRelease()` with `loader_opts.strict = True` (preserving
+  `EDIFACT-DIR-ERROR` / `EDIFACT-EDMD-ERROR` checks). It validates the directory itself rather than performing
+  per-segment EDMD grammar validation.
+- **Partner profile (`partner_profile.party_id_qualifier`):** When `NAD` C082/3055 is absent on the wire,
+  `EdifactOrdersReader` falls back to `party_id_qualifier`; wire values take precedence. Qualifier overrides are
+  validated to 1–6 uppercase alphanumeric characters.

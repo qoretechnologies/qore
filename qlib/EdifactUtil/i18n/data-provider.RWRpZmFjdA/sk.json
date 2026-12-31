@@ -572,8 +572,8 @@
           "message": "Voliteľné prepísanie znakového kódovania"
         },
         "app.RWRpZmFjdA.action.cmVhZC1vcmRlcnM.option.ZW5jb2Rpbmc.desc": {
-          "source": "Optional character encoding override. When omitted, the reader maps the `UNB` syntax identifier (`UNOA`/`UNOB` to `ASCII`, `UNOC` to `ISO-8859-1`)",
-          "message": "Voliteľné prepísanie znakového kódovania. Ak nie je zadané, čítačka mapuje syntaktický identifikátor `UNB` (`UNOA`/`UNOB` na `ASCII`, `UNOC` na `ISO-8859-1`)"
+          "source": "Optional character encoding override. When omitted, the reader maps the `UNB` syntax identifier (`UNOA`/`UNOB` to `ASCII`, `UNOC` to `ISO-8859-1`) and strictly enforces that repertoire. When set, the explicit encoding takes precedence over the syntax identifier repertoire so partners sending UTF-8 under `UNOA`/`UNOB` can be read",
+          "message": "Voliteľné prepísanie znakového kódovania. Ak nie je zadané, čítačka mapuje syntaktický identifikátor `UNB` (`UNOA`/`UNOB` na `ASCII`, `UNOC` na `ISO-8859-1`) a striktne vynucuje tento znakový rozsah. Ak je zadané, má prednosť pred rozsahom syntaktického identifikátora, takže možno čítať aj UTF-8 posielané pod `UNOA`/`UNOB`"
         },
         "app.RWRpZmFjdA.action.cmVhZC1vcmRlcnM.option.ZW5jb2Rpbmc.allowed-value.c3RyaW5nOklTTy04ODU5LTE.desc": {
           "source": "ISO 8859-1 (Latin-1, default)",
@@ -864,8 +864,8 @@
           "message": "Voliteľné vydanie adresára EDIFACT na striktnú validáciu"
         },
         "app.RWRpZmFjdA.action.cmVhZC1vcmRlcnM.option.c2NoZW1hX3JlbGVhc2U.desc": {
-          "source": "Optional EDIFACT directory release name (for example `D01B`) loaded strictly via `EdifactSchemaRegistry::loadRelease()`",
-          "message": "Voliteľný názov vydania adresára EDIFACT (napríklad `D01B`) načítaný striktne cez `EdifactSchemaRegistry::loadRelease()`"
+          "source": "Optional EDIFACT directory release name (for example `D01B`) loaded strictly via `EdifactSchemaRegistry::loadRelease()` to validate the directory itself (does not perform per-segment EDMD grammar validation)",
+          "message": "Voliteľný názov vydania adresára EDIFACT (napríklad `D01B`) načítaný striktne cez `EdifactSchemaRegistry::loadRelease()` na validáciu samotného adresára (nevykonáva gramatickú validáciu EDMD po segmentoch)"
         },
         "app.RWRpZmFjdA.action.cmVhZC1vcmRlcnM.option.c2NoZW1hX2Rpcg.display_name": {
           "source": "Schema directory",
@@ -912,8 +912,8 @@
           "message": "Voliteľné prepísanie znakového kódovania"
         },
         "app.RWRpZmFjdA.action.cmVhZC1vcmRlcnMtZGF0YQ.option.ZW5jb2Rpbmc.desc": {
-          "source": "Optional character encoding override. When omitted, the reader maps the `UNB` syntax identifier (`UNOA`/`UNOB` to `ASCII`, `UNOC` to `ISO-8859-1`)",
-          "message": "Voliteľné prepísanie znakového kódovania. Ak nie je zadané, čítačka mapuje syntaktický identifikátor `UNB` (`UNOA`/`UNOB` na `ASCII`, `UNOC` na `ISO-8859-1`)"
+          "source": "Optional character encoding override. When omitted, the reader maps the `UNB` syntax identifier (`UNOA`/`UNOB` to `ASCII`, `UNOC` to `ISO-8859-1`) and strictly enforces that repertoire. When set, the explicit encoding takes precedence over the syntax identifier repertoire so partners sending UTF-8 under `UNOA`/`UNOB` can be read",
+          "message": "Voliteľné prepísanie znakového kódovania. Ak nie je zadané, čítačka mapuje syntaktický identifikátor `UNB` (`UNOA`/`UNOB` na `ASCII`, `UNOC` na `ISO-8859-1`) a striktne vynucuje tento znakový rozsah. Ak je zadané, má prednosť pred rozsahom syntaktického identifikátora, takže možno čítať aj UTF-8 posielané pod `UNOA`/`UNOB`"
         },
         "app.RWRpZmFjdA.action.cmVhZC1vcmRlcnMtZGF0YQ.option.ZW5jb2Rpbmc.allowed-value.c3RyaW5nOklTTy04ODU5LTE.desc": {
           "source": "ISO 8859-1 (Latin-1, default)",
@@ -1204,8 +1204,8 @@
           "message": "Voliteľné vydanie adresára EDIFACT na striktnú validáciu"
         },
         "app.RWRpZmFjdA.action.cmVhZC1vcmRlcnMtZGF0YQ.option.c2NoZW1hX3JlbGVhc2U.desc": {
-          "source": "Optional EDIFACT directory release name (for example `D01B`) loaded strictly via `EdifactSchemaRegistry::loadRelease()`",
-          "message": "Voliteľný názov vydania adresára EDIFACT (napríklad `D01B`) načítaný striktne cez `EdifactSchemaRegistry::loadRelease()`"
+          "source": "Optional EDIFACT directory release name (for example `D01B`) loaded strictly via `EdifactSchemaRegistry::loadRelease()` to validate the directory itself (does not perform per-segment EDMD grammar validation)",
+          "message": "Voliteľný názov vydania adresára EDIFACT (napríklad `D01B`) načítaný striktne cez `EdifactSchemaRegistry::loadRelease()` na validáciu samotného adresára (nevykonáva gramatickú validáciu EDMD po segmentoch)"
         },
         "app.RWRpZmFjdA.action.cmVhZC1vcmRlcnMtZGF0YQ.option.c2NoZW1hX2Rpcg.display_name": {
           "source": "Schema directory",

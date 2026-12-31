@@ -572,8 +572,8 @@
           "message": "Anulación opcional de la codificación de caracteres"
         },
         "app.RWRpZmFjdA.action.cmVhZC1vcmRlcnM.option.ZW5jb2Rpbmc.desc": {
-          "source": "Optional character encoding override. When omitted, the reader maps the `UNB` syntax identifier (`UNOA`/`UNOB` to `ASCII`, `UNOC` to `ISO-8859-1`)",
-          "message": "Anulación opcional de la codificación de caracteres. Si se omite, el lector asigna el identificador de sintaxis `UNB` (`UNOA`/`UNOB` a `ASCII`, `UNOC` a `ISO-8859-1`)"
+          "source": "Optional character encoding override. When omitted, the reader maps the `UNB` syntax identifier (`UNOA`/`UNOB` to `ASCII`, `UNOC` to `ISO-8859-1`) and strictly enforces that repertoire. When set, the explicit encoding takes precedence over the syntax identifier repertoire so partners sending UTF-8 under `UNOA`/`UNOB` can be read",
+          "message": "Anulación opcional de la codificación de caracteres. Si se omite, el lector asigna el identificador de sintaxis `UNB` (`UNOA`/`UNOB` a `ASCII`, `UNOC` a `ISO-8859-1`) y exige estrictamente ese repertorio. Cuando se establece, la codificación explícita prevalece para poder leer UTF-8 enviado bajo `UNOA`/`UNOB`"
         },
         "app.RWRpZmFjdA.action.cmVhZC1vcmRlcnM.option.ZW5jb2Rpbmc.allowed-value.c3RyaW5nOklTTy04ODU5LTE.desc": {
           "source": "ISO 8859-1 (Latin-1, default)",
@@ -864,8 +864,8 @@
           "message": "Versión opcional del directorio EDIFACT para validar estrictamente"
         },
         "app.RWRpZmFjdA.action.cmVhZC1vcmRlcnM.option.c2NoZW1hX3JlbGVhc2U.desc": {
-          "source": "Optional EDIFACT directory release name (for example `D01B`) loaded strictly via `EdifactSchemaRegistry::loadRelease()`",
-          "message": "Nombre opcional de versión del directorio EDIFACT (por ejemplo `D01B`) cargado estrictamente mediante `EdifactSchemaRegistry::loadRelease()`"
+          "source": "Optional EDIFACT directory release name (for example `D01B`) loaded strictly via `EdifactSchemaRegistry::loadRelease()` to validate the directory itself (does not perform per-segment EDMD grammar validation)",
+          "message": "Nombre opcional de versión del directorio EDIFACT (por ejemplo `D01B`) cargado estrictamente mediante `EdifactSchemaRegistry::loadRelease()` para validar el propio directorio (no realiza validación gramatical EDMD por segmento)"
         },
         "app.RWRpZmFjdA.action.cmVhZC1vcmRlcnM.option.c2NoZW1hX2Rpcg.display_name": {
           "source": "Schema directory",
@@ -912,8 +912,8 @@
           "message": "Anulación opcional de la codificación de caracteres"
         },
         "app.RWRpZmFjdA.action.cmVhZC1vcmRlcnMtZGF0YQ.option.ZW5jb2Rpbmc.desc": {
-          "source": "Optional character encoding override. When omitted, the reader maps the `UNB` syntax identifier (`UNOA`/`UNOB` to `ASCII`, `UNOC` to `ISO-8859-1`)",
-          "message": "Anulación opcional de la codificación de caracteres. Si se omite, el lector asigna el identificador de sintaxis `UNB` (`UNOA`/`UNOB` a `ASCII`, `UNOC` a `ISO-8859-1`)"
+          "source": "Optional character encoding override. When omitted, the reader maps the `UNB` syntax identifier (`UNOA`/`UNOB` to `ASCII`, `UNOC` to `ISO-8859-1`) and strictly enforces that repertoire. When set, the explicit encoding takes precedence over the syntax identifier repertoire so partners sending UTF-8 under `UNOA`/`UNOB` can be read",
+          "message": "Anulación opcional de la codificación de caracteres. Si se omite, el lector asigna el identificador de sintaxis `UNB` (`UNOA`/`UNOB` a `ASCII`, `UNOC` a `ISO-8859-1`) y exige estrictamente ese repertorio. Cuando se establece, la codificación explícita prevalece para poder leer UTF-8 enviado bajo `UNOA`/`UNOB`"
         },
         "app.RWRpZmFjdA.action.cmVhZC1vcmRlcnMtZGF0YQ.option.ZW5jb2Rpbmc.allowed-value.c3RyaW5nOklTTy04ODU5LTE.desc": {
           "source": "ISO 8859-1 (Latin-1, default)",
@@ -1204,8 +1204,8 @@
           "message": "Versión opcional del directorio EDIFACT para validar estrictamente"
         },
         "app.RWRpZmFjdA.action.cmVhZC1vcmRlcnMtZGF0YQ.option.c2NoZW1hX3JlbGVhc2U.desc": {
-          "source": "Optional EDIFACT directory release name (for example `D01B`) loaded strictly via `EdifactSchemaRegistry::loadRelease()`",
-          "message": "Nombre opcional de versión del directorio EDIFACT (por ejemplo `D01B`) cargado estrictamente mediante `EdifactSchemaRegistry::loadRelease()`"
+          "source": "Optional EDIFACT directory release name (for example `D01B`) loaded strictly via `EdifactSchemaRegistry::loadRelease()` to validate the directory itself (does not perform per-segment EDMD grammar validation)",
+          "message": "Nombre opcional de versión del directorio EDIFACT (por ejemplo `D01B`) cargado estrictamente mediante `EdifactSchemaRegistry::loadRelease()` para validar el propio directorio (no realiza validación gramatical EDMD por segmento)"
         },
         "app.RWRpZmFjdA.action.cmVhZC1vcmRlcnMtZGF0YQ.option.c2NoZW1hX2Rpcg.display_name": {
           "source": "Schema directory",

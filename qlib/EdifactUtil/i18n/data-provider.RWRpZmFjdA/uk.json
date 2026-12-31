@@ -572,8 +572,8 @@
           "message": "Необов'язкове перевизначення кодування символів"
         },
         "app.RWRpZmFjdA.action.cmVhZC1vcmRlcnM.option.ZW5jb2Rpbmc.desc": {
-          "source": "Optional character encoding override. When omitted, the reader maps the `UNB` syntax identifier (`UNOA`/`UNOB` to `ASCII`, `UNOC` to `ISO-8859-1`)",
-          "message": "Необов'язкове перевизначення кодування символів. Якщо не вказано, читач відображає ідентифікатор синтаксису `UNB` (`UNOA`/`UNOB` на `ASCII`, `UNOC` на `ISO-8859-1`)"
+          "source": "Optional character encoding override. When omitted, the reader maps the `UNB` syntax identifier (`UNOA`/`UNOB` to `ASCII`, `UNOC` to `ISO-8859-1`) and strictly enforces that repertoire. When set, the explicit encoding takes precedence over the syntax identifier repertoire so partners sending UTF-8 under `UNOA`/`UNOB` can be read",
+          "message": "Необов'язкове перевизначення кодування символів. Якщо не вказано, читач відображає ідентифікатор синтаксису `UNB` (`UNOA`/`UNOB` на `ASCII`, `UNOC` на `ISO-8859-1`) і суворо перевіряє цей набір символів. Якщо задано, явне кодування має пріоритет, що дозволяє читати UTF-8 під `UNOA`/`UNOB`"
         },
         "app.RWRpZmFjdA.action.cmVhZC1vcmRlcnM.option.ZW5jb2Rpbmc.allowed-value.c3RyaW5nOklTTy04ODU5LTE.desc": {
           "source": "ISO 8859-1 (Latin-1, default)",
@@ -864,8 +864,8 @@
           "message": "Необов'язковий випуск каталогу EDIFACT для суворої перевірки"
         },
         "app.RWRpZmFjdA.action.cmVhZC1vcmRlcnM.option.c2NoZW1hX3JlbGVhc2U.desc": {
-          "source": "Optional EDIFACT directory release name (for example `D01B`) loaded strictly via `EdifactSchemaRegistry::loadRelease()`",
-          "message": "Необов'язкова назва випуску каталогу EDIFACT (наприклад `D01B`), що строго завантажується через `EdifactSchemaRegistry::loadRelease()`"
+          "source": "Optional EDIFACT directory release name (for example `D01B`) loaded strictly via `EdifactSchemaRegistry::loadRelease()` to validate the directory itself (does not perform per-segment EDMD grammar validation)",
+          "message": "Необов'язкова назва випуску каталогу EDIFACT (наприклад `D01B`), що строго завантажується через `EdifactSchemaRegistry::loadRelease()` для перевірки самого каталогу (не виконує посегментну граматичну перевірку EDMD)"
         },
         "app.RWRpZmFjdA.action.cmVhZC1vcmRlcnM.option.c2NoZW1hX2Rpcg.display_name": {
           "source": "Schema directory",
@@ -912,8 +912,8 @@
           "message": "Необов'язкове перевизначення кодування символів"
         },
         "app.RWRpZmFjdA.action.cmVhZC1vcmRlcnMtZGF0YQ.option.ZW5jb2Rpbmc.desc": {
-          "source": "Optional character encoding override. When omitted, the reader maps the `UNB` syntax identifier (`UNOA`/`UNOB` to `ASCII`, `UNOC` to `ISO-8859-1`)",
-          "message": "Необов'язкове перевизначення кодування символів. Якщо не вказано, читач відображає ідентифікатор синтаксису `UNB` (`UNOA`/`UNOB` на `ASCII`, `UNOC` на `ISO-8859-1`)"
+          "source": "Optional character encoding override. When omitted, the reader maps the `UNB` syntax identifier (`UNOA`/`UNOB` to `ASCII`, `UNOC` to `ISO-8859-1`) and strictly enforces that repertoire. When set, the explicit encoding takes precedence over the syntax identifier repertoire so partners sending UTF-8 under `UNOA`/`UNOB` can be read",
+          "message": "Необов'язкове перевизначення кодування символів. Якщо не вказано, читач відображає ідентифікатор синтаксису `UNB` (`UNOA`/`UNOB` на `ASCII`, `UNOC` на `ISO-8859-1`) і суворо перевіряє цей набір символів. Якщо задано, явне кодування має пріоритет, що дозволяє читати UTF-8 під `UNOA`/`UNOB`"
         },
         "app.RWRpZmFjdA.action.cmVhZC1vcmRlcnMtZGF0YQ.option.ZW5jb2Rpbmc.allowed-value.c3RyaW5nOklTTy04ODU5LTE.desc": {
           "source": "ISO 8859-1 (Latin-1, default)",
@@ -1204,8 +1204,8 @@
           "message": "Необов'язковий випуск каталогу EDIFACT для суворої перевірки"
         },
         "app.RWRpZmFjdA.action.cmVhZC1vcmRlcnMtZGF0YQ.option.c2NoZW1hX3JlbGVhc2U.desc": {
-          "source": "Optional EDIFACT directory release name (for example `D01B`) loaded strictly via `EdifactSchemaRegistry::loadRelease()`",
-          "message": "Необов'язкова назва випуску каталогу EDIFACT (наприклад `D01B`), що строго завантажується через `EdifactSchemaRegistry::loadRelease()`"
+          "source": "Optional EDIFACT directory release name (for example `D01B`) loaded strictly via `EdifactSchemaRegistry::loadRelease()` to validate the directory itself (does not perform per-segment EDMD grammar validation)",
+          "message": "Необов'язкова назва випуску каталогу EDIFACT (наприклад `D01B`), що строго завантажується через `EdifactSchemaRegistry::loadRelease()` для перевірки самого каталогу (не виконує посегментну граматичну перевірку EDMD)"
         },
         "app.RWRpZmFjdA.action.cmVhZC1vcmRlcnMtZGF0YQ.option.c2NoZW1hX2Rpcg.display_name": {
           "source": "Schema directory",

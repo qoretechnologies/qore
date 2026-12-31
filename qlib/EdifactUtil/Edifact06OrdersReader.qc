@@ -95,6 +95,7 @@ public namespace EdifactUtil {
         private {
             EdifactEnvelopeValidator validator;
             hash<string, string> party_qualifiers;
+            *string default_party_id_qualifier;
             hash<string, string> item_id_qualifiers;
             hash<string, string> date_qualifiers;
             hash<string, string> quantity_qualifiers;
@@ -113,15 +114,23 @@ public namespace EdifactUtil {
             if (exists opts.partner_profile) {
                 hash<EdiPartnerProfile> prof = cast<hash<EdiPartnerProfile>>(opts.partner_profile);
                 if (prof.party_qualifiers) {
+                    validateQualifierMap("party_qualifiers", prof.party_qualifiers, DefaultPartyQualifiers);
                     party_qualifiers += prof.party_qualifiers;
                 }
+                if (exists prof.party_id_qualifier && prof.party_id_qualifier.val()) {
+                    validateQualifierCode("party_id_qualifier", prof.party_id_qualifier);
+                    default_party_id_qualifier = prof.party_id_qualifier;
+                }
                 if (prof.item_id_qualifiers) {
+                    validateQualifierMap("item_id_qualifiers", prof.item_id_qualifiers, DefaultItemIdQualifiers);
                     item_id_qualifiers += prof.item_id_qualifiers;
                 }
                 if (prof.date_qualifiers) {
+                    validateQualifierMap("date_qualifiers", prof.date_qualifiers, DefaultDateQualifiers);
                     date_qualifiers += prof.date_qualifiers;
                 }
                 if (prof.quantity_qualifiers) {
+                    validateQualifierMap("quantity_qualifiers", prof.quantity_qualifiers, DefaultQuantityQualifiers);
                     quantity_qualifiers += prof.quantity_qualifiers;
                 }
                 if (exists prof.price_qualifier && prof.price_qualifier.val()) {
@@ -131,6 +140,24 @@ public namespace EdifactUtil {
                     preferred_price_qualifier = prof.price_qualifier;
                 }
                 check_quantity_sum = prof.check_quantity_sum;
+            }
+        }
+
+        #! Validates a bounded EDIFACT qualifier override code (1-3 ASCII letters or digits)
+        private static validateQualifierCode(string field_name, string code) {
+            if (code !~ /^[A-Za-z0-9]{1,3}$/) {
+                throw "EDIFACT-ORDERS-ERROR", sprintf("partner_profile.%s: invalid qualifier code format", field_name);
+            }
+        }
+
+        #! Validates a bounded qualifier override map against known keys and code format
+        private static validateQualifierMap(string field_name, hash<string, string> overrides,
+                hash<string, string> allowed) {
+            foreach hash<auto> i in (overrides.pairIterator()) {
+                if (!allowed.hasKey(i.key)) {
+                    throw "EDIFACT-ORDERS-ERROR", sprintf("partner_profile.%s: unknown override key", field_name);
+                }
+                validateQualifierCode(sprintf("%s.%s", field_name, i.key), i.value);
             }
         }
 
@@ -238,15 +265,28 @@ public namespace EdifactUtil {
                     }
                     in_lines = False;
                     in_summary = True;
-                    if (seg.tag == "CNT" && seg.data_elements.size() > 0 && seg.data_elements[0].size() >= 2) {
-                        string cqual = seg.data_elements[0][0];
+                    if (seg.tag == "CNT") {
+                        *string cqual = (seg.data_elements.size() > 0 && seg.data_elements[0].size() > 0)
+                            ? seg.data_elements[0][0] : NOTHING;
                         if (cqual == "2") {
-                            cnt_line_count = EdifactEnvelopeValidator::parseDecimal(seg.data_elements[0][1], dec,
+                            string cval = seg.data_elements[0].size() > 1 ? seg.data_elements[0][1] : "";
+                            number parsed = EdifactEnvelopeValidator::parseDecimal(cval, dec,
                                 sprintf("%s, field control_line_count", ctx), False);
+                            if (exists cnt_line_count && cnt_line_count != parsed) {
+                                throw "EDIFACT-ORDERS-ERROR", sprintf("%s, field control_line_count: conflicting "
+                                    "CNT+2 control total", ctx);
+                            }
+                            cnt_line_count = parsed;
                             cnt_line_seg = seg.segment_number;
-                        } else if (cqual == "1") {
-                            cnt_qty_sum = EdifactEnvelopeValidator::parseDecimal(seg.data_elements[0][1], dec,
+                        } else if (cqual == "1" && check_quantity_sum) {
+                            string cval = seg.data_elements[0].size() > 1 ? seg.data_elements[0][1] : "";
+                            number parsed = EdifactEnvelopeValidator::parseDecimal(cval, dec,
                                 sprintf("%s, field control_quantity_sum", ctx), False);
+                            if (exists cnt_qty_sum && cnt_qty_sum != parsed) {
+                                throw "EDIFACT-ORDERS-ERROR", sprintf("%s, field control_quantity_sum: conflicting "
+                                    "CNT+1 control total", ctx);
+                            }
+                            cnt_qty_sum = parsed;
                             cnt_qty_seg = seg.segment_number;
                         }
                     }
@@ -268,8 +308,8 @@ public namespace EdifactUtil {
                     msg.message_index);
             }
             if (!exists hdr.buyer) {
-                throw "EDIFACT-ORDERS-ERROR", sprintf("message %d, field buyer: missing required buyer party (NAD+%s)",
-                    msg.message_index, party_qualifiers.buyer);
+                throw "EDIFACT-ORDERS-ERROR", sprintf("message %d, field buyer: missing required buyer party (NAD)",
+                    msg.message_index);
             }
             if (lines.size() == 0) {
                 throw "EDIFACT-ORDERS-ERROR", sprintf("message %d, field lines: order must contain at least one LIN "
@@ -542,10 +582,9 @@ public namespace EdifactUtil {
                         if (!exists cur_line.unit_price || (is_pref && !cur_line_has_preferred_price)) {
                             cur_line.unit_price = price;
                             cur_line.price_basis = basis;
-                            if (seg.data_elements[0].size() > 5 && seg.data_elements[0][5].val()) {
-                                cur_line.price_unit = UnitOfMeasureMap{seg.data_elements[0][5]}
-                                    ?? EdiUnitOfMeasure::Other;
-                            }
+                            cur_line.price_unit = (seg.data_elements[0].size() > 5 && seg.data_elements[0][5].val())
+                                ? (UnitOfMeasureMap{seg.data_elements[0][5]} ?? EdiUnitOfMeasure::Other)
+                                : NOTHING;
                             if (is_pref) {
                                 cur_line_has_preferred_price = True;
                             }
@@ -589,8 +628,8 @@ public namespace EdifactUtil {
         #! Validates and converts the accumulated line hash into an EdiOrderLine
         private hash<EdiOrderLine> finalizeLine(hash<auto> cur_line, bool has_qty, int msg_index, int line_pos) {
             if (!has_qty) {
-                throw "EDIFACT-ORDERS-ERROR", sprintf("message %d, line %d: missing ordered quantity (QTY+%s)",
-                    msg_index, line_pos, quantity_qualifiers.ordered);
+                throw "EDIFACT-ORDERS-ERROR", sprintf("message %d, line %d, field quantity_ordered: missing ordered "
+                    "quantity (QTY)", msg_index, line_pos);
             }
             return <EdiOrderLine>{
                 "line_number": cur_line.line_number,
@@ -610,14 +649,14 @@ public namespace EdifactUtil {
             };
         }
 
-        #! Parses a NAD segment into an EdiParty hash
-        private static hash<EdiParty> parseParty(list<list<string>> data_elems, string ctx) {
+        #! Parses a NAD segment into an EdiParty hash (uses partner_profile.party_id_qualifier when wire C082/3055 is absent)
+        private hash<EdiParty> parseParty(list<list<string>> data_elems, string ctx) {
             string pid = (data_elems.size() > 1 && data_elems[1].size() > 0) ? data_elems[1][0] : "";
             if (!pid.val()) {
                 throw "EDIFACT-ORDERS-ERROR", sprintf("%s, field party.id: missing party identifier", ctx);
             }
             *string pqual = (data_elems.size() > 1 && data_elems[1].size() > 2 && data_elems[1][2].val())
-                ? data_elems[1][2] : NOTHING;
+                ? data_elems[1][2] : default_party_id_qualifier;
             *string pname = (data_elems.size() > 3 && data_elems[3].size() > 0)
                 ? joinNonEmpty(data_elems[3], " ") : NOTHING;
             *string street = (data_elems.size() > 4 && data_elems[4].size() > 0)
@@ -684,7 +723,9 @@ public namespace EdifactUtil {
                     "short_desc": "Optional character encoding override",
                     "type": AbstractDataProviderTypeMap."*string",
                     "desc": "Optional character encoding override. When omitted, the reader maps the `UNB` syntax "
-                        "identifier (`UNOA`/`UNOB` to `ASCII`, `UNOC` to `ISO-8859-1`)",
+                        "identifier (`UNOA`/`UNOB` to `ASCII`, `UNOC` to `ISO-8859-1`) and strictly enforces that "
+                        "repertoire. When set, the explicit encoding takes precedence over the syntax identifier "
+                        "repertoire so partners sending UTF-8 under `UNOA`/`UNOB` can be read",
                     "allowed_values": AllowedEncodings,
                 },
                 "encoding_errors": EncodingErrorsOptionInfo,
@@ -727,7 +768,8 @@ public namespace EdifactUtil {
                     "short_desc": "Optional EDIFACT directory release to validate strictly",
                     "type": AbstractDataProviderTypeMap."*string",
                     "desc": "Optional EDIFACT directory release name (for example `D01B`) loaded strictly via "
-                        "`EdifactSchemaRegistry::loadRelease()`",
+                        "`EdifactSchemaRegistry::loadRelease()` to validate the directory itself (does not perform "
+                        "per-segment EDMD grammar validation)",
                 },
                 "schema_dir": <DataProviderOptionInfo>{
                     "display_name": "Schema directory",

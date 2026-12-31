@@ -572,8 +572,8 @@
           "message": "任意の文字エンコーディング上書き"
         },
         "app.RWRpZmFjdA.action.cmVhZC1vcmRlcnM.option.ZW5jb2Rpbmc.desc": {
-          "source": "Optional character encoding override. When omitted, the reader maps the `UNB` syntax identifier (`UNOA`/`UNOB` to `ASCII`, `UNOC` to `ISO-8859-1`)",
-          "message": "任意の文字エンコーディング上書き。省略時は `UNB` 構文識別子に応じて自動的に割り当てられます（`UNOA`/`UNOB` は `ASCII`、`UNOC` は `ISO-8859-1`）"
+          "source": "Optional character encoding override. When omitted, the reader maps the `UNB` syntax identifier (`UNOA`/`UNOB` to `ASCII`, `UNOC` to `ISO-8859-1`) and strictly enforces that repertoire. When set, the explicit encoding takes precedence over the syntax identifier repertoire so partners sending UTF-8 under `UNOA`/`UNOB` can be read",
+          "message": "任意の文字エンコーディング上書き。省略時は `UNB` 構文識別子に応じて自動的に割り当て（`UNOA`/`UNOB` は `ASCII`、`UNOC` は `ISO-8859-1`）、その文字セットを厳格に強制します。指定時は明示的なエンコーディングが優先され、`UNOA`/`UNOB` で UTF-8 を送信する取引先も読み取れます"
         },
         "app.RWRpZmFjdA.action.cmVhZC1vcmRlcnM.option.ZW5jb2Rpbmc.allowed-value.c3RyaW5nOklTTy04ODU5LTE.desc": {
           "source": "ISO 8859-1 (Latin-1, default)",
@@ -864,8 +864,8 @@
           "message": "厳格に検証する任意の EDIFACT ディレクトリリリース"
         },
         "app.RWRpZmFjdA.action.cmVhZC1vcmRlcnM.option.c2NoZW1hX3JlbGVhc2U.desc": {
-          "source": "Optional EDIFACT directory release name (for example `D01B`) loaded strictly via `EdifactSchemaRegistry::loadRelease()`",
-          "message": "`EdifactSchemaRegistry::loadRelease()` により厳格に読み込まれる任意の EDIFACT ディレクトリリリース名（例: `D01B`）"
+          "source": "Optional EDIFACT directory release name (for example `D01B`) loaded strictly via `EdifactSchemaRegistry::loadRelease()` to validate the directory itself (does not perform per-segment EDMD grammar validation)",
+          "message": "ディレクトリ自体を検証するために `EdifactSchemaRegistry::loadRelease()` で厳格に読み込まれる任意の EDIFACT ディレクトリリリース名（例: `D01B`、セグメント単位の EDMD 文法検証は行いません）"
         },
         "app.RWRpZmFjdA.action.cmVhZC1vcmRlcnM.option.c2NoZW1hX2Rpcg.display_name": {
           "source": "Schema directory",
@@ -912,8 +912,8 @@
           "message": "任意の文字エンコーディング上書き"
         },
         "app.RWRpZmFjdA.action.cmVhZC1vcmRlcnMtZGF0YQ.option.ZW5jb2Rpbmc.desc": {
-          "source": "Optional character encoding override. When omitted, the reader maps the `UNB` syntax identifier (`UNOA`/`UNOB` to `ASCII`, `UNOC` to `ISO-8859-1`)",
-          "message": "任意の文字エンコーディング上書き。省略時は `UNB` 構文識別子に応じて自動的に割り当てられます（`UNOA`/`UNOB` は `ASCII`、`UNOC` は `ISO-8859-1`）"
+          "source": "Optional character encoding override. When omitted, the reader maps the `UNB` syntax identifier (`UNOA`/`UNOB` to `ASCII`, `UNOC` to `ISO-8859-1`) and strictly enforces that repertoire. When set, the explicit encoding takes precedence over the syntax identifier repertoire so partners sending UTF-8 under `UNOA`/`UNOB` can be read",
+          "message": "任意の文字エンコーディング上書き。省略時は `UNB` 構文識別子に応じて自動的に割り当て（`UNOA`/`UNOB` は `ASCII`、`UNOC` は `ISO-8859-1`）、その文字セットを厳格に強制します。指定時は明示的なエンコーディングが優先され、`UNOA`/`UNOB` で UTF-8 を送信する取引先も読み取れます"
         },
         "app.RWRpZmFjdA.action.cmVhZC1vcmRlcnMtZGF0YQ.option.ZW5jb2Rpbmc.allowed-value.c3RyaW5nOklTTy04ODU5LTE.desc": {
           "source": "ISO 8859-1 (Latin-1, default)",
@@ -1204,8 +1204,8 @@
           "message": "厳格に検証する任意の EDIFACT ディレクトリリリース"
         },
         "app.RWRpZmFjdA.action.cmVhZC1vcmRlcnMtZGF0YQ.option.c2NoZW1hX3JlbGVhc2U.desc": {
-          "source": "Optional EDIFACT directory release name (for example `D01B`) loaded strictly via `EdifactSchemaRegistry::loadRelease()`",
-          "message": "`EdifactSchemaRegistry::loadRelease()` により厳格に読み込まれる任意の EDIFACT ディレクトリリリース名（例: `D01B`）"
+          "source": "Optional EDIFACT directory release name (for example `D01B`) loaded strictly via `EdifactSchemaRegistry::loadRelease()` to validate the directory itself (does not perform per-segment EDMD grammar validation)",
+          "message": "ディレクトリ自体を検証するために `EdifactSchemaRegistry::loadRelease()` で厳格に読み込まれる任意の EDIFACT ディレクトリリリース名（例: `D01B`、セグメント単位の EDMD 文法検証は行いません）"
         },
         "app.RWRpZmFjdA.action.cmVhZC1vcmRlcnMtZGF0YQ.option.c2NoZW1hX2Rpcg.display_name": {
           "source": "Schema directory",

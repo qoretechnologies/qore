@@ -572,8 +572,8 @@
           "message": "선택적 문자 인코딩 재정의"
         },
         "app.RWRpZmFjdA.action.cmVhZC1vcmRlcnM.option.ZW5jb2Rpbmc.desc": {
-          "source": "Optional character encoding override. When omitted, the reader maps the `UNB` syntax identifier (`UNOA`/`UNOB` to `ASCII`, `UNOC` to `ISO-8859-1`)",
-          "message": "선택적 문자 인코딩 재정의. 생략하면 리더가 `UNB` 구문 식별자를 매핑합니다(`UNOA`/`UNOB`는 `ASCII`, `UNOC`는 `ISO-8859-1`)"
+          "source": "Optional character encoding override. When omitted, the reader maps the `UNB` syntax identifier (`UNOA`/`UNOB` to `ASCII`, `UNOC` to `ISO-8859-1`) and strictly enforces that repertoire. When set, the explicit encoding takes precedence over the syntax identifier repertoire so partners sending UTF-8 under `UNOA`/`UNOB` can be read",
+          "message": "선택적 문자 인코딩 재정의. 생략하면 리더가 `UNB` 구문 식별자(`UNOA`/`UNOB`는 `ASCII`, `UNOC`는 `ISO-8859-1`)에 매핑하고 해당 문자 집합을 엄격히 적용합니다. 지정하면 명시적 인코딩이 우선하여 `UNOA`/`UNOB`에서 UTF-8을 보내는 파트너도 읽을 수 있습니다"
         },
         "app.RWRpZmFjdA.action.cmVhZC1vcmRlcnM.option.ZW5jb2Rpbmc.allowed-value.c3RyaW5nOklTTy04ODU5LTE.desc": {
           "source": "ISO 8859-1 (Latin-1, default)",
@@ -864,8 +864,8 @@
           "message": "엄격하게 검증할 선택적 EDIFACT 디렉터리 릴리스"
         },
         "app.RWRpZmFjdA.action.cmVhZC1vcmRlcnM.option.c2NoZW1hX3JlbGVhc2U.desc": {
-          "source": "Optional EDIFACT directory release name (for example `D01B`) loaded strictly via `EdifactSchemaRegistry::loadRelease()`",
-          "message": "`EdifactSchemaRegistry::loadRelease()`를 통해 엄격하게 로드되는 선택적 EDIFACT 디렉터리 릴리스 이름(예: `D01B`)"
+          "source": "Optional EDIFACT directory release name (for example `D01B`) loaded strictly via `EdifactSchemaRegistry::loadRelease()` to validate the directory itself (does not perform per-segment EDMD grammar validation)",
+          "message": "디렉터리 자체를 검증하기 위해 `EdifactSchemaRegistry::loadRelease()`로 엄격히 로드되는 선택적 EDIFACT 디렉터리 릴리스 이름(예: `D01B`, 세그먼트별 EDMD 문법 검증은 수행하지 않음)"
         },
         "app.RWRpZmFjdA.action.cmVhZC1vcmRlcnM.option.c2NoZW1hX2Rpcg.display_name": {
           "source": "Schema directory",
@@ -912,8 +912,8 @@
           "message": "선택적 문자 인코딩 재정의"
         },
         "app.RWRpZmFjdA.action.cmVhZC1vcmRlcnMtZGF0YQ.option.ZW5jb2Rpbmc.desc": {
-          "source": "Optional character encoding override. When omitted, the reader maps the `UNB` syntax identifier (`UNOA`/`UNOB` to `ASCII`, `UNOC` to `ISO-8859-1`)",
-          "message": "선택적 문자 인코딩 재정의. 생략하면 리더가 `UNB` 구문 식별자를 매핑합니다(`UNOA`/`UNOB`는 `ASCII`, `UNOC`는 `ISO-8859-1`)"
+          "source": "Optional character encoding override. When omitted, the reader maps the `UNB` syntax identifier (`UNOA`/`UNOB` to `ASCII`, `UNOC` to `ISO-8859-1`) and strictly enforces that repertoire. When set, the explicit encoding takes precedence over the syntax identifier repertoire so partners sending UTF-8 under `UNOA`/`UNOB` can be read",
+          "message": "선택적 문자 인코딩 재정의. 생략하면 리더가 `UNB` 구문 식별자(`UNOA`/`UNOB`는 `ASCII`, `UNOC`는 `ISO-8859-1`)에 매핑하고 해당 문자 집합을 엄격히 적용합니다. 지정하면 명시적 인코딩이 우선하여 `UNOA`/`UNOB`에서 UTF-8을 보내는 파트너도 읽을 수 있습니다"
         },
         "app.RWRpZmFjdA.action.cmVhZC1vcmRlcnMtZGF0YQ.option.ZW5jb2Rpbmc.allowed-value.c3RyaW5nOklTTy04ODU5LTE.desc": {
           "source": "ISO 8859-1 (Latin-1, default)",
@@ -1204,8 +1204,8 @@
           "message": "엄격하게 검증할 선택적 EDIFACT 디렉터리 릴리스"
         },
         "app.RWRpZmFjdA.action.cmVhZC1vcmRlcnMtZGF0YQ.option.c2NoZW1hX3JlbGVhc2U.desc": {
-          "source": "Optional EDIFACT directory release name (for example `D01B`) loaded strictly via `EdifactSchemaRegistry::loadRelease()`",
-          "message": "`EdifactSchemaRegistry::loadRelease()`를 통해 엄격하게 로드되는 선택적 EDIFACT 디렉터리 릴리스 이름(예: `D01B`)"
+          "source": "Optional EDIFACT directory release name (for example `D01B`) loaded strictly via `EdifactSchemaRegistry::loadRelease()` to validate the directory itself (does not perform per-segment EDMD grammar validation)",
+          "message": "디렉터리 자체를 검증하기 위해 `EdifactSchemaRegistry::loadRelease()`로 엄격히 로드되는 선택적 EDIFACT 디렉터리 릴리스 이름(예: `D01B`, 세그먼트별 EDMD 문법 검증은 수행하지 않음)"
         },
         "app.RWRpZmFjdA.action.cmVhZC1vcmRlcnMtZGF0YQ.option.c2NoZW1hX2Rpcg.display_name": {
           "source": "Schema directory",

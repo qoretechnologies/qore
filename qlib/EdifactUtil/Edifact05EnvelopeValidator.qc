@@ -96,6 +96,9 @@ public namespace EdifactUtil {
             #! Default streaming read chunk size in bytes
             const DefaultChunkSize = 16384;
 
+            #! Maximum streaming read chunk size in bytes (64 KiB)
+            const MaxChunkSize = 65536;
+
             #! Check thread cancellation every N segments
             const CancelCheckInterval = 1000;
 
@@ -157,7 +160,7 @@ public namespace EdifactUtil {
                 if (cs <= 0) {
                     throw "EDIFACT-LIMIT-ERROR", "chunk_size must be positive";
                 }
-                chunk_size = cs;
+                chunk_size = min(cs, MaxChunkSize);
             }
             if (exists opts.schema_release && opts.schema_release.val()) {
                 hash<auto!> reg_opts = {
@@ -340,11 +343,13 @@ public namespace EdifactUtil {
                     # First segment must be UNB (ASCII service segment)
                     seg_text = decodeSegmentBytes(raw_seg, "ASCII", input_is_utf8_string,
                         sprintf("segment %d", total_segments));
+                    validateSyntaxRepertoire(seg_text, "UNOB", sprintf("segment %d", total_segments));
                 } else {
                     seg_text = decodeSegmentBytes(raw_seg, active_encoding, input_is_utf8_string,
                         sprintf("segment %d", total_segments));
-                    if (syntax_id == "UNOA") {
-                        validateUnoaText(seg_text, sprintf("segment %d", total_segments));
+                    # Enforce syntax repertoire strictly unless caller provided an explicit encoding override
+                    if (!exists explicit_encoding) {
+                        validateSyntaxRepertoire(seg_text, syntax_id, sprintf("segment %d", total_segments));
                     }
                 }
 
@@ -384,8 +389,8 @@ public namespace EdifactUtil {
                             "profile eancom-2002-s3-d01b requires syntax version 3", total_segments);
                     }
                     active_encoding = explicit_encoding ?? SupportedSyntaxIdentifiers{syntax_id};
-                    if (syntax_id == "UNOA") {
-                        validateUnoaText(seg_text, sprintf("segment %d (UNB)", total_segments));
+                    if (!exists explicit_encoding) {
+                        validateSyntaxRepertoire(seg_text, syntax_id, sprintf("segment %d (UNB)", total_segments));
                     }
 
                     # S002: sender
@@ -615,9 +620,11 @@ public namespace EdifactUtil {
                 flushRun(len);
             };
 
-            # Read stream in chunks
+            # Read stream in bounded chunks (never requesting more than min(chunk_size, remaining + 1))
             while (True) {
-                *binary chunk = is.read(chunk_size);
+                int remaining = limits.max_input_bytes - total_bytes;
+                int to_read = min(chunk_size, remaining + 1);
+                *binary chunk = is.read(to_read);
                 if (!exists chunk || chunk.size() == 0) {
                     break;
                 }
@@ -753,40 +760,8 @@ public namespace EdifactUtil {
         private string decodeSegmentBytes(binary raw_seg, string target_encoding, bool input_is_utf8_string,
                 string ctx) {
             if (input_is_utf8_string) {
-                string s = binary_to_string(raw_seg, "UTF-8");
-                # Enforce UNOA/UNOB (ASCII) or UNOC (ISO-8859-1) character range on UTF-8 string input
-                if (target_encoding == "ASCII") {
-                    for (int i = 0; i < raw_seg.size(); ++i) {
-                        int b = raw_seg[i];
-                        if (b < 0x20 || b >= 0x7F) {
-                            throw "EDIFACT-ENVELOPE-ERROR", sprintf("%s: character outside ASCII syntax level",
-                                ctx);
-                        }
-                    }
-                } else if (target_encoding == "ISO-8859-1") {
-                    # Walk UTF-8 bytes: allow ASCII 0x20..0x7E and Latin-1 U+00A0..U+00FF
-                    # (0xC2 0xA0..0xBF, 0xC3 0x80..0xBF)
-                    int n = raw_seg.size();
-                    for (int i = 0; i < n; ++i) {
-                        int b = raw_seg[i];
-                        if (b >= 0x20 && b <= 0x7E) {
-                            continue;
-                        }
-                        if ((b == 0xC2 || b == 0xC3) && i + 1 < n) {
-                            int b2 = raw_seg[i + 1];
-                            if ((b == 0xC2 && b2 >= 0xA0 && b2 <= 0xBF)
-                                || (b == 0xC3 && b2 >= 0x80 && b2 <= 0xBF)) {
-                                ++i;
-                                continue;
-                            }
-                        }
-                        throw "EDIFACT-ENVELOPE-ERROR", sprintf("%s: character outside ISO-8859-1 (UNOC) "
-                            "character set", ctx);
-                    }
-                }
-                return s;
+                return binary_to_string(raw_seg, "UTF-8");
             }
-
             if (target_encoding == "ASCII") {
                 for (int i = 0; i < raw_seg.size(); ++i) {
                     int b = raw_seg[i];
@@ -796,7 +771,6 @@ public namespace EdifactUtil {
                 }
                 return binary_to_string(raw_seg, "ASCII");
             }
-
             if (target_encoding == "ISO-8859-1") {
                 for (int i = 0; i < raw_seg.size(); ++i) {
                     int b = raw_seg[i];
@@ -807,20 +781,44 @@ public namespace EdifactUtil {
                 }
                 return binary_to_string(raw_seg, "ISO-8859-1");
             }
-
             # Explicit non-default encoding
             StreamReader sr(new BinaryInputStream(raw_seg), target_encoding, encoding_errors);
             return sr.readString(-1) ?? "";
         }
 
-        #! Validates UN/EDIFACT level A (UNOA) restrictions (no lowercase ASCII letters)
-        private static validateUnoaText(string seg_text, string ctx) {
-            for (int i = 0; i < seg_text.length(); ++i) {
-                int cp = ord(seg_text[i]);
-                if (cp >= 0x61 && cp <= 0x7A) {
-                    throw "EDIFACT-ENVELOPE-ERROR", sprintf("%s: lowercase character not allowed in UNOA syntax",
-                        ctx);
+        #! Enforces UNOA/UNOB/UNOC character repertoire independently after decoding
+        private static validateSyntaxRepertoire(string seg_text, string syntax_id, string ctx) {
+            # Normalize to UTF-8 bytes to inspect Unicode code points uniformly across any decoded encoding
+            binary utf8 = binary(convert_encoding(seg_text, "UTF-8"));
+            int n = utf8.size();
+            if (syntax_id == "UNOA" || syntax_id == "UNOB") {
+                for (int i = 0; i < n; ++i) {
+                    int b = utf8[i];
+                    if (b < 0x20 || b >= 0x7F) {
+                        throw "EDIFACT-ENVELOPE-ERROR", sprintf("%s: character outside ASCII syntax level", ctx);
+                    }
+                    if (syntax_id == "UNOA" && b >= 0x61 && b <= 0x7A) {
+                        throw "EDIFACT-ENVELOPE-ERROR", sprintf("%s: lowercase character not allowed in UNOA syntax",
+                            ctx);
+                    }
                 }
+                return;
+            }
+            # UNOC: ISO-8859-1 printable range (ASCII 0x20..0x7E and U+00A0..U+00FF)
+            for (int i = 0; i < n; ++i) {
+                int b = utf8[i];
+                if (b >= 0x20 && b <= 0x7E) {
+                    continue;
+                }
+                if ((b == 0xC2 || b == 0xC3) && i + 1 < n) {
+                    int b2 = utf8[i + 1];
+                    if ((b == 0xC2 && b2 >= 0xA0 && b2 <= 0xBF)
+                            || (b == 0xC3 && b2 >= 0x80 && b2 <= 0xBF)) {
+                        ++i;
+                        continue;
+                    }
+                }
+                throw "EDIFACT-ENVELOPE-ERROR", sprintf("%s: character outside ISO-8859-1 (UNOC) character set", ctx);
             }
         }
 
