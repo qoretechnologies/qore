@@ -51289,6 +51289,10 @@ bool QoreIRToLLVM::lowerInstruction(const QoreIRInstruction* inst, llvm::Functio
                     auto release_fn = module.getOrInsertFunction("qore_rt_release_reference_read",
                         llvm::FunctionType::get(void_type, {ptr_type, i64_type, ptr_type}, false));
                     builder->CreateCall(release_fn, {ref_read_it->second, expected, xsink_arg});
+                    if (inst->exception_target) {
+                        skip_next_exception_check = false;
+                        emitExceptionCheck(module, llvm_func, inst);
+                    }
                 }
                 // the reference of its own that a read overwritten before its last use took (overwritten_local_reads)
                 auto alloca_it = invoke_alloca_map.find(value_id);
@@ -51303,6 +51307,10 @@ bool QoreIRToLLVM::lowerInstruction(const QoreIRInstruction* inst, llvm::Functio
                     auto decref_fn = module.getOrInsertFunction("qore_rt_decref",
                             llvm::FunctionType::get(void_type, {i64_type, ptr_type}, false));
                     builder->CreateCall(decref_fn, {own_val, xsink_arg});
+                    if (inst->exception_target) {
+                        skip_next_exception_check = false;
+                        emitExceptionCheck(module, llvm_func, inst);
+                    }
                 }
                 return true;
             } else {
@@ -51360,6 +51368,10 @@ bool QoreIRToLLVM::lowerInstruction(const QoreIRInstruction* inst, llvm::Functio
                     builder->SetInsertPoint(held_bb);
                     emitCleanupSlotRelease(slot, module.getOrInsertFunction("qore_rt_decref",
                         llvm::FunctionType::get(void_type, {i64_type, ptr_type}, false)));
+                    if (inst->exception_target) {
+                        skip_next_exception_check = false;
+                        emitExceptionCheck(module, llvm_func, inst);
+                    }
                     builder->CreateBr(released_bb);
                     builder->SetInsertPoint(released_bb);
                     return true;
@@ -51376,6 +51388,10 @@ bool QoreIRToLLVM::lowerInstruction(const QoreIRInstruction* inst, llvm::Functio
                         llvm::FunctionType::get(void_type, {i64_type, ptr_type}, false));
                     emitCleanupSlotRelease(slot, decref);
                     released_constructor_slots.insert(slot);
+                    if (inst->exception_target) {
+                        skip_next_exception_check = false;
+                        emitExceptionCheck(module, llvm_func, inst);
+                    }
                     return true;
                 }
             }
@@ -51430,9 +51446,9 @@ bool QoreIRToLLVM::lowerInstruction(const QoreIRInstruction* inst, llvm::Functio
                 builder->SetInsertPoint(release_bb);
                 builder->CreateStore(llvm::ConstantInt::get(i64_type, VAL_NOTHING), slot);
                 builder->CreateCall(decref_fn, {old_val, xsink_arg});
-                // the release of a fused pipeline's stage input runs on the normal path only: an exception that a
-                // destructor raises leaves the pipeline there (see the interpreter); only a release checks
-                if (kept) {
+                // normal-path releases with an exception_target (or 2-operand stage releases) branch to the handler
+                // when a destructor raises; releases without a target emit no exception check (zero overhead)
+                if (kept || inst->exception_target) {
                     skip_next_exception_check = false;
                     emitExceptionCheck(module, llvm_func, inst);
                 }

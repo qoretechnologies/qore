@@ -1,0 +1,167 @@
+#!/usr/bin/env qore
+# -*- mode: qore; indent-tabs-mode: nil -*-
+# Copyright (C) 2026 Qore Technologies, s.r.o.
+
+%modern
+
+%prepend-module-path "${SCRIPT_DIR}/../../../qlib"
+%requires QUnit
+
+%exec-class ReleaseOwnedTempDestructorExceptionTest
+
+class Bomb {
+    public {
+        int id;
+    }
+
+    constructor(int i = 1) {
+        id = i;
+    }
+
+    destructor() {
+        throw "BOOM", sprintf("d%d", id);
+    }
+}
+
+Bomb sub mk(int i = 1) {
+    return new Bomb(i);
+}
+
+auto sub mka(int i = 1) {
+    return new Bomb(i);
+}
+
+#! Tests that destructor exceptions raised by normal-path ReleaseOwnedTemp instructions are caught by
+#! directly enclosing try / on_error / on_exit handlers identically across ast, ir, jit, tiered, and qcc (qore#10084)
+class ReleaseOwnedTempDestructorExceptionTest inherits QUnit::Test {
+    constructor() : QUnit::Test("ReleaseOwnedTempDestructorExceptionTest", "1.0", \ARGV) {
+        addTestCase("map/select/foldl/foldr/map-select/hash-map/hash-map-select directly in try",
+            \testFunctionalInTry());
+        addTestCase("boolean/not and inline builtin calls directly in try", \testConversionsAndCallsInTry());
+        addTestCase("slice, foreach, list assignment, pseudo-method, fused pipeline directly in try",
+            \testOtherReleaseSitesInTry());
+        addTestCase("on_error, on_exit, and chained exceptions when already unwinding", \testHandlersAndChaining());
+        set_return_value(main());
+    }
+
+    private string tryMap() {
+        try { if ((map 1, (mk(), 2))) { return "T"; } return "F"; } catch (hash<ExceptionInfo> ex) { return ex.err + ":" + ex.desc; }
+    }
+    private string trySelect() {
+        try { if ((select (mk(), 2), $1 == 2)) { return "T"; } return "F"; } catch (hash<ExceptionInfo> ex) { return ex.err + ":" + ex.desc; }
+    }
+    private string tryFoldl() {
+        try { if ((foldl $2, (mk(), 2))) { return "T"; } return "F"; } catch (hash<ExceptionInfo> ex) { return ex.err + ":" + ex.desc; }
+    }
+    private string tryFoldr() {
+        try { if ((foldr $1, (mk(), 2))) { return "T"; } return "F"; } catch (hash<ExceptionInfo> ex) { return ex.err + ":" + ex.desc; }
+    }
+    private string tryMapSelect() {
+        try { if ((map 1, (mk(), 2), $1 == 2)) { return "T"; } return "F"; } catch (hash<ExceptionInfo> ex) { return ex.err + ":" + ex.desc; }
+    }
+    private string tryHashMap() {
+        try { if ((map {"k": 1}, (mk(), 2))) { return "T"; } return "F"; } catch (hash<ExceptionInfo> ex) { return ex.err + ":" + ex.desc; }
+    }
+    private string tryHashMapSelect() {
+        try { if ((map {"k": 1}, (mk(), 2), $1 == 2)) { return "T"; } return "F"; } catch (hash<ExceptionInfo> ex) { return ex.err + ":" + ex.desc; }
+    }
+    private string trySumPipe() {
+        try { auto z = (foldl $1 + $2, (map 1, (mk(), 2))); return sprintf("z=%y", z); } catch (hash<ExceptionInfo> ex) { return ex.err + ":" + ex.desc; }
+    }
+    private string tryBoolMap() {
+        try { auto z = boolean(map 1, (mk(), 2)); return sprintf("z=%y", z); } catch (hash<ExceptionInfo> ex) { return ex.err + ":" + ex.desc; }
+    }
+    private string tryNotMap() {
+        try { auto z = !(map 1, (mk(), 2)); return sprintf("z=%y", z); } catch (hash<ExceptionInfo> ex) { return ex.err + ":" + ex.desc; }
+    }
+    private string tryBoolObj() {
+        try { auto z = boolean(mka()); return sprintf("z=%y", z); } catch (hash<ExceptionInfo> ex) { return ex.err + ":" + ex.desc; }
+    }
+    private string tryElementsCall() {
+        try { int n = elements((mk(), 2)); return sprintf("n=%d", n); } catch (hash<ExceptionInfo> ex) { return ex.err + ":" + ex.desc; }
+    }
+    private string trySlice() {
+        try { list<auto> s = (mk(), 1, 2)[1..2]; return sprintf("s=%d", s.size()); } catch (hash<ExceptionInfo> ex) { return ex.err + ":" + ex.desc; }
+    }
+    private string tryForeachBreak() {
+        try { foreach auto x in ((mk(), 2)) { if (x) { break; } } return "OK"; } catch (hash<ExceptionInfo> ex) { return ex.err + ":" + ex.desc; }
+    }
+    private string tryListAssign() {
+        try { int a; (a,) = (1, mk()); return sprintf("a=%d", a); } catch (hash<ExceptionInfo> ex) { return ex.err + ":" + ex.desc; }
+    }
+    private string tryPseudoMethod() {
+        try { int tc = mk().typeCode(); return sprintf("tc=%d", tc); } catch (hash<ExceptionInfo> ex) { return ex.err + ":" + ex.desc; }
+    }
+    private string tryForeachPipe() {
+        try { foreach auto x in (map 1, (mk(), 2)) { if (x) { break; } } return "OK"; } catch (hash<ExceptionInfo> ex) { return ex.err + ":" + ex.desc; }
+    }
+    private string tryFusedPipe() {
+        try { auto r = select (map 1, (mk(), 2)), $1 == 1; return sprintf("r=%y", r); } catch (hash<ExceptionInfo> ex) { return ex.err + ":" + ex.desc; }
+    }
+
+    testFunctionalInTry() {
+        for (int i = 0; i < 3; ++i) {
+            assertEq("BOOM:d1", tryMap());
+            assertEq("BOOM:d1", trySelect());
+            assertEq("BOOM:d1", tryFoldl());
+            assertEq("BOOM:d1", tryFoldr());
+            assertEq("BOOM:d1", tryMapSelect());
+            assertEq("BOOM:d1", tryHashMap());
+            assertEq("BOOM:d1", tryHashMapSelect());
+            assertEq("BOOM:d1", trySumPipe());
+        }
+    }
+
+    testConversionsAndCallsInTry() {
+        for (int i = 0; i < 3; ++i) {
+            assertEq("BOOM:d1", tryBoolMap());
+            assertEq("BOOM:d1", tryNotMap());
+            assertEq("BOOM:d1", tryBoolObj());
+            assertEq("BOOM:d1", tryElementsCall());
+        }
+    }
+
+    testOtherReleaseSitesInTry() {
+        for (int i = 0; i < 3; ++i) {
+            assertEq("BOOM:d1", trySlice());
+            assertEq("BOOM:d1", tryForeachBreak());
+            assertEq("BOOM:d1", tryListAssign());
+            assertEq("BOOM:d1", tryPseudoMethod());
+            assertEq("BOOM:d1", tryForeachPipe());
+            assertEq("BOOM:d1", tryFusedPipe());
+        }
+    }
+
+    testHandlersAndChaining() {
+        # on_error and on_exit both run when destructor throws on normal-path release inside try
+        for (int i = 0; i < 3; ++i) {
+            string trace = "";
+            try {
+                on_exit trace += "X;";
+                on_error trace += "E;";
+                if ((map 1, (mk(), 2))) {
+                    trace += "T;";
+                }
+            } catch (hash<ExceptionInfo> ex) {
+                trace += "C:" + ex.err + ";";
+            }
+            assertEq("E;X;C:BOOM;", trace);
+        }
+
+        # When an exception is already active, destructor exception chains onto it (never replaces or escapes try)
+        for (int i = 0; i < 3; ++i) {
+            *string outer_err;
+            *string next_err;
+            try {
+                foreach auto x in ((mk(), 2)) {
+                    throw "OUTER", "body";
+                }
+            } catch (hash<ExceptionInfo> ex) {
+                outer_err = ex.err;
+                next_err = ex.next ? ex.next.err : NOTHING;
+            }
+            assertEq("OUTER", outer_err);
+            assertEq("BOOM", next_err);
+        }
+    }
+}
