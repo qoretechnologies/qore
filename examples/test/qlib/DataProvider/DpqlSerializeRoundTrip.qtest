@@ -44,6 +44,7 @@ class DpqlSerializeRoundTripTest inherits QUnit::Test {
         addTestCase("unusable symbol and name throw DPQL-SERIALIZE-ERROR naming expression", \testUnserializableNamesThrow());
         addTestCase("provider-defined expression tables serialize and parse back identically", \testProviderExpressionTables());
         addTestCase("null, negative numbers, quoted strings, and nested precedence", \testEdgeCasesAndPrecedence());
+        addTestCase("escaping round-trip for field names, member keys, strings, and completions", \testEscapingRoundTrip());
         set_return_value(main());
     }
 
@@ -454,5 +455,226 @@ class DpqlSerializeRoundTripTest inherits QUnit::Test {
             hash<DataProviderExpression> reparsed = DataProvider::parseDpqlExpression(serialized);
             assertEq(parsed, reparsed, sprintf("round-trip mismatch for %y (serialized as %y)", src, serialized));
         }
+    }
+
+    private testEscapingRoundTrip() {
+        # Exact regression for field name containing a newline
+        hash<DataProviderExpression> newline_field = <DataProviderExpression>{
+            "exp": DP_FUNC_COALESCE,
+            "args": (<DataProviderFieldReference>{"field": "x\ny"}, 0),
+        };
+        string newline_dpql = DataProvider::serializeDpqlExpression(newline_field);
+        assertEq('coalesce(@"x\ny", 0)', newline_dpql);
+        assertEq(newline_field, DataProvider::parseDpqlExpression(newline_dpql));
+
+        # Exact escape forms for \n, \r, \t, \", \\ across field refs, member keys, and strings
+        assertEq('@"x\ny"', DpqlSerializer::fieldReferenceForKey("x\ny"));
+        assertEq('@"x\ry"', DpqlSerializer::fieldReferenceForKey("x\ry"));
+        assertEq('@"x\ty"', DpqlSerializer::fieldReferenceForKey("x\ty"));
+        assertEq('@"a\\\.b"', DpqlSerializer::fieldReferenceForPath(("a\\", "b")));
+        assertEq('@"a\\\\\.b"', DpqlSerializer::fieldReferenceForKey("a\\.b"));
+        assertEq('@"x\ny"', DpqlSerializer::memberNameForKey("x\ny"));
+        assertEq('@"x\ry"', DpqlSerializer::memberNameForKey("x\ry"));
+        assertEq('@"x\ty"', DpqlSerializer::memberNameForKey("x\ty"));
+        assertEq('"x\ny\rz\tw"', DpqlSerializer::quoteString("x\ny\rz\tw"));
+
+        # Trailing newline must not match bare-identifier predicates (PCRE $ vs \z)
+        assertFalse(DpqlTokenizer::isBareFieldName("foo\n"));
+        assertFalse(DpqlTokenizer::isBareKey("foo\n"));
+        assertEq('coalesce(@"foo\n", 0)', DataProvider::serializeDpqlExpression(<DataProviderExpression>{
+            "exp": DP_FUNC_COALESCE,
+            "args": (<DataProviderFieldReference>{"field": "foo\n"}, 0),
+        }));
+
+        # Build the full character matrix: every control char 0x01..0x1f and 0x7f (embedded and standalone),
+        # quotes of both kinds, backslash, dot, trailing backslash, literal "\\n", backslash+dot, backslash+quote,
+        # emoji, empty name, and trailing newline
+        list<hash<auto>> rows = ();
+        for (int c = 1; c <= 0x1f; ++c) {
+            rows += {"label": sprintf("emb-0x%02x", c), "val": "a" + chr(c) + "b"};
+            rows += {"label": sprintf("solo-0x%02x", c), "val": chr(c)};
+        }
+        rows += {"label": "emb-0x7f", "val": "a" + chr(0x7f) + "b"};
+        rows += {"label": "solo-0x7f", "val": chr(0x7f)};
+        rows += (
+            {"label": "dquote", "val": "a\"b"},
+            {"label": "solo-dquote", "val": "\""},
+            {"label": "squote", "val": "a'b"},
+            {"label": "solo-squote", "val": "'"},
+            {"label": "bslash", "val": "a\\b"},
+            {"label": "solo-bslash", "val": "\\"},
+            {"label": "dot", "val": "a.b"},
+            {"label": "solo-dot", "val": "."},
+            {"label": "trailing-bslash", "val": "a\\"},
+            {"label": "lit-bslash-n", "val": "\\n"},
+            {"label": "bslash-dot", "val": "a\\.b"},
+            {"label": "bslash-dquote", "val": "a\\\""},
+            {"label": "emoji", "val": "a🚀b"},
+            {"label": "empty", "val": ""},
+            {"label": "trailing-nl", "val": "foo\n"},
+            {"label": "cr-tab-nl", "val": "a\rb\tc\nd"},
+        );
+
+        # Single completion provider and record schema holding all rows for fast verification
+        list<hash<AllowedValueInfo>> allowed = ();
+        HashDataType rec_type("EscRec");
+        foreach hash<auto> row in (rows) {
+            allowed += <AllowedValueInfo>{"value": row.val, "display_name": row.label};
+            rec_type.addField(new QoreDataField(row.val, row.label, AbstractDataProviderTypeMap."string"));
+        }
+        hash<string, hash<DataProviderExpressionInfo>> comp_exps = AbstractDataProvider::GenericExpressions + {
+            "test_av": <DataProviderExpressionInfo>{
+                "type": DET_Function,
+                "name": "test_av",
+                "display_name": "test_av",
+                "short_desc": "test allowed values",
+                "desc": "test allowed values",
+                "groups": "Logical",
+                "args": (DataProviderSignatureStringValueType,),
+                "arg_info": (
+                    <DataProviderArgInfo>{
+                        "display_name": "v",
+                        "short_desc": "v",
+                        "desc": "v",
+                        "allowed_values": allowed,
+                    },
+                ),
+                "return_type": AbstractDataProviderTypeMap."string",
+            },
+        };
+        HashDataType root_type("EscRoot");
+        root_type.addField(new QoreDataField("r", "r", rec_type));
+
+        DpqlCompletionProvider comp_av(comp_exps);
+        hash<string, AbstractDataField> empty_fields();
+        hash<string, string> av_inserts;
+        foreach hash<DpqlCompletionItem> item in (comp_av.getCompletions("test_av(", 8, empty_fields)) {
+            if (item.kind == "value") {
+                av_inserts{item.label} = item.insert_text;
+            }
+        }
+        DpqlCompletionProvider comp_keys();
+        hash<string, string> key_inserts;
+        foreach hash<DpqlCompletionItem> item in (comp_keys.getCompletions("@r{", 3, root_type.getFields())) {
+            if (item.kind == "field") {
+                key_inserts{item.label} = item.insert_text;
+            }
+        }
+
+        foreach hash<auto> row in (rows) {
+            string v = row.val;
+            string lbl = row.label;
+            string fp = AbstractDataProvider::escapeFieldPathKey(v);
+
+            # 1. Single-key field reference in expression
+            hash<DataProviderExpression> e_field = <DataProviderExpression>{
+                "exp": DP_FUNC_COALESCE,
+                "args": (<DataProviderFieldReference>{"field": fp}, 0),
+            };
+            string s_field = DataProvider::serializeDpqlExpression(e_field);
+            assertEq(e_field, DataProvider::parseDpqlExpression(s_field),
+                sprintf("field-single [%s]: %y", lbl, s_field));
+
+            # 2. Multi-segment field path (v, "tail")
+            hash<DataProviderExpression> e_path = <DataProviderExpression>{
+                "exp": DP_FUNC_COALESCE,
+                "args": (<DataProviderFieldReference>{"field": fp + ".tail"}, 0),
+            };
+            string s_path = DataProvider::serializeDpqlExpression(e_path);
+            hash<DataProviderExpression> p_path = DataProvider::parseDpqlExpression(s_path);
+            assertEq(e_path, p_path, sprintf("field-path2 [%s]: %y", lbl, s_path));
+            assertEq((v, "tail"), AbstractDataProvider::getFieldPath(p_path.args[0].field),
+                sprintf("field-path2 keys [%s]: %y", lbl, s_path));
+
+            # 3. Member key via memberNameForKey and DP_FUNC_KEY accessor
+            hash<DataProviderExpression> e_member = <DataProviderExpression>{
+                "exp": DP_FUNC_KEY,
+                "args": (
+                    <DataProviderExpression>{
+                        "exp": DP_FUNC_INDEX,
+                        "args": (<DataProviderFieldReference>{"field": "r"}, 0),
+                    },
+                    v,
+                ),
+            };
+            string s_member = "@r[0]." + DpqlSerializer::memberNameForKey(v);
+            assertEq(e_member, DataProvider::parseDpqlExpression(s_member),
+                sprintf("memberNameForKey [%s]: %y", lbl, s_member));
+            string s_key = DataProvider::serializeDpqlExpression(e_member);
+            assertEq(e_member, DataProvider::parseDpqlExpression(s_key),
+                sprintf("key-accessor [%s]: %y", lbl, s_key));
+
+            # 4. List wildcard field path (including empty key "")
+            hash<DataProviderExpression> e_wc = <DataProviderExpression>{
+                "exp": DP_FUNC_LIST_WILDCARD,
+                "args": (
+                    <DataProviderFieldReference>{"field": "items"},
+                    <DataProviderFieldReference>{"field": fp},
+                ),
+            };
+            string s_wc = DataProvider::serializeDpqlExpression(e_wc);
+            assertEq(e_wc, DataProvider::parseDpqlExpression(s_wc),
+                sprintf("wildcard [%s]: %y", lbl, s_wc));
+
+            # 5. Plain string literal, structured list literal, and structured hash literal
+            hash<DataProviderExpression> e_str = <DataProviderExpression>{
+                "exp": DP_SEARCH_OP_EQ,
+                "args": (<DataProviderFieldReference>{"field": "f"}, v),
+            };
+            string s_str = DataProvider::serializeDpqlExpression(e_str);
+            assertEq(e_str, DataProvider::parseDpqlExpression(s_str),
+                sprintf("str-lit [%s]: %y", lbl, s_str));
+
+            hash<DataProviderExpression> e_list = <DataProviderExpression>{
+                "exp": DP_SEARCH_OP_IN,
+                "args": (<DataProviderFieldReference>{"field": "f"}, (v,)),
+            };
+            string s_list = DataProvider::serializeDpqlExpression(e_list);
+            assertEq(e_list, DataProvider::parseDpqlExpression(s_list),
+                sprintf("struct-list [%s]: %y", lbl, s_list));
+
+            hash<auto> h = {v: v};
+            hash<DataProviderExpression> e_hash = <DataProviderExpression>{
+                "exp": DP_SEARCH_OP_EQ,
+                "args": (<DataProviderFieldReference>{"field": "f"}, h),
+            };
+            string s_hash = DataProvider::serializeDpqlExpression(e_hash);
+            assertEq(e_hash, DataProvider::parseDpqlExpression(s_hash),
+                sprintf("struct-hash [%s]: %y", lbl, s_hash));
+
+            # 6. Completion provider allowed-value and key insertions parse back identically
+            assertTrue(av_inserts.hasKey(v), sprintf("comp-av present [%s]", lbl));
+            hash<DataProviderExpression> p_av = DataProvider::parseDpqlExpression(
+                "test_av(" + av_inserts{v} + ")", comp_exps);
+            assertEq(v, p_av.args[0], sprintf("comp-av [%s]: %y", lbl, av_inserts{v}));
+
+            assertTrue(key_inserts.hasKey(v), sprintf("comp-key present [%s]", lbl));
+            hash<DataProviderExpression> p_key = DataProvider::parseDpqlExpression(
+                "@r{" + key_inserts{v} + "}");
+            assertEq(v, p_key.args[1], sprintf("comp-key [%s]: %y", lbl, key_inserts{v}));
+        }
+
+        # Open quoted field path completion with escaped newline, backslash, and backslash+dot
+        HashDataType child("Child");
+        child.addField(new QoreDataField("tail", "tail", AbstractDataProviderTypeMap."string"));
+        HashDataType path_root("PathRoot");
+        path_root.addField(new QoreDataField("x\ny", "xny", child));
+        path_root.addField(new QoreDataField("a\\", "ab", child));
+        path_root.addField(new QoreDataField("a\\.b", "abd", child));
+
+        list<hash<DpqlCompletionItem>> c_nl = comp_keys.getCompletions('@"x\ny.', 7, path_root.getFields());
+        assertEq(('@"x\ny.tail"',), (map $1.insert_text, c_nl));
+        assertEq(("x\ny", "tail"),
+            AbstractDataProvider::getFieldPath(DataProvider::parseDpqlExpression(c_nl[0].insert_text).args[0].field));
+
+        list<hash<DpqlCompletionItem>> c_bs = comp_keys.getCompletions('@"a\\\\.', 8, path_root.getFields());
+        assertEq(('@"a\\\.tail"',), (map $1.insert_text, c_bs));
+        assertEq(("a\\", "tail"),
+            AbstractDataProvider::getFieldPath(DataProvider::parseDpqlExpression(c_bs[0].insert_text).args[0].field));
+
+        list<hash<DpqlCompletionItem>> c_bd = comp_keys.getCompletions('@"a\\\\\.b.', 11, path_root.getFields());
+        assertEq(('@"a\\\\\.b.tail"',), (map $1.insert_text, c_bd));
+        assertEq(("a\\.b", "tail"),
+            AbstractDataProvider::getFieldPath(DataProvider::parseDpqlExpression(c_bd[0].insert_text).args[0].field));
     }
 }

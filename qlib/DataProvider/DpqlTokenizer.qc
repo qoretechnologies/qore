@@ -502,7 +502,7 @@ public class DpqlTokenizer {
         @since DataProvider 3.10.1
     */
     static bool isBareKey(string key) {
-        return key =~ /^[a-zA-Z_][a-zA-Z0-9_]*$/ && !DpqlKeywordIdentifiers{key.lwr()};
+        return key =~ /\A[a-zA-Z_][a-zA-Z0-9_]*\z/ && !DpqlKeywordIdentifiers{key.lwr()};
     }
 
     #! Returns True if a field name can be written without quotes after \c @
@@ -518,7 +518,7 @@ public class DpqlTokenizer {
         @since DataProvider 3.9
     */
     static bool isBareFieldName(string name) {
-        return name =~ /^[\p{L}_][\p{L}\p{M}\p{N}_]*(?:\.[\p{L}\p{M}\p{N}_]+)*$/;
+        return name =~ /\A[\p{L}_][\p{L}\p{M}\p{N}_]*(?:\.[\p{L}\p{M}\p{N}_]+)*\z/;
     }
 
     #! Returns True if a character is a space, a tab or a line break
@@ -528,12 +528,12 @@ public class DpqlTokenizer {
 
     #! Returns True if a character can start a bare field name (a letter of any script, or \c _)
     private static bool isFieldStartChar(*string ch) {
-        return exists ch && ch =~ /^[\p{L}_]$/;
+        return exists ch && ch =~ /\A[\p{L}_]\z/;
     }
 
     #! Returns True if a character can continue a bare field name (a letter, combining mark, digit, or \c _)
     private static bool isFieldChar(*string ch) {
-        return exists ch && ch =~ /^[\p{L}\p{M}\p{N}_]$/;
+        return exists ch && ch =~ /\A[\p{L}\p{M}\p{N}_]\z/;
     }
 
     #! Returns the number of bytes of the UTF-8 character whose lead byte is given

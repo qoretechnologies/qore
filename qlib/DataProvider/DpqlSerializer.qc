@@ -1004,7 +1004,8 @@ string dpql = DpqlSerializer::fieldReferenceForPath(("create", "order-id"));
     #! Returns a key as it is written after the dot that follows an accessor
     /** After an accessor, <tt>.name</tt> is the key \c name (<tt>\@orders[*].id</tt>), and a key that is not a bare
         member name is quoted after the dot, where the quoted text is the one key, dots included:
-        <tt>.\@&quot;Unit.Price&quot;</tt>; a backslash in it is written <tt>\\\\</tt> and a quote <tt>\\&quot;</tt>
+        <tt>.\@&quot;Unit.Price&quot;</tt>; characters decoded by the parser (<tt>\\</tt>, <tt>&quot;</tt>,
+        <tt>\\n</tt>, <tt>\\r</tt>, <tt>\\t</tt>) are escaped through @ref escapeQuotedText()
 
         @param key the key
 
@@ -1022,14 +1023,67 @@ string dpql = "@orders[*]." + DpqlSerializer::memberNameForKey("Unit.Price");
         if (DpqlSerializer::isBareMemberName(key)) {
             return key;
         }
-        # in single quotes a backslash is itself, so '\"' is a backslash and a quote
-        return '@"' + replace(replace(key, "\\", "\\\\"), '"', '\"') + '"';
+        return "@" + DpqlSerializer::quoteString(key);
+    }
+
+    #! Escapes text for a DPQL double-quoted string or quoted field/member name
+    /** Exact counterpart of @ref DpqlParser::unescapeString() and @ref DpqlParser::unescapeFieldName(): escapes
+        <tt>\\</tt>, <tt>&quot;</tt>, line feed (<tt>\\n</tt>), carriage return (<tt>\\r</tt>) and tab
+        (<tt>\\t</tt>), and keeps all other characters unchanged so no unknown escape is introduced for quoted field
+        names.
+
+        @param value the raw text
+
+        @return the escaped text without surrounding quotes
+
+        @since DataProvider 3.76
+    */
+    static string escapeQuotedText(string value) {
+        if (index(value, "\\") < 0 && index(value, '"') < 0 && index(value, "\n") < 0
+                && index(value, "\r") < 0 && index(value, "\t") < 0) {
+            return value;
+        }
+        string result = "";
+        foreach string c in (value.iterator()) {
+            switch (c) {
+                case '"':
+                    result += '\"';
+                    break;
+                case "\\":
+                    result += "\\\\";
+                    break;
+                case "\n":
+                    result += "\\n";
+                    break;
+                case "\r":
+                    result += "\\r";
+                    break;
+                case "\t":
+                    result += "\\t";
+                    break;
+                default:
+                    result += c;
+            }
+        }
+        return result;
+    }
+
+    #! Returns text wrapped in DPQL double quotes, escaped through @ref escapeQuotedText()
+    /** @param value the raw text
+
+        @return a double-quoted DPQL string literal (or quoted text after <tt>\@</tt>)
+
+        @since DataProvider 3.76
+    */
+    static string quoteString(string value) {
+        return '"' + DpqlSerializer::escapeQuotedText(value) + '"';
     }
 
     #! Returns a field path as it is written between the quotes of <tt>\@"..."</tt>
     /** The dots of the path are written as they are, as they separate its parts in a quoted name too; a dot that
-        is part of a key is escaped in the path (<tt>a\\.b</tt>) and is written so (<tt>\@&quot;a\\.b&quot;</tt>); any other
-        backslash is written <tt>\\\\</tt>, and a quote <tt>\\&quot;</tt>
+        is part of a key is escaped in the path (<tt>a\\.b</tt>) and is written so (<tt>\@&quot;a\\.b&quot;</tt>); all
+        other characters (including any other backslash, quote, <tt>\\n</tt>, <tt>\\r</tt>, and <tt>\\t</tt>) are
+        escaped through @ref escapeQuotedText()
 
         @param field the field path
 
@@ -1038,21 +1092,19 @@ string dpql = "@orders[*]." + DpqlSerializer::memberNameForKey("Unit.Price");
         @since DataProvider 3.11
     */
     static string escapeFieldPath(string field) {
-        if (index(field, "\\") < 0 && index(field, '"') < 0) {
-            return field;
+        if (index(field, "\\") < 0) {
+            return DpqlSerializer::escapeQuotedText(field);
         }
         string rv = "";
         list<string> chars = map $1, field.iterator();
         for (int i = 0; i < chars.size(); ++i) {
             string ch = chars[i];
-            if (ch == '"') {
-                # in single quotes, a backslash is itself
-                rv += '\"';
-            } else if (ch == "\\") {
-                # an escaped dot stays escaped; any other backslash is itself
-                rv += (i + 1 < chars.size() && chars[i + 1] == ".") ? "\\" : "\\\\";
+            if (ch == "\\" && i + 1 < chars.size() && chars[i + 1] == ".") {
+                # an escaped dot stays escaped
+                rv += "\\.";
+                ++i;
             } else {
-                rv += ch;
+                rv += DpqlSerializer::escapeQuotedText(ch);
             }
         }
         return rv;
@@ -1164,6 +1216,10 @@ string dpql = "@orders[*]." + DpqlSerializer::memberNameForKey("Unit.Price");
         @since DataProvider 3.10
     */
     private *string serializeWildcardFieldPath(string field, string op) {
+        if (field == "") {
+            # empty field path cannot collapse to "" (which parses as DP_FUNC_WILDCARD_ITEM, the item itself)
+            return op == DP_FUNC_LIST_WILDCARD ? "{" + DpqlSerializer::quoteString("") + "}" : NOTHING;
+        }
         list<string> path = AbstractDataProvider::getFieldPath(field);
         if (op == DP_FUNC_HASH_WILDCARD) {
             if (path[0] !== "value") {
@@ -1194,7 +1250,7 @@ string dpql = "@orders[*]." + DpqlSerializer::memberNameForKey("Unit.Price");
         @since DataProvider 3.10
     */
     private static bool isBareMemberName(string name) {
-        return name =~ /^[\p{L}_](?:[\p{L}\p{M}\p{N}_]|-[a-zA-Z])*$/
+        return name =~ /\A[\p{L}_](?:[\p{L}\p{M}\p{N}_]|-[a-zA-Z])*\z/
             && !DpqlKeywordIdentifiers{name.lwr()};
     }
 
@@ -1503,7 +1559,7 @@ string dpql = "@orders[*]." + DpqlSerializer::memberNameForKey("Unit.Price");
 
     #! Returns True if the string can be emitted without quoting
     private bool canEmitBareIdentifier(string value) {
-        if (!(value =~ /^[a-zA-Z_][a-zA-Z0-9_]*$/)) {
+        if (!(value =~ /\A[a-zA-Z_][a-zA-Z0-9_]*\z/)) {
             return False;
         }
         return !getReservedIdentifiers(){value.lwr()};
@@ -1522,14 +1578,14 @@ string dpql = "@orders[*]." + DpqlSerializer::memberNameForKey("Unit.Price");
 
         if (expressions) {
             foreach string key in (keys expressions) {
-                if (key =~ /^[a-zA-Z_][a-zA-Z0-9_]*$/) {
+                if (key =~ /\A[a-zA-Z_][a-zA-Z0-9_]*\z/) {
                     reserved{key.lwr()} = True;
                 }
                 hash<DataProviderExpressionInfo> info = expressions{key};
-                if (info.name && info.name =~ /^[a-zA-Z_][a-zA-Z0-9_]*$/) {
+                if (info.name && info.name =~ /\A[a-zA-Z_][a-zA-Z0-9_]*\z/) {
                     reserved{info.name.lwr()} = True;
                 }
-                if (info.symbol && info.symbol =~ /^[a-zA-Z_][a-zA-Z0-9_]*$/) {
+                if (info.symbol && info.symbol =~ /\A[a-zA-Z_][a-zA-Z0-9_]*\z/) {
                     reserved{info.symbol.lwr()} = True;
                 }
             }
@@ -1541,29 +1597,7 @@ string dpql = "@orders[*]." + DpqlSerializer::memberNameForKey("Unit.Price");
 
     #! Serializes a string with proper escaping
     private string serializeString(string value) {
-        string result = '"';
-        foreach string c in (value.iterator()) {
-            switch (c) {
-                case '"':
-                    result += '\"';
-                    break;
-                case "\\":
-                    result += "\\\\";
-                    break;
-                case "\n":
-                    result += "\\n";
-                    break;
-                case "\r":
-                    result += "\\r";
-                    break;
-                case "\t":
-                    result += "\\t";
-                    break;
-                default:
-                    result += c;
-            }
-        }
-        return result + '"';
+        return DpqlSerializer::quoteString(value);
     }
 }
 

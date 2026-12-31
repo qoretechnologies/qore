@@ -1377,7 +1377,7 @@ public class DpqlCompletionProvider {
                 # Quote string values
                 string insert;
                 if (av.value.typeCode() == NT_STRING) {
-                    insert = '"' + replace(val_str, '"', '\\"') + '"';
+                    insert = DpqlSerializer::quoteString(val_str);
                 } else {
                     insert = val_str;
                 }
@@ -2278,10 +2278,9 @@ public class DpqlCompletionProvider {
                 AbstractDataField field = type_fields{key_name};
 
                 # a key that is not a bare name, or that is a keyword, is quoted
-                # escape a backslash first, then a quote; in single quotes \\ is two backslashes, so '\"' is \"
                 string insert_text = DpqlTokenizer::isBareKey(key_name)
                     ? key_name
-                    : '"' + replace(replace(key_name, "\\", "\\\\"), '"', '\"') + '"';
+                    : DpqlSerializer::quoteString(key_name);
 
                 # Build documentation with type info
                 *string doc = field.getDescription();
@@ -2312,7 +2311,32 @@ public class DpqlCompletionProvider {
         @since DataProvider 3.11
     */
     private string unescapeFieldPath(string s) {
-        return unescapeString(replace(s, "\\.", "\\\\."));
+        if (index(s, "\\") < 0) {
+            return s;
+        }
+        string result = "";
+        int i = 0;
+        int slen = s.length();
+        while (i < slen) {
+            if (s[i] == "\\" && i + 1 < slen) {
+                string next = s[i + 1];
+                switch (next) {
+                    case "n": result += "\n"; break;
+                    case "r": result += "\r"; break;
+                    case "t": result += "\t"; break;
+                    case "\\": result += "\\"; break;
+                    case '"': result += '"'; break;
+                    case "'": result += "'"; break;
+                    case ".": result += "\\."; break;
+                    default: result += next; break;
+                }
+                i += 2;
+            } else {
+                result += s[i];
+                ++i;
+            }
+        }
+        return result;
     }
 
     #! Unescapes DPQL escape sequences in a quoted string
