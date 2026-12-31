@@ -97,8 +97,12 @@ module AsyncApi {
     @section asyncapi_1_13 AsyncApi v1.13
     - a value whose check comes back to the same schema for the same value is refused with \c INVALID-REFERENCE, which
       shows the way (see @ref asyncapi_circles)
-    - a single value that is sent for an array whose elements have a \c not is a list with one element where the
-      alternative with the array accepts it, as for a received value
+    - <b>behaviour change</b>: the elements of an array have a \c not, and a single value is sent for it:
+      - for \c {anyOf: [list, text]} the value is a list with one element if the list accepts it, as a received value and
+        as without the \c not
+      - for \c {oneOf: [list, integer]} the value is accepted if the list accepts it; it was refused, as the \c not was
+        "not decided"
+      - a value that no alternative accepts because of a \c not is refused
 
     @section asyncapi_1_12 AsyncApi v1.12
     - checking a value takes less work if its schema has no \c not, and so does loading a document
@@ -1966,11 +1970,21 @@ public class SchemaObject inherits ObjectBase, SchemaBase, RestSchemaValidator::
             && $1.excludesObject(before.value ?? value)) && !(value.typeCode() != NT_LIST && $1.type == "array"
             && (before.lists{get_object_unique_hash($1)} || SchemaVisit::isWrapping($1)));
         bool same = True;
+        list<SchemaObject> accepting = ();
         foreach SchemaObject schema in (matching) {
-            push found, schema.getNotValue(serialize, value, before);
-            same = same && (found[0] === found[$#] || NotSchemaCheck::isSameValue(found[0], found[$#]));
+            try {
+                push found, schema.getNotValue(serialize, value, before);
+            } catch (hash<ExceptionInfo> ex) {
+                if (!NotSchemaCheck::isNoAlternative(ex)) {
+                    rethrow;
+                }
+                # this alternative has a composition of its own that does not accept the value
+                continue;
+            }
+            push accepting, schema;
+            same = same && (found[0] === found.last() || NotSchemaCheck::isSameValue(found[0], found.last()));
         }
-        foreach SchemaObject schema in (same ? () : matching) {
+        foreach SchemaObject schema in (same ? () : accepting) {
             on_exit NotSchemaValue::give(schema);
             try {
                 auto candidate = value;
@@ -1985,6 +1999,9 @@ public class SchemaObject inherits ObjectBase, SchemaBase, RestSchemaValidator::
                     rethrow;
                 }
             }
+        }
+        if (matching && !(same && found)) {
+            NotSchemaCheck::refuseNoAlternative(name);
         }
         return found ? found[0] : value;
     }

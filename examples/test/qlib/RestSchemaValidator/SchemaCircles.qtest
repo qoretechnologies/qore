@@ -50,6 +50,7 @@ public class SchemaCirclesTest inherits QUnit::Test {
         addTestCase("values that are decided before the way back", \acceptedTest());
         addTestCase("a single value as a list on a circle", \singleTest());
         addTestCase("a discriminator on a circle", \discriminatorTest());
+        addTestCase("a discriminator and alternatives on a circle", \mappingTest());
         addTestCase("a not beside alternatives on a circle", \notTest());
         addTestCase("the parts of a value for a not", \notPartTest());
         addTestCase("schemas that lead to a circle", \leadTest());
@@ -295,6 +296,75 @@ public class SchemaCirclesTest inherits QUnit::Test {
         }
     }
 
+    #! The schema that a discriminator names has the first one as an alternative for the same value
+    private mappingTest() {
+        hash<auto> kind = {"type": "object", "properties": {"k": Text}};
+        hash<auto> mapped = kind + {"discriminator": {"propertyName": "k",
+            "mapping": {"b": "#/components/schemas/b"}}};
+        foreach string keyword in ("oneOf", "anyOf") {
+            list<hash<auto>> alternatives = ({"$ref": "#/components/schemas/a"},);
+            if (keyword == "anyOf") {
+                push alternatives, {"type": "object", "required": ("other",)};
+            }
+            hash<auto> schemas = document("OpenApi3", {
+                "a": mapped,
+                "b": kind + {keyword: alternatives},
+                # the value is made for a "not", too
+                "not_a": {"allOf": ({"$ref": "#/components/schemas/a"},), "not": {"required": ("z",)}},
+                "part": {"type": "object", "properties": {"p": {"$ref": "#/components/schemas/a"}}},
+                # an inline schema with a discriminator
+                "in": kind + {keyword: (mapped + {"discriminator": {"propertyName": "k",
+                    "mapping": {"b": "#/components/schemas/in"}}},)},
+            }).components.schemas;
+            string way = sprintf("a -> discriminator/b -> b -> %s/0 -> a", keyword);
+            hash<auto> value = {"k": "b"};
+            foreach string name in ("a", "b", "part") {
+                foreach bool send in (True, False) {
+                    hash<auto> result = check(schemas{name}, send, name == "part" ? {"p": value} : value);
+                    string label = sprintf("%s, %s, %y", keyword, name, send);
+                    assertEq("INVALID-REFERENCE", result.err, label + ": " + result.desc);
+                    assertEq(way, result.arg.schema_circle, label);
+                    # the discriminator decides it before the way back
+                    assertEq("SCHEMA-VALIDATION-ERROR", check(schemas{name}, send,
+                        name == "part" ? {"p": {"k": "c"}} : {"k": "c"}).err, label);
+                }
+            }
+            foreach bool send in (True, False) {
+                hash<auto> result = check(schemas."in", send, value);
+                assertEq("INVALID-REFERENCE", result.err, keyword);
+                assertEq(4, result.arg.schema_circle.split(" -> ").size() - (result.arg.schema_circle =~ /^\(/ ? 1 : 0),
+                    result.arg.schema_circle);
+                # a member of an "allOf" does not go to the schema that the discriminator names
+                assertEq({"value": value}, check(schemas.not_a, send, value), keyword);
+            }
+        }
+
+        # the usual base with its children is on no circle, also where the value is made for a "not"
+        hash<auto> base = kind + {"required": ("k",), "discriminator": {"propertyName": "k",
+            "mapping": {"b": "#/components/schemas/child", "c": "#/components/schemas/other"}}};
+        hash<auto> schemas = {
+            "base": base,
+            "child": {"allOf": ({"$ref": "#/components/schemas/base"}, {"type": "object",
+                "properties": {"n": Text, "next": {"$ref": "#/components/schemas/base"}}}),
+                "not": {"required": ("z",)}},
+            "other": {"allOf": ({"$ref": "#/components/schemas/base"},), "anyOf": (
+                {"required": ("x",)}, {"required": ("y",)})},
+            "list": {"type": "array", "items": {"$ref": "#/components/schemas/base"}},
+        };
+        hash<auto> loaded = document("OpenApi3", schemas).components.schemas;
+        hash<auto> value = {"k": "b", "n": "x", "next": {"k": "b", "next": {"k": "c", "x": 1}}};
+        foreach bool send in (True, False) {
+            assertEq({"value": value}, check(loaded.base, send, value));
+            assertEq({"value": value}, check(loaded.child, send, value));
+            assertEq({"value": (value, value)}, check(loaded.list, send, (value, value)));
+            assertEq("SCHEMA-VALIDATION-ERROR", check(loaded.base, send, {"k": "b", "z": 1}).err);
+            assertEq("SCHEMA-VALIDATION-ERROR", check(loaded.base, send, {"k": "c"}).err);
+        }
+        foreach string name in (keys loaded) {
+            assertFalse(loaded{name}.isOnCircle(), name);
+        }
+    }
+
     #! The value of a "not" is made with the alternatives of the schema, which the check looks at, too
     private notTest() {
         hash<auto> date_time = {"type": "string", "format": "date-time"};
@@ -318,8 +388,23 @@ public class SchemaCirclesTest inherits QUnit::Test {
                 "not": {"required": ("y",)}},
             "plain": {"anyOf": ({"type": "object", "properties": {"d": date_time}},), "not": {"required": ("y",)}},
         };
+        # the same in an alternative of a schema that is on no circle, which sends the value in another form, too
+        foreach string name in ("m", "plain") {
+            schemas{"in_" + name} = {"anyOf": ({"$ref": "#/components/schemas/" + name},
+                {"type": "object", "properties": {"d": {"type": "string", "format": "date"}}})};
+        }
         foreach string api in ("OpenApi3", "AsyncApi") {
             hash<auto> loaded = document(api, schemas).components.schemas;
+            foreach bool send in (True, False) {
+                hash<auto> expected = check(loaded.in_plain, send, {"d": 2026-12-30});
+                assertTrue(exists expected.value, api);
+                # AsyncApi looks at all alternatives for a received value
+                assertEq(api == "AsyncApi" && !send ? "INVALID-REFERENCE" : NOTHING,
+                    check(loaded.in_m, send, {"d": 2026-12-30}).err, api);
+                if (api == "OpenApi3" || send) {
+                    assertEq(expected, check(loaded.in_m, send, {"d": 2026-12-30}), api);
+                }
+            }
             foreach hash<auto> value in ({"d": 2026-12-30}, {"y": 1}) {
                 foreach bool send in (True, False) {
                     hash<auto> expected = check(loaded.plain, send, value);

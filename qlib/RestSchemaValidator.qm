@@ -2328,6 +2328,15 @@ public namespace RestSchemaValidator {
             return on_circle.val() ? on_circle : NOTHING;
         }
 
+        #! Returns the way back to this schema for the same value, if it is not on a circle that setOnCircle() records
+        /** @return the way, or @ref nothing if SchemaCircle finds it.  This method returns @ref nothing.
+
+            @since RestSchemaValidator 2.27
+        */
+        *string getOwnCircle() {
+            return NOTHING;
+        }
+
         #! Records that the check of a value has come to this schema; called first by each method that checks a value
         /** @param method the method, and whatever makes a second call of it for the same value another one
 
@@ -2491,13 +2500,27 @@ public namespace RestSchemaValidator {
         }
 
         #! Begins with the whole value that a \c "not" is about, while a part of it is checked
-        /** The array schemas that have taken the value as a list with one element take it again: they are met from the
-            beginning.  The schemas that make the value of a \c "not" are still known.
+        /** The value is made as at the beginning of its check: the schemas met since then check it anew, and the array
+            schemas take it again.  The schemas that make the value of a \c "not" are still known.
 
-            @return an object to hold until the value is made, or @ref nothing if no array schema has been met
+            @param arrays the result of getArrays() where the check of the whole value began
+
+            @return an object to hold until the value is made, or @ref nothing if nothing has been met
         */
-        static *SchemaVisit enterWholeValue() {
-            return visited_schemas{Arrays} ? new SchemaVisit(visited_schemas - Arrays) : NOTHING;
+        static *SchemaVisit enterWholeValue(*hash<string, bool> arrays) {
+            if (!visited_schemas && !arrays) {
+                return NOTHING;
+            }
+            hash<string, hash<string, bool>> now = visited_schemas{(NotValues,)} ?? {};
+            if (arrays) {
+                now{Arrays} = arrays;
+            }
+            return new SchemaVisit(now);
+        }
+
+        #! Returns the array schemas that have taken the value that this thread checks as a list with one element
+        static *hash<string, bool> getArrays() {
+            return visited_schemas{Arrays};
         }
 
         #! Returns @ref True if the array schema has taken the value that this thread checks as a list with one element
@@ -2618,7 +2641,7 @@ public namespace RestSchemaValidator {
             a name, and in \c arg the key \c schema_circle with it
         */
         static nothing refuse(AbstractSchemaObject schema) {
-            string way = SchemaCircle::getWay(SchemaCircle::getNamed(schema));
+            string way = schema.getOwnCircle() ?? SchemaCircle::getWay(SchemaCircle::getNamed(schema));
             throw "INVALID-REFERENCE", sprintf("a value cannot be checked, as the schema document has an error: a "
                 "schema refers back to itself for the same value: %s", way), {"schema_circle": way};
         }
@@ -2870,9 +2893,30 @@ public namespace RestSchemaValidator {
                 "because of %y in this schema", name, reason), {"undecided_not": reason};
         }
 
+        #! Refuses a value that no alternative of a composition accepts, while the value for a \c "not" is made
+        /** The alternatives have the value in different forms then, and none of them is the value that is sent
+
+            @throw SCHEMA-VALIDATION-ERROR always, with the key \c no_alternative in \c arg
+
+            @since RestSchemaValidator 2.27
+        */
+        static nothing refuseNoAlternative(string name) {
+            throw "SCHEMA-VALIDATION-ERROR", sprintf("value for %y does not match any of the alternatives", name),
+                {"no_alternative": True};
+        }
+
+        #! Returns @ref True if an error is that of refuseNoAlternative()
+        /** @since RestSchemaValidator 2.27
+        */
+        static bool isNoAlternative(hash<ExceptionInfo> ex) {
+            return ex.arg.typeCode() == NT_HASH && ex.arg.hasKey("no_alternative");
+        }
+
         #! Returns the reason if an error is that of refuseUndecided()
         static *string getUndecided(hash<ExceptionInfo> ex) {
-            return ex.arg.typeCode() == NT_HASH && ex.arg.undecided_not.typeCode() == NT_STRING
+            # the argument of another error can be a typed hash without this key
+            return ex.arg.typeCode() == NT_HASH && ex.arg.hasKey("undecided_not")
+                && ex.arg.undecided_not.typeCode() == NT_STRING
                 ? ex.arg.undecided_not : NOTHING;
         }
 
@@ -3678,6 +3722,9 @@ public namespace RestSchemaValidator {
             auto part;
             bool done = False;
 
+            # the array schemas that had taken the value as a list with one element before this object was made
+            *hash<string, bool> arrays;
+
             # why a "not" could not be decided; only the object of the outermost schema has it
             *string undecided;
         }
@@ -3696,6 +3743,7 @@ public namespace RestSchemaValidator {
             self.value = known ? known.value : value;
             done = exists known;
             before = value;
+            arrays = SchemaVisit::getArrays();
         }
 
         private:internal constructor(NotSchemaValue parent, auto part) {
@@ -3816,7 +3864,7 @@ public namespace RestSchemaValidator {
                         return self;
                     }
                 } else {
-                    *SchemaVisit visit = SchemaVisit::enterWholeValue();
+                    *SchemaVisit visit = SchemaVisit::enterWholeValue(arrays);
                     value = schema.getNotValue(serialize, value, {"value": value, "request": request});
                 }
                 done = True;

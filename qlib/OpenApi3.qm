@@ -593,6 +593,11 @@ OpenApi3Schema doc = OpenApi3Loader::fromFile(path, {
     - the data type of an object looks at an \c anyOf in a property when it compares a value with a \c not or with the
       alternatives of the object, as the check of the schema does: a value that matches the \c not, or two alternatives
       of a \c oneOf, is refused
+    - <b>behaviour change</b>: a value that no alternative accepts because of a \c not is refused, also if one of them
+      takes the single value as a list with one element.  If the alternatives are objects, and only a property has such
+      different forms, a \c not in the property is decided for the form of the first alternative that accepts the object
+    - a \c not in one of several alternatives for an object is decided also if the object has properties that this
+      alternative does not declare
 
     @section openapi3_1_24 OpenApi3 v1.24
     - checking a value takes less work if its schema has no \c not
@@ -9902,6 +9907,52 @@ public class SchemaObject inherits ObjectBase, SchemaBase, RestSchemaValidator::
         return False;
     }
 
+    #! Returns the way back to this schema through the schemas that discriminator mappings name
+    /** Follows the schemas as checkIntern() does: a member of an \c allOf does not go to the schema that its own
+        discriminator names
+
+        @return the way, or @ref nothing if there is none or if the schema is on a circle without a mapping
+
+        @since OpenApi3 1.25
+    */
+    *string getOwnCircle() {
+        if (exists on_circle || !discriminatorMapping || oneOf || anyOf) {
+            return NOTHING;
+        }
+        *hash<auto> declared = tryGetDocument().components.schemas;
+        code get_name = *string sub (object schema) {
+            return (select keys declared, declared{$1} === schema)[0];
+        };
+        string start = get_name(self) ?? "(" + name + ")";
+        list<auto> todo = ();
+        push todo, {"schema": self, "member": False, "way": start};
+        hash<string, bool> seen = {};
+        for (int i = 0; i < todo.size(); ++i) {
+            SchemaObject current = todo[i].schema;
+            bool member = todo[i].member;
+            hash<string, AbstractSchemaObject> next;
+            if (current.discriminatorMapping && !current.oneOf && !current.anyOf && !member) {
+                next = map {"discriminator/" + $1.key: $1.value}, current.mappedSchemas.pairIterator();
+            } else {
+                next = current.getSameValueSchemas();
+            }
+            foreach hash<auto> step in (next.pairIterator()) {
+                bool as_member = step.key.equalPartial("allOf/");
+                if (step.value === self && !as_member) {
+                    return todo[i].way + " -> " + step.key + " -> " + start;
+                }
+                string key = as_member + get_object_unique_hash(step.value);
+                if (!seen{key}) {
+                    seen{key} = True;
+                    *string step_name = get_name(step.value);
+                    push todo, {"schema": step.value, "member": as_member,
+                        "way": todo[i].way + " -> " + step.key + (step_name ? " -> " + step_name : "")};
+                }
+            }
+        }
+        return NOTHING;
+    }
+
     #! Returns @ref True if this thread is already building this schema's composition type
     private bool buildingComposition() {
         foreach object o in (CompositionStack) {
@@ -10876,6 +10927,8 @@ public class SchemaObject inherits ObjectBase, SchemaBase, RestSchemaValidator::
             && value{discriminator}.typeCode() == NT_STRING && discriminatorMapping.hasKey(value{discriminator})) {
             SchemaObject child = getDiscriminatorSchema(value{discriminator});
             if (child != self) {
+                # the same value leads to the same schema again
+                SchemaVisit visit = SchemaVisit::enter(self, SchemaVisit::NotValues, "mapped");
                 return child.getNotValue(serialize, value, before);
             }
         }
@@ -10900,17 +10953,33 @@ public class SchemaObject inherits ObjectBase, SchemaBase, RestSchemaValidator::
         *list<SchemaObject> matching = select schemas, SchemaObject::matchesScalarBranch($1, value)
             && !(value.typeCode() == NT_HASH && $1.excludesObject(before.request, before.value ?? value));
         bool same = True;
+        list<SchemaObject> accepting = ();
         foreach SchemaObject schema in (matching) {
-            push found, schema.getNotValue(serialize, value, before);
-            same = same && (found[0] === found[$#] || NotSchemaCheck::isSameValue(found[0], found[$#]));
+            try {
+                push found, schema.getNotValue(serialize, value, before);
+            } catch (hash<ExceptionInfo> ex) {
+                if (!NotSchemaCheck::isNoAlternative(ex)) {
+                    rethrow;
+                }
+                # this alternative has a composition of its own that does not accept the value
+                continue;
+            }
+            push accepting, schema;
+            same = same && (found[0] === found.last() || NotSchemaCheck::isSameValue(found[0], found.last()));
         }
-        foreach SchemaObject schema in (same ? () : matching) {
+        foreach SchemaObject schema in (same ? () : accepting) {
             on_exit NotSchemaValue::give(schema);
             try {
                 auto candidate = value;
                 NotSchemaValue::give(schema, new NotSchemaValue(schema, serialize, before.request, before.value,
                     {"value": found[$#]}));
-                schema.check(serialize, before.request, "", "", "", \candidate);
+                if (value.typeCode() == NT_HASH) {
+                    # as in checkIntern(): an alternative allows properties that only another schema declares
+                    schema.checkIntern(serialize, before.request, schema.type ?? type, NOTHING, "", "", "", value,
+                        \candidate, NOTHING, True);
+                } else {
+                    schema.check(serialize, before.request, "", "", "", \candidate);
+                }
                 return found[$#];
             } catch (hash<ExceptionInfo> ex) {
                 # this alternative does not accept the value, unless its check failed or was ended
@@ -10919,6 +10988,9 @@ public class SchemaObject inherits ObjectBase, SchemaBase, RestSchemaValidator::
                     rethrow;
                 }
             }
+        }
+        if (matching && !(same && found)) {
+            NotSchemaCheck::refuseNoAlternative(name);
         }
         return found ? found[0] : value;
     }
@@ -10953,7 +11025,14 @@ public class SchemaObject inherits ObjectBase, SchemaBase, RestSchemaValidator::
             string name, hash<auto> v, reference<hash<auto>> value, *bool no_check_others,
             *bool allow_unknown) {
         # a member of an "allOf" does not go to the schema that a discriminator names
-        *SchemaVisit visit = exists on_circle ? enterCheck(no_check_others ? "member" : "object") : NOTHING;
+        bool mapped = discriminatorMapping && !oneOf && !anyOf && !no_check_others;
+        # the same value leads to the same mapped schema again, also if this one is not marked
+        *SchemaVisit visit;
+        if (mapped) {
+            visit = SchemaVisit::enter(self, SchemaVisit::Checks, "object");
+        } else if (exists on_circle) {
+            visit = enterCheck(no_check_others ? "member" : "object");
+        }
         *hash<auto> given = (Priv::not_hand_over ?? Priv::get_not_hand_over()).given
             ? NotSchemaValue::take(self) : NOTHING;
         *NotSchemaValue not_value = given.not_value;
@@ -10967,7 +11046,7 @@ public class SchemaObject inherits ObjectBase, SchemaBase, RestSchemaValidator::
         }
         checkEnumValueList(path, method, name, v);
 
-        if (discriminatorMapping && !oneOf && !anyOf && !no_check_others) {
+        if (mapped) {
             if (value{discriminator}.typeCode() != NT_STRING || !discriminatorMapping.hasKey(value{discriminator})) {
                 throw "SCHEMA-VALIDATION-ERROR", sprintf("object %y requires discriminator %y with one of %y",
                     name, discriminator, keys discriminatorMapping);
