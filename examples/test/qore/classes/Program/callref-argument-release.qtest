@@ -55,6 +55,12 @@ class M {
     }
 }
 our M holder = new M();
+class R {
+    public {
+        code cb = \\write();
+    }
+}
+our R ref_holder = new R();
 our hash<auto> h = {\"m\": \\write()};
 code sub ref_function() { return \\write(); }
 code sub ref_method() { return \\obj.m(); }
@@ -62,6 +68,7 @@ code sub ref_inherited() { return \\derived.m(); }
 code sub ref_static() { return \\C::s(); }
 code sub ref_member() { return \\h.m(); }
 code sub ref_object_member() { return \\holder.cb(); }
+code sub ref_object_member_ref() { return \\ref_holder.cb(); }
 code sub ref_closure() {
     return sub (auto k, *string tag) {
         k = NOTHING;
@@ -79,14 +86,22 @@ class T {
 sub positional(code c, string tag) { c(new T(tag), tag); }
 sub named(code c, string tag) { c(tag: tag, k: new T(tag)); }
 sub by_function(code c, string tag) { call_function(c, new T(tag), tag); }
+sub by_function_args(code c, string tag) { call_function_args(c, (new T(tag), tag)); }
+sub held_args(code c, string tag) {
+    list<auto> args = (new T(tag), tag);
+    call_function_args(c, args);
+    note(\"held \" + tag);
+    remove args;
+}
 sub held(code c, string tag) {
     T t(tag);
     c(t, tag);
     note(\"held \" + tag);
 }
 ";
-        const Shapes = ("function", "method", "inherited", "static", "member", "object_member", "closure");
-        const Creators = ("plain", "sandboxed", "thread handler");
+        const Shapes = ("function", "method", "inherited", "static", "member", "object_member",
+            "object_member_ref", "closure");
+        const Creators = ("plain", "sandboxed", "sandboxed first", "thread handler");
     }
 
     constructor() : QUnit::Test("CallRefArgumentRelease", "1.0", \ARGV) {
@@ -98,7 +113,40 @@ sub held(code c, string tag) {
             addTestCase("creator: " + creator + ", caller with compatibility semantics", \releaseTest(),
                 (creator, PO_NEW_STYLE, PO_NEW_STYLE | PO_STRICT_BOOLEAN_EVAL));
         }
+        addTestCase("one Program, modern code", \localTest(), PO_MODERN);
+        addTestCase("one Program, default semantics", \localTest(), PO_NEW_STYLE);
+        addTestCase("one Program, compatibility semantics", \localTest(), PO_NEW_STYLE | PO_STRICT_BOOLEAN_EVAL);
         set_return_value(main());
+    }
+
+    #! the calls that one Program makes with its own code: a function by its name, a code member, a sandboxed callback
+    localTest(int po) {
+        Program p = newProgram(po, CreatorSource + CallerSource + "
+sub by_name(string tag) { call_function(\"write\", new T(tag), tag); }
+sub by_name_args(string tag) { call_function_args(\"write\", (new T(tag), tag)); }
+sub member(string tag) { holder.cb(new T(tag), tag); }
+sub member_named(string tag) { holder.cb(tag: tag, k: new T(tag)); }
+sub member_ref_named(string tag) { ref_holder.cb(tag: tag, k: new T(tag)); }
+sub hash_member(code c, string tag) {
+    hash<auto> h = {\"cb\": c};
+    h.cb(new T(tag), tag);
+}
+", "local");
+        foreach string call in (("by_name", "by_name_args", "member", "member_named", "member_ref_named")) {
+            events = ();
+            p.callFunction(call, call);
+            assertEq(("destroyed " + call, "after " + call), events, call);
+        }
+        # a callback that is bound to the context in which it was given
+        foreach string shape in (("function", "closure")) {
+            code bound = SandboxManager::bindCall(p.callFunction("ref_" + shape));
+            foreach string call in (("positional", "named", "by_function", "by_function_args", "hash_member")) {
+                string tag = "bound " + shape + "/" + call;
+                events = ();
+                p.callFunction(call, bound, tag);
+                assertEq(("destroyed " + tag, "after " + tag), events, tag);
+            }
+        }
     }
 
     private Program newProgram(int po, string source, string label) {
@@ -111,6 +159,10 @@ sub held(code c, string tag) {
     releaseTest(string kind, int creator_po, int caller_po) {
         Program creator = newProgram(creator_po, CreatorSource, "creator");
         Program caller = newProgram(caller_po, CallerSource, "caller");
+        if (kind == "sandboxed first") {
+            # the references are created in the sandbox, which is recorded with each of them
+            creator.setSandboxManager(new SandboxManager());
+        }
         list<hash<auto>> refs = map (<auto>{"shape": $1, "ref": creator.callFunction("ref_" + $1)}), Shapes;
         int entries = 0;
         switch (kind) {
@@ -123,24 +175,10 @@ sub held(code c, string tag) {
         }
 
         foreach hash<auto> r in (refs) {
-            list<string> calls;
-            if (caller_po == PO_MODERN) {
-                # with IR, a call with names and a call of a reference to a code member of a hash or an object keep
-                # the arguments until the call returns, whatever the creating Program is
-                if (r.shape !~ /member/) {
-                    calls += "positional";
-                }
-            } else {
-                calls += "positional";
-                # a call of a code member of an object takes no names
-                if (r.shape != "object_member") {
-                    calls += "named";
-                }
-                # call_function() keeps the arguments until the call returns if its caller has compatibility semantics,
-                # and for a reference of another Program to a code member of a hash or an object
-                if (caller_po == PO_NEW_STYLE && r.shape !~ /member/) {
-                    calls += "by_function";
-                }
+            list<string> calls = ("positional", "by_function", "by_function_args");
+            # a call of a code member of an object takes no names
+            if (r.shape !~ /^object_member/) {
+                calls += "named";
             }
             foreach string call in (calls) {
                 string tag = r.shape + "/" + call;
@@ -149,10 +187,12 @@ sub held(code c, string tag) {
                 assertEq(("destroyed " + tag, "after " + tag), events, tag);
             }
             # a value that the caller holds stays
-            string tag = r.shape + "/held";
-            events = ();
-            caller.callFunction("held", r.ref, tag);
-            assertEq(("after " + tag, "held " + tag, "destroyed " + tag), events, tag);
+            foreach string call in (("held", "held_args")) {
+                string tag = r.shape + "/" + call;
+                events = ();
+                caller.callFunction(call, r.ref, tag);
+                assertEq(("after " + tag, "held " + tag, "destroyed " + tag), events, tag);
+            }
         }
 
         if (kind == "thread handler") {

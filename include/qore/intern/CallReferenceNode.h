@@ -1339,6 +1339,8 @@ public:
     DLLLOCAL RunTimePseudoMethodReferenceNode(const QoreProgramLocation* loc, QoreValue n_val, const char* n_method);
 
     DLLLOCAL virtual QoreValue dispatchValue(const QoreListNode* args, ExceptionSink* xsink) const override;
+    //! as dispatchValue(); a code member of a hash takes the values of the argument list over
+    DLLLOCAL virtual QoreValue execValueTmpArgs(QoreListNode* args, ExceptionSink* xsink) const override;
     DLLLOCAL QoreValue dispatchLexicalValue(const QoreListNode* args, ExceptionSink* xsink,
         const LexicalSemanticPolicy& policy) const override;
     //! a call with named arguments, bound to the parameters of the pseudo-method as a direct call does

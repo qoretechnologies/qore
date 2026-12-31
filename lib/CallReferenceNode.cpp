@@ -761,6 +761,8 @@ QORE_INTERN_NOINLINE QoreValue CallReferenceCallNode::invokeWithProvenance(Runti
     if (*xsink) {
         return QoreValue();
     }
+    // the call takes the values over, as a call that evaluates the arguments itself does (qore#9709)
+    QoreCallArgsOffer offer(pre_args);
     return invokeResolved<LexicalInvocation>(rc, r, *pre_args, xsink);
 }
 
@@ -779,6 +781,8 @@ QoreValue CallReferenceCallNode::evalRuntimeNamedWithArgs(QoreListNode* args, Ex
     RuntimeConfig& rc = rc_get_current_ref();
     // the location of this call is the location of the call stack frame of the called code
     QoreRcCallSiteHelper call_site(rc, loc);
+    // the call takes the values over, as the AST interpreter's call does with the arguments that it evaluates itself
+    QoreCallArgsOffer offer(*args_holder);
     return qore_call_ref_invoke_named(r, *args_holder, *runtime_arg_names, {}, xsink);
 }
 
@@ -2184,6 +2188,26 @@ QoreValue RunTimePseudoMethodReferenceNode::dispatchValue(const QoreListNode* ar
     });
 }
 
+QoreValue RunTimePseudoMethodReferenceNode::execValueTmpArgs(QoreListNode* args, ExceptionSink* xsink) const {
+    if (check_background_creator(this, xsink)) {
+        return QoreValue();
+    }
+    QoreSandboxProvenanceHelper provenance(this);
+    return qore_call_for_creator(this, args, xsink, [this, xsink] (QoreListNode* args) -> QoreValue {
+        RuntimeConfig& rc = rc_get_current_ref();
+        // as dispatchValue(): the call runs with the permissions of the context that created the reference
+        QoreCallReferenceCallHelper call_ref_call(rc, args, getCreatorParseOptions(), creatorIsLibraryCode());
+        ReferenceHolder<QoreHashNode> member_hash(xsink);
+        std::optional<QoreHashCallRefHelper> member_code;
+        if (const ResolvedCallReferenceNode* ref = getHashMember(member_hash, member_code, xsink)) {
+            // the parameters of the code member take the values over, as in a direct call of it
+            return qore_invoke_call_ref_given_args(ref, args, xsink);
+        }
+        // a pseudo-method is builtin code, which takes nothing over
+        return pseudo_classes_eval(val, method.c_str(), args, xsink);
+    });
+}
+
 QoreValue RunTimePseudoMethodReferenceNode::dispatchLexicalValue(const QoreListNode* args, ExceptionSink* xsink,
         const LexicalSemanticPolicy& policy) const {
     if (check_background_creator(this, xsink)) {
@@ -2630,8 +2654,8 @@ QoreValue RunTimeObjectMethodReferenceNode::pinMember(ExceptionSink* xsink) cons
     if (!missing) {
         return QoreValue();
     }
-    // a call in another Program than the reference's calls the member as evalMethodGivenArgs() does not: it is not
-    // pinned
+    // a call in another Program than the reference's enters that Program first, and evalMethodGivenArgs() calls the
+    // member there: it is not pinned
     RuntimeConfig& rc = rc_get_current_ref();
     QoreProgram* pgm = reinterpret_cast<QoreProgram*>(pgm_ref & ~PGM_WEAK_REF);
     if (pgm != rc_get_current_program(rc)) {
@@ -4670,6 +4694,8 @@ private:
 }
 
 QoreValue ResolvedCallReferenceNode::dispatchValue(const QoreListNode* args, ExceptionSink* xsink) const {
+    // native code can read its arguments after it gave them to a call
+    QoreCallArgsOffer::withdraw(args);
     NativeCallbackPolicyScope policy({});
     return execValue(args, xsink);
 }
@@ -4682,6 +4708,8 @@ QoreValue ResolvedCallReferenceNode::dispatchLexicalValue(const QoreListNode* ar
         qore_note_untyped_call_arguments();
         return QoreValue();
     }
+    // native code can read its arguments after it gave them to a call
+    QoreCallArgsOffer::withdraw(args);
     NativeCallbackPolicyScope invocation(policy);
     return execValue(args, xsink);
 }
@@ -4795,7 +4823,9 @@ QoreValue qore_call_with_system_policy(const ResolvedCallReferenceNode* call, co
             return QoreValue();
         }
     }
-    // the arguments are converted before the policies are masked: see QoreCallArgumentRecord
+    // the arguments are converted before the policies are masked: see QoreCallArgumentRecord; both steps read them, so
+    // the first one must not take them over (see QoreCallArgsOffer)
+    assert(!args || !qore_list_private::get(*args)->args_offered);
     LexicalSemanticPolicy policy;
     QoreCallArgumentRecord record(xsink);
     {

@@ -14859,7 +14859,7 @@ QoreValue qore_class_private::evalMethodGivenArgs(QoreObject* self, const char* 
         if (w) {
             return qore_method_private::evalGivenArgs(*w, xsink, rc, self, args, class_ctx, pgm_ctx);
         }
-        return evalMissingMethod(self, nme, args, class_ctx, rc, xsink, !pgm_ctx);
+        return evalMissingMethod(self, nme, args, class_ctx, rc, xsink, true);
     }
     // anything else is called as evalMethod() calls it
     return evalMethodFallback(self, nme, args, class_ctx, rc, xsink, pgm_ctx, fallback_ctx);
@@ -14986,8 +14986,14 @@ static QORE_INTERN_NOINLINE QoreValue qore_eval_missing_method(const qore_class_
                             && (!Lexical || (ref->getType() == NT_RUNTIME_CLOSURE && !policy.hasCallStep()))) {
                         return qore_invoke_call_ref_given_args(ref, *call_args, xsink);
                     }
-                    if constexpr (Lexical) return qore_resolved_call_reference_node_ops(ref).invokeLexical(*call_args, xsink, policy);
-                    else return ref->invoke(*call_args, xsink);
+                    if constexpr (Lexical) {
+                        // the values are offered again, as the holder took the offer; not for a step of a call of a
+                        // sandbox capability, as each step reads them
+                        QoreCallArgsOffer offer(!policy.hasCallStep() && call_args.canEdit() ? *call_args : nullptr);
+                        return qore_resolved_call_reference_node_ops(ref).invokeLexical(*call_args, xsink, policy);
+                    } else {
+                        return ref->invoke(*call_args, xsink);
+                    }
                 }
             }
         }

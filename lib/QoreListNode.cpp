@@ -105,6 +105,19 @@ QoreCallArgsOffer::QoreCallArgsOffer(QoreListNodeEvalOptionalRefHolder& args)
     }
 }
 
+QoreCallArgsOffer::QoreCallArgsOffer(QoreListNode* args) : list(args && args->is_unique() ? args : nullptr) {
+    if (list) {
+        qore_list_private::get(*list)->args_offered = true;
+    }
+}
+
+void QoreCallArgsOffer::withdraw(const QoreListNode* args) {
+    // only the calling thread holds a list that is offered
+    if (args && qore_list_private::get(*args)->args_offered) {
+        qore_list_private::get(*const_cast<QoreListNode*>(args))->args_offered = false;
+    }
+}
+
 QoreCallArgsOffer::~QoreCallArgsOffer() {
     // the offer is withdrawn if no call took it; a list that a call took can belong to other code by now
     if (list && qore_list_private::get(*list)->args_offered) {

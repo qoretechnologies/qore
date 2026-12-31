@@ -246,7 +246,18 @@ private:
 class QoreCallArgsOffer {
 public:
     DLLLOCAL explicit QoreCallArgsOffer(QoreListNodeEvalOptionalRefHolder& args);
+
+    //! offers the values of a list of evaluated arguments that only the calling code holds
+    /** @param args the list, or nullptr for no arguments; the caller keeps its reference until the offer has ended;
+        nothing is offered if other code has a reference to it
+    */
+    DLLLOCAL explicit QoreCallArgsOffer(QoreListNode* args);
     DLLLOCAL ~QoreCallArgsOffer();
+
+    //! ends an offer before the list is given to native code, which can read it after a call that it makes with it
+    /** @param args the list of arguments, or nullptr
+    */
+    DLLLOCAL static void withdraw(const QoreListNode* args);
 
     QoreCallArgsOffer(const QoreCallArgsOffer&) = delete;
     QoreCallArgsOffer& operator=(const QoreCallArgsOffer&) = delete;
