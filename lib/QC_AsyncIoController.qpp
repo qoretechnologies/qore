@@ -804,6 +804,10 @@ static bool AsyncIoController::onTaskWorker() [flags=RET_VALUE_ONLY] {
     a callback of a sandbox that has nothing to do with it and can take any time.  The destructors that run when the
     controller releases the references of such operations and timers are waited for as well.
 
+    The wait has no time limit of its own: it lasts as long as such a callback or destructor of sandboxed code runs, so
+    a host should give each sandbox whose code works for it a time limit (see
+    @ref SandboxManager::setWallTimeLimit() "SandboxManager::setWallTimeLimit()").
+
     Called by code that is sandboxed, or that acts for sandboxed code, it is the same as @ref flushCallbacks().
 
     @param owners the owner identifiers of the operations and timers of the calling object

@@ -673,16 +673,31 @@ struct DLLLOCAL qore_fs_security_private {
     std::atomic<int> enforcement_level{QSEL_TENANT_ISOLATION};
     //! true once the enforcement level was raised explicitly: it can no longer be lowered
     std::atomic<bool> enforcement_level_fixed{false};
-    //! the isolation domain (tenant) of the QoreSandboxManager, or empty; written only before the manager governs
+    //! the isolation domain (tenant) of the QoreSandboxManager, or nullptr; written only before the manager governs
     //! code (see QoreSandboxManager::setIsolationDomain(); manager state, kept here for the same reason; qore#6536)
-    std::string isolation_domain;
+    /** A finished string that is never changed, published in one step: a reader needs no lock, and a child process
+        created with fork() finds the whole domain or none, never a part of one
+    */
+    std::atomic<const std::string*> isolation_domain{nullptr};
     //! true once the manager governs code (see QoreSandboxManager::setGoverns()): the domain cannot be set any more
     std::atomic<bool> governs{false};
-    //! serializes QoreSandboxManager::setIsolationDomain() and the reads of the domain by getIsolationDomain();
-    //! the domain is made first and swapped in, so that a child process created with fork() finds a complete one
+    //! serializes QoreSandboxManager::setIsolationDomain() and setGoverns(); no read of the domain takes it
     QoreForkSafeMutex domain_lock;
     //! the current rules of the policy, which checks read without a lock; a change replaces them (qore#8727)
     QoreSandboxRulesSlot<QoreFilesystemRules> rules;
+
+    qore_fs_security_private() = default;
+
+    ~qore_fs_security_private() {
+        delete isolation_domain.load(std::memory_order_relaxed);
+    }
+
+    //! Sets the domain of a manager that no other thread has yet; it replaces that of the source of a copy
+    void setNewIsolationDomain(std::string&& domain) {
+        assert(!governs.load(std::memory_order_relaxed));
+        std::unique_ptr<const std::string> d(domain.empty() ? nullptr : new std::string(std::move(domain)));
+        std::unique_ptr<const std::string> old(isolation_domain.exchange(d.release(), std::memory_order_acq_rel));
+    }
 
     //! returns the current rules for a read
     QoreSandboxRulesRead<QoreFilesystemRules> read() {
@@ -3452,31 +3467,27 @@ int QoreSandboxManager::setIsolationDomain(const char* domain, ExceptionSink* xs
     }
     // the error is raised after the lock is released: raising an exception resolves the sandbox of the code that
     // raises it (qore#7139), which can take the domain lock of this manager as a member of a composition
-    std::string current;
-    std::string new_domain(domain);
-    bool governs = false;
+    std::unique_ptr<const std::string> new_domain(new std::string(domain));
+    const std::string* current;
     {
         std::lock_guard<QoreForkSafeMutex> lck(fs_mgr.priv->domain_lock);
-        if (fs_mgr.priv->isolation_domain == domain) {
+        current = fs_mgr.priv->isolation_domain.load(std::memory_order_acquire);
+        if (!current && !fs_mgr.priv->governs.load(std::memory_order_acquire)) {
+            // before the domain can be seen: a reader that finds the domain finds that domains are used
+            qore_isolation_domains_used.store(true, std::memory_order_release);
+            fs_mgr.priv->isolation_domain.store(new_domain.release(), std::memory_order_release);
             return 0;
         }
-        if (fs_mgr.priv->isolation_domain.empty()) {
-            governs = fs_mgr.priv->governs.load(std::memory_order_acquire);
-            if (!governs) {
-                fs_mgr.priv->isolation_domain.swap(new_domain);
-                qore_isolation_domains_used.store(true, std::memory_order_release);
-                return 0;
-            }
-        } else {
-            current = fs_mgr.priv->isolation_domain;
-        }
     }
-    if (!current.empty()) {
+    if (current) {
+        // a domain that is set stays until the manager is deleted
+        if (*current == domain) {
+            return 0;
+        }
         xsink->raiseException("SANDBOX-CONFIG-ERROR", "SandboxManager::setIsolationDomain(): the isolation domain of "
-            "the sandbox is already set to '%s'; it cannot be changed", current.c_str());
+            "the sandbox is already set to '%s'; it cannot be changed", current->c_str());
         return -1;
     }
-    assert(governs);
     xsink->raiseException("SANDBOX-CONFIG-ERROR", "SandboxManager::setIsolationDomain(): the sandbox already "
         "governs code; its isolation domain must be set before it is given to a Program");
     return -1;
@@ -3501,19 +3512,13 @@ std::string qore_caller_isolation_domain() {
 }
 
 const std::string* QoreSandboxComposition::governingIsolationDomain(const QoreSandboxManager* sm) {
-    // the domain of a manager cannot change once it governs code, so it is read without a lock
-    const std::string& domain = sm->fs_mgr.priv->isolation_domain;
-    return domain.empty() ? nullptr : &domain;
+    // the domain of a manager cannot change once it governs code
+    return sm->fs_mgr.priv->isolation_domain.load(std::memory_order_acquire);
 }
 
 bool QoreSandboxComposition::hasIsolationDomain(const QoreSandboxManager* sm) {
     auto has_domain = [] (const QoreSandboxManager* m) -> bool {
-        // the domain is fixed once the manager governs code (see setGoverns()): no lock is needed then
-        if (m->fs_mgr.priv->governs.load(std::memory_order_acquire)) {
-            return !m->fs_mgr.priv->isolation_domain.empty();
-        }
-        std::lock_guard<QoreForkSafeMutex> lck(m->fs_mgr.priv->domain_lock);
-        return !m->fs_mgr.priv->isolation_domain.empty();
+        return m->fs_mgr.priv->isolation_domain.load(std::memory_order_acquire);
     };
     if (const auto* managers = members(sm)) {
         for (const QoreSandboxManager* member : *managers) {
@@ -3527,10 +3532,17 @@ bool QoreSandboxComposition::hasIsolationDomain(const QoreSandboxManager* sm) {
 }
 
 void QoreSandboxComposition::setGoverns(QoreSandboxManager* sm) {
-    // after a concurrent setIsolationDomain() has written the domain
+    // after a concurrent setIsolationDomain() has stored the domain
     std::lock_guard<QoreForkSafeMutex> lck(sm->fs_mgr.priv->domain_lock);
     sm->fs_mgr.priv->governs.store(true, std::memory_order_release);
 }
+
+#ifdef DEBUG
+void QoreSandboxComposition::dbgCallWithDomainLock(QoreSandboxManager& sm, const std::function<void()>& call) {
+    std::lock_guard<QoreForkSafeMutex> lck(sm.fs_mgr.priv->domain_lock);
+    call();
+}
+#endif
 
 std::string QoreSandboxManager::getIsolationDomain() const {
     std::string domain;
@@ -3548,11 +3560,11 @@ int QoreSandboxComposition::foldIsolationDomain(const QoreSandboxManager* sm, st
     domain.clear();
     const auto* managers = members(sm);
     if (!managers) {
-        std::lock_guard<QoreForkSafeMutex> lck(sm->fs_mgr.priv->domain_lock);
-        domain = sm->fs_mgr.priv->isolation_domain;
-        if (domain.empty()) {
+        const std::string* d = sm->fs_mgr.priv->isolation_domain.load(std::memory_order_acquire);
+        if (!d) {
             return 0;
         }
+        domain = *d;
         return qore_isolation_domain_is_mixed(domain) ? -1 : 1;
     }
     // the sandboxes of different tenants govern code together when one tenant calls code or an object of another
@@ -3560,20 +3572,16 @@ int QoreSandboxComposition::foldIsolationDomain(const QoreSandboxManager* sm, st
     // mixed, which every caller treats as refused (fails closed); a member without a domain belongs to no tenant and
     // adds nothing, as for the isolation of trusted builds
     for (const QoreSandboxManager* member : *managers) {
-        std::string d;
-        {
-            std::lock_guard<QoreForkSafeMutex> lck(member->fs_mgr.priv->domain_lock);
-            d = member->fs_mgr.priv->isolation_domain;
-        }
-        if (d.empty()) {
+        const std::string* d = member->fs_mgr.priv->isolation_domain.load(std::memory_order_acquire);
+        if (!d) {
             continue;
         }
-        if (qore_isolation_domain_is_mixed(d) || (!domain.empty() && d != domain)) {
+        if (qore_isolation_domain_is_mixed(*d) || (!domain.empty() && *d != domain)) {
             domain = MixedIsolationDomain;
             return -1;
         }
         if (domain.empty()) {
-            domain = std::move(d);
+            domain = *d;
         }
     }
     return domain.empty() ? 0 : 1;
@@ -3610,9 +3618,8 @@ int QoreSandboxComposition::inheritIsolationDomain(QoreSandboxManager* sm, Excep
             "isolation domain govern together cannot create a sandbox");
         return -1;
     }
-    std::lock_guard<QoreForkSafeMutex> lck(sm->fs_mgr.priv->domain_lock);
-    assert(!sm->fs_mgr.priv->governs.load(std::memory_order_relaxed));
-    sm->fs_mgr.priv->isolation_domain.swap(domain);
+    // the manager is new, or a new copy: no other thread has it yet
+    sm->fs_mgr.priv->setNewIsolationDomain(std::move(domain));
     return 0;
 }
 
@@ -4840,7 +4847,7 @@ QoreSandboxManager* QoreSandboxManager::copy() const {
     result->fs_mgr.priv->enforcement_level.store(getEnforcementLevel(), std::memory_order_release);
     result->fs_mgr.priv->enforcement_level_fixed.store(isEnforcementLevelFixed(), std::memory_order_release);
     // the copy belongs to the same tenant
-    result->fs_mgr.priv->isolation_domain = getIsolationDomain();
+    result->fs_mgr.priv->setNewIsolationDomain(getIsolationDomain());
     // Don't copy interrupt state
 
     return result;

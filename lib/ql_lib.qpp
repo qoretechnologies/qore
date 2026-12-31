@@ -1248,8 +1248,8 @@ if (pid = fork()) {
     - a @ref Qore::Thread::Mutex "Mutex", an @ref Qore::Thread::RWLock "RWLock", a @ref Qore::Thread::Gate "Gate" or the
       lock of a @ref synchronized "synchronized" method that another thread held at that moment is never released in the
       child: a thread of the child that would wait for it gets a \c LOCK-ERROR exception at once.  A lock that
-      another thread was just taking or releasing at that moment is free in the child, or raises \c LOCK-ERROR on each
-      use there if it is an @ref Qore::Thread::RWLock "RWLock" with readers.  The locks that the thread that called
+      another thread was just taking or releasing at that moment is free in the child, or raises \c LOCK-ERROR there in
+      the same way; an @ref Qore::Thread::RWLock "RWLock" with readers raises it on each use.  The locks that the thread that called
       fork() holds are held by it in the child as well
     - a @ref Qore::Thread::Queue "Queue" can be used in the child.  If another thread was inside one of its methods at
       that moment, other than in a wait, it has lost its values there, and reads and writes raise \c QUEUE-ERROR until

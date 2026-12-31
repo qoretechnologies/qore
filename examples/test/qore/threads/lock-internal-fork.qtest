@@ -59,6 +59,7 @@ class LockInternalForkTest inherits QUnit::Test {
         addTestCase("deleted Queue and copies", \queueCopyTest());
         addTestCase("first use in several threads", \threadsTest());
         addTestCase("a child of the child", \grandchildTest());
+        addTestCase("isolation domain", \domainTest());
         set_return_value(main());
     }
 
@@ -441,6 +442,21 @@ class LockInternalForkTest inherits QUnit::Test {
                 assertEq("ok", forkInside(l, changing, *string sub () {
                     return checkUnknown(l);
                 }), "own read lock, " + label);
+                # the same, and the lock is deleted: the thread's own list of locks does not keep it
+                assertEq("ok", forkInside(l, changing, *string sub () {
+                    # debug-builtin-guard: globalSetUp() skips the test without library debugging
+                    int held = dbg_held_lock_count();
+                    delete l;
+                    throw_thread_resource_exceptions();
+                    # debug-builtin-guard: globalSetUp() skips the test without library debugging
+                    if (dbg_held_lock_count() != held - 1) {
+                        return sprintf("%d locks after the deletion, %d before", dbg_held_lock_count(), held);
+                    }
+                    RWLock n();
+                    n.readLock();
+                    n.readUnlock();
+                    return useRWLock(n);
+                }), "own read lock, then deleted, " + label);
                 assertTrue(l.readLockOwner(), "the parent, " + label);
                 assertEq(1, l.numReaders(), "readers of the parent, " + label);
             }
@@ -673,5 +689,52 @@ class LockInternalForkTest inherits QUnit::Test {
                 return v == "a value of the child" ? NOTHING : sprintf("%y", v);
             });
         }));
+    }
+
+    #! the isolation domain of a sandbox is set in one step: another thread and a child find the whole domain or none
+    domainTest() {
+        const string Domain = "a domain that is too long to be stored inline";
+
+        # not set: it is not known in the child that a thread was about to set it, and the child can set it
+        SandboxManager none();
+        assertEq("ok", forkInside(none, False, *string sub () {
+            if (exists none.getIsolationDomain()) {
+                return sprintf("domain %y", none.getIsolationDomain());
+            }
+            none.setIsolationDomain(Domain);
+            if (none.getIsolationDomain() != Domain) {
+                return sprintf("domain %y", none.getIsolationDomain());
+            }
+            if (*string err = checkError("^SANDBOX-CONFIG-ERROR: .*is already set to", {
+                "set again": sub () { none.setIsolationDomain("other"); },
+            })) {
+                return err;
+            }
+            return none.copy().getIsolationDomain() == Domain ? NOTHING : "the copy has another domain";
+        }), "no domain");
+        assertNothing(none.getIsolationDomain(), "the parent sets none");
+
+        SandboxManager set();
+        set.setIsolationDomain(Domain);
+        # a read does not wait for a thread that holds the lock of the changes
+        # debug-builtin-guard: globalSetUp() skips the test without library debugging
+        assertEq(Domain, dbg_call_while_internal_lock_held(set, *string sub () { return set.getIsolationDomain(); },
+            False), "read beside a change");
+        assertEq("ok", forkInside(set, False, *string sub () {
+            if (set.getIsolationDomain() != Domain) {
+                return sprintf("domain %y", set.getIsolationDomain());
+            }
+            # code that the sandbox governs belongs to the domain
+            Program p(PO_NEW_STYLE);
+            p.setSandboxManager(set);
+            p.parse("*string sub get() { return SandboxManager::getCallerIsolationDomain(); }", "domain");
+            if (p.callFunction("get") != Domain) {
+                return sprintf("caller's domain %y", p.callFunction("get"));
+            }
+            return checkError("^SANDBOX-CONFIG-ERROR: .*is already set to", {
+                "set again": sub () { set.setIsolationDomain("other"); },
+            });
+        }), "a domain");
+        assertEq(Domain, set.getIsolationDomain(), "the parent");
     }
 }

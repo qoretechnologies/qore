@@ -42521,12 +42521,20 @@ static QoreValue f_dbg_fork_while_type_lock_held(const QoreListNode* params, Run
     return rv.release();
 }
 
+//! Debug-only: returns the number of smart locks in the list of the locks that the calling thread holds (qore#9941)
+static QoreValue f_dbg_held_lock_count(const QoreListNode* params, RuntimeConfig& rc, ExceptionSink* xsink) {
+    return static_cast<int64>(getVLock()->dbgSize());
+}
+
 //! Debug-only: calls \a call while another thread holds the internal mutex of a lock or a queue (qore#9941)
 /** The other thread is inside the mutex that a \c Mutex, an \c RWLock, a \c Gate or a \c Queue holds for a few
     instructions in each of its methods, until \a call has returned; \a call must not use the object itself, but a child
     process that it creates with fork() can: the thread does not exist there.  With \a changing, the state behind the
     mutex is overwritten until then, as a thread that is changing it can leave any part of it half written; the holder of
     the lock (if it is held, also for reading) is not changed, as such a thread does not touch it.  DEBUG builds only.
+
+    With a \c SandboxManager, the other thread holds the lock under which the isolation domain is set; the domain can be
+    read by \a call, and \a changing has no effect.
 
     @return the value that \a call returned
 */
@@ -42537,8 +42545,11 @@ static QoreValue f_dbg_call_while_internal_lock_held(const QoreListNode* params,
     const bool changing = get_param_value(params, 2).getAsBool();
     ReferenceHolder<Queue> queue(xsink);
     ReferenceHolder<AbstractSmartLock> lock(xsink);
+    ReferenceHolder<QoreSandboxManager> manager(xsink);
     if (obj->getClass(CID_QUEUE)) {
         queue = static_cast<Queue*>(obj->getReferencedPrivateData(CID_QUEUE, xsink));
+    } else if (obj->getClass(CID_SANDBOXMANAGER)) {
+        manager = static_cast<QoreSandboxManager*>(obj->getReferencedPrivateData(CID_SANDBOXMANAGER, xsink));
     } else {
         // a Gate has its private data under its own class only
         lock = static_cast<AbstractSmartLock*>(obj->getReferencedPrivateData(
@@ -42560,6 +42571,10 @@ static QoreValue f_dbg_call_while_internal_lock_held(const QoreListNode* params,
     std::thread holder([&]() {
         if (queue) {
             qore_queue_private::get(**queue)->dbgHold(changing, wait);
+            return;
+        }
+        if (manager) {
+            QoreSandboxComposition::dbgCallWithDomainLock(**manager, wait);
             return;
         }
         qore_smart_lock_guard al(*lock);
@@ -71877,6 +71892,8 @@ void init_debug_functions(QoreNamespace& qns) {
         nothingTypeInfo);
     qns.addBuiltinVariant("dbg_release_parse_start_gate", f_dbg_release_parse_start_gate, QCF_NO_FLAGS,
         QDOM_DEBUG_HOOK, nothingTypeInfo);
+    qns.addBuiltinVariant("dbg_held_lock_count", f_dbg_held_lock_count, QCF_NO_FLAGS, QDOM_DEBUG_HOOK,
+        bigIntTypeInfo);
     qns.addBuiltinVariant("dbg_call_while_internal_lock_held", f_dbg_call_while_internal_lock_held, QCF_NO_FLAGS,
         QDOM_DEBUG_HOOK, autoTypeInfo, 3, objectTypeInfo, QORE_PARAM_NO_ARG, "obj", codeTypeInfo, QORE_PARAM_NO_ARG,
         "call", boolTypeInfo, QORE_PARAM_NO_ARG, "changing");

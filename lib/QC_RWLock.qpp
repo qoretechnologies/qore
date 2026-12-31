@@ -70,8 +70,9 @@
     moment is never released, as that thread does not exist in the child: a thread there that would wait
     for it gets a \c LOCK-ERROR exception at once, with or without a timeout.  A read lock can still be shared with such
     a reader, but the write lock cannot be taken any more.
-    If a thread of the parent was just taking or releasing the lock at that moment, it is free in the child, unless it
-    had readers: it is then not known who they are, and each use of the lock in the child raises \c LOCK-ERROR.
+    If a thread of the parent was just taking or releasing the lock at that moment, it is free in the child, or raises
+    \c LOCK-ERROR there as a lock that such a thread holds does.  If it had readers, it is not known who they are, and
+    each use of the lock in the child raises \c LOCK-ERROR.
     The locks that the thread that called @ref Qore::fork() "fork()" holds are held by it in the child as well, and it
     can release them there.
 

@@ -413,8 +413,9 @@ int RWLock::releaseImpl() {
 
 // thread exited holding the lock: remove whatever lock was locked
 int RWLock::cleanupImpl() {
-    if (qore_rwlock_intern_ops(this).holdersUnknown()) [[unlikely]] {
-        // the thread can hold the read lock, which its own list of locks tells; the lock stays as it is
+    if (qore_rwlock_intern_ops(this).holdersUnknown() || (tid < 0 && !num_readers)) [[unlikely]] {
+        // the thread can hold the read lock, which its own list of locks tells, also after the lock was deleted: a
+        // deletion with unknown holders removes it from no list; the lock stays as it is
         VLock* nvl = getVLock();
         if (nvl->find(this)) {
             nvl->pop(this);
