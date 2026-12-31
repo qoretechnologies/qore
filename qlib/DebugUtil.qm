@@ -1172,9 +1172,34 @@ on_exit capture.stop();
             # stdout and stderr are now the only writers of the pipes
             out_pipe.write.close();
             err_pipe.write.close();
-            m_forwarders = new Counter(2);
-            background forward(out_pipe.read, "stdout", saved_out);
-            background forward(err_pipe.read, "stderr", saved_err);
+            Counter forwarders(0);
+            m_forwarders = forwarders;
+            bool out_started = False;
+            on_error {
+                # restore stdout and stderr first so any started forwarder sees EOF on its pipe and exits
+                stdout.redirect(saved_out);
+                stderr.redirect(saved_err);
+                if (!out_started) {
+                    out_pipe.read.close();
+                }
+                err_pipe.read.close();
+                forwarders.waitForZero();
+                remove m_forwarders;
+                remove m_savedStdout;
+                remove m_savedStderr;
+                remove m_mark;
+            }
+            forwarders.inc();
+            {
+                on_error forwarders.dec();
+                background forward(out_pipe.read, "stdout", saved_out);
+            }
+            out_started = True;
+            forwarders.inc();
+            {
+                on_error forwarders.dec();
+                background forward(err_pipe.read, "stderr", saved_err);
+            }
             return True;
         }
 
