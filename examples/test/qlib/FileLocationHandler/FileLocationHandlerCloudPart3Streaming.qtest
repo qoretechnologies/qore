@@ -310,6 +310,8 @@ public class FileLocationHandlerCloudPart3StreamingTest inherits QUnit::Test {
             \testGcsResumableUploadAndPartialAck());
         addTestCase("GCS: cross-origin resumable Location refused & abort DELETE cleanup",
             \testGcsResumableCrossOriginAndAbort());
+        addTestCase("GCS: 308 no-progress cap, missing Range at offset>0, final-chunk partial 308",
+            \testGcsResumableEdgeCases());
 
         addTestCase("OneDrive: connection getFileLocationHandler returns native handler",
             \testOneDriveConnectionHandler());
@@ -317,10 +319,12 @@ public class FileLocationHandlerCloudPart3StreamingTest inherits QUnit::Test {
             \testOneDriveStreamingReadCrossOriginRedirect());
         addTestCase("OneDrive: expired URL, mid-transfer cut, cancel, item_id",
             \testOneDriveReadErrorsAndCancel());
-        addTestCase("OneDrive: small write via PUT /content",
+        addTestCase("OneDrive: small write via PUT /content & conflict_behavior & write item_id",
             \testOneDriveSmallWrite());
         addTestCase("OneDrive: upload session 320 KiB chunks, no auth, spool, abort DELETE",
             \testOneDriveUploadSession());
+        addTestCase("OneDrive: 202 last chunk, partial chunk, no-progress, proxy, mask, spool limit",
+            \testOneDriveUploadEdgeCases());
 
         addTestCase("SharePoint: connection getFileLocationHandler & streaming read/write",
             \testSharePointStreamingReadAndWrite());
@@ -678,15 +682,98 @@ public class FileLocationHandlerCloudPart3StreamingTest inherits QUnit::Test {
         });
         assertEq(0, other_hits);
 
-        # 2. Failed chunk triggers DELETE cleanup
-        bool threw = False;
+        # 2. Failed chunk triggers DELETE cleanup without replacing the original 500 error
+        *string err_code;
+        *int err_status;
         try {
             handler.writeFile("gcs", "my-bucket/abort.bin", payload);
-        } catch () {
-            threw = True;
+        } catch (hash<ExceptionInfo> ex) {
+            err_code = ex.err;
+            err_status = ex.arg.status_code;
         }
-        assertTrue(threw);
+        assertEq("REST-RESPONSE-ERROR", err_code);
+        assertEq(500, err_status);
         assertTrue(deleted_abort);
+    }
+
+    testGcsResumableEdgeCases() {
+        int chunk_sz = 256 * 1024;
+        binary payload = makePattern(300 * 1024);
+
+        Mutex m();
+        int no_prog_puts = 0;
+        int no_range_puts = 0;
+        int final_partial_puts = 0;
+        binary final_partial_buf = binary();
+        int delete_count = 0;
+
+        StagedCloudHttpServer srv;
+        srv = new StagedCloudHttpServer(hash<auto> sub (hash<auto> req) {
+            AutoLock al(m);
+            if (req.method == "POST" && req.path.find("uploadType=resumable") > 0) {
+                hash<auto> meta = parse_json(req.body.toString("UTF-8"));
+                return {
+                    "status": 200,
+                    "headers": {"Location": srv.getUrl() + "/upload/" + meta.name},
+                };
+            }
+            if (req.method == "DELETE") {
+                ++delete_count;
+                return {"status": 499};
+            }
+            if (req.method == "PUT" && req.path == "/upload/no-progress.bin") {
+                ++no_prog_puts;
+                # Always 308 with no Range at offset 0 -> makes zero progress
+                return {"status": 308};
+            }
+            if (req.method == "PUT" && req.path == "/upload/no-range-later.bin") {
+                ++no_range_puts;
+                if (no_range_puts == 1) {
+                    return {"status": 308, "headers": {"Range": sprintf("bytes=0-%d", chunk_sz - 1)}};
+                }
+                # Missing Range header after bytes were already acknowledged (offset > 0)
+                return {"status": 308};
+            }
+            if (req.method == "PUT" && req.path == "/upload/final-partial.bin") {
+                ++final_partial_puts;
+                if (final_partial_puts == 1) {
+                    final_partial_buf += req.body;
+                    return {"status": 308, "headers": {"Range": sprintf("bytes=0-%d", chunk_sz - 1)}};
+                }
+                if (final_partial_puts == 2) {
+                    # Final chunk taken only in part (first 20 KiB of remaining 44 KiB)
+                    int take = 20 * 1024;
+                    final_partial_buf += req.body.substr(0, take);
+                    return {"status": 308, "headers": {"Range": sprintf("bytes=0-%d", final_partial_buf.size() - 1)}};
+                }
+                # Remaining 24 KiB completes the upload
+                final_partial_buf += req.body;
+                return {"status": 200, "headers": {"Content-Type": "application/json"}, "body": "{}"};
+            }
+            return {"status": 400};
+        });
+        on_exit srv.stop();
+
+        auto handler = makeGcsHandler(srv.getUrl());
+        handler.getTransferProvider().setResumableChunkSize(chunk_sz);
+
+        # 1. 308 without progress aborts after MaxNoProgressRetries (3)
+        assertThrows("GCS-UPLOAD-ERROR", "no progress", sub () {
+            handler.writeFile("gcs", "my-bucket/no-progress.bin", payload);
+        });
+        assertEq(3, no_prog_puts);
+
+        # 2. 308 without Range when offset > 0 raises GCS-UPLOAD-ERROR immediately
+        assertThrows("GCS-UPLOAD-ERROR", "no Range header", sub () {
+            handler.writeFile("gcs", "my-bucket/no-range-later.bin", payload);
+        });
+        assertEq(2, no_range_puts);
+
+        # 3. 308 on final chunk taken in part sends the remaining tail and completes
+        handler.writeFile("gcs", "my-bucket/final-partial.bin", payload);
+        assertEq(3, final_partial_puts);
+        assertEq(payload, final_partial_buf);
+        assertEq(2, delete_count);
     }
 
     # =========================================================================
@@ -882,13 +969,24 @@ public class FileLocationHandlerCloudPart3StreamingTest inherits QUnit::Test {
 
         auto handler = makeOneDriveHandler(api_srv.getUrl());
         handler.writeFile("onedrive", "/docs/small.txt", "small-od-content");
+        # conflict_behavior on small file is passed as ?@microsoft.graph.conflictBehavior=...
+        handler.writeFile("onedrive", "/docs/small-fail.txt", "small-fail", {"conflict_behavior": "fail"});
+        assertThrows("ONEDRIVE-UPLOAD-ERROR", "conflict_behavior", sub () {
+            handler.writeFile("onedrive", "/docs/bad.txt", "x", {"conflict_behavior": "bogus"});
+        });
+        # item_id is not accepted for writes (SHOULD 6)
+        assertThrows("LOCATION-ERROR", sub () {
+            handler.writeFile("onedrive", "/docs/small.txt", "x", {"item_id": "ITEM-1"});
+        });
 
         AutoLock al(m);
-        assertEq(1, seen.size());
+        assertEq(2, seen.size());
         assertEq("PUT", seen[0].method);
         assertEq("/v1.0/me/drive/root:/docs/small.txt:/content", seen[0].path);
         assertEq("Bearer od-secret-tok", seen[0].headers.authorization);
         assertEq(binary("small-od-content"), seen[0].body);
+        assertEq("/v1.0/me/drive/root:/docs/small-fail.txt:/content?@microsoft.graph.conflictBehavior=fail",
+            seen[1].path);
     }
 
     testOneDriveUploadSession() {
@@ -988,16 +1086,293 @@ public class FileLocationHandlerCloudPart3StreamingTest inherits QUnit::Test {
             assertEq(expected, reassembled);
         }
 
-        # 2. Failed upload session sends unauthenticated DELETE to uploadUrl
-        bool threw = False;
+        # 2. Failed upload session sends unauthenticated DELETE without replacing the original 500 error
+        *string err_code;
+        *int err_status;
         try {
             handler.writeFile("onedrive", "/docs/abort.bin", expected);
-        } catch () {
-            threw = True;
+        } catch (hash<ExceptionInfo> ex) {
+            err_code = ex.err;
+            err_status = ex.arg.status_code;
         }
-        assertTrue(threw);
+        assertEq("REST-RESPONSE-ERROR", err_code);
+        assertEq(500, err_status);
         assertTrue(abort_deleted);
         assertFalse(abort_delete_had_auth);
+    }
+
+    private list<string> listOneDriveSpools() {
+        Dir d();
+        d.chdir(tmp_location());
+        return select d.listFiles(), $1.find("qore-onedrive-upload-") == 0;
+    }
+
+    testOneDriveUploadEdgeCases() {
+        int chunk_sz = 320 * 1024;
+        int total_sz = 400 * 1024;
+        binary expected = makePattern(total_sz);
+
+        Mutex m();
+        int partial_puts = 0;
+        binary partial_buf = binary();
+        int last202_puts = 0;
+        int noprog_puts = 0;
+        int delete_count = 0;
+
+        StagedCloudHttpServer storage_srv(hash<auto> sub (hash<auto> req) {
+            AutoLock al(m);
+            if (req.method == "DELETE") {
+                ++delete_count;
+                return {"status": 204};
+            }
+            if (req.path == "/upload/partial") {
+                ++partial_puts;
+                if (partial_puts == 1) {
+                    # Accept only first 160 KiB of the 320 KiB chunk
+                    int take = 160 * 1024;
+                    partial_buf += req.body.substr(0, take);
+                    return {
+                        "status": 202,
+                        "headers": {"Content-Type": "application/json"},
+                        "body": make_json({"nextExpectedRanges": (sprintf("%d-", partial_buf.size()),)}),
+                    };
+                }
+                if (partial_puts == 2) {
+                    # Accept only first 200 KiB of the remaining 240 KiB last chunk -> 202 on last chunk!
+                    int take = 200 * 1024;
+                    partial_buf += req.body.substr(0, take);
+                    return {
+                        "status": 202,
+                        "headers": {"Content-Type": "application/json"},
+                        "body": make_json({"nextExpectedRanges": (sprintf("%d-", partial_buf.size()),)}),
+                    };
+                }
+                partial_buf += req.body;
+                return {"status": 200, "headers": {"Content-Type": "application/json"}, "body": "{}"};
+            }
+            if (req.path == "/upload/last202-bad") {
+                ++last202_puts;
+                if (last202_puts == 1) {
+                    return {
+                        "status": 202,
+                        "headers": {"Content-Type": "application/json"},
+                        "body": make_json({"nextExpectedRanges": (sprintf("%d-", chunk_sz),)}),
+                    };
+                }
+                # Last chunk answered with 202 and empty nextExpectedRanges -> MUST NOT count as success!
+                return {
+                    "status": 202,
+                    "headers": {"Content-Type": "application/json"},
+                    "body": make_json({"nextExpectedRanges": ()}),
+                };
+            }
+            if (req.path == "/upload/noprog") {
+                ++noprog_puts;
+                return {
+                    "status": 202,
+                    "headers": {"Content-Type": "application/json"},
+                    "body": make_json({"nextExpectedRanges": ("0-",)}),
+                };
+            }
+            if (req.path.find("/upload/secret-fail") == 0) {
+                return {"status": 500, "body": "storage error"};
+            }
+            if (req.path == "/upload/known-size") {
+                if (req.headers."content-range".find("bytes 0-") == 0) {
+                    return {
+                        "status": 202,
+                        "headers": {"Content-Type": "application/json"},
+                        "body": make_json({"nextExpectedRanges": (sprintf("%d-", chunk_sz),)}),
+                    };
+                }
+                return {"status": 200, "headers": {"Content-Type": "application/json"}, "body": "{}"};
+            }
+            return {"status": 400};
+        });
+        on_exit storage_srv.stop();
+
+        StagedCloudHttpServer api_srv(hash<auto> sub (hash<auto> req) {
+            if (req.path.find("partial.bin") >= 0) {
+                return {
+                    "status": 200,
+                    "headers": {"Content-Type": "application/json"},
+                    "body": make_json({"uploadUrl": storage_srv.getUrl() + "/upload/partial"}),
+                };
+            }
+            if (req.path.find("last202.bin") >= 0) {
+                return {
+                    "status": 200,
+                    "headers": {"Content-Type": "application/json"},
+                    "body": make_json({"uploadUrl": storage_srv.getUrl() + "/upload/last202-bad"}),
+                };
+            }
+            if (req.path.find("noprog.bin") >= 0) {
+                return {
+                    "status": 200,
+                    "headers": {"Content-Type": "application/json"},
+                    "body": make_json({"uploadUrl": storage_srv.getUrl() + "/upload/noprog"}),
+                };
+            }
+            if (req.path.find("secret-fail.bin") >= 0) {
+                return {
+                    "status": 200,
+                    "headers": {"Content-Type": "application/json"},
+                    "body": make_json({
+                        "uploadUrl": storage_srv.getUrl()
+                            + "/upload/secret-fail?tempauth=SECRET_UPLOAD_TOK_999&sig=SECRET_SIG_888",
+                    }),
+                };
+            }
+            return {
+                "status": 200,
+                "headers": {"Content-Type": "application/json"},
+                "body": make_json({"uploadUrl": storage_srv.getUrl() + "/upload/known-size"}),
+            };
+        });
+        on_exit api_srv.stop();
+
+        auto handler = makeOneDriveHandler(api_srv.getUrl());
+        handler.setUploadChunkSize(chunk_sz);
+
+        # 1. Partial intermediate chunk + 202 on last chunk with nextExpectedRanges sends missing tail
+        handler.writeFile("onedrive", "/docs/partial.bin", expected);
+        assertEq(3, partial_puts);
+        assertEq(expected, partial_buf);
+
+        # 2. 202 on last chunk with empty nextExpectedRanges raises error + sends DELETE
+        assertThrows("ONEDRIVE-UPLOAD-ERROR", "nextExpectedRanges", sub () {
+            handler.writeFile("onedrive", "/docs/last202.bin", expected);
+        });
+
+        # 3. 202 with no progress aborts after MaxNoProgressRetries (3)
+        assertThrows("ONEDRIVE-UPLOAD-ERROR", "no progress", sub () {
+            handler.writeFile("onedrive", "/docs/noprog.bin", expected);
+        });
+        assertEq(3, noprog_puts);
+
+        # 4. Upload error does NOT leak query string of uploadUrl
+        string err_text = "";
+        try {
+            handler.writeFile("onedrive", "/docs/secret-fail.bin", expected);
+        } catch (hash<ExceptionInfo> ex) {
+            err_text = sprintf("%s %y", ex.desc, ex.arg);
+        }
+        assertTrue(err_text.val());
+        assertEq(-1, err_text.find("SECRET_UPLOAD_TOK_999"), "uploadUrl tempauth query masked");
+        assertEq(-1, err_text.find("SECRET_SIG_888"), "uploadUrl sig query masked");
+
+        # 5. Spool file limit & cleanup (max_spool_size + explicit size without spool)
+        list<string> spools_before = listOneDriveSpools();
+        assertThrows("ONEDRIVE-UPLOAD-ERROR", "max_spool_size", sub () {
+            FileLocationHandler::OutputStreamWrapper os = handler.getOutputStream("onedrive", "/docs/too-big.bin",
+                {"max_spool_size": 350 * 1024});
+            os.write(expected);
+            os.close();
+            os.waitForIo();
+        });
+        assertEq(spools_before, listOneDriveSpools(), "spool file removed after max_spool_size error");
+
+        # Explicit size option streams directly without creating a spool file
+        {
+            FileLocationHandler::OutputStreamWrapper os = handler.getOutputStream("onedrive", "/docs/sized.bin",
+                {"size": expected.size()});
+            os.write(expected);
+            os.close();
+            os.waitForIo();
+            assertEq(spools_before, listOneDriveSpools(), "no spool file left after sized upload");
+        }
+
+        # 6. Cancelled thread during unknown-size spooled upload removes temporary spool file
+        {
+            Queue block_gate();
+            Counter api_entered(1);
+            StagedCloudHttpServer slow_api(hash<auto> sub (hash<auto> req) {
+                api_entered.dec();
+                block_gate.get(10s);
+                return {"status": 500};
+            });
+            on_exit {
+                block_gate.push(True);
+                slow_api.stop();
+            }
+            auto slow_handler = makeOneDriveHandler(slow_api.getUrl());
+            slow_handler.setUploadChunkSize(chunk_sz);
+
+            Counter finished(1);
+            int tid = background sub () {
+                *FileLocationHandler::OutputStreamWrapper os;
+                on_exit {
+                    defer_thread_cancel(sub () {
+                        if (os) {
+                            try {
+                                os.waitForIo();
+                            } catch () {
+                            }
+                        }
+                    });
+                    finished.dec();
+                }
+                try {
+                    os = slow_handler.getOutputStream("onedrive", "/docs/cancel-spool.bin");
+                    os.write(expected);
+                    os.close();
+                    os.waitForIo();
+                } catch () {
+                }
+            }();
+            # Wait until spooling has created the temp file and createUploadSession reached the server
+            assertEq(0, api_entered.waitForZero(10s));
+            assertTrue(listOneDriveSpools().size() > spools_before.size(), "spool file exists while uploading");
+            cancel_thread(tid, "cancel spooled upload");
+            block_gate.push(True);
+            assertEq(0, finished.waitForZero(10s));
+            assertEq(spools_before, listOneDriveSpools(), "spool file removed after cancelled thread");
+        }
+
+        # 7. Refuses http uploadUrl when connection uses https
+        assertThrows("ONEDRIVE-UPLOAD-ERROR", "refusing insecure", sub () {
+            OneDriveDataProvider::OneDriveFileLocationHandler::validateUploadUrl(
+                "http://storage.example.com/upload/sess", "https://graph.microsoft.com");
+        });
+
+        # 8. Proxy stand-in: uploadUrl PUT goes through the connection's proxy
+        list<string> proxy_paths = ();
+        StagedCloudHttpServer proxy_srv(hash<auto> sub (hash<auto> req) {
+            {
+                AutoLock al(m);
+                proxy_paths += req.path;
+            }
+            if (req.method == "POST") {
+                return {
+                    "status": 200,
+                    "headers": {"Content-Type": "application/json"},
+                    "body": make_json({"uploadUrl": "http://storage.invalid:8080/proxied-upload"}),
+                };
+            }
+            if (req.headers."content-range".find("bytes 0-") == 0) {
+                return {
+                    "status": 202,
+                    "headers": {"Content-Type": "application/json"},
+                    "body": make_json({"nextExpectedRanges": (sprintf("%d-", chunk_sz),)}),
+                };
+            }
+            return {"status": 200, "headers": {"Content-Type": "application/json"}, "body": "{}"};
+        });
+        on_exit proxy_srv.stop();
+
+        OneDriveRestClient::OneDriveRestClientIo proxied_rest({
+            "url": "http://graph.invalid:8080",
+            "proxy": proxy_srv.getUrl(),
+            "data": "json",
+            "token": "od-proxy-tok",
+            "timeout": 10000,
+        });
+        OneDriveDataProvider::OneDriveFileLocationHandler proxied_handler(proxied_rest);
+        proxied_handler.setUploadChunkSize(chunk_sz);
+        proxied_handler.writeFile("onedrive", "/docs/via-proxy.bin", expected);
+        assertEq(3, proxy_paths.size());
+        assertTrue(proxy_paths[1].find("storage.invalid") > 0, "uploadUrl PUT routed through connection proxy");
+        assertTrue(proxy_paths[2].find("storage.invalid") > 0, "final uploadUrl PUT routed through connection proxy");
     }
 
     # =========================================================================
@@ -1042,7 +1417,11 @@ public class FileLocationHandlerCloudPart3StreamingTest inherits QUnit::Test {
             if (req.method == "PUT") {
                 reassembled += req.body;
                 if (reassembled.size() < total_sz) {
-                    return {"status": 202, "headers": {"Content-Type": "application/json"}, "body": "{}"};
+                    return {
+                        "status": 202,
+                        "headers": {"Content-Type": "application/json"},
+                        "body": make_json({"nextExpectedRanges": (sprintf("%d-", reassembled.size()),)}),
+                    };
                 }
                 return {"status": 200, "headers": {"Content-Type": "application/json"}, "body": "{}"};
             }

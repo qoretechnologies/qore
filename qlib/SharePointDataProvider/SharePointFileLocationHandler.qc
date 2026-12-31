@@ -31,8 +31,8 @@ public namespace SharePointDataProvider {
 */
 public class SharePointFileLocationHandler inherits OneDriveDataProvider::OneDriveFileLocationHandler {
     public {
-        #! Location options accepted by this handler (adds \c container / \c drive_id for library selection)
-        const LocationOpts = OneDriveDataProvider::OneDriveFileLocationHandler::LocationOpts + {
+        #! SharePoint drive selection options
+        const DriveOpts = {
             "container": <FileHandlerOptionInfo>{
                 "type": "string",
                 "desc": "the SharePoint document library drive ID; when omitted, \c drive_id or the first path "
@@ -43,6 +43,15 @@ public class SharePointFileLocationHandler inherits OneDriveDataProvider::OneDri
                 "desc": "alias for \c container: the SharePoint document library drive ID",
             },
         };
+
+        #! Read options accepted by this handler
+        const ReadLocationOpts = OneDriveDataProvider::OneDriveFileLocationHandler::ReadLocationOpts + DriveOpts;
+
+        #! Write options accepted by this handler (item_id is not accepted for writes)
+        const WriteLocationOpts = OneDriveDataProvider::OneDriveFileLocationHandler::WriteLocationOpts + DriveOpts;
+
+        #! All options documented on this handler
+        const LocationOpts = ReadLocationOpts + WriteLocationOpts;
     }
 
     #! Creates the handler from a SharePoint/Graph REST client
@@ -84,14 +93,12 @@ public class SharePointFileLocationHandler inherits OneDriveDataProvider::OneDri
 
     #! Gets supported read options
     private hash<string, hash<FileHandlerOptionInfo>> getReadOptionsImpl() {
-        return LocationOpts + {
-            "encoding_errors": EncodingErrorsOption,
-        };
+        return ReadLocationOpts;
     }
 
     #! Gets supported write options
     private hash<string, hash<FileHandlerOptionInfo>> getWriteOptionsImpl() {
-        return LocationOpts;
+        return WriteLocationOpts;
     }
 }
 }

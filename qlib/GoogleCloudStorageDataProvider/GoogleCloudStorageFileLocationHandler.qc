@@ -202,6 +202,11 @@ public class GoogleCloudStorageFileTransferProvider inherits GoogleCloudStorageD
         const ProviderSummaryInfo = cast<hash<DataProviderSummaryInfo>>(ProviderInfo{
             AbstractDataProvider::DataProviderSummaryInfoKeys
         });
+
+        #! Maximum consecutive 308 responses making no progress before aborting a resumable upload
+        /** @see https://cloud.google.com/storage/docs/performing-resumable-uploads
+        */
+        const MaxNoProgressRetries = 3;
     }
 
     private {
@@ -300,6 +305,7 @@ public class GoogleCloudStorageFileTransferProvider inherits GoogleCloudStorageD
             binary cur = first;
             *binary carried = peek_next;
             int offset = 0;
+            int no_progress = 0;
 
             while (True) {
                 # Determine if this is the final chunk
@@ -317,20 +323,31 @@ public class GoogleCloudStorageFileTransferProvider inherits GoogleCloudStorageD
                 }
 
                 hash<auto> resp = putChunk(session, cur, content_type, range);
-                if (is_final) {
-                    if (resp.status_code < 200 || resp.status_code >= 300) {
-                        throw "GCS-UPLOAD-ERROR", sprintf("final chunk of resumable upload of %y in %y returned "
-                            "HTTP %d", object, bucket, resp.status_code);
-                    }
+                if (is_final && resp.status_code >= 200 && resp.status_code < 300) {
                     return;
                 }
                 if (resp.status_code != ResumeIncompleteStatusCode) {
-                    throw "GCS-UPLOAD-ERROR", sprintf("intermediate chunk of resumable upload of %y in %y returned "
-                        "HTTP %d instead of %d", object, bucket, resp.status_code, ResumeIncompleteStatusCode);
+                    throw "GCS-UPLOAD-ERROR", sprintf("%s chunk of resumable upload of %y in %y returned HTTP %d "
+                        "instead of %s", is_final ? "final" : "intermediate", object, bucket, resp.status_code,
+                        is_final ? "200/201/308" : string(ResumeIncompleteStatusCode));
                 }
 
-                # Check server-acknowledged Range (handles partial chunk acceptance)
+                # Check server-acknowledged Range (handles partial chunk acceptance on both intermediate and final chunks;
+                # https://cloud.google.com/storage/docs/performing-resumable-uploads)
                 int ack = getAcknowledgedEnd(resp, offset, end, object, bucket);
+                if (is_final && ack == end) {
+                    throw "GCS-UPLOAD-ERROR", sprintf("final chunk of resumable upload of %y in %y returned HTTP %d "
+                        "after acknowledging all %d bytes", object, bucket, resp.status_code, end);
+                }
+                if (ack == offset) {
+                    if (++no_progress >= MaxNoProgressRetries) {
+                        throw "GCS-UPLOAD-ERROR", sprintf("resumable upload of %y in %y made no progress after %d "
+                            "consecutive 308 responses at offset %d", object, bucket, no_progress, offset);
+                    }
+                } else {
+                    no_progress = 0;
+                }
+
                 binary leftover = ack < end ? cur.substr(ack - offset) : binary();
                 offset = ack;
 
@@ -339,21 +356,28 @@ public class GoogleCloudStorageFileTransferProvider inherits GoogleCloudStorageD
                 if (exists carried) {
                     next_buf += remove carried;
                 }
-                if (next_buf.size() < chunk_size) {
-                    next_buf += readExact(is, chunk_size - next_buf.size());
-                } else if (next_buf.size() > chunk_size) {
-                    carried = next_buf.substr(chunk_size);
-                    next_buf = next_buf.substr(0, chunk_size);
+                if (!is_final) {
+                    if (next_buf.size() < chunk_size) {
+                        next_buf += readExact(is, chunk_size - next_buf.size());
+                    } else if (next_buf.size() > chunk_size) {
+                        carried = next_buf.substr(chunk_size);
+                        next_buf = next_buf.substr(0, chunk_size);
+                    }
                 }
                 cur = next_buf;
             }
         } catch (hash<ExceptionInfo> ex) {
-            # Best-effort cancel of incomplete resumable session so no orphaned session remains
-            try {
-                doGcsRawRequest("DELETE", session, NOTHING, binary(), content_type, NOTHING,
-                    {"error_passthru": True});
-            } catch () {
-            }
+            # Best-effort single-attempt cancel of incomplete resumable session so no orphaned session remains
+            # (no retry pauses; deferred cancellation so cleanup completes)
+            defer_thread_cancel(sub () {
+                try {
+                    DataProvider::DataProviderRetryUtil::runWithoutRetries(sub () {
+                        doGcsRawRequest("DELETE", session, NOTHING, binary(), content_type, NOTHING,
+                            {"error_passthru": True});
+                    });
+                } catch () {
+                }
+            });
             rethrow;
         }
     }
@@ -416,7 +440,13 @@ public class GoogleCloudStorageFileTransferProvider inherits GoogleCloudStorageD
     private int getAcknowledgedEnd(hash<auto> resp, int offset, int end, string object, string bucket) {
         *string range = resp.headers.range ?? resp.headers.Range;
         if (!range.val()) {
-            return offset;
+            # Per GCS resumable upload spec, a 308 without a Range header means the server has received 0 bytes;
+            # if bytes were already acknowledged (offset > 0), that is an inconsistent state / error
+            if (offset > 0) {
+                throw "GCS-UPLOAD-ERROR", sprintf("resumable upload of %y in %y received 308 with no Range header "
+                    "after %d bytes were already acknowledged", object, bucket, offset);
+            }
+            return 0;
         }
         *string last_byte = (range =~ x/^(?:bytes=)?0-(\d{1,18})$/)[0];
         if (!exists last_byte) {
