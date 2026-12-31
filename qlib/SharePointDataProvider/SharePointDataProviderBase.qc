@@ -195,7 +195,7 @@ public class SharePointDataProviderBase inherits OneDriveDataProvider::OneDriveD
 # "contoso.sharepoint.com:/sites/Team%20Site"
 string seg = SharePointDataProviderBase::getSitePathSegment("contoso.sharepoint.com:/sites/Team Site");
 # "contoso.sharepoint.com:/sites/Team%20Site:"
-string seg = SharePointDataProviderBase::getSitePathSegment("contoso.sharepoint.com:/sites/Team Site", True);
+string trailing = SharePointDataProviderBase::getSitePathSegment("contoso.sharepoint.com:/sites/Team Site", True);
         @endcode
 
         @since SharePointDataProvider 1.0

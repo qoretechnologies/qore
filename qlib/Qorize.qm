@@ -116,7 +116,7 @@ public namespace Qorize {
 @code{.py}
     string s = qorize(True);
     # "bool var = True;"
-    string s = qorize(True, "foo", True);
+    s = qorize(True, "foo", True);
     # "bool foo = True;"
 @endcode
 
@@ -137,7 +137,7 @@ public string sub qorize(bool val, string name = "var", bool newstyle = True) {
 @code{.py}
     string s = qorize("lorem ipsum");
     # "string var = \"lorem ipsum\";"
-    string s = qorize("lorem ipsum", "foo", True);
+    s = qorize("lorem ipsum", "foo", True);
     # "string foo = \"lorem ipsum\";"
 @endcode
 
@@ -158,7 +158,7 @@ public string sub qorize(string val, string name = "var", bool newstyle = True) 
 @code{.py}
     string s = qorize(1);
     # "int var = 1;"
-    string s = qorize(1, "foo", True);
+    s = qorize(1, "foo", True);
     # "int foo = 1;"
 @endcode
 
@@ -179,7 +179,7 @@ public string sub qorize(int val, string name = "var", bool newstyle = True) {
 @code{.py}
     string s = qorize(1.2);
     # "float var = 1;"
-    string s = qorize(1.2, "foo", True);
+    s = qorize(1.2, "foo", True);
     # "float foo = 1;"
 @endcode
 
@@ -200,7 +200,7 @@ public string sub qorize(float val, string name = "var", bool newstyle = True) {
 @code{.py}
     string s = qorize(123n);
     # "number var = 123n;"
-    string s = qorize(123n, "foo", True);
+    s = qorize(123n, "foo", True);
     # "number foo = 123n;"
 @endcode
 
@@ -221,7 +221,7 @@ public string sub qorize(number val, string name = "var", bool newstyle = True) 
 @code{.py}
     string s = qorize(now());
     # "date var = 2013-08-16T14:37:05.000;"
-    string s = qorize(now(), "foo", True);
+    s = qorize(now(), "foo", True);
     # "date foo = 2013-08-16T14:37:05.000;"
 @endcode
 
@@ -249,10 +249,10 @@ public string sub qorize(date val, string name = "var", bool newstyle = True) {
     Binary values are encoded in hexadecimal strings.
 
 @code{.py}
-    binary bin = ....; # binary value from file for example
+    binary bin = parseHexString("666f6f");
     string s = qorize(bin);
     # "binary var = parseHexString(\"666f6f\");"
-    string s = qorize(bin, "foo", True);
+    s = qorize(bin, "foo", True);
     # "binary foo = parseHexString(\"666f6f\");"
 @endcode
 
@@ -278,7 +278,7 @@ public string sub qorize(binary val, string name = "var", bool newstyle = True) 
     # "list var =
     #    (True,False,2013-08-16T15:06:29.000,12,12.1,
     #        ("a","b",),);"
-    string s = qorize(l, "foo", True);
+    s = qorize(l, "foo", True);
     # "list foo =
     #    (True,False,2013-08-16T15:06:29.000,12,12.1,
     #        ("a","b",),);"
@@ -320,7 +320,7 @@ public string sub qorize(list val, string name = "var", bool newstyle = True, in
     #          "subkey2" : 2,
     #      ),
     #  );"
-    string s = qorize(h, "foo", True);
+    s = qorize(h, "foo", True);
     # "hash foo = (
     #      "foo" : "bar",
     #      "key1" : 2013-08-16T15:10:30.000,
@@ -388,7 +388,7 @@ public string sub qorize(object val, string name = "var", bool newstyle = True, 
     # var."key3"[2] = 3;
     # var."key4"."subkey1" = 1;
     # var."key4"."subkey2" = 2;
-    string s = qorize_named(h, "foo", True);
+    s = qorize_named(h, "foo", True);
     # "hash foo;
     # foo."foo" = "bar";
     # foo."key1" = 2013-08-16T15:14:40.000;
@@ -497,7 +497,7 @@ public string sub qorize_named(auto val, string name = "var", bool newstyle = Tr
 @code{.py}
     auto s = qorize(NULL);
     # "auto var = NULL;"
-    string s = qorize(NULL, "foo", True);
+    s = qorize(NULL, "foo", True);
     # "auto foo = NULL;"
 @endcode
 
