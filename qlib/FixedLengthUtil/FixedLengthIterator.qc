@@ -57,11 +57,11 @@ const GlobalOptions = {
     "timezone"    : "Europe/Prague", # used if not overridden in a date field specification
 };
 
-StringInputStream input("00001AV\n00002BN\00003CZ\n");
+StringInputStream input("00001AV\n00002BN\n00003CZ\n");
 
 FixedLengthIterator i(input, Specs, GlobalOptions);
 while (i.next()) {
-    operation_with_hash(i.getValue())
+    printf("%y\n", i.getValue());
 }
         @endcode
 
@@ -96,11 +96,11 @@ const GlobalOptions = {
     "timezone"    : "Europe/Prague", # used if not overridden in a date field specification
 };
 
-BinaryInputStream input(binary("00001AV\n00002BN\00003CZ\n"));
+BinaryInputStream input(binary("00001AV\n00002BN\n00003CZ\n"));
 
 FixedLengthIterator i(input, "UTF-8", specs, global_options);
 while (i.next()) {
-    operation_with_hash(i.getValue())
+    printf("%y\n", i.getValue());
 }
         @endcode
 

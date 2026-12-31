@@ -503,7 +503,7 @@ hash<auto> global_options = {
 
 FixedLengthFileIterator i(file, specs, global_options);
 while (i.next()) {
-    operation_with_hash(i.getValue())
+    printf("%y\n", i.getValue());
 }
     @endcode
 
