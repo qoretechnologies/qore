@@ -524,6 +524,16 @@ static QoreValue f_dbg_rt_box_unsafe(const QoreListNode* params, RuntimeConfig& 
 static QoreValue f_dbg_place_union_type(const QoreListNode* params, RuntimeConfig& rc, ExceptionSink* xsink) {
     return qore_dbg_place_union_types.exchange(HARD_QORE_VALUE_BOOL(params, 0) ? 1 : 0);
 }
+
+//! returns the number of matches of one type with another that the current thread has made
+static QoreValue f_dbg_type_matches(const QoreListNode* params, RuntimeConfig& rc, ExceptionSink* xsink) {
+    return qore_dbg_type_matches();
+}
+
+//! returns True; its parameter takes call references and no closures, which no type that Qore code can declare does
+static QoreValue f_dbg_take_call_reference(const QoreListNode* params, RuntimeConfig& rc, ExceptionSink* xsink) {
+    return true;
+}
 #endif
 
 //! Returns True if a marking event of the current Program's root namespace did not complete (qore#7540)
@@ -70515,6 +70525,9 @@ void init_debug_functions(QoreNamespace& qns) {
 #ifdef DEBUG
     qns.addBuiltinVariant("dbg_place_union_type", f_dbg_place_union_type, QCF_NO_FLAGS, QDOM_DEBUG_HOOK,
         bigIntTypeInfo, 1, boolTypeInfo, QORE_PARAM_NO_ARG, "place");
+    qns.addBuiltinVariant("dbg_type_matches", f_dbg_type_matches, QCF_NO_FLAGS, QDOM_DEBUG_HOOK, bigIntTypeInfo);
+    qns.addBuiltinVariant("dbg_take_call_reference", f_dbg_take_call_reference, QCF_NO_FLAGS, QDOM_DEBUG_HOOK,
+        boolTypeInfo, 1, callReferenceTypeInfo, QORE_PARAM_NO_ARG, "ref");
 #endif
     qns.addBuiltinVariant("dbg_runtime_refresh_pending", f_dbg_runtime_refresh_pending, QCF_NO_FLAGS,
         QDOM_DEBUG_HOOK, boolTypeInfo);
