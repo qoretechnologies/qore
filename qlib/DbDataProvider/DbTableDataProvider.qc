@@ -1438,7 +1438,7 @@ public class DbTableDataProvider inherits DbDataProviderBase {
     }
 
     #! Returns @ref True if every node in \a exp can be pushed with exact semantics (or text semantics when \a allow_text)
-    private static bool exprCanPush(hash<DataProviderExpression> exp, Columns cols, string drv, bool allow_text,
+    static bool exprCanPush(hash<DataProviderExpression> exp, Columns cols, string drv, bool allow_text,
             reference<bool> uses_text) {
         string op = exp.exp;
         bool is_logical = (op == DP_OP_AND || op == DP_OP_OR || op == DP_SEARCH_OP_NOT);
@@ -1558,7 +1558,7 @@ public class DbTableDataProvider inherits DbDataProviderBase {
         if (has_num_lit && (has_text_col || has_date_col || has_time_col)) {
             return False;
         }
-        if (has_date_lit && (has_text_col || has_num_col)) {
+        if (has_date_lit && (has_text_col || has_num_col || has_time_col)) {
             return False;
         }
         # On Oracle, "" == NULL, so NULL comparisons on text columns stay local

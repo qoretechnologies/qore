@@ -444,11 +444,31 @@ public class DbTableDataProviderQueryTest inherits QUnit::Test {
         assertFalse(DbTableDataProvider::isExactOrderableTypeName("numeric(10, 2)", "sqlite3"));
         assertTrue(DbTableDataProvider::isExactOrderableTypeName("timestamp with time zone", "pgsql"));
         assertTrue(DbTableDataProvider::isExactOrderableTypeName("timestamp(6) without time zone", "pgsql"));
-        # L3: date and time are distinct classes so date-vs-time comparisons stay local
+        # L3/L4: date and time are distinct classes (date vs time and time vs date-literal stay local)
         assertEq("exact_date", DbTableDataProvider::columnTypePushClass("date", "pgsql"));
         assertEq("exact_time", DbTableDataProvider::columnTypePushClass("time", "pgsql"));
         assertEq("exact_time", DbTableDataProvider::columnTypePushClass("timetz", "pgsql"));
         assertEq("exact_date", DbTableDataProvider::columnTypePushClass("timestamp with time zone", "pgsql"));
+        {
+            # Verify date vs time column (L3) and date literal beside a time column (L4) stay local on pgsql
+            ds.exec("create table time_tbl (id integer primary key, t time, d date)");
+            ds.commit();
+            Table tt(ds, "time_tbl");
+            Columns tcols = tt.getTable().describe();
+            bool u = False;
+            assertFalse(DbTableDataProvider::exprCanPush(<DataProviderExpression>{
+                "exp": DP_SEARCH_OP_EQ,
+                "args": (<DataProviderFieldReference>{"field": "t"}, <DataProviderFieldReference>{"field": "d"}),
+            }, tcols, "pgsql", False, \u));
+            assertFalse(DbTableDataProvider::exprCanPush(<DataProviderExpression>{
+                "exp": DP_SEARCH_OP_EQ,
+                "args": (<DataProviderFieldReference>{"field": "t"}, 2026-01-01T10:00:00Z),
+            }, tcols, "pgsql", False, \u));
+            assertTrue(DbTableDataProvider::exprCanPush(<DataProviderExpression>{
+                "exp": DP_SEARCH_OP_EQ,
+                "args": (<DataProviderFieldReference>{"field": "d"}, 2026-01-01T10:00:00Z),
+            }, tcols, "pgsql", False, \u));
+        }
 
         # R3 point B: SQLite date/timestamp with two UTC offsets (10:00Z == 11:00+01:00; 10:30+01:00 < 10:00Z < 10:00.500Z)
         hash<DataProviderQuery> q_ts_ord = <DataProviderQuery>{
