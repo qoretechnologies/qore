@@ -2,7 +2,7 @@
 # -*- mode: qore; indent-tabs-mode: nil -*-
 #! @file FreetdsSqlUtil.qm Qore user module for working with FreeTDS SQL data
 
-/*  FreetdsSqlUtil.qm Copyright (C) 2015 - 2024 Qore Technologies, s.r.o.
+/*  FreetdsSqlUtil.qm Copyright (C) 2015 - 2026 Qore Technologies, s.r.o.
 
     Permission is hereby granted, free of charge, to any person obtaining a
     copy of this software and associated documentation files (the "Software"),
@@ -43,7 +43,7 @@
 # enable all warnings
 
 module FreetdsSqlUtil {
-    version = "1.10";
+    version = "1.11";
     desc = "user module for working with FreeTDS SQL data";
     author = "David Nichols <david@qore.org>";
     url = "http://qore.org";
@@ -91,6 +91,15 @@ module FreetdsSqlUtil {
     time zone of the connection, and the two instants of a repeated hour give the same value there.
 
     @section freetdssqlutil_relnotes Release Notes
+
+    @subsection freetdssqlutilv111 FreetdsSqlUtil v1.11
+    - @ref FreetdsSqlUtil::FreetdsTable::getSqlValueImpl() "FreetdsTable::getSqlValueImpl()" now formats ordinary date
+      values as \c cast('...' as datetime2(6)) in the program's local time zone instead of
+      \c cast('...' as datetimeoffset(6)) without an offset, so selected date literals read back as the same local
+      instant on non-UTC hosts while preserving comparisons with \c datetime, \c datetime2, \c smalldatetime, and
+      \c date columns; dates marked for \c datetimeoffset columns continue to be formatted as
+      \c cast('... Z' as datetimeoffset(6)) with their UTC offset
+
     @subsection freetdssqlutilv110 FreetdsSqlUtil v1.10
     - an object given as a value is refused with \c VALUE-ERROR
 
@@ -323,7 +332,7 @@ public class FreetdsTable inherits MssqlSqlUtilBase::MssqlTable {
             # issue #6586: T-SQL has no boolean literal; a bit value is given
             case NT_BOOLEAN: return v ? "1" : "0";
 
-            case NT_DATE: return sprintf("cast('%s' as datetimeoffset(6))",
+            case NT_DATE: return sprintf("cast('%s' as datetime2(6))",
                 TimeZone::get().date(v).format("YYYY-MM-DD HH:mm:SS.us"));
 
             # a date that is compared with a datetimeoffset column (see bindInstants()) is given with its UTC offset
