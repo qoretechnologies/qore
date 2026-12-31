@@ -66128,13 +66128,15 @@ static QoreValue f_dbg_fail_next_program_entry(const QoreListNode* params, Runti
 /** site 0: the creation of the thread's parameters in the starting thread; site 1: the instantiation of the n-th
     parameter (1 for the first) of the background helper in the new thread; site 2: the creation of the argument of
     the n-th thread (the next one if n is not given) that the current thread starts with q_start_thread() or its
-    variants, such as the one of call_async(); -1 disarms all steps
+    variants, such as the one of call_async(); site 3: the n-th step of the creation of the next object of a Future in
+    the current thread, such as the result of call_async() (1: before the object is made, 2: after it has taken the
+    reference to its state); -1 disarms all steps
 */
 static QoreValue f_dbg_fail_background_start(const QoreListNode* params, RuntimeConfig& rc,
         ExceptionSink* xsink) {
     int64 site = get_param_value(params, 0).getAsBigInt();
     if (site != -1 && site != QDBSS_THREAD_PARAMS && site != QDBSS_HELPER_PARAM
-        && site != QDBSS_THREAD_ARG) {
+        && site != QDBSS_THREAD_ARG && site != QDBSS_FUTURE_OBJECT) {
         xsink->raiseException("DBG-FAIL-BACKGROUND-START-ERROR", "unknown site " QLLD, site);
         return QoreValue();
     }

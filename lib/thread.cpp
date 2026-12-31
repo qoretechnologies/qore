@@ -4567,10 +4567,14 @@ static thread_local int64 dbg_local_var_instantiation_countdown = 0;
 //! next one), or 0
 static thread_local int64 dbg_thread_arg_fail = 0;
 
+//! the step of the creation of the next object of a Future in this thread that fails (1 for the first one), or 0
+static thread_local int64 dbg_future_object_fail = 0;
+
 void qore_dbg_fail_background_start(int site, int64 n) {
     switch (site) {
         case -1:
             dbg_thread_arg_fail = 0;
+            dbg_future_object_fail = 0;
             dbg_background_thread_params_fail.store(false, std::memory_order_seq_cst);
             dbg_background_param_fail.store(0, std::memory_order_seq_cst);
             break;
@@ -4583,6 +4587,9 @@ void qore_dbg_fail_background_start(int site, int64 n) {
         case QDBSS_THREAD_ARG:
             dbg_thread_arg_fail = n > 0 ? n : 1;
             break;
+        case QDBSS_FUTURE_OBJECT:
+            dbg_future_object_fail = n > 0 ? n : 1;
+            break;
         default:
             assert(false);
     }
@@ -4590,6 +4597,10 @@ void qore_dbg_fail_background_start(int site, int64 n) {
 
 bool qore_dbg_thread_arg_fails() {
     return dbg_thread_arg_fail && !--dbg_thread_arg_fail;
+}
+
+bool qore_dbg_future_object_fails() {
+    return dbg_future_object_fail && !--dbg_future_object_fail;
 }
 
 bool qore_dbg_background_thread_params_fail() {

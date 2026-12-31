@@ -2265,8 +2265,8 @@ list<auto> results = map $1.get(), futures;
     @endcode
 
     @throw THREAD-CREATION-FAILURE the thread could not be created
-    @throw MEMORY-ALLOCATION-ERROR the memory for the start of the thread could not be allocated; the code does not run
-    then
+    @throw MEMORY-ALLOCATION-ERROR the memory for the arguments, the result or the start of the thread could not be
+    allocated; the code does not run then
 
     @see @ref Qore::Thread::Future "Future"
     @see @ref Qore::Thread::Promise "Promise"

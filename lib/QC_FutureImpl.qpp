@@ -35,6 +35,7 @@
 #include "qore/intern/QC_FutureImpl.h"
 #include "qore/intern/QoreTypeInfo.h"
 #include "qore/intern/QoreObjectIntern.h"
+#include "qore/intern/qore_thread_intern.h"
 
 bool q_future_has_value(const QoreValue& future) {
     if (future.getType() != NT_OBJECT) {
@@ -118,9 +119,19 @@ QoreObject* qore_new_future_impl_object(QoreProgram* pgm, QoreFuture* future, co
     ExceptionSink xsink;
     ReferenceHolder<QoreFuture> holder(future, &xsink);
     const QoreTypeInfo* type_info = QC_FUTUREIMPL->getTypeInfo(type_args);
+#ifdef DEBUG
+    if (qore_dbg_future_object_fails()) {
+        throw std::bad_alloc();
+    }
+#endif
     ReferenceHolder<QoreObject> rv(new QoreObject(QC_FUTUREIMPL, pgm, future), &xsink);
     // the object's now
     holder.release();
+#ifdef DEBUG
+    if (qore_dbg_future_object_fails()) {
+        throw std::bad_alloc();
+    }
+#endif
     rv->setInstantiatedTypeInfo(type_info);
     // every store of the state is checked against the Future object, whoever makes it (qore#6948)
     qore_future_private::getFromFuture(future)->setFutureObject(*rv);
