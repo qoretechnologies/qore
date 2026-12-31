@@ -34,6 +34,7 @@ class QorizeStringsTest inherits QUnit::Test {
         addTestCase("strings", \stringTest());
         addTestCase("hash keys", \keyTest());
         addTestCase("lists and hashes with a name", \namedTest());
+        addTestCase("zero bytes", \zeroTest());
         set_return_value(main());
     }
 
@@ -54,6 +55,21 @@ class QorizeStringsTest inherits QUnit::Test {
         hash<auto> h = getHash();
         assertEq(h, evaluate(qorize_named(h, "h") + "return h;"));
         assertEq(Strings, evaluate(qorize_named(Strings, "l") + "return l;"));
+    }
+
+    private zeroTest() {
+        list<string> strings = ("a\0b", "a\0" + "01" + "\0", "\0", "\\\0\"");
+        foreach string str in (strings) {
+            string code = qorize_val(str);
+            assertEq(str, evaluate("return " + code + ";"), code);
+        }
+        # there are always three digits
+        assertEq('"a\00001\000"', qorize_val(strings[1]));
+        assertEq(strings, evaluate("return " + qorize_val(strings) + ";"));
+        assertEq(strings, evaluate(qorize_named(strings, "l") + "return l;"));
+        hash<auto> h = {"a": strings[0], "b": {"c": strings[3]}};
+        assertEq(h, evaluate("return " + qorize_val(h) + ";"));
+        assertEq(h, evaluate(qorize_named(h, "h") + "return h;"));
     }
 
     private static hash<auto> getHash() {

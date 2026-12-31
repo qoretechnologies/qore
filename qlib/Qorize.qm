@@ -606,7 +606,9 @@ class QorizeHelper {
 
     # returns the string literal that has the value of the string or hash key given
     static string quote(string val) {
-        return "\"" + replace(replace(val, "\\", "\\\\"), "\"", "\\\"") + "\"";
+        string str = replace(replace(val, "\\", "\\\\"), "\"", "\\\"");
+        # a zero byte is written with three digits, so that a digit after it is not taken for a part of it
+        return "\"" + replace(str, "\0", "\\000") + "\"";
     }
 
     static string escape(int val) {
