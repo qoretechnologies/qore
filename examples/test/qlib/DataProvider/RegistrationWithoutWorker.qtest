@@ -1,0 +1,404 @@
+#!/usr/bin/env qore
+# -*- mode: qore; indent-tabs-mode: nil -*-
+
+# Copyright (C) 2026 Qore Technologies, s.r.o.
+
+%no-child-restrictions
+
+%prepend-module-path "${SCRIPT_DIR}/../../../../qlib"
+%requires QUnit
+%requires DataProvider
+
+%exec-class RegistrationWithoutWorkerTest
+
+#! What the registrations of the test did
+class NoWorkerRuns {
+    public {
+        #! the runs of each registration, by app
+        static hash<string, int> runs = {};
+    }
+}
+
+#! A deferred registration that needs a job of a catalog worker stays pending if no thread can run the job
+/** The registration calls sandboxed code, which reads another app of the catalog.  A thread without a sandbox has to
+    run the registration of that app; when none can be started, the registration that needs it is run again by the next
+    request, while an error of its own is retained
+*/
+public class RegistrationWithoutWorkerTest inherits QUnit::Test {
+    private {
+        #! the bound of every wait
+        const Limit = 60s;
+
+        #! the kinds of deferred registrations
+        const Kinds = ("action", "app", "lazy");
+    }
+
+    constructor() : Test("DataProvider registrations without a catalog worker", "1.0") {
+        # first, as no worker may run in the process
+        addTestCase("no catalog worker can start", \noWorkerTest());
+        map addTestCase("no host thread can start: " + $1, \noHostThreadTest(), $1), Kinds;
+        map addTestCase("a registration reads one that stays pending: " + $1, \nestedTest(), $1), Kinds;
+        map addTestCase("the job of another thread needs the thread: " + $1, \relayTest(), $1), Kinds;
+        addTestCase("a list of all actions", \allActionsTest());
+        addTestCase("the app of a module: no uncontrolled I/O", \moduleAppTest(), False);
+        addTestCase("the app of a module: uncontrolled I/O", \moduleAppTest(), True);
+        map addTestCase("an error of the registration itself: " + $1, \ownErrorTest(), $1), Kinds;
+        map addTestCase("another error after a read without a thread: " + $1, \otherErrorTest(), $1), Kinds;
+        map addTestCase("the registration handles the error of the read: " + $1, \handledTest(), $1), Kinds;
+        set_return_value(main());
+    }
+
+    #! Every worker that starts is stopped before it takes a job
+    noWorkerTest() {
+%ifdef QoreDebug
+        assertEq((), DataProviderActionCatalog::getLazyWorkers(), "premise: no worker runs");
+        hash<string, string> inner = map {$1: registerInner()}, Kinds;
+        hash<string, string> outer = map {$1: registerReader($1, inner{$1})}, Kinds;
+        on_exit map DataProviderActionCatalog::deregisterDynamicApp($1), inner.values() + outer.values();
+        # a thread cannot cancel itself, and the hook runs with the cancellation deferred: the stop is raised after it
+        Queue starting();
+        Queue cancelled();
+        DataProviderActionCatalog::dbgSetWorkerStartHook(sub () {
+            starting.push(gettid());
+            cancelled.get(Limit);
+        });
+        on_exit DataProviderActionCatalog::dbgSetWorkerStartHook();
+        Counter ended(1);
+        background sub () {
+            on_exit ended.dec();
+            while (int tid = starting.get()) {
+                cancel_thread(tid);
+                cancelled.push(True);
+            }
+        }();
+        {
+            on_exit {
+                starting.push(0);
+                ended.waitForZero();
+            }
+            foreach string kind in (Kinds) {
+                string app = outer{kind};
+                assertThrows("DATA-PROVIDER-LAZY-INIT-ERROR", "stays pending",
+                    \DataProviderActionCatalog::getAppActionEx(), (app, "action"));
+                assertEq(1, NoWorkerRuns::runs{app}, kind + ": the registration ran");
+                assertEq((), DataProviderActionCatalog::getActions(app, False) ?? (), kind + ": a list");
+                assertEq(2, NoWorkerRuns::runs{app}, kind + ": the next request runs it again");
+                assertEq((), DataProviderActionCatalog::getInitializationFailures((app, inner{kind})),
+                    kind + ": no failure is retained");
+            }
+        }
+        DataProviderActionCatalog::dbgSetWorkerStartHook();
+        map checkRegistered(outer{$1}, inner{$1}, 3), Kinds;
+%else
+        testSkip("needs a debug build (dbgSetWorkerStartHook())");
+%endif
+    }
+
+    #! A worker runs the registration for a sandboxed reader, and no host thread can start for the job that it needs
+    noHostThreadTest(string kind) {
+%ifdef QoreDebug
+        string inner = registerInner();
+        string outer = registerReader(kind, inner);
+        on_exit map DataProviderActionCatalog::deregisterDynamicApp($1), (inner, outer);
+        refuseHostThreads();
+        on_exit DataProviderActionCatalog::dbgSetTrustedDeferredHostStart();
+        string text = getReader().callFunction("action", outer);
+        assertRegex("^DATA-PROVIDER-LAZY-INIT-ERROR: .*stays pending", text);
+        # the text is not that of the failed start, which is the host's
+        assertEq(-1, text.find("no thread for the test"));
+        assertEq((), getReader().callFunction("read", outer) ?? (), "a list");
+        assertEq(2, NoWorkerRuns::runs{outer}, "each read runs it once");
+        assertEq((), DataProviderActionCatalog::getInitializationFailures((outer, inner)), "no failure is retained");
+        DataProviderActionCatalog::dbgSetTrustedDeferredHostStart();
+        assertEq(("action",), getReader().callFunction("read", outer), "the next request");
+        checkRegistered(outer, inner, 3);
+%else
+        testSkip("needs a debug build (dbgSetTrustedDeferredHostStart())");
+%endif
+    }
+
+    #! A registration that asks for the action of one that stays pending, and ends with its error, stays pending too
+    nestedTest(string kind) {
+%ifdef QoreDebug
+        string inner = registerInner();
+        string middle = registerReader(kind, inner);
+        string outer = register(kind, sub () { DataProviderActionCatalog::getAppActionEx(middle, "action"); });
+        on_exit map DataProviderActionCatalog::deregisterDynamicApp($1), (inner, middle, outer);
+        refuseHostThreads();
+        on_exit DataProviderActionCatalog::dbgSetTrustedDeferredHostStart();
+        assertRegex("^DATA-PROVIDER-LAZY-INIT-ERROR: ", getReader().callFunction("action", outer));
+        assertEq(1, NoWorkerRuns::runs{outer});
+        assertEq(1, NoWorkerRuns::runs{middle});
+        assertEq((), DataProviderActionCatalog::getInitializationFailures((outer, middle, inner)));
+        DataProviderActionCatalog::dbgSetTrustedDeferredHostStart();
+        assertEq(("action",), getReader().callFunction("read", outer), "the next request");
+        checkRegistered(outer, inner, 2);
+        checkRegistered(middle, inner, 2);
+%else
+        testSkip("needs a debug build (dbgSetTrustedDeferredHostStart())");
+%endif
+    }
+
+    #! The registration runs on the thread of the test: a worker runs the job that it needs, and this job needs a host
+    #! thread
+    relayTest(string kind) {
+%ifdef QoreDebug
+        string inner = registerInner();
+        string middle = registerReader(kind, inner);
+        string outer = registerReader(kind, middle, "action_ex");
+        on_exit map DataProviderActionCatalog::deregisterDynamicApp($1), (inner, middle, outer);
+        refuseHostThreads();
+        on_exit DataProviderActionCatalog::dbgSetTrustedDeferredHostStart();
+        assertThrows("DATA-PROVIDER-LAZY-INIT-ERROR", "stays pending", \DataProviderActionCatalog::getAppActionEx(),
+            (outer, "action"));
+        assertEq(1, NoWorkerRuns::runs{outer});
+        assertEq(1, NoWorkerRuns::runs{middle});
+        assertEq((), DataProviderActionCatalog::getInitializationFailures((outer, middle, inner)));
+        DataProviderActionCatalog::dbgSetTrustedDeferredHostStart();
+        checkRegistered(outer, inner, 2);
+        checkRegistered(middle, inner, 2);
+%else
+        testSkip("needs a debug build (dbgSetTrustedDeferredHostStart())");
+%endif
+    }
+
+    #! A list of all actions reads a pending app twice if the app has a pending action as well: for itself, and for the
+    #! action, whose registration needs the app
+    allActionsTest() {
+%ifdef QoreDebug
+        string inner = registerInner();
+        string outer = registerReader("app", inner);
+        on_exit map DataProviderActionCatalog::deregisterDynamicApp($1), (inner, outer);
+        int action_runs = 0;
+        DataProviderActionCatalog::registerPendingAppAction(outer, "second", sub () {
+            ++action_runs;
+            RegistrationWithoutWorkerTest::registerAction(outer, "second");
+        });
+        refuseHostThreads();
+        on_exit DataProviderActionCatalog::dbgSetTrustedDeferredHostStart();
+        assertEq((), getReader().callFunction("all", outer) ?? (), "the list comes without the app");
+        assertEq(2, NoWorkerRuns::runs{outer}, "the runs of the registration of the app");
+        assertEq(1, action_runs, "the runs of the registration of the action");
+        assertEq((), DataProviderActionCatalog::getInitializationFailures((outer, inner)), "no failure is retained");
+        DataProviderActionCatalog::dbgSetTrustedDeferredHostStart();
+        for (int i = 0; i < 2; ++i) {
+            assertEq(("action", "second"), sort(getReader().callFunction("all", outer)), "the next requests");
+        }
+        assertEq(3, NoWorkerRuns::runs{outer});
+        assertEq(2, action_runs);
+        assertEq(1, NoWorkerRuns::runs{inner});
+%else
+        testSkip("needs a debug build (dbgSetTrustedDeferredHostStart())");
+%endif
+    }
+
+    #! Sandboxed code may not use an object of a module while the registration of the module's app stays pending; the
+    #! declarations of the app decide when it is registered
+    moduleAppTest(bool external_io) {
+%ifdef QoreDebug
+        string inner = registerInner();
+        string app = "NoWorker_" + get_random_string(8);
+        Program tenant = getReader();
+        DataProviderActionCatalog::registerPendingApp(app, sub () {
+            NoWorkerRuns::runs{app} = (NoWorkerRuns::runs{app} ?? 0) + 1;
+            tenant.callFunction("read_ex", inner);
+            RegistrationWithoutWorkerTest::registerApp(app, external_io);
+        }, get_module_hash().QUnit.filename);
+        on_exit map DataProviderActionCatalog::deregisterDynamicApp($1), (inner, app);
+        refuseHostThreads();
+        on_exit DataProviderActionCatalog::dbgSetTrustedDeferredHostStart();
+        DataProviderSandboxCheck check();
+        Program user = getReader();
+        code use = string sub () {
+            return user.callFunction("check", sub () {
+                check.check("object", "test", (Class::forName("QUnit::Test"),), True);
+            });
+        };
+        for (int i = 1; i <= 2; ++i) {
+            assertRegex("^APP-SANDBOX-ACCESS-DENIED: .*" + app + ".*could not be initialized", use());
+            assertEq(i, NoWorkerRuns::runs{app}, "each check runs the registration once");
+        }
+        assertEq((), DataProviderActionCatalog::getInitializationFailures((app, inner)), "no failure is retained");
+        DataProviderActionCatalog::dbgSetTrustedDeferredHostStart();
+        for (int i = 0; i < 2; ++i) {
+            if (external_io) {
+                assertRegex("^APP-SANDBOX-ACCESS-DENIED: .*belongs to module .*" + app, use(), "refused as declared");
+            } else {
+                assertEq("allowed", use(), "allowed as declared");
+            }
+        }
+        assertEq(3, NoWorkerRuns::runs{app});
+%else
+        testSkip("needs a debug build (dbgSetTrustedDeferredHostStart())");
+%endif
+    }
+
+    #! An error that the registration raises itself is retained, also with the error code of a missing worker
+    ownErrorTest(string kind) {
+        string outer = register(kind, sub () { throw "DATA-PROVIDER-LAZY-INIT-ERROR", "own error"; });
+        on_exit DataProviderActionCatalog::deregisterDynamicApp(outer);
+        checkRetained(outer, "DATA-PROVIDER-LAZY-INIT-ERROR", "own error");
+    }
+
+    #! The registration handles the error of the read, and raises another one: that one is its own
+    otherErrorTest(string kind) {
+%ifdef QoreDebug
+        string inner = registerInner();
+        Program tenant = getReader();
+        string outer = register(kind, sub () {
+            throw "NO-WORKER-TEST-ERROR", tenant.callFunction("action", inner);
+        });
+        on_exit map DataProviderActionCatalog::deregisterDynamicApp($1), (inner, outer);
+        refuseHostThreads();
+        on_exit DataProviderActionCatalog::dbgSetTrustedDeferredHostStart();
+        getReader().callFunction("read", outer);
+        DataProviderActionCatalog::dbgSetTrustedDeferredHostStart();
+        checkRetained(outer, "NO-WORKER-TEST-ERROR", "DATA-PROVIDER-LAZY-INIT-ERROR");
+%else
+        testSkip("needs a debug build (dbgSetTrustedDeferredHostStart())");
+%endif
+    }
+
+    #! A registration that handles the error of the read ends as any other, and does not run again
+    handledTest(string kind) {
+%ifdef QoreDebug
+        string inner = registerInner();
+        Program tenant = getReader();
+        string seen;
+        string outer = register(kind, sub () { seen = tenant.callFunction("action", inner); });
+        on_exit map DataProviderActionCatalog::deregisterDynamicApp($1), (inner, outer);
+        refuseHostThreads();
+        on_exit DataProviderActionCatalog::dbgSetTrustedDeferredHostStart();
+        assertEq(("action",), getReader().callFunction("read", outer));
+        assertRegex("^DATA-PROVIDER-LAZY-INIT-ERROR: ", seen, "premise: the read had no thread");
+        DataProviderActionCatalog::dbgSetTrustedDeferredHostStart();
+        checkRegistered(outer, inner, 1);
+%else
+        testSkip("needs a debug build (dbgSetTrustedDeferredHostStart())");
+%endif
+    }
+
+    #! Checks that the registration has run to its end, and that nothing runs again
+    private checkRegistered(string outer, string inner, int runs) {
+        for (int i = 0; i < 2; ++i) {
+            assertEq(("action",), map $1.action, DataProviderActionCatalog::getActions(outer, False));
+            assertEq(("action",), map $1.action, DataProviderActionCatalog::getActions(inner, False));
+        }
+        assertEq(runs, NoWorkerRuns::runs{outer}, "the runs of the registration");
+        assertEq(1, NoWorkerRuns::runs{inner}, "the runs of the registration that it needs");
+        assertEq((), DataProviderActionCatalog::getInitializationFailures((outer, inner)));
+    }
+
+    #! Checks that the failure of a registration is retained, and that it does not run again
+    private checkRetained(string outer, string err, string text) {
+        for (int i = 0; i < 2; ++i) {
+            assertEq((), DataProviderActionCatalog::getActions(outer, False) ?? ());
+        }
+        assertEq(1, NoWorkerRuns::runs{outer}, "runs once");
+        list<hash<DataProviderInitializationFailureInfo>> failures
+            = DataProviderActionCatalog::getInitializationFailures((outer,));
+        assertEq((err,), map $1.error, failures);
+        assertRegex(text, failures[0].description);
+    }
+
+%ifdef QoreDebug
+    #! No host thread can start until the hook is removed
+    private static refuseHostThreads() {
+        DataProviderActionCatalog::dbgSetTrustedDeferredHostStart(int sub () {
+            throw "THREAD-CREATION-ERROR", "no thread for the test";
+        });
+    }
+%endif
+
+    #! Registers what a sandboxed reader cannot run itself
+    private static string registerInner() {
+        return RegistrationWithoutWorkerTest::register("lazy", sub () {});
+    }
+
+    #! Registers a deferred registration that calls sandboxed code, which reads an app and handles no error
+    private static string registerReader(string kind, string inner, string func = "read_ex") {
+        Program tenant = RegistrationWithoutWorkerTest::getReader();
+        return RegistrationWithoutWorkerTest::register(kind, sub () { tenant.callFunction(func, inner); });
+    }
+
+    #! Makes a deferred registration of the given kind; returns its app
+    /** @param kind see @ref Kinds
+        @param before called when the registration runs, before it registers anything
+    */
+    private static string register(string kind, code before) {
+        string app = "NoWorker_" + get_random_string(8);
+        code init = sub () {
+            NoWorkerRuns::runs{app} = (NoWorkerRuns::runs{app} ?? 0) + 1;
+            before();
+            if (kind == "app") {
+                RegistrationWithoutWorkerTest::registerApp(app);
+            }
+            RegistrationWithoutWorkerTest::registerAction(app);
+        };
+        if (kind == "app") {
+            DataProviderActionCatalog::registerPendingApp(app, init);
+            return app;
+        }
+        registerApp(app);
+        if (kind == "action") {
+            DataProviderActionCatalog::registerPendingAppAction(app, "action", init);
+        } else {
+            DataProviderActionCatalog::registerLazyAppActions(app, init);
+        }
+        return app;
+    }
+
+    #! Returns a Program with sandboxed code that reads the catalog
+    private static Program getReader() {
+        Program p(PO_NEW_STYLE | PO_REQUIRE_TYPES | PO_STRICT_ARGS, True);
+        p.parse("%requires DataProvider
+auto sub read_ex(string app) {
+    return map $1.action, DataProviderActionCatalog::getActions(app, False);
+}
+auto sub read(string app) {
+    try { return read_ex(app); } catch (hash<ExceptionInfo> ex) { return ex.err + ': ' + ex.desc; }
+}
+string sub action_ex(string app) {
+    return DataProviderActionCatalog::getAppActionEx(app, 'action').action;
+}
+auto sub all(string app) {
+    return map $1.action, DataProviderActionCatalog::getAllActions(), $1.app == app;
+}
+string sub check(code c) {
+    try { c(); return 'allowed'; } catch (hash<ExceptionInfo> ex) { return ex.err + ': ' + ex.desc; }
+}
+string sub action(string app) {
+    try { return action_ex(app); } catch (hash<ExceptionInfo> ex) { return ex.err + ': ' + ex.desc; }
+}
+", "no-worker-reader");
+        p.setSandboxManager(new SandboxManager());
+        return p;
+    }
+
+    static registerApp(string app, bool external_io = False) {
+        DataProviderActionCatalog::registerApp(<DataProviderAppInfo>{
+            "name": app,
+            "display_name": app,
+            "short_desc": "registration without a worker",
+            "desc": "registration without a worker",
+            "groups": (AppGroup::DataTransformation,),
+            "logo": "data",
+            "logo_mime_type": MimeTypeSvg,
+            "logo_file_name": "test.svg",
+            "dynamic": True,
+            "external_io": external_io,
+        });
+    }
+
+    static registerAction(string app, string action = "action") {
+        DataProviderActionCatalog::registerAction(<DataProviderActionInfo>{
+            "app": app,
+            "action": action,
+            "path": "/" + action,
+            "display_name": action,
+            "short_desc": "registration without a worker",
+            "desc": "registration without a worker",
+            "action_code": DPAT_API,
+        });
+    }
+}

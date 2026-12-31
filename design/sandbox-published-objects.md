@@ -715,7 +715,10 @@ busy).
   - nothing sticks because of the reader: a registration that fails by itself fails as it does for every reader (as
     before #8245: it is removed, and its error is retained, see `reportInitializationFailure()` and
     `getInitializationFailures()`), as the worker runs it as trusted code; a transient failure (the reader's thread
-    stopped) is restored for the next reader as before;
+    stopped) is restored for the next reader as before.  So is a registration that ends with the error of a read that
+    it made, for which no worker and no host thread could run the job: `runOnWorker()` marks the error on its thread
+    (`_no_worker`), a job passes the mark on with its result, and `runRegistration()` compares it with the error that
+    the registration ended with.  A request runs such a registration once (`leaveOut()`), and the next one again;
   - `doInitIntern()` is reached only from `doInit()`, `doLazyInit()` and the registration-time `runInitNow()` paths,
     and `doInit()` / `doLazyInit()` only from those paths and `runGated()`, which only `runPending()` calls (from
     `initPending()` and from the worker).
