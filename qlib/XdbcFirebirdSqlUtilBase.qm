@@ -1650,6 +1650,15 @@ string sql = db.getSqlIdentifier("Order Date");
             return False;
         }
 
+        #! returns the set of schema export sections supported by XdbcFirebird
+        private hash<string, bool> getExportSectionsImpl() {
+            return {
+                "tables": True,
+                "sequences": True,
+                "views": True,
+            };
+        }
+
         #! rebuild index implementation. See @ref SqlUtil::AbstractDatabase::rebuildIndex()
         private bool rebuildIndexImpl(string name, *hash<auto> options) {
             throw "REBUILD-INDEX-ERROR", "Firebird does not support index rebuilding";

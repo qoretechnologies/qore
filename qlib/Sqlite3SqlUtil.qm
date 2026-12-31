@@ -1444,6 +1444,14 @@ string sql = pk.getTableConstraintSql();
             return False;
         }
 
+        #! returns the set of schema export sections supported by SQLite3
+        private hash<string, bool> getExportSectionsImpl() {
+            return {
+                "tables": True,
+                "views": True,
+            };
+        }
+
         #! rebuild index implementation. See @ref SqlUtil::AbstractDatabase::rebuildIndex()
         private bool rebuildIndexImpl(string name, *hash<auto> options) {
             throw "REBUILD-INDEX-ERROR", "Sqlite3 does not support index rebuilding";

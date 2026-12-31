@@ -2135,6 +2135,15 @@ public class MssqlDatabase inherits SqlUtil::AbstractDatabase {
         return True;
     }
 
+    #! returns the set of schema export sections supported by MSSQL/Sybase
+    private hash<string, bool> getExportSectionsImpl() {
+        return {
+            "tables": True,
+            "sequences": True,
+            "views": True,
+        };
+    }
+
     #! returns @ref True "True" as SQL Server supports temporary tables (\c "#"-prefixed local temporary tables)
     private bool supportsTempTablesImpl() {
         return True;

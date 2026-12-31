@@ -24,6 +24,39 @@
 
 #! contains all public definitions in the SqlUtil module
 public namespace SqlUtil {
+#! Lowercases a SQL routine signature or identifier outside single-quoted string literals and double-quoted identifiers
+public string sub sqlutil_lwr_unquoted(string s) {
+    string out = "";
+    int len = s.length();
+    int i = 0;
+    while (i < len) {
+        string ch = s[i];
+        if (ch == "'" || ch == '"') {
+            int start = i;
+            ++i;
+            while (i < len) {
+                if (s[i] == ch) {
+                    if (i + 1 < len && s[i + 1] == ch) {
+                        i += 2;
+                        continue;
+                    }
+                    ++i;
+                    break;
+                }
+                ++i;
+            }
+            out += s.substr(start, i - start);
+        } else {
+            int start = i;
+            while (i < len && s[i] != "'" && s[i] != '"') {
+                ++i;
+            }
+            out += s.substr(start, i - start).lwr();
+        }
+    }
+    return out;
+}
+
 #! temporary-table scope: the table exists only for the duration of the current transaction
 /** with this scope, temporary-table storage is released when the transaction is committed or rolled back; maps to
     the driver-specific transaction-scoped temporary-table behavior (e.g. \c "on commit drop" for PostgreSQL,
@@ -1493,9 +1526,9 @@ AbstractFunction f = db.makeFunction("update_queue", src);
     private AbstractFunction makeFunctionIntern(string name, string src, *hash<auto> opts) {
         validateOptionsIntern("OPTION-ERROR", getCreationOptions(), \opts);
 
-        # issue #4396: convert letters to lower case if necessary
+        # issue #4396: convert letters to lower case if necessary, preserving quoted literals and identifiers
         if (!opts.native_case) {
-            name = name.lwr();
+            name = sqlutil_lwr_unquoted(name);
         }
         return makeFunctionImpl(name, src, opts);
     }
@@ -1538,9 +1571,9 @@ AbstractFunction f = db.makeProcedure("get_queue_info", src);
     private AbstractFunction makeProcedureIntern(string name, string src, *hash<auto> opt) {
         validateOptionsIntern("OPTION-ERROR", getCreationOptions(), \opt);
 
-        # issue #4396: convert letters to lower case if necessary
-        if (!opts.native_case) {
-            name = name.lwr();
+        # issue #4396: convert letters to lower case if necessary, preserving quoted literals and identifiers
+        if (!opt.native_case) {
+            name = sqlutil_lwr_unquoted(name);
         }
         return makeProcedureImpl(name, src, opt);
     }
@@ -2020,6 +2053,17 @@ string sql = t.getSqlFromList(list);
     #! returns @ref True "True" if the database supports packages
     bool supportsPackages() {
         return supportsPackagesImpl();
+    }
+
+    #! returns the set of schema export section names supported by this database driver
+    /** The base implementation returns \c {"tables": True, "sequences": True, "views": True}.
+        Driver subclasses override @ref getExportSectionsImpl() to declare every section they can export
+        (such as \c "types", \c "functions", \c "procedures", \c "packages", \c "materialized_views").
+
+        @return a hash mapping each supported export section name to @ref True "True"
+    */
+    hash<string, bool> getExportSections() {
+        return getExportSectionsImpl();
     }
 
     #! returns @ref True "True" if the database supports materialized views
@@ -2732,6 +2776,18 @@ if (ok === False) {
     */
     private bool supportsMaterializedViewsImpl() {
         return False;
+    }
+
+    #! returns the set of schema export section names supported by this database driver
+    /** The base implementation returns \c {"tables": True, "sequences": True, "views": True}.
+        Driver subclasses override this method to declare every section they can export.
+    */
+    private hash<string, bool> getExportSectionsImpl() {
+        return {
+            "tables": True,
+            "sequences": True,
+            "views": True,
+        };
     }
 
     #! refreshes a materialized view; called by refreshMaterializedView() after validation
