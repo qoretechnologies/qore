@@ -36,8 +36,10 @@ class SweepIoSettleTest inherits QUnit::Test {
             \calledFromCallbackTest());
         addTestCase("dbg_async_io_wait_releases() honours thread cancellation while waiting for callbacks",
             \cancelledWhileWaitingTest());
-        addTestCase("endless callbacks end in ASYNC-IO-RELEASE-TIMEOUT within the time limit",
-            \endlessWorkTimeoutTest());
+        addTestCase("blocked callback ends in ASYNC-IO-RELEASE-TIMEOUT within the time limit",
+            \blockedCallbackTimeoutTest());
+        addTestCase("continuous callback resubmission ends in ASYNC-IO-RELEASE-TIMEOUT within the time limit",
+            \continuousWorkTimeoutTest());
         set_return_value(main());
     }
 
@@ -323,8 +325,8 @@ sub op() {
         HashAllocFailureSweep::settleIo();
     }
 
-    #! A callback that never finishes within the wait ends dbg_async_io_wait_releases() with ASYNC-IO-RELEASE-TIMEOUT
-    endlessWorkTimeoutTest() {
+    #! A callback that blocks past the wait ends dbg_async_io_wait_releases() with ASYNC-IO-RELEASE-TIMEOUT
+    blockedCallbackTimeoutTest() {
         Queue started();
         Queue release();
         on_exit {
@@ -338,6 +340,39 @@ sub op() {
         started.get(Timeout);
         assertThrows("ASYNC-IO-RELEASE-TIMEOUT", \call_function(), ("dbg_async_io_wait_releases", 150ms));
         release.push();
+        HashAllocFailureSweep::settleIo();
+    }
+
+    #! Continuous callback resubmission (each callback short, never blocking) hits the outer deadline and throws
+    #! ASYNC-IO-RELEASE-TIMEOUT ("hand over more work all the time")
+    continuousWorkTimeoutTest() {
+        bool keep_going = True;
+        Counter started(1);
+        Counter done(1);
+        on_exit {
+            keep_going = False;
+            done.waitForZero();
+            HashAllocFailureSweep::settleIo();
+        }
+        background sub () {
+            on_exit done.dec();
+            bool signaled = False;
+            while (keep_going) {
+                Counter cb_done(1);
+                AsyncIoController::addTimerDelay(0, sub () {
+                    cb_done.dec();
+                });
+                if (!signaled) {
+                    signaled = True;
+                    started.dec();
+                }
+                cb_done.waitForZero();
+            }
+        }();
+        started.waitForZero();
+        assertThrows("ASYNC-IO-RELEASE-TIMEOUT", \call_function(), ("dbg_async_io_wait_releases", 150ms));
+        keep_going = False;
+        done.waitForZero();
         HashAllocFailureSweep::settleIo();
     }
 }

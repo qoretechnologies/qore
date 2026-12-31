@@ -2176,9 +2176,6 @@ int64 AsyncIoControllerPriv::dbgWaitReleases(int64 timeout_ms, ExceptionSink* xs
         // for dbgWaitReleaseWaiter()
         state.cond.broadcast();
         while (state.pending) {
-            if (qore_check_cancel(xsink, "waiting for async I/O releases")) {
-                return -1;
-            }
             int64 remaining_us = deadline_us - q_get_monotonic_us();
             if (remaining_us <= 0) {
                 xsink->raiseException("ASYNC-IO-RELEASE-TIMEOUT", "timed out after " QLLD " ms waiting for the "
@@ -2186,8 +2183,16 @@ int64 AsyncIoControllerPriv::dbgWaitReleases(int64 timeout_ms, ExceptionSink* xs
                     state.pending);
                 return -1;
             }
-            int slice_ms = static_cast<int>(std::min<int64>((remaining_us + 999) / 1000, 50));
-            state.cond.wait(state.lock, slice_ms);
+            int rc = state.cond.waitWithInterrupt(state.lock, (remaining_us + 999) / 1000, xsink);
+            if (rc == QORE_COND_RESULT_INTERRUPTED) {
+                return -1;
+            }
+            if (rc == QORE_COND_RESULT_TIMEOUT) {
+                xsink->raiseException("ASYNC-IO-RELEASE-TIMEOUT", "timed out after " QLLD " ms waiting for the "
+                    "release of " QLLD " set(s) of references that the async I/O threads handed over", timeout_ms,
+                    state.pending);
+                return -1;
+            }
         }
         // the destructors and callbacks that ran can have ended other operations or submitted new callbacks: the wait
         // ends with a pass in which nothing was pending and no new releases or callbacks were queued
@@ -4119,11 +4124,6 @@ void QoreCallDispatcher::retryWorkerStart() {
 }
 
 void QoreCallDispatchLane::enqueue(AsyncWorkItem&& item) {
-#ifdef DEBUG
-    if (item.type != DT_CONTINUE_POLL) {
-        dbg_callbacks_enqueued.fetch_add(1, std::memory_order_release);
-    }
-#endif
     // Hold a dependency reference to the object's program to keep the
     // program struct alive (not freed) while the callback is pending.
     // Without this, the program can be destroyed (QoreProgramHelper dtor
@@ -4275,6 +4275,11 @@ void QoreCallDispatchLane::enqueue(AsyncWorkItem&& item) {
                 // Enqueue even if no workers exist — stop() will drain and clean up.
                 // Cannot execute synchronously here: caller may be the I/O thread,
                 // and Qore code could call submit() causing deadlock.
+#ifdef DEBUG
+                if (item.type != DT_CONTINUE_POLL) {
+                    dbg_callbacks_enqueued.fetch_add(1, std::memory_order_release);
+                }
+#endif
                 async_queue.push_back(std::move(item));
                 item.timer_id = 0;
                 work_avail.signal();
@@ -4512,9 +4517,6 @@ bool QoreCallDispatchLane::ownersIdleLocked(int tid, const std::unordered_set<st
 
 #ifdef DEBUG
 bool QoreCallDispatchLane::dbgIdleWaitTimed(int64 deadline_us, int64 timeout_ms, ExceptionSink* xsink) {
-    if (qore_check_cancel(xsink, "waiting for async I/O callbacks")) {
-        return false;
-    }
     int64 remaining_us = deadline_us - q_get_monotonic_us();
     if (remaining_us <= 0) {
         xsink->raiseException("ASYNC-IO-RELEASE-TIMEOUT", "timed out after " QLLD " ms waiting for async I/O "
@@ -4523,9 +4525,13 @@ bool QoreCallDispatchLane::dbgIdleWaitTimed(int64 deadline_us, int64 timeout_ms,
     }
     dbgCountIdleWaiter(1);
     ON_BLOCK_EXIT([this]() { dbgCountIdleWaiter(-1); });
-    int slice_ms = static_cast<int>(std::min<int64>((remaining_us + 999) / 1000, 50));
-    idle_cond.wait(m, slice_ms);
-    if (qore_check_cancel(xsink, "waiting for async I/O callbacks")) {
+    int rc = idle_cond.waitWithInterrupt(m, (remaining_us + 999) / 1000, xsink);
+    if (rc == QORE_COND_RESULT_INTERRUPTED) {
+        return false;
+    }
+    if (rc == QORE_COND_RESULT_TIMEOUT) {
+        xsink->raiseException("ASYNC-IO-RELEASE-TIMEOUT", "timed out after " QLLD " ms waiting for async I/O "
+            "callbacks to finish", timeout_ms);
         return false;
     }
     return true;

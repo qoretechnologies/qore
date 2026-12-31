@@ -1486,7 +1486,7 @@ public:
 
     //! Debug-only: timed, cancellable waitForIdle() for AsyncIoControllerPriv::dbgWaitReleases()
     /** Does not wait for the calling callback worker's own callback (or other callbacks waiting in the same lane),
-        respects \a deadline_us and thread cancellation, and holds no lock while waiting.
+        and respects \a deadline_us and thread cancellation; the condition's own lock is released by the wait.
     */
     DLLLOCAL bool dbgWaitForIdleTimed(int64 deadline_us, int64 timeout_ms, ExceptionSink* xsink);
 #endif
