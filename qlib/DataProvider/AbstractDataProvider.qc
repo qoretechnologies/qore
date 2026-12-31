@@ -6526,6 +6526,10 @@ if (provider.supportsRequestObservation()) {
         @ref getUpdateConnectionUnsupportedReasonImpl() to return @ref nothing and implementing
         @ref updateConnectionObjectsImpl().
 
+        \c UPDATE-CONNECTION-UNSUPPORTED and \c UPDATE-CONNECTION-ERROR are raised before anything is changed; with any
+        other exception, such as an error when the new client gets the logger of the provider, the provider can have the
+        new connection object already.
+
         @throw SANDBOX-OBJECT-ACCESS-ERROR the caller is sandboxed and its sandbox did not create the provider
         @throw UPDATE-CONNECTION-UNSUPPORTED the provider cannot replace its connection in place; the exception
         argument is \c {"reason": <UpdateConnectionUnsupportedReason>}

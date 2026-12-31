@@ -461,7 +461,7 @@ public class EventSourceConnectionUpdateTest inherits QUnit::Test {
         assertTrue(prov.getRestClient() === c3);
     }
 
-    # the new client must end with the logger that another thread gives the provider during the replacement
+    # another thread sets the logger after the new client was stored and before the new client gets its logger
     testLoggerDuringSwap() {
         {
             RestClientIo::RestClientIo c1({"url": "http://127.0.0.1:1"});
