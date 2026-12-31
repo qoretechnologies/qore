@@ -32,17 +32,17 @@
 # allow the use of the weak reference assignment operator: ':='
 %allow-weak-references
 
-%requires(reexport) DataProvider >= 3.67
+%requires(reexport) DataProvider >= 3.76
 %requires RestSchemaValidator >= 2.22
 %requires(reexport) OpenApi3 >= 1.12
-%requires(reexport) RestClientIo >= 1.9
+%requires(reexport) RestClientIo >= 1.43
 %requires HttpClientIo >= 1.6
 %requires Logger >= 1.7
 
 module OpenApi3DataProvider {
     # the module registers process-wide functionality (data provider factories, types, apps or callbacks)
     domains = "PROCESS_CONTROL";
-    version = "1.13";
+    version = "1.14";
     desc = "user module providing a data provider API for OpenAPI 3.0 / 3.1 schemas";
     author = "David Nichols <david@qore.org>";
     url = "http://qore.org";
@@ -104,6 +104,11 @@ module OpenApi3DataProvider {
     - @ref OpenApi3DataProvider::OpenApi3RequestDataProvider "OpenApi3RequestDataProvider"
 
     @section openapi3dataprovider_relnotes Release Notes
+
+    @subsection openapi3dataprovider_v1_14 OpenApi3DataProvider v1.14
+    - @ref DataProvider::AbstractDataProvider::updateConnectionObjects() "updateConnectionObjects()" raises
+      \c UPDATE-CONNECTION-UNSUPPORTED with the reason \c "client"; a renewed token is taken over with
+      @ref DataProvider::AbstractDataProvider::updateConnectionToken() "updateConnectionToken()"
 
     @subsection openapi3dataprovider_v1_13 OpenApi3DataProvider v1.13
     - preserve literal ampersands and plus signs in query values and array elements with \c allowReserved

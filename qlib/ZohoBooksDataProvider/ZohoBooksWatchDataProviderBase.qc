@@ -233,6 +233,16 @@ public class ZohoBooksWatchDataProviderBase inherits ZohoBooksDataProviderBase,
 
     #! Returns the event name for notifications
     abstract private string getEventName();
+
+    private *string getUpdateConnectionUnsupportedReasonImpl() {
+        return NOTHING;
+    }
+
+    private pollOnce(DataProvider::WatchCheckpointCommit commit) {
+        runWithRestSnapshot(sub () {
+            AbstractTimestampWatchDataProvider::pollOnce(commit);
+        });
+    }
 }
 
 } # namespace ZohoBooksDataProvider

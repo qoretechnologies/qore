@@ -510,6 +510,14 @@ public class DropboxDataProviderBase inherits DataProvider::AbstractDataProvider
         }
         return path;
     }
+
+    private *string getUpdateConnectionUnsupportedReasonImpl() {
+        return UCUR_CLIENT;
+    }
+
+    private bool updateConnectionTokenImpl(hash<DataProvider::ConnectionTokenInfo> info) {
+        return rest ? rest.updateToken(info.token_type, info.token, info.refresh_token, info.token_expiry) : False;
+    }
 }
 
 #! Reads a Dropbox file with non-blocking I/O

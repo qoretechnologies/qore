@@ -28,7 +28,7 @@
 
 %requires Logger >= 1.12
 %requires DataProvider >= 3.14
-%requires(reexport) RestClient >= 2.56
+%requires(reexport) RestClient >= 2.57
 %requires HttpServerUtil >= 1.6
 %requires(reexport) HttpClientIo >= 1.52
 %requires(reexport) HttpClientStreamingIo >= 1.3
@@ -48,7 +48,7 @@
 %requires json
 
 module RestClientIo {
-    version = "1.42";
+    version = "1.43";
     desc = "REST client over HTTP/1.1, HTTP/2, and HTTP/3 connections";
     author = "Qore Technologies, s.r.o.";
     url = "https://qore.org";
@@ -288,6 +288,13 @@ resp = rc.restGet("/api/data");
     it is in the I/O threads for the messages of every asynchronous request.
 
     @section restclientio_relnotes Release Notes
+
+    @subsection restclientio_v1_43 Version 1.43
+    - added @ref RestClientIo::RestClientIo::updateToken() "RestClientIo::updateToken()", which gives a client a renewed
+      token unless it has this token or a newer one already
+    - @ref RestClientIo::RestClientIo::setToken() "RestClientIo::setToken()" sends the token in the header of the option
+      \c token_api_key_header, and keeps an \c Authorization header of another scheme than \c Bearer that was given
+      in the \c headers option until the client gets a login from its token server
 
     @subsection restclientio_v1_42 Version 1.42
     - a connect error after a redirected write, or after a write that the server answered and that is sent again
@@ -780,6 +787,12 @@ thread_local *hash<string, int> rest_io_login_infos;
 
 #! The clients for which the current thread reports a login later -> number of holds (see holdLoginReport())
 thread_local *hash<string, int> rest_io_report_holds;
+
+#! The clients that the current thread gives a token with RestClientIo::updateToken(), by their unique hashes
+/** - active: @ref True until the first call of RestClientIo::setToken() of the update
+    - drop: @ref True if the update_options callback goes with the old token
+*/
+thread_local *hash<string, hash<auto>> rest_io_token_updates;
 
 #! The copy with another validator that copyWithValidator() is making on the thread, through the virtual copyWithUrl()
 /** \c src: the client that is copied; \c validator: the validator of the copy; \c done: set by the first
@@ -1607,6 +1620,10 @@ RestClientIo rest2({"url": "https://api.example.com", "data": "xml"}, shared_mgr
             #! Lock protecting per-thread active call options for restDoRequestWithOptions()
             transient Mutex call_options_lock();
 
+            #! True when an explicit Authorization header was supplied in constructor headers (e.g. Trello OAuth1)
+            bool custom_auth_header = False;
+
+
             #! Per-thread stack of active per-call options (keyed by thread ID string)
             /** \c opts, the options, if any; \c in_use, @ref True while the request that they are for is made; and
                 \c nested, @ref True for the entry of a request without options that is made within another one
@@ -1822,6 +1839,15 @@ RestClientIo rest2({"url": "https://api.example.com", "data": "xml"}, shared_mgr
             #! The number of tokens given to the client by other code than the processing of an answer
             transient int tokens_given = 0;
 
+            #! The number of changes of the token (protected by \c login_report_lock)
+            transient int token_changes = 0;
+
+            #! The last change of the token that is complete (protected by \c login_report_lock)
+            /** It is lower than \c token_changes while @ref updateToken() sets a token, and after this failed in a
+                method of a subclass
+            */
+            transient int token_changes_done = 0;
+
             #! The number of refresh tokens given in the same way
             transient int refresh_tokens_given = 0;
             #! True while a thread reports options
@@ -1978,13 +2004,15 @@ RestClientIo rest2({"url": "https://api.example.com", "data": "xml"}, shared_mgr
                 "getAnswerOptions", "getNewToken", "getNewTokenIntern", "getOAuth2LoginInfo",
                 "getOAuth2RefreshInfo", "getSealedOAuth2Credentials", "getSharedLoginCallback",
                 "getSharedLoginMethods", "getSharedLoginOptions", "getSharedLoginSettings", "getSharedLoginState",
-                "getToken", "getTokenSignerCreationOptions", "getTokenSignerFiles", "getTokenSignerSettings",
+                "getToken", "getTokenHeaderValue", "getTokenSignerCreationOptions", "getTokenSignerFiles",
+                "getTokenSignerSettings",
                 "getTokenType", "getUpdateOptionsAfterLogin", "gotOAuth2LoginInfo", "hasOAuth2ClientAssertion",
                 "holdLoginReport", "isLoginReplaced", "loginIntern", "raisesRenewalError", "refreshTokenForRequest",
                 "releaseLoginReport", "requiresRefresh", "runTokenRequest", "setAltTokenSigner",
                 "setAltTokenSignerIntern", "setOAuth2LoginInfo", "setOAuth2Options", "setToken",
                 "startOAuth2PollRefreshToken", "startSharedLoginRequest", "takeNewSharedLogin", "takeSharedLogin",
-                "tokenRequiresRefresh", "updateOAuth2Token", "validateOAuth2ClientAssertionOptions",
+                "tokenRequiresRefresh", "updateOAuth2Token", "updateToken",
+                "validateOAuth2ClientAssertionOptions",
             );
 
             #! The object for the methods for shared logins of the RestClient module (qore#9811)
@@ -2497,6 +2525,9 @@ RestClientIo rest2({"url": "https://api.example.com", "data": "xml"}, shared_mgr
                 sensitive_headers += RestClient::RestDiagnostics::normalizeHeaderNames(opts.token_api_key_header);
                 token_api_key_header_val = opts.token_api_key_header.lwr();
             }
+            # after the check of the name, which gives the error for a name that is not a string
+            custom_auth_header = RestClient::AbstractRestClient::hasLastingAuthorization(opts.headers,
+                token_api_key_header_val);
 
             if (opts.rest_body_auth_error_check) {
                 rest_body_auth_error_check = opts.rest_body_auth_error_check;
@@ -3272,7 +3303,7 @@ RestClientIo::RestClientIo rest = cast<RestClientIo::RestClientIo>(lent.copyWith
             }
             setCallbackOwnerOf(copy, update_options, owner_pgm_id);
             if (!HttpRedirectFollower::isSameOrigin(url, copy.url)) {
-                stopLoginReportsOf(copy, update_options, owner_pgm_id, SandboxManager::getImmediateCaller());
+                stopLoginReportsOf(copy, update_options, owner_pgm_id);
             }
             return copy;
         }
@@ -7697,6 +7728,8 @@ hash<RestClient::RestResponseInfo> resp = client.restDoRequestWithResponseLimit(
             if (!expiry && login.time && oauth2_token_expiry_hint) {
                 expiry = login.time + minutes(oauth2_token_expiry_hint);
             }
+            # as in setOAuth2LoginInfo()
+            replaceCustomAuthHeader();
             setToken(login.token_type, login.token, login.refresh_token, expiry);
             AutoWriteLock al(config_lock);
             if (token_val === login.token) {
@@ -7808,12 +7841,39 @@ hash<RestClient::RestResponseInfo> resp = client.restDoRequestWithResponseLimit(
             @since RestClientIo 1.39
         */
         private dropLentUpdateOptions(*hash<ImmediateCallerInfo> caller) {
-            if (!update_options || caller.library || isProcessingLogin()
-                    || (rest_io_login_infos && rest_io_login_infos{get_object_unique_hash(self)})
-                    || isUpdateOptionsOwner(update_options, owner_pgm_id)) {
+            # updateToken() has asked already, and the callback is removed together with the token
+            if (isUpdatingToken() || !isLoginLentTo(caller)) {
                 return;
             }
             AutoLock al(login_report_lock);
+            removeLentUpdateOptionsIntern();
+        }
+
+        #! Returns @ref True if a login that the calling code gives the client is not one of the owner of the callback
+        /** See dropLentUpdateOptions()
+
+            @param caller the code that called the public method
+        */
+        private:internal bool isLoginLentTo(*hash<ImmediateCallerInfo> caller) {
+            # a library module that calls a call reference or closure of restricted code is not the client's own code
+            return (!caller.library || caller.restricted) && isLoginLent();
+        }
+
+        #! Returns @ref True if a login that is given to the client now is not one of the owner of the callback
+        /** The code that library modules act for counts, and not the modules
+        */
+        private:internal bool isLoginLent() {
+            return update_options && !isProcessingLogin()
+                && !(rest_io_login_infos && rest_io_login_infos{get_object_unique_hash(self)})
+                && !isUpdateOptionsOwner(update_options, owner_pgm_id);
+        }
+
+        #! Removes the \c update_options callback with \c login_report_lock held; see dropLentUpdateOptions()
+        private:internal removeLentUpdateOptionsIntern() {
+            if (!update_options) {
+                # another thread has removed it; its record is the one that counts
+                return;
+            }
             *code callback = remove update_options;
             # a login that is requested now is still one of the owner
             ++callback_drops;
@@ -9795,7 +9855,11 @@ rest.addSensitiveHeaders("Qorus-Token");
         }
 
         #! Sets a token for authentication
-        /** A token that is set while another thread gets a login from the token server replaces this login: the client
+        /** If @c token_api_key_header is configured, the token is placed in that header instead of \c Authorization.
+            If an explicit \c Authorization header was configured on construction (such as combined OAuth1
+            credentials), it is preserved while token state is updated.
+
+            A token that is set while another thread gets a login from the token server replaces this login: the client
             goes on with the token that was set here, and the \c update_options callback does not get the token of the
             login.  Its refresh token is used and reported, unless a refresh token was set here too, as the server can
             have invalidated the earlier one.
@@ -9817,28 +9881,80 @@ rest.addSensitiveHeaders("Qorus-Token");
             }
             # before the options that are to be reported are changed, as they are for the owner of the login
             dropLentUpdateOptions(SandboxManager::getImmediateCaller());
-            if (setTokenIntern(token_type, token, new_refresh_token, token_expiry)) {
-                # the client has a login of its own now (qore#9811)
-                leaveLogin(new_refresh_token.val());
+            # a method that a subclass can override: before the locks are taken
+            string header = token_api_key_header_val.val() ? "" : getTokenHeaderValue(token_type, token);
+            bool given = False;
+            # the client has a login of its own then (qore#9811), also if the thread is cancelled after the token was
+            # set
+            on_exit {
+                if (given) {
+                    defer_thread_cancel(sub () { leaveLogin(new_refresh_token.val()); });
+                }
             }
+            given = setTokenIntern(token_type, token, header, new_refresh_token, token_expiry);
+        }
+
+        #! Returns the value of the \c Authorization header with a token of the client
+        /** A class whose server takes tokens in another form overrides this method: the header then gets this form
+            together with the token (see @ref setToken() and @ref updateToken()).  It is called without a lock and
+            changes nothing.  It is not called for a token that is sent in the header of the option
+            \c token_api_key_header
+
+            @param token_type the token type (e.g. \c "Bearer")
+            @param token the access token
+
+            @since %RestClientIo 1.43
+        */
+        private string getTokenHeaderValue(string token_type, string token) {
+            return sprintf("%s %s", token_type, token);
         }
 
         #! Sets the token and returns @ref True if other code than the processing of an answer has given it
-
-        private:internal bool setTokenIntern(string token_type, string token, *string new_refresh_token,
-                *date token_expiry) {
+        /** @param token_type the token type
+            @param token the token
+            @param header the \c Authorization header with the token, if the client sends the token in it
+            @param new_refresh_token the refresh token that was given with the token, if any
+            @param token_expiry the time when the token expires, if known
+        */
+        private:internal bool setTokenIntern(string token_type, string token, string header,
+                *string new_refresh_token, *date token_expiry) {
+            string id = get_object_unique_hash(self);
+            # updateToken() completes the change when the method of a subclass is done as well
+            bool updating = isUpdatingToken();
             bool given = False;
             AutoLock kept_lock(login_report_lock);
             AutoWriteLock al(config_lock);
             bool use_token = True;
             if (isProcessingLogin()) {
                 # other code can have given the client a token since the login was requested
-                hash<auto> answer = rest_io_login_answers{get_object_unique_hash(self)};
+                hash<auto> answer = rest_io_login_answers{id};
                 use_token = tokens_given == answer.given;
+                if (use_token && answer.replace_header) {
+                    custom_auth_header = False;
+                }
                 if (refresh_tokens_given != answer.given_refresh) {
                     remove new_refresh_token;
                 }
+            } else if (updating && (rest_io_token_updates{id}.repair
+                || keepHeldTokenIntern(token_type, token, new_refresh_token, token_expiry))) {
+                if (!token_val.val()) {
+                    # a login failed meanwhile
+                    rest_io_token_updates{id}.gone = True;
+                    return False;
+                }
+                # another thread has set this token or a newer one meanwhile, or the client has it from a change that
+                # failed in the method of a subclass, which is completed now
+                remove rest_io_token_updates{id}.active;
+                rest_io_token_updates{id}.change = token_changes;
+                return False;
             } else {
+                if (updating) {
+                    # a further call for this client, from a method that a subclass overrides, is one of its own
+                    remove rest_io_token_updates{id}.active;
+                    if (rest_io_token_updates{id}.drop) {
+                        removeLentUpdateOptionsIntern();
+                    }
+                }
                 # an answer that was not processed, or is being processed by another thread, is older
                 ++tokens_given;
                 if (new_refresh_token) {
@@ -9855,14 +9971,23 @@ rest.addSensitiveHeaders("Qorus-Token");
             if (!use_token) {
                 return False;
             }
+            ++token_changes;
+            if (updating) {
+                rest_io_token_updates{id}.change = token_changes;
+            } else {
+                token_changes_done = token_changes;
+            }
             token_type_val = token_type;
             token_val = token;
             if (token_api_key_header_val.val()) {
                 # token_api_key_header: send raw token in the configured header; no type prefix
-                remove headers."authorization";
+                if (!custom_auth_header) {
+                    removeAuthorizationHeader(\headers);
+                }
                 headers{token_api_key_header_val} = token;
-            } else {
-                headers += {"authorization": sprintf("%s %s", token_type, token)};
+            } else if (!custom_auth_header) {
+                removeAuthorizationHeader(\headers);
+                headers += {"authorization": header};
             }
             if (token_expiry) {
                 setTokenExpiryIntern(token_expiry);
@@ -9875,6 +10000,97 @@ rest.addSensitiveHeaders("Qorus-Token");
             }
             token_timestamp = now_us();
             return given;
+        }
+
+        #! Gives the client a renewed token, unless it has this token or a newer one already
+        /** Unlike @ref setToken(), this method changes nothing if the client has this token already: a client that
+            shares its login goes on sharing it (see @ref restclient_shared_login), and only a later expiry is taken
+            over.  Nothing is changed either if both tokens have an expiry and that of the client is later, so a late
+            renewal does not replace a newer token.  A token that comes with another refresh token is not the same one.
+            In all other cases the method works as @ref setToken(): a client that shared its login leaves the others,
+            and has no refresh token if none is given here.
+
+            A login that sandboxed code gives a client that it was lent is not reported to the \c update_options
+            callback of the client's owner, also if that code gives it through a data provider.  For a client that a
+            provider of sandboxed code uses, this is also so if the code that gives the login is not known (see
+            @ref Qore::SandboxManager::getImmediateCaller() "SandboxManager::getImmediateCaller()").
+
+            @param token_type the token type (e.g., "Bearer")
+            @param token the access token
+            @param new_refresh_token an optional refresh token
+            @param token_expiry an optional token expiry timestamp
+
+            @return @ref True if the client holds this token or a newer one
+
+            @since %RestClientIo 1.43
+        */
+        bool updateToken(string token_type, string token, *string new_refresh_token, *date token_expiry) {
+            # asked here, as setToken() sees this module as its caller; a library module that calls this method, such as
+            # that of a data provider, passes on a token that other code gave it, so the code that it acts for counts
+            bool drop = isLoginLent() && !AbstractRestClient::isCalledByTrustedCode();
+            # True if the change of the token that the client holds is only completed
+            bool repair = False;
+            list<auto> args = (token_type, token, new_refresh_token, token_expiry);
+            {
+                AutoLock kept_lock(login_report_lock);
+                AutoWriteLock al(config_lock);
+                if (keepHeldTokenIntern(token_type, token, new_refresh_token, token_expiry)) {
+                    if (token_changes_done == token_changes) {
+                        return True;
+                    }
+                    # setToken() of a subclass has not done all of its steps with the token: it is called again, with
+                    # the token that the client has
+                    token_type = token_type_val ?? "Bearer";
+                    token = token_val;
+                    new_refresh_token = refresh_token;
+                    token_expiry = oauth2_token_expiry;
+                    drop = False;
+                    repair = True;
+                }
+            }
+            string id = get_object_unique_hash(self);
+            *hash<auto> outer = rest_io_token_updates{id};
+            rest_io_token_updates{id} = {} + {"active": True, "drop": drop, "repair": repair};
+            on_exit {
+                if (outer) {
+                    rest_io_token_updates{id} = outer;
+                } else {
+                    remove rest_io_token_updates{id};
+                }
+            }
+            setToken(token_type, token, new_refresh_token, token_expiry);
+            if (rest_io_token_updates{id}.gone) {
+                # the token that was to be completed is not there any more, so the given one is used
+                return updateToken(args[0], args[1], args[2], args[3]);
+            }
+            # only now, as a subclass can have further steps
+            if (*int change = rest_io_token_updates{id}.change) {
+                AutoLock al(login_report_lock);
+                token_changes_done = max(token_changes_done, change);
+            }
+            return True;
+        }
+
+        #! Returns @ref True if the current thread is in updateToken() of this client, before the token is changed
+        private:internal bool isUpdatingToken() {
+            return rest_io_token_updates && rest_io_token_updates{get_object_unique_hash(self)}.active;
+        }
+
+        #! Returns @ref True if updateToken() leaves the token that the client has: the same one, or a newer one
+        /** The client goes on sharing its login then (see @ref restclient_shared_login).
+
+            To be called with \c login_report_lock and the write lock of \c config_lock held
+        */
+        private:internal bool keepHeldTokenIntern(string token_type, string token, *string new_refresh_token,
+                *date token_expiry) {
+            if (token_val === token && (token_type_val ?? "Bearer").lwr() == token_type.lwr()
+                && (!new_refresh_token || new_refresh_token === refresh_token)) {
+                if (token_expiry && (!oauth2_token_expiry || token_expiry > oauth2_token_expiry)) {
+                    setTokenExpiryIntern(token_expiry);
+                }
+                return True;
+            }
+            return token_val.val() && oauth2_token_expiry && token_expiry && token_expiry < oauth2_token_expiry;
         }
 
         #! Returns any token set for the connection
@@ -9930,7 +10146,7 @@ rest.addSensitiveHeaders("Qorus-Token");
             leaveLogin();
             *hash<ImmediateCallerInfo> caller = SandboxManager::getImmediateCaller();
             # also if such code has removed the callback before
-            bool lent = !caller.library
+            bool lent = (!caller.library || caller.restricted)
                 && !isUpdateOptionsOwner(update_options ?? dropped_callback.callback, owner_pgm_id);
             dropLentUpdateOptions(caller);
             {
@@ -11301,6 +11517,19 @@ rest.addSensitiveHeaders("Qorus-Token");
             return new_opts;
         }
 
+        #! Lets the next token replace an \c Authorization header that the caller has set
+        /** While an answer of the token server is processed, this is done together with the token, as the token of the
+            answer is not used if other code has given the client one
+        */
+        private replaceCustomAuthHeader() {
+            if (isProcessingLogin()) {
+                rest_io_login_answers{get_object_unique_hash(self)}.replace_header = True;
+                return;
+            }
+            AutoWriteLock al(config_lock);
+            custom_auth_header = False;
+        }
+
         #! Sets the token from an OAuth2 login response
         /** @param h the parsed token response hash
         */
@@ -11310,6 +11539,8 @@ rest.addSensitiveHeaders("Qorus-Token");
                     h.expires_in.fullType(), h.expires_in);
                 remove h.expires_in;
             }
+            # a real OAuth2 login response replaces any initial header
+            replaceCustomAuthHeader();
             setToken(h.token_type, h.access_token, h.refresh_token,
                 h.expires_in ? (now_us() + seconds(h.expires_in)) : NOTHING);
             # the tokens are credentials and are not logged
@@ -13155,6 +13386,24 @@ public class RestClientIoAsyncRequestOperation inherits Qore::AbstractPollOperat
             try {
                 return continuePollIntern();
             } catch (hash<ExceptionInfo> ex) {
+                if (!RestClient::RestClient::LoginStopErrors{ex.err} && isClientDeleted()) {
+                    # the client was deleted while the request used it: this is the reason of any error then, and
+                    # nothing can mask the description of the one that was raised
+                    # only the name of its error code is given
+                    string first = ex.err != "OBJECT-ALREADY-DELETED" && MaskingLoggerWrapper::isErrorCodeName(ex.err)
+                        ? sprintf(" (first error: %s)", ex.err)
+                        : "";
+                    ex.err = "OBJECT-ALREADY-DELETED";
+                    ex.desc = "the REST client was deleted before the request was completed" + first;
+                    remove ex.arg;
+                    remove ex.next;
+                    reject(ex, True);
+                    state = SPS_COMPLETE;
+                    if (caller_driven) {
+                        throw ex.err, addAnsweredNote(ex.desc);
+                    }
+                    return NOTHING;
+                }
                 if (resendAfter(ex)) {
                     continue;
                 }
@@ -13180,6 +13429,17 @@ public class RestClientIoAsyncRequestOperation inherits Qore::AbstractPollOperat
                 return NOTHING;
             }
         }
+    }
+
+    #! Returns @ref True if the client was deleted while the request was in progress
+    private:internal bool isClientDeleted() {
+        try {
+            # every call for a deleted object is refused
+            rcio.typeCode();
+        } catch (hash<ExceptionInfo> ex) {
+            return ex.err == "OBJECT-ALREADY-DELETED";
+        }
+        return False;
     }
 
     #! Prepares the request to be sent again if a submitted request failed with an error that allows it

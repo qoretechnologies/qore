@@ -27,15 +27,15 @@
 # assume local scope for variables, do not use "$" signs
 %modern
 
-%requires(reexport) DataProvider >= 3.70
+%requires(reexport) DataProvider >= 3.76
 %requires(reexport) AftershipRestClient
-%requires RestClientIo >= 1.42
+%requires RestClientIo >= 1.43
 %requires Logger >= 1.12
 
 module AftershipDataProvider {
     # the module registers process-wide functionality (data provider factories, types, apps or callbacks)
     domains = "PROCESS_CONTROL";
-    version = "1.6";
+    version = "1.7";
     desc = "user module providing a data provider API for Aftership tracking and returns services";
     author = "David Nichols <david@qore.org>";
     url = "http://qore.org";
@@ -640,6 +640,11 @@ module AftershipDataProvider {
       the data provider factory for Aftership services
 
     @section aftershipdataproviderrelnotes Release Notes
+
+    @subsection aftershipdataprovider_v1_7 AftershipDataProvider v1.7
+    - @ref DataProvider::AbstractDataProvider::updateConnectionObjects() "updateConnectionObjects()" raises
+      \c UPDATE-CONNECTION-UNSUPPORTED with the reason \c "client"; a renewed token is taken over with
+      @ref DataProvider::AbstractDataProvider::updateConnectionToken() "updateConnectionToken()"
 
     @subsection aftershipdataprovider_v1_5 AftershipDataProvider v1.5
     - the event for the status of trackings reads all pages of the service, keeps the known states with its

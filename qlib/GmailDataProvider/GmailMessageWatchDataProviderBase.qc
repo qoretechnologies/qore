@@ -226,14 +226,22 @@ public class GmailMessageWatchDataProviderBase inherits GoogleDataProvider::Goog
             \c internalDate never changes, so a message the cursor covers once it covers forever.
 
             The set is rebuilt from each cycle's listing, so it cannot outgrow the query's result
-            set, and it is dropped whenever a checkpoint is restored, because a restored cursor is
-            not necessarily the one these IDs were judged against.
+            set, and it is dropped whenever a checkpoint is restored or the connection client is
+            replaced, because a restored cursor or replacement account is not necessarily the one
+            these IDs were judged against.
 
             Owned by the polling thread, like the cursor it mirrors: it is written by
             fetchWatchItems() and advanceWatchCursor(), both of which run only there, and cleared by
-            restoreCheckpoint(), which runs before polling starts.
+            restoreCheckpoint() (before polling starts) or at the start of a poll cycle when
+            @ref rest_generation has advanced.
         */
         hash<string, bool> covered_msg = {};
+
+        #! Generation of @ref rest for which @ref covered_msg was built (owned by the polling thread)
+        int covered_msg_generation = 0;
+
+        #! Cycle-scoped snapshot of @ref rest (owned by the polling thread; released at cycle end)
+        *RestClientIo::RestClientIo poll_rest;
 
         #! How messages are grouped in snapshot mode
         string snapshot_key = SnapshotKeyAll;
@@ -281,6 +289,52 @@ public class GmailMessageWatchDataProviderBase inherits GoogleDataProvider::Goog
         setWatchPolicy(copts.snapshot_mode ?? False, copts.superseded_action, copts.max_messages_per_cycle);
 
         q = copts.q;
+    }
+
+    #! Opts in to in-place connection client replacement
+    /** @ref covered_msg is cleared on the polling thread at the start of the next cycle after a swap.
+    */
+    private *string getUpdateConnectionUnsupportedReasonImpl() {
+        return NOTHING;
+    }
+
+    #! Accepts a LoggerInterface object for logging (or clears it)
+    setLogger(*LoggerInterface logger) {
+        bool locked = False;
+        on_exit if (locked) {
+            rest_lock.unlock();
+        }
+        rest_lock.lock();
+        locked = True;
+        *RestClientIo::RestClientIo cur_rest = rest;
+        *RestClientIo::RestClientIo cur_poll_rest = poll_rest;
+        rest_lock.unlock();
+        locked = False;
+        Logger::LoggerWrapper::setLoggerAndGiveTo(logger,
+            cur_poll_rest && cur_poll_rest != cur_rest ? (cur_rest, cur_poll_rest) : (cur_rest,));
+    }
+
+    #! Snapshots @ref rest once for the entire poll cycle and clears @ref covered_msg when the client changed
+    private pollOnce(DataProvider::WatchCheckpointCommit commit) {
+        hash<auto> snap = snapshotRestClient();
+        {
+            AutoLock al(rest_lock);
+            poll_rest = snap.rest;
+        }
+        on_exit {
+            AutoLock al(rest_lock);
+            remove poll_rest;
+        }
+        if (snap.gen != covered_msg_generation) {
+            covered_msg = {};
+            covered_msg_generation = snap.gen;
+        }
+        AbstractOrderedWatchDataProvider::pollOnce(commit);
+    }
+
+    #! Returns the REST client for the current cycle, or snapshots the current client outside a cycle
+    private RestClientIo::RestClientIo getCycleRest() {
+        return poll_rest ?? getRestClient();
     }
 
     #! Gmail lists messages newest-first, so the watch reverses them before delivery
@@ -390,7 +444,7 @@ public class GmailMessageWatchDataProviderBase inherits GoogleDataProvider::Goog
                 LoggerWrapper::debug("Gmail polling using URI: %y epoch: %y poll_interval: %ds",
                     http_mask_url(this_uri), poll_epoch, poll_secs);
             }
-            hash<auto> res = rest.restGet(this_uri).body;
+            hash<auto> res = getCycleRest().restGet(this_uri).body;
             ++pages;
             if (res.messages) {
                 listed += res.messages;
@@ -419,7 +473,7 @@ public class GmailMessageWatchDataProviderBase inherits GoogleDataProvider::Goog
 
     #! Retrieves one message in full as Gmail returns it
     private hash<auto> retrieveMessage(string message_id) {
-        return rest.restGet(sprintf("gmail/v1/users/me/messages/%s", message_id)).body;
+        return getCycleRest().restGet(sprintf("gmail/v1/users/me/messages/%s", message_id)).body;
     }
 
     #! Converts a message as Gmail returns it to the message of the event
@@ -490,7 +544,7 @@ public class GmailMessageWatchDataProviderBase inherits GoogleDataProvider::Goog
             if (ordering_pass) {
                 # "minimal" returns the message's identity, thread, and internalDate without its
                 # payload, so a message that is about to be collapsed away costs almost nothing
-                msg = rest.restGet(sprintf("gmail/v1/users/me/messages/%s?format=minimal", minfo.id)).body;
+                msg = getCycleRest().restGet(sprintf("gmail/v1/users/me/messages/%s?format=minimal", minfo.id)).body;
             } else {
                 # normalized when the message is dispatched: one that is refused is then a dispatch failure, which is
                 # reported as the item that blocks the feed and does not hold the messages before it (qore#10402)
@@ -556,7 +610,7 @@ public class GmailMessageWatchDataProviderBase inherits GoogleDataProvider::Goog
                 # retrieve attachment; skip on error to preserve the message event
                 string atturi = sprintf("gmail/v1/users/me/messages/%s/attachments/%s", msg.id, aid);
                 try {
-                    hash<auto> att = rest.restGet(atturi).body;
+                    hash<auto> att = getCycleRest().restGet(atturi).body;
                     msg.attachments += getAttachment(att, part.headers);
                 } catch (hash<ExceptionInfo> att_ex) {
                     LoggerWrapper::warn("Gmail: failed to retrieve attachment %y for message %y: %s",
@@ -600,7 +654,7 @@ public class GmailMessageWatchDataProviderBase inherits GoogleDataProvider::Goog
     */
     private afterWatchItemDispatched(hash<WatchItemInfo> item, auto payload) {
         if (delete_messages) {
-            rest.restDel(sprintf("gmail/v1/users/me/messages/%s", item.id));
+            getCycleRest().restDel(sprintf("gmail/v1/users/me/messages/%s", item.id));
             LoggerWrapper::info("Gmail: deleted matched message %y", item.id);
         }
     }
@@ -618,9 +672,9 @@ public class GmailMessageWatchDataProviderBase inherits GoogleDataProvider::Goog
         foreach hash<WatchItemInfo> item in (superseded) {
             try {
                 if (action == WSA_TRASH) {
-                    rest.restPost(sprintf("gmail/v1/users/me/messages/%s/trash", item.id), {});
+                    getCycleRest().restPost(sprintf("gmail/v1/users/me/messages/%s/trash", item.id), {});
                 } else {
-                    rest.restDel(sprintf("gmail/v1/users/me/messages/%s", item.id));
+                    getCycleRest().restDel(sprintf("gmail/v1/users/me/messages/%s", item.id));
                 }
                 LoggerWrapper::info("Gmail: applied superseded action %y to message %y", action, item.id);
             } catch (hash<ExceptionInfo> ex) {

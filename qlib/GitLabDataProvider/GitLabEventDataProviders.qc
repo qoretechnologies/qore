@@ -103,6 +103,12 @@ public class GitLabWatchDataProviderBase inherits DataProvider::AbstractTimestam
         #! The REST client used for API calls
         *GitLabRestClient::GitLabRestClientIo rest;
 
+        #! Lock protecting @ref rest
+        transient Mutex rest_lock();
+
+        #! Cycle-scoped snapshot of @ref rest during a poll (owned by the polling thread)
+        *GitLabRestClient::GitLabRestClientIo active_poll_rest;
+
         #! The project being watched, as given
         /** Optional here rather than required, because the provider is also constructed as a <b>template</b>
             when the application's children are enumerated, before anybody has chosen a project.  It is
@@ -219,7 +225,7 @@ public class GitLabWatchDataProviderBase inherits DataProvider::AbstractTimestam
             };
             string query = foldl $1 + "&" + $2, (map sprintf("%s=%s", $1.key, encode_url($1.value.toString(),
                 True)), args.pairIterator(), exists $1.value);
-            hash<RestClient::RestResponseInfo> resp = rest.restGet(path + "?" + query);
+            hash<RestClient::RestResponseInfo> resp = getActiveRestClient().restGet(path + "?" + query);
             auto body = resp.body;
             if (body.typeCode() != NT_LIST) {
                 throw "GITLAB-EVENT-ERROR", sprintf("expected a list from %y, but got type %y", path,
@@ -292,7 +298,67 @@ public class GitLabWatchDataProviderBase inherits DataProvider::AbstractTimestam
         @ref Logger::LoggerWrapper::setLogger() "LoggerWrapper::setLogger()")
     */
     setLogger(*LoggerInterface logger) {
-        Logger::LoggerWrapper::setLoggerAndGiveTo(logger, (rest,));
+        bool locked = False;
+        on_exit if (locked) {
+            rest_lock.unlock();
+        }
+        rest_lock.lock();
+        locked = True;
+        *GitLabRestClient::GitLabRestClientIo cur_rest = rest;
+        *GitLabRestClient::GitLabRestClientIo cur_poll_rest = active_poll_rest;
+        rest_lock.unlock();
+        locked = False;
+        Logger::LoggerWrapper::setLoggerAndGiveTo(logger,
+            cur_poll_rest && cur_poll_rest != cur_rest ? (cur_rest, cur_poll_rest) : (cur_rest,));
+    }
+
+    private *string getUpdateConnectionUnsupportedReasonImpl() {
+        return NOTHING;
+    }
+
+    #! Returns the REST client under @ref rest_lock
+    *GitLabRestClient::GitLabRestClientIo getRestClient() {
+        AutoLock al(rest_lock);
+        return rest;
+    }
+
+    #! Returns the cycle-scoped REST client snapshot when polling, or snapshots @ref rest under @ref rest_lock
+    private *GitLabRestClient::GitLabRestClientIo getActiveRestClient() {
+        return active_poll_rest ?? getRestClient();
+    }
+
+    #! Snapshots @ref rest once for the entire poll cycle and releases it on exit
+    private pollOnce(DataProvider::WatchCheckpointCommit commit) {
+        active_poll_rest = getRestClient();
+        on_exit remove active_poll_rest;
+        AbstractTimestampWatchDataProvider::pollOnce(commit);
+    }
+
+    #! Replaces @ref rest in place under @ref rest_lock
+    private updateConnectionObjectsImpl(object conn, object connobj) {
+        if (!(connobj instanceof GitLabRestClient::GitLabRestClientIo)) {
+            throw "UPDATE-CONNECTION-ERROR", sprintf("Data provider %y requires a "
+                "\"GitLabRestClient::GitLabRestClientIo\" object; got %y instead",
+                self.className(), connobj.className());
+        }
+        GitLabRestClient::GitLabRestClientIo r = cast<GitLabRestClient::GitLabRestClientIo>(connobj);
+        *LoggerInterface l = logger;
+        if (Logger::LoggerWrapper::mayGiveLoggerTo(r, l, self)) {
+            Logger::LoggerWrapper::setLoggerOf(r, l, self);
+        }
+        {
+            AutoLock al(rest_lock);
+            rest = r;
+        }
+    }
+
+    #! Updates a renewed token in place on the running REST client
+    private bool updateConnectionTokenImpl(hash<DataProvider::ConnectionTokenInfo> info) {
+        *GitLabRestClient::GitLabRestClientIo r = getRestClient();
+        if (!r) {
+            return False;
+        }
+        return r.updateToken(info.token_type, info.token, info.refresh_token, info.token_expiry);
     }
 }
 

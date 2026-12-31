@@ -43,7 +43,8 @@
 #! A local stand-in for the services that records the requests and gives the answers of the case
 class ServiceHandler inherits AbstractHttpRequestHandler {
     public {
-        #! the requests received, without those that only sign in or read the description of the server
+        #! the requests received, without those that only sign in or read the account or
+        #! the description of the server
         list<hash<auto>> requests = ();
 
         #! the answers of the case: the end of the address, or the method of a JSON-RPC request -> the answer
@@ -72,6 +73,13 @@ class ServiceHandler inherits AbstractHttpRequestHandler {
         *string rpc = data_received.typeCode() == NT_HASH ? data_received.method : NOTHING;
         if (address =~ /^token\/?$/) {
             return answer({"access_token": "invented-token", "expires_in": 3600, "token_type": "Bearer"});
+        }
+        # the account of the client, which a trigger stores with its position
+        if (address == "2/users/get_current_account") {
+            return answer({"account_id": "account-1"});
+        }
+        if (address == "drive/v3/about") {
+            return answer({"user": {"permissionId": "account-1"}});
         }
         # the description of the service, and its list of models
         if (hdr.method == "GET" && address =~ /^\.well-known\/|^fhir\/metadata$|^v1\/models$/) {
@@ -728,9 +736,12 @@ public class RegisteredActionRequestsTest inherits QUnit::Test {
                 hash<auto> data_sent = c.sign ? c.sign(event, handler.requests[0]) : event;
                 map call_function($1, data_sent), webhooks;
             }
-            # a trigger that asks the service stores its position after the event
+            # a trigger that asks the service stores its position after the event; if the position that it goes on from
+            # has no account, the trigger stores it with the account before that
             if (!c.events && c.delivered) {
-                stored = saved.get(20s);
+                do {
+                    stored = saved.get(20s);
+                } while (collector.events.size() < c.delivered);
             }
         }
         return {

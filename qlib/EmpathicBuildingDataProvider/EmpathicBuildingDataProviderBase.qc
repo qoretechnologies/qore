@@ -38,6 +38,12 @@ public class EmpathicBuildingDataProviderBase inherits DataProvider::AbstractDat
     private {
         #! The REST client for API calls
         RestClientIo::RestClientIo rest;
+
+        #! Lock protecting @ref rest and @ref account_generation
+        transient Mutex rest_lock();
+
+        #! Monotonic counter incremented when @ref rest is replaced with a client of another account
+        int account_generation = 0;
     }
 
     #! Creates the object
@@ -73,7 +79,17 @@ public class EmpathicBuildingDataProviderBase inherits DataProvider::AbstractDat
         @since EmpathicBuildingDataProvider 1.2
     */
     RestClientIo::RestClientIo getRestClient() {
+        AutoLock al(rest_lock);
         return rest;
+    }
+
+    #! Snapshots the current REST client and the generation of its account under @ref rest_lock
+    private hash<auto> snapshotRestClient() {
+        AutoLock al(rest_lock);
+        return {
+            "rest": rest,
+            "gen": account_generation,
+        };
     }
 
     #! Returns an asynchronous REST client for the given REST client
@@ -139,30 +155,77 @@ public class EmpathicBuildingDataProviderBase inherits DataProvider::AbstractDat
 
     #! Accepts a LoggerInterface object for logging (or clears it)
     setLogger(*LoggerInterface logger) {
-        Logger::LoggerWrapper::setLoggerAndGiveTo(logger, (rest,));
+        bool locked = False;
+        on_exit if (locked) {
+            rest_lock.unlock();
+        }
+        rest_lock.lock();
+        locked = True;
+        *RestClientIo::RestClientIo cur_rest = rest;
+        rest_lock.unlock();
+        locked = False;
+        Logger::LoggerWrapper::setLoggerAndGiveTo(logger, (cur_rest,));
     }
 
-    #! Update any connection used by the data provider
-    /** @param conn the new AbstractConnection object
-        @param connobj the new connection object itself (ex: an AbstractRestClient for a "rest" connection); a
-        synchronous @ref RestClient::RestClient "RestClient" is converted with @ref getAsyncClient()
-
-        @throw SANDBOX-OBJECT-ACCESS-ERROR the caller is sandboxed and its sandbox did not create the provider
-    */
-    updateConnectionObjects(object conn, object connobj) {
-        SandboxManager::checkObjectOwnedByCaller(self, "change the connection of");
+    #! Replaces the REST client in place under @ref rest_lock
+    private updateConnectionObjectsImpl(object conn, object connobj) {
         if (!(connobj instanceof RestClient::AbstractRestClient)) {
             throw "UPDATE-CONNECTION-ERROR", sprintf("Data provider %y requires an \"AbstractRestClient\" "
                 "object; got %y instead", self.className(), connobj.className());
         }
-        # the client is read once, so that the client that is checked is the one that gets the logger (qore#9623)
-        RestClientIo::RestClientIo r = rest
-            = EmpathicBuildingDataProviderBase::getAsyncClient(cast<RestClient::AbstractRestClient>(connobj));
-        # the logger, read once, is passed on only to a client that the caller may change (issue 6842)
+        # the client is prepared and receives the logger outside rest_lock (issue 6842, qore#9623)
+        RestClientIo::RestClientIo r =
+            EmpathicBuildingDataProviderBase::getAsyncClient(cast<RestClient::AbstractRestClient>(connobj));
         *LoggerInterface l = logger;
         if (Logger::LoggerWrapper::mayGiveLoggerTo(r, l, self)) {
             Logger::LoggerWrapper::setLoggerOf(r, l, self);
         }
+        # the accounts are compared outside rest_lock, as this calls methods of the clients
+        *RestClientIo::RestClientIo old = getRestClient();
+        while (True) {
+            bool same_account = old && isSameAccount(old, r);
+            AutoLock al(rest_lock);
+            # another call can have replaced the client meanwhile
+            if (rest !== old) {
+                old = rest;
+                continue;
+            }
+            rest = r;
+            if (!same_account) {
+                ++account_generation;
+            }
+            break;
+        }
+    }
+
+    #! Returns @ref False if the clients are known to use different accounts
+    /** A client that has only a token does not tell its account, and a client with a new token is mostly made because
+        the token of the same account was renewed
+
+        @param old the current client
+        @param rest the new client
+
+        @return @ref False if the clients have different servers or different logins
+    */
+    private:internal bool isSameAccount(RestClientIo::RestClientIo old, RestClientIo::RestClientIo rest) {
+        if (old.getSafeUrl() != rest.getSafeUrl()) {
+            return False;
+        }
+        return !(old instanceof EmpathicBuildingRestClientIo && rest instanceof EmpathicBuildingRestClientIo)
+            || !cast<EmpathicBuildingRestClientIo>(old).hasOtherLogin(cast<EmpathicBuildingRestClientIo>(rest));
+    }
+
+    #! Updates a renewed token in place on the running REST client
+    private bool updateConnectionTokenImpl(hash<DataProvider::ConnectionTokenInfo> info) {
+        *RestClientIo::RestClientIo r;
+        {
+            AutoLock al(rest_lock);
+            r = rest;
+        }
+        if (!r) {
+            return False;
+        }
+        return r.updateToken(info.token_type, info.token, info.refresh_token, info.token_expiry);
     }
 
     #! Converts a Haltian ms epoch offset to a date/time value
@@ -177,13 +240,15 @@ public class EmpathicBuildingDataProviderBase inherits DataProvider::AbstractDat
         are handled by @ref HttpClientIo::HttpClientConnectionManager "HttpClientConnectionManager"
         with up to 3 automatic retries — no application-level retry loop is needed.
     */
-    private hash<RestClient::RestResponseInfo> doRestCommand(string method, string path, auto body) {
+    private hash<RestClient::RestResponseInfo> doRestCommand(string method, string path, auto body,
+            *RestClientIo::RestClientIo client) {
+        RestClientIo::RestClientIo r = client ?? getRestClient();
         # a client URL can hold a password
         if (isDebugEnabled()) {
-            debug("REST %y %y (%y) body: %s", method, http_mask_url(rest.getSafeUrl()), http_mask_url(path),
+            debug("REST %y %y (%y) body: %s", method, http_mask_url(r.getSafeUrl()), http_mask_url(path),
                 http_get_value_summary(body));
         }
-        return rest.restDoRequest(method, path, body);
+        return r.restDoRequest(method, path, body);
     }
 
     #! Map a @ref RestClient::RestResponseInfo error arg to the legacy ex arg shape

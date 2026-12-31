@@ -215,6 +215,16 @@ public class ShippoWatchDataProviderBase inherits ShippoDataProviderBase,
     /** Subclasses must override to return the specific data type for their resource
     */
     abstract private AbstractDataProviderType getEventDataType();
+
+    private *string getUpdateConnectionUnsupportedReasonImpl() {
+        return NOTHING;
+    }
+
+    private pollOnce(DataProvider::WatchCheckpointCommit commit) {
+        runWithRestSnapshot(sub () {
+            AbstractTimestampWatchDataProvider::pollOnce(commit);
+        });
+    }
 }
 
 } # namespace ShippoDataProvider

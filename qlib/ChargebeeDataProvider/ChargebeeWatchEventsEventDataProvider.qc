@@ -139,6 +139,10 @@ public class ChargebeeWatchEventsEventDataProvider inherits ChargebeeDataProvide
         # Accept all event types
         notifyObservers(EVENT_WATCH_EVENTS, payload);
     }
+
+    private *string getUpdateConnectionUnsupportedReasonImpl() {
+        return NOTHING;
+    }
 }
 
 } # namespace ChargebeeDataProvider

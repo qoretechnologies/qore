@@ -27,15 +27,15 @@
 # assume local scope for variables, do not use "$" signs
 %modern
 
-%requires(reexport) DataProvider >= 3.70
+%requires(reexport) DataProvider >= 3.76
 %requires(reexport) BitlyRestClient
-%requires RestClientIo >= 1.42
+%requires RestClientIo >= 1.43
 %requires Logger >= 1.12
 
 module BitlyDataProvider {
     # the module registers process-wide functionality (data provider factories, types, apps or callbacks)
     domains = "PROCESS_CONTROL";
-    version = "1.5";
+    version = "1.6";
     desc = "User module providing a data provider API for Bitly URL shortening and link management";
     author = "Qore Technologies <info@qoretechnologies.com>";
     url = "https://qore.org";
@@ -626,6 +626,11 @@ module BitlyDataProvider {
     To use this module, use \c "%requires BitlyDataProvider" in your code.
 
     @section bitlydataproviderrelnotes Release Notes
+
+    @subsection bitlydataproviderv1_6 BitlyDataProvider v1.6
+    - @ref DataProvider::AbstractDataProvider::updateConnectionObjects() "updateConnectionObjects()" raises
+      \c UPDATE-CONNECTION-UNSUPPORTED with the reason \c "client"; a renewed token is taken over with
+      @ref DataProvider::AbstractDataProvider::updateConnectionToken() "updateConnectionToken()"
 
     @subsection bitlydataproviderv1_4 BitlyDataProvider v1.4
     - the event action declares the options of its event, and the values that are set on it reach the event
