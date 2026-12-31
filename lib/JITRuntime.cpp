@@ -17817,11 +17817,8 @@ static void execJITWithDeopt(std::optional<QoreJITStackLocation>& frame,
     const AbstractStatement* old_stmt = nullptr;
     const QoreProgramLocation* old_loc = nullptr;
     QoreParseOptions old_po;
-    bool swapped_runtime_ctx = false;
-    if (parse_loc) {
-        enter_compiled_body_options(xsink, po, old_stmt, old_loc, old_po);
-        swapped_runtime_ctx = true;
-    }
+    // always, as the body can change the options (QoreIROpcode::SetCodeParseOptions)
+    enter_compiled_body_options(xsink, po, old_stmt, old_loc, old_po);
 
     bool fn_invalidated = false;
     uint64_t result_bits = 0;
@@ -17913,9 +17910,7 @@ static void execJITWithDeopt(std::optional<QoreJITStackLocation>& frame,
     // restored only when the variant has a parse location, and not when an exception other than QoreJITException
     // leaves exec_fn() (native code and the IR interpreter report errors through xsink); not RAII, as it is restored
     // before the body locals are released
-    if (swapped_runtime_ctx) {
-        restore_compiled_body_options(xsink, old_stmt, old_loc, old_po);
-    }
+    restore_compiled_body_options(xsink, old_stmt, old_loc, old_po);
 
     if (!skip_body_locals) {
         for (int i = (int)body_locals.size() - 1; i >= 0; --i) {
@@ -18134,10 +18129,7 @@ struct QoreRtCrossModuleCallState {
             call_ctx.emplace(exec_pgm, caller_pgm);
         }
         // A native fast entry inherits the caller's statement and uses the callee's parse options.
-        const QoreProgramLocation* parse_loc = uvb->getUserSignature()->getParseLocation();
-        if (parse_loc) {
-            runtime_context.emplace(uvb->getParseOptions(qore_program_private::getParseOptions(*exec_pgm)));
-        }
+        runtime_context.emplace(uvb->getParseOptions(qore_program_private::getParseOptions(*exec_pgm)));
         // the frame that the callee pushes records the caller's Program, not the callee's that was entered (qore#7101)
         if (ptcch) {
             call_site_pgm.emplace(caller_pgm);

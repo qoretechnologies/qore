@@ -3303,6 +3303,7 @@ bool QoreIRLowering::lowerForEachStatement(const ForEachStatement* foreach_stmt,
         ref_foreach_entry.ref_foreach_state = state;
         ref_foreach_entry.ref_foreach_exception_target = getCurrentExceptionTarget();
         ref_foreach_entry.loc = stmt->loc;
+        ref_foreach_entry.po_statement = stmt;
         pushBlockCleanup(ref_foreach_entry);
 
         // Set up try scope for exception safety
@@ -3421,6 +3422,7 @@ bool QoreIRLowering::lowerForEachStatement(const ForEachStatement* foreach_stmt,
         record_entry.old_implicit_element = old_element;
         record_entry.var_expr = var_expr;
         record_entry.loc = stmt->loc;
+        record_entry.po_statement = stmt;
         pushBlockCleanup(record_entry);
 
         // Set up flow target: break → break_handler, continue → latch
@@ -7250,6 +7252,7 @@ bool QoreIRLowering::emitBlockCleanups(size_t target_depth, std::string& error, 
                 }
                 break;
             case BlockCleanupEntry::RefForeachRecord: {
+                emitCodeParseOptions(entry.po_statement);
                 // Pop implicit element ($#) and record modified loop variable value
                 builder.createPopImplicitElement(entry.old_implicit_element, entry.loc);
                 // the element is restored: the load of the variable has the handler outside the element (qore#6643)
@@ -7262,6 +7265,8 @@ bool QoreIRLowering::emitBlockCleanups(size_t target_depth, std::string& error, 
                 break;
             }
             case BlockCleanupEntry::RefForeach: {
+                // a handler of a block in the statement can have run after the variable was recorded
+                emitCodeParseOptions(entry.po_statement);
                 // Finalize ref foreach: write back to reference (with or without fill remaining)
                 QoreIRValue fill = builder.createConstInt(
                     (flags & CF_FILL_REMAINING) ? 1 : 0, entry.loc)->result;

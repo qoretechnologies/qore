@@ -1529,6 +1529,8 @@ private:
         QoreIRBasicBlock* ref_foreach_exception_target = nullptr;
         QoreIRValue old_implicit_element;          //!< saved $# for RefForeachRecord/ForeachElement
         QoreValue var_expr;                        //!< loop variable expression for RefForeachRecord
+        //! the statement of a RefForeach/RefForeachRecord entry, whose parse options its cleanup runs with
+        const AbstractStatement* po_statement = nullptr;
         QoreIRValue context_state;                 //!< Context* handle for Context entries
         LocalVar* catch_var = nullptr;             //!< single local for CatchVar entries (try-catch exception param)
         //! the value of the CatchException of the catch block of a CatchScope entry, which the CatchCleanup that
