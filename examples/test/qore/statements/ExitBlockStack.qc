@@ -99,6 +99,12 @@ class ExitBlockStackBase inherits QUnit::Test {
         #! the numbers of calls after which a function runs in the IR interpreter and in native code
         const TierThresholds = ("1 1", "1 2", "2 2", "2 50", "1 200", "1 400", "200 400", "1 1000000");
 
+        #! the time limit of a program in seconds: the longest needs about 80 s of CPU time in a debug build
+        const RunLimit = 480;
+
+        #! the exit status of a program that was killed at the limit
+        const KilledStatus = 137;
+
         #! the runs in which an outer sandbox's limit does not leave a block its stack
         const Hard = ("a sandbox with 1 MB in one with 192 KB", "a sandbox with 192 KB in one with 196 KB");
     }
@@ -162,7 +168,7 @@ class ExitBlockStackBase inherits QUnit::Test {
     #! runs a program in an execution mode, or as an executable compiled with an option of qcc
     private string runProgram(string name, string mode, string args) {
         string source = get_script_dir() + "/exit-block-stack/" + name + ".q";
-        string prefix = (timeout_cmd ? timeout_cmd + " -s KILL 240 " : "")
+        string prefix = getLimitPrefix()
             + sprintf("env LD_LIBRARY_PATH='%s' DYLD_LIBRARY_PATH='%s' ", libqore_dir, libqore_dir);
         if (name == "exit-block-limits") {
             # the modules that it loads
@@ -170,8 +176,7 @@ class ExitBlockStackBase inherits QUnit::Test {
                 ENV.QORE_MODULE_DIR ?? "");
         }
         if (mode !~ /^-/) {
-            return ExecModeHarness::run(sprintf("%s'%s' -b --exec-mode=%s '%s' %s", prefix, qore_bin, mode, source,
-                args));
+            return runLimited(sprintf("%s'%s' -b --exec-mode=%s '%s' %s", prefix, qore_bin, mode, source, args));
         }
         string exe = tmp.path + "/" + name + mode;
         if (!is_file(exe)) {
@@ -180,7 +185,26 @@ class ExitBlockStackBase inherits QUnit::Test {
                 exe, source));
             assertTrue(is_file(exe), "qcc " + mode + ": " + r.out);
         }
-        return ExecModeHarness::run_command(sprintf("%s'%s' -b %s", prefix, exe, args)).out;
+        return runLimited(sprintf("%s'%s' -b %s", prefix, exe, args));
+    }
+
+    #! returns the start of a command that ends the program at its time limit
+    private string getLimitPrefix() {
+        return timeout_cmd ? sprintf("%s -s KILL %d ", timeout_cmd, RunLimit) : "";
+    }
+
+    #! runs a command and returns its output
+    /** A program that was killed at its time limit wrote only a part of its lines: it is reported as that, and not as
+        a program whose blocks did not run
+    */
+    private string runLimited(string command) {
+        hash<ExecModeHarness::ModeRunResult> r = ExecModeHarness::run_command(command);
+        ExecModeHarness::check_loader_warnings(r);
+        if (r.rc == KilledStatus) {
+            throw "EXIT-BLOCK-STACK-TIME-LIMIT", sprintf("the program was killed, as at its time limit of %d s: %s: "
+                "output: %s", RunLimit, command, r.out);
+        }
+        return r.out;
     }
 
     private checkForms(string mode) {
@@ -236,10 +260,10 @@ class ExitBlockStackBase inherits QUnit::Test {
         }
         foreach string thresholds in (TierThresholds) {
             (string ir, string jit) = thresholds.split(" ");
-            string out = ExecModeHarness::run_command(sprintf("env LD_LIBRARY_PATH='%s' DYLD_LIBRARY_PATH='%s' "
+            string out = runLimited(sprintf("env LD_LIBRARY_PATH='%s' DYLD_LIBRARY_PATH='%s' "
                 "QORE_JIT_SYNC_COMPILE=1 QORE_IR_THRESHOLD=%s QORE_JIT_THRESHOLD=%s %s'%s' -b --exec-mode=tiered "
                 "'%s/exit-block-stack/exit-block-tiers.q'", libqore_dir, libqore_dir, ir, jit,
-                timeout_cmd ? timeout_cmd + " -s KILL 240 " : "", qore_bin, get_script_dir())).out;
+                getLimitPrefix(), qore_bin, get_script_dir()));
             assertEq(strmul("STACK-LIMIT-EXCEEDED|bx\n", 3), out, "thresholds " + thresholds);
         }
     }
