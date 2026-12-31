@@ -867,7 +867,7 @@ class WebSocketMessageThreadsTest inherits QUnit::Test {
             conn.send("early");
             assertEq(0, ctx.sent);
             if (shared) {
-                conn.startStreamCloseShared(WSCC_InternalServerError);
+                conn.startStreamCloseShared(WSCC_InternalServerError, "the received messages could not be processed");
             } else {
                 conn.startStreamCloseNow(WSCC_InternalServerError, "");
             }
@@ -1483,7 +1483,8 @@ object sub get(Queue held, Queue gate) {
     #! Checks that the server has ended a WebSocket with an error, and that its connection goes on
     private checkFailed(StreamHandle s) {
         hash<auto> f = readFrame(s);
-        assertEq((WSOP_Close, WSCC_InternalServerError), (f.op, f.close), "the server ends the WebSocket");
+        assertEq((WSOP_Close, WSCC_InternalServerError, "the received messages could not be processed"),
+            (f.op, f.close, f.msg), "the server ends the WebSocket");
         assertEq("ws", handler.closed.get(HangGuard), "the WebSocket ends");
         s.cancel();
         checkNext();
@@ -1538,7 +1539,8 @@ object sub get(Queue held, Queue gate) {
         sendText(s, "quiet");
         assertTrue(failed.get(HangGuard));
         hash<auto> f = readFrame(s);
-        assertEq((WSOP_Close, WSCC_InternalServerError), (f.op, f.close), "the server ends the WebSocket");
+        assertEq((WSOP_Close, WSCC_InternalServerError, "the received messages could not be processed"),
+            (f.op, f.close, f.msg), "the server ends the WebSocket");
         # its end waits for the only thread
         release("other");
         waitReturned("other");

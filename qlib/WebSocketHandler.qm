@@ -38,7 +38,7 @@
 module WebSocketHandler {
     # the module arms heartbeat and idle timers for its own streams (see design/user-functional-domains.md)
     domains = "THREAD_CONTROL";
-    version = "2.29";
+    version = "2.30";
     desc = "User module for providing WebSocket server services";
     author = "David Nichols <david@qore.org>";
     url = "http://qore.org";
@@ -138,6 +138,10 @@ printf("HTTP/3 WebSocket server listening on port 8443\n");
     See @subpage websockethandler_relnotes "WebSocketHandler Release History" for the changes in each version.
 */
 /** @page websockethandler_relnotes WebSocketHandler Release History
+
+    @section websockethandler_v2_30 Version 2.30
+    - the close frame of an HTTP/2 or HTTP/3 connection whose received messages no thread can process has the reason
+      "the received messages could not be processed", as over HTTP/1.1; it had no reason before
 
     @section websockethandler_v2_29 Version 2.29
     - WebSocket frame processing on HTTP/1.1, HTTP/2, and HTTP/3 now enters the handler's per-frame thread-local
@@ -2175,14 +2179,15 @@ conn.stop(WSCC_PolicyViolation, "access rights changed");
         before the connection was ready are discarded, as a send can call them.
 
         @param code the close code; the one of a @ref stop() called before takes precedence, as does its reason
+        @param reason the close reason
 
         @note Internal API — not intended for use by subclasses.
 
         @since WebSocketHandler 2.25
     */
-    startStreamCloseShared(int code) {
+    startStreamCloseShared(int code, string reason) {
         no_handler_log = True;
-        startStreamCloseNow(code, "");
+        startStreamCloseNow(code, reason);
     }
 
     #! Returns @ref True if @ref startStreamCloseNow() was called
@@ -2976,6 +2981,9 @@ class WebSocketStreamProcessor {
     private:internal {
         #! The reason in the close frame for an exception of the code that processes a message
         const MessageFailedReason = "a message could not be processed";
+
+        #! The reason in the close frame if no thread could process the received messages, as over HTTP/1.1
+        const MessagesNotProcessedReason = "the received messages could not be processed";
     }
 
     private {
@@ -3577,9 +3585,9 @@ class WebSocketStreamProcessor {
             if (wsc) {
                 try {
                     if (log) {
-                        wsc.startStreamCloseNow(WSCC_InternalServerError, "");
+                        wsc.startStreamCloseNow(WSCC_InternalServerError, MessagesNotProcessedReason);
                     } else {
-                        wsc.startStreamCloseShared(WSCC_InternalServerError);
+                        wsc.startStreamCloseShared(WSCC_InternalServerError, MessagesNotProcessedReason);
                     }
                 } catch (hash<ExceptionInfo> ex) {
                     # the stream ends in any case
