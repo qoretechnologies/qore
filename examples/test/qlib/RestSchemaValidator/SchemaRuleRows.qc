@@ -30,6 +30,15 @@ class SchemaRuleRows {
 
         const D = {"d": "D"};
 
+        #! Makes a list of the property "p"
+        const ListOfP = {"type": "object", "oneOf": ({"type": "object", "properties": {"p": Array}},)};
+
+        #! Accepts a text for one of the properties "p" and "q", and a list for the other one
+        const ChoiceOfQ = {"type": "object", "anyOf": (
+            {"type": "object", "properties": {"p": Text, "q": Array}},
+            {"type": "object", "properties": {"p": Array, "q": Text}},
+        )};
+
         #! A "not" that no value of the rows matches
         const Harmless = {"not": {"const": "no such value"}};
 
@@ -127,6 +136,27 @@ class SchemaRuleRows {
                     {"type": "object", "properties": {"p": Lists, "q": Array}},
                 ),
             }, {"p": "a", "q": "b"}, Refused),
+            # the list that the first composition makes decides which alternative of the next one is taken
+            ("a list for a later choice", ListOfP + ChoiceOfQ, {"p": "a", "q": "b"}, {"p": ("a",), "q": "b"}),
+            ("the same in two members", {"allOf": (ListOfP, ChoiceOfQ)}, {"p": "a", "q": "b"},
+                {"p": ("a",), "q": "b"}),
+            ("the same in a property", {
+                "type": "object",
+                "oneOf": ({"type": "object", "properties": {"k": ListOfP}},),
+                "properties": {"k": ChoiceOfQ},
+            }, {"k": {"p": "a", "q": "b"}}, {"k": {"p": ("a",), "q": "b"}}),
+            ("the same in an element", {
+                "allOf": ({"type": "array", "items": ListOfP}, {"type": "array", "items": ChoiceOfQ}),
+            }, ({"p": "a", "q": "b"},), ({"p": ("a",), "q": "b"},)),
+            ("the same in the elements of the schema itself", {
+                "type": "array",
+                "oneOf": ({"type": "array", "items": ListOfP},),
+                "items": ChoiceOfQ,
+            }, ({"p": "a", "q": "b"},), ({"p": ("a",), "q": "b"},)),
+            ("a list for a later choice, which needs a list, too", ListOfP + {"anyOf": (
+                {"type": "object", "properties": {"p": Text, "q": Array}},
+                {"type": "object", "properties": {"p": Array, "q": {"type": "array", "items": Text}}},
+            )}, {"p": "a", "q": "b"}, {"p": ("a",), "q": ("b",)}),
             ("text, and a list beside it", {"oneOf": (Text,), "anyOf": (Array,)}, "a", Refused),
             ("list, and a text beside it", {"oneOf": (Array,), "anyOf": (Text,)}, "a", Refused),
         );

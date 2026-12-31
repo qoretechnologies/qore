@@ -622,7 +622,7 @@ OpenApi3Schema doc = OpenApi3Loader::fromFile(path, {
       so that a value that broke them was accepted, in bodies and in parameters
     - each schema of a composition checks a received value as it came, also the elements of a list and the properties of
       an object; before, a schema got what the schema before it had converted, so that its limits were ignored for a
-      date
+      date; only a single value that the schema before it takes as a list is a list for it, too
     - percent-encoded text in the fragment of a \c "$ref" is decoded, and \c "~1" and \c "~0" also in references to
       parameters, responses, headers and request bodies; a \c "%" in a name is written \c "%25"
     - a \c "$ref" to a whole file (ex: \c "types.json") is read; before, it raised \c RUNTIME-TYPE-ERROR
@@ -11019,8 +11019,8 @@ public class SchemaObject inherits ObjectBase, SchemaBase, RestSchemaValidator::
             }
             ValueCheckAccess budget = cast<ValueCheckAccess>(
                 (Priv::check_access ?? Priv::get_check_access()).getCurrent());
-            # each schema gets a received value as it came: its limits are those of the texts, not of what another
-            # schema has converted them to
+            # each schema gets a received value as it came, with the lists that the schemas before have made: its limits
+            # are those of the texts, not of what another schema has converted them to
             given = value;
             if (allOf) {
                 # the elements of a list are checked by each member and by this schema, so the checks of the members are
@@ -11037,14 +11037,11 @@ public class SchemaObject inherits ObjectBase, SchemaBase, RestSchemaValidator::
                         auto result = given;
                         member.check(serialize, request, path, method, name, \result);
                         value = SchemaObject::joinConverted(given, value, result);
+                        given = SchemaObject::getReceived(place, given, value);
                         continue;
                     }
                     member.check(serialize, request, path, method, name, \value);
                 }
-            }
-            if (!serialize && value.typeCode() == NT_LIST && given.typeCode() != NT_LIST) {
-                # a single value for an array is a list now
-                given = (given,);
             }
             foreach string keyword in (("oneOf", "anyOf")) {
                 list<SchemaObject> branches = keyword == "oneOf" ? oneOf : anyOf;
@@ -11061,7 +11058,7 @@ public class SchemaObject inherits ObjectBase, SchemaBase, RestSchemaValidator::
                 do {
                     foreach SchemaObject member in (branches) {
                         if (mode == ValueCheckAccess::Counted) {
-                            budget.useAlternative(mode, start, value);
+                            budget.useAlternative(mode, start, checked);
                         }
                         if (!SchemaObject::matchesScalarBranch(member, checked)) {
                             continue;
@@ -11092,12 +11089,15 @@ public class SchemaObject inherits ObjectBase, SchemaBase, RestSchemaValidator::
                     throw "SCHEMA-VALIDATION-ERROR", sprintf("%s %s: property %y does not satisfy %s",
                         method.upr(), path, name, keyword);
                 }
-                if (matches) {
-                    value = serialize ? accepted : SchemaObject::joinConverted(given, value, accepted);
+                if (matches && serialize) {
+                    value = accepted;
+                } else if (matches) {
+                    value = SchemaObject::joinConverted(given, value, accepted);
+                    given = SchemaObject::getReceived(place, given, value);
                 }
             }
             if (!serialize) {
-                # this schema checks the value as it came, too
+                # this schema checks the value as it came with its lists, too
                 joined = True;
                 converted = value;
                 value = given;
@@ -11198,6 +11198,20 @@ public class SchemaObject inherits ObjectBase, SchemaBase, RestSchemaValidator::
         foreach SchemaObject member in (allOf) {
             member.converts_member = member.convertsMember();
         }
+    }
+
+    #! Returns the value that the next schema of a composition gets for a received value
+    /** While lists are made of single values, a list that one schema has made is a list for the next one, too: another
+        choice can depend on it.
+
+        @param place what an array schema does with a single value
+        @param given the value as it came, with the lists that were made before
+        @param value the value with the conversions and lists of the schemas before
+
+        @return \a given with all lists of \a value
+    */
+    private:internal static auto getReceived(NotSchemaHandOver place, auto given, auto value) {
+        return place.single == NotSchemaHandOver::Lists ? NotSchemaHandOver::getWithLists(given, value) : given;
     }
 
     #! Returns a received value with the conversions of two schemas that have both checked it as it came
@@ -11744,8 +11758,9 @@ public class SchemaObject inherits ObjectBase, SchemaBase, RestSchemaValidator::
                 not_value ? not_value.getOther(judged).getReceived(self) : judged);
         }
 
-        # each schema gets a received object as it came: the limits of its properties are those of the texts, not of
-        # what another schema has converted them to
+        # each schema gets a received object as it came, with the lists that the schemas before have made: the limits of
+        # its properties are those of the texts, not of what another schema has converted them to
+        NotSchemaHandOver place = Priv::not_hand_over ?? Priv::get_not_hand_over();
         hash<auto> came = value;
         bool converted;
 
@@ -11758,6 +11773,7 @@ public class SchemaObject inherits ObjectBase, SchemaBase, RestSchemaValidator::
                 value = result;
             } else if (schema.convertsMember()) {
                 value = converted ? SchemaObject::joinConverted(came, value, result) : result;
+                came = SchemaObject::getReceived(place, came, value);
                 converted = True;
             }
         }
@@ -11769,7 +11785,7 @@ public class SchemaObject inherits ObjectBase, SchemaBase, RestSchemaValidator::
             int matches = 0;
             hash<auto> accepted;
             list<string> matched_schemas;
-            NotSchemaAlternatives alternatives(not_value, Priv::not_hand_over ?? Priv::get_not_hand_over());
+            NotSchemaAlternatives alternatives(not_value, place);
             # the properties are checked again by the schema that has this one in its "allOf"
             int mode = budget.getMode(value, !no_check_others && hasOneCheck());
             int start = budget.enter(mode);
@@ -11817,7 +11833,10 @@ public class SchemaObject inherits ObjectBase, SchemaBase, RestSchemaValidator::
             }
             if (matches) {
                 value = converted ? SchemaObject::joinConverted(came, value, accepted) : accepted;
-                converted = !serialize;
+                if (!serialize) {
+                    came = SchemaObject::getReceived(place, came, value);
+                    converted = True;
+                }
             }
         }
 
@@ -11826,7 +11845,7 @@ public class SchemaObject inherits ObjectBase, SchemaBase, RestSchemaValidator::
             ValueCheckAccess budget = cast<ValueCheckAccess>(
                 (Priv::check_access ?? Priv::get_check_access()).getCurrent());
             bool matched = False;
-            NotSchemaAlternatives alternatives(not_value, Priv::not_hand_over ?? Priv::get_not_hand_over());
+            NotSchemaAlternatives alternatives(not_value, place);
             # the properties are checked again by the schema that has this one in its "allOf"
             int mode = budget.getMode(value, !no_check_others && hasOneCheck());
             int start = budget.enter(mode);
@@ -11863,6 +11882,9 @@ public class SchemaObject inherits ObjectBase, SchemaBase, RestSchemaValidator::
             if (!alternatives.isUndecided(name, !matched) && !matched) {
                 throw "SCHEMA-VALIDATION-ERROR", sprintf("%s %s: value for %y does not match any of the anyOf "
                     "schemas", method.upr(), path, name);
+            }
+            if (matched && !serialize) {
+                came = SchemaObject::getReceived(place, came, value);
             }
         }
         if (unknown_not) {
