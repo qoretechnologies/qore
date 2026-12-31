@@ -3492,6 +3492,14 @@ public class HttpClientConnectionManager inherits HttpClientConnectionManagerBas
         @note Unlike @ref submitRequestAsync(), which sends a single request on a stream that it returns, this
         method follows redirects, up to the \c max_redirects option of the request (see
         @ref HttpClientRequestOptions) and of this manager, so the request can be sent on more than one stream
+
+        @note If this manager was created with a proof (see @ref HttpClientCreatorProof) by code that a sandbox
+        restricts, a request of that code to another origin than that of the proof makes no further connection on an
+        I/O thread: a redirect to such an origin, also to that of the request itself, the answer to a login challenge
+        and the repeat after a lost connection fail with \c PERMISSION-DENIED.  The server can have processed the first
+        request then, so a request that must not be made twice must not be repeated after this error.  If no connection
+        is ready when the request starts, it can fail with this error before it is sent.  @ref request() has none of
+        these limits.
     */
     HttpCancellableFuture requestAsync(string url, string method, string path,
             *hash<auto> headers, *data body, bool decode_text = True, *hash<HttpClientRequestOptions> options) {
@@ -5992,6 +6000,9 @@ printf("%d connection(s) migrated\n", migrated);
     /** Used by @ref HttpClientOwnerIdentity::decideOrigin().  A URL that is refused has no origin: the request raises
         the error
 
+        This method is final, so that a decision always names the origin of the URL of the request and the check of the
+        calling code is always made: no subclass can have another origin decided.
+
         @param url the URL
 
         @return the origin (see @ref HttpClientCreatorProof::getOriginKey()), or @ref nothing also if the manager binds
@@ -5999,7 +6010,7 @@ printf("%d connection(s) migrated\n", migrated);
 
         @since %HttpClientIo 1.56
     */
-    *string getUnboundOrigin(string url) {
+    final *string getUnboundOrigin(string url) {
         if (!lent_proof || getBindingProof()) {
             return;
         }

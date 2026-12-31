@@ -288,6 +288,16 @@ public class ScopeProbe inherits Qore::AbstractPollOperation {
     auto getOutput() {}
 }
 
+#! A manager whose release raises an exception
+public class RaisingManager inherits HttpClientIo::HttpClientConnectionManager {
+    constructor() : HttpClientIo::HttpClientConnectionManager(<HttpClientConnectionManagerOptions>{}) {
+    }
+
+    destructor() {
+        throw "RELEASE-ERROR", "the release of the manager failed";
+    }
+}
+
 #! Stores a cookie in an I/O thread for requests whose starter decided their origin
 public class DecisionProbe inherits Qore::AbstractPollOperation {
     public {
@@ -303,6 +313,8 @@ public class DecisionProbe inherits Qore::AbstractPollOperation {
         #! a manager of trusted code, with a proof, and this code, for which a thread acts
         HttpClientIo::HttpClientConnectionManager own;
         HttpClientIo::HttpClientOwnerIdentity own_id;
+        #! an identity of restricted code, without a decision
+        HttpClientIo::HttpClientOwnerIdentity undecided;
         #! the identity of a request in which restricted code had a part
         HttpClientIo::HttpClientOwnerIdentity part;
         #! code of a sandbox that stores a cookie with the manager, which it does not own
@@ -311,12 +323,14 @@ public class DecisionProbe inherits Qore::AbstractPollOperation {
 
     constructor(HttpClientIo::HttpClientConnectionManager mgr, HttpClientIo::HttpClientOwnerIdentity id, string url,
             HttpClientIo::HttpClientConnectionManager own, HttpClientIo::HttpClientOwnerIdentity own_id,
-            HttpClientIo::HttpClientOwnerIdentity part, code borrower) {
+            HttpClientIo::HttpClientOwnerIdentity undecided, HttpClientIo::HttpClientOwnerIdentity part,
+            code borrower) {
         self.mgr = mgr;
         self.id = id;
         self.url = url;
         self.own = own;
         self.own_id = own_id;
+        self.undecided = undecided;
         self.part = part;
         self.borrower = borrower;
     }
@@ -349,6 +363,13 @@ public class DecisionProbe inherits Qore::AbstractPollOperation {
                     rv."code that has a caller" = ex.err + ": " + ex.desc;
                 }
                 rv."after both" = store();
+                # the inner scope has the last reference to its manager, whose release raises an exception
+                try {
+                    HttpClientIo::HttpClientRequestScope raising(new RaisingManager(), own_id);
+                } catch (hash<ExceptionInfo> ex) {
+                    rv."the release of the inner scope" = ex.err;
+                }
+                rv."after the release" = store();
             }
             rv."after the scope" = store();
             {
@@ -357,8 +378,8 @@ public class DecisionProbe inherits Qore::AbstractPollOperation {
                 hash<UrlInfo> info = parse_url(url);
                 string key = HttpClientIo::HttpClientCreatorProof::getOriginKey(False, info.host, info.port);
                 rv."the manager gives the origin" = own.getUnboundOrigin(url) === key;
-                own_id.decideOrigin(own, url);
-                rv."decided without a caller" = own_id.isDecidedOrigin(own, key);
+                undecided.decideOrigin(own, url);
+                rv."decided without a caller" = undecided.isDecidedOrigin(own, key);
             }
         } catch (hash<ExceptionInfo> ex) {
             rv.error = ex.err + ": " + ex.desc;

@@ -313,7 +313,8 @@ public final class HttpClientOwnerIdentity {
         manager keeps the cookies of an answer of that origin; it allows no connection and sends nothing.
 
         No decision is made if the calling code is bound to another target (see @ref sandbox_lent_connections), is not
-        known, or is not the only code that takes part in the request.
+        known, or is not the only code that takes part in the request, nor for code that is not restricted (see
+        @ref isRestricted()), which needs none.
 
         @param mgr the connection manager of the request
         @param url the URL of the request; only the origin is used
@@ -321,6 +322,10 @@ public final class HttpClientOwnerIdentity {
         @since %HttpClientIo 1.56
     */
     decideOrigin(HttpClientConnectionManager mgr, string url) {
+        # nothing is changed then: the identity can be that of several requests, which other threads continue
+        if (!restricted) {
+            return;
+        }
         remove decided_origin;
         remove decided_manager;
         if (!exists program_id || http_client_request_limit || !exists SandboxManager::getCallerProgramId()) {
@@ -544,9 +549,13 @@ public final class HttpClientRequestScope {
     destructor() {
         # another thread has a scope of its own, or none
         if (exists tid && tid == gettid()) {
+            # the scope can have the last reference to its starter or manager, whose release can raise an exception:
+            # they are kept until all values of the enclosing scope are set again
+            *HttpClientOwnerIdentity starter_pin = http_client_request_starter;
+            *HttpClientConnectionManager mgr_pin = http_client_request_manager;
+            http_client_request_starter = previous_starter;
             http_client_request_program_id = previous;
             http_client_request_manager = previous_mgr;
-            http_client_request_starter = previous_starter;
         }
     }
 

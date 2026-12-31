@@ -23,16 +23,6 @@
 
 %exec-class AsyncRequestOriginDecisionTest
 
-#! Gives an origin also in a limited step, where the manager of the module gives none
-class GivingManager inherits HttpClientConnectionManager {
-    constructor() : HttpClientConnectionManager(<HttpClientConnectionManagerOptions>{}) {
-    }
-
-    *string getUnboundOrigin(string url) {
-        return url;
-    }
-}
-
 #! Records the requests, sets a cookie, and redirects the paths that are set
 class DecisionHandler inherits AbstractHttpRequestHandler {
     public {
@@ -99,6 +89,18 @@ string sub result(code c) {
 HttpClientConnectionManager sub create(string url) {
     return RestClientIo::buildConnectionManager({\"url\": url}, HttpClientCreatorProof::get(url));
 }
+HttpClientConnectionManager sub create_h2(string url) {
+    return RestClientIo::buildConnectionManager({\"url\": url, \"protocol\": \"h2\"}, HttpClientCreatorProof::get(url));
+}
+string sub post_protocol(HttpClientConnectionManager m, string url) {
+    string protocol;
+    string rv = result(auto sub () {
+        hash<auto> resp = m.requestAsync(url, \"POST\", \"/x\", {\"Content-Type\": \"text/plain\"}, \"x\").get(30s);
+        protocol = resp.protocol;
+        return resp;
+    });
+    return protocol + \" \" + rv;
+}
 string sub get(HttpClientConnectionManager m, string url) {
     return result(auto sub () { return m.request(url, \"GET\", \"/get\"); });
 }
@@ -164,6 +166,9 @@ HttpClientOwnerIdentity sub decide(HttpClientConnectionManager m, string url) {
     id.decideOrigin(m, url);
     return id;
 }
+HttpClientOwnerIdentity sub identity() {
+    return new HttpClientOwnerIdentity();
+}
 sub go(code c) {
     c();
 }
@@ -207,6 +212,7 @@ string sub changed(HttpClientConnectionManager m, string url, string origin) {
     constructor() : Test("AsyncRequestOriginDecision", "1.0", \ARGV) {
         foreach string mode in (keys Modes) {
             addTestCase("the owner gets the answer, " + mode, \ownerTest(), mode);
+            addTestCase("a request with HTTP/2, " + mode, \http2Test(), mode);
             addTestCase("the cookies of the answer, " + mode, \cookieTest(), mode);
             addTestCase("an event stream, " + mode, \eventsTest(), mode);
             addTestCase("a redirect, " + mode, \redirectTest(), mode);
@@ -228,6 +234,13 @@ string sub changed(HttpClientConnectionManager m, string url, string origin) {
                 + s.addListener(<HttpListenerOptionInfo>{"node": "127.0.0.1", "service": 0}).port;
             s.waitForAsyncIo();
         }
+        # the other server also takes HTTP/2 without TLS, on a port of its own
+        urls.other_h2 = "http://127.0.0.1:" + servers.other.addListener(<HttpListenerOptionInfo>{
+            "node": "127.0.0.1",
+            "service": 0,
+            "http_version": "h2c",
+        }).port;
+        servers.other.waitForAsyncIo();
         handlers.other.redirects = {"/leave": urls.third + "/x", "/back": urls.own + "/back"};
         handlers.own.redirects = {"/back": urls.other + "/x"};
     }
@@ -237,7 +250,7 @@ string sub changed(HttpClientConnectionManager m, string url, string origin) {
         delete servers;
     }
 
-    #! Returns a Program with a sandbox that allows connections to the three servers
+    #! Returns a Program with a sandbox that allows connections to the servers
     private Program getProgram(string mode, string code = Code) {
         Program p(PO_NEW_STYLE | PO_NO_CHILD_PO_RESTRICTIONS);
         SandboxManager sm();
@@ -274,6 +287,19 @@ string sub changed(HttpClientConnectionManager m, string url, string origin) {
         assertEq(("POST /x c=1",), handlers.other.take(), "a limited body: the server");
         assertEq("200 200", p.callFunction("post_rest", urls.own, urls.other), "restPostAsync()");
         assertEq(("GET /get", "POST /x c=1"), handlers.other.take(), "restPostAsync(): the server");
+    }
+
+    private http2Test(string mode) {
+        Program p = getProgram(mode);
+        takeAll();
+        HttpClientConnectionManager m = p.callFunction("create_h2", urls.own);
+        on_exit m.closeAll();
+        assertEq("200", p.callFunction("get", m, urls.other_h2), "premise: a synchronous request");
+        takeAll();
+        assertEq("h2 200", p.callFunction("post_protocol", m, urls.other_h2), "requestAsync()");
+        assertEq(("POST /x c=1",), handlers.other.take(), "requestAsync(): the server");
+        assertEq("200", p.callFunction("get", m, urls.other_h2));
+        assertEq(("GET /get c=1",), handlers.other.take(), "the manager is usable after the answer");
     }
 
     private cookieTest(string mode) {
@@ -362,12 +388,20 @@ string sub changed(HttpClientConnectionManager m, string url, string origin) {
         on_exit m2.closeAll();
         hash<UrlInfo> u = parse_url(urls.other);
         string key = HttpClientCreatorProof::getOriginKey(False, u.host, u.port);
+        # a decision is made only for restricted code
+        Program p = getProgram("ir");
         code get = HttpClientOwnerIdentity sub (string url) {
-            HttpClientOwnerIdentity id();
+            HttpClientOwnerIdentity id = p.callFunction("identity");
             id.decideOrigin(m, url);
             return id;
         };
-        assertFalse(new HttpClientOwnerIdentity().isDecidedOrigin(m, key), "no decision");
+        HttpClientOwnerIdentity none = p.callFunction("identity");
+        assertTrue(none.isRestricted(), "premise: the identity of restricted code");
+        assertFalse(none.isDecidedOrigin(m, key), "no decision");
+        HttpClientOwnerIdentity trusted();
+        assertFalse(trusted.isRestricted(), "premise: the identity of code that is not restricted");
+        trusted.decideOrigin(m, urls.other);
+        assertFalse(trusted.isDecidedOrigin(m, key), "code that is not restricted needs no decision");
         assertTrue(get(urls.other).isDecidedOrigin(m, key), "the origin");
         assertTrue(get(urls.other + "/path?x=1").isDecidedOrigin(m, key), "the path does not count");
         assertFalse(get(urls.other).isDecidedOrigin(m2, key), "another manager");
@@ -381,21 +415,30 @@ string sub changed(HttpClientConnectionManager m, string url, string origin) {
         assertFalse(get("ftp://127.0.0.1").isDecidedOrigin(m, key), "a URL that is refused");
         # a request in which restricted code had a part has no Program that could decide, although this code is not
         # bound itself; in the limited step of such a request, no other starter decides either
-        HttpClientOwnerIdentity part = getPart(getProgram("ir"));
+        HttpClientOwnerIdentity part = getPart(p);
         part.decideOrigin(m, urls.other);
         assertFalse(part.isDecidedOrigin(m, key), "a request in which restricted code had a part");
-        HttpClientOwnerIdentity limited();
+        HttpClientOwnerIdentity limited = p.callFunction("identity");
         HttpClientOwnerIdentity::callLimited(part, sub () { limited.decideOrigin(m, urls.other); });
         assertFalse(limited.isDecidedOrigin(m, key), "a limited step");
         limited.decideOrigin(m, urls.other);
         assertTrue(limited.isDecidedOrigin(m, key), "after the limited step");
-        # not only as the manager gives no origin in a limited step
-        GivingManager giving();
-        on_exit giving.closeAll();
-        HttpClientOwnerIdentity::callLimited(part, sub () { limited.decideOrigin(giving, urls.other); });
-        assertFalse(limited.isDecidedOrigin(giving, urls.other), "a limited step, with an origin");
-        limited.decideOrigin(giving, urls.other);
-        assertTrue(limited.isDecidedOrigin(giving, urls.other), "after the limited step, with an origin");
+        # the manager gives exactly the origin of the URL, and none in a limited step
+        assertEq(key, m.getUnboundOrigin(urls.other + "/path?x=1"), "the origin that the manager gives");
+        assertNothing(HttpClientOwnerIdentity::callLimited(part, *string sub () {
+            return m.getUnboundOrigin(urls.other);
+        }), "no origin in a limited step");
+        # a subclass cannot give another one
+        assertThrows("PARSE-EXCEPTION", "final", sub () {
+            Program sp(PO_NEW_STYLE);
+            sp.parse("%requires HttpClientIo
+class GivingManager inherits HttpClientConnectionManager {
+    *string getUnboundOrigin(string url) {
+        return url;
+    }
+}
+", "override");
+        });
         # a manager without a proof binds nobody
         HttpClientConnectionManager m3(<HttpClientConnectionManagerOptions>{});
         on_exit m3.closeAll();
@@ -421,7 +464,8 @@ string sub changed(HttpClientConnectionManager m, string url, string origin) {
         # the closure does not keep its Program, which must exist until the results are there
         Program borrower = getProgram("ir");
         OwnedManagerLibrary::DecisionProbe op(m, p.callFunction("decide", m, urls.other), urls.other, own,
-            new HttpClientOwnerIdentity(), getPart(p), borrower.callFunction("store_with", m));
+            new HttpClientOwnerIdentity(), p.callFunction("identity"), getPart(p),
+            borrower.callFunction("store_with", m));
         # the sandbox of the owner governs what the I/O thread does
         p.callFunction("go", sub () { op.submit(); });
         hash<auto> results = op.results.get(30s);
@@ -433,6 +477,8 @@ string sub changed(HttpClientConnectionManager m, string url, string origin) {
             "a limited step": "PERMISSION-DENIED",
             "code that has a caller": "PERMISSION-DENIED",
             "after both": "stored",
+            "the release of the inner scope": "RELEASE-ERROR",
+            "after the release": "stored",
             "after the scope": "PERMISSION-DENIED",
             "the manager gives the origin": True,
             "decided without a caller": False,
