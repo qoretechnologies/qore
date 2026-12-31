@@ -177,7 +177,7 @@ QoreValue f_request_now(const QoreListNode* args, RuntimeConfig& rc, ExceptionSi
     return QoreValue();
 }
 
-//! the threads that use locks of the C library while the process is copied
+//! the threads that use locks of the C library or of libqore while the process is copied
 /** Never destroyed: a child created with fork() has a copy of the objects, but not the threads
 */
 struct LockUsers {
@@ -249,6 +249,34 @@ QoreValue f_use_exit_lock(const QoreListNode* args, RuntimeConfig& rc, Exception
 #endif
 }
 
+//! a process-end callback that does nothing
+void forkexit_end_callback(qore_process_end_e reason, void* arg) {
+}
+
+//! use_end_callbacks(int threads): starts threads that register and deregister process-end callbacks again and again
+/** Every process takes the lock of the callbacks when it ends, also a child created with fork()
+*/
+QoreValue f_use_end_callbacks(const QoreListNode* args, RuntimeConfig& rc, ExceptionSink* xsink) {
+    int64 n = get_param_value(args, 0).getAsBigInt();
+    try {
+        for (int64 i = 0; i < n; ++i) {
+            lock_users.start([](auto running) {
+                running();
+                while (!lock_users.stop) {
+                    int64_t id = qore_register_process_end_callback(forkexit_end_callback, nullptr);
+                    if (id > 0) {
+                        qore_deregister_process_end_callback(id);
+                    }
+                }
+            });
+        }
+    } catch (const std::system_error& e) {
+        lock_users.end();
+        return xsink->raiseException("FORKEXIT-ERROR", "cannot start a thread: %s", e.what());
+    }
+    return QoreValue();
+}
+
 //! hold_stream(): starts a thread that holds the lock of the standard output stream until end_lock_users() is called
 QoreValue f_hold_stream(const QoreListNode* args, RuntimeConfig& rc, ExceptionSink* xsink) {
     try {
@@ -298,7 +326,7 @@ QoreValue f_report(const QoreListNode* args, RuntimeConfig& rc, ExceptionSink* x
     return QoreValue();
 }
 
-//! end_lock_users(): ends the threads that use_exit_lock() and hold_stream() started
+//! end_lock_users(): ends the threads that use_exit_lock(), use_end_callbacks() and hold_stream() started
 QoreValue f_end_lock_users(const QoreListNode* args, RuntimeConfig& rc, ExceptionSink* xsink) {
     lock_users.end();
     return QoreValue();
@@ -319,6 +347,8 @@ static void forkexit_module_init(QoreModuleInitContext& ctx, ExceptionSink& xsin
     module_ns->addBuiltinVariant("exits_quickly", f_exits_quickly, QCF_NO_FLAGS, QDOM_PROCESS, boolTypeInfo);
     module_ns->addBuiltinVariant("use_exit_lock", f_use_exit_lock, QCF_NO_FLAGS, QDOM_PROCESS, boolTypeInfo, 1,
         bigIntTypeInfo, QORE_PARAM_NO_ARG, "threads");
+    module_ns->addBuiltinVariant("use_end_callbacks", f_use_end_callbacks, QCF_NO_FLAGS, QDOM_PROCESS,
+        nothingTypeInfo, 1, bigIntTypeInfo, QORE_PARAM_NO_ARG, "threads");
     module_ns->addBuiltinVariant("hold_stream", f_hold_stream, QCF_NO_FLAGS, QDOM_PROCESS, nothingTypeInfo);
     module_ns->addBuiltinVariant("put_text", f_put_text, QCF_NO_FLAGS, QDOM_PROCESS, nothingTypeInfo, 1,
         bigIntTypeInfo, QORE_PARAM_NO_ARG, "size");

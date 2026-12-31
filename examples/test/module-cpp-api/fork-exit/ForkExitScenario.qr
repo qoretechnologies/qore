@@ -20,7 +20,8 @@
 
 const HangGuard = 1m;
 
-# the children that end while other threads of the parent use the lock of the atexit() handlers
+# the children that end while other threads of the parent use the lock of the atexit() handlers or of the process-end
+# callbacks
 const LockChildren = 40;
 
 string test_case = shift ARGV;
@@ -70,13 +71,16 @@ string sub read_markers(ReadOnlyFile r, int pid) {
     return markers.join(",");
 }
 
-if (test_case == "exit-lock" || test_case == "end-lock" || test_case == "held-stream") {
-    # the children exit while other threads of the parent use a lock of the C library, which a child can inherit locked
+if (test_case == "exit-lock" || test_case == "end-lock" || test_case == "callback-lock" || test_case == "held-stream") {
+    # the children exit while other threads of the parent use a lock of the C library, or the lock of the process-end
+    # callbacks of modules, which a child can inherit locked
     ForkExitA::arm(-1, False);
     ForkExitB::arm(-1, False);
     bool used = True;
     flush();
-    if (test_case != "held-stream") {
+    if (test_case == "callback-lock") {
+        ForkExitA::use_end_callbacks(4);
+    } else if (test_case != "held-stream") {
         used = ForkExitA::use_exit_lock(4);
     } else {
         ForkExitA::hold_stream();
@@ -90,7 +94,8 @@ if (test_case == "exit-lock" || test_case == "end-lock" || test_case == "held-st
         int cpid = fork();
         if (!cpid) {
             # exit() closes no file, so that the write end of the pipe is closed at the end of the process
-            if (test_case != "end-lock") {
+            # (callback-lock: the children end in both ways in turn)
+            if (test_case != "end-lock" && !(test_case == "callback-lock" && i % 2)) {
                 exit(7);
             }
             # the end of the main program closes the files of the script; the module keeps the write end until the end
