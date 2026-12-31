@@ -966,9 +966,8 @@ public class DataProviderGraphQLSchema {
         \c DateTime custom scalar (ISO-8601 on the wire, rendered as native DPQL date literals).
     */
     private *string scalarFilterKind(AbstractDataProviderType t) {
-        # real lists (element type present) and object types are not typed-filterable; "soft"
-        # scalars report isList() but have no element type and ARE filterable
-        if ((t.isList() && exists t.getElementType()) || t.getFields()) {
+        # real lists and object types are not typed-filterable
+        if (DataProviderGraphQLSchema::getListElementType(t) || t.getFields()) {
             return NOTHING;
         }
         switch (t.getBaseTypeCode()) {
@@ -1116,8 +1115,8 @@ public class DataProviderGraphQLSchema {
             return v;
         }
         # a real list type has an element type; recurse into each element
-        *AbstractDataProviderType et = t.getElementType();
-        if (t.isList() && exists et && v.typeCode() == NT_LIST) {
+        *AbstractDataProviderType et = DataProviderGraphQLSchema::getListElementType(t);
+        if (et && v.typeCode() == NT_LIST) {
             return map DataProviderGraphQLSchema::convertInputValue(et, $1), v;
         }
         *hash<string, AbstractDataField> fields = t.getFields();
@@ -1160,6 +1159,16 @@ public class DataProviderGraphQLSchema {
         }
     }
 
+    #! returns the element type of a real list type, or @ref NOTHING for any other type
+    /** Other types also report isList(): "soft" scalar types accept a list, and an optional object can be compared with
+        an optional list; the base type tells what the values are
+    */
+    private static *AbstractDataProviderType getListElementType(AbstractDataProviderType t) {
+        if (t.getBaseTypeCode() == NT_LIST) {
+            return t.getElementType();
+        }
+    }
+
     #! maps a data provider field to a GraphQL type string
     /** @param field the data provider field
         @param name_hint the suggested name for a generated GraphQL type
@@ -1196,8 +1205,8 @@ public class DataProviderGraphQLSchema {
             list<AbstractDataProviderType> next_level = ();
             foreach AbstractDataProviderType t in (level) {
                 # as in mapType(): a list's element type and an object's fields are one level deeper
-                *AbstractDataProviderType et = t.getElementType();
-                if (t.isList() && exists et) {
+                *AbstractDataProviderType et = DataProviderGraphQLSchema::getListElementType(t);
+                if (et) {
                     push next_level, et;
                     continue;
                 }
@@ -1230,10 +1239,9 @@ public class DataProviderGraphQLSchema {
             registerScalar("JSON");
             return "JSON";
         }
-        # a real list type has a single element type; "soft" scalar types also report isList()
-        # (they accept list input) but have no element type, so check for the element type
-        *AbstractDataProviderType et = t.getElementType();
-        if (t.isList() && exists et) {
+        # a real list type has a single element type
+        *AbstractDataProviderType et = DataProviderGraphQLSchema::getListElementType(t);
+        if (et) {
             return sprintf("[%s!]", mapType(et, name_hint + "Item", depth + 1));
         }
         *hash<string, AbstractDataField> fields = t.getFields();
@@ -1301,8 +1309,8 @@ public class DataProviderGraphQLSchema {
             registerScalar("JSON");
             return "JSON";
         }
-        *AbstractDataProviderType et = t.getElementType();
-        if (t.isList() && exists et) {
+        *AbstractDataProviderType et = DataProviderGraphQLSchema::getListElementType(t);
+        if (et) {
             return sprintf("[%s!]", mapInputType(et, name_hint + "Item", depth + 1));
         }
         *hash<string, AbstractDataField> fields = t.getFields();
