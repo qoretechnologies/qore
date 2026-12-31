@@ -28,7 +28,7 @@
 # don't use "$" for vars, members, and methods, assume local variable scope
 %modern
 
-%requires(reexport) DataProvider >= 3.78
+%requires(reexport) DataProvider >= 3.79
 %requires(reexport) RestSchemaDataProvider >= 2.15
 %requires(reexport) OpenApi3 >= 1.25
 %requires(reexport) RestClient >= 2.32
@@ -42,7 +42,7 @@
 module RestSchemaActions {
     # the module registers process-wide functionality (data provider factories, types, apps or callbacks)
     domains = "PROCESS_CONTROL";
-    version = "1.19";
+    version = "1.20";
     desc = "user module for registering data provider app actions from REST schemas";
     author = "Qore Technologies <info@qoretechnologies.com>";
     url = "https://qore.org";
@@ -504,6 +504,15 @@ module RestSchemaActions {
 */
 
 /** @page restschemaactionsrelnotes Release Notes
+
+    @section restschemaactionsv1_20 RestSchemaActions v1.20
+    - behaviour change: a comparison with a missing value is unknown in a search of a record table, as in SQL and as in
+      its updates and deletes, so that such a record fits neither the comparison nor its negation; a field that a
+      record does not have is a missing value and no error (see @ref restschemarecordfilter_types and
+      @ref dpql_missing_values)
+    - behaviour change: an update or a delete with \c concat, \c greatest, \c least or \c format in its condition
+      takes the records that a search with the same condition finds, also if an argument of the function is missing
+      (see @ref restschemarecordfilter_write)
 
     @section restschemaactionsv1_19 RestSchemaActions v1.19
     - preserve full numeric precision in enumeration and const checks

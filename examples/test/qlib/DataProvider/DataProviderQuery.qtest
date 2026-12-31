@@ -65,6 +65,19 @@ class DefaultCapabilitiesProvider inherits AbstractDataProvider {
     }
 }
 
+#! Provider whose searchRecords() evaluates an expression for each record, as a provider without a database does
+class LocalSearchProvider inherits DefaultCapabilitiesProvider {
+    constructor(list<hash<auto>> data) : DefaultCapabilitiesProvider(data) {
+    }
+
+    private hash<DataProviderInfo> getStaticInfoImpl() {
+        return DefaultCapabilitiesProvider::getStaticInfoImpl() + {
+            "supports_search_expressions": True,
+            "expressions": DataProviderGenericExpressions,
+        };
+    }
+}
+
 #! In-memory test provider declaring configurable query capabilities and tracking source reads/pushdown
 class InMemoryQueryProvider inherits AbstractDataProvider {
     public {
@@ -351,6 +364,42 @@ public class DataProviderQueryTest inherits QUnit::Test {
             "where_cond": <DataProviderExpression>{"exp": DP_SEARCH_OP_EQ, "args": (<DataProviderFieldReference>{"field": "s"}, 1)},
         }, opts));
         assertEq((), r_type);
+        # ... and so is every other comparison of text with a number, on both sides, and its negation
+        hash<DataProviderFieldReference> text = <DataProviderFieldReference>{"field": "s"};
+        hash<DataProviderFieldReference> num = <DataProviderFieldReference>{"field": "a"};
+        foreach string op in (DP_SEARCH_OP_EQ, DP_SEARCH_OP_NE, DP_SEARCH_OP_LT, DP_SEARCH_OP_LE, DP_SEARCH_OP_GT,
+                DP_SEARCH_OP_GE, DP_SEARCH_OP_IN, DP_SEARCH_OP_BETWEEN) {
+            list<list<auto>> all_args;
+            switch (op) {
+                case DP_SEARCH_OP_IN:
+                    all_args = ((text, (1, 2)), (num, ("1", "2")));
+                    break;
+                case DP_SEARCH_OP_BETWEEN:
+                    all_args = ((text, 0, 5), (num, "0", "5"));
+                    break;
+                default:
+                    all_args = ((text, 1), (1, text), (num, "1"), ("1", num), (text, 1.0), (text, 1n), (num, text));
+            }
+            foreach list<auto> args in (all_args) {
+                hash<DataProviderExpression> cmp = <DataProviderExpression>{"exp": op, "args": args};
+                assertEq((), collect(prov.searchQuery(<DataProviderQuery>{"where_cond": cmp}, opts)),
+                    sprintf("%y", cmp));
+                hash<DataProviderExpression> neg = <DataProviderExpression>{"exp": DP_SEARCH_OP_NOT, "args": (cmp,)};
+                assertEq((), collect(prov.searchQuery(<DataProviderQuery>{"where_cond": neg}, opts)),
+                    sprintf("%y", neg));
+            }
+        }
+        # text with text finds the record, and so does searchRecords() with the number
+        assertEq((3,), (map $1.id, collect(prov.searchQuery(<DataProviderQuery>{
+            "where_cond": <DataProviderExpression>{"exp": DP_SEARCH_OP_EQ, "args": (text, "1")},
+        }, opts))));
+        LocalSearchProvider search_prov(rows);
+        foreach auto value in (1, "1") {
+            assertEq((3,), (map $1.id, collect(search_prov.searchRecords(<DataProviderExpression>{
+                "exp": DP_SEARCH_OP_EQ,
+                "args": (text, value),
+            }))), sprintf("%y", value));
+        }
 
         # 10. Exact code-point string comparison: "abc" != "ABC"
         list<hash<auto>> r_text = collect(prov.searchQuery(<DataProviderQuery>{

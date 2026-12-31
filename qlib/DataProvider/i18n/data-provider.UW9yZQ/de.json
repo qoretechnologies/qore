@@ -2036,8 +2036,8 @@
           "message": "Gibt True zurück, wenn der String einen der angegebenen Unterstrings enthält"
         },
         "app.UW9yZQ.expression.Y29udGFpbnMtYW55.desc": {
-          "source": "Returns `True` if the given string contains any of the given strings",
-          "message": "Gibt `True` zurück, wenn der angegebene String einen der angegebenen Strings enthält"
+          "source": "Returns `True` if the given string contains any of the given strings.  In a condition, a last argument that is written without a value (`null`) leaves the option unset; if a field or another expression in this place has no value, the result is unknown",
+          "message": "Gibt `True` zurück, wenn der angegebene String einen der angegebenen Strings enthält. In einer Bedingung lässt ein letztes Argument, das ohne Wert geschrieben ist (`null`), die Option ungesetzt; hat ein Feld oder ein anderer Ausdruck an dieser Stelle keinen Wert, ist das Ergebnis unbekannt"
         },
         "app.UW9yZQ.expression.Y29udGFpbnMtYW55.arg.0.display_name": {
           "source": "String value",
@@ -4040,8 +4040,8 @@
           "message": "Formatiert Werte mit einer Formatzeichenfolge, die im Ausdruck geschrieben ist"
         },
         "app.UW9yZQ.expression.Zm9ybWF0.desc": {
-          "source": "Formats values with a format string and the rules of Qore's `sprintf()`, including `%y` for any value: the result is the same as that of `sprintf()`.  The format string must be written in the expression as a string literal, such as `format(\"%s: %y\", @id, @data)`; a format string taken from a field, a template reference or another expression is an error when the expression is validated.  The number of values given must be the number of values that the format string takes (`%%` is a percent sign and takes none); a field width or precision can be at most 1024",
-          "message": "Formatiert Werte mit einem Formatstring und den Regeln von Qores `sprintf()`, einschließlich `%y` für jeden Wert: Das Ergebnis ist das gleiche wie bei `sprintf()`. Die Formatzeichenfolge muss in den Ausdruck als Zeichenfolgenliteral geschrieben werden, z. B. `format(\"%s: %y\", @id, @data)`; eine Formatzeichenfolge aus einem Feld, einer Vorlagenreferenz oder einem anderen Ausdruck ist ein Fehler, wenn der Ausdruck validiert wird. Die Anzahl der angegebenen Werte muss die Anzahl der Werte sein, die der Formatstring annimmt (`%%` ist ein Prozentzeichen und nimmt keine); eine Feldbreite oder -genauigkeit kann höchstens 1024 sein"
+          "source": "Formats values with a format string and the rules of Qore's `sprintf()`, including `%y` for any value: the result is the same as that of `sprintf()`.  The format string must be written in the expression as a string literal, such as `format(\"%s: %y\", @id, @data)`; a format string taken from a field, a template reference or another expression is an error when the expression is validated.  The number of values given must be the number of values that the format string takes (`%%` is a percent sign and takes none); a field width or precision can be at most 1024.  A value that is missing is formatted as such, also in a condition",
+          "message": "Formatiert Werte mit einem Formatstring und den Regeln von Qores `sprintf()`, einschließlich `%y` für jeden Wert: Das Ergebnis ist das gleiche wie bei `sprintf()`. Die Formatzeichenfolge muss in den Ausdruck als Zeichenfolgenliteral geschrieben werden, z. B. `format(\"%s: %y\", @id, @data)`; eine Formatzeichenfolge aus einem Feld, einer Vorlagenreferenz oder einem anderen Ausdruck ist ein Fehler, wenn der Ausdruck validiert wird. Die Anzahl der angegebenen Werte muss die Anzahl der Werte sein, die der Formatstring annimmt (`%%` ist ein Prozentzeichen und nimmt keine); eine Feldbreite oder -genauigkeit kann höchstens 1024 sein. Ein fehlender Wert wird als fehlend formatiert, auch in einer Bedingung"
         },
         "app.UW9yZQ.expression.Zm9ybWF0.arg.0.display_name": {
           "source": "Format",

@@ -2036,8 +2036,8 @@
           "message": "문자열이 주어진 부분 문자열 중 하나라도 포함하면 True를 반환합니다."
         },
         "app.UW9yZQ.expression.Y29udGFpbnMtYW55.desc": {
-          "source": "Returns `True` if the given string contains any of the given strings",
-          "message": "주어진 문자열이 주어진 문자열 중 하나라도 포함하면 `True`를 반환합니다."
+          "source": "Returns `True` if the given string contains any of the given strings.  In a condition, a last argument that is written without a value (`null`) leaves the option unset; if a field or another expression in this place has no value, the result is unknown",
+          "message": "주어진 문자열이 주어진 문자열 중 하나라도 포함하면 `True`를 반환합니다. 조건에서 마지막 인수를 값 없이(`null`) 쓰면 옵션이 설정되지 않습니다. 이 위치의 필드나 다른 표현식에 값이 없으면 결과는 알 수 없음입니다"
         },
         "app.UW9yZQ.expression.Y29udGFpbnMtYW55.arg.0.display_name": {
           "source": "String value",
@@ -4040,8 +4040,8 @@
           "message": "식에 기록된 형식 문자열로 값을 포맷합니다."
         },
         "app.UW9yZQ.expression.Zm9ybWF0.desc": {
-          "source": "Formats values with a format string and the rules of Qore's `sprintf()`, including `%y` for any value: the result is the same as that of `sprintf()`.  The format string must be written in the expression as a string literal, such as `format(\"%s: %y\", @id, @data)`; a format string taken from a field, a template reference or another expression is an error when the expression is validated.  The number of values given must be the number of values that the format string takes (`%%` is a percent sign and takes none); a field width or precision can be at most 1024",
-          "message": "형식 문자열과 Qore의 `sprintf()` 규칙으로 값을 포맷합니다. 모든 값에 대해 `%y`를 포함합니다. 결과는 `sprintf()`와 동일합니다. 포맷 문자열은 반드시 `format(\"%s: %y\", @id, @data)`과 같은 문자열 리터럴로 표현식에 기록되어야 한다. 필드, 템플릿 참조 또는 다른 표현식에서 가져온 포맷 문자열은 표현식이 검증될 때 오류가 된다. 주어진 값의 수는 포맷 문자열이 가져가는 값의 수여야 한다 (`%%`은 백분율 기호이고 아무것도 가지지 않는다); 필드 너비 또는 정밀도는 최대 1024일 수 있다"
+          "source": "Formats values with a format string and the rules of Qore's `sprintf()`, including `%y` for any value: the result is the same as that of `sprintf()`.  The format string must be written in the expression as a string literal, such as `format(\"%s: %y\", @id, @data)`; a format string taken from a field, a template reference or another expression is an error when the expression is validated.  The number of values given must be the number of values that the format string takes (`%%` is a percent sign and takes none); a field width or precision can be at most 1024.  A value that is missing is formatted as such, also in a condition",
+          "message": "형식 문자열과 Qore의 `sprintf()` 규칙으로 값을 포맷합니다. 모든 값에 대해 `%y`를 포함합니다. 결과는 `sprintf()`와 동일합니다. 포맷 문자열은 반드시 `format(\"%s: %y\", @id, @data)`과 같은 문자열 리터럴로 표현식에 기록되어야 한다. 필드, 템플릿 참조 또는 다른 표현식에서 가져온 포맷 문자열은 표현식이 검증될 때 오류가 된다. 주어진 값의 수는 포맷 문자열이 가져가는 값의 수여야 한다 (`%%`은 백분율 기호이고 아무것도 가지지 않는다); 필드 너비 또는 정밀도는 최대 1024일 수 있다. 값이 없는 경우에는 조건에서도 값이 없는 것으로 포맷됩니다"
         },
         "app.UW9yZQ.expression.Zm9ybWF0.arg.0.display_name": {
           "source": "Format",

@@ -103,6 +103,11 @@ public class DataFrameDataProvider inherits DataProvider::AbstractDataProvider {
         return ProviderInfo;
     }
 
+    #! The conditions of searches are evaluated here, with the generic expressions
+    private bool evaluatesSearchConditions() {
+        return True;
+    }
+
     #! Returns the record type based on DataFrame column schema
     private *hash<string, AbstractDataField> getRecordTypeImpl(*hash<auto> search_options) {
         hash<string, AbstractDataField> fields;

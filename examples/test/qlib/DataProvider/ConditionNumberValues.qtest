@@ -502,7 +502,14 @@ public class ConditionNumberValuesTest inherits QUnit::Test {
                         || (a.typeCode() == NT_NUMBER && b.typeCode() == NT_FLOAT)) {
                         continue;
                     }
-                    assertEq(result(op.value, (a, b)), result(c, ({"op": op.key, "arg": b}, a, "f", {})),
+                    # a float and text with a number are compared as floats
+                    list<auto> args = (a, b);
+                    if (a.typeCode() == NT_FLOAT && (b === "0" || b === "1")) {
+                        args = (a, float(b));
+                    } else if (b.typeCode() == NT_FLOAT && (a === "0" || a === "1")) {
+                        args = (float(a), b);
+                    }
+                    assertEq(result(op.value, args), result(c, ({"op": op.key, "arg": b}, a, "f", {})),
                         sprintf("%y %s %y", a, op.key, b));
                 }
             }

@@ -56,8 +56,11 @@ public class SmartSheetRecordIterator inherits DataProvider::AbstractDataProvide
         #! Search options
         *hash<auto> search_options;
 
-        #! The prepared condition of an update or a delete
+        #! The prepared condition of an update or a delete, or of a search with a template reference
         *DataProviderCondition condition;
+
+        #! The condition of any other search, without the values that are hashes
+        *DataProviderSearchCondition search_condition;
     }
 
     #! Creates the iterator
@@ -66,8 +69,8 @@ public class SmartSheetRecordIterator inherits DataProvider::AbstractDataProvide
         @param record_info the record info with column mappings
         @param where_cond optional client-side filter conditions
         @param search_options optional search options (rowId, columns, limit)
-        @param condition the prepared condition of an update or a delete, which is then used in place of
-        \a where_cond
+        @param condition the prepared condition of an update or a delete, or of a search with a template reference,
+        which is then used in place of \a where_cond
     */
     constructor(RestClientIo::RestClientIo rest, string sheet_id,
             hash<SmartSheetRecordInfo> record_info, *hash<auto> where_cond,
@@ -80,6 +83,17 @@ public class SmartSheetRecordIterator inherits DataProvider::AbstractDataProvide
         self.where_cond = where_cond;
         self.search_options = search_options;
         self.condition = condition;
+        if (!condition) {
+            hash<auto!> values = {};
+            foreach hash<auto> i in (where_cond.pairIterator()) {
+                if (i.value.typeCode() != NT_HASH) {
+                    values{i.key} = i.value;
+                }
+            }
+            if (values) {
+                search_condition = new DataProviderSearchCondition(values, record_info.record_type);
+            }
+        }
 
         # Fetch rows from the sheet
         list<hash<auto>> records = ();
@@ -195,25 +209,23 @@ public class SmartSheetRecordIterator inherits DataProvider::AbstractDataProvide
     }
 
     #! Checks if a record matches the where conditions using strict comparison for unset/NULL values
-    /** The prepared condition of an update or a delete compares values with their types; a value of the record that
-        cannot be compared raises an error, so that no row is changed
+    /** A prepared condition compares values with their types; a value of the record that cannot be compared raises an
+        error, so that an update or a delete changes no row.  Any other search reads the text of a cell as the type of
+        the column, too, and compares text that cannot be read as it is.  A hash is not an operator here
     */
     private bool matchesWhereCond(hash<auto> record, hash<auto> cond) {
         if (condition) {
             return condition.fits(record);
         }
+        if (search_condition && !search_condition.fits(record)) {
+            return False;
+        }
         foreach hash<auto> kv in (cond.pairIterator()) {
-            auto rv = record{kv.key};
-            auto cv = kv.value;
-            bool rv_unset = !exists rv || rv.typeCode() == NT_NULL;
-            bool cv_unset = !exists cv || cv.typeCode() == NT_NULL;
-            if (rv_unset || cv_unset) {
-                if (rv_unset != cv_unset) {
-                    return False;
-                }
+            if (kv.value.typeCode() != NT_HASH) {
                 continue;
             }
-            if (rv != cv) {
+            auto rv = record{kv.key};
+            if (!exists rv || rv.typeCode() == NT_NULL || rv != kv.value) {
                 return False;
             }
         }

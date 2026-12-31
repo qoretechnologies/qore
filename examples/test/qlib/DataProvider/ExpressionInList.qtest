@@ -11,6 +11,7 @@
 class ExpressionInListTest inherits QUnit::Test {
     constructor() : Test("ExpressionInList", "1.0", \ARGV) {
         addTestCase("in and notIn agree with individual comparisons", \comparisonTest());
+        addTestCase("a float and text", \floatTextTest());
         set_return_value(main());
     }
 
@@ -21,11 +22,12 @@ class ExpressionInListTest inherits QUnit::Test {
     }
 
     comparisonTest() {
-        foreach auto a in ("q", "1e5", "1e-999999999", "1e999999999", "1234567890123456", "0.1",
-                0.1, 0.1n, 1234567890123456.0, 9007199254740992.0, @nan@, @inf@, -@inf@) {
+        foreach auto a in ("q", "", "5", "0.50", "0.30", "1e5", "1e-999999999", "1e999999999", "1234567890123456",
+                "0.1", 0.1, 0.1n, 1234567890123456.0, 9007199254740992.0, @nan@, @inf@, -@inf@) {
             foreach list<auto> values in ((), (3, 5, 6), (0.0, 1.0, 100000.0), (0n, 100000n, 0.1n),
                     (7, 0.5, 1234567890123456n), (0.5, 1234567890123460n, 1234567890123456),
-                    (9007199254740993, 9007199254740993n), (0, 1.0, "1e5"), (1, 2n, a), (@nan@, @inf@)) {
+                    (9007199254740993, 9007199254740993n), (0, 1.0, "1e5"), ("0.10", 5n, 0.5), (5.0, 0.3, "x"),
+                    (1, 2n, a), (@nan@, @inf@)) {
                 bool found = False;
                 foreach auto v in (values) {
                     if (matches(DP_SEARCH_OP_EQ, a, v)) {
@@ -38,5 +40,53 @@ class ExpressionInListTest inherits QUnit::Test {
                 assertEq(!found, matches(DP_OP_NOT_IN, a, values), label);
             }
         }
+    }
+
+    #! Short text with a number is compared with a float as the float that it stands for
+    floatTextTest() {
+        # the float, the text, and if they are equal
+        foreach list<auto> row in (
+            (0.3, "0.3", True), (0.3, "0.30", True), (0.3, " .3 ", False), (0.1 + 0.2, "0.3", False),
+            (5.0, "5", True), (5.0, "5.0", True), (5.0, "+5.", True), (-0.5, "-.5", True), (0.0, "0", True),
+            (0.0, "-0", True), (1.0 / 3, "0.333333333", False), (1.0 / 3, "0.3333333333333", False),
+            (123456789.12, "123456789.12", True), (123456789.12, "123456789.1", False),
+            # text in an encoding that is not compatible with ASCII
+            (0.3, convert_encoding("0.3", "UTF-16LE"), True), (0.5, convert_encoding("0.3", "UTF-16LE"), False),
+            # 15 characters are compared as a float, and longer text by 15 digits
+            (0.1 + 0.2, "0.3000000000000", False), (0.1 + 0.2, "0.30000000000000", True),
+            # text that is not a number is never zero
+            (0.0, "", False), (0.0, " ", False), (0.0, "abc", False), (0.0, "x0", False), (5.0, "5x", False),
+            (5.0, "5,0", False), (0.0, "-", False), (0.0, ".", False), (@nan@, "0", False), (@inf@, "5", False),
+        ) {
+            foreach list<auto> pair in ((row[0], row[1]), (row[1], row[0])) {
+                string label = sprintf("%y, %y", pair[0], pair[1]);
+                assertEq(row[2], matches(DP_SEARCH_OP_EQ, pair[0], pair[1]), "== " + label);
+                assertEq(!row[2], matches(DP_SEARCH_OP_NE, pair[0], pair[1]), "!= " + label);
+                foreach list<auto> values in ((pair[1],), (7, pair[1]), (pair[1], 7.5), (7n, 7.5, "x", pair[1])) {
+                    assertEq(row[2], matches(DP_SEARCH_OP_IN, pair[0], values), "in " + label);
+                    assertEq(!row[2], matches(DP_OP_NOT_IN, pair[0], values), "not in " + label);
+                }
+                auto result = AbstractDataProvider::evalGenericExpressionValue({},
+                    <DataProviderExpression>{"exp": DP_FUNC_NULLIF, "args": pair});
+                assertEq(row[2], !exists result, "nullif " + label);
+            }
+        }
+        # integers and decimal numbers are compared with short text as numbers
+        foreach auto v in (5, 5n) {
+            assertTrue(matches(DP_SEARCH_OP_EQ, v, "5"), v.type());
+            assertTrue(matches(DP_SEARCH_OP_EQ, v, "5.0"), v.type());
+            assertFalse(matches(DP_SEARCH_OP_EQ, v, " 5"), v.type());
+        }
+        assertTrue(matches(DP_SEARCH_OP_EQ, 0.3n, "0.30"));
+        # a float that is only near to a number is found with a range or with a decimal number
+        hash<auto> rec = {"x": 0.1 + 0.2};
+        assertFalse(AbstractDataProvider::evalGenericCondition(rec, DataProvider::parseDpqlExpression('@x == "0.3"')));
+        foreach string dpql in ('@x between 0.2999 and 0.3001', '@x == toNumber("0.3")') {
+            assertTrue(AbstractDataProvider::evalGenericCondition(rec, DataProvider::parseDpqlExpression(dpql)), dpql);
+        }
+        # with a hash, the text of the float is looked for among the keys
+        hash<auto> cond = {"x": dp_make_op(DP_SEARCH_OP_IN, {"5": True})};
+        assertFalse(AbstractDataProviderRecordIterator::matchGeneric({"x": 5.0}, cond));
+        assertTrue(AbstractDataProviderRecordIterator::matchGeneric({"x": 5}, cond));
     }
 }

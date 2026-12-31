@@ -901,6 +901,27 @@ int64_t ColumnData::countNull() const {
     return n_rows - countNonNull();
 }
 
+bool ColumnData::hasNull(ExceptionSink* xsink) const {
+    // the null mask of a column with a preserved dense buffer was made from that buffer
+    if (dense_buffer && !dense_buffer->hasNullableElements()) {
+        return false;
+    }
+    const uint8_t* nulls = null_mask.data();
+    const int64_t n = std::min(n_rows, static_cast<int64_t>(null_mask.size()));
+    for (int64_t begin = 0; begin < n; begin += DATAFRAME_CANCEL_BLOCK_ROWS) {
+        if (begin && qore_check_cancel(xsink, "looking for a missing value in a DataFrame column")) {
+            return false;
+        }
+        const uint8_t* block = nulls + begin;
+        const size_t size = static_cast<size_t>(std::min(n - begin, DATAFRAME_CANCEL_BLOCK_ROWS));
+        // all bytes of the block are 0 if the first one is and each one is equal to the next one
+        if (*block || std::memcmp(block, block + 1, size - 1)) {
+            return true;
+        }
+    }
+    return false;
+}
+
 QoreValue ColumnData::getValueAt(int64_t i, ExceptionSink* xsink) const {
     if (i < 0 || i >= n_rows) {
         xsink->raiseException("DATAFRAME-INDEX-ERROR",

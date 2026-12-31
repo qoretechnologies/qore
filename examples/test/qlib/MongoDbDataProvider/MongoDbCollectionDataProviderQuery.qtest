@@ -214,6 +214,22 @@ public class MongoDbCollectionDataProviderQueryTest inherits QUnit::Test {
         assertEq({"val": {"$eq": 5, "$type": "number", "$not": {"$type": "array"}}}, f_eq);
         assertFalse(u);
 
+        # Each comparison asks for the BSON type of the value, so a number is not compared with text
+        foreach string op in (DP_SEARCH_OP_EQ, DP_SEARCH_OP_NE, DP_SEARCH_OP_LT, DP_SEARCH_OP_LE, DP_SEARCH_OP_GT,
+                DP_SEARCH_OP_GE, DP_SEARCH_OP_IN, DP_SEARCH_OP_BETWEEN) {
+            foreach hash<auto> i in ({"number": (1, 5), "string": ("1", "5")}.pairIterator()) {
+                # the list for "in", both values for "between", otherwise one value
+                list<auto> args = (<DataProviderFieldReference>{"field": "val"},)
+                    + (op == DP_SEARCH_OP_IN ? (i.value,) : (op == DP_SEARCH_OP_BETWEEN ? i.value : (i.value[1],)));
+                bool uses_text = False;
+                *hash<auto> filter = MongoDbCollectionDataProvider::translateDpqlToMongo(<DataProviderExpression>{
+                    "exp": op,
+                    "args": args,
+                }, True, \uses_text);
+                assertEq(i.key, filter.val."$type", sprintf("%s with a %s", op, i.key));
+            }
+        }
+
         # Numeric != excludes NaN
         *hash<auto> f_ne = MongoDbCollectionDataProvider::translateDpqlToMongo(<DataProviderExpression>{
             "exp": DP_SEARCH_OP_NE,

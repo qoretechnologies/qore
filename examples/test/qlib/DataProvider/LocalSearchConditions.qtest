@@ -1,0 +1,472 @@
+#!/usr/bin/env qore
+# -*- mode: qore; indent-tabs-mode: nil -*-
+# Copyright (C) 2026 Qore Technologies, s.r.o.
+
+# Compares searches, updates and deletes with the same condition for the providers whose searches compare values in
+# memory with DataProviderSearchCondition or the operators, while their updates and deletes use DataProviderCondition
+
+%modern
+
+%prepend-module-path "${SCRIPT_DIR}/../../../../qlib"
+%requires Util
+%requires QUnit
+%requires DataProvider
+%requires Logger
+%requires Mime
+%requires HttpServerUtil
+%requires HttpServer
+%requires RestClientIo
+%requires JotformRestClient
+%requires JotformDataProvider
+%requires SharePointDataProvider
+%requires SmartSheetDataProvider
+
+%try-module json
+%define NoJson
+%endtry
+
+%exec-class LocalSearchConditionsTest
+
+#! Answers the requests of the three providers with one record each
+class StandInHandler inherits AbstractHttpRequestHandler {
+    public {
+        #! The columns of the SharePoint item
+        hash<auto> item = {};
+
+        #! The cells of the Smartsheet row, by column ID
+        hash<auto> cells = {};
+
+        #! Fields of the Smartsheet row that are not cells
+        hash<auto> row = {};
+
+        #! Fields of the Jotform submission
+        hash<auto> submission = {};
+    }
+
+    hash<HttpResponseInfo> handleRequest(hash<auto> cx, hash<auto> hdr, *data body) {
+%ifdef NoJson
+        return <HttpResponseInfo>{"code": 500, "body": "no json"};
+%else
+        string path = hdr.path;
+        path =~ s/\?.*$//;
+        *hash<auto> rv;
+        if (hdr.method != "GET") {
+            rv = {"message": "SUCCESS", "resultCode": 0, "responseCode": 200, "content": {"submissionID": "sub1"}};
+        } else if (path =~ /\/columns$/) {
+            rv = {
+                "value": (
+                    {"name": "Title", "displayName": "Title", "text": {}},
+                    {"name": "Person", "displayName": "Person", "personOrGroup": {}},
+                    {"name": "Count", "displayName": "Count", "number": {}},
+                    {"name": "DueDate", "displayName": "Due Date", "dateTime": {}},
+                    {"name": "Done", "displayName": "Done", "boolean": {}},
+                ),
+            };
+        } else if (path =~ /\/items$/) {
+            rv = {
+                "value": ({
+                    "id": "1",
+                    "createdDateTime": "2026-01-10T08:00:00Z",
+                    "lastModifiedDateTime": "2026-01-11T08:00:00Z",
+                    "webUrl": "https://example.com/items/1",
+                    "fields": item,
+                },),
+            };
+        } else if (path =~ /\/sheets\/1$/) {
+            rv = {
+                "id": 1,
+                "name": "Tasks",
+                "totalRowCount": 1,
+                "rows": ({
+                    "id": 101,
+                    "rowNumber": 1,
+                    "cells": map ("columnId": $1.key.toInt(), "value": $1.value), cells.pairIterator(),
+                } + row,),
+            };
+        } else if (path =~ /form\/form1\/questions$/) {
+            # an update reads the questions of the form before it sends the fields
+            rv = {
+                "responseCode": 200,
+                "message": "success",
+                "content": {"1": {"name": "status", "type": "control_textbox"}},
+            };
+        } else if (path =~ /submission\/sub1$/) {
+            rv = {
+                "responseCode": 200,
+                "message": "success",
+                "content": {"id": "sub1", "form_id": "form1", "status": "ACTIVE", "answers": {}} + submission,
+            };
+        }
+        if (!rv) {
+            return <HttpResponseInfo>{"code": 404, "body": "not found: " + path};
+        }
+        return <HttpResponseInfo>{
+            "code": 200,
+            "hdr": {"Content-Type": MimeTypeJson},
+            "body": make_json(rv),
+        };
+%endif
+    }
+}
+
+public class LocalSearchConditionsTest inherits QUnit::Test {
+    private {
+        HttpServer server;
+        StandInHandler handler;
+        string url;
+    }
+
+    constructor() : Test("LocalSearchConditions", "1.0", \ARGV) {
+        addTestCase("SharePoint: number columns", \sharePointTest());
+        addTestCase("SharePoint: date columns", \sharePointDateTest());
+        addTestCase("SharePoint: boolean columns", \sharePointBoolTest());
+        addTestCase("SharePoint: a text column that accepts numbers", \sharePointTextTest());
+        addTestCase("SharePoint: an expression is refused", \sharePointExpressionTest());
+        addTestCase("SharePoint: limit and offset", \sharePointLimitTest());
+        addTestCase("Smartsheet: number and date fields", \smartSheetTest());
+        addTestCase("Smartsheet: a text column that accepts numbers", \smartSheetTextTest());
+        addTestCase("Smartsheet: template references", \smartSheetReferenceTest());
+        addTestCase("Jotform: text fields and answers", \jotformTest());
+        addTestCase("Jotform: a number in an answer", \jotformNumberTest());
+        set_return_value(main());
+    }
+
+    globalSetUp() {
+%ifndef NoJson
+        handler = new StandInHandler();
+        server = new HttpServer(<HttpServerOptionInfo>{
+            "logger": new Logger("test", LoggerLevel::getLevelError()),
+        });
+        server.setHandler("standin", "", NOTHING, handler);
+        server.setDefaultHandler("standin", handler);
+        int port = server.addListener(<HttpListenerOptionInfo>{"service": 0, "node": "127.0.0.1"}).port;
+        url = sprintf("http://127.0.0.1:%d", port);
+%endif
+    }
+
+    globalTearDown() {
+        if (server) {
+            server.stop();
+            delete server;
+        }
+    }
+
+    #! Returns the number of records that a search finds, an update changes and a delete removes, as "1/1/1"
+    /** The code of an error takes the place of a number
+    */
+    private string getCounts(AbstractDataProvider p, hash<auto> set, hash<auto> cond) {
+        list<code> calls = (
+            int sub () { return (map $1, p.searchRecords(cond)).size(); },
+            int sub () { return p.updateRecords(set, cond); },
+            int sub () { return p.deleteRecords(cond); },
+        );
+        return (map LocalSearchConditionsTest::getResult($1), calls).join("/");
+    }
+
+    private static string getResult(code call) {
+        try {
+            return string(call());
+        } catch (hash<ExceptionInfo> ex) {
+            # an update and a delete give the code of the error in the description
+            return ex.err =~ /^(UPDATE|DELETE)-RECORDS-ERROR$/ ? ex.desc.split(":")[0] : ex.err;
+        }
+    }
+
+    #! Compares all results at once, so that an error shows each of them
+    /** @param rows the rows with a label, the condition and the numbers expected for a search, an update and a delete
+        @param run returns the numbers for a row
+    */
+    private checkRows(list<hash<auto>> rows, code run) {
+        list<string> expected = map $1.label + ": " + $1.counts, rows;
+        list<string> result = map $1.label + ": " + run($1), rows;
+        assertEq(expected, result);
+    }
+
+    #! A search reads the text of a record as the field's type, as an update and a delete do
+    sharePointTest() {
+%ifdef NoJson
+        testSkip("no json module");
+%endif
+        SharePointRecordTableDataProvider p = getSharePoint();
+        const string Refused = "WHERE-ERROR/WHERE-ERROR";
+        # an operator is compared in memory
+        checkRows((
+            {"label": "0.30 == 0.3", "v": "0.30", "c": dp_op_eq("0.3"), "counts": "1/1/1"},
+            {"label": "0.30 != 0.3", "v": "0.30", "c": dp_op_ne("0.3"), "counts": "0/0/0"},
+            {"label": "0.30 in 0.3", "v": "0.30", "c": dp_op_in("0.3", "7"), "counts": "1/1/1"},
+            {"label": "10 < 9", "v": "10", "c": dp_op_lt("9"), "counts": "0/0/0"},
+            {"label": "10 > 9", "v": "10", "c": dp_op_gt("9"), "counts": "1/1/1"},
+            {"label": "10 between 9 and 11", "v": "10", "c": dp_op_between("9", "11"), "counts": "1/1/1"},
+            {"label": "10 == 10", "v": "10", "c": dp_op_eq("10"), "counts": "1/1/1"},
+            {"label": "10 == 9", "v": "10", "c": dp_op_eq("9"), "counts": "0/0/0"},
+            {"label": "10 between 9 and the number 11", "v": "10", "c": dp_op_between("9", 11), "counts": "1/1/1"},
+            {"label": "not 0.30 == 0.3", "v": "0.30", "c": dp_op_not(dp_op_eq("0.3")), "counts": "0/0/0"},
+            {"label": "not 0.30 == 7", "v": "0.30", "c": dp_op_not(dp_op_eq("7")), "counts": "1/1/1"},
+            # only the calculated number is not equal to the text, for a search as for an update
+            {"label": "0.3 == 0.1 + 0.2", "v": "0.3", "c": dp_op_eq(0.1 + 0.2), "counts": "0/0/0"},
+            {"label": "the number 10 == 10.0", "v": 10, "c": dp_op_eq("10.0"), "counts": "1/1/1"},
+            {"label": "no value == 0.3", "c": dp_op_eq("0.3"), "counts": "0/0/0"},
+            {"label": "no value != 0.3", "c": dp_op_ne("0.3"), "counts": "0/0/0"},
+            # a search compares text that is no number as text; an update or a delete is refused
+            {"label": "abc == 0.3", "v": "abc", "c": dp_op_eq("0.3"), "counts": "0/" + Refused},
+            {"label": "abc != 0.3", "v": "abc", "c": dp_op_ne("0.3"), "counts": "1/" + Refused},
+            # such text has no order to a number, also not in the negation
+            {"label": "abc > 0.3", "v": "abc", "c": dp_op_gt("0.3"), "counts": "0/" + Refused},
+            {"label": "abc > the number 0.3", "v": "abc", "c": dp_op_gt(0.3), "counts": "0/" + Refused},
+            {"label": "abc >= the number 5", "v": "abc", "c": dp_op_ge(5), "counts": "0/" + Refused},
+            {"label": "not abc < the number 5", "v": "abc", "c": dp_op_not(dp_op_lt(5)), "counts": "0/" + Refused},
+            {"label": "abc < the number 5", "v": "abc", "c": dp_op_lt(5), "counts": "0/" + Refused},
+            {"label": "not abc > the number 5", "v": "abc", "c": dp_op_not(dp_op_gt(5)), "counts": "0/" + Refused},
+            {"label": "10 > the number 9", "v": "10", "c": dp_op_gt(9), "counts": "1/1/1"},
+            {"label": "10 < the number 9", "v": "10", "c": dp_op_lt(9), "counts": "0/0/0"},
+        ), string sub (hash<auto> i) {
+            handler.item = {"Count": i.v};
+            return getCounts(p, {"Title": "x"}, {"Count": i.c});
+        });
+    }
+
+    #! Dates are compared as points in time, also with text in another form
+    sharePointDateTest() {
+%ifdef NoJson
+        testSkip("no json module");
+%endif
+        SharePointRecordTableDataProvider p = getSharePoint();
+        const string Refused = "WHERE-ERROR/WHERE-ERROR";
+        const string Due = "2026-01-15T10:00:00Z";
+        checkRows((
+            {"label": "a date", "c": 2026-01-15T10:00:00Z, "counts": "1/1/1"},
+            {"label": "== the same text", "c": dp_op_eq(Due), "counts": "1/1/1"},
+            {"label": "== the same time as other text", "c": dp_op_eq("2026-01-15T11:00:00+01:00"),
+                "counts": "1/1/1"},
+            {"label": "== another date", "c": dp_op_eq(2026-01-16T10:00:00Z), "counts": "0/0/0"},
+            {"label": "!= the same time", "c": dp_op_ne(2026-01-15T10:00:00Z), "counts": "0/0/0"},
+            {"label": "< an earlier time that is a greater text", "c": dp_op_lt("2026-01-15T10:30:00+01:00"),
+                "counts": "0/0/0"},
+            {"label": "> an earlier time that is a greater text", "c": dp_op_gt("2026-01-15T10:30:00+01:00"),
+                "counts": "1/1/1"},
+            {"label": "in", "c": dp_op_in("2026-01-14", "2026-01-15T11:00:00+01:00"), "counts": "1/1/1"},
+            {"label": "text that is no date", "v": "soon", "c": dp_op_eq(2026-01-15T10:00:00Z),
+                "counts": "0/" + Refused},
+            {"label": "text that is no date, order", "v": "soon", "c": dp_op_gt(2026-01-15T10:00:00Z),
+                "counts": "0/" + Refused},
+        ), string sub (hash<auto> i) {
+            handler.item = {"DueDate": i.v ?? Due};
+            return getCounts(p, {"Title": "x"}, {"DueDate": i.c});
+        });
+    }
+
+    #! The service can send a boolean value as text or as a number
+    sharePointBoolTest() {
+%ifdef NoJson
+        testSkip("no json module");
+%endif
+        SharePointRecordTableDataProvider p = getSharePoint();
+        checkRows((
+            {"label": "text true == True", "v": "true", "c": dp_op_eq(True), "counts": "1/1/1"},
+            {"label": "text true != True", "v": "true", "c": dp_op_ne(True), "counts": "0/0/0"},
+            {"label": "text false == True", "v": "false", "c": dp_op_eq(True), "counts": "0/0/0"},
+            {"label": "1 == True", "v": 1, "c": dp_op_eq(True), "counts": "1/1/1"},
+        ), string sub (hash<auto> i) {
+            handler.item = {"Done": i.v};
+            return getCounts(p, {"Title": "x"}, {"Done": i.c});
+        });
+    }
+
+    #! The provider does not support search expressions
+    sharePointExpressionTest() {
+%ifdef NoJson
+        testSkip("no json module");
+%endif
+        SharePointRecordTableDataProvider p = getSharePoint();
+        handler.item = {"Count": "0.30"};
+        const string Refused = "INVALID-OPERATION";
+        assertEq(Refused + "/" + Refused + "/" + Refused, getCounts(p, {"Title": "x"}, <DataProviderExpression>{
+            "exp": DP_SEARCH_OP_EQ,
+            "args": (<DataProviderFieldReference>{"field": "Count"}, "0.3"),
+        }));
+    }
+
+    #! The limit and the offset of a search count the items that fit
+    sharePointLimitTest() {
+%ifdef NoJson
+        testSkip("no json module");
+%endif
+        SharePointRecordTableDataProvider p = getSharePoint();
+        handler.item = {"Count": "0.30"};
+        *hash<auto> cond = {"Count": dp_op_eq("0.3")};
+        assertEq(1, (map $1, p.searchRecords(cond, {"limit": 1})).size());
+        assertEq(0, (map $1, p.searchRecords(cond, {"limit": 0})).size());
+        assertEq(0, (map $1, p.searchRecords(cond, {"limit": 1, "offset": 1})).size());
+        # the record is returned as the service sent it
+        list<hash<auto>> records = map $1, p.searchRecords(cond);
+        assertEq("0.30", records[0].Count);
+        assertEq(("id", "createdDateTime", "lastModifiedDateTime", "webUrl", "Count"), keys records[0]);
+    }
+
+    sharePointTextTest() {
+%ifdef NoJson
+        testSkip("no json module");
+%endif
+        SharePointRecordTableDataProvider p = getSharePoint();
+        checkRows((
+            {"label": "7.0 == 7", "v": "7.0", "c": dp_op_eq(7), "counts": "1/1/1"},
+            {"label": "10 < 9", "v": "10", "c": dp_op_lt(9), "counts": "0/0/0"},
+            {"label": "text 7.0 == text 7", "v": "7.0", "c": dp_op_eq("7"), "counts": "0/0/0"},
+        ), string sub (hash<auto> i) {
+            handler.item = {"Person": i.v};
+            return getCounts(p, {"Title": "x"}, {"Person": i.c});
+        });
+    }
+
+    #! A search has no operators; the value of the condition is converted to the type of the field
+    smartSheetTest() {
+%ifdef NoJson
+        testSkip("no json module");
+%endif
+        SmartSheetSheetDataProvider p = getSmartSheet();
+        checkRows((
+            {"label": "parentId 10.0, 10", "row": {"parentId": "10.0"}, "c": {"parentId": "10"}, "counts": "1/1/1"},
+            {"label": "parentId 10, 10.0", "row": {"parentId": "10"}, "c": {"parentId": "10.0"}, "counts": "1/1/1"},
+            {"label": "parentId 10, 9", "row": {"parentId": "10"}, "c": {"parentId": "9"}, "counts": "0/0/0"},
+            {"label": "a date as text", "row": {}, "c": {"Due": "2026-01-15"}, "counts": "1/1/1"},
+            {"label": "a date", "row": {}, "c": {"Due": 2026-01-15}, "counts": "1/1/1"},
+            {"label": "another date", "row": {}, "c": {"Due": 2026-01-16}, "counts": "0/0/0"},
+        ), string sub (hash<auto> i) {
+            handler.row = i.row;
+            handler.cells = {"1001": "Alpha", "1003": "2026-01-15"};
+            return getCounts(p, {"Title": "x"}, i.c);
+        });
+    }
+
+    smartSheetTextTest() {
+%ifdef NoJson
+        testSkip("no json module");
+%endif
+        SmartSheetSheetDataProvider p = getSmartSheet();
+        handler.row = {};
+        checkRows((
+            {"label": "5, text 5.0", "v": 5, "c": "5.0", "counts": "1/1/1"},
+            {"label": "5, 5", "v": 5, "c": 5, "counts": "1/1/1"},
+            {"label": "text 5.0, 5", "v": "5.0", "c": 5, "counts": "0/0/0"},
+            {"label": "text 5.0, text 5", "v": "5.0", "c": "5", "counts": "0/0/0"},
+        ), string sub (hash<auto> i) {
+            handler.cells = {"1001": i.v};
+            return getCounts(p, {"Title": "x"}, {"Title": i.c});
+        });
+    }
+
+    #! A search resolves a template reference once and compares its value as an update and a delete do
+    smartSheetReferenceTest() {
+%ifdef NoJson
+        testSkip("no json module");
+%endif
+        SmartSheetSheetDataProvider p = getSmartSheet();
+        handler.row = {};
+        hash<string, auto> values = {
+            "number": 5, "text": "Alpha", "date": 2026-01-15, "none": NOTHING, "list": ("a", "b"), "element": "b",
+        };
+        AbstractDataProvider::clearTemplateCallbacks();
+        AbstractDataProvider::setTemplateCallbacks(auto sub (string ctx, string val, *hash<auto> tc) {
+            if (val == "error") {
+                throw "TEST-ERROR", "the reference cannot be resolved";
+            }
+            return values{val};
+        });
+        on_exit AbstractDataProvider::clearTemplateCallbacks();
+        code ref = hash<DataProviderTemplateReference> sub (string name) {
+            return <DataProviderTemplateReference>{
+                "tmpl_context": "static", "tmpl_value": name, "raw": "$static:" + name,
+            };
+        };
+        const string NoValue = "WHERE-ERROR";
+        const string Failed = "TEMPLATE-RESOLUTION-ERROR";
+        checkRows((
+            {"label": "text 5, reference to 5", "v": {"1001": "5"}, "c": {"Title": ref("number")}, "counts": "1/1/1"},
+            {"label": "text 5.0, reference to 5", "v": {"1001": "5.0"}, "c": {"Title": ref("number")},
+                "counts": "1/1/1"},
+            {"label": "text 6, reference to 5", "v": {"1001": "6"}, "c": {"Title": ref("number")}, "counts": "0/0/0"},
+            {"label": "reference to text", "v": {"1001": "Alpha"}, "c": {"Title": ref("text")}, "counts": "1/1/1"},
+            {"label": "reference to other text", "v": {"1001": "Beta"}, "c": {"Title": ref("text")},
+                "counts": "0/0/0"},
+            {"label": "reference to a date", "v": {"1003": "2026-01-15"}, "c": {"Due": ref("date")},
+                "counts": "1/1/1"},
+            {"label": "a cell that is no date", "v": {"1003": "abc"}, "c": {"Due": ref("date")},
+                "counts": NoValue + "/" + NoValue + "/" + NoValue},
+            # a search takes it as "has no value"; an update or a delete is refused
+            {"label": "reference without a value, empty cell", "v": {}, "c": {"Title": ref("none")},
+                "counts": "1/" + NoValue + "/" + NoValue},
+            {"label": "reference without a value", "v": {"1001": "Alpha"}, "c": {"Title": ref("none")},
+                "counts": "0/" + NoValue + "/" + NoValue},
+            {"label": "reference to a list", "v": {"1004": ("a", "b")}, "c": {"Tags": ref("list")},
+                "counts": "1/1/1"},
+            {"label": "reference in a list", "v": {"1004": ("a", "b")}, "c": {"Tags": ("a", ref("element"))},
+                "counts": "1/1/1"},
+            {"label": "reference in another list", "v": {"1004": ("a", "c")}, "c": {"Tags": ("a", ref("element"))},
+                "counts": "0/0/0"},
+            # Smartsheet has no operators: a search finds nothing with one, and an update or a delete is refused
+            {"label": "reference in the operator in", "v": {"1001": "Alpha"},
+                "c": {"Title": dp_op_in("x", ref("text"))}, "counts": "0/" + NoValue + "/" + NoValue},
+            {"label": "a reference that raises an error", "v": {"1001": "Alpha"}, "c": {"Title": ref("error")},
+                "counts": Failed + "/" + Failed + "/" + Failed},
+        ), string sub (hash<auto> i) {
+            handler.cells = i.v;
+            return getCounts(p, {"Title": "x"}, i.c);
+        });
+    }
+
+    #! A submission has no number or date field: text is compared as text by a search, an update and a delete
+    jotformTest() {
+%ifdef NoJson
+        testSkip("no json module");
+%endif
+        JotformSubmissionDataProvider p = getJotform();
+        checkRows((
+            {"label": "0.30 == 0.3", "v": "0.30", "c": dp_op_eq("0.3"), "counts": "0/0/0"},
+            {"label": "0.30 != 0.3", "v": "0.30", "c": dp_op_ne("0.3"), "counts": "1/1/1"},
+            {"label": "10 < 9", "v": "10", "c": dp_op_lt("9"), "counts": "1/1/1"},
+            {"label": "10 == 10", "v": "10", "c": dp_op_eq("10"), "counts": "1/1/1"},
+        ), string sub (hash<auto> i) {
+            handler.submission = {"notes": i.v};
+            return getCounts(p, {"status": "NEW"}, {"notes": i.c});
+        });
+        handler.submission = {"answers": {"1": {"answer": "0.30"}}};
+        assertEq("0/0/0", getCounts(p, {"status": "NEW"}, {"answers": {"1": {"answer": "0.3"}}}));
+        assertEq("1/1/1", getCounts(p, {"status": "NEW"}, {"answers": {"1": {"answer": "0.30"}}}));
+    }
+
+    jotformNumberTest() {
+%ifdef NoJson
+        testSkip("no json module");
+%endif
+        JotformSubmissionDataProvider p = getJotform();
+        handler.submission = {"answers": {"1": {"answer": 42}}};
+        checkRows((
+            {"label": "42, text 42", "c": "42", "counts": "1/1/1"},
+            {"label": "42, text 42.0", "c": "42.0", "counts": "1/1/1"},
+        ), string sub (hash<auto> i) {
+            return getCounts(p, {"status": "NEW"}, {"answers": {"1": {"answer": i.c}}});
+        });
+    }
+
+    private SharePointRecordTableDataProvider getSharePoint() {
+        RestClientIo rest({"url": url, "data": "json", "validator": NOTHING});
+        return new SharePointRecordTableDataProvider(rest, "Tasks", "root", "list1");
+    }
+
+    private SmartSheetSheetDataProvider getSmartSheet() {
+        RestClientIo rest({"url": url + "/2.0", "data": "json", "validator": NOTHING});
+        return new SmartSheetSheetDataProvider(rest, {
+            "id": 1,
+            "name": "Tasks",
+            "columns": (
+                {"id": 1001, "title": "Title", "type": "TEXT_NUMBER", "primary": True},
+                {"id": 1003, "title": "Due", "type": "DATE"},
+                {"id": 1004, "title": "Tags", "type": "MULTI_PICKLIST"},
+            ),
+        });
+    }
+
+    private JotformSubmissionDataProvider getJotform() {
+        return new JotformSubmissionDataProvider(new JotformRestClientIo({"url": url, "apikey": "test"}), "sub1");
+    }
+}

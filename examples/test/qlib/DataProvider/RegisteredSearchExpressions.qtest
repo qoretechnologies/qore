@@ -1,0 +1,307 @@
+#!/usr/bin/env qore
+# -*- mode: qore; indent-tabs-mode: nil -*-
+# Copyright (C) 2026 Qore Technologies, s.r.o.
+
+# Searches with an expression of the application as the whole condition, and with a value that is not known
+
+%modern
+%enable-all-warnings
+
+%prepend-module-path "${SCRIPT_DIR}/../../../../qlib"
+%requires QUnit
+%requires DataProvider
+%requires CsvUtil
+%requires FixedLengthUtil
+%requires DataProviderDataFrame
+%requires dataframe
+
+%exec-class RegisteredSearchExpressionsTest
+
+#! A provider with a list of the expressions that it knows, whose writes are counted
+class ListedProvider inherits AbstractDataProvider {
+    public {
+        #! the number of calls that read or write
+        int calls = 0;
+
+        const Rows = ({"id": 1, "n": 5}, {"id": 2, "n": 8});
+
+        const Info = <DataProviderInfo>{
+            "type": "ListedProvider",
+            "has_record": True,
+            "supports_read": True,
+            "supports_update": True,
+            "supports_delete": True,
+            "supports_search_expressions": True,
+            "expressions": AbstractDataProvider::GenericExpressions,
+        };
+    }
+
+    string getName() {
+        return "listed";
+    }
+
+    private hash<DataProviderInfo> getStaticInfoImpl() {
+        return Info;
+    }
+
+    private *hash<string, AbstractDataField> getRecordTypeImpl(*hash<auto> search_options) {
+        return {
+            "id": new QoreDataField("id", "id", AbstractDataProviderTypeMap."int"),
+            "n": new QoreDataField("n", "n", AbstractDataProviderTypeMap."*int"),
+        };
+    }
+
+    private AbstractDataProviderRecordIterator searchRecordsImpl(*hash<auto> where_cond, *hash<auto> search_options) {
+        ++calls;
+        return new DefaultRecordIterator(new ListIterator(Rows), where_cond, search_options);
+    }
+
+    private int updateRecordsImpl(hash<auto> set, *hash<auto> where_cond, *hash<auto> search_options) {
+        ++calls;
+        return 1;
+    }
+
+    private bool updateSingleRecordImpl(hash<auto> set, hash<auto> where_cond, *hash<auto> search_options) {
+        ++calls;
+        return True;
+    }
+
+    private int deleteRecordsImpl(*hash<auto> where_cond, *hash<auto> search_options) {
+        ++calls;
+        return 1;
+    }
+}
+
+#! A provider that says that it evaluates the conditions of its searches itself
+class SelfEvaluatingProvider inherits ListedProvider {
+    private bool evaluatesSearchConditions() {
+        return True;
+    }
+}
+
+class RegisteredSearchExpressionsTest inherits QUnit::Test {
+    private {
+        const Registry = "dp-custom-expressions";
+
+        #! the name of the expression of the application: is the number over five?
+        const OverFive = "test_over_five";
+
+        const Csv = "id,n\n1,5\n2,8\n3,0\n4,9\n";
+        const Fixed = "15\n28\n30\n49\n";
+        const FixedSpec = {"row": {"id": {"length": 1, "type": "int"}, "n": {"length": 1, "type": "int"}}};
+    }
+
+    constructor() : Test("RegisteredSearchExpressions", "1.0", \ARGV) {
+        addTestCase("the whole condition of a search", \wholeCondition());
+        addTestCase("refused in a search", \refusedInSearch());
+        addTestCase("refused by a provider with a list of its own", \refusedByList());
+        addTestCase("refused in an update or delete", \refusedInWrites());
+        addTestCase("a value that is not known", \unknownValue());
+        set_return_value(main());
+    }
+
+    private static hash<DataProviderExpression> op(string name, list<auto> args) {
+        return <DataProviderExpression>{"exp": name, "args": args};
+    }
+
+    #! Returns an implementation of an expression with one argument
+    private static hash<auto> makeImpl(string name, string return_type = "bool", int role = ER_All) {
+        hash<DataProviderExpressionInfo> info = AbstractDataProvider::GenericExpressions{DP_OP_IS_NULL};
+        info.name = name;
+        info.return_type = AbstractDataProviderTypeMap{return_type};
+        info.role = role;
+        return {
+            "exp": info,
+            "impl": auto sub (hash<auto> rec, hash<DataProviderExpression> exp, *hash<auto> tc) {
+                return AbstractDataProvider::evalGenericExpressionValue(rec, exp.args[0], tc).toInt() > 5;
+            },
+        };
+    }
+
+    #! Calls the code with the expression registered in each of the two ways
+    private forEachRegistry(hash<auto> impl, code<nothing (string)> run) {
+        string name = impl.exp.name;
+        {
+            AbstractDataProvider::registerExpressionImplementation(name, impl);
+            on_exit AbstractDataProvider::removeExpressionImplementation(name);
+            run("registered implementation");
+        }
+        {
+            *hash<auto> custom = get_app_registry(Registry);
+            set_app_registry(Registry, (custom ?? {}) + {name: impl});
+            on_exit set_app_registry(Registry, custom);
+            run("application registry");
+        }
+    }
+
+    #! Returns new providers that evaluate the conditions of searches themselves, with the name of the field "n"
+    private hash<auto> getProviders() {
+        list<hash<auto>> rows = ({"id": 1, "n": 5}, {"id": 2, "n": 8}, {"id": 3, "n": 0}, {"id": 4, "n": 9});
+        return {
+            "CSV": {
+                "p": new CsvReadDataProvider({"data": Csv, "header_names": True}),
+                "n": "n",
+            },
+            "fixed length": {
+                "p": new FixedLengthReadDataProvider(new StringInputStream(source: Fixed), FixedSpec),
+                "n": "record.n",
+            },
+            "DataFrame": {
+                "p": new DataFrameDataProvider(rows),
+                "n": "n",
+            },
+        };
+    }
+
+    #! Returns the IDs of the records found, or the error
+    private static auto search(AbstractDataProvider p, hash<DataProviderExpression> cond) {
+        try {
+            list<int> rv = ();
+            foreach hash<auto> rec in (p.searchRecords(cond)) {
+                push rv, (rec.record.id ?? rec.id).toInt();
+            }
+            return rv;
+        } catch (hash<ExceptionInfo> ex) {
+            return ex.err + ": " + ex.desc;
+        }
+    }
+
+    wholeCondition() {
+        forEachRegistry(makeImpl(OverFive), sub (string how) {
+            # a stream is read once: each search has a provider of its own
+            foreach string kind in (keys getProviders()) {
+                hash<DataProviderFieldReference> n({"field": getProviders(){kind}.n});
+                hash<DataProviderExpression> exp = op(OverFive, (n,));
+                string label = how + ": " + kind;
+                assertEq((2, 4), search(getProviders(){kind}.p, op(DP_OP_AND, (True, exp))), label + ", nested");
+                assertEq((1, 3), search(getProviders(){kind}.p, op(DP_SEARCH_OP_NOT, (exp,))), label + ", not");
+                assertEq((2, 4), search(getProviders(){kind}.p, exp), label);
+                *hash<auto> first = getProviders(){kind}.p.searchFirstRecord(exp);
+                assertEq(2, (first.record.id ?? first.id).toInt(), label + ", first record");
+            }
+            # in blocks
+            AbstractDataProviderBulkRecordInterface blocks = getProviders()."DataFrame".p.searchRecordsBulk(3,
+                op(OverFive, (<DataProviderFieldReference>{"field": "n"},)));
+            assertEq((2, 4), blocks.getValue().id);
+            assertNothing(blocks.getValue());
+        });
+    }
+
+    refusedInSearch() {
+        hash<DataProviderFieldReference> n({"field": "n"});
+        hash<DataProviderFieldReference> other({"field": "other"});
+        foreach string kind in ("CSV", "DataFrame") {
+            # not registered
+            assertRegex("^DATA-PROVIDER-EXPRESSION-ERROR: There is no operation",
+                search(getProviders(){kind}.p, op(OverFive, (n,))), kind);
+            forEachRegistry(makeImpl(OverFive), sub (string how) {
+                string label = how + ": " + kind;
+                assertRegex("^DATA-PROVIDER-EXPRESSION-ERROR: .*argument",
+                    search(getProviders(){kind}.p, op(OverFive, ())), label + ", no argument");
+                assertRegex("^DATA-PROVIDER-EXPRESSION-ERROR: .*argument",
+                    search(getProviders(){kind}.p, op(OverFive, (n, 1))), label + ", two arguments");
+                assertRegex("^INVALID-FIELD: ", search(getProviders(){kind}.p, op(OverFive, (other,))),
+                    label + ", unknown field");
+            });
+            # a text is no condition
+            forEachRegistry(makeImpl(OverFive, "string"), sub (string how) {
+                assertRegex("^DATA-PROVIDER-EXPRESSION-ERROR: .*string",
+                    search(getProviders(){kind}.p, op(OverFive, (n,))), how + ": " + kind + ", text");
+            });
+            # not for searches
+            forEachRegistry(makeImpl(OverFive, "bool", ER_Field), sub (string how) {
+                assertRegex("^DATA-PROVIDER-EXPRESSION-ERROR: .*role",
+                    search(getProviders(){kind}.p, op(OverFive, (n,))), how + ": " + kind + ", role");
+            });
+        }
+    }
+
+    refusedByList() {
+        hash<DataProviderExpression> exp = op(OverFive, (<DataProviderFieldReference>{"field": "n"},));
+        forEachRegistry(makeImpl(OverFive), sub (string how) {
+            ListedProvider listed();
+            assertRegex("^DATA-PROVIDER-EXPRESSION-ERROR: There is no operation", search(listed, exp), how);
+            assertEq(0, listed.calls, how + ": nothing is read");
+            assertEq((2,), search(new SelfEvaluatingProvider(), exp), how + ": evaluates conditions itself");
+        });
+    }
+
+    refusedInWrites() {
+        hash<DataProviderExpression> exp = op(OverFive, (<DataProviderFieldReference>{"field": "n"},));
+        forEachRegistry(makeImpl(OverFive), sub (string how) {
+            foreach ListedProvider p in (new ListedProvider(), new SelfEvaluatingProvider()) {
+                string label = how + ": " + p.className();
+                assertThrows("UPDATE-RECORDS-ERROR", "There is no operation", \p.updateRecords(), ({"n": 1}, exp),
+                    label);
+                assertThrows("UPDATE-RECORDS-ERROR", "There is no operation", \p.updateSingleRecord(),
+                    ({"n": 1}, exp), label);
+                assertThrows("DELETE-RECORDS-ERROR", "There is no operation", \p.deleteRecords(), (exp,), label);
+                assertEq(0, p.calls, label + ": nothing is read or changed");
+            }
+        });
+    }
+
+    unknownValue() {
+        # "m" has a value in the first record only
+        list<hash<auto>> rows = ({"id": 1, "n": 5, "m": 5}, {"id": 2, "n": 0, "m": NOTHING},
+            {"id": 3, "n": NOTHING, "m": NOTHING});
+        hash<auto> columns = {
+            "id": new buffer<int64>((1, 2, 3)),
+            "n": new buffer<*int64>((5, 0, NOTHING)),
+            "m": new buffer<*int64>((5, NOTHING, NOTHING)),
+        };
+        DataFrame df(columns);
+        ColumnarResult block = ColumnarResult::fromColumnHash(columns);
+        hash<auto> ways = {
+            "record": auto sub (hash<DataProviderExpression> exp) {
+                return map $1.id, rows, AbstractDataProvider::evalGenericCondition($1, exp) === True;
+            },
+            "DataFrame": auto sub (hash<DataProviderExpression> exp) {
+                return ColumnarExpressionFilter::filterDataFrame(df, exp).column("id").values();
+            },
+            "ColumnarResult": auto sub (hash<DataProviderExpression> exp) {
+                return ColumnarExpressionFilter::filterBufferColumns(block, exp).getColumn("id").toList();
+            },
+            "search": auto sub (hash<DataProviderExpression> exp) {
+                return search(new DataFrameDataProvider(df), exp);
+            },
+        };
+        # a hash of fields can only ask for the records without a value
+        foreach hash<auto> cond in ({"n": NOTHING}, {"n": NULL}, {"n": dp_op_eq(NOTHING)}) {
+            assertEq((3,), (map $1.id, rows, AbstractDataProviderRecordIterator::matchGeneric($1, cond)),
+                sprintf("hash of fields %d", $#));
+        }
+        hash<DataProviderFieldReference> n({"field": "n"});
+        hash<DataProviderExpression> first = op(DP_SEARCH_OP_EQ, (<DataProviderFieldReference>{"field": "id"}, 1));
+        # an expression without a value, for a value that was looked up and not found
+        list<hash<DataProviderExpression>> unknown = (op(DP_FUNC_COALESCE, (NOTHING, NOTHING)),
+            op(DP_FUNC_COALESCE, (NULL, NULL)));
+        foreach hash<auto> way in (ways.pairIterator()) {
+            code ids_of = way.value;
+            foreach string name in (DP_SEARCH_OP_EQ, DP_SEARCH_OP_NE, DP_OP_ABSOLUTE_EQ, DP_OP_ABSOLUTE_NE) {
+                foreach hash<DataProviderExpression> value in (unknown) {
+                    foreach list<auto> args in ((n, value), (value, n)) {
+                        hash<DataProviderExpression> exp = op(name, args);
+                        string label = sprintf("%s: %s %d", way.key, name, $#);
+                        assertEq((), ids_of(exp), label);
+                        assertEq((), ids_of(op(DP_SEARCH_OP_NOT, (exp,))), label + ", not");
+                        assertEq((1,), ids_of(op(DP_OP_OR, (exp, first))), label + ", or");
+                        assertEq((), ids_of(op(DP_OP_AND, (exp, first))), label + ", and");
+                        assertEq((2, 3), ids_of(op(DP_SEARCH_OP_NOT, (op(DP_OP_AND, (exp, first)),))),
+                            label + ", not and");
+                    }
+                }
+            }
+            # a field without a value: also if both have none
+            hash<DataProviderExpression> fields = op(DP_SEARCH_OP_EQ, (n, <DataProviderFieldReference>{"field": "m"}));
+            assertEq((1,), ids_of(fields), way.key + ": two fields");
+            assertEq((), ids_of(op(DP_SEARCH_OP_NOT, (fields,))), way.key + ": two fields, not");
+            # with a value, and with a written null, which asks for the records without a value
+            hash<DataProviderExpression> five = op(DP_FUNC_COALESCE, (5, 5));
+            assertEq((1,), ids_of(op(DP_SEARCH_OP_EQ, (n, five))), way.key + ": a value");
+            assertEq((2,), ids_of(op(DP_SEARCH_OP_NE, (n, five))), way.key + ": another value");
+            assertEq((3,), ids_of(op(DP_SEARCH_OP_EQ, (n, NOTHING))), way.key + ": written null");
+            assertEq((1, 2), ids_of(op(DP_SEARCH_OP_NE, (n, NOTHING))), way.key + ": not a written null");
+        }
+    }
+}
