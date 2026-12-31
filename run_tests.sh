@@ -3826,9 +3826,13 @@ runner_signaled() {
         watchdog_pid=""
     fi
     end_test_survivors "$test_pid"
-    # the group of a test that has ended and been waited for, whose processes were not ended yet
+    # the group of a test that has ended and been waited for, whose processes were not ended yet; when the per-test
+    # helper ran, it already ended the test's group before reaping the test process, so do not signal test_group
+    # afterwards (without the helper, keep the existing group kill)
     if [ -z "$test_pid" ] && [ -n "$test_group" ]; then
-        end_test_group $test_group
+        if [ "$TEST_HELPER_TOOL" != python3 ]; then
+            end_test_group $test_group
+        fi
         test_group=""
     fi
     if [ -n "$test_pid" ]; then
@@ -3875,9 +3879,13 @@ runner_signaled() {
             echo waiting > "$QORE_TEST_RUNNER_TRAP_REPORT"
         fi
         wait $test_pid 2>/dev/null
-        # what is left of the test's group: processes that handle or ignore the signal
-        sig_real_group=`resolve_real_test_pid "$test_pid"`
-        end_test_group "$sig_real_group"
+        # what is left of the test's group: processes that handle or ignore the signal; when the per-test helper ran,
+        # it already ended the test's group before reaping the test process, so do not signal it afterwards (without
+        # the helper, keep the existing group kill)
+        if [ "$TEST_HELPER_TOOL" != python3 ]; then
+            sig_real_group=`resolve_real_test_pid "$test_pid"`
+            end_test_group "$sig_real_group"
+        fi
         test_pid=""
         test_group=""
         if [ -n "$interrupt_helper" ]; then
