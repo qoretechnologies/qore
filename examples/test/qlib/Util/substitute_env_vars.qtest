@@ -52,6 +52,13 @@ public class SubstituteEnvVarsTest inherits QUnit::Test {
     */
     private list<hash<auto>> runChild(hash<string, *string> vars, list<string> inputs,
             string func = "substitute_env_vars") {
+        return runChildBatch(vars, inputs, (func,)){func};
+    }
+
+    # Both functions read the child's startup environment and keep their expansion state local to each call.
+    # Run them in order in one child for a given environment, with a separate result list for each.
+    private hash<string, list<hash<auto>>> runChildBatch(hash<string, *string> vars, list<string> inputs,
+            list<string> funcs) {
         hash<string, *string> saved = {};
         foreach hash<auto> i in (vars.pairIterator()) {
             saved{i.key} = getenv(i.key);  # live-provider-optin: saved and restored
@@ -80,14 +87,18 @@ public class SubstituteEnvVarsTest inherits QUnit::Test {
         }
 
         string script = "%modern\n%requires Util\n%requires json\n"
-            + 'list<auto> inputs = parse_json(ARGV[0]);
-list<hash<auto>> out = ();
-foreach string s in (inputs) {
-    try {
-        push out, {"ok": True, "val": call_function(ARGV[1], s)};
-    } catch (hash<ExceptionInfo> ex) {
-        push out, {"ok": False, "err": ex.err, "desc": ex.desc};
+            + 'list<auto> inputs = parse_json(shift ARGV);
+hash<auto> out = {};
+foreach string func in (ARGV) {
+    list<hash<auto>> rows = ();
+    foreach string s in (inputs) {
+        try {
+            push rows, {"ok": True, "val": call_function(func, s)};
+        } catch (hash<ExceptionInfo> ex) {
+            push rows, {"ok": False, "err": ex.err, "desc": ex.desc};
+        }
     }
+    out{func} = rows;
 }
 printf("%s\n", make_json(out));';
         string inputs_json = make_json(inputs);
@@ -95,11 +106,15 @@ printf("%s\n", make_json(out));';
         string sq_script = replace(script, "'", "'\\''");
         string sq_inputs = replace(inputs_json, "'", "'\\''");
         string cmd = sprintf("'%s' --enable-debug -ne '%s' '%s' %s",
-            TestInterpreter::qore_interpreter(), sq_script, sq_inputs, func);
+            TestInterpreter::qore_interpreter(), sq_script, sq_inputs, funcs.join(" "));
         int rc;
         string out = backquote(cmd, \rc);
         assertEq(0, rc, sprintf("child process exited with %d: %s", rc, out));
-        return parse_json(out);
+        hash<string, list<hash<auto>>> results = parse_json(out);
+        if (funcs.size() > 1) {
+            assertEq((map inputs.size(), funcs), (map results{$1}.size(), funcs), "a result per function and input");
+        }
+        return results;
     }
 
     test_basic() {
@@ -579,8 +594,10 @@ printf("%s\n", make_json(res));';
             for (int i = 0; i < 100; ++i) {
                 push inputs, gen(1 + rand() % 5);
             }
-            foreach string func in (("substitute_env_vars", "substitute_env_vars_with_escape")) {
-                list<hash<auto>> actual = runChild(env, inputs, func);
+            list<string> funcs = ("substitute_env_vars", "substitute_env_vars_with_escape");
+            hash<string, list<hash<auto>>> results = runChildBatch(env, inputs, funcs);
+            foreach string func in (funcs) {
+                list<hash<auto>> actual = results{func};
                 for (int i = 0; i < inputs.size(); ++i) {
                     string s = inputs[i];
                     bool legacy_endless = False;
