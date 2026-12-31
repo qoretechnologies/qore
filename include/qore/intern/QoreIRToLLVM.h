@@ -2564,6 +2564,15 @@ private:
     // statement (DiscardTemps), as in the AST interpreter, also the value of a load of a weak-assigned local, which
     // owns a reference when the local holds a reference or a value rather than a weak reference (qore#6559)
     std::unordered_set<uint32_t> receiver_value_ids;
+    // The receivers of calls with an argument (callHasArgs()), if the function has weak-assigned locals: the load of
+    // one keeps also a list, hash or string that the local holds itself, which an argument could release
+    // (qore_rt_load_local_weak_receiver_args()); without an argument it is borrowed, so that the code called can change
+    // it in place, as in the AST interpreter, which holds the receiver of every call with an argument, also a constant
+    std::unordered_set<uint32_t> receiver_args_value_ids;
+    // The Phis with exactly one use, if the function has weak-assigned locals (see findMergedWeakLoads())
+    std::unordered_set<uint32_t> single_use_phis;
+    // The blocks at whose ends a Phi uses a value, by the ID of the value, if the function has weak-assigned locals
+    std::unordered_map<uint32_t, std::unordered_set<const QoreIRBasicBlock*>> phi_use_blocks;
     // The loads of weak-assigned locals that are the receiver of a call (receiver_value_ids) and keep the object of a
     // weak reference for the call (qore_rt_load_local_weak_receiver()): the cleanup slot of the value and the flag of
     // the load, which qore_rt_end_weak_receiver_call() reads when the call returns (endWeakReceiverCall(), qore#6590)
@@ -4796,6 +4805,40 @@ private:
         and a weak reference to the variable's container then no longer sees the change.
     */
     bool weakLoadUsedInLoop(uint32_t value_id);
+
+    //! Returns true if the dot-eval call \a inst has or can have an argument
+    bool callHasArgs(const QoreIRInstruction* inst) const;
+
+    //! Returns the loads of weak-assigned locals that reach the call \a inst only as a value of a ??, ?* or ?:
+    /** The value of the operator must be an argument of the call and have no other use, so that nothing uses the load
+        after the call.  Loads in a loop that can run the call again without them are not returned.
+
+        @param use_pending true if the uses by \a inst are not counted down yet
+    */
+    std::vector<uint32_t> findMergedWeakLoads(const QoreIRInstruction* inst, bool use_pending);
+    //! Releases the loads of findMergedWeakLoads() when the call returned; returns true if there is any
+    bool releaseMergedWeakLoads(const QoreIRInstruction* inst, llvm::Module& module, bool use_pending);
+
+    //! Returns true if \a inst is the last use of the load \a value_id of a weak-assigned local, which then releases it
+    /** Called while \a inst is lowered, before its uses are counted down.  Not for the receiver of a call, nor for a
+        value used in a loop that does not run the load again (weakLoadUsedInLoop()), nor for one that a Phi can give
+        (<tt>w ?? x</tt>, <tt>w ?* x</tt>, <tt>c ? w : x</tt>): the use by the Phi is counted and never counted
+        down, as the value can be used after the Phi, so the reference is kept until the call that has the Phi as an
+        argument returns, if this is the only use of the Phi (findMergedWeakLoads()), else to the end of the statement
+    */
+    bool isLastWeakLoadUse(const QoreIRInstruction* inst, uint32_t value_id);
+
+    //! Returns true if releaseWeakLoadsAtInvoke() will release a value for \a inst, whose release can raise
+    bool usesWeakLoadLast(const QoreIRInstruction* inst);
+
+    //! Releases the loads of weak-assigned locals whose last use is \a inst, an invoke, before its terminator
+    /** An instruction that does not end its block releases them after it is lowered (lowerFunctionIntern()).  Without
+        this, the references were kept to the end of the statement in a try block, where a change of the container of
+        the local by a later operand found it shared and copied it, so that another weak reference to it did not see
+        the change.  The loads of findMergedWeakLoads() are released as well.
+        @return true if a release was emitted: it can raise an exception
+    */
+    bool releaseWeakLoadsAtInvoke(const QoreIRInstruction* inst, llvm::Module& module);
 
     //! Returns true if the value is the load of a weak-assigned local that ReleaseOwnedTemp releases (not the receiver
     //! of a call, which lives until the end of its statement), as it releases other temporaries
