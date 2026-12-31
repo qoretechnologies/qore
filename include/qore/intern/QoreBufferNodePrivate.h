@@ -33,6 +33,7 @@
 #define _QORE_INTERN_QOREBUFFERNODEPRIVATE_H
 
 #include <qore/QoreBufferNode.h>
+#include <qore/QoreValue.h>
 
 #include <cassert>
 #include <utility>
@@ -306,6 +307,24 @@ public:
     DLLLOCAL void setNull(size_t index) {
         assert(b->nullable_elements);
         setValidityBit(index, false);
+    }
+
+    //! Returns the bytes of the values of a range of elements that are stored with a variable length (qore#9631)
+    /** Only the offsets are read, and the validity bitmap if the storage has null elements; nothing is copied,
+        converted or read from a device.
+
+        @param b the buffer or view
+        @param start the first element, relative to \a b; not greater than its size
+        @param count the number of elements; not greater than the rest of \a b
+        @param xsink for the cancellation check
+
+        @return the bytes of the values that are not null; 0 for element types with a fixed width, or if an exception
+        was raised
+    */
+    DLLLOCAL static int64 payloadBytesImpl(const QoreBufferNode* b, size_t start, size_t count, ExceptionSink* xsink);
+
+    DLLLOCAL int64 payloadBytes(size_t start, size_t count, ExceptionSink* xsink) const {
+        return payloadBytesImpl(b, start, count, xsink);
     }
 
     //! Sets the elements of \a b to the elements of \a source at \a indices (qore#6220)
