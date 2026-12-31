@@ -30477,7 +30477,9 @@ QORE_INTERN_ALWAYS_INLINE QoreValue doPlusEqualsOnLValueImpl(LValueHelper& v, Va
             const QoreTypeInfo* plain_default_ti = get_compound_default_type(typeInfo);
             auto defer_default_base = [](const QoreTypeInfo* dti) -> qore_type_t {
                 qore_type_t bt = QoreTypeInfo::getBaseType(dti);
-                if (bt == NT_INT || bt == NT_FLOAT || bt == NT_NUMBER || bt == NT_DATE || bt == NT_STRING) {
+                // strings are left out because of append-in-place (qore#5665, qore#5710), keeping "" consistent
+                // across ast, ir, jit and qcc
+                if (bt == NT_INT || bt == NT_FLOAT || bt == NT_NUMBER || bt == NT_DATE) {
                     return bt;
                 }
                 return NT_NOTHING;
@@ -30485,8 +30487,8 @@ QORE_INTERN_ALWAYS_INLINE QoreValue doPlusEqualsOnLValueImpl(LValueHelper& v, Va
             if (has_compound_default_value(typeInfo)) {
                 qore_type_t bt = defer_default_base(typeInfo);
                 if (bt != NT_NOTHING) {
-                    // defer assigning the default until the operation succeeds so a failing += (ex: INVALID-DATE,
-                    // ENCODING-CONVERSION-ERROR) leaves an unassigned lvalue at NOTHING (qore#10035)
+                    // defer assigning the default until the operation succeeds so a failing += (ex: INVALID-DATE)
+                    // leaves an unassigned lvalue at NOTHING (qore#10035)
                     vtype = bt;
                 } else {
                     if (assign(QoreTypeInfo::getDefaultQoreValue(typeInfo), "<lvalue for += operator>")) {
@@ -30732,22 +30734,7 @@ QORE_INTERN_ALWAYS_INLINE QoreValue doPlusEqualsOnLValueImpl(LValueHelper& v, Va
             qore_object_private::get(*o)->plusEquals(operand.getInternalNode(), v.getAutoVLock(), sdh, xsink);
         }
     } else if (vtype == NT_STRING) {
-        if (v.getType() != NT_STRING) {
-            QoreStringNodeHolder tmp(new QoreStringNode);
-            if (!right.isNullOrNothing()) {
-                QoreStringValueHelper str(right, QCS_DEFAULT, xsink);
-                if (*xsink) {
-                    return QoreValue();
-                }
-                qore_string_private::get(**tmp)->concatRaising(*str, xsink);
-                if (*xsink) {
-                    return QoreValue();
-                }
-            }
-            if (assign(tmp.release(), "<lvalue for += operator>")) {
-                return QoreValue();
-            }
-        } else if (!right.isNullOrNothing()) {
+        if (!right.isNullOrNothing()) {
             QoreStringValueHelper str(right);
             // a string enum lvalue refuses the plain string that the operation leaves (qore#6195)
             if (v.ensureUnique("<+= operator>")) {

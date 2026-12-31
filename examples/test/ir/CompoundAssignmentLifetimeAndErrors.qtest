@@ -407,11 +407,33 @@ class CompoundAssignmentLifetimeAndErrorsTest inherits QUnit::Test {
                 assertThrows("INVALID-DATE", sub () { r += bad; });
                 assertFalse(exists r);
             }
+            # Failed += on unassigned string lvalues keeps "" consistently in all modes (append-in-place)
             {
-                hash<string, string> h;
                 string bad = binary_to_string(<d800>, "UTF-16BE");
-                assertThrows("ENCODING-CONVERSION-ERROR", sub () { h.k += bad; });
-                assertFalse(exists h.k);
+                {
+                    string s;
+                    bool threw = False;
+                    try { s += bad; } catch (hash<ExceptionInfo> ex) { threw = (ex.err == "ENCODING-CONVERSION-ERROR"); }
+                    assertTrue(threw);
+                    assertEq("", s);
+                }
+                {
+                    *string s;
+                    bool threw = False;
+                    try { s += bad; } catch (hash<ExceptionInfo> ex) { threw = (ex.err == "ENCODING-CONVERSION-ERROR"); }
+                    assertTrue(threw);
+                    assertEq("", s);
+                }
+                {
+                    string s;
+                    assertThrows("ENCODING-CONVERSION-ERROR", sub () { s += bad; });
+                    assertEq("", s);
+                }
+                {
+                    hash<string, string> h;
+                    assertThrows("ENCODING-CONVERSION-ERROR", sub () { h.k += bad; });
+                    assertEq("", h.k);
+                }
             }
             # Inline short string in a container element followed by += (must not deref null QoreStringNode*)
             {
