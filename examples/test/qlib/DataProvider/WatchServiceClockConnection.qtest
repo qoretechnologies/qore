@@ -143,9 +143,18 @@ class RowWatch inherits SmartSheetWatchRowCreatedDataProvider {
     public {
         #! the errors that were logged
         list<string> errors = ();
+        #! the code of the error of each request with a start
+        *string start_error;
     }
 
     constructor(RestClientIo rest) : SmartSheetWatchRowCreatedDataProvider(rest) {
+    }
+
+    hash<auto> doGet(string path, *hash<auto> query) {
+        if (start_error && query.since) {
+            throw start_error, "ended";
+        }
+        return SmartSheetWatchRowCreatedDataProvider::doGet(path, query);
     }
 
     look() {
@@ -607,6 +616,20 @@ public class WatchServiceClockConnectionTest inherits QUnit::Test {
         w.setCheckpointPersistence({"version": 1, "stream_position": "old"}, sub (hash<auto> cp) {});
         w.look();
         assertEq((), w.errors);
+
+        # an error of the new start that ends the thread's work is raised, any other one is the refusal of the position
+        foreach string err in ("THREAD-CANCELLED", "PROGRAM-INTERRUPTED", "SANDBOX-TIMEOUT", "SANDBOX-MEMORY-LIMIT",
+                "STACK-LIMIT-EXCEEDED", "INVENTED-ERROR") {
+            hash<auto> stored = {"version": 1, "stream_position": "old"};
+            RowWatch ended(service.getClient());
+            ended.start_error = err;
+            ended.registerObserver(new Collector());
+            ended.setCheckpointPersistence(stored, sub (hash<auto> cp) { stored = cp; });
+            ended.look();
+            assertEq(1, ended.errors.size(), err);
+            assertEq(err != "INVENTED-ERROR", ended.errors[0].find(err) >= 0, err);
+            assertEq({"version": 1, "stream_position": "old"}, stored, err);
+        }
     }
 
     #! Returns the start that a request asks for

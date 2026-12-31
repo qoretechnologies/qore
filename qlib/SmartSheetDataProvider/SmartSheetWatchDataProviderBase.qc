@@ -266,12 +266,18 @@ public class SmartSheetWatchDataProviderBase inherits SmartSheetDataProviderBase
     /** The position is only given up if a request with a new start succeeds
 
         @param refusal the error of the service, which is raised if the trigger cannot start again
+
+        @throw THREAD-CANCELLED the thread was cancelled; any other error that ends the thread's work is raised, too
     */
     private:internal hash<auto> startAgain(hash<ExceptionInfo> refusal) {
         *hash<auto> answer;
         try {
             answer = readFirstPage(now_us(), True);
         } catch (hash<ExceptionInfo> ex) {
+            # the work of the thread was ended: that says nothing about the service
+            if (AbstractDataProviderType::isCheckEnded(ex.err)) {
+                rethrow;
+            }
             # Login/service is not healthy; keep the stored position and report the refusal
         }
         if (answer.page.nextStreamPosition.typeCode() != NT_STRING || !answer.page.nextStreamPosition.val()
