@@ -4868,10 +4868,12 @@ server.setCompressionLevels({"br": 4, "zstd": 3});
             }
             # release this thread's controller submissions while waiting for the stop thread so a stop called inside a
             # submission does not deadlock with a callback or controller stop waiting for it (qore#8097, #10345)
-            HttpServerAsyncIo::HttpAsyncSocketIoController::callWithThreadSubmissionsReleased(sub () {
-                remove ticket;
-                waitForStopInProgress(False, waiter, started_stop);
-            });
+            HttpServer::waitForStopThread(sub () {
+                HttpServerAsyncIo::HttpAsyncSocketIoController::callWithThreadSubmissionsReleased(sub () {
+                    remove ticket;
+                    waitForStopInProgress(False, waiter, started_stop);
+                });
+            }, waiter, \ticket);
         } else if (action == "inline") {
             HttpServerAsyncIo::HttpAsyncSocketIoController::callWithThreadSubmissionsReleased(sub () {
                 runStopIntern(drain, False);
@@ -4881,6 +4883,30 @@ server.setCompressionLevels({"br": 4, "zstd": 3});
         # check once for a pending interruption or thread cancellation and raise it (qore#10345)
         if (!from_destructor && action != "none") {
             HttpServer::checkPendingInterrupt();
+        }
+    }
+
+    #! Waits for a stop that runs in another thread, also if the server is deleted meanwhile
+    /** The destructor waits for the stop as well, and can delete the server before the calling thread has returned from
+        its wait, or has started it, which raises \c OBJECT-ALREADY-DELETED then: only the end of the stop, which needs
+        no server, is left to wait for
+
+        @param wait waits for the stop with the server
+        @param waiter the end of the stop, if it is known
+        @param ticket the ticket of the thread that was started for the stop, if any, which is released
+    */
+    private:internal static waitForStopThread(code<nothing()> wait, *Priv::StopWaiter waiter,
+            reference<*Priv::StopTicket> ticket) {
+        try {
+            wait();
+        } catch (hash<ExceptionInfo> ex) {
+            if (ex.err != "OBJECT-ALREADY-DELETED") {
+                rethrow;
+            }
+            remove ticket;
+            if (waiter) {
+                waiter.wait(True);
+            }
         }
     }
 
@@ -5457,7 +5483,7 @@ server.setCompressionLevels({"br": 4, "zstd": 3});
                 }
             }
             if (!hooked) {
-                waitForListenerStopWaiter(waiter, \ticket);
+                HttpServer::waitForStopThread(sub () { waitForListenerStopWaiter(waiter, \ticket); }, waiter, \ticket);
             }
         } else if (in_progress) {
             waitListenerStop(id, in_progress);
@@ -5603,7 +5629,7 @@ server.setCompressionLevels({"br": 4, "zstd": 3});
                 }
             }
             if (!hooked) {
-                waitForListenerStopWaiter(waiter, \ticket);
+                HttpServer::waitForStopThread(sub () { waitForListenerStopWaiter(waiter, \ticket); }, waiter, \ticket);
             }
         } else if (in_progress) {
             waitListenerStop(id, in_progress);

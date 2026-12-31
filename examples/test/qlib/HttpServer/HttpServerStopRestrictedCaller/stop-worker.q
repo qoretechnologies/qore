@@ -3,12 +3,13 @@
 # Copyright (C) 2026 Qore Technologies, s.r.o.
 
 # the checks of the HttpServerStopRestrictedCaller-<n>.qtest tests:
-#   stop-worker.q <caller> <owner> [fail|limits]
+#   stop-worker.q <caller> <owner> [fail|limits|deleted]
 # - caller: the Program that stops the server: "trusted", "options" (it may not control threads), "code-safety" (the
 #   same in a sandbox of the level QSEL_CODE_SAFETY), or "isolated" (in a sandbox of the default level)
 # - owner: "own" if that Program makes the server, "host" if the host does
 # - fail: the threads that are started for the stops end with an exception before they run them
 # - limits: only the stops of a Program that is interrupted when the thread has started, or that can start no thread
+# - deleted: only the stops that wait for a stop in progress while another thread deletes the server
 # prints one "<call>=<result>" line for each call: "stopped", "HANGS", or what is wrong
 
 %modern
@@ -169,8 +170,85 @@ bool sub check_limits(string caller) {
     return hangs;
 }
 
+#! a handler whose requests run until they are released
+class HeldHandler inherits AbstractHttpRequestHandler {
+    public {
+        Counter held(1);
+        Counter release(1);
+    }
+
+    hash<HttpResponseInfo> handleRequest(hash<auto> cx, hash<auto> hdr, *data b) {
+        held.dec();
+        release.waitForZero();
+        return makeResponse(200, "ok");
+    }
+}
+
+#! a call waits for the stop that another call runs; the server is deleted before the call starts its wait
+/** @return True if a call hangs
+*/
+bool sub check_deleted(string caller) {
+    Program p = get_caller(caller);
+    bool hangs = False;
+    foreach string call in (("stopImmediate", "stopListenerID")) {
+        HeldHandler handler();
+        HttpServer server = p.callFunction("make", False);
+        server.setDefaultHandler("held", handler);
+        hash<auto> first = server.getListeners().firstValue();
+        background sub () {
+            try {
+                new HTTPClient({"url": "http://127.0.0.1:" + first.port, "timeout": HangGuard}).get("/");
+            } catch (hash<ExceptionInfo> ex) {
+                # the stop can close the connection
+            }
+        }();
+        handler.held.waitForZero(HangGuard);
+        Queue deleted();
+        code<nothing()> delete_server = sub () {
+            background sub () {
+                deleted.push(guard(string sub () { delete server; return "deleted"; }));
+            }();
+            handler.release.dec();
+            deleted.push(deleted.get(HangGuard));
+        };
+        call_static_method("HttpServer", "dbgSetListenerStopWaitHook", *bool sub (HttpServer s, int id) {
+            delete_server();
+        });
+        call_static_method("HttpServer", "dbgSetStopInProgressWaitHook", sub (HttpServer s) { delete_server(); });
+        # the first stop is claimed before the second call
+        Counter claimed(1);
+        call_static_method("HttpServer", "dbgSetStopClaimedHook", sub (HttpServer s) { claimed.dec(); });
+        Queue results();
+        code<nothing()> run_stop = sub () {
+            results.push(guard(string sub () {
+                if (call == "stopImmediate") {
+                    server.stopImmediate();
+                } else {
+                    server.stopListenerID(first.id);
+                }
+                return "stopped";
+            }));
+        };
+        background run_stop();
+        claimed.waitForZero(HangGuard);
+        background run_stop();
+        list<string> two = map results.get(), xrange(2);
+        printf("%s=%s\n", call, two.join(","));
+        printf("delete=%s\n", deleted.get(HangGuard));
+        flush();
+        hangs = hangs || inlist("HANGS", two);
+    }
+    return hangs;
+}
+
 sub main() {
     string caller = ARGV[0];
+    if (ARGV[2] == "deleted") {
+        if (check_deleted(caller)) {
+            exit(1);
+        }
+        return;
+    }
     if (ARGV[2] == "limits") {
         if (check_limits(caller)) {
             exit(1);
