@@ -3542,6 +3542,9 @@ void Http2Session::watchResponseSend(int32_t stream_id) {
         response_send_results.emplace_back(stream_id, false);
         return;
     }
+    if (sent_responses) {
+        sent_responses->add(stream_id);
+    }
     response_send_watches[stream_id] = ResponseSendWatch();
 }
 
@@ -3552,6 +3555,10 @@ void Http2Session::updateResponseSendWatches() {
     uint64_t written = send_buffer_base + send_offset;
     for (auto i = response_send_watches.begin(); i != response_send_watches.end();) {
         if (i->second.end_pos_set && written >= i->second.end_pos) {
+            // recorded here, as the connection can close before the result has been delivered
+            if (sent_responses) {
+                sent_responses->setSent(i->first);
+            }
             response_send_results.emplace_back(i->first, true);
             i = response_send_watches.erase(i);
         } else {

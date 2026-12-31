@@ -6107,6 +6107,11 @@ void QoreCallDispatchLane::workerLoop(ExceptionSink* xsink) {
                 case DT_STREAM_SEND_RESULT_NOTIFY: {
                     method_name = "onStreamSendResult";
                     if (async_item.spop_obj->isCurrent()) {
+#ifdef DEBUG
+                        if (qore_dbg_callback_before_call_hold_armed.load(std::memory_order_relaxed)) {
+                            qore_dbg_http_hold(QoreDbgHttpHoldPoint::SendResultBeforeCall, async_item.spop_obj);
+                        }
+#endif
                         ReferenceHolder<QoreListNode> args(new QoreListNode(autoTypeInfo), xsink);
                         args->push(new QoreStringNode(async_item.stream_key), xsink);
                         args->push(async_item.sent, xsink);

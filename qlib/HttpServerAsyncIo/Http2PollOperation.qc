@@ -142,13 +142,20 @@ public class Http2PollOperation inherits Http2PollOperationBase, HttpConnectionP
             AutoLock al(stream_listener_mutex);
             callback = remove response_send_callbacks{stream_key};
         }
+        # without a callback, the code that handles the end of the connection has taken it and reads the record itself
         if (callback) {
+            # the result is delivered here: its record is not needed any more
+            takeResponseSent(stream_key.toInt());
             callback(sent);
         }
     }
 
-    #! Reports every response still watched as not sent; called when the connection is closed
-    /** Responses cannot be watched afterwards.  Idempotent.
+    #! Reports every response still watched; called when the connection is closed
+    /** A response is reported as not sent, unless it has been written to the socket and only its result has not been
+        delivered with @ref onStreamSendResult() yet: the client can have read it and closed the connection before a
+        worker thread runs.
+
+        Responses cannot be watched afterwards.  Idempotent.
     */
     failResponseSendWatches() {
         # pinned for the method: see @ref httpasyncio_lock_pin
@@ -162,9 +169,10 @@ public class Http2PollOperation inherits Http2PollOperationBase, HttpConnectionP
         if (!callbacks) {
             return;
         }
-        foreach code callback in (callbacks.iterator()) {
+        foreach string stream_key in (keys callbacks) {
             try {
-                callback(False);
+                code callback = callbacks{stream_key};
+                callback(takeResponseSent(stream_key.toInt()));
             } catch (hash<ExceptionInfo> ex) {
                 # the callbacks handle their own errors; the remaining callbacks must still be called
             }

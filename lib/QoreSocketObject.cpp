@@ -7073,6 +7073,11 @@ std::vector<std::pair<int32_t, bool>> qore_socket_object_private::takeHttp2Respo
     return h2->takeResponseSendResults();
 }
 
+std::shared_ptr<Http2SentResponses> qore_socket_object_private::getHttp2SentResponses() {
+    Http2SessionPtr h2 = qore_socket_object_get_h2_session(so);
+    return h2 ? h2->getSentResponses() : nullptr;
+}
+
 void QoreSocketObject::cleanupHttp2StreamAsync(int32_t stream_id) {
     // Http2Session::cleanupStream() only drops per-stream local state under the session mutex;
     // no socket I/O and nothing to flush, so no controller wake is needed from a worker either

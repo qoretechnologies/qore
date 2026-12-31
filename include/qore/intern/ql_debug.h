@@ -945,6 +945,9 @@ enum class QoreDbgHttpHoldPoint : unsigned char {
     //! QoreCallDispatcher::workerLoop() checked spop_obj->isCurrent() and is about to call abort() on the poll
     //! operation (the worker thread, with no lock held; armed for the operation's object; qore#9112)
     AbortBeforeCall,
+    //! QoreCallDispatcher::workerLoop() is about to call onStreamSendResult() on the poll operation with the result of
+    //! a watched response (the worker thread, with no lock held; armed for the operation's object or for any)
+    SendResultBeforeCall,
     //! AsyncIoControllerPriv::exec() pushed SubmitOp onto the I/O thread's command queue and is about to wait on the
     //! result queue (the calling thread, with no lock held; armed for the socket's AbstractPollableIoObjectBase;
     //! qore#9379)
@@ -1166,9 +1169,10 @@ DLLLOCAL extern std::atomic<bool> qore_dbg_timer_before_call_hold_armed;
 */
 DLLLOCAL extern std::atomic<bool> qore_dbg_timer_after_claim_hold_armed;
 
-//! true while dbg_http_hold_at() has armed OnCompleteBeforeCall or AbortBeforeCall and no thread has reached it yet
+//! true while dbg_http_hold_at() has armed OnCompleteBeforeCall, AbortBeforeCall, or SendResultBeforeCall and no thread
+//! has reached it yet
 /** Read before the hold point on AsyncIoController callback dispatch paths so that the path takes no lock while
-    neither point is armed (qore#9112)
+    none of these points is armed (qore#9112)
 */
 DLLLOCAL extern std::atomic<bool> qore_dbg_callback_before_call_hold_armed;
 
