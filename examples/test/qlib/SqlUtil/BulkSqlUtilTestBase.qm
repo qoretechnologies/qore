@@ -101,6 +101,9 @@ public class SqlTestBase inherits QUnit::Test {
     constructor(string testName, string testVer, any args, *hash mopts) : Test(testName, testVer, \args, mopts) {
         addTestCase("BulkInsert", \bulkInsertTest());
         addTestCase("BulkInsertRowCode", \bulkInsertRowCodeTest());
+        addTestCase("BulkInsertReturning", \bulkInsertReturningTest());
+        addTestCase("BulkInsertSeqReturning", \bulkInsertSeqReturningTest());
+        addTestCase("BulkInsertPgsqlArrayColumn", \bulkInsertPgsqlArrayColumnTest());
         addTestCase("BulkColumnarInsert", \bulkColumnarInsertTest());
         addTestCase("BulkHashOfBuffersInsert", \bulkHashOfBuffersInsertTest());
         addTestCase("BulkInputValidation", \bulkInputValidationTest());
@@ -181,6 +184,121 @@ public class SqlTestBase inherits QUnit::Test {
         assertEq(insert_data.size(), table.rowCount());
     }
 
+    #! Multi-block bulk insert with caller-supplied "returning" column names: verifies that blocks 2+ bind the same
+    #! output placeholder types as block 1 (e.g. numeric columns do not degrade to strings on Oracle) and return
+    #! values on drivers without array binds across 3 blocks (2, 2, 1).
+    bulkInsertReturningTest() {
+        if (!table) {
+            testSkip("no DB connection");
+        }
+        if (!table.hasReturning()) {
+            testSkip(sprintf("driver %y does not support returning", table.getDatasource().getDriverName()));
+        }
+
+        on_success table.commit();
+        on_error table.rollback();
+
+        table.del();
+
+        list<hash<auto>> row_results = ();
+        {
+            BulkInsertOperation insert(table, {
+                "block_size": 2,
+                "returning": ("id",),
+                "rowcode": sub (hash<auto> row) { row_results += row; },
+            });
+            on_success insert.flush();
+            on_error insert.discard();
+
+            foreach hash<auto> data in (insert_data) {
+                assertEq(NOTHING, insert.queueData(data + crec));
+            }
+        }
+
+        assertEq(insert_data.size(), row_results.size());
+        string first_type = row_results[0].id.type();
+        assertTrue(first_type == "integer" || first_type == "number",
+            sprintf("expected numeric id type in block 1, got %y", first_type));
+        for (int i = 0; i < insert_data.size(); ++i) {
+            assertEq(first_type, row_results[i].id.type(),
+                sprintf("row %d (block %d) id type must match block 1", i + 1, (i / 2) + 1));
+            assertEq(insert_data[i].id, int(row_results[i].id),
+                sprintf("row %d returned id value", i + 1));
+        }
+        assertEq(insert_data.size(), table.rowCount());
+    }
+
+    #! Multi-block bulk insert with iop_seq() and rowcode across 3 blocks (2, 2, 1): verifies that blocks 2+ omit the
+    #! immediate iop_seq() operator from bind arguments and return typed sequence values for every block.
+    bulkInsertSeqReturningTest() {
+        if (!table) {
+            testSkip("no DB connection");
+        }
+        string drv = table.getDatasource().getDriverName();
+        if (!table.hasReturning() || (drv != "oracle" && drv != "pgsql")) {
+            testSkip(sprintf("driver %y does not support returning + sequences in this test", drv));
+        }
+
+        AbstractDatasource ds = table.getDatasource();
+        string seq_name = sprintf("bsu_test_seq_%d", getpid());
+        try {
+            ds.exec("drop sequence " + seq_name);
+            ds.commit();
+        } catch () {
+            ds.rollback();
+        }
+        ds.exec("create sequence " + seq_name);
+        ds.commit();
+        on_exit {
+            try {
+                ds.exec("drop sequence " + seq_name);
+                ds.commit();
+            } catch () {
+                ds.rollback();
+            }
+        }
+
+        on_success table.commit();
+        on_error table.rollback();
+
+        table.del();
+
+        list<hash<auto>> row_results = ();
+        {
+            BulkInsertOperation insert(table, {
+                "block_size": 2,
+                "rowcode": sub (hash<auto> row) { row_results += row; },
+            });
+            on_success insert.flush();
+            on_error insert.discard();
+
+            foreach hash<auto> data in (insert_data) {
+                hash<auto> row = data + crec;
+                row.id = iop_seq(seq_name);
+                assertEq(NOTHING, insert.queueData(row));
+            }
+        }
+
+        assertEq(insert_data.size(), row_results.size());
+        string first_type = row_results[0].id.type();
+        assertTrue(first_type == "integer" || first_type == "number",
+            sprintf("expected numeric sequence id type in block 1, got %y", first_type));
+        list<int> returned_ids = ();
+        for (int i = 0; i < insert_data.size(); ++i) {
+            assertEq(first_type, row_results[i].id.type(),
+                sprintf("row %d (block %d) sequence id type must match block 1", i + 1, (i / 2) + 1));
+            int rid = int(row_results[i].id);
+            assertTrue(rid > 0, sprintf("row %d sequence id must be > 0, got %y", i + 1, row_results[i].id));
+            if (returned_ids) {
+                assertTrue(rid > returned_ids.last(), "sequence ids must be strictly increasing");
+            }
+            returned_ids += rid;
+        }
+        list<hash<auto>> persisted = table.selectRows({"orderby": "id"});
+        assertEq(insert_data.size(), persisted.size());
+        assertEq(returned_ids, (map int($1.id), persisted));
+    }
+
     bulkColumnarInsertTest() {
         if (!table) testSkip("no DB connection");
         if (table.getDatasource().getDriverName() != "pgsql")
@@ -243,6 +361,77 @@ public class SqlTestBase inherits QUnit::Test {
             insert.discard();
         }
 
+    }
+
+    bulkInsertPgsqlArrayColumnTest() {
+        if (!table) testSkip("no DB connection");
+        if (table.getDatasource().getDriverName() != "pgsql") {
+            testSkip("PostgreSQL array column bulk insert test");
+        }
+
+        AbstractDatasource ds = table.getDatasource();
+        string tname = "qore_bulk_pg_array_test";
+
+        on_success ds.commit();
+        on_error ds.rollback();
+
+        ds.exec(sprintf("drop table if exists %s", tname));
+        ds.exec(sprintf("create table %s (id integer primary key, tags integer[])", tname));
+        on_exit {
+            try {
+                ds.exec(sprintf("drop table if exists %s", tname));
+            } catch (hash<ExceptionInfo> ex) {
+            }
+        }
+
+        list<int> ids = (1, 2, 3, 4, 5);
+        list<list<int>> tags = ((1, 2), (3,), (4, 5, 6), (), (7, 8));
+        hash<auto> input = {
+            "id": ids,
+            "tags": tags,
+        };
+
+        # 3 blocks (2, 2, 1) without returning
+        {
+            Table target(ds, tname);
+            BulkInsertOperation ins(target, {"block_size": 2});
+            on_success ins.flush();
+            on_error ins.discard();
+
+            ins.queueData(input);
+        }
+
+        list<hash<auto>> rows = ds.selectRows(sprintf("select id, tags from %s order by id", tname));
+        assertEq(5, rows.size());
+        for (int i = 0; i < 5; ++i) {
+            assertEq(ids[i], rows[i].id);
+            assertEq(tags[i], rows[i].tags);
+        }
+
+        ds.exec(sprintf("delete from %s", tname));
+
+        # 3 blocks (2, 2, 1) with returning + rowcode
+        list<hash<auto>> returned = ();
+        {
+            Table target(ds, tname);
+            BulkInsertOperation ins(target, {
+                "block_size": 2,
+                "returning": ("id", "tags"),
+                "rowcode": sub (hash<auto> r) {
+                    returned += r;
+                },
+            });
+            on_success ins.flush();
+            on_error ins.discard();
+
+            ins.queueData(input);
+        }
+
+        assertEq(5, returned.size());
+        for (int i = 0; i < 5; ++i) {
+            assertEq(ids[i], returned[i].id);
+            assertEq(tags[i], returned[i].tags);
+        }
     }
 
     bulkDataFrameInsertTest() {
