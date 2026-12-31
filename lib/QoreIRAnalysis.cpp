@@ -15184,10 +15184,11 @@ static bool qore_ir_release_check_transparent(const QoreIRInstruction* inst, con
         case QoreIROpcode::GtInt:
         case QoreIROpcode::GeInt:
         case QoreIROpcode::ListSize:
-        case QoreIROpcode::ReleasePlainLocalRead:
             return true;
-        // a ReleaseOwnedTemp checks the sink with its own handler when it has two operands (a fused pipeline's stage
-        // input) or an exception_target (a normal-path release inside a try block, qore#10084)
+        // a ReleaseOwnedTemp or ReleasePlainLocalRead checks the sink with its own handler when it has two operands
+        // (a fused pipeline's stage input) or an exception_target (a normal-path release inside a try block,
+        // qore#10084)
+        case QoreIROpcode::ReleasePlainLocalRead:
         case QoreIROpcode::ReleaseOwnedTemp:
             return (!inst->exception_target && inst->operands.size() < 2) || inst->exception_target == handler;
         default:
