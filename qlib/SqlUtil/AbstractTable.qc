@@ -5432,6 +5432,9 @@ table.insert(row);
         takes it in the SQL, such as the same operator on Oracle (\c "seq.nextval").
 
         @param row a hash representing the row to insert, as given to @ref SqlUtil::AbstractTable::insert() "insert()"
+        @param bulk @ref True "True" when the caller already knows \a row is a hash-of-lists block (internal, used by
+        @ref BulkSqlUtil::BulkInsertOperation "BulkInsertOperation" and
+        @ref TableMapper::InboundTableMapper "InboundTableMapper"; since %SqlUtil 3.43)
 
         @return the values bound to the placeholders of the insert's SQL, in their order; the output placeholders
         of a \c "returning" option follow them

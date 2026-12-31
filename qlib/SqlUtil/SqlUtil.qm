@@ -819,8 +819,10 @@ SandboxManager::transferObjectToProgram(ds, tenant_pgm);
     - added @ref SqlUtil::AbstractTable::getReturningBindArgs() "AbstractTable::getReturningBindArgs()",
       @ref SqlUtil::AbstractTable::normalizeReturningOutput() "AbstractTable::normalizeReturningOutput()", and
       @ref SqlUtil::AbstractTable::isRowByRowInsert() "AbstractTable::isRowByRowInsert()" (forwarded on
-      @ref SqlUtil::Table "Table") so bulk insert operations bind the right returning placeholder types and handle
-      row-by-row insert shapes consistently across blocks
+      @ref SqlUtil::Table "Table"), plus the internal \c "bulk" insert option and \a bulk parameter on
+      @ref SqlUtil::AbstractTable::getInsertArgs() "AbstractTable::getInsertArgs()" and \c isRowByRowInsert(), so bulk
+      insert operations bind the right returning placeholder types and handle row-by-row insert shapes consistently
+      across blocks
 
     @section sqlutilv3_41 SqlUtil v3.41
     - qualified column references in join conditions and queries now resolve aliases starting with an underscore

@@ -338,12 +338,12 @@ $function$
 
 
     @section pgsqlsqlutilbasev1_37 PgsqlSqlUtilBase v1.37
+    - fixed bulk inserts into tables with array columns only when a block starts with \c NULL
     - implemented @ref PgsqlSqlUtilBase::PgsqlTable::isRowByRowInsert() "PgsqlTable::isRowByRowInsert()" so bulk
-      insert operations detect PostgreSQL row-by-row insert shapes without building block-1 SQL twice on other drivers
-    - recognized a list for an array column as bulk in \c isBulkInsertRow() and \c isBulkUpsertRow() when any element
-      is a list (preserving single-row array values containing \c NULL), and honored the internal \c "bulk" insert
-      option passed by @ref BulkSqlUtil::BulkInsertOperation "BulkInsertOperation" for all-\c NULL blocks on
-      array-columns-only tables
+      insert operations detect PostgreSQL row-by-row insert shapes without building block-1 SQL twice on other drivers,
+      recognized a list for an array column as bulk in \c isBulkInsertRow() and \c isBulkUpsertRow() only when at least
+      one element is a list (preserving single-row array values containing \c NULL), and honored the internal \c "bulk"
+      insert option passed by bulk insert callers
 
     @section pgsqlsqlutilbasev1_36 PgsqlSqlUtilBase v1.36
     - an alias of an expression with bound values gives its values in each place where it is used
