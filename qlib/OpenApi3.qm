@@ -39,7 +39,7 @@
 %requires(reexport) Mime >= 1.8
 %requires(reexport) Util >= 3.13
 %requires(reexport) HttpServerUtil >= 0.3.12
-%requires(reexport) RestSchemaValidator >= 2.24
+%requires(reexport) RestSchemaValidator >= 2.26
 %requires(reexport) FileLocationHandler
 %requires(reexport) DataProvider >= 3.68
 
@@ -52,7 +52,7 @@ module OpenApi3 {
     # OpenApi3Schema::setTimeZoneLocaleImpl() and getTimeZoneLocaleImpl() call set_thread_tz() and get_thread_tz();
     # the public entry points on AbstractRestSchemaValidator declare [dom=LOCALE_CONTROL]
     domains = "LOCALE_CONTROL";
-    version = "1.23";
+    version = "1.24";
     desc = "OpenApi3 module providing functionality for OpenApi 3 schema definitions";
     author = "David Nichols <david@qore.org>";
     url = "http://qore.org";
@@ -576,6 +576,11 @@ OpenApi3Schema doc = OpenApi3Loader::fromFile(path, {
 /** @page openapi3_relnotes OpenApi3 Module Release Notes
 
 
+    @section openapi3_1_24 OpenApi3 v1.24
+    - added @ref OpenApi3::ParameterObject::serializePathValue() "ParameterObject::serializePathValue()" and
+      @ref OpenApi3::ParameterObject::getSchemaFormat() "ParameterObject::getSchemaFormat()" for shared OpenAPI 3
+      path parameter serialization across data providers
+
     @section openapi3_1_23 OpenApi3 v1.23
     - objects in query parameters with the styles \c spaceDelimited and \c pipeDelimited are sent and read with the
       delimiters of these styles; a text without the delimiter of the style is read in the form with commas
@@ -584,9 +589,6 @@ OpenApi3Schema doc = OpenApi3Loader::fromFile(path, {
       is a property with the delimiter of its style; not every object that can be sent can be read by a server with this
       module (see @ref OpenApi3::ParameterObject::writeQueryObject() "ParameterObject::writeQueryObject()")
     - the error for a query argument that is a property of two objects names their parameters
-    - added @ref OpenApi3::ParameterObject::serializePathValue() "ParameterObject::serializePathValue()" and
-      @ref OpenApi3::ParameterObject::getSchemaFormat() "ParameterObject::getSchemaFormat()" for shared OpenAPI 3
-      path parameter serialization across data providers
 
     @section openapi3_1_22 OpenApi3 v1.22
     - scalar oneOf and anyOf parameters are converted before validation. Object query parameters retain their
@@ -7138,7 +7140,7 @@ public class ParameterObject inherits ParameterBase {
     }
 
     #! Returns the declared wire format for an OpenAPI 3 schema object
-    /** @since OpenApi3 1.23
+    /** @since OpenApi3 1.24
     */
     static *string getSchemaFormat(*SchemaObject s) {
         if (!s) {
@@ -7181,7 +7183,7 @@ public class ParameterObject inherits ParameterBase {
         @throw INVALID-REQUEST an object property is not a non-null scalar, or the value would produce an empty path
         segment
 
-        @since OpenApi3 1.23
+        @since OpenApi3 1.24
     */
     string serializePathValue(auto value, auto raw_value, bool utc_dates = False) {
         if (content) {

@@ -34,14 +34,14 @@
 
 %requires(reexport) DataProvider >= 3.67
 %requires Logger >= 1.7
-%requires RestSchemaValidator >= 2.25
-%requires(reexport) Swagger >= 2.31
+%requires RestSchemaValidator >= 2.26
+%requires(reexport) Swagger >= 2.32
 %requires(reexport) RestClientIo >= 1.9
 
 module SwaggerDataProvider {
     # the module registers process-wide functionality (data provider factories, types, apps or callbacks)
     domains = "PROCESS_CONTROL";
-    version = "1.16";
+    version = "1.17";
     desc = "user module providing a data provider API for Swagger schemas";
     author = "David Nichols <david@qore.org>";
     url = "http://qore.org";
@@ -86,13 +86,15 @@ module SwaggerDataProvider {
 
     @section swaggerdataprovider_relnotes Release Notes
 
-    @subsection swaggerdataprovider_v1_16 SwaggerDataProvider v1.16
-    - accept native booleans and lists of booleans for the corresponding request headers (issue #10355).
+    @subsection swaggerdataprovider_v1_17 SwaggerDataProvider v1.17
     - @ref SwaggerDataProvider::SwaggerRequestDataProvider "SwaggerRequestDataProvider" now exposes open path
       parameters in the \c path field of its request type (matching
       @ref OpenApi3DataProvider::OpenApi3RequestDataProvider "OpenApi3RequestDataProvider"), serializing each value as
       a single percent-encoded URI path segment and refusing missing values, empty segments, and dot segments with
       \c INVALID-REQUEST
+
+    @subsection swaggerdataprovider_v1_16 SwaggerDataProvider v1.16
+    - accept native booleans and lists of booleans for the corresponding request headers (issue #10355).
 
     @subsection swaggerdataprovider_v1_15 SwaggerDataProvider v1.15
     - arrays in the \c path field of a request are joined with the separator of their \c collectionFormat

@@ -49,7 +49,7 @@ module Swagger {
     # SwaggerSchema::setTimeZoneLocaleImpl() and getTimeZoneLocaleImpl() call set_thread_tz() and get_thread_tz();
     # the public entry points on AbstractRestSchemaValidator declare [dom=LOCALE_CONTROL]
     domains = "LOCALE_CONTROL";
-    version = "2.31";
+    version = "2.32";
     desc = "Swagger module providing functionality for Swagger 2.0 schema definitions";
     author = "Ondrej Musil <ondrej.musil@qoretechnologies.com>, David Nichols <david.nichols@qoretechnologies.com>";
     url = "http://qore.org";
@@ -153,11 +153,13 @@ RestHandler handler(NOTHING, swagger);
 /** @page swagger_relnotes Swagger Module Release Notes
 
 
+    @section swagger_2_32 Swagger v2.32
+    - @ref Swagger::SwaggerSchema::addFieldsFromParameters() "SwaggerSchema::addFieldsFromParameters()" can add open
+      path parameters to a request type
+
     @section swagger_2_31 Swagger v2.31
     - operation headers override inherited headers regardless of case and boolean query and header values are sent as
       \c true or \c false. Array defaults without an item schema no longer raise a runtime error (issue #10355).
-    - @ref Swagger::SwaggerSchema::addFieldsFromParameters() "SwaggerSchema::addFieldsFromParameters()" can add open
-      path parameters to a request type
 
     @section swagger_2_30 Swagger v2.30
     - more forms of a published schema give their types to every user of the schema
@@ -2264,7 +2266,7 @@ public class SwaggerSchema inherits ParameterGroup, AbstractRestSchemaValidator 
         as its URI path leaves them open; other path parameters are not added.  The \c path field is not required, as
         the values can be given in another way, but each parameter in it is
 
-        @since Swagger 2.31 \a path_params
+        @since Swagger 2.32 \a path_params
     */
     addFieldsFromParameters(HashDataType rv, hash<string, AbstractSwaggerParameterObject> parameters,
             reference<bool> required, *hash<string, bool> path_params) {

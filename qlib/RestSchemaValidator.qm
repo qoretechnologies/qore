@@ -66,7 +66,7 @@ module RestSchemaValidator {
     # the module's own code defers thread cancellation while it undoes the writes of a type build
     # (defer_thread_cancel())
     domains = "LOCALE_CONTROL,THREAD_CONTROL";
-    version = "2.25";
+    version = "2.26";
     desc = "RestSchemaValidator module providing an abstract REST schema validation API";
     author = "David Nichols <david.nichols@qoretechnologies.com>";
     url = "http://qore.org";
@@ -114,12 +114,14 @@ module RestSchemaValidator {
 
     @section restschemavalidator_relnotes RestSchemaValidator Module Release Notes
 
+    @subsection restschemavalidator_2_26 RestSchemaValidator v2.26
+    - added @ref RestSchemaValidator::RestSchemaPathParams "RestSchemaPathParams" for shared open path parameter
+      discovery, single-segment serialization, dot-segment, empty-segment, and query/fragment delimiter (\c "?" and
+      \c "#") refusal, and raw parameter string preservation across REST schema data providers
+
     @subsection restschemavalidator_2_25 RestSchemaValidator v2.25
     - added shared boolean formatting for query and header parameters and case-insensitive header override checks
       (issue #10355).
-    - added @ref RestSchemaValidator::RestSchemaPathParams "RestSchemaPathParams" for shared open path parameter
-      discovery, single-segment serialization, dot-segment and empty-segment refusal, and raw parameter string
-      preservation across REST schema data providers
 
     @subsection restschemavalidator_2_24 RestSchemaValidator v2.24
     - more forms of a published schema give their types to every user of the schema
@@ -9000,7 +9002,7 @@ setCatalogType(AbstractRestSchemaObject so, AbstractDataProviderType t) {
     }
 
     #! Shared path-parameter discovery, serialization, validation, and raw-value preservation for REST schema data providers
-    /** @since RestSchemaValidator 2.25
+    /** @since RestSchemaValidator 2.26
     */
     public class RestSchemaPathParams {
         #! Splits a URI path into its segments
@@ -9222,6 +9224,11 @@ setCatalogType(AbstractRestSchemaObject so, AbstractDataProviderType t) {
                     if (!encoded.val()) {
                         throw "INVALID-REQUEST", sprintf("Path parameter %y would produce an empty path segment", i.key);
                     }
+                    if (encoded.find("?") >= 0 || encoded.find("#") >= 0) {
+                        throw "INVALID-REQUEST", sprintf("%s %s: path parameter %y value %y contains a query or "
+                            "fragment delimiter, which would alter the request target", method.upr(), orig_uri_path,
+                            i.key, encoded);
+                    }
                     uri_path = replace(uri_path, "{" + i.key + "}", encoded);
                 }
             }
@@ -9235,6 +9242,11 @@ setCatalogType(AbstractRestSchemaObject so, AbstractDataProviderType t) {
                     string encoded = serialize_param(i.key, i.value, NOTHING, True);
                     if (!encoded.val()) {
                         throw "INVALID-REQUEST", sprintf("Path parameter %y would produce an empty path segment", i.key);
+                    }
+                    if (encoded.find("?") >= 0 || encoded.find("#") >= 0) {
+                        throw "INVALID-REQUEST", sprintf("%s %s: path parameter %y value %y contains a query or "
+                            "fragment delimiter, which would alter the request target", method.upr(), orig_uri_path,
+                            i.key, encoded);
                     }
                     uri_path = replace(uri_path, placeholder, encoded);
                 }

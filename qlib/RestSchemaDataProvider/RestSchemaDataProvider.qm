@@ -34,16 +34,16 @@
 
 %requires(reexport) DataProvider >= 3.67
 %requires Logger >= 1.12
-%requires(reexport) RestSchemaValidator >= 2.25
+%requires(reexport) RestSchemaValidator >= 2.26
 %requires(reexport) RestClientIo >= 1.9
 %requires HttpClientIo >= 1.6
-%requires(reexport) Swagger >= 2.31
-%requires(reexport) OpenApi3 >= 1.23
+%requires(reexport) Swagger >= 2.32
+%requires(reexport) OpenApi3 >= 1.24
 
 module RestSchemaDataProvider {
     # the module registers process-wide functionality (data provider factories, types, apps or callbacks)
     domains = "PROCESS_CONTROL";
-    version = "2.16";
+    version = "2.17";
     desc = "user module providing a data provider API for REST schemas (Swagger 2.0 and OpenAPI 3.0)";
     author = "David Nichols <david@qore.org>";
     url = "http://qore.org";
@@ -106,15 +106,21 @@ module RestSchemaDataProvider {
 
     @section restschemamdataprovider_relnotes Release Notes
 
-    @subsection restschemamdataprovider_v2_16 RestSchemaDataProvider v2.16
-    - objects in query parameters of OpenAPI 3 operations are sent in the style of the parameter, and refused with
-      \c INVALID-REQUEST if the OpenAPI Specification has no form for them (see
-      @ref OpenApi3::ParameterObject::writeQueryObject() "ParameterObject::writeQueryObject()")
+    @subsection restschemamdataprovider_v2_17 RestSchemaDataProvider v2.17
     - @ref RestSchemaDataProvider::RestSchemaRequestDataProvider "RestSchemaRequestDataProvider" now exposes open path
       parameters in the \c path field of its request type for both Swagger 2.0 and OpenAPI 3 schemas (matching
       @ref OpenApi3DataProvider::OpenApi3RequestDataProvider "OpenApi3RequestDataProvider"), serializing each value as
       a single percent-encoded URI path segment (or in the declared OpenAPI 3 style) and refusing missing values, empty
-      segments, and dot segments with \c INVALID-REQUEST
+      segments, dot segments, and unencoded \c "?" or \c "#" delimiters in \c label/\c matrix \c path_vars with
+      \c INVALID-REQUEST
+    - for Swagger documents, a list in \c path or \c path_vars is now joined with the separator of its
+      \c collectionFormat (instead of always \c ","), and a boolean path parameter is sent as \c "true" or \c "false"
+      (instead of \c toString())
+
+    @subsection restschemamdataprovider_v2_16 RestSchemaDataProvider v2.16
+    - objects in query parameters of OpenAPI 3 operations are sent in the style of the parameter, and refused with
+      \c INVALID-REQUEST if the OpenAPI Specification has no form for them (see
+      @ref OpenApi3::ParameterObject::writeQueryObject() "ParameterObject::writeQueryObject()")
 
     @subsection restschemamdataprovider_v2_15 RestSchemaDataProvider v2.15
     - added the private method \c onSend() to
