@@ -1,17 +1,5 @@
-#!/usr/bin/env qore
 # -*- mode: qore; indent-tabs-mode: nil -*-
-# test-exec-mode: children - its checks run in child processes that set their own execution modes
 # Copyright (C) 2026 Qore Technologies, s.r.o.
-
-%modern
-%no-child-restrictions
-%prepend-module-path "${SCRIPT_DIR}/../../../qlib"
-%requires QUnit
-%requires ../TestInterpreter.qm
-%requires FsUtil
-%requires ../ExecModeHarness.qm
-
-%exec-class IRAnalysisCancellationTest
 
 #! a thread cancelled while a function is compiled gets a valid function that releases its values in order
 /** An analysis of the IR of a function that stops as its thread is cancelled gives no result, which its callers must
@@ -41,7 +29,7 @@
 
     The test is skipped with a release build, which has no such setting.
 */
-class IRAnalysisCancellationTest inherits QUnit::Test {
+class IRAnalysisCancellationTestBase inherits QUnit::Test {
     public {
         #! the program; "~n" in the trace is the release of object n, "e" the end of the statement
         const Script = "%modern
@@ -157,20 +145,24 @@ printf(\"%d %d %d\\n\", both(\"A NEEDLE\", \"needle\", \"A\", True), both(\"A NE
         string qcc_bin;
     }
 
-    constructor() : QUnit::Test("IRAnalysisCancellationTest", "1.0", \ARGV) {
-        addTestCase("the program's output in each execution mode", \testModes());
-        foreach string mode in ("ir", "jit") {
+    constructor(int part) : QUnit::Test("IRAnalysisCancellationTest", "1.0", \ARGV) {
+        # Keep each cancellation sweep intact, including its terminating check.
+        if (part == 1) {
+            addTestCase("the program's output in each execution mode", \testModes());
+        }
+        if (part == 1 || part == 2) {
+            string mode = part == 1 ? "ir" : "jit";
             foreach string operation in (Operations) {
                 addTestCase(sprintf("%s cancelled at each check (%s)", operation, mode), \testCancelled(),
                     (operation, mode));
             }
-        }
-        foreach string mode in ("ir", "jit") {
             addTestCase(sprintf("%s cancelled at each check (%s)", ProofOperation, mode), \testProofCancelled(),
                 (mode,));
         }
-        foreach string operation in ("IR control-flow analysis", "IR reachability analysis") {
-            addTestCase(operation + " cancelled in qcc", \testQccCancelled(), (operation,));
+        if (part == 3) {
+            foreach string operation in ("IR control-flow analysis", "IR reachability analysis") {
+                addTestCase(operation + " cancelled in qcc", \testQccCancelled(), (operation,));
+            }
         }
         set_return_value(main());
     }
