@@ -802,6 +802,19 @@ class SetOAuth2OptionsTest inherits QUnit::Test {
             assertEq((NOTHING, NOTHING), (client.getUsername(), client.getPassword()));
         }
 
+        # the same with a user name alone: the password of the connection, which the options do not have, stays behind
+        foreach bool move in (False, True) {
+            SyncClient client = cast<SyncClient>(make(False, Full + {"url": url}));
+            client.setUserPassword("v", "q");
+            assertEq((NOTHING, NOTHING), (client.getOAuth2Options().username, client.getOAuth2Options().password));
+            if (move) {
+                client.before_change = sub () { client.setURL(other_url); };
+            }
+            client.setOAuth2Options({"username": "u2"});
+            assertEq(("u2", move ? "" : "q"), (client.getUsername(), client.getPassword() ?? ""),
+                sprintf("move: %y", move));
+        }
+
         # a move while a token request has removed the user
         object client = make(False, Full + Login + {"url": replace(url, "://", "://u:p@")});
         handler.setHook(sub () { client.setURL(other_url); });

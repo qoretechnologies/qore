@@ -10671,7 +10671,7 @@ RestClient rest({"url": "http://localhost:8001/rest"});
     /** Called with thread cancellation deferred, before the options are changed
 
         @param new_username the user name
-        @param new_password the password
+        @param new_password the password; only used if the caller gave it
         @param user_given @ref True if the caller gave the user name; a password alone belongs to the user in the
         options
         @param password_given @ref True if the caller gave the password
@@ -10684,6 +10684,11 @@ RestClient rest({"url": "http://localhost:8001/rest"});
         # in one step with the check, as another thread can change the URL
         changeConnectionUser(sub () {
             hash<auto> user = getConnectionUser();
+            if (!password_given) {
+                # read here: another thread can have moved the client since the checks, and the password that the
+                # connection had then belongs to the other server
+                new_password = password ?? user.password;
+            }
             if ((!user_given && new_username !== user.username)
                 || (new_username === user.username && new_password === user.password)) {
                 return;
