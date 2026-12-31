@@ -34,6 +34,7 @@ class OnnxResultMemoryTest inherits QUnit::Test {
         addTestCase("an output that is an input: session pool", \poolTest());
         addTestCase("an output that is an input: binding", \bindingInputTest());
         addTestCase("an output that is an input: binding with a preallocated Tensor", \bindingInputOutputTest());
+        addTestCase("an output that is an input: binding with a view of the input", \bindingInputViewTest());
         addTestCase("a preallocated output: after clearOutputs()", \clearOutputsTest());
         addTestCase("a preallocated output: after another Tensor is bound", \rebindTest());
         addTestCase("a preallocated output: after everything else is released", \releaseTest());
@@ -258,6 +259,38 @@ class OnnxResultMemoryTest inherits QUnit::Test {
         # each result shares the memory of the Tensor bound to its output
         assertEq(rows((5.0, 6.0, 7.0, 8.0)), result.X.toList(), "the output that is the input");
         assertEq(rows((5.0, 6.0, 7.0, 8.0)), result.Y.toList(), "the other output");
+    }
+
+    bindingInputViewTest() {
+        # the model of passModel() with two free dimensions
+        hash<auto> x = {
+            "name": "X",
+            "type": {
+                "tensor_type": {
+                    "elem_type": QoreOnnxExport::ONNX_FLOAT,
+                    "shape": {"dim": ({"dim_param": "N"}, {"dim_param": "M"})},
+                },
+            },
+        };
+        ML::OnnxModel model(QoreOnnxExport::OnnxGraphBuilder::serialize(
+            QoreOnnxExport::OnnxGraphBuilder::buildModel("qore-ml-pass-free",
+                (QoreOnnxExport::OnnxGraphBuilder::makeNode("Identity", ("X",), ("Y",)),),
+                (x,), (x, x + {"name": "Y"}), ())), Config);
+        ML::Tensor input = makeTensor(Values);
+        ML::OnnxIoBinding binding = model.createBinding();
+        binding.bindInput("X", input);
+        # the same memory and the same number of elements in another shape
+        ML::Tensor view = input.reshape((2, 2));
+        binding.bindOutputTensor("X", view);
+        assertThrows("ML-ONNX-BINDING-ERROR", "another shape", \binding.run());
+        assertEq((2, 2), view.getShape());
+        assertEq(((1.0, 2.0), (3.0, 4.0)), view.toList(), "the view after the refused run");
+        # the same memory in the same shape
+        binding.bindOutputTensor("X", input.reshape((4, 1)));
+        hash<auto> result = binding.run(tensors: True);
+        assertEq((4, 1), result.X.getShape());
+        assertEq(rows(Values), result.X.toList(), "a view with the shape of the input");
+        assertEq(rows(Values), input.toList(), "the input");
     }
 
     clearOutputsTest() {

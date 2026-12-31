@@ -4644,9 +4644,7 @@ int QoreOnnxModel::getBoundOutputs(Ort::IoBinding& binding,
                 continue;
             }
             // from here on the memory of the output is that of the bound Tensor
-            OnnxMemoryRange tensor_range(tensor->value);
-            if ((range.begin != tensor_range.begin || range.end != tensor_range.end)
-                    && fillBoundTensor(output, *tensor, xsink)) {
+            if (fillBoundTensor(output, *tensor, xsink)) {
                 return -1;
             }
             if (tensor->bound_by_restricted) {
@@ -4671,6 +4669,13 @@ int QoreOnnxModel::fillBoundTensor(OnnxBoundOutput& output, OnnxBoundOrtValue& t
         xsink->raiseException("ML-ONNX-BINDING-ERROR",
             "output tensor '%s' has another shape than the Tensor bound to it", output.name.c_str());
         return -1;
+    }
+    // nothing to copy if the values are in the memory of the bound Tensor already: ONNX Runtime wrote them there, or
+    // the Tensor has the memory of the input
+    OnnxMemoryRange range(output.value);
+    OnnxMemoryRange tensor_range(tensor.value);
+    if (range.begin == tensor_range.begin && range.end == tensor_range.end) {
+        return 0;
     }
     QoreBufferDeviceInfo dev;
     if (ortValueToDeviceInfo(output.value, dev)) {

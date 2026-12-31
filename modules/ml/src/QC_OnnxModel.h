@@ -511,8 +511,9 @@ private:
         const std::vector<std::unique_ptr<OnnxOutputTarget>>& targets, std::vector<OnnxBoundOutput>& result,
         ExceptionSink* xsink);
 
-    //! Copies the values of an output that ONNX Runtime left in the memory of an input to the Tensor bound to it
-    /** The value of \a output is then one over the memory of the bound Tensor.
+    //! Checks the shape of an output with a bound Tensor, and copies its values there if they are not there yet
+    /** ONNX Runtime leaves the values of an output that is an input of the model in the memory of the input.  The value
+        of \a output is one over the memory of the bound Tensor after the call.
 
         @return 0 for OK, -1 if an exception was raised
     */

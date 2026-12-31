@@ -359,7 +359,9 @@ nothing OnnxIoBinding::clearOutputs() {
       change, and the shape of the output can be another one
     - an output of a model that is also one of its inputs is returned as a copy of the input; if a Tensor is bound to
       it, the values are copied to that Tensor, and the result shares its memory as for any other output
-    - the bindings stay as they are when a run fails; a Tensor bound to an output can then have a part of the new values
+    - the bindings stay as they are when a run fails; a Tensor bound to an output can then have a part of the new
+      values, or all of them if the exception is about an output that is also an input: its shape and its memory are
+      checked after the model has run
     - the outputs are bound again at the start of each run; if that fails, no output stays bound
 
     @throw ML-ONNX-BINDING-ERROR there are no bound inputs or outputs, an output cannot be bound again, or an output
