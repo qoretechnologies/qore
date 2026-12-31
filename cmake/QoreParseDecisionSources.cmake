@@ -46,6 +46,31 @@ function(qore_parse_decision_sources out source_dir)
         ${source_dir}/lib/QoreSelectOperatorNode.cpp
         # the declared type of a slice
         ${source_dir}/lib/QoreSquareBracketsRangeOperatorNode.cpp
+        # the element type or value type of the result of a map
+        ${source_dir}/lib/QoreMapOperatorNode.cpp
+        ${source_dir}/lib/QoreMapSelectOperatorNode.cpp
+        ${source_dir}/lib/QoreHashMapOperatorNode.cpp
+        ${source_dir}/lib/QoreHashMapSelectOperatorNode.cpp
+        # the int, float or bool form of an operator that parse initialization stores or exchanges the node for
+        ${source_dir}/lib/QoreDivisionOperatorNode.cpp
+        ${source_dir}/lib/QoreLogicalEqualsOperatorNode.cpp
+        ${source_dir}/lib/QoreLogicalLessThanOperatorNode.cpp
+        ${source_dir}/lib/QoreLogicalLessThanOrEqualsOperatorNode.cpp
+        ${source_dir}/lib/QoreLogicalGreaterThanOperatorNode.cpp
+        ${source_dir}/lib/QoreLogicalGreaterThanOrEqualsOperatorNode.cpp
+        ${source_dir}/lib/QorePlusEqualsOperatorNode.cpp
+        ${source_dir}/lib/QoreMinusEqualsOperatorNode.cpp
+        ${source_dir}/lib/QorePreIncrementOperatorNode.cpp
+        ${source_dir}/lib/QorePreDecrementOperatorNode.cpp
+        ${source_dir}/lib/QorePostIncrementOperatorNode.cpp
+        ${source_dir}/lib/QorePostDecrementOperatorNode.cpp
+        # the functions that name the stored form for the lowering
+        ${source_dir}/include/qore/intern/QoreDivisionOperatorNode.h
+        ${source_dir}/include/qore/intern/QoreLogicalEqualsOperatorNode.h
+        ${source_dir}/include/qore/intern/QoreLogicalLessThanOperatorNode.h
+        ${source_dir}/include/qore/intern/QoreLogicalLessThanOrEqualsOperatorNode.h
+        ${source_dir}/include/qore/intern/QoreLogicalGreaterThanOperatorNode.h
+        ${source_dir}/include/qore/intern/QoreLogicalGreaterThanOrEqualsOperatorNode.h
     )
     list(SORT _sources)
     set(${out} ${_sources} PARENT_SCOPE)

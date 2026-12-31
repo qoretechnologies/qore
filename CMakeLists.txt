@@ -3848,6 +3848,33 @@ set(_qcc_format_sources
     ${CMAKE_SOURCE_DIR}/lib/QoreSelectOperatorNode.cpp
     # The declared type of a slice decides the same.
     ${CMAKE_SOURCE_DIR}/lib/QoreSquareBracketsRangeOperatorNode.cpp
+    # The element type or value type of the result of a map, which compiled code creates its list or hash with.
+    ${CMAKE_SOURCE_DIR}/lib/QoreMapOperatorNode.cpp
+    ${CMAKE_SOURCE_DIR}/lib/QoreMapSelectOperatorNode.cpp
+    ${CMAKE_SOURCE_DIR}/lib/QoreHashMapOperatorNode.cpp
+    ${CMAKE_SOURCE_DIR}/lib/QoreHashMapSelectOperatorNode.cpp
+    # Operators whose parse initialization stores a form for the types of the operands (int, float or bool), or takes
+    # the int form of the node in place of the general one: compiled code makes the operation of that form.  An operator
+    # that gets such a form belongs here.
+    ${CMAKE_SOURCE_DIR}/lib/QoreDivisionOperatorNode.cpp
+    ${CMAKE_SOURCE_DIR}/lib/QoreLogicalEqualsOperatorNode.cpp
+    ${CMAKE_SOURCE_DIR}/lib/QoreLogicalLessThanOperatorNode.cpp
+    ${CMAKE_SOURCE_DIR}/lib/QoreLogicalLessThanOrEqualsOperatorNode.cpp
+    ${CMAKE_SOURCE_DIR}/lib/QoreLogicalGreaterThanOperatorNode.cpp
+    ${CMAKE_SOURCE_DIR}/lib/QoreLogicalGreaterThanOrEqualsOperatorNode.cpp
+    ${CMAKE_SOURCE_DIR}/lib/QorePlusEqualsOperatorNode.cpp
+    ${CMAKE_SOURCE_DIR}/lib/QoreMinusEqualsOperatorNode.cpp
+    ${CMAKE_SOURCE_DIR}/lib/QorePreIncrementOperatorNode.cpp
+    ${CMAKE_SOURCE_DIR}/lib/QorePreDecrementOperatorNode.cpp
+    ${CMAKE_SOURCE_DIR}/lib/QorePostIncrementOperatorNode.cpp
+    ${CMAKE_SOURCE_DIR}/lib/QorePostDecrementOperatorNode.cpp
+    # The headers name the stored form for the lowering.
+    ${CMAKE_SOURCE_DIR}/include/qore/intern/QoreDivisionOperatorNode.h
+    ${CMAKE_SOURCE_DIR}/include/qore/intern/QoreLogicalEqualsOperatorNode.h
+    ${CMAKE_SOURCE_DIR}/include/qore/intern/QoreLogicalLessThanOperatorNode.h
+    ${CMAKE_SOURCE_DIR}/include/qore/intern/QoreLogicalLessThanOrEqualsOperatorNode.h
+    ${CMAKE_SOURCE_DIR}/include/qore/intern/QoreLogicalGreaterThanOperatorNode.h
+    ${CMAKE_SOURCE_DIR}/include/qore/intern/QoreLogicalGreaterThanOrEqualsOperatorNode.h
     ${CMAKE_SOURCE_DIR}/lib/QoreIRBuilder.cpp
     ${CMAKE_SOURCE_DIR}/lib/QoreIRAnalysis.cpp
     ${CMAKE_SOURCE_DIR}/lib/QoreIRIntrinsic.cpp
