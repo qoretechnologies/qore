@@ -603,6 +603,7 @@ public namespace DataStreamUtil {
 
         @par Example:
         @code{.py}
+%requires HttpUtil
 bool yaml = ds_is_yaml_type(http_get_field(hdr, "content-type"));
         @endcode
 

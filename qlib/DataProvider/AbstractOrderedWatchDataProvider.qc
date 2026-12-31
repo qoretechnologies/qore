@@ -138,7 +138,7 @@ public hashdecl WatchItemBlockedInfo {
     advance past an item that was never delivered, and follow-up actions that must not run for an
     item observers never received. This class implements that sequence once:
 
-    @code
+    @code{.unparsed}
     fetch
       -> discard items at or before the durable cursor
       -> sort ascending by the provider-defined ordering key

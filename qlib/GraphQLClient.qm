@@ -71,6 +71,7 @@ module GraphQLClient {
 
     @par Example:
     @code{.py}
+%requires RestClient
 public class MyGraphQLClient inherits RestClient::RestClient, GraphQLClient::GraphQLClientBase {
     constructor(hash<auto> opts) : RestClient(opts) {
     }

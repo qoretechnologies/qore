@@ -83,7 +83,7 @@ module AnthropicRestClient {
 %requires AnthropicRestClient
 %requires ConnectionProvider
 
-AnthropicRestClient rest = get_connection("my-anthropic-connection");
+AnthropicRestClient rest = cast<AnthropicRestClient>(get_connection("my-anthropic-connection").get());
 hash<auto> ans = rest.get("/models");
 printf("%Y\n", ans.body);
     @endcode

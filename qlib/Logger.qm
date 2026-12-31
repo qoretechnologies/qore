@@ -117,7 +117,7 @@ module Logger {
     LoggerAppenderFile laf("myappender", new LoggerLayoutPattern(), "/var/run/log/mylog.log");
     l.addAppender(laf);
     laf.open();
-    ....
+    # ...
     l.info("hello %s #%d", "world", 1);
     l.error("the %s is not perfect", "world");
     @endcode
@@ -135,10 +135,10 @@ module Logger {
 
     sub run() {
         while (!done) {
-            ...
+            # ...
             l.info("hello %s #%d", "world", 1);
             l.error("the %s is not perfect", "world");
-            ...
+            # ...
         }
     }
 
@@ -176,7 +176,7 @@ module Logger {
     lar.open();
     lr.addAppender(lar);
 
-    foreach string pn in ( .... ) {
+    foreach string pn in (program_names) {
         Logger l(pn);
         LoggerAppenderFile la(pn, new LoggerLayoutPattern(), "/var/run/log/"+pn+".log");
         la.setQueue(laq);
@@ -191,12 +191,12 @@ module Logger {
             our Logger logger;  # logging API for Program sandbox
             int sub main(string pn) {
                 logger.log("INFO", "hello %s #%d", "world", 1);
-                ...
+                # ...
                 return 0;
             }
         ', pn, WARN_DEFAULT);
         p.setGlobalVarValue("logger", l);
-        ...
+        # ...
         background p.callFunction("main", pn);
     }
     while (True) {
@@ -253,14 +253,14 @@ class CaptureAppender inherits LoggerAppenderWithLayout {
     lar.setQueue(laq);
     lar.open();
     lr.addAppender(lar);
-    code processing() = sub () {
+    code processing = sub () {
         while (True) {
             laq.process(-1);
         }
-    }
+    };
     # may run in extra thread
     background processing();
-    foreach string pn in ( .... ) {
+    foreach string pn in (program_names) {
         Logger l(pn);
         LoggerAppenderFile la(pn, new LoggerLayoutPattern(), "/var/run/log/"+pn+".log");
         la.setQueue(laq);
@@ -275,12 +275,12 @@ class CaptureAppender inherits LoggerAppenderWithLayout {
             our Logger logger;  # logging API for Program sandbox
             int sub main(string pn) {
                 logger.log("INFO", "hello %s #%d", "world", 1);
-                ...
+                # ...
                 return 0;
             }
         ', pn, WARN_DEFAULT);
         p.setGlobalVarValue("logger", l);
-        ...
+        # ...
         background p.callFunction("main", pn);
     }
     # wait till finished
@@ -652,16 +652,16 @@ class LoggerOwnerToken {
 
     Example:
 @code{.py}
-int ping_voyager(int num) {
+int sub ping_voyager(int num) {
     try {
         # ping voyager #num
-        ...
-    } except(hash<ExceptionInfo> ex) {
+        return 0;
+    } catch (hash<ExceptionInfo> ex) {
         return -1;
     }
 }
-Logger l;
-....
+Logger l("voyager");
+# ...
 l.debug("Voyager 1: ping is %y secs", new LoggerEventParameter(\ping_voyager(), 1));
 @endcode
 */

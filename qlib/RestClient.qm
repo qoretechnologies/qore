@@ -4769,6 +4769,8 @@ public hash<auto> sub rest_service_tls_options(hash<auto> opts, *hash<auto> trus
 
     @par Example:
     @code{.py}
+%requires Swagger
+
 rest_schema_loader_options(True);                               # {"parse_flags": -1}
 rest_schema_loader_options(Swagger::LM_ACCEPT_QUERY_OBJECTS);   # {"parse_flags": 128}
 rest_schema_loader_options(False);                              # NOTHING
@@ -22731,8 +22733,8 @@ public class RestRequestPollOperation inherits Qore::AbstractPollOperation<auto>
 
     @par Factory Example
     @code{.py}
-RestClientPool pool(sub () { return new RestClient({"url": "https://api.example.com"}); },
-    {"min": 2, "max": 10});
+RestClientPool pool(AbstractRestClient sub () { return new RestClient({"url": "https://api.example.com"}); },
+    <Qore::Thread::ConnectionPoolOptions>{"min": 2, "max": 10});
 AbstractRestClient rc = pool.acquire();
 on_exit pool.release();
 hash<RestResponseInfo> resp = rc.restGet("/api/data");
@@ -22741,7 +22743,7 @@ hash<RestResponseInfo> resp = rc.restGet("/api/data");
     @par Options Example
     @code{.py}
 RestClientPool pool({"url": "https://api.example.com", "data": "json"},
-    {"min": 2, "max": 10});
+    <Qore::Thread::ConnectionPoolOptions>{"min": 2, "max": 10});
 AbstractRestClient rc = pool.acquire();
 on_exit pool.release();
 hash<RestResponseInfo> resp = rc.restGet("/api/data");

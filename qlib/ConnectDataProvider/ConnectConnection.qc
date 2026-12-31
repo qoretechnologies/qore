@@ -33,8 +33,8 @@ public namespace ConnectDataProvider {
 
     @par Example
     @code{.py}
-ConnectConnection conn("myconn", "connects://example.com:8080",
-    {"codec": "yaml"});
+ConnectConnection conn("myconn", "Example service", "connects://example.com:8080",
+    {}, {"codec": "yaml"});
 auto provider = conn.getDataProvider();
     @endcode
 */

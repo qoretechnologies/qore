@@ -472,6 +472,7 @@ module GoogleCloudStorageDataProvider {
     through a Google Cloud Storage connection:
 
     @code{.py}
+%requires FileLocationHandler
 # read an object
 string text = FileLocationHandler::getTextFileFromLocation("conn://gcs/reports/2026/q1.csv"
     "{container=my-bucket}");

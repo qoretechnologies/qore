@@ -199,7 +199,7 @@ BillwerkRestClient billwerk(
         - \c additional_methods: Optional hash with more but not-HTTP-standardized methods to handle. It allows to create various HTTP extensions like e.g. WebDAV. The hash takes the method name as a key, and the value is a boolean @ref True "True" or @ref False "False": indicating if the method requires a message body as well. Example:
             @code{.py}
 # add new HTTP methods for WebDAV; both of which require a message body
-{"additional_methods": {"PROPFIND": True, "MKCOL": True}};
+hash<auto> options = {"additional_methods": {"PROPFIND": True, "MKCOL": True}};
             @endcode
         - \c connect_timeout: The timeout value in milliseconds for establishing a new socket connection (also can be a relative date-time value for clarity, ex: \c 20s)
         - \c content_encoding: for possible values, see \c EncodingSupport; this sets the send encoding (if the \c "send_encoding" option is not set) and the requested response encoding (note that the @ref RestClient::RestClient "RestClient" class will only compress outgoing message bodies over \c CompressionThreshold bytes in size)

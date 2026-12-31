@@ -52,6 +52,7 @@ hashdecl GraphQLExecutorTrustInfo {
 
     @par Example:
     @code{.py}
+%requires HttpServer
 GraphQLHandler gh("type Query { hello: String }", {
     "Query": {"hello": string sub (auto p, hash<auto> a, auto cx) { return "world"; }},
 });

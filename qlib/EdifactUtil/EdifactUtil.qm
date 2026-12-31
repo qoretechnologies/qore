@@ -482,7 +482,7 @@ module EdifactUtil {
 # Read from a file
 EdifactFileIterator iter("orders.edi");
 while (iter.next()) {
-    hash<EdifactSegment> seg = iter.getValue();
+    hash<auto> seg = iter.getValue();
     printf("%-3s: %y\n", seg.tag, seg.data_elements);
 }
 
@@ -746,10 +746,7 @@ qdp '@Edifact/schema{release=D21A,dir=/path/to/edifact/D21A,skip_cache_read=true
 %requires DataProvider >= 3.27
 
 # Get a data provider for reading
-auto provider = DataProvider::getFactoryObjectFromExample(
-    "edifactread",
-    {"path": "orders.edi"}
-);
+EdifactReadDataProvider provider("orders.edi");
 
 # Iterate over records
 AbstractDataProviderRecordIterator i = provider.searchRecords();

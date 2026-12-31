@@ -90,7 +90,7 @@ module A2aServerHandler {
     });
 
     # Register a message handler
-    handler.setMessageHandler(sub (hash<auto> task_info, hash<A2aMessage> msg) {
+    handler.setMessageHandler(auto sub (hash<A2aTaskInfo> task_info, hash<auto> msg) {
         # Process the message and return a response message
         return <A2aMessage>{
             "role": "agent",
@@ -99,10 +99,10 @@ module A2aServerHandler {
     });
 
     # Start HTTP server
-    HttpServer http({"logger": logger});
+    HttpServer http(<HttpServerOptionInfo>{"logger": logger});
     http.setHandler("a2a", "", MimeTypeJson, handler);
     http.setDefaultHandler("a2a", handler);
-    http.addListener({"service": 8080});
+    http.addListener(8080);
     @endcode
 
     @section A2aServerHandler_restricted Handlers Constructed by Restricted Code

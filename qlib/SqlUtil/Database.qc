@@ -59,10 +59,10 @@ Database db(ds);
         db = AbstractDatabase::getDatabase(ds, opts);
     }
 
-    #! creates the AbstractDatabase object
+    #! creates the Database object
     /** @par Example:
         @code{.py}
-AbstractDatabase db("pgsql:user/pass@db%host");
+Database db("pgsql:user/pass@db%host");
         @endcode
 
         @param ds a datasource description string in the format that can be parsed by parse_datasource()
@@ -77,10 +77,10 @@ AbstractDatabase db("pgsql:user/pass@db%host");
         db = AbstractDatabase::getDatabase(ds, opts);
     }
 
-    #! creates the AbstractDatabase object
+    #! creates the Database object
     /** @par Example:
         @code{.py}
-AbstractDatabase db("pgsql:user/pass@db%host");
+Database db({"type": "pgsql", "user": "user", "pass": "pass", "db": "db", "host": "host"});
         @endcode
 
         @param ds a hash giving parameters for the new datasource with the following possible keys (the \c "type" key is mandatory, also usable with the output of the parse_datasource() function):

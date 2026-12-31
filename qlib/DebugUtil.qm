@@ -297,16 +297,17 @@ public namespace DebugUtil {
                 'listen': 'l,listen=s@',
             );
             WrapperGetOpt g(options: opts);
-            list dargs;
+            list<string> dargs;
+            list<string> args;
             hash opt;
             *string fileName;
-            g.split(ARGV, \dargs, \fileName, \ARGV);
+            g.split(ARGV, \dargs, \fileName, \args);
 
             try {
                 opt = g.parse2(arguments: \dargs);
             } catch (hash<ExceptionInfo> ex) {
                 stderr.printf("%s: %s\n", ex.err, ex.desc);
-                help(-1);
+                exit(1);
             }
 
             if (!exists fileName) {

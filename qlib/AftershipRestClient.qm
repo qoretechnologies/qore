@@ -75,7 +75,7 @@ module AftershipRestClient {
 %requires AftershipRestClient
 %requires ConnectionProvider
 
-AftershipRestClient rest = get_connection("my-aftership-connection");
+AftershipRestClient rest = cast<AftershipRestClient>(get_connection("my-aftership-connection").get());
 hash<auto> ans = rest.get("/tracking/2026-01/couriers");
 printf("%Y\n", ans.body);
     @endcode

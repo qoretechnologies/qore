@@ -1024,7 +1024,7 @@ class HttpClientInFlightCalls {
 %requires HttpClientIo
 
 HttpClientConnectionManager manager();
-hash<HttpClientResponseInfo> resp = manager.request(
+hash<auto> resp = manager.request(
     "https://example.com", "GET", "/api/resource");
 printf("Status: %d, Protocol: %s\n", resp.status_code, resp.protocol);
     @endcode
