@@ -31,6 +31,10 @@ class ConstantInitChildProgramTest inherits QUnit::Test {
         const Pending = "not initialized in the parent: parsed, [\"A\"], \"A\", [\"A\"]\n"
             "not initialized in the parent, read: [\"U\", \"V\"], [\"U\", \"V\"], [\"A\", \"U\", \"V\"]\n";
 
+        const EachFails = "A fails: FAILS, [\"A\", \"B\", \"C\"]\n"
+            "B fails: FAILS, [\"A\", \"B\", \"C\"]\n"
+            "C fails: FAILS, [\"A\", \"B\", \"C\"]\n";
+
         const Failing = "fails in the parent: parsed, [\"A\"], \"A\", [\"A\"]\n"
             "fails in the parent, read: FAILS, [\"A\", \"U\"]\n"
             "failed in the parent: parsed, [\"A\"], \"A\", [\"A\"]\n";
@@ -49,6 +53,16 @@ class ConstantInitChildProgramTest inherits QUnit::Test {
             + "error: FAILS, [\"A\"]\n"
             + "error: FAILS, [\"A\"]\n"
             + "error: FAILS, [\"A\"]\n"
+            + EachFails + EachFails + EachFails + EachFails
+            + "fails in a namespace: FAILS, [\"A\", \"B\"]\n"
+            + "fails in a class: FAILS, [\"A\", \"B\"]\n"
+            + "fails, used: FAILS, [\"A\"]\n"
+            + "two parts, note, before the commit: []\n"
+            + "two parts, note: committed, [\"A\", \"B\"]\n"
+            + "two parts, fail, before the commit: []\n"
+            + "two parts, fail: FAILS, [\"A\", \"B\"]\n"
+            + "changed parent: " + Three
+            + "changed parent, error: FAILS, [\"A\"]\n"
             + "first parse: " + Three
             + "later parse: parsed, []\n"
             + "later parse, read: \"D\", [\"A\", \"B\", \"C\"], [\"D\"]\n"
