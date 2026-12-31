@@ -148,6 +148,12 @@ public class ColumnarExpressionFilter {
         #! A float holds each integer below this one
         const MaxFloatInt = 9007199254740992;
 
+        #! The number of texts that are checked together (see getShortNumbers())
+        const TextCheckSize = 1000;
+
+        #! What texts are joined with for the check; UTF-8, as the texts are converted to the encoding of the separator
+        const TextSeparator = binary_to_string(<0a>, "UTF-8");
+
         #! Operations that can have no value even if all their arguments have one, and the one that needs no column
         const MissingResultOps = {
             DP_OP_LIST_CONTAINS: True,
@@ -1713,6 +1719,18 @@ public class ColumnarExpressionFilter {
                 by_value = False;
             }
         }
+        # a column of texts that are all short numbers is converted to a column of floats
+        if (by_value && isNativeBufferComparisonOperator(op) && isFloatValue(value)) {
+            list<auto> texts = vector.typeCode() == NT_LIST ? vector : vector.toList();
+            *auto floats = getShortNumbers(texts);
+            if (exists floats) {
+                vector = floats;
+                value = value.toFloat();
+                by_value = False;
+            } else {
+                vector = texts;
+            }
+        }
         # A missing decimal or float has DPQL null semantics even for !=. A native comparison would leave
         # a missing bit in the result and could not supply a boolean DataFrame row mask.
         if (vector.typeCode() == NT_BUFFER && isNativeBufferComparisonOperator(op)
@@ -1773,6 +1791,28 @@ public class ColumnarExpressionFilter {
                 return value - value == 0.0;
         }
         return False;
+    }
+
+    #! Returns a column of texts as a buffer of floats if each of them is a short number, otherwise @ref nothing
+    /** The texts are checked together, as a check of each text costs many times more than the comparison.  They are
+        joined with a line feed, which is in no number, and the pattern looks for one that is not a short number, as
+        dp_text_numbers() takes it.  A text with a line feed gives more parts than there are texts.  A missing value is
+        joined as an empty string, which is no number.
+
+        @param values the texts; a value can be missing
+    */
+    private:internal static *auto getShortNumbers(list<auto> values) {
+        for (int i = 0; i < values.size(); i += TextCheckSize) {
+            list<auto> part = values[i..(min(i + TextCheckSize, values.size()) - 1)];
+            string text = part.join(TextSeparator);
+            if (!text.isEncodingValid()
+                || text =~ /(?:\A|\n)(?!(?=[^\n]{1,15}(?:\n|\z))[+-]?(?:[0-9]+(?:\.[0-9]*)?|\.[0-9]+)(?:\n|\z))/
+                || text.split(TextSeparator).size() != part.size()) {
+                return;
+            }
+        }
+        list<softfloat> floats = values;
+        return new buffer<float64>(floats);
     }
 
     #! Returns the values with each short text that is a number as a float; all other values are returned unchanged
