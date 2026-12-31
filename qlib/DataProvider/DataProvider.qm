@@ -842,6 +842,11 @@ $env:QORE_DATA_PROVIDERS="MyDataProvider;OtherDataProvider"
     connections and factories of the module, which then rest on the module's own check (see
     @ref dataprovider_refused_by_module).
 
+    A host that serves sandboxed callers on threads that their sandbox does not govern checks a connection with
+    \c ConnectionProvider::AbstractConnection::requireSandboxAccess() (since %ConnectionProvider 3.41), which includes
+    the check of the connection's own app.  A module uses \c sandbox_allowed and \c refused_by_module only where such a
+    host does.
+
     The declarations are made per app.  A factory reached by name is refused as described above, by the module that
     defines its class: a factory of a module that registers no app, or only apps without uncontrolled external I/O,
     is not refused, and an action that a module contributes to the app of another module is decided by that app's

@@ -1057,6 +1057,13 @@ class DataProviderSandboxState {
     #! The module's deferred app is now pending
     /** No cancellation point; see setModuleUncontrolled()
 
+        An app has one path for each module name: if two files of modules with the same name register it as pending
+        one after the other, the path of the second one replaces that of the first, which does not become an owner of
+        the app; the checks go by the name of the module.
+
+        The catalog calls this before it stores the registration, and a mark without a registration counts like a
+        pending app that cannot be initialized, until the app is registered again.
+
         @param module_name the module that registered the app
         @param app the app
         @param module_path the path of the module

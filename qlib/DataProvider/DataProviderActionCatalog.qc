@@ -2492,7 +2492,10 @@ public class DataProviderActionCatalog {
         \c ConnectionProvider::AbstractConnection), and whose providers do so in their constructor: a provider can also
         be created without its factory, and then no check of the module is made.  A connection whose provider is in
         another module checks its app first and loads that module afterwards.  The statement counts only from code that
-        no sandbox governs and that has no restrictions, and is ignored from any other code (since %DataProvider 3.79)
+        no sandbox governs and that has no restrictions, and is ignored from any other code (since %DataProvider 3.79).
+        A host that serves sandboxed callers on threads that their sandbox does not govern checks a connection with
+        \c ConnectionProvider::AbstractConnection::requireSandboxAccess() (since %ConnectionProvider 3.41), which
+        includes the check of the connection's own app; use this argument only where such a host does.
 
         Code that a sandbox governs (also under a policy barrier) cannot register a pending app, as it registers no
         app (see registerApp()); for a sandboxed reader, the registrations that trusted code made run on a catalog
@@ -4960,7 +4963,10 @@ map log("unavailable: %s: %s", $1.identity, $1.error), qualification.getReport()
 
         @param app the application to register
         @param refused_by_module if @ref True, the caller claims that the module of the application refuses sandboxed
-        code this application itself (since %DataProvider 3.79)
+        code this application itself (since %DataProvider 3.79).
+        A host that serves sandboxed callers on threads that their sandbox does not govern checks a connection with
+        \c ConnectionProvider::AbstractConnection::requireSandboxAccess() (since %ConnectionProvider 3.41), which
+        includes the check of the connection's own app; use this argument only where such a host does.
 
         @throw APP-ERROR missing or invalid attributes, app already registered
         @throw APP-REFUSAL-NOT-ACCEPTED \a refused_by_module is @ref True, and the caller is code whose statement in
@@ -5762,7 +5768,10 @@ connectToServer();
         @param name the name of the dynamic application to remove
         @param actions the names of the actions that the caller registers again at the next start
         @param refused_by_module if @ref True, the caller claims that its module refuses sandboxed code this
-        application until it is registered again
+        application until it is registered again.
+        A host that serves sandboxed callers on threads that their sandbox does not govern checks a connection with
+        \c ConnectionProvider::AbstractConnection::requireSandboxAccess() (since %ConnectionProvider 3.41), which
+        includes the check of the connection's own app; use this argument only where such a host does.
 
         @return the app, if it was registered
 
