@@ -256,7 +256,8 @@ class HttpServerStopFromSandboxTest inherits QUnit::Test {
             addTestCase("a listener stops itself with its lock held for " + (sandbox ? "a Program" : "the host"),
                 \lockedTest(), sandbox);
         }
-        addTestCase("a Program that waits for the stop of another listener can be interrupted", \waitTest());
+        addTestCase("stopListenerIDNoWait() for a Program does not wait for a stop of the server", \noWaitTest());
+        addTestCase("a Program that waits for the stop of a listener can be interrupted", \waitTest());
         set_return_value(main());
     }
 
@@ -818,11 +819,8 @@ class HttpServerStopFromSandboxTest inherits QUnit::Test {
         server.stop();
     }
 
-    #! stopListenerIDNoWait() waits while a stop of the server calls a notification
-    private waitTest() {
-        if (!Option::HAVE_LIBRARY_DEBUGGING) {
-            testSkip("needs a debug build of the library to see that the Program waits");
-        }
+    #! stopListenerIDNoWait() returns at once while a stop of the server calls a notification
+    private noWaitTest() {
         HttpServer server = getServer();
         Counter notified(1);
         Counter release(1);
@@ -843,13 +841,49 @@ class HttpServerStopFromSandboxTest inherits QUnit::Test {
         assertEq(0, notified.waitForZero(HangGuard), "the stop calls the notification");
         SandboxManager sm();
         Program tenant = getTenant(sm);
+        Queue result();
+        background sub () {
+            try {
+                tenant.callFunction("run", sub () { server.stopListenerIDNoWait(other.id); });
+                result.push("returned");
+            } catch (hash<ExceptionInfo> ex) {
+                result.push(ex.err);
+            }
+        }();
+        string res;
+        try {
+            res = result.get(HangGuard);
+        } catch (hash<ExceptionInfo> ex) {
+            res = "still waiting";
+        }
+        release.dec();
+        assertEq("returned", res, "the call does not wait for the stop of the server");
+        assertEq(0, stopped.waitForZero(HangGuard), "the server is stopped");
+    }
+
+    #! stopListenerID() waits for the stop of the listener that the stop of the server runs
+    private waitTest() {
+        if (!Option::HAVE_LIBRARY_DEBUGGING) {
+            testSkip("needs a debug build of the library to see that the Program waits");
+        }
+        CountedStopServer server(<HttpServerOptionInfo>{});
+        hash<auto> li = startListener(server);
+        CountedStopListener listener = server.listener;
+        Counter stopped(1);
+        background sub () {
+            on_exit stopped.dec();
+            server.stop();
+        }();
+        assertEq(0, listener.first.waitForZero(HangGuard), "the server stops the listener");
+        SandboxManager sm();
+        Program tenant = getTenant(sm);
         Queue tid();
         Queue result();
         background sub () {
             try {
                 tenant.callFunction("run", sub () {
                     tid.push(gettid());
-                    server.stopListenerIDNoWait(other.id);
+                    server.stopListenerID(li.id);
                 });
                 result.push("returned");
             } catch (hash<ExceptionInfo> ex) {
@@ -865,7 +899,7 @@ class HttpServerStopFromSandboxTest inherits QUnit::Test {
         } catch (hash<ExceptionInfo> ex) {
             res = "still waiting";
         }
-        release.dec();
+        listener.release.dec();
         assertEq("PROGRAM-INTERRUPTED", res, "the interruption ends the wait");
         assertEq(0, stopped.waitForZero(HangGuard), "the server is stopped");
     }

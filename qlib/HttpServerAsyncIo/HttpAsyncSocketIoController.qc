@@ -2528,8 +2528,9 @@ public class HttpAsyncSocketIoController {
         waitPoolStop()), which waits for the task; the task is not registered and its counts are kept then
     */
     private:internal int beginTaskStopWait(bool end_dispatch) {
-        Priv::HttpHandlerPool pool = handler_pool;
-        if (Priv::running_handler_pool !== pool) {
+        # nothing if the pool was deleted: the caller is no task of it then
+        *Priv::HttpHandlerPool pool = handler_pool;
+        if (!pool || Priv::running_handler_pool !== pool) {
             return TaskNone;
         }
         # registered first, with the decision of waitPoolStop() under the same lock
@@ -2891,8 +2892,11 @@ public class HttpAsyncSocketIoController {
 
         # Wait for in-flight handler tasks to complete; the stopping flag prevents
         # them from submitting new operations to the controller
-        Priv::HttpHandlerPool pool = handler_pool;
-        if (Priv::running_handler_pool === pool) {
+        *Priv::HttpHandlerPool pool = handler_pool;
+        if (!pool) {
+            # the pool was deleted: its tasks have ended or were canceled; mark for recreation in start()
+            pool_stopped = True;
+        } else if (Priv::running_handler_pool === pool) {
             Counter peers = pool.active;
             # This task resumes when stop returns. Other tasks that enter stop also surrender their count.
             if (Priv::handler_task_count) {
@@ -3671,7 +3675,18 @@ public class HttpAsyncSocketIoController {
     */
     bool detachHandlerThread() {
         *ThreadPool pool = handler_pool;
-        return pool ? pool.detachCurrentThread() : False;
+        if (!pool) {
+            return False;
+        }
+        try {
+            return pool.detachCurrentThread();
+        } catch (hash<ExceptionInfo> ex) {
+            # the pool was deleted after the test
+            if (ex.err != "OBJECT-ALREADY-DELETED") {
+                rethrow;
+            }
+        }
+        return False;
     }
 
     #! Returns the calls that lend the HTTP/1.1 dispatch of a thread to another thread (qore#7011)

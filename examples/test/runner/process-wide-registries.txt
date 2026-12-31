@@ -728,6 +728,7 @@ entry never-handed-out+code qlib/HttpServer.qm HttpServer::dbgSetListenerStopWai
 entry never-handed-out+code qlib/HttpServer.qm HttpServer::dbgSetRunStopEndHook
 entry never-handed-out+code qlib/HttpServer.qm HttpServer::dbgSetStopClaimedHook
 entry never-handed-out+code qlib/HttpServer.qm HttpServer::dbgSetStopInProgressWaitHook
+entry never-handed-out+code qlib/HttpServer.qm HttpServer::dbgSetStopThreadHook
 gate - qlib/HttpServer.qm HttpServer::handleRoutedRequest
 gate - qlib/HttpServer.qm HttpServer::init
 gate - qlib/HttpServer.qm HttpServer::isOwnProgramPart
