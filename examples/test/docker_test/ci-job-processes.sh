@@ -37,7 +37,9 @@ qore_ci_running_processes() {
         # a process that is exiting, but is not a zombie yet, has ended too: the kernel sets PF_EXITING (0x4) in its
         # flags, the 7th field after the command name, before it releases the process's memory
         read -r _qore_ci_rp_s _qore_ci_rp_ppid _qore_ci_rp_pgrp _qore_ci_rp_sid _qore_ci_rp_tty _qore_ci_rp_tpgid \
-            _qore_ci_rp_flags _qore_ci_rp_rest <<EOF
+            _qore_ci_rp_flags _qore_ci_rp_f8 _qore_ci_rp_f9 _qore_ci_rp_f10 _qore_ci_rp_f11 _qore_ci_rp_f12 \
+            _qore_ci_rp_f13 _qore_ci_rp_f14 _qore_ci_rp_f15 _qore_ci_rp_f16 _qore_ci_rp_f17 _qore_ci_rp_f18 \
+            _qore_ci_rp_f19 _qore_ci_rp_start _qore_ci_rp_rest <<EOF
 ${_qore_ci_rp_state}
 EOF
         case "${_qore_ci_rp_flags}" in
@@ -48,6 +50,37 @@ EOF
                 fi
                 ;;
         esac
+        # a process named timeout whose executable link could not be read is looked at once more before it counts:
+        # a BusyBox timeout watcher that is just ending or racing with exec can expose an unreadable exe briefly
+        if [ -z "${_qore_ci_rp_exe}" ] && [ "${_qore_ci_rp_comm}" = timeout ]; then
+            _qore_ci_rp_exe=$(readlink "${_qore_ci_proc}/${_qore_ci_rp}/exe" 2>/dev/null) || _qore_ci_rp_exe=""
+            if ! _qore_ci_rp_stat=$(cat 2>/dev/null < "${_qore_ci_proc}/${_qore_ci_rp}/stat"); then
+                continue
+            fi
+            _qore_ci_rp_comm=${_qore_ci_rp_stat#*(}
+            _qore_ci_rp_comm=${_qore_ci_rp_comm%)*}
+            _qore_ci_rp_state=${_qore_ci_rp_stat##*) }
+            case "${_qore_ci_rp_state%% *}" in
+                Z|X|x) continue ;;
+            esac
+            read -r _qore_ci_rp_s _qore_ci_rp_ppid _qore_ci_rp_pgrp _qore_ci_rp_sid _qore_ci_rp_tty _qore_ci_rp_tpgid \
+                _qore_ci_rp_flags _qore_ci_rp_f8 _qore_ci_rp_f9 _qore_ci_rp_f10 _qore_ci_rp_f11 _qore_ci_rp_f12 \
+                _qore_ci_rp_f13 _qore_ci_rp_f14 _qore_ci_rp_f15 _qore_ci_rp_f16 _qore_ci_rp_f17 _qore_ci_rp_f18 \
+                _qore_ci_rp_f19 _qore_ci_rp_start2 _qore_ci_rp_rest <<EOF
+${_qore_ci_rp_state}
+EOF
+            if [ -n "${_qore_ci_rp_start}" ] && [ "${_qore_ci_rp_start2}" != "${_qore_ci_rp_start}" ]; then
+                continue
+            fi
+            case "${_qore_ci_rp_flags}" in
+                ''|*[!0-9]*) ;;
+                *)
+                    if [ $((_qore_ci_rp_flags & 4)) -ne 0 ]; then
+                        continue
+                    fi
+                    ;;
+            esac
+        fi
         case "${_qore_ci_rp_exe}" in
             */busybox)
                 if [ "${_qore_ci_rp_comm}" = timeout ]; then

@@ -3350,6 +3350,25 @@ def qore_script_basename(pid):
             first = base
     return first
 
+def read_proc_stat(pid):
+    try:
+        with open("/proc/%d/stat" % pid, "rb") as f:
+            raw = f.read()
+    except OSError:
+        return None
+    lpar = raw.find(b"(")
+    rpar = raw.rfind(b")")
+    if lpar < 0 or rpar <= lpar:
+        return None
+    comm = raw[lpar + 1:rpar].decode("utf-8", "replace")
+    fields = raw[rpar + 2:].decode("ascii", "replace").split()
+    if len(fields) < 20:
+        return None
+    try:
+        return (comm, fields[0], int(fields[1]), int(fields[2]), int(fields[6]), int(fields[19]))
+    except ValueError:
+        return None
+
 def scan_owned():
     to_kill = {}
     watchers = []
@@ -3366,29 +3385,11 @@ def scan_owned():
             if not entry.isdigit():
                 continue
             pid = int(entry)
-            try:
-                with open("/proc/%d/stat" % pid, "rb") as f:
-                    raw = f.read()
-            except OSError:
+            info = read_proc_stat(pid)
+            if not info:
                 continue
-            lpar = raw.find(b"(")
-            rpar = raw.rfind(b")")
-            if lpar < 0 or rpar <= lpar:
-                continue
-            comm = raw[lpar + 1:rpar].decode("utf-8", "replace")
-            fields = raw[rpar + 2:].decode("ascii", "replace").split()
-            if len(fields) < 20:
-                continue
-            try:
-                state = fields[0]
-                ppid = int(fields[1])
-                pgid = int(fields[2])
-                flags = int(fields[6])
-                starttime = int(fields[19])
-            except ValueError:
-                continue
-            stats[pid] = (comm, state, ppid, pgid, flags, starttime)
-            children.setdefault(ppid, []).append(pid)
+            stats[pid] = info
+            children.setdefault(info[2], []).append(pid)
         owned = set()
         queue = [helper_pid]
         while queue:
@@ -3457,6 +3458,23 @@ def scan_owned():
                 exe = os.readlink("/proc/%d/exe" % pid)
             except OSError:
                 exe = ""
+            if not exe and comm == "timeout":
+                # A BusyBox timeout watcher can begin exiting between the initial /proc scan and
+                # readlink(/proc/<pid>/exe), making exe unreadable while the earlier stat snapshot still
+                # showed it alive; look at exe and stat once more before counting it.
+                try:
+                    exe = os.readlink("/proc/%d/exe" % pid)
+                except OSError:
+                    exe = ""
+                re_info = read_proc_stat(pid)
+                if not re_info or re_info[5] != starttime:
+                    continue
+                re_comm, re_state, re_ppid, _, re_flags, _ = re_info
+                if re_state in ("Z", "X", "x") or (re_flags & 4):
+                    if re_ppid == helper_pid and re_state in ("Z", "X", "x"):
+                        other_zombies.append(pid)
+                    continue
+                comm = re_comm
             if exe.endswith("/busybox"):
                 is_watcher = (comm == "timeout")
                 if not is_watcher:
