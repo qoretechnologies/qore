@@ -83,3 +83,24 @@ public class ExternalIoFixtureConnection inherits AbstractConnection {
         return new ExternalIoFixtureClient();
     }
 }
+
+#! A connection of this module that records whether a sandbox governs the code that restores its members
+public class ExternalIoFixtureRestoredConnection inherits ExternalIoFixtureConnection {
+    private:internal {
+        #! Whether the last deserializeMembers() call ran as restricted code
+        static *bool restricted;
+    }
+
+    constructor(string name) : ExternalIoFixtureConnection(name) {
+    }
+
+    private:internal deserializeMembers(hash<auto> members) {
+        restricted = SandboxManager::isRestricted();
+        self += members;
+    }
+
+    #! Returns whether the last deserializeMembers() call ran as restricted code
+    static *bool wasRestricted() {
+        return restricted;
+    }
+}
