@@ -10448,6 +10448,32 @@ const QoreTypeInfo* qore_get_object_receiver_type_info(const QoreObject* self) {
     return ti ? ti : self->getClass()->getTypeInfo();
 }
 
+const QoreParameterizedClassTypeInfo* qore_get_object_base_type(const QoreObject* self, const QoreClass* base) {
+    assert(self);
+    assert(base);
+    const QoreTypeInfo* ti;
+    if (const QoreParameterizedClassTypeInfo* self_type
+            = QoreTypeInfo::getParameterizedClassType(self->getInstantiatedTypeInfo())) {
+        const QoreClass* cls = self_type->getBaseClass();
+        if (cls == base) {
+            return self_type;
+        }
+        ti = qore_class_private::get(*cls)->getParameterizedBaseTypeInfo(self_type, base);
+    } else {
+        const QoreClass* cls = self->getClass();
+        if (cls == base) {
+            return nullptr;
+        }
+        ti = qore_class_private::get(*cls)->getConcreteParameterizedBaseTypeInfo(base);
+    }
+    return QoreTypeInfo::getParameterizedClassType(ti);
+}
+
+const QoreTypeInfo* qore_get_object_base_type_arg(const QoreObject* self, const QoreClass* base) {
+    const QoreParameterizedClassTypeInfo* base_type = qore_get_object_base_type(self, base);
+    return base_type && base_type->getArgCount() ? base_type->getTypeArgs()[0] : autoTypeInfo;
+}
+
 const QoreTypeInfo* qore_get_current_receiver_type_info() {
     const QoreTypeInfo* ti = runtime_get_receiver_type_info();
     return ti ? ti : qore_get_object_receiver_type_info(runtime_get_stack_object());

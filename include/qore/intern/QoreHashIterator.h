@@ -42,7 +42,6 @@ extern QoreClass* QC_HASHREVERSEITERATOR;
 
 DLLLOCAL QoreObject* qore_new_hash_iterator_object(QoreProgram* pgm, const QoreHashNode* h);
 DLLLOCAL QoreObject* qore_new_hash_pair_iterator_object(QoreProgram* pgm, const QoreHashNode* h);
-DLLLOCAL const QoreTypeInfo* qore_get_hash_iterator_value_type(const QoreTypeInfo* iterator_type_info);
 DLLLOCAL const TypedHashDecl* qore_get_key_value_info_hashdecl(const QoreTypeInfo* value_type);
 
 // the c++ object

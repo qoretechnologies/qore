@@ -33,12 +33,6 @@
 #include "qore/intern/QoreTypeInfo.h"
 #include "qore/intern/QC_ChannelIterator.h"
 
-static const QoreTypeInfo* get_channel_iterator_element_type(const QoreTypeInfo* iterator_type_info) {
-    const QoreParameterizedClassTypeInfo* iterator_type
-        = QoreTypeInfo::getParameterizedClassType(iterator_type_info);
-    return iterator_type && iterator_type->getArgCount() ? iterator_type->getTypeArgs()[0] : autoTypeInfo;
-}
-
 QoreObject* qore_new_channel_iterator_object(QoreProgram* pgm, QoreChannel* ch) {
     type_vec_t type_args;
     type_args.push_back(autoTypeInfo);
@@ -102,7 +96,7 @@ ChannelIterator<int> it(channel);
     @endcode
  */
 ChannelIterator::constructor(Channel<T>[QoreChannel] channel) [flags=NAMED_ARGS] {
-    const QoreTypeInfo* element_type = get_channel_iterator_element_type(self->getInstantiatedTypeInfo());
+    const QoreTypeInfo* element_type = qore_get_object_base_type_arg(self, QC_CHANNELITERATOR);
     self->setPrivate(CID_CHANNELITERATOR, new QoreChannelIterator(channel.release(), true, element_type));
 }
 

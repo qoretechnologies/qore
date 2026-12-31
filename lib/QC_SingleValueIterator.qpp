@@ -32,12 +32,6 @@
 #include "qore/intern/SingleValueIterator.h"
 #include "qore/intern/QoreTypeInfo.h"
 
-static const QoreTypeInfo* get_single_value_iterator_element_type(const QoreTypeInfo* iterator_type_info) {
-    const QoreParameterizedClassTypeInfo* iterator_type
-        = QoreTypeInfo::getParameterizedClassType(iterator_type_info);
-    return iterator_type && iterator_type->getArgCount() ? iterator_type->getTypeArgs()[0] : autoTypeInfo;
-}
-
 QoreObject* qore_new_single_value_iterator_object(QoreProgram* pgm, QoreValue value,
         const QoreTypeInfo* element_type) {
     const QoreTypeInfo* value_type = element_type ? element_type : value.getTypeInfo();
@@ -85,7 +79,7 @@ SingleValueIterator<int> i(v);
  */
 SingleValueIterator::constructor(T value) [flags=NAMED_ARGS] {
    self->setPrivate(CID_SINGLEVALUEITERATOR,
-      new SingleValueIterator(value, get_single_value_iterator_element_type(self->getInstantiatedTypeInfo())));
+      new SingleValueIterator(value, qore_get_object_base_type_arg(self, QC_SINGLEVALUEITERATOR)));
 }
 
 //! Creates a copy of the SingleValueIterator object, iterating the same object as the original and in the same position

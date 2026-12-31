@@ -1,0 +1,205 @@
+#!/usr/bin/env qore
+# -*- mode: qore; indent-tabs-mode: nil -*-
+
+%modern
+
+%prepend-module-path "${SCRIPT_DIR}/../../../../../qlib"
+
+%requires QUnit
+
+%exec-class BuiltinGenericBaseTypesTest
+
+class IntPromise inherits Promise<int> {}
+# the class of the object has other type parameters than its builtin base class
+class SecondPromise<A, B> inherits Promise<B> {}
+# two levels between the object's class and the builtin class
+class DeepPromise inherits SecondPromise<string, int> {}
+class RawPromise inherits Promise {}
+
+class IntQueue inherits Queue<int> {}
+class SecondQueue<A, B> inherits Queue<B> {}
+
+class IntChannel inherits Channel<int> {
+    constructor() : Channel(2) {}
+}
+class SecondChannel<A, B> inherits Channel<B> {
+    constructor() : Channel(2) {}
+}
+
+class IntTree inherits TreeMap<int> {}
+class SecondTree<A, B> inherits TreeMap<B> {}
+
+class IntPairs inherits HashPairIterator<int> {
+    constructor(hash<string, int> h) : HashPairIterator(h) {}
+}
+class SecondPairs<A, B> inherits HashPairIterator<B> {
+    constructor(hash<string, B> h) : HashPairIterator(h) {}
+}
+class IntPairsReverse inherits HashPairReverseIterator<int> {
+    constructor(hash<string, int> h) : HashPairReverseIterator(h) {}
+}
+class IntValues inherits HashIterator<int> {
+    constructor(hash<string, int> h) : HashIterator(h) {}
+}
+class IntValuesReverse inherits HashReverseIterator<int> {
+    constructor(hash<string, int> h) : HashReverseIterator(h) {}
+}
+class IntList inherits ListIterator<int> {
+    constructor(list<int> l) : ListIterator(l) {}
+}
+class SecondList<A, B> inherits ListIterator<B> {
+    constructor(list<B> l) : ListIterator(l) {}
+}
+class IntListReverse inherits ListReverseIterator<int> {
+    constructor(list<int> l) : ListReverseIterator(l) {}
+}
+class IntSingle inherits SingleValueIterator<int> {
+    constructor(int i) : SingleValueIterator(i) {}
+}
+
+# The values that a method of a builtin generic class makes have the type arguments that the object's class gives the
+# builtin class
+class BuiltinGenericBaseTypesTest inherits QUnit::Test {
+    constructor() : Test("builtin generic base types", "1.0") {
+        addTestCase("Promise", \promiseTest());
+        addTestCase("Queue", \queueTest());
+        addTestCase("Channel", \channelTest());
+        addTestCase("TreeMap", \treeMapTest());
+        addTestCase("pair iterators", \pairIteratorTest());
+        addTestCase("iterators in map", \mapTest());
+        set_return_value(main());
+    }
+
+    # checks the full type of the value with the one that an object of the builtin class itself gives
+    private check(string expected, auto v, string label) {
+        assertEq(expected, v.fullType(), label);
+        assertRegex("int", v.fullType(), label + ": the type argument");
+    }
+
+    # the type of an object does not name its type arguments
+    private checkFuture(auto f, string label) {
+        assertTrue(f instanceof Future<int>, label);
+        assertFalse(f instanceof Future<auto>, label + ": not auto");
+    }
+
+    promiseTest() {
+        Promise<int> p();
+        checkFuture(p.getFuture(), "the builtin class");
+        IntPromise ip();
+        checkFuture(ip.getFuture(), "derived class");
+        SecondPromise<string, int> sp();
+        checkFuture(sp.getFuture(), "derived generic class");
+        DeepPromise dp();
+        checkFuture(dp.getFuture(), "two levels");
+
+        # the Future can be stored as one of its type, and gives the value
+        IntPromise vp();
+        Future<int> f = vp.getFuture();
+        vp.set(5);
+        assertEq(5, f.get(60s), "the value of the Future");
+
+        # without type arguments nothing changes
+        Promise raw();
+        assertTrue(raw.getFuture() instanceof Future<auto>, "no type arguments");
+        RawPromise rp();
+        assertTrue(rp.getFuture() instanceof Future<auto>, "derived class, no type arguments");
+    }
+
+    queueTest() {
+        Queue<int> q();
+        q.push(1);
+        q.push(2);
+        string expected = q.tryGet().fullType();
+        assertEq(expected, q.tryPop().fullType());
+
+        IntQueue iq();
+        iq.push(1);
+        iq.push(2);
+        auto v = iq.tryGet();
+        check(expected, v, "tryGet(), derived class");
+        assertEq(1, v.value);
+        v = iq.tryPop();
+        check(expected, v, "tryPop(), derived class");
+        assertEq(2, v.value);
+        assertEq(NOTHING, iq.tryGet(), "empty queue");
+
+        SecondQueue<string, int> sq();
+        sq.push(1);
+        check(expected, sq.tryGet(), "tryGet(), derived generic class");
+    }
+
+    private checkIterator(auto i, string label) {
+        assertTrue(i instanceof ChannelIterator<int>, label);
+        assertFalse(i instanceof ChannelIterator<auto>, label + ": not auto");
+    }
+
+    channelTest() {
+        Channel<int> c(2);
+        c.send(1);
+        string expected = c.tryRecv().fullType();
+        checkIterator(c.iterator(), "iterator(), the builtin class");
+
+        IntChannel ic();
+        ic.send(1);
+        auto v = ic.tryRecv();
+        check(expected, v, "tryRecv(), derived class");
+        assertEq(1, v.value);
+        checkIterator(ic.iterator(), "iterator(), derived class");
+
+        SecondChannel<string, int> sc();
+        sc.send(1);
+        check(expected, sc.tryRecv(), "tryRecv(), derived generic class");
+        checkIterator(sc.iterator(), "iterator(), derived generic class");
+    }
+
+    treeMapTest() {
+        TreeMap<int> t();
+        t.put("a", 1);
+        string expected = t.getAll().fullType();
+
+        IntTree it();
+        assertEq(NOTHING, it.getAll(), "empty map");
+        it.put("a", 1);
+        auto v = it.getAll();
+        check(expected, v, "derived class");
+        assertEq({"a": 1}, v);
+
+        SecondTree<string, int> st();
+        st.put("a", 1);
+        check(expected, st.getAll(), "derived generic class");
+    }
+
+    pairIteratorTest() {
+        hash<string, int> h = {"a": 1};
+        HashPairIterator<int> i(h);
+        assertTrue(i.next());
+        string expected = i.getValue().fullType();
+
+        IntPairs ip(h);
+        assertTrue(ip.next());
+        auto v = ip.getValue();
+        check(expected, v, "derived class");
+        assertEq("a", v.key);
+        assertEq(1, v.value);
+
+        SecondPairs<string, int> sp(h);
+        assertTrue(sp.next());
+        check(expected, sp.getValue(), "derived generic class");
+
+        IntPairsReverse rp(h);
+        assertTrue(rp.next());
+        check(expected, rp.getValue(), "derived class, in reverse order");
+    }
+
+    mapTest() {
+        list<int> l = (1, 2);
+        hash<string, int> h = {"a": 1, "b": 2};
+        string expected = (map $1, new ListIterator<int>(l)).fullType();
+        check(expected, (map $1, new IntList(l)), "ListIterator");
+        check(expected, (map $1, new SecondList<string, int>(l)), "ListIterator, derived generic class");
+        check(expected, (map $1, new IntListReverse(l)), "ListReverseIterator");
+        check(expected, (map $1, new IntValues(h)), "HashIterator");
+        check(expected, (map $1, new IntValuesReverse(h)), "HashReverseIterator");
+        check(expected, (map $1, new IntSingle(1)), "SingleValueIterator");
+    }
+}

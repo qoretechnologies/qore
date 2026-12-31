@@ -32,12 +32,6 @@
 #include "qore/intern/QoreHashIterator.h"
 #include "qore/intern/QoreTypeInfo.h"
 
-const QoreTypeInfo* qore_get_hash_iterator_value_type(const QoreTypeInfo* iterator_type_info) {
-    const QoreParameterizedClassTypeInfo* iterator_type
-        = QoreTypeInfo::getParameterizedClassType(iterator_type_info);
-    return iterator_type && iterator_type->getArgCount() ? iterator_type->getTypeArgs()[0] : autoTypeInfo;
-}
-
 const TypedHashDecl* qore_get_key_value_info_hashdecl(const QoreTypeInfo* value_type) {
     const QoreTypeInfo* resolved_type = QoreTypeInfo::hasType(value_type) ? value_type : autoTypeInfo;
     type_vec_t type_args;
@@ -123,7 +117,7 @@ HashIterator<int> hi(h);
  */
 HashIterator::constructor(hash<string, V> hash_value) [flags=NAMED_ARGS] {
    self->setPrivate(CID_HASHITERATOR,
-      new QoreHashIterator(hash_value, qore_get_hash_iterator_value_type(self->getInstantiatedTypeInfo())));
+      new QoreHashIterator(hash_value, qore_get_object_base_type_arg(self, QC_HASHITERATOR)));
 }
 
 //! Creates an empty hash iterator object
@@ -135,7 +129,7 @@ HashIterator<int> hi(h);
  */
 HashIterator::constructor() {
    self->setPrivate(CID_HASHITERATOR,
-      new QoreHashIterator(qore_get_hash_iterator_value_type(self->getInstantiatedTypeInfo())));
+      new QoreHashIterator(qore_get_object_base_type_arg(self, QC_HASHITERATOR)));
 }
 
 //! Creates a copy of the HashIterator object, iterating the same object as the original and in the same position

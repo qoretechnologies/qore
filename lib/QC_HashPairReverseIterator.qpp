@@ -81,7 +81,7 @@ HashPairReverseIterator<int> hi(h);
  */
 HashPairReverseIterator::constructor(hash<string, V> hash_value) [flags=NAMED_ARGS] {
    ReferenceHolder<QoreHashReverseIterator> p(new QoreHashReverseIterator(hash_value,
-      qore_get_hash_iterator_value_type(self->getInstantiatedTypeInfo())), xsink);
+      qore_get_object_base_type_arg(self, QC_HASHPAIRREVERSEITERATOR)), xsink);
    p->setView(QoreHashIterator::VIEW_PAIR);
    self->setPrivate(CID_HASHPAIRREVERSEITERATOR, p.release());
 }
@@ -95,7 +95,7 @@ HashPairReverseIterator<int> hi(h);
  */
 HashPairReverseIterator::constructor() {
    ReferenceHolder<QoreHashReverseIterator> p(new QoreHashReverseIterator(
-      qore_get_hash_iterator_value_type(self->getInstantiatedTypeInfo())), xsink);
+      qore_get_object_base_type_arg(self, QC_HASHPAIRREVERSEITERATOR)), xsink);
    p->setView(QoreHashIterator::VIEW_PAIR);
    self->setPrivate(CID_HASHPAIRREVERSEITERATOR, p.release());
 }
