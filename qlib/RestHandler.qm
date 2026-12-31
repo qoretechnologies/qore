@@ -40,7 +40,7 @@
 %requires reflection
 
 module RestHandler {
-    version = "1.31";
+    version = "1.33";
     desc = "user module for implementing REST services with the Qore HTTP server";
     author = "David Nichols <david@qore.org>";
     url = "http://qore.org";
@@ -582,12 +582,14 @@ Content-Length: 16
 */
 /** @page resthandler_relnotes RestHandler Release Notes
 
-    @section rh_1_31 RestHandler v1.31
-    - a REST class gets the same socket whether it is registered at the handler or chosen during the request (see
-      @ref rest_context_argument)
+    @section rh_1_33 RestHandler v1.33
     - the \c DISPATCH-ERROR message for a method that is not implemented logs only bounded, individually masked
       top-level argument names (masking parameters without a name under \c mask-all), never their values, and does not
       use @ref HttpServer::AbstractHttpRequestHandler::getMaskedArgsLogString() "getMaskedArgsLogString()"
+
+    @section rh_1_31 RestHandler v1.31
+    - a REST class gets the same socket whether it is registered at the handler or chosen during the request (see
+      @ref rest_context_argument)
 
     @section rh_1_30 RestHandler v1.30
     - the handling of a request is split into several methods; its behaviour is the same
@@ -675,7 +677,7 @@ Content-Length: 16
     - the text of request arguments in debug log messages has a bounded size (see
       @ref HttpServer::AbstractHttpRequestHandler::getMaskedArgsLogString() "getMaskedArgsLogString()"); the message for
       a method that is not implemented is made only if errors are logged
-      (@ref RestHandler::RestHandler::isLogErrorEnabled() "RestHandler::isLogErrorEnabled()") (since v1.31 it logs
+      (@ref RestHandler::RestHandler::isLogErrorEnabled() "RestHandler::isLogErrorEnabled()") (since v1.33 it logs
       only bounded argument names, never values)
 
     @section rh_1_12 RestHandler v1.12

@@ -34,7 +34,7 @@
 module EdifactUtil {
     # the module registers process-wide functionality (data provider factories, types, apps or callbacks)
     domains = "PROCESS_CONTROL";
-    version = "1.7";
+    version = "1.8";
     desc = "user module for working with UN/EDIFACT messages";
     author = "David Nichols <david@qore.org>";
     url = "https://qore.org";
@@ -867,6 +867,20 @@ auto schema = EdifactSchemaRegistry::loadRelease("D01B", (
     @endverbatim
 */
 /** @page edifactutil_relnotes Release Notes
+
+    @section edifactutil_v1_8 Version 1.8
+    - added ready-to-use GS1 EANCOM 2002 S3 (D.01B) business EDI actions and classes with transport-neutral record
+      types, strict envelope and character-set validation, non-raisable streaming resource limits, GS1 Modulo-10
+      check-digit validation on written SSCC-18/GLN/GTIN values, and atomic all-or-nothing reading and writing:
+      - \c read-orders and \c read-orders-data (\c EdifactOrdersReader, \c EdifactOrdersReadDataProvider,
+        \c EdifactEnvelopeValidator, \c EdiOrder, \c EdiOrderLine) for \c ORDERS:D:01B:UN:EAN010
+      - \c write-order-response and \c write-order-response-data (\c EdifactOrderResponseWriter,
+        \c EdifactOrderResponseWriteDataProvider, \c EdifactWriterSupport, \c EdiOrderResponse,
+        \c EdiOrderResponseLine) for \c ORDRSP:D:01B:UN:EAN009
+      - \c write-despatch-advice and \c write-despatch-advice-data (\c EdifactDespatchAdviceWriter,
+        \c EdifactDespatchAdviceWriteDataProvider, \c EdiDespatchAdvice, \c EdiDespatchLine, \c EdiPackage) for
+        \c DESADV:D:01B:UN:EAN007
+      (<a href="https://github.com/qoretechnologies/qore/issues/10475">issue 10475</a>)
 
     @section edifactutil_v1_7 Version 1.7
     - a path of \c EdifactReadDataProvider that is not a regular file, such as a named pipe, can be searched once, and
