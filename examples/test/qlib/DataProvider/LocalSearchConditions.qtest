@@ -110,7 +110,9 @@ public class LocalSearchConditionsTest inherits QUnit::Test {
     }
 
     constructor() : Test("LocalSearchConditions", "1.0", \ARGV) {
-        addTestCase("SharePoint: number, date and boolean columns", \sharePointTest());
+        addTestCase("SharePoint: number columns", \sharePointTest());
+        addTestCase("SharePoint: date columns", \sharePointDateTest());
+        addTestCase("SharePoint: boolean columns", \sharePointBoolTest());
         addTestCase("SharePoint: a text column that accepts numbers", \sharePointTextTest());
         addTestCase("SharePoint: expressions", \sharePointExpressionTest());
         addTestCase("SharePoint: limit and offset", \sharePointLimitTest());
@@ -205,6 +207,15 @@ public class LocalSearchConditionsTest inherits QUnit::Test {
             handler.item = {"Count": i.v};
             return getCounts(p, {"Title": "x"}, {"Count": i.c});
         });
+    }
+
+    #! Dates are compared as points in time, also with text in another form
+    sharePointDateTest() {
+%ifdef NoJson
+        testSkip("no json module");
+%endif
+        SharePointRecordTableDataProvider p = getSharePoint();
+        const string Refused = "WHERE-ERROR/WHERE-ERROR";
         const string Due = "2026-01-15T10:00:00Z";
         checkRows((
             {"label": "a date", "c": 2026-01-15T10:00:00Z, "counts": "1/1/1"},
@@ -226,6 +237,14 @@ public class LocalSearchConditionsTest inherits QUnit::Test {
             handler.item = {"DueDate": i.v ?? Due};
             return getCounts(p, {"Title": "x"}, {"DueDate": i.c});
         });
+    }
+
+    #! The service can send a boolean value as text or as a number
+    sharePointBoolTest() {
+%ifdef NoJson
+        testSkip("no json module");
+%endif
+        SharePointRecordTableDataProvider p = getSharePoint();
         checkRows((
             {"label": "text true == True", "v": "true", "c": dp_op_eq(True), "counts": "1/1/1"},
             {"label": "text true != True", "v": "true", "c": dp_op_ne(True), "counts": "0/0/0"},
