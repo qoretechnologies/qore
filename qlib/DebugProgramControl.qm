@@ -34,7 +34,7 @@
 %no-child-restrictions
 
 module DebugProgramControl {
-    version = "0.3.3";
+    version = "0.3.4";
     desc = "user module providing common debug server stuff";
     author = "Tomas Mandys <tomas.mandys@qoretechnologies.org>";
     url = "http://qoretechnologies.org";
@@ -90,6 +90,9 @@ module DebugProgramControl {
     \c hits, each with its \c id, \c description, and \c old and \c new values, each with its \c type, its \c text
     and, for a small value, its serialized \c value (see
     @ref DebugProgramControl::DebugProgramControl::describeDataBreakpointValue() "describeDataBreakpointValue()").
+
+    @subsection dc_v0_3_4 v0.3.4
+    - a client can set the condition or the hit condition of a data breakpoint that was added without the protocol
 
     @subsection dc_v0_3_3 v0.3.3
     - a subclass can handle the end of the run of a program with
@@ -2775,8 +2778,9 @@ public namespace DebugProgramControl {
             getDataBreakpointInfoById(pgm, id);
             DebugProgramControl::withLock(dataBkptLock, sub () {
                 if (!dataBkpts{id}) {
-                    # a data breakpoint added without the protocol
-                    dataBkpts{id} = {"programId": pgm.getProgramId()};
+                    # a data breakpoint added without the protocol: the hash takes the options, which are strings, too
+                    hash<auto!> info = {"programId": pgm.getProgramId()};
+                    dataBkpts{id} = info;
                 }
                 if (v) {
                     dataBkpts{id}{opt} = v;
