@@ -34,7 +34,7 @@
 %no-debugging
 
 module DebugCmdLine {
-    version = "0.2.3";
+    version = "0.2.4";
     desc = "user module providing common command line debug stuff";
     author = "Tomas Mandys <tomas.mandys@qoretechnologies.org>";
     url = "http://qoretechnologies.org";
@@ -48,6 +48,9 @@ module DebugCmdLine {
     @section debugcmdlineintro Introduction to the DebugCmdLine Module
 
     The %DebugCmdLine module provides common functionality for implementing debugger client utilities
+
+    @subsection dcl_v0_2_4 v0.2.4
+    - cleared \c autoResumed state when starting the background resume thread fails
 
     @subsection dcl_v0_2_3 v0.2.3
     - the values given in commands are read with

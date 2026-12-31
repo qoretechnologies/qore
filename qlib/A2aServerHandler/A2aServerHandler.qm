@@ -42,7 +42,7 @@
 %modern
 
 module A2aServerHandler {
-    version = "1.5";
+    version = "1.6";
     desc = "A2aServerHandler module for use with the Qore HttpServer module";
     author = "David Nichols <david@qore.org>";
     url = "http://qore.org";

@@ -40,7 +40,7 @@ module QLS {
     # EMBEDDED_LOGIC: the Program that the module creates to find the module path (find_std_modules()); never a
     # Program, Expression or ProgramControl that a caller gives (the proxy check of qore#9125 guards that)
     domains = "EMBEDDED_LOGIC";
-    version = "1.0.5";
+    version = "1.0.6";
     desc = "Qore Language Server (LSP) implementation";
     author = "Qore Technologies, s.r.o.";
     url = "https://qore.org";

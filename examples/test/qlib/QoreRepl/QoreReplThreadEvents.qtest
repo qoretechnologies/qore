@@ -638,7 +638,8 @@ class ReplThreadEventsTest inherits QUnit::Test {
 
         hash<ProgramThreadSubscription> after_sub = pgm.subscribeThreadEvents(new Queue());
         assertTrue(pgm.unsubscribeThreadEvents(after_sub.id));
-        assertGt(before_sub.id + 1, after_sub.id, "delivery constructor must have created a subscription before background");
+        assertGt(before_sub.id + 1, after_sub.id,
+            "delivery constructor must have created a subscription before background");
         for (int sid = before_sub.id + 1; sid < after_sub.id; ++sid) {
             assertFalse(pgm.unsubscribeThreadEvents(sid),
                 sprintf("thread event subscription %d leaked after failed delivery thread start", sid));

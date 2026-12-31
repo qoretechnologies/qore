@@ -39,7 +39,7 @@
 %requires json >= 3.0
 
 module GraphQLHandler {
-    version = "1.2";
+    version = "1.2.1";
     desc = "User module exposing the GraphQL engine over HTTP and WebSocket";
     author = "Qore Technologies <info@qoretechnologies.com>";
     url = "https://qore.org";

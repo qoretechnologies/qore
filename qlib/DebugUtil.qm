@@ -33,7 +33,7 @@
 %allow-weak-references
 
 module DebugUtil {
-    version = "0.4.1";
+    version = "0.4.2";
     desc = "user module providing common debug stuff";
     author = "Tomas Mandys <tomas.mandys@qoretechnologies.org>";
     url = "http://qoretechnologies.org";
@@ -47,6 +47,10 @@ module DebugUtil {
     @section debugutilintro Introduction to the DebugUtil Module
 
     The %DebugUtil module provides common functionality for implementing debugger utilities
+
+    @subsection du_v0_4_2 v0.4.2
+    - @ref DebugUtil::DebugOutputCapture::start() "DebugOutputCapture::start()" waits for a started stdout forwarder
+      thread to end after releasing the internal lock if starting the stderr forwarder thread fails
 
     @subsection du_v0_4_1 v0.4.1
     - @ref DebugUtil::DebugOutputCapture "DebugOutputCapture" writes the output to the original stdout or stderr when

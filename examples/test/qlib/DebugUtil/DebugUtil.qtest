@@ -1264,6 +1264,7 @@ public class DebugUtilTest inherits QUnit::Test {
         f.open2(tmp_script, O_CREAT | O_WRONLY | O_TRUNC, 0700);
         f.write(sprintf("%%modern
 %%allow-debugger
+%%allow-weak-references
 class BreakOnSecondForward inherits DebugProgram {
     public { int saved = get_default_thread_stack_size(); bool tripped = False; }
     onStep(ProgramControl pgm, int bsid, *int sid, *int bpid, reference flow, reference rs, reference rtid) {
@@ -1292,10 +1293,11 @@ for (int i = 0; i < lines.size(); ++i) {
     }
 }
 if (!target_line) { throw 'TEST-ERROR', 'second background forward line not found'; }
-# strip %%no-debugging and the module header so DebugUtil.qm parses directly in a debuggable Program
+# strip %%no-debugging, %%allow-weak-references and the module header so DebugUtil.qm parses in a debuggable Program
 string mod_src = regex_subst(du_src, '^%%no-debugging\\b', '# stripped-no-debugging', RE_MultiLine);
+mod_src = regex_subst(mod_src, '^%%allow-weak-references\\b', '# stripped-allow-weak-references', RE_MultiLine);
 mod_src = regex_subst(mod_src, '^module\\s+DebugUtil\\s*\\{[^}]*\\}', '', RE_MultiLine);
-Program target(PO_NEW_STYLE | PO_ALLOW_DEBUGGER);
+Program target(PO_NEW_STYLE | PO_ALLOW_DEBUGGER | PO_ALLOW_WEAK_REFERENCES);
 target.parse(mod_src + \"
 string sub run_case2() {
     list<string> out2 = ();

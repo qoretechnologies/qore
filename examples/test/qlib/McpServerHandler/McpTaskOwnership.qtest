@@ -875,7 +875,8 @@ public class McpTaskOwnershipTest inherits QUnit::Test {
             resp = sendOn(hc, {"jsonrpc": "2.0", "method": "tools/call", "params": call_params, "id": 2},
                 call_hdr, user);
         }
-        assertTrue(resp.body.result.isError, sprintf("modern tools/call must return isError on failed thread start: %y", resp));
+        assertTrue(resp.body.result.isError,
+            sprintf("modern tools/call must return isError on failed thread start: %y", resp));
 
         # the failed task itself remains failed for anyone holding its taskId
         string failed_id = handler.done.get(10000);
@@ -986,7 +987,8 @@ public class McpTaskOwnershipTest inherits QUnit::Test {
             resp = sendOn(hc, {"jsonrpc": "2.0", "method": "tools/call",
                 "params": call_params, "id": 3}, hdr, user);
         }
-        assertTrue(resp.body.result.isError, sprintf("legacy tools/call must return isError on failed thread start: %y", resp));
+        assertTrue(resp.body.result.isError,
+            sprintf("legacy tools/call must return isError on failed thread start: %y", resp));
 
         hash<auto> listed = legacyPost("tasks/list", {}, session, user, 4);
         assertEq(200, listed.status);

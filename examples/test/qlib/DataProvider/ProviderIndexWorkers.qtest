@@ -763,7 +763,8 @@ string caught = \"\";
 bool done_exists = is_file(%y);
 string done_text = done_exists ? trim(ReadOnlyFile::readTextFile(%y)) : \"MISSING\";
 int started_count = is_file(%y) ? trim(ReadOnlyFile::readTextFile(%y)).split(\"\\n\").size() : 0;
-printf(\"RESULT:caught=%%s:tripped=%%d:done=%%s:started=%%d\\n\", caught, dbg.tripped ? 1 : 0, done_text, started_count);
+printf(\"RESULT:caught=%%s:tripped=%%d:done=%%s:started=%%d\\n\",
+    caught, dbg.tripped ? 1 : 0, done_text, started_count);
 ", qlib_dir, helper_path, started_fifo, tripped_fifo, qlib_dir + "/ProviderIndex/ProviderIndex.qc", index_dir,
                 (map sprintf("%y", $1), worker_cmd).join(", "), index_dir,
                 done_log, done_log, started_log, started_log));

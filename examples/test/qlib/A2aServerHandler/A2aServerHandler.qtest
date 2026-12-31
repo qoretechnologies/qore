@@ -2099,7 +2099,8 @@ class A2aServerHandlerTest inherits QUnit::Test {
             body = hc.post("", req, {"Content-Type": MimeTypeJson, "Accept": MimeTypeJson}, \info);
         }
         hash<auto> parsed = parse_json(body);
-        assertTrue(exists parsed.error, sprintf("message/stream RPC must return error on failed thread start: %y", parsed));
+        assertTrue(exists parsed.error,
+            sprintf("message/stream RPC must return error on failed thread start: %y", parsed));
 
         # the task must have transitioned to failed rather than remaining working/active
         string list_resp = hc.post("", make_json({"jsonrpc": "2.0", "method": "tasks/list", "id": 3,
