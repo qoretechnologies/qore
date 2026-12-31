@@ -13656,7 +13656,64 @@ static QoreIRValueRepresentation qore_ir_conditional_native_representation(
     }
 }
 
-/** @param track_closure_locals when true, LoadClosure values are proven from the flow-sensitive
+//! The loads of local variables whose variable is assigned where it is loaded, in a dataflow of the assigned locals
+/** The value of a load is that of the variable at the load: an assignment of the variable between the load and the use
+    of the value does not change it, so the locals that are assigned at the use do not say that the value is assigned.
+
+    The dataflow adds each load in a block that it visits before its first pass (add()), as every local counts as
+    assigned in a block that is not visited yet, and each pass removes the loads whose variable is not assigned where
+    they are (note()).  Loads are only removed then, as locals are only removed from the sets of the blocks, so the
+    passes end; one that removes a load must be followed by another, as a store of the loaded value can be in a block
+    that was visited before.  When the passes are done, the loads that are left are those of assigned variables; a load
+    in a block that is never visited is not one of them.
+*/
+class QoreIRAssignedLoads {
+public:
+    //! Adds a load before the first pass; any other instruction is ignored
+    void add(const QoreIRInstruction* inst) {
+        if (!isLoad(inst)) {
+            return;
+        }
+        if (inst->result.id >= loads.size()) {
+            loads.resize(static_cast<size_t>(inst->result.id) + 1);
+        }
+        loads[inst->result.id] = 1;
+    }
+
+    //! Removes a load whose variable is not in the locals assigned before it; any other instruction is ignored
+    /** @return true if the load was removed: another pass is needed */
+    template <typename KnownLocals>
+    bool note(const QoreIRInstruction* inst, const KnownLocals& known_locals) {
+        if (!isLoad(inst) || !count(inst->result)) {
+            return false;
+        }
+        const LocalVar* local = static_cast<const QoreIRLocalInstruction*>(inst)->local;
+        if (local && known_locals.count(local)) {
+            return false;
+        }
+        loads[inst->result.id] = 0;
+        return true;
+    }
+
+    //! Returns true if the value is that of a load whose variable is assigned where it is loaded
+    bool count(QoreIRValue value) const {
+        return value.id < loads.size() && loads[value.id];
+    }
+
+private:
+    //! one entry for each value of the function up to the last load
+    std::vector<uint8_t> loads;
+
+    static bool isLoad(const QoreIRInstruction* inst) {
+        return (inst->opcode == QoreIROpcode::LoadLocal || inst->opcode == QoreIROpcode::LoadClosure)
+            && inst->result.isValid();
+    }
+};
+
+/** @param assigned_loads the loads whose variable is assigned where it is loaded: the value of a load is proven only
+    if its variable is assigned both there and at the point of @ref known_locals
+
+    @param track_closure_locals when true, LoadClosure values are proven from the flow-sensitive
     @ref known_locals set exactly like LoadLocal values instead of falling back to the
     flow-insensitive parse-time value facts. Only callers that also track closure-variable stores
     (and therefore kill closure variables at reference-passing calls) may enable this.
@@ -13671,7 +13728,7 @@ template <typename KnownLocals>
 static bool qore_ir_value_is_proven_assigned(
         const QoreIRFunction& func, QoreIRValue value,
         const std::unordered_map<uint32_t, const QoreIRInstruction*>& definitions,
-        const KnownLocals* known_locals,
+        const KnownLocals* known_locals, const QoreIRAssignedLoads& assigned_loads,
         std::unordered_set<uint32_t>& visiting, size_t& check_count, bool& cancelled,
         bool track_closure_locals = false) {
     if (cancelled || qore_ir_analysis_cancelled(check_count, "IR local assigned-value proof")) {
@@ -13703,6 +13760,7 @@ static bool qore_ir_value_is_proven_assigned(
             const auto* load =
                 static_cast<const QoreIRLocalInstruction*>(inst);
             return finish(load->local
+                && assigned_loads.count(value)
                 && known_locals->count(load->local));
         }
         if (qore_ir_conditional_native_representation(inst->opcode)
@@ -13712,7 +13770,7 @@ static bool qore_ir_value_is_proven_assigned(
             }
             for (QoreIRValue operand : inst->operands) {
                 if (!qore_ir_value_is_proven_assigned(func, operand,
-                        definitions, known_locals, visiting, check_count,
+                        definitions, known_locals, assigned_loads, visiting, check_count,
                         cancelled, track_closure_locals)) {
                     return finish(false);
                 }
@@ -13769,13 +13827,19 @@ static bool qore_ir_local_value_facts_dataflow(const QoreIRFunction& func, const
     // the native scalar locals, numbered in the order in which the instructions give them
     std::unordered_map<const LocalVar*, size_t> local_index;
     std::unordered_map<uint32_t, const QoreIRInstruction*> definitions;
-    for (const auto& block : func.blocks) {
-        for (const auto& inst : block->instructions) {
+    QoreIRAssignedLoads assigned_loads;
+    for (size_t block_id = 0; block_id < func.blocks.size(); ++block_id) {
+        // the blocks that the passes visit
+        const bool visited = cfg.reachable[block_id] || cfg.exception_only[block_id];
+        for (const auto& inst : func.blocks[block_id]->instructions) {
             if (qore_ir_analysis_cancelled(check_count,
                     "IR local value fact candidate analysis")) {
                 return false;
             }
             ++work_units;
+            if (visited) {
+                assigned_loads.add(inst.get());
+            }
             if (inst->result.isValid()) {
                 definitions.emplace(inst->result.id, inst.get());
             }
@@ -13892,7 +13956,7 @@ static bool qore_ir_local_value_facts_dataflow(const QoreIRFunction& func, const
             QoreIRKnownLocalBits known_bits{local_index, known};
             bool proof_cancelled = false;
             bool proven = !may_store_nothing && qore_ir_value_is_proven_assigned(func,
-                store->operands[0], definitions, &known_bits, visiting,
+                store->operands[0], definitions, &known_bits, assigned_loads, visiting,
                 check_count, proof_cancelled);
             if (proof_cancelled) {
                 return false;
@@ -13972,7 +14036,9 @@ static bool qore_ir_local_value_facts_dataflow(const QoreIRFunction& func, const
     std::vector<Word> flow_out(cfg.debug_flow_sources.empty() ? 0 : block_count * words);
     std::vector<uint8_t> flow_out_valid(cfg.debug_flow_sources.empty() ? 0 : block_count, 0);
     bool flow_changed = false;
+    bool loads_changed = false;
     auto transfer = [&](size_t block_id, Word* known) -> bool {
+        const QoreIRKnownLocalBits known_bits{local_index, known};
         // the paths of the debugger's flow requests leave the block before an instruction
         QoreIRDebugFlowCursor flow_cursor;
         for (const auto& inst : func.blocks[block_id]->instructions) {
@@ -13988,6 +14054,9 @@ static bool qore_ir_local_value_facts_dataflow(const QoreIRFunction& func, const
                             }
                         }
                     });
+            }
+            if (assigned_loads.note(inst.get(), known_bits)) {
+                loads_changed = true;
             }
             if (!transfer_instruction(inst.get(), known)) {
                 return false;
@@ -14082,8 +14151,9 @@ static bool qore_ir_local_value_facts_dataflow(const QoreIRFunction& func, const
                 copy_set(block_out, next.data());
                 changed = true;
             }
-            if (flow_changed) {
+            if (flow_changed || loads_changed) {
                 flow_changed = false;
+                loads_changed = false;
                 changed = true;
             }
         }
@@ -14247,6 +14317,7 @@ bool qore_ir_values_proven_assigned_at(const QoreIRFunction& func,
 
     size_t point_block = SIZE_MAX;
     std::unordered_map<uint32_t, const QoreIRInstruction*> definitions;
+    QoreIRAssignedLoads assigned_loads;
     std::unordered_set<const LocalVar*> universe;
     std::unordered_set<const LocalVar*> captured_by_closure;
     bool captured_by_closure_unknown = false;
@@ -14258,6 +14329,9 @@ bool qore_ir_values_proven_assigned_at(const QoreIRFunction& func,
             }
             if (inst.get() == point) {
                 point_block = block_id;
+            }
+            if (cfg.reachable[block_id]) {
+                assigned_loads.add(inst.get());
             }
             if (inst->result.isValid()) {
                 definitions.emplace(inst->result.id, inst.get());
@@ -14355,7 +14429,7 @@ bool qore_ir_values_proven_assigned_at(const QoreIRFunction& func,
             std::unordered_set<uint32_t> visiting;
             bool proof_cancelled = false;
             bool proven = qore_ir_value_is_proven_assigned(func,
-                store->operands[0], definitions, &known, visiting,
+                store->operands[0], definitions, &known, assigned_loads, visiting,
                 check_count, proof_cancelled, true);
             if (proof_cancelled) {
                 return false;
@@ -14432,6 +14506,7 @@ bool qore_ir_values_proven_assigned_at(const QoreIRFunction& func,
     std::vector<uint8_t> flow_out_valid(
         cfg.debug_flow_sources.empty() ? 0 : func.blocks.size(), 0);
     bool flow_changed = false;
+    bool loads_changed = false;
     auto transfer_block = [&](size_t block_id,
             std::unordered_set<const LocalVar*>& known) -> bool {
         // the paths of the debugger's flow requests leave the block before an instruction
@@ -14447,6 +14522,9 @@ bool qore_ir_values_proven_assigned_at(const QoreIRFunction& func,
                             flow_changed = true;
                         }
                     });
+            }
+            if (assigned_loads.note(inst.get(), known)) {
+                loads_changed = true;
             }
             if (!transfer_instruction(inst.get(), known)) {
                 return false;
@@ -14538,8 +14616,9 @@ bool qore_ir_values_proven_assigned_at(const QoreIRFunction& func,
                 out[block_id] = std::move(next);
                 changed = true;
             }
-            if (flow_changed) {
+            if (flow_changed || loads_changed) {
                 flow_changed = false;
+                loads_changed = false;
                 changed = true;
             }
         }
@@ -14559,7 +14638,8 @@ bool qore_ir_values_proven_assigned_at(const QoreIRFunction& func,
                 // not proven when cancelled
                 bool proof_cancelled = false;
                 if (!qore_ir_value_is_proven_assigned(func, value,
-                        definitions, &known, visiting, check_count, proof_cancelled, true)) {
+                        definitions, &known, assigned_loads, visiting, check_count, proof_cancelled,
+                        true)) {
                     return false;
                 }
             }
