@@ -1,18 +1,9 @@
-#!/usr/bin/env qore
 # -*- mode: qore; indent-tabs-mode: nil -*-
 # Copyright (C) 2026 Qore Technologies, s.r.o.
 
-%modern
-
-%prepend-module-path "${SCRIPT_DIR}/../../../../qlib"
-%requires QUnit
-%requires DataProvider
-
-%try-module dataframe
-%define NoDataframe
-%endtry
-
-%exec-class ConditionNumberTextPairsTest
+# The ConditionNumberTextPairs-<n>.qtest tests run one part of the cases each, as together they take more than two
+# minutes, and together they run every case (see addPartCase()).  The tests load the modules and define NoDataframe if
+# there is no dataframe module.
 
 #! A provider that compares the condition of updates and deletes with one record
 class OneRecordProvider inherits AbstractDataProvider {
@@ -64,8 +55,11 @@ class OneRecordProvider inherits AbstractDataProvider {
     }
 }
 
-public class ConditionNumberTextPairsTest inherits QUnit::Test {
+class ConditionNumberTextPairsBase inherits QUnit::Test {
     private {
+        #! The part of the cases that is run
+        int part;
+
         #! A number, a text, and the order of the number to the text, by hand; without an order, the text is no number
         /** Every check below uses this list, so that no way to evaluate a condition can treat a pair in its own way
         */
@@ -125,17 +119,24 @@ public class ConditionNumberTextPairsTest inherits QUnit::Test {
         );
     }
 
-    constructor() : Test("ConditionNumberTextPairs", "1.0", \ARGV) {
-        addTestCase("searches", \searchTest());
-        addTestCase("updates and deletes", \updateTest());
-        addTestCase("a calculated decimal number", \calculatedTest());
-        addTestCase("template callbacks", \callbackTest());
-        addTestCase("text with an invalid encoding", \invalidTextTest());
-%ifndef NoDataframe
-        addTestCase("blocks of columns", \blockTest());
-        addTestCase("columns with all kinds of text", \textColumnTest());
-%endif
+    constructor(string name, int part) : Test(name, "1.0", \ARGV) {
+        self.part = part;
+        addPartCase(1, "searches", \searchTest());
+        addPartCase(1, "updates and deletes", \updateTest());
+        addPartCase(1, "a calculated decimal number", \calculatedTest());
+        addPartCase(1, "template callbacks", \callbackTest());
+        addPartCase(1, "text with an invalid encoding", \invalidTextTest());
+        addPartCase(1, "blocks of columns", \blockTest());
+        addPartCase(2, "columns with all kinds of text", \textColumnTest());
+        addPartCase(3, "each text alone and beside other texts", \eachTextTest());
+        addPartCase(4, "columns of short numbers", \shortNumbersTest());
         set_return_value(main());
+    }
+
+    private addPartCase(int case_part, string name, code call, *softlist<auto> args) {
+        if (case_part == part) {
+            addTestCase(name, call, args);
+        }
     }
 
     #! Returns each pair twice: the text as the value of the condition and as the value of the record
@@ -325,7 +326,23 @@ public class ConditionNumberTextPairsTest inherits QUnit::Test {
         }
     }
 
-%ifndef NoDataframe
+%ifdef NoDataframe
+    blockTest() {
+        testSkip("no dataframe module");
+    }
+
+    textColumnTest() {
+        testSkip("no dataframe module");
+    }
+
+    eachTextTest() {
+        testSkip("no dataframe module");
+    }
+
+    shortNumbersTest() {
+        testSkip("no dataframe module");
+    }
+%else
     #! A block of columns gives the result of a single record
     blockTest() {
         foreach hash<auto> i in (getSides()) {
@@ -372,10 +389,8 @@ public class ConditionNumberTextPairsTest inherits QUnit::Test {
         }
     }
 
-    #! Texts of all kinds in one column are compared with a number as in single records
-    /** The texts that are numbers in short form are compared in another way than the other ones
-    */
-    textColumnTest() {
+    #! Returns texts of all kinds
+    private list<string> getTexts() {
         list<string> texts = map $1.text, Pairs;
         texts += (
             # numbers in short form, with up to 15 characters, and with one more
@@ -396,9 +411,22 @@ public class ConditionNumberTextPairsTest inherits QUnit::Test {
             # text with an invalid encoding
             binary_to_string(<ff65>, "UTF-8"), binary_to_string(<31ff6535>, "UTF-8"),
         );
-        list<auto> values = (0, 5, -5, 281474976710656, 9007199254740991, 9007199254740992, 9007199254740993,
+        return texts;
+    }
+
+    #! Returns the numbers that the texts are compared with
+    private list<auto> getValues() {
+        return (0, 5, -5, 281474976710656, 9007199254740991, 9007199254740992, 9007199254740993,
             -9007199254740992, 9223372036854775807, 0.0, 5.0, 0.1, 0.1234567890123, 5.5, 1e15, 1e16, 1e300,
             @inf@, -@inf@, @nan@);
+    }
+
+    #! Texts of all kinds in one column are compared with a number as in single records
+    /** The texts that are numbers in short form are compared in another way than the other ones
+    */
+    textColumnTest() {
+        list<string> texts = getTexts();
+        list<auto> values = getValues();
 
         hash<auto> columns = {
             "all": texts,
@@ -447,28 +475,6 @@ public class ConditionNumberTextPairsTest inherits QUnit::Test {
             }
         }
 
-        # a column is compared as a whole only if all its texts are short numbers: each text has the same result alone,
-        # beside short numbers, and beside other text, which are the two ways; the number is on both sides
-        foreach string text in (texts) {
-            foreach list<string> column in (((text,), ("4", text, "7.5"), ("4", text, "abc"))) {
-                checkColumn(column, (0, 5, 16, 1000.0), sprintf("%y: ", column));
-            }
-        }
-        list<string> numbers = select texts, $1.size() <= 15 && $1.isEncodingValid()
-            && $1 =~ /^[+-]?([0-9]+(\.[0-9]*)?|\.[0-9]+)\z/;
-        checkColumn(numbers, values, "short numbers: ");
-        checkColumn(numbers + ("abc",), values, "short numbers and other text: ");
-        checkColumn(numbers + (NOTHING,), values, "short numbers and a missing value: ");
-        # the texts are checked in parts of 1000
-        foreach int size in ((999, 1000, 2000)) {
-            list<string> column = map string($1 % 100), xrange(0, size);
-            assertEq(size, column.size());
-            checkColumn(column, (49,), sprintf("%d texts: ", size));
-            foreach string last in (("50", "5\n6", "abc")) {
-                checkColumn(column + (last,), (49,), sprintf("%d texts and %y: ", size, last));
-            }
-        }
-
         # a column of texts with a column of numbers, on both sides
         foreach string type in ("int", "float") {
             foreach auto value in (values) {
@@ -485,6 +491,38 @@ public class ConditionNumberTextPairsTest inherits QUnit::Test {
                         }, sprintf("%s %s %s with %y: ", fields[0], op, fields[1], value));
                     }
                 }
+            }
+        }
+    }
+
+    #! Each text has the same result alone, beside short numbers, and beside other text
+    /** A column is compared as a whole only if all its texts are short numbers, so these are the two ways; the number
+        is on both sides
+    */
+    eachTextTest() {
+        foreach string text in (getTexts()) {
+            foreach list<string> column in (((text,), ("4", text, "7.5"), ("4", text, "abc"))) {
+                checkColumn(column, (0, 5, 16, 1000.0), sprintf("%y: ", column));
+            }
+        }
+    }
+
+    #! Columns with only short numbers, and the same columns with one other text or a missing value
+    shortNumbersTest() {
+        list<string> texts = getTexts();
+        list<auto> values = getValues();
+        list<string> numbers = select texts, $1.size() <= 15 && $1.isEncodingValid()
+            && $1 =~ /^[+-]?([0-9]+(\.[0-9]*)?|\.[0-9]+)\z/;
+        checkColumn(numbers, values, "short numbers: ");
+        checkColumn(numbers + ("abc",), values, "short numbers and other text: ");
+        checkColumn(numbers + (NOTHING,), values, "short numbers and a missing value: ");
+        # the texts are checked in parts of 1000
+        foreach int size in ((999, 1000, 2000)) {
+            list<string> column = map string($1 % 100), xrange(0, size);
+            assertEq(size, column.size());
+            checkColumn(column, (49,), sprintf("%d texts: ", size));
+            foreach string last in (("50", "5\n6", "abc")) {
+                checkColumn(column + (last,), (49,), sprintf("%d texts and %y: ", size, last));
             }
         }
     }
