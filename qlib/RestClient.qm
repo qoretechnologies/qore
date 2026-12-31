@@ -6763,6 +6763,9 @@ public class RestClient inherits Qore::HTTPClient, Logger::LoggerWrapper, Connec
         transient *MaskingLoggerWrapper log_masker;
         #! A masking logger without a logger, made with the URL path mask: it replaces log_masker when the logger is
         #! removed (see dropLoggerForDelegation()), so that nothing has to be made then
+        /** No code sets a logger on it, also not through the logger that the client hands on: a later removal would
+            bring that logger back
+        */
         transient *MaskingLoggerWrapper empty_masker;
 
         #! @c True if the validator was set by code that may not receive the logger of the client itself
@@ -7455,9 +7458,10 @@ RestClient rest({"url": "http://localhost:8001/rest"});
 
     #! Accepts a LoggerInterface object for logging (or clears it)
     /** Lock order: the Gate of the client's logger changes (see
-        Logger::LoggerOwnerDelegation::enterLoggerChange()), then \c log_mask_lock; no path waits for the Gate with
-        \c log_mask_lock held, and a revocation of a delegation of the client only tries the Gate (it leaves the
-        restore to the change that holds it)
+        Logger::LoggerOwnerDelegation::enterLoggerChange()), then \c log_mask_lock, then the lock of
+        Logger::LoggerOwnerDelegation (\c logger_owner_lock), which LoggerWrapper::setLogger() takes when its part of
+        the change ends; no path waits for the Gate with \c log_mask_lock held, and a revocation of a delegation of
+        the client only tries the Gate (it leaves the restore to the change that holds it)
     */
     setLogger(*LoggerInterface logger) {
         # the change runs with no other change of the client's logger at the same time, entered before the lock is
@@ -7475,6 +7479,10 @@ RestClient rest({"url": "http://localhost:8001/rest"});
         old = {"logger": self.logger, "log_masker": log_masker};
         # made before anything is assigned, so that an error leaves the client as it was
         *MaskingLoggerWrapper masker = makeLogMasker(logger);
+        if (masker && !log_masker) {
+            # before the logger, which other threads read without the lock (see makeLogMasker())
+            log_masker = empty_masker;
+        }
         on_error self.logger = old.logger;
         LoggerWrapper::setLogger(logger);
         log_masker = masker;
@@ -7498,10 +7506,12 @@ RestClient rest({"url": "http://localhost:8001/rest"});
 
     #! Returns a masking logger that logs into the given logger, if the client has one; called with the lock held
     /** A new object, so that this does not depend on the owner of the old one (its owner is the owner of the client,
-        whose logger only its owner changes, or the copy code of the client for a new copy)
+        whose logger only its owner changes, or the copy code of the client for a new copy).  The mask counts, also if
+        the client has no masking logger, as the logger can be removed without the lock while the mask is set (see
+        dropLoggerForDelegation())
     */
     private:internal *MaskingLoggerWrapper makeLogMasker(*LoggerInterface logger) {
-        return log_masker
+        return url_path_mask || log_masker
             ? new MaskingLoggerWrapper(logger, (RestDiagnostics::getUrlPathTextMask(url_path_mask),))
             : NOTHING;
     }
@@ -7523,7 +7533,13 @@ RestClient rest({"url": "http://localhost:8001/rest"});
             # logger; no object is made here, so that this does not fail for want of memory
             old_logger = remove logger;
             old_masker = log_masker;
-            log_masker = empty_masker;
+            *MaskingLoggerWrapper empty = empty_masker;
+            log_masker = empty;
+            # a mask that is set or removed at the same time (see storeUrlPathMaskIntern()) counts
+            *MaskingLoggerWrapper current = empty_masker;
+            if (current !== empty) {
+                log_masker = current;
+            }
         }
     }
 
@@ -7974,17 +7990,28 @@ rest.addSensitiveHeaders("Qorus-Token");
     #! Stores the mask and the masking logger with \c log_mask_lock held; returns what the client held
     private:internal hash<auto> storeUrlPathMaskIntern(*code<string(string)> mask) {
         AutoLock al(log_mask_lock);
-        hash<auto> old = {"mask": url_path_mask, "log_masker": log_masker, "empty_masker": empty_masker};
+        hash<auto> old = {
+            "logger": logger,
+            "mask": url_path_mask,
+            "log_masker": log_masker,
+            "empty_masker": empty_masker,
+        };
         # made before anything is assigned, so that an error leaves the client as it was
         *MaskingLoggerWrapper masker = mask
-            ? new MaskingLoggerWrapper(logger, (RestDiagnostics::getUrlPathTextMask(mask),))
+            ? new MaskingLoggerWrapper(old.logger, (RestDiagnostics::getUrlPathTextMask(mask),))
             : NOTHING;
         *MaskingLoggerWrapper empty = mask
             ? new MaskingLoggerWrapper(NOTHING, (RestDiagnostics::getUrlPathTextMask(mask),))
             : NOTHING;
+        # in this order, as dropLoggerForDelegation() removes the logger first and then puts empty_masker in the
+        # place of log_masker, without the lock if it cannot get it: either the logger is gone here, or log_masker
+        # is replaced there, so that the client keeps no masking logger with the removed logger
         url_path_mask = mask;
-        log_masker = masker;
         empty_masker = empty;
+        log_masker = masker;
+        if (masker && old.logger && !logger) {
+            log_masker = empty;
+        }
         return old;
     }
 

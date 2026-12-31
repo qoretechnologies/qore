@@ -1455,6 +1455,9 @@ RestClientIo rest2({"url": "https://api.example.com", "data": "xml"}, shared_mgr
 
             #! A masking logger without a logger, made with the URL path mask: it replaces log_masker when the logger is
             #! removed (see dropLoggerForDelegation()), so that nothing has to be made then
+            /** No code sets a logger on it, also not through the logger that the client hands on: a later removal would
+                bring that logger back
+            */
             transient *MaskingLoggerWrapper empty_masker;
 
             #! Guards logger, log_masker, empty_masker and url_path_mask, which are changed together
@@ -3477,9 +3480,11 @@ RestClientIo::RestClientIo rest = cast<RestClientIo::RestClientIo>(lent.copyWith
         private:internal hash<auto> storeLoggerIntern(*LoggerInterface logger) {
             AutoLock al(log_state_lock);
             hash<auto> old = {"logger": self.logger, "log_masker": log_masker};
-            # the masking logger, if any, is replaced by one that logs into the new logger; a new object, so that
-            # this does not depend on the owner of the old one
-            if (log_masker) {
+            # with a mask, the masking logger is replaced by one that logs into the new logger; a new object, so that
+            # this does not depend on the owner of the old one.  The mask counts, also if the client has no masking
+            # logger, as the logger can be removed without the lock while the mask is set (see
+            # dropLoggerForDelegation())
+            if (url_path_mask || log_masker) {
                 log_masker = new MaskingLoggerWrapper(logger, (RestDiagnostics::getUrlPathTextMask(url_path_mask),));
             }
             self.logger = logger;
@@ -3523,7 +3528,13 @@ RestClientIo::RestClientIo rest = cast<RestClientIo::RestClientIo>(lent.copyWith
                 # logger; no object is made here, so that this does not fail for want of memory
                 old_logger = remove logger;
                 old_masker = log_masker;
-                log_masker = empty_masker;
+                *MaskingLoggerWrapper empty = empty_masker;
+                log_masker = empty;
+                # a mask that is set or removed at the same time (see storeUrlPathMaskIntern()) counts
+                *MaskingLoggerWrapper current = empty_masker;
+                if (current !== empty) {
+                    log_masker = current;
+                }
             }
         }
 
@@ -7716,17 +7727,28 @@ rest.addSensitiveHeaders("Qorus-Token");
         #! Stores the mask and the masking logger with \c log_state_lock held; returns what the client held
         private:internal hash<auto> storeUrlPathMaskIntern(*code<string(string)> mask) {
             AutoLock al(log_state_lock);
-            hash<auto> old = {"mask": url_path_mask, "log_masker": log_masker, "empty_masker": empty_masker};
+            hash<auto> old = {
+                "logger": logger,
+                "mask": url_path_mask,
+                "log_masker": log_masker,
+                "empty_masker": empty_masker,
+            };
             # made before anything is assigned, so that an error leaves the client as it was
             *MaskingLoggerWrapper masker = mask
-                ? new MaskingLoggerWrapper(logger, (RestDiagnostics::getUrlPathTextMask(mask),))
+                ? new MaskingLoggerWrapper(old.logger, (RestDiagnostics::getUrlPathTextMask(mask),))
                 : NOTHING;
             *MaskingLoggerWrapper empty = mask
                 ? new MaskingLoggerWrapper(NOTHING, (RestDiagnostics::getUrlPathTextMask(mask),))
                 : NOTHING;
+            # in this order, as dropLoggerForDelegation() removes the logger first and then puts empty_masker in the
+            # place of log_masker, without the lock if it cannot get it: either the logger is gone here, or log_masker
+            # is replaced there, so that the client keeps no masking logger with the removed logger
             url_path_mask = mask;
-            log_masker = masker;
             empty_masker = empty;
+            log_masker = masker;
+            if (masker && old.logger && !logger) {
+                log_masker = empty;
+            }
             return old;
         }
 

@@ -103,6 +103,7 @@ public class RestClientLoggerLockTest inherits QUnit::Test {
                 (mask,));
         }
         addTestCase("dropLoggerForDelegation() of a client that cannot make a masking logger", \failedMaskerDropTest());
+        addTestCase("setLogger() of a client that has a mask but no masking logger", \missingMaskerTest());
         addTestCase("setLogger() that cannot make a masking logger leaves the client as it was",
             \failedMaskerSetTest());
         addTestCase("setLogger() that is cancelled with the lock held leaves the client as it was",
@@ -242,6 +243,22 @@ public class RestClientLoggerLockTest inherits QUnit::Test {
         checkClient("after the removal", c, NOTHING, True);
         c.setLogger(log);
         checkClient("after the next change", c, log, True);
+    }
+
+    #! a client that has a mask but no masking logger gets one with its next logger, so that it logs with its mask
+    /** The logger can be removed without the lock while the mask is set.  The test puts the client into that state, as
+        it does not stop the two threads between their assignments
+    */
+    missingMaskerTest() {
+        DroppingClient c = client(True).c;
+        checkClient("without a logger", c, NOTHING, True);
+        member("RestClient::RestClient", "log_masker").setValue(c, NOTHING);
+        assertTrue(c.hasUrlPathMask(), "the client has its mask");
+        Logger log("log");
+        c.setLogger(log);
+        checkClient("after the change", c, log, True);
+        c.setLogger();
+        checkClient("after the removal", c, NOTHING, True);
     }
 
     #! the client keeps its logger and its masking logger if the masking logger for the new logger cannot be made

@@ -129,6 +129,7 @@ public class RestClientIoLoggerChangeCancelTest inherits QUnit::Test {
                 \failedLockDropTest(), (mask,));
         }
         addTestCase("dropLoggerForDelegation() of a client that cannot make a masking logger", \failedMaskerDropTest());
+        addTestCase("setLogger() of a client that has a mask but no masking logger", \missingMaskerTest());
         addTestCase("a cancellation before the change changes nothing", \cancelBeforeTest());
         addTestCase("an error of the manager's setLogger() leaves the client's logger", \managerErrorTest());
         foreach bool mask in ((False, True)) {
@@ -300,6 +301,25 @@ public class RestClientIoLoggerChangeCancelTest inherits QUnit::Test {
         checkClient("after the removal", c, NOTHING, True);
         c.setLogger(second);
         checkClient("after the next change", c, second, True);
+    }
+
+    #! a client that has a mask but no masking logger gets one with its next logger, so that it logs with its mask
+    /** The logger can be removed without the lock while the mask is set.  The test puts the client into that state, as
+        it does not stop the two threads between their assignments
+    */
+    missingMaskerTest() {
+        CancellingManager mgr();
+        on_exit mgr.closeAll();
+        RestoringClient c = client(mgr, True);
+        c.drop();
+        checkClient("without a logger", c, NOTHING, True);
+        cast<Reflection::NormalMember>(Reflection::Class::forName("RestClientIo::RestClientIo")
+            .getMember("log_masker")).setValue(c, NOTHING);
+        assertTrue(c.hasUrlPathMask(), "the client has its mask");
+        c.setLogger(second);
+        checkClient("after the change", c, second, True);
+        c.setLogger();
+        checkClient("after the removal", c, NOTHING, True);
     }
 
     #! gives the client a lock that the test observes
