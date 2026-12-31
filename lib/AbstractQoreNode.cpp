@@ -1720,7 +1720,8 @@ void qore_weak_target_mark_pinned_graph(const QoreValue& v) {
 // \a prune: skips the contents of a container that does not need a scan: a designated container needs one, and every
 // container on the path to it counts it (qore_weak_target_pin()), so there is none below it
 // \a visited: if given, counts the containers of all walks of one operation, and the walk stops with true and an
-// exception in \a xsink when the thread is cancelled or a limit has passed
+// exception in \a xsink when the thread is cancelled or a limit has passed: true means that a container was found only
+// if \a xsink has no exception, so the caller tests it before it uses the result
 static bool qore_weak_graph_designated(const QoreValue& v, bool prune = false, ExceptionSink* xsink = nullptr,
         size_t* visited = nullptr) {
     assert(!visited || xsink);

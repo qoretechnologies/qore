@@ -26,6 +26,7 @@ class WeakContainerReadsTest inherits QUnit::Test {
         addTestCase("comparisons", \compareTest());
         addTestCase("the initializer of a typed hash", \typedHashTest());
         addTestCase("a cancelled thread", \cancelledTest());
+        addTestCase("a cancelled thread and a value that no weak reference designates", \cancelledUndesignatedTest());
         set_return_value(main());
     }
 
@@ -157,8 +158,34 @@ class WeakContainerReadsTest inherits QUnit::Test {
         }
     }
 
+    #! the search for a designated list or hash is a check point for the cancellation also when it finds none
+    /** It is made once a weak reference to a list or a hash was made in the process, and not in plain data in which
+        nothing was designated.  Cleanup code defers the cancellation.
+    */
+    cancelledUndesignatedTest() {
+        list<auto!> designated = (1,);
+        auto w := designated;
+        assertEq((1,), w);
+
+        list<auto!> data = map ($1,), xrange(0, 300);
+        assertEq("no error", getCancelledError(data), "300 lists without an object");
+        object obj = new Mutex();
+        list<auto!> objects = map ($1, obj), xrange(0, 300);
+        assertRegex("^THREAD-CANCELLED: weak reference", getCancelledError(objects), "300 lists with an object");
+        assertEq("no error", getCancelledError(objects, True), "300 lists with an object, cancellation deferred");
+        list<auto!> few = map ($1, obj), xrange(0, 50);
+        assertEq("no error", getCancelledError(few), "50 lists with an object");
+        # all arguments of the call are counted together
+        assertRegex("^THREAD-CANCELLED: weak reference", getCancelledError(few, False, map ($1, obj), xrange(0, 60)),
+            "two arguments, with 50 and 60 lists with an object");
+    }
+
     #! returns the error of a call of a builtin function with \a l in a cancelled thread
-    private string getCancelledError(list<auto!> l) {
+    /** @param l the argument
+        @param defer make the call in a cleanup section, in which the cancellation is deferred
+        @param second another argument of the same call
+    */
+    private string getCancelledError(list<auto!> l, bool defer = False, *list<auto!> second) {
         Queue rv();
         background sub () {
             string err = "no error";
@@ -178,7 +205,11 @@ class WeakContainerReadsTest inherits QUnit::Test {
                 }
             }
             try {
-                sprintf("%y", l).size();
+                if (defer) {
+                    defer_thread_cancel(sub () { sprintf("%y %y", l, second).size(); });
+                } else {
+                    sprintf("%y %y", l, second).size();
+                }
             } catch (hash<ExceptionInfo> ex) {
                 err = ex.err + ": " + ex.desc;
             }
