@@ -36,16 +36,23 @@ print_usage () {
   echo "                           timeout is probably not a hang (qore#7353).  Before any signal, the native"
   echo "                           call stacks of all threads of"
   echo "                           every other process of the test (those that descend from it, and those it"
-  echo "                           started that were adopted: with its mark on Linux, in its process group"
-  echo "                           elsewhere) are printed, each with its process ID and command line (gdb or"
-  echo "                           eu-stack on Linux, sample or lldb on macOS; see QORE_TEST_STACK_TOOLS).  Where"
-  echo "                           /proc is available, the state of each child thread is printed before capture."
+  echo "                           started that were adopted: adopted by the per-test subreaper helper on"
+  echo "                           Linux, in its process group elsewhere) are printed, each with its process"
+  echo "                           ID and name (comm; plus script basename for qore; gdb or eu-stack on Linux,"
+  echo "                           sample or lldb on macOS; see QORE_TEST_STACK_TOOLS).  Where /proc is"
+  echo "                           available, the state of each child thread is printed before capture."
   echo "                           On Linux with Python 3 this includes up to 4096 bytes from the end of a"
-  echo "                           private ExecModeHarness stderr file. Where perl or setsid is available,"
-  echo "                           the test runs in a process group of its own, and"
-  echo "                           the processes left in it are killed once the test"
-  echo "                           has ended, as they are when a signal ends the run; otherwise the test is"
-  echo "                           signalled alone.  In a run from a terminal, the test is then a background"
+  echo "                           private ExecModeHarness stderr file.  Each test runs under a per-test"
+  echo "                           helper (python3; falls back to perl or setsid with a notice) in a process"
+  echo "                           group of its own: on Linux the helper enables PR_SET_CHILD_SUBREAPER and"
+  echo "                           PR_SET_PDEATHSIG so escaped/orphaned processes are adopted, reported, killed,"
+  echo "                           and reaped before the helper exits, and killing either the runner shell or"
+  echo "                           the helper terminates the test.  On macOS there is no subreaper adoption"
+  echo "                           (PR_SET_CHILD_SUBREAPER is Linux-only), so processes that leave both the"
+  echo "                           test's process group and parent tree (e.g. setsid() double-fork) cannot"
+  echo "                           be adopted or tracked, and killing the helper itself with SIGKILL cannot"
+  echo "                           terminate the test (parent-shell death is still detected via kqueue"
+  echo "                           NOTE_EXIT).  In a run from a terminal, the test is then a background"
   echo "                           process group: with 'stty tostop', or if it changes the terminal's attributes,"
   echo "                           it is stopped by SIGTTOU."
   echo "  QORE_TEST_CGROUP         The cgroup directory whose cpu.stat and memory.events are printed then (default:"
@@ -2628,7 +2635,7 @@ test_artifact_name() {
 # no process holds it any more.  run_tests.sh and the processes that started it hold them as they should.
 TEST_OUTPUT_PIPES=""
 RUN_TESTS_ANCESTORS=""
-if [ -r /proc/self/environ ]; then
+if [ -r /proc/self/stat ]; then
     for fd in 1 2; do
         target=`readlink /proc/$$/fd/$fd 2>/dev/null`
         case "$target" in
@@ -2689,90 +2696,116 @@ runner_descendants() {
     }' "${QORE_TEST_PROC:-/proc}"/[0-9]*/status 2>/dev/null
 }
 
-# Sets TEST_SURVIVORS to the processes the current test started that are still running (Linux only).  Every process a
-# test starts, and every process those start, inherits QORE_TEST_PROCESS_MARK in its environment, also when it
-# leaves the test's session or is adopted by another parent, so a process that still has it when the test has ended
-# was not ended by the test.  Any other process that descends from this runner and holds the output of the tests as
-# its standard output or error, such as one a test started with an environment of its own, is one too: only one that
-# descends from it, as other runners (the shards of one job) can share the output and are no survivors of this one's
-# tests.  The trade-off, chosen to protect sibling shards: a process without the mark that has left this runner's
-# process tree (adopted by init after its parent ended) holding the output is not found.  The output of a test of a
-# parallel run is its log, in the run's own directory, which no other runner holds: every process that holds it is
-# one, wherever it is in the process tree.
-# SURVIVORS_NOTED: the "mark/pid" of each process that find_test_survivors has noted as excused
+# Formats a safe one-line description of an owned process (never reading foreign environments or full command lines):
+# prints comm, plus the script basename only when comm is "qore".
+format_owned_process() {
+    fop_pid=$1
+    fop_ppid=""
+    fop_comm=""
+    fop_age=""
+    if [ -r "/proc/$fop_pid/stat" ]; then
+        fop_stat=`cat "/proc/$fop_pid/stat" 2>/dev/null`
+        if [ -n "$fop_stat" ]; then
+            fop_comm=${fop_stat#*(}
+            fop_comm=${fop_comm%)*}
+            fop_rest=${fop_stat##*) }
+            fop_ppid=`printf '%s\n' "$fop_rest" | awk '{ print $2 }'`
+            fop_start=`printf '%s\n' "$fop_rest" | awk '{ print $20 }'`
+            fop_up=`awk '{ print $1 }' /proc/uptime 2>/dev/null`
+            fop_hz=`getconf CLK_TCK 2>/dev/null`
+            if [ -n "$fop_start" ] && [ -n "$fop_up" ]; then
+                fop_age=`awk -v u="$fop_up" -v s="$fop_start" -v hz="${fop_hz:-100}" 'BEGIN { a = int(u - s / hz); if (a < 0) a = 0; printf "%ds", a }'`
+            fi
+        fi
+        if [ "$fop_comm" = qore ] && [ -r "/proc/$fop_pid/cmdline" ]; then
+            fop_script=`tr '\0' '\n' < "/proc/$fop_pid/cmdline" 2>/dev/null | awk '
+                NR == 1 { next }
+                /^-/{ next }
+                /\.(qtest|q|qr)$/ { n = split($0, a, "/"); print a[n]; exit }
+                first == "" { n = split($0, a, "/"); first = a[n] }
+                END { if (first != "") print first }'`
+            if [ -n "$fop_script" ]; then
+                fop_comm="qore ($fop_script)"
+            fi
+        fi
+    else
+        fop_ps=`ps -o ppid= -o etime= -o comm= -p "$fop_pid" 2>/dev/null`
+        if [ -n "$fop_ps" ]; then
+            read -r fop_ppid fop_age fop_comm <<EOF
+$fop_ps
+EOF
+            fop_comm=${fop_comm##*/}
+        fi
+    fi
+    printf 'pid %s (ppid %s, age %s, comm %s, test %s)' \
+        "$fop_pid" "${fop_ppid:-?}" "${fop_age:-?}" "${fop_comm:-?}" "${test:-?}"
+}
+
+# Sets TEST_SURVIVORS to the processes the current test started that are still running (fallback when the per-test
+# subreaper helper is not active).  Inspects ONLY descendants of this runner shell (walking /proc/[0-9]*/status PPid)
+# and members of the test's own process group (pgid == TEST_PID); NEVER reads /proc/*/environ or foreign processes.
+# SURVIVORS_NOTED: the "mark/pid" of each process that has been noted as excused
 SURVIVORS_NOTED=""
 find_test_survivors() {
     TEST_SURVIVORS=""
-    if [ ! -r /proc/self/environ ]; then
+    if [ ! -r /proc/self/stat ]; then
         return
     fi
-    # the output of a test of a parallel run is its log (TEST_LOG, an absolute path without spaces)
     test_outputs="$TEST_OUTPUT_PIPES"
-    outputs_shared=1
     if [ -n "$TEST_LOG" ]; then
         test_outputs="$TEST_LOG"
-        outputs_shared=0
-    elif [ "$QORE_TEST_UNHANDLED" != off ]; then
-        # The serial runner's capture FIFOs belong to this runner alone. A child may have been
-        # adopted by init and shed its test mark while still holding one of them open.
-        outputs_shared=0
     fi
-    if [ -n "$test_outputs" ]; then
-        # the commands that look for them must not hold the output themselves
-        TEST_SURVIVORS=`{ ls -l /proc/[0-9]*/fd/1 /proc/[0-9]*/fd/2 | awk -v pipes="$test_outputs" \
-            -v own="$RUN_TESTS_ANCESTORS" -v shared=$outputs_shared -v descendants="$(runner_descendants)" 'BEGIN {
-                n = split(pipes, list, " ")
-                for (i = 1; i <= n; ++i) {
-                    pipe[list[i]] = 1
+    # Owned candidates ONLY: descendants of this runner shell + members of TEST_PID's own process group.
+    cand_desc=`runner_descendants "$RUNNER_SHELL_PID"`
+    cand_group=""
+    if [ -n "$TEST_PID" ]; then
+        cand_group=`awk -v grp="$TEST_PID" 'BEGIN {
+            for (i = 1; i < ARGC; ++i) {
+                f = ARGV[i]
+                if ((getline line < f) > 0) {
+                    last = 0
+                    while ((j = index(substr(line, last + 1), ")")) > 0) {
+                        last += j
+                    }
+                    split(substr(line, last + 2), field, " ")
+                    if (field[3] == grp && field[1] != "Z" && field[1] != "X" && field[1] != "x") {
+                        pid = f
+                        sub(/^\/proc\//, "", pid)
+                        sub(/\/stat$/, "", pid)
+                        printf "%s ", pid
+                    }
                 }
-                n = split(own, list, " ")
-                for (i = 1; i <= n; ++i) {
-                    skip[list[i]] = 1
-                }
-                n = split(descendants, list, " ")
-                for (i = 1; i <= n; ++i) {
-                    mine[list[i]] = 1
-                }
+                close(f)
             }
-            $(NF - 1) == "->" && ($NF in pipe) {
-                split($(NF - 2), path, "/")
-                if ((!shared || (path[3] in mine)) && !(path[3] in skip) && !(path[3] in seen)) {
-                    seen[path[3]] = 1
-                    printf "%s ", path[3]
-                }
-            }'; } 2>/dev/null`
+            exit
+        }' /proc/[0-9]*/stat 2>/dev/null`
     fi
-    # the processes that hold the test's output (found above), which no namespace excuses
-    survivor_output_holders=" $TEST_SURVIVORS "
-    TEST_SURVIVORS="$TEST_SURVIVORS"`awk -v mark="QORE_TEST_PROCESS_MARK=$1" 'BEGIN {
-        RS = "\0"
-        for (i = 1; i < ARGC; ++i) {
-            f = ARGV[i]
-            while ((getline e < f) > 0) {
-                if (e == mark) {
-                    sub(/^\/proc\//, "", f)
-                    sub(/\/environ$/, "", f)
-                    printf "%s ", f
-                    break
-                }
-            }
-            close(f)
-        }
-        exit
-    }' /proc/[0-9]*/environ`
-    # a process found both ways is listed once
-    if [ -n "$TEST_SURVIVORS" ]; then
-        TEST_SURVIVORS=`printf '%s\n' $TEST_SURVIVORS | sort -un | tr '\n' ' '`
+    cand_all=""
+    for cp in $cand_desc $cand_group; do
+        case " $RUN_TESTS_ANCESTORS $RUNNER_SHELL_PID $watchdog_pid $out_pid $err_pid " in
+            *" $cp "*) continue ;;
+        esac
+        cand_all="$cand_all $cp"
+    done
+    if [ -n "$cand_all" ]; then
+        TEST_SURVIVORS=`printf '%s\n' $cand_all | sort -un | tr '\n' ' '`
     fi
-    # A process in a user namespace of its own that has the test's mark but does not hold the test's output is not
-    # reported: it is most likely a per-user helper that a container runtime made as a side effect of a command the
-    # test ran, which outlives the command and is shared by every later command of the user.  Rootless podman does
-    # this: its first command starts a pause process (catatonit -P) that holds the user's namespaces for all of the
-    # user's containers, and ending it breaks every one of them, also those of other jobs on the machine.  It is
-    # found by the namespace (a test's own processes share the runner's user namespace), not by its name.  What stays
-    # undetected: a leak inside a child user namespace that holds none of the test's output (it cannot keep a CI job
-    # from ending).  A process that holds the test's output is always a survivor, whatever its namespace, and so is
-    # one whose namespace cannot be read.
+    # Check output holders ONLY among our owned candidates (never foreign /proc/*/fd).
+    survivor_output_holders=" "
+    if [ -n "$TEST_SURVIVORS" ] && [ -n "$test_outputs" ]; then
+        for sp in $TEST_SURVIVORS; do
+            for sfd in /proc/$sp/fd/*; do
+                stgt=`readlink "$sfd" 2>/dev/null` || continue
+                case " $test_outputs " in
+                    *" $stgt "*)
+                        survivor_output_holders="${survivor_output_holders}${sp} "
+                        break
+                        ;;
+                esac
+            done
+        done
+    fi
+    # A process in a user namespace of its own that does not hold the test's output is excused (rootless podman pause).
     if [ -n "$TEST_SURVIVORS" ] && survivor_runner_ns=`readlink /proc/$$/ns/user 2>/dev/null` \
         && [ -n "$survivor_runner_ns" ]; then
         survivors_reported=""
@@ -2784,14 +2817,12 @@ find_test_survivors() {
             if [ -z "$survivor_ns" ] || [ "$survivor_ns" = "$survivor_runner_ns" ]; then
                 survivors_reported="$survivors_reported$survivor_pid "
             else
-                # find_test_survivors runs more than once for a test (after it, and when a run is interrupted): the
-                # note is printed once per process of a test
                 case "$SURVIVORS_NOTED" in
                     *" $1/$survivor_pid "*) ;;
                     *)
                         SURVIVORS_NOTED="$SURVIVORS_NOTED $1/$survivor_pid "
-                        survivor_cmd=`tr '\0' ' ' < /proc/$survivor_pid/cmdline 2>/dev/null`
-                        echo "note: not ending process $survivor_pid: $survivor_cmd: it is in a user namespace of" \
+                        survivor_desc=`format_owned_process "$survivor_pid"`
+                        echo "note: not ending process $survivor_pid: $survivor_desc: it is in a user namespace of" \
                             "its own and holds no output of the test" >&2
                         ;;
                 esac
@@ -2959,7 +2990,9 @@ remove_runner_files() {
     fi
     if [ -n "$TEST_EVENT_DIR" ]; then
         rm -f "$TEST_EVENT_DIR/unhandled" "$TEST_EVENT_DIR/summary" "$TEST_EVENT_DIR/stdout" "$TEST_EVENT_DIR/stderr" \
-            "$TEST_EVENT_DIR/out" "$TEST_EVENT_DIR/err"
+            "$TEST_EVENT_DIR/out" "$TEST_EVENT_DIR/err" "$TEST_EVENT_DIR/test-pid" "$TEST_EVENT_DIR/test-pid.tmp" \
+            "$TEST_EVENT_DIR/survivors" "$TEST_EVENT_DIR/survivors.tmp" "$TEST_EVENT_DIR/excused" \
+            "$TEST_EVENT_DIR/excused.tmp" "$TEST_EVENT_DIR/timed-out"
         rmdir "$TEST_EVENT_DIR" 2>/dev/null
     fi
 }
@@ -2969,52 +3002,558 @@ trap remove_runner_files 0
 # changed since the flag was set (*_before_pid, $! then: the previous test's watchdog, for example)
 test_pid=""
 test_starting=0
-# the process group of the test (its process ID; see exec_in_test_group()) from its start until it has been ended or
-# left to the checks after the test
+# the process group of the test (the real test PID when running under the helper, or test_pid in fallback mode)
 test_group=""
 test_before_pid=""
 watchdog_pid=""
 watchdog_starting=0
 watchdog_before_pid=""
-# Returns 0 if the given process has the given QORE_TEST_PROCESS_MARK in its environment (/proc on Linux, ps -E
-# elsewhere): it is then the test that got the mark, or a process it started, never a process that reused the test's
-# process ID after the test had ended (a zombie has no environment)
-test_has_mark() {
-    if [ -r /proc/self/environ ]; then
-        tr '\0' '\n' < /proc/$1/environ 2>/dev/null | grep -qx "QORE_TEST_PROCESS_MARK=$2"
-    else
-        # ps -E prints the environment after the arguments: they are removed first, so that a process whose arguments
-        # name the mark (the "env QORE_TEST_PROCESS_MARK=..." that starts a test) does not count.  If the process
-        # executes another program between the two calls, its arguments are not removed, and are searched too.
-        mark_args=`ps -ww -o command= -p $1 2>/dev/null`
-        mark_all=`ps -E -ww -o command= -p $1 2>/dev/null`
-        case " ${mark_all#"$mark_args"} " in
-            *" QORE_TEST_PROCESS_MARK=$2 "*) return 0 ;;
-        esac
-        return 1
-    fi
-}
 
-# A test that the watchdog watches (see run_with_watchdog()) runs as the leader of a process group of its own, so
-# that every process it starts, and every process those start, can be ended with it when it exceeds its time limit or
-# the run is interrupted, on every platform: a process that a test leaves is otherwise found only on Linux (see
-# find_test_survivors()), and nothing ended the processes of a timed-out test elsewhere (qore#6835: macOS kept the
-# children of such tests for days).  The group is made by perl (setpgid(), in the runner's session), or by setsid
-# (a session of its own, which is a process group too) where there is no perl; there is no portable shell command for
-# it ("set -m" needs a terminal in dash and BusyBox sh).  Without either, or if perl cannot make the group, the test is
-# signalled alone, as before.  A process that a test starts and that leaves the group (setsid(), setpgid()) is not
-# ended with it.
+# Per-test helper script (python3 -I -S): isolates one test per invocation without reading foreign /proc/*/environ or
+# running ps -E.  On Linux sets PR_SET_CHILD_SUBREAPER and PR_SET_PDEATHSIG; on macOS watches the runner shell with
+# kqueue NOTE_EXIT.  The helper starts the test as the leader of a process group of its own, writes the real test PID
+# to _QORE_HELPER_PID_FILE before exec, closes all inherited descriptors, forwards HUP/INT/TERM to the test's group,
+# reaps adopted children continuously, and when the test ends lists/kills/reaps all remaining non-excused descendants
+# before exiting with the test's exact exit status or signal (with RLIMIT_CORE=0 in itself only).
+TEST_HELPER_SCRIPT='
+import errno, os, resource, signal, subprocess, sys, time
+
+IS_LINUX = os.path.isdir("/proc/self")
+IS_MACOS = (sys.platform == "darwin")
+if IS_LINUX:
+    import ctypes
+    _libc = ctypes.CDLL(None, use_errno=True)
+    _libc.prctl.argtypes = [ctypes.c_int, ctypes.c_ulong, ctypes.c_ulong, ctypes.c_ulong, ctypes.c_ulong]
+    _libc.prctl.restype = ctypes.c_int
+    PR_SET_PDEATHSIG = 1
+    PR_SET_CHILD_SUBREAPER = 36
+elif IS_MACOS:
+    import select
+
+pid_file = os.environ.pop("_QORE_HELPER_PID_FILE", "")
+surv_file = os.environ.pop("_QORE_HELPER_SURV_FILE", "")
+exc_file = os.environ.pop("_QORE_HELPER_EXC_FILE", "")
+timed_out_file = os.environ.pop("_QORE_HELPER_TIMED_OUT_FILE", "")
+test_path = os.environ.pop("_QORE_HELPER_TEST_PATH", "")
+outputs_raw = os.environ.pop("_QORE_HELPER_OUTPUTS", "")
+test_outputs = set(outputs_raw.split()) if outputs_raw else set()
+
+argv = sys.argv[1:]
+if not argv:
+    os._exit(127)
+
+shell_pid = os.getppid()
+if IS_LINUX:
+    if _libc.prctl(PR_SET_CHILD_SUBREAPER, 1, 0, 0, 0) != 0:
+        os._exit(125)
+    _libc.prctl(PR_SET_PDEATHSIG, signal.SIGTERM, 0, 0, 0)
+    if os.getppid() != shell_pid:
+        os._exit(143)
+
+fwd_sigs = {signal.SIGHUP, signal.SIGINT, signal.SIGTERM}
+orig_mask = signal.pthread_sigmask(signal.SIG_BLOCK, fwd_sigs)
+go_r, go_w = os.pipe()
+helper_pid = os.getpid()
+
+child_pid = os.fork()
+if child_pid == 0:
+    os.close(go_w)
+    try:
+        os.setpgid(0, 0)
+    except OSError:
+        pass
+    try:
+        os.read(go_r, 1)
+    except OSError:
+        pass
+    os.close(go_r)
+    if IS_LINUX:
+        _libc.prctl(PR_SET_PDEATHSIG, signal.SIGKILL, 0, 0, 0)
+        if os.getppid() != helper_pid:
+            os._exit(137)
+    os.environ["QORE_TEST_SIGNAL_PARENT"] = str(helper_pid)
+    signal.pthread_sigmask(signal.SIG_SETMASK, orig_mask)
+    try:
+        os.execvp(argv[0], argv)
+    except OSError as e:
+        try:
+            os.write(2, ("run_tests.sh: exec %s: %s\n" % (argv[0], e.strerror or e)).encode("utf-8", "replace"))
+        except OSError:
+            pass
+        os._exit(127 if e.errno == errno.ENOENT else 126)
+
+os.close(go_r)
+try:
+    os.setpgid(child_pid, child_pid)
+except OSError:
+    pass
+try:
+    resource.setrlimit(resource.RLIMIT_CORE, (0, 0))
+except OSError:
+    pass
+
+def write_atomic(path, text):
+    if not path:
+        return
+    tmp = path + ".tmp"
+    try:
+        with open(tmp, "w") as f:
+            f.write(text)
+        os.replace(tmp, path)
+    except OSError:
+        pass
+
+write_atomic(pid_file, "%d\n" % child_pid)
+os.close(go_w)
+
+# H6: close all inherited descriptors so output pipes, capture FIFOs and pass_fds are never held by the helper.
+devnull = os.open(os.devnull, os.O_RDWR)
+for _fd in (0, 1, 2):
+    try:
+        os.dup2(devnull, _fd)
+    except OSError:
+        pass
+if devnull > 2:
+    os.close(devnull)
+_fd_dir = "/proc/self/fd" if IS_LINUX else ("/dev/fd" if os.path.isdir("/dev/fd") else "")
+if _fd_dir:
+    try:
+        _open_fds = [int(x) for x in os.listdir(_fd_dir) if x.isdigit() and int(x) >= 3]
+    except OSError:
+        _open_fds = list(range(3, 1024))
+    for _fd in _open_fds:
+        try:
+            os.close(_fd)
+        except OSError:
+            pass
+else:
+    os.closerange(3, 1024)
+
+def kill_group(sig):
+    try:
+        os.killpg(child_pid, sig)
+    except OSError:
+        try:
+            os.kill(child_pid, sig)
+        except OSError:
+            pass
+
+forwarded_sig = [0]
+parent_died = [False]
+
+def on_signal(signum, _frame):
+    if IS_LINUX and os.getppid() != shell_pid:
+        parent_died[0] = True
+        kill_group(signal.SIGTERM)
+    else:
+        forwarded_sig[0] = signum
+        kill_group(signum)
+
+for _s in fwd_sigs:
+    try:
+        signal.signal(_s, on_signal)
+    except OSError:
+        pass
+signal.pthread_sigmask(signal.SIG_UNBLOCK, fwd_sigs)
+
+if os.getppid() != shell_pid:
+    parent_died[0] = True
+    kill_group(signal.SIGTERM)
+
+child_status = None
+if IS_LINUX:
+    parent_kill_deadline = None
+    while child_status is None:
+        if parent_died[0]:
+            if parent_kill_deadline is None:
+                parent_kill_deadline = time.monotonic() + 0.5
+                kill_group(signal.SIGTERM)
+            try:
+                p, st = os.waitpid(-1, os.WNOHANG)
+            except ChildProcessError:
+                break
+            if p == child_pid:
+                child_status = st
+                break
+            if p == 0:
+                if time.monotonic() >= parent_kill_deadline:
+                    kill_group(signal.SIGKILL)
+                    parent_kill_deadline = time.monotonic() + 0.5
+                time.sleep(0.02)
+            continue
+        try:
+            p, st = os.waitpid(-1, 0)
+        except InterruptedError:
+            continue
+        except ChildProcessError:
+            break
+        if p == child_pid:
+            child_status = st
+elif IS_MACOS:
+    kq = select.kqueue()
+    for _ev in (
+        select.kevent(child_pid, filter=select.KQ_FILTER_PROC, flags=select.KQ_EV_ADD | select.KQ_EV_ONESHOT,
+                      fflags=select.KQ_NOTE_EXIT),
+        select.kevent(shell_pid, filter=select.KQ_FILTER_PROC, flags=select.KQ_EV_ADD | select.KQ_EV_ONESHOT,
+                      fflags=select.KQ_NOTE_EXIT),
+    ):
+        try:
+            kq.control([_ev], 0, 0)
+        except OSError:
+            pass
+    if os.getppid() != shell_pid:
+        parent_died[0] = True
+        kill_group(signal.SIGTERM)
+    parent_kill_deadline = None
+    while child_status is None:
+        try:
+            p, st = os.waitpid(child_pid, os.WNOHANG)
+            if p == child_pid:
+                child_status = st
+                break
+        except ChildProcessError:
+            break
+        timeout = None
+        if parent_died[0]:
+            if parent_kill_deadline is None:
+                parent_kill_deadline = time.monotonic() + 0.5
+            rem = parent_kill_deadline - time.monotonic()
+            if rem <= 0:
+                kill_group(signal.SIGKILL)
+                parent_kill_deadline = time.monotonic() + 0.5
+                rem = 0.05
+            timeout = max(0.01, rem)
+        try:
+            evs = kq.control(None, 2, timeout)
+        except InterruptedError:
+            continue
+        except OSError:
+            break
+        for ev in evs:
+            if ev.ident == shell_pid:
+                parent_died[0] = True
+                kill_group(signal.SIGTERM)
+            elif ev.ident == child_pid:
+                try:
+                    p, st = os.waitpid(child_pid, 0)
+                    if p == child_pid:
+                        child_status = st
+                except ChildProcessError:
+                    child_status = 0
+                break
+    kq.close()
+else:
+    while child_status is None:
+        try:
+            p, st = os.waitpid(child_pid, 0)
+            if p == child_pid:
+                child_status = st
+        except InterruptedError:
+            continue
+        except ChildProcessError:
+            break
+
+def reap_all():
+    while True:
+        try:
+            p, _ = os.waitpid(-1, os.WNOHANG)
+        except ChildProcessError:
+            break
+        if p <= 0:
+            break
+
+reap_all()
+
+def qore_script_basename(pid):
+    try:
+        with open("/proc/%d/cmdline" % pid, "rb") as f:
+            parts = [x.decode("utf-8", "replace") for x in f.read().split(b"\0") if x]
+    except OSError:
+        return ""
+    first = ""
+    for arg in parts[1:]:
+        if arg.startswith("-"):
+            continue
+        base = os.path.basename(arg)
+        if arg.endswith((".qtest", ".q", ".qr")):
+            return base
+        if not first:
+            first = base
+    return first
+
+def scan_owned():
+    to_kill = {}
+    watchers = []
+    excused = {}
+    if IS_LINUX:
+        stats = {}
+        children = {}
+        try:
+            entries = os.listdir("/proc")
+        except OSError:
+            entries = []
+        for entry in entries:
+            if not entry.isdigit():
+                continue
+            pid = int(entry)
+            try:
+                with open("/proc/%d/stat" % pid, "r") as f:
+                    raw = f.read()
+            except OSError:
+                continue
+            lpar = raw.find("(")
+            rpar = raw.rfind(")")
+            if lpar < 0 or rpar <= lpar:
+                continue
+            comm = raw[lpar + 1:rpar]
+            fields = raw[rpar + 2:].split()
+            if len(fields) < 20:
+                continue
+            state = fields[0]
+            ppid = int(fields[1])
+            pgid = int(fields[2])
+            flags = int(fields[6])
+            starttime = int(fields[19])
+            stats[pid] = (comm, state, ppid, pgid, flags, starttime)
+            children.setdefault(ppid, []).append(pid)
+        owned = set()
+        queue = [helper_pid]
+        while queue:
+            cur = queue.pop()
+            for ch in children.get(cur, ()):
+                if ch not in owned:
+                    owned.add(ch)
+                    queue.append(ch)
+        for pid, info in stats.items():
+            if info[3] == child_pid:
+                owned.add(pid)
+        owned.discard(helper_pid)
+        owned.discard(child_pid)
+        try:
+            self_ns = os.readlink("/proc/self/ns/user")
+        except OSError:
+            self_ns = ""
+        try:
+            with open("/proc/uptime", "r") as f:
+                uptime = float(f.read().split()[0])
+        except OSError:
+            uptime = 0.0
+        try:
+            hz = os.sysconf("SC_CLK_TCK")
+        except (OSError, ValueError):
+            hz = 100
+        for pid in sorted(owned):
+            info = stats.get(pid)
+            if not info:
+                continue
+            comm, state, ppid, pgid, flags, starttime = info
+            if state in ("Z", "X", "x") or (flags & 4):
+                continue
+            # Check output holders ONLY among our own descendants.
+            holds_out = False
+            if test_outputs:
+                try:
+                    for fd_name in os.listdir("/proc/%d/fd" % pid):
+                        try:
+                            tgt = os.readlink("/proc/%d/fd/%s" % (pid, fd_name))
+                        except OSError:
+                            continue
+                        if tgt in test_outputs:
+                            holds_out = True
+                            break
+                except OSError:
+                    pass
+            try:
+                p_ns = os.readlink("/proc/%d/ns/user" % pid)
+            except OSError:
+                p_ns = ""
+            age = max(0, int(uptime - starttime / float(hz))) if uptime else 0
+            label = comm
+            if comm == "qore":
+                sb = qore_script_basename(pid)
+                if sb:
+                    label = "qore (%s)" % sb
+            desc = "pid %d (ppid %d, age %ds, comm %s, test %s)" % (pid, ppid, age, label, test_path or "?")
+            if not holds_out and self_ns and p_ns and p_ns != self_ns:
+                excused[pid] = "note: not ending process %d: %s: it is in a user namespace of its own and holds no output of the test\n" % (pid, desc)
+                continue
+            # BusyBox timeout watcher exemption (qore_ci_running_processes)
+            try:
+                exe = os.readlink("/proc/%d/exe" % pid)
+            except OSError:
+                exe = ""
+            if exe.endswith("/busybox"):
+                is_watcher = (comm == "timeout")
+                if not is_watcher:
+                    try:
+                        with open("/proc/%d/cmdline" % pid, "rb") as f:
+                            arg0 = f.read().split(b"\0", 1)[0].decode("utf-8", "replace")
+                        if os.path.basename(arg0) == "timeout":
+                            is_watcher = True
+                    except OSError:
+                        pass
+                if is_watcher:
+                    watchers.append(pid)
+                    continue
+            to_kill[pid] = "  %s\n" % desc
+    else:
+        # macOS / non-proc: group and parent chain only, never ps -E or command=
+        ps_pid = -1
+        try:
+            proc = subprocess.Popen(["ps", "-A", "-o", "pid=,ppid=,pgid=,stat=,etime=,comm="],
+                                    stdout=subprocess.PIPE, stderr=subprocess.DEVNULL, text=True)
+            ps_pid = proc.pid
+            out, _ = proc.communicate(timeout=5)
+            lines = out.splitlines() if proc.returncode == 0 else []
+        except OSError:
+            lines = []
+        stats = {}
+        children = {}
+        for line in lines:
+            parts = line.split(None, 5)
+            if len(parts) < 6:
+                continue
+            try:
+                pid, ppid, pgid = int(parts[0]), int(parts[1]), int(parts[2])
+            except ValueError:
+                continue
+            state, etime, comm = parts[3], parts[4], os.path.basename(parts[5].strip())
+            stats[pid] = (comm, state, ppid, pgid, etime)
+            children.setdefault(ppid, []).append(pid)
+        owned = set()
+        queue = [helper_pid]
+        while queue:
+            cur = queue.pop()
+            for ch in children.get(cur, ()):
+                if ch not in owned:
+                    owned.add(ch)
+                    queue.append(ch)
+        for pid, info in stats.items():
+            if info[3] == child_pid:
+                owned.add(pid)
+        owned.discard(helper_pid)
+        owned.discard(child_pid)
+        owned.discard(ps_pid)
+        for pid in sorted(owned):
+            comm, state, ppid, pgid, etime = stats[pid]
+            if state.startswith(("Z", "X", "x")):
+                continue
+            to_kill[pid] = "  pid %d (ppid %d, age %s, comm %s, test %s)\n" % (pid, ppid, etime, comm, test_path or "?")
+    return to_kill, watchers, excused
+
+timed_out = bool(timed_out_file and os.path.exists(timed_out_file))
+suppress_report = bool(forwarded_sig[0] or parent_died[0] or timed_out)
+if suppress_report:
+    kill_group(signal.SIGKILL)
+
+reported = {}
+excused_all = {}
+for _round in range(200):
+    reap_all()
+    to_kill, watchers, new_exc = scan_owned()
+    for _p, _line in new_exc.items():
+        if _p not in excused_all:
+            excused_all[_p] = _line
+    if not suppress_report:
+        for _p, _line in to_kill.items():
+            if _p not in reported:
+                reported[_p] = _line
+    kill_pids = list(to_kill.keys()) + watchers
+    if not kill_pids:
+        break
+    kill_group(signal.SIGKILL)
+    for _p in kill_pids:
+        try:
+            os.kill(_p, signal.SIGKILL)
+        except OSError:
+            pass
+    reap_all()
+    time.sleep(0.01)
+reap_all()
+
+if excused_all:
+    write_atomic(exc_file, "".join(excused_all[p] for p in sorted(excused_all)))
+if reported and not suppress_report:
+    write_atomic(surv_file, "".join(reported[p] for p in sorted(reported)))
+
+if child_status is None:
+    os._exit(1)
+if os.WIFEXITED(child_status):
+    os._exit(os.WEXITSTATUS(child_status))
+if os.WIFSIGNALED(child_status):
+    sig = os.WTERMSIG(child_status)
+    try:
+        signal.signal(sig, signal.SIG_DFL)
+        signal.pthread_sigmask(signal.SIG_UNBLOCK, {sig})
+        os.kill(os.getpid(), sig)
+    except OSError:
+        pass
+    os._exit(128 + sig)
+os._exit(1)
+'
+
+# Probe the per-test subreaper/kqueue helper (python3 -I -S).  Falls back to perl/setsid with a one-line notice.
+TEST_HELPER_TOOL=""
 TEST_GROUP_TOOL=""
-if command -v perl > /dev/null 2>&1 && perl -e 'exit 0' > /dev/null 2>&1; then
-    TEST_GROUP_TOOL=perl
-elif command -v setsid > /dev/null 2>&1; then
-    TEST_GROUP_TOOL=setsid
+if [ -r /proc/self/stat ]; then
+    if command -v python3 > /dev/null 2>&1 && python3 -I -S -c '
+import ctypes, sys
+libc = ctypes.CDLL(None, use_errno=True)
+libc.prctl.argtypes = [ctypes.c_int, ctypes.c_ulong, ctypes.c_ulong, ctypes.c_ulong, ctypes.c_ulong]
+libc.prctl.restype = ctypes.c_int
+sys.exit(0 if libc.prctl(36, 1, 0, 0, 0) == 0 else 1)
+' > /dev/null 2>&1; then
+        TEST_HELPER_TOOL=python3
+        TEST_GROUP_TOOL=helper
+    fi
+elif [ "`uname -s 2>/dev/null`" = Darwin ]; then
+    if command -v python3 > /dev/null 2>&1 && python3 -I -S -c 'import select; select.kqueue().close()' > /dev/null 2>&1; then
+        TEST_HELPER_TOOL=python3
+        TEST_GROUP_TOOL=helper
+    fi
+fi
+if [ -z "$TEST_HELPER_TOOL" ]; then
+    if command -v perl > /dev/null 2>&1 && perl -e 'exit 0' > /dev/null 2>&1; then
+        TEST_GROUP_TOOL=perl
+    elif command -v setsid > /dev/null 2>&1; then
+        TEST_GROUP_TOOL=setsid
+    fi
+    if [ "${LIST_TESTS:-0}" -eq 0 ] && { [ -r /proc/self/stat ] || [ "`uname -s 2>/dev/null`" = Darwin ]; }; then
+        echo "*** NOTE: per-test subreaper helper unavailable (python3 or prctl missing); escaped process detection is weaker ***" >&2
+    fi
 fi
 
-# Replaces the shell with the given command, as the leader of a process group of its own if it can (see above).  The
-# shell is a process run in the background by a non-interactive shell, so it is not the leader of a group already:
-# setsid would otherwise fork, and its process would not be the test's.
+# Prints the real test PID (written by the per-test helper to TEST_EVENT_DIR/test-pid), or the fallback PID given.
+resolve_real_test_pid() {
+    if [ "$TEST_HELPER_TOOL" = python3 ] && [ -n "$TEST_EVENT_DIR" ] && [ -r "$TEST_EVENT_DIR/test-pid" ]; then
+        rt_pid=""
+        read -r rt_pid < "$TEST_EVENT_DIR/test-pid" 2>/dev/null
+        case "$rt_pid" in
+            ''|*[!0-9]*) ;;
+            *) echo "$rt_pid"; return 0 ;;
+        esac
+    fi
+    echo "$1"
+}
+
+# Replaces the shell with the per-test helper (or perl/setsid fallback), running the test as the leader of a process
+# group of its own.
 exec_in_test_group() {
+    if [ "$TEST_HELPER_TOOL" = python3 ]; then
+        _QORE_HELPER_PID_FILE="${TEST_EVENT_DIR:+$TEST_EVENT_DIR/test-pid}"
+        _QORE_HELPER_SURV_FILE="${TEST_EVENT_DIR:+$TEST_EVENT_DIR/survivors}"
+        _QORE_HELPER_EXC_FILE="${TEST_EVENT_DIR:+$TEST_EVENT_DIR/excused}"
+        _QORE_HELPER_TIMED_OUT_FILE="${TEST_EVENT_DIR:+$TEST_EVENT_DIR/timed-out}"
+        _QORE_HELPER_TEST_PATH="$test"
+        if [ -n "$TEST_LOG" ]; then
+            _QORE_HELPER_OUTPUTS="$TEST_LOG"
+        else
+            _QORE_HELPER_OUTPUTS="$TEST_OUTPUT_PIPES"
+        fi
+        export _QORE_HELPER_PID_FILE _QORE_HELPER_SURV_FILE _QORE_HELPER_EXC_FILE _QORE_HELPER_TIMED_OUT_FILE \
+            _QORE_HELPER_TEST_PATH _QORE_HELPER_OUTPUTS
+        exec python3 -I -S -c "$TEST_HELPER_SCRIPT" "$@"
+    fi
     case "$TEST_GROUP_TOOL" in
         perl)
             # a group that cannot be made is no reason not to run the test: it runs in the runner's group then
@@ -3028,16 +3567,12 @@ exec_in_test_group() {
 }
 
 # The shell that starts the tests (this runner, or the shell that runs a test of a parallel run; see
-# run_tests_parallel()): the parent of each test's process
+# run_tests_parallel()): the parent of each test's helper/process
 RUNNER_SHELL_PID=$$
 
-# Returns 0 if the given process is a child of RUNNER_SHELL_PID that the shell has not waited for (it runs, or is a
-# zombie): its ID, and the ID of the group it leads, then belong to the test.  Not the test's QORE_TEST_PROCESS_MARK
-# (test_has_mark()): macOS shows no environment of a system binary (ps -E), such as the perl or env that starts the
-# test, or a test that is a shell script.  /proc on Linux, read by a builtin, so that the shell waits for no child
-# between the check and the signal; ps elsewhere, while which the shell may wait for the test if it ends just then:
-# its ID would then have to be taken by another process in the instant until the signal.
+# Returns 0 if the given process is a child of the given parent (RUNNER_SHELL_PID by default) that has not been reaped.
 test_is_shell_child() {
+    child_expected=${2:-$RUNNER_SHELL_PID}
     child_parent=""
     if [ -r /proc/self/stat ]; then
         child_stat=""
@@ -3049,19 +3584,33 @@ test_is_shell_child() {
     else
         child_parent=`ps -o ppid= -p $1 2>/dev/null`
     fi
-    [ -n "$child_parent" ] && [ $child_parent -eq $RUNNER_SHELL_PID ] 2>/dev/null
+    [ -n "$child_parent" ] && [ $child_parent -eq $child_expected ] 2>/dev/null
 }
 
-# Sends the given signal to the process group of the test whose process is given (it leads the group), or to the
-# test's process alone if there is no such group (it has not made it yet, or cannot).  Nothing is sent if the process
-# is no longer the shell's child: a shell waits for a background child that has ended during any command it runs in
-# the foreground (sh, dash), and keeps its status for a "wait" later, so the test may have ended and been waited for
-# already, and its ID may be another process's; the group, if anything is left of it, is killed once the test has been
-# waited for (end_test_group()).  Whether the group exists is checked before the signal, rather than taken from its
-# result, which is a failure also when it reaches some of the group but not all (another user's process): the test's
-# process would get the signal twice.
+# Sends the given signal to the test (via its helper when active, or its process group in fallback mode).
 signal_test_group() {
     if ! test_is_shell_child $2; then
+        return
+    fi
+    if [ "$TEST_HELPER_TOOL" = python3 ]; then
+        if [ "$1" = KILL ]; then
+            sig_real_pid=`resolve_real_test_pid ""`
+            if [ -n "$sig_real_pid" ]; then
+                kill -KILL -$sig_real_pid 2>/dev/null
+                kill -KILL $sig_real_pid 2>/dev/null
+            fi
+            # let the helper reap the killed test and finish cleaning up any adopted orphans
+            sig_wait=0
+            while [ $sig_wait -lt 20 ] && test_is_shell_child $2 && kill -0 $2 2>/dev/null; do
+                sleep 0.05
+                sig_wait=$((sig_wait + 1))
+            done
+            if test_is_shell_child $2; then
+                kill -KILL $2 2>/dev/null
+            fi
+        else
+            kill -$1 $2 2>/dev/null
+        fi
         return
     fi
     if [ -n "$TEST_GROUP_TOOL" ] && kill -0 -$2 2>/dev/null; then
@@ -3072,18 +3621,34 @@ signal_test_group() {
 }
 
 # Kills what is left of the process group of the test whose process is given, once that process has ended and has been
-# waited for (see exec_in_test_group()).  The group's ID cannot be taken by another process or group while the group
-# has a process; once it has none, the signal finds no group, unless every process ID has been used since the test was
-# waited for, an instant before, and the process that got the ID leads a group.  The test's QORE_TEST_PROCESS_MARK
-# cannot tell: macOS shows no environment of a system binary (ps -E), such as a cat that the test started.
+# waited for (see exec_in_test_group()).
 end_test_group() {
     if [ -n "$TEST_GROUP_TOOL" ] && [ -n "$1" ]; then
         kill -KILL -$1 2>/dev/null
     fi
 }
 
-# Ends the processes the current test left (QORE_TEST_PROCESS_MARK, Linux only), except the given test process
+# Prints any excused user-namespace notes recorded by the per-test helper (once per process).
+print_helper_excused() {
+    if [ -n "$TEST_EVENT_DIR" ] && [ -s "$TEST_EVENT_DIR/excused" ]; then
+        while IFS= read -r exc_line; do
+            exc_pid=`printf '%s\n' "$exc_line" | sed -n 's/^note: not ending process \([0-9][0-9]*\):.*/\1/p'`
+            case "$SURVIVORS_NOTED" in
+                *" $TEST_PROCESS_MARK/$exc_pid "*) continue ;;
+            esac
+            SURVIVORS_NOTED="$SURVIVORS_NOTED $TEST_PROCESS_MARK/$exc_pid "
+            printf '%s\n' "$exc_line" >&2
+        done < "$TEST_EVENT_DIR/excused"
+        rm -f "$TEST_EVENT_DIR/excused"
+    fi
+}
+
+# Ends the processes the current test left (fallback mode; when helper is active it kills and reaps them before exiting)
 end_test_survivors() {
+    print_helper_excused
+    if [ "$TEST_HELPER_TOOL" = python3 ]; then
+        return
+    fi
     if [ -z "$TEST_PROCESS_MARK" ]; then
         return
     fi
@@ -3175,14 +3740,14 @@ runner_signaled() {
                 # this process is not the shell that waits for the test: the shell may wait for it between the check
                 # in signal_test_group() and the signal (the ID would then have to be taken in that instant)
                 if ! $TIMEOUT_CMD $TEST_INTERRUPT_WAIT sh -c 'read -r ended' <&5 2>/dev/null \
-                        && test_has_mark $test_pid "$TEST_PROCESS_MARK"; then
+                        && test_is_shell_child $test_pid; then
                     echo "*** the run is interrupted, and the test did not end within ${TEST_INTERRUPT_WAIT}s:" \
                         "SIGKILL sent ***"
                     signal_test_group KILL $test_pid
                 fi
             ) &
             interrupt_helper=$!
-        elif test_has_mark $test_pid "$TEST_PROCESS_MARK"; then
+        elif test_is_shell_child $test_pid; then
             echo "*** the run is interrupted, and the runner cannot wait for the test for a limited time: SIGKILL" \
                 "sent ***"
             signal_test_group KILL $test_pid
@@ -3193,7 +3758,8 @@ runner_signaled() {
         fi
         wait $test_pid 2>/dev/null
         # what is left of the test's group: processes that handle or ignore the signal
-        end_test_group $test_pid
+        sig_real_group=`resolve_real_test_pid "$test_pid"`
+        end_test_group "$sig_real_group"
         test_pid=""
         test_group=""
         if [ -n "$interrupt_helper" ]; then
@@ -3322,19 +3888,16 @@ else
     TEST_STACK_TOOLS="gdb eu-stack"
 fi
 
-# Prints the IDs of the processes of the given test process, in ascending order, without the test's own: those that
-# descend from it, those in its process group (it leads one; see exec_in_test_group()), and on Linux those with the
-# test's QORE_TEST_PROCESS_MARK in their environment (see find_test_survivors()): the last two find a process that a
-# process of the test started and that was adopted by another process after its parent ended (a server started with
-# "&" by a shell that the test ran), with an environment of its own (env -i) or out of the group (setsid).  Always the
-# machine's processes, never QORE_TEST_PROC.  Each scan is limited (see above); one that does not end in time, and on
-# macOS a test that does not lead its group, are reported on standard error.
+# Prints the IDs of the processes of the given test process ($1), in ascending order, without the test's own or its
+# helper ($2, when running under the per-test subreaper helper): those that descend from the helper or test, and those
+# in the test's process group (it leads one).  NEVER reads /proc/*/environ or foreign processes.
 test_stack_processes() {
+    stack_root_pid=$1
+    stack_helper_pid=${2:-}
     if [ -r /proc/self/stat ]; then
-        # the process ID, parent and group are the 1st, 4th and 5th fields of /proc/<pid>/stat; the 2nd is the command
-        # name in parentheses, which may contain either, so the fields are counted after its last ")"
         {
-            $TIMEOUT_CMD -s KILL $TEST_STACK_SCAN_WAIT awk -v stack_root=$1 'BEGIN {
+            $TIMEOUT_CMD -s KILL $TEST_STACK_SCAN_WAIT awk -v stack_root=$stack_root_pid \
+                    -v helper_root="$stack_helper_pid" 'BEGIN {
                 for (i = 1; i < ARGC; ++i) {
                     f = ARGV[i]
                     if ((getline line < f) > 0) {
@@ -3352,6 +3915,9 @@ test_stack_processes() {
                     close(f)
                 }
                 found[stack_root] = 1
+                if (helper_root != "") {
+                    found[helper_root] = 1
+                }
                 do {
                     added = 0
                     for (p in parent) {
@@ -3373,43 +3939,20 @@ test_stack_processes() {
             }' /proc/[0-9]*/stat 2>/dev/null
             case $? in
                 124|137)
-                    echo "*** the scan of the processes of test $1 (/proc/*/stat) did not end within" \
+                    echo "*** the scan of the processes of test $stack_root_pid (/proc/*/stat) did not end within" \
                         "${TEST_STACK_SCAN_WAIT}s ***" >&2
                     ;;
             esac
-            if [ -n "$TEST_PROCESS_MARK" ]; then
-                $TIMEOUT_CMD -s KILL $TEST_STACK_SCAN_WAIT awk \
-                        -v stack_mark="QORE_TEST_PROCESS_MARK=$TEST_PROCESS_MARK" 'BEGIN {
-                    RS = "\0"
-                    for (i = 1; i < ARGC; ++i) {
-                        f = ARGV[i]
-                        while ((getline e < f) > 0) {
-                            if (e == stack_mark) {
-                                sub(/^\/proc\//, "", f)
-                                sub(/\/environ$/, "", f)
-                                print f
-                                fflush()
-                                break
-                            }
-                        }
-                        close(f)
-                    }
-                    exit
-                }' /proc/[0-9]*/environ 2>/dev/null
-                case $? in
-                    124|137)
-                        echo "*** the scan of the processes of test $1 with its mark (/proc/*/environ) did not end" \
-                            "within ${TEST_STACK_SCAN_WAIT}s: a process that holds the lock of its memory map (D" \
-                            "state) blocks it; the processes found until then are captured ***" >&2
-                        ;;
-                esac
-            fi
         }
     else
-        $TIMEOUT_CMD -s KILL $TEST_STACK_SCAN_WAIT ps -A -o pid= -o ppid= -o pgid= 2>/dev/null | awk -v root=$1 '
+        $TIMEOUT_CMD -s KILL $TEST_STACK_SCAN_WAIT ps -A -o pid= -o ppid= -o pgid= 2>/dev/null \
+                | awk -v root=$stack_root_pid -v helper_root="$stack_helper_pid" '
             { parent[$1] = $2; group[$1] = $3 }
             END {
                 found[root] = 1
+                if (helper_root != "") {
+                    found[helper_root] = 1
+                }
                 do {
                     added = 0
                     for (p in parent) {
@@ -3434,18 +3977,15 @@ test_stack_processes() {
                         " adopted are not found ***\n", root > "/dev/stderr"
                 }
             }'
-    fi | awk -v root=$1 '$1 != root && $1 ~ /^[0-9]+$/' | sort -un
+    fi | awk -v root=$stack_root_pid -v helper_root="$stack_helper_pid" \
+        '$1 != root && (helper_root == "" || $1 != helper_root) && $1 ~ /^[0-9]+$/' | sort -un
 }
 
-# Returns 0 if the given process (the second argument) is still a process of the given test process (see
-# test_stack_processes()), checked just before it is captured: its process ID may have been taken by another process
-# since the scan, which narrows the window in which that is possible to the instant between the check and the attach.
-# The check is limited (see above), and a process whose check does not end in time is taken for none of the test's.
+# Returns 0 if the given process ($2) is still a process of the given test process ($1, or helper $3): checks parent
+# chain and process group via /proc/<pid>/stat only (never /proc/*/environ).
 test_stack_process_check() {
     if [ -r /proc/self/stat ]; then
-        $TIMEOUT_CMD -s KILL $TEST_STACK_SCAN_WAIT awk -v stack_check=$2 -v root=$1 \
-                -v mark="${TEST_PROCESS_MARK:+QORE_TEST_PROCESS_MARK=$TEST_PROCESS_MARK}" 'BEGIN {
-            # its group, then its parent and theirs (see test_stack_processes())
+        $TIMEOUT_CMD -s KILL $TEST_STACK_SCAN_WAIT awk -v stack_check=$2 -v root=$1 -v helper_root="${3:-}" 'BEGIN {
             p = stack_check
             for (n = 0; n < 100000 && p > 1; ++n) {
                 f = "/proc/" p "/stat"
@@ -3458,25 +3998,16 @@ test_stack_process_check() {
                     last += j
                 }
                 split(substr(line, last + 2), field, " ")
-                if ((n == 0 && field[3] == root) || field[2] == root) {
+                if ((n == 0 && field[3] == root) || field[2] == root || (helper_root != "" && field[2] == helper_root)) {
                     exit 0
                 }
                 p = field[2]
-            }
-            if (mark != "") {
-                RS = "\0"
-                f = "/proc/" stack_check "/environ"
-                while ((getline e < f) > 0) {
-                    if (e == mark) {
-                        exit 0
-                    }
-                }
             }
             exit 1
         }' 2>/dev/null
     else
         case "
-`test_stack_processes $1 2>/dev/null`
+`test_stack_processes $1 ${3:-} 2>/dev/null`
 " in
             *"
 $2
@@ -3486,13 +4017,30 @@ $2
     fi
 }
 
-# Prints the command line of the given process (empty if it has none, has ended, or cannot be read in time); /proc on
-# Linux, where BusyBox ps has no -p
+# Prints a safe name for an owned process ($1): comm only, plus script basename when comm is "qore" (never full cmdline).
 process_command_line() {
-    if [ -r /proc/self/cmdline ]; then
-        $TIMEOUT_CMD -s KILL $TEST_STACK_SCAN_WAIT cat /proc/$1/cmdline 2>/dev/null | tr '\0' ' ' | sed 's/ $//'
+    if [ -r /proc/self/stat ]; then
+        pcl_stat=`$TIMEOUT_CMD -s KILL $TEST_STACK_SCAN_WAIT cat /proc/$1/stat 2>/dev/null`
+        if [ -n "$pcl_stat" ]; then
+            pcl_comm=${pcl_stat#*(}
+            pcl_comm=${pcl_comm%)*}
+            if [ "$pcl_comm" = qore ] && [ -r "/proc/$1/cmdline" ]; then
+                pcl_script=`$TIMEOUT_CMD -s KILL $TEST_STACK_SCAN_WAIT cat /proc/$1/cmdline 2>/dev/null | tr '\0' '\n' | awk '
+                    NR == 1 { next }
+                    /^-/{ next }
+                    /\.(qtest|q|qr)$/ { n = split($0, a, "/"); print a[n]; exit }
+                    first == "" { n = split($0, a, "/"); first = a[n] }
+                    END { if (first != "") print first }'`
+                if [ -n "$pcl_script" ]; then
+                    printf '%s (%s)\n' "$pcl_comm" "$pcl_script"
+                    return
+                fi
+            fi
+            printf '%s\n' "$pcl_comm"
+        fi
     else
-        $TIMEOUT_CMD -s KILL $TEST_STACK_SCAN_WAIT ps -ww -o command= -p $1 2>/dev/null
+        pcl_comm=`$TIMEOUT_CMD -s KILL $TEST_STACK_SCAN_WAIT ps -o comm= -p $1 2>/dev/null`
+        printf '%s\n' "${pcl_comm##*/}"
     fi
 }
 
@@ -3638,7 +4186,7 @@ capture_descendant_stacks() {
     # each tool's output goes through a file in the runner's own directory, so that a refused attach can be explained;
     # the scan's reports go through it too, as its output is the list
     stack_out="${TEST_EVENT_DIR:-${TMPDIR:-/tmp}}/stacks.$$"
-    stack_pids=`test_stack_processes $1 2> "$stack_out"`
+    stack_pids=`test_stack_processes $1 ${2:-} 2> "$stack_out"`
     cat "$stack_out" 2>/dev/null
     if [ -z "$stack_pids" ]; then
         rm -f "$stack_out"
@@ -3713,7 +4261,7 @@ for pid in sys.argv[1:]:
                 break
             fi
             # the list is as old as the captures before (see test_stack_process_check())
-            if ! test_stack_process_check $1 $pid; then
+            if ! test_stack_process_check $1 $pid ${2:-}; then
                 echo "*** process $pid is no longer found among the processes of the test ***"
                 stack_done=1
                 break
@@ -3826,6 +4374,12 @@ run_with_watchdog() {
     WATCHDOG_TIMED_OUT=0
     WATCHDOG_ERROR=0
     rm -f "$TEST_EVENT_FIFO"
+    if [ -n "$TEST_EVENT_DIR" ]; then
+        rm -f "$TEST_EVENT_DIR/test-pid" "$TEST_EVENT_DIR/test-pid.tmp" \
+            "$TEST_EVENT_DIR/survivors" "$TEST_EVENT_DIR/survivors.tmp" \
+            "$TEST_EVENT_DIR/excused" "$TEST_EVENT_DIR/excused.tmp" \
+            "$TEST_EVENT_DIR/timed-out"
+    fi
     # The FIFO is opened for reading and writing, so that neither the writes below nor the test's block; a redirection
     # of exec that fails ends the shell, so it is opened in a subshell first.  Descriptor 4 must be the FIFO: a read of
     # any other file ends at once without an event, which the watchdog would take for the end of its events.
@@ -3937,6 +4491,26 @@ event $1
             return 1
         }
 
+        # Resolves the real test PID (written by the per-test helper) when helper mode is active, or test_pid otherwise.
+        watchdog_real_pid() {
+            if [ "$TEST_HELPER_TOOL" = python3 ] && [ -n "$TEST_EVENT_DIR" ]; then
+                wr_wait=0
+                while [ $wr_wait -lt 20 ] && [ ! -r "$TEST_EVENT_DIR/test-pid" ] && test_is_shell_child $test_pid; do
+                    sleep 0.05
+                    wr_wait=$((wr_wait + 1))
+                done
+                if [ -r "$TEST_EVENT_DIR/test-pid" ]; then
+                    wr_pid=""
+                    read -r wr_pid < "$TEST_EVENT_DIR/test-pid" 2>/dev/null
+                    case "$wr_pid" in
+                        ''|*[!0-9]*) ;;
+                        *) echo "$wr_pid"; return 0 ;;
+                    esac
+                fi
+            fi
+            echo "$test_pid"
+        }
+
         # Returns 0 if SIGUSR1 cannot end the test, which is then sent it for the call stacks of its threads: QUnit has
         # reported that it has installed its handler in the test's own process, or, on Linux, the test catches the
         # signal with a signal handler, or every thread of the test blocks it (the masks in /proc/<pid>/task/*/status;
@@ -3945,11 +4519,12 @@ event $1
         # signal thread waits for the signals that have one with sigwait(), and while it waits, Linux shows them as
         # unblocked in that thread, as it shows the signals that have none.
         usr1_cannot_end_test() {
-            if watchdog_got "handler $test_pid"; then
+            u_pid=${real_test_pid:-$test_pid}
+            if watchdog_got "handler $u_pid"; then
                 return 0
             fi
             proc=${QORE_TEST_PROC:-/proc}
-            if [ ! -d "$proc/$test_pid/task" ]; then
+            if [ ! -d "$proc/$u_pid/task" ]; then
                 return 1
             fi
             # the number of SIGUSR1, which depends on the architecture
@@ -3964,7 +4539,7 @@ event $1
             # looked up, not computed with "^": a BusyBox awk built without math support (as Ubuntu's busybox package)
             # rejects the whole program for it, so the check failed and a test that handles SIGUSR1 was aborted at once,
             # without its call stacks
-            cat "$proc/$test_pid"/task/*/status 2>/dev/null | awk -v sig=$usr1 '
+            cat "$proc/$u_pid"/task/*/status 2>/dev/null | awk -v sig=$usr1 '
                 function has_signal(mask,   digit) {
                     digit = substr(mask, length(mask) - int((sig - 1) / 4), 1)
                     if (digit == "") {
@@ -3985,7 +4560,7 @@ event $1
         # a background compile thread that got no CPU for 445 s, at a user-mode address in LLVM).  It cannot fail the
         # watchdog: a file that ends or goes away while it is read is skipped.
         print_test_threads() {
-            thread_pid=${2:-$test_pid}
+            thread_pid=${2:-${real_test_pid:-$test_pid}}
             proc=${QORE_TEST_PROC:-/proc}
             if [ ! -d "$proc/$thread_pid/task" ]; then
                 return 0
@@ -4040,7 +4615,7 @@ event $1
             # namespace
             cgroup=$QORE_TEST_CGROUP
             if [ -z "$cgroup" ]; then
-                cgroup=/sys/fs/cgroup`awk -F: '$1 == "0" { print $3; exit }' "$proc/$test_pid/cgroup" 2>/dev/null`
+                cgroup=/sys/fs/cgroup`awk -F: '$1 == "0" { print $3; exit }' "$proc/${real_test_pid:-$test_pid}/cgroup" 2>/dev/null`
             fi
             for file in cpu.stat memory.events; do
                 if [ -r "$cgroup/$file" ]; then
@@ -4059,26 +4634,17 @@ event $1
         fi
         rm -f "$TEST_EVENT_DIR/watchdog-self"
 
-        # Returns 0 if test_pid is still the test's process: while the runner's shell runs (it is still the watchdog's
-        # parent), its child that it has not waited for (test_is_shell_child()); and always a process with the test's
-        # QORE_TEST_PROCESS_MARK (test_has_mark()).  A shell that is killed with SIGKILL (a kill by process ID) runs no
-        # trap, so nothing stops its watchdog (see runner_signaled()) or tells it that the test has ended; at the
-        # test's time limit, the test's process ID may then be another process's, which must not be signalled
-        # (qore#6875: the watchdog subshell of a test of another run was killed with SIGKILL).  Once that shell has
-        # ended, its process ID may be another shell's too, whose child may have the test's ID: only the mark counts
-        # then.  So an orphaned test that hangs is still ended, unless its process shows no environment (macOS shows
-        # none of a system binary, ps -E: a test that is a shell script, for example), which is then left running.
-        # Otherwise this prints that nothing is sent, and the watchdog ends.  The runner's shell may wait for the test
-        # between the check and the signal (it then writes "exit"): the ID would have to be taken by another process in
-        # that instant.
+        # Returns 0 if the test is still our runner shell's live test (without ever reading /proc/*/environ or ps -E).
+        # If the runner shell was killed with SIGKILL, the per-test helper terminates the test via PR_SET_PDEATHSIG
+        # (Linux) or kqueue NOTE_EXIT (macOS), so an orphaned watchdog never signals a recycled PID.
         watchdog_check_test() {
             if [ -n "$watchdog_self" ] && test_is_shell_child $watchdog_self && test_is_shell_child $test_pid; then
-                return 0
+                if [ "$TEST_HELPER_TOOL" != python3 ] || [ "$real_test_pid" = "$test_pid" ] \
+                        || test_is_shell_child "$real_test_pid" "$test_pid"; then
+                    return 0
+                fi
             fi
-            if test_has_mark $test_pid "$TEST_PROCESS_MARK"; then
-                return 0
-            fi
-            echo "*** process $test_pid is no longer the test: nothing is sent to it ***"
+            echo "*** process ${real_test_pid:-$test_pid} is no longer the test: nothing is sent to it ***"
             exit $status
         }
 
@@ -4088,7 +4654,7 @@ event $1
             if [ -n "$2" ]; then
                 echo "$2"
             fi
-            kill -$1 $test_pid 2>/dev/null
+            kill -$1 ${real_test_pid:-$test_pid} 2>/dev/null
         }
 
         watchdog_wait $limit exit
@@ -4098,11 +4664,19 @@ event $1
             exit $status
         fi
         status=$((status | 1))
+        real_test_pid=`watchdog_real_pid`
         # the message printed with the timeout signal, if it is not sent after SIGUSR1
         timeout_message=""
         watchdog_check_test
+        if [ -n "$TEST_EVENT_DIR" ]; then
+            : > "$TEST_EVENT_DIR/timed-out"
+        fi
         print_test_threads "at its time limit"
-        capture_descendant_stacks $test_pid
+        if [ "$TEST_HELPER_TOOL" = python3 ] && [ "$real_test_pid" != "$test_pid" ]; then
+            capture_descendant_stacks $real_test_pid $test_pid
+        else
+            capture_descendant_stacks $real_test_pid
+        fi
         if [ $TEST_SIGNALS_ENABLED -eq 0 ]; then
             timeout_message="*** the test exceeded its ${limit}s limit: SIG$TEST_TIMEOUT_SIGNAL sent (signal handling is \
 disabled) ***"
@@ -4128,6 +4702,7 @@ does not handle SIGUSR1, which would end it without its call stacks or a core du
     watchdog_starting=0
     wait $test_pid
     WATCHDOG_TEST_EXIT=$?
+    TEST_PID=`resolve_real_test_pid "$test_pid"`
     test_pid=""
     echo exit >&4
     wait $watchdog_pid
@@ -4146,8 +4721,7 @@ does not handle SIGUSR1, which would end it without its call stacks or a core du
             ;;
     esac
     # The test exceeded its time limit, and the watchdog has ended it (SIGUSR1 for its call stacks, then SIGABRT): the
-    # processes it started are ended too, as nothing else would end them.  Those of a test that ended by itself are
-    # left to the check for the processes a test leaves (see find_test_survivors()), which fails the test for them.
+    # processes it started are ended too, as nothing else would end them.
     if [ $WATCHDOG_TIMED_OUT -eq 1 ]; then
         end_test_group $TEST_PID
     fi
@@ -4373,36 +4947,50 @@ run_test() {
     fi
 
     # A test must end every process it starts: one still running keeps the output of the tests open, so that a CI job
-    # running them does not end until its time limit, and it can interfere with the tests that follow
-    find_test_survivors "$TEST_PROCESS_MARK"
-    # a BusyBox timeout watcher is ended without failing the test: the command it watches, if still running, is a
-    # survivor of its own; a process that has ended since it was found is not running
+    # running them does not end until its time limit, and it can interfere with the tests that follow.
+    # When the per-test helper ran, it already listed, killed, and reaped all non-excused survivors before exiting.
     TEST_LEFTOVERS=""
     TEST_LEFTOVER_LINES=""
-    TEST_SURVIVOR_STATES=""
-    if [ -n "$TEST_SURVIVORS" ]; then
-        TEST_SURVIVOR_STATES=`qore_ci_running_processes $TEST_SURVIVORS`
-    fi
-    while read -r kind pid cmd; do
-        case "$kind" in
-            watcher)
-                kill -KILL $pid 2>/dev/null
-                ;;
-            running)
-                TEST_LEFTOVERS="$TEST_LEFTOVERS $pid"
-                TEST_LEFTOVER_LINES="$TEST_LEFTOVER_LINES  pid $pid: $cmd
+    print_helper_excused
+    if [ "$TEST_HELPER_TOOL" = python3 ] && [ $PLAIN_TIMEOUT -eq 0 ] && [ $MEASURE_TIME -eq 0 ] && [ -n "$TIMEOUT_CMD" ]; then
+        if [ -n "$TEST_EVENT_DIR" ] && [ -s "$TEST_EVENT_DIR/survivors" ]; then
+            TEST_LEFTOVERS=helper
+            echo "*** FAILURE: the test left processes running; they are killed: ***"
+            cat "$TEST_EVENT_DIR/survivors"
+            if [ $test_exit -eq 0 ]; then
+                test_exit=1
+            fi
+        fi
+        if [ -n "$TEST_EVENT_DIR" ]; then
+            rm -f "$TEST_EVENT_DIR/survivors" "$TEST_EVENT_DIR/test-pid" "$TEST_EVENT_DIR/timed-out"
+        fi
+    else
+        find_test_survivors "$TEST_PROCESS_MARK"
+        TEST_SURVIVOR_STATES=""
+        if [ -n "$TEST_SURVIVORS" ]; then
+            TEST_SURVIVOR_STATES=`qore_ci_running_processes $TEST_SURVIVORS`
+        fi
+        while read -r kind pid cmd; do
+            case "$kind" in
+                watcher)
+                    kill -KILL $pid 2>/dev/null
+                    ;;
+                running)
+                    TEST_LEFTOVERS="$TEST_LEFTOVERS $pid"
+                    TEST_LEFTOVER_LINES="$TEST_LEFTOVER_LINES  `format_owned_process "$pid"`
 "
-                ;;
-        esac
-    done <<EOF
+                    ;;
+            esac
+        done <<EOF
 $TEST_SURVIVOR_STATES
 EOF
-    if [ -n "$TEST_LEFTOVERS" ]; then
-        echo "*** FAILURE: the test left processes running; they are killed: ***"
-        printf '%s' "$TEST_LEFTOVER_LINES"
-        kill -KILL $TEST_LEFTOVERS 2>/dev/null
-        if [ $test_exit -eq 0 ]; then
-            test_exit=1
+        if [ -n "$TEST_LEFTOVERS" ]; then
+            echo "*** FAILURE: the test left processes running; they are killed: ***"
+            printf '%s' "$TEST_LEFTOVER_LINES"
+            kill -KILL $TEST_LEFTOVERS 2>/dev/null
+            if [ $test_exit -eq 0 ]; then
+                test_exit=1
+            fi
         fi
     fi
 
@@ -4605,15 +5193,22 @@ collect_unhandled_exceptions() {
     fi
 }
 
-# Once all writers are gone, let tee finish even if the terminal has stopped reading. Check all
-# descriptors here because a process may have redirected stdout and stderr but kept a duplicate.
+# Once all writers are gone, let tee finish even if the terminal has stopped reading.  Inspect ONLY descendants of
+# this runner shell (never foreign /proc/*/fd entries).
 capture_is_held() {
     [ -d /proc/self/fd ] || return 0
-    LC_ALL=C ls -l /proc/[0-9]*/fd/ 2>/dev/null |
-        awk -v out="$TEST_EVENT_DIR/stdout" -v err="$TEST_EVENT_DIR/stderr" -v readers=" $1 $2 " '
-            /^\/proc\/[0-9]+\/fd\/:$/ { split($0, p, "/"); next }
-            ($NF == out || $NF == err) && !index(readers, " " p[3] " ") { found = 1 }
-            END { exit !found }'
+    for c_pid in `runner_descendants "$RUNNER_SHELL_PID"`; do
+        case " $1 $2 " in
+            *" $c_pid "*) continue ;;
+        esac
+        for c_fd in /proc/$c_pid/fd/*; do
+            c_tgt=`readlink "$c_fd" 2>/dev/null` || continue
+            if [ "$c_tgt" = "$TEST_EVENT_DIR/stdout" ] || [ "$c_tgt" = "$TEST_EVENT_DIR/stderr" ]; then
+                return 0
+            fi
+        done
+    done
+    return 1
 }
 
 # Serial runs stream both channels while the test runs. A harness may need a line from the test before it

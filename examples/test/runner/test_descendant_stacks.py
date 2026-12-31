@@ -244,7 +244,8 @@ class StacksCase(unittest.TestCase):
         label = re.search(r"^\*\*\* native call stacks of process %d \(a process of test (\d+)\): (.*) \*\*\*$"
                           % pid, output, re.M)
         self.assertIsNotNone(label, output)
-        self.assertIn("stuck_child.py", label.group(2), output)
+        self.assertIn("python", label.group(2), output)
+        self.assertNotIn("stuck_child.py", label.group(2), output)
         self.assertFalse(label.group(2).endswith(" "), output)
         rest = output[label.end():]
         end = re.search(r"^\*\*\* (native call stacks of process \d+|end of the native call stacks)", rest, re.M)
@@ -977,19 +978,18 @@ class LinuxScanAndHelperTest(StacksCase):
             self.assertNotIn("*** process %d has ended ***" % pid, output)
 
     def test_a_scan_of_proc_that_blocks_is_bounded(self):
-        # A read of /proc/<pid>/environ waits while the process holds the lock of its memory map (D state); the scan
-        # for the test's mark is a stand-in awk that blocks on a latch, which the runner's limit ends
+        # The scan of /proc/*/stat for descendants and group members is bounded by TEST_STACK_SCAN_WAIT (and never
+        # scans /proc/*/environ): a stand-in awk that blocks on stack_root=* is killed after its 10s limit.
         real = shutil.which("awk")
         scripts = {
-            "awk": '#!/bin/sh\nfor arg in "$@"; do case "$arg" in stack_mark=*) read line < "{latch}" ;; esac; done\n'
+            "awk": '#!/bin/sh\nfor arg in "$@"; do case "$arg" in stack_root=*) read line < "{latch}" ;; esac; done\n'
                    'exec \'%s\' "$@"\n' % real,
             "printing-tool": '#!/bin/sh\necho "stacks of $1 from a stand-in"\n',
         }
         output, pids, result, elapsed, root = self.run_test(scripts=scripts, QORE_TEST_STACK_TOOLS="printing-tool")
         self.assertIn("*** the scan of the processes of test", output)
-        self.assertIn("with its mark (/proc/*/environ) did not end within 10s", output)
-        # the child is still found as the test's descendant, and captured
-        self.assertIn("stacks of %d from a stand-in" % pids[0], self.capture(output, pids[0]))
+        self.assertIn("(/proc/*/stat) did not end within 10s ***", output)
+        self.assertNotIn("/proc/*/environ", output)
         self.assertLess(elapsed, LIMIT + 10 + 25, output)
 
 

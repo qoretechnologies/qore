@@ -95,7 +95,10 @@ class LeftoverProcessesTest(unittest.TestCase):
             self.pids.extend((helper_pid, leaked_pid))
             self.assertNotEqual(0, result.returncode, result.output)
             self.assertIn("*** FAILURE: the test left processes running; they are killed: ***", result.output)
-            self.assertIn("sleep 302", result.output)
+            self.assertIn("pid %d (" % leaked_pid, result.output)
+            self.assertIn("comm sleep", result.output)
+            self.assertIn("test ./examples/test/tests/leaks.qtest", result.output)
+            self.assertNotIn("302", result.output)
             self.assertNotIn("FAILURE: the test left processes running; they are killed: ***\n  pid %d" % helper_pid,
                              result.output)
             self.assertEqual(1, result.output.count("not ending process %d:" % helper_pid),
@@ -190,7 +193,9 @@ class LeftoverProcessesTest(unittest.TestCase):
             self.pids.append(int((tree.root / "pid").read_text()))
             self.assertNotEqual(0, result.returncode, result.output)
             self.assertIn("*** FAILURE: the test left processes running; they are killed: ***", result.output)
-            self.assertIn("sleep 305", result.output)
+            self.assertIn("comm sleep", result.output)
+            self.assertIn("test ./examples/test/tests/holds.qtest", result.output)
+            self.assertNotIn("305", result.output)
 
     def test_detached_leak_in_the_runner_user_namespace_is_ended(self):
         # a leak that only calls setsid() (no namespace of its own) is still a leak
@@ -205,7 +210,9 @@ class LeftoverProcessesTest(unittest.TestCase):
             result = tree.run()
             self.pids.append(int((tree.root / "pid").read_text()))
             self.assertNotEqual(0, result.returncode, result.output)
-            self.assertIn("sleep 304", result.output)
+            self.assertIn("comm sleep", result.output)
+            self.assertIn("test ./examples/test/tests/detaches.qtest", result.output)
+            self.assertNotIn("304", result.output)
 
 
 def write_fake_podman(tree, log, rm_rc=0, inspect_rc=0):
