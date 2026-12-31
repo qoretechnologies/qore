@@ -31,7 +31,9 @@ lastorder.numberofitems = lastorder.items.size();
 
     The indexes and keys of the lvalue are evaluated when the reference is made.  With
     @ref negative-offsets "%negative-offsets", a negative list index is counted from the end of the list each time the
-    reference is used, therefore <tt>\\l[-1]</tt> refers to the element that is the last one at that time.
+    reference is used, therefore <tt>\\l[-1]</tt> refers to the element that is the last one at that time.  The code
+    that contains the reference expression decides whether a negative index is counted from the end, and not the code
+    that uses the reference.
 
     @note Local variables that are referenced are automatically converted to a special type of local variable that is
     protected by a mutual-exclusion thread lock so that the reference can be safely used in background threads.  The

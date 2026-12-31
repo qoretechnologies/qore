@@ -50,6 +50,21 @@ list sub make() {
     r = 9;
     return l;
 }
+list sub give(code c) {
+    list l = (1, 2, 3);
+    c(\\l[-1]);
+    return l;
+}
+";
+
+        #! code whose string index gives a string of one character
+        const StringCode = "
+%no-string-index-char
+list sub get() {
+    string s = \"abc\";
+    reference r = \\s[1];
+    return (s[1].type(), r.type());
+}
 ";
 
         #! code that counts a negative index from the end
@@ -120,5 +135,16 @@ list sub make() {
         assertEq((1, 9, 3), l);
         new_code.callFunction("set", \l[-3]);
         assertEq((9, 9, 3), l);
+
+        # a reference that the code without the option made names no element in code with it either
+        code use = nothing sub (reference<auto> r) {
+            new_code.callFunction("set", \r);
+        };
+        assertThrows("NEGATIVE-LIST-INDEX", \old.callFunction(), ("give", use));
+
+        # the other option of the operator: the value of a string element
+        Program strings(PO_NEW_STYLE);
+        strings.parse(StringCode, "strings");
+        assertEq((Type::String, Type::String), strings.callFunction("get"));
     }
 }
