@@ -17850,9 +17850,40 @@ qore_type_result_e QoreTypeInfo::parseAccepts(const QoreTypeInfo* first, const Q
     return first->parseAccepts(second, may_not_match, may_need_filter, max_result, known_initial_assignment);
 }
 
+#ifdef DEBUG
+static thread_local constinit int64 type_matches = 0;
+
+int64 qore_dbg_type_matches() {
+    return type_matches;
+}
+#endif
+
+bool QoreTypeInfo::matchesCallReferenceAsClosure() const {
+    for (auto& at : getAcceptSpecs()) {
+        switch (at.spec.getTypeSpec()) {
+            // matches its element type with the type "code" for both
+            case QTS_COMPLEXSOFTLIST:
+                break;
+            case QTS_TYPE: {
+                qore_type_t t = at.spec.getType();
+                if (t == NT_RUNTIME_CLOSURE || t == NT_FUNCREF) {
+                    return false;
+                }
+                break;
+            }
+            default:
+                return false;
+        }
+    }
+    return true;
+}
+
 qore_type_result_e QoreTypeInfo::parseAccepts(const QoreTypeInfo* typeInfo, bool& may_not_match,
         bool& may_need_filter, qore_type_result_e& max_result, bool known_initial_assignment) const {
     //printd(5, "QoreTypeInfo::parseAccepts() '%s' <- '%s'\n", tname.c_str(), typeInfo->tname.c_str());
+#ifdef DEBUG
+    ++type_matches;
+#endif
     // Restore develop's logic: iterate source return_vec components against target accept_vec.
     // For union types (return_vec.size() > 1), all components are checked; return QTI_AMBIGUOUS
     // when ok=true (not QTI_IDENT, which incorrectly signals exact identity for unions and
@@ -17875,7 +17906,16 @@ qore_type_result_e QoreTypeInfo::parseAccepts(const QoreTypeInfo* typeInfo, bool
         }
         return QTI_AMBIGUOUS;
     };
+    // true if call references match as closures do, which a code type returns first
+    bool call_ref_as_closure = false;
     for (auto& rt : typeInfo->return_vec) {
+        if (rt.spec.getTypeSpec() == QTS_TYPE) {
+            if (rt.spec.getType() == NT_RUNTIME_CLOSURE) {
+                call_ref_as_closure = matchesCallReferenceAsClosure();
+            } else if (call_ref_as_closure && rt.spec.getType() == NT_FUNCREF) {
+                continue;
+            }
+        }
         bool t_no_match = true;
         for (auto& at : getAcceptSpecs()) {
             qore_type_result_e t_max_result = QTI_NOT_EQUAL;

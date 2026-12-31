@@ -2308,6 +2308,11 @@ protected:
     DLLLOCAL qore_type_result_e parseAccepts(const QoreTypeInfo* typeInfo, bool& may_not_match,
             bool& may_need_filter, qore_type_result_e& max_result, bool known_initial_assignment = false) const;
 
+    //! Returns true if the type matches a call reference of any signature with the result for a closure of any signature
+    /** A soft list type matches its element type with the type "code" for both, so one match gives the result for both
+    */
+    DLLLOCAL bool matchesCallReferenceAsClosure() const;
+
     // checks that types are near identical at runtime
     /** accept and return types match in the same order and with no match worse than QTI_NEAR
     */
@@ -5955,6 +5960,9 @@ constexpr size_t QORE_MAX_UNION_MEMBERS = 100;
 //! the number of the next union types to be made at an address whose low 16 bits are 0, as the code NT_NOTHING is
 //! (tests)
 DLLLOCAL extern std::atomic<int> qore_dbg_place_union_types;
+
+//! returns the number of matches of one type with another that the current thread has made (tests)
+DLLLOCAL int64 qore_dbg_type_matches();
 #endif
 
 //! Type info for explicitly declared union types (union<T1, T2, ...>)

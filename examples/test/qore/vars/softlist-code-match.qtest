@@ -1,0 +1,188 @@
+#!/usr/bin/env qore
+# -*- mode: qore; indent-tabs-mode: nil -*-
+# Copyright (C) 2026 Qore Technologies, s.r.o.
+#
+# The type "code" stands for closures and call references.  A soft list type matches its element type with "code" for
+# both, so a match of a soft list type with "code" matches the element type once, as for a type of one kind of value;
+# a type that takes only one of the two is still matched with each of them.
+
+%modern
+
+%prepend-module-path "${SCRIPT_DIR}/../../../../qlib"
+%requires QUnit
+%requires reflection
+
+%exec-class SoftlistCodeMatchTest
+
+int sub one() {
+    return 1;
+}
+
+string sub take1(softlist<code> x) { return x.fullType(); }
+string sub take2(softlist<softlist<code>> x) { return x.fullType(); }
+string sub take3(softlist<softlist<softlist<code>>> x) { return x.fullType(); }
+string sub take_sig(softlist<softlist<code<int()>>> x) { return x.fullType(); }
+string sub take_int(softlist<softlist<int>> x) { return x.fullType(); }
+
+# a variant for "code" and one for a nested soft list type
+string sub over(softlist<softlist<int>> x) { return "int"; }
+string sub over(softlist<softlist<code>> x) { return "code"; }
+
+%ifdef QoreDebug
+# "code" can be a call reference, so the call is accepted when it is parsed and checked with the value
+bool sub take_reference(code c) {
+    return dbg_take_call_reference(c);
+}
+%endif
+
+public class SoftlistCodeMatchTest inherits QUnit::Test {
+    constructor() : Test("SoftlistCodeMatchTest", "1.0") {
+        addTestCase("matches of types", \typeTest());
+        addTestCase("values", \valueTest());
+        addTestCase("lists of code", \listTest());
+        addTestCase("choice of a variant", \variantTest());
+        addTestCase("one match for each level", \countTest());
+        addTestCase("a type that takes only call references", \referenceTest());
+        set_return_value(main());
+    }
+
+    # returns the name of a soft list type with the given number of levels
+    static string nested(int levels, string element) {
+        return strmul("softlist<", levels) + element + strmul(">", levels);
+    }
+
+    # checks that a call with the value is refused because of its type
+    private assertRefused(code f, auto value) {
+        string err = "no exception";
+        try {
+            f(value);
+        } catch (hash<ExceptionInfo> ex) {
+            err = ex.err;
+        }
+        assertRegex("^RUNTIME-(OVERLOAD|TYPE)-ERROR$", err);
+    }
+
+    typeTest() {
+        for (int levels = 1; levels <= 4; ++levels) {
+            foreach string element in ("code", "*code", "code<int()>", "auto", "union<int, code>") {
+                Type target(nested(levels, element));
+                foreach string source in ("code", "*code", "code<int()>") {
+                    assertTrue(target.isAssignableFrom(new Type(source)), target.getName() + " from " + source);
+                }
+                assertTrue(target.isAssignableFrom(\one()), target.getName() + " from a call reference");
+                assertTrue(target.isAssignableFrom(int sub () { return 1; }), target.getName() + " from a closure");
+            }
+            foreach string element in ("int", "string", "hash<auto>", "union<int, string>") {
+                Type target(nested(levels, element));
+                foreach string source in ("code", "code<int()>") {
+                    assertFalse(target.isAssignableFrom(new Type(source)), target.getName() + " from " + source);
+                }
+                assertFalse(target.isAssignableFrom(\one()), target.getName() + " from a call reference");
+                assertFalse(target.isAssignableFrom(int sub () { return 1; }), target.getName() + " from a closure");
+            }
+        }
+    }
+
+    valueTest() {
+        code closure = int sub () { return 1; };
+        code reference_value = \one();
+        foreach code c in ((closure, reference_value)) {
+            auto v = c;
+            softlist<code> l1 = v;
+            assertEq(1, l1.size());
+            assertEq(1, l1[0]());
+            softlist<softlist<code>> l2 = v;
+            assertEq(1, l2.size());
+            assertEq(1, l2[0].size());
+            assertEq(1, l2[0][0]());
+            assertEq(take1(c), take1(v));
+            assertEq(take2(c), take2(v));
+            assertEq(take3(c), take3(v));
+            assertRefused(\take_int(), v);
+        }
+
+        # the signature of a value is still checked
+        assertEq("list<softlist<code<int()>>>", take_sig(int sub () { return 1; }));
+        auto other = string sub () { return "a"; };
+        assertRefused(\take_sig(), other);
+    }
+
+    listTest() {
+        list<code> l = new list<code>();
+        l += int sub () { return 1; };
+        l += \one();
+        assertEq("list<code>", l.fullType());
+        auto v = l;
+        softlist<code> l1 = v;
+        assertEq(2, l1.size());
+        softlist<softlist<code>> l2 = v;
+        assertEq(2, l2.size());
+        assertEq(1, l2[0][0]());
+        assertEq(1, l2[1][0]());
+        softlist<softlist<softlist<code>>> l3 = v;
+        assertEq(2, l3.size());
+        assertEq(1, l3[1][0][0]());
+        assertTrue(v instanceof softlist<softlist<code>>);
+        assertFalse(v instanceof softlist<softlist<int>>);
+        assertRefused(\take_int(), v);
+    }
+
+    variantTest() {
+        code closure = int sub () { return 1; };
+        code reference_value = \one();
+        list<code> l = new list<code>();
+        l += closure;
+        assertEq("code", over(closure));
+        assertEq("code", over(reference_value));
+        assertEq("code", over(l));
+        assertEq("int", over(1));
+        foreach auto v in ((closure, reference_value)) {
+            assertEq("code", over(v));
+        }
+        auto lv = l;
+        assertEq("code", over(lv));
+    }
+
+    # returns the number of matches for the types, the smallest of three, as code can be compiled during one
+    private int getMatches(string target_name, string source_name) {
+        Type target(target_name);
+        Type source(source_name);
+        int rv = -1;
+        for (int i = 0; i < 3; ++i) {
+            int start = call_function("dbg_type_matches");
+            bool b = target.isAssignableFrom(source);
+            int count = call_function("dbg_type_matches") - start;
+            assertEq(target_name !~ /int>/, b);
+            if (rv < 0 || count < rv) {
+                rv = count;
+            }
+        }
+        return rv;
+    }
+
+    countTest() {
+        if (!Option::HAVE_LIBRARY_DEBUGGING) {
+            testSkip("the library has no debugging support");
+        }
+        for (int levels = 1; levels <= 5; ++levels) {
+            # a string is one kind of value
+            int expected = getMatches(nested(levels, "string"), "string");
+            assertTrue(expected >= levels, levels + " levels, string");
+            assertEq(expected, getMatches(nested(levels, "code"), "code"), levels + " levels, code");
+            assertEq(expected, getMatches(nested(levels, "code"), "code<int()>"), levels + " levels, code<int()>");
+            # also if the types do not match
+            expected = getMatches(nested(levels, "int"), "string");
+            assertEq(expected, getMatches(nested(levels, "int"), "code"), levels + " levels, int");
+        }
+    }
+
+    referenceTest() {
+%ifdef QoreDebug
+        assertTrue(take_reference(\one()));
+        code closure = int sub () { return 1; };
+        assertRefused(\take_reference(), closure);
+%else
+        testSkip("the library has no debugging support");
+%endif
+    }
+}
