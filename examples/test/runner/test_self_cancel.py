@@ -3,7 +3,7 @@
 
 Qore refuses such a call with THREAD-CANCEL-ERROR and leaves no cancellation behind, so code after it is not tested in
 a cancelled thread.  Another thread has to cancel it, as cancelThisThread() in
-examples/test/qlib/DataProvider/CatalogLockRelease.qtest does.  Only the test of the refusal itself makes the call.
+examples/test/qlib/DataProvider/CatalogLockRelease.qc does.  Only the test of the refusal itself makes the call.
 
 Not found: a call with a TID that was stored in a variable first, and code in strings (child scripts, sources of a
 Program).
