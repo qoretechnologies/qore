@@ -155,6 +155,7 @@ class FileLocationHandlerRestrictedCallersTest inherits QUnit::Test {
             addTestCase("locations that a lent object reads, " + m, sub () { testLent(m); });
             addTestCase("the domains that a refusal names, " + m, sub () { testRefusedDomains(m); });
             addTestCase("classes derived from write providers, " + m, sub () { testDerivedWriters(m); });
+            addTestCase("write providers and outputs that a Program makes, " + m, sub () { testMadeByProgram(m); });
         }
         addTestCase("registered scheme", \testRegistered());
         addTestCase("the domains of locations", \testLocationDomains());
@@ -250,6 +251,78 @@ sub set(object o, string np) {
                         }
                     }
                 }
+            }
+        }
+    }
+
+    #! a write provider that a Program deserializes and an output that it creates have its access, whoever writes
+    private testMadeByProgram(string mode) {
+        TmpDir tmp("qore-flh-made-");
+        string d = realpath(tmp.path);
+        mkdir(d + "/allowed");
+        mkdir(d + "/other");
+        string allowed = d + "/allowed/f";
+        string target = d + "/other/f";
+        # the providers are saved by unrestricted code
+        hash<string, hash<SerializationInfo>> saved;
+        foreach string cls in ("JsonFileWriteDataProvider", "YamlDocumentWriteDataProvider") {
+            load_module(replace(cls, "Write", ""));
+            object o = create_object(cls, {"path": target});
+            o.createRecord({"a": "x"});
+            saved{cls} = o.serializeToData();
+            o.rollback();
+        }
+        foreach hash<auto> i in ({
+            "unrestricted": (0, False, NOTHING),
+            "file system": (PO_NO_FILESYSTEM, False, "PERMISSION-DENIED"),
+            "policy": (0, True, "FILESYSTEM-ACCESS-DENIED"),
+        }.pairIterator()) {
+            Program p(PO_NEW_STYLE | i.value[0]);
+            p.setExecMode(Modes{mode});
+            if (i.value[1]) {
+                SandboxManager sm();
+                sm.setFilesystemDefaultPolicy(False);
+                sm.addFilesystemAllowedPath(d + "/allowed", QSEC_ALL);
+                sm.setUncontrolledApiPolicy(True);
+                p.setSandboxManager(sm);
+            }
+            p.parse("%modern\n%requires JsonFileDataProvider\n%requires YamlDocumentDataProvider\n"
+                "%requires FileLocationHandler\n"
+                "object sub restore(hash<SerializationInfo> h) { return Serializable::deserialize(h); }\n"
+                "object sub prepared(string path) { return new WriteProviderOutput(path, NOTHING, True); }\n"
+                "object sub deferred() { return WriteProviderOutput::forDeferred(True); }\n", "made");
+            # the objects are made here: only the write can be refused below
+            object deferred = p.callFunction("deferred");
+            hash<string, code> writes = {
+                "deferred output": sub () { deferred.writeData(<01>, target); },
+            };
+            foreach hash<auto> s in (saved.pairIterator()) {
+                object restored = p.callFunction("restore", s.value);
+                writes{s.key} = sub () { restored.commit(); };
+            }
+            # a path can only be prepared by code that may use it
+            if (i.key != "file system") {
+                object prepared = p.callFunction("prepared", allowed);
+                writes += {
+                    "changed path": sub () { prepared.writeData(<01>, target); },
+                };
+            }
+            foreach hash<auto> w in (writes.pairIterator()) {
+                string label = sprintf("%s, %s, %s", w.key, i.key, mode);
+                unlink(target);
+                *string err;
+                try {
+                    w.value();
+                } catch (hash<ExceptionInfo> ex) {
+                    err = ex.err;
+                }
+                assertEq(i.value[2], err, label);
+                assertEq(!exists i.value[2], is_file(target), label);
+            }
+            # the path that the policy allows is written
+            if (i.key == "policy") {
+                p.callFunction("prepared", allowed).writeData(<01>, allowed);
+                assertEq(<01>, ReadOnlyFile::readBinaryFile(allowed), mode);
             }
         }
     }

@@ -1138,7 +1138,14 @@ public class ProviderOutputStream inherits Qore::OutputStream {
         completed; the call has no effect
     */
     close() {
-        lock();
+        try {
+            lock();
+        } catch (hash<ExceptionInfo> ex) {
+            if (ex.err == "THREAD-CANCELLED" || ex.err == "PROGRAM-INTERRUPTED") {
+                cancel(ex);
+            }
+            rethrow;
+        }
         on_exit lck.unlock();
         closeIntern();
     }
@@ -1199,6 +1206,40 @@ public class ProviderOutputStream inherits Qore::OutputStream {
         cast<OutputStreamWrapper>(output).cancel(ex);
     }
 
+    #! Cancels an open destination whose output is not complete
+    /** Has no effect if the destination is not open, was already completed, or was already cancelled.  Runs the
+        cancellation under @ref Qore::Thread::defer_thread_cancel() "defer_thread_cancel()" so a cancelled thread still
+        cleans up an incomplete output.  If the reason (\a ex, or any prior write error if \a ex is omitted) is a
+        \c BROKEN-PIPE-ERROR on a background transfer, calls @ref OutputStreamWrapper::waitForIo() "waitForIo()" after
+        cancelling so the transfer error is raised instead and recorded on this stream.
+
+        @param ex the error that caused the cancellation, if any
+
+        @since %FileLocationHandler 3.28
+    */
+    cancel(*hash<ExceptionInfo> ex) {
+        bool broken_pipe = False;
+        *OutputStreamWrapper wrapper;
+        defer_thread_cancel(sub () {
+            lock();
+            on_exit lck.unlock();
+            if (closed || !opened) {
+                return;
+            }
+            closed = True;
+            hash<ExceptionInfo> reason = ex ?? error ?? ProviderOutputStream::getInterruptedError();
+            giveUp(reason);
+            if (reason.err == "BROKEN-PIPE-ERROR" && output instanceof OutputStreamWrapper) {
+                broken_pipe = True;
+                wrapper = cast<OutputStreamWrapper>(output);
+            }
+        });
+        if (broken_pipe && wrapper) {
+            on_error error = $1;
+            wrapper.waitForIo();
+        }
+    }
+
     #! Completes even an empty output
     /** If this fails, or if data could not be written before, a location is cancelled, and each further call raises the
         error again. The call has no effect if the output is complete
@@ -1210,7 +1251,14 @@ public class ProviderOutputStream inherits Qore::OutputStream {
         completed; the call has no effect
     */
     finish(bool more = False) {
-        lock();
+        try {
+            lock();
+        } catch (hash<ExceptionInfo> ex) {
+            if (ex.err == "THREAD-CANCELLED" || ex.err == "PROGRAM-INTERRUPTED") {
+                cancel(ex);
+            }
+            rethrow;
+        }
         on_exit lck.unlock();
         if (!error) {
             if (closed) {
@@ -1242,6 +1290,7 @@ public class ProviderOutputStream inherits Qore::OutputStream {
                 os.cancel();
             }
             on_error {
+                closed = True;
                 os.cancel($1);
             }
             os.close();
@@ -1267,6 +1316,7 @@ public class ProviderOutputStream inherits Qore::OutputStream {
         try {
             os.write(data);
         } catch (hash<ExceptionInfo> ex) {
+            ok = True;
             os.cancel(ex);
             if (ex.err == "BROKEN-PIPE-ERROR") {
                 # raises the error of the transfer, which may not have been known yet
@@ -1279,12 +1329,15 @@ public class ProviderOutputStream inherits Qore::OutputStream {
 
     #! The error of an output if the thread ended in it
     private:internal static hash<ExceptionInfo> getInterruptedError() {
-        return <ExceptionInfo>{
-            "err": "STREAM-INTERRUPTED-ERROR",
-            "desc": "the output was interrupted and is not complete",
-        };
+        return StreamInterruptedError;
     }
 }
+
+#! The error of an output if the thread ended in it
+const StreamInterruptedError = <ExceptionInfo>{
+    "err": "STREAM-INTERRUPTED-ERROR",
+    "desc": "the output was interrupted and is not complete",
+};
 
 #! Refuses a local output file that the file-system policy in force for the calling code does not allow
 /** @param path the path that is opened later
