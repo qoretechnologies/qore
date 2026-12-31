@@ -60,6 +60,10 @@ class ActionOutputTypesBase inherits QUnit::Test {
             "Csv": {
                 "write-data": "DPAT_CREATE write-data returns GeneratedDataOutput rather than a table record type",
             },
+            "Edifact": {
+                "write-order-response-data": "DPAT_CREATE returns GeneratedDataOutput rather than a table record type",
+                "write-despatch-advice-data": "DPAT_CREATE returns GeneratedDataOutput rather than a table record type",
+            },
             "HL7v2": {
                 "read-data": "DPAT_FIND record type requires input stream data",
             },
