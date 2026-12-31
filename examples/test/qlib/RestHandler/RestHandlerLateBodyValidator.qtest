@@ -117,6 +117,7 @@ class RestHandlerLateBodyValidatorTest inherits QUnit::Test {
             "Cookie": "session=SECRET",
             "X-Platform-Key": "SECRET",
             "X-Plain": "p",
+            "Destination": "/d?token=SECRET&note=a",
         }, True);
         stream.sendData("{\"b\": 2}", True);
         string text = "";
@@ -144,6 +145,7 @@ class RestHandlerLateBodyValidatorTest inherits QUnit::Test {
         assertEq(1, records.size(), "number of parses with a body");
         assertRegex("^POST /?echo[?]note=a ", records[0], "the target without the withheld parameter");
         assertRegex("x-plain", records[0], "the other fields are given");
+        assertRegex("destination[^,]*/d[?]note=a", records[0], "the address without the withheld parameter");
         assertEq(-1, records[0].find("SECRET"), "credential");
     }
 }
