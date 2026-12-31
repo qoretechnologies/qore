@@ -28,7 +28,7 @@
 %requires(reexport) Mime >= 1.3
 %requires(reexport) RestClient >= 2.12
 %requires(reexport) RestClientIo >= 1.36
-%requires(reexport) ConnectionProvider >= 3.1
+%requires(reexport) ConnectionProvider >= 3.41
 %requires GcpAuth >= 1.7
 
 module GoogleCloudStorageRestClient {
@@ -504,12 +504,13 @@ public class GoogleCloudStorageRestConnection inherits RestClient::RestConnectio
 
         @throw APP-SANDBOX-ACCESS-DENIED the caller is sandboxed, and the connection's module registers an app with
         I/O that the sandbox does not control; see
-        @ref ConnectionProvider::AbstractConnection::checkSandboxAccess() "AbstractConnection::checkSandboxAccess()"
+        @ref ConnectionProvider::AbstractConnection::requireSandboxAccess()
+        "AbstractConnection::requireSandboxAccess()"
     */
     string getAccessToken() {
         # the common path is one call: only a sandboxed caller is checked
         if (SandboxManager::isRestricted()) {
-            checkSandboxAccess(True);
+            requireSandboxAccess(True);
         }
         # the credential file is read from the connection's options: for restricted code that was lent the
         # connection, from its creator's (qore#7327)

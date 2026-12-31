@@ -1,0 +1,184 @@
+#!/usr/bin/env qore
+# -*- mode: qore; indent-tabs-mode: nil -*-
+# Copyright (C) 2026 Qore Technologies, s.r.o.
+
+%no-child-restrictions
+
+%prepend-module-path "${SCRIPT_DIR}/../../../../qlib"
+%requires QUnit
+%requires DataProvider
+%requires ConnectionProvider
+
+%exec-class ConnectionExternalIoRestoreTest
+
+#! Tests who can restore a connection from serialized data, and who can use the restored connection
+/** AbstractConnection has a \c deserializeMembers() method and does not inherit Qore::SandboxSerializable, so the
+    Serializable API refuses every connection to sandboxed code.  A host restores a connection for a sandboxed Program;
+    the connection's own check then decides if the code of the Program can use it, as for a new connection
+*/
+public class ConnectionExternalIoRestoreTest inherits QUnit::Test {
+    public {
+        #! The app of the fixture's connection
+        const AppName = "QoreTestExternalIoConnectionApp";
+    }
+
+    private {
+        #! registers the app and defines the connection
+        string fixture_module = normalize_dir(get_script_dir()) + "/ExternalIoConnectionFixture.qm";
+
+        #! the code of a Program: a subclass that counts the calls of its methods, and functions for the tests
+        const Code = "
+class OwnConnection inherits ExternalIoFixtureConnection {
+    public {
+        static int calls = 0;
+    }
+
+    constructor() : ExternalIoFixtureConnection(\"own\") {
+    }
+
+    checkSandboxAccess(*bool sandboxed) {
+        ++calls;
+    }
+
+    private:internal deserializeMembers(hash<auto> members) {
+        ++calls;
+        self += members;
+    }
+}
+AbstractConnection sub make() { return new OwnConnection(); }
+int sub get_calls() { return OwnConnection::calls; }
+binary sub save(object conn) { return Serializable::serialize(conn); }
+auto sub restore(binary saved) { return Serializable::deserialize(saved); }
+auto sub through(code c) { return c(); }
+auto sub call_with(code c, auto arg) { return c(arg); }
+";
+    }
+
+    constructor() : Test("ConnectionProvider restored connections", "1.0") {
+        addTestCase("sandboxed code does not restore a connection", \sandboxedTest());
+        addTestCase("sandboxed code does not restore a file system connection", \filesystemTest());
+        addTestCase("the host restores a connection in its own Program", \hostTest());
+        addTestCase("the host restores a connection in a sandboxed Program", \hostProgramTest());
+        addTestCase("host code that sandboxed code calls", \hostCodeTest());
+        set_return_value(main());
+    }
+
+    globalSetUp() {
+        load_module(fixture_module);
+    }
+
+    #! Returns a Program with the test's code, in a sandbox or without one
+    private Program getProgram(bool sandboxed) {
+        Program p(PO_NEW_STYLE);
+        if (sandboxed) {
+            SandboxManager sm();
+            sm.blockPrivateNetworks();
+            sm.setNetworkDefaultPolicy(True);
+            p.setSandboxManager(sm);
+        }
+        p.loadModule("DataProvider");
+        p.loadModule("ConnectionProvider");
+        p.loadModule(fixture_module);
+        p.parse(Code, "connection-restore");
+        return p;
+    }
+
+    #! Returns the I/O count of the fixture's connection
+    private static int ioCount() {
+        return call_static_method("ExternalIoFixtureConnection", "getIoCount");
+    }
+
+    #! Returns the serialized data of a new connection of the fixture
+    private static binary getSaved() {
+        return Serializable::serialize(create_object("ExternalIoFixtureConnection", "saved"));
+    }
+
+    #! Asserts that sandboxed code cannot use the connection, and that it makes no I/O
+    private assertRefused(Program p, AbstractConnection conn, string label) {
+        int count = ioCount();
+        hash<string, code> uses = {
+            "get()": sub () { conn.get(); },
+            "getAsync()": sub () { conn.getAsync(); },
+            "getPollImpl()": sub () { conn.getPollImpl(); },
+        };
+        foreach hash<auto> i in (uses.pairIterator()) {
+            assertThrows("APP-SANDBOX-ACCESS-DENIED", AppName, sub () { p.callFunction("through", i.value); },
+                NOTHING, label + ": " + i.key);
+        }
+        assertEq(count, ioCount(), label + ": no I/O");
+    }
+
+    sandboxedTest() {
+        Program p = getProgram(True);
+        Program trusted = getProgram(False);
+        int count = ioCount();
+        hash<string, binary> all_data = {
+            "the connection": getSaved(),
+            # data of the class that the code itself declares; trusted code with the same class made it
+            "a subclass": trusted.callFunction("save", trusted.callFunction("make")),
+        };
+        foreach hash<auto> i in (all_data.pairIterator()) {
+            assertThrows("DESERIALIZATION-ERROR", "sandboxed code cannot", \p.callFunction(), ("restore", i.value),
+                i.key);
+            # trusted code restores the same data, also after the refusal
+            assertEq(i.key == "a subclass" ? "own" : "saved", trusted.callFunction("restore", i.value).name, i.key);
+        }
+        assertEq(0, p.callFunction("get_calls"), "no method of the subclass was called");
+        assertEq(1, trusted.callFunction("get_calls"), "the subclass's method in the trusted Program");
+        assertEq(count, ioCount(), "no I/O");
+    }
+
+    filesystemTest() {
+        FilesystemConnection conn("restore-fs", "file system connection", "file:///tmp");
+        binary saved = Serializable::serialize(conn);
+        Program p = getProgram(True);
+        assertThrows("DESERIALIZATION-ERROR", "sandboxed code cannot", \p.callFunction(), ("restore", saved));
+        FilesystemConnection restored = Serializable::deserialize(saved);
+        assertEq(("restore-fs", conn.url), (restored.name, restored.url));
+        restored = p.deserialize(saved);
+        assertEq(("restore-fs", conn.url), (restored.name, restored.url), "in the sandboxed Program");
+    }
+
+    hostTest() {
+        AbstractConnection conn = Serializable::deserialize(getSaved());
+        assertEq("saved", conn.name);
+        assertRefused(getProgram(True), conn, "restored connection");
+        # the host uses it, also after the refusals
+        int count = ioCount();
+        assertEq("ExternalIoFixtureClient", conn.get().className());
+        assertEq(count + 1, ioCount());
+    }
+
+    hostProgramTest() {
+        Program p = getProgram(True);
+        # the host is not refused, though the Program's sandbox governs the code that restores the members
+        binary saved = Serializable::serialize(create_object("ExternalIoFixtureRestoredConnection", "saved"));
+        int count = ioCount();
+        # in the host's own Program no sandbox governs that code
+        AbstractConnection conn = Serializable::deserialize(saved);
+        assertEq("saved", conn.name);
+        assertFalse(call_static_method("ExternalIoFixtureRestoredConnection", "wasRestricted"),
+            "no sandbox governs deserializeMembers() in the host's Program");
+        conn = p.deserialize(saved);
+        assertEq(("ExternalIoFixtureRestoredConnection", "saved"), (conn.className(), conn.name));
+        assertTrue(call_static_method("ExternalIoFixtureRestoredConnection", "wasRestricted"),
+            "the sandbox governs deserializeMembers()");
+        assertEq(count, ioCount(), "no I/O");
+        assertRefused(p, conn, "restored for the Program");
+    }
+
+    hostCodeTest() {
+        Program p = getProgram(True);
+        binary saved = getSaved();
+        # the caller is sandboxed, so the Serializable API gives the host's code no connection either
+        assertThrows("DESERIALIZATION-ERROR", "sandboxed code cannot", \p.callFunction(), ("through", auto sub () {
+            return Serializable::deserialize(saved);
+        }));
+        # the API for trusted code: the host decides to give the Program the connection, whose check still holds
+        AbstractConnection conn = p.callFunction("through", auto sub () { return p.deserialize(saved); });
+        assertEq("saved", conn.name);
+        assertRefused(p, conn, "restored by host code");
+        # a call reference to that API is the caller's own call
+        assertThrows("SANDBOX-ACCESS-ERROR", \p.callFunction(), ("call_with", \p.deserialize(), saved));
+    }
+}

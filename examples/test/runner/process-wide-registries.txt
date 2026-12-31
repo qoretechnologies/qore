@@ -267,6 +267,7 @@ getter handed-out-live:f+code qlib/ConnectionProvider/AbstractConnection.qc Abst
 gate - qlib/ConnectionProvider/AbstractConnection.qc AbstractConnection::isLentTargetConfined  # the connection's own domains (getLentDomains())
 gate - qlib/ConnectionProvider/AbstractConnection.qc AbstractConnection::mayGivePathErrorsTo  # what the errors of a client show
 gate - qlib/ConnectionProvider/AbstractConnection.qc AbstractConnection::ping
+gate - qlib/ConnectionProvider/AbstractConnection.qc AbstractConnection::requireSandboxAccess
 entry handed-out-live:f+code qlib/ConnectionProvider/AbstractConnection.qc AbstractConnection::setPostProcessing
 entry never-handed-out+code qlib/ConnectionProvider/ConnectionProvider.qm module::init scheme-lookup-callback
 helper - qlib/ConnectionProvider/ConnectionSchemeCache.qc ConnectionSchemeCache::checkRegistration
@@ -372,6 +373,7 @@ gate - qlib/DataProvider/DataProvider.qc DataProvider::tryLoadTypeFromPath
 gate - qlib/DataProvider/DataProvider.qc DataProviderModuleLoader::loadKnownFactories
 unchecked never-handed-out qlib/DataProvider/DataProviderActionCatalog.qc DataProviderActionCatalog::abortDiscovery discovery  # needs the session that beginDiscovery() gave its caller
 entry never-handed-out+code qlib/DataProvider/DataProviderActionCatalog.qc DataProviderActionCatalog::addCatalogChangeListener catalog-change-listeners
+entry handed-out-live:d+code qlib/DataProvider/DataProviderActionCatalog.qc DataProviderActionCatalog::addClaimRollback
 unchecked never-handed-out qlib/DataProvider/DataProviderActionCatalog.qc DataProviderActionCatalog::addDiscoveryExpectedInventory discovery  # needs the session that beginDiscovery() gave its caller
 gate - qlib/DataProvider/DataProviderActionCatalog.qc DataProviderActionCatalog::answerFromIndex
 unchecked never-handed-out qlib/DataProvider/DataProviderActionCatalog.qc DataProviderActionCatalog::assertQualifiedDiscovery discovery  # needs the token that sealDiscovery() gave its caller
@@ -403,6 +405,7 @@ gate - qlib/DataProvider/DataProviderActionCatalog.qc DataProviderActionCatalog:
 entry handed-out-live:d qlib/DataProvider/DataProviderActionCatalog.qc DataProviderActionCatalog::deregisterAppFileApi app-file-apis
 entry never-handed-out+code qlib/DataProvider/DataProviderActionCatalog.qc DataProviderActionCatalog::deregisterDiscoveryInventoryProvider discovery-inventory-providers
 entry handed-out-live:d+code qlib/DataProvider/DataProviderActionCatalog.qc DataProviderActionCatalog::deregisterDynamicApp
+entry handed-out-live:d+code qlib/DataProvider/DataProviderActionCatalog.qc DataProviderActionCatalog::deregisterFailedApp
 unchecked never-handed-out qlib/DataProvider/DataProviderActionCatalog.qc DataProviderActionCatalog::discardQualifiedDiscovery discovery  # needs the token that sealDiscovery() gave its caller
 entry handed-out-live:d+code qlib/DataProvider/DataProviderActionCatalog.qc DataProviderActionCatalog::dropFailed
 getter handed-out-live:d+code qlib/DataProvider/DataProviderActionCatalog.qc DataProviderActionCatalog::getActionHash
@@ -469,6 +472,7 @@ entry handed-out-live:d+code qlib/DataProvider/DataProviderActionCatalog.qc Data
 helper - qlib/DataProvider/DataProviderActionCatalog.qc DataProviderActionCatalog::registerActionIntern
 entry handed-out-live:d+code qlib/DataProvider/DataProviderActionCatalog.qc DataProviderActionCatalog::registerActions
 helper - qlib/DataProvider/DataProviderActionCatalog.qc DataProviderActionCatalog::registerActionsIntern
+entry handed-out-live:d+code qlib/DataProvider/DataProviderActionCatalog.qc DataProviderActionCatalog::registerAgain
 entry handed-out-live:d+code qlib/DataProvider/DataProviderActionCatalog.qc DataProviderActionCatalog::registerApp
 entry handed-out-live:d qlib/DataProvider/DataProviderActionCatalog.qc DataProviderActionCatalog::registerAppFileApi app-file-apis
 entry never-handed-out+code qlib/DataProvider/DataProviderActionCatalog.qc DataProviderActionCatalog::registerDiscoveryInventoryProvider discovery-inventory-providers
@@ -480,6 +484,7 @@ entry handed-out-live:d+code qlib/DataProvider/DataProviderActionCatalog.qc Data
 helper - qlib/DataProvider/DataProviderActionCatalog.qc DataProviderActionCatalog::registersNow
 entry data-only qlib/DataProvider/DataProviderActionCatalog.qc DataProviderActionCatalog::reportInitializationFailure initialization-failures
 entry never-handed-out+code qlib/DataProvider/DataProviderActionCatalog.qc DataProviderActionCatalog::removeCatalogChangeListener catalog-change-listeners
+entry handed-out-live:d+code qlib/DataProvider/DataProviderActionCatalog.qc DataProviderActionCatalog::removeFailedApp
 unchecked never-handed-out qlib/DataProvider/DataProviderActionCatalog.qc DataProviderActionCatalog::reportDiscoveryFailure discovery  # needs the session that beginDiscovery() gave its caller
 gate - qlib/DataProvider/DataProviderActionCatalog.qc DataProviderActionCatalog::resolveOutputTypes
 entry handed-out-live:d+code qlib/DataProvider/DataProviderActionCatalog.qc DataProviderActionCatalog::rollbackContributor

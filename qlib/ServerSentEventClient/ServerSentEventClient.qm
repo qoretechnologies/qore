@@ -37,7 +37,7 @@
 %allow-weak-references
 
 %requires Util >= 3.13
-%requires(reexport) ConnectionProvider >= 3.26
+%requires(reexport) ConnectionProvider >= 3.41
 %requires(reexport) DataProvider >= 3.67
 %requires(reexport) Logger >= 1.12
 %requires Mime

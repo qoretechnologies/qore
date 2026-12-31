@@ -817,6 +817,43 @@ $env:QORE_DATA_PROVIDERS="MyDataProvider;OtherDataProvider"
     is initialized: a sandboxed caller of a factory or a connection of its module initializes it first, and is
     refused if it cannot be initialized.
 
+    @anchor dataprovider_pending_app_statement
+    A module that knows the declarations of a deferred app before it is initialized can state with the
+    \c sandbox_allowed argument of
+    @ref DataProvider::DataProviderActionCatalog::registerPendingApp() "registerPendingApp()" that they let sandboxed
+    code use the app.  The statement answers only one question: whether the app must be initialized before a
+    sandboxed caller uses another object of its module.
+    - It counts only from code that no sandbox governs and that has no restrictions.  Without it, or if there is any
+      doubt about it, the app is initialized first, as described above.
+    - The app and its actions are decided by its declarations only:
+      @ref DataProvider::DataProviderActionCatalog::checkSandboxAccess() "checkSandboxAccess()" and
+      @ref DataProvider::DataProviderActionCatalog::isSandboxAllowed() "isSandboxAllowed()" never use the statement.
+    - The factories and connections of the module are decided by module, also those that belong to this app: while the
+      app is not initialized, the statement counts for them, too.  So a module may pass the statement only if its
+      connections and providers initialize and check their own app before they do anything for sandboxed code, and
+      refuse it if the app could not be initialized: a connection in \c checkSandboxAccess(), or by giving its app with
+      \c setSandboxAccessApp() (both of \c ConnectionProvider::AbstractConnection), and a provider in its constructor,
+      as it can also be created without its factory, and then no check of the module is made.  A connection whose
+      provider is in another module checks its app first and loads that module afterwards.
+    - An app whose declarations differ from the statement is decided by its declarations when it is initialized: it is
+      refused, and from then on the factories and connections of its module are, too.
+    - If the initialization of such an app fails, the app cannot be used, and the statement still counts for the
+      factories and connections of its module.  If the initialization returns without registering the app, the
+      statement does not count any more.
+    - It belongs to one registration: an app that is registered as pending again without it is initialized first.
+
+    A module whose own code refuses sandboxed code an app can claim this with the \c refused_by_module argument of
+    @ref DataProvider::DataProviderActionCatalog::registerApp() "registerApp()", and of
+    @ref DataProvider::DataProviderActionCatalog::deregisterFailedApp() "deregisterFailedApp()" for an app whose start
+    failed.  Such an app closes only itself: the catalog refuses the app and its actions by name, but not the
+    connections and factories of the module, which then rest on the module's own check (see
+    @ref dataprovider_refused_by_module).
+
+    A host that serves sandboxed callers on threads that their sandbox does not govern checks a connection with
+    \c ConnectionProvider::AbstractConnection::requireSandboxAccess() (since %ConnectionProvider 3.41), which includes
+    the check of the connection's own app.  A module uses \c sandbox_allowed and \c refused_by_module only where such a
+    host does.
+
     The declarations are made per app.  A factory reached by name is refused as described above, by the module that
     defines its class: a factory of a module that registers no app, or only apps without uncontrolled external I/O,
     is not refused, and an action that a module contributes to the app of another module is decided by that app's
@@ -827,7 +864,7 @@ $env:QORE_DATA_PROVIDERS="MyDataProvider;OtherDataProvider"
     server thread that runs a tenant's request, for example) apply the rule themselves with
     @ref DataProvider::DataProviderActionCatalog::checkSandboxAccess() "DataProviderActionCatalog::checkSandboxAccess()"
     and an explicit \c sandboxed argument, before they use an app on behalf of the caller (run one of its actions,
-    create a provider or a connection for it), or with \c ConnectionProvider::AbstractConnection::checkSandboxAccess()
+    create a provider or a connection for it), or with \c ConnectionProvider::AbstractConnection::requireSandboxAccess()
     before they use a connection for it, and decide with
     @ref DataProvider::DataProviderActionCatalog::isSandboxAllowed() "DataProviderActionCatalog::isSandboxAllowed()"
     which apps to offer to sandboxed callers.  They pass the app's name, so that the decision is made from its
@@ -2666,6 +2703,44 @@ auto v = limit.acceptsValue(NOTHING);  # NOTHING, not 20
       after one second at first and one minute at most, as for output types: such code gets the options once the reason
       of the failure is gone (see
       @ref DataProvider::DataProviderActionCatalog::checkAppActionOptions() "checkAppActionOptions()")
+    - a reader of one action waits for a thread that registers all pending actions of the application, and a reader of
+      all actions for a thread that registers one; before, the action that was being registered could be missing; a
+      reader that must not wait, as sandboxed code that is loading a module, gets \c DATA-PROVIDER-LAZY-INIT-ERROR or
+      \c SHARED-INIT-CYCLE then, as while other registrations of the application run
+      (<a href="https://github.com/qoretechnologies/qore/issues/10132">issue 10132</a>)
+    - an app that a module registers with
+      @ref DataProvider::DataProviderActionCatalog::registerPendingApp() "DataProviderActionCatalog::registerPendingApp()"
+      belongs to this module also if the lookup of its connection scheme registers it, or a call after its
+      initialization failed;
+      @ref DataProvider::DataProviderActionCatalog::getModulePathsForApp() "DataProviderActionCatalog::getModulePathsForApp()"
+      returned nothing for such an app before
+    - added @ref DataProvider::DataProviderActionCatalog::deregisterFailedApp()
+      "DataProviderActionCatalog::deregisterFailedApp()", which removes a dynamic app whose start failed and keeps the
+      actions that other modules registered for it until the app is registered again; a module that refuses the app
+      to sandboxed code itself can claim this, so that its other apps stay usable meanwhile;
+      @ref DataProvider::DataProviderActionCatalog::deregisterDynamicApp() "DataProviderActionCatalog::deregisterDynamicApp()"
+      removes everything, as before
+    - a module that refuses sandboxed code an app with uncontrolled I/O itself can claim this with the new argument
+      \c refused_by_module of @ref DataProvider::DataProviderActionCatalog::registerApp()
+      "DataProviderActionCatalog::registerApp()": the app then does not close the other connections and factories of its
+      module for sandboxed code (see @ref dataprovider_refused_by_module)
+    - @ref DataProvider::DataProviderActionCatalog::checkSandboxAccess()
+      "DataProviderActionCatalog::checkSandboxAccess()" and
+      @ref DataProvider::DataProviderActionCatalog::isSandboxAllowed()
+      "DataProviderActionCatalog::isSandboxAllowed()" by name refuse sandboxed code an app that was removed with
+      @ref DataProvider::DataProviderActionCatalog::deregisterFailedApp()
+      "DataProviderActionCatalog::deregisterFailedApp()" until it is registered again, also if the provider index
+      describes it
+    - added @ref DataProvider::DataProviderActionCatalog::checkDeferredSandboxAccess()
+      "DataProviderActionCatalog::checkDeferredSandboxAccess()", which checks an app for a sandboxed caller after the
+      deferred initialization of the app
+    - a deferred app of a module stays registered, with its actions, if it is initialized while another module is loaded
+      whose load then fails
+    - a module can state with the new argument \c sandbox_allowed of
+      @ref DataProvider::DataProviderActionCatalog::registerPendingApp() "DataProviderActionCatalog::registerPendingApp()"
+      that the declarations of a deferred app let sandboxed code use it; the first use of a connection or a factory of
+      the module by sandboxed code then does not initialize this app (see @ref dataprovider_pending_app_statement)
+      (<a href="https://github.com/qoretechnologies/qore/issues/10131">issue 10131</a>)
 
     @section dataprovider_v3_78 DataProvider v3.78
     - numeric enumeration constraints, numeric bounds, display names, error messages, and allowed-value maps compare
