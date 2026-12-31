@@ -3903,6 +3903,8 @@ set(_qcc_format_sources
 #                      the calls and emits nothing; their declarations, which
 #                      generated code calls, are in JITRuntime.h.
 set(_qcc_format_excluded_sources
+    # Diagnostic memory samples only, no influence on emitted objects.
+    ${CMAKE_SOURCE_DIR}/include/qore/intern/QoreAOTBatchPeaks.h
     ${CMAKE_SOURCE_DIR}/lib/QoreAOTStringRuntime.cpp
     ${CMAKE_SOURCE_DIR}/include/qore/intern/QoreAOTBatchMemory.h
     ${CMAKE_SOURCE_DIR}/include/qore/intern/QoreAOTMethodDispatchReclaim.h

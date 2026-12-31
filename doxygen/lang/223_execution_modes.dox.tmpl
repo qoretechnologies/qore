@@ -898,6 +898,20 @@ warning: a debugger is attached while code compiled without debugging (qcc -g) i
     \c QORE_AOT_BATCH_TIMING set, \c qcc prints how many threads ran at once and how many objects were admitted,
     admitted alone and deferred for memory.
 
+    Set \c QORE_AOT_BATCH_TIMING to print phase times and memory diagnostics to standard error for
+    a multi-source script batch.  Compiling a module with \c -m bypasses this batch governor.
+    The \c AOT-BATCH-PEAKS lines report sampled peaks in KiB at phase boundaries
+    and every 20 ms while the sampler runs.  These are lower bounds.  The last workers can still generate code
+    while the coordinator joins them, so the code generation peak includes the join interval.  A serial compile
+    has no worker join and only a batch with an aggregate output has an aggregate phase.
+
+    On Linux, \c RssAnon and \c RssFile count anonymous and file-backed resident pages of this process.
+    The cgroup figures include other processes in the same group and use the anonymous and file counters of
+    \c memory.stat (RSS and cache on cgroup v1).  Each counter peaks independently.  \c VmHWM is the kernel's
+    resident high-water mark over the process lifetime up to the report.  Missing counters and skipped phases
+    show as "not available".  An early error reports the phases reached up to that point.
+    By default there is no sampler.  Sampling does not change the admission rules.
+
     @subsection aot_builds Incremental and Parallel Object Builds
 
     A <tt>.qo</tt> fragment carries declarations rather than executable bodies.  Preloading sibling

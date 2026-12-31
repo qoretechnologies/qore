@@ -86,6 +86,7 @@
 #include "qore/intern/QoreJIT.h"
 #include "qore/intern/QoreAOTExprNodeRegistry.h"
 #include "qore/intern/QoreAOTBatchMemory.h"
+#include "qore/intern/QoreAOTBatchPeaks.h"
 
 static_assert(QORE_AOT_INT_EXPRESSION_MAX_NODES <= QORE_AOT_WIRE_INT_EXPRESSION_MAX_NODES,
     "AOT integer expression wire bound is smaller than the runtime bound");
@@ -33798,6 +33799,10 @@ bool QoreAOT::compileScriptFilesBatch(
         const QoreAOTSourceSymbolManifest* source_symbols) {
     aot_compile_failed_in_preload = false;
     const bool trace_timing = QORE_ENV_IS_SET("QORE_AOT_BATCH_TIMING");
+    std::unique_ptr<QoreAOTBatchPeaks> peaks;
+    if (trace_timing) {
+        peaks = std::make_unique<QoreAOTBatchPeaks>(qore_aot_batch_sample, stderr);
+    }
     const auto batch_start = std::chrono::steady_clock::now();
     auto input_done = batch_start;
     auto setup_done = batch_start;
@@ -33976,6 +33981,9 @@ bool QoreAOT::compileScriptFilesBatch(
         return false;
     }
     setup_done = std::chrono::steady_clock::now();
+    if (peaks) {
+        peaks->enter(QoreAOTBatchPeaks::Parse);
+    }
 
     QoreAOTSourceDependencyMap batch_source_dependencies;
     struct AOTBatchDepMapGuard {
@@ -34164,6 +34172,9 @@ bool QoreAOT::compileScriptFilesBatch(
         return false;
     }
     parse_done = std::chrono::steady_clock::now();
+    if (peaks && script_aggregate_output) {
+        peaks->enter(QoreAOTBatchPeaks::Aggregate);
+    }
 
     // Emit the aggregate before per-file lowering. Per-file lowering can
     // populate shared expression caches, and doing this after the parallel
@@ -34178,6 +34189,9 @@ bool QoreAOT::compileScriptFilesBatch(
         return false;
     }
     const auto aggregate_done = std::chrono::steady_clock::now();
+    if (peaks) {
+        peaks->enter(QoreAOTBatchPeaks::Prepare);
+    }
 
     if (depfile_dir) {
         std::vector<std::string> canonical_stubs;
@@ -34362,6 +34376,9 @@ bool QoreAOT::compileScriptFilesBatch(
     }
     // the shared parse is resident now: its measured size replaces its estimate in the domain's ledger
     batch_memory.beginCodegen();
+    if (peaks) {
+        peaks->enter(QoreAOTBatchPeaks::Codegen);
+    }
 
     std::atomic<int> total_compiled_count{0};
     std::atomic<bool> stop{false};
@@ -34554,6 +34571,9 @@ bool QoreAOT::compileScriptFilesBatch(
                 worker(pos);
             } else {
                 llvm::thread th = q_start_llvm_compile_thread(worker, pos);
+                if (peaks) {
+                    peaks->enter(QoreAOTBatchPeaks::Join);
+                }
                 th.join();
             }
         }
@@ -34607,11 +34627,17 @@ bool QoreAOT::compileScriptFilesBatch(
                 : "the wait for AOT batch jobserver slots failed");
             admit_xsink.clear();
         }
+        if (peaks && !pool.empty()) {
+            peaks->enter(QoreAOTBatchPeaks::Join);
+        }
         for (auto& th : pool) {
             th.join();
         }
     }
     unsigned jobs = batch_work.maxActiveWorkers();
+    if (peaks) {
+        peaks->report(stderr);
+    }
     if (qccAOTVerbose() || trace_timing) {
         QoreAOTBatchMemoryGovernor::Stats ms = batch_memory.getStats();
         fprintf(stderr, "%sAOT batch memory: sources=%zu workers=%u (max %u) units admitted=%u alone=%u "
