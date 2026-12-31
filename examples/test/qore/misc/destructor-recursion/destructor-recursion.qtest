@@ -13,11 +13,10 @@
 %exec-class DestructorRecursionTest
 
 #! A destructor that recurses without end raises STACK-LIMIT-EXCEEDED in every execution mode
-/** Deletions of objects nested more than 16 deep are deferred to a loop that makes them from a shallow frame, so a
-    destructor that deletes a new object of its own class used to make the loop iterate without end, allocating
-    memory until the process ran out of it, instead of reaching the stack limit as the recursion did.  The loop now
-    accounts for the stack of the recursion it replaces, so the stack check of the destructor call raises the
-    exception at the same depth, and the process continues normally.  See design/dgc.md, "Deleting long chains".
+/** Deletions of objects nested more than 16 deep are deferred to a loop that makes them from a shallow frame, but not
+    those that the code of a destructor makes: a destructor that deletes a new object of its own class recurses on the
+    stack, so that the stack check of the destructor call raises the exception, and the process continues normally.  See
+    design/dgc.md, "Deleting long chains".
 */
 class DestructorRecursionTest inherits QUnit::Test {
     constructor() : Test("DestructorRecursionTest", "1.0") {

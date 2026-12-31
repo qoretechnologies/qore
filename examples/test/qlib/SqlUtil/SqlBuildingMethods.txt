@@ -84,7 +84,7 @@ SqlUtil::AbstractTable method getFinalizePartitionDetachSqlImpl(string partition
 SqlUtil::AbstractTable method getInsertFromSelectSql(list<auto> cols, object<::SqlUtil::AbstractTable> source, *hash<auto> select_hash, *reference<list<auto>> args, *hash<auto> opt) public
 SqlUtil::AbstractTable method getInsertFromSelectSqlIntern(list<auto> cols, object<::SqlUtil::AbstractTable> source, *hash<auto> select_hash, reference<list<auto>> args, *hash<auto> opt) private
 SqlUtil::AbstractTable method getInsertFromSelectSqlWithInfo(list<auto> cols, object<::SqlUtil::AbstractTable> source, *hash<auto> select_hash, *hash<auto> opt) public
-SqlUtil::AbstractTable method getInsertSqlAndArgs(hash<auto> row) private
+SqlUtil::AbstractTable method getInsertSqlAndArgs(hash<auto> row, bool bulk = False) private
 SqlUtil::AbstractTable method getModifyColumnSql(string cname, hash<auto> copt, bool nullable = True, *hash<auto> opt) public
 SqlUtil::AbstractTable method getPartitionReadSqlNameImpl(string partition_name) private
 SqlUtil::AbstractTable method getRecursiveCreateAsSelectSqlImpl(string with_sql, string select_sql, hash<auto> rq, *hash<auto> opt) private
@@ -187,7 +187,7 @@ PgsqlSqlUtilBase::PgsqlTable method getDetachPartitionSqlImpl(string partition_n
 PgsqlSqlUtilBase::PgsqlTable method getDropPartitionSqlImpl(string partition_name, *hash<auto> opt) private
 PgsqlSqlUtilBase::PgsqlTable method getDropSqlImpl(*hash<auto> opt) private
 PgsqlSqlUtilBase::PgsqlTable method getFinalizePartitionDetachSqlImpl(string partition_name, *hash<auto> opt) private
-PgsqlSqlUtilBase::PgsqlTable method getInsertSqlAndArgs(hash<auto> row) private
+PgsqlSqlUtilBase::PgsqlTable method getInsertSqlAndArgs(hash<auto> row, bool bulk = False) private
 PgsqlSqlUtilBase::PgsqlTable method getPartitionDropSql(*hash<auto> opt) private
 PgsqlSqlUtilBase::PgsqlTable method getPartitionSqlName(hash<::SqlUtil::PartitionSpec> spec) private
 PgsqlSqlUtilBase::PgsqlTable method getPgAddPartitionSql(hash<::SqlUtil::PartitionSpec> spec, string parent_sql, hash<::SqlUtil::PartitionStrategy> strategy) private
@@ -342,6 +342,7 @@ MssqlSqlUtilBase::MssqlTable method getSqlIdentifier(string name) public
 MssqlSqlUtilBase::MssqlTable method getSqlValueImpl(auto v) private
 MssqlSqlUtilBase::MssqlTable method getTableCommentSqlImpl(*string comment) private
 MssqlSqlUtilBase::MssqlTable method getTruncatePartitionSqlImpl(string partition_name, *hash<auto> opt) private
+MssqlSqlUtilBase::MssqlTable method getWhereColumnComparisonIntern(reference<hash<::SqlUtil::QueryInfo>> info, string cn, string column_name, *string cprefix, string op, auto arg) private
 MssqlSqlUtilBase::MssqlTable method getWhereOperatorMap() public
 MssqlSqlUtilBase::MssqlTable method mssqlPartitionBoundaryExistsUnlocked(auto value) private
 MssqlSqlUtilBase::MssqlTable method normalizeMssqlPartitionBoundaryValue(auto value, *object<::SqlUtil::AbstractColumn> col) private

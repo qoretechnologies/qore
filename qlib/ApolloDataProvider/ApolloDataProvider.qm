@@ -30,8 +30,8 @@
 # strict argument handling
 # enable all warnings
 
-%requires RestClientIo >= 1.42
-%requires(reexport) DataProvider >= 3.70
+%requires RestClientIo >= 1.43
+%requires(reexport) DataProvider >= 3.76
 %requires(reexport) ApolloRestClient
 %requires Logger >= 1.12
 %try-module uuid
@@ -42,7 +42,7 @@
 module ApolloDataProvider {
     # the module registers process-wide functionality (data provider factories, types, apps or callbacks)
     domains = "PROCESS_CONTROL";
-    version = "1.8";
+    version = "1.9";
     desc = "User module providing a data provider API for Apollo B2B sales intelligence";
     author = "Qore Technologies <info@qoretechnologies.com>";
     url = "https://qore.org";
@@ -926,6 +926,12 @@ module ApolloDataProvider {
       the data provider factory for Apollo
 
     @section apollodataproviderrelnotes Release Notes
+
+    @subsection apollodataproviderv1_9 ApolloDataProvider v1.9
+    - a running event source takes over a changed connection with
+      @ref DataProvider::AbstractDataProvider::updateConnectionObjects() "updateConnectionObjects()" and keeps its
+      position, and a renewed token with @ref DataProvider::AbstractDataProvider::updateConnectionToken()
+      "updateConnectionToken()"
 
     @subsection apollodataproviderv1_7 ApolloDataProvider v1.7
     - the events also report records of the time of the last one that was reported, always request the order that they

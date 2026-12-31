@@ -381,8 +381,8 @@ class DatasourceForkTest inherits QUnit::Test {
     testUseStatement() {
         Datasource ds = getDatasource();
         SQLStatement stmt(ds);
-        stmt.prepare("select 1");
-        stmt.exec();
+        stmt.prepare("select %v");
+        stmt.exec(5);
         stmt.fetchRows();
         string result = runChild(string sub () {
             hash<auto> base = Qore::DbiTest::get_call_stats();
@@ -394,13 +394,14 @@ class DatasourceForkTest inherits QUnit::Test {
             } catch (hash<ExceptionInfo> ex) {
                 rv = ex.err;
             }
-            # the statement is prepared again on the child's new connection
+            # the statement is prepared again on the child's new connection, with the values bound to it
             stmt.exec();
             int rows = stmt.fetchRows().size();
+            string values = foldl $1 + "," + $2, ds.getOption("bound-stats").values;
             ds.commit();
-            return sprintf("%s rows=%d ", rv, rows) + childCalls(base);
+            return sprintf("%s rows=%d values=%s ", rv, rows, values) + childCalls(base);
         });
-        assertEq("DATASOURCE-FORK-ERROR rows=2 opens=1 closes=0 commits=1 rollbacks=0 stmt_closes=1 "
+        assertEq("DATASOURCE-FORK-ERROR rows=2 values=5 opens=1 closes=0 commits=1 rollbacks=0 stmt_closes=1 "
             "inherited_calls=0", result);
         ds.commit();
         stmt.exec();

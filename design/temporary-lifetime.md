@@ -175,9 +175,26 @@ reference taken under its lock, `ClosureVarValue::evalWeakBorrowed()`), released
 ends.  Native code stores a weak reference to the object in the cleanup slot of the load
 (`qore_rt_weak_load_cleanup_value()`), which the slot's release at the last use, at the end of the statement or on an
 exception releases; it reads the value of a closure-bound variable as an operand with a reference of its own
-(`qore_rt_load_local()`).  A load that is the receiver of a
-call keeps the object itself instead (qore#6590).  Only the memory is kept, so the object is destroyed when its last
-strong reference is released, during the right operand, in every mode.
+(`qore_rt_load_local()`).  A list, a hash, a string or another value with a reference that the variable holds itself at
+the time of the load, not through a weak reference, is read with a reference of its own
+(`qore_rt_load_local_weak_owned()`), except by the load of a container that a store changes in place, which borrows it.
+That reference is released after the last use, also when an invoke in a `try` block makes it
+(`QoreIRToLLVM::releaseWeakLoadsAtInvoke()`). A value that a `??`, `?*` or `?:` gives as an argument of a call, its
+only use, is released when the call returns (`QoreIRToLLVM::findMergedWeakLoads()`), and at the end of the statement
+for another use, or if the variable is bound by a closure and its load has no slot of its own. An exception that the
+release raises is raised there, before the next instruction. A change in place that finds the container shared copies
+it, and another weak reference to it is then left with the old one. A load that is the receiver of a call keeps the
+object until the call returns instead (qore#6590), and, if the call has an argument, also a value that the variable
+holds itself (`qore_rt_load_local_weak_receiver_args()`), as an argument can assign the variable; without an argument
+the value is borrowed, so that the code called can change it in place, as in the AST interpreter. Only the memory of
+the object of a weak reference is kept for any other operand, so the object is destroyed when its last strong
+reference is released, during the right operand, in every mode.
+
+An implicit argument (`$1`) is the element as it is, so a call can have a weak reference itself as its receiver, also
+through a selection or a cast of the element.  No load keeps the object then: the call keeps it until it returns, as
+`qore_object_private::startCall()` does in the AST interpreter (`qore_rt_dot_eval_method_direct_impl()` in native code
+and `tryExecuteInterpreterInlineIRWeakReceiver()` in the IR interpreter).  Native code never enters a method directly
+with such a receiver.
 
 ## Values read from variables
 
@@ -198,6 +215,27 @@ The first change for qore#5638 (033fd1f8cd) said that static class variables and
 the same results in every mode: that was so only for a receiver.  As an operand the AST interpreter released such a
 read when the operator returned while the other modes held it, and as an argument native code (JIT, tiered, a qcc
 executable) held it to the end of the statement; both now follow the rule below.
+
+An element lookup first evaluates its receiver, then its key or index, and takes its own reference to the
+result. A plain local can then release its extra read before a write in the same statement. In particular,
+`h{k} ?? (h{k} = v)` no longer copies the whole hash on every miss (qore#9234).
+
+For other variable receivers and nested lookups, the AST checks for an indexed assignment to the same
+root variable when it enters the right operand of `??`, `?:` or `||`. It uses the holds already recorded
+for the left operand, without evaluating any expression again. The compiler emits `ReleaseIndexReceiver`
+only if it finds an element assignment rooted in that variable later in the statement. A bounded search
+that finds no assignment leaves the hold in place. The ordinary local read pass alone handles its own
+loads, including those that might hold a reference or occur at top level.
+
+Both paths require a runtime container type with scalar leaves, a false `needs_scan()` and no weak
+reference designating the container. The type check excludes weak elements and callbacks which the scan
+count alone cannot rule out. A temporary returned by a call or a cast retains its statement lifetime.
+The key, the lookup result and any other references keep their usual lifetimes.
+
+A write can still copy the container in a try block, for class statics or when the value type permits
+objects (including an untyped hash or `hash<auto>`). The compiler examines at most 64 instructions
+after the lookup, including instructions on alternative paths. A later write outside that search
+can still incur a copy.
 
 The statement holds the value as long as it uses it, by what it is used for (David, 2026-11-09):
 
@@ -682,10 +720,11 @@ scalars needs nothing):
 The variables of a loop's head are also released when none can hold an object, if a handler of the function encloses
 the loop, as the function can then run the statement again: on an exception, and on a `return`, which an exception
 raised by an `on_exit` handler or a destructor can end. `QoreIRLowering::LoopHeadLocals` does it for every `for`,
-`while`, `do` and reference `foreach` statement, and a value `foreach` when a closure binds its variable
+`while`, `do`, `context` and reference `foreach` statement, and a value `foreach` when a closure binds its variable
 (`qore_ir_has_closure_bound_local()`), whose container would otherwise be found on the stack by the next run. The body
 of a handler that is a function of its own does it for a `return` in every loop, as the `return` ends only the
-handler.
+handler. The variables that the data, `where` and sort expressions of a `context` statement declare are released after
+the context itself, as in the AST interpreter.
 
 The list of a `foreach` statement that is `keys`, a slice (`seq[a..b]`) or a list of indices without a range
 (`seq[i, j]`) is iterated by the AST interpreter with the iterator of the operator, which keeps the hash, or a list

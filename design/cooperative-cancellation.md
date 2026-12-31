@@ -802,6 +802,16 @@ and `foldr` (`"string fold join"`, `QoreFoldlOperatorNode`), the streaming opera
 range selectors with negative offsets (`"negative offset range selector"`) and the evaluation of a runtime hash
 value whose members need evaluation (`"hash expression evaluation"`).
 
+A call of builtin code checks before the call, every 100 lists and hashes, while it searches its arguments for ones
+that weak references designate (`"weak reference search"`, `qore_weak_read_args()`), whether it finds one or not.  The
+search is made only once a weak reference to a list or a hash was made in the process, and it goes only into containers
+that need a scan, so arguments of plain data, in which no weak reference designates or designated a container, are
+never searched.  All arguments of a call are counted together.  If one is found, a new count starts: the search is
+repeated with the lock held, and shares this count with the search for weak references inside the arguments that hold
+one, which goes into all their containers, and with the copy (`"weak reference detach"`).  `qore_weak_read_value()`
+makes the same search for a single value outside of such calls: a store that converts its operand, the hash of a
+`context` statement, and the result of `continuePoll()`.
+
 **The AST interpreter is the reference** for every other execution mode: IR, native (JIT and tiered) and AOT code must
 check exactly where it does, with its labels, and nowhere else (issue #5641).  Their runtime helpers for expressions
 (list construction, literals, string pipelines, slice removal) therefore have no cancellation checks, and an expression
@@ -942,9 +952,10 @@ the pattern.
 **Compression** gives the libraries at most 1 MiB at a time (64 KiB for Brotli, whose highest quality is the slowest),
 with a cancellation point between the steps, but not before the first one.
 
-`examples/test/qore/security/sandbox-long-operations.qtest` calls every function, pseudo-method and operator that a
-sandbox allows, with shared values, long texts and nested lists.  A new function that goes on past the limit makes it
-fail, and so does a new class that has neither a row nor a decision that it needs none.
+`examples/test/qore/security/SandboxLongOperations-<part>.qtest` call every function, pseudo-method and operator that
+a sandbox allows, with shared values, long texts and nested lists.  A new function that goes on past the limit makes
+them fail, and so does a new class that has neither a row nor a decision that it needs none.  The cases and rows are in
+`SandboxLongOperations.qc` beside them.
 
 #### Loop statements in the IR and in native code
 
@@ -1395,17 +1406,16 @@ the rest out (the thread-resource-chain case of the test, with exactly the hard-
 that natural refcount->0 deletion the object's data is still valid, so `cleanup()` runs its body; the
 `OBJECT-ALREADY-DELETED` that issue #3551 clears comes instead from an explicit delete of a still-set resource.
 The pool-chain case of the test shows the connection-pool path's own bound: a pool whose `destroyResource()`
-raises an exception holding the next pool chains one release into the next, but the release count does not grow with
-the chain.  `RObject::deleteOrDefer()` deletes recursively only to `QORE_OBJECT_DELETE_RECURSION_DEPTH` and defers
-the rest to the thread's deletion loop, so each nested release returns its count and the peak stays near that depth,
-never reaching the hard cap; what ends a long chain is the stack accounting (`QoreElidedStackHelper` charges the
-elided recursion's stack to the stack-depth check).  The connection-pool hard-cap guard in
-`QoreConnectionPool::destroyResourceImpl()` is nonetheless reached by a test: a trusted (library-module) destructor
-chain drives the release to the hard cap with its last exception holding a pool, whose `destroyResource()` the guard
-then skips (the pool-guard case of the test).  The hard-limit mechanism itself is proved end to end by the trusted
-and trusted-holder chains (`examples/test/qore/misc/exception-release.qtest`).  The SQL mutation declaration needs a
-live datasource, so with no database driver in the build it is not exercised; it remains because a Qorus or driver
-caller could reach it.
+raises an exception holding the next pool chains one release into the next.  The pool deletes what that exception
+holds at once (`RObject::DestructorCodeHelper`; `design/dgc.md`, "Deleting long chains"), so the chain is a recursion
+on the thread's stack and its releases are nested, which all count: the guard in
+`QoreConnectionPool::destroyResourceImpl()` leaves out the rest at the hard limit, or the stack check made for the call
+of `destroyResource()` ends the chain before, on a small stack.  A trusted (library-module) destructor chain that drives
+the release to the hard cap with its last exception holding a pool, whose `destroyResource()` is skipped too, is the
+pool-guard case of the test.  The hard-limit mechanism itself is proved end to end by the trusted
+and trusted-holder chains (`examples/test/qore/misc/exception-release.qtest`).  The guard of
+the SQL mutation declaration at the hard cap is not reached by a test; it remains because a Qorus or driver caller
+could reach it.
 
 **Sandboxed classes: skipped when a request is pending.**  For a sandboxed class,
 `QoreDestructorCancelHelper` saves both deferral depths and sets them to zero for the destructor (a

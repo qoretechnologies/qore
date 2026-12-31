@@ -170,6 +170,7 @@ public class ServerSentEventConnection {
         is not sent, and the client has been dropped and deregistered: its close hooks (@ref connectionClosed())
         run on the calling thread (see
         @ref ServerSentEventHandler::ServerSentEventHandler::setSseMaxBufferSize() "ServerSentEventHandler::setSseMaxBufferSize()")
+        @throw SSE-CLOSED the stream has ended, as when the server or the listener is stopped: the message is not sent
     */
     sendEncoded(string msg) {
         if (sse_conn) {

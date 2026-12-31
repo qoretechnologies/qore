@@ -259,7 +259,7 @@ auto inferred = new Factory(10);             # creates Factory<int>
 auto named = new Factory(value: 11);         # named constructor arguments work
 Factory<int> target = new Factory(12);       # assignment target supplies T
 
-Factory<int> make_factory() {
+Factory<int> sub make_factory() {
     return new Factory(13);                  # return type supplies T
 }
 
@@ -697,7 +697,7 @@ create_object("J4");   # ABSTRACT-CLASS-ERROR
     <b>Special Methods</b>
     |!Name|!Description
     |<tt>constructor(</tt><em>[params...]</em><tt>) {}</tt>|Called when objects are created when instantiated by a variable declaration with a class type and constructor arguments or explicitly with the new operator. User code may not explicitly call \c constructor() methods directly, nor make a call reference to one: a call by name, also of a constructor that only a parent class declares, raises an \c ILLEGAL-EXPLICIT-METHOD-CALL exception at run time, and a call reference by name an \c ILLEGAL-CALL-REFERENCE exception. In a class tree, \c constructor() methods are called for base classes first in left-to-right, depth-first declaration order.\n\n\c constructor() methods may be @ref overloaded_methods "overloaded" and also private constructors may be defined.  Constructors declared <tt><b>private</b></tt> can only be called from within the class hierarchy, and those declared <tt><b>private:internal</b></tt> can only be called within the class itself.
-    |<tt>copy() {}</tt>|When a user explicitly calls a copy method, %Qore will generate a new object with references to the same members as the source object. Then, if there are any base classes, base class \c copy() methods are called in the same order as the \c constructor() methods. If a \c copy() method is defined, it will be run in the new object with a reference to the old object passed as the first argument. Any other arguments passed to the \c copy() method are ignored.\n\n\c copy() methods cannot be @ref overloaded_methods "overloaded" and cannot be private.
+    |<tt>copy() {}</tt>|When a user explicitly calls a copy method, %Qore will generate a new object with references to the same members as the source object. Then, if there are any base classes, base class \c copy() methods are called in the same order as the \c constructor() methods. If a \c copy() method is defined, it will be run in the new object with a reference to the old object passed as the first argument. Any other arguments passed to the \c copy() method are ignored. If a \c copy() method raises an exception, no destructor is called for the copy; see @ref copy_failure.\n\n\c copy() methods cannot be @ref overloaded_methods "overloaded" and cannot be private.
     |<tt>destructor() {}</tt>|Called when objects are implicitly collected (see @ref garbage_collection) or are explicitly deleted. User code may not explicitly call \c destructor() methods, nor make a call reference to one: a call by name, also of a destructor that only a parent class declares, raises an \c ILLEGAL-EXPLICIT-METHOD-CALL exception at run time, and a call reference by name an \c ILLEGAL-CALL-REFERENCE exception. In a class tree, \c destructor() methods are called for base classes in the opposite order in which the constructors are called. Once the object's \c destructor() (and any base-class destructors) have returned, the object's members are released synchronously on the same thread (the thread that dropped the last strong reference, collected a cycle, or executed @ref delete "delete"). A member object whose last strong reference was that member is then destroyed, so its \c destructor() runs after the enclosing object's \c destructor() has completed; exceptions are a member already deleted or reassigned during the enclosing \c destructor() (destroyed before the enclosing \c destructor() returns), a member that is also referenced elsewhere (only released, not destroyed, at that point), and objects that hold each other as members in a collected cycle (one object's destructor necessarily runs before the other's). For destructors that run on a cancelled or interrupted thread, see @ref cancel_destructors "Destructors on a Cancelled Thread".\n\n\c destructor() methods cannot be @ref overloaded_methods "overloaded" and cannot be private.
     |@ref auto_type "auto" <tt>@ref memberGate_methods "memberGate"(</tt>@ref string_type "string" <em>member_param_name</em><tt>) {}</tt>|If this method is implemented in the class, it is called when read access is attempted to private member or members that do not exist in the current object; the return value of this method is returned as the value of the member.\n\n\c memberGate() methods cannot be @ref overloaded_methods "overloaded"; they are @ref gate_inheritance "inherited by subclasses".
     |@ref auto_type "auto" <tt>@ref methodGate_methods "methodGate"(</tt>@ref string_type "string" <em>method_param_name</em><tt>, ...) {}</tt>|If this method is implemented in the class, it is called when methods are called on the object that do not exist in the current object and the return value of this method is returned as the value of the method call.\n\n\c methodGate() methods cannot be @ref overloaded_methods "overloaded"; they are @ref gate_inheritance "inherited by subclasses".
@@ -712,6 +712,46 @@ create_object("J4");   # ABSTRACT-CLASS-ERROR
     A reference published by the constructor remains valid until it is released. If member initialization, a base
     constructor, the constructor body, or its local cleanup fails, the existing partial-construction behavior still
     applies and user destructors are not run.
+
+    @anchor copy_failure
+    @par Exceptions in copy() Methods
+    Until all \c copy() methods have ended, the members of the copy are those of the source object.  If a \c copy()
+    method of the class or of a base class raises an exception, or cannot start, the copy is released like an object
+    whose constructor fails: its members and private data are released, and no destructor of its classes is called,
+    also if the \c copy() method gave the copy to other code before.  The same holds for a copy that is deleted while a
+    \c copy() method still runs.  What a \c copy() method acquires itself and only a
+    destructor would give back, such as a count or a registration, must therefore be acquired last, or be given back
+    with @ref on_error "on_error":
+    @code{.qore}
+class CountedFile {
+    private {
+        Counter users;
+    }
+
+    constructor(Counter users) {
+        self.users = users;
+        users.inc();
+    }
+
+    copy(CountedFile old) {
+        users.inc();
+        on_error users.dec();
+        openAgain(old);
+    }
+
+    destructor() {
+        users.dec();
+    }
+}
+    @endcode
+    This also holds for what the \c copy() method of a base class acquired, although that method had ended: if the
+    \c copy() method of a derived class fails afterwards, the destructor of the base class is not called either.  A
+    \c copy() method that can fail in a class derived from such a base class must therefore give this back with a method
+    of the base class.  A lock or a transaction that was taken on the copy itself is otherwise held until the resources
+    of the thread are released.
+
+    An exception that is raised after all \c copy() methods have ended, while the parameter of the last one is released,
+    does not make the copy incomplete: its destructor is called as usual.
 
     @subsection final_methods Final Methods
 	Methods declared <b><tt>final</tt></b> cannot be reimplemented in a subclass.  Methods can be declared <b><tt>final</tt></b> to prevent a subclass from altering the behavior of a method that is critical to the class's functionality.\n\n
@@ -1021,7 +1061,17 @@ while (i.next) {}  # parse exception: the call is i.next()
     and will get their default value (if any) when deserialized.  The @ref expressions "initialization expression" of
     a transient member is evaluated after the serialized members of its class and of the parent classes have been
     restored, so it can use their values; it is not evaluated for a class that has its own
-    @ref Qore::Serializable::deserializeMembers() "deserializeMembers()" method.
+    @ref Qore::Serializable::deserializeMembers() "deserializeMembers()" method.  If the serialized data have a value for
+    a transient member of a class without such a method, the value is ignored.  A class whose
+    own member must never be restored from serialized data declares it \c transient itself; if the class has a
+    \c deserializeMembers() method, the method must also leave the member out, as it decides on all members of its class.
+    Declaring a public or private member of a parent class again with \c transient in a
+    derived class (possible only for a member without a type) is not enough: the parent class restores its member, and
+    the initialization expression in the derived class, if any, is evaluated afterwards.  A class whose
+    @ref Qore::Serializable::serializeMembers() "serializeMembers()" method returns values for transient members needs a
+    \c deserializeMembers() method to restore them.  A \c deserializeMembers() method of a class without a
+    \c serializeMembers() method does not get values for public or private transient members of classes that its class
+    does not inherit, such as those of a derived class.
 
     @subsection referencing_members Class Member References
     When defining a class when using the old style syntax, members of instantiated objects are referred to with a special syntax as follows:\n

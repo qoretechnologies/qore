@@ -1,0 +1,424 @@
+#!/usr/bin/env qore
+# -*- mode: qore; indent-tabs-mode: nil -*-
+# test-exec-mode: children - its checks run in child processes that set their own execution modes
+
+# Copyright 2026 Qore Technologies, s.r.o.
+
+%modern
+%no-child-restrictions
+
+%prepend-module-path "${SCRIPT_DIR}/../../../../../qlib"
+%prepend-module-path "${SCRIPT_DIR}/../../.."
+%requires QUnit
+%requires ../../../TestInterpreter.qm
+%requires FsUtil
+%requires ExecModeHarness
+
+%exec-class ModuleLoadDroppedErrorsTest
+
+#! The module manager releases values and errors after its lock
+/** Values are released after the locks, as their release can run code.  A module load drops the error of a module that
+    it can do without: an optional module, a child module, or a compiled module that is replaced by its variant or its
+    source.  An object in such an error is destroyed when the load that dropped the error has returned to its caller,
+    and its destructor can use the module manager.  A module command drops the error of the module that it loads after
+    it has made a parse error of it.
+
+    The cases run a child Qore in every execution mode, which ends itself when its time limit is reached.
+*/
+class ModuleLoadDroppedErrorsTest inherits QUnit::Test {
+    private {
+        string qore_bin;
+        string libqore_dir;
+        TmpDir tmp("qore-module-load-dropped-errors-");
+        #! the source modules
+        string src_dir;
+        #! the compiled modules
+        string qmod_dir;
+        string script_path;
+
+        #! the module with the class of the objects in the errors
+        const RegSource = "%modern
+module DropReg {
+    version = \"1.0\";
+    desc = \"test module: the objects held by the errors of modules\";
+    author = \"Qore\";
+    license = \"MIT\";
+}
+
+public class DropReg {
+    public {
+        #! if set, the destructor needs the lock, which another thread holds until that thread has used the module
+        #! manager
+        static bool use_lock = False;
+        static Mutex lck();
+        #! zero when the destructor is about to take the lock
+        static Counter wanted(1);
+    }
+}
+
+public class DropWatch {
+    private {
+        string label;
+        *string feature;
+    }
+
+    constructor(string label, *string feature) {
+        self.label = label;
+        self.feature = feature;
+    }
+
+    destructor() {
+        if (DropReg::use_lock) {
+            DropReg::wanted.dec();
+            AutoLock al(DropReg::lck);
+        }
+        if (feature) {
+            load_module(feature);
+        }
+        printf(\"%s: released; module manager: %s\\n\", label, get_module_hash().DropReg.name);
+    }
+}
+";
+
+        #! loads a module: arguments: how (load, requires or cmd), the module, and optionally lock
+        const Script = "%modern
+%requires DropReg
+
+our Counter done(1);
+our Counter locked(1);
+
+# ends the process when the time limit is reached
+sub limit() {
+    if (done.waitForZero(120s)) {
+        stderr.printf(\"the time limit was reached\\n\");
+        kill(getpid(), SIGKILL);
+    }
+}
+
+# returns the names of the files of the test's modules that are loaded
+string sub loaded_files() {
+    hash<auto> h = get_module_hash();
+    return (foldl $1 + \", \" + $2, sort(map basename($1.filename), h.iterator(),
+        $1.name =~ /^Drop/ && $1.name != \"DropReg\" && !$1.init_failed));
+}
+
+# holds the lock that the destructor needs until it has used the module manager
+sub hold() {
+    AutoLock al(DropReg::lck);
+    locked.dec();
+    DropReg::wanted.waitForZero();
+    get_module_hash();
+}
+
+background limit();
+if (ARGV[2] == \"lock\") {
+    DropReg::use_lock = True;
+    background hold();
+    locked.waitForZero();
+}
+try {
+    switch (ARGV[0]) {
+        case \"load\": {
+            load_module(ARGV[1]);
+            break;
+        }
+        case \"requires\": {
+            Program p(PO_NEW_STYLE);
+            p.parse(\"%requires \" + ARGV[1] + \"\\n\", \"requires\");
+            break;
+        }
+        case \"cmd\": {
+            Program p(PO_NEW_STYLE);
+            p.parse(\"%module-cmd(\" + ARGV[1] + \") test\\n\", \"cmd\");
+            break;
+        }
+    }
+    printf(\"loaded: %s\\n\", loaded_files());
+} catch (hash<ExceptionInfo> ex) {
+    *list<*string> names = (ex.desc =~ x/the initialization of ([A-Za-z0-9]+) fails/);
+    printf(\"failed: %s: %s\\n\", ex.err, names ? names[0] : ex.desc);
+}
+done.dec();
+";
+    }
+
+    constructor() : QUnit::Test("ModuleLoadDroppedErrorsTest", "1.0", \ARGV) {
+        qore_bin = TestInterpreter::qore_interpreter();
+        libqore_dir = ENV.QORE_LIBDIR ?? dirname(qore_bin);
+        src_dir = tmp.path + "/src";
+        qmod_dir = tmp.path + "/qmod";
+        mkdir(src_dir);
+        mkdir(qmod_dir);
+        script_path = writeFile(tmp.path + "/load.q", Script);
+
+        writeFile(src_dir + "/DropReg.qm", RegSource);
+        writeFile(src_dir + "/DropGood.qm", moduleCode("DropGood"));
+        writeFailing("DropChild1", "new DropWatch(\"child 1\")");
+        writeFailing("DropChild2", "new DropWatch(\"child 2\")");
+        writeFailing("DropChildLoads", "new DropWatch(\"child\", \"DropGood\")");
+        writeFailing("DropChildError", "new DropWatch(\"child\", \"NoSuchDropModule\")");
+        writeFailing("DropChildList", "({\"o\": new DropWatch(\"child\")},)");
+        writeFailing("DropChildText", "\"text\"");
+        writeFailing("DropOpt", "new DropWatch(\"optional\")");
+        writeParent("DropParent", ("DropChild1",));
+        writeParent("DropParent2", ("DropChild1", "DropChildText", "DropChild2"));
+        writeParent("DropParentLoads", ("DropChildLoads",));
+        writeParent("DropParentError", ("DropChildError",));
+        writeFile(src_dir + "/DropOuter.qm", moduleCode("DropOuter", NOTHING,
+            "load_module(\"DropParent\"); printf(\"end of the initialization\\n\");", "TERMINAL_IO"));
+        writeFile(src_dir + "/DropOuterOpt.qm", moduleCode("DropOuterOpt", NOTHING,
+            "load_module(\"DropUserNested\"); printf(\"end of the initialization\\n\");", "TERMINAL_IO"));
+        writeParent("DropParentList", ("DropChildList",));
+        writeParent("DropParentText", ("DropChildText",));
+
+        addTestCase("the object in the error of a child module is released", \testChild());
+        addTestCase("the destructor uses a lock held by a user of the module manager", \testChildLock());
+        addTestCase("the errors of several child modules are released in their order", \testChildren());
+        addTestCase("the destructor loads a module", \testDestructorLoads());
+        addTestCase("the destructor raises an error", \testDestructorError());
+        addTestCase("a load made by the initialization of a module", \testNestedLoad());
+        addTestCase("an optional module of a module loaded by an initialization", \testNestedOptionalModule());
+        addTestCase("an object in a list in the error is released", \testNestedValue());
+        addTestCase("the error of a child module without an object", \testText());
+        addTestCase("the error of the module of a module command", \testModuleCommand());
+        addTestCase("the error of an optional module of a compiled module", \testOptionalModule());
+        addTestCase("a compiled module that fails after its load has dropped an error",
+            \testOptionalModuleFailure());
+        addTestCase("the error of a compiled module that is replaced by its variant", \testVariant());
+        addTestCase("the error of a compiled module that is replaced by its source", \testSource());
+        set_return_value(main());
+    }
+
+    private string writeFile(string path, string contents) {
+        File f();
+        f.open2(path, O_WRONLY | O_CREAT | O_TRUNC);
+        f.write(contents);
+        f.close();
+        return path;
+    }
+
+    #! returns the source of a module; \a init is the body of its initialization, \a domains its functional domains
+    private string moduleCode(string name, *string directives, *string init, *string domains) {
+        return sprintf("%%modern
+%s
+module %s {
+    version = \"1.0\";
+    desc = \"test module of module-load-dropped-errors.qtest\";
+    author = \"Qore\";
+    license = \"MIT\";
+%s%s}
+
+public namespace %s {
+    public const Value = 1;
+}
+", directives ?? "", name, domains ? sprintf("    domains = \"%s\";\n", domains) : "",
+            init ? sprintf("    init = sub () { %s };\n", init) : "", name);
+    }
+
+    #! writes a module whose initialization raises an error with the argument \a arg
+    private writeFailing(string name, string arg) {
+        writeFile(src_dir + "/" + name + ".qm", moduleCode(name, "%requires DropReg\n",
+            sprintf("throw \"INIT-ERROR\", \"the initialization of %s fails\", %s;", name, arg)));
+    }
+
+    #! writes a module with child modules
+    private writeParent(string name, list<string> children) {
+        writeFile(src_dir + "/" + name + ".qm", moduleCode(name,
+            (foldl $1 + $2, (map "%try-child-module " + $1 + "\n", children))));
+    }
+
+    #! runs the script in every execution mode and checks its output
+    private list<hash<ExecModeHarness::ModeRunResult>> check(string label, string expected, string how, string feature,
+            *string opt, *string module_path) {
+        list<hash<ExecModeHarness::ModeRunResult>> rv = ();
+        foreach string mode in (ExecModeHarness::ExecModes) {
+            hash<ExecModeHarness::ModeRunResult> r = ExecModeHarness::run_command(sprintf("LD_LIBRARY_PATH=%s "
+                "DYLD_LIBRARY_PATH=%s QORE_LIBDIR=%s QORE_MODULE_DIR_ONLY=1 QORE_MODULE_DIR=%s %s -b --enable-debug "
+                "--exec-mode=%s %s %s %s %s", libqore_dir, libqore_dir, libqore_dir, module_path ?? src_dir, qore_bin,
+                mode, script_path, how, feature, opt ?? ""), True);
+            assertEq(0, r.rc, sprintf("%s, %s: exit status; output: %s", label, mode, r.out));
+            assertEq(expected, r.stdout, sprintf("%s, %s: output", label, mode));
+            rv += r;
+        }
+        return rv;
+    }
+
+    #! checks that every run reported the failure of the child module
+    private checkReported(list<hash<ExecModeHarness::ModeRunResult>> runs, string child) {
+        foreach hash<ExecModeHarness::ModeRunResult> r in (runs) {
+            string err = r.stderr_lines.join("\n");
+            assertRegex("child module '" + child + "' declared with %try-child-module is present but failed to load",
+                err, "the failure of the child module is reported");
+            assertRegex("the initialization of " + child + " fails", err, "the report has the error");
+        }
+    }
+
+    testChild() {
+        string expected = "child 1: released; module manager: DropReg\nloaded: DropParent.qm\n";
+        checkReported(check("load_module()", expected, "load", "DropParent"), "DropChild1");
+        checkReported(check("%requires", expected, "requires", "DropParent"), "DropChild1");
+    }
+
+    testChildLock() {
+        string expected = "child 1: released; module manager: DropReg\nloaded: DropParent.qm\n";
+        check("load_module(), lock", expected, "load", "DropParent", "lock");
+        check("%requires, lock", expected, "requires", "DropParent", "lock");
+    }
+
+    testChildren() {
+        list<hash<ExecModeHarness::ModeRunResult>> runs = check("children", "child 1: released; module manager: "
+            "DropReg\nchild 2: released; module manager: DropReg\nloaded: DropParent2.qm\n", "load", "DropParent2");
+        map checkReported(runs, $1), ("DropChild1", "DropChildText", "DropChild2");
+    }
+
+    testDestructorLoads() {
+        check("destructor loads", "child: released; module manager: DropReg\n"
+            "loaded: DropGood.qm, DropParentLoads.qm\n", "load", "DropParentLoads");
+    }
+
+    #! the error of the destructor is reported and does not fail the load
+    testDestructorError() {
+        foreach hash<ExecModeHarness::ModeRunResult> r in (check("destructor error",
+            "loaded: DropParentError.qm\n", "load", "DropParentError")) {
+            assertRegex("NoSuchDropModule", r.stderr_lines.join("\n"), "the error of the destructor is reported");
+        }
+    }
+
+    #! the child modules of a module loaded in a nested load are loaded by the outermost load, which drops their errors
+    testNestedLoad() {
+        checkReported(check("nested load", "end of the initialization\nchild 1: released; module manager: DropReg\n"
+            "loaded: DropOuter.qm, DropParent.qm\n", "load", "DropOuter"), "DropChild1");
+    }
+
+    #! the nested load drops the error of the optional module itself, and releases it when it returns
+    testNestedOptionalModule() {
+        compile("DropUserNested", userCode("DropUserNested"), "DropUserNested.qmod", makeDir("empty"));
+        check("nested load, optional module", "optional: released; module manager: DropReg\nend of the initialization\n"
+            "loaded: DropOuterOpt.qm, DropUserNested.qmod\n", "load", "DropOuterOpt", NOTHING,
+            qmod_dir + ":" + src_dir);
+    }
+
+    testNestedValue() {
+        checkReported(check("list", "child: released; module manager: DropReg\nloaded: DropParentList.qm\n", "load",
+            "DropParentList"), "DropChildList");
+    }
+
+    #! the error has text only: this case checks that its handling does not change
+    testText() {
+        checkReported(check("text", "loaded: DropParentText.qm\n", "load", "DropParentText"), "DropChildText");
+    }
+
+    testModuleCommand() {
+        string expected = "optional: released; module manager: DropReg\nfailed: PARSE-COMMAND-ERROR: DropOpt\n";
+        check("module command", expected, "cmd", "DropOpt");
+        check("module command, lock", expected, "cmd", "DropOpt", "lock");
+    }
+
+    #! compiles a module in the directory of the compiled modules
+    private compile(string name, string source, string out_file, string module_path, *string opts) {
+        string src = writeFile(tmp.path + "/" + name + ".qm", source);
+        int rc;
+        string out = backquote(sprintf("LD_LIBRARY_PATH=%s DYLD_LIBRARY_PATH=%s QORE_LIBDIR=%s QORE_MODULE_DIR_ONLY=1 "
+            "QORE_MODULE_DIR=%s %s -m %s -o %s/%s %s 2>&1", libqore_dir, libqore_dir, libqore_dir, module_path,
+            TestInterpreter::require_qcc_compiler(), opts ?? "", qmod_dir, out_file, src), \rc);
+        assertEq(0, rc, "compile " + out_file + ": " + out);
+    }
+
+    #! returns the source of a module that uses the optional module
+    private string userCode(string name, *string init) {
+        return moduleCode(name, "%try-module DropOpt\n%define NoDropOpt\n%endtry\n", init);
+    }
+
+    #! returns the source of a module that requires the optional module if it can be loaded
+    /** The metadata of the compiled module has the modules of its %requires directives, which the loader loads before
+        the module itself
+    */
+    private string requiringCode(string name) {
+        return moduleCode(name, "%try-module DropOpt\n%define NoDropOpt\n%endtry\n%ifndef NoDropOpt\n"
+            "%requires DropOpt\n%endif\n");
+    }
+
+    #! returns a directory of the test, which is made if necessary
+    private string makeDir(string name) {
+        string dir = tmp.path + "/" + name;
+        if (!is_dir(dir)) {
+            mkdir(dir);
+        }
+        return dir;
+    }
+
+    #! returns the directory with an optional module that can be loaded, for the compiler
+    private string optDir() {
+        string opt_dir = makeDir("opt");
+        writeFile(opt_dir + "/DropOpt.qm", moduleCode("DropOpt"));
+        return opt_dir;
+    }
+
+    #! the module was compiled without the optional module, which the loader looks for when it loads the module
+    testOptionalModule() {
+        string empty_dir = makeDir("empty");
+        compile("DropUser", userCode("DropUser"), "DropUser.qmod", empty_dir);
+        string expected = "optional: released; module manager: DropReg\nloaded: DropUser.qmod\n";
+        check("optional module", expected, "load", "DropUser", NOTHING, qmod_dir + ":" + src_dir);
+        check("optional module, lock", expected, "load", "DropUser", "lock", qmod_dir + ":" + src_dir);
+    }
+
+    #! the load drops the error of the optional module, and then the module itself cannot be initialized
+    testOptionalModuleFailure() {
+        compile("DropUserFails", userCode("DropUserFails",
+            "throw \"INIT-ERROR\", \"the initialization of DropUserFails fails\";"), "DropUserFails.qmod",
+            makeDir("empty"));
+        check("optional module, failure", "optional: released; module manager: DropReg\n"
+            "failed: INIT-ERROR: DropUserFails\n", "load", "DropUserFails", NOTHING, qmod_dir + ":" + src_dir);
+    }
+
+    #! the module was compiled with the optional module, which cannot be initialized: its variant is loaded
+    testVariant() {
+        string opt_dir = optDir();
+        string source = requiringCode("DropVar");
+        compile("DropVar", source, "DropVar.qmod", opt_dir);
+        checkRequires("DropVar.qmod");
+        compile("DropVar", source, "DropVar.without-DropOpt.qmod", opt_dir, "--without-module=DropOpt");
+        # the optional module is initialized once: the check for the variant gets an error without the object
+        check("variant", "optional: released; module manager: DropReg\n"
+            "loaded: DropVar.without-DropOpt.qmod\n", "load", "DropVar", NOTHING, qmod_dir + ":" + src_dir);
+    }
+
+    #! as above, with the source of the module and no variant, for each way to the compiled module
+    testSource() {
+        string opt_dir = optDir();
+        # found in the module directory, and given by its path
+        compile("DropSource", requiringCode("DropSource"), "DropSource.qmod", opt_dir);
+        checkRequires("DropSource.qmod");
+        writeFile(qmod_dir + "/DropSource.qm", requiringCode("DropSource"));
+        checkSource("source", "DropSource", "DropSource");
+        checkSource("source, path", qmod_dir + "/DropSource.qmod", "DropSource");
+        # found in a directory of its own
+        mkdir(qmod_dir + "/DropSourceDir");
+        compile("DropSourceDir", requiringCode("DropSourceDir"), "DropSourceDir/DropSourceDir.qmod", opt_dir);
+        checkRequires("DropSourceDir/DropSourceDir.qmod");
+        writeFile(qmod_dir + "/DropSourceDir/DropSourceDir.qm", requiringCode("DropSourceDir"));
+        checkSource("source, directory", "DropSourceDir", "DropSourceDir");
+    }
+
+    #! checks that the source is loaded and that the error of the optional module itself is the one that is dropped
+    private checkSource(string label, string how, string name) {
+        foreach hash<ExecModeHarness::ModeRunResult> r in (check(label, sprintf("optional: released; module manager: "
+            "DropReg\nloaded: %s.qm\n", name), "load", how, NOTHING, qmod_dir + ":" + src_dir)) {
+            string err = r.stderr_lines.join("\n");
+            assertRegex(sprintf("%s\\.qmod' for feature '%s' failed to load; loading source module '[^']*%s\\.qm' "
+                "instead: INIT-ERROR: the initialization of DropOpt fails", name, name, name), err,
+                label + ": the warning has the error of the optional module");
+        }
+    }
+
+    #! checks that the loader loads the optional module before the compiled module itself, so that it gets its error
+    private checkRequires(string file) {
+        int rc;
+        string out = backquote(sprintf("LD_LIBRARY_PATH=%s DYLD_LIBRARY_PATH=%s QORE_LIBDIR=%s %s --dump-info %s/%s "
+            "2>&1", libqore_dir, libqore_dir, libqore_dir, TestInterpreter::require_qcc_compiler(), qmod_dir, file),
+            \rc);
+        assertEq(0, rc, "metadata of " + file + ": " + out);
+        assertRegex("dependencies: 1\n +DropOpt\n", out, file + " requires the optional module");
+    }
+}

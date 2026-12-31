@@ -133,6 +133,28 @@ class FileFifoReadEndTest inherits QUnit::Test {
     private hash<auto> runRounds(string name, code read, int worker, int deadline_us) {
         int ends = 0;
         bool budget_reached = False;
+        # Reuse the two threads across rounds, but create a new pipe and open both ends every time.
+        # This worker is the writer. Only send another path after the reader has closed its end.
+        Queue paths();
+        Counter stopped(1);
+        Counter rdone();
+        *bool end;
+        *string err;
+        background sub () {
+            on_exit stopped.dec();
+            while (string path = paths.get()) {
+                on_exit rdone.dec();
+                try {
+                    end = read(path);
+                } catch (hash<ExceptionInfo> ex) {
+                    err = get_exception_string(ex);
+                }
+            }
+        }();
+        on_exit {
+            paths.push("");
+            stopped.waitForZero();
+        }
         for (int i = 0; i < Rounds; ++i) {
             # Only stop for time after each worker has contributed its share of MinRounds.
             # The separate ReadTimeout still detects a reader stuck after the writer closed.
@@ -146,27 +168,13 @@ class FileFifoReadEndTest inherits QUnit::Test {
             }
             on_exit unlink(fifo);
 
-            Counter wdone(1);
-            Counter rdone(1);
-            # the result of the read: true if it returned the end of the pipe
-            *bool end;
-            *string err;
-            # the writer opens the FIFO first: its open waits for the reader's
-            background sub () {
-                on_exit wdone.dec();
-                File w();
-                w.open2(fifo, O_WRONLY);
-                w.close();
-            }();
-            background sub () {
-                on_exit rdone.dec();
-                try {
-                    end = read(fifo);
-                } catch (hash<ExceptionInfo> ex) {
-                    err = get_exception_string(ex);
-                }
-            }();
-            wdone.waitForZero();
+            rdone.inc();
+            paths.push(fifo);
+            {
+                File writer();
+                writer.open2(fifo, O_WRONLY);
+                writer.close();
+            }
             if (rdone.waitForZero(ReadTimeout)) {
                 # the reader is released with data, which a read in the window sees, so that no thread is left
                 File w();

@@ -24,16 +24,16 @@
 
 # minimum qore version
 %requires qore >= 2.0
-%requires Logger >= 1.12
+%requires Logger >= 1.14
 
 # don't use "$" for vars, members, and methods, assume local variable scope
 %modern
 
 %requires Mime >= 1.3
-%requires(reexport) DataProvider >= 3.67
-%requires GoogleCloudStorageRestClient >= 1.3
-%requires GcpAuth
-%requires RestClientIo >= 1.42
+%requires(reexport) DataProvider >= 3.71
+%requires GoogleCloudStorageRestClient >= 1.5
+%requires GcpAuth >= 1.7
+%requires RestClientIo >= 1.43
 %requires FileLocationHandler
 
 %requires json
@@ -41,7 +41,7 @@
 module GoogleCloudStorageDataProvider {
     # the module registers process-wide functionality (data provider factories, types, apps or callbacks)
     domains = "PROCESS_CONTROL";
-    version = "1.8";
+    version = "1.9";
     desc = "user module providing a data provider API for Google Cloud Storage";
     author = "Qore Technologies <info@qoretechnologies.com>";
     url = "https://qore.org";
@@ -472,6 +472,7 @@ module GoogleCloudStorageDataProvider {
     through a Google Cloud Storage connection:
 
     @code{.py}
+%requires FileLocationHandler
 # read an object
 string text = FileLocationHandler::getTextFileFromLocation("conn://gcs/reports/2026/q1.csv"
     "{container=my-bucket}");
@@ -489,6 +490,16 @@ FileLocationHandler::writeFileToLocation("conn://gcs/reports/2026/q2.csv{contain
     and until now nothing could put a file in a bucket or read one back.
 
     @section googlecloudstoragedataproviderrelnotes Release Notes
+
+    @subsection googlecloudstoragedataproviderv1_9 GoogleCloudStorageDataProvider v1.9
+    - the errors of a resumable upload do not give the ID of the upload (\c upload_id)
+    - the \c setLogger() method of the data providers gives the logger to their REST clients (also
+      that of the IAM API for signed URLs), also to a client that they were given, for all users of it, if the
+      calling code may give it to the client; the log messages of the client now appear in that logger, and
+      the client has no logger once that of the data provider is cleared
+      (<a href="https://github.com/qoretechnologies/qore/issues/10242">issue 10242</a>)
+    - the token request for a credential file and the request that signs a URL go through the proxy of the REST
+      client
 
     @subsection googlecloudstoragedataproviderv1_7 GoogleCloudStorageDataProvider v1.7
     - Requests to sign a URL stop at the first redirect.

@@ -91,6 +91,12 @@ public class KatanaDataProviderBase inherits DataProvider::AbstractDataProvider 
         #! The REST client object for API calls (async RestClientIo)
         RestClientIo::RestClientIo rest;
 
+        #! Lock protecting @ref rest
+        transient Mutex rest_lock();
+
+        #! Cycle-scoped snapshot of @ref rest during a poll (owned by the polling thread)
+        *RestClientIo::RestClientIo active_poll_rest;
+
         #! The connection object, if applicable
         *KatanaRestClient::KatanaRestConnection conn;
     }
@@ -123,6 +129,7 @@ public class KatanaDataProviderBase inherits DataProvider::AbstractDataProvider 
 
     #! Returns the REST client
     RestClientIo::RestClientIo getRestClient() {
+        AutoLock al(rest_lock);
         return rest;
     }
 
@@ -137,6 +144,7 @@ public class KatanaDataProviderBase inherits DataProvider::AbstractDataProvider 
 
     #! Returns the connection, if any
     *KatanaRestClient::KatanaRestConnection getConnection() {
+        AutoLock al(rest_lock);
         return conn;
     }
 
@@ -217,16 +225,16 @@ public class KatanaDataProviderBase inherits DataProvider::AbstractDataProvider 
                 hash<auto> response;
                 switch (method) {
                     case "GET":
-                        response = rest.restGet(path);
+                        response = getActiveRestClient().restGet(path);
                         break;
                     case "POST":
-                        response = rest.restPost(path, body);
+                        response = getActiveRestClient().restPost(path, body);
                         break;
                     case "PATCH":
-                        response = rest.restPatch(path, body);
+                        response = getActiveRestClient().restPatch(path, body);
                         break;
                     case "DELETE":
-                        response = rest.restDel(path);
+                        response = getActiveRestClient().restDel(path);
                         break;
                     default:
                         throw "KATANA-ERROR", sprintf("unsupported HTTP method: %s", method);
@@ -535,7 +543,60 @@ public class KatanaDataProviderBase inherits DataProvider::AbstractDataProvider 
         @ref Logger::LoggerWrapper::setLogger() "LoggerWrapper::setLogger()")
     */
     setLogger(*LoggerInterface logger) {
-        Logger::LoggerWrapper::setLoggerAndGiveTo(logger, (rest,));
+        bool locked = False;
+        on_exit if (locked) {
+            rest_lock.unlock();
+        }
+        rest_lock.lock();
+        locked = True;
+        *RestClientIo::RestClientIo cur_rest = rest;
+        *RestClientIo::RestClientIo cur_poll_rest = active_poll_rest;
+        rest_lock.unlock();
+        locked = False;
+        Logger::LoggerWrapper::setLoggerAndGiveTo(logger,
+            cur_poll_rest && cur_poll_rest != cur_rest ? (cur_rest, cur_poll_rest) : (cur_rest,));
+    }
+
+    #! Returns the cycle-scoped REST client snapshot when polling, or snapshots @ref rest under @ref rest_lock
+    private RestClientIo::RestClientIo getActiveRestClient() {
+        return active_poll_rest ?? getRestClient();
+    }
+
+    #! Runs a polling cycle with a single snapshot of @ref rest and releases it on exit
+    private auto runWithRestSnapshot(code call) {
+        active_poll_rest = getRestClient();
+        on_exit remove active_poll_rest;
+        return call();
+    }
+
+    #! Replaces @ref rest in place under @ref rest_lock
+    private updateConnectionObjectsImpl(object conn, object connobj) {
+        if (!(connobj instanceof RestClientIo::RestClientIo)) {
+            throw "UPDATE-CONNECTION-ERROR", sprintf("Data provider %y requires a "
+                "\"RestClientIo::RestClientIo\" object; got %y instead",
+                self.className(), connobj.className());
+        }
+        RestClientIo::RestClientIo r = cast<RestClientIo::RestClientIo>(connobj);
+        {
+            AutoLock al(rest_lock);
+            rest = r;
+            if (conn instanceof KatanaRestClient::KatanaRestConnection) {
+                self.conn = cast<KatanaRestClient::KatanaRestConnection>(conn);
+            } else {
+                remove self.conn;
+            }
+        }
+        # once it is stored, where setLogger() reaches it; it gets the provider's logger if the calling code may give it
+        syncLazyClientLogger(r, NOTHING, True);
+    }
+
+    #! Updates a renewed token in place on the running REST client
+    private bool updateConnectionTokenImpl(hash<DataProvider::ConnectionTokenInfo> info) {
+        *RestClientIo::RestClientIo r = getRestClient();
+        if (!r) {
+            return False;
+        }
+        return r.updateToken(info.token_type, info.token, info.refresh_token, info.token_expiry);
     }
 }
 

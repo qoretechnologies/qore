@@ -121,9 +121,19 @@ public class OneDriveDataProviderBase inherits DataProvider::AbstractDataProvide
         return rest;
     }
 
-    #! Accepts a LoggerInterface object for logging (or clears it)
+    #! Sets the logger of the data provider and of its REST client
+    /** The REST client gets the logger only if the calling code may give it to it (see
+        @ref Logger::LoggerWrapper::mayGiveLoggerTo() "LoggerWrapper::mayGiveLoggerTo()"), and keeps its logger
+        otherwise; a client that was given to the data provider gets the logger too, for all of its users
+
+        @throw SANDBOX-OBJECT-ACCESS-ERROR code that is sandboxed or acts for sandboxed code tried to change the logger
+        of a data provider that its sandbox did not create (see
+        @ref Logger::LoggerWrapper::setLogger() "LoggerWrapper::setLogger()")
+    */
     setLogger(*LoggerInterface logger) {
-        LoggerWrapper::setLogger(logger);
+        # the owner check, then the REST client (read once here), which gets the logger only if the caller may give it
+        # to it, and the logger of the provider, which its child providers get: all or nothing
+        Logger::LoggerWrapper::setLoggerAndGiveTo(logger, (rest,));
     }
 
     #! Returns the Microsoft Graph path prefix identifying the drive this provider addresses
@@ -538,6 +548,14 @@ string path = OneDriveDataProviderBase::getItemPathSegments("/Documents/My File.
             return True;
         }
         return False;
+    }
+
+    private *string getUpdateConnectionUnsupportedReasonImpl() {
+        return UCUR_CLIENT;
+    }
+
+    private bool updateConnectionTokenImpl(hash<DataProvider::ConnectionTokenInfo> info) {
+        return rest ? rest.updateToken(info.token_type, info.token, info.refresh_token, info.token_expiry) : False;
     }
 }
 }

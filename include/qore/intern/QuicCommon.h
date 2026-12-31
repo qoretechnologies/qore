@@ -1057,6 +1057,11 @@ inline ssize_t recvQuicPacket(int fd, void* buf, size_t buflen, int flags,
     if (nread >= 0) {
         *src_addrlen = msg.msg_namelen;
         *cmsg_len = msg.msg_controllen;
+#ifdef DEBUG
+        // Count every datagram dequeued from the socket (including 0-byte and truncated MSG_TRUNC datagrams),
+        // matching the Linux recvmmsg() batch path.
+        qore_quic_test_note_received(fd, src_addr, 1);
+#endif
         // Discard truncated datagrams — ngtcp2 would reject a partial QUIC packet anyway.
         // Use EMSGSIZE (not EAGAIN) so callers can distinguish "truncated" from "no data"
         // and continue draining valid subsequent packets from the socket buffer.
@@ -1135,10 +1140,10 @@ inline bool extractPktinfoAddr(const void* cmsg_buf, size_t cmsg_len,
 */
 inline const std::unordered_set<std::string>& getForbiddenHopByHopHeaders() {
     // never destroyed: code run at exit can still use a connection (qore#8450)
-    static const QoreNeverDestroyed<std::unordered_set<std::string>> headers(std::initializer_list<std::string>{
+    static const QoreNeverDestroyedLocal<std::unordered_set<std::string>> headers(std::initializer_list<std::string>{
         "connection", "keep-alive", "proxy-connection", "transfer-encoding", "upgrade"
     });
-    return headers.value;
+    return headers.get();
 }
 
 //! Returns true if a header field (lower-case name) is not sent in an HTTP/2 or HTTP/3 response

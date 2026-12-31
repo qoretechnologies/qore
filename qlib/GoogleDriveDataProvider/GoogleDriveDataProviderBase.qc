@@ -22,6 +22,54 @@
     DEALINGS IN THE SOFTWARE.
 */
 
+#! Sets the masked chain of the exception being handled, or drops it if it cannot be set (qoretechnologies/qore#8755)
+sub set_masked_chain(*hash<auto> next) {
+    bool chained;
+    try {
+        if (next) {
+            set_exception_chain(next);
+        } else {
+            set_exception_chain();
+        }
+        chained = True;
+    } catch () {
+        # the chain is unchanged: it is dropped below, as it may not be masked
+    }
+    if (!chained) {
+        set_exception_chain();
+    }
+}
+
+#! Returns the masked form of an error of a request to the session of a resumable upload
+/** The server can give the ID of the upload in its answer, which the error has in its description and argument
+
+    @param ex the error
+    @param session_path the path of the session with its query arguments
+
+    @return the error with the upload IDs masked in its description, argument and chained exceptions; if the path has no
+    upload ID, the whole path is masked
+*/
+hash<ExceptionInfo> sub mask_upload_session_error(hash<ExceptionInfo> ex, string session_path) {
+    list<string> secrets;
+    *string id = (session_path =~ x/[?&]upload_id=([^&#]+)/i)[0];
+    if (id.val()) {
+        # as it is in the path, and decoded
+        secrets = (id, decode_url(id));
+    } else {
+        secrets = (session_path,);
+    }
+    # the answer can give another ID in this header; the REST client masks the ID in a Location header
+    if (ex.arg.typeCode() == NT_HASH && ex.arg.headers.typeCode() == NT_HASH) {
+        map secrets += $1.toString(), cast<*softlist<auto>>(ex.arg.headers."x-guploader-uploadid"), $1.val();
+    }
+    return Logger::MaskingLoggerWrapper::maskException(ex, (string sub (string text) {
+        text = Logger::log_mask_values(text, secrets);
+        # the ID in another address; also in a JSON string
+        text =~ s/(upload_id(?:=|%3D|\\u003d))[^&#\x22\x27\\\s<>]+/$1<masked>/gi;
+        return text;
+    },));
+}
+
 #! contains all public definitions in the GoogleDriveDataProvider module
 public namespace GoogleDriveDataProvider {
 #! The Google Drive data provider common base class
@@ -115,9 +163,19 @@ public class GoogleDriveDataProviderBase inherits DataProvider::AbstractDataProv
         return rest;
     }
 
-    #! Accepts a LoggerInterface object for logging (or clears it)
+    #! Sets the logger of the data provider and of its REST client
+    /** The REST client gets the logger only if the calling code may give it to it (see
+        @ref Logger::LoggerWrapper::mayGiveLoggerTo() "LoggerWrapper::mayGiveLoggerTo()"), and keeps its logger
+        otherwise; a client that was given to the data provider gets the logger too, for all of its users
+
+        @throw SANDBOX-OBJECT-ACCESS-ERROR code that is sandboxed or acts for sandboxed code tried to change the logger
+        of a data provider that its sandbox did not create (see
+        @ref Logger::LoggerWrapper::setLogger() "LoggerWrapper::setLogger()")
+    */
     setLogger(*LoggerInterface logger) {
-        LoggerWrapper::setLogger(logger);
+        # the owner check, then the REST client (read once here), which gets the logger only if the caller may give it
+        # to it, and the logger of the provider, which its child providers get: all or nothing
+        Logger::LoggerWrapper::setLoggerAndGiveTo(logger, (rest,));
     }
 
     #! Returns the reference data types supported by this provider
@@ -561,6 +619,15 @@ public class GoogleDriveDataProviderBase inherits DataProvider::AbstractDataProv
     */
     private hash<auto> sendResumableChunk(string session_path, binary chunk, string mime, string range,
             string total, reference<int> failures) {
+        on_error {
+            # the exception must not give the ID of the upload
+            *hash<auto> mex = Logger::MaskingLoggerWrapper::maskHandledException($1,
+                    hash<auto> sub (hash<ExceptionInfo> ex) {
+                return mask_upload_session_error(ex, session_path);
+            });
+            set_masked_chain(mex.next);
+            rethrow mex.err, mex.desc, mex.arg;
+        }
         bool probe = False;
         int redirect_status;
         while (True) {

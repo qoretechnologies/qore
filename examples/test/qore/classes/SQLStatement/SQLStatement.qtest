@@ -6,6 +6,8 @@
 %prepend-module-path "${SCRIPT_DIR}/../../../../../qlib"
 %requires QUnit
 %requires ../../../qlib/SqlUtil/OracleTestIsolation.qm
+%requires ../../../qlib/SqlUtil/PgsqlTestIsolation.qm
+%requires ../../../qlib/SqlUtil/MysqlTestIsolation.qm
 %requires ../../../qlib/SqlUtil/TestRunIsolation.qm
 
 %try-module oracle
@@ -32,7 +34,9 @@ class SQLStatementTest inherits QUnit::Test {
         try {
             # Without a configured database there is nothing to serialize on this host (#9122).
             if (!m_options.connstr) {
-                m_options.connstr = ENV.QORE_DB_CONNSTR_ORACLE;
+                m_options.connstr = ENV.QORE_DB_CONNSTR_ORACLE
+                    ?? ENV.QORE_DB_CONNSTR_PGSQL
+                    ?? ENV.QORE_DB_CONNSTR_MYSQL;
             }
             if (m_options.connstr) {
                 dsp = getDatasourcePool();
@@ -52,16 +56,17 @@ class SQLStatementTest inherits QUnit::Test {
         }
 
         if (dsp) {
-            on_success dsp.commit();
-            on_error dsp.rollback();
-
             try {
                 dsp.exec("drop table test");
+                dsp.commit();
             }
-            catch (hash ex) {
+            catch (hash<ExceptionInfo> ex) {
+                dsp.rollback();
             }
 
-            dsp.exec("create table test (string varchar2(20))");
+            on_success dsp.commit();
+            on_error dsp.rollback();
+            dsp.exec("create table test (string varchar(20))");
         }
 
         addTestCase("issue 2334", \issue2334Test());
@@ -71,27 +76,44 @@ class SQLStatementTest inherits QUnit::Test {
     }
 
     globalTearDown() {
-        # drop the test schema
+        # drop the test table and tear down the run's isolated schema/database also after a failure
+        on_exit {
+            remove ds;
+            remove dsp;
+            OracleRunSchema::teardown();
+            PgsqlRunSchema::teardown();
+            MysqlRunDatabase::teardown();
+        }
         if (dsp) {
-            on_success dsp.commit();
-            on_error dsp.rollback();
-
-            dsp.exec("drop table test");
+            try {
+                on_success dsp.commit();
+                on_error dsp.rollback();
+                dsp.exec("drop table test");
+            } catch () {
+            }
         }
     }
 
     private usageIntern() {
         TestReporter::usageIntern(OptionColumn);
-        printOption("-c,--conn=ARG", "set DB connection argument (ex: \"oracle:user/pass@db\")", OptionColumn);
+        printOption("-c,--conn=ARG", "set DB connection argument (ex: \"pgsql:user/pass@db\")", OptionColumn);
     }
 
     DatasourcePool getDatasourcePool() {
-        # the run's own schema: tests that run at the same time do not share the objects of this one
-        m_options.connstr = OracleRunSchema::getConnectionString(m_options.connstr, "SQLStatement");
-        DatasourcePool dsp(m_options.connstr);
-        if (dsp.getDriverName() != "oracle")
-            throw "ORACLE-ERROR", sprintf("cannot execute these tests on a connection using driver %y; expecting \"oracle\"", dsp.getDriverName());
-        return dsp;
+        # the run's own schema or database: tests that run at the same time do not share the objects of this one
+        string type = parse_datasource(m_options.connstr).type;
+        switch (type) {
+            case "oracle":
+                m_options.connstr = OracleRunSchema::getConnectionString(m_options.connstr, "SQLStatement");
+                break;
+            case "pgsql":
+                PgsqlRunSchema::setup(m_options.connstr, "SQLStatement");
+                break;
+            case "mysql":
+                m_options.connstr = MysqlRunDatabase::getConnectionString(m_options.connstr, "SQLStatement");
+                break;
+        }
+        return new DatasourcePool(m_options.connstr);
     }
 
     issue2334Test() {

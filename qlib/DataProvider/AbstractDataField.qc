@@ -76,6 +76,12 @@ public hashdecl DataFieldInfo {
     string unique_key;
 
     #! User-defined attributes set on the field
+    /** The name \c qore_optional_member is reserved.  The description of a type gives this attribute with the value
+        @ref True to a mandatory field without a default value that can be missing in a value, as a member of a
+        @ref hashdecl "hashdecl" can be; the type restored from the description accepts a value without the field.
+        Any other value has no meaning.  An attribute of this name that is set on a field has no meaning either, and is
+        not in the descriptions of the field and of its type
+    */
     *hash<auto> attr;
 }
 
@@ -656,13 +662,16 @@ public class AbstractDataField inherits Qore::Serializable {
             resolved = map cast<hash<AllowedValueInfo>>($1), allowed_values;
         } else {
             resolved = map <AllowedValueInfo>{
-                "display_name": $1.toString(),
+                "display_name": ($1.typeCode() == NT_FLOAT || $1.typeCode() == NT_NUMBER)
+                    ? (AbstractDataProviderType::getNumericEnumKey($1) ?? $1.toString())
+                    : $1.toString(),
                 "value": $1,
             }, allowed_values;
         }
-        on_error rethrow $1.err, sprintf("%s (allowed_values: %y)", $1.desc, allowed_values);
+        on_error rethrow $1.err, sprintf("%s (allowed_values: %s)", $1.desc,
+            AbstractDataProviderType::formatConstraintValue(allowed_values));
         # check that the value can be assigned to the type
-        map resolved[$#].value = type.acceptsValue($1.value), resolved.iterator();
+        map resolved[$#].value = DataProviderAllowedValueKeys::acceptChoiceValue(type, $1.value), resolved.iterator();
         if (!allowed_values_creatable) {
             DataProviderAllowedValueKeys::check(resolved);
         }
@@ -672,7 +681,7 @@ public class AbstractDataField inherits Qore::Serializable {
             self.allowed_values_creatable = True;
         } else {
             # NOTE: requires that values can be converted to a string hash key to simulate a set
-            allowed_values_map = map {$1.value: True}, self.allowed_values;
+            allowed_values_map = DataProviderAllowedValueKeys::buildMap(self.allowed_values);
         }
         return self;
     }
@@ -704,14 +713,17 @@ public class AbstractDataField inherits Qore::Serializable {
             resolved = map cast<hash<AllowedValueInfo>>($1), element_allowed_values;
         } else {
             resolved = map <AllowedValueInfo>{
-                "display_name": $1.toString(),
+                "display_name": ($1.typeCode() == NT_FLOAT || $1.typeCode() == NT_NUMBER)
+                    ? (AbstractDataProviderType::getNumericEnumKey($1) ?? $1.toString())
+                    : $1.toString(),
                 "value": $1,
             }, element_allowed_values;
         }
-        on_error rethrow $1.err, sprintf("%s (element_allowed_values: %y)", $1.desc, element_allowed_values);
+        on_error rethrow $1.err, sprintf("%s (element_allowed_values: %s)", $1.desc,
+            AbstractDataProviderType::formatConstraintValue(element_allowed_values));
         if (et) {
             # check that the value can be assigned to the type
-            map resolved[$#].value = et.acceptsValue($1.value), resolved.iterator();
+            map resolved[$#].value = DataProviderAllowedValueKeys::acceptChoiceValue(et, $1.value), resolved.iterator();
         }
         *hash<string, bool> membership;
         if (!element_allowed_values_creatable && resolved) {
@@ -724,7 +736,7 @@ public class AbstractDataField inherits Qore::Serializable {
             }
             if (hashable) {
                 DataProviderAllowedValueKeys::check(resolved);
-                membership = map {$1.value: True}, resolved;
+                membership = DataProviderAllowedValueKeys::buildMap(resolved);
             }
         }
         checkSharedValue(resolved);
@@ -845,29 +857,95 @@ public class AbstractDataField inherits Qore::Serializable {
         if (!exists value && exists (auto dv = getDefaultValue())) {
             return dv;
         }
+        return acceptsValueTyped(value);
+    }
+
+    #! Returns the value if it can be assigned to the field, without substituting field or record-type defaults
+    /** Used when updating existing records so that a key present with @ref nothing or @ref NULL sets the field to
+        empty instead of applying any field, type, or nested-record default value; mandatory fields raise the error of
+        their type.
+
+        @param value the value to validate and convert
+
+        @return the validated/converted value
+
+        @throw TYPE-VALUE-ERROR the value cannot be assigned to the field's type
+        @throw FIELD-VALUE-ERROR the value is not in the field's allowed values
+
+        @since DataProvider 3.77
+    */
+    auto acceptsValueWithoutDefault(auto value) {
         try {
+            if (!exists value || value.typeCode() == NT_NULL) {
+                AbstractDataProviderType t = getType();
+                if (t.isOrNothingType()) {
+                    # Do not substitute field, type, or nested-record defaults, and treat NULL identically to NOTHING
+                    # even on optional HashDataType fields with mandatory subfields
+                    return;
+                }
+                if (value.typeCode() == NT_NULL && t.getAcceptTypeHash()."null") {
+                    return NULL;
+                }
+                throw "TYPE-VALUE-ERROR", sprintf("type %y does not accept values of type %y", t.getName(),
+                    value.type());
+            }
+        } catch (hash<ExceptionInfo> ex) {
+            rethrow ex.err, sprintf("%s (while setting field %y)", ex.desc, getName()), ex.arg;
+        }
+        return acceptsValueTyped(value);
+    }
+
+    #! Validates and converts a value using the field's type and allowed-value constraints
+    private auto acceptsValueTyped(auto value) {
+        try {
+            auto orig = value;
             # first do any value / type filtering / conversions
-            value = getType().acceptsValue(value);
+            AbstractDataProviderType ftype = getType();
+            value = ftype.acceptsValue(value);
+            int vtc = Qore::type(value) == Type::Object ? NT_OBJECT : value.typeCode();
             # no value, or null, which the type of an optional field accepts, is not one of its choices
-            if (allowed_values && !allowed_values_creatable && exists value && value.typeCode() != NT_NULL) {
-                if (!DataProviderAllowedValueKeys::contains(allowed_values_map, value)) {
-                    throw "FIELD-VALUE-ERROR", sprintf("field %y does not accept value %y; allowed values: %y",
-                        getName(), value, (map $1.value, allowed_values));
+            if (allowed_values && !allowed_values_creatable && exists value
+                    && !(vtc == NT_NULL && (ftype.isOrNothingType() || ftype.getAcceptTypeHash()."null"))) {
+                *string num_fmt = DataProviderAllowedValueKeys::resolveNumberFormat(ftype, orig, value);
+                auto check_value = DataProviderAllowedValueKeys::getCheckValue(orig, value, num_fmt);
+                if (!DataProviderAllowedValueKeys::contains(allowed_values_map, check_value)) {
+                    throw "FIELD-VALUE-ERROR", sprintf("field %y does not accept value %s; allowed values: %s",
+                        getName(),
+                        AbstractDataProviderType::formatConstraintValue(check_value != value ? orig : value),
+                        AbstractDataProviderType::formatConstraintValue(map $1.value, allowed_values));
                 }
             }
             if (element_allowed_values_map) {
+                *AbstractDataProviderType etype = ftype.getElementType();
+                int otc = Qore::type(orig) == Type::Object ? NT_OBJECT : orig.typeCode();
+                bool pair_list = otc == NT_LIST && vtc == NT_LIST
+                    && orig.size() == value.size();
+                bool pair_scalar = otc != NT_LIST && vtc == NT_LIST && value.size() == 1;
                 foreach auto v in (value) {
-                    if (!DataProviderAllowedValueKeys::contains(element_allowed_values_map, v)) {
-                        throw "FIELD-VALUE-ERROR", sprintf("field %y does not accept value %y; allowed "
-                            "values for elements: %y", getName(), v, (map $1.value, element_allowed_values));
+                    bool paired = pair_list || pair_scalar;
+                    auto orig_elem = pair_list ? orig[$#] : (pair_scalar ? orig : v);
+                    *string elem_fmt = (paired && etype)
+                        ? DataProviderAllowedValueKeys::resolveNumberFormat(etype, orig_elem, v)
+                        : NOTHING;
+                    auto check_elem = paired
+                        ? DataProviderAllowedValueKeys::getCheckValue(orig_elem, v, elem_fmt)
+                        : v;
+                    if (!DataProviderAllowedValueKeys::contains(element_allowed_values_map, check_elem)) {
+                        throw "FIELD-VALUE-ERROR", sprintf("field %y does not accept value %s; allowed "
+                            "values for elements: %s", getName(),
+                            AbstractDataProviderType::formatConstraintValue(
+                                (paired && check_elem != v) ? orig_elem : v),
+                            AbstractDataProviderType::formatConstraintValue(map $1.value, element_allowed_values));
                     }
                 }
             } else if (element_allowed_values && !element_allowed_values_creatable) {
                 list<auto> choices = map $1.value, element_allowed_values;
                 foreach auto v in (value) {
                     if (!inlist(v, choices)) {
-                        throw "FIELD-VALUE-ERROR", sprintf("field %y does not accept value %y; allowed "
-                            "values for elements: %y", getName(), v, (map $1.value, element_allowed_values));
+                        throw "FIELD-VALUE-ERROR", sprintf("field %y does not accept value %s; allowed "
+                            "values for elements: %s", getName(),
+                            AbstractDataProviderType::formatConstraintValue(v),
+                            AbstractDataProviderType::formatConstraintValue(choices));
                     }
                 }
             }
@@ -891,7 +969,7 @@ public class AbstractDataField inherits Qore::Serializable {
             "type": getType().getInfo(),
             # a field in a type graph description has no unique key, so the description is always the same
             "unique_key": tgraph ? "" : get_object_unique_hash(self),
-            "attr": attr,
+            "attr": attr.hasKey(Priv::OptionalMember) ? Priv::get_described_attributes(attr) : attr,
         };
     }
 
@@ -920,7 +998,7 @@ public class AbstractDataField inherits Qore::Serializable {
             "element_allowed_values_creatable": element_allowed_values_creatable ?? False,
             # a field in a type graph description has no unique key, so the description is always the same
             "unique_key": tgraph ? "" : get_object_unique_hash(self),
-            "attr": attr,
+            "attr": attr.hasKey(Priv::OptionalMember) ? Priv::get_described_attributes(attr) : attr,
         };
     }
 
@@ -1122,6 +1200,27 @@ public class AbstractDataField inherits Qore::Serializable {
         desc =~ s/\*\*([^*]+)\*\*/$1/g;
         desc =~ s/(^|[[:space:]])_([^_]+)_(?=[[:space:][:punct:]]|$)/$1$2/g;
 
+        # Most field descriptions contain no quotes. Only scan character by character when a
+        # quoted span could hide punctuation, after backquotes have been converted above.
+        string masked = desc =~ /['"]/ ? AbstractDataField::maskQuotedSpans(desc) : desc;
+
+        # end after the first sentence or newline, if any
+        int end = AbstractDataField::findSentenceEnd(masked);
+        if (end >= 0) {
+            splice desc, end;
+        }
+        trim desc;
+
+        if (maxlen > 0 && char_width(desc) > maxlen) {
+            desc = AbstractDataField::truncateShortDescription(desc,
+                maxlen);
+        }
+
+        return desc;
+    }
+
+    #! Masks quoted spans for sentence detection while preserving character offsets
+    private static string maskQuotedSpans(string desc) {
         # Mask complete quoted spans without changing character offsets. Replacing their contents with
         # numbered markers can alter ordinary words (a quoted "k" also occurs in "tokens"), and quoted
         # digits can overwrite the markers themselves. Keep the original text for the final slice.
@@ -1147,21 +1246,7 @@ public class AbstractDataField inherits Qore::Serializable {
             offset = close + 1;
             i = close;
         }
-        masked += desc.substr(offset);
-
-        # end after the first sentence or newline, if any
-        int end = AbstractDataField::findSentenceEnd(masked);
-        if (end >= 0) {
-            splice desc, end;
-        }
-        trim desc;
-
-        if (maxlen > 0 && char_width(desc) > maxlen) {
-            desc = AbstractDataField::truncateShortDescription(desc,
-                maxlen);
-        }
-
-        return desc;
+        return masked + desc.substr(offset);
     }
 
     #! Truncates plain presentation text on a safe display boundary
@@ -1395,6 +1480,10 @@ public class AbstractDataField inherits Qore::Serializable {
         # detected below, as case transitions carry no information in an all upper-case word
         if (name =~ /\p{Lu}/) {
             name = AbstractDataField::foldUpperCaseWords(name, extra_acronyms, function_words, locale);
+        } else if (name.val() && name !~ /[. ]/) {
+            # Without upper-case letters or separators there is exactly one word. Still apply the
+            # caller's acronym overrides, canonical spelling and locale rules.
+            return AbstractDataField::renderWord(name, True, True, extra_acronyms, style, function_words, locale);
         }
         list<string> words = AbstractDataField::splitWords(name);
         list<string> rv = ();
@@ -1686,6 +1775,26 @@ public class AbstractDataField inherits Qore::Serializable {
 
 # Private namespace
 namespace Priv {
+#! The attribute that the description of a type gives a mandatory field that can be missing in a value
+/** See @ref DataProvider::DataFieldInfo::attr "DataFieldInfo::attr"
+*/
+const string OptionalMember = "qore_optional_member";
+
+#! Returns the attributes of a field without the one that only the description of a type gives
+/** @return the attributes, or @ref nothing if there are no others
+*/
+*hash<auto> sub get_described_attributes(hash<auto> attr) {
+    hash<auto> rv = attr - OptionalMember;
+    return rv ? rv : NOTHING;
+}
+
+#! Returns the attributes that the description of a type gives a mandatory field that can be missing in a value
+hash<auto> sub get_optional_member_attributes(*hash<auto> attr) {
+    hash<auto> rv = attr ?? {};
+    rv{OptionalMember} = True;
+    return rv;
+}
+
 # allowed values are kept as a set of hash keys, which cannot contain a NUL character
 class DataProviderAllowedValueKeys {
     # refuses a choice that is a string with a NUL character, which cannot be a key of the set
@@ -1698,12 +1807,159 @@ class DataProviderAllowedValueKeys {
         }
     }
 
+    #! Converts a choice value without introducing binary-double noise when widening float to number
+    static auto acceptChoiceValue(AbstractDataProviderType type, auto value) {
+        auto rv = type.acceptsValue(value);
+        if (value.typeCode() == NT_FLOAT && !value.nanp() && !value.infp() && rv.typeCode() == NT_NUMBER) {
+            return type.acceptsValue(number(value.toStringRoundTrip()));
+        }
+        return rv;
+    }
+
+    private {
+        const PosInf = number("@inf@");
+        const NegInf = number("-@inf@");
+        const NotANumber = number("@nan@");
+    }
+
+    # Resolves number.format from a direct type or the matched alternative of a (possibly nested) union
+    # when a string input was converted to an integer
+    static *string resolveNumberFormat(AbstractDataProviderType type, auto orig, auto value, int depth = 0) {
+        *string fmt = type.getOptionValue("number.format");
+        if (fmt.val()) {
+            return fmt;
+        }
+        if (depth >= 32
+                || Qore::type(orig) == Type::Object || orig.typeCode() != NT_STRING
+                || Qore::type(value) == Type::Object || value.typeCode() != NT_INT
+                || !(type instanceof QoreUnionDataType)) {
+            return NOTHING;
+        }
+        foreach AbstractDataProviderType alt in (cast<QoreUnionDataType>(type).getUnionTypes()) {
+            try {
+                auto rv = alt.acceptsValue(orig);
+                if (Qore::type(rv) != Type::Object && rv.typeCode() == NT_INT && rv === value) {
+                    return resolveNumberFormat(alt, orig, value, depth + 1);
+                }
+            } catch (hash<ExceptionInfo> ex) {
+                if ((Priv::check_budget && Priv::check_budget.isUsedUp())
+                        || AbstractDataProviderType::isAlternativeCheckFailure(ex.err)) {
+                    rethrow;
+                }
+                continue;
+            }
+        }
+        return NOTHING;
+    }
+
+    # Single canonical check for float->number widening and outside-int64 inputs (plain/formatted strings,
+    # floats, numbers, NaN, and +/-Inf) across all enum, allowed-value, and numeric-bound constraints
+    static auto getCheckValue(auto orig, auto value, *string number_format) {
+        int otc = Qore::type(orig) == Type::Object ? NT_OBJECT : orig.typeCode();
+        int vtc = Qore::type(value) == Type::Object ? NT_OBJECT : value.typeCode();
+        if (otc == NT_FLOAT && vtc == NT_NUMBER) {
+            return orig;
+        }
+        if (vtc == NT_INT) {
+            # NaN, INF, and signed int64 overflow map to non-finite numbers preserving sign so every
+            # constraint (enum, allowed_values, minimum/maximum/exclusive_*, multiple_of) rejects them
+            if (otc == NT_FLOAT) {
+                if (orig.nanp()) {
+                    return NotANumber;
+                }
+                if (orig.infp()) {
+                    return orig < 0 ? NegInf : PosInf;
+                }
+                # Exact IEEE-754 double bounds: -2^63 (-9223372036854775808.0) is exact and INSIDE int64;
+                # +2^63 (9223372036854775808.0) is exact and strictly above MAXINT (2^63 - 1).
+                if (orig < -9223372036854775808.0) {
+                    return NegInf;
+                }
+                if (orig >= 9223372036854775808.0) {
+                    return PosInf;
+                }
+            } else if (otc == NT_NUMBER) {
+                if (orig.nanp()) {
+                    return NotANumber;
+                }
+                if (orig.infp()) {
+                    return orig < 0n ? NegInf : PosInf;
+                }
+                if (orig < -9223372036854775808n) {
+                    return NegInf;
+                }
+                if (orig > 9223372036854775807n) {
+                    return PosInf;
+                }
+            } else if (otc == NT_STRING) {
+                if (number_format.val()) {
+                    try {
+                        number n = parse_number(orig, number_format);
+                        if (n.nanp()) {
+                            return NotANumber;
+                        }
+                        if (n.infp()) {
+                            return n < 0n ? NegInf : PosInf;
+                        }
+                        if (n < -9223372036854775808n) {
+                            return NegInf;
+                        }
+                        if (n > 9223372036854775807n) {
+                            return PosInf;
+                        }
+                    } catch () {
+                        return orig =~ /^\s*-/ ? NegInf : PosInf;
+                    }
+                } else {
+                    string trimmed = trim(orig);
+                    if (trimmed.val()) {
+                        if (trimmed =~ /^[+-]?0*[1-9][0-9]{19,}\z/) {
+                            return trimmed[0] == "-" ? NegInf : PosInf;
+                        }
+                        if (trimmed =~ /^[+-]?(?:[0-9]+(?:\.[0-9]*)?|\.[0-9]+)(?:[eE][+-]?[0-9]+)?\z/) {
+                            try {
+                                number n = number(trimmed);
+                                if (n.nanp()) {
+                                    return NotANumber;
+                                }
+                                if (n.infp()) {
+                                    return n < 0n ? NegInf : PosInf;
+                                }
+                                if (n < -9223372036854775808n) {
+                                    return NegInf;
+                                }
+                                if (n > 9223372036854775807n) {
+                                    return PosInf;
+                                }
+                            } catch () {
+                                return trimmed[0] == "-" ? NegInf : PosInf;
+                            }
+                        }
+                    }
+                }
+            }
+        }
+        return value;
+    }
+
+    # builds a lookup set keyed by canonical scalar keys
+    static hash<string, bool> buildMap(list<hash<AllowedValueInfo>> choices) {
+        hash<string, bool> rv = {};
+        foreach hash<AllowedValueInfo> choice in (choices) {
+            if (exists (*string k = AbstractDataProviderType::getEnumValueKey(choice.value))) {
+                rv{k} = True;
+            }
+        }
+        return rv;
+    }
+
     # returns True if the value is in the set; a string with a NUL character is in none
     static bool contains(*hash<string, bool> set, auto value) {
         if (value.typeCode() == NT_STRING && value.contains(chr(0))) {
             return False;
         }
-        return set{value} ?? False;
+        *string k = AbstractDataProviderType::getEnumValueKey(value);
+        return exists k ? (set{k} ?? False) : False;
     }
 }
 }

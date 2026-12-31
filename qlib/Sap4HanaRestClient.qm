@@ -40,7 +40,7 @@
 %requires(reexport) ConnectionProvider >= 3.1
 
 module Sap4HanaRestClient {
-    version = "1.4";
+    version = "1.5";
     desc = "user module for calling SAP4Hana REST services";
     author = "David Nichols <david@qore.org>";
     url = "https://qore.org";
@@ -87,6 +87,10 @@ printf("%Y\n", ans.body);
     @endcode
 
     @section sap4hanarestclientrelnotes Release Notes
+
+    @subsection sap4hanarestclientv1_5 Sap4HanaRestClient v1.5
+    - fixed a \c RUNTIME-TYPE-ERROR exception when the \c headers option has a value that is not a string and an API key
+      is used
 
     @subsection sap4hanarestclientv1_4 Sap4HanaRestClient v1.4
     - correct the scheme name and HTTPS mapping of @ref Sap4HanaRestClient::Sap4HanaRestConnection
@@ -135,7 +139,8 @@ public class Sap4HanaRestClientBase {
 
     #! returns options for the Sap4HanaRestClient constructors
     static hash<auto> getOptions(hash<auto> opts) {
-        hash<auto> hdr;
+        # the caller's headers can have values of other types, so the hash must not take the type of its first value
+        hash<auto!> hdr;
         if (!opts.client_id || !opts.client_secret) {
             hdr = {
                 "ApiKey": opts.apikey,

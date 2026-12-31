@@ -768,7 +768,7 @@ public class PerplexityChatCompletionResponseType inherits HashDataType {
                 "display_name": "Usage",
                 "short_desc": "Usage statistics for the completion request",
                 "desc": "Usage statistics for the completion request",
-                "type": PerplexityUsageDataType,
+                "type": PerplexityUsageDataType.getOrNothingType(),
             },
             "citations": {
                 "display_name": "Citations",

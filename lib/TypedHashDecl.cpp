@@ -30,6 +30,7 @@
 */
 
 #include <qore/Qore.h>
+#include <optional>
 #include "qore/intern/QoreStatementTemps.h"
 
 #include "qore/intern/typed_hash_decl_private.h"
@@ -386,6 +387,12 @@ HashDeclMemberInfo* HashDeclMemberInfo::instantiate(const QoreTypeInfo* receiver
     return rv.release();
 }
 
+bool HashDeclMemberInfo::isParsePending() const {
+    // the members of builtin hashdecls are never initialized, and have resolved types and values
+    return !init && (parseTypeInfo
+        || (exp.hasNode() && dynamic_cast<const ParseNode*>(exp.getInternalNode())));
+}
+
 namespace {
 //! Sets the receiver for the evaluation of the default value of a hashdecl member
 /** The default value of a member of an instantiation of a generic hashdecl is evaluated with the type of the
@@ -466,6 +473,42 @@ int typed_hash_decl_private::resolveParseParent() {
     return err;
 }
 
+bool typed_hash_decl_private::hasUnresolvedMembers(const TypedHashDecl* hd) {
+    for (; hd; hd = get(*hd)->parentHashDecl) {
+        const typed_hash_decl_private* p = get(*hd);
+        if (p->parse_parent
+                || std::any_of(p->members.member_list.begin(), p->members.member_list.end(),
+                    [](const auto& i) { return i.second && i.second->isParsePending(); })) {
+            return true;
+        }
+    }
+    return false;
+}
+
+int typed_hash_decl_private::parseCheckShadowedMembers() const {
+    int err = 0;
+    if (parentHashDecl) {
+        for (auto& i : members.member_list) {
+            if (get(*parentHashDecl)->findMember(i.first)) {
+                parse_error(*loc, "hashdecl member '%s' in '%s' shadows member in parent hashdecl '%s'",
+                    i.first, name.c_str(), parentHashDecl->getName());
+                err = -1;
+            }
+        }
+    }
+    return err;
+}
+
+int typed_hash_decl_private::parseInitLoaded() {
+    if (!parse_init_done) {
+        return parseInit();
+    }
+    if (!parse_init_failed && parseCheckShadowedMembers()) {
+        parse_init_failed = true;
+    }
+    return parse_init_failed ? -1 : 0;
+}
+
 int typed_hash_decl_private::parseInit() {
     if (parse_init_done || sys) {
         return 0;
@@ -497,32 +540,26 @@ int typed_hash_decl_private::parseInit() {
         }
         if (parentHashDecl) {
             const_cast<typed_hash_decl_private*>(get(*parentHashDecl))->parseInit();
-
-            // Check for circular inheritance
-            const typed_hash_decl_private* current = get(*parentHashDecl);
-            while (current) {
-                if (current == this || current->orig == orig) {
-                    parse_error(*loc, "circular hashdecl inheritance detected in hashdecl '%s'", name.c_str());
-                    releaseParentHashDecl();
-                    err = -1;
-                    break;
-                }
-                current = current->parentHashDecl ? get(*current->parentHashDecl) : nullptr;
-            }
         }
     }
 
-    // Check that child members don't shadow parent members
+    // Check for circular inheritance, also if the loader of an AOT binary set the parent: a parent declared in the
+    // source that is compiled can inherit the hashdecl; the lookups in the parents below end only without a cycle
     if (parentHashDecl) {
-        for (auto& i : members.member_list) {
-            if (get(*parentHashDecl)->findMember(i.first)) {
-                parse_error(*loc, "hashdecl member '%s' in '%s' shadows member in parent hashdecl '%s'",
-                    i.first, name.c_str(), parentHashDecl->getName());
-                if (!err) {
-                    err = -1;
-                }
+        const typed_hash_decl_private* current = get(*parentHashDecl);
+        while (current) {
+            if (current == this || current->orig == orig) {
+                parse_error(*loc, "circular hashdecl inheritance detected in hashdecl '%s'", name.c_str());
+                releaseParentHashDecl();
+                err = -1;
+                break;
             }
+            current = current->parentHashDecl ? get(*current->parentHashDecl) : nullptr;
         }
+    }
+
+    if (parseCheckShadowedMembers() && !err) {
+        err = -1;
     }
 
     {
@@ -544,7 +581,7 @@ int typed_hash_decl_private::parseInit() {
         }
     }
     // kept for the loader of an AOT binary, which asks for it also when the hashdecl was initialized earlier in the
-    // load (by a parameterized form made from it; see parseInitFailed())
+    // load (by a parameterized form made from it; see parseInitLoaded())
     parse_init_failed = err != 0;
     return err;
 }
@@ -676,11 +713,143 @@ const TypedHashDecl* typed_hash_decl_private::getParameterizedHashDecl(
     }
 }
 
+void typed_hash_decl_private::instantiateMembers(const typed_hash_decl_private& base) {
+    const QoreTypeInfo* receiver_type_info = thd->getTypeInfo();
+    setParentHashDecl(instantiate_parent_hashdecl(base.parentHashDecl, receiver_type_info));
+    for (auto& mi : base.members.member_list) {
+        HashDeclMemberInfo* member = mi.second ? mi.second->instantiate(receiver_type_info) : nullptr;
+        members.addNoCheck(strdup(mi.first), member);
+    }
+}
+
+bool typed_hash_decl_private::checkTypeLimits() {
+    if (std::any_of(type_args.begin(), type_args.end(), QoreTypeInfo::isBeyondLimit)
+            || (parentHashDecl && QoreTypeInfo::isBeyondLimit(parentHashDecl->getTypeInfo()))
+            || std::any_of(members.member_list.begin(), members.member_list.end(),
+                [](const auto& mi) { return mi.second && QoreTypeInfo::isBeyondLimit(mi.second->getTypeInfo()); })) {
+        typeInfo->setBeyondLimit();
+        orNothingTypeInfo->setBeyondLimit();
+    } else {
+        qore_check_type_limits(typeInfo);
+        qore_check_type_limits(orNothingTypeInfo);
+    }
+    return !QoreTypeInfo::isBeyondLimit(typeInfo) && !QoreTypeInfo::isBeyondLimit(orNothingTypeInfo);
+}
+
+bool typed_hash_decl_private::isInParentCycle() const {
+    // the second pointer follows the first one at half its speed, so that they meet in any cycle
+    const typed_hash_decl_private* p = this;
+    const typed_hash_decl_private* behind = this;
+    bool step = false;
+    do {
+        p = p->parentHashDecl ? get(*p->parentHashDecl) : nullptr;
+        if (!p) {
+            return false;
+        }
+        if (step) {
+            behind = get(*behind->parentHashDecl);
+        }
+        step = !step;
+    } while (p != behind);
+    // a hashdecl whose parents lead into a cycle is not in it itself
+    do {
+        if (p == this) {
+            return true;
+        }
+        p = get(*p->parentHashDecl);
+    } while (p != behind);
+    return false;
+}
+
+const TypedHashDecl* typed_hash_decl_private::releaseCyclicParents() noexcept {
+    const TypedHashDecl* rv = nullptr;
+    // the parent is a hashdecl of the load or a form of one, which its namespace or the cache keeps
+    auto release = [&rv] (typed_hash_decl_private& p) {
+        if (p.isInParentCycle()) {
+            p.releaseParentHashDecl();
+            p.hier_code_init.store(-1, std::memory_order_relaxed);
+            if (!rv) {
+                rv = p.thd;
+            }
+        }
+    };
+    release(*this);
+    std::lock_guard<std::mutex> lock(cacheLock());
+    for (auto& c : parameterized_hashdecl_cache) {
+        release(*get(*c.second));
+    }
+    return rv;
+}
+
+bool typed_hash_decl_private::completeParameterizedHashDecls(
+        std::vector<const typed_hash_decl_private*>& completed) {
+    assert(load_state == LoadState::Completing);
+    assert(!copied);
+    // a form made from now on has its members, so the forms to complete are read once
+    size_t i = completed.size();
+    {
+        std::lock_guard<std::mutex> lock(cacheLock());
+        completed.reserve(completed.size() + parameterized_hashdecl_cache.size());
+        for (auto& c : parameterized_hashdecl_cache) {
+            const typed_hash_decl_private* p = get(*c.second);
+            if (p->incomplete) {
+                p->ref();
+                completed.push_back(p);
+            }
+        }
+    }
+    // the types of the members are made as for a new form
+    QoreTypeLimitRefusalHelper refusal(false);
+    MakingHashDeclHelper making(true);
+    try {
+        for (size_t e = completed.size(); i < e; ++i) {
+            typed_hash_decl_private* p = const_cast<typed_hash_decl_private*>(completed[i]);
+            // nothing has read the members of the form: it has no value, and only its type is named
+            assert(!p->parentHashDecl && !p->members.size());
+            assert(p->typeInfo->hasNoConversionCache() && p->orNothingTypeInfo->hasNoConversionCache());
+            p->instantiateMembers(*this);
+            // it keeps what it names, as a new form does; what it keeps already is not added again
+            type_vec_t types;
+            types.reserve(p->members.size());
+            for (auto& mi : p->members.member_list) {
+                if (mi.second) {
+                    types.push_back(mi.second->getTypeInfo());
+                }
+            }
+            qore_type_owner_keep_names(&p->type_owner, types, &type_owner);
+            p->code_init.store(-1, std::memory_order_relaxed);
+            p->hier_code_init.store(-1, std::memory_order_relaxed);
+            p->incomplete = false;
+        }
+    } catch (const HashDeclStackException&) {
+        return false;
+    }
+    return true;
+}
+
+void typed_hash_decl_private::refuseParameterizedHashDecls() noexcept {
+    std::lock_guard<std::mutex> lock(cacheLock());
+    for (auto& c : parameterized_hashdecl_cache) {
+        typed_hash_decl_private* p = get(*c.second);
+        p->typeInfo->setBeyondLimit();
+        p->orNothingTypeInfo->setBeyondLimit();
+        try {
+            p->typeInfo->setRefused();
+            p->orNothingTypeInfo->setRefused();
+        } catch (const std::bad_alloc&) {
+            // there is no memory for the mark: the form stays beyond a limit, with the members that it has, which a type
+            // that is named by a text is not made of
+        }
+        p->incomplete = false;
+    }
+}
+
 const TypedHashDecl* typed_hash_decl_private::makeParameterizedHashDecl(
         const std::vector<const QoreTypeInfo*>& args) const {
     // the declaration and the types of its members are made as a whole
     QoreTypeLimitRefusalHelper refusal(false);
-    {
+    // the loader of an AOT binary initializes the hashdecl when it has its members and all forms have theirs
+    if (load_state == LoadState::Done) {
         // declarations that are made while the members are resolved are not made for this one
         MakingHashDeclHelper making(false);
         const_cast<typed_hash_decl_private*>(this)->parseInit();
@@ -735,13 +904,13 @@ const TypedHashDecl* typed_hash_decl_private::makeParameterizedHashDecl(
     }
 
     priv->thd = new TypedHashDecl(priv);
-    const QoreTypeInfo* receiver_type_info = priv->thd->getTypeInfo();
     try {
-        MakingHashDeclHelper making(true);
-        priv->setParentHashDecl(instantiate_parent_hashdecl(parentHashDecl, receiver_type_info));
-        for (auto& mi : members.member_list) {
-            HashDeclMemberInfo* member = mi.second ? mi.second->instantiate(receiver_type_info) : nullptr;
-            priv->members.addNoCheck(strdup(mi.first), member);
+        if (load_state == LoadState::Pending) {
+            // completed by the loader (see completeParameterizedHashDecls())
+            priv->incomplete = true;
+        } else {
+            MakingHashDeclHelper making(true);
+            priv->instantiateMembers(*this);
         }
     } catch (...) {
         // the unpublished declaration is released
@@ -749,17 +918,7 @@ const TypedHashDecl* typed_hash_decl_private::makeParameterizedHashDecl(
         throw;
     }
     // the types of the declaration are marked before it is published
-    const TypedHashDecl* inst_parent = priv->parentHashDecl;
-    if (std::any_of(args.begin(), args.end(), QoreTypeInfo::isBeyondLimit)
-            || (inst_parent && QoreTypeInfo::isBeyondLimit(inst_parent->getTypeInfo()))
-            || std::any_of(priv->members.member_list.begin(), priv->members.member_list.end(),
-                [](const auto& mi) { return mi.second && QoreTypeInfo::isBeyondLimit(mi.second->getTypeInfo()); })) {
-        priv->typeInfo->setBeyondLimit();
-        priv->orNothingTypeInfo->setBeyondLimit();
-    } else {
-        qore_check_type_limits(priv->typeInfo);
-        qore_check_type_limits(priv->orNothingTypeInfo);
-    }
+    priv->checkTypeLimits();
     // the declaration would have the same type for all type arguments that are refused
     if (std::any_of(args.begin(), args.end(), QoreTypeInfo::isRefused)) {
         priv->typeInfo->setRefused();
@@ -1478,11 +1637,23 @@ QoreHashNode* typed_hash_decl_private::newHash(const QoreParseListNode* args, bo
     return newHash(init, runtime_check, xsink, policy);
 }
 
+//! calls \a f with a copy of \a init, the initializer of a typed hash that weak references designate
+template <typename F>
+static QORE_INTERN_NOINLINE __attribute__((cold)) QoreHashNode* with_designated_init(const QoreHashNode* init,
+        ExceptionSink* xsink, F&& f) {
+    QoreWeakReadSnapshot<QoreHashNode, qore_hash_private> copy(init, xsink);
+    return f(*copy);
+}
+
 QoreHashNode* typed_hash_decl_private::newHash(const QoreHashNode* init, bool runtime_check, ExceptionSink* xsink,
         QoreHashNode* rv) const {
-    // the initializer is read more than once, and conversions and default values can run code meanwhile (qore#9670)
-    QoreWeakReadSnapshot<QoreHashNode, qore_hash_private> init_copy(init, xsink);
-    init = *init_copy;
+    // the initializer is read more than once, and conversions and default values can run code meanwhile; the copy is
+    // made in a function of its own, as this function recurses with the nesting of the value (qore#9670)
+    if (init && qore_hash_private::get(*init)->isDesignated()) [[unlikely]] {
+        return with_designated_init(init, xsink, [&](const QoreHashNode* init_copy) {
+            return newHash(init_copy, runtime_check, xsink, rv);
+        });
+    }
     if (runtime_check) {
         ConstHashIterator i(init);
         while (i.next()) {
@@ -1544,11 +1715,15 @@ QoreHashNode* typed_hash_decl_private::newHashWithOverridesImpl(const QoreHashNo
     ReferenceHolder<QoreHashNode> h(qore_hash_private::newHashDecl(thd), xsink);
     if constexpr (Lexical) {
         QoreDeclaringProgramHelper src_pgm_helper;
-        if (needsInitEntry() && enterSourcePrograms(src_pgm_helper, init, overrides, xsink)) {
-            xsink->appendLastDescription(" (while initializing hashdecl '%s')", name.c_str());
-            return nullptr;
+        bool entered = false;
+        if (parentHashDecl && needsInitEntry()) {
+            if (enterSourcePrograms(src_pgm_helper, init, overrides, xsink)) {
+                xsink->appendLastDescription(" (while initializing hashdecl '%s')", name.c_str());
+                return nullptr;
+            }
+            entered = true;
         }
-        if (initHashIntern(*h, init, overrides, xsink, policy)) {
+        if (initHashIntern(*h, init, overrides, xsink, policy, entered)) {
             if (*xsink) {
                 xsink->appendLastDescription(" (while initializing hashdecl '%s')", name.c_str());
             }
@@ -1635,9 +1810,13 @@ int typed_hash_decl_private::getDirectMemberOffset(const char* key) const {
 }
 
 QoreHashNode* typed_hash_decl_private::newHashFromType(const QoreHashNode* init, ExceptionSink* xsink) const {
-    // the initializer is read more than once, and conversions and default values can run code meanwhile (qore#9670)
-    QoreWeakReadSnapshot<QoreHashNode, qore_hash_private> init_copy(init, xsink);
-    init = *init_copy;
+    // the initializer is read more than once, and conversions and default values can run code meanwhile; the copy is
+    // made in a function of its own, as this function recurses with the nesting of the value (qore#9670)
+    if (init && qore_hash_private::get(*init)->isDesignated()) [[unlikely]] {
+        return with_designated_init(init, xsink, [&](const QoreHashNode* init_copy) {
+            return newHashFromType(init_copy, xsink);
+        });
+    }
     QoreDeclaringProgramHelper src_pgm_helper;
     if (enterSourceProgramsForApi(src_pgm_helper, init, nullptr, xsink)) {
         if (xsink && *xsink) {
@@ -1650,9 +1829,13 @@ QoreHashNode* typed_hash_decl_private::newHashFromType(const QoreHashNode* init,
 
 QoreHashNode* typed_hash_decl_private::newHashFromType(const QoreHashNode* init, ExceptionSink* xsink,
         LexicalSemanticPolicy policy) const {
-    // the initializer is read more than once, and conversions and default values can run code meanwhile (qore#9670)
-    QoreWeakReadSnapshot<QoreHashNode, qore_hash_private> init_copy(init, xsink);
-    init = *init_copy;
+    // the initializer is read more than once, and conversions and default values can run code meanwhile; the copy is
+    // made in a function of its own, as this function recurses with the nesting of the value (qore#9670)
+    if (init && qore_hash_private::get(*init)->isDesignated()) [[unlikely]] {
+        return with_designated_init(init, xsink, [&](const QoreHashNode* init_copy) {
+            return newHashFromType(init_copy, xsink, policy);
+        });
+    }
     // Like the canonical API entry, keep every declaring Program before evaluating any default initializer.
     QoreDeclaringProgramHelper src_pgm_helper;
     if (enterSourceProgramsForApi(src_pgm_helper, init, nullptr, xsink)) {
@@ -1666,9 +1849,13 @@ QoreHashNode* typed_hash_decl_private::newHashFromType(const QoreHashNode* init,
 
 QoreHashNode* typed_hash_decl_private::newHash(const QoreHashNode* init, bool runtime_check, ExceptionSink* xsink,
         LexicalSemanticPolicy policy) const {
-    // the initializer is read more than once, and conversions and default values can run code meanwhile (qore#9670)
-    QoreWeakReadSnapshot<QoreHashNode, qore_hash_private> init_copy(init, xsink);
-    init = *init_copy;
+    // the initializer is read more than once, and conversions and default values can run code meanwhile; the copy is
+    // made in a function of its own, as this function recurses with the nesting of the value (qore#9670)
+    if (init && qore_hash_private::get(*init)->isDesignated()) [[unlikely]] {
+        return with_designated_init(init, xsink, [&](const QoreHashNode* init_copy) {
+            return newHash(init_copy, runtime_check, xsink, policy);
+        });
+    }
     ConstHashIterator i(init);
     size_t count = 0;
     while (runtime_check && i.next()) {
@@ -1685,13 +1872,17 @@ QoreHashNode* typed_hash_decl_private::newHash(const QoreHashNode* init, bool ru
     }
     ReferenceHolder<QoreHashNode> h(qore_hash_private::newHashDecl(thd), xsink);
     QoreDeclaringProgramHelper src_pgm_helper;
-    if (needsInitEntry() && enterSourcePrograms(src_pgm_helper, init, nullptr, xsink)) {
-        if (xsink && *xsink) {
-            xsink->appendLastDescription(" (while initializing hashdecl '%s')", name.c_str());
+    bool entered = false;
+    if (parentHashDecl && needsInitEntry()) {
+        if (enterSourcePrograms(src_pgm_helper, init, nullptr, xsink)) {
+            if (xsink && *xsink) {
+                xsink->appendLastDescription(" (while initializing hashdecl '%s')", name.c_str());
+            }
+            return nullptr;
         }
-        return nullptr;
+        entered = true;
     }
-    int rc = initHashIntern(*h, init, nullptr, xsink, policy);
+    int rc = initHashIntern(*h, init, nullptr, xsink, policy, entered);
     if (rc && xsink && *xsink) {
         xsink->appendLastDescription(" (while initializing hashdecl '%s')", name.c_str());
     }
@@ -1718,17 +1909,23 @@ int typed_hash_decl_private::enterSourcePrograms(QoreDeclaringProgramHelper& h, 
 
 int typed_hash_decl_private::initHashChecked(QoreHashNode* h, const QoreHashNode* init,
         const QoreHashNode* overrides, bool in_place, bool values_prechecked, ExceptionSink* xsink) const {
-    // keeps the Programs that declared the hashdecl and its parents while the member initializers are evaluated
+    // When there is a parent hashdecl, keep all declaring Programs up front so a deleted child Program fails
+    // before any parent initializer runs (qore#9404). When there is no parent, runInSourceProgram() enters this
+    // hashdecl's declaring Program once, avoiding a duplicate QoreDeclaringProgramHelper::enter() + member scan.
     QoreDeclaringProgramHelper src_pgm_helper;
-    if (needsInitEntry() && enterSourcePrograms(src_pgm_helper, in_place ? h : init, overrides, xsink)) {
-        if (xsink && *xsink) {
-            xsink->appendLastDescription(" (while initializing hashdecl '%s')", name.c_str());
+    bool entered = false;
+    if (parentHashDecl && needsInitEntry()) {
+        if (enterSourcePrograms(src_pgm_helper, in_place ? h : init, overrides, xsink)) {
+            if (xsink && *xsink) {
+                xsink->appendLastDescription(" (while initializing hashdecl '%s')", name.c_str());
+            }
+            return -1;
         }
-        return -1;
+        entered = true;
     }
     return in_place
-        ? initHashInPlaceDirect(h, xsink, values_prechecked)
-        : initHashDirect(h, init, overrides, xsink);
+        ? initHashInPlaceDirect(h, xsink, values_prechecked, entered)
+        : initHashDirect(h, init, overrides, xsink, entered);
 }
 
 int typed_hash_decl_private::initHashDirect(QoreHashNode* h, const QoreHashNode* init, ExceptionSink* xsink) const {
@@ -1742,8 +1939,8 @@ int typed_hash_decl_private::initHashDirect(QoreHashNode* h, const QoreHashNode*
 }
 
 int typed_hash_decl_private::initHashDirect(QoreHashNode* h, const QoreHashNode* init,
-        const QoreHashNode* overrides, ExceptionSink* xsink) const {
-    int rc = initHashIntern(h, init, overrides, xsink);
+        const QoreHashNode* overrides, ExceptionSink* xsink, bool source_programs_entered) const {
+    int rc = initHashIntern(h, init, overrides, xsink, source_programs_entered);
     if (rc && xsink && *xsink) {
         xsink->appendLastDescription(" (while initializing hashdecl '%s')", name.c_str());
     }
@@ -1751,8 +1948,8 @@ int typed_hash_decl_private::initHashDirect(QoreHashNode* h, const QoreHashNode*
 }
 
 int typed_hash_decl_private::initHashInPlaceDirect(QoreHashNode* h, ExceptionSink* xsink,
-        bool values_prechecked) const {
-    int rc = initHashInternInPlace(h, xsink, values_prechecked);
+        bool values_prechecked, bool source_programs_entered) const {
+    int rc = initHashInternInPlace(h, xsink, values_prechecked, source_programs_entered);
     if (rc && xsink && *xsink) {
         xsink->appendLastDescription(" (while initializing hashdecl '%s')", name.c_str());
     }
@@ -1764,20 +1961,43 @@ int typed_hash_decl_private::enterSourceProgramForInitSlow(QoreDeclaringProgramH
     assert(src_pgm);
     // a member whose initializer is code and that the hashes given do not set is initialized with that code
     bool needed = false;
-    size_t member_count = 0;
-    for (auto& i : members.member_list) {
-        if (++member_count % 100 == 0 && qore_check_cancel(xsink, "typed hash initialization")) {
-            return -1;
-        }
-        if (!i.second || !i.second->initIsCode()) {
-            continue;
-        }
-        if ((overrides && qore_hash_private::get(*overrides)->existsKey(i.first))
-                || (init && qore_hash_private::get(*init)->existsKey(i.first))) {
-            continue;
-        }
+    if (!init && !overrides) {
         needed = true;
-        break;
+    } else {
+        if (!code_init_members_ready.load(std::memory_order_acquire)) {
+            ensureCodeInitMembers();
+        }
+        if (code_init_members_ready.load(std::memory_order_acquire)) {
+            // Safe without lock: members are frozen after parse (addMemberIntern() invalidates only during parse/init)
+            size_t member_count = 0;
+            for (const char* key : code_init_members) {
+                if (++member_count % 100 == 0 && qore_check_cancel(xsink, "typed hash initialization")) {
+                    return -1;
+                }
+                if ((overrides && qore_hash_private::get(*overrides)->existsKey(key))
+                        || (init && qore_hash_private::get(*init)->existsKey(key))) {
+                    continue;
+                }
+                needed = true;
+                break;
+            }
+        } else {
+            size_t member_count = 0;
+            for (auto& i : members.member_list) {
+                if (++member_count % 100 == 0 && qore_check_cancel(xsink, "typed hash initialization")) {
+                    return -1;
+                }
+                if (!i.second || !i.second->initIsCode()) {
+                    continue;
+                }
+                if ((overrides && qore_hash_private::get(*overrides)->existsKey(i.first))
+                        || (init && qore_hash_private::get(*init)->existsKey(i.first))) {
+                    continue;
+                }
+                needed = true;
+                break;
+            }
+        }
     }
     if (!needed) {
         return 0;
@@ -1801,22 +2021,24 @@ int typed_hash_decl_private::enterSourceProgramForInitSlow(QoreDeclaringProgramH
 }
 
 int typed_hash_decl_private::initHashIntern(QoreHashNode* h, const QoreHashNode* init, ExceptionSink* xsink) const {
-    return initHashIntern(h, init, nullptr, xsink);
+    return initHashIntern(h, init, nullptr, xsink, false);
 }
 
 int typed_hash_decl_private::initHashIntern(QoreHashNode* h, const QoreHashNode* init,
-        const QoreHashNode* overrides, ExceptionSink* xsink) const {
-    return initHashInternImpl<false>(h, init, overrides, xsink, {});
+        const QoreHashNode* overrides, ExceptionSink* xsink, bool source_programs_entered) const {
+    return initHashInternImpl<false>(h, init, overrides, xsink, {}, source_programs_entered);
 }
 
 int typed_hash_decl_private::initHashIntern(QoreHashNode* h, const QoreHashNode* init,
-        const QoreHashNode* overrides, ExceptionSink* xsink, LexicalSemanticPolicy policy) const {
-    return initHashInternImpl<true>(h, init, overrides, xsink, policy);
+        const QoreHashNode* overrides, ExceptionSink* xsink, LexicalSemanticPolicy policy,
+        bool source_programs_entered) const {
+    return initHashInternImpl<true>(h, init, overrides, xsink, policy, source_programs_entered);
 }
 
 template <bool Lexical>
 QORE_INTERN_ALWAYS_INLINE int typed_hash_decl_private::initHashInternImpl(QoreHashNode* h, const QoreHashNode* init,
-        const QoreHashNode* overrides, ExceptionSink* xsink, LexicalSemanticPolicy policy) const {
+        const QoreHashNode* overrides, ExceptionSink* xsink, LexicalSemanticPolicy policy,
+        bool source_programs_entered) const {
     // also counts the hash for the limits of the sandbox (see q_check_stack())
     if (xsink && q_check_stack(xsink)) {
         return -1;
@@ -1826,9 +2048,9 @@ QORE_INTERN_ALWAYS_INLINE int typed_hash_decl_private::initHashInternImpl(QoreHa
     if (parentHashDecl) {
         int rc;
         if constexpr (Lexical) {
-            rc = get(*parentHashDecl)->initHashIntern(h, init, overrides, xsink, policy);
+            rc = get(*parentHashDecl)->initHashIntern(h, init, overrides, xsink, policy, source_programs_entered);
         } else {
-            rc = get(*parentHashDecl)->initHashIntern(h, init, overrides, xsink);
+            rc = get(*parentHashDecl)->initHashIntern(h, init, overrides, xsink, source_programs_entered);
         }
         if (rc) {
             return -1;
@@ -1840,11 +2062,11 @@ QORE_INTERN_ALWAYS_INLINE int typed_hash_decl_private::initHashInternImpl(QoreHa
     // its own call above enters from the code that creates the hash
     if (src_pgm && hasCodeInit() && !inSourceProgram()) [[unlikely]] {
         // only if an initializer that is code is evaluated: a member that the hashes given set is not initialized
-        if (codeInitNeeded([init, overrides] (const char* key) {
+        if ((!init && !overrides) || codeInitNeeded([init, overrides] (const char* key) {
                     return (overrides && qore_hash_private::get(*overrides)->existsKey(key))
                         || (init && qore_hash_private::get(*init)->existsKey(key));
                 })) {
-            return runInSourceProgram(xsink, [&] () {
+            return runInSourceProgram(xsink, source_programs_entered, [&] () {
                 return initMembersImpl<Lexical>(h, init, overrides, xsink, policy);
             });
         }
@@ -1859,6 +2081,18 @@ bool typed_hash_decl_private::inSourceProgram() const {
 
 template <typename HasMember>
 QORE_INTERN_ALWAYS_INLINE bool typed_hash_decl_private::codeInitNeeded(HasMember has_member) const {
+    if (!code_init_members_ready.load(std::memory_order_acquire)) {
+        ensureCodeInitMembers();
+    }
+    if (code_init_members_ready.load(std::memory_order_acquire)) {
+        // Safe without lock: members are frozen after parse (addMemberIntern() invalidates only during parse/init)
+        for (const char* key : code_init_members) {
+            if (!has_member(key)) {
+                return true;
+            }
+        }
+        return false;
+    }
     for (auto& i : members.member_list) {
         if (i.second && i.second->initIsCode() && !has_member(i.first)) {
             return true;
@@ -1868,24 +2102,30 @@ QORE_INTERN_ALWAYS_INLINE bool typed_hash_decl_private::codeInitNeeded(HasMember
 }
 
 template <typename Init>
-QORE_INTERN_NOINLINE int typed_hash_decl_private::runInSourceProgram(ExceptionSink* xsink, Init init) const {
+QORE_INTERN_NOINLINE int typed_hash_decl_private::runInSourceProgram(ExceptionSink* xsink,
+        bool source_program_entered, Init init) const {
     // tested before the Program is entered: entering it can wait (qore#9670)
     if (qore_conversion_code_refused()) [[unlikely]] {
         return qore_refuse_conversion_code(xsink);
     }
     // the hash is created with no sink when Qore fills it itself (see initHashIntern()): an exception is then reported
     // as unhandled when the local sink is destroyed, after the Program has been left
-    ExceptionSink local_xsink;
-    ExceptionSink* sink = xsink ? xsink : &local_xsink;
+    std::optional<ExceptionSink> local_xsink;
+    ExceptionSink* sink = xsink ? xsink : &local_xsink.emplace();
+    auto describe_local = [&]() {
+        if (!xsink && *local_xsink) {
+            local_xsink->appendLastDescription(" (while initializing hashdecl '%s')", name.c_str());
+        }
+    };
     // the Program is kept while the initializers run, and entered as a call of its code
     QoreDeclaringProgramHelper src_pgm_helper;
-    if (enterSourceProgram(src_pgm_helper, sink)) {
-        sink->appendLastDescription(" (while initializing hashdecl '%s')", name.c_str());
+    if (!source_program_entered && enterSourceProgram(src_pgm_helper, sink)) {
+        describe_local();
         return -1;
     }
     QoreMemberInitProgramHolder entry;
-    if (qore_enter_program_for_member_init(entry, src_pgm, sink)) {
-        sink->appendLastDescription(" (while initializing hashdecl '%s')", name.c_str());
+    if (qore_enter_program_for_member_init_checked(entry, src_pgm, sink)) {
+        describe_local();
         return -1;
     }
     return init();
@@ -1966,12 +2206,12 @@ QORE_INTERN_ALWAYS_INLINE int typed_hash_decl_private::initMembersImpl(QoreHashN
             // local sink, and an exception that it raises is reported as unhandled when the local sink is destroyed.
             // The local sink is created only here, so that the initialization of a hashdecl without initializers
             // (such as CallStackInfo while a stack limit exception is raised) runs no stack check of its own.
-            ExceptionSink local_xsink;
-            ExceptionSink* sink = xsink ? xsink : &local_xsink;
+            std::optional<ExceptionSink> local_xsink;
+            ExceptionSink* sink = xsink ? xsink : &local_xsink.emplace();
             // describes an exception that has no caller sink to be described in (see initHash())
             auto describe_local = [&]() {
-                if (!xsink && local_xsink) {
-                    local_xsink.appendLastDescription(" (while initializing hashdecl '%s')", name.c_str());
+                if (!xsink && *local_xsink) {
+                    local_xsink->appendLastDescription(" (while initializing hashdecl '%s')", name.c_str());
                 }
             };
             // the initializer is evaluated as a statement of its own: a value that it reads or creates is not a
@@ -2018,7 +2258,7 @@ QORE_INTERN_ALWAYS_INLINE int typed_hash_decl_private::initMembersImpl(QoreHashN
 }
 
 int typed_hash_decl_private::initHashInternInPlace(QoreHashNode* h, ExceptionSink* xsink,
-        bool values_prechecked) const {
+        bool values_prechecked, bool source_programs_entered) const {
     // also counts the hash for the limits of the sandbox (see q_check_stack())
     if (xsink && q_check_stack(xsink)) {
         return -1;
@@ -2026,7 +2266,7 @@ int typed_hash_decl_private::initHashInternInPlace(QoreHashNode* h, ExceptionSin
 
     if (parentHashDecl
             && get(*parentHashDecl)->initHashInternInPlace(
-                h, xsink, values_prechecked)) {
+                h, xsink, values_prechecked, source_programs_entered)) {
         return -1;
     }
 
@@ -2034,8 +2274,9 @@ int typed_hash_decl_private::initHashInternInPlace(QoreHashNode* h, ExceptionSin
     // initialized from another (see initHashInternImpl())
     if (src_pgm && hasCodeInit() && !inSourceProgram()) [[unlikely]] {
         const qore_hash_private* hp = qore_hash_private::get(*h);
-        if (codeInitNeeded([hp] (const char* key) { return hp->existsKey(key); })) {
-            return runInSourceProgram(xsink, [&] () { return initMembersInPlace(h, xsink, values_prechecked); });
+        if (hp->empty() || codeInitNeeded([hp] (const char* key) { return hp->existsKey(key); })) {
+            return runInSourceProgram(xsink, source_programs_entered,
+                [&] () { return initMembersInPlace(h, xsink, values_prechecked); });
         }
     }
     return initMembersInPlace(h, xsink, values_prechecked);

@@ -41,7 +41,7 @@
 hash<ML::OnnxSessionConfig> session = <ML::OnnxSessionConfig>{
     # Empty providers means explicit CPU-only execution; no GPU auto-detection.
     "providers": (),
-    "intra_op_num_threads": 4,
+    "intra_op_threads": 4,
     "enable_profiling": True,
 };
 
@@ -103,6 +103,8 @@ printf("queued=%d completed=%d\n",
       deployment error.
 
     @code{.py}
+%requires ml
+
 hash<ML::OnnxSessionConfig> gpu_only = <ML::OnnxSessionConfig>{
     "providers": (<ML::OnnxProviderConfig>{
         "name": "CUDA",
@@ -173,10 +175,11 @@ hash<auto> inspection = reg.inspectOnnxVersion("customer-score", vid);
 hash<QoreOnnxTools::OnnxValidationResult> validation =
     reg.validateOnnxVersion("customer-score", vid);
 hash<QoreOnnxTools::OnnxBenchmarkResult> benchmark =
-    reg.benchmarkOnnxVersion("customer-score", vid, NOTHING, {
-        "runs": 100,
-        "warmup_runs": 5,
-    });
+    reg.benchmarkOnnxVersion("customer-score", vid, NOTHING,
+        <QoreOnnxTools::OnnxBenchmarkOptions>{
+            "runs": 100,
+            "warmup_runs": 5,
+        });
 printf("inputs=%y valid=%y average=%fms\n",
     inspection.inputs, validation.valid, benchmark.average_ms);
     @endcode
@@ -226,6 +229,8 @@ printf("rows=%d columns=%y\n", scored.rowCount(), scored.columnNames());
     instead of relying on a single merged feature matrix.
 
     @code{.py}
+%requires DataProviderML
+
 DataProviderML::QoreRegistryModelProcessor classifier({
     "registry_path": "/var/models",
     "model_name": "text-classifier",
@@ -257,27 +262,33 @@ DataProviderML::QoreRegistryModelProcessor classifier({
     artifact with the wrong provider policy.
 
     @code{.py}
+%requires QoreModelRegistry
+%requires QoreOnnxTools
+%requires ml
+
 hash<QoreModelRegistry::ModelArtifactInfo> opt =
-    reg.registerOptimizedOnnxArtifact("customer-score", vid, "cpu.ort", {
-        "ort_format": True,
-        "session_config": <ML::OnnxSessionConfig>{"providers": ()},
-    });
+    reg.registerOptimizedOnnxArtifact("customer-score", vid, "cpu.ort",
+        <QoreOnnxTools::OnnxOptimizationOptions>{
+            "ort_format": True,
+            "session_config": <ML::OnnxSessionConfig>{"providers": ()},
+        });
 
 hash<QoreModelRegistry::ModelArtifactInfo> int8 =
-    reg.registerQuantizedOnnxArtifact("customer-score", vid, "int8.onnx", {
-        "method": "dynamic",
-        "weight_type": "QInt8",
-        "compare": True,
-        "benchmark": True,
-        "runs": 100,
-    });
+    reg.registerQuantizedOnnxArtifact("customer-score", vid, "int8.onnx",
+        <QoreOnnxTools::OnnxQuantizationOptions>{
+            "method": "dynamic",
+            "weight_type": "QInt8",
+            "validate": True,
+        });
 
 hash<QoreOnnxTools::OnnxCompareResult> cmp =
     reg.compareOnnxVersionArtifacts(
-        "customer-score", vid, opt.name, int8.name, {
+        "customer-score", vid, opt.name, int8.name,
+        <QoreOnnxTools::OnnxCompareOptions>{
             "abs_tolerance": 0.01,
             "rel_tolerance": 0.01,
             "benchmark": True,
+            "runs": 100,
         });
 printf("match=%y speedup=%y\n", cmp.outputs_match, cmp.speedup);
     @endcode

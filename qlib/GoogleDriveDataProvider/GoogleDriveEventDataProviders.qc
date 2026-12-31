@@ -38,6 +38,11 @@ public namespace GoogleDriveDataProvider {
     survives a restart along with it -- keeping it only in memory would make every restart re-classify the
     whole backlog as new.
 
+    That moment is the time of the service just before the first request, if the answer gives it.  It is only known to
+    the second, so it is set back by the time that the request took and the full second of the \c Date header: a file
+    that was created and changed again just around the start of the watch can be reported, but none after the start is
+    left out.
+
     @par Delivery
     The replacement page token is made durable only once every change it supersedes has been delivered.
     Storing it first would skip the whole batch if delivery then failed, so delivery is at-least-once.
@@ -136,6 +141,46 @@ public class GoogleDriveWatchDataProviderBase inherits GoogleDriveDataProviderBa
         };
     }
 
+    private *string getUpdateConnectionUnsupportedReasonImpl() {
+        return UCUR_POSITION;
+    }
+
+    #! Identifies the Google Drive account via the user's permissionId and optional shared drive ID
+    private *string getWatchAccountIdentityImpl() {
+        hash<auto> body = doRestCommand("GET", "drive/v3/about?fields=user(permissionId)").body;
+        *string perm_id = body.user.permissionId;
+        if (!perm_id.val()) {
+            throw "GOOGLE-DRIVE-ERROR", "Google Drive about endpoint did not return user.permissionId";
+        }
+        return sprintf("gdrive:%s:%s", perm_id, watch_drive_id ?? "");
+    }
+
+    #! Resets the in-memory Drive change page token and baseline timestamp
+    private resetWatchPositionImpl() {
+        remove page_token;
+        remove since;
+    }
+
+    #! Returns the established baseline timestamp, if any
+    private *date getWatchPositionTimeImpl() {
+        return since;
+    }
+
+    #! Returns True if the error is a candidate refused-position status (HTTP 400, 404, or 410)
+    /** Google Drive does not document a dedicated error code for an expired or invalid change page token.
+        On 400/404/410 we probe @ref getStartPageToken(): if obtaining a fresh start token succeeds, the login
+        and drive are healthy and the old position was the problem; if the probe fails, the stored position is
+        left untouched.  Auth (401/403), rate-limit (429), 5xx, and network errors always keep the position.
+    */
+    private static bool isCandidatePositionRefusal(hash<ExceptionInfo> ex) {
+        *hash<auto> arg = GoogleDriveDataProviderBase::getErrorArg(ex.arg);
+        if (!arg) {
+            return False;
+        }
+        *int status = arg.status_code ?? arg."response-code";
+        return status == 400 || status == 404 || status == 410;
+    }
+
     #! Restores the page token and the instant the cursor was established
     private restoreCheckpoint(hash<auto> checkpoint) {
         if (checkpoint.version.typeCode() != NT_INT || checkpoint.version != 1
@@ -149,13 +194,16 @@ public class GoogleDriveWatchDataProviderBase inherits GoogleDriveDataProviderBa
     }
 
     #! Durably advances the page token
-    private commitCheckpoint(string next_page_token) {
+    /** @param next_page_token the page token to store
+        @param established the instant the cursor is established, when it is stored for the first time
+    */
+    private commitCheckpoint(string next_page_token, *date established) {
         if (!next_page_token.val()) {
             throw "WATCH-CHECKPOINT-ERROR", "cannot persist an empty Google Drive change page token";
         }
         # the instant the cursor was established never moves; it is what separates a file created since the
         # watch started from one that merely changed
-        date established = since ?? now_us();
+        established = since ?? established ?? getServiceTime();
         persistCheckpoint({
             "version": 1,
             "page_token": next_page_token,
@@ -171,7 +219,14 @@ public class GoogleDriveWatchDataProviderBase inherits GoogleDriveDataProviderBa
             if (!page_token.val()) {
                 # seed the cursor without reporting anything: an existing drive would otherwise produce a flood
                 # of events the first time the watch runs
-                commitCheckpoint(getStartPageToken());
+                # from before the request, as the token can cover a file that is made while it runs; the answer gives
+                # the time of the service, which the times of the files are compared with
+                date look = now_us();
+                # the look keeps the client that makes the request, whose answer gives the time
+                getServiceClockOffset();
+                string token = getStartPageToken();
+                commitCheckpoint(token, look + getServiceClockOffset());
+                noteWatchPositionSucceeded();
                 return;
             }
 
@@ -211,7 +266,31 @@ public class GoogleDriveWatchDataProviderBase inherits GoogleDriveDataProviderBa
             if (next_token.val()) {
                 commitCheckpoint(next_token);
             }
+            noteWatchPositionSucceeded();
         } catch (hash<ExceptionInfo> ex) {
+            if (page_token.val() && !isRefusedWatchResetPending()
+                    && GoogleDriveWatchDataProviderBase::isCandidatePositionRefusal(ex)) {
+                # Probe a fresh start page token first: only reset if the login/drive itself works
+                *string fresh_token;
+                # from before the request, as in the first look
+                date look = now_us();
+                try {
+                    fresh_token = getStartPageToken();
+                } catch (hash<ExceptionInfo> probe_ex) {
+                    # Login/drive is not healthy; keep the stored position and report the error below
+                }
+                if (fresh_token.val()
+                        && handleRefusedWatchPosition("Google Drive page token expired or invalid")) {
+                    try {
+                        commitCheckpoint(fresh_token, look + getServiceClockOffset());
+                        return;
+                    } catch (hash<ExceptionInfo> seed_ex) {
+                        LoggerWrapper::error("Error persisting %s watch checkpoint after page token reset: %s",
+                            getEventName(), log_get_masked_exception_summary(seed_ex));
+                        return;
+                    }
+                }
+            }
             # NOTE: "LoggerWrapper::error()", not a bare "error()"; AbstractDataProvider declares
             # "error(string err, string fmt, ...)", which throws rather than logging and wins overload
             # resolution, so a bare call would raise an exception from the handler that reports the error

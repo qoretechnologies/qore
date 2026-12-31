@@ -25,6 +25,38 @@
 #! Contains all public definitions in the DataProvider module
 public namespace DataProvider {
 
+#! Feature constant indicating that watch providers support account-marked checkpoints and restart notifications
+/** Hosts can test for this constant rather than checking the module version.
+
+    @since %DataProvider 3.76
+*/
+public const bool DP_HAS_WATCH_ACCOUNT_CHECKPOINT = True;
+
+#! Reason why a watch data provider restarted from a fresh position
+/** @since %DataProvider 3.76
+*/
+public enum WatchRestartReason : string {
+    #! The connection's account changed relative to the stored checkpoint
+    WRR_ACCOUNT = "account",
+
+    #! The service refused the stored position as expired or no longer valid
+    WRR_REFUSED = "refused",
+}
+
+#! Details passed to @ref AbstractWatchDataProviderBase::setWatchRestartedHandler()
+/** @since %DataProvider 3.76
+*/
+public hashdecl WatchRestartInfo {
+    #! Why the watch restarted from a fresh position: one of @ref WatchRestartReason
+    string reason;
+
+    #! Timestamp of the previous stored position, if known
+    *date previous_position_time;
+
+    #! Timestamp from which the watch is reporting again
+    date restart_time;
+}
+
 #! The capability with which a watch data provider stores its checkpoint in one step of its own watch cycle
 /** The base class passes a new object of this class only to the provider's own step that may advance its cursor:
     @ref DataProvider::AbstractWatchDataProviderBase::pollOnce() "pollOnce(WatchCheckpointCommit)"
@@ -162,6 +194,12 @@ public class AbstractWatchDataProviderBase inherits DataProvider::DelayedObserva
         */
         *WatchCheckpointCommit current_commit;
 
+        #! The REST client of the current look, which knows the time of the service; see @ref getServiceClockOffset()
+        /** internal: it is taken when the look first asks for the time and released when the look ends, as the client
+            of the provider can be replaced while it polls
+        */
+        *object service_client;
+
         #! True if the valid commit object is for one item, which commits once
         bool commit_per_item = False;
 
@@ -170,6 +208,27 @@ public class AbstractWatchDataProviderBase inherits DataProvider::DelayedObserva
 
         #! True if the subclass commits per item (AbstractOrderedWatchDataProvider), not per poll
         bool item_commits = False;
+
+        #! SHA-256 digest read from a restored checkpoint, if any (never logged)
+        *string restored_account_digest;
+
+        #! Timestamp of the last stored position, if known
+        *date restored_position_time;
+
+        #! Copy of a restored checkpoint waiting to be upgraded with an account digest
+        *hash<auto> restored_checkpoint;
+
+        #! SHA-256 digest of the current connection's account identity (never logged)
+        *string current_account_digest;
+
+        #! True once the account identity has been verified before the first poll
+        bool account_verified = False;
+
+        #! True after resetting a refused position until a poll succeeds with the fresh position
+        bool refused_reset_pending = False;
+
+        #! Optional callback notified when the watch restarts from a fresh position
+        *code<nothing(hash<WatchRestartInfo>)> restarted_handler;
     }
 
     private {
@@ -327,6 +386,72 @@ constructor(RestClientIo::RestClientIo rest, *hash<auto> options)
             || (stored_start_date.typeCode() == NT_DATE && start_date >= stored_start_date);
     }
 
+    #! Returns how far the clock of the service is from the local one
+    /** The local clock can be ahead.  A position in the feed that is taken from it is then later than the time of the
+        service, and what happens there in between would never be reported.
+
+        The number comes from the REST client of the provider (see
+        @ref DataProvider::AbstractDataProvider::getRestClientForGenericCall()
+        "AbstractDataProvider::getRestClientForGenericCall()"), which takes it from the answers of the service, so
+        call this method after a request.
+
+        A look uses the client that the provider has when this method is first called in it: a client that replaces it
+        while the look runs has no answer yet.  A provider whose look asks for the time only after its request calls
+        this method before the request, too.  A provider that keeps the client of the look itself has it in a member
+        named \c active_poll_rest while the look runs (see
+        @ref DataProvider::AbstractDataProvider::ActivePollRestMemberName "ActivePollRestMemberName"): this client is
+        always asked first.
+
+        @return a relative date/time value to add to a local time, negative if the local clock is ahead; 0 if the
+        provider has no REST client, or if no answer has given the time of the service yet
+
+        @see getServiceTime()
+
+        @since DataProvider 3.77
+    */
+    private date getServiceClockOffset() {
+        if (self instanceof AbstractDataProvider) {
+            # the client that the requests of the look use, also if the time was asked for before the look took it
+            service_client = getActivePollClient()
+                ?? service_client
+                ?? cast<AbstractDataProvider>(self).getRestClientForGenericCall();
+        }
+        *object client = service_client;
+        return client && client.hasCallableMethod("getServiceClockOffset")
+            ? client.getServiceClockOffset()
+            : 0s;
+    }
+
+    #! Returns the client that the provider keeps for the current look, if any
+    private:internal *object getActivePollClient() {
+        if (!SandboxManager::isObjectOwnedByCaller(self)) {
+            return;
+        }
+        try {
+            *AbstractClassMember m = Class::getClass(self).getMember(AbstractDataProvider::ActivePollRestMemberName);
+            if (m) {
+                auto val = m.getValue(self);
+                # a member that is used for something else does not take the place of the client
+                return val.typeCode() == NT_OBJECT && val.hasCallableMethod("getServiceClockOffset") ? val : NOTHING;
+            }
+        } catch (hash<ExceptionInfo> ex) {
+            if (AbstractDataProviderType::isCheckEnded(ex.err)) {
+                rethrow;
+            }
+            # as for the member "rest": without reflection there is no such client
+        }
+        return NOTHING;
+    }
+
+    #! Returns the current time of the service, as far as it is known, otherwise the local time
+    /** @see getServiceClockOffset()
+
+        @since DataProvider 3.77
+    */
+    private date getServiceTime() {
+        return now_us() + getServiceClockOffset();
+    }
+
     #! Returns the polling interval in seconds
     int getPollIntervalSeconds() {
         return poll_interval_secs;
@@ -372,8 +497,46 @@ constructor(RestClientIo::RestClientIo rest, *hash<auto> options)
         }
         if (checkpoint) {
             restoreCheckpoint(checkpoint);
+            if (checkpoint.account_digest.typeCode() == NT_STRING && checkpoint.account_digest.val()) {
+                restored_account_digest = checkpoint.account_digest;
+            } else {
+                remove restored_account_digest;
+            }
+            if (checkpoint.position_time.typeCode() == NT_DATE && checkpoint.position_time.absolute()) {
+                restored_position_time = checkpoint.position_time;
+            } else {
+                remove restored_position_time;
+            }
+            restored_checkpoint = checkpoint;
+        } else {
+            remove restored_account_digest;
+            remove restored_position_time;
+            remove restored_checkpoint;
         }
         checkpoint_saver = saver;
+    }
+
+    #! Sets the handler called when the watch restarts from a fresh position
+    /** Invoked once per restart (outside of the provider's locks) when either:
+        - the connection's account changed relative to the stored checkpoint (@ref WRR_ACCOUNT), or
+        - the service refused the stored position as expired or no longer valid (@ref WRR_REFUSED).
+
+        An exception thrown by \a handler is logged via @ref logPollError() and changes nothing.
+
+        @param handler callback receiving @ref WatchRestartInfo
+
+        @throw SANDBOX-OBJECT-ACCESS-ERROR the caller is sandboxed and its sandbox did not create the provider
+        @throw WATCH-HANDLER-ERROR polling has already started
+
+        @since %DataProvider 3.76
+    */
+    setWatchRestartedHandler(code<nothing(hash<WatchRestartInfo>)> handler) {
+        SandboxManager::checkObjectOwnedByCaller(self, "change the watch restart handler of");
+        AutoLock al(sleep_m);
+        if (started) {
+            throw "WATCH-HANDLER-ERROR", "the watch restart handler cannot be configured after polling has started";
+        }
+        restarted_handler = handler;
     }
 
     #! Called when all observers have been added to the object
@@ -499,13 +662,18 @@ constructor(RestClientIo::RestClientIo rest, *hash<auto> options)
     private pollLoop() {
         while (!stop_flag) {
             try {
+                verifyWatchAccount();
                 # the commit object of the poll: valid while pollOnce() runs, unless the subclass commits per item
                 # (AbstractOrderedWatchDataProvider); passed only to the provider's own step (qore#7032)
                 WatchCheckpointCommit commit(self);
                 if (!item_commits) {
                     AbstractWatchDataProviderBase::openCommit(commit, False);
                 }
-                on_exit AbstractWatchDataProviderBase::closeCommit(NOTHING);
+                on_exit {
+                    # the client can be replaced before the next look; the old one must not be kept until then
+                    remove service_client;
+                    AbstractWatchDataProviderBase::closeCommit(NOTHING);
+                }
                 pollOnce(commit);
             } catch (hash<ExceptionInfo> ex) {
                 # the request of the polling loop's scope made when polling is stopped is handled by pollThread(); it
@@ -646,9 +814,159 @@ constructor(RestClientIo::RestClientIo rest, *hash<auto> options)
         thread is active.
     */
     private persistCheckpoint(hash<auto> checkpoint) {
+        if (current_account_digest.val()) {
+            date now_ts = now_us();
+            checkpoint = {} + checkpoint + {
+                "account_digest": current_account_digest,
+                "position_time": now_ts,
+            };
+            restored_position_time = now_ts;
+        }
         if (checkpoint_saver) {
             # a checkpoint is stored completely, even if polling is stopped while it is being stored
             defer_thread_cancel(checkpoint_saver, checkpoint);
+        }
+    }
+
+    #! Returns a canonical identifier for the account this watch is polling, or @ref nothing if not account-marked
+    /** Overridden by watch providers whose stored position belongs to a specific remote account.
+        The returned value is hashed immediately with SHA-256 and neither the raw value nor its digest is ever
+        stored in plaintext or logged.
+
+        If querying the service fails transiently (network error, 5xx, 429, etc.), this method must throw so
+        the polling loop retries on the next cycle without dropping the stored position or reporting events.
+        If the service refuses the account query permanently (for example, a Dropbox app lacking the
+        \c account_info.read scope), the watch likewise keeps its stored position and does not poll until the
+        connection permissions are fixed.
+
+        @since %DataProvider 3.76
+    */
+    private *string getWatchAccountIdentityImpl() {
+        return NOTHING;
+    }
+
+    #! Resets the provider's in-memory cursor/position state so the next poll begins afresh as at a first start
+    /** Overridden by watch providers that override @ref getWatchAccountIdentityImpl() or recover from
+        service-refused positions.
+
+        @since %DataProvider 3.76
+    */
+    private resetWatchPositionImpl() {
+        # default no-op
+    }
+
+    #! Returns the timestamp of the current stored position if known by the subclass, or @ref nothing
+    private *date getWatchPositionTimeImpl() {
+        return NOTHING;
+    }
+
+    #! Returns the previous stored position timestamp (captured before a subclass overwrites it via persistCheckpoint)
+    private *date getRestoredWatchPositionTime() {
+        return restored_position_time ?? getWatchPositionTimeImpl();
+    }
+
+    #! Verifies the connection account identity once before the first poll
+    private:internal verifyWatchAccount() {
+        if (account_verified) {
+            return;
+        }
+        *string raw_id = getWatchAccountIdentityImpl();
+        if (!raw_id.val()) {
+            account_verified = True;
+            remove restored_checkpoint;
+            return;
+        }
+        # Hash immediately; neither raw_id nor digest is ever logged
+        string digest = raw_id.toSHA256();
+        current_account_digest = digest;
+        account_verified = True;
+        *hash<auto> cp = remove restored_checkpoint;
+        if (cp) {
+            if (!restored_account_digest.val()) {
+                # Existing checkpoint without account_digest: resume without loss and persist the digest
+                persistCheckpoint(cp);
+            } else if (restored_account_digest != digest) {
+                *date prev_time = restored_position_time ?? getWatchPositionTimeImpl();
+                date restart_time = now_us();
+                resetWatchPositionImpl();
+                remove restored_position_time;
+                logWatchRestart(LoggerLevel::INFO, sprintf("watch provider %y restarted from a fresh position: "
+                    "connection account changed", self.className()));
+                callRestartedHandler(<WatchRestartInfo>{
+                    "reason": WRR_ACCOUNT,
+                    "previous_position_time": prev_time,
+                    "restart_time": restart_time,
+                });
+            }
+        }
+    }
+
+    #! Handles a service-refused position, resetting once and guarding against consecutive-refusal loops
+    /** @param detail a short, non-sensitive description of why the service refused the position
+
+        @return @ref True if the position was reset and the caller should begin afresh; @ref False if a reset was
+        already attempted without an intervening successful poll (the caller must treat this as an ordinary error)
+
+        @since %DataProvider 3.76
+    */
+    private bool handleRefusedWatchPosition(string detail) {
+        if (refused_reset_pending) {
+            return False;
+        }
+        refused_reset_pending = True;
+        *date prev_time = restored_position_time ?? getWatchPositionTimeImpl();
+        date restart_time = now_us();
+        resetWatchPositionImpl();
+        remove restored_position_time;
+        logWatchRestart(LoggerLevel::WARN, sprintf("watch provider %y restarted from a fresh position: stored "
+            "position was refused by the service (%s)", self.className(), detail));
+        callRestartedHandler(<WatchRestartInfo>{
+            "reason": WRR_REFUSED,
+            "previous_position_time": prev_time,
+            "restart_time": restart_time,
+        });
+        return True;
+    }
+
+    #! Notifies the restart handler for a position reset already performed by the subclass (e.g. IMAP UIDVALIDITY)
+    private notifyWatchPositionReset(string reason, string detail, *date prev_time) {
+        date restart_time = now_us();
+        logWatchRestart(reason == WRR_ACCOUNT ? LoggerLevel::INFO : LoggerLevel::WARN,
+            sprintf("watch provider %y restarted from a fresh position: %s", self.className(), detail));
+        callRestartedHandler(<WatchRestartInfo>{
+            "reason": reason,
+            "previous_position_time": prev_time,
+            "restart_time": restart_time,
+        });
+    }
+
+    #! Returns True if a refused-position reset is awaiting its first successful poll
+    private bool isRefusedWatchResetPending() {
+        return refused_reset_pending;
+    }
+
+    #! Clears the consecutive-refusal guard once a poll succeeds with the current position
+    private noteWatchPositionSucceeded() {
+        refused_reset_pending = False;
+    }
+
+    #! Logs a watch restart at the given logger level (never logs tokens, credentials, or digests)
+    private:internal logWatchRestart(int level, string msg) {
+        if (self instanceof Logger::LoggerWrapper) {
+            cast<Logger::LoggerWrapper>(self).log(level, "%s", msg);
+        }
+    }
+
+    #! Invokes the restart handler, if any, outside of provider locks; handler errors are logged and ignored
+    private:internal callRestartedHandler(hash<WatchRestartInfo> info) {
+        *code<nothing(hash<WatchRestartInfo>)> handler = restarted_handler;
+        if (!handler) {
+            return;
+        }
+        try {
+            handler(info);
+        } catch (hash<ExceptionInfo> ex) {
+            logPollError(ex);
         }
     }
 
@@ -786,6 +1104,13 @@ constructor(RestClientIo::RestClientIo rest, *hash<auto> options)
     */
     copy() {
         remove checkpoint_saver;
+        remove restarted_handler;
+        remove restored_account_digest;
+        remove restored_position_time;
+        remove restored_checkpoint;
+        remove current_account_digest;
+        account_verified = False;
+        refused_reset_pending = False;
         wg = new WaitGroup();
         sleep_m = new Mutex();
         sleep_cond = new Condition();
@@ -793,6 +1118,7 @@ constructor(RestClientIo::RestClientIo rest, *hash<auto> options)
         started = False;
         remove poll_tid;
         remove current_commit;
+        remove service_client;
         commit_per_item = False;
         commit_done = False;
     }

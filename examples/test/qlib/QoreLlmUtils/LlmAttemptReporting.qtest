@@ -1,0 +1,832 @@
+#!/usr/bin/env qore
+# -*- mode: qore; indent-tabs-mode: nil -*-
+# Copyright (C) 2026 Qore Technologies, s.r.o.
+
+%modern
+%no-child-restrictions
+
+%prepend-module-path "${SCRIPT_DIR}/../../../../qlib"
+%requires QUnit
+%requires QoreLlmUtils
+
+%exec-class LlmAttemptReportingTest
+
+#! Scripted provider exercising retries, pre-connect failures, cancellations, and mid-stream breaks
+class ScriptedAttemptProvider inherits AbstractLlmProvider {
+    public {
+        Queue script();
+        *Counter concurrent_barrier;
+        *Counter concurrent_go;
+        # the options of the last chat() and chatStream() call
+        *hash<LlmRequestOptions> last_opts;
+    }
+
+    constructor(hash<LlmBackendConfig> cfg) : AbstractLlmProvider(cfg) {
+    }
+
+    string getMode() {
+        return "scripted-attempt-test";
+    }
+
+    hash<LlmCompletionResult> complete(string system_prompt, string user_prompt,
+            *hash<auto> output_schema, *hash<LlmRequestOptions> opts) {
+        hash<auto> retry_info;
+        return withRetry(hash<LlmCompletionResult> sub () {
+            hash<auto> step = script.get(5s);
+            if (step.type == "throw") {
+                throw step.err, step.desc, step.arg;
+            }
+            return <LlmCompletionResult>{
+                "content": step.content ?? "ok",
+                "usage": step.usage ?? {},
+                "stop_reason": "stop",
+            };
+        }, opts, \retry_info);
+    }
+
+    hash<ChatResponse> chat(list<hash<ChatMessage>> messages, *list<hash<ToolDefinition>> tools,
+            *hash<LlmRequestOptions> opts) {
+        last_opts = opts;
+        if (concurrent_barrier) {
+            concurrent_barrier.dec();
+            concurrent_go.waitForZero(5s);
+        }
+        hash<auto> retry_info;
+        return withRetry(hash<ChatResponse> sub () {
+            hash<auto> step = script.get(5s);
+            if (step.type == "throw") {
+                throw step.err, step.desc, step.arg;
+            }
+            return <ChatResponse>{
+                "content": exists step.content ? step.content : "chat-ok",
+                "tool_calls": step.tool_calls,
+                "usage": step.usage ?? {},
+                "stop_reason": step.stop_reason ?? "end_turn",
+                "model": config_h.model,
+            };
+        }, opts, \retry_info);
+    }
+
+    chatStream(list<hash<ChatMessage>> messages, code<nothing(hash<ChatStreamEvent>)> callback,
+            *list<hash<ToolDefinition>> tools, *hash<LlmRequestOptions> opts) {
+        last_opts = opts;
+        hash<auto> step = script.get(5s);
+        if (step.type == "mid_stream_break") {
+            callback(<ChatStreamEvent>{"delta": "hel", "done": False});
+            throw step.err, step.desc, step.arg;
+        }
+        if (step.type == "throw") {
+            throw step.err, step.desc, step.arg;
+        }
+        callback(<ChatStreamEvent>{"delta": "hi", "done": False});
+        callback(<ChatStreamEvent>{
+            "delta": "",
+            "done": True,
+            "raw": {"usage": step.usage},
+        });
+    }
+}
+
+#! Factory returning a caller-provided ScriptedAttemptProvider instance via provider_options.instance
+class ScriptedAttemptProviderFactory inherits AbstractLlmProviderFactory {
+    string getMode() {
+        return "scripted-attempt-test";
+    }
+
+    string getDisplayName() {
+        return "Scripted Attempt Test Provider";
+    }
+
+    hash<LlmProviderInfo> getInfo() {
+        return <LlmProviderInfo>{
+            "mode": "scripted-attempt-test",
+            "display_name": "Scripted Attempt Test Provider",
+        };
+    }
+
+    AbstractLlmProvider create(hash<LlmBackendConfig> config) {
+        return config.provider_options.instance;
+    }
+}
+
+#! Backend that overrides the public chat methods: it notes each call and can give it to another backend
+class OverridingBackend inherits LlmBackend {
+    public {
+        list<string> calls = ();
+        *LlmBackend target;
+    }
+
+    constructor(hash<LlmBackendConfig> cfg, *LlmBackend target) : LlmBackend(cfg) {
+        self.target = target;
+    }
+
+    hash<ChatResponse> chat(list<hash<ChatMessage>> messages, *list<hash<ToolDefinition>> tools,
+            *hash<LlmRequestOptions> opts) {
+        push calls, "chat";
+        hash<ChatResponse> rv = target
+            ? target.chat(messages, tools, opts)
+            : LlmBackend::chat(messages, tools, opts);
+        rv.model = "overridden";
+        return rv;
+    }
+
+    chatStream(list<hash<ChatMessage>> messages, code<nothing(hash<ChatStreamEvent>)> callback,
+            *list<hash<ToolDefinition>> tools, *hash<LlmRequestOptions> opts) {
+        push calls, "chatStream";
+        code<nothing(hash<ChatStreamEvent>)> cb = sub (hash<ChatStreamEvent> event) {
+            if (event.delta == "hi") {
+                event.delta = "overridden";
+            }
+            callback(event);
+        };
+        if (target) {
+            target.chatStream(messages, cb, tools, opts);
+        } else {
+            LlmBackend::chatStream(messages, cb, tools, opts);
+        }
+    }
+}
+
+#! Backend that overrides the public chat methods with the asynchronous calls of the same backend
+class AsyncOverridingBackend inherits LlmBackend {
+    public {
+        LlmThreadPoolExecutor exec(1);
+    }
+
+    constructor(hash<LlmBackendConfig> cfg) : LlmBackend(cfg) {
+    }
+
+    hash<ChatResponse> chat(list<hash<ChatMessage>> messages, *list<hash<ToolDefinition>> tools,
+            *hash<LlmRequestOptions> opts) {
+        LlmAsyncOperation op = chatAsync(messages, tools, opts, <LlmAsyncCallOptions>{"executor": exec});
+        op.wait(10s);
+        return op.getResult();
+    }
+
+    chatStream(list<hash<ChatMessage>> messages, code<nothing(hash<ChatStreamEvent>)> callback,
+            *list<hash<ToolDefinition>> tools, *hash<LlmRequestOptions> opts) {
+        LlmAsyncOperation op = chatStreamAsync(messages, callback, tools, opts,
+            <LlmAsyncCallOptions>{"executor": exec});
+        op.wait(10s);
+        op.getResult();
+    }
+}
+
+public class LlmAttemptReportingTest inherits QUnit::Test {
+    constructor() : Test("LlmAttemptReportingTest", "1.0", \ARGV) {
+        LlmProviderRegistry::registerFactory(new ScriptedAttemptProviderFactory());
+        addTestCase("enum defaults and strict redaction", \enumAndRedactionTest());
+        addTestCase("zero-listener allocates no LlmAttemptTracker", \zeroListenerZeroAllocTest());
+        addTestCase("provider retries emit one record per physical attempt", \retriesAndUsageTest());
+        addTestCase("pre-connect failure, ambiguous transport error, and cancellation", \outcomesAndSendStateTest());
+        addTestCase("consumed stream breaking mid-stream emits exactly one record", \midStreamBreakSingleRecordTest());
+        addTestCase("observer exception does not alter call result", \observerExceptionSafeTest());
+        addTestCase("concurrent calls on one shared backend never mix records", \concurrentCallsNoMixingTest());
+        addTestCase("sandboxed borrower on unowned backend can attach attempt_callback", \borrowerHookTest());
+        addTestCase("tool-repair fallback emits Fallback cause sharing correlation_id", \fallbackToolRepairAttemptsTest());
+        addTestCase("asynchronous chatCompletionsAsync emits attempt records", \asyncCallAttemptsTest());
+        addTestCase("multi-backend failover shares one correlation_id", \multiBackendFailoverTest());
+        addTestCase("chatCompletions() calls an overriding chat()", \overriddenChatTest());
+        addTestCase("chatCompletionsStream() calls an overriding chatStream()", \overriddenChatStreamTest());
+        addTestCase("an overriding method gives the call to another backend", \overriddenOtherBackendTest());
+        addTestCase("an overriding method makes the call asynchronously", \overriddenAsyncTest());
+        set_return_value(main());
+    }
+
+    private hash<auto> makeBackend(*hash<auto> extra_cfg) {
+        hash<LlmBackendConfig> cfg = cast<hash<LlmBackendConfig>>({
+            "mode": "scripted-attempt-test",
+            "url": "https://api.example.com/v1",
+            "model": "test-model",
+        } + (extra_cfg ?? {}));
+        ScriptedAttemptProvider prov(cfg);
+        cfg.provider_options = {"instance": prov};
+        LlmBackend llm(cfg);
+        return {"llm": llm, "prov": prov};
+    }
+
+    enumAndRedactionTest() {
+        # Point 1: real enums defaulting to Unknown
+        hash<LlmAttemptRecord> def = <LlmAttemptRecord>{"correlation_id": "c1", "attempt_id": "c1:1"};
+        assertEq(LlmAttemptCause::Unknown, def.cause);
+        assertEq(LlmAttemptSendState::Unknown, def.send_state);
+        assertEq(LlmAttemptOutcome::Unknown, def.outcome);
+
+        # Point 5: endpoint extracts host & port only — strips userinfo, path, query, fragment
+        hash<auto> ep1 = LlmTelemetry::extractAttemptEndpoint(
+            "https://alice:supersecret@llm.example.com:8443/v1/chat/completions?api_key=tok123#frag");
+        assertEq({"host": "llm.example.com", "port": 8443}, ep1);
+
+        hash<auto> ep2 = LlmTelemetry::extractAttemptEndpoint("https://api.openai.com/v1/responses");
+        assertEq({"host": "api.openai.com", "port": 443}, ep2);
+
+        # Point 5: error_code allow-list (unlisted stays NOTHING + error_code_unlisted = True)
+        assertEq({"error_code": "SOCKET-TIMEOUT", "error_code_unlisted": False},
+            LlmTelemetry::sanitizeAttemptErrorCode("SOCKET-TIMEOUT"));
+        assertEq({"error_code": "LLM-CANCELLED", "error_code_unlisted": False},
+            LlmTelemetry::sanitizeAttemptErrorCode("LLM-CANCELLED"));
+        assertEq({"error_code": "HTTP1-CONNECTION-CLOSED", "error_code_unlisted": False},
+            LlmTelemetry::sanitizeAttemptErrorCode("HTTP1-CONNECTION-CLOSED"));
+        assertEq({"error_code": "OAUTH2-ERROR", "error_code_unlisted": False},
+            LlmTelemetry::sanitizeAttemptErrorCode("OAUTH2-ERROR"));
+        assertEq({"error_code": NOTHING, "error_code_unlisted": True},
+            LlmTelemetry::sanitizeAttemptErrorCode("CUSTOM-PEER-INTERNAL-ERROR"));
+        assertEq({"error_code": NOTHING, "error_code_unlisted": False},
+            LlmTelemetry::sanitizeAttemptErrorCode(NOTHING));
+    }
+
+    zeroListenerZeroAllocTest() {
+        # Point 8: without attempt_callback or event_callback, zero LlmAttemptTracker allocations
+        hash<auto> b = makeBackend();
+        ScriptedAttemptProvider prov = b.prov;
+        LlmBackend llm = b.llm;
+
+        int before = LlmAttemptTracker::getAllocationCount();
+
+        # 1) No observer at all
+        prov.script.push({"type": "ok", "content": "a"});
+        llm.complete("sys", "usr");
+
+        # 2) Observer with start/end only (no attempt_callback, no event_callback)
+        int ends = 0;
+        hash<LlmRequestOptions> opts = <LlmRequestOptions>{
+            "telemetry_observer": <LlmTelemetryObserver>{
+                "end_callback": sub (hash<LlmTelemetryEvent> ev) { ++ends; },
+            },
+        };
+        prov.script.push({"type": "ok", "content": "b"});
+        llm.chat((<ChatMessage>{"role": "user", "content": "hi"},), NOTHING, opts);
+        prov.script.push({"type": "ok", "usage": {"input_tokens": 5, "output_tokens": 3}});
+        llm.chatStream((<ChatMessage>{"role": "user", "content": "hi"},), sub (hash<ChatStreamEvent> ev) {},
+            NOTHING, opts);
+
+        assertEq(2, ends);
+        assertEq(before, LlmAttemptTracker::getAllocationCount(),
+            "no LlmAttemptTracker allocated when nobody listens for attempts");
+    }
+
+    retriesAndUsageTest() {
+        hash<auto> b = makeBackend({
+            "url": "https://user:secret@llm.example.com:8443/v1/chat?token=abc",
+            "max_retries": 2,
+            "retry_delay_ms": 1000,
+        });
+        ScriptedAttemptProvider prov = b.prov;
+        LlmBackend llm = b.llm;
+
+        # Attempt 1: HTTP 429 (REST-RESPONSE-ERROR, 1000ms wait), Attempt 2: HTTP 503 (2000ms wait), Attempt 3: OK
+        prov.script.push({"type": "throw", "err": "REST-RESPONSE-ERROR", "desc": "peer secret msg",
+            "arg": {"status_code": 429}});
+        prov.script.push({"type": "throw", "err": "HTTP-CLIENT-RECEIVE-ERROR", "desc": "peer secret msg 2",
+            "arg": {"status_code": 503}});
+        prov.script.push({"type": "ok", "content": "done", "usage": {"prompt_tokens": 10, "completion_tokens": 4}});
+
+        list<hash<LlmAttemptRecord>> records = ();
+        hash<LlmRequestOptions> opts = <LlmRequestOptions>{
+            "telemetry_observer": <LlmTelemetryObserver>{
+                "attempt_callback": sub (hash<LlmAttemptRecord> rec) { push records, rec; },
+            },
+        };
+        hash<LlmCompletionResult> res = llm.complete("sys", "usr", NOTHING, opts);
+        assertEq("done", res.content);
+        assertEq(3, records.size(), "exactly 3 records for 2 retries + 1 success");
+
+        string cid = records[0].correlation_id;
+        assertTrue(cid.val());
+        for (int i = 0; i < 3; ++i) {
+            assertEq(cid, records[i].correlation_id);
+            assertEq(i + 1, records[i].ordinal);
+            assertEq("llm.example.com", records[i].host);
+            assertEq(8443, records[i].port);
+        }
+        assertEq(LlmAttemptCause::First, records[0].cause);
+        assertEq(LlmAttemptOutcome::HttpError, records[0].outcome);
+        assertEq(LlmAttemptSendState::CompletelySent, records[0].send_state);
+        assertEq(429, records[0].http_status);
+        assertEq("REST-RESPONSE-ERROR", records[0].error_code);
+        assertFalse(records[0].error_code_unlisted);
+
+        assertEq(LlmAttemptCause::Retry, records[1].cause);
+        assertEq("http_429", records[1].cause_reason);
+        assertEq(LlmAttemptOutcome::HttpError, records[1].outcome);
+        assertEq(503, records[1].http_status);
+        assertEq("HTTP-CLIENT-RECEIVE-ERROR", records[1].error_code);
+        assertFalse(records[1].error_code_unlisted);
+        assertLt(500, records[1].duration_ms, "1000ms retry backoff sleep excluded from attempt 2 duration_ms");
+
+        assertEq(LlmAttemptCause::Retry, records[2].cause);
+        assertEq("http_503", records[2].cause_reason);
+        assertEq(LlmAttemptOutcome::Succeeded, records[2].outcome);
+        assertEq(LlmAttemptSendState::CompletelySent, records[2].send_state);
+        assertFalse(exists records[2].http_status, "unobserved http_status stays NOTHING (never fabricated 200)");
+        assertFalse(exists records[2].error_code, "no error_code on success");
+        assertFalse(records[2].error_code_unlisted);
+        assertLt(1000, records[2].duration_ms, "2000ms retry backoff sleep excluded from attempt 3 duration_ms");
+        assertEq(10, records[2].usage.input_tokens);
+        assertEq(4, records[2].usage.output_tokens);
+
+        # Direct AbstractLlmProvider caller with retry_callback receives ONLY the documented attributes
+        hash<auto> b_direct = makeBackend({"max_retries": 1, "retry_delay_ms": 1});
+        b_direct.prov.script.push({"type": "throw", "err": "REST-RESPONSE-ERROR", "desc": "tmp",
+            "arg": {"status_code": 503, "request_sent": True}});
+        b_direct.prov.script.push({"type": "ok", "content": "direct-ok"});
+        list<hash<auto>> direct_attrs = ();
+        b_direct.prov.complete("sys", "usr", NOTHING, <LlmRequestOptions>{
+            "telemetry_observer": <LlmTelemetryObserver>{
+                "retry_callback": sub (hash<LlmTelemetryEvent> ev) { push direct_attrs, ev.attributes; },
+            },
+        });
+        assertEq(1, direct_attrs.size());
+        assertEq(("attempt", "status", "wait_ms"), sort(keys direct_attrs[0]),
+            "direct provider retry_callback gets only documented attributes (no internal keys)");
+    }
+
+    outcomesAndSendStateTest() {
+        hash<auto> b = makeBackend({"max_retries": 0});
+        ScriptedAttemptProvider prov = b.prov;
+        LlmBackend llm = b.llm;
+
+        list<hash<LlmAttemptRecord>> records = ();
+        hash<LlmRequestOptions> opts = <LlmRequestOptions>{
+            "telemetry_observer": <LlmTelemetryObserver>{
+                "attempt_callback": sub (hash<LlmAttemptRecord> rec) { push records, rec; },
+            },
+        };
+
+        # 1) Pre-connect failure (request_sent === False) -> NothingSent
+        prov.script.push({"type": "throw", "err": "SOCKET-CONNECT-ERROR", "desc": "refused",
+            "arg": {"request_sent": False}});
+        assertThrows("SOCKET-CONNECT-ERROR", \llm.complete(), ("sys", "usr", NOTHING, opts));
+        assertEq(1, records.size());
+        assertEq(LlmAttemptOutcome::TransportError, records[0].outcome);
+        assertEq(LlmAttemptSendState::NothingSent, records[0].send_state);
+        assertEq("SOCKET-CONNECT-ERROR", records[0].error_code);
+
+        # 2) Ambiguous mid-flight disconnect (no request_sent) -> Unknown, NEVER NothingSent
+        prov.script.push({"type": "throw", "err": "SOCKET-CLOSED", "desc": "peer reset", "arg": {}});
+        assertThrows("SOCKET-CLOSED", \llm.complete(), ("sys", "usr", NOTHING, opts));
+        assertEq(2, records.size());
+        assertEq(LlmAttemptOutcome::TransportError, records[1].outcome);
+        assertEq(LlmAttemptSendState::Unknown, records[1].send_state);
+        assertEq("SOCKET-CLOSED", records[1].error_code);
+
+        # 3) Real pre-send LlmCancellation -> Cancelled + NothingSent
+        LlmCancellation stop();
+        stop.cancel("user cancelled before send");
+        hash<LlmRequestOptions> cancel_opts = cast<hash<LlmRequestOptions>>(opts + {"cancellation": stop});
+        assertThrows("LLM-CANCELLED", \llm.complete(), ("sys", "usr", NOTHING, cancel_opts));
+        assertEq(3, records.size());
+        assertEq(LlmAttemptOutcome::Cancelled, records[2].outcome);
+        assertEq(LlmAttemptSendState::NothingSent, records[2].send_state);
+        assertEq("LLM-CANCELLED", records[2].error_code);
+        assertFalse(records[2].error_code_unlisted);
+
+        # 4) Unlisted/custom error code -> error_code stays NOTHING, error_code_unlisted = True
+        prov.script.push({"type": "throw", "err": "PEER-INTERNAL-XYZ", "desc": "secret details", "arg": {}});
+        assertThrows("PEER-INTERNAL-XYZ", \llm.complete(), ("sys", "usr", NOTHING, opts));
+        assertEq(4, records.size());
+        assertFalse(exists records[3].error_code, "unlisted error code stays NOTHING");
+        assertTrue(records[3].error_code_unlisted, "unlisted error code sets error_code_unlisted = True");
+    }
+
+    midStreamBreakSingleRecordTest() {
+        # Point 6: a consumed stream that breaks mid-stream emits EXACTLY ONE attempt record
+        hash<auto> b = makeBackend();
+        ScriptedAttemptProvider prov = b.prov;
+        LlmBackend llm = b.llm;
+
+        prov.script.push({"type": "mid_stream_break", "err": "SOCKET-RECV-ERROR", "desc": "reset mid-stream"});
+        list<hash<LlmAttemptRecord>> records = ();
+        int deltas = 0;
+        hash<LlmRequestOptions> opts = <LlmRequestOptions>{
+            "telemetry_observer": <LlmTelemetryObserver>{
+                "attempt_callback": sub (hash<LlmAttemptRecord> rec) { push records, rec; },
+            },
+        };
+        assertThrows("SOCKET-RECV-ERROR", \llm.chatStream(), (
+            (<ChatMessage>{"role": "user", "content": "hi"},),
+            sub (hash<ChatStreamEvent> ev) { ++deltas; },
+            NOTHING,
+            opts,
+        ));
+        assertEq(1, deltas, "received 1 delta before break");
+        assertEq(1, records.size(), "mid-stream break emits exactly 1 record, not 2");
+        assertEq(1, records[0].ordinal);
+        assertEq(LlmAttemptOutcome::TransportError, records[0].outcome);
+        assertEq(LlmAttemptSendState::CompletelySent, records[0].send_state);
+        assertEq("SOCKET-RECV-ERROR", records[0].error_code);
+
+        # Caller stream callback throwing after deltas arrive -> CallerError + CompletelySent (NOT TransportError)
+        prov.script.push({"type": "ok", "usage": {"prompt_tokens": 2, "completion_tokens": 1}});
+        list<hash<LlmAttemptRecord>> cb_records = ();
+        hash<LlmRequestOptions> cb_opts = <LlmRequestOptions>{
+            "telemetry_observer": <LlmTelemetryObserver>{
+                "attempt_callback": sub (hash<LlmAttemptRecord> rec) { push cb_records, rec; },
+            },
+        };
+        assertThrows("CALLER-STREAM-BOOM", \llm.chatStream(), (
+            (<ChatMessage>{"role": "user", "content": "hi"},),
+            sub (hash<ChatStreamEvent> ev) { throw "CALLER-STREAM-BOOM", "consumer error"; },
+            NOTHING,
+            cb_opts,
+        ));
+        assertEq(1, cb_records.size(), "caller callback throw emits exactly 1 record");
+        assertEq(LlmAttemptOutcome::CallerError, cb_records[0].outcome);
+        assertEq(LlmAttemptSendState::CompletelySent, cb_records[0].send_state);
+        assertFalse(exists cb_records[0].error_code);
+        assertTrue(cb_records[0].error_code_unlisted);
+    }
+
+    observerExceptionSafeTest() {
+        # Point 4: callback exception is logged and never alters call result
+        hash<auto> b = makeBackend();
+        ScriptedAttemptProvider prov = b.prov;
+        LlmBackend llm = b.llm;
+
+        list<string> logged = ();
+        prov.script.push({"type": "ok", "content": "still-ok"});
+        hash<LlmRequestOptions> opts = <LlmRequestOptions>{
+            "telemetry_observer": <LlmTelemetryObserver>{
+                "attempt_callback": sub (hash<LlmAttemptRecord> rec) {
+                    throw "OBSERVER-BOOM", "observer failed";
+                },
+                "error_log_callback": sub (string msg) { push logged, msg; },
+            },
+        };
+        hash<LlmCompletionResult> res = llm.complete("sys", "usr", NOTHING, opts);
+        assertEq("still-ok", res.content);
+        assertEq(1, logged.size(), "observer exception logged via error_log_callback");
+        assertRegex("OBSERVER-BOOM", logged[0]);
+    }
+
+    concurrentCallsNoMixingTest() {
+        # Point 3: two concurrent calls on ONE shared LlmBackend never mix attempt records
+        hash<auto> b = makeBackend();
+        ScriptedAttemptProvider prov = b.prov;
+        prov.concurrent_barrier = new Counter(2);
+        prov.concurrent_go = new Counter(1);
+        LlmBackend llm = b.llm;
+
+        prov.script.push({"type": "ok", "content": "c1"});
+        prov.script.push({"type": "ok", "content": "c2"});
+
+        Queue q1();
+        Queue q2();
+        background sub () {
+            list<hash<LlmAttemptRecord>> r1 = ();
+            llm.chat((<ChatMessage>{"role": "user", "content": "1"},), NOTHING, <LlmRequestOptions>{
+                "telemetry_observer": <LlmTelemetryObserver>{
+                    "attempt_callback": sub (hash<LlmAttemptRecord> rec) { push r1, rec; },
+                },
+            });
+            q1.push(r1);
+        }();
+        background sub () {
+            list<hash<LlmAttemptRecord>> r2 = ();
+            llm.chat((<ChatMessage>{"role": "user", "content": "2"},), NOTHING, <LlmRequestOptions>{
+                "telemetry_observer": <LlmTelemetryObserver>{
+                    "attempt_callback": sub (hash<LlmAttemptRecord> rec) { push r2, rec; },
+                },
+            });
+            q2.push(r2);
+        }();
+
+        assertEq(0, prov.concurrent_barrier.waitForZero(5s));
+        prov.concurrent_go.dec();
+        list<hash<LlmAttemptRecord>> r1 = q1.get(5s);
+        list<hash<LlmAttemptRecord>> r2 = q2.get(5s);
+        assertEq(1, r1.size());
+        assertEq(1, r2.size());
+        assertNeq(r1[0].correlation_id, r2[0].correlation_id, "concurrent calls have distinct correlation IDs");
+    }
+
+    borrowerHookTest() {
+        # Point 7: sandboxed borrower on an unowned LlmBackend can attach attempt_callback on its own call
+        hash<auto> b = makeBackend({
+            "url": "https://owner:secret@api.example.com:8443/private/path?k=v",
+            "telemetry_context": {"owner_secret": "must-not-leak"},
+        });
+        ScriptedAttemptProvider prov = b.prov;
+        LlmBackend llm = b.llm;
+        prov.script.push({"type": "ok", "content": "borrowed-ok"});
+
+        SandboxManager sm();
+        Program borrower(PO_NEW_STYLE | PO_NO_CHILD_PO_RESTRICTIONS);
+        borrower.setSandboxManager(sm);
+        borrower.parse("
+%modern
+%requires QoreLlmUtils
+hash<auto> sub call_borrowed(LlmBackend llm) {
+    list<hash<LlmAttemptRecord>> recs = ();
+    list<hash<LlmTelemetryEvent>> evs = ();
+    hash<LlmCompletionResult> res = llm.complete('sys', 'usr', NOTHING, <LlmRequestOptions>{
+        'telemetry_observer': <LlmTelemetryObserver>{
+            'attempt_callback': sub (hash<LlmAttemptRecord> r) { push recs, r; },
+            'event_callback': sub (hash<LlmTelemetryEvent> e) {
+                if (e.type == 'attempt') {
+                    push evs, e;
+                }
+            },
+        },
+    });
+    return {'content': res.content, 'recs': recs, 'evs': evs};
+}
+", "borrower-9838");
+        borrower.run();
+
+        hash<auto> rv = borrower.callFunction("call_borrowed", llm);
+        assertEq("borrowed-ok", rv.content);
+        assertEq(1, rv.recs.size());
+        assertEq("api.example.com", rv.recs[0].host);
+        assertEq(8443, rv.recs[0].port);
+        assertEq(LlmAttemptOutcome::Succeeded, rv.recs[0].outcome);
+        assertEq(0, rv.evs.size(), "event_callback does not receive attempt events");
+    }
+
+    fallbackToolRepairAttemptsTest() {
+        # Fallback / tool-repair attempt shares correlation_id with initial attempt and uses Cause::Fallback
+        hash<auto> b = makeBackend();
+        ScriptedAttemptProvider prov = b.prov;
+        LlmBackend llm = b.llm;
+
+        # Attempt 1: empty content and no tool_calls with tool_choice=required -> triggers required_tool_no_output fallback
+        prov.script.push({
+            "type": "ok",
+            "content": "",
+            "stop_reason": "end_turn",
+            "usage": {"prompt_tokens": 10, "completion_tokens": 0, "total_tokens": 10},
+        });
+        # Attempt 2 (fallback): returns the required tool call
+        prov.script.push({
+            "type": "ok",
+            "content": "",
+            "tool_calls": (<ChatToolCall>{
+                "id": "call_1",
+                "name": "lookup",
+                "arguments": {"q": "abc"},
+            },),
+            "stop_reason": "tool_use",
+            "usage": {"prompt_tokens": 20, "completion_tokens": 5, "total_tokens": 25},
+        });
+
+        list<hash<LlmAttemptRecord>> recs = ();
+        hash<auto> body = {
+            "messages": ({"role": "user", "content": "lookup abc"},),
+            "tools": ({
+                "type": "function",
+                "function": {
+                    "name": "lookup",
+                    "description": "Look up a key",
+                    "parameters": {
+                        "type": "object",
+                        "properties": {"q": {"type": "string"}},
+                    },
+                },
+            },),
+            "tool_choice": "required",
+        };
+        hash<auto> resp = llm.chatCompletions(body, <LlmFacadeCallOptions>{
+            "telemetry_observer": <LlmTelemetryObserver>{
+                "attempt_callback": sub (hash<LlmAttemptRecord> r) { push recs, r; },
+            },
+        });
+        assertEq("call_1", resp.choices[0].message.tool_calls[0].id);
+        assertEq(2, recs.size(), "initial attempt + fallback attempt");
+        assertEq(recs[0].correlation_id, recs[1].correlation_id, "fallback shares correlation_id");
+        assertEq(1, recs[0].ordinal);
+        assertEq(LlmAttemptCause::First, recs[0].cause);
+        assertEq(LlmAttemptOutcome::Succeeded, recs[0].outcome);
+        assertEq(2, recs[1].ordinal);
+        assertEq(LlmAttemptCause::Fallback, recs[1].cause);
+        assertEq("required_tool_no_output", recs[1].cause_reason);
+        assertEq(LlmAttemptOutcome::Succeeded, recs[1].outcome);
+        assertEq(25, recs[1].usage.total_tokens);
+    }
+
+    asyncCallAttemptsTest() {
+        # Asynchronous chatCompletionsAsync emits attempt record with usage
+        hash<auto> b = makeBackend();
+        ScriptedAttemptProvider prov = b.prov;
+        LlmBackend llm = b.llm;
+        prov.script.push({
+            "type": "ok",
+            "content": "async-ok",
+            "usage": {"prompt_tokens": 7, "completion_tokens": 3, "total_tokens": 10},
+        });
+
+        LlmThreadPoolExecutor exec(1);
+        on_exit exec.shutdown();
+
+        list<hash<LlmAttemptRecord>> recs = ();
+        LlmAsyncOperation op = llm.chatCompletionsAsync(
+            {"messages": ({"role": "user", "content": "hi"},)},
+            <LlmAsyncCallOptions>{"executor": exec},
+            <LlmFacadeCallOptions>{
+                "telemetry_observer": <LlmTelemetryObserver>{
+                    "attempt_callback": sub (hash<LlmAttemptRecord> r) { push recs, r; },
+                },
+            },
+        );
+        assertTrue(op.wait(5s));
+        hash<auto> resp = op.getResult();
+        assertEq("async-ok", resp.choices[0].message.content);
+        assertEq(1, recs.size());
+        assertEq(LlmAttemptCause::First, recs[0].cause);
+        assertEq(LlmAttemptOutcome::Succeeded, recs[0].outcome);
+        assertEq(10, recs[0].usage.total_tokens);
+    }
+
+    #! Returns an overriding backend and its scripted provider
+    private hash<auto> makeOverriding(*LlmBackend target) {
+        hash<LlmBackendConfig> cfg = <LlmBackendConfig>{
+            "mode": "scripted-attempt-test",
+            "url": "https://overriding.example.com/v1",
+            "model": "model-a",
+        };
+        ScriptedAttemptProvider prov(cfg);
+        cfg.provider_options = {"instance": prov};
+        return {"prov": prov, "llm": new OverridingBackend(cfg, target)};
+    }
+
+    overriddenChatTest() {
+        hash<auto> b = makeOverriding();
+        ScriptedAttemptProvider prov = b.prov;
+        OverridingBackend llm = b.llm;
+        # no output for a forced tool, then an unusable answer to the request for JSON, then the tool call
+        prov.script.push({"type": "ok", "content": "", "usage": {"completion_tokens": 0}});
+        prov.script.push({"type": "ok", "content": "no JSON"});
+        prov.script.push({
+            "type": "ok",
+            "content": "",
+            "tool_calls": (<ChatToolCall>{"id": "call_1", "name": "lookup", "arguments": {"q": "abc"}},),
+            "stop_reason": "tool_use",
+        });
+        hash<auto> body = {
+            "messages": ({"role": "user", "content": "lookup abc"},),
+            "tools": ({
+                "type": "function",
+                "function": {
+                    "name": "lookup",
+                    "description": "Look up a key",
+                    "parameters": {"type": "object", "properties": {"q": {"type": "string"}}},
+                },
+            },),
+            "tool_choice": {"type": "function", "function": {"name": "lookup"}},
+        };
+        list<hash<LlmAttemptRecord>> recs = ();
+        hash<auto> resp = llm.chatCompletions(body, <LlmFacadeCallOptions>{
+            "telemetry_observer": <LlmTelemetryObserver>{
+                "attempt_callback": sub (hash<LlmAttemptRecord> r) { push recs, r; },
+            },
+        });
+        assertEq("call_1", resp.choices[0].message.tool_calls[0].id);
+        assertEq(("chat", "chat", "chat"), llm.calls, "the request and both repairs");
+        assertEq((1, 2, 3), (map $1.ordinal, recs), "one record for each request");
+        assertEq(1, (hash(map {$1.correlation_id: True}, recs)).size(), "one correlation ID");
+        assertEq((LlmAttemptCause::First, LlmAttemptCause::Fallback, LlmAttemptCause::Fallback),
+            (map $1.cause, recs));
+
+        # without an observer
+        prov.script.push({"type": "ok", "content": "plain"});
+        resp = llm.chatCompletions({"messages": ({"role": "user", "content": "hi"},)});
+        assertEq("plain", resp.choices[0].message.content);
+        assertEq("overridden", resp.model, "the result of the overriding method");
+        assertEq(4, llm.calls.size());
+        assertEq(3, recs.size());
+    }
+
+    overriddenChatStreamTest() {
+        hash<auto> b = makeOverriding();
+        ScriptedAttemptProvider prov = b.prov;
+        OverridingBackend llm = b.llm;
+        list<hash<LlmAttemptRecord>> recs = ();
+        foreach *hash<LlmFacadeCallOptions> call_opts in ((NOTHING, <LlmFacadeCallOptions>{
+            "telemetry_observer": <LlmTelemetryObserver>{
+                "attempt_callback": sub (hash<LlmAttemptRecord> r) { push recs, r; },
+            },
+        })) {
+            prov.script.push({"type": "ok", "usage": {"prompt_tokens": 2, "completion_tokens": 1}});
+            string text;
+            hash<auto> resp = llm.chatCompletionsStream({"messages": ({"role": "user", "content": "hi"},)},
+                sub (hash<auto> chunk) {
+                    text += chunk.choices[0].delta.content ?? "";
+                }, call_opts);
+            assertEq("overridden", text, "the events of the overriding method");
+            assertEq("overridden", resp.choices[0].message.content);
+        }
+        assertEq(("chatStream", "chatStream"), llm.calls);
+        assertEq(1, recs.size());
+        assertEq(LlmAttemptCause::First, recs[0].cause);
+        assertEq(LlmAttemptOutcome::Succeeded, recs[0].outcome);
+    }
+
+    overriddenOtherBackendTest() {
+        # the other backend reports its request with its own endpoint
+        hash<auto> other = makeBackend({"url": "https://backup.example.com:8443/v1"});
+        OverridingBackend llm = makeOverriding(other.llm).llm;
+        list<hash<LlmAttemptRecord>> recs = ();
+        hash<LlmFacadeCallOptions> call_opts = <LlmFacadeCallOptions>{
+            "telemetry_observer": <LlmTelemetryObserver>{
+                "attempt_callback": sub (hash<LlmAttemptRecord> r) { push recs, r; },
+            },
+        };
+        hash<auto> body = {"messages": ({"role": "user", "content": "hi"},)};
+        other.prov.script.push({"type": "ok", "content": "from the other"});
+        hash<auto> resp = llm.chatCompletions(body, call_opts);
+        assertEq("from the other", resp.choices[0].message.content);
+        other.prov.script.push({"type": "ok"});
+        llm.chatCompletionsStream(body, sub (hash<auto> chunk) {}, call_opts);
+        assertEq(("chat", "chatStream"), llm.calls);
+        assertEq(("backup.example.com", "backup.example.com"), (map $1.host, recs));
+        assertEq((1, 1), (map $1.ordinal, recs));
+    }
+
+    overriddenAsyncTest() {
+        hash<LlmBackendConfig> cfg = <LlmBackendConfig>{
+            "mode": "scripted-attempt-test",
+            "url": "https://async.example.com/v1",
+            "model": "model-a",
+        };
+        ScriptedAttemptProvider prov(cfg);
+        cfg.provider_options = {"instance": prov};
+        AsyncOverridingBackend llm(cfg);
+        on_exit llm.exec.shutdown();
+        list<hash<LlmAttemptRecord>> recs = ();
+        hash<LlmFacadeCallOptions> call_opts = <LlmFacadeCallOptions>{
+            "telemetry_observer": <LlmTelemetryObserver>{
+                "attempt_callback": sub (hash<LlmAttemptRecord> r) { push recs, r; },
+            },
+        };
+        # no output for a required tool, then the tool call: both requests are reported as one call
+        prov.script.push({"type": "ok", "content": "", "usage": {"completion_tokens": 0}});
+        prov.script.push({
+            "type": "ok",
+            "content": "",
+            "tool_calls": (<ChatToolCall>{"id": "call_1", "name": "lookup", "arguments": {"q": "abc"}},),
+            "stop_reason": "tool_use",
+        });
+        hash<auto> resp = llm.chatCompletions({
+            "messages": ({"role": "user", "content": "lookup abc"},),
+            "tools": ({
+                "type": "function",
+                "function": {
+                    "name": "lookup",
+                    "description": "Look up a key",
+                    "parameters": {"type": "object", "properties": {"q": {"type": "string"}}},
+                },
+            },),
+            "tool_choice": "required",
+        }, call_opts);
+        assertEq("call_1", resp.choices[0].message.tool_calls[0].id);
+        assertEq((1, 2), (map $1.ordinal, recs));
+        assertEq((LlmAttemptCause::First, LlmAttemptCause::Fallback), (map $1.cause, recs));
+        assertEq(recs[0].correlation_id, recs[1].correlation_id);
+        assertNothing(prov.last_opts.attempt_state, "the provider does not get the state");
+
+        recs = ();
+        prov.script.push({"type": "ok"});
+        llm.chatCompletionsStream({"messages": ({"role": "user", "content": "hi"},)}, sub (hash<auto> chunk) {},
+            call_opts);
+        assertEq((1,), (map $1.ordinal, recs));
+        assertNothing(prov.last_opts.attempt_state, "the provider of a stream does not get the state");
+    }
+
+    multiBackendFailoverTest() {
+        # Multi-backend failover shares ONE correlation_id with First on primary and Fallback on backup
+        hash<auto> b1 = makeBackend({"url": "https://primary.example.com/v1", "max_retries": 0});
+        hash<auto> b2 = makeBackend({"url": "https://backup.example.com:8443/v1", "max_retries": 0});
+        b1.prov.script.push({"type": "throw", "err": "HTTP-CLIENT-RECEIVE-ERROR", "desc": "overloaded",
+            "arg": {"status_code": 503}});
+        b2.prov.script.push({"type": "ok", "content": "backup-ok",
+            "usage": {"prompt_tokens": 5, "completion_tokens": 2}});
+
+        list<hash<LlmAttemptRecord>> recs = ();
+        hash<LlmTelemetryObserver> obs = <LlmTelemetryObserver>{
+            "attempt_callback": sub (hash<LlmAttemptRecord> r) { push recs, r; },
+        };
+        string cid = LlmAttemptTracker::generateCorrelationId();
+        assertThrows("HTTP-CLIENT-RECEIVE-ERROR", \b1.llm.complete(), ("sys", "usr", NOTHING, <LlmRequestOptions>{
+            "attempt_correlation_id": cid,
+            "attempt_cause": LlmAttemptCause::First,
+            "telemetry_observer": obs,
+        }));
+        hash<LlmCompletionResult> res = b2.llm.complete("sys", "usr", NOTHING, <LlmRequestOptions>{
+            "attempt_correlation_id": cid,
+            "attempt_cause": LlmAttemptCause::Fallback,
+            "attempt_cause_reason": "provider_failover",
+            "telemetry_observer": obs,
+        });
+        assertEq("backup-ok", res.content);
+        assertEq(2, recs.size());
+        assertEq(cid, recs[0].correlation_id);
+        assertEq(cid, recs[1].correlation_id);
+        assertEq(LlmAttemptCause::First, recs[0].cause);
+        assertEq("primary.example.com", recs[0].host);
+        assertEq(LlmAttemptOutcome::HttpError, recs[0].outcome);
+        assertEq(LlmAttemptCause::Fallback, recs[1].cause);
+        assertEq("provider_failover", recs[1].cause_reason);
+        assertEq("backup.example.com", recs[1].host);
+        assertEq(8443, recs[1].port);
+        assertEq(LlmAttemptOutcome::Succeeded, recs[1].outcome);
+    }
+}

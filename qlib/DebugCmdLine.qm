@@ -34,7 +34,7 @@
 %no-debugging
 
 module DebugCmdLine {
-    version = "0.2.3";
+    version = "0.2.4";
     desc = "user module providing common command line debug stuff";
     author = "Tomas Mandys <tomas.mandys@qoretechnologies.org>";
     url = "http://qoretechnologies.org";
@@ -48,6 +48,9 @@ module DebugCmdLine {
     @section debugcmdlineintro Introduction to the DebugCmdLine Module
 
     The %DebugCmdLine module provides common functionality for implementing debugger client utilities
+
+    @subsection dcl_v0_2_4 v0.2.4
+    - cleared \c autoResumed state when starting the background resume thread fails
 
     @subsection dcl_v0_2_3 v0.2.3
     - the values given in commands are read with
@@ -2394,7 +2397,13 @@ Commands can be shortened while they stay unique, such as \"br cr 10\" for \"bre
                     }
                     autoResumed{data.tid} = True;
                 }
-                background resumeThreadInBackground(data.tid);
+                {
+                    on_error {
+                        AutoLock al(stopAllLock);
+                        remove autoResumed{data.tid};
+                    }
+                    background resumeThreadInBackground(data.tid);
+                }
                 return;
             }
             string pid = string(data.pgmid);
@@ -2439,7 +2448,13 @@ Commands can be shortened while they stay unique, such as \"br cr 10\" for \"bre
                     AutoLock al(stopAllLock);
                     autoResumed{tid} = True;
                 }
-                background resumeThreadInBackground(int(tid));
+                {
+                    on_error {
+                        AutoLock al(stopAllLock);
+                        remove autoResumed{tid};
+                    }
+                    background resumeThreadInBackground(int(tid));
+                }
                 return;
             }
             # counted before the event ends the wait of a command, so that the next command is processed when the

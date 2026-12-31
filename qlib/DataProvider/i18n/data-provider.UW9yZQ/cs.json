@@ -1179,6 +1179,42 @@
           "source": "Use asc (default) or desc",
           "message": "Použijte asc (výchozí) nebo desc"
         },
+        "app.UW9yZQ.expression.c29ydF9ieQ.display_name": {
+          "source": "sort_by",
+          "message": "Seřadit podle klíčů"
+        },
+        "app.UW9yZQ.expression.c29ydF9ieQ.short_desc": {
+          "source": "Stably sorts records by one or more literal keys",
+          "message": "Stabilně seřadí záznamy podle jednoho nebo více literálních klíčů"
+        },
+        "app.UW9yZQ.expression.c29ydF9ieQ.desc": {
+          "source": "Stably sorts a list of hash records by one or more literal keys (at most 32), each given as a field path string (ascending) or a hash with 'field' and optional 'direction' ('asc' or 'desc'). Missing and NULL values sort last in either direction. Values under each key must be all numeric, all dates, or all strings; mixed int, float, and number values are compared by exact numeric value, and NaN values sort equal to each other after all other numbers (before NULL in ascending order, first in descending order).",
+          "message": "Stabilně seřadí seznam hash záznamů podle jednoho nebo více literálních klíčů (nejvýše 32), z nichž každý je zadán jako řetězec cesty pole (vzestupně) nebo hash s klíčem 'field' a volitelným 'direction' ('asc' nebo 'desc'). Chybějící hodnoty a NULL se řadí nakonec v obou směrech. Hodnoty pod každým klíčem musí být všechny číselné, všechny data nebo všechny řetězce; smíšené hodnoty int, float a number se porovnávají podle přesné číselné hodnoty a hodnoty NaN se řadí jako sobě rovné za všechna ostatní čísla (před NULL při vzestupném řazení, první při sestupném)."
+        },
+        "app.UW9yZQ.expression.c29ydF9ieQ.arg.0.display_name": {
+          "source": "Records",
+          "message": "Záznamy"
+        },
+        "app.UW9yZQ.expression.c29ydF9ieQ.arg.0.short_desc": {
+          "source": "List of records to sort",
+          "message": "Seznam záznamů k seřazení"
+        },
+        "app.UW9yZQ.expression.c29ydF9ieQ.arg.0.desc": {
+          "source": "A list of hash records to sort stably",
+          "message": "Seznam hash záznamů k stabilnímu seřazení"
+        },
+        "app.UW9yZQ.expression.c29ydF9ieQ.arg.1.display_name": {
+          "source": "Keys",
+          "message": "Klíče"
+        },
+        "app.UW9yZQ.expression.c29ydF9ieQ.arg.1.short_desc": {
+          "source": "Sort key specifications",
+          "message": "Specifikace řadicích klíčů"
+        },
+        "app.UW9yZQ.expression.c29ydF9ieQ.arg.1.desc": {
+          "source": "A non-empty list of up to 32 literal sort keys, each a field path string (ascending) or a hash with 'field' and optional 'direction' ('asc' or 'desc')",
+          "message": "Neprázdný seznam až 32 literálních řadicích klíčů, každý jako řetězec cesty pole (vzestupně) nebo hash s 'field' a volitelným 'direction' ('asc' nebo 'desc')"
+        },
         "app.UW9yZQ.expression.Z3JvdXBfYnk.display_name": {
           "source": "group_by",
           "message": "Seskupení podle klíče"
@@ -4040,8 +4076,20 @@
           "message": "Vrátí aktuální datum a čas s přesností na mikrosekundu."
         },
         "app.UW9yZQ.expression.bm93.desc": {
-          "source": "Returns the current date/time with microsecond precision",
-          "message": "Vrátí aktuální datum a čas s přesností na mikrosekundu."
+          "source": "Returns the current time, which can be the transaction start on a database",
+          "message": "Vrátí aktuální čas, který může v databázi odpovídat začátku transakce."
+        },
+        "app.UW9yZQ.expression.c3RhdGVtZW50X3RpbWU.display_name": {
+          "source": "statement_time",
+          "message": "Čas příkazu"
+        },
+        "app.UW9yZQ.expression.c3RhdGVtZW50X3RpbWU.short_desc": {
+          "source": "Returns the statement time",
+          "message": "Vrátí čas příkazu."
+        },
+        "app.UW9yZQ.expression.c3RhdGVtZW50X3RpbWU.desc": {
+          "source": "Reads the clock no earlier than statement start, or on each evaluation in memory",
+          "message": "Čte čas nejdříve na začátku příkazu, v paměti při každém vyhodnocení."
         },
         "app.UW9yZQ.expression.eWVhcnM.display_name": {
           "source": "years",

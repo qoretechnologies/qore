@@ -1,0 +1,152 @@
+#!/usr/bin/env qore
+# -*- mode: qore; indent-tabs-mode: nil -*-
+
+# Copyright (C) 2026 Qore Technologies, s.r.o.
+
+# An HttpServer, its listeners, its I/O controller, an SSE stream and a request body that is being collected cannot be
+# copied.  A copy that is refused has the members of the original until it is released, which calls no destructor, and
+# the original stays as it is.
+
+%modern
+
+%prepend-module-path "${SCRIPT_DIR}/../../../../qlib"
+%requires Util
+%requires QUnit
+%requires HttpServer
+%requires HttpServerUtil
+%requires HttpServerAsyncIo
+
+%exec-class HttpServerRefusedCopyTest
+
+class OkHandler inherits AbstractHttpRequestHandler {
+    hash<HttpHandlerResponseInfo> handleRequest(hash<auto> cx, hash<auto> hdr, *data body) {
+        return <HttpHandlerResponseInfo>{"code": 200, "body": "ok"};
+    }
+}
+
+#! gives access to the listener's object
+class ListenerServer inherits HttpServer {
+    public {
+        *HttpListener last_listener;
+    }
+
+    constructor() : HttpServer(<HttpServerOptionInfo>{}) {
+    }
+
+    private HttpListener getListener(HttpServer server, int id, hash<HttpListenerOptionInfo> info) {
+        HttpListener rv = HttpServer::getListener(server, id, info);
+        last_listener = rv;
+        return rv;
+    }
+}
+
+#! a server whose class has a copy() method of its own, which runs after the one of the base class
+class CopyServer inherits ListenerServer {
+    public {
+        static int copies = 0;
+    }
+
+    copy() {
+        ++copies;
+    }
+}
+
+class StreamProbe inherits AbstractSseConnection {
+    string getProtocol() {
+        return "probe";
+    }
+
+    queueEvent(*string event_type, string data, *string id, *int retry) {
+    }
+
+    queueRawEvent(hash<auto> event) {
+    }
+
+    queueRawString(string data) {
+    }
+
+    setHeartbeat(int interval_ms, string msg = DefaultSseHeartbeatMsg) {
+    }
+
+    bool isOpen() {
+        return True;
+    }
+
+    bool isDisconnected() {
+        return False;
+    }
+
+    int getQueueSize() {
+        return 0;
+    }
+
+    close() {
+    }
+
+    abort() {
+    }
+}
+
+class HttpServerRefusedCopyTest inherits QUnit::Test {
+    private {
+        CopyServer server;
+        HTTPClient client;
+        int id;
+    }
+
+    constructor() : QUnit::Test("HttpServerRefusedCopy", "1.0") {
+        addTestCase("the server", \refusedTest(), sub () { server.copy(); });
+        addTestCase("a listener", \refusedTest(), sub () { server.last_listener.copy(); });
+        addTestCase("the I/O controller", \refusedTest(), sub () { server.getHttpAsyncIo().copy(); });
+        addTestCase("an SSE stream", \streamTest());
+        addTestCase("a request body that is being collected", \bodyTest());
+        set_return_value(main());
+    }
+
+    globalSetUp() {
+        server = new CopyServer();
+        server.setHandler("ok", "", NOTHING, new OkHandler());
+        server.setDefaultHandler("ok", new OkHandler());
+        hash<auto> info = server.addListener(<HttpListenerOptionInfo>{"service": 0, "node": "127.0.0.1"});
+        id = info.id;
+        client = new HTTPClient({"url": sprintf("http://127.0.0.1:%d", info.port), "timeout": 30s});
+    }
+
+    globalTearDown() {
+        client.disconnect();
+        remove server.last_listener;
+        delete server;
+    }
+
+    refusedTest(code<nothing()> copy_object) {
+        assertEq("ok", client.get("/"));
+        assertThrows("COPY-ERROR", copy_object);
+        assertEq(0, CopyServer::copies, "the server's class is not asked after the refusal");
+        # the connection that was open, and a new one
+        assertEq("ok", client.get("/"), "the open connection goes on");
+        client.disconnect();
+        assertEq("ok", client.get("/"), "the listener accepts connections");
+        assertTrue(exists server.getListenerInfo(id), "the listener is registered");
+    }
+
+    streamTest() {
+        Queue ended();
+        StreamProbe stream();
+        stream.setEndCallback(sub () { ended.push(True); });
+        assertThrows("COPY-ERROR", sub () { stream.copy(); });
+        assertFalse(stream.hasEnded(), "the stream is open");
+        assertEq(0, ended.size(), "the end of the stream is not reported");
+        remove stream;
+        assertEq(1, ended.size(), "the end is reported once when the stream is destroyed");
+    }
+
+    bodyTest() {
+        PendingRequestBodies room();
+        PendingRequestBody body(1000, NOTHING, get_duration_milliseconds(microseconds(clock_get_monotonic_us())));
+        assertTrue(body.reserve(room));
+        assertThrows("COPY-ERROR", sub () { body.copy(); });
+        assertEq(1000, room.wait(1ms), "the room is still reserved");
+        remove body;
+        assertEq(0, room.wait(1ms), "the room is released once");
+    }
+}

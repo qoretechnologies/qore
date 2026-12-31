@@ -87,6 +87,11 @@ public class EmpathicBuildingRestClient inherits RestClient::RestClient {
         clearUserPassword();
     }
 
+    #! The user name and password are only sent in the body of the login request
+    private bool isUserForLoginOnly() {
+        return True;
+    }
+
     #! Gets a new token using the refresh token
     /** @return the response from the refresh token call
 
@@ -142,7 +147,7 @@ public class EmpathicBuildingRestClient inherits RestClient::RestClient {
     #! Called when OAuth2 login information has been received
     hash<auto> gotOAuth2LoginInfo(hash<auto> h, *bool refresh) {
         # prefer "token" to "access_token"
-        if (h.token && h.token != h.access_token) {
+        if (RestDiagnostics::isToken(h.token) && h.token != h.access_token) {
             h.access_token = h.token;
         }
         # the answer of the login API can have no token type
@@ -178,7 +183,7 @@ public class EmpathicBuildingRestClient inherits RestClient::RestClient {
             new_opts.refresh_token = new_refresh_token;
         }
         # "token" is preferred to "access_token"
-        if (new_opts.token && answer.token.typeCode() == NT_STRING && answer.token.val()) {
+        if (new_opts.token && RestClient::RestDiagnostics::isToken(answer.token)) {
             new_opts.token = answer.token;
         }
         remove new_opts.oauth2_token_expiry;
@@ -359,6 +364,17 @@ public class EmpathicBuildingRestClientIo inherits RestClientIo::RestClientIo {
         }
     }
 
+    #! Returns @ref True if this client and the given one log in as different users
+    /** @param other the client to compare this client with
+
+        @return @ref False also if one of the clients has no username, as its user is not known then
+
+        @since %EmpathicBuildingDataProvider 1.14
+    */
+    bool hasOtherLogin(EmpathicBuildingRestClientIo other) {
+        return login_username.val() && other.login_username.val() && login_username != other.login_username;
+    }
+
     #! Returns the options for the @ref RestClientIo::RestClientIo "RestClientIo" constructor
     /** The credentials are removed, including any in the URL, so that they are not sent with HTTP Basic
         authentication, and the login is deferred to the constructor of this class
@@ -501,10 +517,10 @@ public class EmpathicBuildingRestClientIo inherits RestClientIo::RestClientIo {
         @return the processed response
     */
     private hash<auto> gotOAuth2LoginInfo(hash<auto> h) {
-        if (h.token.typeCode() == NT_STRING && h.token != h.access_token) {
+        if (RestDiagnostics::isToken(h.token) && h.token != h.access_token) {
             h.access_token = h.token;
         }
-        if (h.access_token.typeCode() != NT_STRING || !h.access_token.val()) {
+        if (!RestDiagnostics::isToken(h.access_token)) {
             # only the keys of the response, which can hold credentials
             throw "EMPATHICBUILDING-LOGIN-ERROR", sprintf("the login response has no token; keys in the response: "
                 "%y", keys h);
@@ -761,10 +777,10 @@ public class EmpathicBuildingRestConnection inherits RestClient::RestConnection 
     #! Processes login responses and returns updated options
     private *hash<auto> processOAuth2TokenResponseImpl(hash<auto> resp) {
         hash<auto> new_opts;
-        if (resp.access_token != real_opts.token) {
+        if (RestDiagnostics::isToken(resp.access_token) && resp.access_token != real_opts.token) {
             new_opts.token = resp.access_token;
         }
-        if (resp.refresh_token && resp.refresh_token != real_opts.refresh_token) {
+        if (RestDiagnostics::isToken(resp.refresh_token) && resp.refresh_token != real_opts.refresh_token) {
             new_opts.refresh_token = resp.refresh_token;
         }
         return new_opts;

@@ -298,6 +298,12 @@ thread_local *list<hash<HttpClientDeferredLogCall>> http_client_manager_deferred
 */
 thread_local *string http_client_manager_logger_pass;
 
+#! @ref True while the thread makes a request with the \c hide_target option; module-private
+/** See HttpClientRequestOptions::hide_target; set only by HttpClientConnectionManager::requestHiddenIntern(), and read
+    by http_client_diagnostic_target()
+*/
+thread_local *bool http_client_target_hidden;
+
 #! The reason recorded for a connection that the checkout scan of getConnection() evicts; module-private
 const CheckoutEvictionReason = "it was evicted at checkout (closed, failed, idle or too old)";
 
@@ -851,7 +857,7 @@ class HttpClientInFlightCalls {
     #! Waits for the count to reach zero
     /** @param timeout_ms the most to wait; zero or negative: no limit
 
-        @return 0 when the count is zero, or @ref Qore::ETIMEDOUT "ETIMEDOUT" if the timeout expired first
+        @return 0 when the count is zero, or @ref Qore::Err::ETIMEDOUT "ETIMEDOUT" if the timeout expired first
     */
     int waitForZero(timeout timeout_ms = 0) {
         return waitForCountAtMost(0, timeout_ms);
@@ -862,7 +868,7 @@ class HttpClientInFlightCalls {
 
         @param timeout_ms the most to wait; zero or negative: no limit
 
-        @return 0 when they have ended, or @ref Qore::ETIMEDOUT "ETIMEDOUT" if the timeout expired first
+        @return 0 when they have ended, or @ref Qore::Err::ETIMEDOUT "ETIMEDOUT" if the timeout expired first
     */
     int waitForOthers(timeout timeout_ms = 0) {
         return waitForCountAtMost(http_client_manager_thread_calls{key} ?? 0, timeout_ms);
@@ -1013,12 +1019,26 @@ class HttpClientInFlightCalls {
     - <b>GOAWAY handling</b>: Graceful connection shutdown
     - <b>Connection migration</b>: QUIC connection migration for HTTP/3
 
+    @par Lifetime
+    The connections of a manager are closed when the manager is deleted, which is when its last holder releases it.
+    Its holders are the code that has a reference to it, the calls that run in it, the
+    @ref HttpClientStreamHandle "stream handles" that it returned and the operations of its requests; a connection does
+    not hold it.  A request that goes on is therefore not ended by the release of the manager: the manager is deleted
+    when the last stream handle or operation is released.@n@n
+    The connections are closed in the thread that releases the last holder, which waits for the calls and callbacks
+    of the manager as @ref closeAll() does.  Code that keeps only an @ref HttpClientConnection and needs it open must
+    keep the manager, or the stream handle, as well.  A connection that other code took over stays open, and that code
+    closes it: one whose socket the caller of an upgrade request took over (see @ref acquireAndStartStreaming()), and,
+    with every protocol, one that code restricted by a sandbox took out of the pool with
+    @ref HttpClientConnection::getSocket() "HttpClientConnection::getSocket()".@n@n
+    When a connection ends after its manager was deleted, the manager's logger gets no message about it.
+
     @par Basic Usage (auto protocol selection)
     @code{.py}
 %requires HttpClientIo
 
 HttpClientConnectionManager manager();
-hash<HttpClientResponseInfo> resp = manager.request(
+hash<auto> resp = manager.request(
     "https://example.com", "GET", "/api/resource");
 printf("Status: %d, Protocol: %s\n", resp.status_code, resp.protocol);
     @endcode
@@ -1677,39 +1697,8 @@ public class HttpClientConnectionManager inherits HttpClientConnectionManagerBas
 
         # Parse proxy URL if provided
         if (self.opts.proxy_url.val()) {
-            hash<auto> purl;
-            try {
-                purl = parse_url(self.opts.proxy_url);
-            } catch (hash<ExceptionInfo> ex) {
-                # the URL is not given in the error, since it can contain the password for the proxy
-                throw "HTTPCLIENT-OPTION-ERROR", "the proxy URL cannot be parsed";
-            }
-            # a host that starts with a '#' or a '?' is the fragment or the query that the compatibility reading takes
-            # for the host after an empty authority (ex: "http://#x"): it is no host, as for HTTPClient (qore#9707)
-            if (!purl.host || !trim(purl.host).val() || purl.host =~ /^[#?]/) {
-                # the URL is not given in the error, since a malformed or undecrypted value can contain secrets
-                # (qore#9707)
-                throw "HTTPCLIENT-OPTION-ERROR", "the proxy URL has no host";
-            }
-            # a proxy host with a raw '\' or ASCII control character is refused, also when parse_url() keeps it (a
-            # string without a scheme, a port or user information)
-            if (purl.host =~ /[\\\x00-\x1f\x7f]/) {
-                throw "HTTPCLIENT-OPTION-ERROR", "the proxy URL has an invalid character in the host: '\\' and "
-                    "control characters are not allowed";
-            }
-            # an HTTP proxy is reached with plain HTTP or with TLS (an HTTPS proxy); the URL is not shown in the error
-            # since a malformed or undecrypted value can contain secrets (qore#9707)
-            if (purl.protocol && purl.protocol != "http" && purl.protocol != "https") {
-                throw "HTTPCLIENT-OPTION-ERROR",
-                    "the proxy URL has an unsupported scheme; expecting \"http\" or \"https\"";
-            }
-            bool proxy_ssl = (purl.protocol == "https");
-            proxy_info = {
-                "host": purl.host,
-                "port": purl.port ?? (proxy_ssl ? 443 : 80),
-                "protocol": purl.protocol ?? "http",
-                "ssl": proxy_ssl,
-            };
+            hash<auto> purl = HttpClientConnectionManager::parseProxyUrl(self.opts.proxy_url);
+            proxy_info = purl{("host", "port", "protocol", "ssl")};
             # credentials in the proxy URL are sent to the proxy with Basic authentication (RFC 7617), or with
             # Digest authentication (RFC 7616) after a Digest challenge; a user name and password in a URL are
             # percent-encoded and decoded with the rules of HTTPClient (qore#9200)
@@ -1891,7 +1880,7 @@ public class HttpClientConnectionManager inherits HttpClientConnectionManagerBas
         return race_call ? race_call(self, step, args) : ownerStep(step, args);
     }
 
-    #! The callback of @ref owner_call: runs a step of a manager; see @ref runStep()
+    #! The callback of @ref owner_call "owner_call": runs a step of a manager; see @ref runStep()
     private:internal static auto runOwnerStep(HttpClientConnectionManager mgr, string step, *list<auto> args) {
         return mgr.runStep(step, args);
     }
@@ -1979,8 +1968,12 @@ public class HttpClientConnectionManager inherits HttpClientConnectionManagerBas
         }
     }
 
-    #! Destructor - closes all connections
-    /** An interruption of the thread (the time limit of a sandbox whose code deletes the manager) can end the teardown
+    #! Destructor - closes all connections, except those whose socket was taken over (see @ref closeAll())
+    /** It runs in the thread that releases the last holder of the manager.  A connection whose socket the caller of an
+        upgrade request took over belongs to that caller, and one that code restricted by a sandbox took out of the pool
+        (see @ref HttpClientConnection::isTaken()) to that code.
+
+        An interruption of the thread (the time limit of a sandbox whose code deletes the manager) can end the teardown
         of closeAll() early, in its drain for example: the destructor then completes it with the cancellation of the
         thread deferred, so that, as after a closeAll(), no counted call of another thread is inside the manager
         (unless the drain timed out) and no callback of the manager runs when its members are destroyed.  The drain of
@@ -1991,10 +1984,10 @@ public class HttpClientConnectionManager inherits HttpClientConnectionManagerBas
     */
     destructor() {
         try {
-            closeAllIntern();
+            closeAllIntern(True);
         } catch () {
             try {
-                defer_thread_cancel(sub () { closeAllIntern(); });
+                defer_thread_cancel(sub () { closeAllIntern(True); });
             } catch () {
                 # Destructors must not propagate exceptions
             }
@@ -2240,6 +2233,9 @@ public class HttpClientConnectionManager inherits HttpClientConnectionManagerBas
         @param non_blocking retained plumbing only (see @ref acquireStream())
 
         @return the leased connection
+
+        @note The connection does not hold the manager, whose deletion closes it: keep the manager until the
+        connection was released
 
         @throw HTTPCLIENT-TLS-MISMATCH the connection does not match the scheme of the URL (an internal error)
         @throw PERMISSION-DENIED the calling code is restricted by a sandbox and does not own the manager (qore#7570):
@@ -2766,6 +2762,8 @@ public class HttpClientConnectionManager inherits HttpClientConnectionManagerBas
         if (!unreserved) {
             HttpClientIoSocketAccess::markReservationHeld(stream);
         }
+        # the connection does not hold the manager, whose destructor closes it
+        HttpClientIoSocketAccess::setManager(stream, self);
         # checked again before a request is submitted, whatever connection was found
         HttpClientIoSocketAccess::setTlsRequired(stream, url_info.protocol == "https");
         conn.setAllowGetBody(opts.allow_get_body);
@@ -2927,7 +2925,8 @@ public class HttpClientConnectionManager inherits HttpClientConnectionManagerBas
         to another request, and the caller takes its socket over with \c getConnection().getSocket() (see
         @ref HttpClientStreamHandle::getConnection() and @ref HttpClientConnection::getSocket()) to use the new
         protocol, as the WebSocketClient module does, and ends it with \c getConnection().close() (see
-        @ref HttpClientConnection::close()), which closes the socket.  A stream handle that is released before its
+        @ref HttpClientConnection::close()), which closes the socket.  The deletion of the manager leaves a connection
+        whose socket was taken over open; @ref closeAll() closes it.  A stream handle that is released before its
         caller took the socket over closes the connection, which the manager then removes from its pool (since
         HttpClientIo 1.0, qore#7500), as does one released before the response to a request that asked for an
         upgrade has arrived.  A request body streamed with \a body_streaming
@@ -3511,14 +3510,27 @@ public class HttpClientConnectionManager inherits HttpClientConnectionManagerBas
         @throw HTTPCLIENT-PROXY-ERROR if the URL addresses a UNIX domain socket and a proxy is configured
         @throw HTTPCLIENT-REQUEST-BODY-ERROR a GET request specifies a body
         @throw HTTPCLIENT-REQUEST-HEADER-ERROR a header field is refused (see @ref httpclientio_request_headers)
-        @throw HTTPCLIENT-OPTION-ERROR the \c max_redirects option of the request is negative
+        @throw HTTPCLIENT-OPTION-ERROR the \c max_redirects option of the request is negative, or the \c hide_target
+        option is set
 
         @note Unlike @ref submitRequestAsync(), which sends a single request on a stream that it returns, this
         method follows redirects, up to the \c max_redirects option of the request (see
         @ref HttpClientRequestOptions) and of this manager, so the request can be sent on more than one stream
+
+        @note If this manager was created with a proof (see @ref HttpClientCreatorProof) by code that a sandbox
+        restricts, a request of that code to another origin than that of the proof makes no further connection on an
+        I/O thread: a redirect to such an origin, also to that of the request itself, the answer to a login challenge
+        and the repeat after a lost connection fail with \c PERMISSION-DENIED.  The server can have processed the first
+        request then, so a request that must not be made twice must not be repeated after this error.  If no connection
+        is ready when the request starts, it can fail with this error before it is sent.  @ref request() has none of
+        these limits.
     */
     HttpCancellableFuture requestAsync(string url, string method, string path,
             *hash<auto> headers, *data body, bool decode_text = True, *hash<HttpClientRequestOptions> options) {
+        if (options.hide_target) {
+            # the messages of the request are logged on other threads too
+            throw "HTTPCLIENT-OPTION-ERROR", "the \"hide_target\" option is supported only by request()";
+        }
         checkRequestBody(method, headers, body);
         hash<UrlInfo> url_info = parseRequestUrl(url);
         # the origin and the request target are given separately: a target joined to the origin and parsed with it
@@ -3536,6 +3548,9 @@ public class HttpClientConnectionManager inherits HttpClientConnectionManagerBas
             # the limit of the request, capped at this manager's; a negative one is refused (qore#9035)
             "max_redirects": exists options.max_redirects ? getRequestMaxRedirects(options.max_redirects) : NOTHING,
             "redirect_passthru": options.redirect_passthru,
+            "attempt_callback": options.attempt_callback,
+            "attempt_cause": options.attempt_cause,
+            "attempt_cause_reason": options.attempt_cause_reason,
         });
         return op.startAsync();
     }
@@ -3625,6 +3640,9 @@ public class HttpClientConnectionManager inherits HttpClientConnectionManagerBas
     */
     hash<auto> request(string url, string method, string path, *hash<auto> headers,
             *data body, *timeout timeout_ms, bool decode_text = True, *hash<HttpClientRequestOptions> options) {
+        if (options.hide_target) {
+            return requestHiddenIntern(url, method, path, headers, body, timeout_ms, decode_text, options);
+        }
         checkRequestBody(method, headers, body);
         # Pin @c pool_lock across this method: see @ref pool_lock_pin.
         RWLock pool_lock_pin = pool_lock;
@@ -3632,12 +3650,15 @@ public class HttpClientConnectionManager inherits HttpClientConnectionManagerBas
         HttpClientInFlightCalls in_flight_call = in_flight.enter();
         on_exit in_flight_call.leave();
 
+        *code<nothing(hash<HttpClientAttemptInfo>)> attempt_cb = options.attempt_callback;
+
         # a request with a limit of its own is made with a poll operation, which limits the body as it arrives; in the
         # continuePoll() of a poll operation, where the wait for another poll operation of the controller would only end
         # with its timeout, it is made here, and its body is received as a stream and limited in the same way: the
         # octets received, as they arrive, without the limit of the connection, which applies to a body received
-        # whole (qore#8896)
-        if (exists options.max_response_body_size && !AsyncIoController::onIoExecutionPath()) {
+        # whole (qore#8896); so is a request with the hide_target option, whose messages are made on this thread only
+        if (exists options.max_response_body_size && !http_client_target_hidden
+                && !AsyncIoController::onIoExecutionPath()) {
             hash<UrlInfo> url_info = parseRequestUrl(url);
             # the origin and the request target are given separately, as in requestAsync() (qore#8827)
             HttpClientRequestPollOperation op(self, HttpRedirectFollower::getOriginUrl(url_info), method, headers,
@@ -3653,6 +3674,9 @@ public class HttpClientConnectionManager inherits HttpClientConnectionManagerBas
                 "sensitive_headers": options.sensitive_headers,
                 "max_redirects": exists options.max_redirects ? getRequestMaxRedirects(options.max_redirects) : NOTHING,
                 "redirect_passthru": options.redirect_passthru,
+                "attempt_callback": attempt_cb,
+                "attempt_cause": options.attempt_cause,
+                "attempt_cause_reason": options.attempt_cause_reason,
             });
             HttpCancellableFuture f = op.startAsync();
             # the operation needs a callback worker for its connection: a closeAll() on such a worker, which waits for
@@ -3693,11 +3717,14 @@ public class HttpClientConnectionManager inherits HttpClientConnectionManagerBas
                 rethrow $1.err, $1.desc, afterSubmission($1.err, $1.arg);
             }
         }
+        string next_cause = options.attempt_cause ?? "first";
+        *string next_cause_reason = options.attempt_cause_reason;
         while (True) {
             # the server of a target of another origin is verified whatever the opt-out of this manager (qore#9124)
             hash<auto> resp = requestIntern(rf.getOrigin(), rf.getMethod(), rf.getPath(),
                 prepareRequestHeadersIntern(rf, auth, \auth_state), rf.getBody(), timeout_ms, decode_text,
-                options.max_response_body_size, discarded, verifiesRedirectTarget(rf));
+                options.max_response_body_size, discarded, verifiesRedirectTarget(rf),
+                attempt_cb, next_cause, next_cause_reason);
             answered = True;
             string request_url = rf.getRequestUrl();
 
@@ -3706,6 +3733,10 @@ public class HttpClientConnectionManager inherits HttpClientConnectionManagerBas
 
             # authentication challenges are answered once for each request
             if (processAuthChallengeIntern(resp.status_code, resp.headers, auth, \auth_state)) {
+                if (attempt_cb) {
+                    next_cause = "auth_replay";
+                    next_cause_reason = sprintf("http_%d", resp.status_code ?? 401);
+                }
                 continue;
             }
 
@@ -3713,6 +3744,10 @@ public class HttpClientConnectionManager inherits HttpClientConnectionManagerBas
             if (rf.isFollowed(resp.status_code)) {
                 logRedirect(rf, resp.status_code, resp.headers);
                 rf.follow(resp.status_code, resp.status_message, resp.headers);
+                if (attempt_cb) {
+                    next_cause = "redirect";
+                    next_cause_reason = sprintf("http_%d", resp.status_code);
+                }
                 continue;
             }
 
@@ -3724,6 +3759,17 @@ public class HttpClientConnectionManager inherits HttpClientConnectionManagerBas
             }
             return resp;
         }
+    }
+
+    #! Makes a request with the \c hide_target option (see HttpClientRequestOptions::hide_target)
+    private:internal hash<auto> requestHiddenIntern(string url, string method, string path, *hash<auto> headers,
+            *data body, *timeout timeout_ms, bool decode_text, hash<HttpClientRequestOptions> options) {
+        *bool prev = http_client_target_hidden;
+        on_exit http_client_target_hidden = prev;
+        http_client_target_hidden = True;
+        remove options.hide_target;
+        # the method of this class: an override in a subclass has called it already
+        return HttpClientConnectionManager::request(url, method, path, headers, body, timeout_ms, decode_text, options);
     }
 
     #! Sends a request and returns the response with a body that is read as it is received
@@ -4356,7 +4402,8 @@ HttpClientStreamHandle stream = mgr.acquireAndStartStreaming(url, "GET", "/event
     private:internal storeResponseCookiesIntern(string url, string path, *hash<auto> resp_headers, *CookieJar jar) {
         jar = jar ?? cookie_jar;
         if (jar && resp_headers) {
-            hash<UrlInfo> url_info = parseRequestUrl(url);
+            # without a caller, the origin counts that the starter of the request decided before it was sent
+            hash<UrlInfo> url_info = isDecidedOrigin(url) ? parseRequestUrlIntern(url) : parseRequestUrl(url);
             jar.processResponseHeaders(url_info.host, path, url_info.protocol == "https", resp_headers);
         }
     }
@@ -4366,9 +4413,14 @@ HttpClientStreamHandle stream = mgr.acquireAndStartStreaming(url, "GET", "/event
 
         @return the state of the request
 
+        @throw HTTPCLIENT-OPTION-ERROR the \c hide_target option is set, which only @ref request() takes
+
         @since HttpClientIo 1.0
     */
     hash<auto> newRequestState(*hash<HttpClientRequestOptions> options) {
+        if (options.hide_target) {
+            throw "HTTPCLIENT-OPTION-ERROR", "the \"hide_target\" option is supported only by request()";
+        }
         # the state holds values of any type; a hash literal would be typed by its values
         hash<auto> rv();
         rv.cookie_jar = options.cookie_jar;
@@ -4442,13 +4494,18 @@ HttpClientStreamHandle stream = mgr.acquireAndStartStreaming(url, "GET", "/event
     */
     private hash<auto> requestIntern(string url, string method, string path,
             *hash<auto> headers, *data body, *timeout timeout_ms, bool decode_text, *int max_body,
-            *code discarded, *bool verify_tls) {
+            *code discarded, *bool verify_tls,
+            *code<nothing(hash<HttpClientAttemptInfo>)> attempt_cb,
+            string attempt_cause = "first", *string attempt_cause_reason) {
         int max_retries = opts.max_request_retries;
         # the decisions to send the request again; see resendRequest()
         hash<HttpClientResendInfo> resend();
         bool timeout_retried = False;
         bool proxy_connect_retried = False;
         bool alpn_fallback_done = False;
+        string iter_cause = attempt_cause;
+        *string iter_cause_reason = attempt_cause_reason;
+        *hash<auto> attempt_ep = attempt_cb ? http_client_extract_attempt_endpoint(url) : NOTHING;
         # the connection error of the last attempt that was resent, which decides how a timeout of the request is
         # reported (qore#6849, qore#7475, qore#8309); attempt_history holds what the final error reports (qore#9114)
         *hash<ExceptionInfo> retried_error;
@@ -4470,6 +4527,8 @@ HttpClientStreamHandle stream = mgr.acquireAndStartStreaming(url, "GET", "/event
         }
         while (True) {
             *HttpClientStreamHandle stream;
+            int attempt_start_us = attempt_cb ? clock_get_monotonic_us() : 0;
+            bool attempt_reported = False;
             # A refusal on its own is repeatable. After resubmission, conservatively retain
             # the first submission even if it ended with an explicit stream refusal.
             bool retrying = False;
@@ -4503,9 +4562,48 @@ HttpClientStreamHandle stream = mgr.acquireAndStartStreaming(url, "GET", "/event
                     hash<ExceptionInfo> full = withStreamConnectionError(stream, ex);
                     rethrow full.err, full.desc, full.arg;
                 }
+                if (attempt_cb && !attempt_reported) {
+                    attempt_reported = True;
+                    int dur_ms = max(0, (clock_get_monotonic_us() - attempt_start_us) / 1000);
+                    http_client_emit_attempt(attempt_cb, <HttpClientAttemptInfo>{
+                        "host": attempt_ep.host,
+                        "port": attempt_ep.port,
+                        "http_status": resp.status_code,
+                        "send_state": "completely_sent",
+                        "duration_ms": dur_ms,
+                        "cause": iter_cause,
+                        "cause_reason": iter_cause_reason,
+                    });
+                }
                 checkAltSvc(url, resp);
                 return resp;
             } catch (hash<ExceptionInfo> ex) {
+                if (attempt_cb && !attempt_reported) {
+                    attempt_reported = True;
+                    int dur_ms = max(0, (clock_get_monotonic_us() - attempt_start_us) / 1000);
+                    *int observed_status;
+                    if (stream) {
+                        *hash<auto> sr = stream.getResponse();
+                        if (sr && sr.status_code) {
+                            observed_status = sr.status_code.toInt();
+                        }
+                    }
+                    if (!exists observed_status && ex.arg.typeCode() == NT_HASH && ex.arg.status_code) {
+                        observed_status = ex.arg.status_code.toInt();
+                    }
+                    http_client_emit_attempt(attempt_cb, <HttpClientAttemptInfo>{
+                        "host": attempt_ep.host,
+                        "port": attempt_ep.port,
+                        "http_status": observed_status,
+                        "send_state": exists observed_status
+                            ? "completely_sent"
+                            : http_client_classify_failed_send_state(stream, ex),
+                        "error_code": ex.err,
+                        "duration_ms": dur_ms,
+                        "cause": iter_cause,
+                        "cause_reason": iter_cause_reason,
+                    });
+                }
                 # test hook (a debug build of the library only; see dbgSetAttemptFailedHook())
                 if (Option::HAVE_LIBRARY_DEBUGGING && dbg_attempt_failed_hook) {
                     callAttemptFailedHook(ex, request_deadline);
@@ -4576,6 +4674,8 @@ HttpClientStreamHandle stream = mgr.acquireAndStartStreaming(url, "GET", "/event
                         remove retried_error;
                         remove retried_stream;
                         attempt_history = withRetriedError(ex, attempt_history);
+                        iter_cause = "retry";
+                        iter_cause_reason = "stale_timeout";
                         retrying = True;
                         continue;
                     }
@@ -4598,6 +4698,8 @@ HttpClientStreamHandle stream = mgr.acquireAndStartStreaming(url, "GET", "/event
                     # the error of every earlier attempt is kept: the request names the first cause (qore#9114)
                     attempt_history = withRetriedError(ex, attempt_history);
                     retried_stream = stream;
+                    iter_cause = "auth_replay";
+                    iter_cause_reason = "proxy_auth";
                     retrying = True;
                     continue;
                 }
@@ -4607,6 +4709,8 @@ HttpClientStreamHandle stream = mgr.acquireAndStartStreaming(url, "GET", "/event
                     retried_error = ex;
                     attempt_history = withRetriedError(ex, attempt_history);
                     retried_stream = stream;
+                    iter_cause = "retry";
+                    iter_cause_reason = "alpn_fallback";
                     retrying = True;
                     continue;
                 }
@@ -4615,6 +4719,8 @@ HttpClientStreamHandle stream = mgr.acquireAndStartStreaming(url, "GET", "/event
                     # the error of every earlier attempt is kept: the request names the first cause (qore#9114)
                     attempt_history = withRetriedError(ex, attempt_history);
                     retried_stream = stream;
+                    iter_cause = "retry";
+                    iter_cause_reason = "transport_retry";
                     retrying = True;
                     continue;
                 }
@@ -4937,7 +5043,9 @@ foreach hash<HttpClientConnectionInfo> info in (manager.getConnectionInfo()) {
     }
 
     #! Closes all connections; the manager closes its own, whoever's code runs (see closeAll())
-    private:internal closeAllIntern() {
+    /** @param deleted @ref True if the manager is being deleted: a connection whose socket was taken over stays open
+    */
+    private:internal closeAllIntern(bool deleted = False) {
         # the messages are passed on at the end, so that no error of the logger ends the teardown early
         HttpClientDeferredLog::enter();
         on_exit HttpClientDeferredLog::leave();
@@ -5113,6 +5221,10 @@ foreach hash<HttpClientConnectionInfo> info in (manager.getConnectionInfo()) {
         list<HttpClientConnection> to_close = ();
         foreach string key in (keys pool_copy) {
             to_close += pool_copy{key};
+        }
+        if (deleted) {
+            # the release of the manager leaves a connection whose socket was taken over to the code that took it
+            to_close = select to_close, !$1.isTakenOver();
         }
         closeRecorded(to_close, "the connections of the manager were closed");
 
@@ -5864,6 +5976,85 @@ printf("%d connection(s) migrated\n", migrated);
         return isUnixSocketTarget(url_info) ? "http" : "https";
     }
 
+    #! Returns the \c proxy option of a client, if it is set
+    /** For code that makes a request of its own with the options of a client before the client is created
+
+        @param opts the options of the client
+
+        @return the URL of the proxy, or @ref nothing if there is none or it is empty
+
+        @throw HTTPCLIENT-OPTION-ERROR the \c proxy option is not a string
+
+        @since %HttpClientIo 1.53
+    */
+    static *string getProxyOption(*hash<auto> opts) {
+        if (!exists opts.proxy) {
+            return NOTHING;
+        }
+        if (opts.proxy.typeCode() != NT_STRING) {
+            throw "HTTPCLIENT-OPTION-ERROR", sprintf("option 'proxy' must be a string; got type %y",
+                opts.proxy.type());
+        }
+        return opts.proxy.val() ? opts.proxy : NOTHING;
+    }
+
+    #! Parses the URL of an HTTP proxy as the \c proxy_url option of a connection manager
+    /** For code that has to know where the connections of a manager with this proxy go before it creates one, for
+        example to check the access of a caller
+
+        @param proxy_url the URL of the proxy; one without a scheme is reached with plain HTTP
+
+        @return a hash with the following keys:
+        - \c host (\c string): the host of the proxy
+        - \c port (\c int): the port of the proxy; if the URL has none, 443 for an \c https URL and 80 otherwise
+        - \c protocol (\c string): \c "http" or \c "https"
+        - \c ssl (\c bool): @ref True "True" if the proxy is reached with TLS
+        - \c username (\c *string): the user name in the URL as it is written, percent-encoded
+        - \c password (\c *string): the password in the URL as it is written, percent-encoded
+
+        @throw HTTPCLIENT-OPTION-ERROR the URL cannot be parsed, has no host or another scheme than \c http or \c https;
+        the URL is not shown in the error, as it can have credentials
+
+        @since %HttpClientIo 1.53
+    */
+    static hash<auto> parseProxyUrl(string proxy_url) {
+        hash<auto> purl;
+        try {
+            purl = parse_url(proxy_url);
+        } catch (hash<ExceptionInfo> ex) {
+            # the URL is not given in the error, since it can contain the password for the proxy
+            throw "HTTPCLIENT-OPTION-ERROR", "the proxy URL cannot be parsed";
+        }
+        # a host that starts with a '#' or a '?' is the fragment or the query that the compatibility reading takes
+        # for the host after an empty authority (ex: "http://#x"): it is no host, as for HTTPClient (qore#9707)
+        if (!purl.host || !trim(purl.host).val() || purl.host =~ /^[#?]/) {
+            # the URL is not given in the error, since a malformed or undecrypted value can contain secrets
+            # (qore#9707)
+            throw "HTTPCLIENT-OPTION-ERROR", "the proxy URL has no host";
+        }
+        # a proxy host with a raw '\' or ASCII control character is refused, also when parse_url() keeps it (a
+        # string without a scheme, a port or user information)
+        if (purl.host =~ /[\\\x00-\x1f\x7f]/) {
+            throw "HTTPCLIENT-OPTION-ERROR", "the proxy URL has an invalid character in the host: '\\' and "
+                "control characters are not allowed";
+        }
+        # an HTTP proxy is reached with plain HTTP or with TLS (an HTTPS proxy); the URL is not shown in the error
+        # since a malformed or undecrypted value can contain secrets (qore#9707)
+        if (purl.protocol && purl.protocol != "http" && purl.protocol != "https") {
+            throw "HTTPCLIENT-OPTION-ERROR",
+                "the proxy URL has an unsupported scheme; expecting \"http\" or \"https\"";
+        }
+        bool proxy_ssl = (purl.protocol == "https");
+        return {
+            "host": purl.host,
+            "port": purl.port ?? (proxy_ssl ? 443 : 80),
+            "protocol": purl.protocol ?? "http",
+            "ssl": proxy_ssl,
+            "username": purl.username,
+            "password": purl.password,
+        };
+    }
+
     # Include the scheme for UNIX socket origins too.
     private:internal static string tlsOriginKey(hash<UrlInfo> target) {
         return target.protocol + "|" + HttpRedirectFollower::getOriginKey(target);
@@ -5934,6 +6125,55 @@ printf("%d connection(s) migrated\n", migrated);
         @throw HTTPCLIENT-PROXY-ERROR a UNIX domain socket target was requested with a proxy configured
     */
     private hash<UrlInfo> parseRequestUrl(string url) {
+        hash<UrlInfo> url_info = parseRequestUrlIntern(url);
+        checkBoundOrigin(url_info, getBindingProof());
+        return url_info;
+    }
+
+    #! Returns the origin of a URL if the calling code is not bound to a target, otherwise @ref nothing
+    /** Used by @ref HttpClientOwnerIdentity::decideOrigin().  A URL that is refused has no origin: the request raises
+        the error
+
+        This method is final, so that a decision always names the origin of the URL of the request and the check of the
+        calling code is always made: no subclass can have another origin decided.
+
+        @param url the URL
+
+        @return the origin (see @ref HttpClientCreatorProof::getOriginKey()), or @ref nothing also if the manager binds
+        nobody, as no decision is needed then
+
+        @since %HttpClientIo 1.53
+    */
+    final *string getUnboundOrigin(string url) {
+        if (!lent_proof || getBindingProof()) {
+            return;
+        }
+        try {
+            return HttpClientConnectionManager::getUrlOriginKey(parseRequestUrlIntern(url));
+        } catch (hash<ExceptionInfo> ex) {
+            if (ex.err != "HTTPCLIENT-URL-ERROR" && ex.err != "HTTP-CLIENT-UNKNOWN-PROTOCOL"
+                && ex.err != "HTTPCLIENT-PROXY-ERROR" && ex.err != "HTTP-CLIENT-CREDENTIAL-ORIGIN-ERROR") {
+                rethrow;
+            }
+        }
+    }
+
+    #! Returns @ref True if a thread without a caller continues a request whose starter decided the origin of the URL
+    private:internal bool isDecidedOrigin(string url) {
+        return lent_proof && http_client_request_starter && !http_client_request_limit
+            && !exists SandboxManager::getCallerProgramId()
+            && http_client_request_starter.isDecidedOrigin(self,
+                HttpClientConnectionManager::getUrlOriginKey(parseRequestUrlIntern(url)));
+    }
+
+    #! Returns the canonical form of the origin of a parsed URL
+    private:internal static string getUrlOriginKey(hash<UrlInfo> url_info) {
+        return HttpClientCreatorProof::getOriginKey(url_info.protocol == "https", url_info.host ?? "",
+            url_info.port ?? 0);
+    }
+
+    #! The body of @ref parseRequestUrl(), without the check of the target that binds the calling code
+    private:internal hash<UrlInfo> parseRequestUrlIntern(string url) {
         HttpClientConnectionManager::checkTlsCredentialOrigin(url);
         hash<UrlInfo> url_info;
         try {
@@ -5969,7 +6209,6 @@ printf("%d connection(s) migrated\n", migrated);
             }
             # connections take an integer port; 0 marks the UNIX domain socket target
             url_info.port = 0;
-            checkBoundOrigin(url_info, getBindingProof());
             return url_info;
         }
         if (url_info.protocol != "http" && url_info.protocol != "https") {
@@ -5980,7 +6219,6 @@ printf("%d connection(s) migrated\n", migrated);
         if (!url_info.port) {
             url_info.port = url_info.protocol == "https" ? 443 : 80;
         }
-        checkBoundOrigin(url_info, getBindingProof());
         return url_info;
     }
 
@@ -6134,8 +6372,25 @@ printf("%d connection(s) migrated\n", migrated);
         return exists opts.client_cert || exists opts.client_pk;
     }
 
-    #! Returns @ref True if this manager does not connect through the given proxy; its proxy is not given out
-    /** @param proxy_url the URL of the proxy, or @ref nothing for no proxy
+    #! Returns the URL of the proxy that this manager connects through, if any
+    /** For the modules whose clients share the manager and make a request to another server than their own, such as a
+        token request, which takes the way to the network that the client's own requests take
+
+        Code that holds the manager, also restricted code that it is lent to, can read the URL with any login in it (see
+        @ref sandbox_lent_ownership).
+
+        @return the \c proxy_url option of the manager, or @ref nothing if it connects without a proxy
+
+        @since %HttpClientIo 1.53
+    */
+    *string getProxyUrl() {
+        return opts.proxy_url.val() ? opts.proxy_url : NOTHING;
+    }
+
+    #! Returns @ref True if this manager does not connect through the given proxy
+    /** The result does not tell which proxy it uses; see @ref getProxyUrl() for its URL
+
+        @param proxy_url the URL of the proxy, or @ref nothing for no proxy
 
         @return @ref True if this manager connects through another proxy, or through one if \a proxy_url is not given,
         or without a proxy if it is
@@ -6146,8 +6401,10 @@ printf("%d connection(s) migrated\n", migrated);
         return (opts.proxy_url ?? "") != (proxy_url ?? "");
     }
 
-    #! Returns @ref True if this manager connects through a proxy on another host; its proxy is not given out
-    /** @see @ref HttpUtil::HttpRedirectFollower::isRemoteProxy() "HttpRedirectFollower::isRemoteProxy()"
+    #! Returns @ref True if this manager connects through a proxy on another host
+    /** The result does not tell which proxy it is; see @ref getProxyUrl() for its URL
+
+        @see @ref HttpUtil::HttpRedirectFollower::isRemoteProxy() "HttpRedirectFollower::isRemoteProxy()"
 
         @since HttpClientIo 1.26
     */
@@ -8083,7 +8340,7 @@ printf("%d connection(s) migrated\n", migrated);
         the operation's timeout.  Each watch has a sequence number, so that a race is stepped once per watch, by
         whichever of the completion and the timer comes first.
 
-        The watch is counted in @ref in_flight: the count belongs to the step of the watch, or is dropped with it
+        The watch is counted in @ref in_flight "in_flight": the count belongs to the step of the watch, or is dropped with it
         (dropRaceWatches()).  The caller has a count of its own, as it uses the manager also when the next step has
         begun or the watch was dropped.  An exception means that there is no watch, and the caller ends the race.
 
@@ -10706,6 +10963,7 @@ printf("%d connection(s) migrated\n", migrated);
     */
     handleConnectionResult(string key, HttpClientConnection conn,
             hash<SocketPollResultInfo> result) {
+        HttpClientIoSocketAccess::setManagerHasResult(conn);
         if (result.canceled) {
             log(LoggerLevel::DEBUG, "connection %d canceled", conn.getConnectionId());
             return;

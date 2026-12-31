@@ -1800,6 +1800,7 @@ DataFrame::DataFrame events = proc.processRecordsShape(
 
     @par Flat DataFrame output example:
     @code{.py}
+%requires dataframe
 DataProviderML::QoreKMeansProcessor kmeans({
     "fields": "amount,hour",
     "window_size": 4,
@@ -1837,7 +1838,9 @@ DataProviderML::QoreStandardScalerProcessor scaler({
 
 ColumnarResult scaled = scaler.processRecordsShape(
     columns, DataProviderShape::BufferColumns);
-assert scaled.getColumn("event_type").toList() == ("standard-scaler", "standard-scaler", "standard-scaler");
+if (scaled.getColumn("event_type").toList() != ("standard-scaler", "standard-scaler", "standard-scaler")) {
+    throw "UNEXPECTED-EVENT-TYPE", "Expected one standard-scaler event per input row";
+}
     @endcode
 */
 

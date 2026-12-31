@@ -271,6 +271,7 @@ qore_ci_suite "build-system tests (examples/test/cmake)" env QORE_QPP_EXECUTABLE
         test_install_prefix.InstallPrefixTest.test_moved_install_loads_qcc_module \
         test_install_prefix.MachoInstallNameTest \
         test_package_redirects.PackageRedirectsTest.test_unwritable_parent_fails_before_discovery \
+        test_package_redirects.PackageRedirectsTest.test_unwritable_directory_fails_before_discovery \
         test_qmod_cache.LockFileCreationRaceTest \
         test_qmod_cache.OpenOrCreateTest.test_link_is_not_followed \
         test_check_stack_usage.MachOObjectCodeTest \

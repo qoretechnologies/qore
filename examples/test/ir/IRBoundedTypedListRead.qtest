@@ -165,6 +165,41 @@ int sub parameterInt(list<int> values) {
     return total;
 }
 
+int sub otherListRead() {
+    list<int> values = (1, 2, 3);
+    list<int> others = (10, 20, 30);
+    int total = 0;
+    int other_total = 0;
+    for (int i = 0; i < values.size(); ++i) {
+        total += values[i];
+        other_total += others[i];
+    }
+    return total * 100 + other_total;
+}
+
+# values[i] has the type *int, so the + in otherListSize() is the general operation: the loop reads the list at each
+# step at present and its value is checked in every mode; otherListSizeSplit() adds the same values with two +=
+int sub otherListSize() {
+    list<int> values = (1, 2, 3);
+    list<int> others = (7, 8);
+    int total = 0;
+    for (int i = 0; i < values.size(); ++i) {
+        total += values[i] + others.size();
+    }
+    return total;
+}
+
+int sub otherListSizeSplit() {
+    list<int> values = (1, 2, 3);
+    list<int> others = (7, 8);
+    int total = 0;
+    for (int i = 0; i < values.size(); ++i) {
+        total += values[i];
+        total += others.size();
+    }
+    return total;
+}
+
 int sub parameterBigInt(list<int> values) {
     int total = 0;
     for (int i = 0; i < values.size(); ++i) {
@@ -568,6 +603,7 @@ printf(\"string-pseudo:%d:%d:%d:%s:%d:%d:%d\\n\", boundedStringSizePseudo(),
     sparseStringPseudoError(sparse_string),
     parameterStringPseudo((\"a\", \"bb\", \"ccc\")), mutatedStringPseudo(),
     aliasedStringPseudo());
+printf(\"other:%d:%d:%d\\n\", otherListRead(), otherListSize(), otherListSizeSplit());
 ";
 
 string script_path = tmp.path + "/bounded-typed-list-read.qr";
@@ -594,7 +630,8 @@ string sub runAot() {
 
 string expected = "10:7.5:15:4.0:6:6:15:0:0:0:null:null:null:null:6:4.0:0:9:0:281474976710659:7:2.5:2:3:2:2:last:1:1\n"
     + "broader:9:6:6:6:3:null:3:null:null:6:9:2:9:9\n"
-    + "string-pseudo:6:1:15:PSEUDO-METHOD-DOES-NOT-EXIST:7:6:6\n";
+    + "string-pseudo:6:1:15:PSEUDO-METHOD-DOES-NOT-EXIST:7:6:6\n"
+    + "other:660:12:12\n";
 foreach string mode in (("ast", "ir", "tiered", "jit")) {
     string actual = runMode(mode);
     if (actual != expected) {
@@ -616,21 +653,26 @@ if (stats !~ /IR-OPT: boundedInt:.*bounded-list=1/
         || stats !~ /IR-OPT: parameterInt:.*bounded-list=1/
         || stats !~ /IR-OPT: parameterBigInt:.*bounded-list=1/
         || stats !~ /IR-OPT: parameterFloat:.*bounded-list=1/
-        || stats !~ /IR-OPT: boundedBool:.*bounded-list=1.*boxed-direct=1/
-        || stats !~ /IR-OPT: boundedString:.*bounded-list=1.*boxed-direct=1/
-        || stats !~ /IR-OPT: boundedStringSizePseudo:.*bounded-list=1.*boxed-direct=1/
-        || stats !~ /IR-OPT: boundedStringContainsPseudo:.*bounded-list=1.*boxed-direct=1/
-        || stats !~ /IR-OPT: boundedStringFamilyPseudo:.*bounded-list=4.*boxed-direct=4/
-        || stats !~ /IR-OPT: parameterBool:.*bounded-list=1.*boxed-direct=1/
-        || stats !~ /IR-OPT: parameterString:.*bounded-list=1.*boxed-direct=1/
-        || stats !~ /IR-OPT: parameterStringPseudo:.*bounded-list=2.*boxed-direct=2/
-        || stats !~ /IR-OPT: escapingString:.*bounded-list=1.*boxed-direct=0/) {
+        || stats !~ /IR-OPT: otherListRead:.*bounded-list=1/
+        || stats !~ /IR-OPT: otherListSizeSplit:.*bounded-list=1/) {
     printf("missing bounded typed-list optimization:\n%s", stats);
     test_exit(2);
 }
 # a bound stored before the loop (in a variable, or as the start of an index that counts down) or a step greater than
-# one keeps the index check of each read: code between can change the list
+# one keeps the index check of each read: code between can change the list; so does a loop whose body calls a method
+# (of the elements, here): only a loop whose code cannot change a list keeps the list's size and entries; and the
+# reads of a list of booleans or strings, whose elements are used as they are (not converted to a native int or float):
+# an element can be another value than declared, and an operator can run a module's code on it
 if (stats !~ /IR-OPT: cachedBoundInt:.*bounded-list=0/
+        || stats !~ /IR-OPT: boundedBool:.*bounded-list=0/
+        || stats !~ /IR-OPT: boundedString:.*bounded-list=0/
+        || stats !~ /IR-OPT: parameterBool:.*bounded-list=0/
+        || stats !~ /IR-OPT: parameterString:.*bounded-list=0/
+        || stats !~ /IR-OPT: escapingString:.*bounded-list=0/
+        || stats !~ /IR-OPT: boundedStringSizePseudo:.*bounded-list=0/
+        || stats !~ /IR-OPT: boundedStringContainsPseudo:.*bounded-list=0/
+        || stats !~ /IR-OPT: boundedStringFamilyPseudo:.*bounded-list=0/
+        || stats !~ /IR-OPT: parameterStringPseudo:.*bounded-list=0/
         || stats !~ /IR-OPT: cachedBoundFloat:.*bounded-list=0/
         || stats !~ /IR-OPT: stridedForwardInt:.*bounded-list=0/
         || stats !~ /IR-OPT: stridedForwardString:.*bounded-list=0/

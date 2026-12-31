@@ -372,11 +372,11 @@ public namespace FsUtil {
         @par Example:
         @code{.py}
 bool b = path_exists("/tmp");                    # True (directory exists)
-bool b = path_exists("/nonexistent");            # False
-bool b = path_exists("/tmp/mylink");             # True (symlink exists)
-bool b = path_exists("/tmp/mylink", True);       # True if target exists, False if dangling
-bool b = path_exists("/tmp/broken_link");        # True (link itself exists)
-bool b = path_exists("/tmp/broken_link", True);  # False (target doesn't exist)
+b = path_exists("/nonexistent");            # False
+b = path_exists("/tmp/mylink");             # True (symlink exists)
+b = path_exists("/tmp/mylink", True);       # True if target exists, False if dangling
+b = path_exists("/tmp/broken_link");        # True (link itself exists)
+b = path_exists("/tmp/broken_link", True);  # False (target doesn't exist)
         @endcode
         @note The function is in the @ref Qore::DOM_FILESYSTEM "FILESYSTEM" functional domain: code restricted from it
         cannot call it, when its code is parsed or at run time (\c INVALID-FUNCTION-ACCESS), also through a call
@@ -595,7 +595,7 @@ bool b = path_exists("/tmp/broken_link", True);  # False (target doesn't exist)
             @since %FsUtil 1.4
         */
         public copy() {
-            # the copy did not create the directory: its destructor removes nothing
+            # the copy did not create the directory
             created_path = NOTHING;
             throw "TMPDIR-COPY-ERROR", "a temporary directory cannot be copied";
         }
@@ -641,7 +641,7 @@ bool b = path_exists("/tmp/broken_link", True);  # False (target doesn't exist)
             @since %FsUtil 1.4
         */
         public copy() {
-            # the copy did not create the file: its destructor removes nothing
+            # the copy did not create the file
             created_path = NOTHING;
             throw "TMPFILE-COPY-ERROR", "a temporary file cannot be copied";
         }

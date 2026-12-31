@@ -523,7 +523,12 @@ AsyncIoController::copy() {
     the initialization of library code (also in a callback); an operation submitted by a callback of an operation
     belongs to that operation's application, unless the callback is the sandboxed code of an application Program,
     whose operations belong to its own application; the trusted code of another Program that runs in such a callback
-    runs for the operation's application as well.  The trusted code of the host that runs for sandboxed code in
+    runs for the operation's application as well.  A @ref Qore::Thread::ThreadPool "ThreadPool" task (also one of
+    @ref submitTask()) that code acting for the operation's application in such a callback (or in the code of a
+    timer) submits continues for that application, on whichever worker thread it runs, as that code would; a task
+    that code acting for another application or for none submits there (the sandboxed code of another application
+    %Program, or the initialization of library code), and a later task of the same worker that no callback
+    submitted, do not.  The trusted code of the host that runs for sandboxed code in
     another way (a function, call reference or method of the host that sandboxed code calls, or a thread or a
     @ref Qore::Thread::ThreadPool "ThreadPool" task that such code or the code of such a callback starts) runs for the
     sandboxed code's application, restricted to it (sandboxed code that it calls in a callback acts for its own), and
@@ -801,7 +806,12 @@ static bool AsyncIoController::onTaskWorker() [flags=RET_VALUE_ONLY] {
 /** As @ref flushCallbacks(), except that of the callbacks of sandboxed code, which run on workers of their own (see
     @ref setMaxCallbackWorkers()), only those of operations and timers with one of the given owners are waited for.  A
     server or another object of the host that ends waits with this method for the callbacks that can use it, and not for
-    a callback of a sandbox that has nothing to do with it and can take any time.
+    a callback of a sandbox that has nothing to do with it and can take any time.  The destructors that run when the
+    controller releases the references of such operations and timers are waited for as well.
+
+    The wait has no time limit of its own: it lasts as long as such a callback or destructor of sandboxed code runs, so
+    a host should give each sandbox whose code works for it a time limit (see
+    @ref SandboxManager::setWallTimeLimit() "SandboxManager::setWallTimeLimit()").
 
     Called by code that is sandboxed, or that acts for sandboxed code, it is the same as @ref flushCallbacks().
 
@@ -1600,6 +1610,12 @@ static int AsyncIoController::addTimerDelay(timeout delay, auto udata, string ow
     IDs can be guessed: a tenant cancels the timers that it added and that module code added in its calls, and not
     those of the host or of another tenant, directly, through module code or in a thread that module code starts;
     for any other timer, this method returns @ref False "False" (see @ref sandbox_process_wide_registries)
+
+    The code of a timer and the callbacks of an operation run for the application of the timer or the operation, and
+    so does a task of a @ref Qore::Thread::ThreadPool "ThreadPool" (also one of @ref submitTask()) that such code
+    submits for that application, on whichever worker thread it runs: a timer that the task adds, also module code
+    acting in the task (a connection monitor that schedules its next poll from the result of a ping, for example),
+    belongs to that application, which can cancel it
 
     Sandboxed code that runs for no application cancels only the timers for no application that its own work added.
     Such is the code of a thread that module code starts, which can serve every caller of the module (a module's

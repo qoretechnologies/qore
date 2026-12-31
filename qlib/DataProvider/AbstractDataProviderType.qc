@@ -531,6 +531,9 @@ public class AbstractDataProviderType inherits Qore::Serializable {
         #! Decimal comparison bounds, rebuilt on first use after deserialization
         transient *hash<string, number> decimal_limits;
 
+        #! Enum lookup sets (exact strings and canonical numeric keys), rebuilt on first use after deserialization
+        transient *hash<auto> enum_cache;
+
         #! The compiled pattern of the constraints (\c src: the pattern, \c re: its Regex), if any (qore#6603)
         transient *hash<auto> pattern_cache;
 
@@ -751,10 +754,11 @@ public class AbstractDataProviderType inherits Qore::Serializable {
         if (!constraints) {
             return;
         }
-        if (constraints.enum_values && exists value && value.typeCode() != NT_LIST && value.typeCode() != NT_HASH
-                && !inlist(value.toString(), constraints.enum_values)) {
-            throw "TYPE-VALUE-ERROR", sprintf("type %y does not accept value %y; accepted values: %y", getName(),
-                value, constraints.enum_values);
+        int tc = Qore::type(value) == Type::Object ? NT_OBJECT : value.typeCode();
+        if (constraints.enum_values && exists value
+                && !(tc == NT_NULL && (isOrNothingType() || getAcceptTypeHash()."null"))
+                && tc != NT_LIST && tc != NT_HASH) {
+            checkEnumConstraint(value);
         }
         switch (value.typeCode()) {
             case NT_INT:
@@ -788,10 +792,13 @@ public class AbstractDataProviderType inherits Qore::Serializable {
                 if (constraints.unique_items) {
                     hash<string, bool> seen;
                     foreach auto element in (value) {
-                        string key = sprintf("%s:%y", element.type(), element);
+                        int etc = element.typeCode();
+                        string key = (etc == NT_INT || etc == NT_FLOAT || etc == NT_NUMBER)
+                            ? "num:" + (getNumericEnumKey(element) ?? sprintf("%y", element))
+                            : sprintf("%s:%y", element.type(), element);
                         if (seen{key}) {
-                            throw "TYPE-VALUE-ERROR", sprintf("type %y requires unique elements; %y is repeated",
-                                getName(), element);
+                            throw "TYPE-VALUE-ERROR", sprintf("type %y requires unique elements; %s is repeated",
+                                getName(), formatConstraintValue(element));
                         }
                         seen{key} = True;
                     }
@@ -814,6 +821,178 @@ public class AbstractDataProviderType inherits Qore::Serializable {
     private setTypeConstraints(*hash<DataTypeConstraintInfo> data) {
         constraints = data;
         decimal_limits = makeDecimalLimits(data);
+        enum_cache = makeEnumCache(data);
+    }
+
+    private:internal {
+        #! Magnitude limits for plain decimal enum keys; beyond this scientific notation keeps keys bounded
+        const EnumKeyHugeNumber = 1e400n;
+        const EnumKeyTinyNumber = 1e-400n;
+    }
+
+    #! Returns the canonical decimal key for a numeric value, comparing all digits without 9-digit float truncation
+    /** Integers, floats, and arbitrary-precision numbers with the same decimal value map to the same key
+        (for example, @c 1, @c 1.0, and @c 1n all map to @c "1", @c -0.0 maps to @c "0", and
+        @c 1.23456789012 maps to @c "1.23456789012").  @c NaN and non-numeric values return @ref nothing.
+
+        @param value the value to canonicalize
+
+        @return the canonical decimal string, or @ref nothing for @c NaN or non-numeric values
+
+        @since DataProvider 3.78
+    */
+    static *string getNumericEnumKey(auto value) {
+        switch (Qore::type(value) == Type::Object ? NT_OBJECT : value.typeCode()) {
+            case NT_INT:
+                return value.toString();
+            case NT_FLOAT:
+            case NT_NUMBER: {
+                if (value.nanp() || value.infp()) {
+                    return NOTHING;
+                }
+                number n = decimalOperand(value);
+                if (!n) {
+                    return "0";
+                }
+                number a = abs(n);
+                return (a >= EnumKeyHugeNumber || a < EnumKeyTinyNumber)
+                    ? n.toStringRoundTrip(True)
+                    : n.toStringRoundTrip();
+            }
+        }
+    }
+
+    #! Returns the canonical lookup key for a scalar enum or allowed value
+    /** Strings are returned verbatim so distinct texts such as @c "01", @c "1.0", and @c "1" never collide;
+        numeric values use @ref getNumericEnumKey(); other stringifiable scalar values use @c toString().
+
+        @param value the scalar value to key
+
+        @return the canonical key string, or @ref nothing for @ref nothing, @c NaN, or non-stringifiable values
+
+        @since DataProvider 3.78
+    */
+    static *string getEnumValueKey(auto value) {
+        if (!exists value || Qore::type(value) == Type::Object) {
+            return NOTHING;
+        }
+        switch (value.typeCode()) {
+            case NT_STRING:
+                return value;
+            case NT_INT:
+            case NT_FLOAT:
+            case NT_NUMBER:
+                return getNumericEnumKey(value);
+        }
+        return value.strp() ? value.toString() : NOTHING;
+    }
+
+    #! Formats a value for constraint error messages without truncating high-precision floats or numbers
+    /** @param value the value to format
+
+        @return a string representation preserving full precision for finite floats and numbers
+
+        @since DataProvider 3.78
+    */
+    static string formatConstraintValue(auto value) {
+        int tc = Qore::type(value) == Type::Object ? NT_OBJECT : value.typeCode();
+        if (tc == NT_FLOAT || tc == NT_NUMBER) {
+            return getNumericEnumKey(value) ?? sprintf("%y", value);
+        }
+        if (tc == NT_INT) {
+            return value.toString();
+        }
+        if (tc == NT_LIST) {
+            return "[" + (map formatConstraintValue($1), value).join(", ") + "]";
+        }
+        if (tc == NT_HASH) {
+            return "{" + (map sprintf("%y: %s", $1.key, formatConstraintValue($1.value)),
+                value.pairIterator()).join(", ") + "}";
+        }
+        return sprintf("%y", value);
+    }
+
+    private static hash<auto> makeEnumCache(*hash<DataTypeConstraintInfo> data) {
+        if (!data.enum_values) {
+            return {};
+        }
+        hash<string, bool> strings = {};
+        hash<string, bool> numbers = {};
+        bool has_nul = False;
+        foreach string s in (data.enum_values) {
+            if (s.contains(chr(0))) {
+                has_nul = True;
+            } else {
+                strings{s} = True;
+            }
+            if (s =~ /^[+-]?(?:0|[1-9][0-9]*)(?:\.[0-9]+)?(?:[eE][+-]?[0-9]+)?\z/) {
+                try {
+                    number n = number(s);
+                    # Reject overflow to INF or underflow of a non-zero literal to 0
+                    if (!n.infp() && !n.nanp()
+                            && (n || s =~ /^[+-]?0(?:\.0+)?(?:[eE][+-]?[0-9]+)?\z/)) {
+                        *string nk = getNumericEnumKey(n);
+                        if (exists nk) {
+                            numbers{nk} = True;
+                        }
+                    }
+                } catch () {
+                    # ignore unparseable out-of-range exponents
+                }
+            }
+        }
+        return {
+            "strings": strings,
+            "numbers": numbers,
+            "has_nul": has_nul,
+        };
+    }
+
+    #! Checks type constraints using the pre-widening numeric or wire-string input when applicable
+    private checkConstraintsForInput(auto orig, auto value, *string number_format) {
+        if (!constraints) {
+            return;
+        }
+        int otc = Qore::type(orig) == Type::Object ? NT_OBJECT : orig.typeCode();
+        int vtc = Qore::type(value) == Type::Object ? NT_OBJECT : value.typeCode();
+        if (otc == NT_STRING && (vtc == NT_DATE || vtc == NT_BINARY)) {
+            checkConstraints(orig);
+            return;
+        }
+        checkConstraints(DataProviderAllowedValueKeys::getCheckValue(orig, value, number_format));
+    }
+
+    private:internal checkEnumConstraint(auto value) {
+        *hash<auto> cache = enum_cache;
+        if (!exists cache) {
+            cache = makeEnumCache(constraints);
+            if (SandboxManager::isSharedObject(self)) {
+                SandboxManager::updateSharedObject(self, sub () { enum_cache = cache; });
+            } else {
+                Priv::write_unshared_cache(self, sub () { enum_cache = cache; });
+            }
+        }
+        int tc = value.typeCode();
+        if (tc == NT_NULL) {
+            throw "TYPE-VALUE-ERROR", sprintf("type %y does not accept value %y; accepted values: %s", getName(),
+                value, formatConstraintValue(constraints.enum_values));
+        }
+        if (tc == NT_INT || tc == NT_FLOAT || tc == NT_NUMBER) {
+            *string num_key = getNumericEnumKey(value);
+            if (!exists num_key || !cache.numbers{num_key}) {
+                throw "TYPE-VALUE-ERROR", sprintf("type %y does not accept value %s; accepted values: %s", getName(),
+                    formatConstraintValue(value), formatConstraintValue(constraints.enum_values));
+            }
+            return;
+        }
+        string str = value.toString();
+        bool ok = (cache.has_nul || str.contains(chr(0)))
+            ? inlist(str, constraints.enum_values)
+            : (cache.strings{str} ?? False);
+        if (!ok) {
+            throw "TYPE-VALUE-ERROR", sprintf("type %y does not accept value %s; accepted values: %s", getName(),
+                formatConstraintValue(value), formatConstraintValue(constraints.enum_values));
+        }
     }
 
     private static hash<string, number> makeDecimalLimits(*hash<DataTypeConstraintInfo> data) {
@@ -841,26 +1020,30 @@ public class AbstractDataProviderType inherits Qore::Serializable {
         }
         if (limits) {
             number n = decimalOperand(value);
+            if (n.nanp() || n.infp()) {
+                throw "TYPE-VALUE-ERROR", sprintf("type %y requires a finite numeric value; got %s", getName(),
+                    formatConstraintValue(value));
+            }
             if (exists limits.minimum && n < limits.minimum) {
                 throw "TYPE-VALUE-ERROR", sprintf("type %y requires a value of at least %s; got %s", getName(),
-                    constraints.minimum.toString(), n.toString());
+                    formatConstraintValue(constraints.minimum), formatConstraintValue(n));
             }
             if (exists limits.maximum && n > limits.maximum) {
                 throw "TYPE-VALUE-ERROR", sprintf("type %y requires a value of at most %s; got %s", getName(),
-                    constraints.maximum.toString(), n.toString());
+                    formatConstraintValue(constraints.maximum), formatConstraintValue(n));
             }
             if (exists limits.exclusive_minimum && n <= limits.exclusive_minimum) {
                 throw "TYPE-VALUE-ERROR", sprintf("type %y requires a value greater than %s; got %s", getName(),
-                    constraints.exclusive_minimum.toString(), n.toString());
+                    formatConstraintValue(constraints.exclusive_minimum), formatConstraintValue(n));
             }
             if (exists limits.exclusive_maximum && n >= limits.exclusive_maximum) {
                 throw "TYPE-VALUE-ERROR", sprintf("type %y requires a value less than %s; got %s", getName(),
-                    constraints.exclusive_maximum.toString(), n.toString());
+                    formatConstraintValue(constraints.exclusive_maximum), formatConstraintValue(n));
             }
         }
         if (constraints.multiple_of && !isMultipleOf(value, constraints.multiple_of, True)) {
             throw "TYPE-VALUE-ERROR", sprintf("type %y requires a multiple of %s; got %s", getName(),
-                constraints.multiple_of.toString(), decimalOperand(value).toString());
+                formatConstraintValue(constraints.multiple_of), formatConstraintValue(decimalOperand(value)));
         }
     }
 
@@ -1091,7 +1274,8 @@ public class AbstractDataProviderType inherits Qore::Serializable {
         - A type that refers to itself, directly or through other types, is described with its fields once on each path;
           below that, its description has \c recursive set to @ref True and the \c unique_key of the description that it
           stands for.  The types of the members of @ref hashdecl "hashdecls" are recognized by the hashdecl, so
-          \c hash<Node> and \c *hash<Node> are described once each if \c Node has a member of the type \c *hash<Node>
+          <tt>hash&lt;Node&gt;</tt> and <tt>*hash&lt;Node&gt;</tt> are described once each
+          if \c Node has a member of the type <tt>*hash&lt;Node&gt;</tt>
 
         - Types that refer to each other are described again on each path to them, so the number of type descriptions to
           be made can grow exponentially with the number of such types, as in a large REST schema whose records refer
@@ -1660,19 +1844,6 @@ AbstractDataProviderType restored = AbstractDataProviderType::getFromGraph(graph
         tags.dynamic = True;
     }
 
-    #! Raises an exception if sandboxed code changes a type that code that no sandbox governs created
-    /** A type that trusted code creates (Qore::SandboxManager::createsSharedObjects(): also code that a trusted,
-        governed, sandbox governs) may be shared by every Program of the process, so it cannot be changed by code that
-        is restricted or acts for restricted code; trusted code changes it, and a type that restricted code creates
-        can be changed by it (qore#6843, qore#7737, qore#7879)
-
-        @param what what is changed, for the error message
-
-        @throw SANDBOX-REGISTRATION-ERROR the type is shared, and code that is restricted or acts for restricted code
-        changes it
-
-        @since DataProvider 3.12
-    */
     #! Marks the type, and the types and fields that it holds, as shared by every Program of the process
     /** For a type that a module builds in a call that a sandbox governs and then keeps for every caller, such as in a
         process-wide cache: sandboxed code cannot change it afterwards, as if code that no sandbox governs had created
@@ -2623,6 +2794,11 @@ AbstractDataProviderType restored = AbstractDataProviderType::getFromGraph(graph
         @note The fields of a restored type are @ref DescribedDataField objects, which give the example that their
         descriptions give, and none if the description gives none
 
+        @note The type of a @ref hashdecl "hashdecl" accepts a value without a member, and so does the type that is
+        restored from its description (see the attribute \c qore_optional_member in
+        @ref DataProvider::DataFieldInfo::attr "DataFieldInfo::attr"); the member then has no value.  A description
+        written by an earlier version does not say so, and the type restored from it requires the member
+
         @since DataProvider 3.49 the name and the levels of the description have limits
     */
     static AbstractDataProviderType get(hash<DataTypeInfo> info) {
@@ -2831,6 +3007,7 @@ AbstractDataProviderType restored = AbstractDataProviderType::getFromGraph(graph
                 remove rctx.pending{key};
             }
             rv.setFields(AbstractDataProviderType::getDataFields(info.fields ?? {}));
+            rv.setOptionalMembers(info.fields);
             AbstractDataProviderType::setHashDataTypeInfo(rv, info);
             if (!info.mandatory && info.options."qore.no_null") {
                 rv.refuseNull();
@@ -3063,6 +3240,10 @@ AbstractDataProviderType restored = AbstractDataProviderType::getFromGraph(graph
         # example that the restored type refuses is left out
         if (field.type instanceof hash<DataTypeInfo>) {
             field = field + {"type": Priv::get_data_type(field.type)};
+        }
+        # it belongs to the type, which reads it from the description; see HashDataType::setOptionalMembers()
+        if (field.attr.hasKey(Priv::OptionalMember)) {
+            field.attr = Priv::get_described_attributes(field.attr);
         }
         try {
             return new DescribedDataField(field);

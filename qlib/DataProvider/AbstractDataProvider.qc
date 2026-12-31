@@ -27,6 +27,43 @@ public namespace DataProvider {
 #! Constant replacement for a sensitive subtree in a request observation
 public const string DataProviderRedactedValue = "[REDACTED]";
 
+#! Reason why a data provider cannot replace its connection client in place
+/** Passed in the \c "reason" key of the exception argument when
+    @ref AbstractDataProvider::updateConnectionObjects() raises \c UPDATE-CONNECTION-UNSUPPORTED.
+
+    When more than one reason applies, the most specific one takes precedence: @ref UCUR_WEBHOOK over
+    @ref UCUR_POSITION over @ref UCUR_CLIENT.
+
+    @since %DataProvider 3.76
+*/
+public enum UpdateConnectionUnsupportedReason : string {
+    #! The provider holds a client or live connection that cannot be swapped in place
+    UCUR_CLIENT = "client",
+
+    #! The provider tracks a persistent account-specific cursor or position
+    UCUR_POSITION = "position",
+
+    #! The provider registered a remote webhook under the previous connection
+    UCUR_WEBHOOK = "webhook",
+}
+
+#! Renewed token information for @ref AbstractDataProvider::updateConnectionToken()
+/** @since %DataProvider 3.76
+*/
+public hashdecl ConnectionTokenInfo {
+    #! The token type (e.g. \c "Bearer")
+    string token_type = "Bearer";
+
+    #! The access token
+    string token;
+
+    #! An optional OAuth2 refresh token
+    *string refresh_token;
+
+    #! An optional token expiry timestamp
+    *date token_expiry;
+}
+
 #! The outcome of one observed request
 public hashdecl DataProviderRequestObservation {
     #! True when the provider returned normally, including a return of NOTHING
@@ -322,7 +359,7 @@ public const OptionInteractionsKey = "interactions";
 /** Says what input text that is not valid in its @ref character_encoding "character encoding" gives; the value is
     passed to the text reader (ex: @ref Qore::StreamReader "StreamReader" or
     @ref Qore::InputStreamLineIterator "InputStreamLineIterator"), which checks it; one of the
-    @ref encoding_errors_constants:
+    @ref encoding_errors_constants "encoding error constants" below.
     - \c "raise" (the default): raises an \c INVALID-ENCODING exception
     - \c "latin1": the text that is not valid (a whole line, for data read by line) is read as \c ISO-8859-1, with
       its bytes
@@ -2562,6 +2599,18 @@ public class AbstractDataProvider inherits Logger::LoggerWrapper, Qore::Serializ
         */
         const string GenericApiCallRestMemberName = "rest";
 
+        #! Convention-based member name of the REST client that a watch data provider uses for its current look
+        /** A provider whose client can be replaced while it polls takes the client in
+            @ref GenericApiCallRestMemberName "rest" when a look starts, and makes all requests of the look with it.  It
+            has it in a member with this name while the look runs, and only then: the member is empty again when the
+            look has ended, also after an error.
+            @ref DataProvider::AbstractWatchDataProviderBase::getServiceClockOffset()
+            "AbstractWatchDataProviderBase::getServiceClockOffset()" takes the time of the service from this client.
+
+            @since DataProvider 3.77
+        */
+        const string ActivePollRestMemberName = "active_poll_rest";
+
         #! Convention-based connection member name used by reflective REST-client discovery
         /** Some frameworks (notably the @c TypeScriptActionInterface module in module-v8) hold an
             @c AbstractConnection in a member named @c "conn" rather than storing the REST client
@@ -2658,7 +2707,6 @@ public class AbstractDataProvider inherits Logger::LoggerWrapper, Qore::Serializ
         @throw DATA-PROVIDER-LAZY-INIT-ERROR code that may not run the static initializers registered with
         DataProvider::registerStaticInitializer() is loading a module, or has no catalog worker to run them
         @throw DATA-PROVIDER-LAZY-WORKER-STOPPED the catalog worker ended before it ran the static initializers
-        @throw SHARED-INIT-CYCLE a catalog worker waits, directly or through others, for the calling thread
     */
     constructor() {
         DataProvider::checkStaticInit();
@@ -2670,7 +2718,6 @@ public class AbstractDataProvider inherits Logger::LoggerWrapper, Qore::Serializ
         @throw DATA-PROVIDER-LAZY-INIT-ERROR code that may not run the static initializers registered with
         DataProvider::registerStaticInitializer() is loading a module, or has no catalog worker to run them
         @throw DATA-PROVIDER-LAZY-WORKER-STOPPED the catalog worker ended before it ran the static initializers
-        @throw SHARED-INIT-CYCLE a catalog worker waits, directly or through others, for the calling thread
     */
     constructor(LoggerInterface logger) : LoggerWrapper(logger) {
         DataProvider::checkStaticInit();
@@ -2936,7 +2983,8 @@ hash<GeneratedDataInfo> output = prov.finishCreate();
     }
 
     #! Creates the given records in the data provider
-    /** @param recs a list of hashes representing input records, where the keys are field names and values are field
+    /** @anchor dataprovider_create_records_bulk_list
+        @param recs a list of hashes representing input records, where the keys are field names and values are field
         values; the records may have different fields: they are aligned, so that a field that a record does not have
         is @ref nothing in its row; a record with no fields is created as createRecord() creates it, also by a data
         provider that supports bulk creation (see @ref dataprovider_bulk_empty_records)
@@ -3123,7 +3171,8 @@ hash<GeneratedDataInfo> output = prov.finishCreate();
     }
 
     #! Upserts the given records in the data provider
-    /** @param recs a list of hashes representing input records, where the keys are field names and values are field
+    /** @anchor dataprovider_upsert_records_bulk_list
+        @param recs a list of hashes representing input records, where the keys are field names and values are field
         values; records with different fields are split into neighbouring groups with the same set of fields in order,
         so that a field omitted from a record is not written as @ref nothing (which would overwrite stored data); a
         record with no fields is upserted as upsertRecord() upserts it, also by a data provider that supports bulk
@@ -3508,6 +3557,100 @@ hash<GeneratedDataInfo> output = prov.finishCreate();
         return searchRecordsImpl(getSearchExpression(where_cond, search_options), search_options);
     }
 
+    #! Returns the exact query capabilities declared by this provider for @ref planQuery() and @ref searchQuery()
+    /** Providers that do not override @ref getQueryCapabilitiesImpl() declare no native query support and
+        \c complete_results = @ref False, preserving existing behavior unchanged.
+
+        @param query optional query being planned
+        @param query_opts optional execution options
+
+        @return the declared @ref DataProviderQueryCapabilities
+
+        @since DataProvider 3.77
+    */
+    hash<DataProviderQueryCapabilities> getQueryCapabilities(*hash<DataProviderQuery> query,
+            *hash<DataProviderQueryOptions> query_opts) {
+        return getQueryCapabilitiesImpl(query, query_opts);
+    }
+
+    #! Plans a @ref DataProviderQuery without reading any records from the source
+    /** Validates query structure, expression depth/size limits, and conflicting search options, then partitions
+        clauses between source pushdown and local execution according to @ref getQueryCapabilities().
+
+        @param query the typed query specification
+        @param query_opts optional execution options (local work is off by default)
+        @param search_options optional provider-specific search options (conflicting options such as \c columns or
+        \c limit are refused)
+
+        @return a @ref DataProviderQueryPlan describing the steps and any refusal problems or warnings
+
+        @throw INVALID-OPERATION the data provider does not support reading
+
+        @since DataProvider 3.77
+    */
+    hash<DataProviderQueryPlan> planQuery(hash<DataProviderQuery> query,
+            *hash<DataProviderQueryOptions> query_opts, *hash<auto> search_options) {
+        checkRead();
+        return DataProviderQueryPlanner::plan(self, query, query_opts, search_options);
+    }
+
+    #! Executes a @ref DataProviderQuery using the exact plan produced by @ref planQuery()
+    /** If the plan is not executable, throws \c QUERY-NOT-EXECUTABLE before reading any records from the source.
+
+        @param query the typed query specification
+        @param query_opts optional execution options (local work is off by default)
+        @param search_options optional provider-specific search options
+
+        @return a record iterator yielding the query results
+
+        @throw INVALID-OPERATION the data provider does not support reading
+        @throw QUERY-NOT-EXECUTABLE the query cannot be executed under the provider's capabilities and \a query_opts
+        (the \c arg member contains \c problems from the plan)
+        @throw QUERY-LIMIT-EXCEEDED a runtime execution limit (\c max_scan_records, \c max_groups, \c max_bytes,
+        \c max_requests, or \c max_time) was exceeded
+
+        @since DataProvider 3.77
+    */
+    AbstractDataProviderRecordIterator searchQuery(hash<DataProviderQuery> query,
+            *hash<DataProviderQueryOptions> query_opts, *hash<auto> search_options) {
+        hash<DataProviderQueryPlan> plan = planQuery(query, query_opts, search_options);
+        if (!plan.executable) {
+            list<string> descs = map sprintf("%s: %s", $1.code, $1.desc), plan.problems;
+            throw "QUERY-NOT-EXECUTABLE",
+                sprintf("query cannot be executed: %s", descs.join("; ")),
+                {"problems": plan.problems, "plan": plan};
+        }
+        if (plan.execution_spec.limit_zero) {
+            return new DataProviderQueryRecordIterator(NOTHING, plan.execution_spec);
+        }
+        return searchQueryImpl(plan);
+    }
+
+    #! Override in subclasses to declare exact native query capabilities
+    /** @note Subclasses that declare native capabilities beyond \c supports_where (such as \c supports_output,
+        \c supports_group_by, \c supports_having, \c supports_order_by, \c supports_limit, or \c supports_offset)
+        MUST also override @ref searchQueryImpl() to execute those pushed clauses natively; the base
+        @ref searchQueryImpl() forwards only \c source_where and \c search_options to @ref searchRecords().
+
+        @since DataProvider 3.77
+    */
+    private hash<DataProviderQueryCapabilities> getQueryCapabilitiesImpl(*hash<DataProviderQuery> query,
+            *hash<DataProviderQueryOptions> query_opts) {
+        return <DataProviderQueryCapabilities>{};
+    }
+
+    #! Override in subclasses to execute pushed query clauses natively
+    /** The default implementation executes any pushed @c source_where via @ref searchRecords() and wraps the
+        resulting iterator in @ref DataProviderQueryRecordIterator to run remaining clauses locally.
+
+        @since DataProvider 3.77
+    */
+    private AbstractDataProviderRecordIterator searchQueryImpl(hash<DataProviderQueryPlan> plan) {
+        hash<auto> spec = plan.execution_spec;
+        AbstractDataProviderRecordIterator src = searchRecords(spec.source_where, spec.search_options);
+        return new DataProviderQueryRecordIterator(src, spec);
+    }
+
     #! Returns an iterator for zero or more records matching the search options according to an API request
     /** @param req the request to serialize and make according to the request type
         @param where_cond the search criteria; will be processed by processSearchParameters(); if there is no condition
@@ -3565,7 +3708,9 @@ hash<GeneratedDataInfo> output = prov.finishCreate();
     }
 
     #! Updates a single record matching the search options
-    /** @param set the hash of field data to set; will be processed by processFieldValues()
+    /** @param set the hash of field data to set; will be processed by processFieldValues(); a key present with
+        @ref nothing or @ref NULL sets the field to empty without substituting any field default (a mandatory field
+        raises an error and leaves the record unchanged), while an omitted key leaves the field unchanged
         @param where_cond the search criteria; will be processed by processSearchParameters()
         @param search_options the search options; will be processed by validateSearchOptions()
 
@@ -3603,7 +3748,9 @@ hash<GeneratedDataInfo> output = prov.finishCreate();
     }
 
     #! Updates a single record matching the search options
-    /** @param set the hash of field data to set; will be processed by processFieldValues()
+    /** @param set the hash of field data to set; will be processed by processFieldValues(); a key present with
+        @ref nothing or @ref NULL sets the field to empty without substituting any field default (a mandatory field
+        raises an error and leaves the record unchanged), while an omitted key leaves the field unchanged
         @param where_cond the search criteria; will be processed by processFieldValues(); an empty or blank string
         for a field that does not take text is an error (\c FIELD-VALUE-ERROR) and is never converted to the field's
         type
@@ -3662,7 +3809,9 @@ hash<GeneratedDataInfo> output = prov.finishCreate();
     }
 
     #! Updates zero or more records matching the DPQL search expression
-    /** @param set the hash of field data to set
+    /** @param set the hash of field data to set; a key present with @ref nothing or @ref NULL sets the field to empty
+        without substituting any field default (a mandatory field raises an error and leaves records unchanged), while
+        an omitted key leaves the field unchanged
         @param dpql_where the DPQL search expression string (e.g. \c '\@name == "John"')
         @param search_options the search options; will be processed by validateSearchOptions()
 
@@ -3690,7 +3839,9 @@ hash<GeneratedDataInfo> output = prov.finishCreate();
     }
 
     #! Updates zero or more records matching the search options
-    /** @param set the hash of field data to set
+    /** @param set the hash of field data to set; a key present with @ref nothing or @ref NULL sets the field to empty
+        without substituting any field default (a mandatory field raises an error and leaves records unchanged), while
+        an omitted key leaves the field unchanged
         @param where_cond a hash for identifying the record(s) to be updated; will be processed by
         processSearchParameters(); if there is no condition after this, getSearchExpression() is called without one,
         as a provider that overrides it can limit the records
@@ -3737,7 +3888,9 @@ hash<GeneratedDataInfo> output = prov.finishCreate();
     }
 
     #! Updates zero or more records matching the search options
-    /** @param set the hash of field data to set
+    /** @param set the hash of field data to set; a key present with @ref nothing or @ref NULL sets the field to empty
+        without substituting any field default (a mandatory field raises an error and leaves records unchanged), while
+        an omitted key leaves the field unchanged
         @param where_cond a hash for identifying the record(s) to be updated; will be processed by
         processFieldValues(); an empty or blank string for a field that does not take text is an error
         (\c FIELD-VALUE-ERROR) and is never converted to the field's type
@@ -4377,7 +4530,9 @@ if (provider.supportsRequestObservation()) {
     #! Updates records asynchronously
     /** The default implementation runs updateRecords() in a background thread using Promise/Future.
 
-        @param set the hash of field data to set
+        @param set the hash of field data to set; a key present with @ref nothing or @ref NULL sets the field to empty
+        without substituting any field default (a mandatory field raises an error and leaves records unchanged), while
+        an omitted key leaves the field unchanged
         @param where_cond the search criteria
         @param search_options the search options
 
@@ -5599,6 +5754,12 @@ if (provider.supportsRequestObservation()) {
         leaving a stale logger on the client; in that case this provider and the clients that were in the initial
         list already have the new logger while the newly-created lazy client keeps its prior logger.
 
+        The providers of SendCloud and of signed Google Cloud Storage URLs use @ref True "True" in the post-step too:
+        their \c setLogger() gives a client the logger only if the calling code may give it, and a client that was
+        created meanwhile is treated as those in the list, of which
+        @ref Logger::LoggerWrapper::setLoggerAndGiveTo() "LoggerWrapper::setLoggerAndGiveTo()" leaves out the same ones.
+        A client error is raised with both values.
+
         @param client the lazily-created client; nothing is done if @ref nothing or identical to \a fallback_client
         @param fallback_client optional primary client whose logger is used when this provider has no logger of its
         own; pass @ref nothing to synchronize strictly to this provider's own logger
@@ -6477,12 +6638,155 @@ if (provider.supportsRequestObservation()) {
 
         This is useful for event-driven providers that require a connection object to generate events.
 
-        Subclasses should implement appropriate logic
+        Event-source providers (those where @ref supportsObservable() is @ref True or that inherit
+        @ref Observable) refuse in-place updates by default with \c UPDATE-CONNECTION-UNSUPPORTED
+        (\c {"reason": UCUR_CLIENT}) unless the subclass explicitly opts in by overriding
+        @ref getUpdateConnectionUnsupportedReasonImpl() to return @ref nothing and implementing
+        @ref updateConnectionObjectsImpl().
 
-        @since DataProvider 3.0
+        \c UPDATE-CONNECTION-UNSUPPORTED and \c UPDATE-CONNECTION-ERROR are raised before anything is changed; with any
+        other exception, such as an error when the new client gets the logger of the provider, the provider can have the
+        new connection object already.
+
+        @throw SANDBOX-OBJECT-ACCESS-ERROR the caller is sandboxed and its sandbox did not create the provider
+        @throw UPDATE-CONNECTION-UNSUPPORTED the provider cannot replace its connection in place; the exception
+        argument is \c {"reason": <UpdateConnectionUnsupportedReason>}
+        @throw UPDATE-CONNECTION-ERROR \a connobj has the wrong type for this provider
+
+        @since
+        - %DataProvider 3.0
+        - %DataProvider 3.76 refuses by default for event-source providers unless opted in and checks caller
+          ownership
     */
     updateConnectionObjects(object conn, object connobj) {
-        # intentially blank
+        SandboxManager::checkObjectOwnedByCaller(self, "change the connection of");
+        if (*string reason = getUpdateConnectionUnsupportedReasonImpl()) {
+            throwUpdateConnectionUnsupported(reason);
+        }
+        updateConnectionObjectsImpl(conn, connobj);
+    }
+
+    #! Updates a renewed token in place on the provider's running client without replacing the client
+    /** Used for same-sign-in token renewals (such as OAuth2 access token refresh) so running event sources —
+        including webhook, account-position, and non-swapping providers — keep running without recreating the
+        trigger, re-registering webhooks, or dropping cursors or in-memory caches.
+
+        Neither the token nor any digest of it is logged.
+
+        @param info the renewed token information
+
+        @return @ref True if the running client now holds the renewed token (or already held a token with a later
+        expiry); @ref False if this provider holds no token-bearing client or does not support in-place token
+        updates (nothing changed, no exception)
+
+        @throw SANDBOX-OBJECT-ACCESS-ERROR the caller is sandboxed and its sandbox did not create the provider
+
+        @note A subclass implements @ref updateConnectionTokenImpl(); it cannot have a method of this name that accepts
+        the same argument.
+
+        @since %DataProvider 3.76
+    */
+    final bool updateConnectionToken(hash<ConnectionTokenInfo> info) {
+        SandboxManager::checkObjectOwnedByCaller(self, "update the connection token of");
+        return updateConnectionTokenImpl(info);
+    }
+
+    #! Selects the highest-precedence unsupported reason from a list of candidate reasons
+    /** Precedence: @ref UCUR_WEBHOOK > @ref UCUR_POSITION > @ref UCUR_CLIENT > @ref nothing.
+
+        @param reasons candidate reason values (entries may be @ref nothing)
+
+        @return the highest-precedence reason, or @ref nothing if none apply
+
+        @since %DataProvider 3.76
+    */
+    static *string selectUpdateConnectionUnsupportedReason(*softlist<*string> reasons) {
+        bool has_pos = False;
+        bool has_client = False;
+        foreach *string r in (reasons) {
+            if (r == UCUR_WEBHOOK) {
+                return UCUR_WEBHOOK;
+            }
+            if (r == UCUR_POSITION) {
+                has_pos = True;
+            } else if (r.val()) {
+                has_client = True;
+            }
+        }
+        if (has_pos) {
+            return UCUR_POSITION;
+        }
+        return has_client ? UCUR_CLIENT : NOTHING;
+    }
+
+    #! Returns the reason why @ref updateConnectionObjects() cannot replace the client in place, or @ref nothing
+    /** Refusing is the default for event sources: returns @ref UCUR_CLIENT if @ref supportsObservable() is
+        @ref True or the object is an @ref Observable, and @ref nothing otherwise.
+
+        Subclasses that hold a client and cannot swap it in place override this to return @ref UCUR_WEBHOOK,
+        @ref UCUR_POSITION, or @ref UCUR_CLIENT (in order of precedence).  Event-source subclasses that safely
+        swap their client in place override this to return @ref nothing and implement
+        @ref updateConnectionObjectsImpl().
+
+        @since %DataProvider 3.76
+    */
+    private *string getUpdateConnectionUnsupportedReasonImpl() {
+        if (supportsObservable() || self instanceof Observable) {
+            return UCUR_CLIENT;
+        }
+        return NOTHING;
+    }
+
+    #! Throws \c UPDATE-CONNECTION-UNSUPPORTED for the given reason with a matching description
+    /** @param reason one of @ref UpdateConnectionUnsupportedReason
+
+        @since %DataProvider 3.76
+    */
+    private throwUpdateConnectionUnsupported(string reason) {
+        string msg;
+        switch (reason) {
+            case UCUR_WEBHOOK:
+                msg = sprintf("Data provider %y cannot update its connection in place because it registered a "
+                    "webhook under the previous connection", self.className());
+                break;
+            case UCUR_POSITION:
+                msg = sprintf("Data provider %y cannot update its connection in place because it tracks an "
+                    "account-specific cursor or position", self.className());
+                break;
+            default:
+                msg = sprintf("Data provider %y cannot update its connection client in place",
+                    self.className());
+                break;
+        }
+        throw "UPDATE-CONNECTION-UNSUPPORTED", msg, {"reason": reason};
+    }
+
+    #! Subclass hook to replace the provider's connection client in place
+    /** Called by @ref updateConnectionObjects() after ownership and support checks succeed.
+
+        The default implementation is intentionally blank for providers that hold no connection client.
+
+        @param conn the new AbstractConnection object
+        @param connobj the new connection object itself
+
+        @since %DataProvider 3.76
+    */
+    private updateConnectionObjectsImpl(object conn, object connobj) {
+        # intentionally blank
+    }
+
+    #! Subclass hook to install a renewed token in place on the provider's running client
+    /** Called by @ref updateConnectionToken() after caller ownership is verified.
+
+        @param info the renewed token information
+
+        @return @ref True if the token was applied (or skipped because a newer expiry is already held);
+        @ref False if the provider has no client that accepts a token
+
+        @since %DataProvider 3.76
+    */
+    private bool updateConnectionTokenImpl(hash<ConnectionTokenInfo> info) {
+        return False;
     }
 
     #! Returns the structured argument for an exception rethrown as a generic data provider error
@@ -7390,7 +7694,8 @@ if (provider.supportsRequestObservation()) {
 
         @throw any error that evaluating the expression raises, with its own description; a result that the
         expression's return type does not accept raises the type's error with
-        <tt>error in return value type &quot;<type>&quot; for &quot;<expression>&quot; expression: </tt> before its description
+        <tt>error in return value type &quot;&lt;type&gt;&quot; for &quot;&lt;expression&gt;&quot; expression: </tt>
+        before its description
 
         @since DataProvider 2.3
         @since DataProvider 3.11 an error that evaluating the expression raises is not described as an error in the
@@ -8252,7 +8557,8 @@ AbstractDataProvider::checkFieldPathOption("CONSTRUCTOR-ERROR", "fields", fields
 
         @since DataProvider 3.9 the nested expressions and field references in the arguments are verified against
         the type of their argument position, and the \a fields parameter was added; the types are those of the
-        expression type rules (@ref ExpressionTypes), so literal values and template references are verified too
+        expression type rules (@ref DataProvider::ExpressionTypes "ExpressionTypes"), so
+        literal values and template references are verified too
     */
     static verifyExpression(int role, *hash<string, hash<DataProviderExpressionInfo>> expmap, int caps,
             AbstractDataProviderType expected_type, hash<DataProviderExpression> exp,
@@ -8300,6 +8606,12 @@ AbstractDataProvider::checkFieldPathOption("CONSTRUCTOR-ERROR", "fields", fields
                 }
                 arg_desc = sprintf("expression %y", nested.exp);
             } else {
+                if (arg_fields && exp.exp != DP_OP_EXISTS && arg instanceof hash<DataProviderFieldReference>) {
+                    if (*string err = AbstractDataProvider::getFieldReferencePathProblem(
+                            cast<hash<DataProviderFieldReference>>(arg), arg_fields)) {
+                        throw "DATA-PROVIDER-EXPRESSION-ERROR", err;
+                    }
+                }
                 arg_desc = AbstractDataProvider::describeExpressionArg(arg);
             }
             # the type of the argument by the expression type rules, the same as in DPQL validation
@@ -8407,6 +8719,75 @@ AbstractDataProvider::checkFieldPathOption("CONSTRUCTOR-ERROR", "fields", fields
             type = field_type;
         }
         return type;
+    }
+
+    #! Validates nested segments of a field reference path against the known fields of a record
+    /** If the first segment is present in \a fields and the path has further segments, walks each nested segment as
+        long as the type of the current level is known and closed (a @ref hashdecl or a @ref HashDataType that declares
+        fields and has no @ref HashDataType::getDefaultOtherFieldType() "default other field type").  List types on the
+        way (including nested lists, soft lists, and or-nothing lists) are unwrapped through their element type.  If
+        the first segment is not in \a fields, or as soon as a level allows unlisted fields, is \c auto or \c any, or
+        has no known fields, validation stops and nothing is refused.
+
+        @param ref the field reference (uses \c field_path if present, otherwise splits \c field with
+        @ref getFieldPath(), which handles escaped dots such as <tt>outer.a\\.b</tt>)
+        @param fields the top-level fields of the record; if @ref nothing or empty, nothing is refused
+
+        @return an error description naming the path and level if a nested segment is unknown at a known closed level,
+        or @ref nothing if the path is valid, the first segment is not listed, or it reaches an open or untyped level
+
+        @since DataProvider 3.77
+    */
+    static *string getFieldReferencePathProblem(hash<DataProviderFieldReference> ref,
+            *hash<string, AbstractDataField> fields) {
+        if (!fields) {
+            return;
+        }
+        list<string> path = ref.field_path ?? AbstractDataProvider::getFieldPath(ref.field);
+        if (path.size() < 2) {
+            return;
+        }
+        string first = path[0];
+        *AbstractDataField field = fields{first};
+        if (!field) {
+            return;
+        }
+        AbstractDataProviderType type = field.getType();
+        string level = replace(first, ".", "\\.");
+        for (int i = 1; i < path.size(); ++i) {
+            # unwrap list types (list<T>, *list<T>, softlist<T>, nested lists); note isList() can return True for
+            # non-list or-nothing types (e.g. *hash<T>) because NOTHING is compatible with *list<auto>, so check the
+            # base type code directly
+            while (type.getBaseTypeCode() == NT_LIST) {
+                *AbstractDataProviderType elem = type.getElementType();
+                if (!elem || elem == type) {
+                    return;
+                }
+                type = elem;
+            }
+            if (!AbstractDataProvider::isClosedStructuredType(type)) {
+                return;
+            }
+            string seg = path[i];
+            *AbstractDataField next_field = type.getField(seg);
+            if (!next_field) {
+                return sprintf("Unknown field '%s' in '%s' (at level '%s')", seg, ref.field, level);
+            }
+            type = next_field.getType();
+            level += "." + replace(seg, ".", "\\.");
+        }
+    }
+
+    #! Returns @ref True if \a type has a known, closed set of fields
+    private static bool isClosedStructuredType(AbstractDataProviderType type) {
+        if (!type.hasType()) {
+            return False;
+        }
+        if (type instanceof HashDataType && cast<HashDataType>(type).getDefaultOtherFieldType()) {
+            return False;
+        }
+        *hash<string, AbstractDataField> fields = type.getFields();
+        return boolean(fields);
     }
 
     #! Verifies the type of a value given for an argument of an expression
@@ -8518,6 +8899,12 @@ AbstractDataProvider::checkFieldPathOption("CONSTRUCTOR-ERROR", "fields", fields
                 }
                 arg_desc = sprintf("expression %y", arg.exp);
             } else {
+                if (arg_fields && exp.exp != DP_OP_EXISTS && arg instanceof hash<DataProviderFieldReference>) {
+                    if (*string err = AbstractDataProvider::getFieldReferencePathProblem(
+                            cast<hash<DataProviderFieldReference>>(arg), arg_fields)) {
+                        throw "DATA-PROVIDER-EXPRESSION-ERROR", err;
+                    }
+                }
                 arg_desc = AbstractDataProvider::describeExpressionArg(arg);
             }
             # the type of the argument by the expression type rules, the same as in DPQL validation
@@ -9192,8 +9579,9 @@ AbstractDataProvider::checkFieldPathOption("CONSTRUCTOR-ERROR", "fields", fields
         the converted value would select other records
 
         @return processed field values, all non-hash values of \a h are processed with the field's type to ensure
-        that the values are valid for the comparison or set operation; hash values are assumed to be provider-
-        specific comparison or set operations and should be processed by the provider-specific method
+        that the values are valid for the comparison or set operation; for set operations (\a condition is @ref False),
+        a key with @ref nothing is validated without substituting the field's default value; hash values are assumed to
+        be provider-specific comparison or set operations and should be processed by the provider-specific method
     */
     private *hash<auto> processFieldValues(*hash<auto> h, *hash<auto> search_options, bool condition = False) {
         if (!h) {
@@ -9219,8 +9607,12 @@ AbstractDataProvider::checkFieldPathOption("CONSTRUCTOR-ERROR", "fields", fields
                 rv{i.key} = i.value;
                 continue;
             }
-            auto val = rec{i.key}.acceptsValue(i.value);
-            rv{i.key} = condition ? AbstractDataProvider::getConditionValue(rec{i.key}, i.value, val) : val;
+            if (condition) {
+                auto val = rec{i.key}.acceptsValue(i.value);
+                rv{i.key} = AbstractDataProvider::getConditionValue(rec{i.key}, i.value, val);
+            } else {
+                rv{i.key} = rec{i.key}.acceptsValueWithoutDefault(i.value);
+            }
         }
         return rv;
     }
@@ -10247,7 +10639,8 @@ AbstractDataProvider::checkFieldPathOption("CONSTRUCTOR-ERROR", "fields", fields
 
         @note
         - Reflection failures are swallowed and treated as "no rest client" — providers that genuinely
-          lack a REST client (DB, file, queue, etc.) get @ref NOTHING with no error.
+          lack a REST client (DB, file, queue, etc.) get @ref NOTHING with no error.  Only an error that ends the
+          calling code is raised: the thread was cancelled, the %Program was stopped, or a limit was reached.
         - This method is also called for restricted code that the host lent the provider to; the value that it returns
           is used for the generic API call child only and is not given to that code
 
@@ -10261,6 +10654,9 @@ AbstractDataProvider::checkFieldPathOption("CONSTRUCTOR-ERROR", "fields", fields
                 return val;
             }
         } catch (hash<ExceptionInfo> ex) {
+            if (AbstractDataProviderType::isCheckEnded(ex.err)) {
+                rethrow;
+            }
             # ignore; fall through to the connection-member fallback
         }
 
@@ -10292,6 +10688,9 @@ AbstractDataProvider::checkFieldPathOption("CONSTRUCTOR-ERROR", "fields", fields
                 }
             }
         } catch (hash<ExceptionInfo> ex) {
+            if (AbstractDataProviderType::isCheckEnded(ex.err)) {
+                rethrow;
+            }
             # silent fall-through; reflection or connection issues just mean "no rest client discovered"
         }
         return NOTHING;

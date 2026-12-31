@@ -330,7 +330,7 @@ public class HuggingFaceChatCompletionsResponseDataType inherits HashDataType {
                 "display_name": "Usage",
                 "short_desc": "Token usage statistics",
                 "desc": "Token usage statistics for the completion",
-                "type": HuggingFaceChatUsageDataType,
+                "type": HuggingFaceChatUsageDataType.getOrNothingType(),
             },
             "output_text": {
                 "display_name": "Output text",

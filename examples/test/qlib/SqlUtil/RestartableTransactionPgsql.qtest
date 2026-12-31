@@ -171,6 +171,8 @@ class RestartableTransactionPgsqlTest inherits QUnit::Test {
     constructor() : Test("RestartableTransactionPgsql", "1.0", \ARGV) {
         addTestCase("answer to a commit is lost", \lostCommitTest());
         addTestCase("connection is lost before the commit", \lostStatementTest());
+        addTestCase("run_transaction on a datasource", sub () { runnerTest(False); });
+        addTestCase("run_transaction on a pool", sub () { runnerTest(True); });
         addTestCase("table migration", \migrationTest());
         set_return_value(main());
     }
@@ -206,7 +208,7 @@ class RestartableTransactionPgsqlTest inherits QUnit::Test {
     }
 
     #! Returns a connection through the proxy
-    private Datasource proxied() {
+    private hash<auto> proxyConfig() {
         hash<auto> info = parse_datasource(connstr);
         if (!info.host || info.host =~ /^\//) {
             testSkip("the PostgreSQL server is not reached over TCP");
@@ -214,7 +216,11 @@ class RestartableTransactionPgsqlTest inherits QUnit::Test {
         proxy = new PgsqlProxy(info.host, info.port ?? 5432);
         info.host = "127.0.0.1";
         info.port = proxy.getPort();
-        Datasource ds(info);
+        return info;
+    }
+
+    private Datasource proxied() {
+        Datasource ds(proxyConfig());
         clients += ds;
         ds.open();
         return ds;
@@ -303,6 +309,49 @@ class RestartableTransactionPgsqlTest inherits QUnit::Test {
         assertEq({"attempts": 2}, h);
         assertEq(1, proxy.lost);
         assertEq((1,), admin.select("select id from lost_statement").id);
+    }
+
+    private runnerTest(bool pooled) {
+        Datasource admin = direct();
+        string name = pooled ? "pool_runner" : "ds_runner";
+        admin.execRaw("create table " + name + " (id int primary key)");
+        admin.commit();
+        AbstractDatasource ds = pooled ? new DatasourcePool(proxyConfig()) : proxied();
+        string sql = "insert into " + name + " values (%v)";
+        int calls = 0;
+        proxy.loseAnswer("INSERT");
+        auto result = run_transaction(ds, sub (AbstractDatasource tx) {
+            ++calls;
+            tx.exec(sql, 1);
+        }, <TransactionRunOptions>{"max_retries": 1});
+        assertEq("recovered", result.status);
+        assertEq(1, result.restarts);
+        assertEq(2, calls);
+        assertEq(1, proxy.lost);
+        assertFalse(ds.currentThreadInTransaction());
+        assertEq((1,), admin.select("select id from " + name).id);
+        admin.commit();
+
+        calls = 0;
+        *hash<TransactionOutcome> outcome;
+        proxy.loseAnswer("COMMIT");
+        try {
+            run_transaction(ds, sub (AbstractDatasource tx) {
+                ++calls;
+                tx.exec(sql, 2);
+            }, <TransactionRunOptions>{}, \outcome);
+            fail("the commit reply should have been lost");
+        } catch (hash<ExceptionInfo> ex) {
+            assertRegex("^DBI:PGSQL:", ex.err);
+        }
+        assertEq("unknown", outcome.status);
+        assertEq(0, outcome.restarts);
+        assertEq(1, calls);
+        assertEq(2, proxy.lost);
+        assertFalse(ds.currentThreadInTransaction());
+        run_transaction(ds, sub (AbstractDatasource tx) { tx.exec(sql, 3); });
+        assertEq((1, 2, 3), admin.select("select id from " + name + " order by id").id);
+        admin.commit();
     }
 
     migrationTest() {

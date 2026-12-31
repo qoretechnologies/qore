@@ -1,6 +1,7 @@
 # -*- mode: qore; indent-tabs-mode: nil -*-
 
 %requires ../../TestConnectionCount.qm
+%requires ../../RefusedQuicPort.qm
 # Copyright (C) 2026 Qore Technologies, s.r.o.
 
 # The cases of the WebSocketClientStaleShutdown-<n>.qtest tests (see addPartCase()), so that each part fits the time
@@ -1266,19 +1267,22 @@ class WebSocketClientStaleShutdownBase inherits QUnit::Test {
         }
         server = new HttpServer(<HttpServerOptionInfo>{"logger": logger});
         server.setDefaultHandler("ws-handler", new LifecycleWsHandler());
+        # held until the cases have run
+        *TcpOnlyHttpsListenerGuard h2_guard;
         if (part == 11) {
             startRaceListeners();
         } else {
             ports.h1 = server.addListener(<HttpListenerOptionInfo>{"node": "127.0.0.1", "service": 0}).port;
             try {
-                ports.h2 = server.addListener(<HttpListenerOptionInfo>{
+                # the clients also try HTTP/3: the UDP port is held, so that no HTTP/3 server of a test that runs at the
+                # same time answers them
+                h2_guard = new TcpOnlyHttpsListenerGuard(server, <HttpListenerOptionInfo>{
                     "node": "127.0.0.1",
-                    "service": 0,
                     "cert": new SSLCertificate(TestCertificates::CertPem),
                     "key": new SSLPrivateKey(TestCertificates::KeyPem),
                     "http_version": "auto",
-                    "enable_h3": False,
-                }).port;
+                });
+                ports.h2 = h2_guard.port;
                 ports.h3 = server.addListener(<HttpListenerOptionInfo>{
                     "node": "127.0.0.1",
                     "service": 0,
@@ -1519,9 +1523,17 @@ class WebSocketClientStaleShutdownBase inherits QUnit::Test {
     }
 
     #! checks that the client's connection works
-    private checkEcho(LifecycleCtx ctx, string msg) {
+    /** @param ctx the client and its queues
+        @param msg the message to send
+        @param late_greeting the greeting of an earlier connection can still be delivered: it is skipped once
+    */
+    private checkEcho(LifecycleCtx ctx, string msg, bool late_greeting = False) {
         ctx.wsc.send(msg);
-        assertEq("ECHO:" + msg, ctx.msgs.get(LifecycleWsClient::HandoffTimeout));
+        auto got = ctx.msgs.get(LifecycleWsClient::HandoffTimeout);
+        if (late_greeting && got == "HELLO") {
+            got = ctx.msgs.get(LifecycleWsClient::HandoffTimeout);
+        }
+        assertEq("ECHO:" + msg, got);
     }
 
     #! gets the given events, in any order
@@ -1540,9 +1552,10 @@ class WebSocketClientStaleShutdownBase inherits QUnit::Test {
     }
 
     #! checks that the current connection works and that disconnect() closes it and reports it closed once
-    private checkCurrentConnection(LifecycleCtx ctx, int closed_before, string msg = "check") {
+    private checkCurrentConnection(LifecycleCtx ctx, int closed_before, string msg = "check",
+            bool late_greeting = False) {
         assertEq(closed_before, ctx.closed.getCount(), "the connection is not reported closed");
-        checkEcho(ctx, msg);
+        checkEcho(ctx, msg, late_greeting);
         ctx.wsc.disconnect();
         assertFalse(ctx.wsc.isOpen(), "the connection is closed");
         assertEq(closed_before + 1, ctx.closed.getCount(), "the connection is reported closed once");
@@ -3304,10 +3317,10 @@ class WebSocketClientStaleShutdownBase inherits QUnit::Test {
     #! The client is destroyed while its connect waits for the server's TLS handshake: connectAsync() returned at
     #! once, and the destructor shuts the connection manager down instead of waiting for the connect timeout
     destroyDuringTlsHandshakeTest(string http_version) {
-        Socket srv();
-        srv.bindINET("127.0.0.1", "0");
-        srv.listen();
-        int port = srv.getSocketInfo().port;
+        # with "auto" the client also tries HTTP/3: no HTTP/3 server of another test can have the port
+        GuardedTcpListener listener();
+        Socket srv = listener.sock;
+        int port = listener.port;
         Queue accepted();
         Counter server_done(1);
         on_exit if (server_done.getCount()) {
@@ -3526,9 +3539,9 @@ class WebSocketClientStaleShutdownBase inherits QUnit::Test {
         assertEq(1, ctx.wsc.opened_cids.size(), "the connection was reported open");
         assertEq(1, ctx.closed.getCount(), "and it is reported closed");
         assertFalse(ctx.wsc.isOpen(), "the client is not connected");
-        ctx.msgs.clear();
         ctx.wsc.connect();
-        checkCurrentConnection(ctx, 1);
+        # the greeting of the failed connection is delivered by its delivery task, at any time
+        checkCurrentConnection(ctx, 1, "check", True);
     }
 
     #! The connection replaced by a connect whose start fails is reported closed before the connect's own connection
@@ -3923,6 +3936,8 @@ class WebSocketClientStaleShutdownBase inherits QUnit::Test {
         }
         hash<auto> hdr = {"X-Discord": "1", "X-Hbi": "100"};
         d.force_zombie = True;
+        # the new connection must not be closed for an acknowledgement that takes longer than the interval of 100 ms
+        d.ignore_late_ack = True;
         d.fail_reconnect = True;
         d.connect({"hdr": hdr});
         int cid_a = d.getCurrentConnectionId();

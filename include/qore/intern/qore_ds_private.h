@@ -574,7 +574,8 @@ struct qore_ds_private : public QoreDbiForkObject {
     //! A statement held the connection past execution but the server committed it. Its caller can still end
     //! the statement through Datasource::commit() or rollback(). Only the holder of the connection reads this.
     bool autocommit_statement = false;
-    bool isopen = false;
+    // written under the connection's owner/reaper transitions and read by DatasourcePool::getUsageInfo() (qore#9913)
+    std::atomic<bool> isopen{false};
     // written with the Datasource's locks held (see ManagedDatasource::setAutoCommit()), but read by any thread: by
     // Datasource::getAutoCommit() and before an action takes the transaction lock, so it is atomic; relaxed ordering
     // is enough, as the value is an independent snapshot

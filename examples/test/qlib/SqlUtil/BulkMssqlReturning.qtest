@@ -1,0 +1,185 @@
+#!/usr/bin/env qore
+# -*- mode: qore; indent-tabs-mode: nil -*-
+
+# Copyright (C) 2026 Qore Technologies, s.r.o.
+
+# Multi-block BulkInsertOperation with returning and iop_seq() on SQL Server (non-array-bind driver).
+
+%modern
+
+%prepend-module-path "${SCRIPT_DIR}/../../../../qlib"
+%requires QUnit
+%requires SqlUtil
+%requires BulkSqlUtil
+%requires FreetdsSqlUtil
+%requires ./TestRunIsolation.qm
+%requires ./MssqlTestIsolation.qm
+
+%try-module freetds
+%define NoFreetds
+%endtry
+
+%exec-class BulkMssqlReturningTest
+
+class BulkMssqlReturningTest inherits QUnit::Test {
+    private {
+        *Datasource ds;
+    }
+
+    constructor() : Test("BulkMssqlReturningTest", "1.0", \ARGV) {
+        addTestCase("BulkInsert identity returning across 3 blocks", \identityReturningTest());
+        addTestCase("BulkInsert iop_seq with rowcode across 3 blocks", \seqRowcodeTest());
+
+%ifndef NoFreetds
+        if (ENV.QORE_DB_CONNSTR_FREETDS.val()) {
+            try {
+                string conn = MssqlRunDatabase::getConnectionString(ENV.QORE_DB_CONNSTR_FREETDS, "BulkMssqlReturning");
+                ds = new Datasource(conn);
+                ds.open();
+            } catch (hash<ExceptionInfo> ex) {
+                if (ex.err == "TEST-EXCEPTION" && ex.desc =~ /^precondition failure: /) {
+                    addTestCase("the database can be connected to", sub () { fail(ex.desc); });
+                } else {
+                    string reason = TestRun::getPreconditionFailure("QORE_DB_CONNSTR_FREETDS",
+                        ENV.QORE_DB_CONNSTR_FREETDS, ex);
+                    addTestCase("the database can be connected to", sub () { fail(reason); });
+                }
+            }
+        }
+%endif
+
+        set_return_value(main());
+    }
+
+    globalTearDown() {
+        MssqlRunDatabase::teardown();
+    }
+
+    identityReturningTest() {
+        if (!ds) {
+            testSkip("no QORE_DB_CONNSTR_FREETDS connection");
+        }
+        string tname = TestRun::makeName("bsu_ident");
+        ds.exec("create table " + tname + " (id int identity(1, 1) primary key, name nvarchar(64) not null)");
+        ds.commit();
+        on_exit {
+            try {
+                ds.exec("drop table " + tname);
+                ds.commit();
+            } catch () {
+                ds.rollback();
+            }
+        }
+
+        AbstractTable table = (new Table(ds, tname)).getTable();
+        assertFalse(table.hasArrayBind(), "SQL Server freetds driver uses non-array-bind path");
+        assertTrue(table.hasReturning(), "SQL Server supports OUTPUT/returning");
+
+        on_success table.commit();
+        on_error table.rollback();
+
+        list<hash<auto>> rows = (
+            {"name": "row-1"},
+            {"name": "row-2"},
+            {"name": "row-3"},
+            {"name": "row-4"},
+            {"name": "row-5"},
+        );
+        list<hash<auto>> row_results = ();
+        {
+            BulkInsertOperation insert(table, {
+                "block_size": 2,
+                "returning": ("id",),
+                "rowcode": sub (hash<auto> row) { row_results += row; },
+            });
+            on_success insert.flush();
+            on_error insert.discard();
+
+            foreach hash<auto> r in (rows) {
+                assertEq(NOTHING, insert.queueData(r));
+            }
+        }
+
+        assertEq(5, row_results.size(), "rowcode invoked for all 5 rows across 3 blocks");
+        assertTrue(exists row_results[0].id, "block 1 row 1 has returned identity id");
+        string first_type = row_results[0].id.type();
+        assertTrue(first_type == "integer" || first_type == "number",
+            sprintf("expected numeric id type, got %y", first_type));
+        list<int> returned_ids = ();
+        for (int i = 0; i < rows.size(); ++i) {
+            assertTrue(exists row_results[i].id,
+                sprintf("row %d (block %d) must have returned identity id", i + 1, (i / 2) + 1));
+            assertEq(first_type, row_results[i].id.type(),
+                sprintf("row %d (block %d) id type must match block 1", i + 1, (i / 2) + 1));
+            assertEq(rows[i].name, row_results[i].name, sprintf("row %d name order", i + 1));
+            assertEq(i + 1, int(row_results[i].id), sprintf("row %d identity value", i + 1));
+            returned_ids += int(row_results[i].id);
+        }
+        list<hash<auto>> persisted = table.selectRows({"orderby": "id"});
+        assertEq(5, persisted.size());
+        assertEq(returned_ids, (map int($1.id), persisted));
+        assertEq((map $1.name, rows), (map $1.name, persisted));
+    }
+
+    seqRowcodeTest() {
+        if (!ds) {
+            testSkip("no QORE_DB_CONNSTR_FREETDS connection");
+        }
+        string tname = TestRun::makeName("bsu_seq");
+        string sname = TestRun::makeName("bsu_seq_obj");
+        ds.exec("create table " + tname + " (id int primary key, name nvarchar(64) not null)");
+        ds.exec("create sequence " + sname + " as int start with 10 increment by 1");
+        ds.commit();
+        on_exit {
+            try {
+                ds.exec("drop table " + tname);
+                ds.exec("drop sequence " + sname);
+                ds.commit();
+            } catch () {
+                ds.rollback();
+            }
+        }
+
+        AbstractTable table = (new Table(ds, tname)).getTable();
+        assertFalse(table.hasArrayBind(), "SQL Server freetds driver uses non-array-bind path");
+        assertTrue(table.hasReturning(), "SQL Server supports OUTPUT/returning");
+
+        on_success table.commit();
+        on_error table.rollback();
+
+        list<string> names = ("seq-1", "seq-2", "seq-3", "seq-4", "seq-5");
+        list<hash<auto>> row_results = ();
+        {
+            BulkInsertOperation insert(table, {
+                "block_size": 2,
+                "rowcode": sub (hash<auto> row) { row_results += row; },
+            });
+            on_success insert.flush();
+            on_error insert.discard();
+
+            foreach string n in (names) {
+                assertEq(NOTHING, insert.queueData({"id": iop_seq(sname), "name": n}));
+            }
+        }
+
+        assertEq(5, row_results.size(), "rowcode invoked for all 5 rows across 3 blocks");
+        assertTrue(exists row_results[0].id, "block 1 row 1 has returned sequence id");
+        string first_type = row_results[0].id.type();
+        assertTrue(first_type == "integer" || first_type == "number",
+            sprintf("expected numeric sequence id type, got %y", first_type));
+        list<int> returned_ids = ();
+        for (int i = 0; i < names.size(); ++i) {
+            assertTrue(exists row_results[i].id,
+                sprintf("row %d (block %d) must have returned sequence id", i + 1, (i / 2) + 1));
+            assertEq(first_type, row_results[i].id.type(),
+                sprintf("row %d (block %d) sequence id type must match block 1", i + 1, (i / 2) + 1));
+            assertEq(names[i], row_results[i].name, sprintf("row %d name order", i + 1));
+            assertEq(10 + i, int(row_results[i].id), sprintf("row %d sequence value", i + 1));
+            returned_ids += int(row_results[i].id);
+        }
+        list<hash<auto>> persisted = table.selectRows({"orderby": "id"});
+        assertEq(5, persisted.size());
+        assertEq(returned_ids, (map int($1.id), persisted));
+        assertEq(names, (map $1.name, persisted));
+    }
+}

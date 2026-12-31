@@ -35,7 +35,7 @@
 module LlamaParseDataProvider {
     # the module registers process-wide functionality (data provider factories, types, apps or callbacks)
     domains = "PROCESS_CONTROL";
-    version = "1.4";
+    version = "1.5";
     desc = "user module providing a data provider API for LlamaParse extraction";
     author = "David Nichols <david@qore.org>";
     url = "http://qore.org";
@@ -249,6 +249,10 @@ string markdown = (map $1.markdown, result.markdown.pages).join("\n\n");
     (lazy-loaded via the @c "llama-parse" chunker strategy).
 
     @section LlamaParseDataProviderRelnotes Release Notes
+
+    @subsection LlamaParseDataProviderv1_5 LlamaParseDataProvider v1.5
+    - declared mutual \c exclusive_with between \c file_data and \c file_path on
+      @ref LlamaParseDataProvider::LlamaParseUploadFileRequestDataType "LlamaParseUploadFileRequestDataType"
 
     @subsection LlamaParseDataProviderv1_4 LlamaParseDataProvider v1.4
     - calling \c setLogger() on a data provider now also forwards the logger to the underlying REST client(s)

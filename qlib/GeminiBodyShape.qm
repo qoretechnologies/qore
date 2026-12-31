@@ -25,14 +25,14 @@
 %requires qore >= 2.0
 %modern
 
-%requires(reexport) QoreLlmTypes >= 1.2
-%requires(reexport) RestClientIo >= 1.17
+%requires(reexport) QoreLlmTypes >= 1.7
+%requires(reexport) RestClientIo >= 1.44
 %requires HttpClientIo >= 1.30
 
 %requires json
 
 module GeminiBodyShape {
-    version = "1.7";
+    version = "1.8";
     desc = "Shared Gemini generateContent wire format: request/response shapers "
         "plus the common AbstractGeminiModelProvider base — shared between the "
         "native GeminiRestClient provider and the Vertex AI Gemini-on-Vertex "
@@ -188,7 +188,7 @@ provider.complete("Classify invoices by department", invoice_text, NOTHING,
     null}</tt>.  References are resolved and a recursive one is shown as <tt>{…}</tt>.  When the shape is too large,
     its deepest levels are shortened to <tt>{…}</tt> / <tt>[…]</tt> first, and then the members of the value that do
     not fit are replaced by <tt>…</tt>; the caller still validates the decoded value against the full schema.  The providers record which arguments of which tools of a request are JSON text
-    (@ref GeminiChatRequest::stringified_arguments) and return tool calls (@ref QoreLlmUtils::ChatResponse::tool_calls,
+    (@ref GeminiBodyShape::GeminiChatRequest::stringified_arguments "GeminiChatRequest::stringified_arguments") and return tool calls (@ref QoreLlmUtils::ChatResponse::tool_calls,
     and the function calls of streamed chunks) with these values parsed, so tool callers and tool contracts keep the
     original schema.  Tool calls replayed in the conversation history are sent in the declared form.  A request that
     uses cached content should be given the tools of the cache, so that their arguments are decoded.
@@ -249,6 +249,10 @@ try {
     See @subpage geminibodyshaperelnotes "Release Notes" for the changes in each version.
 */
 /** @page geminibodyshaperelnotes Release Notes
+
+    @section geminibodyshape_1_8 GeminiBodyShape v1.8
+    - each physical attempt of a request is reported to the attempt callback of the request options, also a redirect or
+      a transport retry (<a href="https://github.com/qoretechnologies/qore/issues/9838">issue 9838</a>)
 
     @section geminibodyshape_1_7 GeminiBodyShape v1.7
     - Vertex AI can share nested response definitions. Gemini reports a configuration error before sending a
@@ -2925,11 +2929,19 @@ public class AbstractGeminiModelProvider inherits QoreLlmUtils::AbstractLlmProvi
                 cancel_ids += addRequestCancelHandler(opts, sub () { stream.cancel(); });
             }
             : NOTHING;
+        *hash<auto> attempt_call_opts = opts.transport_attempt_callback
+            ? {"attempt_callback": sub (hash<HttpClientIo::HttpClientAttemptInfo> info) {
+                opts.transport_attempt_callback(info);
+            }}
+            : NOTHING;
         HttpClientStreamingIo::SseStreamReader reader;
         try {
             reader = withRetry(HttpClientStreamingIo::SseStreamReader sub () {
-                return rest_client.restSseReaderWithTimeout("POST", path, hdr, json_body,
-                    remainingStreamTimeout(getRequestTimeoutMs(opts), request_deadline), on_stream);
+                return rest_client.withCallOptions(attempt_call_opts,
+                        HttpClientStreamingIo::SseStreamReader sub () {
+                    return rest_client.restSseReaderWithTimeout("POST", path, hdr, json_body,
+                        remainingStreamTimeout(getRequestTimeoutMs(opts), request_deadline), on_stream);
+                });
             }, opts);
         } catch (hash<ExceptionInfo> ex) {
             if (ex.err == "LLM-CANCELLED") {
@@ -3279,15 +3291,23 @@ public class AbstractGeminiModelProvider inherits QoreLlmUtils::AbstractLlmProvi
         ensureRestClient();
         string path = getRequestPath(opts);
         *hash<auto> hdr = getTransportHeaders(opts);
+        *hash<auto> attempt_call_opts = opts.transport_attempt_callback
+            ? {"attempt_callback": sub (hash<HttpClientIo::HttpClientAttemptInfo> info) {
+                opts.transport_attempt_callback(info);
+            }}
+            : NOTHING;
         hash<auto> retry_info;
         try {
             hash<auto> resp = withRetry(hash<auto> sub () {
-                if (opts.cancellation) {
-                    return rest_client.restDoCancellableRequestTarget("POST", <RestClient::RestRequestTarget>{"path": path},
-                        body, hdr, getRequestTimeoutMs(opts), getRequestCancelRegistration(opts));
-                }
-                return rest_client.restPostWithTimeout(path, body, hdr,
-                    getRequestTimeoutMs(opts));
+                return rest_client.withCallOptions(attempt_call_opts, hash<auto> sub () {
+                    if (opts.cancellation) {
+                        return rest_client.restDoCancellableRequestTarget("POST",
+                            <RestClient::RestRequestTarget>{"path": path},
+                            body, hdr, getRequestTimeoutMs(opts), getRequestCancelRegistration(opts));
+                    }
+                    return rest_client.restPostWithTimeout(path, body, hdr,
+                        getRequestTimeoutMs(opts));
+                });
             }, opts, \retry_info);
             return resp + {"retry": retry_info};
         } catch (hash<ExceptionInfo> ex) {

@@ -1,0 +1,490 @@
+#!/usr/bin/env qore
+# -*- mode: qore; indent-tabs-mode: nil -*-
+/*
+    Copyright (C) 2026 Qore Technologies, s.r.o., all rights reserved
+
+    Permission is hereby granted, free of charge, to any person obtaining a
+    copy of this software and associated documentation files (the "Software"),
+    to deal in the Software without restriction, including without limitation
+    the rights to use, copy, modify, merge, publish, distribute, sublicense,
+    and/or sell copies of the Software, and to permit persons to whom the
+    Software is furnished to do so, subject to the following conditions:
+
+    The above copyright notice and this permission notice shall be included in
+    all copies or substantial portions of the Software.
+
+    THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR
+    IMPLIED, INCLUDING BUT NOT LIMITED TO THE WARRANTIES OF MERCHANTABILITY,
+    FITNESS FOR A PARTICULAR PURPOSE AND NONINFRINGEMENT. IN NO EVENT SHALL THE
+    AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER
+    LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING
+    FROM, OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER
+    DEALINGS IN THE SOFTWARE.
+
+    Tests who can hold a connection manager last and what happens to its connections then: a connection whose socket
+    was taken over, code of a sandbox, an operation of the I/O controller, a race of protocols, a callback worker, a
+    logger, and the end of the process.
+*/
+
+%prepend-module-path "${SCRIPT_DIR}"
+%prepend-module-path "${SCRIPT_DIR}/../../../../qlib"
+
+%requires QUnit
+%requires HttpClientIo
+%requires HttpServer
+%requires HttpServerUtil
+%requires Logger
+%requires Mime
+%requires AsyncRaceTestServer
+%requires ../../TestCertificates.qm
+%requires ../../TestInterpreter.qm
+
+%exec-class HttpClientManagerReleaseCornersTest
+
+#! The time after which a wait has failed, less than the idle time of the connections
+const GuardMs = 60000;
+
+#! Counts down when it is deleted: a member of a manager, deleted after the manager's destructor
+class EndMarker {
+    private {
+        Counter c;
+    }
+
+    constructor(Counter c) {
+        self.c = c;
+    }
+
+    destructor() {
+        c.dec();
+    }
+}
+
+#! A manager whose end can be waited for, and that tells which thread deletes it
+class MarkedManager inherits HttpClientConnectionManager {
+    private {
+        EndMarker marker;
+        Queue threads;
+    }
+
+    constructor(string protocol, Counter ended, Queue threads, *LoggerInterface logger)
+            : HttpClientConnectionManager(<HttpClientConnectionManagerOptions>{
+                "protocol": protocol,
+                "accept_all_certs": True,
+                "idle_timeout": 10m,
+                "logger": logger,
+            }) {
+        marker = new EndMarker(ended);
+        self.threads = threads;
+    }
+
+    destructor() {
+        threads.push({
+            "tid": gettid(),
+            "worker": AsyncIoController::onCallbackWorker(),
+            "io": AsyncIoController::onIoExecutionPath(),
+        });
+    }
+}
+
+#! Runs code when a message is logged
+class HookAppender inherits LoggerAppenderWithLayout {
+    public {
+        *code<nothing(string)> hook;
+    }
+
+    constructor() : LoggerAppenderWithLayout("hook", new LoggerLayoutPattern("%m")) {
+        open();
+    }
+
+    processEventImpl(int type, auto params) {
+        if (type == EVENT_LOG && hook) {
+            hook(string(params));
+        }
+    }
+}
+
+#! A server that answers a request with 101 and then sends back what it gets
+class UpgradeServer {
+    public {
+        int port;
+        #! gets a value when the client has closed the connection
+        Queue ends();
+    }
+
+    private {
+        Socket listener();
+        Counter running(1);
+    }
+
+    constructor() {
+        listener.bindINET("127.0.0.1", "0");
+        listener.listen();
+        port = listener.getSocketInfo().port;
+        background serve();
+    }
+
+    stop() {
+        listener.close();
+        running.waitForZero();
+    }
+
+    private serve() {
+        on_exit running.dec();
+        try {
+            Socket s = listener.accept(GuardMs);
+            on_exit {
+                s.close();
+                ends.push(True);
+            }
+            s.readHTTPHeader(GuardMs);
+            s.send("HTTP/1.1 101 Switching Protocols\r\nUpgrade: echo\r\nConnection: Upgrade\r\n\r\n");
+            while (*binary b = s.recvBinary(4, GuardMs)) {
+                s.send(b);
+            }
+        } catch (hash<ExceptionInfo> ex) {
+            # the client closed the connection
+        }
+    }
+}
+
+#! Answers at once, or when the gate is opened
+class GateHandler inherits HttpServer::AbstractHttpRequestHandler {
+    public {
+        #! counts the requests that wait at the gate
+        Counter blocked();
+        #! open when zero
+        Counter gate();
+        #! the gate of the requests that are not counted; open when zero
+        Counter late_gate();
+    }
+
+    hash<HttpResponseInfo> handleRequest(hash<auto> cx, hash<auto> hdr, *data body) {
+        if (hdr.path == "block") {
+            blocked.dec();
+            gate.waitForZero();
+        } else if (hdr.path == "late") {
+            late_gate.waitForZero();
+        }
+        return makeResponse(200, "ok", {"Content-Type": MimeTypeText});
+    }
+}
+
+class HttpClientManagerReleaseCornersTest inherits QUnit::Test {
+    private {
+        HttpServer server;
+        GateHandler handler;
+        #! protocol -> URL
+        hash<string, string> urls;
+        Queue threads();
+    }
+
+    constructor() : Test("HttpClient connection manager release corner cases test", "1.0", \ARGV) {
+        addTestCase("the caller of an upgrade keeps the connection", \upgradeTest(), "connection");
+        addTestCase("the caller of an upgrade keeps the socket", \upgradeTest(), "socket");
+        addTestCase("the caller of an upgrade keeps nothing", \upgradeTest(), "nothing");
+        addTestCase("the caller of an upgrade releases the rest at the response header", \upgradeAtHeaderTest());
+        addTestCase("code of a sandbox releases the last stream", \sandboxTest());
+        addTestCase("an operation of the I/O controller is the last holder", \operationTest());
+        addTestCase("a race of protocols goes on for a request", \raceTest(), "request");
+        addTestCase("a race of protocols goes on for nobody", \raceTest(), "nobody");
+        addTestCase("the ends of two connections", \twoEndsTest(), 0);
+        addTestCase("the ends of two connections with one callback worker", \twoEndsTest(), 1);
+        addTestCase("the last holder is released in a call of the logger", \loggerTest());
+        addTestCase("the last holder is released in the callback of the first connection", \firstConnectionTest());
+        addTestCase("the process ends with a manager", \processEndTest());
+        set_return_value(main());
+    }
+
+    setUp() {
+        handler = new GateHandler();
+        server = new HttpServer(<HttpServerOptionInfo>{});
+        server.setDefaultHandler("gate", handler);
+        SSLCertificate cert(TestCertificates::CertPem);
+        SSLPrivateKey key(TestCertificates::KeyPem);
+        urls = {
+            "h1": "http://127.0.0.1:" + server.addListener(<HttpListenerOptionInfo>{"node": "127.0.0.1",
+                "service": 0}).port,
+            "h2": "https://127.0.0.1:" + server.addListener(<HttpListenerOptionInfo>{"node": "127.0.0.1",
+                "service": 0, "cert": cert, "key": key, "http_version": "2.0", "enable_h3": False}).port,
+        };
+        if (get_feature_list().contains("HTTP3")) {
+            urls.h3 = "https://127.0.0.1:" + server.addQuicListener(<HttpListenerOptionInfo>{"node": "127.0.0.1",
+                "cert": cert, "key": key}).port;
+        }
+        server.waitForAsyncIo();
+        threads.clear();
+    }
+
+    tearDown() {
+        foreach Counter gate in (handler.gate, handler.late_gate) {
+            while (gate.getCount()) {
+                gate.dec();
+            }
+        }
+        server.stop();
+        delete server;
+    }
+
+    #! Checks that the manager ends, and returns the thread that deleted it
+    private hash<auto> assertEnds(Counter ended, string label) {
+        assertEq(0, ended.waitForZero(GuardMs), label + ": the manager is deleted");
+        hash<auto> rv = threads.get(GuardMs);
+        assertFalse(rv.io, label + ": not on an I/O thread");
+        return rv;
+    }
+
+    private upgradeTest(string keep) {
+        UpgradeServer upgrade_server();
+        on_exit upgrade_server.stop();
+        Counter ended(1);
+        *HttpClientConnection conn;
+        *Socket sock;
+        {
+            MarkedManager mgr("h1", ended, threads);
+            HttpClientStreamHandle stream = mgr.acquireAndStartStreaming("http://127.0.0.1:" + upgrade_server.port,
+                "GET", "/", {"Upgrade": "echo", "Connection": "Upgrade"});
+            assertEq(101, stream.readData(GuardMs).status_code);
+            if (keep != "nothing") {
+                conn = stream.getConnection();
+                sock = conn.getSocket();
+            }
+            assertEq({"end_stream": True}, stream.readData(GuardMs));
+        }
+        if (keep == "nothing") {
+            assertTrue(upgrade_server.ends.get(GuardMs), "closed");
+            assertEnds(ended, keep);
+            return;
+        }
+        if (keep == "socket") {
+            remove conn;
+        }
+        assertEnds(ended, keep);
+        foreach string text in ("ping", "pong") {
+            sock.send(text);
+            assertEq(text, sock.recvBinary(4, GuardMs).toString(), keep);
+        }
+        assertTrue(upgrade_server.ends.empty(), "open");
+        if (conn) {
+            conn.close();
+            assertFalse(sock.isOpen(), "the connection closes the socket");
+        } else {
+            sock.close();
+        }
+        assertTrue(upgrade_server.ends.get(GuardMs), "closed by the caller");
+    }
+
+    #! The socket is taken over and everything else is released before the end of the response is processed
+    private upgradeAtHeaderTest() {
+        for (int i = 0; i < 20; ++i) {
+            UpgradeServer upgrade_server();
+            on_exit upgrade_server.stop();
+            Counter ended(1);
+            Socket sock;
+            {
+                MarkedManager mgr("h1", ended, threads);
+                HttpClientStreamHandle stream = mgr.acquireAndStartStreaming("http://127.0.0.1:"
+                    + upgrade_server.port, "GET", "/", {"Upgrade": "echo", "Connection": "Upgrade"});
+                assertEq(101, stream.readData(GuardMs).status_code);
+                sock = stream.getConnection().getSocket();
+            }
+            assertEnds(ended, "header");
+            sock.send("ping");
+            assertEq("ping", sock.recvBinary(4, GuardMs).toString());
+            sock.close();
+            assertTrue(upgrade_server.ends.get(GuardMs));
+        }
+    }
+
+    private sandboxTest() {
+        foreach string protocol in (keys urls) {
+            Program p(PO_NEW_STYLE | PO_NO_NETWORK | PO_NO_FILESYSTEM);
+            p.setSandboxManager(new SandboxManager());
+            p.parse("%requires HttpClientIo
+our *HttpClientStreamHandle held;
+sub hold(HttpClientStreamHandle h) { held = h; }
+sub drop() { remove held; }", "borrower");
+            int operations = getOperations();
+            Counter ended(1);
+            list<HttpClientConnection> conns;
+            {
+                MarkedManager mgr(protocol, ended, threads);
+                # with HTTP/1.1, two connections of which the borrower knows one
+                list<HttpClientStreamHandle> streams = map mgr.acquireStream(urls{protocol}), xrange(2);
+                map assertEq(200, $1.request("GET", "/fast").status_code, protocol), streams;
+                conns = map $1.getConnection(), streams;
+                p.callFunction("hold", streams[0]);
+            }
+            assertEq(1, ended.getCount(), protocol + ": held by the borrower");
+            assertGt(operations, getOperations(), protocol + ": the connections have operations");
+            p.callFunction("drop");
+            assertEnds(ended, protocol);
+            foreach HttpClientConnection conn in (conns) {
+                assertEq(HttpClientConnectionState::Closed, conn.getConnectionState(), protocol);
+                assertFalse(conn.getSocket().isOpen(), protocol + ": the socket is closed");
+            }
+            assertEq(operations, getOperations(), protocol + ": no operation is left");
+        }
+    }
+
+    #! Returns the number of the operations of connection managers in the I/O controller
+    private int getOperations() {
+        return (select AsyncIoController::getInfo().cache_keys, $1 =~ /^HttpClientConnectionManager:/).size();
+    }
+
+    private operationTest() {
+        foreach string protocol in (keys urls) {
+            foreach string end in ("success", "timeout", "cancel") {
+                string label = protocol + " " + end;
+                Counter ended(1);
+                # the request that times out has a path and a gate of its own: its time can be over before it arrives
+                bool arrives = end != "timeout";
+                Counter gate = arrives ? handler.gate : handler.late_gate;
+                gate.inc();
+                if (arrives) {
+                    handler.blocked.inc();
+                }
+                *HttpCancellableFuture future;
+                {
+                    MarkedManager mgr(protocol, ended, threads);
+                    HttpClientRequestPollOperation op(mgr, urls{protocol}, "GET", NOTHING, NOTHING,
+                        <HttpClientRequestPollOptions>{
+                            "path": arrives ? "/block" : "/late",
+                            "timeout": arrives ? GuardMs : 1000,
+                        });
+                    future = op.startAsync();
+                }
+                if (arrives) {
+                    assertEq(0, handler.blocked.waitForZero(GuardMs), label + ": the request is there");
+                }
+                switch (end) {
+                    case "success":
+                        gate.dec();
+                        break;
+                    case "cancel":
+                        future.cancel();
+                        break;
+                }
+                remove future;
+                assertEnds(ended, label);
+                if (end != "success") {
+                    gate.dec();
+                }
+            }
+        }
+    }
+
+    private raceTest(string holder) {
+        GatedHttp1Server gated(GuardMs);
+        on_exit gated.stop();
+        Counter ended(1);
+        Queue result();
+        {
+            MarkedManager mgr("auto", ended, threads);
+            if (holder == "request") {
+                background sub () {
+                    result.push(mgr.request(gated.getUrl(), "GET", "/").body);
+                }();
+            } else {
+                *HttpClientConnection conn;
+                assertEq(Type::Object, mgr.acquireConnectionAsync(gated.getUrl(), \conn).type(), "the race goes on");
+            }
+            # a candidate of the race is open, and its TLS handshake waits
+            assertTrue(gated.waitForTcpAccepted(1));
+        }
+        if (holder == "request") {
+            assertEq(1, ended.getCount(), "the request holds the manager until the race ends");
+            gated.open();
+            assertEq("ok", result.get(GuardMs));
+            assertEnds(ended, "race");
+            assertTrue(gated.waitForAllClosed(1), "no candidate is left");
+        } else {
+            # the release of the manager ends the race
+            assertEnds(ended, "race");
+            gated.open();
+        }
+        # returns when the client has closed every connection
+        int start = clock_get_monotonic_us();
+        gated.stop();
+        assertLt(GuardMs * 1000, clock_get_monotonic_us() - start, "every candidate is closed");
+        assertEq(holder == "request" ? 1 : 0, gated.getRequestCount());
+    }
+
+    private twoEndsTest(int workers) {
+        AsyncIoController::setMaxCallbackWorkers(workers);
+        on_exit AsyncIoController::setMaxCallbackWorkers();
+        for (int i = 0; i < 20; ++i) {
+            Counter ended(1);
+            HttpServer ending(<HttpServerOptionInfo>{});
+            ending.setDefaultHandler("gate", handler);
+            int port = ending.addListener(<HttpListenerOptionInfo>{"node": "127.0.0.1", "service": 0}).port;
+            *MarkedManager mgr = new MarkedManager("h1", ended, threads);
+            list<HttpClientConnection> conns = ();
+            {
+                list<HttpClientStreamHandle> streams = map mgr.acquireStream("http://127.0.0.1:" + port), xrange(2);
+                map assertEq(200, $1.request("GET", "/fast").status_code), streams;
+                conns = map $1.getConnection(), streams;
+            }
+            # the server closes both connections while the last holder is released
+            Counter stopped(1);
+            background sub () { on_exit stopped.dec(); ending.stop(); }();
+            remove mgr;
+            assertEnds(ended, "two ends");
+            stopped.waitForZero();
+            map assertEq(HttpClientConnectionState::Closed, $1.getConnectionState()), conns;
+        }
+        assertTrue(threads.empty(), "one destructor for each manager");
+    }
+
+    private loggerTest() {
+        foreach string protocol in (keys urls) {
+            Logger logger("hook", LoggerLevel::getLevelDebug());
+            HookAppender appender();
+            logger.addAppender(appender);
+            Counter ended(1);
+            hash<auto> box;
+            box.mgr = new MarkedManager(protocol, ended, threads, logger);
+            box.stream = box.mgr.acquireStream(urls{protocol});
+            assertEq(200, box.stream.request("GET", "/fast").status_code, protocol);
+            HttpClientConnection conn = box.stream.getConnection();
+            remove box.mgr;
+            bool called;
+            appender.hook = sub (string msg) {
+                called = True;
+                remove box.stream;
+            };
+            conn.close();
+            assertTrue(called, protocol + ": released in a call of the logger");
+            remove appender.hook;
+            assertEnds(ended, protocol);
+        }
+    }
+
+    private firstConnectionTest() {
+        foreach string protocol in (keys urls) {
+            Counter ended(1);
+            hash<auto> box;
+            box.mgr = new MarkedManager(protocol, ended, threads);
+            box.mgr.setFirstConnectionCallback(sub () {
+                remove box.mgr;
+            });
+            HttpClientStreamHandle stream = box.mgr.acquireStream(urls{protocol});
+            assertEq(200, stream.request("GET", "/fast").status_code, protocol);
+            assertEq(NOTHING, box.mgr, protocol + ": released in the callback");
+            assertEq(1, ended.getCount(), protocol + ": the stream holds the manager");
+            delete stream;
+            assertEnds(ended, protocol);
+        }
+    }
+
+    private processEndTest() {
+        string qore_bin = TestInterpreter::qore_interpreter();
+        string dir = ENV.QORE_LIBDIR ?? dirname(qore_bin);
+        foreach string protocol in (keys urls) {
+            int status;
+            string out = backquote(sprintf("LD_LIBRARY_PATH=%s DYLD_LIBRARY_PATH=%s %s --enable-debug "
+                "%s/HttpClientManagerReleaseCorners/global-manager.qr %s 2>&1", dir, dir, qore_bin, get_script_dir(),
+                protocol), \status);
+            assertEq((0, "200 ok\n"), (status, out), protocol);
+        }
+    }
+}

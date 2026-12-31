@@ -57,25 +57,27 @@ class ForkLeafLocksTest inherits QUnit::Test {
 
         #! the other process-wide leaf locks of design/fork-handlers.md (rank 1000, namespace_locations and
         #! program_cache_create before them, and the locks after them that take no other lock) that have a fork handler
-        #! of their own, by its name; the locks of
-        #! objects that are created on demand (aot_fast_entry_registry, module_cleanup_work, module_program_pins,
-        #! module_uncounted_entries) and the macOS-only fifo_end_read have no handler until they exist
+        #! of their own, by its name; the locks of objects that are created on demand (aot_fast_entry_registry,
+        #! module_cleanup_work, module_program_pins, module_uncounted_entries) and the macOS-only fifo_end_read
+        #! have no handler until they exist
         const OtherLeafLocks = (
             "aot_deferred_types", "aot_keys", "aot_method_dispatch_reclaim", "aot_pending_constants",
             "aot_regex_cache", "app_registry", "async_io_logger", "async_io_worker_start", "breakpoints",
-            "builtin_locations", "call_arg_names", "call_reference_provenance", "cipher_cache", "class_ids",
-            "complex_types", "constant_value_locks", "dbg_async_io_completion_timings",
+            "buffer_tracks", "builtin_locations", "call_arg_names", "call_reference_provenance", "cipher_cache",
+            "class_ids", "complex_types", "constant_value_locks", "dbg_async_io_completion_timings",
             "dbg_async_io_pending_releases", "dbg_async_io_sync_releases", "dbg_async_io_wait_registration_pause",
             "dbg_detached_async_io_sockets", "dbg_fast_release_hold", "dbi_objects", "debug_attach_frames",
             "encodings", "external_thread_reaper", "external_types", "governed_attach_records", "hazard_wait",
             "ir_analysis", "isolated_modules", "jit_bg_queue", "jit_cache", "left_programs", "module_enforcement",
-            "module_options", "namespace_locations", "node_watches", "opaque_target_shards", "owned_descriptors",
-            "parse_options_values", "private_data_rules", "program_cache_create", "program_caches", "program_cleanup",
-            "program_registry", "program_thread_containers", "quic_test_settings", "quic_ticket_cache",
-            "registered_store_pins", "sandbox_binary_charges", "sandbox_enclosing_cancel_callbacks",
-            "sandbox_enforcement_level", "sandbox_slot_waiters", "sandbox_untrusted_creators", "scan_done_wait",
+            "module_options", "named_namespaces", "namespace_locations", "node_watches", "opaque_target_shards",
+            "owned_descriptors", "parse_options_values", "private_data_rules", "process_end_callbacks",
+            "program_cache_create", "program_caches", "program_cleanup", "program_registry",
+            "program_thread_containers", "quic_test_settings", "quic_ticket_cache", "registered_store_pins",
+            "sandbox_binary_charges", "sandbox_enclosing_cancel_callbacks", "sandbox_enforcement_level",
+            "sandbox_serials", "sandbox_slot_waiters", "sandbox_untrusted_creators", "scan_done_wait",
             "scan_wait_notify", "scan_waits", "ssl_trust_stores", "thread_cleanup_list", "thread_local_vars",
-            "tpd_live_count", "u_tld_seq", "utc_offset_zones", "watchdog"
+            "thread_pool_wait_graph", "tpd_live_count", "u_tld_seq", "url_parse_warnings", "utc_offset_zones",
+            "vouched_objects", "watchdog"
         );
 
         #! the source of the generic declaration whose caches the child uses
@@ -103,6 +105,8 @@ class ForkLeafLocksTest inherits QUnit::Test {
         addTestCase("a child constructs an object with the copied handle of a class whose data lock another thread "
             "held at fork()", \testClassCopyConstruction());
         addTestCase("fork() while another thread holds each other leaf lock", \testOtherLeafLocks());
+        addTestCase("the OS threads that a sandbox counts", \sandboxOsThreadsTest());
+        addTestCase("the tables of what is kept apart from its object", \sideTablesTest());
         addTestCase("a child makes connections after another thread held the locks of the poll operations at fork()",
             \testPollOperations());
         addTestCase("a child commits a class after another thread held the lock of the registry of class data at "
@@ -159,6 +163,50 @@ class ForkLeafLocksTest inherits QUnit::Test {
                 continue;
             }
             forkWhileHeld(name);
+        }
+    }
+
+    #! the threads of the parent that a sandbox counts are not in the child: the child can start as many as the limit
+    /** a start waited there for ever for the end of a thread that no reaper joins (qore#9941)
+    */
+    sandboxOsThreadsTest() {
+        if (!Option::HAVE_LIBRARY_DEBUGGING) {
+            testSkip("the test needs a debug build of the library");
+        }
+        SandboxManager sm();
+        sm.setMaxThreads(1);
+        assertTrue(call_function("dbg_sandbox_os_thread_try_charge", sm), "a thread of the parent is counted");
+        assertFalse(call_function("dbg_sandbox_os_thread_try_charge", sm), "the limit is reached");
+        forkWhileHeld("sandbox_os_threads", int sub () {
+            if (!call_function("dbg_sandbox_os_thread_try_charge", sm)) {
+                return 1;
+            }
+            if (call_function("dbg_sandbox_os_thread_try_charge", sm)) {
+                return 2;
+            }
+            call_function("dbg_sandbox_os_thread_release", sm);
+            return call_function("dbg_sandbox_os_thread_try_charge", sm) ? 0 : 3;
+        });
+        assertFalse(call_function("dbg_sandbox_os_thread_try_charge", sm), "the parent counts as before");
+        call_function("dbg_sandbox_os_thread_release", sm);
+        assertTrue(call_function("dbg_sandbox_os_thread_try_charge", sm), "the count was given back");
+        call_function("dbg_sandbox_os_thread_release", sm);
+    }
+
+    #! a child uses the tables of what is kept apart from buffers, objects and sandboxes after another thread held them
+    sideTablesTest() {
+        foreach string name in (("buffer_tracks", "vouched_objects", "sandbox_serials", "program_caches",
+                "url_parse_warnings", "thread_pool_wait_graph")) {
+            forkWhileHeld(name, int sub () {
+                SandboxManager sm();
+                delete sm;
+                ThreadPool tp(1);
+                Queue q();
+                tp.submit(sub () { q.push(True); });
+                bool ok = q.get(1m);
+                tp.stopWait();
+                return ok && parse_url("http://127.0.0.1:8001/a").port == 8001 ? 0 : 1;
+            });
         }
     }
 

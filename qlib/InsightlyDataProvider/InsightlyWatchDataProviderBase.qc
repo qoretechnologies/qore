@@ -168,6 +168,16 @@ public class InsightlyWatchDataProviderBase inherits InsightlyDataProviderBase,
 
     #! Fetches records newer than the given date
     abstract list<hash<auto>> fetchRecords(date last_check);
+
+    private *string getUpdateConnectionUnsupportedReasonImpl() {
+        return NOTHING;
+    }
+
+    private pollOnce(DataProvider::WatchCheckpointCommit commit) {
+        runWithRestSnapshot(sub () {
+            AbstractTimestampWatchDataProvider::pollOnce(commit);
+        });
+    }
 }
 
 } # namespace InsightlyDataProvider

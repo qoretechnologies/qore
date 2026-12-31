@@ -38,7 +38,7 @@
 module WebSocketHandler {
     # the module arms heartbeat and idle timers for its own streams (see design/user-functional-domains.md)
     domains = "THREAD_CONTROL";
-    version = "2.28";
+    version = "2.29";
     desc = "User module for providing WebSocket server services";
     author = "David Nichols <david@qore.org>";
     url = "http://qore.org";
@@ -138,6 +138,13 @@ printf("HTTP/3 WebSocket server listening on port 8443\n");
     See @subpage websockethandler_relnotes "WebSocketHandler Release History" for the changes in each version.
 */
 /** @page websockethandler_relnotes WebSocketHandler Release History
+
+    @section websockethandler_v2_29 Version 2.29
+    - WebSocket frame processing on HTTP/1.1, HTTP/2, and HTTP/3 now enters the handler's per-frame thread-local
+      context (\c saveThreadLocalData() / \c restoreThreadLocalData()) before all overridable per-frame connection
+      methods (\c validateRsvBits(), \c gotRawMessage() for data and control frames, \c applyIncomingExtensions(),
+      \c validateIncomingMessage(), \c messageReceived(), and \c gotMessage()), including for frames that are
+      subsequently dropped (<a href="https://github.com/qoretechnologies/qore/issues/9072">issue 9072</a>)
 
     @section websockethandler_v2_28 Version 2.28
     - <b>backwards compatibility</b>: a handler whose class is not of a restricted %Program refuses a connection object
@@ -325,17 +332,17 @@ printf("HTTP/3 WebSocket server listening on port 8443\n");
       (<a href="https://github.com/qoretechnologies/qore/issues/9272">issue 9272</a>)
 
     @section websockethandler_v2_10 Version 2.10
-    - the owner ID that @ref WebSocketConnection::getOwnerId() "WebSocketConnection::getOwnerId()" gives for async I/O
+    - the owner ID that @ref WebSocketHandler::WebSocketConnection::getOwnerId() "WebSocketConnection::getOwnerId()" gives for async I/O
       operations is @ref Qore::get_object_unique_hash() "get_object_unique_hash()" of the connection: a subclass that
       declares \c uniqueHash() cannot change it
       (<a href="https://github.com/qoretechnologies/qore/issues/9099">issue 9099</a>)
 
     @section websockethandler_v2_9 Version 2.9
-    - the wait of @ref WebSocketHandler::waitForConnectionsClosed() is bounded once, on the monotonic clock, for all
-      the connections together, also for a deadline that @ref WebSocketHandler::startClosingConnections() did not
+    - the wait of @ref WebSocketHandler::WebSocketHandler::waitForConnectionsClosed() "WebSocketHandler::waitForConnectionsClosed()" is bounded once, on the monotonic clock, for all
+      the connections together, also for a deadline that @ref WebSocketHandler::WebSocketHandler::startClosingConnections() "WebSocketHandler::startClosingConnections()" did not
       return: a step of the system clock no longer shortens it or lengthens it by the size of the step; new
-      @ref WebSocketHandler::waitForConnectionsClosedMonotonic() and
-      @ref WebSocketHandler::waitForConnectionsClosedFor() take a time of the monotonic clock and a relative timeout
+      @ref WebSocketHandler::WebSocketHandler::waitForConnectionsClosedMonotonic() "WebSocketHandler::waitForConnectionsClosedMonotonic()" and
+      @ref WebSocketHandler::WebSocketHandler::waitForConnectionsClosedFor() "WebSocketHandler::waitForConnectionsClosedFor()" take a time of the monotonic clock and a relative timeout
       (<a href="https://github.com/qoretechnologies/qore/issues/9262">issue 9262</a>)
     - an exception of an incoming extension transform other than \c WEBSOCKET-INVALID-PAYLOAD and
       \c WEBSOCKET-MESSAGE-TOO-BIG closes the connection on the server (\c WEBSOCKET-EXTENSION-ERROR with 1007, any
@@ -3780,7 +3787,7 @@ class WebSocketStreamProcessor {
                         "masked": True,
                         "close": code,
                         "msg": frame.reason.val() ? frame.reason : NOTHING,
-                    });
+                    }, ctx);
                     markClosedOnce();
                     return;
                 }
@@ -3796,7 +3803,7 @@ class WebSocketStreamProcessor {
                         "masked": True,
                         "close": 0,
                         "msg": frame.data,
-                    })) {
+                    }, ctx)) {
                         return;
                     }
                     continue;
@@ -3814,8 +3821,24 @@ class WebSocketStreamProcessor {
                     return;
                 }
                 if (type == "text" || type == "binary") {
+                    # refusesMessages() only reads connection state and runs before the per-frame thread-local context
                     if (wsc.refusesMessages()) {
                         continue;
+                    }
+                    # Wrap all per-frame user-code dispatch in the handler's thread-local
+                    # save/restore so any framework context (e.g., Qorus service-context tld)
+                    # is initialized on this worker thread before any overridable per-frame
+                    # connection method runs (qore#9072).  Mirrors HttpWebSocketPollOperation
+                    # on the H1.1 path; the handler's code runs in a server frame (qore#9079),
+                    # if its class declares the methods of the frame (qore#9323).
+                    *hash<auto> tld_save;
+                    *ServerFrameMarker tld_marker;
+                    if (tld_frame) {
+                        tld_marker = ServerFrameMarker::enter(handler, \tld_save,
+                            server_started && ctx === stream_ctx);
+                    }
+                    on_exit if (tld_marker) {
+                        handler.restoreThreadLocalData(tld_marker, tld_save);
                     }
                     # The C++ frame state always pushes `binary` payloads;
                     # decode text frames to string so gotMessage(string)
@@ -3916,23 +3939,6 @@ class WebSocketStreamProcessor {
                         logError("H2/H3 WebSocket incoming message validation error: %s",
                             log_get_masked_exception_summary(ex));
                         continue;
-                    }
-                    # Wrap user-code dispatch in the handler's thread-local
-                    # save/restore so any framework context (e.g., Qorus
-                    # service-context tld) is initialized on this worker
-                    # thread before gotMessage() runs.  Mirrors HttpServer.qm
-                    # which wraps handler.handleRequest() the same way on the
-                    # H1.1 path.
-                    # the handler's code runs in a server frame (qore#9079), if its class declares the methods of the
-                    # frame (qore#9323)
-                    *hash<auto> tld_save;
-                    *ServerFrameMarker tld_marker;
-                    if (tld_frame) {
-                        tld_marker = ServerFrameMarker::enter(handler, \tld_save,
-                            server_started && ctx === stream_ctx);
-                    }
-                    on_exit if (tld_marker) {
-                        handler.restoreThreadLocalData(tld_marker, tld_save);
                     }
                     # the per-message hook runs first; if it throws, the message is not delivered, and the stream
                     # stays open, unless the thread is to end
@@ -4044,9 +4050,21 @@ class WebSocketStreamProcessor {
         return !handler || WebSocketConnection::isDeleted(wsc);
     }
 
-    #! Calls wsc.gotRawMessage() for a control frame (ping, pong, or close), ignoring its return value and logging any
-    #! exception; returns False if the connection or its handler was deleted
-    private bool callGotRawMessageControl(hash<WsMsgInfo> raw) {
+    #! Calls wsc.gotRawMessage() for a control frame (ping, pong, or close) inside the handler's per-frame thread-local
+    #! context, ignoring its return value and logging any exception; returns False if the connection or its handler
+    #! was deleted (qore#9072)
+    /** A frame method (see @ref processFrames()): only the code of this class calls it
+    */
+    private:internal bool callGotRawMessageControl(hash<WsMsgInfo> raw, AsyncSocketIo::AbstractStreamContext ctx) {
+        *hash<auto> tld_save;
+        *ServerFrameMarker tld_marker;
+        if (tld_frame) {
+            tld_marker = ServerFrameMarker::enter(handler, \tld_save,
+                server_started && ctx === stream_ctx);
+        }
+        on_exit if (tld_marker) {
+            handler.restoreThreadLocalData(tld_marker, tld_save);
+        }
         try {
             wsc.gotRawMessage(raw);
         } catch (hash<ExceptionInfo> ex) {
@@ -4320,7 +4338,7 @@ class WebSocketStreamProcessor {
         only reads a long message slowly is not taken for gone.  Neither end waits for a send in progress.
 
         @param generation the timer's number; a timer that was replaced does nothing
-        @param entered set to @ref True: an error from here on is not that of a processor deleted before the call
+        @param entered set to @ref True "True": an error from here on is not that of a processor deleted before the call
     */
     private handleHeartbeatTimer(int generation, reference<bool> entered) {
         entered = True;
@@ -5155,6 +5173,12 @@ public class WebSocketHandler inherits HttpServer::AbstractHttpSocketHandler, Lo
 
         @param conn the connection the message arrived on
         @param msg the decoded message (a string for text frames, binary for binary frames)
+
+        @note Runs inside the handler's per-frame thread-local context (\c saveThreadLocalData() /
+        \c restoreThreadLocalData()), together with @ref WebSocketConnection::validateRsvBits(),
+        @ref WebSocketConnection::gotRawMessage() (for data and control frames),
+        @ref WebSocketConnection::applyIncomingExtensions(), @ref WebSocketConnection::validateIncomingMessage(),
+        and @ref WebSocketConnection::gotMessage() (since %WebSocketHandler 2.28).
 
         @since WebSocketHandler 2.8
     */
@@ -7331,7 +7355,7 @@ handler.stopOne(cid, WSCC_PolicyViolation, "access rights changed");
     /** The wait is measured on the monotonic clock, so that a step of the system clock does not shorten it or
         lengthen it by the size of the step.  The deadline is converted to a time of the monotonic clock once, when the
         method is entered, and that time bounds the wait for all the connections together.  A deadline that
-        @ref startClosingConnections() returned (the case of @ref HttpServer::stop()) is taken relative to the time
+        @ref startClosingConnections() returned (the case of @ref HttpServer::HttpServer::stop() "HttpServer::stop()") is taken relative to the time
         of the monotonic clock at which it was returned, so that a step between the two does not change it; any other
         deadline is a time of the system clock and is converted with the system clock as it is on entry.  A caller
         that can measure its deadline on the monotonic clock uses @ref waitForConnectionsClosedMonotonic() or

@@ -12,6 +12,7 @@
 %requires Util
 %requires FsUtil
 %requires SqlUtil
+%requires PgsqlSqlUtilBase
 %requires PgsqlSqlUtil
 %requires Sqlite3SqlUtil
 %requires Mapper
@@ -55,6 +56,9 @@ public class TableMapperBatchColumnsTest inherits QUnit::Test {
             addTestCase(db + ": mandatory columns", \mandatoryTest(), (db,));
         }
         addTestCase("pgsql: an error in the rows that are written first", \errorTest());
+        addTestCase("pgsql: array-columns-only blocks and single rows", \arrayOnlyNullBlockTest());
+        addTestCase("pgsql: constant and runtime array columns in blocks", \constantArrayBlockTest());
+        addTestCase("pgsql: isRowByRowInsert cached per block kind", \rowByRowCachedPerKindTest());
         set_return_value(main());
     }
 
@@ -357,5 +361,178 @@ public class TableMapperBatchColumnsTest inherits QUnit::Test {
         }
         mapper.discard();
         ds.rollback();
+    }
+
+    arrayOnlyNullBlockTest() {
+        *Datasource ds = connections.pgsql;
+        if (!ds) {
+            testSkip("no connection to pgsql");
+        }
+        string tname = "tm_arr_only_null_block";
+        ds.exec(sprintf("drop table if exists %s", tname));
+        ds.exec(sprintf("create table %s (tags integer[])", tname));
+        on_exit {
+            ds.rollback();
+        }
+        Table t(ds, tname);
+
+        # A block of only NULLs on an array-columns-only table writes 2 NULL rows, not 1 row {NULL, NULL}
+        {
+            InboundTableMapper mapper(t, {"tags": "tags"}, {"insert_block": 2});
+            on_success mapper.flush();
+            on_error mapper.discard();
+            mapper.queueData(({"tags": NULL}, {"tags": NULL}));
+        }
+        assertEq(({"tags": NULL}, {"tags": NULL}), ds.selectRows(sprintf("select tags from %s", tname)));
+
+        # Multi-block (insert_block=2): all-NULL block 1 followed by array block 2
+        ds.exec(sprintf("delete from %s", tname));
+        {
+            InboundTableMapper mapper(t, {"tags": "tags"}, {"insert_block": 2});
+            on_success mapper.flush();
+            on_error mapper.discard();
+            mapper.queueData(({"tags": NULL}, {"tags": NULL}, {"tags": (1, 2)}, {"tags": (3,)}));
+        }
+        assertEq(({"tags": NULL}, {"tags": NULL}, {"tags": (1, 2)}, {"tags": (3,)}),
+            ds.selectRows(sprintf("select tags from %s", tname)));
+
+        # Ordinary single-row mapping (insertRow) preserves single-row NULL arrays unchanged
+        ds.exec(sprintf("delete from %s", tname));
+        {
+            InboundTableMapper mapper(t, {"tags": "tags"});
+            mapper.insertRow({"tags": (1, NULL)});
+            mapper.insertRow({"tags": (NULL, NULL)});
+        }
+        assertEq(({"tags": (1, NULL)}, {"tags": (NULL, NULL)}),
+            ds.selectRows(sprintf("select tags from %s", tname)));
+    }
+
+    constantArrayBlockTest() {
+        *Datasource ds = connections.pgsql;
+        if (!ds) {
+            testSkip("no connection to pgsql");
+        }
+        string tname = "tm_const_arr_block";
+        ds.exec(sprintf("drop table if exists %s", tname));
+        ds.exec(sprintf("create table %s (id integer, tags integer[])", tname));
+        on_exit {
+            ds.rollback();
+        }
+        Table t(ds, tname);
+
+        # 1a: all-constant mapper with array constant, 1 queued row
+        {
+            InboundTableMapper mapper(t, {"id": {"constant": 1}, "tags": {"constant": (1, 2)}}, {"insert_block": 2});
+            on_error mapper.discard();
+            mapper.queueData({"x": 1});
+            *hash<auto> out = mapper.flush();
+            assertEq(1, out.id);
+            assertEq(((1, 2),), out.tags);
+        }
+        assertEq(({"id": 1, "tags": (1, 2)},), ds.selectRows(sprintf("select id, tags from %s order by id", tname)));
+
+        # 1b: all-constant mapper with array constant, 3 queued rows (2 + 1 blocks)
+        ds.exec(sprintf("delete from %s", tname));
+        {
+            InboundTableMapper mapper(t, {"id": {"constant": 1}, "tags": {"constant": (1, 2)}}, {"insert_block": 2});
+            on_success mapper.flush();
+            on_error mapper.discard();
+            mapper.queueData(({"x": 1}, {"x": 2}, {"x": 3}));
+        }
+        assertEq(({"id": 1, "tags": (1, 2)}, {"id": 1, "tags": (1, 2)}, {"id": 1, "tags": (1, 2)}),
+            ds.selectRows(sprintf("select id, tags from %s order by id", tname)));
+
+        # 2a: mapped id + constant array, 1 queued row
+        ds.exec(sprintf("delete from %s", tname));
+        {
+            InboundTableMapper mapper(t, {"id": "id", "tags": {"constant": (1, 2)}}, {"insert_block": 2});
+            on_success mapper.flush();
+            on_error mapper.discard();
+            mapper.queueData({"id": 1});
+        }
+        assertEq(({"id": 1, "tags": (1, 2)},), ds.selectRows(sprintf("select id, tags from %s order by id", tname)));
+
+        # 2b: mapped id + constant array, 3 queued rows
+        ds.exec(sprintf("delete from %s", tname));
+        {
+            InboundTableMapper mapper(t, {"id": "id", "tags": {"constant": (1, 2)}}, {"insert_block": 2});
+            on_success mapper.flush();
+            on_error mapper.discard();
+            mapper.queueData(({"id": 1}, {"id": 2}, {"id": 3}));
+        }
+        assertEq(({"id": 1, "tags": (1, 2)}, {"id": 2, "tags": (1, 2)}, {"id": 3, "tags": (1, 2)}),
+            ds.selectRows(sprintf("select id, tags from %s order by id", tname)));
+
+        # 2c: mapped id + constant array via queueData() with a hash of lists
+        ds.exec(sprintf("delete from %s", tname));
+        {
+            InboundTableMapper mapper(t, {"id": "id", "tags": {"constant": (1, 2)}}, {"insert_block": 2});
+            on_success mapper.flush();
+            on_error mapper.discard();
+            mapper.queueData({"id": (1, 2, 3)});
+        }
+        assertEq(({"id": 1, "tags": (1, 2)}, {"id": 2, "tags": (1, 2)}, {"id": 3, "tags": (1, 2)}),
+            ds.selectRows(sprintf("select id, tags from %s order by id", tname)));
+
+        # 3: mapped id + runtime array (single rows and hash of lists)
+        ds.exec(sprintf("delete from %s", tname));
+        {
+            InboundTableMapper mapper(t, {"id": "id", "tags": {"runtime": "t"}}, {
+                "insert_block": 2,
+                "runtime": {"t": (1, 2)},
+            });
+            on_success mapper.flush();
+            on_error mapper.discard();
+            mapper.queueData(({"id": 1}, {"id": 2}, {"id": 3}));
+        }
+        assertEq(({"id": 1, "tags": (1, 2)}, {"id": 2, "tags": (1, 2)}, {"id": 3, "tags": (1, 2)}),
+            ds.selectRows(sprintf("select id, tags from %s order by id", tname)));
+
+        ds.exec(sprintf("delete from %s", tname));
+        {
+            InboundTableMapper mapper(t, {"id": "id", "tags": {"runtime": "t"}}, {
+                "insert_block": 2,
+                "runtime": {"t": (1, 2)},
+            });
+            on_success mapper.flush();
+            on_error mapper.discard();
+            mapper.queueData({"id": (1, 2, 3)});
+        }
+        assertEq(({"id": 1, "tags": (1, 2)}, {"id": 2, "tags": (1, 2)}, {"id": 3, "tags": (1, 2)}),
+            ds.selectRows(sprintf("select id, tags from %s order by id", tname)));
+    }
+
+    rowByRowCachedPerKindTest() {
+        *Datasource ds = connections.pgsql;
+        if (!ds) {
+            testSkip("no connection to pgsql");
+        }
+        CountingPgsqlTable ct(ds, "batch_columns");
+        ct.del();
+        on_exit {
+            ds.rollback();
+        }
+        InboundTableMapper mapper(ct, {"id": "id", "n": "n"}, {"insert_block": 2});
+        on_error mapper.discard();
+        # 6 rows -> 3 blocks of 2 rows of the same kind: isRowByRowInsert() must be called only once
+        mapper.queueData(({"id": 1, "n": 10}, {"id": 2, "n": 20}, {"id": 3, "n": 30},
+            {"id": 4, "n": 40}, {"id": 5, "n": 50}, {"id": 6, "n": 60}));
+        mapper.flush();
+        assertEq(1, ct.rbr_calls);
+        assertEq(6, ct.rowCount());
+    }
+}
+
+class CountingPgsqlTable inherits PgsqlSqlUtilBase::PgsqlTable {
+    public {
+        int rbr_calls = 0;
+    }
+
+    constructor(AbstractDatasource ds, string name) : PgsqlTable(ds, name) {
+    }
+
+    bool isRowByRowInsert(hash<auto> row, bool bulk = False) {
+        ++rbr_calls;
+        return PgsqlTable::isRowByRowInsert(row, bulk);
     }
 }

@@ -36,14 +36,16 @@
 
 %requires(reexport) Mime >= 1.3
 %requires(reexport) RestClient >= 2.51
-%requires(reexport) RestClientIo >= 1.34
+%requires(reexport) RestClientIo >= 1.44
 %requires(reexport) ConnectionProvider >= 3.1
 %requires AwsEventStream >= 1.1
 %requires Logger >= 1.8
 %requires Util >= 3.13
+%requires HttpClientIo >= 1.54
+%requires HttpUtil >= 1.3
 
 module AwsRestClient {
-    version = "1.19";
+    version = "1.21";
     desc = "user module for calling AWS REST services";
     author = "David Nichols <david@qore.org>";
     url = "http://qore.org";
@@ -158,6 +160,15 @@ printf("%Y\n", ans.body);
     credentials' session token are never moved to another server or to plain HTTP.
 
     @section Awsrestclientrelnotes Release Notes
+
+    @subsection awsrestclientv1_21 AwsRestClient v1.21
+    - the call option \c attempt_callback is given on for each request, so each physical attempt is reported
+      (<a href="https://github.com/qoretechnologies/qore/issues/9838">issue 9838</a>)
+
+    @subsection awsrestclientv1_20 AwsRestClient v1.20
+    - the STS \c AssumeRole request uses the proxy of the client (its \c proxy option or a shared connection manager);
+      the requests to the ECS and IMDS credential endpoints are always made directly
+    - @ref AwsRestClient::AwsRestClient "AwsRestClient" refuses a URL with a user name or a password before it connects
 
     @subsection awsrestclientv1_19 AwsRestClient v1.19
     - the prepared path of an asynchronous request is signed as the path of a synchronous request
@@ -670,6 +681,33 @@ public class AwsRestClientBase {
         return str;
     }
 
+    #! Refuses a URL with a user name or a password: AWS does not support basic authentication
+    /** For the arguments of the base class constructor, which connects
+
+        @param opts the constructor options
+
+        @return the options
+
+        @throw AWSRESTCLIENT-ERROR the URL has a user name or a password
+    */
+    private static hash<auto> checkUrlLogin(hash<auto> opts) {
+        # the base class constructor raises the error for a URL that is missing or not valid
+        if (opts.url.typeCode() != NT_STRING) {
+            return opts;
+        }
+        hash<UrlInfo> url_info;
+        try {
+            url_info = parse_url(opts.url);
+        } catch (hash<ExceptionInfo> ex) {
+            return opts;
+        }
+        if (url_info{"username", "password"}) {
+            throw "AWSRESTCLIENT-ERROR", sprintf("AWS URL must not contain a username or password; URL: %y",
+                mask_diagnostic_url(opts.url));
+        }
+        return opts;
+    }
+
     #! Fills in AWS credential/region keys from environment variables where unset
     /** Reads \c AWS_ACCESS_KEY_ID, \c AWS_SECRET_ACCESS_KEY,
         \c AWS_SESSION_TOKEN, \c AWS_REGION, and \c AWS_DEFAULT_REGION
@@ -740,6 +778,10 @@ public class AwsRestClientBase {
           against a fake endpoint)
         - \c aws_duration_seconds (optional): session lifetime, 900–43200
           (default per AWS — 3600)
+        - \c proxy (optional): the HTTP proxy URL for the request; one on another host is refused if the endpoint is an
+          address on this host without TLS.  An endpoint on another host without TLS is accepted, also through a
+          proxy; an address of this host in another form than \c localhost, \c 127.x.x.x or \c ::1 (ex: \c 0.0.0.0,
+          \c 127.1 or \c "localhost.") counts as another host
 
         @return hash with keys:
         - \c aws_keyid, \c aws_secret, \c aws_token: the temporary credentials
@@ -747,6 +789,7 @@ public class AwsRestClientBase {
 
         @throw AWSRESTCLIENT-STS-ERROR the AssumeRole call failed or the
         response could not be parsed, or the STS endpoint answered with a redirect, which is not followed
+        @throw HTTPCLIENT-OPTION-ERROR the \c proxy option is not a string
     */
     static hash<auto> assumeRole(hash<auto> opts) {
         foreach string field in (("aws_keyid", "aws_secret", "aws_role_arn")) {
@@ -755,6 +798,8 @@ public class AwsRestClientBase {
                     sprintf("assumeRole requires %y in opts", field);
             }
         }
+        # an option that the client itself refuses is refused with the client's error
+        *string proxy = HttpClientIo::HttpClientConnectionManager::getProxyOption(opts);
         # the region builds the host that the signed request goes to
         string region = AwsRestClientBase::checkRegionName(opts.aws_sts_region, NOTHING, "aws_sts_region")
             ?? "us-east-1";
@@ -801,8 +846,18 @@ public class AwsRestClientBase {
         # the client's own server, are never taken (qore#8723, qore#8724)
         sts_opts += RestClient::rest_credential_tls_options(opts);
         sts_opts = RestClient::rest_service_tls_options(sts_opts);
+        # the exchange takes the way to the network that the caller's own requests take
+        sts_opts += opts{("proxy",)};
         hash<auto> resp;
         try {
+            # the request can have a session token, and its answer has the credentials
+            hash<UrlInfo> info = parse_url(url);
+            if (HttpClientIo::HttpClientConnectionManager::getRequestScheme(info).lwr() != "https"
+                && HttpUtil::HttpRedirectFollower::isThisHost(info)
+                && HttpUtil::HttpRedirectFollower::isRemoteProxy(proxy)) {
+                throw "AWSRESTCLIENT-STS-ERROR", "the connection to this endpoint on this host is not encrypted, and "
+                    "the proxy is on another host";
+            }
             AwsRestClientIo sts(sts_opts);
             on_exit sts.close();
             resp = sts.restPost("/", form);
@@ -1400,7 +1455,7 @@ AwsRestClient rest({
             body as well. Example:
             @code{.py}
 # add new HTTP methods for WebDAV. Both of them require body posting to the server
-{"additional_methods": {"PROPFIND": True, "MKCOL": True}};
+hash<auto> options = {"additional_methods": {"PROPFIND": True, "MKCOL": True}};
             @endcode
         - \c aws_keyid: (required) the AWS key ID
         - \c aws_region: the AWS region to use (ex: \c "us-east-1"); if it cannot be derived from the URL then it
@@ -1464,14 +1519,9 @@ AwsRestClient rest({
         paths, so their existing behavior is unchanged.
     */
     constructor(hash<auto> opts, *softbool do_not_connect)
-            : RestClient(RestClient::rest_service_tls_options({"data": "json"} + opts
+            : RestClient(RestClient::rest_service_tls_options({"data": "json"} + AwsRestClientBase::checkUrlLogin(opts)
                 + (opts.aws_s3 ? {"pre_encoded_urls": True} : {})), do_not_connect) {
-        # AWS does not support basic authentication
         hash<UrlInfo> url_info = parse_url(opts.url);
-        if (url_info{"username", "password"}) {
-            throw "AWSRESTCLIENT-ERROR", sprintf("AWS URL must not contain a username or password; URL: %y",
-                mask_diagnostic_url(opts.url));
-        }
 
         # set the region automatically from the URL if not provided in an option
         *list<string> url_components = (url_info.host =~ x/([^\.]+)/g);
@@ -1997,8 +2047,9 @@ public class AwsRestClientIo inherits RestClientIo::RestClientIo, AwsRestClientB
         # IMDSv2 in that order (no-op when aws_imds_disabled is True)
         opts = AwsRestClientBase::applyInstanceCredentials(opts);
         # if aws_role_arn is set, perform a one-shot STS AssumeRole and
-        # overlay the temporary credentials onto opts
-        opts = AwsRestClientBase::applyAssumeRole(opts);
+        # overlay the temporary credentials onto opts; the exchange goes through the proxy of the connection manager,
+        # also of a shared one, as the requests of this client do
+        opts = AwsRestClientBase::applyAssumeRole(opts - "proxy" + getCredentialProxyOptions());
 
         # check required options
         foreach string key in (AwsRestClientBase::RequiredOptions) {
@@ -2466,6 +2517,9 @@ hash<RestClient::RestResponseInfo> response = future.get();
         }
         if (exists call_opts.redirect_passthru) {
             req_opts.redirect_passthru = call_opts.redirect_passthru.toBool();
+        }
+        if (exists call_opts.attempt_callback) {
+            req_opts.attempt_callback = call_opts.attempt_callback;
         }
         hash<auto> raw;
         if (exists timeout_ms) {

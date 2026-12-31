@@ -259,12 +259,50 @@ private:
 // forward declaration
 class qore_program_private_base;
 
+//! Finds out while a body is parse-initialized if its code does not all have the same parse options
+/** AbstractStatement::parseInit(), which every statement of a body passes, compares the options of the statement with
+    the ones that the body runs with.  The body of a closure is one of its own: the scopes nest, and a statement is
+    compared with the innermost body.
+*/
+class ParseBodyOptionsHelper {
+public:
+    //! @param ref the body's block, or the first statement of top-level code (nullptr if it has none)
+    //! @param vary set to true if a statement has other options than \a ref
+    DLLLOCAL ParseBodyOptionsHelper(const AbstractStatement* ref, bool& vary) : ref(ref), vary(vary), prev(current) {
+        current = this;
+    }
+
+    DLLLOCAL ~ParseBodyOptionsHelper() {
+        current = prev;
+    }
+
+    ParseBodyOptionsHelper(const ParseBodyOptionsHelper&) = delete;
+    ParseBodyOptionsHelper& operator=(const ParseBodyOptionsHelper&) = delete;
+
+    //! compares the options of a statement with the ones of the body being parse-initialized in this thread, if any
+    DLLLOCAL static void check(const AbstractStatement& stmt);
+
+private:
+    const AbstractStatement* ref;
+    bool& vary;
+    ParseBodyOptionsHelper* prev;
+
+    DLLLOCAL static thread_local constinit ParseBodyOptionsHelper* current;
+};
+
 class StatementBlock : public AbstractStatement {
 public:
     typedef safe_dslist<AbstractStatement*> statement_list_t;
 
     //! Parse-only eligibility of the complete body (including its signature defaults).
     QoreNativeParseInfo native_parse_info;
+
+    //! True if the block is the body of a function, method or closure, or top-level code, whose statements do not all
+    //! have the same parse options, as a parse directive between two of them changed the options
+    /** Recorded by the parse initialization of the body (ParseBodyOptionsHelper), and with the body in an AOT image;
+        see UserVariantBase::getUniformParseOptions()
+    */
+    bool parse_options_vary = false;
 
     //! Metadata-only block with an explicit program-owned location.
     DLLLOCAL StatementBlock(qore_program_private_base* p, const QoreProgramLocation* loc);

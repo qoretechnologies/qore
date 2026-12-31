@@ -75,7 +75,7 @@ module HuggingFaceRestClient {
 %requires HuggingFaceRestClient
 %requires ConnectionProvider
 
-HuggingFaceRestClient rest = get_connection("my-huggingface-connection");
+HuggingFaceRestClient rest = cast<HuggingFaceRestClient>(get_connection("my-huggingface-connection").get());
 hash<auto> ans = rest.get("/models");
 printf("%Y\n", ans.body);
     @endcode

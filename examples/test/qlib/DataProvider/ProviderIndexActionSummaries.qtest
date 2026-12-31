@@ -642,16 +642,19 @@ public class ProviderIndexActionSummariesTest inherits QUnit::Test {
             Counter c();
             Mutex m();
             list<string> errors = ();
+            list<int> ran = ();
             code record = sub (string err) {
                 AutoLock al(m);
                 push errors, err;
             };
             for (int i = 0; i < 8; ++i) {
+                # a closure sees the last value of a loop variable (qore#6636)
+                int own_i = i;
                 c.inc();
                 background sub () {
                     on_exit c.dec();
                     try {
-                        switch (i % 4) {
+                        switch (own_i % 4) {
                             case 0:
                                 if (expected_summaries != ProviderIndexUtil::getAllActionSummaries()) {
                                     record("summaries differ");
@@ -680,6 +683,8 @@ public class ProviderIndexActionSummariesTest inherits QUnit::Test {
                                 }
                                 break;
                         }
+                        AutoLock al(m);
+                        push ran, own_i;
                     } catch (hash<ExceptionInfo> ex) {
                         record(get_exception_string(ex));
                     }
@@ -687,6 +692,7 @@ public class ProviderIndexActionSummariesTest inherits QUnit::Test {
             }
             c.waitForZero();
             assertEq((), errors, "round " + round);
+            assertEq((0, 1, 2, 3, 4, 5, 6, 7), sort(ran), "round " + round + ": every thread ran");
             assertEq(expected_data, msgpack_pack(ProviderIndexUtil::tryGetActionMetadataForApp(App),
                 MSGPACK_QORE_MODE));
         }

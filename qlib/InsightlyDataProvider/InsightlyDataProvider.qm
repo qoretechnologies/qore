@@ -27,15 +27,15 @@
 # assume local scope for variables, do not use "$" signs
 %modern
 
-%requires(reexport) DataProvider >= 3.70
+%requires(reexport) DataProvider >= 3.76
 %requires(reexport) InsightlyRestClient
-%requires RestClientIo >= 1.42
+%requires RestClientIo >= 1.43
 %requires Logger >= 1.12
 
 module InsightlyDataProvider {
     # the module registers process-wide functionality (data provider factories, types, apps or callbacks)
     domains = "PROCESS_CONTROL";
-    version = "1.5";
+    version = "1.7";
     desc = "User module providing a data provider API for Insightly CRM";
     author = "Qore Technologies <info@qoretechnologies.com>";
     url = "https://qore.org";
@@ -121,7 +121,7 @@ module InsightlyDataProvider {
             "action_code": DPAT_API,
             "data_provider_info": InsightlyDeleteContactDataProvider::ProviderInfo,
             "get_output_type": AbstractDataProviderType sub () {
-                return AbstractDataProviderType::get(AutoHashType);
+                return AbstractDataProviderTypeMap."nothing";
             },
             "options": DataProviderActionCatalog::getActionOptionFromFields(
                 InsightlyDeleteContactRequestDataType::Fields),
@@ -215,7 +215,7 @@ module InsightlyDataProvider {
             "action_code": DPAT_API,
             "data_provider_info": InsightlyDeleteOrganisationDataProvider::ProviderInfo,
             "get_output_type": AbstractDataProviderType sub () {
-                return AbstractDataProviderType::get(AutoHashType);
+                return AbstractDataProviderTypeMap."nothing";
             },
             "options": DataProviderActionCatalog::getActionOptionFromFields(
                 InsightlyDeleteOrganisationRequestDataType::Fields),
@@ -307,7 +307,7 @@ module InsightlyDataProvider {
             "action_code": DPAT_API,
             "data_provider_info": InsightlyDeleteLeadDataProvider::ProviderInfo,
             "get_output_type": AbstractDataProviderType sub () {
-                return AbstractDataProviderType::get(AutoHashType);
+                return AbstractDataProviderTypeMap."nothing";
             },
             "options": DataProviderActionCatalog::getActionOptionFromFields(
                 InsightlyDeleteLeadRequestDataType::Fields),
@@ -399,7 +399,7 @@ module InsightlyDataProvider {
             "action_code": DPAT_API,
             "data_provider_info": InsightlyDeleteOpportunityDataProvider::ProviderInfo,
             "get_output_type": AbstractDataProviderType sub () {
-                return AbstractDataProviderType::get(AutoHashType);
+                return AbstractDataProviderTypeMap."nothing";
             },
             "options": DataProviderActionCatalog::getActionOptionFromFields(
                 InsightlyDeleteOpportunityRequestDataType::Fields),
@@ -491,7 +491,7 @@ module InsightlyDataProvider {
             "action_code": DPAT_API,
             "data_provider_info": InsightlyDeleteProjectDataProvider::ProviderInfo,
             "get_output_type": AbstractDataProviderType sub () {
-                return AbstractDataProviderType::get(AutoHashType);
+                return AbstractDataProviderTypeMap."nothing";
             },
             "options": DataProviderActionCatalog::getActionOptionFromFields(
                 InsightlyDeleteProjectRequestDataType::Fields),
@@ -583,7 +583,7 @@ module InsightlyDataProvider {
             "action_code": DPAT_API,
             "data_provider_info": InsightlyDeleteTaskDataProvider::ProviderInfo,
             "get_output_type": AbstractDataProviderType sub () {
-                return AbstractDataProviderType::get(AutoHashType);
+                return AbstractDataProviderTypeMap."nothing";
             },
             "options": DataProviderActionCatalog::getActionOptionFromFields(
                 InsightlyDeleteTaskRequestDataType::Fields),
@@ -700,7 +700,7 @@ module InsightlyDataProvider {
             "action_code": DPAT_API,
             "data_provider_info": InsightlyDeleteNoteDataProvider::ProviderInfo,
             "get_output_type": AbstractDataProviderType sub () {
-                return AbstractDataProviderType::get(AutoHashType);
+                return AbstractDataProviderTypeMap."nothing";
             },
             "options": DataProviderActionCatalog::getActionOptionFromFields(
                 InsightlyDeleteNoteRequestDataType::Fields),
@@ -792,7 +792,7 @@ module InsightlyDataProvider {
             "action_code": DPAT_API,
             "data_provider_info": InsightlyDeleteCalendarEventDataProvider::ProviderInfo,
             "get_output_type": AbstractDataProviderType sub () {
-                return AbstractDataProviderType::get(AutoHashType);
+                return AbstractDataProviderTypeMap."nothing";
             },
             "options": DataProviderActionCatalog::getActionOptionFromFields(
                 InsightlyDeleteCalendarEventRequestDataType::Fields),
@@ -884,7 +884,7 @@ module InsightlyDataProvider {
             "action_code": DPAT_API,
             "data_provider_info": InsightlyDeleteProductDataProvider::ProviderInfo,
             "get_output_type": AbstractDataProviderType sub () {
-                return AbstractDataProviderType::get(AutoHashType);
+                return AbstractDataProviderTypeMap."nothing";
             },
             "options": DataProviderActionCatalog::getActionOptionFromFields(
                 InsightlyDeleteProductRequestDataType::Fields),
@@ -943,7 +943,7 @@ module InsightlyDataProvider {
             "action_code": DPAT_API,
             "data_provider_info": InsightlyDeleteEmailDataProvider::ProviderInfo,
             "get_output_type": AbstractDataProviderType sub () {
-                return AbstractDataProviderType::get(AutoHashType);
+                return AbstractDataProviderTypeMap."nothing";
             },
             "options": DataProviderActionCatalog::getActionOptionFromFields(
                 InsightlyDeleteEmailRequestDataType::Fields),
@@ -1081,6 +1081,15 @@ module InsightlyDataProvider {
     All the public symbols in the module are defined in the InsightlyDataProvider namespace.
 
     @section insightlydataproviderrelnotes Release Notes
+
+    @subsection insightlydataproviderv1_7 InsightlyDataProvider v1.7
+    - fixed the registered action output types of the \c delete-* actions to \c nothing to match their data providers
+
+    @subsection insightlydataproviderv1_6 InsightlyDataProvider v1.6
+    - a running event source takes over a changed connection with
+      @ref DataProvider::AbstractDataProvider::updateConnectionObjects() "updateConnectionObjects()" and keeps its
+      position, and a renewed token with @ref DataProvider::AbstractDataProvider::updateConnectionToken()
+      "updateConnectionToken()"
 
     @subsection insightlydataproviderv1_4 InsightlyDataProvider v1.4
     - the description of the search option \c updated_after_utc, which is now called "Updated after", says that a time

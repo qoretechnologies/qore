@@ -405,9 +405,9 @@ public class DpqlParser {
 
         @return the names of the expressions by lower-case symbol
 
-        @since DataProvider 3.4
+        @since %DataProvider 3.4; public since %DataProvider 3.76
     */
-    private static hash<string, string> getSymbolToNameMap(
+    static hash<string, string> getSymbolToNameMap(
             *hash<string, hash<DataProviderExpressionInfo>> expressions) {
         hash<string, string> rv();
         foreach string ename in (keys expressions) {
@@ -423,6 +423,42 @@ public class DpqlParser {
             rv{sym.lwr()} = ename;
         }
         return rv;
+    }
+
+    #! Returns True if \a candidate can be written as a DPQL function call name that parses back to \a ename
+    /** Uses @ref DpqlTokenizer and the parser's own identifier and resolution rules so the serializer and parser
+        share one definition of a valid call name.
+
+        @param candidate the candidate identifier (an expression's symbol or internal name)
+        @param ename the internal expression name that the call must resolve back to
+        @param symbol_to_name the lowercase-symbol-to-name map from @ref getSymbolToNameMap()
+
+        @return \c True if <tt>candidate(...)</tt> tokenizes as a single identifier and parses as a function call
+        whose expression name is \a ename
+
+        @since %DataProvider 3.76
+    */
+    static bool isCallNameFor(string candidate, string ename, *hash<string, string> symbol_to_name) {
+        if (!candidate.val()) {
+            return False;
+        }
+        DpqlTokenizer tok(candidate);
+        hash<DpqlTokenInfo> first = tok.next();
+        if (first.type != DPQL_TOK_IDENTIFIER || first.value != candidate || tok.next().type != DPQL_TOK_EOF) {
+            return False;
+        }
+        string lwr = candidate.lwr();
+        if (lwr == DP_OP_EXISTS) {
+            return False;
+        }
+        string resolved = symbol_to_name{lwr} ?? candidate;
+        if (resolved != ename) {
+            return False;
+        }
+        if (DpqlPrefixOperatorSpecs{resolved}.val() || exists DpqlWildcardAccessors{resolved}) {
+            return False;
+        }
+        return True;
     }
 
     #! Returns the operators that are words
@@ -949,14 +985,24 @@ scoped = map DpqlParser::isItemScopedArg(exp, $#), exp.args;
             }
             if (arg.typeCode() == NT_HASH) {
                 if (arg.hasKey("field")) {
-                    # Field reference - validate field exists
+                    # Field reference - check top-level field, then nested segments while each level is closed
                     string field_name = arg.field;
-                    # the first key of the path is a field of the record
-                    string base_field = AbstractDataProvider::getFieldPath(field_name)[0];
-                    if (!fields.hasKey(base_field)) {
+                    list<string> path = AbstractDataProvider::getFieldPath(field_name);
+                    *string err;
+                    if (!fields.hasKey(path[0])) {
+                        err = path.size() == 1
+                            ? sprintf("Unknown field '%s'", field_name)
+                            : sprintf("Unknown field '%s' in '%s' (at top level)", path[0], field_name);
+                    } else {
+                        hash<DataProviderFieldReference> ref = arg instanceof hash<DataProviderFieldReference>
+                            ? cast<hash<DataProviderFieldReference>>(arg)
+                            : <DataProviderFieldReference>{"field": field_name, "field_path": path};
+                        err = AbstractDataProvider::getFieldReferencePathProblem(ref, fields);
+                    }
+                    if (err) {
                         diags += <DpqlDiagnostic>{
                             "severity": "error",
-                            "message": sprintf("Unknown field '%s'", field_name),
+                            "message": err,
                             "code": "DPQL-E010",
                             "line": 1,
                             "column": 1,
@@ -2142,7 +2188,7 @@ scoped = map DpqlParser::isItemScopedArg(exp, $#), exp.args;
     }
 
     #! Unescapes DPQL delimiter-escaped forward slashes (`\/` -> `/`) in a scanned regex pattern
-    /** All other backslash escape sequences (such as `\\`, `\d`, `\.`) are kept intact so the AST stores the
+    /** All other backslash escape sequences (such as `\\`, <tt>\\d</tt>, `\.`) are kept intact so the AST stores the
         plain regex pattern expected by PCRE and SQL backends and round-trips through @ref DpqlSerializer.
     */
     private string unescapeRegexPattern(string content) {
@@ -3979,7 +4025,8 @@ scoped = map DpqlParser::isItemScopedArg(exp, $#), exp.args;
         @throw DATA-PROVIDER-EXPRESSION-ERROR the expression has too many levels (@ref DpqlMaxExpressionLevels)
 
         @since DataProvider 3.4
-        @since %DataProvider 3.9 the type is given by the expression type rules (@ref ExpressionTypes), so for
+        @since %DataProvider 3.9 the type is given by the expression type rules
+        (@ref DataProvider::ExpressionTypes "ExpressionTypes"), so for
         example \c 1 \c + \c 2.5 gives \c float, and \c abs(\@qty) gives the type of the field \c qty
     */
     *AbstractDataProviderType inferExpressionReturnType(hash<DataProviderExpression> exp) {

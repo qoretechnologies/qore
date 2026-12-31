@@ -34,7 +34,9 @@ public namespace ConnectDataProvider {
     - @ref EVENT_CONNECT_DATAGRAM_ERROR — an error occurred on the datagram channel
 
     Messages supported:
-    - @ref MESSAGE_CONNECT_DATAGRAM_SEND — send a datagram message to the server
+    - @ref MESSAGE_CONNECT_DATAGRAM_SEND — send a datagram message to the server; if too many datagrams wait to be sent
+      on the connection, the message is refused with \c QUIC-DATAGRAM-BUFFER-FULL, and the sender leaves it out; with
+      \c QUIC-STREAM-CLOSED the connection has ended
 
     @par Example
     @code{.py}
@@ -133,7 +135,13 @@ public class ConnectDatagramEventDataProvider inherits AbstractDataProvider, Del
             }
             started = True;
         }
-        background datagramLoop();
+        {
+            on_error {
+                AutoLock al(mx);
+                started = False;
+            }
+            background datagramLoop();
+        }
     }
 
     #! Called to stop event generation

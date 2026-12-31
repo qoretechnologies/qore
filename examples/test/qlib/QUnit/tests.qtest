@@ -38,6 +38,7 @@ public class QUnitTest inherits QUnit::Test {
         addTestCase("Test empty test", \testEmptyTest());
         addTestCase("misc test", \testMisc());
         addTestCase("assertion name truncation", \testTruncateAssertionName());
+        addTestCase("assertion name with invalid encoding", \testInvalidAssertionName());
 
         set_return_value(main());
     }
@@ -273,6 +274,53 @@ public class QUnitTest inherits QUnit::Test {
         string mb_trunc = QUnit::Test::truncateAssertionName(multibyte);
         assertEq(10, mb_trunc.length(), "char-counted, not byte-counted");
         assertEq(strmul("é", 7) + "...", mb_trunc);
+    }
+
+    testInvalidAssertionName() {
+        # save and restore the global so changes don't leak across test cases
+        *int saved = QUnit::name_max_chars;
+        on_exit QUnit::name_max_chars = saved;
+
+        QUnit::name_max_chars = 80;
+
+        # a byte that begins a character of two bytes, and "(", which cannot be its second one
+        string bad = force_encoding(binary_to_string(<c328>), "UTF-8");
+        assertThrows("INVALID-ENCODING", int sub () { return bad.length(); });
+
+        assertEq("a <c3>(", QUnit::Test::truncateAssertionName("a " + bad));
+        assertEq("\"a <c3>(\"", QUnit::Test::getAssertionName("a " + bad));
+        # control characters and the bytes of valid characters beside the invalid one
+        assertEq("<09><c3><a9><c3>(", QUnit::Test::truncateAssertionName("\té" + bad));
+
+        # the name ends at its first line break
+        assertEq("<c3>(...", QUnit::Test::truncateAssertionName(bad + "\nsecond"));
+        assertEq("<c3>(...", QUnit::Test::truncateAssertionName(bad + "\r\nsecond"));
+        assertEq("first...", QUnit::Test::truncateAssertionName("first\n" + bad));
+
+        # the limit applies to the characters that are shown: the text of exactly the limit stays whole
+        QUnit::name_max_chars = 10;
+        assertEq("12345<c3>(", QUnit::Test::truncateAssertionName("12345" + bad));
+        assertEq("123456<...", QUnit::Test::truncateAssertionName("123456" + bad));
+        assertEq("xxxxxxx...", QUnit::Test::truncateAssertionName(strmul("x", 100) + bad));
+
+        # without a limit, the name is given as it is
+        QUnit::name_max_chars = 0;
+        assertEq(binary("a " + bad), binary(QUnit::Test::truncateAssertionName("a " + bad)));
+
+        # US-ASCII has no byte above 0x7f; a half of a surrogate pair is no character in UTF-16.  The names are shown in
+        # the same way with a limit and without one
+        string ascii = force_encoding(binary_to_string(<61e9>), "US-ASCII");
+        string utf16 = force_encoding(binary_to_string(<d8000041>), "UTF-16BE");
+        foreach int max in ((80, 0)) {
+            QUnit::name_max_chars = max;
+            assertEq("\"a<e9>\"", QUnit::Test::getAssertionName(ascii), sprintf("US-ASCII, limit %d", max));
+            assertEq("\"<d8><00><00>A\"", QUnit::Test::getAssertionName(utf16), sprintf("UTF-16BE, limit %d", max));
+        }
+
+        # a byte with the value of a line break that is a part of a character in UTF-16 (U+010A) does not end the name
+        QUnit::name_max_chars = 80;
+        assertEq("<01><0a><d8><00>",
+            QUnit::Test::truncateAssertionName(force_encoding(binary_to_string(<010ad800>), "UTF-16BE")));
     }
 
     testInjectedClass() {

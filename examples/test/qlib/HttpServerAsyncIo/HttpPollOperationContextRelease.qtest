@@ -1,0 +1,357 @@
+#!/usr/bin/env qore
+# -*- mode: qore; indent-tabs-mode: nil -*-
+
+# Copyright 2026 Qore Technologies, s.r.o.
+
+%modern
+
+%prepend-module-path "${SCRIPT_DIR}/../../../../qlib"
+
+%requires QUnit
+%requires AsyncSocketIo
+%requires HttpServerAsyncIo
+%requires ../../TestCertificates.qm
+
+%exec-class HttpPollOperationContextReleaseTest
+
+#! The release of the objects that a new completion context of an HTTP poll operation replaces
+/** The setters release the replaced controller, listener and target when all new values are set: a destructor that
+    raises an exception sees the complete new context, which stays in effect, and the caller gets the exception.
+*/
+
+const OldError = "OLD-OBJECT-ERROR";
+
+class OldTarget inherits HttpServerAsyncIo::HttpAsyncTarget {
+    private {
+        code<nothing()> released;
+    }
+
+    constructor(code<nothing()> released) {
+        self.released = released;
+    }
+
+    destructor() {
+        code<nothing()> c = released;
+        c();
+        throw OldError, "target";
+    }
+
+    hash<HttpRequestResultInfo> onHttpRequest(hash<HttpConnectionInfo> info) {
+        return <HttpRequestResultInfo>{};
+    }
+    onIdleTimeout(Socket sock, *HttpServer::HttpListenerInterface listener, hash<auto> cx) {
+    }
+    onError(Socket sock, hash<ExceptionInfo> ex, *HttpServer::HttpListenerInterface listener, *hash<auto> cx) {
+    }
+    onSseDisconnect(Socket sock, *HttpServer::HttpListenerInterface listener, hash<auto> cx) {
+    }
+    onWebSocketFrame(Socket sock, hash<WebSocketFrameInfo> frame, *HttpServer::HttpListenerInterface listener,
+            hash<auto> cx) {
+    }
+    onWebSocketClose(Socket sock, int code, string reason, *HttpServer::HttpListenerInterface listener,
+            hash<auto> cx) {
+    }
+}
+
+class NewTarget inherits HttpServerAsyncIo::HttpAsyncTarget {
+    hash<HttpRequestResultInfo> onHttpRequest(hash<HttpConnectionInfo> info) {
+        return <HttpRequestResultInfo>{};
+    }
+    onIdleTimeout(Socket sock, *HttpServer::HttpListenerInterface listener, hash<auto> cx) {
+    }
+    onError(Socket sock, hash<ExceptionInfo> ex, *HttpServer::HttpListenerInterface listener, *hash<auto> cx) {
+    }
+    onSseDisconnect(Socket sock, *HttpServer::HttpListenerInterface listener, hash<auto> cx) {
+    }
+    onWebSocketFrame(Socket sock, hash<WebSocketFrameInfo> frame, *HttpServer::HttpListenerInterface listener,
+            hash<auto> cx) {
+    }
+    onWebSocketClose(Socket sock, int code, string reason, *HttpServer::HttpListenerInterface listener,
+            hash<auto> cx) {
+    }
+}
+
+class OldController inherits HttpServerAsyncIo::HttpAsyncSocketIoController {
+    private {
+        code<nothing()> released;
+    }
+
+    constructor(AsyncSocketIo::AsyncSocketIoController aio, code<nothing()> released)
+            : HttpServerAsyncIo::HttpAsyncSocketIoController(aio, NOTHING, {}) {
+        self.released = released;
+    }
+
+    destructor() {
+        code<nothing()> c = released;
+        c();
+        throw OldError, "controller";
+    }
+}
+
+class OldListener inherits Socket {
+    private {
+        code<nothing()> released;
+    }
+
+    constructor(code<nothing()> released) {
+        self.released = released;
+    }
+
+    destructor() {
+        code<nothing()> c = released;
+        c();
+        throw OldError, "listener";
+    }
+}
+
+#! the operations give the values that setCompletionContext() has set
+class AcceptOperation inherits HttpServerAsyncIo::HttpAcceptPollOperation {
+    constructor(Socket sock) : HttpServerAsyncIo::HttpAcceptPollOperation(sock) {
+    }
+
+    hash<auto> getContext() {
+        return {
+            "controller": completion_controller,
+            "listener": completion_listener,
+            "target": completion_target,
+            "values": (completion_http_version, completion_owner, completion_registration),
+        };
+    }
+}
+
+class IdleOperation inherits HttpServerAsyncIo::HttpIdlePollOperation {
+    constructor(Socket sock) : HttpServerAsyncIo::HttpIdlePollOperation(sock) {
+    }
+
+    hash<auto> getContext() {
+        return {
+            "controller": completion_controller,
+            "target": completion_target,
+            "values": (completion_uh, completion_state),
+        };
+    }
+}
+
+class WebSocketOperation inherits HttpServerAsyncIo::HttpWebSocketPollOperation {
+    constructor(Socket sock) : HttpServerAsyncIo::HttpWebSocketPollOperation(sock) {
+    }
+
+    hash<auto> getContext() {
+        return {
+            "controller": completion_controller,
+            "target": completion_target,
+            "values": (completion_uh, completion_state, completion_context_set, completion_target_set,
+                dispatch_mutex.lockOwner()),
+        };
+    }
+}
+
+#! records the context that an HTTP/3 operation gives with its completion
+class RecordingController inherits HttpServerAsyncIo::HttpAsyncSocketIoController {
+    public {
+        Queue<hash<auto>> results();
+    }
+
+    constructor(AsyncSocketIo::AsyncSocketIoController aio)
+            : HttpServerAsyncIo::HttpAsyncSocketIoController(aio, NOTHING, {}) {
+    }
+
+    handleQuicAcceptResult(hash<SocketPollResultInfo> result, Socket listener,
+            *HttpServerAsyncIo::HttpAsyncTarget target, string owner, Http3ServerPollOperation h3op) {
+        results.push({"listener": listener, "target": target, "values": (owner,)});
+    }
+
+    handleConnectionResult(hash<SocketPollResultInfo> result, string uh, string orig_state) {
+        results.push({"values": (uh, orig_state)});
+    }
+}
+
+class HttpPollOperationContextReleaseTest inherits QUnit::Test {
+    private {
+        AsyncSocketIo::AsyncSocketIoController aio();
+        HttpServerAsyncIo::HttpAsyncSocketIoController controller(aio, NOTHING, {});
+        NewTarget target();
+        Socket listener();
+    }
+
+    constructor() : Test("HttpPollOperationContextRelease", "1.0") {
+        listener.bindINET("127.0.0.1", 0, True, AF_INET);
+        listener.listen();
+        foreach string type in ("accept", "idle", "websocket") {
+            addTestCase(type + ": the replaced controller", \releaseTest(), (type, "controller"));
+            addTestCase(type + ": the replaced target", \releaseTest(), (type, "target"));
+            addTestCase(type + ": the same objects", \sameTest(), type);
+        }
+        addTestCase("accept: the replaced listener", \releaseTest(), ("accept", "listener"));
+        addTestCase("websocket: the first target after a context without one", \firstTargetTest());
+        foreach string kind in ("controller", "listener", "target") {
+            addTestCase("http3: the replaced " + kind, \http3ReleaseTest(), (kind, False));
+        }
+        addTestCase("http3 connection: the replaced controller", \http3ReleaseTest(), ("controller", True));
+        addTestCase("http3: the same objects", \http3SameTest());
+
+        set_return_value(main());
+    }
+
+    #! sets a context; each object that is not given is one that stays
+    private setContext(object op, string type, string id, *hash<auto> objs) {
+        if (type == "accept") {
+            op.setCompletionContext(objs.controller ?? controller, objs.listener ?? listener, objs.target ?? target,
+                "auto", id, 7);
+        } else {
+            op.setCompletionContext(objs.controller ?? controller, id, "state-" + id, objs.target ?? target);
+        }
+    }
+
+    private object getOperation(string type) {
+        switch (type) {
+            case "accept": return new AcceptOperation(listener);
+            case "idle": return new IdleOperation(new Socket());
+        }
+        return new WebSocketOperation(new Socket());
+    }
+
+    #! an object whose destructor calls the closure and raises an exception
+    private object getOld(string kind, code<nothing()> released) {
+        switch (kind) {
+            case "controller": return new OldController(aio, released);
+            case "listener": return new OldListener(released);
+        }
+        return new OldTarget(released);
+    }
+
+    private hash<auto> getExpected(string type, string id) {
+        hash<auto> rv = {};
+        rv.controller = controller;
+        if (type == "accept") {
+            rv.listener = listener;
+        }
+        rv.target = target;
+        switch (type) {
+            case "accept": rv.values = ("auto", id, 7); break;
+            case "idle": rv.values = (id, "state-" + id); break;
+            case "websocket": rv.values = (id, "state-" + id, True, True, False); break;
+        }
+        return rv;
+    }
+
+    private assertContext(hash<auto> expected, *hash<auto> actual, string label) {
+        hash<auto> objs = expected - "values";
+        foreach string key in (keys objs) {
+            assertTrue(expected{key} === actual{key}, label + ": " + key);
+        }
+        assertEq(expected.values, actual.values, label + ": values");
+    }
+
+    releaseTest(string type, string kind) {
+        object op = getOperation(type);
+        # the contexts that the destructor of the replaced object sees
+        Queue<hash<auto>> seen();
+        hash<auto> old = {};
+        old{kind} = getOld(kind, sub () {
+            seen.push(op.getContext());
+        });
+        setContext(op, type, "1", old);
+        # the operation has the only reference to the object
+        remove old{kind};
+        assertEq(0, seen.size(), "the operation holds the object");
+        assertThrows(OldError, kind, sub () {
+            setContext(op, type, "2");
+        });
+        assertEq(1, seen.size(), "released once");
+        hash<auto> expected = getExpected(type, "2");
+        assertContext(expected, seen.get(1ms), "in the destructor");
+        assertContext(expected, op.getContext(), "after the exception");
+    }
+
+    #! an operation that is submitted again gets the same objects
+    sameTest(string type) {
+        object op = getOperation(type);
+        setContext(op, type, "1");
+        setContext(op, type, "2");
+        assertContext(getExpected(type, "2"), op.getContext(), "set again");
+    }
+
+    firstTargetTest() {
+        object op = getOperation("websocket");
+        Queue<hash<auto>> seen();
+        op.setCompletionContext(getOld("controller", sub () {
+            seen.push(op.getContext());
+        }), "1", "state-1");
+        assertEq(("1", "state-1", True, False, False), op.getContext().values, "no target");
+        assertThrows(OldError, "controller", sub () {
+            setContext(op, "websocket", "2");
+        });
+        assertEq(1, seen.size(), "released once");
+        hash<auto> expected = getExpected("websocket", "2");
+        assertContext(expected, seen.get(1ms), "in the destructor");
+        assertContext(expected, op.getContext(), "after the exception");
+    }
+
+    #! an HTTP/3 operation of a socket of its own; its members are not accessible: it gives its context as it completes
+    private Http3ServerPollOperation getHttp3Operation() {
+        if (!Option::HAVE_HTTP3) {
+            testSkip("no HTTP/3 support");
+        }
+        Socket udp();
+        udp.bindINET("127.0.0.1", 0, False, AF_INET, SOCK_DGRAM);
+        udp.setCertificate(new SSLCertificate(TestCertificates::CertPem));
+        udp.setPrivateKey(new SSLPrivateKey(TestCertificates::KeyPem));
+        return new Http3ServerPollOperation(udp, 1s);
+    }
+
+    #! the context that the operation gave its new controller with one completion
+    private assertHttp3Context(RecordingController rec, bool connection, string id, string label) {
+        assertEq(1, rec.results.size(), label + ": the new controller is called");
+        *hash<auto> h = rec.results.empty() ? NOTHING : rec.results.get();
+        if (connection) {
+            assertEq((id, "state-" + id), h.values, label + ": values");
+        } else {
+            assertTrue(h.listener === listener, label + ": listener");
+            assertTrue(h.target === target, label + ": target");
+            assertEq((id,), h.values, label + ": values");
+        }
+    }
+
+    http3ReleaseTest(string kind, bool connection) {
+        Http3ServerPollOperation op = getHttp3Operation();
+        on_exit op.abort();
+        RecordingController rec(aio);
+        # the destructor of the replaced object completes the operation
+        hash<auto> old = {};
+        old{kind} = getOld(kind, sub () {
+            op.onComplete(<SocketPollResultInfo>{});
+        });
+        op.setCompletionContext(old.controller ?? rec, old.listener ?? listener, old.target ?? target, "1");
+        # the operation has the only reference to the object
+        remove old{kind};
+        assertEq(0, rec.results.size(), "the operation holds the object");
+        assertThrows(OldError, kind, sub () {
+            if (connection) {
+                op.setConnectionCompletionContext(rec, "2", "state-2");
+            } else {
+                op.setCompletionContext(rec, listener, target, "2");
+            }
+        });
+        assertHttp3Context(rec, connection, "2", "in the destructor");
+        op.onComplete(<SocketPollResultInfo>{});
+        assertHttp3Context(rec, connection, "2", "after the exception");
+    }
+
+    #! an operation that is submitted again gets the same objects
+    http3SameTest() {
+        Http3ServerPollOperation op = getHttp3Operation();
+        on_exit op.abort();
+        RecordingController rec(aio);
+        foreach string id in ("1", "2") {
+            op.setCompletionContext(rec, listener, target, id);
+            op.onComplete(<SocketPollResultInfo>{});
+            assertHttp3Context(rec, False, id, "accept " + id);
+        }
+        foreach string id in ("3", "4") {
+            op.setConnectionCompletionContext(rec, id, "state-" + id);
+            op.onComplete(<SocketPollResultInfo>{});
+            assertHttp3Context(rec, True, id, "connection " + id);
+        }
+    }
+}

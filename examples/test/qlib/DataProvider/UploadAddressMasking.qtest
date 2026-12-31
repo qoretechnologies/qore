@@ -1,0 +1,719 @@
+#!/usr/bin/env qore
+# -*- mode: qore; indent-tabs-mode: nil -*-
+
+# Copyright (C) 2026 Qore Technologies, s.r.o.
+
+# The address of an upload to Google Drive, Google Cloud Storage and LinkedIn is masked in the log messages of the data
+# providers, of their clients and of the connection manager, and in the errors of the uploads.  Every row runs an upload
+# against a local server with made-up addresses, with a logger for all levels, and checks that the log has the messages
+# of the upload and nothing of the address.
+
+%modern
+%no-child-restrictions
+
+%prepend-module-path "${SCRIPT_DIR}/../../../../qlib"
+
+%requires QUnit
+# without the credentials of external services: no test here calls one
+%requires ../../LiveProviderTest.qm
+%requires ../../TestCertificates.qm
+%requires Logger
+%requires HttpServer
+%requires HttpClientIo
+%requires RestClientIo
+%requires GoogleDriveDataProvider
+%requires GoogleRestClient
+%requires GoogleCloudStorageDataProvider
+%requires GoogleCloudStorageRestClient
+%requires LinkedInDataProvider
+%requires LinkedInRestClient
+%requires reflection
+%requires json
+
+%exec-class UploadAddressMaskingTest
+
+#! the parts of the made-up upload addresses, none of which can be in a message or an error; "Zq+x" is sent encoded
+const Secrets = ("SESSION-ZQX", "PATH-ZQX", "UT-ZQX", "Zq+x", "Zq%2Bx", "NEXT-ZQX", "LATER-ZQX",
+    "HOP1-ZQX", "HOP2-ZQX");
+
+#! the size of the chunks of a resumable upload
+const Chunk = GoogleDriveDataProvider::ResumableChunkSize;
+
+#! answers as the upload services do; the address of an upload is on this server too
+class UploadHandler inherits AbstractHttpRequestHandler {
+    public {
+        #! the URL of the server
+        string url;
+        #! the uploads are refused, with their address in the answer
+        bool refuse = False;
+        #! the content is redirected to other addresses, in the form given: "absolute" or "relative"
+        *string redirect;
+        #! the number of redirects
+        int hops = 1;
+        #! the refused answer names the error in its body as a Qore server does
+        bool typed = False;
+        #! values that the refused answer gives as IDs of the upload (Google) or as next addresses (LinkedIn)
+        *list<string> answer_ids;
+        #! a text in the body of the refused answer
+        string note = "";
+        #! the origin of the LinkedIn upload addresses, if not this server
+        *string upload_origin;
+        #! the number of requests with content for an upload address
+        int parts = 0;
+    }
+
+    hash<HttpResponseInfo> handleRequest(HttpListenerInterface listener, Socket s, hash<auto> cx, hash<auto> hdr,
+            *data body) {
+        string path = hdr.path[0] == "/" ? hdr.path : "/" + hdr.path;
+        if (hdr.method == "POST" && path =~ /uploadType=resumable/) {
+            # the answer that opens a session gives its address
+            return reply(200, {}, {
+                "Location": sprintf("%s%s?uploadType=resumable&upload_id=SESSION-ZQX", url, (path =~ x/^([^?]+)/)[0]),
+            });
+        }
+        if (hdr.method == "PUT") {
+            ++parts;
+            bool google = path =~ /upload_id/;
+            int hop = (path =~ x/^\/moved(\d)/)[0].toInt() + 1;
+            if (redirect && hop <= hops) {
+                string next = google
+                    ? sprintf("/moved%d?upload_id=NEXT-ZQX", hop)
+                    : sprintf("/moved%d/HOP%d-ZQX/upload?ut=NEXT-ZQX&v=Zq%%2Bx", hop, hop);
+                # the answer of a Google service names an ID in a header, which no address has
+                return reply(307, google ? {"error": {"message": "the upload has the ID NEXT-ZQX now"}} : NOTHING, {
+                    "Location": (redirect == "absolute" ? url : "") + next,
+                    "X-Upload-Address": url + next,
+                    "X-GUploader-UploadID": google ? sprintf("HOP%d-ZQX", hop) : next,
+                });
+            }
+            if (refuse) {
+                string msg = sprintf("no upload to %s%s", url, path);
+                string later = google ? "/later?upload_id=LATER-ZQX" : "/later/LATER-ZQX?ut=LATER-ZQX";
+                return reply(403, typed ? {"err": "UPLOAD-REFUSED", "desc": msg, "arg": {"path": path}}
+                        : {"error": {"message": msg, "next": later, "note": note}}, {
+                    "X-Upload-Address": url + path,
+                    "X-Upload-Path": (path =~ x/^([^?]+)/)[0],
+                    # where the client could try next
+                    "Location": url + later,
+                    "X-Upload-Next": later,
+                } + (google ? {"X-GUploader-UploadID": (path =~ x/upload_id=([^&]+)/)[0]} : NOTHING)
+                    + (answer_ids ? {(google ? "X-GUploader-UploadID" : "Location"): answer_ids} : NOTHING));
+            }
+            if (hdr."content-range") {
+                return reply(200, {"id": "f1", "name": "big.bin", "bucket": "b", "size": 1},
+                    {"X-GUploader-UploadID": "SESSION-ZQX"});
+            }
+            return reply(201, NOTHING, {"ETag": sprintf("\"part-%d\"", parts)});
+        }
+        string address = sprintf("%s/dms-uploads/PATH-ZQX/upload?ca=vector&sync=0&ut=UT-ZQX&v=Zq%%2Bx",
+            upload_origin ?? url);
+        if (path =~ /images\?action=initializeUpload/) {
+            return reply(200, {"value": {"image": "urn:li:image:1", "uploadUrl": address}});
+        }
+        if (path =~ /videos\?action=initializeUpload/) {
+            return reply(200, {"value": {"video": "urn:li:video:1", "uploadToken": "", "uploadInstructions": (
+                {"uploadUrl": address + "&part=1", "firstByte": 0, "lastByte": 3},
+                {"uploadUrl": address + "&part=2", "firstByte": 4, "lastByte": 7},
+            )}});
+        }
+        return reply(200, {});
+    }
+
+    private hash<HttpResponseInfo> reply(int code, *hash<auto> body, *hash<auto> hdr) {
+        # a "=" in a JSON string can be escaped
+        return makeResponse(code, exists body ? replace(make_json(body), "upload_id=", "upload_id\\u003d") : NOTHING,
+            {"Content-Type": MimeTypeJson} + hdr);
+    }
+}
+
+#! raises the error of a response that no server sent
+class ResponseClient inherits RestClientIo::RestClientIo {
+    constructor(hash<auto> opts) : RestClientIo::RestClientIo(opts) {
+    }
+
+    hash<auto> build(hash<auto> raw) {
+        return buildResponse(raw, False, False, "PUT", "/upload", {}, NOTHING, NOTHING, NOTHING);
+    }
+}
+
+#! a client whose requests have the hide_target option
+class HiddenTargetClient inherits RestClientIo::RestClientIo {
+    constructor(hash<auto> opts) : RestClientIo::RestClientIo(opts) {
+    }
+
+    private hash<HttpClientRequestOptions> getCookieRequestOptions(*softlist<string> extra_sensitive_headers) {
+        hash<HttpClientRequestOptions> rv = RestClientIo::getCookieRequestOptions(extra_sensitive_headers);
+        rv.hide_target = True;
+        return rv;
+    }
+}
+
+#! keeps every message with its arguments
+class CollectingAppender inherits LoggerAppenderWithLayout {
+    public {
+        Mutex m();
+        string text = "";
+    }
+
+    constructor() : LoggerAppenderWithLayout("collect", new LoggerLayoutPattern("%m")) {
+        open();
+    }
+
+    processEventImpl(int type, auto params) {
+        if (type == EVENT_LOG) {
+            AutoLock al(m);
+            text += string(params) + "\n";
+        }
+    }
+
+    string take() {
+        AutoLock al(m);
+        string rv = text;
+        text = "";
+        return rv;
+    }
+}
+
+#! gives out the resumable upload of the Google Drive data providers
+class DriveProvider inherits GoogleDriveDataProvider::GoogleDriveDataProviderBase {
+    constructor(GoogleRestClient::GoogleRestClientIo rest) : GoogleDriveDataProviderBase(rest) {
+    }
+
+    hash<auto> upload() {
+        # one full chunk: a session with one request for the content
+        return uploadResumable("POST", "/upload/drive/v3/files", {"name": "big.bin"},
+            new BinaryInputStream(binary(strmul("y", Chunk))), MimeTypeOctetStream);
+    }
+
+    string getName() {
+        return "drive";
+    }
+
+    private hash<DataProviderInfo> getStaticInfoImpl() {
+        return <DataProviderInfo>{"name": "drive", "type": "DriveProvider"};
+    }
+}
+
+#! gives out the image upload of the LinkedIn data providers
+class ImageProvider inherits LinkedInDataProvider::LinkedInUploadImageDataProvider {
+    constructor(LinkedInRestClient::LinkedInRestClientIo rest) : LinkedInUploadImageDataProvider(rest) {
+    }
+
+    hash<auto> upload() {
+        return uploadImageAsset(binary("image"), "image/png", "urn:li:person:1");
+    }
+
+    object uploadClient(string origin) {
+        return getUploadClient(origin);
+    }
+}
+
+#! gives out the video upload of the LinkedIn data providers, in two parts
+class VideoProvider inherits LinkedInDataProvider::LinkedInUploadVideoDataProvider {
+    constructor(LinkedInRestClient::LinkedInRestClientIo rest) : LinkedInUploadVideoDataProvider(rest) {
+    }
+
+    hash<auto> upload() {
+        return uploadVideoAsset(binary("contents"), "video/mp4", "urn:li:person:1");
+    }
+}
+
+public class UploadAddressMaskingTest inherits QUnit::Test {
+    private {
+        HttpServer server;
+        UploadHandler handler;
+        CollectingAppender appender();
+        Logger logger("upload", LoggerLevel::getLevelAll());
+        #! the URL of the server's TLS listener
+        string tls_url;
+    }
+
+    constructor() : QUnit::Test("UploadAddressMasking", "1.0", \ARGV) {
+        logger.addAppender(appender);
+        foreach string kind in (("drive", "gcs", "image", "video")) {
+            addTestCase(kind + ": the logger of the client", \uploadTest(), (kind, False));
+            addTestCase(kind + ": the logger of the provider", \uploadTest(), (kind, True));
+            addTestCase(kind + ": a refused upload", \refusedTest(), (kind,));
+        }
+        foreach string kind in (("drive", "gcs")) {
+            addTestCase(kind + ": an upload whose answer is a redirect", \redirectAnswerTest(), (kind,));
+        }
+        foreach string kind in (("image", "video")) {
+            addTestCase(kind + ": an upload that is redirected and refused", \redirectedTest(), (kind, 1));
+            addTestCase(kind + ": an upload that is redirected twice and refused", \redirectedTest(), (kind, 2));
+        }
+        foreach string kind in (("drive", "gcs", "image")) {
+            addTestCase(kind + ": a refused answer that gives single letters as IDs", \shortValuesTest(), (kind,));
+        }
+        foreach string kind in (("drive", "gcs")) {
+            addTestCase(kind + ": a refused answer with an ID that is the start of another", \startOfAnotherTest(),
+                (kind,));
+        }
+        addTestCase("the ID in the Location header of an error response", \locationTest());
+        addTestCase("a LinkedIn upload server that cannot be reached", \unreachableTest());
+        addTestCase("the messages of the upload client", \uploadClientTest());
+        addTestCase("the masks of the connection manager", \masksTest());
+        addTestCase("LinkedIn uploads of sandboxed code with a provider that the host lent it", \lentTest());
+        addTestCase("the hide_target option of a request over HTTP/1.1", \hideTargetTest(), ("h1",));
+        addTestCase("the hide_target option of a request over HTTP/2", \hideTargetTest(), ("h2",));
+        addTestCase("the hide_target option of a request over HTTP/3", \hideTargetTest(), ("h3",));
+        addTestCase("the hide_target option of a request whose response is read as a stream", \streamedTest());
+        set_return_value(main());
+    }
+
+    globalSetUp() {
+        handler = new UploadHandler();
+        server = new HttpServer(<HttpServerOptionInfo>{"logger": new Logger("server")});
+        server.setDefaultHandler("upload", handler);
+        hash<auto> l = server.addListener(<HttpListenerOptionInfo>{"node": "127.0.0.1", "service": 0});
+        handler.url = sprintf("http://127.0.0.1:%d", l.port);
+        # HTTP/2 is negotiated with TLS, and HTTP/3 is served at the same port
+        l = server.addListener(<HttpListenerOptionInfo>{
+            "node": "127.0.0.1",
+            "service": 0,
+            "cert": new SSLCertificate(TestCertificates::CertPem),
+            "key": new SSLPrivateKey(TestCertificates::KeyPem),
+            "enable_h3": True,
+        });
+        server.waitForAsyncIo();
+        tls_url = sprintf("https://127.0.0.1:%d", l.port);
+    }
+
+    globalTearDown() {
+        delete server;
+    }
+
+    setUp() {
+        handler.refuse = False;
+        handler.redirect = NOTHING;
+        handler.hops = 1;
+        handler.typed = False;
+        handler.upload_origin = NOTHING;
+        handler.answer_ids = NOTHING;
+        handler.note = "";
+        handler.parts = 0;
+        appender.take();
+    }
+
+    #! a client of the service on the local server
+    private object client(string kind) {
+        hash<auto> opts = {"url": handler.url};
+        switch (kind) {
+            case "drive":
+                return new GoogleRestClient::GoogleRestClientIo(opts + {"oauth2_client_id": "i",
+                    "oauth2_client_secret": "s", "token": "t"});
+            case "gcs":
+                return new GoogleCloudStorageRestClient::GoogleCloudStorageRestClientIo(opts);
+        }
+        return new LinkedInRestClient::LinkedInRestClientIo(opts + {"token": "t"});
+    }
+
+    #! a provider of the service, and the function that makes an upload with it
+    private hash<auto> provider(string kind, object rest) {
+        object prov;
+        switch (kind) {
+            case "drive":
+                prov = new DriveProvider(rest);
+                break;
+            case "gcs":
+                prov = new GoogleCloudStorageDataProvider::GoogleCloudStorageDataProvider(rest,
+                    <GoogleCloudStorageDataProvider::GcsAuthContext>{"project_id": "p", "access_token": "t"})
+                    .getChildProviderEx("upload-object");
+                return {
+                    "prov": prov,
+                    "upload": auto sub () {
+                        # the metadata of the object make it a resumable upload
+                        return prov.doRequest({"bucket": "b", "object": "o", "metadata": {"a": "b"}, "file": {
+                            "name": "o", "content": make_base64_string(binary("contents")), "mime_type": "text/plain",
+                        }});
+                    },
+                };
+            case "image":
+                prov = new ImageProvider(rest);
+                break;
+            default:
+                prov = new VideoProvider(rest);
+        }
+        return {"prov": prov, "upload": auto sub () { return prov.upload(); }};
+    }
+
+    private checkNoSecret(string label, string text) {
+        foreach string secret in (Secrets) {
+            int pos = text.find(secret);
+            assertEq(-1, pos, sprintf("%s: %y%s", label, secret,
+                pos >= 0 ? " in " + text.substr(max(0, pos - 160), 200) : ""));
+        }
+    }
+
+    #! an upload; the secret is in no message, and the messages of the requests with content are there
+    uploadTest(string kind, bool by_provider) {
+        object rest = client(kind);
+        hash<auto> p = provider(kind, rest);
+        if (by_provider) {
+            p.prov.setLogger(logger);
+        } else {
+            rest.setLogger(logger);
+        }
+        p.upload();
+        assertGt(0, handler.parts, "the server got the content");
+        string log = appender.take();
+        checkNoSecret("the log", log);
+        if (by_provider) {
+            # the provider's own message on the content
+            assertRegex(kind == "gcs" || kind == "drive" ? "PUT|session" : "LinkedIn upload PUT", log);
+        }
+        # the provider gives its logger to its client (qore#10242)
+        assertRegex("requestIntern PUT ", log, "the manager's message on the content");
+        assertRegex("127.0.0.1", log, "the server is named");
+    }
+
+    #! the server refuses the content, and gives the address in its answer
+    refusedTest(string kind) {
+        object rest = client(kind);
+        hash<auto> p = provider(kind, rest);
+        rest.setLogger(logger);
+        p.prov.setLogger(logger);
+        handler.refuse = True;
+        hash<auto> ex = errorOf(p.upload);
+        assertGt(0, handler.parts, "the server got the content");
+        assertRegex(kind == "drive" || kind == "gcs" ? "no upload to " : "403", ex.desc, "the error of the server");
+        assertEq(403, ex.arg.status_code, "the status of the answer");
+        assertRegex("^application/json", ex.arg.headers."content-type", "other values are given");
+        # the Location header of the answer gives the server of its address
+        assertRegex("^" + handler.url + "/", ex.arg.headers.location, "the server of the next address");
+        checkNoSecret("the error", textOf(ex));
+        string log = appender.take();
+        assertRegex("requestIntern PUT ", log);
+        checkNoSecret("the log", log);
+    }
+
+    #! the REST client masks the ID in the header wherever the response repeats it, and nothing without such an ID
+    locationTest() {
+        ResponseClient rest({"url": handler.url});
+        code error = hash<auto> sub (auto location, hash<auto> body) {
+            return errorOf(sub () {
+                rest.build({
+                    "status_code": 403,
+                    "headers": {"content-type": MimeTypeJson, "location": location, "x-other": "kept"},
+                    "body": make_json(body),
+                });
+            });
+        };
+        string text = "the ID is NEXT-ZQX/1 or NEXT-ZQX%2F1, not other";
+        string masked = "the ID is <redacted> or <redacted>, not other";
+        string encoded = "/a?upload_id=NEXT-ZQX%2F1";
+        # one address, several, and an address with a byte that no UTF-8 text has
+        foreach auto location in ((encoded, ("/b?x=1", encoded),
+                binary_to_string(binary(encoded + "&n=") + <ff>, "UTF-8"))) {
+            string label = sprintf("location %d", $#);
+            hash<auto> ex = error(location, {"error": {"message": text}});
+            assertEq("REST-RESPONSE-ERROR", ex.err, label);
+            assertEq(-1, textOf(ex).find("NEXT-ZQX"), label);
+            if ($# < 2) {
+                assertEq(403, ex.arg.status_code, label);
+                assertEq("kept", ex.arg.headers."x-other", label);
+                assertEq(masked, ex.arg.body.error.message, label);
+                assertEq($# ? ("/b?x=1", "/a?upload_id=<redacted>") : "/a?upload_id=<redacted>",
+                    ex.arg.headers.location, label);
+            }
+        }
+        # the error that a Qore server names has no headers
+        hash<auto> ex = error(encoded, {"err": "UPLOAD-REFUSED", "desc": text, "arg": {"note": text}});
+        assertEq(("UPLOAD-REFUSED", masked, masked), (ex.err, ex.desc, ex.arg.note));
+        # no ID, and an address without one
+        foreach auto location in ((NOTHING, "/a?upload_id=", "/a?part=NEXT-ZQX%2F1")) {
+            ex = error(location, {"error": {"message": text}});
+            assertEq(text, ex.arg.body.error.message, sprintf("no ID %d", $#));
+        }
+    }
+
+    #! the values that the server repeats are letters of the text that replaces a secret: other texts stay as they are
+    shortValuesTest(string kind) {
+        object rest = client(kind);
+        hash<auto> p = provider(kind, rest);
+        handler.refuse = True;
+        handler.note = "a masked text of seven words, as sent";
+        list<string> letters = ("m", "a", "s", "k", "e", "d");
+        letters += letters;
+        handler.answer_ids = kind == "image"
+            ? (map "/?" + $1 + "s", letters) + "/later/LATER-ZQX?ut=LATER-ZQX"
+            : letters;
+        hash<auto> ex = errorOf(p.upload);
+        assertEq(403, ex.arg.status_code, "the status of the answer");
+        string text = textOf(ex);
+        # the error has the content that was sent: a chunk
+        assertGt(text.size(), Chunk + 20000, "the length of the error");
+        assertTrue(text.find(handler.note) >= 0, "the text of the server");
+        checkNoSecret("the error", text);
+    }
+
+    #! nothing of the longer ID is given, although the server gives the shorter one first
+    startOfAnotherTest(string kind) {
+        object rest = client(kind);
+        hash<auto> p = provider(kind, rest);
+        handler.refuse = True;
+        handler.answer_ids = ("EARLY-ZQX-ID", "EARLY-ZQX-ID-TAIL9");
+        handler.note = "first EARLY-ZQX-ID, then EARLY-ZQX-ID-TAIL9, sent";
+        hash<auto> ex = errorOf(p.upload);
+        assertEq(403, ex.arg.status_code, "the status of the answer");
+        string text = textOf(ex);
+        assertEq(-1, text.find("EARLY"), "the start of both IDs");
+        assertEq(-1, text.find("TAIL9"), "the rest of the longer ID");
+        assertTrue(text.find("first <masked>, then <masked>, sent") >= 0, "the text of the server");
+        checkNoSecret("the error", text);
+    }
+
+    #! a resumable upload is not redirected: the redirect is an error, which gives nothing of the new address
+    redirectAnswerTest(string kind) {
+        foreach string form in (("absolute", "relative")) {
+            object rest = client(kind);
+            hash<auto> p = provider(kind, rest);
+            rest.setLogger(logger);
+            p.prov.setLogger(logger);
+            handler.redirect = form;
+            handler.parts = 0;
+            hash<auto> ex = errorOf(p.upload);
+            assertEq(1, handler.parts, form + ": the content is not sent to another address");
+            assertEq("REST-RESPONSE-ERROR", ex.err, form);
+            # the error of a refused redirect has neither the address nor the text of the server
+            assertEq("HTTP 307 redirect refused. The app may have acted.", ex.desc, form + ": the description");
+            assertEq({"status_code": 307}, ex.arg, form + ": only the status of the answer");
+            checkNoSecret(form + ": the error", textOf(ex));
+            string log = appender.take();
+            assertRegex("requestIntern PUT ", log, form);
+            checkNoSecret(form + ": the log", log);
+        }
+    }
+
+    #! the server sends the content to other addresses, the last of which is refused: no address and no ID that an
+    #! answer names is in the error, and the redirects can be seen
+    redirectedTest(string kind, int hops) {
+        handler.hops = hops;
+        foreach string form in (("absolute", "relative")) {
+            foreach bool typed in ((False, True)) {
+                string label = sprintf("%s location, %s error", form, typed ? "typed" : "untyped");
+                object rest = client(kind);
+                hash<auto> p = provider(kind, rest);
+                rest.setLogger(logger);
+                p.prov.setLogger(logger);
+                handler.redirect = form;
+                handler.refuse = True;
+                handler.typed = typed;
+                handler.parts = 0;
+                hash<auto> ex = errorOf(p.upload);
+                assertEq(hops + 1, handler.parts, label + ": the server got the content at each address");
+                if (!typed) {
+                    assertEq(403, ex.arg.status_code, label + ": the status of the answer");
+                    assertRegex("^" + handler.url + "/", ex.arg.effective_url, label + ": the server of the redirect");
+                    assertEq(hops, ex.arg.redirects.size(), label + ": the redirects");
+                    map assertRegex("^" + handler.url + "/", $1.target_url, label), ex.arg.redirects;
+                }
+                checkNoSecret(label + ": the error", textOf(ex));
+                string log = appender.take();
+                assertRegex("requestIntern PUT ", log, label);
+                checkNoSecret(label + ": the log", log);
+            }
+        }
+        # an upload that is redirected and accepted
+        handler.refuse = False;
+        provider(kind, client(kind)).upload();
+        object rest = client(kind);
+        rest.setLogger(logger);
+        provider(kind, rest).upload();
+        checkNoSecret("the log of the accepted upload", appender.take());
+    }
+
+    #! the text of a value, also of the octets of a body, which "%N" gives only as their number
+    private static string textOf(auto v) {
+        string rv = sprintf("%N\n", v);
+        switch (v.typeCode()) {
+            case NT_BINARY:
+                return rv + v.toString("ISO-8859-1") + "\n";
+            case NT_HASH:
+                map rv += textOf($1), v.iterator();
+                break;
+            case NT_LIST:
+                map rv += textOf($1), v;
+                break;
+        }
+        return rv;
+    }
+
+    #! the error, its argument and the exceptions chained to it
+    private hash<auto> errorOf(code c) {
+        try {
+            c();
+        } catch (hash<ExceptionInfo> ex) {
+            hash<auto> rv = {"err": ex.err, "desc": ex.desc, "arg": ex.arg};
+            *hash<auto> next = ex.next;
+            while (next) {
+                rv.chained = (rv.chained ?? ()) + ({"err": next.err, "desc": next.desc, "arg": next.arg},);
+                next = next.next;
+            }
+            return rv;
+        }
+        fail("no error");
+        return {};
+    }
+
+    unreachableTest() {
+        # a port that nothing listens on: held by a socket that is bound only
+        Socket s();
+        s.bindINET("127.0.0.1", 0);
+        handler.upload_origin = sprintf("http://127.0.0.1:%d", s.getSocketInfo().port);
+        foreach string kind in (("image", "video")) {
+            object rest = client(kind);
+            rest.setLogger(logger);
+            hash<auto> ex = errorOf(provider(kind, rest).upload);
+            assertRegex("CONNECT", ex.err, kind);
+            checkNoSecret(kind + ": the error", textOf(ex));
+            string log = appender.take();
+            assertRegex("requestIntern PUT ", log, kind);
+            checkNoSecret(kind + ": the log", log);
+        }
+        assertEq(0, handler.parts, "nothing was uploaded");
+    }
+
+    #! the client that LinkedIn uploads are made with has no logger of its own; with one, its messages do not give the
+    #! address either
+    uploadClientTest() {
+        ImageProvider prov(client("image"));
+        object upload = prov.uploadClient(handler.url);
+        assertEq(NOTHING, upload.getLogger(), "no logger of its own");
+        upload.setLogger(logger);
+        upload.restDoRawRequest("PUT", "/dms-uploads/PATH-ZQX/upload?ut=UT-ZQX", binary("image"),
+            {"Content-Type": "image/png"});
+        string log = appender.take();
+        assertRegex("PUT [^\n]*/<masked>", log, "the message of the client");
+        checkNoSecret("the log", log);
+    }
+
+    #! the masks registered with the connection manager of a client
+    private static int masks(object rest) {
+        return cast<Reflection::NormalMember>(Reflection::Class::forName("HttpClientIo::HttpClientConnectionManager")
+            .getMember("log_masks")).getValue(rest.getConnectionManager()).size();
+    }
+
+    #! uploads leave no mask behind in the manager that they share with the provider's client, and other requests of the
+    #! manager keep their messages
+    masksTest() {
+        LinkedInRestClient::LinkedInRestClientIo rest = client("image");
+        rest.setLogger(logger);
+        int before = masks(rest);
+        provider("image", rest).upload();
+        handler.refuse = True;
+        errorOf(provider("image", rest).upload);
+        handler.refuse = False;
+        provider("video", rest).upload();
+        assertEq(before, masks(rest), "without a mask of the provider's client");
+        appender.take();
+        rest.restDoRequest("GET", "/rest/posts/dms-uploads?a=1");
+        assertRegex("requestIntern GET /rest/posts/dms-uploads\\?a=1", appender.take(), "another request");
+
+        # the mask of the provider's client still applies, and is the only one that is kept
+        rest.setUrlPathMask(string sub (string s) { return replace(s, "HIDE", "x"); });
+        before = masks(rest);
+        provider("image", rest).upload();
+        handler.refuse = True;
+        errorOf(provider("video", rest).upload);
+        handler.refuse = False;
+        provider("video", rest).upload();
+        assertEq(before, masks(rest), "with a mask of the provider's client");
+        checkNoSecret("the log", appender.take());
+        rest.restDoRequest("GET", "/rest/HIDE");
+        assertRegex("requestIntern GET /rest/x", appender.take(), "the mask of the provider's client");
+    }
+
+    #! code that may not register a mask with the manager of the provider that it was lent can upload with it
+    lentTest() {
+        foreach string kind in (("image", "video")) {
+            foreach bool tenant in ((False, True)) {
+                string label = sprintf("%s: %s", tenant ? "tenant" : "sandboxed", kind);
+                Program p(PO_NO_CHILD_PO_RESTRICTIONS);
+                SandboxManager sm();
+                sm.setNetworkDefaultPolicy(False);
+                sm.addNetworkAllowedIPRange("127.0.0.1/32");
+                if (tenant) {
+                    sm.setUncontrolledApiPolicy(True);
+                    sm.setIsolationDomain("upload-address-masking-" + gettid());
+                }
+                p.setSandboxManager(sm);
+                p.parse("%modern
+%requires HttpClientIo
+auto sub upload(object prov) { return prov.upload(); }
+string sub mask(object mgr) {
+    try {
+        mgr.addLogMask(string sub (string s) { return s; });
+        return \"registered\";
+    } catch (hash<ExceptionInfo> ex) {
+        return ex.err;
+    }
+}
+", "code");
+                object rest = client(kind);
+                rest.setLogger(logger);
+                object prov = provider(kind, rest).prov;
+                assertRegex("^(PERMISSION-DENIED|SANDBOX-OBJECT-ACCESS-ERROR)$",
+                    p.callFunction("mask", rest.getConnectionManager()), label + ": no mask of the code");
+                int before = masks(rest);
+                hash<auto> rv = p.callFunction("upload", prov);
+                assertEq("urn:li:" + kind + ":1", rv.id, label + ": uploaded");
+                assertEq(before, masks(rest), label);
+                string log = appender.take();
+                assertRegex("requestIntern PUT ", log, label);
+                checkNoSecret(label, log);
+            }
+        }
+    }
+
+    #! the option of the connection manager: one request, also with a limit of its body, and no other one
+    hideTargetTest(string protocol) {
+        string url = protocol == "h1" ? handler.url : tls_url;
+        HttpClientConnectionManager mgr(<HttpClientConnectionManagerOptions>{
+            "protocol": protocol, "logger": logger, "accept_all_certs": True,
+        });
+        on_exit mgr.closeAll();
+        foreach *int limit in ((NOTHING, 100000)) {
+            string label = limit ? "with a limit" : "without a limit";
+            hash<auto> resp = mgr.request(url, "GET", "/a/PATH-ZQX?b=1", NOTHING, NOTHING, NOTHING, True,
+                <HttpClientRequestOptions>{"hide_target": True, "max_response_body_size": limit});
+            assertEq(200, resp.status_code, label);
+            assertEq(url + "/a/PATH-ZQX?b=1", resp.effective_url, label + ": the response is not changed");
+            string log = appender.take();
+            assertRegex("requestIntern GET <masked>", log, label);
+            checkNoSecret(label, log);
+        }
+        mgr.request(url, "GET", "/a/shown?b=1");
+        assertRegex("requestIntern GET /a/shown\\?b=1", appender.take(), "the next request");
+        assertThrows("HTTPCLIENT-OPTION-ERROR", "hide_target", sub () {
+            mgr.requestAsync(url, "GET", "/a/PATH-ZQX", NOTHING, NOTHING, True,
+                <HttpClientRequestOptions>{"hide_target": True});
+        });
+        assertThrows("HTTPCLIENT-OPTION-ERROR", "hide_target", sub () {
+            mgr.newRequestState(<HttpClientRequestOptions>{"hide_target": True});
+        });
+        checkNoSecret("the refused request", appender.take());
+        # an error of the request, here that of the limit, and the next request after it
+        hash<auto> ex = errorOf(sub () {
+            mgr.request(url, "GET", "/a/PATH-ZQX?b=1", NOTHING, NOTHING, NOTHING, True,
+                <HttpClientRequestOptions>{"hide_target": True, "max_response_body_size": 1});
+        });
+        checkNoSecret("the error", textOf(ex));
+        checkNoSecret("the log of the error", appender.take());
+        mgr.request(url, "GET", "/a/shown?b=1");
+        assertRegex("requestIntern GET /a/shown\\?b=1", appender.take(), "the request after the error");
+    }
+
+    #! such a request is refused, as its messages would give the target; the other requests of the client hide it
+    streamedTest() {
+        HiddenTargetClient rest({"url": handler.url});
+        rest.setLogger(logger);
+        rest.restDoRawRequest("GET", "/a/PATH-ZQX?b=1");
+        assertRegex("requestIntern GET <masked>", appender.take(), "a response that is read into memory");
+        handler.parts = 0;
+        assertThrows("HTTPCLIENT-OPTION-ERROR", "hide_target", sub () {
+            rest.restDoRawRequestInputStream("PUT", "/a/PATH-ZQX?b=1", "x");
+        });
+        assertEq(0, handler.parts, "nothing was sent");
+    }
+}

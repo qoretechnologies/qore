@@ -1179,6 +1179,42 @@
           "source": "Use asc (default) or desc",
           "message": "asc（デフォルト）または desc を使います"
         },
+        "app.UW9yZQ.expression.c29ydF9ieQ.display_name": {
+          "source": "sort_by",
+          "message": "キーで並べ替え"
+        },
+        "app.UW9yZQ.expression.c29ydF9ieQ.short_desc": {
+          "source": "Stably sorts records by one or more literal keys",
+          "message": "1つ以上のリテラルキーでレコードを安定ソートします"
+        },
+        "app.UW9yZQ.expression.c29ydF9ieQ.desc": {
+          "source": "Stably sorts a list of hash records by one or more literal keys (at most 32), each given as a field path string (ascending) or a hash with 'field' and optional 'direction' ('asc' or 'desc'). Missing and NULL values sort last in either direction. Values under each key must be all numeric, all dates, or all strings; mixed int, float, and number values are compared by exact numeric value, and NaN values sort equal to each other after all other numbers (before NULL in ascending order, first in descending order).",
+          "message": "ハッシュレコードのリストを1つ以上（最大32個）のリテラルキーで安定ソートします。各キーはフィールドパス文字列（昇順）または 'field' と任意の 'direction'（'asc' または 'desc'）を持つハッシュで指定します。欠損値および NULL 値はどちらの方向でも末尾に並びます。各キーの値はすべて数値、すべて日付、またはすべて文字列である必要があります。int、float、number の混在値は正確な数値で比較され、NaN 値同士は等しいものとして他のすべての数値の後（昇順では NULL の前、降順では先頭）に並びます。"
+        },
+        "app.UW9yZQ.expression.c29ydF9ieQ.arg.0.display_name": {
+          "source": "Records",
+          "message": "レコード"
+        },
+        "app.UW9yZQ.expression.c29ydF9ieQ.arg.0.short_desc": {
+          "source": "List of records to sort",
+          "message": "並べ替えるレコードのリスト"
+        },
+        "app.UW9yZQ.expression.c29ydF9ieQ.arg.0.desc": {
+          "source": "A list of hash records to sort stably",
+          "message": "安定ソートするハッシュレコードのリスト"
+        },
+        "app.UW9yZQ.expression.c29ydF9ieQ.arg.1.display_name": {
+          "source": "Keys",
+          "message": "キー"
+        },
+        "app.UW9yZQ.expression.c29ydF9ieQ.arg.1.short_desc": {
+          "source": "Sort key specifications",
+          "message": "ソートキーの指定"
+        },
+        "app.UW9yZQ.expression.c29ydF9ieQ.arg.1.desc": {
+          "source": "A non-empty list of up to 32 literal sort keys, each a field path string (ascending) or a hash with 'field' and optional 'direction' ('asc' or 'desc')",
+          "message": "最大32個のリテラルソートキーの空でないリスト（各要素はフィールドパス文字列（昇順）または 'field' と任意の 'direction'（'asc' または 'desc'）を持つハッシュ）"
+        },
         "app.UW9yZQ.expression.Z3JvdXBfYnk.display_name": {
           "source": "group_by",
           "message": "キーでグループ化"
@@ -4040,8 +4076,20 @@
           "message": "現在の日付/時間をマイクロ秒精度で返します"
         },
         "app.UW9yZQ.expression.bm93.desc": {
-          "source": "Returns the current date/time with microsecond precision",
-          "message": "現在の日付/時間をマイクロ秒精度で返します"
+          "source": "Returns the current time, which can be the transaction start on a database",
+          "message": "現在時刻を返します。データベースではトランザクションの開始時刻になる場合があります。"
+        },
+        "app.UW9yZQ.expression.c3RhdGVtZW50X3RpbWU.display_name": {
+          "source": "statement_time",
+          "message": "文の時刻"
+        },
+        "app.UW9yZQ.expression.c3RhdGVtZW50X3RpbWU.short_desc": {
+          "source": "Returns the statement time",
+          "message": "文の時刻を返します。"
+        },
+        "app.UW9yZQ.expression.c3RhdGVtZW50X3RpbWU.desc": {
+          "source": "Reads the clock no earlier than statement start, or on each evaluation in memory",
+          "message": "文の開始時以降に、メモリ内では評価のたびに時刻を読み取ります。"
         },
         "app.UW9yZQ.expression.eWVhcnM.display_name": {
           "source": "years",

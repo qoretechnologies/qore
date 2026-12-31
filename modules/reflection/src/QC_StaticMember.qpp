@@ -29,6 +29,7 @@
 */
 
 #include <qore_reflection.h>
+#include <qore/intern/LexicalReflection.h>
 #include <QC_Class.h>
 #include <QC_StaticMember.h>
 
@@ -51,6 +52,9 @@ auto val = m.getValue();
     @endcode
 
     @return the value of the static member
+
+    @note the initializer of a static member can be left to the first access; if this call is the first access, it runs
+    the initializer and throws any exception that the initializer throws, as any other access does
 
     @throw PROGRAM-ERROR thrown if the @ref Qore::Program "Program" object holding the class has been destroyed
     @throw REFLECTION-ACCESS-ERROR the reflection object belongs to another Program whose values the calling code may not read or write, or the calling code's or the class's Program's sandboxing restrictions do not allow the class (see @ref reflection_caller_privilege)
@@ -84,7 +88,8 @@ auto StaticMember::getValue() [flags=RET_VALUE_ONLY] {
         return QoreValue();
     }
 
-    return reinterpret_cast<const QoreExternalStaticMember*>(m->mem)->getValue();
+    // an exception of an initializer that this first access runs is raised, as by any other access
+    return qore_reflection_static_member_value(*reinterpret_cast<const QoreExternalStaticMember*>(m->mem), xsink);
 }
 
 //! Sets the value of the static member

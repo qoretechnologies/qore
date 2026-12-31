@@ -146,7 +146,7 @@ string sub xsprintf (string fmt, hash args) {
     @return a new string with all tabulators changed to spaces
 
     @par Example:
-    @code{.py}
+    @code{.unparsed}
         >>> expandtabs("01\t012\t0123\t01234")
         "01      012     0123    01234"
         >>> expandtabs("01\t012\t0123\t01234", 4)
@@ -617,7 +617,7 @@ public string sub fill (string text, int width=70, *hash opts) {
     the 'width', it is returned as is.  Otherwise, as many words
     as possible are joined and then the placeholder is appended:
 
-    @code
+    @code{.unparsed}
         >>> TextWrap::shorten("Hello  world!", 12)
         "Hello world!"
         >>> TextWrap::shorten("Hello  world!", 11)

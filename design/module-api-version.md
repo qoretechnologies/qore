@@ -113,6 +113,10 @@ makes the record, also one built before #8670 (a record made by the module would
 private data pointer names a class of the library's own (`QoreExternalProgramContextPriv`), with no
 change of the class's layout or of a mangled name, so the API stays 2.4.
 
+`AbstractDestructorPrivateData` (qore/AbstractPrivateData.h, feature macro `_QORE_HAS_DESTRUCTOR_PRIVATE_DATA`) adds an
+exported class under API 2.4, which private data inherits beside `AbstractPrivateData`; the layout and the virtual
+functions of `AbstractPrivateData` do not change, and a module built with the previous headers does not use it.
+
 `DateTime::formatErrorInput()` adds an exported function under API 2.4 (#8427); no existing declaration or layout
 changes, and a module built with the previous headers does not use it.
 
@@ -202,6 +206,11 @@ exported class under API 2.4 (#8856), whose constructor and destructor are expor
 pointer): it holds a Program against its deletion without entering it, so that the reflection module can read the
 values of a Program that another thread deletes.  No existing declaration or layout changes, and a module built with
 the previous headers does not use it.
+
+`qore_location_receiver_view_combine()` (with the feature macro `_QORE_HAS_LOCATION_RECEIVER_VIEW_COMBINE`,
+qore/qore_thread.h) adds an exported function under API 2.4: logger_bin makes the location view of the copy of an
+appender with it.  No existing declaration or layout changes, and a module built with the
+previous headers does not use it.
 
 `QoreCallerCodeMark` (with the feature macro `QORE_HAVE_CALLER_CODE_MARK`, qore/QoreSandboxManager.h) and
 `qore_get_location_for_caller_and_receiver()` (with the feature macro `_QORE_HAS_CALLER_AND_RECEIVER_LOCATION_VIEW`,

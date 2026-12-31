@@ -51,6 +51,7 @@ public namespace GraphQLHandler {
 
     @par Example:
     @code{.py}
+%requires HttpServer
 GraphQLExecutor executor(schema, resolvers);
 GraphQLWsHandler ws(executor);
 HttpServer server(<HttpServerOptionInfo>{});
@@ -315,7 +316,13 @@ public class GraphQLWsConnection inherits WebSocketHandler::WebSocketConnection 
                 }
                 # the event source is created and consumed in the stream thread (iterators are
                 # thread-bound)
-                background streamLoop(id, subr.subscription);
+                {
+                    on_error {
+                        AutoLock al(sub_lock);
+                        remove active{id};
+                    }
+                    background streamLoop(id, subr.subscription);
+                }
             } else {
                 # query or mutation: execute once, then complete
                 hash<auto> result = executor.execute(query, payload.variables, payload.operationName,

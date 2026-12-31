@@ -872,12 +872,14 @@ public class FreshBooksDataProviderTest inherits QUnit::Test {
             list<string> errors = ();
             Mutex err_lck();
             for (int i = 0; i < 10; ++i) {
+                # a closure sees the last value of a loop variable (qore#6636)
+                int own_i = i;
                 cnt.inc();
                 background sub () {
                     on_exit cnt.dec();
                     try {
-                        string acct = i % 2 ? "acctA" : "acctB";
-                        create_client.doRequest({"account_id": acct, "email": sprintf("%s-%d@example.com", acct, i)});
+                        string acct = own_i % 2 ? "acctA" : "acctB";
+                        create_client.doRequest({"account_id": acct, "email": sprintf("%s-%d@example.com", acct, own_i)});
                     } catch (hash<ExceptionInfo> ex) {
                         err_lck.lock();
                         on_exit err_lck.unlock();
@@ -889,12 +891,16 @@ public class FreshBooksDataProviderTest inherits QUnit::Test {
             assertEq((), errors);
         }
         assertEq(10, handler.requests.size());
+        list<string> emails = ();
         foreach hash<auto> req in (handler.requests) {
             *string path_acct = (req.path =~ x/^accounting\/account\/([^\/]+)\/users\/clients$/)[0];
             *string body_acct = (req.body.client.email =~ x/^([^-]+)-/)[0];
             assertEq(body_acct, path_acct, req.path);
             assertNeq(NOTHING, path_acct, req.path);
+            emails += req.body.client.email;
         }
+        assertEq(sort(map sprintf("%s-%d@example.com", $1 % 2 ? "acctA" : "acctB", $1), xrange(10)), sort(emails),
+            "every thread sent its own account and email");
         assertEq("acct1", rest.getAccountId());
 
         # a provider that records its waits instead of waiting makes the following requests with the same client:

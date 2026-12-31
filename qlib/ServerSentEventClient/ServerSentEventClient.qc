@@ -546,8 +546,8 @@ public class ServerSentEventClient inherits Logger::LoggerWrapper, ConnectionPro
     private:internal {
         #! The identity of the object that the constructor created (qore#9608)
         /** The destructor stops the event thread and disconnects the client only for this object: a copy has the
-            members of the original, also this one, but another identity, whichever class's \c copy() method fails, so
-            the destructor of a copy, also of one that failed, never disconnects the original or waits for its event
+            members of the original, also this one, but another identity, so
+            the destructor of a copy never disconnects the original or waits for its event
             thread
         */
         *string holder_id;
@@ -556,16 +556,19 @@ public class ServerSentEventClient inherits Logger::LoggerWrapper, ConnectionPro
     #! Creates the ServerSentEvent client object from the arguments
     /** @par Example:
         @code{.py}
-sub event(*data msg) {
-    if (!msg) {
-        printf("connection closed\n");
-    } else {
-        printf("%s msg: %y\n", now_us().format("YYYY-MM-DD HH:mm:SS.xx"), msg);
+%requires DataProvider
+class EventPrinter inherits DataProvider::Observer {
+    update(string event_type, hash<auto> payload) {
+        if (event_type == EVENT_SSE_DATA) {
+            printf("SSE event: %y\n", payload);
+        }
     }
 }
-ServerSentEventClient sse(\event(), {
+
+ServerSentEventClient sse({
     "url": "sse://example.com:8080/path",
 });
+sse.registerObserver(new EventPrinter());
         @endcode
 
         @param opts an option hash for the @ref Qore::HTTPClient::constructor(hash<auto>) "HTTPClient constructor"
@@ -700,8 +703,8 @@ ServerSentEventClient sse(\event(), {
 
     #! Code that a sandbox restricts cannot copy a client
     /** A copy shares the connection, the event thread state and the locks of the original and could outlive the
-        original; code that a sandbox does not restrict copies a client as before.  The destructor of a copy, which
-        also runs for a copy that failed, does nothing (qoretechnologies/qore#9608)
+        original; code that a sandbox does not restrict copies a client as before.  The destructor of a copy
+        does nothing (qoretechnologies/qore#9608)
 
         @throw COPY-ERROR the running code is restricted by a sandbox (see
         @ref Qore::SandboxManager::isRestricted() "SandboxManager::isRestricted()"), as is any code in a method of an
@@ -857,16 +860,19 @@ ServerSentEventClient sse(\event(), {
     #! Connects to the sse server
     /** @par Example:
         @code{.py}
-sub event(*data msg) {
-    if (!msg) {
-        printf("connection closed\n");
-    } else {
-        printf("%s msg: %y\n", now_us().format("YYYY-MM-DD HH:mm:SS.xx"), msg);
+%requires DataProvider
+class EventPrinter inherits DataProvider::Observer {
+    update(string event_type, hash<auto> payload) {
+        if (event_type == EVENT_SSE_DATA) {
+            printf("SSE event: %y\n", payload);
+        }
     }
 }
-ServerSentEventClient sse(\event(), {
+
+ServerSentEventClient sse({
     "url": "sse://example.com:8080/path",
 });
+sse.registerObserver(new EventPrinter());
 sse.connect();
         @endcode
 

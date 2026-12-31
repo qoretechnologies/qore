@@ -1,0 +1,302 @@
+#!/usr/bin/env qore
+# -*- mode: qore; indent-tabs-mode: nil -*-
+
+/*  FreetdsDateLiteral.qtest Copyright 2026 Qore Technologies, s.r.o.
+
+    Permission is hereby granted, free of charge, to any person obtaining a
+    copy of this software and associated documentation files (the "Software"),
+    to deal in the Software without restriction, including without limitation
+    the rights to use, copy, modify, merge, publish, distribute, sublicense,
+    and/or sell copies of the Software, and to permit persons to whom the
+    Software is furnished to do so, subject to the following conditions:
+
+    The above copyright notice and this permission notice shall be included in
+    all copies or substantial portions of the Software.
+
+    THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR
+    IMPLIED, INCLUDING BUT NOT LIMITED TO THE WARRANTIES OF MERCHANTABILITY,
+    FITNESS FOR A PARTICULAR PURPOSE AND NONINFRINGEMENT. IN NO EVENT SHALL THE
+    AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER
+    LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING
+    FROM, OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER
+    DEALINGS IN THE SOFTWARE.
+*/
+
+%modern
+
+%prepend-module-path "${SCRIPT_DIR}/../../../../qlib"
+%prepend-module-path "${SCRIPT_DIR}"
+
+%requires QUnit
+%requires SqlUtil
+%requires MssqlSqlUtilBase
+%requires FreetdsSqlUtil
+%requires ./MssqlTestIsolation.qm
+
+%try-module freetds
+%define NoFreetds
+%endtry
+
+%exec-class FreetdsDateLiteralTest
+
+class OfflineMssqlDatasource inherits AbstractDatasource {
+    private {
+        string drv;
+    }
+
+    constructor(string drv) {
+        self.drv = drv;
+    }
+
+    string getDriverName() { return drv; }
+    *string getUserName() { return "sa"; }
+    *string getPassword() {}
+    *string getDBName() { return "testdb"; }
+    *string getDBEncoding() { return "UTF-8"; }
+    *string getOSEncoding() { return "UTF-8"; }
+    *string getHostName() { return "127.0.0.1"; }
+    *int getPort() { return 1433; }
+    auto getServerVersion() { return "Microsoft SQL Server 2022 (RTM) - 16.0.1000.6"; }
+    auto getClientVersion() { return 0; }
+    bool inTransaction() { return False; }
+    bool currentThreadInTransaction() { return False; }
+    hash<auto> getConfigHash() { return {"type": drv}; }
+    string getConfigString() { return drv + ":sa@testdb"; }
+    auto exec(string sql, ...) {}
+    auto vexec(string sql, *softlist<auto> vargs) {}
+    auto execRaw(string sql) {}
+    auto select(string sql, ...) {}
+    auto vselect(string sql, *softlist<auto> vargs) {}
+    auto selectRow(string sql, ...) {
+        return {"schema": "dbo"};
+    }
+    auto vselectRow(string sql, *softlist<auto> vargs) {}
+    auto selectRows(string sql, ...) {}
+    auto vselectRows(string sql, *softlist<auto> vargs) {}
+    auto selectTyped(string sql, ...) {}
+    auto vselectTyped(string sql, *softlist<auto> vargs) {}
+    auto selectRowsTyped(string sql, ...) {}
+    auto vselectRowsTyped(string sql, *softlist<auto> vargs) {}
+    nothing beginTransaction() {}
+    nothing commit() {}
+    nothing rollback() {}
+    AbstractSQLStatement getSQLStatement() { throw "UNSUPPORTED"; }
+}
+
+public class FreetdsDateLiteralTest inherits QUnit::Test {
+    private {
+        *Datasource ds;
+        string tname;
+    }
+
+    constructor() : Test("FreetdsDateLiteralTest", "1.0") {
+        addTestCase("offline SQL literal text for FreetdsTable vs MssqlTable (winter and summer, non-UTC)",
+            \testOfflineSqlText());
+        addTestCase("live SQL Server date literals in non-UTC timezone (winter, summer, microseconds, where, computed)",
+            \testLiveSqlServerNonUtc());
+        set_return_value(main());
+    }
+
+    globalSetUp() {
+%ifdef NoFreetds
+        return;
+%else
+        *string connstr = ENV.QORE_DB_CONNSTR_FREETDS;
+        if (!connstr) {
+            return;
+        }
+        # the run uses a database of its own where the login can create one
+        ds = new Datasource(MssqlRunDatabase::getConnectionString(connstr, "FreetdsDateLiteral"));
+        tname = sprintf("dt_lit_%d_%d", getpid(), rand() % 1000000);
+        ds.exec("create table %s ("
+            "id int not null primary key, "
+            "c_dt datetime null, "
+            "c_dt2 datetime2(6) null, "
+            "c_dto datetimeoffset(6) null"
+            ")", tname);
+        ds.commit();
+%endif
+    }
+
+    globalTearDown() {
+        if (ds) {
+            try {
+                ds.exec("drop table if exists %s", tname);
+                ds.commit();
+            } catch () {
+            }
+            ds.close();
+            delete ds;
+        }
+        MssqlRunDatabase::teardown();
+    }
+
+    testOfflineSqlText() {
+        TimeZone saved_tz = TimeZone::get();
+        TimeZone prague("Europe/Prague");
+        TimeZone::set(prague);
+        on_exit TimeZone::set(saved_tz);
+
+        date winter = prague.date("2026-01-15T14:30:45.123456");
+        date summer = prague.date("2026-07-15T14:30:45.654321");
+        string w_dt2 = "cast('2026-01-15 14:30:45.123456' as datetime2(6))";
+        string s_dt2 = "cast('2026-07-15 14:30:45.654321' as datetime2(6))";
+        string w_dto = "cast('2026-01-15 14:30:45.123456 +01:00' as datetimeoffset(6))";
+        string s_dto = "cast('2026-07-15 14:30:45.654321 +02:00' as datetimeoffset(6))";
+
+        hash<auto> table_desc = {
+            "columns": {
+                "id": {"native_type": "int", "notnull": True},
+                "c_dt": {"native_type": "datetime"},
+                "c_dt2": {"native_type": "datetime2"},
+                "c_dto": {"native_type": "datetimeoffset"},
+            },
+        };
+
+        # Both FreetdsTable and MssqlTable (JDBC) share MssqlTable::getSqlValueImpl() and op_in() datetimeoffset
+        # marking: ordinary dates -> datetime2(6) in local time; datetimeoffset column / marked hash -> datetimeoffset(6)
+        foreach hash<auto> drv in ((
+            {"name": "freetds", "table": new FreetdsTable(new OfflineMssqlDatasource("freetds"), "t")},
+            {"name": "jdbc", "table": new MssqlTable(new OfflineMssqlDatasource("jdbc"), "t")},
+        )) {
+            MssqlTable tbl = drv.table;
+            tbl.setupTable(table_desc);
+            string p = drv.name + ": ";
+
+            # 1. Direct getSqlValue()
+            assertEq(w_dt2, tbl.getSqlValue(winter), p + "getSqlValue winter");
+            assertEq(s_dt2, tbl.getSqlValue(summer), p + "getSqlValue summer");
+            assertEq(w_dto, tbl.getSqlValue({"type": "datetimeoffset", "value": winter}),
+                p + "getSqlValue winter datetimeoffset");
+            assertEq(s_dto, tbl.getSqlValue({"type": "datetimeoffset", "value": summer}),
+                p + "getSqlValue summer datetimeoffset");
+
+            # 2. op_in() and op_not(op_in()) on datetime, datetime2(6), datetimeoffset(6) (winter & summer)
+            foreach hash<auto> tc in ((
+                {"col": "c_dt", "val": winter, "lit": w_dt2, "label": "winter datetime"},
+                {"col": "c_dt", "val": summer, "lit": s_dt2, "label": "summer datetime"},
+                {"col": "c_dt2", "val": winter, "lit": w_dt2, "label": "winter datetime2"},
+                {"col": "c_dt2", "val": summer, "lit": s_dt2, "label": "summer datetime2"},
+                {"col": "c_dto", "val": winter, "lit": w_dto, "label": "winter datetimeoffset"},
+                {"col": "c_dto", "val": summer, "lit": s_dto, "label": "summer datetimeoffset"},
+            )) {
+                string sql_in = tbl.getSelectSql({"columns": ("id",), "where": {tc.col: op_in((tc.val,))}});
+                assertTrue(sql_in.find(sprintf("%s in (%s)", tc.col, tc.lit)) >= 0,
+                    p + "op_in " + tc.label + ": " + sql_in);
+
+                string sql_nin = tbl.getSelectSql({"columns": ("id",), "where": {tc.col: op_not(op_in((tc.val,)))}});
+                assertTrue(sql_nin.find(sprintf("not (%s in (%s))", tc.col, tc.lit)) >= 0,
+                    p + "op_not(op_in) " + tc.label + ": " + sql_nin);
+            }
+
+            # 3. Column operators: cop_value() and cop_coalesce() (winter & summer)
+            string sql_cop = tbl.getSelectSql({
+                "columns": (
+                    cop_as(cop_value(winter), "vw"),
+                    cop_as(cop_value(summer), "vs"),
+                    cop_as(cop_coalesce("c_dt", cop_value(winter)), "cdtw"),
+                    cop_as(cop_coalesce("c_dt2", cop_value(summer)), "cdt2s"),
+                    cop_as(cop_coalesce("c_dto", cop_value({"type": "datetimeoffset", "value": winter})), "cdtow"),
+                    cop_as(cop_coalesce("c_dto", cop_value({"type": "datetimeoffset", "value": summer})), "cdtos"),
+                ),
+            });
+            assertTrue(sql_cop.find(w_dt2 + " as vw") >= 0, p + "cop_value winter: " + sql_cop);
+            assertTrue(sql_cop.find(s_dt2 + " as vs") >= 0, p + "cop_value summer: " + sql_cop);
+            assertTrue(sql_cop.find("coalesce(c_dt," + w_dt2 + ") as cdtw") >= 0, p + "cop_coalesce dt: " + sql_cop);
+            assertTrue(sql_cop.find("coalesce(c_dt2," + s_dt2 + ") as cdt2s") >= 0,
+                p + "cop_coalesce dt2: " + sql_cop);
+            assertTrue(sql_cop.find("coalesce(c_dto," + w_dto + ") as cdtow") >= 0,
+                p + "cop_coalesce dto winter: " + sql_cop);
+            assertTrue(sql_cop.find("coalesce(c_dto," + s_dto + ") as cdtos") >= 0,
+                p + "cop_coalesce dto summer: " + sql_cop);
+
+            # 4. DDL column default_value (winter & summer)
+            MssqlTable def_tbl = drv.name == "freetds"
+                ? new FreetdsTable(new OfflineMssqlDatasource("freetds"), "t_def")
+                : new MssqlTable(new OfflineMssqlDatasource("jdbc"), "t_def");
+            def_tbl.setupTable({
+                "columns": {
+                    "c_dt_w": {"native_type": "datetime", "default_value": winter},
+                    "c_dt_s": {"native_type": "datetime", "default_value": summer},
+                    "c_dt2_w": {"native_type": "datetime2", "default_value": winter},
+                    "c_dt2_s": {"native_type": "datetime2", "default_value": summer},
+                    "c_dto_w": {"native_type": "datetimeoffset", "default_value": winter},
+                    "c_dto_s": {"native_type": "datetimeoffset", "default_value": summer},
+                },
+            });
+            string ddl = def_tbl.getCreateSqlString();
+            assertTrue(ddl.find("c_dt_w datetime default " + w_dt2) >= 0, p + "default_value winter datetime: " + ddl);
+            assertTrue(ddl.find("c_dt_s datetime default " + s_dt2) >= 0, p + "default_value summer datetime: " + ddl);
+            assertTrue(ddl.find("c_dt2_w datetime2 default " + w_dt2) >= 0,
+                p + "default_value winter datetime2: " + ddl);
+            assertTrue(ddl.find("c_dt2_s datetime2 default " + s_dt2) >= 0,
+                p + "default_value summer datetime2: " + ddl);
+            assertTrue(ddl.find("c_dto_w datetimeoffset default " + w_dto) >= 0,
+                p + "default_value winter datetimeoffset: " + ddl);
+            assertTrue(ddl.find("c_dto_s datetimeoffset default " + s_dto) >= 0,
+                p + "default_value summer datetimeoffset: " + ddl);
+        }
+    }
+
+    testLiveSqlServerNonUtc() {
+%ifdef NoFreetds
+        testSkip("freetds module not available");
+%endif
+        if (!ds) {
+            testSkip("QORE_DB_CONNSTR_FREETDS is not set");
+        }
+
+        TimeZone saved_tz = TimeZone::get();
+        TimeZone prague("Europe/Prague");
+        TimeZone::set(prague);
+        on_exit TimeZone::set(saved_tz);
+
+        # Winter (+01:00) and summer (+02:00), including microseconds (and 3ms-aligned for legacy datetime)
+        date w_dt = prague.date("2026-01-15T14:30:45.120000");
+        date w_us = prague.date("2026-01-15T14:30:45.123456");
+        date s_dt = prague.date("2026-07-15T14:30:45.650000");
+        date s_us = prague.date("2026-07-15T14:30:45.654321");
+
+        Table t(ds, tname);
+        AbstractTable at = t.getTable();
+
+        at.insert({"id": 1, "c_dt": w_dt, "c_dt2": w_dt, "c_dto": w_us});
+        at.insert({"id": 2, "c_dt": s_dt, "c_dt2": s_dt, "c_dto": s_us});
+        at.insert({"id": 3, "c_dt": NOTHING, "c_dt2": NOTHING, "c_dto": NOTHING});
+        ds.commit();
+
+        # 1. Selected date literal (cop_value) reads back equal to the given date in winter & summer with microseconds,
+        #    both alongside table columns and in a computed column expression (cop_coalesce on a NULL column)
+        *hash<auto> sel_w = at.selectRow({
+            "columns": (
+                "id",
+                cop_as(cop_value(w_us), "lit_w"),
+                cop_as(cop_value(s_us), "lit_s"),
+                cop_as(cop_coalesce("c_dt2", cop_value(w_us)), "coal_w"),
+                cop_as(cop_coalesce("c_dt2", cop_value(s_us)), "coal_s"),
+            ),
+            "where": {"id": 3},
+        });
+        assertEq(w_us, sel_w.lit_w, "selected winter literal with microseconds matches in Europe/Prague (+01:00)");
+        assertEq(s_us, sel_w.lit_s, "selected summer literal with microseconds matches in Europe/Prague (+02:00)");
+        assertEq(w_us, sel_w.coal_w, "computed column with winter date literal matches in Europe/Prague (+01:00)");
+        assertEq(s_us, sel_w.coal_s, "computed column with summer date literal matches in Europe/Prague (+02:00)");
+
+        # 2. WHERE conditions with bound value vs op_in (which uses getSqlValue() literals) match the same rows
+        #    on datetime, datetime2(6), and datetimeoffset(6) in both winter and summer
+        foreach hash<auto> tc in ((
+            {"label": "winter datetime", "col": "c_dt", "val": w_dt, "id": 1},
+            {"label": "summer datetime", "col": "c_dt", "val": s_dt, "id": 2},
+            {"label": "winter datetime2(6)", "col": "c_dt2", "val": w_dt, "id": 1},
+            {"label": "summer datetime2(6)", "col": "c_dt2", "val": s_dt, "id": 2},
+            {"label": "winter datetimeoffset(6)", "col": "c_dto", "val": w_us, "id": 1},
+            {"label": "summer datetimeoffset(6)", "col": "c_dto", "val": s_us, "id": 2},
+        )) {
+            list<auto> bound_ids = (map $1.id, at.selectRows({"columns": ("id",), "where": {tc.col: tc.val}})) ?? ();
+            list<auto> lit_ids = (map $1.id,
+                at.selectRows({"columns": ("id",), "where": {tc.col: op_in(tc.val)}})) ?? ();
+            assertEq((tc.id,), bound_ids, tc.label + ": bound value");
+            assertEq(bound_ids, lit_ids, tc.label + ": literal op_in matches bound value");
+        }
+    }
+}

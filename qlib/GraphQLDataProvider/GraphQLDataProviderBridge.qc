@@ -68,6 +68,7 @@ public namespace GraphQLHandler {
 
     @par Example:
     @code{.py}
+%requires GraphQLHandler
 # generate a transport-agnostic executor from any data provider
 GraphQLExecutor executor = DataProviderGraphQLSchema::createExecutor(my_data_provider);
 # expose it over HTTP with a GraphQLHandler (from the GraphQLHandler module)
@@ -907,12 +908,8 @@ public class DataProviderGraphQLSchema {
     #! renders a runtime value as a DPQL literal
     static string renderDpqlValue(auto v) {
         switch (v.typeCode()) {
-            case NT_STRING: {
-                string s = v;
-                s =~ s/\\/\\\\/g;
-                s =~ s/"/\\"/g;
-                return "\"" + s + "\"";
-            }
+            case NT_STRING:
+                return DpqlSerializer::quoteString(v);
             case NT_INT:
             case NT_FLOAT:
             case NT_NUMBER:

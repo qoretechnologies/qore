@@ -386,8 +386,18 @@ if [ -n "${QORE_QCC_REFRESH_PLAN:-}" ]; then
     fi
     subset_keys=$(mktemp "${TMPDIR:-/tmp}/qore-qo-refresh-keys.XXXXXX")
     awk -F '\t' '$1 != "rebuild-closure" && NF >= 5 {print $2}' "$QORE_QCC_REFRESH_PLAN" | sort -u > "$subset_keys"
+    [ -s "$QORE_QCC_REFRESH_PLAN.refresh" ] || exit 79
     QORE_QCC_REFRESH_BATCH=1 sh "$batch_script" || exit $?
-    run_source_order --scc-publish-set "$context" "$subset_keys"
+    # A partial bootstrap leaves every member of a stale cycle behind its
+    # ordering token. qcc dates only the members whose metadata it rewrites.
+    # Advance verified peers only after the entire set has been published.
+    # Never create a missing stamp or date a peer past the handoff itself.
+    current_stamps=$(mktemp "${TMPDIR:-/tmp}/qore-qo-refresh-stamps.XXXXXX")
+    run_source_order --scc-publish-set --batch-stamp "$bootstrap_stamp" \
+        "$context" "$subset_keys" > "$current_stamps"
+    if [ -s "$current_stamps" ]; then
+        tr '\n' '\0' < "$current_stamps" | xargs -0 touch -c -r "$bootstrap_stamp"
+    fi
     exit 0
 fi
 

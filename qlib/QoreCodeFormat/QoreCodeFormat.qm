@@ -46,6 +46,9 @@ module QoreCodeFormat {
     @c astparser binary module's tree-sitter CST to parse source code and then re-emits it
     in a canonical format.
 
+    The command @c qfmt, which is installed with %Qore, formats files with this module (see
+    @ref qorecodeformat_qfmt).
+
     The module provides the following classes:
     - @ref QoreCodeFormat::CodeFormatter "CodeFormatter": main formatter class; call
       @ref QoreCodeFormat::CodeFormatter::format() "format()" with source code to get
@@ -139,6 +142,17 @@ GuardrailEngine guard((
     - The formatter is safe to apply repeatedly without introducing changes
 
     @section qorecodeformatusage Usage
+
+    @subsection qorecodeformat_qfmt Formatting Files with qfmt
+
+    The command @c qfmt is the code formatter for the command line, scripts and CI:
+    @verbatim
+qfmt widget.qm          # prints the formatted source
+qfmt -d widget.qm       # shows the changes as a unified diff
+qfmt -i qlib/MyModule   # formats the files in place; a directory stands for the source files in it
+qfmt -c widget.qm       # exits with 1 if the file is not formatted
+    @endverbatim
+    Without a file, it formats its standard input. <tt>qfmt \--help</tt> lists the options.
 
     @subsection qorecodeformat_basic Basic Formatting
 

@@ -59,6 +59,7 @@
 #include "qore/intern/QoreRetryableOnce.h"
 
 class AbstractStatement;
+struct QoreAOTContext;
 
 // Phase 4 slice 11e: strip `%include` lines from a source buffer.
 // In batch-compile mode every target file is listed explicitly on
@@ -1516,6 +1517,9 @@ DLLLOCAL QoreProgram* qore_aot_get_module_pgm(const char* name);
  */
 DLLLOCAL int qore_aot_initialize_module(const char* name, ExceptionSink& xsink);
 
+//! Reports a resolved module owner during member emission or isolated preload when tracing is enabled.
+DLLLOCAL void qore_aot_trace_member_owner(const char* module, const char* kind, const char* source = nullptr);
+
 //! Encodes a class reference for AOT metadata.
 /** Module-originated classes include the owning module name so runtime
     resolution can fall back to the module-private program when the class was
@@ -1581,7 +1585,7 @@ DLLLOCAL const QoreClass* qore_aot_select_module_class(const QoreClass* qc, cons
         const char* module);
 
 //! Returns the serialized target of a cast to a class
-/** It is the class reference, or "object" without a class.  For a type with type parameters in its type arguments the
+/** It is the class reference, or "object" without a class.  For a type with type arguments the
     path of the type comes first: "@cast-type:<type path>\n<class reference>"; neither part of a type path has a newline
 */
 DLLLOCAL std::string qore_aot_encode_class_cast(const QoreClassCastOperatorNode& node);

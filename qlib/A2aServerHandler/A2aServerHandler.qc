@@ -350,6 +350,7 @@ public class A2aServerHandler inherits JsonRpcHandler, ServerSentEventHandler, H
             # Only use SSE path when the client accepts text/event-stream; otherwise
             # fall through to JSON-RPC dispatch for polling-based streaming
             if (b && clientAcceptsSse(hdr)) {
+                bool stream_start = False;
                 try {
                     hash<auto> jsonrpc = parse_json(b, json_peer_parse_options());
                     string method = jsonrpc.method ?? "";
@@ -377,10 +378,14 @@ public class A2aServerHandler inherits JsonRpcHandler, ServerSentEventHandler, H
                             return handleStreamPostSync(cx, params, version);
                         }
                         # Return SSE response with send_callback for incremental delivery
-                        return handleStreamPostCallback(jsonrpc, version);
+                        return handleStreamPostCallback(jsonrpc, version, \stream_start);
                     }
                 } catch () {
-                    # JSON parse error — fall through to JsonRpcHandler for proper error response
+                    if (stream_start) {
+                        rethrow;
+                    }
+                    # JSON parse or request-shape error before task creation — fall through to
+                    # JsonRpcHandler for proper JSON-RPC error response
                 }
             }
 
@@ -752,7 +757,19 @@ public class A2aServerHandler inherits JsonRpcHandler, ServerSentEventHandler, H
         hash<auto> user_message = params.message;
 
         # Spawn background thread for streaming
-        background streamMessageBackground(task_id, task, handler_message, handler, context_id, user_message);
+        try {
+            background streamMessageBackground(task_id, task, handler_message, handler, context_id, user_message);
+        } catch (hash<ExceptionInfo> ex) {
+            error("Failed to start stream message background thread: %s", log_get_masked_exception_summary(ex));
+            try {
+                updateTaskState(task_id, A2aTaskState::Failed, {
+                    "role": "agent",
+                    "parts": ({"type": "text", "text": sprintf("Error: %s: %s", ex.err, ex.desc)},),
+                });
+            } catch () {
+            }
+            rethrow;
+        }
 
         return initial_response;
     }
@@ -1009,7 +1026,8 @@ public class A2aServerHandler inherits JsonRpcHandler, ServerSentEventHandler, H
         are produced.  This approach works through HTTP proxy infrastructure (remote
         services) and over both HTTP/1.1 (chunked transfer) and HTTP/2 (DATA frames).
     */
-    private hash<HttpResponseInfo> handleStreamPostCallback(hash<auto> jsonrpc, string version) {
+    private hash<HttpResponseInfo> handleStreamPostCallback(hash<auto> jsonrpc, string version,
+            *reference<bool> stream_start) {
         hash<auto> params = jsonrpc.params;
 
         # Normalize v1.0 params to v0.3 internal format
@@ -1018,12 +1036,14 @@ public class A2aServerHandler inherits JsonRpcHandler, ServerSentEventHandler, H
         }
         params = normalizeSendParamsContext(params);
 
+        # Validate message shape before creating a task so malformed requests fall through to JsonRpcHandler
+        hash<auto> handler_message = params.message;
+
         # Create task
         hash<A2aTaskInfo> task = createTask(params.contextId, params.metadata, params.sessionId);
         string task_id = task.id;
 
         # Build handler message with context history
-        hash<auto> handler_message = params.message;
         if (params.contextId) {
             list<hash<auto>> prior_history;
             {
@@ -1049,8 +1069,21 @@ public class A2aServerHandler inherits JsonRpcHandler, ServerSentEventHandler, H
         Queue queue();
 
         # Spawn background thread that runs the stream handler and pushes SSE events
-        background streamMessageCallbackBackground(task_id, task, handler_message,
-            stream_message_handler, params.contextId, params.message, queue, version);
+        stream_start = True;
+        try {
+            background streamMessageCallbackBackground(task_id, task, handler_message,
+                stream_message_handler, params.contextId, params.message, queue, version);
+        } catch (hash<ExceptionInfo> ex) {
+            error("Failed to start stream message callback thread: %s", log_get_masked_exception_summary(ex));
+            try {
+                updateTaskState(task_id, A2aTaskState::Failed, {
+                    "role": "agent",
+                    "parts": ({"type": "text", "text": sprintf("Error: %s: %s", ex.err, ex.desc)},),
+                });
+            } catch () {
+            }
+            rethrow;
+        }
 
         # Return send_callback that yields SSE events from the queue.
         # Use Content-Type with charset parameter to avoid triggering HttpServer's SSE
@@ -1610,6 +1643,10 @@ public class A2aServerHandler inherits JsonRpcHandler, ServerSentEventHandler, H
             try {
                 conn.sendEvent(task_id, event_type, event_data);
             } catch (hash<ExceptionInfo> ex) {
+                # not an error: the stream has ended, as when the server is stopped (qore#9937)
+                if (ex.err == "SSE-CLOSED") {
+                    continue;
+                }
                 error("SSE notification failed: %s", log_get_masked_exception_summary(ex));
             }
         }

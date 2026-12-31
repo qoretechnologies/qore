@@ -30,9 +30,9 @@
 # strict argument handling
 # enable all warnings
 
-%requires(reexport) DataProvider >= 3.75
+%requires(reexport) DataProvider >= 3.76
 %requires(reexport) OpenAiRestClient
-%requires RestClientIo >= 1.42
+%requires RestClientIo >= 1.43
 # Mime 1.10 refuses a form-data part name, filename or content type with a line break (qore#9094)
 %requires Mime >= 1.10
 %requires FileLocationHandler
@@ -46,7 +46,7 @@ module OpenAiDataProvider {
     # the module registers process-wide functionality (data provider factories, types, apps or callbacks)
     # the module's own code starts the background thread that produces a streamed response
     domains = "PROCESS_CONTROL,THREAD_CONTROL";
-    version = "1.16";
+    version = "1.18";
     desc = "user module providing a data provider API for OpenAI services";
     author = "David Nichols <david@qore.org>";
     url = "http://qore.org";
@@ -134,7 +134,7 @@ module OpenAiDataProvider {
             ) + DataProviderActionCatalog::getActionOptionFromFields(
                 OpenAiSimpleChatCompletionRequestType.getFields() - ("model", "role", "content")
             ),
-            "output_type": OpenAiChatCompletionDataProvider::ResponseType,
+            "output_type": OpenAiSimpleChatCompletionDataProvider::ResponseType,
         };
         push actions, <DataProviderActionInfo>{
             "app": OpenAiDataProvider::AppName,
@@ -482,6 +482,25 @@ module OpenAiDataProvider {
 */
 /** @page openaidataprovider_relnotes Release Notes
 
+    @section openaidataprovider_v1_18 OpenAiDataProvider v1.18
+    - fixed \c simple-chat to remove the \c choices key from the response, set \c choice from the first entry when
+      present without throwing on a missing or empty \c choices list, and register
+      @ref OpenAiDataProvider::OpenAiSimpleChatCompletionDataProvider::ResponseType as its action \c output_type
+      (<a href="https://github.com/qoretechnologies/qore/issues/10478">issue 10478</a>)
+    - updated chat completion and model response types so \c created accepts Unix timestamps in seconds (\c epoch),
+      \c system_fingerprint, \c usage, and \c service_tier are optional, and \c OpenAiChatCompletionUsageDataType
+      uses its own type name
+
+    @section openaidataprovider_v1_17 OpenAiDataProvider v1.17
+    - the \c setLogger() method of the data providers gives the logger to their REST client, also to a
+      client that they were given, for all users of that client, if the
+      calling code may give it to the client; the log messages of the client now appear in that logger, and
+      the client has no logger once that of the data provider is cleared
+      (<a href="https://github.com/qoretechnologies/qore/issues/10242">issue 10242</a>)
+    - @ref DataProvider::AbstractDataProvider::updateConnectionObjects() "updateConnectionObjects()" raises
+      \c UPDATE-CONNECTION-UNSUPPORTED with the reason \c "client"; a renewed token is taken over with
+      @ref DataProvider::AbstractDataProvider::updateConnectionToken() "updateConnectionToken()"
+
     @section openaidataprovider_v1_16 OpenAiDataProvider v1.16
     - fixed the thread that delivers the events of a streamed response (\c OpenAiResponseStreamDataProvider):
       it gives up the data provider before it reports its end, so that a provider that is released after its events
@@ -608,9 +627,9 @@ module OpenAiDataProvider {
 %requires OpenAiDataProvider
 
 OpenAiRestConnection rc = get_connection("openai");
-OpenAiDataProvider::OpenAiDataProvider prov(rc.get());
+OpenAiDataProvider::OpenAiDataProvider prov(cast<RestClientIo::RestClientIo>(rc.getAsync()));
 
-AbstractDataProvider resp = prov.getChildProvider("responses").getChildProvider("create");
+AbstractDataProvider resp = prov.getChildProviderEx("responses").getChildProviderEx("create");
 hash<auto> result = resp.doRequest({
     "model": "gpt-6-luna",
     "input": (
@@ -695,10 +714,10 @@ class MyContextStore inherits OpenAiConversationContextStore {
 }
 
 OpenAiRestConnection rc = get_connection("openai");
-OpenAiDataProvider::OpenAiDataProvider prov(rc.get());
+OpenAiDataProvider::OpenAiDataProvider prov(cast<RestClientIo::RestClientIo>(rc.getAsync()));
 prov.setConversationContextStore(new MyContextStore());
 
-AbstractDataProvider resp = prov.getChildProvider("responses").getChildProvider("create");
+AbstractDataProvider resp = prov.getChildProviderEx("responses").getChildProviderEx("create");
 hash<auto> result = resp.doRequest({
     "model": "gpt-6-luna",
     "input": (
@@ -722,12 +741,12 @@ hash<auto> result = resp.doRequest({
 
     @code{.py}
 OpenAiConversationContextStoreCallbacks store(
-    sub (string key) { return get_from_store(key); },
+    *hash<auto> sub (string key) { return get_from_store(key); },
     nothing sub (string key, hash<auto> ctxt) { save_to_store(key, ctxt); }
 );
 
 OpenAiRestConnection rc = get_connection("openai");
-OpenAiDataProvider::OpenAiDataProvider prov(rc.get());
+OpenAiDataProvider::OpenAiDataProvider prov(cast<RestClientIo::RestClientIo>(rc.getAsync()));
 prov.setConversationContextStore(store);
     @endcode
 
@@ -737,9 +756,9 @@ prov.setConversationContextStore(store);
 %requires OpenAiDataProvider
 
 OpenAiRestConnection rc = get_connection("openai");
-OpenAiDataProvider::OpenAiDataProvider prov(rc.get());
+OpenAiDataProvider::OpenAiDataProvider prov(cast<RestClientIo::RestClientIo>(rc.getAsync()));
 
-AbstractDataProvider stream = prov.getChildProvider("responses").getChildProvider("stream");
+AbstractDataProvider stream = prov.getChildProviderEx("responses").getChildProviderEx("stream");
 stream.registerObserver(myObserver);
 stream.observersReady();
 stream.doRequest({
@@ -787,17 +806,17 @@ stream.doRequest({
 %requires OpenAiDataProvider
 
 OpenAiRestConnection rc = get_connection("openai");
-OpenAiDataProvider::OpenAiDataProvider prov(rc.get());
+OpenAiDataProvider::OpenAiDataProvider prov(cast<RestClientIo::RestClientIo>(rc.getAsync()));
 
-AbstractDataProvider conversations = prov.getChildProvider("conversations");
+AbstractDataProvider conversations = prov.getChildProviderEx("conversations");
 
 # create a conversation
-hash<auto> conv = conversations.getChildProvider("create").doRequest({
+hash<auto> conv = conversations.getChildProviderEx("create").doRequest({
     "metadata": {"topic": "support"},
 });
 
 # run a response bound to the conversation; no previous_response_id bookkeeping is needed
-AbstractDataProvider create = prov.getChildProvider("responses").getChildProvider("create");
+AbstractDataProvider create = prov.getChildProviderEx("responses").getChildProviderEx("create");
 hash<auto> first = create.doRequest({
     "model": "gpt-6-luna",
     "conversation": conv.id,
@@ -810,7 +829,7 @@ hash<auto> second = create.doRequest({
 });
 
 # list everything recorded against the conversation
-hash<auto> items = conversations.getChildProvider("items").getChildProvider("list").doRequest({
+hash<auto> items = conversations.getChildProviderEx("items").getChildProviderEx("list").doRequest({
     "conversation_id": conv.id,
     "order": "asc",
 });

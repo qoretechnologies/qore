@@ -28,9 +28,9 @@
 # don't use "$" for vars, members, and methods, assume local variable scope
 %modern
 
-%requires(reexport) DataProvider >= 3.67
+%requires(reexport) DataProvider >= 3.78
 %requires(reexport) RestSchemaDataProvider >= 2.15
-%requires(reexport) OpenApi3 >= 1.12
+%requires(reexport) OpenApi3 >= 1.25
 %requires(reexport) RestClient >= 2.32
 %requires RestClientIo >= 1.19
 %requires FileLocationHandler
@@ -42,7 +42,7 @@
 module RestSchemaActions {
     # the module registers process-wide functionality (data provider factories, types, apps or callbacks)
     domains = "PROCESS_CONTROL";
-    version = "1.17";
+    version = "1.19";
     desc = "user module for registering data provider app actions from REST schemas";
     author = "Qore Technologies <info@qoretechnologies.com>";
     url = "https://qore.org";
@@ -504,6 +504,16 @@ module RestSchemaActions {
 */
 
 /** @page restschemaactionsrelnotes Release Notes
+
+    @section restschemaactionsv1_19 RestSchemaActions v1.19
+    - schema drift comparison preserves full numeric precision when deduplicating enumerated values
+      (<a href="https://github.com/qoretechnologies/qore/issues/10431">issue 10431</a>)
+
+    @section restschemaactionsv1_18 RestSchemaActions v1.18
+    - updates on @ref RestSchemaActions::RestSchemaTableDataProvider "RestSchemaTableDataProvider" that pass a field
+      with @ref nothing or @ref NULL now send JSON \c null when the update action's schema explicitly allows \c null
+      (for both flat-body and \c write_list_options list-body updates) and raise \c REST-SCHEMA-RECORD-ERROR before
+      sending a request otherwise (including for properties declared without a type)
 
     @section restschemaactionsv1_17 RestSchemaActions v1.17
     - if a record cannot be created in a table, the description of the error says in more cases that it is not known if

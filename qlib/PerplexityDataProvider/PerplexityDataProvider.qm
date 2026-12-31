@@ -30,8 +30,8 @@
 # strict argument handling
 # enable all warnings
 
-%requires RestClientIo >= 1.42
-%requires(reexport) DataProvider >= 3.75
+%requires RestClientIo >= 1.43
+%requires(reexport) DataProvider >= 3.76
 %requires(reexport) PerplexityRestClient
 
 %requires json
@@ -41,7 +41,7 @@ module PerplexityDataProvider {
     # the module registers process-wide functionality (data provider factories, types, apps or callbacks)
     # the module's own code starts the background thread that produces a streamed response
     domains = "PROCESS_CONTROL,THREAD_CONTROL";
-    version = "1.4";
+    version = "1.6";
     desc = "user module providing a data provider API for Perplexity AI services";
     author = "David Nichols <david@qore.org>";
     url = "http://qore.org";
@@ -213,9 +213,9 @@ module PerplexityDataProvider {
 %requires PerplexityDataProvider
 
 PerplexityRestConnection rc = get_connection("perplexity");
-PerplexityDataProvider::PerplexityDataProvider prov(rc.get());
+PerplexityDataProvider::PerplexityDataProvider prov(cast<RestClientIo::RestClientIo>(rc.getAsync()));
 
-AbstractDataProvider chat = prov.getChildProvider("simple-chat");
+AbstractDataProvider chat = prov.getChildProviderEx("simple-chat");
 hash<auto> result = chat.doRequest({
     "model": "sonar",
     "role": "user",
@@ -227,6 +227,15 @@ printf("Citations: %y\n", result.citations);
     @endcode
 
     @section perplexitydataprovider_relnotes Release Notes
+
+    @subsection perplexitydataproviderv1_6 PerplexityDataProvider v1.6
+    - made \c usage optional on chat completion responses and \c choice optional on \c simple-chat responses, omitting
+      \c choice when the server returns no choices
+
+    @subsection perplexitydataproviderv1_5 PerplexityDataProvider v1.5
+    - @ref DataProvider::AbstractDataProvider::updateConnectionObjects() "updateConnectionObjects()" raises
+      \c UPDATE-CONNECTION-UNSUPPORTED with the reason \c "client"; a renewed token is taken over with
+      @ref DataProvider::AbstractDataProvider::updateConnectionToken() "updateConnectionToken()"
 
     @subsection perplexitydataproviderv1_4 PerplexityDataProvider v1.4
     - fixed the thread that delivers the events of a streamed response (\c PerplexityChatStreamDataProvider):

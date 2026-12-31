@@ -41,8 +41,9 @@ public namespace QoreTokenizerUtils {
 
     @par Example: Semantic chunking with HTTP embeddings
     @code{.py}
+%requires json
 hash<auto> tok_config = parse_json(ReadOnlyFile::readTextFile("tokenizer.json"));
-hash<EmbeddingConfig> emb_config = {
+hash<EmbeddingConfig> emb_config = <EmbeddingConfig>{
     "mode": "http",
     "url": "http://localhost:30000",
     "model": "bge-m3",

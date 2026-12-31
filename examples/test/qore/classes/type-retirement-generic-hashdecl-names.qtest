@@ -151,8 +151,11 @@ hash<auto> sub use() {
     sameDeclarations() {
         foreach hash<auto> i in (Forms.pairIterator()) {
             hash<auto> before = useForm(i.value, "int", False);
+            # a hashdecl or class given as a type argument is compared by its content, an enum by its declaration: the
+            # enums of two Programs are different types
+            string result = i.value.type == "Outer<Color>" ? "RUNTIME-TYPE-ERROR" : "ok";
             assertEq({
-                "assign": "ok", "list": "ok", "list in": "ok", "hash": "ok", "two lists": "ok",
+                "assign": result, "list": result, "list in": result, "hash": result, "two lists": result,
             }, before{"assign", "list", "list in", "hash", "two lists"}, i.key + ": the Program exists");
             assertEq(before, useForm(i.value, "int", True), i.key + ": the Program is deleted");
         }
@@ -162,7 +165,8 @@ hash<auto> sub use() {
         foreach hash<auto> i in (Forms.pairIterator()) {
             hash<auto> before = useForm(i.value, "string", False);
             assertEq({
-                "assign": i.value.part_type =~ /^Inner/ ? "ok" : "RUNTIME-TYPE-ERROR",
+                "assign": i.value.part_type =~ /^Inner/ && i.value.part_type != "Inner<Color>"
+                    ? "ok" : "RUNTIME-TYPE-ERROR",
                 "list": "RUNTIME-TYPE-ERROR", "list in": "RUNTIME-TYPE-ERROR", "hash": "RUNTIME-TYPE-ERROR",
             }, before{"assign", "list", "list in", "hash"}, i.key + ": the Program exists");
             assertEq(before, useForm(i.value, "string", True), i.key + ": the Program is deleted");

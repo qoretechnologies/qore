@@ -65,6 +65,17 @@ public enum WatchUndatedRecords : string {
     them in, and the cursor advances only after a record has been dispatched successfully. See
     @ref AbstractOrderedWatchDataProvider for the full sequence.
 
+    @par The clock of the service
+    Without a start date, the feed starts at the time of the service, if its answers give it; see
+    @ref getServiceClockOffset(). Afterwards the position comes from the records. If the clock of the service is set
+    back later, the position stays where it is, and new records that the service dates before it are <b>not</b>
+    reported, as they cannot be told from older ones. An error is logged if the clock of the service is more than
+    @ref LookMargin behind the time that it should have after the last look; a smaller change is not noticed, and
+    neither is one while the trigger does not run. To report such records, give the trigger an earlier start date.
+
+    The time of the service is only known to the second. A start that is not exact lies earlier, never later, so a
+    record from the last seconds before the start can be reported, too.
+
     @par Records without a usable timestamp
     A record whose timestamp field is missing or unparseable has no position in the feed, so it
     cannot be ordered against the cursor and is not dispatched; the fact is logged rather than
@@ -113,7 +124,8 @@ public enum WatchUndatedRecords : string {
 
     Without @ref AbstractWatchDataProviderBase::setCheckpointPersistence() "checkpoint persistence"
     the cursor lives only in memory, and a restart resumes from the provider's start date, or from
-    the restart time when no start date was given.
+    the restart time when no start date was given.  When a connection's credentials are replaced
+    with those of another account, its records since that timestamp are reported.
 
     @since DataProvider 3.6
 */
@@ -159,11 +171,15 @@ public class AbstractTimestampWatchDataProvider inherits AbstractOrderedWatchDat
 
         #! How much older than the start of a look a record has to be for @ref isOlderThanLook()
         /** The clocks can differ, and a service can list a record a moment after the date that it gives it.  It is less
-            than @ref ScanOverlap, so that the next look lists the record again
+            than @ref ScanOverlap, so that the next look lists the record again.  The clock of the service counts as set
+            back if it is at least this much behind its time in the look before
 
             @since DataProvider 3.70
         */
         const LookMargin = 1m;
+
+        #! How much earlier the first look asks for records, as the time of the service is not known exactly
+        const StartMargin = 5s;
     }
 
     private {
@@ -216,6 +232,20 @@ public class AbstractTimestampWatchDataProvider inherits AbstractOrderedWatchDat
 
         #! the time when the current look started
         date look_start;
+
+        #! how far the start of the feed was moved to the clock of the service, in whole seconds
+        /** Set from the start until the first look has read its list, if the start is the local time
+        */
+        *int start_offset;
+
+        #! the time of the service in the last look
+        *date last_service_time;
+
+        #! The monotonic time of @ref last_service_time in microseconds
+        int last_look_us = 0;
+
+        #! @ref True if the time of the service was not the local one in the last look
+        bool last_clock_differed = False;
 
         #! the IDs of the records without a date that the current look listed
         hash<string, bool> look_ids = {};
@@ -293,6 +323,72 @@ constructor(RestClientIo::RestClientIo rest, *hash<auto> options)
             configured_start_date = start_date;
         }
         last_check = start_date ?? now();
+        # a date that the user chose is never changed
+        start_offset = exists start_date ? NOTHING : 0;
+    }
+
+    #! Moves the start of the feed from the local time to the time of the service
+    private:internal correctStart() {
+        if (!exists start_offset) {
+            return;
+        }
+        # the start stays a whole second: a record of the start second can have a time without a fraction
+        int offset = int(floor(getServiceClockOffset().durationMicroseconds() / 1000000.0));
+        # only the difference is added, as a provider can have changed the start to the time zone of its records
+        int diff = offset - start_offset;
+        if (diff) {
+            last_check += seconds(diff);
+            start_offset = offset;
+        }
+    }
+
+    #! Logs that the clock of the service was set back since the last look
+    /** The position stays where it is: a record that the service dates before it cannot be told from one that was
+        reported or passed.
+    */
+    private:internal checkServiceClock() {
+        date service_time = getServiceTime();
+        int look_us = clock_get_monotonic_us();
+        bool differs = getServiceClockOffset() != 0s;
+        # if it was the local time in both looks, only the local clock was set back
+        if ((differs || last_clock_differed) && exists last_service_time) {
+            date expected = last_service_time + microseconds(look_us - last_look_us);
+            if (service_time < expected - LookMargin) {
+                logWatchError("%s: the clock of the service was set back: it should be %y after the last look and is "
+                    "%y; new records that the service dates before the position %y are not reported", getEventName(),
+                    expected, service_time, scan_date && scan_date > last_check ? scan_date : last_check);
+            }
+        }
+        last_look_us = look_us;
+        last_service_time = service_time;
+        last_clock_differed = differs;
+    }
+
+    #! Calls @ref fetchRecords(), and enters the feed at the time of the service in the first look
+    private:internal list<hash<auto>> fetchRecordsOfLook() {
+        # the client can know the time of the service from an earlier request
+        correctStart();
+        date asked = getScanDate();
+        *int asked_offset = start_offset;
+        if (exists start_offset) {
+            # so that a difference of the clocks that is not exact does not need a second request; the records from
+            # before the start are not reported
+            asked -= StartMargin;
+        }
+        list<hash<auto>> records = fetchRecords(asked);
+        correctStart();
+        if (exists asked_offset && start_offset < asked_offset - StartMargin.durationSeconds() && !isStopping()) {
+            # the local clock is ahead: the list lacks the records since the start
+            remove look_scan_date;
+            records = fetchRecords(getScanDate());
+        }
+        if (!isStopping()) {
+            remove start_offset;
+        }
+        checkServiceClock();
+        # the next look asks for records from this time on
+        look_start += getServiceClockOffset();
+        return records;
     }
 
     #! Returns the configuration that defines which scan this provider follows
@@ -566,6 +662,7 @@ constructor(RestClientIo::RestClientIo rest, *hash<auto> options)
         }
         scan_date = checkpoint.scan_date;
         last_check = checkpoint.last_check;
+        remove start_offset;
         last_ids = restored;
     }
 
@@ -613,7 +710,7 @@ constructor(RestClientIo::RestClientIo rest, *hash<auto> options)
         list<hash<WatchItemInfo>> items = ();
         # the points in time of the records by their IDs, in microseconds since 1970-01-01Z
         hash<string, hash<string, bool>> seen = {};
-        list<hash<auto>> records = fetchRecords(getScanDate());
+        list<hash<auto>> records = fetchRecordsOfLook();
         # after the request: a provider can find out there that the list of all records is too long
         string undated = getUndatedRecords();
         foreach hash<auto> record in (records) {
@@ -749,7 +846,7 @@ constructor(RestClientIo::RestClientIo rest, *hash<auto> options)
     }
 
     #! Returns @ref True if a known record that is not in the list of all records is certainly gone
-    /** The default is @ref False: a record is only taken for gone if it is missing in two looks in a row that count; a
+    /** The default is @ref False. A record is only taken for gone if it is missing in two looks in a row that count; a
         look without most of the known records does not count, see @ref MaxMissingRecords.  Override
         this method in a provider that asks the service for the known records that are missing in the list.
 
@@ -842,7 +939,8 @@ constructor(RestClientIo::RestClientIo rest, *hash<auto> options)
         the provider leaves out both, and the next look lists both.
 
         @param record the record as returned by the service
-        @param start the time before the first request
+        @param start the local time before the first request; since DataProvider 3.77, the time of the service at that
+        moment is used, if it is known (see @ref getServiceClockOffset()), so call the method after the requests
 
         @return @ref False if the date of the record is later than \a start minus @ref LookMargin; always @ref True for
         the example data, which has no next look
@@ -854,7 +952,7 @@ constructor(RestClientIo::RestClientIo rest, *hash<auto> options)
             return True;
         }
         *date record_date = getWatchRecordTimestamp(record);
-        return !exists record_date || record_date <= start - LookMargin;
+        return !exists record_date || record_date <= start + getServiceClockOffset() - LookMargin;
     }
 
     #! Logs an error in the feed that no exception was raised for
@@ -872,7 +970,7 @@ constructor(RestClientIo::RestClientIo rest, *hash<auto> options)
     }
 
     #! Returns what is done with records that have no usable date
-    /** The default is @ref WUR_IGNORE: a record without a date is left out and logged.
+    /** The default is @ref WUR_IGNORE. A record without a date is left out and logged.
 
         A provider that returns another value has to return the complete list from @ref fetchRecords(), or throw an
         exception: an ID that is missing in a list, although its record is there, makes the record look new later.

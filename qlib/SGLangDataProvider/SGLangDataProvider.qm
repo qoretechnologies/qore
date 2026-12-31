@@ -35,7 +35,7 @@
 module SGLangDataProvider {
     # the module registers process-wide functionality (data provider factories, types, apps or callbacks)
     domains = "PROCESS_CONTROL";
-    version = "1.4";
+    version = "1.6";
     desc = "user module providing a data provider API for SGLang model servers";
     author = "David Nichols <david@qore.org>";
     url = "http://qore.org";
@@ -161,6 +161,7 @@ module SGLangDataProvider {
                 SGLangGenerateRequestDataType::Fields{"text",}, {
                     "preselected": True,
                     "required": True,
+                    "exclusive_with": NOTHING,
                 }
             ) + DataProviderActionCatalog::getActionOptionFromFields(
                 SGLangGenerateRequestDataType::Fields{
@@ -170,7 +171,7 @@ module SGLangDataProvider {
                 }
             ) + DataProviderActionCatalog::getActionOptionFromFields(
                 SGLangGenerateRequestDataType::Fields - (
-                    "text", "json_schema", "regex", "ebnf", "temperature", "max_new_tokens",
+                    "text", "input_ids", "json_schema", "regex", "ebnf", "temperature", "max_new_tokens",
                 )
             ),
             "output_type": SGLangGenerateDataProvider::ResponseType,
@@ -234,6 +235,14 @@ module SGLangDataProvider {
     underlying \c SGLangRestConnection.
 
     @section SGLangDataProviderRelnotes Release Notes
+
+    @subsection SGLangDataProviderv1_6 SGLangDataProvider v1.6
+    - made \c usage optional on \c SGLangChatCompletionResponseDataType
+
+    @subsection SGLangDataProviderv1_5 SGLangDataProvider v1.5
+    - removed the unusable \c input_ids option from the \c generate action (where \c text is required);
+      @ref SGLangDataProvider::SGLangGenerateDataProvider "SGLangGenerateDataProvider" continues to support both
+      \c text and \c input_ids and now declares mutual \c exclusive_with between them
 
     @subsection SGLangDataProviderv1_4 SGLangDataProvider v1.4
     - guarded transport retries with @ref RestClientIo::RestClientIo::canRepeatRequest() so non-idempotent requests are not repeated after they may have reached the server (<a href="https://github.com/qoretechnologies/qore/issues/10441">issue 10441</a>)

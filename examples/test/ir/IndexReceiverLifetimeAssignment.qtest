@@ -1,0 +1,83 @@
+#!/usr/bin/env qore
+# Copyright (C) 2026 Qore Technologies, s.r.o.
+# test-exec-mode: children - checks a child script in every execution mode and as a qcc executable
+# test-platform: macos - native code generation and linking of the qcc executable
+%modern
+%no-child-restrictions
+%prepend-module-path "${SCRIPT_DIR}/../../../qlib"
+%requires QUnit
+%requires ../TestInterpreter.qm
+%requires FsUtil
+%requires ../ExecModeHarness.qm
+
+%include exec-mode-output-test.qc
+
+%exec-class IndexReceiverLifetimeAssignmentTest
+
+# A read of an auto parameter can already have a ReleasePlainLocalRead after the lookup.
+# The same load must not also be released by ReleaseIndexReceiver (#9234).
+class IndexReceiverLifetimeAssignmentTest inherits ExecModeOutputTest {
+    public {
+        const Script = '%modern
+auto sub member(auto x) {
+    x = x.y;
+    return x;
+}
+auto sub chain(auto x) {
+    x = x.y.z;
+    return x;
+}
+auto sub dynamicKeys(auto x, string k, string j) {
+    x = x{k}{j};
+    return x;
+}
+auto sub atIndex(auto x, int i) {
+    x = x[i];
+    return x;
+}
+auto sub nestedIndex(auto x, int i, int j) {
+    x = x[i][j];
+    return x;
+}
+auto sub makeHash() {
+    return {"y": "call"};
+}
+auto sub fromCall() {
+    auto x = makeHash();
+    x = x.y;
+    return x;
+}
+auto sub makeList() {
+    return ("list",);
+}
+auto sub fromHash(string k) {
+    auto x = makeHash();
+    x = x{k};
+    return x;
+}
+auto sub fromList(int i) {
+    auto x = makeList();
+    x = x[i];
+    return x;
+}
+auto top = makeHash();
+top = top.y;
+string key = "y";
+int index = 0;
+auto h = makeHash();
+h = h{key};
+auto l = makeList();
+l = l[index];
+printf("%s %s %s %s %s %s\n", top, fromCall(), h, fromHash(key), l, fromList(index));
+for (int i = 0; i < 2; ++i) {
+    printf("%s %s %s %s %s\n", member({"y": "one"}), chain({"y": {"z": "two"}}),
+        dynamicKeys({"y": {"z": "three"}}, "y", "z"), atIndex(("four",), 0),
+        nestedIndex((("five",),), 0, 0));
+}
+';
+    }
+
+    constructor() : ExecModeOutputTest("IndexReceiverLifetimeAssignment", Script,
+            "call call call call list list\none two three four five\none two three four five\n", "assigns the selected element back to its receiver") {
+    }
+}

@@ -1985,7 +1985,7 @@ QoreIRInstruction* QoreIRBuilder::createHandlerAbandonReturn(int rc, const QoreP
     return inst;
 }
 
-QoreIRInstruction* QoreIRBuilder::createSetCodeParseOptions(const QoreParseOptions& po,
+QoreIRInstruction* QoreIRBuilder::createSetCodeParseOptions(const QoreParseOptions& po, bool function,
         const QoreProgramLocation* loc) {
     // four 32-bit words, each an integer that every tier holds inline (an int of 64 bits can be a node)
     uint64_t lo = static_cast<uint64_t>(po.getLo());
@@ -1996,9 +1996,13 @@ QoreIRInstruction* QoreIRBuilder::createSetCodeParseOptions(const QoreParseOptio
         createConstInt(static_cast<int64_t>(hi & 0xffffffffu), loc)->result,
         createConstInt(static_cast<int64_t>(hi >> 32), loc)->result,
     };
+    QoreIRValue function_mark = function ? createConstInt(1, loc)->result : QoreIRValue();
     auto inst = append<QoreIRInstruction>(QoreIROpcode::SetCodeParseOptions);
     for (const QoreIRValue& word : words) {
         inst->operands.push_back(word);
+    }
+    if (function) {
+        inst->operands.push_back(function_mark);
     }
     inst->loc = loc;
     return inst;

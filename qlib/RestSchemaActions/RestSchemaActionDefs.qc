@@ -457,7 +457,7 @@ public hashdecl RestSchemaFieldOverlayInfo {
     #! Merge this object-valued field's properties into the object that contains it
     /** The response-side counterpart of @ref lift.  A vendor that wraps every resource in an envelope
         returns the thing itself one level down - JSON:API answers
-        @code{.py}
+        @code{.unparsed}
 {"id": "01H…", "type": "profile", "attributes": {"email": …, "first_name": …}}
         @endcode
         - so a workflow reading an e-mail address has to know that \c attributes exists at all.
@@ -605,7 +605,7 @@ public hashdecl RestSchemaActionInfo {
         object body to the top level of the action, which is the right depth for an API whose body *is* the
         object being sent.  It is the wrong depth for one that wraps every body in a fixed envelope: a
         JSON:API vendor sends
-        @code{.py}
+        @code{.unparsed}
 {"data": {"type": "profile", "attributes": {"email": ..., "first_name": ...}}}
         @endcode
         and lifting one level yields a single \c "data" option with everything meaningful two levels inside

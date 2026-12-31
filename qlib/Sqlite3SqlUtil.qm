@@ -26,7 +26,7 @@
 %requires qore >= 1.8
 
 # requires the SqlUtil module
-%requires SqlUtil >= 3.42
+%requires SqlUtil >= 3.44
 
 # compare_version()
 %requires Util >= 1.0
@@ -42,7 +42,7 @@
 # enable all warnings
 
 module Sqlite3SqlUtil {
-    version = "1.12";
+    version = "1.14";
     desc = "user module for working with Sqlite3 SQL data";
     author = "David Nichols <david@qore.org>";
     url = "http://qore.org";
@@ -203,6 +203,8 @@ module Sqlite3SqlUtil {
 
     @par Example:
     @code{.py}
+%requires Schema
+%requires SqlUtil
 hash<auto> desc = {
     "columns": {
         "id": c_int(True),
@@ -260,6 +262,15 @@ hash<auto> desc = {
     See @subpage sqlite3_relnotes "Release Notes" for the changes in each version.
 */
 /** @page sqlite3_relnotes Release Notes
+
+    @section sqlite3sqlutilv114 Sqlite3SqlUtil Module v1.14
+    - added support for the \c statement_time database clock expression
+      (<a href="https://github.com/qoretechnologies/qore/issues/8841">issue 8841</a>)
+    - updated database code-object reverse-engineering support
+      (<a href="https://github.com/qoretechnologies/qore/issues/10473">issue 10473</a>)
+
+    @section sqlite3sqlutilv113 Sqlite3SqlUtil_1_13 Sqlite3SqlUtil Module v1.13
+    - an object given as a value is refused with \c VALUE-ERROR
 
     @section sqlite3sqlutilv112 Sqlite3SqlUtil_1_12 Sqlite3SqlUtil Module v1.12
     - implemented @ref SqlUtil::AbstractTable::describeForeignConstraints() "Sqlite3Table::describeForeignConstraints()"
@@ -1439,6 +1450,14 @@ string sql = pk.getTableConstraintSql();
             return False;
         }
 
+        #! returns the set of schema export sections supported by SQLite3
+        private hash<string, bool> getExportSectionsImpl() {
+            return {
+                "tables": True,
+                "views": True,
+            };
+        }
+
         #! rebuild index implementation. See @ref SqlUtil::AbstractDatabase::rebuildIndex()
         private bool rebuildIndexImpl(string name, *hash<auto> options) {
             throw "REBUILD-INDEX-ERROR", "Sqlite3 does not support index rebuilding";
@@ -1537,6 +1556,11 @@ string sql = pk.getTableConstraintSql();
                     "code": string sub (reference<hash<QueryInfo>> info, string cn, auto arg) {
                         list<string> in_exprs = ();
                         foreach auto v in (arg) {
+                            # an object has no literal; getSqlValue() refuses it, and no method of it is called
+                            if (Qore::type(v) == Type::Object) {
+                                in_exprs += info.table.getSqlValue(v);
+                                continue;
+                            }
                             # a binary value is bound, as with "="
                             if (v.typeCode() == NT_BINARY) {
                                 push info.args, v;
@@ -1611,6 +1635,12 @@ string sql = pk.getTableConstraintSql();
 
             #! expression map overrides for SQLite3
             const Sqlite3ExpressionMap = DefaultExpressionMap + {
+                DP_FUNC_STATEMENT_TIME: DefaultExpressionMap{DP_FUNC_STATEMENT_TIME} + {
+                    "code": string sub (reference<hash<QueryInfo>> info, int role, list<auto> args) {
+                        # Match the driver's IF date binds in UTC, including the shortest fractional part.
+                        return "(rtrim(rtrim(strftime('%Y-%m-%dT%H:%M:%f','now'),'0'),'.')||'+00:00')";
+                    },
+                },
                 # --- Type conversions (SQLite-specific CAST types) ---
                 # Inherit metadata from DefaultExpressionMap; provide SQLite-native code only.
                 DP_OP_TO_STRING: DefaultExpressionMap{DP_OP_TO_STRING} + {
@@ -2617,7 +2647,8 @@ string sql = pk.getTableConstraintSql();
 
         #! returns a string for use in SQL queries representing the DB-specific value of the argument; returns NOTHING if the type cannot be converted to an SQL string
         private static *string getSqlValueIntern(auto v) {
-            switch (v.typeCode()) {
+            # an object has no literal, also if its class has a typeCode() method of its own
+            switch (Qore::type(v) == Type::Object ? NT_OBJECT : v.typeCode()) {
                 case NT_FLOAT: return Sqlite3Table::getFloatValue(v);
                 case NT_INT: return v.toString();
 
@@ -2651,8 +2682,12 @@ string sql = pk.getTableConstraintSql();
             that give the same double (an infinity as a literal that SQLite reads as one, NaN, which SQLite stores as
             \c NULL, as \c null); any other value is written as @ref getSqlValue() writes it (issue #6634)
         */
-        static *string getInValue(auto v) {
-            switch (v.typeCode()) {
+        static *string getInValue(auto value) {
+            # the value is read once
+            auto v;
+            v = value;
+            # an object has no literal, also if its class has a typeCode() method of its own
+            switch (Qore::type(v) == Type::Object ? NT_OBJECT : v.typeCode()) {
                 case NT_DATE: return "'" + v.format("IF") + "'";
                 case NT_NUMBER: return "'" + string(v) + "'";
                 case NT_FLOAT: return Sqlite3Table::getFloatValue(v);
@@ -2716,7 +2751,8 @@ string str = table.getSqlValue(date);
         static *string getSqlValue(auto v) {
            *string str = Sqlite3Table::getSqlValueIntern(v);
             if (!exists str)
-                throw "VALUE-ERROR", sprintf("class Sqlite3Table cannot convert type %y to an SQL string (value: %y)", v.type(), v);
+                throw "VALUE-ERROR", sprintf("class Sqlite3Table cannot convert type %y to an SQL string (value: %y)",
+                    Qore::type(v), v);
             return str;
         }
 

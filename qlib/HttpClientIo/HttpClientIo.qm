@@ -28,7 +28,7 @@
 
 # SSLPrivateKey::hasPemPrivateKey() (qore#9124)
 %requires qore >= 3.0
-%requires Logger >= 1.12
+%requires Logger >= 1.14
 %requires AsyncSocketIo >= 3.11
 %requires HttpServerUtil >= 1.6
 %requires HttpUtil >= 1.4
@@ -36,7 +36,7 @@
 %requires Util >= 3.10
 
 module HttpClientIo {
-    version = "1.52";
+    version = "1.55";
     desc = "Unified HTTP/1.1, HTTP/2, and HTTP/3 client I/O";
     author = "Qore Technologies, s.r.o.";
     url = "https://qore.org";
@@ -219,7 +219,7 @@ HttpClientConnectionManager manager();
 
 # Synchronous request - protocol selected automatically
 # I/O is driven by the controller's event loop; request() blocks via Future
-hash<HttpClientResponseInfo> resp = manager.request(
+hash<auto> resp = manager.request(
     "https://example.com", "GET", "/api/resource");
 printf("Status: %d, Protocol: %s\n", resp.status_code, resp.protocol);
 
@@ -336,6 +336,39 @@ if (state == HttpClientConnectionState::Draining) {
     attempt of its own.
 
     @section httpclientio_relnotes Release Notes
+
+    @subsection httpclientio_v1_55 Version 1.55
+    - sending a QUIC datagram raises \c QUIC-DATAGRAM-BUFFER-FULL if too many wait to be sent on the connection, and
+      \c QUIC-STREAM-CLOSED if the connection is closed; \c QUIC-DATAGRAM-SIZE-ERROR is raised for each datagram that is
+      larger than a packet of the connection can be
+    - a @ref HttpClientIo::HttpClientConnectionManager "HttpClientConnectionManager" is deleted, and its connections
+      are closed, when its last holder releases it, in the thread that does so; before, an open connection kept its
+      manager until the connection had been idle for the idle timeout
+    - an @ref HttpClientIo::HttpClientConnection "HttpClientConnection" does not keep its manager: code that keeps only
+      the connection must also keep the manager or the stream handle; a connection whose socket was taken over after a
+      \c 101 response stays open
+
+    @subsection httpclientio_v1_54 Version 1.54
+    - added per-request physical HTTP attempt reporting via @ref HttpClientIo::HttpClientAttemptInfo
+      "HttpClientAttemptInfo", @ref HttpClientIo::HttpClientRequestOptions::attempt_callback
+      "HttpClientRequestOptions::attempt_callback", and @ref HttpClientIo::HttpClientRequestPollOptions::attempt_callback
+      "HttpClientRequestPollOptions::attempt_callback"
+      (<a href="https://github.com/qoretechnologies/qore/issues/9838">issue 9838</a>)
+
+    @subsection httpclientio_v1_53 Version 1.53
+    - a request with cookies that sandboxed code starts with
+      @ref HttpClientIo::HttpClientConnectionManager::requestAsync() "requestAsync()" for a target that this code may
+      use returns its answer and keeps the cookies of the answer, also if the code owns the connection manager with a
+      proof; added
+      @ref HttpClientIo::HttpClientOwnerIdentity::decideOrigin() "HttpClientOwnerIdentity::decideOrigin()"
+    - added the request option @ref HttpClientIo::HttpClientRequestOptions::hide_target "hide_target": the messages of
+      the request give \c "<masked>" for its target and its URL
+    - added @ref HttpClientIo::HttpClientConnectionManager::parseProxyUrl()
+      "HttpClientConnectionManager::parseProxyUrl()", which parses a proxy URL as the \c proxy_url option does
+    - added @ref HttpClientIo::HttpClientConnectionManager::getProxyOption()
+      "HttpClientConnectionManager::getProxyOption()", which returns the \c proxy option of a client
+    - added @ref HttpClientIo::HttpClientConnectionManager::getProxyUrl() "HttpClientConnectionManager::getProxyUrl()"
+    - an HTTP/3 stream can be canceled in the step of a poll operation, where the call does not wait
 
     @subsection httpclientio_v1_52 Version 1.52
     - a connect error after a redirected write carries \c request_sent set to @ref True in its argument.
@@ -1140,6 +1173,88 @@ public namespace HttpClientIo {
         *string close_reason;
     }
 
+    #! Per-physical-attempt transport facts emitted to an optional attempt callback (qore#9838)
+    /** Contains only transport metadata (no headers, bodies, credentials, or userinfo).
+
+        @since HttpClientIo 1.54
+    */
+    public hashdecl HttpClientAttemptInfo {
+        #! Target host of this physical attempt (userinfo stripped)
+        *string host;
+
+        #! Target port of this physical attempt
+        *int port;
+
+        #! HTTP status code received from the server, or @ref nothing if no response status arrived
+        *int http_status;
+
+        #! Send progress of this attempt: \c "nothing_sent", \c "partly_sent", \c "completely_sent", or \c "unknown"
+        string send_state = "unknown";
+
+        #! Exception error code if the attempt failed, or @ref nothing on HTTP response
+        *string error_code;
+
+        #! Elapsed wire duration of this physical attempt in milliseconds
+        int duration_ms = 0;
+
+        #! Cause of this attempt: \c "first", \c "redirect", \c "auth_replay", or \c "retry"
+        string cause = "first";
+
+        #! Optional sanitized reason token (e.g. \c "http_307", \c "http_401", \c "transport_retry")
+        *string cause_reason;
+    }
+
+    #! Safely invokes a per-request attempt callback, ignoring any exception raised by it; for modules of this repository (qore#9838)
+    public sub http_client_emit_attempt(*code<nothing(hash<HttpClientAttemptInfo>)> cb,
+            hash<HttpClientAttemptInfo> info) {
+        if (!cb) {
+            return;
+        }
+        try {
+            cb(info);
+        } catch () {
+        }
+    }
+
+    #! Extracts host and effective port from a URL (strips userinfo, path, query, fragment); for modules of this repository (qore#9838)
+    public hash<auto> sub http_client_extract_attempt_endpoint(string url) {
+        try {
+            hash<UrlInfo> u = parse_url(url);
+            hash<auto!> rv = {};
+            if (u.host.val()) {
+                rv.host = u.host;
+            }
+            if (exists u.port) {
+                rv.port = u.port;
+            } else if (u.host.val()) {
+                string proto = (u.protocol ?? "").lwr();
+                if (proto == "https" || proto == "wss") {
+                    rv.port = 443;
+                } else if (proto == "http" || proto == "ws") {
+                    rv.port = 80;
+                }
+            }
+            return rv;
+        } catch () {
+            return {};
+        }
+    }
+
+    #! Determines send_state for a failed physical attempt; for modules of this repository (qore#9838)
+    public string sub http_client_classify_failed_send_state(*HttpClientStreamHandle stream, hash<ExceptionInfo> ex) {
+        if (ex.arg.typeCode() == NT_HASH && ex.arg.hasKey("request_sent")
+                && ex.arg.request_sent === False) {
+            return "nothing_sent";
+        }
+        if (!stream || !stream.isSubmitted()) {
+            return "nothing_sent";
+        }
+        if (ex.err == "SOCKET-SEND-ERROR") {
+            return "partly_sent";
+        }
+        return "unknown";
+    }
+
     #! Options of a request of @ref HttpClientConnectionManager::request() and
     #! @ref HttpClientConnectionManager::requestAsync()
     /** @since HttpClientIo 1.0
@@ -1200,6 +1315,40 @@ public namespace HttpClientIo {
         /** @since HttpClientIo 1.17
         */
         *bool redirect_passthru;
+
+        #! If @ref True, the log messages of the request and the errors that this module raises for it give
+        #! \c "<masked>" for its target and its URL
+        /** The method, the server and the time of the request are still logged.  The option applies only to the
+            request that it is given for, with its redirects: nothing is registered with the connection manager, so
+            it needs no rights to a manager that other clients use, and the messages of other requests are not
+            changed.  Other code that uses the same target, and the server, log it as they do otherwise.
+
+            Only @ref HttpClientConnectionManager::request() takes the option;
+            @ref HttpClientConnectionManager::requestAsync() and @ref HttpClientConnectionManager::newRequestState()
+            raise \c HTTPCLIENT-OPTION-ERROR for it.  The response is returned as usual, also with the URL in
+            \c effective_url and the addresses of its redirects.
+
+            @since HttpClientIo 1.53
+        */
+        *bool hide_target;
+
+        #! Optional per-request callback receiving @ref HttpClientAttemptInfo for each physical wire attempt
+        /** For asynchronous requests (@ref HttpClientConnectionManager::requestAsync() and poll operations), this
+            callback may be invoked on an async I/O controller thread and must not block or perform waiting I/O.
+
+            @since HttpClientIo 1.54
+        */
+        *code<nothing(hash<HttpClientAttemptInfo>)> attempt_callback;
+
+        #! Optional initial attempt cause override (e.g. \c "auth_replay")
+        /** @since HttpClientIo 1.54
+        */
+        *string attempt_cause;
+
+        #! Optional sanitized reason token for @ref attempt_cause
+        /** @since HttpClientIo 1.54
+        */
+        *string attempt_cause_reason;
     }
 
     #! Credentials for HTTP authentication
@@ -3349,11 +3498,15 @@ HttpClientConnectionManager mgr(<HttpClientConnectionManagerOptions>{
     #! Returns a request target or URL for a log message or an exception, with sensitive query values masked
     /** The values of the query parameters with sensitive names are masked as with
         @ref HttpServer::mask_sensitive_url_query_values() "mask_sensitive_url_query_values()" (the default
-        @ref HttpServer::HttpQueryLogMasking::NameMasked "NameMasked" mode); the log masks of a connection manager
+        @ref HttpServer::HttpQueryLogMasking "NameMasked" mode); the log masks of a connection manager
         (see @ref HttpClientIo::HttpClientConnectionManager::addLogMask() "addLogMask()") apply to log messages after
-        this
+        this; with the @ref HttpClientIo::HttpClientRequestOptions::hide_target "hide_target" option of the request that
+        the thread makes, nothing of the target is given
     */
     string sub http_client_diagnostic_target(string target) {
+        if (http_client_target_hidden) {
+            return "<masked>";
+        }
         return mask_sensitive_url_query_values(target);
     }
 

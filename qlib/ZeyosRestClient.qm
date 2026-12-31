@@ -26,14 +26,14 @@
 
 %modern
 
-%requires(reexport) RestClient >= 2.52
+%requires(reexport) RestClient >= 2.58
 %requires(reexport) RestClientIo
 %requires(reexport) ConnectionProvider >= 3.1
 
 %requires json
 
 module ZeyosRestClient {
-    version = "1.4";
+    version = "1.5";
     desc = "user module for calling zeyos.com REST services";
     author = "Alzhan Turlybekov <alzhan.turlybekov@qoretechnologies.com>, David Nichols <david.nichols@qoretechnologies.com>";
     url = "http://qore.org";
@@ -89,6 +89,9 @@ printf("Response body: %Y\n", response.body);
     @endcode
 
     @section Zeyosrestclientrelnotes Release Notes
+
+    @subsection Zeyosrestclientv1_5 ZeyosRestClient v1.5
+    - a login response without a token, or with an empty or blank one, raises \c REST-LOGIN-ERROR
 
     @subsection Zeyosrestclientv1_4 ZeyosRestClient v1.4
     - threads that use one client share one login or renewal of its token (see @ref restclient_token_state;
@@ -277,7 +280,11 @@ ZeyosRestClient zeyos(
             "identifier": identifier ?? self.uniqueHash(),
             "appsecret": appsecret,
         }), \info, True, {"Content-Type": MimeTypeJson});
-        setToken("Bearer", result.body.token);
+        auto token = result.body.typeCode() == NT_HASH ? result.body.token : NOTHING;
+        if (!RestClient::RestDiagnostics::isToken(token)) {
+            throw "REST-LOGIN-ERROR", "the login response does not contain a token";
+        }
+        setToken("Bearer", token);
         return result;
     }
 }

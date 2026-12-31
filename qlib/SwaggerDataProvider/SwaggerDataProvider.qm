@@ -32,11 +32,11 @@
 # allow the use of the weak reference assignment operator: ':='
 %allow-weak-references
 
-%requires(reexport) DataProvider >= 3.67
+%requires(reexport) DataProvider >= 3.76
 %requires Logger >= 1.7
 %requires RestSchemaValidator >= 2.26
 %requires(reexport) Swagger >= 2.32
-%requires(reexport) RestClientIo >= 1.9
+%requires(reexport) RestClientIo >= 1.43
 
 module SwaggerDataProvider {
     # the module registers process-wide functionality (data provider factories, types, apps or callbacks)
@@ -87,6 +87,9 @@ module SwaggerDataProvider {
     @section swaggerdataprovider_relnotes Release Notes
 
     @subsection swaggerdataprovider_v1_17 SwaggerDataProvider v1.17
+    - @ref DataProvider::AbstractDataProvider::updateConnectionObjects() "updateConnectionObjects()" raises
+      \c UPDATE-CONNECTION-UNSUPPORTED with the reason \c "client"; a renewed token is taken over with
+      @ref DataProvider::AbstractDataProvider::updateConnectionToken() "updateConnectionToken()"
     - @ref SwaggerDataProvider::SwaggerRequestDataProvider "SwaggerRequestDataProvider" now exposes open path
       parameters in the \c path field of its request type (matching
       @ref OpenApi3DataProvider::OpenApi3RequestDataProvider "OpenApi3RequestDataProvider"), serializing each value as

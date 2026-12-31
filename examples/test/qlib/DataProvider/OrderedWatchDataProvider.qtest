@@ -991,7 +991,7 @@ public class OrderedWatchDataProviderTest inherits QUnit::Test {
 
         # empty answers, however many
         look(records(100));
-        foreach int i in (xrange(3)) {
+        for (int i = 0; i < 3; ++i) {
             look(());
         }
         assertEq(100, saved.last().undated_ids.size());

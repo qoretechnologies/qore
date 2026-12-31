@@ -129,12 +129,6 @@ public class ConnectClient {
     private:internal {
         #! Maximum cumulative decompressed bytes of compressed frames per stream (0 = no limit)
         int m_max_decompressed_body_size;
-
-        #! the identity of the object that the connections belong to
-        /** A copy has the members of the original, also this one, but another identity, whichever class's \c copy()
-            method refuses it or fails: its destructor leaves the connections of the original open (qore#10009)
-        */
-        *string holder_id;
     }
 
     #! Create a Connect client
@@ -153,7 +147,6 @@ public class ConnectClient {
         the target of the client for the borrower
     */
     constructor(string url, *AbstractConnectCodec codec, *hash<ConnectClientOptions> opts) {
-        holder_id = get_object_unique_hash(self);
         m_url = url;
         if (!codec) {
             codec = new YamlConnectCodec();
@@ -435,6 +428,9 @@ client.sendDatagram("Telemetry", "Report", {"cpu": 42.5, "mem": 1024});
         @throw CONNECT-TIMEOUT if the server does not acknowledge within the timeout
         (default 30s; override with \c opts.timeout_ms)
         @throw CONNECT-DATAGRAM-ERROR if the server refused the call, with the @ref ConnectErrorInfo as argument
+        @throw QUIC-DATAGRAM-BUFFER-FULL if too many datagrams wait to be sent on the connection; the call has ended,
+        and the client can be used for others (see @ref connecttransport_datagram)
+        @throw QUIC-STREAM-CLOSED if the connection is closed
     */
     nothing sendDatagram(string service, string method, auto message,
             *hash<ConnectCallOptions> opts) {
@@ -563,8 +559,6 @@ if (exists reply) {
 
         @throw COPY-ERROR always
 
-        @note The destructor of a subclass also runs for the refused copy, which has the members of the original
-
         @since Connect 1.22
     */
     copy() {
@@ -574,10 +568,6 @@ if (exists reply) {
 
     #! Destructor — ensures resources are released
     destructor() {
-        # not for a copy that was refused
-        if (holder_id != get_object_unique_hash(self)) {
-            return;
-        }
         try {
             m_mgr.closeAll();
         } catch (hash<ExceptionInfo> ex) {

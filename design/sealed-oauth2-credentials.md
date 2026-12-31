@@ -48,8 +48,9 @@ Secrets that trusted code supplies are sealed: used for the client's token reque
   (`checkOAuth2GrantOptions()` gets them as `satisfied`), and every token request (login, refresh, non-blocking login and
   refresh, `RestClientIo::startOAuth2PollRefreshToken()`, the polling pings) is made by the credentials: the client's
   token URL, alternate token URL and signer, headers, logger and TLS options take no part.
-- `RestClientIo::startOAuth2PollRefreshToken()` returns `{"poll": <operation>}` instead of the request parts, which
-  would hold the secret; `RestClientIoPingPollOperation` drives it in the `oauth2-sealed` state.
+- `RestClientIo::startOAuth2PollRefreshToken()` returns the operation in the key `poll` (with `token_state`, as for
+  any request) instead of the request parts, which would hold the secret; `RestClientIoPingPollOperation` drives it in
+  the `oauth2-sealed` state.
 
 ## Connections
 

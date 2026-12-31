@@ -75,6 +75,27 @@ public hashdecl IndexInfo {
     int pendingFiles = 0;
 }
 
+#! Lightweight module and directive load metadata extracted from a source file without AST parsing
+public hashdecl FileLoadInfo {
+    #! @ref True if the file is a module (.qm, contains a module declaration, or a .qc inside a split module)
+    bool isModule = False;
+
+    #! @ref True if the file is a workspace library file (.ql, .qc outside a split module, or Qorus object file)
+    bool isLibrary = False;
+
+    #! Module name if this file belongs to a module, or @ref nothing
+    *string moduleName;
+
+    #! Direct module names referenced by %%requires or %%try-module directives
+    list<string> requiredModules = ();
+
+    #! Direct file URIs referenced by path-based %%requires or %%try-module directives
+    list<string> requiredUris = ();
+
+    #! Direct file URIs referenced by %%include directives
+    list<string> includeUris = ();
+}
+
 #! Class inheritance relations, keyed by declared class name
 /** Parent class names are reduced to the part after the last @c "::".
 */
@@ -84,6 +105,21 @@ public hashdecl ClassGraph {
 
     #! The names of the classes that inherit each class
     hash<string, hash<string, bool>> children = {};
+
+    #! The canonical namespace-qualified parent class names of each class
+    hash<string, hash<string, bool>> qualifiedParents = {};
+
+    #! The canonical namespace-qualified child class names of each class
+    hash<string, hash<string, bool>> qualifiedChildren = {};
+
+    #! Raw superclass names as written for each canonical qualified class name
+    hash<string, list<string>> rawParents = {};
+
+    #! Mapping from bare class name to all canonical namespace-qualified class names
+    hash<string, hash<string, bool>> classesByBareName = {};
+
+    #! Declaring URI(s) for each canonical qualified class name (for %requires-scoped disambiguation)
+    hash<string, hash<string, bool>> classUris = {};
 }
 
 #! The symbols declared in a source file, without its syntax tree
@@ -130,6 +166,9 @@ public class FileIndex {
 
         #! The LSP diagnostics of the syntax errors of the file, if any
         *list<hash<auto>> diagnostics;
+
+        #! Lightweight module and directive load metadata for reference candidate scoping
+        hash<FileLoadInfo> loadInfo = <FileLoadInfo>{};
     }
 
     #! Creates the index from a parsed document
@@ -139,6 +178,7 @@ public class FileIndex {
     constructor(Document doc, int sourceSize) {
         uri = doc.getUri();
         self.sourceSize = sourceSize;
+        loadInfo = doc.getLoadInfo();
         *astparser::AstTree tree = doc.getTree();
         if (tree) {
             identifierFilter = tree.getIdentifierFilter();
@@ -159,9 +199,11 @@ public class FileIndex {
             push bareNames, haveBare ? bare[i].name : FileIndex::getLastComponent(sym.name);
             ranges += (sym.kind, range.start.line, range.start.character, range.end.line, range.end.character);
             if (sym.kind == ASTSymbolKind.Class) {
+                string qname = (sym.name.size() >= 2 && sym.name.substr(0, 2) == "::")
+                    ? sym.name.substr(2) : sym.name;
                 push classes, <IndexedClass>{
                     "name": bareNames[i],
-                    "qualifiedName": sym.name,
+                    "qualifiedName": qname,
                     "parents": doc.getSuperclassNames(range.start) ?? (),
                     "symbol": i,
                 };
@@ -185,6 +227,124 @@ public class FileIndex {
         return i == -1 ? name : name.substr(i + 2);
     }
 
+    #! Returns the enclosing namespace path of a canonical qualified name, or "" for root
+    static string getParentNamespace(string name) {
+        int i = name.rfind("::");
+        return i == -1 ? "" : name.substr(0, i);
+    }
+
+    #! Unified Qore name resolution rule (matches parser semantics, NO suffix comparison):
+    #! 1. Leading "::" anchors strictly at root.
+    #! 2. Walks enclosing namespaces from innermost outward to root (own namespace before root).
+    #! 3. Qualified names (containing "::") never match by suffix outside enclosing scopes.
+    #! 4. Bare names fall back to unique global lookup iff unambiguous; multiple candidates set ambiguousCands.
+    static *string resolveQualifiedName(string curNs, bool leadingColons, string relPath,
+            hash<string, auto> knownSet, *hash<string, hash<string, bool>> byBareName,
+            *reference<list<string>> ambiguousCands) {
+        if (!relPath.val()) {
+            return NOTHING;
+        }
+        if (leadingColons) {
+            return exists knownSet{relPath} ? relPath : NOTHING;
+        }
+        list<string> nsSegs = curNs.val() ? curNs.split("::") : ();
+        for (int k = nsSegs.size(); k >= 0; --k) {
+            string cand = k == 0 ? relPath : (join("::", nsSegs[0..k - 1]) + "::" + relPath);
+            if (exists knownSet{cand}) {
+                return cand;
+            }
+        }
+        if (relPath.find("::") != -1) {
+            return NOTHING;
+        }
+        if (byBareName && byBareName{relPath}) {
+            list<string> cands = keys byBareName{relPath};
+            if (cands.size() == 1) {
+                return cands[0];
+            }
+            if (cands.size() > 1) {
+                ambiguousCands = sort(cands);
+            }
+        }
+        return NOTHING;
+    }
+
+    #! Resolves raw superclass names in a ClassGraph into canonical namespace-qualified parent/child edges
+    /** @param graph the class graph to finalize
+        @param onlyClasses optional subset of canonical class names to re-resolve
+        @param checkCancel optional cooperative cancellation callback
+        @param getVisibleUris optional callback returning the set of URIs visible forward from a declaring URI
+        (via \c %requires / \c %include / workspace libraries); when a bare superclass name is globally ambiguous
+        across unrelated namespaces, candidates are narrowed to classes declared in those visible URIs and resolved
+        only if exactly one candidate remains
+    */
+    static finalizeQualifiedClassGraph(reference<hash<ClassGraph>> graph, *list<string> onlyClasses,
+            *code checkCancel, *code<*hash<string, bool>(string)> getVisibleUris) {
+        list<string> targets = onlyClasses ?? keys graph.rawParents;
+        foreach string cls in (targets) {
+            if (checkCancel) {
+                checkCancel();
+            }
+            if (graph.qualifiedParents{cls}) {
+                foreach string oldP in (keys graph.qualifiedParents{cls}) {
+                    if (exists graph.qualifiedChildren{oldP}) {
+                        remove graph.qualifiedChildren{oldP}{cls};
+                    }
+                }
+            }
+            graph.qualifiedParents{cls} = {};
+            *list<string> rawPs = graph.rawParents{cls};
+            if (!rawPs) {
+                continue;
+            }
+            string curNs = FileIndex::getParentNamespace(cls);
+            *hash<string, bool> visibleUris;
+            bool computedVisible = False;
+            foreach string parent in (rawPs) {
+                bool lc = False;
+                string rel = parent;
+                if (rel.size() >= 2 && rel.substr(0, 2) == "::") {
+                    lc = True;
+                    rel = rel.substr(2);
+                }
+                *list<string> ambigCands;
+                *string resolved = FileIndex::resolveQualifiedName(
+                    curNs, lc, rel, graph.qualifiedParents, graph.classesByBareName, \ambigCands);
+                if (!resolved && ambigCands && getVisibleUris && graph.classUris{cls}) {
+                    if (!computedVisible) {
+                        computedVisible = True;
+                        visibleUris = {};
+                        foreach string declUri in (keys graph.classUris{cls}) {
+                            *hash<string, bool> vis = getVisibleUris(declUri);
+                            if (vis) {
+                                visibleUris += vis;
+                            }
+                        }
+                    }
+                    if (visibleUris) {
+                        list<string> narrowed = ();
+                        foreach string cand in (ambigCands) {
+                            foreach string candUri in (keys graph.classUris{cand}) {
+                                if (visibleUris{candUri}) {
+                                    push narrowed, cand;
+                                    break;
+                                }
+                            }
+                        }
+                        # Resolve only when narrowing leaves a single unambiguous candidate; never guess
+                        if (narrowed.size() == 1) {
+                            resolved = narrowed[0];
+                        }
+                    }
+                }
+                if (resolved && resolved != cls) {
+                    graph.qualifiedParents{cls}{resolved} = True;
+                    graph.qualifiedChildren{resolved}{cls} = True;
+                }
+            }
+        }
+    }
+
     #! Returns the URI of the file
     string getUri() {
         return uri;
@@ -193,6 +353,99 @@ public class FileIndex {
     #! Returns the size of the source in bytes
     int getSourceSize() {
         return sourceSize;
+    }
+
+    #! Returns the lightweight module and directive load metadata for this file
+    hash<FileLoadInfo> getLoadInfo() {
+        return loadInfo;
+    }
+
+    #! Extracts lightweight module and directive load metadata from a URI and source text
+    static hash<FileLoadInfo> extractLoadInfo(string uri, *string text) {
+        hash<FileLoadInfo> info();
+        string path;
+        try {
+            path = Document::getFilePath(uri);
+        } catch (hash<ExceptionInfo> ex) {
+            path = uri;
+        }
+        string dir = dirname(path);
+        string base = basename(path);
+
+        if (base =~ /\.qm$/) {
+            info.isModule = True;
+            info.moduleName = regex_subst(base, "\.qm$", "");
+        } else if (base =~ /\.qc$/) {
+            string dirName = basename(dir);
+            if (dirName.val() && is_file(dir + "/" + dirName + ".qm")) {
+                info.isModule = True;
+                info.moduleName = dirName;
+            } else {
+                info.isLibrary = True;
+            }
+        } else if (base =~ /\.(?:ql|qfd|qclass|qstep|qjob|qwf|qconn)$/) {
+            info.isLibrary = True;
+        }
+
+        if (!text.val()) {
+            return info;
+        }
+
+        hash<string, bool> reqMods = {};
+        hash<string, bool> reqUris = {};
+        hash<string, bool> incUris = {};
+
+        foreach string line in (text.split("\n")) {
+            if (!info.moduleName) {
+                *list<*string> mm = (line =~ x/^\s*module\s+([A-Za-z_]\w*)\s*\{/);
+                if (mm) {
+                    info.isModule = True;
+                    info.isLibrary = False;
+                    info.moduleName = mm[0];
+                    continue;
+                }
+            }
+            if (line.size() < 2 || line[0] != "%") {
+                continue;
+            }
+            *list<*string> m;
+            if ((m = (line =~ x/^%requires(?:\(reexport\))?\s+([^\s<>=!]+)/))
+                    || (m = (line =~ x/^%try-(?:reexport-)?module(?:\s*\(\s*\$?\w+\s*\))?\s+([^\s<>=!]+)/))) {
+                string arg = m[0];
+                if (arg.size() >= 2 && ((arg[0] == "\"" && arg[arg.size() - 1] == "\"")
+                        || (arg[0] == "'" && arg[arg.size() - 1] == "'"))) {
+                    arg = arg.substr(1, arg.size() - 2);
+                }
+                if (arg =~ /[\/\\]/ || arg =~ /\.qm$/) {
+                    string absPath = DocumentLinks::normalizePath(
+                        DocumentLinks::absolute(DocumentLinks::expand(arg, dir), dir));
+                    reqUris{Document::getFileUri(absPath)} = True;
+                    if (absPath !~ /\.qm$/) {
+                        reqUris{Document::getFileUri(absPath + ".qm")} = True;
+                    }
+                    string mname = regex_subst(basename(absPath), "\.qm$", "");
+                    if (mname.val()) {
+                        reqMods{mname} = True;
+                    }
+                } else {
+                    reqMods{arg} = True;
+                }
+            } else if (m = (line =~ x/^%include\s+(.+?)\s*$/)) {
+                string arg = m[0];
+                if (arg.size() >= 2 && ((arg[0] == "\"" && arg[arg.size() - 1] == "\"")
+                        || (arg[0] == "'" && arg[arg.size() - 1] == "'"))) {
+                    arg = arg.substr(1, arg.size() - 2);
+                }
+                string absPath = DocumentLinks::normalizePath(
+                    DocumentLinks::absolute(DocumentLinks::expand(arg, dir), dir));
+                incUris{Document::getFileUri(absPath)} = True;
+            }
+        }
+
+        info.requiredModules = keys reqMods;
+        info.requiredUris = keys reqUris;
+        info.includeUris = keys incUris;
+        return info;
     }
 
     #! Returns the number of symbols in the index
@@ -281,6 +534,24 @@ public class FileIndex {
             if (!graph.parents{cls.name}) {
                 graph.parents{cls.name} = {};
             }
+            if (!graph.qualifiedParents{cls.qualifiedName}) {
+                graph.qualifiedParents{cls.qualifiedName} = {};
+            }
+            if (cls.parents) {
+                if (graph.rawParents{cls.qualifiedName}) {
+                    foreach string p in (cls.parents) {
+                        if (!graph.rawParents{cls.qualifiedName}.contains(p)) {
+                            push graph.rawParents{cls.qualifiedName}, p;
+                        }
+                    }
+                } else {
+                    graph.rawParents{cls.qualifiedName} = cls.parents;
+                }
+            } else if (!exists graph.rawParents{cls.qualifiedName}) {
+                graph.rawParents{cls.qualifiedName} = ();
+            }
+            graph.classesByBareName{cls.name}{cls.qualifiedName} = True;
+            graph.classUris{cls.qualifiedName}{uri} = True;
             foreach string parent in (cls.parents) {
                 string parentName = FileIndex::getLastComponent(parent);
                 graph.parents{cls.name}{parentName} = True;
@@ -321,6 +592,86 @@ public class FileIndex {
             }
         }
         return ret;
+    }
+
+    #! Returns the canonical namespace-qualified names of classes in the file that declare the given member
+    list<string> getQualifiedClassesWithMember(string member) {
+        if (!classes || !bareNames.contains(member)) {
+            return ();
+        }
+        hash<string, bool> classSet = (map {$1.qualifiedName: True}, classes) ?? {};
+        string suffix = "::" + member;
+        list<string> ret = ();
+        for (int i = 0; i < names.size(); ++i) {
+            if (bareNames[i] != member || names[i].length() <= suffix.length()
+                    || names[i].substr(-suffix.length()) != suffix) {
+                continue;
+            }
+            string prefix = names[i].substr(0, names[i].length() - suffix.length());
+            if (prefix.size() >= 2 && prefix.substr(0, 2) == "::") {
+                prefix = prefix.substr(2);
+            }
+            if (classSet{prefix} && !ret.contains(prefix)) {
+                push ret, prefix;
+            }
+        }
+        return ret;
+    }
+
+    #! Returns the canonical qualified names of non-member top-level/global declarations with the given bare name
+    list<string> getQualifiedTopLevelDecls(string bareName) {
+        if (!bareNames.contains(bareName)) {
+            return ();
+        }
+        hash<string, bool> classSet = (map {$1.qualifiedName: True}, classes) ?? {};
+        string suffix = "::" + bareName;
+        list<string> ret = ();
+        for (int i = 0; i < names.size(); ++i) {
+            if (bareNames[i] != bareName) {
+                continue;
+            }
+            int kind = ranges[i * RangeFields];
+            if (kind == ASTSymbolKind.Method || kind == ASTSymbolKind.Constructor
+                    || kind == ASTSymbolKind.Field || kind == ASTSymbolKind.Property
+                    || kind == ASTSymbolKind.Module) {
+                continue;
+            }
+            string qname = (names[i].size() >= 2 && names[i].substr(0, 2) == "::")
+                ? names[i].substr(2) : names[i];
+            if ((kind == ASTSymbolKind.Constant || kind == ASTSymbolKind.Function)
+                    && qname.length() > suffix.length()
+                    && qname.substr(-suffix.length()) == suffix
+                    && classSet{qname.substr(0, qname.length() - suffix.length())}) {
+                continue;
+            }
+            if (!ret.contains(qname)) {
+                push ret, qname;
+            }
+        }
+        return ret;
+    }
+
+    #! Adds all non-member top-level/global declarations in this file to a bare-name -> canonical-names map
+    addTopLevelDeclsToMap(reference<hash<string, hash<string, bool>>> declMap) {
+        hash<string, bool> classSet = (map {$1.qualifiedName: True}, classes) ?? {};
+        for (int i = 0; i < names.size(); ++i) {
+            int kind = ranges[i * RangeFields];
+            if (kind == ASTSymbolKind.Method || kind == ASTSymbolKind.Constructor
+                    || kind == ASTSymbolKind.Field || kind == ASTSymbolKind.Property
+                    || kind == ASTSymbolKind.Module) {
+                continue;
+            }
+            string qname = (names[i].size() >= 2 && names[i].substr(0, 2) == "::")
+                ? names[i].substr(2) : names[i];
+            string bname = bareNames[i];
+            if ((kind == ASTSymbolKind.Constant || kind == ASTSymbolKind.Function)
+                    && qname.length() > bname.length() + 2
+                    && qname.substr(-(bname.length() + 2)) == "::" + bname
+                    && classSet{qname.substr(0, qname.length() - bname.length() - 2)}) {
+                continue;
+            }
+            declMap{bname}{qname} = True;
+        }
     }
 
     #! Returns @ref True if the file can contain the identifier when it was indexed

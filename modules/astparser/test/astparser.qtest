@@ -515,6 +515,10 @@ sub test() {
         addTestCase("Hover doc comments", \testHoverDocComments());
         addTestCase("deprecated with a message", \testDeprecatedMessage());
         addTestCase("root-qualified cast<> types", \testRootQualifiedCast());
+        addTestCase("scoped find references and receiver filtering", \testScopedFindReferences());
+        addTestCase("short names in the lists of the reference search", \testShortNamesInSearchLists());
+        addTestCase("unified namespace & qualified class identity in findReferences", \testUnifiedNamespaceFindReferences());
+        addTestCase("generic superclass names via syntax base node (qore#9443)", \testGenericSuperclassNames());
         addTestCase("List assignments with generic types", \testListAssignmentGenericTypes());
         addTestCase("type names, top-level locals and self (qore#9591)", \testTypeNamesLocalsAndSelf());
         addTestCase("comments after a declaration (qore#10448)", \testTrailingComments());
@@ -5031,5 +5035,194 @@ sub broken(int x) {
         assertEq(0, parser.getErrorCount(), "root-qualified cast<> parses without errors");
         string text = treeText(tree);
         assertEq(5, (text =~ x/(\(cast_expression)/g).size(), text);
+    }
+
+    #! issue #9443: scoped/lexical findReferences, getReferenceScope, relatedTypes, and skippedUntyped
+    testScopedFindReferences() {
+        string code = "%modern\n"
+            + "hashdecl MyH { int total; }\n"
+            + "class Base { public { int total; } int g() { return self.total + total; } }\n"
+            + "class Sub inherits Base { int h() { return total; } }\n"
+            + "class Other { public { int total; } int o() { return total; } }\n"
+            + "int sub total() { return 1; }\n"
+            + "sub run(Base b, Sub s, Other o, auto u, hash<MyH> mh) {\n"
+            + "    int total = 10;\n"
+            + "    {\n"
+            + "        int total = 20;\n"
+            + "        int a = total;\n"
+            + "    }\n"
+            + "    hash<auto> h1 = {total: 1, (total): 2};\n"
+            + "    hash<MyH> h2 = <MyH>{total: 3};\n"
+            + "    int r = b.total + s.total + o.total + u.total + mh.total;\n"
+            + "}\n";
+        AstParser parser();
+        *AstTree tree = parser.parseString(code);
+        assertTrue(exists tree);
+        AstTreeSearcher searcher();
+
+        # getReferenceScope on local, function, member, hash key
+        *hash<auto> scLocal = searcher.getReferenceScope(tree, 7, 8);
+        assertEq("local", scLocal.scope);
+        assertEq("local", scLocal.kind);
+
+        *hash<auto> scFn = searcher.getReferenceScope(tree, 5, 8);
+        assertEq("global", scFn.scope);
+        assertEq("top_level", scFn.kind);
+
+        *hash<auto> scMem = searcher.getReferenceScope(tree, 2, 26);
+        assertEq("member", scMem.kind);
+        assertEq("Base", scMem.owner);
+
+        *hash<auto> scKey = searcher.getReferenceScope(tree, 12, 21);
+        assertEq(True, scKey.is_hash_key);
+
+        # Local outer total (line 7 col 8): decl (line 7) + computed key (line 12); excludes inner block & plain key
+        *list<auto> localRefs = searcher.findReferences(tree, "file:///t.q", 7, 8, True);
+        assertEq((7, 12), (map $1.range.start.line, localRefs));
+
+        # Function total() (line 5 col 8) with includeDecl=False: 0 refs (empty list, NOT nothing!)
+        *list<auto> fnNoDecl = searcher.findReferences(tree, "file:///t.q", 5, 8, False);
+        assertTrue(exists fnNoDecl);
+        assertEq(0, fnNoDecl.size());
+
+        # Member Base::total with relatedTypes=("Base", "Sub") and skippedUntyped tracking
+        *hash<auto> skipped;
+        *list<auto> memRefs = searcher.findReferencesCrossDoc(tree, "file:///t.q", 2, 26, True, NOTHING,
+            ("Base", "Sub"), \skipped);
+        # Matches: decl (line 2), self.total (line 2), bare total (line 2), Sub bare total (line 3),
+        # b.total (line 14), s.total (line 14) => 6 refs; excludes Other, o.total, mh.total, u.total
+        assertEq(6, memRefs.size(), sprintf("expected 6 Base/Sub member refs, got %y", memRefs));
+        assertEq({"file:///t.q": 1}, skipped, "u.total must be counted in skippedUntyped");
+
+        # Hashdecl MyH::total (line 1 col 19): decl (line 1), <MyH>{total: 3} (line 13), mh.total (line 14)
+        *hash<auto> hdSkipped;
+        *list<auto> hdRefs = searcher.findReferencesCrossDoc(tree, "file:///t.q", 1, 19, True, NOTHING,
+            ("MyH",), \hdSkipped);
+        assertEq((1, 13, 14), (map $1.range.start.line, hdRefs));
+        assertEq({"file:///t.q": 1}, hdSkipped);
+    }
+
+    #! issue #9443: names of a few characters count in relatedTypes, known_decls, and known_types
+    testShortNamesInSearchLists() {
+        string code = "%modern\n"
+            + "namespace N { public sub g() { f(); T::m(); } }\n"
+            + "sub f() {}\n"
+            + "class T { static int m() { return 1; } }\n"
+            + "class Base { public { int total; } }\n"
+            + "sub run(Base b, Ext e) { int r = b.total + e.total; }\n";
+        AstParser parser();
+        *AstTree tree = parser.parseString(code);
+        assertTrue(exists tree);
+        AstTreeSearcher searcher();
+        code lines = list<auto> sub (int line, int col, *list<string> related, *hash<auto> opts) {
+            return map $1.range.start.line, searcher.findReferencesCrossDoc(tree, "file:///s.q", line, col, True,
+                NOTHING, related, NOTHING, NOTHING, opts);
+        };
+
+        # the names are computed, so that they are not constants of the program
+        string fn = substr("N::f_", 0, 4);
+        string cls = substr("N::T_", 0, 4);
+        string ext = substr("Ext_", 0, 3);
+        string base = substr("Base_", 0, 4);
+
+        # f() in N is the function of the root namespace unless another document declares N::f()
+        assertEq((1, 2), lines(2, 4));
+        assertEq((2,), lines(2, 4, NOTHING, {"known_decls": (fn,)}));
+        # T in N is the class of the root namespace unless another document declares N::T
+        assertEq((1, 3), lines(3, 6));
+        assertEq((3,), lines(3, 6, NOTHING, {"known_types": (cls,)}));
+        # e.total counts if Ext is related to Base
+        assertEq((4, 5), lines(4, 26));
+        assertEq((4, 5, 5), lines(4, 26, (base, ext)));
+
+        # elements of the options that are not strings are ignored; the strings beside them count
+        assertEq((2,), lines(2, 4, NOTHING, {"known_decls": (1, fn, NOTHING, {"a": 1})}));
+        assertEq((3,), lines(3, 6, NOTHING, {"known_types": (1, cls, NOTHING, {"a": 1})}));
+        # relatedTypes accepts only a list of strings
+        list<auto> bad = (ext, 1);
+        assertThrows("RUNTIME-OVERLOAD-ERROR", sub () {
+            searcher.findReferencesCrossDoc(tree, "file:///s.q", 4, 26, True, NOTHING, bad);
+        });
+    }
+
+    #! issue #9443: unified full-qualified name/namespace identity, no suffix false matches, strict rename safety
+    testUnifiedNamespaceFindReferences() {
+        string code = "%modern\n"
+            + "sub work() {}\n"
+            + "namespace A {\n"
+            + "    public sub work() {}\n"
+            + "    sub runA() { work(); ::work(); }\n"
+            + "    public class Foo { public { int v; } }\n"
+            + "}\n"
+            + "namespace B {\n"
+            + "    public sub work() {}\n"
+            + "    sub runB() { work(); ::work(); }\n"
+            + "    public class Foo { public { int v; } static int m() { return 1; } }\n"
+            + "    int sub useB(Foo f) { return f.v + B::Foo::m(); }\n"
+            + "}\n"
+            + "namespace Outer { public namespace Sub { public sub fn() {} } sub ro() { Sub::fn(); } }\n"
+            + "namespace Other { public namespace Sub { public sub fn() {} } sub rt() { Sub::fn(); } }\n"
+            + "sub dyn(auto u) { int x = u.v; }\n";
+        AstParser parser();
+        *AstTree tree = parser.parseString(code);
+        assertTrue(exists tree);
+        AstTreeSearcher searcher();
+
+        # A::work (line 3 col 15): only line 3 and line 4 (bare work()), never root (1), ::work() (4/9), or B (8/9)
+        *list<auto> aWork = searcher.findReferences(tree, "file:///ns.q", 3, 15, True);
+        assertEq((3, 4), (map $1.range.start.line, aWork));
+
+        # Root ::work (line 1 col 4): root decl (1), ::work() in A (4) and B (9); skips shadowed bare work() in A & B
+        *list<auto> rootWork = searcher.findReferences(tree, "file:///ns.q", 1, 4, True);
+        assertEq((1, 4, 9), (map $1.range.start.line, rootWork));
+
+        # A::Foo (line 5 col 17): only line 5, never B::Foo (10) or B::Foo::m() (11)
+        *list<auto> aFoo = searcher.findReferences(tree, "file:///ns.q", 5, 17, True);
+        assertEq((5,), (map $1.range.start.line, aFoo));
+
+        # A::Foo::v (line 5 col 36): only line 5, never B::Foo::v (10) or B::useB f.v (11)
+        *list<auto> aFooV = searcher.findReferences(tree, "file:///ns.q", 5, 36, True);
+        assertEq((5,), (map $1.range.start.line, aFooV));
+
+        # Outer::Sub::fn (line 13 col 52): only line 13 (decl + Sub::fn()), never Other::Sub::fn (14)
+        *list<auto> outerFn = searcher.findReferences(tree, "file:///ns.q", 13, 52, True);
+        assertEq((13, 13), (map $1.range.start.line, outerFn));
+
+        # getReferenceScope on untyped receiver u.v (line 15 col 28): is_untyped_receiver == True
+        *hash<auto> scUntyped = searcher.getReferenceScope(tree, 15, 28);
+        assertEq("member", scUntyped.kind);
+        assertEq(True, scUntyped.is_untyped_receiver);
+
+        # strict_rename on untyped receiver returns empty list and sets origin_untyped
+        *hash<auto> status;
+        *list<auto> strictUntyped = searcher.findReferencesCrossDoc(tree, "file:///ns.q", 15, 28, True,
+            NOTHING, NOTHING, NOTHING, NOTHING, {"strict_rename": True}, \status);
+        assertEq(0, strictUntyped.size());
+        assertEq(True, status.origin_untyped);
+    }
+
+    testGenericSuperclassNames() {
+        AstParser parser();
+        AstTreeSearcher searcher();
+        string code = "
+class PlainBase {}
+class Base {}
+namespace N {
+    class Base {}
+    class GenBase {}
+}
+class Sub1 inherits Base<int> {}
+class Sub2 inherits N::Base<int> {}
+class Sub3 inherits ::N::Base<int> {}
+class Sub4 inherits Base<hash<string, int>> {}
+class Sub5 inherits PlainBase, N::GenBase<hash<string, int>> {}
+";
+        AstTree tree = parser.parseString(code);
+        assertEq(0, parser.getErrorCount());
+        assertEq(("Base",), searcher.getSuperclassNames(tree, 7, 6), "Base<int>");
+        assertEq(("N::Base",), searcher.getSuperclassNames(tree, 8, 6), "N::Base<int>");
+        assertEq(("::N::Base",), searcher.getSuperclassNames(tree, 9, 6), "::N::Base<int>");
+        assertEq(("Base",), searcher.getSuperclassNames(tree, 10, 6), "Base<hash<string, int>>");
+        assertEq(("PlainBase", "N::GenBase"), searcher.getSuperclassNames(tree, 11, 6), "mixed plain + nested generic");
     }
 }

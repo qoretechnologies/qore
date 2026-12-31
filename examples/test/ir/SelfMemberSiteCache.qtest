@@ -128,6 +128,7 @@ class SelfMemberSiteCacheTest inherits QUnit::Test {
         assertLine(out, "gate undeclared: \"gate:other\"");
         assertLine(out, "private inheritance: {k: \"priv\"}");
         assertLine(out, "concurrent bad reads: null");
+        assertLine(out, "concurrent threads: [\"r500\", \"w500\", \"r500\", \"w500\"]");
         # negative: a read of a member of a deleted object
         assertLine(out, "deleted: \"OBJECT-ALREADY-DELETED\"");
     }
@@ -246,7 +247,7 @@ class SelfMemberSiteCacheTest inherits QUnit::Test {
     #! 8 threads read one site with objects of 9 classes: the fills race, replace entries in turn, and the readers
     #! reject entries that are being written; every value read is checked by the fixture
     threads() {
-        checkFixture("SelfMemberSiteCacheThreads", ("threads 8 bad null",));
+        checkFixture("SelfMemberSiteCacheThreads", ("threads 8 classes [9, 9, 3, 9, 9, 3, 9, 9] bad null",));
     }
 
     #! the sites of a base class read objects of subclasses of child Programs, which are deleted with their classes;

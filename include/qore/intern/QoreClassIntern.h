@@ -33,6 +33,7 @@
 
 #define _QORE_QORECLASSINTERN_H
 
+#include <cstddef>
 #include <functional>
 #include <memory>
 #include <mutex>
@@ -155,14 +156,44 @@ struct QoreClassSourceProgramInfo;
 
 // enters the Program of a class for its constructors and member initializers (lib/QoreClass.cpp)
 class QoreImplicitConstructorProgramHelper;
-//! deletes a QoreImplicitConstructorProgramHelper, which leaves the Program (lib/QoreClass.cpp)
-struct QoreMemberInitProgramDeleter {
-    DLLLOCAL void operator()(QoreImplicitConstructorProgramHelper* h) const;
+
+//! Holds the stack-allocated entry of a declaring Program for member initializers (qore#9404);
+//! avoids per-creation heap allocation while keeping QoreImplicitConstructorProgramHelper private to lib/QoreClass.cpp
+class QoreMemberInitProgramHolder {
+public:
+    DLLLOCAL QoreMemberInitProgramHolder() = default;
+
+    DLLLOCAL ~QoreMemberInitProgramHolder() {
+        if (active) {
+            destroy();
+        }
+    }
+
+    DLLLOCAL QoreMemberInitProgramHolder(const QoreMemberInitProgramHolder&) = delete;
+    DLLLOCAL QoreMemberInitProgramHolder& operator=(const QoreMemberInitProgramHolder&) = delete;
+
+    DLLLOCAL void reset() {
+        if (active) {
+            destroy();
+        }
+    }
+
+    //! Sized for QoreImplicitConstructorProgramHelper; verified by static_assert in lib/QoreClass.cpp
+    static constexpr size_t StorageSize = 512;
+    static constexpr size_t StorageAlign = alignof(std::max_align_t);
+
+private:
+    friend int qore_enter_program_for_member_init(QoreMemberInitProgramHolder& h, QoreProgram* pgm,
+            ExceptionSink* xsink);
+    friend int qore_enter_program_for_member_init_checked(QoreMemberInitProgramHolder& h, QoreProgram* pgm,
+            ExceptionSink* xsink);
+    friend class qore_class_private;
+
+    alignas(StorageAlign) unsigned char storage[StorageSize];
+    bool active = false;
+
+    DLLLOCAL void destroy();
 };
-//! holds the entry of a class's Program for its member initializers; see
-//! qore_class_private::enterProgramForMemberInit()
-typedef std::unique_ptr<QoreImplicitConstructorProgramHelper, QoreMemberInitProgramDeleter>
-    QoreMemberInitProgramHolder;
 
 //! enters \a pgm with \a h for the code of the member initializers of a declaration of it (a hashdecl, or a member
 //! whose default value the reflection API evaluates), as the member initializers of a class enter the class's Program
@@ -180,6 +211,11 @@ typedef std::unique_ptr<QoreImplicitConstructorProgramHelper, QoreMemberInitProg
     @return 0 for OK, -1 if an exception was raised
 */
 DLLLOCAL int qore_enter_program_for_member_init(QoreMemberInitProgramHolder& h, QoreProgram* pgm,
+        ExceptionSink* xsink);
+
+//! Like qore_enter_program_for_member_init(), when the caller has already verified that the thread is not running in
+//! \a pgm with its options (qore#9404)
+DLLLOCAL int qore_enter_program_for_member_init_checked(QoreMemberInitProgramHolder& h, QoreProgram* pgm,
         ExceptionSink* xsink);
 
 #ifdef DEBUG
@@ -793,13 +829,17 @@ public:
             : MethodVariantBase(n_access, false, QCF_NO_FLAGS, n_is_user) {
     }
 
-    DLLLOCAL virtual void evalCopy(const QoreClass &thisclass, QoreObject* self, QoreObject* old,
+    //! Runs the copy methods of the base classes and then the copy method
+    /** @return true if the copy method ran to its end: a later exception, raised when its arguments are released, does
+        not make the copy an incomplete one (see qore_class_private::execCopyImpl())
+    */
+    DLLLOCAL virtual bool evalCopy(const QoreClass &thisclass, QoreObject* self, QoreObject* old,
             CodeEvaluationHelper& ceh, BCList* scl, ExceptionSink* xsink) const = 0;
 
     // User copy bodies keep their declaration's entry; builtin copies explicitly forward the caller's policy.
-    DLLLOCAL virtual void evalLexicalCopy(LexicalSemanticPolicy policy, const QoreClass& thisclass,
+    DLLLOCAL virtual bool evalLexicalCopy(LexicalSemanticPolicy policy, const QoreClass& thisclass,
             QoreObject* self, QoreObject* old, CodeEvaluationHelper& ceh, BCList* scl, ExceptionSink* xsink) const {
-        evalCopy(thisclass, self, old, ceh, scl, xsink);
+        return evalCopy(thisclass, self, old, ceh, scl, xsink);
     }
 };
 
@@ -1015,6 +1055,8 @@ public:
         // there cannot be any params
         assert(!signature.numParams());
         assert(!signature.getReturnTypeInfo() || signature.getReturnTypeInfo() == nothingTypeInfo);
+        // an object that the code releases is deleted before the code goes on (qore#10306)
+        RObject::DestructorCodeHelper dch;
         eval("destructor", 0, self, xsink, getClassPriv()).discard(xsink);
     }
 };
@@ -1025,7 +1067,7 @@ public:
 class UserCopyVariant : public CopyMethodVariant, public UserVariantBase {
 protected:
     template <bool Lexical>
-    DLLLOCAL void evalCopyImpl(const QoreClass& thisclass, QoreObject* self, QoreObject* old,
+    DLLLOCAL bool evalCopyImpl(const QoreClass& thisclass, QoreObject* self, QoreObject* old,
         CodeEvaluationHelper& ceh, BCList* scl, ExceptionSink* xsink) const;
 public:
    DLLLOCAL UserCopyVariant(ClassAccess n_access, StatementBlock* b, int n_sig_first_line, int n_sig_last_line, QoreValue params, RetTypeInfo* rv, bool synced) : CopyMethodVariant(n_access, true), UserVariantBase(b, n_sig_first_line, n_sig_last_line, params, rv, synced) {
@@ -1036,7 +1078,7 @@ public:
 
    DLLLOCAL virtual int parseInit(QoreFunction* f) override;
 
-   DLLLOCAL virtual void evalCopy(const QoreClass &thisclass, QoreObject* self, QoreObject* old, CodeEvaluationHelper& ceh, BCList* scl, ExceptionSink* xsink) const override;
+   DLLLOCAL virtual bool evalCopy(const QoreClass &thisclass, QoreObject* self, QoreObject* old, CodeEvaluationHelper& ceh, BCList* scl, ExceptionSink* xsink) const override;
 };
 
 //! A user copy's implicit base copies belong to its declaration, not to the external copy call site.
@@ -1053,9 +1095,9 @@ public:
         return ceh.prepareLexicalCallArguments(func, variant, const_cast<UserSignature*>(&signature),
             is_copy, cctx, self, runtime_resolved);
     }
-    void evalCopy(const QoreClass& thisclass, QoreObject* self, QoreObject* old, CodeEvaluationHelper& ceh,
+    bool evalCopy(const QoreClass& thisclass, QoreObject* self, QoreObject* old, CodeEvaluationHelper& ceh,
             BCList* scl, ExceptionSink* xsink) const override {
-        evalCopyImpl<true>(thisclass, self, old, ceh, scl, xsink);
+        return evalCopyImpl<true>(thisclass, self, old, ceh, scl, xsink);
     }
 };
 
@@ -1392,12 +1434,12 @@ public:
     // the following defines the pure virtual functions that are common to all builtin variants
     COMMON_BUILTIN_VARIANT_FUNCTIONS
 
-    DLLLOCAL void evalCopy(const QoreClass& thisclass, QoreObject* self, QoreObject* old,
+    DLLLOCAL bool evalCopy(const QoreClass& thisclass, QoreObject* self, QoreObject* old,
             CodeEvaluationHelper& ceh, BCList* scl, ExceptionSink* xsink) const override;
-    DLLLOCAL void evalLexicalCopy(LexicalSemanticPolicy policy, const QoreClass& thisclass, QoreObject* self,
+    DLLLOCAL bool evalLexicalCopy(LexicalSemanticPolicy policy, const QoreClass& thisclass, QoreObject* self,
             QoreObject* old, CodeEvaluationHelper& ceh, BCList* scl, ExceptionSink* xsink) const override;
     template <bool Lexical>
-    DLLLOCAL void evalCopyImpl(LexicalSemanticPolicy policy, const QoreClass& thisclass, QoreObject* self,
+    DLLLOCAL bool evalCopyImpl(LexicalSemanticPolicy policy, const QoreClass& thisclass, QoreObject* self,
             QoreObject* old, CodeEvaluationHelper& ceh, BCList* scl, ExceptionSink* xsink) const;
     DLLLOCAL virtual void evalImpl(const QoreClass &thisclass, QoreObject* self, QoreObject* old,
             AbstractPrivateData* private_data, RuntimeConfig& rc, ExceptionSink* xsink) const = 0;
@@ -1682,6 +1724,12 @@ public:
 
 #define CONMF(f) (reinterpret_cast<ConstructorMethodFunction*>(f))
 
+#ifdef DEBUG
+//! Makes the next call of the builtin destructor of the class with the given name in the thread fail with an exception
+//! before it is entered; an empty name disarms it
+DLLLOCAL void qore_dbg_refuse_destructor(const char* cname);
+#endif
+
 // abstract class for destructor method functions
 class DestructorMethodFunction : public MethodFunctionBase {
 public:
@@ -1716,12 +1764,12 @@ public:
     DLLLOCAL method_type_e getMethodType() const override {
         return MT_Copy;
     }
-    DLLLOCAL void evalCopy(const QoreClass &thisclass, QoreObject* self, QoreObject* old, BCList* scl,
+    DLLLOCAL bool evalCopy(const QoreClass &thisclass, QoreObject* self, QoreObject* old, BCList* scl,
             RuntimeConfig& rc, ExceptionSink* xsink) const;
-    DLLLOCAL void evalCopy(LexicalSemanticPolicy policy, const QoreClass& thisclass, QoreObject* self,
+    DLLLOCAL bool evalCopy(LexicalSemanticPolicy policy, const QoreClass& thisclass, QoreObject* self,
         QoreObject* old, BCList* scl, RuntimeConfig& rc, ExceptionSink* xsink) const;
     template <bool Lexical>
-    DLLLOCAL void evalCopyImpl(LexicalSemanticPolicy policy, const QoreClass& thisclass, QoreObject* self,
+    DLLLOCAL bool evalCopyImpl(LexicalSemanticPolicy policy, const QoreClass& thisclass, QoreObject* self,
         QoreObject* old, BCList* scl, RuntimeConfig& rc, ExceptionSink* xsink) const;
 
     DLLLOCAL MethodFunctionBase* copy(const QoreClass* n_qc) const override {
@@ -2533,6 +2581,9 @@ public:
     */
     DLLLOCAL int evalInit(const char* name, ExceptionSink* xsink, bool defer_pending = false);
 
+    //! see initForRead()
+    DLLLOCAL int initForReadIntern(ExceptionSink* xsink);
+
     //! assigns the initial value after applying the declared type's input conversion
     /** takes ownership of the value in all cases
 
@@ -2715,8 +2766,30 @@ public:
         return domain ? qore_check_builtin_member_code_domain(domain, *cb_cls, nullptr, xsink) : 0;
     }
 
+    //! Returns true if initForRead() would run the initializer
+    DLLLOCAL bool isInitPending() const {
+        return exp && !get_cb && !eval_init.load(std::memory_order_acquire) && isParseInitDone()
+            && !isOwnerReleasedForCaller();
+    }
+
+    //! Runs the initializer if no access to the variable has run it yet, for a read that does not know its name
+    /** The initializer of a variable is run when its class is committed or loaded, but it can be left to the first
+        access: if it uses a symbol that is linked later, or if the loader of a compiled class finds a constant whose
+        conversion to the declared type evaluates other constants (see
+        QoreAOTBinaryDeserializer::convertStaticInitialValues()).  getRuntimeReferencedValue() only reads the value, so
+        it has to be called after this function in code that can make the first access.
+
+        An initializer that has not been parse-initialized cannot run yet, so the variable has no value then.
+
+        @return 0 for OK, -1 if the initializer raised an exception; the variable is not initialized then
+    */
+    DLLLOCAL int initForRead(ExceptionSink* xsink) {
+        return isInitPending() ? initForReadIntern(xsink) : 0;
+    }
+
     //! returns the value without raising exceptions: NOTHING if the calling Program cannot access the variable
-    /** See checkOwnerReleased() for the variant raising an exception
+    /** It does not run the initializer of the variable; see initForRead().  See checkOwnerReleased() for the variant
+        raising an exception
     */
     DLLLOCAL QoreValue getRuntimeReferencedValue() const {
         if (isOwnerReleasedForCaller()) {
@@ -3774,11 +3847,15 @@ public:
     DLLLOCAL void execDestructors(QoreObject* o, RuntimeConfig& rc, ExceptionSink* xsink,
             QoreObjectDestructorBudgets& budgets) const;
     DLLLOCAL void execSystemDestructors(QoreObject* o, RuntimeConfig& rc, ExceptionSink* xsink) const;
-    DLLLOCAL void execCopyMethods(QoreObject* self, QoreObject* old, RuntimeConfig& rc, ExceptionSink* xsink) const;
-    DLLLOCAL void execCopyMethods(LexicalSemanticPolicy policy, QoreObject* self, QoreObject* old,
+    //! Runs the copy methods of the base classes
+    /** @return true if all of them ran to their end, also if the release of the last one's parameter raised an exception
+        (see CopyMethodVariant::evalCopy())
+    */
+    DLLLOCAL bool execCopyMethods(QoreObject* self, QoreObject* old, RuntimeConfig& rc, ExceptionSink* xsink) const;
+    DLLLOCAL bool execCopyMethods(LexicalSemanticPolicy policy, QoreObject* self, QoreObject* old,
         RuntimeConfig& rc, ExceptionSink* xsink) const;
     template <bool Lexical>
-    DLLLOCAL void execCopyMethodsImpl(LexicalSemanticPolicy policy, QoreObject* self, QoreObject* old,
+    DLLLOCAL bool execCopyMethodsImpl(LexicalSemanticPolicy policy, QoreObject* self, QoreObject* old,
         RuntimeConfig& rc, ExceptionSink* xsink) const;
 
     // parseResolve classes to the new class pointer after all namespaces and classes have been copied
@@ -4502,8 +4579,8 @@ public:
     // for debugging only; uses a static buffer
     DLLLOCAL const char* debugToString() const {
         // never destroyed: code run at exit can still call it (qore#8450)
-        static QoreNeverDestroyed<QoreString> str_storage;
-        QoreString& str = str_storage.value;
+        static QoreNeverDestroyedLocal<QoreString> str_storage;
+        QoreString& str = str_storage.get();
         str.clear();
         for (unsigned i = 0; i < SH_SIZE; ++i) {
             str.sprintf("%02x", buf[i]);
@@ -9169,8 +9246,8 @@ public:
 
     DLLLOCAL void execBaseClassSystemDestructor(QoreObject* self, RuntimeConfig& rc, ExceptionSink* xsink) const;
 
-    DLLLOCAL void execBaseClassCopy(QoreObject* self, QoreObject* old, RuntimeConfig& rc, ExceptionSink* xsink) const;
-    DLLLOCAL void execBaseClassCopy(LexicalSemanticPolicy policy, QoreObject* self, QoreObject* old,
+    DLLLOCAL bool execBaseClassCopy(QoreObject* self, QoreObject* old, RuntimeConfig& rc, ExceptionSink* xsink) const;
+    DLLLOCAL bool execBaseClassCopy(LexicalSemanticPolicy policy, QoreObject* self, QoreObject* old,
         RuntimeConfig& rc, ExceptionSink* xsink) const;
 
     DLLLOCAL int parseInit();
@@ -10807,23 +10884,23 @@ public:
             tmp_args);
     }
 
-    DLLLOCAL void evalCopy(QoreObject* self, QoreObject* old, RuntimeConfig& rc, ExceptionSink* xsink) const {
-        COPYMF(func)->evalCopy(*parent_class, self, old, parent_class->priv->scl, rc, xsink);
+    DLLLOCAL bool evalCopy(QoreObject* self, QoreObject* old, RuntimeConfig& rc, ExceptionSink* xsink) const {
+        return COPYMF(func)->evalCopy(*parent_class, self, old, parent_class->priv->scl, rc, xsink);
     }
 
-    DLLLOCAL void evalCopy(LexicalSemanticPolicy policy, QoreObject* self, QoreObject* old,
+    DLLLOCAL bool evalCopy(LexicalSemanticPolicy policy, QoreObject* self, QoreObject* old,
             RuntimeConfig& rc, ExceptionSink* xsink) const {
-        COPYMF(func)->evalCopy(policy, *parent_class, self, old, parent_class->priv->scl, rc, xsink);
+        return COPYMF(func)->evalCopy(policy, *parent_class, self, old, parent_class->priv->scl, rc, xsink);
     }
 
-    DLLLOCAL void evalBaseClassCopy(LexicalSemanticPolicy policy, QoreObject* self, QoreObject* old,
+    DLLLOCAL bool evalBaseClassCopy(LexicalSemanticPolicy policy, QoreObject* self, QoreObject* old,
             RuntimeConfig& rc, ExceptionSink* xsink) const {
-        COPYMF(func)->evalCopy(policy, *parent_class, self, old, nullptr, rc, xsink);
+        return COPYMF(func)->evalCopy(policy, *parent_class, self, old, nullptr, rc, xsink);
     }
 
-    DLLLOCAL void evalBaseClassCopy(QoreObject* self, QoreObject* old, RuntimeConfig& rc,
+    DLLLOCAL bool evalBaseClassCopy(QoreObject* self, QoreObject* old, RuntimeConfig& rc,
             ExceptionSink* xsink) const {
-        COPYMF(func)->evalCopy(*parent_class, self, old, nullptr, rc, xsink);
+        return COPYMF(func)->evalCopy(*parent_class, self, old, nullptr, rc, xsink);
     }
 
     DLLLOCAL void evalDestructor(QoreObject* self, RuntimeConfig& rc, ExceptionSink* xsink) const {

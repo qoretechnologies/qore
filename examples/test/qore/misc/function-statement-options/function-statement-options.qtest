@@ -1,0 +1,269 @@
+#!/usr/bin/env qore
+# -*- mode: qore; indent-tabs-mode: nil -*-
+# Copyright (C) 2026 Qore Technologies, s.r.o.
+# test-exec-mode: children - its checks run in child processes that set their own execution modes
+
+%modern
+
+%prepend-module-path "${SCRIPT_DIR}/../../../../../qlib"
+%requires QUnit
+%requires FsUtil
+%requires ../../../TestInterpreter.qm
+%requires ../../../ExecModeHarness.qm
+
+%exec-class FunctionStatementOptionsTest
+
+#! Each statement of a function runs with its own parse options in every execution mode
+/** A parse directive between two statements of a function, method or closure changes the options of the statements
+    after it.  The AST interpreter runs each statement with its own options, and so must the lowered code and the
+    code compiled ahead of time, also where a loop goes on with its condition after its body, and in handlers and
+    catch blocks.  Each call starts with the options at the start of the function, and the calling code keeps its
+    own.
+
+    Code of a module that a restricted Program loads or calls keeps the restrictions of that Program across the
+    directive.
+*/
+class FunctionStatementOptionsTest inherits QUnit::Test {
+    public {
+        const Expected = "straight: 01000\n"
+            "assignment: 01[1, 8, 7]0\n"
+            "branch taken: 0100\n"
+            "branch not taken: 1000\n"
+            "while: 0101000\n"
+            "do while: 101000\n"
+            "for: 010010000\n"
+            "foreach: 0101 [11, 12] 00\n"
+            "foreach with a return: 0[[1, 2], [13, 4]] 0\n"
+            "foreach to its end: 00[[1, 2], [13, 14]] 0\n"
+            "other foreach with a return: 1[[1, 2], [13, 4]] 0\n"
+            "other foreach to its end: 11[[1, 2], [13, 14]] 0\n"
+            "context: 1011000\n"
+            "pipeline: 0100101000\n"
+            "nested loops: 0100100\n"
+            "switch 1: 0100\n"
+            "switch 2: 100\n"
+            "switch 3: 000\n"
+            "try: 11000\n"
+            "handlers: 011000\n"
+            "handlers with an exception: 0100 FAIL 0\n"
+            "recursive: 0001110\n"
+            "recursive value: 4 0\n"
+            "return 1: 12 0\n"
+            "return 2: 04 0\n"
+            "class: 0101100\n"
+            "closure: 0100\n"
+            "closure options: 10100\n"
+            "closure value: 210 0\n"
+            "closure immediate: 210 0\n"
+            "closure capture: 230 0\n"
+            "closure varying: 21010 0\n"
+            "closure nested: 2010 0\n"
+            "closure member: 210 0\n"
+            "closure parameter: 211 0\n";
+
+        #! a module with a function and a method whose options change inside
+        /** They give the restriction that they run with at four places, the option that changes at their start and at
+            their end, and both options of a closure; the closures that module_closure() and getClosure() return give
+            both options when the other Program calls them.
+        */
+        const ModuleSource = "%new-style
+%require-types
+%strict-args
+module FunctionStatementOptionsMod {
+    version = \"1.0\"; desc = \"test\"; author = \"test\"; url = \"http://qore.org\"; license = \"MIT\";
+}
+public namespace FunctionStatementOptionsMod {
+    public class OptionsClass {
+        code getClosure() {
+            return string sub () {
+                return sprintf(\" %y %y\", Program::hasParseOption(\"no-external-info\"),
+                    Program::hasParseOption(\"allow-returns\"));
+            };
+        }
+
+        string get() {
+            string rv = sprintf(\"%y\", Program::hasParseOption(\"no-external-info\"));
+            string vary = sprintf(\" %y\", Program::hasParseOption(\"allow-returns\"));
+            # parsed before the directive: neither it nor the options of the Program change its options
+            code c = string sub () {
+                return sprintf(\" %y %y\", Program::hasParseOption(\"no-external-info\"),
+                    Program::hasParseOption(\"allow-returns\"));
+            };
+%allow-returns
+            rv += sprintf(\" %y\", Program::hasParseOption(\"no-external-info\"));
+            for (int i = 0; i < 2; ++i) {
+                rv += sprintf(\" %y\", Program::hasParseOption(\"no-external-info\"));
+            }
+            vary += sprintf(\" %y\", Program::hasParseOption(\"allow-returns\"));
+            return rv + vary + c();
+        }
+    }
+
+    public code sub module_closure() {
+        return string sub () {
+            return sprintf(\" %y %y\", Program::hasParseOption(\"no-external-info\"),
+                Program::hasParseOption(\"allow-weak-references\"));
+        };
+    }
+
+    public string sub module_options() {
+        string rv = sprintf(\"%y\", Program::hasParseOption(\"no-external-info\"));
+        string vary = sprintf(\" %y\", Program::hasParseOption(\"allow-weak-references\"));
+        # parsed before the directive: neither it nor the options of the Program change its options
+        code c = string sub () {
+            return sprintf(\" %y %y\", Program::hasParseOption(\"no-external-info\"),
+                Program::hasParseOption(\"allow-weak-references\"));
+        };
+%allow-weak-references
+        rv += sprintf(\" %y\", Program::hasParseOption(\"no-external-info\"));
+        for (int i = 0; i < 2; ++i) {
+            rv += sprintf(\" %y\", Program::hasParseOption(\"no-external-info\"));
+        }
+        vary += sprintf(\" %y\", Program::hasParseOption(\"allow-weak-references\"));
+        return rv + vary + c();
+    }
+}
+";
+
+        #! loads the module into a Program with a restriction and calls the function there, often enough for each tier
+        const ModuleScript = "%modern
+%no-child-restrictions
+sub run_case(string label, int po, bool sandbox) {
+    Program p(po);
+    if (sandbox) {
+        p.setSandboxManager(new SandboxManager());
+    }
+    p.loadModule(\"FunctionStatementOptionsMod\");
+    p.parse(\"string sub t() { code c = module_closure(); return module_options() + c(); }\", \"t\");
+    string first = p.callFunction(\"t\");
+    for (int i = 0; i < 60; ++i) {
+        string v = p.callFunction(\"t\");
+        if (v != first) {
+            printf(\"%s: run %d: %s\\n\", label, i, v);
+            break;
+        }
+    }
+    printf(\"%s: %s\\n\", label, first);
+}
+# the method of the module's class runs in another Program, which has no restriction
+sub run_other_program() {
+    Program p(PO_NEW_STYLE | PO_NO_EXTERNAL_INFO);
+    p.loadModule(\"FunctionStatementOptionsMod\");
+    p.parse(\"sub give(Program q) { q.importClass(\\\"OptionsClass\\\"); }\", \"give\");
+    Program q(PO_NEW_STYLE);
+    p.callFunction(\"give\", q);
+    q.parse(\"string sub t() { OptionsClass o(); code c = o.getClosure(); return o.get() + c(); }\", \"t\");
+    string first = q.callFunction(\"t\");
+    for (int i = 0; i < 60; ++i) {
+        string v = q.callFunction(\"t\");
+        if (v != first) {
+            printf(\"other: run %d: %s\\n\", i, v);
+            break;
+        }
+    }
+    printf(\"other: %s\\n\", first);
+}
+run_case(\"restricted\", PO_NEW_STYLE | PO_NO_EXTERNAL_INFO, False);
+run_case(\"sandboxed\", PO_NEW_STYLE | PO_NO_EXTERNAL_INFO, True);
+run_case(\"open\", PO_NEW_STYLE, False);
+run_other_program();
+";
+    }
+
+    private {
+        string qore_bin;
+        string libqore_dir;
+        TmpDir tmp("qore-function-statement-options-");
+    }
+
+    constructor() : QUnit::Test("FunctionStatementOptionsTest", "1.0", \ARGV) {
+        qore_bin = TestInterpreter::qore_interpreter();
+        libqore_dir = ENV.QORE_LIBDIR ?? dirname(qore_bin);
+
+        addTestCase("each execution mode", \testExecModes());
+        addTestCase("IR tier", \testIrTier());
+        addTestCase("compiled program", \testCompiledProgram());
+        addTestCase("module of a restricted Program", \testModule());
+
+        set_return_value(main());
+    }
+
+    testExecModes() {
+        foreach string mode in (ExecModeHarness::ExecModes) {
+            assertEq(Expected, ExecModeHarness::run(sprintf("LD_LIBRARY_PATH=%s %s -b --exec-mode=%s %s", libqore_dir,
+                qore_bin, mode, getWorker()), ExecModeHarness::NativeCheck::Jit), mode);
+        }
+    }
+
+    testIrTier() {
+        assertEq(Expected, ExecModeHarness::run_ir_tier(sprintf("LD_LIBRARY_PATH=%s %s -b --exec-mode=tiered %s",
+            libqore_dir, qore_bin, getWorker())), "IR tier");
+    }
+
+    testCompiledProgram() {
+        foreach string opt in ("-O0", "-O3") {
+            string exe = tmp.path + DirSep + "function-statement-options" + opt;
+            string out = backquote(sprintf("LD_LIBRARY_PATH=%s %s %s --strip-source -o %s %s 2>&1", libqore_dir,
+                TestInterpreter::require_qcc_compiler(), opt, exe, getWorker()));
+            assertTrue(is_file(exe), sprintf("compiled program (%s): %s", opt, out));
+            hash<ExecModeHarness::ModeRunResult> res = ExecModeHarness::run_command(
+                sprintf("LD_LIBRARY_PATH=%s %s", libqore_dir, exe));
+            assertEq(0, res.rc, sprintf("qcc %s: exit status (output: %y)", opt, res.out));
+            assertEq(Expected, res.stdout, "qcc " + opt);
+        }
+    }
+
+    #! the module's function has the same restriction before and after the directive, from source and compiled
+    testModule() {
+        string src_dir = tmp.path + DirSep + "src";
+        string qmod_dir = tmp.path + DirSep + "qmod";
+        mkdir(src_dir);
+        mkdir(qmod_dir);
+        string src = src_dir + DirSep + "FunctionStatementOptionsMod.qm";
+        string script = tmp.path + DirSep + "module.q";
+        writeFile(src, ModuleSource);
+        writeFile(script, ModuleScript);
+
+        string qmod = qmod_dir + DirSep + "FunctionStatementOptionsMod.qmod";
+        string out = backquote(sprintf("LD_LIBRARY_PATH=%s QORE_LIBDIR=%s %s -m -O3 -o %s %s 2>&1", libqore_dir,
+            libqore_dir, TestInterpreter::require_qcc_compiler(), qmod, src));
+        assertTrue(is_file(qmod), "compiled module: " + out);
+
+        # the source module with the AST interpreter is the reference
+        string expected = runModule(src_dir, "ast", script);
+        foreach string label in (("restricted", "sandboxed", "open", "other")) {
+            *string line = (select expected.split("\n"), $1.startsWith(label + ": "))[0];
+            assertTrue(exists line, label + ": " + expected);
+            list<string> values = (line ?? "").split(" ");
+            assertEq(11, values.size(), label);
+            assertEq(4, (select values[1..4], $1 == values[1]).size(), label + ": the restriction does not change");
+            assertEq(("False", "True"), values[5..6], label + ": the options change inside the function");
+            assertEq((values[1], "False"), values[7..8], label + ": the closure has its own options and the "
+                "restriction");
+            assertEq((values[1], "False"), values[9..10], label + ": as a closure that the module returned has");
+        }
+        foreach string dir in ((src_dir, qmod_dir)) {
+            foreach string mode in (ExecModeHarness::ExecModes) {
+                assertEq(expected, runModule(dir, mode, script), basename(dir) + " " + mode);
+            }
+        }
+    }
+
+    private string runModule(string dir, string mode, string script) {
+        hash<ExecModeHarness::ModeRunResult> res = ExecModeHarness::run_command(
+            sprintf("LD_LIBRARY_PATH=%s QORE_MODULE_DIR=%s %s -b --exec-mode=%s %s", libqore_dir, dir, qore_bin, mode,
+                script));
+        assertEq(0, res.rc, sprintf("%s %s: exit status (output: %y)", basename(dir), mode, res.out));
+        return res.stdout;
+    }
+
+    private writeFile(string file, string text) {
+        File f();
+        f.open2(file, O_CREAT | O_TRUNC | O_WRONLY);
+        f.write(text);
+    }
+
+    private string getWorker() {
+        return get_script_dir() + DirSep + "function-statement-options-worker.q";
+    }
+}

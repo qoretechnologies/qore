@@ -25,10 +25,11 @@ class NarrowedHashDebugProgramControl inherits DebugProgramControl {
     }
 }
 
-#! Commands passed by callers with hashes whose values all have the same type
+#! Hashes that start with values of one type: commands passed by callers, and what is kept for a data breakpoint
 /** A hash literal whose values all have the same type, such as <tt>{"cmd": "...", "file": "..."}</tt>, has a
     narrowed type (here <tt>hash<string, string></tt>); the source command adds the integer \c line member to the
-    command hash that it was given
+    command hash that it was given.  The hash kept for a data breakpoint that was added without the protocol starts with
+    the integer ID of its program and takes the condition and the hit condition, which are strings
 */
 class DebugProgramControlNarrowedCallerHashTest inherits QUnit::Test {
     private {
@@ -38,6 +39,7 @@ class DebugProgramControlNarrowedCallerHashTest inherits QUnit::Test {
 
     constructor() : Test("DebugProgramControlNarrowedCallerHashTest", "1.0", \ARGV) {
         addTestCase("file source command", \fileSource());
+        addTestCase("options of a data breakpoint added without the protocol", \dataBreakpointOptions());
         set_return_value(main());
     }
 
@@ -70,6 +72,49 @@ class DebugProgramControlNarrowedCallerHashTest inherits QUnit::Test {
         assertEq(path, ret.result.origin);
         assertEq("sha1", ret.result.checksum.algorithm);
         assertEq(Source.toSHA1(), ret.result.checksum.cs);
+    }
+
+    dataBreakpointOptions() {
+        NarrowedHashDebugProgramControl dpc();
+        dpc.registerConnection(CX);
+        on_exit dpc.unregisterConnection(CX);
+
+        Program pgm(PO_NEW_STYLE | PO_NO_CHILD_PO_RESTRICTIONS);
+        pgm.parse("our int g; sub init() { g = 0; }", "data-breakpoint-options.q");
+        pgm.callFunction("init");
+        ProgramControl pc = pgm.getProgram();
+        dpc.addProgram(pc);
+        on_exit dpc.removeProgram(pc);
+
+        # added by the program itself, not with the create command
+        int id = dpc.addDataBreakpoint(pc, <DataBreakpointTarget>{"var": "g"});
+        string list_cmd = "program/" + pc.getProgramId() + "/databreakpoint//list";
+        list<hash<auto>> l = dpc.processCommand(CX, {"cmd": list_cmd}).result;
+        assertEq((id,), map $1.id, l);
+        assertFalse(exists l[0].condition || exists l[0].hitCondition, "no option is set");
+
+        string cmd = "program//databreakpoint/" + id;
+        assertEq("ok", dpc.processCommand(CX, {"cmd": cmd + "/condition/set", "value": "g > 1"}).result);
+        assertEq("ok", dpc.processCommand(CX, {"cmd": cmd + "/hitcondition/set", "value": ">2"}).result);
+        assertEq("g > 1", dpc.processCommand(CX, {"cmd": cmd + "/condition/get"}).result);
+        assertEq(">2", dpc.processCommand(CX, {"cmd": cmd + "/hitcondition/get"}).result);
+        l = dpc.processCommand(CX, {"cmd": list_cmd}).result;
+        assertEq(("g", "g > 1", ">2"), (l[0].description, l[0].condition, l[0].hitCondition));
+
+        # without a value, the option is removed; the other one stays
+        assertEq("ok", dpc.processCommand(CX, {"cmd": cmd + "/condition/set"}).result);
+        l = dpc.processCommand(CX, {"cmd": list_cmd}).result;
+        assertFalse(exists l[0].condition, "the condition is removed");
+        assertEq(">2", l[0].hitCondition);
+
+        # the hit condition as the first option of another data breakpoint
+        assertEq("ok", dpc.processCommand(CX, {"cmd": cmd + "/delete"}).result);
+        id = dpc.addDataBreakpoint(pc, <DataBreakpointTarget>{"var": "g"});
+        cmd = "program//databreakpoint/" + id;
+        assertEq("ok", dpc.processCommand(CX, {"cmd": cmd + "/hitcondition/set", "value": "%2"}).result);
+        assertEq("%2", dpc.processCommand(CX, {"cmd": cmd + "/hitcondition/get"}).result);
+        assertEq("ok", dpc.processCommand(CX, {"cmd": cmd + "/delete"}).result);
+        assertEq((), dpc.processCommand(CX, {"cmd": list_cmd}).result);
     }
 
     #! Returns the hash as it is, with its runtime type

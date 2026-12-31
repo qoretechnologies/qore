@@ -313,8 +313,15 @@ public const string DP_FUNC_ENCODE_URL = "encode_url";
 #! URL-decode a string
 public const string DP_FUNC_DECODE_URL = "decode_url";
 
-#! Returns the current date/time with microsecond precision
+#! Returns the current date/time, which can be the transaction start on a database
 public const string DP_FUNC_NOW = "now";
+
+#! Reads the clock no earlier than the start of the statement
+/** In memory this calls \c now_us() on each evaluation. When pushed down, it reads the database clock at
+    statement start or during execution, at the server's resolution. To sample after a wait, send a separate
+    statement. Two readings can share a tick and clock adjustments can move time backwards.
+*/
+public const string DP_FUNC_STATEMENT_TIME = "statement_time";
 
 #! Split string by plain separator
 public const string DP_FUNC_SPLIT = "split";
@@ -363,6 +370,9 @@ public const string DP_FUNC_DISTINCT = "distinct";
 
 #! Stably sorts values or records by an optional field path
 public const string DP_FUNC_SORT = "sort";
+
+#! Stably sorts a list of records by one or more literal keys
+public const string DP_FUNC_SORT_BY = "sort_by";
 
 #! Groups the original list elements by a field path
 public const string DP_FUNC_GROUP_BY = "group_by";
@@ -554,7 +564,7 @@ public const string DP_FUNC_DURATION_MS = "duration_ms";
 */
 public const string DP_FUNC_PARSE_BOOL = "parse_bool";
 
-#! Formats values with a format string written in the expression, with the rules of @ref sprintf()
+#! Formats values with a format string written in the expression, with the rules of @ref Qore::sprintf() "sprintf()"
 /** @since DataProvider 3.18
 */
 public const string DP_FUNC_FORMAT = "format";

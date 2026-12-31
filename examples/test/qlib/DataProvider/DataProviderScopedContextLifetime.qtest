@@ -1144,7 +1144,8 @@ MainThreadContext::leave();
 printf(\"end\\n\");
 ", qlib_dir, tmp.path));
         hash<auto> r = runChildScript(TestInterpreter::qore_interpreter(),
-            TestInterpreter::quoted_child_interpreter_options(get_script_path()), ENV.QORE_MODULE_DIR ?? qlib_dir,
+            TestInterpreter::quoted_child_interpreter_options(get_script_path()),
+            getChildLibraryModuleDir(qlib_dir, tmp.path + "/bin-mods"),
             script, tmp.path + "/main.out", tmp.path + "/main.err");
         assertEq(0, r.rc, "stderr: " + r.stderr);
         assertEq("end\nreleased\n", r.stdout);
@@ -1210,7 +1211,8 @@ printf(\"end\\n\");
         string script = tmp.path + "/module-del.q";
         writeModuleDelScript(script, qlib_dir, tmp.path);
         hash<auto> r = runChildScript(TestInterpreter::qore_interpreter(),
-            TestInterpreter::quoted_child_interpreter_options(get_script_path()), ENV.QORE_MODULE_DIR ?? qlib_dir,
+            TestInterpreter::quoted_child_interpreter_options(get_script_path()),
+            getChildLibraryModuleDir(qlib_dir, tmp.path + "/bin-mods"),
             script, tmp.path + "/del.out", tmp.path + "/del.err");
         assertEq(0, r.rc, "stderr: " + r.stderr);
         assertEq(sprintf("loaded: %s/ModuleDelContext.qm\n", realpath(tmp.path)) + ModuleDelOutput, r.stdout);
@@ -1231,7 +1233,7 @@ printf(\"end\\n\");
         mkdir(mod_dir);
         string qmod = mod_dir + "/ModuleDelContext.qmod";
         string env = sprintf("QORE_JIT_TIMING=1 QORE_MODULE_DIR='%s' QORE_MODULE_DIR_ONLY=1",
-            replace(ENV.QORE_MODULE_DIR ?? qlib_dir, "'", "'\\''"));
+            replace(getChildLibraryModuleDir(qlib_dir, tmp.path + "/bin-mods"), "'", "'\\''"));
 
         string cmd = sprintf("'%s' --module --output '%s' '%s'", replace(qcc, "'", "'\\''"), qmod, src);
         hash<ExecModeHarness::ModeRunResult> r = ExecModeHarness::run_command(cmd, NOTHING, env);
@@ -1609,10 +1611,57 @@ sub drop_kept() {
         }
     }
 
-    #! Returns binary-only module directories from ENV.QORE_MODULE_DIR (excluding qlib and qlib-qmod)
-    private string getBinaryOnlyModuleDir(string qlib_dir) {
+    #! Returns True if a module directory is qlib/qlib-qmod or contains DataProvider (source or compiled)
+    private static bool dirHasDataProviderOrQlib(string rdir, string real_qlib) {
+        return rdir == real_qlib || rdir =~ /\/(qlib|qlib-qmod)(\/|$)/
+            || is_file(rdir + "/DataProvider/DataProvider.qm")
+            || is_file(rdir + "/DataProvider.qm")
+            || is_file(rdir + "/DataProvider/DataProvider.qmod")
+            || is_file(rdir + "/DataProvider.qmod");
+    }
+
+    #! Returns binary-only module directories needed by child processes (excluding qlib, qlib-qmod, and DataProvider)
+    /** Collects directories of binary modules (*-api-*.qmod) already loaded in this process as well as clean
+        binary-only directories from ENV.QORE_MODULE_DIR.  If a binary module lives in an installed module directory
+        that also contains DataProvider (for example /usr/local/lib/.../qore-modules/3.0.0), symlinks only the loaded
+        binary module files into @a staging_dir so the child can load binary dependencies while DataProvider remains
+        absent from QORE_MODULE_DIR.
+    */
+    private string getBinaryOnlyModuleDir(string qlib_dir, string staging_dir) {
         string real_qlib = realpath(qlib_dir);
+        hash<string, bool> seen_dirs;
         list<string> kept = ();
+        hash<string, string> staged_bins;
+
+        foreach hash<auto> mod in (get_module_hash().pairIterator()) {
+            *string fn = mod.value.filename;
+            if (!fn.val() || mod.value.user || fn !~ /-api-[0-9]+\.[0-9]+\.qmod$/) {
+                continue;
+            }
+            string raw_dir = dirname(fn);
+            string dir = raw_dir;
+            try {
+                dir = realpath(raw_dir);
+            } catch () {
+            }
+            if (!dirHasDataProviderOrQlib(dir, real_qlib)) {
+                if (!seen_dirs{dir}) {
+                    seen_dirs{dir} = True;
+                    kept += raw_dir;
+                }
+            } else {
+                string base = basename(fn);
+                if (!staged_bins{base}) {
+                    string target = fn;
+                    try {
+                        target = realpath(fn);
+                    } catch () {
+                    }
+                    staged_bins{base} = target;
+                }
+            }
+        }
+
         foreach string dir in ((ENV.QORE_MODULE_DIR ?? "").split(":")) {
             if (!dir.val()) {
                 continue;
@@ -1622,15 +1671,66 @@ sub drop_kept() {
                 rdir = realpath(dir);
             } catch () {
             }
-            if (rdir == real_qlib || rdir =~ /\/(qlib|qlib-qmod)(\/|$)/
-                    || is_file(rdir + "/DataProvider/DataProvider.qm")
-                    || is_file(rdir + "/DataProvider/DataProvider.qmod")
-                    || is_file(rdir + "/DataProvider.qmod")) {
+            if (dirHasDataProviderOrQlib(rdir, real_qlib)) {
                 continue;
             }
-            kept += dir;
+            if (!seen_dirs{rdir}) {
+                seen_dirs{rdir} = True;
+                kept += dir;
+            }
+        }
+
+        if (staged_bins) {
+            mkdir_ex(staging_dir, 0700, True);
+            foreach hash<auto> e in (staged_bins.pairIterator()) {
+                string link = staging_dir + "/" + e.key;
+                if (!exists hlstat(link)) {
+                    symlink(e.value, link);
+                }
+            }
+            # Prepend staged loaded binary modules so fallback dirs cannot shadow them
+            unshift kept, staging_dir;
         }
         return kept.join(":");
+    }
+
+    #! Returns a child QORE_MODULE_DIR containing any AOT qmod dir, binary module directories, and checkout qlib
+    private string getChildLibraryModuleDir(string qlib_dir, string staging_dir) {
+        string real_qlib = realpath(qlib_dir);
+        hash<string, bool> seen;
+        list<string> parts = ();
+        if (ENV.QORE_TEST_QMOD_DIR.val()) {
+            string qd = ENV.QORE_TEST_QMOD_DIR;
+            string rqd = qd;
+            try {
+                rqd = realpath(qd);
+            } catch () {
+            }
+            seen{rqd} = True;
+            parts += qd;
+        }
+        foreach string dir in ((ENV.QORE_MODULE_DIR ?? "").split(":")) {
+            if (!dir.val()) {
+                continue;
+            }
+            string rdir = dir;
+            try {
+                rdir = realpath(dir);
+            } catch () {
+            }
+            if (rdir =~ /\/qlib-qmod(\/|$)/ && !seen{rdir}) {
+                seen{rdir} = True;
+                parts += dir;
+            }
+        }
+        string bin_mods = getBinaryOnlyModuleDir(qlib_dir, staging_dir);
+        if (bin_mods.val()) {
+            parts += bin_mods;
+        }
+        if (!seen{real_qlib}) {
+            parts += qlib_dir;
+        }
+        return parts.join(":");
     }
 
     #! Writes string or binary data to a file, truncating any existing contents
@@ -1676,9 +1776,8 @@ sub drop_kept() {
         string qore_bin = TestInterpreter::qore_interpreter();
         string child_opts = TestInterpreter::quoted_child_interpreter_options(get_script_path());
         string qlib_dir = realpath(get_script_dir() + "/../../../../qlib");
-        string bin_mods = getBinaryOnlyModuleDir(qlib_dir);
-
         TmpDir tmp("dp-scoped-modload-");
+        string bin_mods = getBinaryOnlyModuleDir(qlib_dir, tmp.path + "/bin-mods");
         string src_mods = tmp.path + "/src-mods";
         copyDataProviderSource(qlib_dir, src_mods);
         string real_src_dp_qm = realpath(src_mods + "/DataProvider/DataProvider.qm");
@@ -2101,9 +2200,8 @@ printf(\"ROW5C_OK\\n\");
         string qore_bin = TestInterpreter::qore_interpreter();
         string child_opts = TestInterpreter::quoted_child_interpreter_options(get_script_path());
         string qlib_dir = realpath(get_script_dir() + "/../../../../qlib");
-        string lib_mods = ENV.QORE_MODULE_DIR ?? qlib_dir;
-
         TmpDir tmp("dp-scoped-s1-");
+        string lib_mods = getChildLibraryModuleDir(qlib_dir, tmp.path + "/bin-mods");
         string script = tmp.path + "/s1-end-thread-data.q";
         writeFile(script, sprintf("%%modern
 %%prepend-module-path %y

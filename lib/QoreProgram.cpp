@@ -88,6 +88,7 @@
 #include "qore/intern/WeakReferenceNode.h"
 #include "qore/intern/QoreQueueIntern.h"
 #include "qore/intern/QorePendingClassIntern.h"
+#include "qore/intern/QoreDiagnosticOutput.h"
 #include <typeinfo>
 #include <utility>
 #include <vector>
@@ -919,19 +920,13 @@ size_t qore_program_private::dbgGetLiveProgramCount() {
 #endif
 
 void qore_queue_private::fixupOutputAfterFork() {
-    // No queue code calls fork under the lock. A busy copy can contain a partially linked list or a
-    // partially updated error. Abandon only that child snapshot, without traversing it (or calling hooks).
-    if (l.trylock()) {
-        new (this) qore_queue_private();
+    // the first use of the queue in this process: the handlers of the locks of objects have released theirs already.  A
+    // queue that a thread of the parent was changing is given up; the captured output belongs to the parent, so the queue
+    // of the child is deleted then instead of being in an error state
+    if (renew()) {
+        err.clear();
         setLenIntern(Queue_Deleted);
-        return;
     }
-    l.unlock();
-    // A reader may have been sleeping on an otherwise consistent queue when the parent forked.
-    qore_condition_ops(read_cond).reinitAfterFork();
-    qore_condition_ops(write_cond).reinitAfterFork();
-    read_waiting.store(0, std::memory_order_relaxed);
-    write_waiting.store(0, std::memory_order_relaxed);
 }
 
 void qore_program_private::fixupAfterFork(int tid, ThreadProgramData* tpd) {
@@ -2872,6 +2867,9 @@ void qore_program_private::doThreadInit(ExceptionSink* xsink) {
     }
 
     // if there is any thread-initialization code, execute it here
+    // the thread can enter the Program for the destructor of an object: see RObject::DestructorCodeHelper; declared
+    // first, as the reference to the code can be the last one if the code sets another one
+    RObject::DestructorCodeHelper dch;
     ReferenceHolder<ResolvedCallReferenceNode> ti(xsink);
     QoreThreadRuntimeParseOptions ti_po;
     {
@@ -3844,6 +3842,11 @@ void qore_program_private::waitForTerminationAndClear(ExceptionSink* xsink) {
     // destructors run when its data is deleted) runs in it although its last reference may have been released (see
     // qore_class_private::getSourceProgramForCall()); the Program stays allocated until this function returns
     QoreProgramTeardownScope teardown_scope(pgm);
+
+    // when the last reference is released by a deletion, the objects of the Program and those that its code releases
+    // are deleted here, while its code can run, and not by a deletion loop that goes on after this function
+    // (qore#10306)
+    RObject::DestructorCodeHelper dch(true);
 
     // the exit hooks enter the Program: a parse state that keeps threads out of it is discarded first if no thread
     // runs in it, otherwise once its threads have ended, below (qore#6795)
@@ -5613,7 +5616,7 @@ void qore_program_private::importFunction(ExceptionSink* xsink, QoreFunction* u,
     if (new_name && strstr(new_name, "::")) {
         NamedScope nscope(new_name);
         QoreNamespace* tns = qore_root_ns_private::runtimeFindCreateNamespacePath(*RootNS, nscope, u->hasPublic(), u->hasUser());
-        qore_root_ns_private::runtimeImportFunction(*RootNS, xsink, *tns, u, nscope.getIdentifier());
+        qore_root_ns_private::runtimeImportFunction(*RootNS, xsink, *tns, u, nscope.getIdentifier(), inject);
         return;
     }
 
@@ -5755,7 +5758,7 @@ bool qore_program_private_base::isOpaqueTarget(const AbstractQoreNode* n) {
 void qore_debug_check_freed_node_not_opaque_target(const AbstractQoreNode* n) {
     // the registry is never destroyed (qore#8458), so the check also runs at exit
     if (qore_program_private_base::isOpaqueTarget(n)) {
-        fprintf(stderr, "OPAQUE TARGET FREED WHILE REGISTERED: node %p (type %d): an opaque value's reference was "
+        qore_stderr_printf("OPAQUE TARGET FREED WHILE REGISTERED: node %p (type %d): an opaque value's reference was "
             "released without its registration\n", n, n->getType());
         assert(false);
     }
@@ -6538,29 +6541,29 @@ void qore_dbg_debug_call_gap_fixup_after_fork() {
 #endif
 
 void qore_program_private::detachFromDebugProgram(ExceptionSink* xsink) {
-    if (!dpgm.load(std::memory_order_acquire)) {
-        return;
-    }
-    // If the Program is being destroyed while this thread is attached, send a sync detach event first
-    // (without holding dpgm_ad across dbgDetach, which acquires its own count via getDebugProgram()).
-    ThreadLocalProgramData* tlpd = get_thread_local_program_data();
-    if (tlpd) {
-        tlpd->dbgDetach(xsink);
-    }
-    // Hold the debugger's call count under pgm->tlock before releasing tlock so a concurrent
-    // DebugProgram::destructor() -> waitForTerminationAndClear() cannot free dp before
-    // dp->removeProgram(pgm) runs (qore#9831).
-    AutoQoreCounterDec dpgm_ad;
-    qore_debug_program_private* dp;
-    {
-        AutoLocker al(tlock);
-        dp = dpgm.load(std::memory_order_relaxed);
-        if (dp) {
-            dp->incCallCount(dpgm_ad);
+    // again if another debugger replaced this one meanwhile, which stays attached when this one is detached
+    while (dpgm.load(std::memory_order_acquire)) {
+        // If the Program is being destroyed while this thread is attached, send a sync detach event first
+        // (without holding dpgm_ad across dbgDetach, which acquires its own count via getDebugProgram()).
+        ThreadLocalProgramData* tlpd = get_thread_local_program_data();
+        if (tlpd) {
+            tlpd->dbgDetach(xsink);
         }
-    }
-    if (dp) {
-        dp->removeProgram(pgm);
+        // Hold the debugger's call count under pgm->tlock before releasing tlock so a concurrent
+        // DebugProgram::destructor() -> waitForTerminationAndClear() cannot free dp before
+        // dp->removeProgram(pgm) runs (qore#9831).
+        AutoQoreCounterDec dpgm_ad;
+        qore_debug_program_private* dp;
+        {
+            AutoLocker al(tlock);
+            dp = dpgm.load(std::memory_order_relaxed);
+            if (dp) {
+                dp->incCallCount(dpgm_ad);
+            }
+        }
+        if (dp) {
+            dp->removeProgram(pgm);
+        }
     }
 }
 
@@ -6852,6 +6855,8 @@ void ThreadLocalProgramData::dbgAttach(ExceptionSink* xsink) {
         runToStatement = nullptr;
         // the frames running now make their exit events when they return (issue #6602)
         dbgRecordAttachFrames();
+        // a destructor's entry into the Program can attach the thread: see RObject::DestructorCodeHelper
+        RObject::DestructorCodeHelper dch;
         getProgram()->priv->onAttach(rs, rts, xsink);
         setRunState(rs, rts);
         printd(5, "ThreadLocalProgramData::dbgAttach this: %p, rs: %d, rts: %p, xsink:%d\n", this, runState, runToStatement, xsink && xsink->isEvent());
@@ -7091,6 +7096,8 @@ void ThreadLocalProgramData::dbgDetach(ExceptionSink* xsink) {
         const AbstractStatement* rts = runToStatement;
         runState = DBG_RS_STOPPED;
         runToStatement = nullptr;
+        // the end of a destructor's entry can detach it: see RObject::DestructorCodeHelper
+        RObject::DestructorCodeHelper dch;
         getProgram()->priv->onDetach(rs, rts, xsink);
         setRunState(rs, rts);
         printd(5, "ThreadLocalProgramData::dbgDetach this: %p, rs: %d, rts: %p, xsink:%d\n", this, runState, runToStatement, xsink && xsink->isEvent());
@@ -8025,7 +8032,7 @@ QoreParseOptions qore_program_private_base::getCreatorRestrictions(const QorePar
     // not a child (nor is the inheritance of the module data of a parent), and the system options are never
     // inherited this way; the options that keep system code from a Program are taken, as an independent Program
     // copies its namespace from the system namespace, not from its creator's
-    static const QoreParseOptions not_inherited = QoreParseOptions::POSITIVE_OPTIONS | lockedMayDisable()
+    const QoreParseOptions not_inherited = QoreParseOptions::POSITIVE_OPTIONS | lockedMayDisable()
         | modernImpliedOptions() | modernIncompatibleOptions()
         | QoreParseOptions(PO_USER_INHERITANCE_OPTIONS | PO_NO_INHERIT_PROGRAM_DATA | PO_SYSTEM_OPS);
     return creator_po & ~not_inherited;
@@ -8376,7 +8383,7 @@ QoreParseOptions ParseOptionsOverlayFrame::view(const QoreParseOptions& shared) 
                 // %modern after the frame began: the frame's code keeps every option of %modern and every option
                 // that %modern implies as it had them, the Program's options when the frame began with the frame's
                 // own changes
-                static const QoreParseOptions modern_related = QoreParseOptions(PO_MODERN)
+                const QoreParseOptions modern_related = QoreParseOptions(PO_MODERN)
                     | qore_program_private_base::modernImpliedOptions() | QoreParseOptions::STRICT_PARSE_ERRORS;
                 rv = (rv & ~modern_related) | (((base & ~remove) | add) & modern_related);
                 // the frame's code was not %modern with its compatibility option (refused when it was set)
@@ -10079,7 +10086,7 @@ QoreListNode* QoreDebugProgram::getDataBreakpoints(QoreProgram* pgm, ExceptionSi
 void QoreDebugProgram::onWarning(QoreProgram* pgm, const char* err, const char* desc, const QoreHashNode* info,
         ExceptionSink* xsink) {
     // the warning as the runtime wrote it before qore#7789
-    fprintf(stderr, "warning: %s\n", desc);
+    qore_stderr_printf("warning: %s\n", desc);
 }
 
 void QoreDebugProgram::addProgram(QoreProgram *pgm, ExceptionSink* xsink) {
@@ -11283,6 +11290,9 @@ static bool qore_has_exit_hook(QoreProgram* pgm) {
 
 //! Runs a hook taken from the registry and releases it
 void qore_run_exit_hook(QoreExitHook& hook) {
+    // a Program can be deleted by a deletion loop, which stays in place at the stack limit for the release of the hook
+    // and of the data that it holds
+    RObject::DestructorCodeHelper data_helper(true);
     ExceptionSink xsink;
     {
         // the hook runs in its Program, without the policy of a sandboxed caller that deletes a Program; a Program
@@ -11293,6 +11303,8 @@ void qore_run_exit_hook(QoreExitHook& hook) {
         ProgramThreadCountContextHelper tch(&xsink, hook.pgm, true);
         if (!xsink) {
             QoreSandboxPolicyBarrierHelper barrier;
+            // the hook can run at the stack limit too, on the part of the stack kept for destructors
+            RObject::DestructorCodeHelper code_helper;
             hook.code->invoke(nullptr, &xsink).discard(&xsink);
         }
     }

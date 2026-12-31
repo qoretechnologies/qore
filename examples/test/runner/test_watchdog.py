@@ -137,6 +137,20 @@ def wait_for_exit(pid, timeout=60):
         time.sleep(0.05)
 
 
+def release_fifo(path):
+    """Removes a FIFO and ends a cat that a test left and that waits for a writer of it, or is about to
+
+    For the cleanup of a test whose runner did not end the process: it can be in a session of its own, and its process
+    ID is not needed.  A process that waits, or opens the FIFO before it is removed, reads the end of the file when the
+    descriptor is closed; one that comes later finds no file.  It exits in each case.
+    """
+    fifo = os.open(path, os.O_RDWR)
+    try:
+        os.unlink(path)
+    finally:
+        os.close(fifo)
+
+
 def end_session(process):
     """Kills every process of the session of a command started with start_in_session() and waits for the command
 
@@ -816,19 +830,41 @@ def run():
     while len(reports) < 2:
         reports += read_line(ready_r, "the reports of the test and the watchdog").splitlines()
     result["test_pid"] = test_pid = int([r for r in reports if r.startswith("running ")][0].split()[1])
-    watchdogs = [pid for pid in children(runner.pid) if pid != test_pid] if mode else []
-    # the runner is killed alone: its watchdog runs on, orphaned
+    test_parent = None
+    if mode:
+        try:
+            with open("/proc/%d/stat" % test_pid) as f:
+                s = f.read()
+            test_parent = int(s[s.rindex(")") + 2:].split()[1])
+        except OSError:
+            test_parent = test_pid
+    exclude_child = test_parent if (test_parent and test_parent != runner.pid) else test_pid
+    watchdogs = [pid for pid in children(runner.pid) if pid != exclude_child] if mode else []
+    # the runner is killed alone: its watchdog runs on, orphaned; the per-test helper ends the test on shell death
+    # (PDEATHSIG/kqueue), so release() opens "hold" non-blocking instead of blocking when the reader has already exited
     os.kill(runner.pid, signal.SIGKILL)
     runner.wait()
-    with open(os.path.join(tree, "hold"), "w") as f:
-        f.write("end\n")
+    release("hold", b"end\n")
     fl = fcntl.fcntl(test_alive, fcntl.F_GETFL)
     fcntl.fcntl(test_alive, fcntl.F_SETFL, fl & ~os.O_NONBLOCK)
     wait_for_end(test_alive, "the end of the test")
     shell = None
     if mode:
-        # the test has been reparented to this process: once it is reaped, its ID is free
-        os.waitpid(test_pid, 0)
+        # reap the test (or its per-test helper) once adopted by PID 1 so test_pid is free
+        reap_target = exclude_child
+        try:
+            os.waitpid(reap_target, 0)
+        except ChildProcessError:
+            pass
+        while os.path.exists("/proc/%d" % test_pid):
+            try:
+                p, _ = os.waitpid(-1, os.WNOHANG)
+            except ChildProcessError:
+                break
+            if p == 0:
+                break
+            if p in watchdogs:
+                watchdogs.remove(p)
         # the shell waits for "go" (its input), starts the process, which reports its ID (the shell's error output),
         # and reports how the process ended (its output)
         go_r, go_w = os.pipe()
@@ -1153,9 +1189,13 @@ def watchdog_functions():
                  if re.search(r"^" + name + r"\(\) \{", source, re.M)]
     if re.search(r"^exec_in_test_group\(\) \{", source, re.M):
         names[:0] = ["exec_in_test_group", "end_test_group"]
+    if re.search(r"^resolve_real_test_pid\(\) \{", source, re.M):
+        names[:0] = ["resolve_real_test_pid"]
     # the watchdog signals only the test (#6875)
     if re.search(r"^test_is_shell_child\(\) \{", source, re.M):
-        names[:0] = ["test_is_shell_child", "test_has_mark"]
+        names[:0] = ["test_is_shell_child"]
+    if re.search(r"^test_has_mark\(\) \{", source, re.M):
+        names[:0] = ["test_has_mark"]
     for name in names:
         match = re.search(r"^" + name + r"\(\) \{\n.*?^\}\n", source, re.S | re.M)
         if match is None:

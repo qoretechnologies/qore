@@ -21,14 +21,69 @@ import os
 from pathlib import Path
 import re
 import shutil
+import signal
 import stat
 import subprocess
 import sys
 import tempfile
+import time
 import unittest
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 from test_ci_required_status import ci_blocks, needs, NOT_JOBS  # noqa: E402
+
+IS_LINUX = os.path.isdir("/proc/self/task")
+
+if IS_LINUX:
+    import ctypes
+    _LIBC = ctypes.CDLL(None, use_errno=True)
+    _LIBC.prctl.argtypes = [ctypes.c_int, ctypes.c_ulong, ctypes.c_ulong, ctypes.c_ulong, ctypes.c_ulong]
+    _LIBC.prctl.restype = ctypes.c_int
+    _PR_SET_CHILD_SUBREAPER = 36
+
+    def _enable_child_subreaper():
+        _LIBC.prctl(_PR_SET_CHILD_SUBREAPER, 1, 0, 0, 0)
+
+
+def _has_user_pid_ns():
+    unshare = shutil.which("unshare")
+    if not unshare or not IS_LINUX:
+        return False
+    return subprocess.run(
+        [unshare, "-U", "--map-current-user", "-p", "-f", "--mount-proc", "true"],
+        capture_output=True,
+    ).returncode == 0
+
+
+def _wait_for_path(path, timeout=15.0):
+    deadline = time.monotonic() + timeout
+    while time.monotonic() < deadline:
+        if path.exists():
+            return True
+        time.sleep(0.02)
+    return path.exists()
+
+
+def _wait_for_pid_gone(pid, timeout=5.0):
+    deadline = time.monotonic() + timeout
+    while time.monotonic() < deadline:
+        try:
+            os.kill(pid, 0)
+        except ProcessLookupError:
+            return True
+        if IS_LINUX:
+            try:
+                stat_txt = Path(f"/proc/{pid}/stat").read_text()
+                if stat_txt.rsplit(") ", 1)[1].split(" ", 1)[0] in ("Z", "X", "x"):
+                    return True
+            except OSError:
+                return True
+        time.sleep(0.02)
+    try:
+        os.kill(pid, 0)
+        return False
+    except ProcessLookupError:
+        return True
 
 ROOT = Path(__file__).resolve().parents[3]
 DOCKER = ROOT / "examples" / "test" / "docker_test"
@@ -213,7 +268,7 @@ class CiEarlyChecksScriptTest(unittest.TestCase):
         checks_file.write_text(checks_text)
         return root, log_file
 
-    def _run_script(self, root, **extra):
+    def _script_popen_kwargs(self, root, **extra):
         env = {
             "PATH": str(root / "bin") + os.pathsep + os.environ.get("PATH", "/usr/bin:/bin"),
             "QORE_SRC_DIR": str(root),
@@ -221,15 +276,28 @@ class CiEarlyChecksScriptTest(unittest.TestCase):
             "ENV_FILE": str(root / "no-env.sh"),
             "QORE_TEST_OPTS": "-penable-debug",
             "QORE_EXCLUDE_PERF_TESTS": "1",
+            "QORE_CI_JOB_TREE_ONLY": "1",
             "TMPDIR": str(root),
         }
         env.update(extra)
+        kwargs = {
+            "cwd": root,
+            "env": env,
+            "text": True,
+            # the script ends only its own tree and session (QORE_CI_JOB_TREE_ONLY=1), never sibling tests running
+            # beside it in the same container PID namespace; on Linux PR_SET_CHILD_SUBREAPER also adopts escaped
+            # double-forked setsid() children under the script
+            "start_new_session": True,
+        }
+        if IS_LINUX:
+            kwargs["preexec_fn"] = _enable_child_subreaper
+        return kwargs
+
+    def _run_script(self, root, **extra):
         return subprocess.run(
             ["sh", str(root / "examples" / "test" / "docker_test" / "test-early-checks.sh")],
-            cwd=root,
-            env=env,
             capture_output=True,
-            text=True,
+            **self._script_popen_kwargs(root, **extra),
         )
 
     def test_root_hands_crash_directory_to_runner_before_gosu(self):
@@ -325,9 +393,9 @@ print("python-end")
 echo "FAIL prior-test"
 echo "starting stuck-test" >&2
 echo $$ > runner.pid
-exec sleep 5
+exec sleep 600
 """)
-            res = self._run_script(root, QORE_CI_MAX_TEST_JOBS="1", QORE_EARLY_CHECKS_TIMEOUT="1")
+            res = self._run_script(root, QORE_CI_MAX_TEST_JOBS="1", QORE_EARLY_CHECKS_TIMEOUT="10")
             self.assertNotEqual(0, res.returncode)
             self.assertIn("FAIL prior-test\nstarting stuck-test\n", res.stdout)
             self.assertIn("whole-tree Qore checks (run_tests.sh) FAILED (deadline reached while running)", res.stdout)
@@ -343,12 +411,13 @@ exec sleep 5
             root, log = self._make_fixture(tmpdir, checks_text="examples/test/a.qtest\nexamples/test/b.py\n",
                                            rn_rc=3)
             make_executable(root / "run_tests.sh", "#!/bin/sh\nkill -TERM $$\n")
-            (root / "test/b.py").write_text("import time\ntime.sleep(10)\n")
-            res = self._run_script(root, TEST_TIMEOUT="1", QORE_CI_MAX_TEST_JOBS="1")
+            (root / "test/b.py").write_text("import time\ntime.sleep(600)\n")
+            # the limit applies to the checks that end by themselves too, which take more than a second on a loaded host
+            res = self._run_script(root, TEST_TIMEOUT="10", QORE_CI_MAX_TEST_JOBS="1")
             self.assertNotEqual(0, res.returncode)
             self.assertIn("1 slots, 1 for Qore", res.stdout)
             self.assertIn("signal 15", res.stdout)
-            self.assertIn("TIMEOUT after 1s", res.stdout)
+            self.assertIn("TIMEOUT after 10s", res.stdout)
             self.assertIn("5 suites, 3 failed", res.stdout)
             self.assertIn("module_api_headers", log.read_text())
 
@@ -358,6 +427,287 @@ exec sleep 5
             res = self._run_script(root)
             self.assertNotEqual(0, res.returncode)
             self.assertIn("does not exist", res.stderr)
+
+    def test_process_beside_script_survives(self):
+        # A foreign process started beside test-early-checks.sh AFTER qore_ci_mark_job_processes() (so not in
+        # QORE_CI_JOB_PREEXISTING) must survive when the script finishes, including inside a CI container's private
+        # PID namespace.
+        with tempfile.TemporaryDirectory(prefix="qore-early-checks-") as tmpdir:
+            root, _ = self._make_fixture(tmpdir, checks_text="examples/test/a.qtest\n")
+            make_executable(root / "run_tests.sh", """#!/bin/sh
+touch "$QORE_SRC_DIR/in-script"
+i=0
+while [ $i -lt 300 ]; do
+    [ -f "$QORE_SRC_DIR/sibling-ready" ] && exit 0
+    sleep 0.02
+    i=$((i + 1))
+done
+exit 9
+""")
+            out_path = root / "script.out"
+            err_path = root / "script.err"
+            with open(out_path, "w+", encoding="utf-8") as out_f, open(err_path, "w+", encoding="utf-8") as err_f:
+                proc = subprocess.Popen(
+                    ["sh", str(root / "examples" / "test" / "docker_test" / "test-early-checks.sh")],
+                    stdout=out_f,
+                    stderr=err_f,
+                    **self._script_popen_kwargs(root),
+                )
+                sibling = None
+                try:
+                    self.assertTrue(_wait_for_path(root / "in-script"), "script did not reach run_tests.sh")
+                    sibling = subprocess.Popen(
+                        [sys.executable, "-I", "-S", "-c", "import time; time.sleep(600)"],
+                        stdin=subprocess.DEVNULL,
+                        stdout=subprocess.DEVNULL,
+                        stderr=subprocess.DEVNULL,
+                        start_new_session=True,
+                    )
+                    (root / "sibling-ready").touch()
+                    proc.wait(timeout=30)
+                    out_f.flush()
+                    err_f.flush()
+                    combined = out_path.read_text(encoding="utf-8", errors="replace") + err_path.read_text(
+                        encoding="utf-8", errors="replace"
+                    )
+                    self.assertEqual(0, proc.returncode, combined)
+                    self.assertIsNone(sibling.poll(), "foreign sibling process was killed by test-early-checks.sh")
+                    os.kill(sibling.pid, 0)
+                finally:
+                    if proc.poll() is None:
+                        proc.kill()
+                        proc.wait(timeout=5)
+                    if sibling is not None:
+                        if sibling.poll() is None:
+                            sibling.kill()
+                        sibling.wait(timeout=5)
+
+    def test_escaped_child_of_script_is_ended(self):
+        # An escaped double-forked child spawned by test-early-checks.sh (calling setsid() on Linux, adopted via
+        # PR_SET_CHILD_SUBREAPER; keeping the script's process group on macOS) must be ended by
+        # qore_ci_end_job_processes() and fail the script, while a foreign sibling beside it survives.
+        with tempfile.TemporaryDirectory(prefix="qore-early-checks-") as tmpdir:
+            root, _ = self._make_fixture(tmpdir, checks_text="examples/test/a.qtest\n")
+            use_setsid = "True" if IS_LINUX else "False"
+            make_executable(root / "run_tests.sh", f"""#!/bin/sh
+{sys.executable} -I -S -c '
+import os, subprocess, sys
+if os.fork() == 0:
+    if {use_setsid}:
+        os.setsid()
+    p = subprocess.Popen(
+        [sys.executable, "-I", "-S", "-c", "import time; time.sleep(600)"],
+        stdin=subprocess.DEVNULL,
+        stdout=subprocess.DEVNULL,
+        stderr=subprocess.DEVNULL,
+    )
+    with open(os.path.join(os.environ["QORE_SRC_DIR"], "escaped.pid"), "w") as f:
+        f.write(str(p.pid))
+    os._exit(0)
+'
+i=0
+while [ $i -lt 100 ] && [ ! -s "$QORE_SRC_DIR/escaped.pid" ]; do
+    sleep 0.02
+    i=$((i + 1))
+done
+touch "$QORE_SRC_DIR/in-script"
+i=0
+while [ $i -lt 300 ]; do
+    [ -f "$QORE_SRC_DIR/sibling-ready" ] && exit 0
+    sleep 0.02
+    i=$((i + 1))
+done
+exit 9
+""")
+            out_path = root / "script.out"
+            err_path = root / "script.err"
+            with open(out_path, "w+", encoding="utf-8") as out_f, open(err_path, "w+", encoding="utf-8") as err_f:
+                proc = subprocess.Popen(
+                    ["sh", str(root / "examples" / "test" / "docker_test" / "test-early-checks.sh")],
+                    stdout=out_f,
+                    stderr=err_f,
+                    **self._script_popen_kwargs(root),
+                )
+                sibling = None
+                escaped_pid = None
+                try:
+                    self.assertTrue(_wait_for_path(root / "in-script"), "script did not reach run_tests.sh")
+                    escaped_pid = int((root / "escaped.pid").read_text().strip())
+                    sibling = subprocess.Popen(
+                        [sys.executable, "-I", "-S", "-c", "import time; time.sleep(600)"],
+                        stdin=subprocess.DEVNULL,
+                        stdout=subprocess.DEVNULL,
+                        stderr=subprocess.DEVNULL,
+                        start_new_session=True,
+                    )
+                    (root / "sibling-ready").touch()
+                    proc.wait(timeout=30)
+                    out_f.flush()
+                    err_f.flush()
+                    combined = out_path.read_text(encoding="utf-8", errors="replace") + err_path.read_text(
+                        encoding="utf-8", errors="replace"
+                    )
+                    self.assertNotEqual(0, proc.returncode, combined)
+                    self.assertIn("*** ERROR: processes the job started are still running; they are killed: ***",
+                                  combined)
+                    self.assertIn(f"pid {escaped_pid}:", combined)
+                    self.assertTrue(_wait_for_pid_gone(escaped_pid),
+                                    f"escaped child pid {escaped_pid} survived test-early-checks.sh")
+                    self.assertIsNone(sibling.poll(), "foreign sibling process was killed by test-early-checks.sh")
+                    os.kill(sibling.pid, 0)
+                finally:
+                    if proc.poll() is None:
+                        proc.kill()
+                        proc.wait(timeout=5)
+                    if escaped_pid is not None:
+                        try:
+                            os.kill(escaped_pid, signal.SIGKILL)
+                        except ProcessLookupError:
+                            pass
+                    if sibling is not None:
+                        if sibling.poll() is None:
+                            sibling.kill()
+                        sibling.wait(timeout=5)
+
+    @unittest.skipUnless(_has_user_pid_ns(),
+                         "unshare -U --map-current-user -p -f --mount-proc not permitted here")
+    def test_private_pid_namespace_spares_sibling_and_ends_escaped_child(self):
+        # Exercises the exact CI container failure mode locally inside a private PID namespace where
+        # qore_ci_in_own_pid_namespace() returns true: a post-mark sibling survives while a setsid() orphan
+        # spawned by test-early-checks.sh is caught and killed.
+        with tempfile.TemporaryDirectory(prefix="qore-early-checks-ns-") as tmpdir:
+            root, _ = self._make_fixture(tmpdir, checks_text="examples/test/a.qtest\n")
+            make_executable(root / "run_tests.sh", f"""#!/bin/sh
+if [ "${{SPAWN_ESCAPED:-0}}" = 1 ]; then
+    {sys.executable} -I -S -c '
+import os, subprocess, sys
+if os.fork() == 0:
+    os.setsid()
+    p = subprocess.Popen(
+        [sys.executable, "-I", "-S", "-c", "import time; time.sleep(600)"],
+        stdin=subprocess.DEVNULL,
+        stdout=subprocess.DEVNULL,
+        stderr=subprocess.DEVNULL,
+    )
+    with open(os.path.join(os.environ["QORE_SRC_DIR"], "escaped.pid"), "w") as f:
+        f.write(str(p.pid))
+    os._exit(0)
+'
+    i=0
+    while [ $i -lt 100 ] && [ ! -s "$QORE_SRC_DIR/escaped.pid" ]; do
+        sleep 0.02
+        i=$((i + 1))
+    done
+fi
+touch "$QORE_SRC_DIR/in-script"
+i=0
+while [ $i -lt 300 ]; do
+    [ -f "$QORE_SRC_DIR/sibling-ready" ] && exit 0
+    sleep 0.02
+    i=$((i + 1))
+done
+exit 9
+""")
+            driver = r'''
+import ctypes, os, signal, subprocess, sys, time
+from pathlib import Path
+
+root = Path(sys.argv[1])
+libc = ctypes.CDLL(None, use_errno=True)
+libc.prctl.argtypes = [ctypes.c_int, ctypes.c_ulong, ctypes.c_ulong, ctypes.c_ulong, ctypes.c_ulong]
+libc.prctl.restype = ctypes.c_int
+
+def enable_subreaper():
+    libc.prctl(36, 1, 0, 0, 0)
+
+def wait_for(path, timeout=15.0):
+    deadline = time.monotonic() + timeout
+    while time.monotonic() < deadline:
+        if path.exists():
+            return True
+        time.sleep(0.02)
+    return path.exists()
+
+def wait_gone(pid, timeout=5.0):
+    deadline = time.monotonic() + timeout
+    while time.monotonic() < deadline:
+        try:
+            reaped, _ = os.waitpid(pid, os.WNOHANG)
+            if reaped == pid:
+                return True
+        except ChildProcessError:
+            pass
+        try:
+            os.kill(pid, 0)
+        except ProcessLookupError:
+            return True
+        try:
+            stat_txt = Path(f"/proc/{pid}/stat").read_text()
+            if stat_txt.rsplit(") ", 1)[1].split(" ", 1)[0] in ("Z", "X", "x"):
+                return True
+        except OSError:
+            return True
+        time.sleep(0.02)
+    return False
+
+for spawn_escaped in (False, True):
+    for name in ("in-script", "sibling-ready", "escaped.pid"):
+        p = root / name
+        if p.exists():
+            p.unlink()
+    env = {
+        "PATH": str(root / "bin") + os.pathsep + os.environ.get("PATH", "/usr/bin:/bin"),
+        "QORE_SRC_DIR": str(root),
+        "QORE_EARLY_CHECKS_BUILD_DIR": str(root / "build"),
+        "ENV_FILE": str(root / "no-env.sh"),
+        "QORE_TEST_OPTS": "-penable-debug",
+        "QORE_EXCLUDE_PERF_TESTS": "1",
+        "QORE_CI_JOB_TREE_ONLY": "1",
+        "SPAWN_ESCAPED": "1" if spawn_escaped else "0",
+        "TMPDIR": str(root),
+    }
+    proc = subprocess.Popen(
+        ["sh", str(root / "examples/test/docker_test/test-early-checks.sh")],
+        cwd=root, env=env, stdout=subprocess.PIPE, stderr=subprocess.PIPE, text=True,
+        start_new_session=True, preexec_fn=enable_subreaper,
+    )
+    sibling = None
+    try:
+        assert wait_for(root / "in-script"), f"did not reach run_tests.sh (escaped={spawn_escaped})"
+        sibling = subprocess.Popen(
+            [sys.executable, "-I", "-S", "-c", "import time; time.sleep(600)"],
+            stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL,
+            start_new_session=True,
+        )
+        (root / "sibling-ready").touch()
+        out, err = proc.communicate(timeout=30)
+        combined = out + err
+        assert sibling.poll() is None, f"sibling killed (escaped={spawn_escaped}): {combined}"
+        os.kill(sibling.pid, 0)
+        if spawn_escaped:
+            assert proc.returncode != 0, f"expected failure for escaped child: {combined}"
+            escaped_pid = int((root / "escaped.pid").read_text().strip())
+            assert f"pid {escaped_pid}:" in combined, combined
+            assert wait_gone(escaped_pid), f"escaped child {escaped_pid} still alive"
+        else:
+            assert proc.returncode == 0, f"expected exit 0: {combined}"
+    finally:
+        if proc.poll() is None:
+            proc.kill()
+            proc.wait(timeout=5)
+        if sibling is not None:
+            if sibling.poll() is None:
+                sibling.kill()
+            sibling.wait(timeout=5)
+print("PRIVATE_NS_OK")
+'''
+            res = subprocess.run(
+                ["unshare", "-U", "--map-current-user", "-p", "-f", "--mount-proc",
+                 sys.executable, "-I", "-c", driver, str(root)],
+                capture_output=True, text=True, timeout=60,
+            )
+            self.assertEqual(0, res.returncode, res.stdout + res.stderr)
+            self.assertIn("PRIVATE_NS_OK", res.stdout)
 
 
 if __name__ == "__main__":

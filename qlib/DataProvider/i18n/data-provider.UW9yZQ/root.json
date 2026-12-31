@@ -283,6 +283,42 @@
           "source": "Use asc (default) or desc",
           "message": "Use asc (default) or desc"
         },
+        "app.UW9yZQ.expression.c29ydF9ieQ.display_name": {
+          "source": "sort_by",
+          "message": "sort_by"
+        },
+        "app.UW9yZQ.expression.c29ydF9ieQ.short_desc": {
+          "source": "Stably sorts records by one or more literal keys",
+          "message": "Stably sorts records by one or more literal keys"
+        },
+        "app.UW9yZQ.expression.c29ydF9ieQ.desc": {
+          "source": "Stably sorts a list of hash records by one or more literal keys (at most 32), each given as a field path string (ascending) or a hash with 'field' and optional 'direction' ('asc' or 'desc'). Missing and NULL values sort last in either direction. Values under each key must be all numeric, all dates, or all strings; mixed int, float, and number values are compared by exact numeric value, and NaN values sort equal to each other after all other numbers (before NULL in ascending order, first in descending order).",
+          "message": "Stably sorts a list of hash records by one or more literal keys (at most 32), each given as a field path string (ascending) or a hash with 'field' and optional 'direction' ('asc' or 'desc'). Missing and NULL values sort last in either direction. Values under each key must be all numeric, all dates, or all strings; mixed int, float, and number values are compared by exact numeric value, and NaN values sort equal to each other after all other numbers (before NULL in ascending order, first in descending order)."
+        },
+        "app.UW9yZQ.expression.c29ydF9ieQ.arg.0.display_name": {
+          "source": "Records",
+          "message": "Records"
+        },
+        "app.UW9yZQ.expression.c29ydF9ieQ.arg.0.short_desc": {
+          "source": "List of records to sort",
+          "message": "List of records to sort"
+        },
+        "app.UW9yZQ.expression.c29ydF9ieQ.arg.0.desc": {
+          "source": "A list of hash records to sort stably",
+          "message": "A list of hash records to sort stably"
+        },
+        "app.UW9yZQ.expression.c29ydF9ieQ.arg.1.display_name": {
+          "source": "Keys",
+          "message": "Keys"
+        },
+        "app.UW9yZQ.expression.c29ydF9ieQ.arg.1.short_desc": {
+          "source": "Sort key specifications",
+          "message": "Sort key specifications"
+        },
+        "app.UW9yZQ.expression.c29ydF9ieQ.arg.1.desc": {
+          "source": "A non-empty list of up to 32 literal sort keys, each a field path string (ascending) or a hash with 'field' and optional 'direction' ('asc' or 'desc')",
+          "message": "A non-empty list of up to 32 literal sort keys, each a field path string (ascending) or a hash with 'field' and optional 'direction' ('asc' or 'desc')"
+        },
         "app.UW9yZQ.expression.Z3JvdXBfYnk.display_name": {
           "source": "group_by",
           "message": "group_by"
@@ -3144,8 +3180,20 @@
           "message": "Returns the current date/time with microsecond precision"
         },
         "app.UW9yZQ.expression.bm93.desc": {
-          "source": "Returns the current date/time with microsecond precision",
-          "message": "Returns the current date/time with microsecond precision"
+          "source": "Returns the current time, which can be the transaction start on a database",
+          "message": "Returns the current time, which can be the transaction start on a database"
+        },
+        "app.UW9yZQ.expression.c3RhdGVtZW50X3RpbWU.display_name": {
+          "source": "statement_time",
+          "message": "statement_time"
+        },
+        "app.UW9yZQ.expression.c3RhdGVtZW50X3RpbWU.short_desc": {
+          "source": "Returns the statement time",
+          "message": "Returns the statement time"
+        },
+        "app.UW9yZQ.expression.c3RhdGVtZW50X3RpbWU.desc": {
+          "source": "Reads the clock no earlier than statement start, or on each evaluation in memory",
+          "message": "Reads the clock no earlier than statement start, or on each evaluation in memory"
         },
         "app.UW9yZQ.expression.eWVhcnM.display_name": {
           "source": "years",

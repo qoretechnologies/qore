@@ -27,11 +27,11 @@
 
 %requires(reexport) Mime >= 1.3
 %requires(reexport) RestClient >= 2.12
-%requires(reexport) RestClientIo >= 1.17
+%requires(reexport) RestClientIo >= 1.44
 %requires(reexport) ConnectionProvider >= 3.1
-%requires(reexport) AwsRestClient >= 1.5
+%requires(reexport) AwsRestClient >= 1.21
 %requires AwsEventStream >= 1.1
-%requires QoreLlmTypes >= 1.5
+%requires QoreLlmTypes >= 1.7
 %requires QoreRagTypes
 # the observable and the observer of an asynchronous ConverseStream
 %requires DataProvider >= 3.9
@@ -42,7 +42,7 @@
 %requires json
 
 module BedrockRestClient {
-    version = "1.10.0";
+    version = "1.11.0";
     desc = "REST client and LLM provider for AWS Bedrock — speaks the unified "
         "Converse API across Anthropic, Llama, Mistral, "
         "Cohere, AI21, Titan, and DeepSeek-on-Bedrock model families";
@@ -136,6 +136,7 @@ module BedrockRestClient {
     @par Example
 
     @code{.py}
+%requires QoreLlmTypes
 %requires BedrockRestClient
 
 BedrockLlmProvider p(<LlmBackendConfig>{
@@ -184,6 +185,10 @@ hash<ChatResponse> r = p.chat((
     without the opt-out, which keeps its other settings and its trust options (or else takes those of the client).
 
     @section bedrockrestclientrelnotes Release Notes
+
+    @subsection bedrockrestclient_v1_11_0 BedrockRestClient v1.11.0
+    - each physical attempt of a request is reported to the attempt callback of the request options, also a redirect or
+      a transport retry (<a href="https://github.com/qoretechnologies/qore/issues/9838">issue 9838</a>)
 
     @subsection bedrockrestclient_v1_10_0 BedrockRestClient v1.10.0
     - a tool choice in the OpenAI form is sent in the form of the Converse API together with the tools; models that
@@ -1216,7 +1221,7 @@ public class BedrockLlmProvider inherits QoreLlmUtils::AbstractLlmProvider, Http
         deliverStreamEvent(callback, <QoreLlmUtils::ChatStreamEvent>{"done": True}, opts);
     }
 
-    #! Returns @ref True: the asynchronous chat calls hold no thread while they wait for Bedrock
+    #! Returns @ref True "True": the asynchronous chat calls hold no thread while they wait for Bedrock
     /** @ref startChatAsync() sends the Converse request of @ref chat(), and @ref startChatStreamAsync() opens the
         ConverseStream of @ref chatStream(), through the async I/O controller.
 
@@ -1249,11 +1254,19 @@ public class BedrockLlmProvider inherits QoreLlmUtils::AbstractLlmProvider, Http
             error_cb(ex);
             return;
         }
+        *hash<auto> attempt_call_opts = opts.transport_attempt_callback
+            ? {"attempt_callback": sub (hash<HttpClientIo::HttpClientAttemptInfo> info) {
+                opts.transport_attempt_callback(info);
+            }}
+            : NOTHING;
         string path = BedrockRestClientIo::conversePath(model_id);
         startRequestAsync(op, opts, hash<QoreLlmUtils::LlmAsyncSubmission> sub (EventNotifier notifier) {
             # the request's own timeout (LlmRequestOptions::timeout_ms), not only the client's
-            return BedrockLlmProvider::submission(rest_client.converseAsyncWithNotifier(model_id, body,
-                getRequestTimeoutMs(opts), notifier));
+            return BedrockLlmProvider::submission(rest_client.withCallOptions(attempt_call_opts,
+                    RestClientIo::RestFuture sub () {
+                return rest_client.converseAsyncWithNotifier(model_id, body,
+                    getRequestTimeoutMs(opts), notifier);
+            }));
         }, sub (auto resp) {
             hash<QoreLlmUtils::ChatResponse> response;
             try {
@@ -1305,6 +1318,9 @@ public class BedrockLlmProvider inherits QoreLlmUtils::AbstractLlmProvider, Http
                 deadline_ms = remaining_ms;
             }
         }
+        *code<nothing(hash<HttpClientIo::HttpClientAttemptInfo>)> attempt_cb = opts.transport_attempt_callback
+            ? sub (hash<HttpClientIo::HttpClientAttemptInfo> info) { opts.transport_attempt_callback(info); }
+            : NOTHING;
         QoreLlmUtils::LlmAsyncSseRequest req(self, op, opts,
             code<nothing()> sub (QoreLlmUtils::LlmAsyncSseRequest r, int attempt) {
                 # each wait, also the wait for the response that starts the stream, is bounded by the request
@@ -1316,8 +1332,16 @@ public class BedrockLlmProvider inherits QoreLlmUtils::AbstractLlmProvider, Http
                     # the deadline has passed: the error of chatStream()'s read
                     throw "LLM-ERROR", "Bedrock ConverseStream failed: " + ex.desc, ex;
                 }
+                hash<auto> stream_opts = {
+                    "idle_timeout": timeout_ms,
+                    "start_timeout": timeout_ms,
+                    "emit_heartbeat": False,
+                };
+                if (attempt_cb) {
+                    stream_opts.attempt_callback = attempt_cb;
+                }
                 HttpClientStreamingIo::SseObservable obs = rest_client.observeConverseStream(model_id, body,
-                    {"idle_timeout": timeout_ms, "start_timeout": timeout_ms, "emit_heartbeat": False});
+                    stream_opts);
                 obs.registerObserver(new BedrockAsyncStreamObserver(r, attempt, state));
                 obs.observersReady();
                 return sub () { obs.stopEvents(); };
@@ -2036,16 +2060,23 @@ public class BedrockLlmProvider inherits QoreLlmUtils::AbstractLlmProvider, Http
             *hash<QoreLlmUtils::LlmRequestOptions> opts) {
         ensureRestClient();
         string path = BedrockRestClientIo::conversePath(getBedrockModelId(opts));
+        *hash<auto> attempt_call_opts = opts.transport_attempt_callback
+            ? {"attempt_callback": sub (hash<HttpClientIo::HttpClientAttemptInfo> info) {
+                opts.transport_attempt_callback(info);
+            }}
+            : NOTHING;
         try {
             return withRetry(hash<auto> sub () {
-                # the request's own timeout (LlmRequestOptions::timeout_ms), not only the client's
-                if (opts.cancellation) {
-                    return rest_client.restDoCancellableEncodedRawRequest("POST", path, binary(make_json(body)),
-                        {"Content-Type": MimeTypeJson, "Accept": MimeTypeJson}, getRequestTimeoutMs(opts),
-                        getRequestCancelRegistration(opts));
-                }
-                return rest_client.restDoEncodedRawRequest("POST", path, binary(make_json(body)),
-                    {"Content-Type": MimeTypeJson, "Accept": MimeTypeJson}, getRequestTimeoutMs(opts));
+                return rest_client.withCallOptions(attempt_call_opts, hash<auto> sub () {
+                    # the request's own timeout (LlmRequestOptions::timeout_ms), not only the client's
+                    if (opts.cancellation) {
+                        return rest_client.restDoCancellableEncodedRawRequest("POST", path, binary(make_json(body)),
+                            {"Content-Type": MimeTypeJson, "Accept": MimeTypeJson}, getRequestTimeoutMs(opts),
+                            getRequestCancelRegistration(opts));
+                    }
+                    return rest_client.restDoEncodedRawRequest("POST", path, binary(make_json(body)),
+                        {"Content-Type": MimeTypeJson, "Accept": MimeTypeJson}, getRequestTimeoutMs(opts));
+                });
             }, opts);
         } catch (hash<ExceptionInfo> ex) {
             if (ex.err == "LLM-CANCELLED") {

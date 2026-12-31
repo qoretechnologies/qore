@@ -101,6 +101,16 @@ class Connection {
         client.send(frame(1, 4, stream_id, block) + more);
     }
 
+    #! Waits until data that the client sent have arrived in the server's socket
+    /** A write to a loopback connection can return before the other socket has the data (as on macOS), and a test that
+        makes a single step does not make another one for data that arrive after it
+    */
+    waitForClientData() {
+        if (!Socket::poll((<SocketPollInfo>{"events": SOCK_POLLIN, "socket": s},), 60s)) {
+            throw "TEST-TIMEOUT", "the data of the client do not arrive";
+        }
+    }
+
     #! Reads the request of a tunnel, with everything that the client sent after it
     readTunnelRequest(int stream_id) {
         AbstractPollOperation op = s.startPollReadHttp2Request({"headers_only": True});
@@ -490,10 +500,12 @@ class Http2FlushOpenTunnelTest inherits QUnit::Test {
         on_exit op.abort();
         # the step reads a ping
         c.client.send(Connection::frame(PingFrame, 0, 0, binary("12345678")));
+        c.waitForClientData();
         runInThread(c, sub () { op.continuePoll(); });
         assertEq("data", c.readFrames(DataFrame, 1)[0].data.toString());
         # the step reads more data of the tunnel, which nobody takes from the session
         c.client.send(Connection::frame(DataFrame, 0, 1, binary("unread")));
+        c.waitForClientData();
         runInThread(c, sub () { op.continuePoll(); });
     }
 
@@ -511,6 +523,7 @@ class Http2FlushOpenTunnelTest inherits QUnit::Test {
         # one write: TCP can keep back a second small one until the first one is acknowledged
         c.client.send(Connection::frame(DataFrame, 0, 1, binary("unread"))
             + Connection::frame(PingFrame, 0, 0, binary("12345678")));
+        c.waitForClientData();
         runInThread(c, sub () { op.continuePoll(); });
         c.readFrames(HeadersFrame, 1);
         # the answer to the ping shows that the step read all of it

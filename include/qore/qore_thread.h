@@ -245,6 +245,23 @@ DLLEXPORT QoreLocationReceiverView* qore_location_receiver_view_capture(Exceptio
 */
 DLLEXPORT void qore_location_receiver_view_delete(QoreLocationReceiverView* view);
 
+//! Returns a view that gives a location only as both views see it
+/** For an object that takes over the view of another one, as a copy does: the copy gives neither the code that makes it
+    nor the code of the original more than each of them sees
+
+    @param view the first view
+    @param other the other view
+
+    @return the view, which the caller frees with qore_location_receiver_view_delete(), or nullptr if an exception
+    was raised in \a xsink
+
+    @throw ALLOCATION-ERROR memory could not be allocated
+
+    @since %Qore 3.0
+*/
+DLLEXPORT QoreLocationReceiverView* qore_location_receiver_view_combine(const QoreLocationReceiverView& view,
+        const QoreLocationReceiverView& other, ExceptionSink* xsink);
+
 //! Returns a call-site location as the code whose view is \a view sees it (qore#9255)
 /** As qore_get_location_for_caller(), with the view of the code that \a view was captured for instead of the code
     running on the current thread
@@ -315,6 +332,9 @@ DLLEXPORT QoreHashNode* qore_get_location_for_caller_and_receiver(const QoreHash
 
 //! defined if qore_get_location_for_caller_and_receiver() is available (qore#9613)
 #define _QORE_HAS_CALLER_AND_RECEIVER_LOCATION_VIEW 1
+
+//! defined if qore_location_receiver_view_combine() is available
+#define _QORE_HAS_LOCATION_RECEIVER_VIEW_COMBINE 1
 
 //! Gets the ID of the Program of the entry of the current thread's call stack at the given offset, if any
 /** Gives only the Program ID of the entry that get_thread_call_stack() lists at \a offset (\c 0 is the location of
@@ -623,6 +643,7 @@ static constexpr int QTF_NO_SANDBOX_INHERIT = (1 << 2);
 
     @throw THREAD-CREATION-FAILURE the thread could not be created, or the sandbox governing the current thread has
     reached its thread limit (QoreSandboxManager::setMaxThreads())
+    @throw MEMORY-ALLOCATION-ERROR the memory for the start of the thread could not be allocated
 
     @since %Qore 0.8.8
  */
@@ -644,6 +665,7 @@ int q_start_thread(ExceptionSink* xsink, q_thread_t f, void* arg = nullptr);
 
     @throw THREAD-CREATION-FAILURE the thread could not be created, or the sandbox governing the current thread has
     reached its thread limit (QoreSandboxManager::setMaxThreads())
+    @throw MEMORY-ALLOCATION-ERROR the memory for the start of the thread could not be allocated
 
     @note the new thread inherits the sandbox of the code that starts it unless @ref QTF_NO_SANDBOX_INHERIT is set
 
@@ -666,6 +688,7 @@ int q_start_thread(ExceptionSink* xsink, q_thread_t f, void* arg, size_t stack_s
 
     @throw THREAD-CREATION-FAILURE the thread could not be created, or the sandbox governing the current thread has
     reached its thread limit (QoreSandboxManager::setMaxThreads())
+    @throw MEMORY-ALLOCATION-ERROR the memory for the start of the thread could not be allocated
 
     @note the new thread inherits the sandbox of the code that starts it unless @ref QTF_NO_SANDBOX_INHERIT is set
 

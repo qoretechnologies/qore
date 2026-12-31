@@ -137,6 +137,9 @@ class A2aServerHandlerTest inherits QUnit::Test {
         addTestCase("context history clear and get test", \contextHistoryClearAndGetTest());
         addTestCase("stream handler basic test", \streamHandlerBasicTest());
         addTestCase("stream handler error test", \streamHandlerErrorTest());
+        addTestCase("stream RPC failed background start marks task failed", \streamRpcStartFailureTest());
+        addTestCase("stream SSE failed background start marks task failed", \streamSseStartFailureTest());
+        addTestCase("stream SSE malformed requests return JSON-RPC errors", \streamSseMalformedRequestsTest());
         addTestCase("stream handler fallback test", \streamHandlerFallbackTest());
         addTestCase("stream handler with context test", \streamHandlerWithContextTest());
         addTestCase("v1.0 stream status message test", \v10StreamStatusMessageTest());
@@ -2061,5 +2064,143 @@ class A2aServerHandlerTest inherits QUnit::Test {
         );
         assertEq(before, every.size(), "a removed callback receives nothing further");
         assertTrue(status_only.size() > 0, "callbacks that were not removed still fire");
+    }
+
+    streamRpcStartFailureTest() {
+        handler.setStreamMessageHandler(
+            sub (hash<auto> task_info, hash<auto> msg, code token_callback) {
+                token_callback({"parts": ({"type": "text", "text": "never"},)});
+            });
+        on_exit handler.setStreamMessageHandler(NOTHING);
+
+        # warm up a keep-alive HTTP connection so HttpServer does not spawn a connection thread during the fault
+        HTTPClient hc({"url": base_url, "error_passthru": True});
+        on_exit hc.disconnect();
+        hash<auto> info;
+        hc.post("", make_json({"jsonrpc": "2.0", "method": "tasks/list", "id": 1, "params": {}}),
+            {"Content-Type": MimeTypeJson, "Accept": MimeTypeJson}, \info);
+        assertEq(200, info."response-headers".status_code);
+
+        string ctx_id = "bgfail-rpc";
+        string req = make_json({
+            "jsonrpc": "2.0",
+            "method": "message/stream",
+            "id": 2,
+            "params": {
+                "contextId": ctx_id,
+                "message": {"role": "user", "parts": ({"type": "text", "text": "fail rpc"},)},
+            },
+        });
+        int saved_stack = get_default_thread_stack_size();
+        set_default_thread_stack_size(1 << 50);
+        string body;
+        {
+            on_exit set_default_thread_stack_size(saved_stack);
+            body = hc.post("", req, {"Content-Type": MimeTypeJson, "Accept": MimeTypeJson}, \info);
+        }
+        hash<auto> parsed = parse_json(body);
+        assertTrue(exists parsed.error,
+            sprintf("message/stream RPC must return error on failed thread start: %y", parsed));
+
+        # the task must have transitioned to failed rather than remaining working/active
+        string list_resp = hc.post("", make_json({"jsonrpc": "2.0", "method": "tasks/list", "id": 3,
+            "params": {"contextId": ctx_id}}), {"Content-Type": MimeTypeJson, "Accept": MimeTypeJson}, \info);
+        list<hash<auto>> tasks = parse_json(list_resp).result.tasks;
+        assertEq(1, tasks.size(), "one task created for bgfail-rpc");
+        assertEq(A2aTaskState::Failed, tasks[0].status.state,
+            "task must transition to failed when streamMessageBackground fails to start");
+    }
+
+    streamSseStartFailureTest() {
+        handler.setStreamMessageHandler(
+            sub (hash<auto> task_info, hash<auto> msg, code token_callback) {
+                token_callback({"parts": ({"type": "text", "text": "never"},)});
+            });
+        on_exit handler.setStreamMessageHandler(NOTHING);
+
+        # warm up a keep-alive HTTP connection so HttpServer does not spawn a connection thread during the fault
+        HTTPClient hc({"url": base_url, "error_passthru": True});
+        on_exit hc.disconnect();
+        hash<auto> info;
+        hc.post("", make_json({"jsonrpc": "2.0", "method": "tasks/list", "id": 1, "params": {}}),
+            {"Content-Type": MimeTypeJson, "Accept": MimeTypeJson}, \info);
+        assertEq(200, info."response-headers".status_code);
+
+        string ctx_id = "bgfail-sse";
+        string req = make_json({
+            "jsonrpc": "2.0",
+            "method": "message/stream",
+            "id": 2,
+            "params": {
+                "contextId": ctx_id,
+                "message": {"role": "user", "parts": ({"type": "text", "text": "fail sse"},)},
+            },
+        });
+        int saved_stack = get_default_thread_stack_size();
+        set_default_thread_stack_size(1 << 50);
+        {
+            on_exit set_default_thread_stack_size(saved_stack);
+            hc.post("", req, {"Content-Type": MimeTypeJson, "Accept": MimeTypeSse}, \info);
+        }
+        assertEq(500, info."response-headers".status_code,
+            "SSE POST must return HTTP 500 when streamMessageCallbackBackground fails to start");
+
+        # the task must have transitioned to failed rather than remaining working/active
+        HTTPClient hc2({"url": base_url, "error_passthru": True});
+        on_exit hc2.disconnect();
+        string list_resp = hc2.post("", make_json({"jsonrpc": "2.0", "method": "tasks/list", "id": 3,
+            "params": {"contextId": ctx_id}}), {"Content-Type": MimeTypeJson, "Accept": MimeTypeJson}, \info);
+        list<hash<auto>> tasks = parse_json(list_resp).result.tasks;
+        assertEq(1, tasks.size(), "one task created for bgfail-sse");
+        assertEq(A2aTaskState::Failed, tasks[0].status.state,
+            "task must transition to failed when streamMessageCallbackBackground fails to start");
+    }
+
+    streamSseMalformedRequestsTest() {
+        handler.setStreamMessageHandler(
+            sub (hash<auto> task_info, hash<auto> msg, code token_callback) {
+                token_callback({"parts": ({"type": "text", "text": "never"},)});
+            });
+        on_exit handler.setStreamMessageHandler(NOTHING);
+
+        HTTPClient hc({"url": base_url, "error_passthru": True});
+        on_exit hc.disconnect();
+        hash<auto> valid_msg = {"role": "user", "parts": ({"type": "text", "text": "hi"},)};
+        list<hash<auto>> cases = (
+            {
+                "name": "non-string method",
+                "req": {"jsonrpc": "2.0", "id": 1, "method": 12, "params": {}},
+                "code": -32600,
+            },
+            {
+                "name": "list contextId",
+                "req": {"jsonrpc": "2.0", "id": 2, "method": "message/stream",
+                    "params": {"contextId": (1, 2), "message": valid_msg}},
+                "code": -32602,
+            },
+            {
+                "name": "string message",
+                "req": {"jsonrpc": "2.0", "id": 3, "method": "message/stream",
+                    "params": {"message": "hello"}},
+                "code": -32602,
+            },
+            {
+                "name": "string metadata",
+                "req": {"jsonrpc": "2.0", "id": 4, "method": "message/stream",
+                    "params": {"metadata": "m", "message": valid_msg}},
+                "code": -32602,
+            },
+        );
+        foreach hash<auto> c in (cases) {
+            hash<auto> info;
+            string body = hc.post("", make_json(c.req),
+                {"Content-Type": MimeTypeJson, "Accept": MimeTypeSse}, \info);
+            assertEq(200, info."response-headers".status_code,
+                sprintf("%s: expected HTTP 200 JSON-RPC error, got %y (%y)", c.name,
+                    info."response-headers".status_code, body));
+            hash<auto> parsed = parse_json(body);
+            assertEq(c.code, parsed.error.code,
+                sprintf("%s: expected JSON-RPC error code %d, got %y", c.name, c.code, parsed));
+        }
     }
 }

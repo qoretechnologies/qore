@@ -399,7 +399,7 @@ static QoreParseOptions qore_callable_restrictions_po(const QoreValue v, bool re
     // only the restricting options are domains: not the positive options (PO_ALLOW_*) or PO_IN_MODULE
     static_assert(std::is_trivially_destructible_v<QoreParseOptions>,
         "code run at exit can use the object: it must have no destructor (qore#8448)");
-    static const QoreParseOptions restricting = QoreParseOptions(QDOM_ALL) & ~QoreParseOptions::POSITIVE_OPTIONS
+    const QoreParseOptions restricting = QoreParseOptions(QDOM_ALL) & ~QoreParseOptions::POSITIVE_OPTIONS
         & ~QoreParseOptions(PO_IN_MODULE);
     QoreParseOptions rv;
     switch (v.getType()) {
@@ -3500,6 +3500,13 @@ StaticMethodCallReferenceNode::StaticMethodCallReferenceNode(const QoreProgramLo
     //  n_method->getClass()->getName(), n_method->getName());
     //printd(5, "StaticMethodCallReferenceNode::StaticMethodCallReferenceNode() this: %p calling
     //  QoreProgram::depRef() pgm: %p\n", this, pgm);
+    // the type arguments of a generic receiver can be types of another Program; their declarations are referenced
+    // first, as this can fail
+    const QoreParameterizedClassTypeInfo* pti = receiver_type_info
+        ? QoreTypeInfo::getParameterizedClassType(receiver_type_info) : nullptr;
+    if (pti) {
+        receiver_type_decls.add(receiver_type_info);
+    }
     // make a weak reference to the Program - a strong reference (QoreProgram::ref()) could cause a recursive
     // reference
     pgm->depRef();
@@ -3508,7 +3515,7 @@ StaticMethodCallReferenceNode::StaticMethodCallReferenceNode(const QoreProgramLo
     // the Program releases those values with their own reference counts, so this does not make a recursive reference
     const qore_class_private* receiver_cls = nullptr;
     if (receiver_type_info) {
-        if (const QoreParameterizedClassTypeInfo* pti = QoreTypeInfo::getParameterizedClassType(receiver_type_info)) {
+        if (pti) {
             receiver_cls = qore_class_private::get(*pti->getBaseClass());
         } else if (const QoreClass* rcls = QoreTypeInfo::getUniqueReturnClass(receiver_type_info)) {
             receiver_cls = qore_class_private::get(*rcls);
@@ -5385,6 +5392,7 @@ ResolvedCallReferenceNode* qore_create_system_thread_call(const ResolvedCallRefe
 // (QCRK_UNKNOWN), as is every class of a module of another repository; the lines below record why a class is left out.
 // call-reference-kind refused: ModuleCleanupWorkReferenceNode - code of the module cleanup's work, run once
 // call-reference-kind refused: QoreDbgUnclassifiedCallReference - a test kind of a debug build, which is refused
+// call-reference-kind refused: UtCallbackAppProbe - a test kind of the C++ unit tests of a debug build
 // call-reference-kind not-a-value: AbstractCallReferenceNode - the abstract base of every call reference
 // call-reference-kind not-a-value: ResolvedCallReferenceNode - the abstract base of the call reference values
 // call-reference-kind not-a-value: AbstractCallReferenceNodeIntern - an abstract base of the parse tree's references

@@ -1170,13 +1170,17 @@ enum class QoreIROpcode : uint16_t {
     */
     HandlerReturn = 438,
 
-    //! Sets the parse options that the top-level code runs with from here on (qore#6293)
-    /** Operands: the options as four 32-bit words, from the lowest (ConstInt).  The lowering of top-level code emits it at
-        the start of the code and before each statement whose options differ from those of the statement before it
-        (other than in options that only the parser reads), when the statements do not all have the same options, as
-        when files with different options are parsed into one Program: the AST interpreter runs each statement with
-        its own options.  The options are those of the thread (its runtime parse options) and of its RuntimeConfig,
-        which the caller of the top-level code saves and restores; see qore_rt_set_code_parse_options().
+    //! Sets the parse options that the code runs with from here on (qore#6293)
+    /** Operands: the options as four 32-bit words, from the lowest (ConstInt), and a fifth (ConstInt 1) in the code of a
+        function, method or closure.  Emitted when the statements of the code do not all have the same options, as when
+        files with different options are parsed into one Program, or with a parse directive between two statements: the
+        AST interpreter runs each statement with its own options.  The lowering emits it before each statement, and
+        where a statement goes on with its own expressions after a block of it (QoreIRLowering::emitCodeParseOptions()).
+
+        In top-level code, the options are those of the thread (its runtime parse options) and of its RuntimeConfig,
+        which the caller of the code saves and restores; see qore_rt_set_code_parse_options().  In a function they are
+        those of the thread, which the runtime's call of the function saves and restores, with the restrictions that the
+        module of the code inherited when it was loaded; see qore_rt_set_function_parse_options().
     */
     SetCodeParseOptions = 439,
 
@@ -1315,7 +1319,10 @@ enum class QoreIROpcode : uint16_t {
     //! the list type. Read it before the first IteratorNext, which may exhaust and delete the iterator.
     IteratorElementType = 454,
 
-    // NOTE: When adding new opcodes, assign the next sequential ID (455, 456, ...)
+    //! Drop a variable receiver after the lookup only if its runtime value has no observable lifetime (#9234).
+    ReleaseIndexReceiver = 455,
+
+    // NOTE: When adding new opcodes, assign the next sequential ID (456, 457, ...)
     // QORE_IR_MAX_OPCODE is derived automatically from the last enum value below.
 };
 
@@ -1324,8 +1331,8 @@ enum class QoreIROpcode : uint16_t {
 //! static_assert guards that will break when this value changes, forcing
 //! review of their dispatch switches.
 constexpr uint16_t QORE_IR_MAX_OPCODE
-    = static_cast<uint16_t>(QoreIROpcode::IteratorElementType);
-static_assert(QORE_IR_MAX_OPCODE == 454, "QORE_IR_MAX_OPCODE changed — update this assertion and "
+    = static_cast<uint16_t>(QoreIROpcode::ReleaseIndexReceiver);
+static_assert(QORE_IR_MAX_OPCODE == 455, "QORE_IR_MAX_OPCODE changed — update this assertion and "
     "verify binary format compatibility");
 
 //! Returns the Any comparison of a plugin comparison opcode (QoreIROpcode::EqPlugin...GePlugin), or \a op itself
@@ -1448,6 +1455,14 @@ enum class QoreIRIteratorSourceKind : int64_t {
     //! the source of map or select, iterated as by QoreIROpcode::IteratorCreate but for a buffer, which is one value
     //! for these operators, as in the AST interpreter
     Value = 3,
+};
+
+//! The flags of QoreIROpcode::IteratorCreateSource with QoreIRIteratorSourceKind::Value (operands[1])
+enum class QoreIRIteratorValueFlag : int64_t {
+    //! each element that is a weak reference is given as its target, with a reference of its own, as
+    //! QoreIROpcode::ListGetValue reads it: the source of map, select and the hash maps of a typed list whose body is
+    //! not iterated with direct reads of the list's elements
+    WeakTargets = 1 << 0,
 };
 
 //! The largest number of selectors of one QoreIROpcode::ListSelectorStep (QoreIRListSelectorFlag::RangeShift)
@@ -2013,6 +2028,11 @@ public:
                                        // borrows the local's slot-cache reference so the node stays unique at the
                                        // mutation site (native code borrows via alloca loads already)
     bool typed_value_prevalidated = false;  // Transient: a dominating typed store validated this scalar value
+    // Transient: the value of the list whose size bounds the loop of an unchecked list read (ListGetInt, ListGetFloat,
+    // ListGetValueNoRefUnchecked) that qore_ir_specialize_bounded_typed_list_reads() made, a load of the same local as
+    // the read's own; native code reads the entries from the list that that size read read (UINT32_MAX: the read's
+    // own operand)
+    uint32_t bounded_list_source_id = UINT32_MAX;
     bool list_reserve_only = false;  // Transient: CreateSizedList capacity is not the final list length
     bool redundant_store = false;  // Transient: store-back paired with an in-place mutation
     bool aot_int_to_string_measure = false;  // Transient: ToString returns the native decimal width
@@ -5323,6 +5343,12 @@ public:
     //! Used by the IR interpreter for loop-aware JIT promotion (OSR).
     bool is_loop_header = false;
 
+    //! Transient (never serialized): true for a block of a loop that the lowering proved runs no code that can change
+    //! a list or a hash (StableLoopBlocks in QoreIRLowering.cpp); only the header of such a loop lets the optimizer
+    //! keep a list's size or address, or a hash's value, across iterations (LICM of the queries, bounded and borrowed
+    //! reads)
+    bool list_state_stable = false;
+
     //! The loop statement whose iterations start in this block, which checks for cancellation when entered
     /** Set only for the loop statements, which the AST interpreter checks at the start of every iteration
         (design/cooperative-cancellation.md, "Loop Statements"); the loops that expressions such as map, select or
@@ -5675,6 +5701,23 @@ private:
 DLLLOCAL void qore_aot_dbg_assert_not_outlined(const QoreIRFunction* func);
 #endif
 
+class QoreIRFunction;
+
+//! Returns true if the code of \a callee can run natively in a call that does not set its parse options
+/** Code runs with the parse options of its source.  The runtime sets them for the calls that it makes
+    (enter_compiled_body_options()); a direct native call, and code of the called body that is compiled into the calling
+    code, leave the ones of the caller in effect.  So both must be known and the same, all of them: a program can read
+    each one (get_parse_options()), and the ones that only select language behavior are read at run time too
+    (QoreParseOptions::NEGATIVE_OFFSETS, for example).  Otherwise the call is made through the runtime.
+
+    Every fact about a function that relies on one of its calls being a direct one asks this too.
+
+    @param caller the code that makes the call
+    @param callee the variant called, not one of another module: its entry sets the options
+    (qore_rt_enter_cross_module_call())
+*/
+DLLLOCAL bool qore_ir_call_keeps_parse_options(const QoreIRFunction& caller, const AbstractQoreFunctionVariant* callee);
+
 class QoreIRFunction {
 public:
     explicit QoreIRFunction(std::string n_name, std::string n_display_name = {})
@@ -5903,6 +5946,13 @@ public:
     //! to the debugger onStep callback.  Only valid/used for in-process JIT
     //! lowering (the program is fixed); AOT does not emit the hook.
     const StatementBlock* source_statement_block = nullptr;
+    //! The parse options that all of the code runs with, if known (\c run_parse_options_known)
+    /** Recorded by the lowering of the body or of the top-level code, so that a background compile does not read the
+        statements; code whose options change inside has none.  See qore_ir_call_keeps_parse_options()
+    */
+    QoreParseOptions run_parse_options;
+    //! True if \c run_parse_options is known
+    bool run_parse_options_known = false;
     //! Address of the owning program's attached-debugger pointer slot
     //! (qore_program_private::getAttachedDebugProgramAddr()), used as the inline
     //! gate for the JIT debug-step hook.  Null in AOT mode / when unavailable.
@@ -5970,6 +6020,12 @@ public:
     //! the pruning gives handlers and converts checks, which a later run cannot undo
     bool defer_release_check_prune = false;
     bool has_generic_add_assign = false;  //!< Collected during slot setup for the final local append analysis.
+    //! the values of the += of a plain int or float local with an int or float operand in a loop that keeps its
+    //! state (QoreIRLowering::loopPlusEqualsByType()): the result of its general operation (LValuePathCompound,
+    //! AddAssignAny or its Invoke form), which runs no code on these values; and the element reads (ListGetValue) of
+    //! such loops of functional operators whose element type cannot hold an object; read only by the debug check of
+    //! such loops
+    std::unordered_set<uint32_t> stable_loop_changes;
     //! Owning program of this lowered IR function. Used by the per-Program background
     //! JIT-compile drain (QoreJIT::waitForBgCompileQueue(QoreProgram*)) to cancel/await
     //! only the compiles referencing a Program being torn down. Set unconditionally at

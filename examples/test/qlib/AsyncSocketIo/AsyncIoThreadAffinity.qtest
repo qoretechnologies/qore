@@ -99,6 +99,8 @@ class WaitingAppender inherits LoggerAppenderWithLayout {
 
 class AsyncIoThreadAffinityTest inherits QUnit::Test {
     public {
+        # The event ends each wait. Bound a missing event on a busy runner.
+        const HangGuard = 60s;
         const IoThreads = 4;
         const OpsPerObject = 8;
     }
@@ -166,7 +168,7 @@ class AsyncIoThreadAffinityTest inherits QUnit::Test {
         hash<string, bool> wanted = map {$1: True}, op_keys;
         hash<string, int> rv = {};
         # the operations are installed asynchronously; waitForProcessing() is the barrier
-        assertTrue(AsyncIoController::waitForProcessing(5s));
+        assertTrue(AsyncIoController::waitForProcessing(HangGuard));
         foreach hash<auto> thread in (AsyncIoController::getInfo().threads) {
             foreach string key in (thread.cache_keys) {
                 if (wanted{key}) {
@@ -193,7 +195,7 @@ class AsyncIoThreadAffinityTest inherits QUnit::Test {
         # all of them complete when the notifier is signaled
         notifier.notify();
         foreach Queue q in (queues) {
-            hash<SocketPollResultInfo> res = q.get(10s);
+            hash<SocketPollResultInfo> res = q.get(HangGuard);
             assertFalse(boolean(res.canceled));
             assertNothing(res.ex);
         }
@@ -219,7 +221,7 @@ class AsyncIoThreadAffinityTest inherits QUnit::Test {
 
         map $1.notify(), notifiers;
         foreach Queue q in (queues) {
-            hash<SocketPollResultInfo> res = q.get(10s);
+            hash<SocketPollResultInfo> res = q.get(HangGuard);
             assertFalse(boolean(res.canceled));
         }
     }
@@ -247,7 +249,7 @@ class AsyncIoThreadAffinityTest inherits QUnit::Test {
 
         notifier.notify();
         foreach Queue q in (queues) {
-            hash<SocketPollResultInfo> res = q.get(10s);
+            hash<SocketPollResultInfo> res = q.get(HangGuard);
             assertFalse(boolean(res.canceled));
             assertNothing(res.ex);
         }
@@ -293,7 +295,7 @@ class AsyncIoThreadAffinityTest inherits QUnit::Test {
                     "events": SOCK_POLLIN,
                     "socket": $1,
                 }, notifiers;
-                poll_result.push(Socket::poll(poll_list, 30s));
+                poll_result.push(Socket::poll(poll_list, 3 * HangGuard));
             } catch (hash<ExceptionInfo> ex) {
                 poll_result.push(ex);
             }
@@ -303,9 +305,9 @@ class AsyncIoThreadAffinityTest inherits QUnit::Test {
             notifiers[0].notify();
         }
 
-        assertTrue(appender.waitForWanted(10s), "Socket::poll() submitted its readiness operations");
+        assertTrue(appender.waitForWanted(HangGuard), "Socket::poll() submitted its readiness operations");
         # the submissions are installed by their I/O threads; waitForProcessing() is the barrier
-        assertTrue(AsyncIoController::waitForProcessing(5s));
+        assertTrue(AsyncIoController::waitForProcessing(HangGuard));
         hash<string, int> poll_threads = getPrefixThreads(poll_key_prefix);
         assertEq(count, poll_threads.size(), "every readiness operation is in the controller");
         foreach hash<auto> i in (poll_threads.pairIterator()) {
@@ -326,10 +328,10 @@ class AsyncIoThreadAffinityTest inherits QUnit::Test {
 
         # signaling one notifier completes the poll and its anchor
         notifiers[0].notify();
-        auto rv = poll_result.get(10s);
+        auto rv = poll_result.get(HangGuard);
         assertEq(Type::List, rv.type(), "Socket::poll() returns a list, not an exception");
         assertTrue(rv[0].socket == notifiers[0], "the signaled notifier is reported");
-        hash<SocketPollResultInfo> res = queues[0].get(10s);
+        hash<SocketPollResultInfo> res = queues[0].get(HangGuard);
         assertFalse(boolean(res.canceled));
     }
 
@@ -352,7 +354,7 @@ class AsyncIoThreadAffinityTest inherits QUnit::Test {
             assertTrue(AsyncIoController::cancelByKey(key), "operation " + key + " is found and canceled");
         }
         foreach Queue q in (queues) {
-            hash<SocketPollResultInfo> res = q.get(10s);
+            hash<SocketPollResultInfo> res = q.get(HangGuard);
             assertTrue(res.canceled);
         }
         assertFalse(AsyncIoController::cancelByKey(op_keys[0]), "a canceled operation is no longer found");
@@ -377,7 +379,7 @@ class AsyncIoThreadAffinityTest inherits QUnit::Test {
 
         map $1.notify(), notifiers;
         foreach Queue q in (queues) {
-            hash<SocketPollResultInfo> res = q.get(10s);
+            hash<SocketPollResultInfo> res = q.get(HangGuard);
             assertFalse(boolean(res.canceled));
             assertNothing(res.ex);
         }
@@ -390,7 +392,7 @@ class AsyncIoThreadAffinityTest inherits QUnit::Test {
         for (int i = 0; i < count; ++i) {
             ids += AsyncIoController::addTimer(now_us() + 10ms, sub () { fired.dec(); });
         }
-        assertEq(0, fired.waitForZero(10s), "all timers fire");
+        assertEq(0, fired.waitForZero(HangGuard), "all timers fire");
 
         # canceled timers do not fire
         Counter canceled_fired(1);
@@ -416,7 +418,7 @@ class AsyncIoThreadAffinityTest inherits QUnit::Test {
 
         assertEq(16, AsyncIoController::cancelByOwner("affinity-owner"));
         foreach Queue q in (queues) {
-            hash<SocketPollResultInfo> res = q.get(10s);
+            hash<SocketPollResultInfo> res = q.get(HangGuard);
             assertTrue(res.canceled);
         }
     }

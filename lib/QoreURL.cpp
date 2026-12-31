@@ -39,6 +39,7 @@
 #include "qore/intern/qore_thread_intern.h"
 #include "qore/intern/QoreDiagnosticOutput.h"
 #include "qore/intern/xxhash.h"
+#include "qore/intern/QoreForkHandlers.h"
 #include "qore/intern/QoreNeverDestroyed.h"
 #include "qore/intern/QoreIoClassesOps.h"
 
@@ -2487,6 +2488,8 @@ namespace {
 //! The record of the URLs reported in the URL parse mode Warn and the queue that the warnings go to (qore#8827)
 struct UrlParseWarningRecord {
     std::mutex m;
+    //! a child process created with fork() can take the lock (see QoreForkHandlers.h)
+    QoreForkStdMutex fork_handler{m, QFLR_SIDE_TABLES, "url_parse_warnings"};
     //! keyed hashes of the URLs reported, no text of them
     std::unordered_set<uint64_t> seen;
     //! the hashes in the order they were added: the oldest is removed when the record is full
@@ -2534,11 +2537,12 @@ struct UrlParseWarningRecord {
     }
 };
 
+// never destroyed: a URL can be parsed by code that runs while the static objects of the process are destroyed
+// (qore#8450); its queue is released by qore_url_parse_warning_cleanup()
+QoreNeverDestroyed<UrlParseWarningRecord> url_parse_warning_record_storage;
+
 UrlParseWarningRecord& url_parse_warning_record() {
-    // never destroyed: a URL can be parsed by code that runs while the static objects of the process are destroyed
-    // (qore#8450); its queue is released by qore_url_parse_warning_cleanup()
-    static QoreNeverDestroyed<UrlParseWarningRecord> record;
-    return record.value;
+    return url_parse_warning_record_storage.value;
 }
 }
 

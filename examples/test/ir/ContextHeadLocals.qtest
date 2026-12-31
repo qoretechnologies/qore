@@ -1,0 +1,143 @@
+#!/usr/bin/env qore
+# -*- mode: qore; indent-tabs-mode: nil -*-
+# Copyright (C) 2026 Qore Technologies, s.r.o.
+# test-exec-mode: children - its checks run in children that set their own modes and in programs made with qcc
+
+%modern
+%no-child-restrictions
+
+%prepend-module-path "${SCRIPT_DIR}/../../../qlib"
+%requires QUnit
+%requires FsUtil
+%requires ../ExecModeHarness.qm
+%requires ../TestInterpreter.qm
+
+%exec-class ContextHeadLocalsTest
+
+#! The variables that the head of a context statement declares
+/** Each run of the statement has variables of its own, which are released when the statement ends, however it ends.
+
+    ContextHeadLocals.qr must print the same in every execution mode and compiled with qcc.
+*/
+class ContextHeadLocalsTest inherits QUnit::Test {
+    private {
+        string qore_bin = TestInterpreter::qore_interpreter();
+        *string qcc_bin = TestInterpreter::qcc_compiler();
+        string fixture = realpath(get_script_dir()) + "/ContextHeadLocals.qr";
+
+        #! what one round of the calls prints
+        const Round = "where: 1
+where: 2
+where: 3
+where variable: 2 30
+where variable: 3 30
+sort: 3
+sort: 2
+sort: 1
+each run: 1 2
+each run: 2 3
+each run: 3 4
+recursive: 0 0
+recursive: 1 1
+recursive: 2 2
+body: 1
+body: 1
+released: end 0
+after: 0
+body: 1
+released: end 1
+after: 1
+released: end 2
+after: 2
+body: 1
+released: exception 0
+caught: body
+released: exception 1
+caught: data
+released: exception 2
+caught: where
+body: 1
+body: 2
+released: exception 3
+released: return
+on_exit
+returned: 7
+nested: 1 1 101
+nested: 1 5 101
+nested: 2 2 102
+nested: 2 5 102
+plain: 1 2
+plain: 2 2
+released: plain
+after plain
+plain loop: 0 11 loop 0
+plain loop: 0 11 loop 0
+released: loop 0
+after run 0
+plain loop: 1 12 loop 1
+plain loop: 1 12 loop 1
+released: loop 1
+after run 1
+plain loop: 2 13 loop 2
+plain loop: 2 13 loop 2
+released: loop 2
+after run 2
+continue: 1 3
+continue: 3 3
+released: continue
+after continue
+released: no body
+after no body
+raises in try: 1
+caught in the function: DESTRUCTOR
+raises: 1
+caught outside: DESTRUCTOR
+";
+
+        const Expected = Round + Round + "top level: 1 3
+top level: 2 3
+top level: 3 3
+top level, no closure: 4 2
+top level, no closure: 5 2
+";
+    }
+
+    constructor() : QUnit::Test("variables of the head of a context statement", "1.0", \ARGV) {
+        foreach string exec_mode in (ExecModeHarness::ExecModes) {
+            string m = exec_mode;
+            addTestCase(m, sub () {
+                hash<ExecModeHarness::ModeRunResult> r = ExecModeHarness::run_command(sprintf("%s --exec-mode=%s %s",
+                    shellQuote(qore_bin), m, shellQuote(fixture)));
+                assertEq(0, r.rc, m + ": exit code: " + r.out);
+                assertEq(Expected, r.stdout, m);
+            });
+        }
+        addTestCase("qcc", \checkQcc());
+        set_return_value(main());
+    }
+
+    #! qcc compiles the fixture, and the program prints the same as in the interpreter
+    private checkQcc() {
+        if (!qcc_bin) {
+            testSkip("qcc not found");
+        }
+        string tmp = make_tmp_dir();
+        on_exit remove_tree(tmp);
+        string program = tmp + "/fixture";
+        foreach int opt in ((0, 3)) {
+            string label = sprintf("-O%d", opt);
+            string out = backquote(sprintf("%s -O%d -o %s %s 2>&1", shellQuote(qcc_bin), opt, shellQuote(program),
+                shellQuote(fixture)));
+            assertTrue(is_file(program), label + ": compiled: " + out);
+            hash<ExecModeHarness::ModeRunResult> r = ExecModeHarness::run_command(shellQuote(program));
+            assertEq(0, r.rc, label + ": exit code: " + r.out);
+            assertEq(Expected, r.stdout, label);
+            unlink(program);
+        }
+    }
+
+    #! quotes a value for the shell
+    private static string shellQuote(string value) {
+        return "'" + replace(value, "'", "'\\''") + "'";
+    }
+}

@@ -261,8 +261,8 @@ public class ServerSentEventClientDataProviderBase inherits DataProvider::Abstra
 
         #! The identity of the object that the constructor created (qore#9608)
         /** The destructor deletes the client only for this object: a copy has the members of the original, also this
-            one and \c owns_client, but another identity, whichever class's \c copy() method fails, so the destructor
-            of a copy, also of one that failed, never deletes the original's client
+            one and \c owns_client, but another identity, so the destructor
+            of a copy never deletes the original's client
         */
         *string holder_id;
     }
@@ -335,7 +335,7 @@ public class ServerSentEventClientDataProviderBase inherits DataProvider::Abstra
 
     #! Code that a sandbox restricts cannot copy a data provider of this class
     /** A copy shares the original's client and could outlive the original; code that a sandbox does not restrict
-        copies a data provider as before.  The destructor of a copy, which also runs for a copy that failed, does not
+        copies a data provider as before.  The destructor of a copy does not
         delete the client (qoretechnologies/qore#9608)
 
         @throw COPY-ERROR the running code is restricted by a sandbox (see

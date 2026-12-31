@@ -29,7 +29,7 @@
 %requires Util >= 3.0
 
 # requires the DataProvider module
-%requires(reexport) DataProvider >= 3.50
+%requires(reexport) DataProvider >= 3.78
 
 # don't use "$" signs for variables and class members, assume local variable scope
 %modern
@@ -45,7 +45,7 @@
 # enable all warnings
 
 module SqlUtil {
-    version = "3.42";
+    version = "3.44";
     desc = "user module for working with SQL data";
     author = "David Nichols <david@qore.org>";
     url = "http://qore.org";
@@ -123,6 +123,60 @@ module SqlUtil {
     - @ref SqlUtil::RestartableTransaction "RestartableTransaction": bounded,
       driver-independent restart decisions for complete idempotent transaction
       bodies
+    - @ref SqlUtil::run_transaction "run_transaction()" owns the transaction and can wait through an outage
+
+    @section sqlutil_run_transaction Running a transaction through a failover
+
+    Pass a datasource, a datasource pool or the result of \c getDatasource() on a table.
+    The calling thread must have no transaction open on that datasource and autocommit must be off.
+    The runner begins a transaction, calls the body with the datasource and commits before returning the
+    body's value. On failure it rolls back any remaining transaction before considering another attempt.
+    A pool assigns a connection to the calling thread. Work sent to another thread is outside this transaction.
+
+    The body must be idempotent and use only transactional operations on the supplied datasource. Do not end
+    or replace the transaction, execute DDL that commits implicitly, suppress database exceptions, change
+    shared state or send messages from the body. The runner detects a missing transaction on return but
+    cannot detect a commit followed by a new transaction. Recreate statements and counters on each attempt.
+    A driver may reconnect but cannot restore the lost work.
+
+    @code{.py}
+# orders.request_key has a unique constraint. Keep the same key across attempts.
+*hash<TransactionOutcome> outcome;
+try {
+    run_transaction(ds, sub (AbstractDatasource tx) {
+        tx.exec("insert into orders (request_key, amount) values (%v, %v)", key, amount);
+    }, <TransactionRunOptions>{"max_retries": NOTHING, "timeout_ms": 60000, "code_only": True}, \outcome);
+} catch (hash<ExceptionInfo> ex) {
+    if (outcome.status == "unknown") {
+        # Look up the request key on the authoritative server before deciding what to do.
+        # An absent row while the commit is unresolved does not prove that it failed.
+    }
+    rethrow;
+}
+    @endcode
+
+    The runner uses @ref SqlUtil::get_restart_transaction_reason "the existing driver rules" before commit.
+    |!Driver|!Reasons to restart after cleanup
+    |PostgreSQL|Serialization failure, deadlock, selected connection, startup, capacity and read-only errors
+    |MySQL|Lock timeout, deadlock and connection errors 2002, 2003, 2006 and 2013
+    |Oracle|Lost transaction and the listed ORA errors including deadlock, serialization failure and failover
+    |SQL Server (FreeTDS), ODBC, SQLite and Firebird|Driver errors are not repeated
+    |All drivers|DATASOURCEPOOL-PROCESS-ERROR and DATASOURCEPOOL-TIMEOUT before commit
+
+    A commit error stops retries unless PostgreSQL explicitly reports a transaction abort (40001 or 40P01).
+    An unknown commit anywhere in the exception chain always stops retries, even for an idempotent body.
+    The runner reports an unconfirmed commit as \c unknown even when a driver omits the outcome flag.
+    It rethrows the exception with its arguments intact. Use the optional outcome reference to inspect failure.
+    Cancellation interrupts the wait and propagates to the caller.
+
+    @ref SqlUtil::TransactionRunOptions "Options" default to ten restarts, the first two immediate and then
+    ten seconds apart. Set \c max_retries to @ref NOTHING for unlimited retries with a positive delay.
+    The optional deadline counts from the first failure and limits new attempts, not a call already in progress.
+    Set driver timeouts separately. The alert callback receives \c alert once at the threshold and a final
+    status once if alerted, at the next opportunity outside the transaction. Neither callback should use
+    the datasource. Callback failures are recorded in \c hook_errors. With \c code_only the log gets the
+    exception code without its description or argument. The outcome counts restarts begun and measures
+    milliseconds from entry, including the first attempt.
 
     @section sqlutil_error_sql Controlling SQL in Statement Errors
 
@@ -812,8 +866,53 @@ SandboxManager::transferObjectToProgram(ds, tenant_pgm);
     @ref TableMapper::RawSqlStatementOutboundMapper "RawSqlStatementOutboundMapper", and wrote \c m_customCopMap of
     @ref SqlUtil::AbstractTable "AbstractTable" and \c m_ds, \c m_sql and \c m_sqlargs of
     @ref TableMapper::RawSqlStatementOutboundMapper "RawSqlStatementOutboundMapper" (qore#9135).
+
+    @section sqlutil_statement_time Reading the database clock
+
+    Use \c statement_time() in a separate statement after a write or a wait. It reads the database clock
+    no earlier than the start of that statement. A wait within the statement need not affect the result.
+    The existing \c now() can give an earlier time, particularly in a PostgreSQL transaction.
+    Both expressions take no arguments and have type \c date. In memory both call \c now_us() on each evaluation.
+
+    |!Database|!statement_time()|!now()|!Resolution and time zone
+    |PostgreSQL|statement_timestamp()|now() at transaction start|Microseconds, timestamp with time zone
+    |MySQL and MariaDB|now(6)|now(6)|Microseconds, session time zone with the normal server clock
+    |Oracle|systimestamp|systimestamp|Platform-dependent fractional seconds, server time with offset
+    |SQL Server from 2008|sysdatetime()|sysdatetime()|100 ns units, system clock precision, server local time without offset
+    |Firebird|current_timestamp(3)|current_timestamp|Milliseconds, session time, with zone from Firebird 4
+    |SQLite|strftime with fractional seconds|current_timestamp|UTC text, milliseconds for statement_time and seconds for now
+
+    The clock can move backwards and successive reads can give the same value. Use direct SQL statements on
+    Firebird, where a stored procedure can keep the same timestamp throughout its execution. SQLite returns
+    text in the driver's UTC date bind format (ISO 8601 with T, optional fraction without trailing zeros and
+    +00:00). For text comparisons store dates in that same UTC format. Mixed offsets and alternative formats
+    such as SQLite's space-separated current_timestamp do not sort chronologically together.
+
+    A driver without an implementation raises \c SQLUTIL-EXPRESSION-NOT-PUSHDOWNABLE. Even when client-side
+    filtering is enabled, a filter that needs this clock must evaluate it on the database.
 */
 /** @page sqlutil_relnotes Release Notes for the SqlUtil Module
+
+    @section sqlutilv3_44 SqlUtil v3.44
+    - added support for the \c statement_time database clock expression, which reads the clock no earlier than the
+      start of the statement (see @ref sqlutil_statement_time;
+      <a href="https://github.com/qoretechnologies/qore/issues/8841">issue 8841</a>)
+    - added code-object export and reserved-word catalog name support in database reverse-engineering helpers
+      (<a href="https://github.com/qoretechnologies/qore/issues/10469">issue 10469</a>,
+      <a href="https://github.com/qoretechnologies/qore/issues/10473">issue 10473</a>)
+
+    @section sqlutilv3_43 SqlUtil v3.43
+    - tables and databases restored from serialized data take from it exactly the members that the module writes: the
+      datasource, its description and the options; the public constant \c AbstractSqlUtilBase::TransientMembers is
+      replaced by @ref SqlUtil::AbstractSqlUtilBase::SerializedMembers "SerializedMembers"
+    - an object given as a value is refused with \c VALUE-ERROR in all drivers
+    - added @ref SqlUtil::AbstractTable::getReturningBindArgs() "AbstractTable::getReturningBindArgs()",
+      @ref SqlUtil::AbstractTable::normalizeReturningOutput() "AbstractTable::normalizeReturningOutput()", and
+      @ref SqlUtil::AbstractTable::isRowByRowInsert() "AbstractTable::isRowByRowInsert()" (forwarded on
+      @ref SqlUtil::Table "Table"), plus the internal \c "bulk" insert option and \a bulk parameter on
+      @ref SqlUtil::AbstractTable::getInsertArgs() "AbstractTable::getInsertArgs()" and \c isRowByRowInsert(), so bulk
+      insert operations bind the right returning placeholder types and handle row-by-row insert shapes consistently
+      across blocks
 
     @section sqlutilv3_42 SqlUtil v3.42
     - added @ref SqlUtil::AbstractTable::describeForeignConstraints() "AbstractTable::describeForeignConstraints()"
@@ -822,6 +921,8 @@ SandboxManager::transferObjectToProgram(ds, tenant_pgm);
       enforcement/validation metadata (<a href="https://github.com/qoretechnologies/qore/issues/9931">issue 9931</a>)
 
     @section sqlutilv3_41 SqlUtil v3.41
+    - added @ref sqlutil_run_transaction "run_transaction()" with retry limits, outage and recovery alerts
+      and a transaction outcome (<a href="https://github.com/qoretechnologies/qore/issues/9541">issue 9541</a>)
     - qualified column references in join conditions and queries now resolve aliases starting with an underscore
       (such as \c _o.b), reject unknown underscore-prefixed aliases with \c COLUMN-ERROR, and resolve both the SQL
       identifier and column type metadata from the same table when a literal dotted column name and a table alias
@@ -2202,7 +2303,7 @@ hash soh = (
     @code{.py}
 hash<auto> sh = {
     "columns": ("t1.*", "t2.customer_name"),
-    "join": join_inner(table2, "t2", ("id": "altid"))),
+    "join": join_inner(table2, "t2", ("id": "altid")),
     "alias": "t1",
 };
 *list<auto> rows = table.selectRows(sh);
@@ -2216,7 +2317,7 @@ hash<auto> sh = {
 table.selectRows({"comment": "foo bar"});
     @endcode
     will produce select statement like this:
-    @code{.py}
+    @code{.sql}
 select /* foo bar *<!--%%-->/ ...
     @endcode
     @warning Oracle: using different comments in the same SQL can lead to new optimizer statement hard parsing.
@@ -2233,7 +2334,7 @@ select /* foo bar *<!--%%-->/ ...
 table.selectRows(("hint": "full(t1)"));
     @endcode
     will produce select statement like this:
-    @code{.py}
+    @code{.sql}
 select /*+ full(a) *<!--%%-->/ ...
     @endcode
     The string is taken as-is and it's up to the caller to handle correct aliases in join functions etc.; as it is
@@ -2265,7 +2366,7 @@ list columns = (
     @code{.py}
 hash<auto> sh = (
     "columns": ("t1.id", "t2.customer_name"),
-    "join": join_inner(table2, "t2", ("id": "altid"))),
+    "join": join_inner(table2, "t2", ("id": "altid")),
     "alias": "t1",
 );
 *list<auto> rows = table.selectRows(sh);
@@ -2357,7 +2458,7 @@ hash<auto> sh = {
     },
     "orderby": "created_date",
     "desc": True,
-}
+};
 *list<auto> rows = table.selectRows(sh);
     @endcode
     If the value of this key is @ref True "True" and results are ordered (either due to the @ref select_option_orderby "orderby option" or due to implicit ordering by the primary key due to the use of the @ref select_option_offset "offset option"), then results will be sorted in descending order.\n\n
@@ -2944,11 +3045,11 @@ int rows_updated = t.update(("permission_type": uop_append("-migrated", uop_lowe
 
     The example above generates a %Qore SQL command like the following on Oracle and PostgreSQL for example:
     @code{.py}
-return ds.vexec("update schema.table set permission_type = lower(permission_type) || '-migrated');
+return ds.vexec("update schema.table set permission_type = lower(permission_type) || '-migrated'");
     @endcode
     And the following on MySQL:
     @code{.py}
-return ds.vexec("update schema.table set permission_type = concat(lower(permission_type), '-migrated'));
+return ds.vexec("update schema.table set permission_type = concat(lower(permission_type), '-migrated')");
     @endcode
 
     @section deleting_data Deleting Data
@@ -3075,7 +3176,7 @@ hash<DataProviderExpression> w = <DataProviderExpression>{
     )
 };
 hash<auto> select_hash = {
-    "where": w;
+    "where": w,
 };
 list<auto> rows = mytable.selectRows(select_hash);
     @endcode \n
@@ -3694,7 +3795,7 @@ db.getAlignSql(schema_template, callback_opts, table_cache);
     query or by a hash (see @ref SqlUtil::AbstractDatabase::ViewDescriptionOptions "ViewDescriptionOptions"):
     @code{.py}
 hash<auto> schema = {
-    "tables": {...},
+    "tables": {},
     "views": {
         "active_customers": "select id, name from customers where active = 1",
         "big_orders": {
@@ -5649,17 +5750,17 @@ on_exit { printf("sql: %s\n", sql); }
 printf("%Y\n", t.selectRow(sh, \sql));
 
 # results in:
-hash: (9 members)
-  as_int : 1
-  as_float : 1.2
-  as_numeric : 3.2
-  as_date : 2015-04-21 10:56:57.000000 Tue +02:00 (CEST)
-  as_string : "foo bar"
-  as_function_call : "sysdate"
-  as_bool : 1
-  as_null : <NULL>
-  as_nothing : <NULL>
-sql: select 1 as as_int,1.2 as as_float,3.2 as as_numeric,to_timestamp('20150421105657000000', 'YYYYMMDDHH24MISSFF6') as as_date,'foo bar' as as_string,'sysdate' as as_function_call,1 as as_bool,null as as_null,null as as_nothing from pvanek_omq.workflows fetch next %v rows only
+# hash: (9 members)
+#   as_int : 1
+#   as_float : 1.2
+#   as_numeric : 3.2
+#   as_date : 2015-04-21 10:56:57.000000 Tue +02:00 (CEST)
+#   as_string : "foo bar"
+#   as_function_call : "sysdate"
+#   as_bool : 1
+#   as_null : <NULL>
+#   as_nothing : <NULL>
+# sql: select 1 as as_int,1.2 as as_float,3.2 as as_numeric,to_timestamp('20150421105657000000', 'YYYYMMDDHH24MISSFF6') as as_date,'foo bar' as as_string,'sysdate' as as_function_call,1 as as_bool,null as as_null,null as as_nothing from pvanek_omq.workflows fetch next %v rows only
     @endcode
     */
     public hash<ColumnOperatorInfo> sub cop_value(auto arg) {
@@ -5962,7 +6063,7 @@ sql: select 1 as as_int,1.2 as as_float,3.2 as as_numeric,to_timestamp('20150421
     #! returns a @ref ColumnOperatorInfo hash for the \c "coalesce" operator with the given column arguments; the first non-NULL column value will be returned
     /** @par Example:
         @code{.py}
-*list<auto> rows = table.selectRows(("columns": ("first_name", "last_name", cop_colesce("first_name", "last_name")), "where": ("type": "user")));
+*list<auto> rows = table.selectRows(("columns": ("first_name", "last_name", cop_coalesce("first_name", "last_name")), "where": ("type": "user")));
         @endcode
 
         @param col1 the name or column operator hash for the first value
@@ -6023,7 +6124,7 @@ sql: select 1 as as_int,1.2 as as_float,3.2 as as_numeric,to_timestamp('20150421
     #! Truncates a date column or value regarding the given mask. The resulting value remains Qore::date (no conversion to eg. string)
     /** @par Example:
         @code{.py}
-*list<auto> rows = table.selectRows(("columns": cop_trunc_date("mydate", DF_MINUTE));
+*list<auto> rows = table.selectRows(("columns": cop_trunc_date("mydate", DT_MINUTE)));
 # input: 2017-02-01 14:22:37
 # output 2017-02-01 14:22:00
         @endcode
@@ -6049,6 +6150,8 @@ sql: select 1 as as_int,1.2 as as_float,3.2 as as_numeric,to_timestamp('20150421
     #! Analytic/window function: relative rank of the current row
     /** @par Example:
         @code{.py}
+%requires Schema
+
 # with table structure (Schema module syntax)
 const T_TestAnalyticFunctions = (
     "columns" : (
@@ -6064,7 +6167,7 @@ hash<auto> sh = (
     );
 
 # rendered SQL statement
-# select cume_dist() over (partition by row_type order by id) as "cume_dist" test_analytic_functions;
+# select cume_dist() over (partition by row_type order by id) as "cume_dist" from test_analytic_functions;
         @endcode
 
         Analytic/window function. Must be used with @ref cop_over() with \c partitionby and \c orderby arguments
@@ -6082,6 +6185,8 @@ hash<auto> sh = (
     #! Analytic/window function: rank of the current row without gaps
     /** @par Example:
         @code{.py}
+%requires Schema
+
 # with table structure (Schema module syntax)
 const T_TestAnalyticFunctions = (
     "columns" : (
@@ -6097,7 +6202,7 @@ hash<auto> sh = (
     );
 
 # rendered SQL statement
-select dense_rank() over (partition by row_type order by id) as "dense_rank" from test_analytic_functions;
+# select dense_rank() over (partition by row_type order by id) as "dense_rank" from test_analytic_functions;
         @endcode
 
         Analytic/window function. Must be used with @ref cop_over() with \c partitionby and \c orderby arguments
@@ -6115,6 +6220,8 @@ select dense_rank() over (partition by row_type order by id) as "dense_rank" fro
     #! Analytic/window function: value evaluated at the row that is the first row of the window frame
     /** @par Example:
         @code{.py}
+%requires Schema
+
 # with table structure (Schema module syntax)
 const T_TestAnalyticFunctions = (
     "columns" : (
@@ -6130,7 +6237,7 @@ hash<auto> sh = (
     );
 
 # rendered SQL statement
-select first_value(row_value) over (partition by row_type order by id) as "first_value" from test_analytic_functions;
+# select first_value(row_value) over (partition by row_type order by id) as "first_value" from test_analytic_functions;
         @endcode
 
         Analytic/window function. Must be used with @ref cop_over() with \c partitionby and \c orderby arguments
@@ -6148,6 +6255,8 @@ select first_value(row_value) over (partition by row_type order by id) as "first
     #! Analytic/window function: value evaluated at the row that is the last row of the window frame
     /** @par Example:
         @code{.py}
+%requires Schema
+
 # with table structure (Schema module syntax)
 const T_TestAnalyticFunctions = (
     "columns" : (
@@ -6163,7 +6272,7 @@ hash<auto> sh = (
     );
 
 # rendered SQL statement
-select last_value(row_value) over (partition by row_type order by id) as "last_value" from test_analytic_functions;
+# select last_value(row_value) over (partition by row_type order by id) as "last_value" from test_analytic_functions;
         @endcode
 
         Analytic/window function. Must be used with @ref cop_over() with \c partitionby and \c orderby arguments
@@ -6181,6 +6290,8 @@ select last_value(row_value) over (partition by row_type order by id) as "last_v
     #! Analytic/window function: integer ranging from 1 to the argument value, dividing the partition as equally as possible
     /** @par Example:
         @code{.py}
+%requires Schema
+
 # with table structure (Schema module syntax)
 const T_TestAnalyticFunctions = (
     "columns" : (
@@ -6196,7 +6307,7 @@ hash<auto> sh = (
     );
 
 # rendered SQL statement
-select ntile(10) over (partition by row_type order by id) as "ntile" from test_analytic_functions;
+# select ntile(10) over (partition by row_type order by id) as "ntile" from test_analytic_functions;
         @endcode
 
         Analytic/window function. Must be used with @ref cop_over() with \c partitionby and \c orderby arguments
@@ -6216,6 +6327,8 @@ select ntile(10) over (partition by row_type order by id) as "ntile" from test_a
     #! Analytic/window function: relative rank of the current row
     /** @par Example:
         @code{.py}
+%requires Schema
+
 # with table structure (Schema module syntax)
 const T_TestAnalyticFunctions = (
     "columns" : (
@@ -6231,7 +6344,7 @@ hash<auto> sh = (
     );
 
 # rendered SQL statement
-select percent_rank() over (partition by row_type order by id) as "percent_rank" from test_analytic_functions;
+# select percent_rank() over (partition by row_type order by id) as "percent_rank" from test_analytic_functions;
         @endcode
 
         Analytic/window function. Must be used with @ref cop_over() with \c partitionby and \c orderby arguments
@@ -6249,6 +6362,8 @@ select percent_rank() over (partition by row_type order by id) as "percent_rank"
     #! Analytic/window function: rank of the current row with gaps
     /** @par Example:
         @code{.py}
+%requires Schema
+
 # with table structure (Schema module syntax)
 const T_TestAnalyticFunctions = (
     "columns" : (
@@ -6264,7 +6379,7 @@ hash<auto> sh = (
     );
 
 # rendered SQL statement
-select rank() over (partition by row_type order by id) as "rank" from test_analytic_functions;
+# select rank() over (partition by row_type order by id) as "rank" from test_analytic_functions;
         @endcode
 
         Analytic/window function. Must be used with @ref cop_over() with \c partitionby and \c orderby arguments
@@ -6282,6 +6397,8 @@ select rank() over (partition by row_type order by id) as "rank" from test_analy
     #! Analytic/window function: number of the current row within its partition, counting from 1
     /** @par Example:
         @code{.py}
+%requires Schema
+
 # with table structure (Schema module syntax)
 const T_TestAnalyticFunctions = (
     "columns" : (
@@ -6297,7 +6414,7 @@ hash<auto> sh = (
     );
 
 # rendered SQL statement
-select row_number() over (partition by row_type order by id) as "row_number" from test_analytic_functions;
+# select row_number() over (partition by row_type order by id) as "row_number" from test_analytic_functions;
         @endcode
 
         Analytic/window function. Must be used with @ref cop_over() with \c partitionby and \c orderby arguments
@@ -8902,7 +9019,7 @@ int rows_updated = t.update(("counter": uop_divide(2)));
                 "name": DP_FUNC_NOW,
                 "display_name": "now",
                 "short_desc": "Returns the current date/time",
-                "desc": "Returns the current date/time",
+                "desc": "Returns the current time, which can be the transaction start on a database",
                 "symbol": "now()",
                 "groups": "Date/Time",
                 "role": ER_All,
@@ -8911,6 +9028,20 @@ int rows_updated = t.update(("counter": uop_divide(2)));
             },
             "code": string sub (reference<hash<QueryInfo>> info, int role, list<auto> args) {
                 return "current_timestamp";
+            },
+        },
+        DP_FUNC_STATEMENT_TIME: {
+            "exp": <DataProviderExpressionInfo>{
+                "type": DET_Function,
+                "name": DP_FUNC_STATEMENT_TIME,
+                "display_name": "statement_time",
+                "short_desc": "Returns the statement time",
+                "desc": "Reads the clock no earlier than statement start, or on each evaluation in memory",
+                "symbol": "statement_time()",
+                "groups": "Date/Time",
+                "role": ER_All,
+                "args": (),
+                "return_type": AbstractDataProviderTypeMap."date",
             },
         },
         # --- Duration functions (ANSI SQL interval syntax) ---
@@ -10017,7 +10148,7 @@ int rows_updated = t.update(("counter": uop_divide(2)));
     #! returns an @ref OperatorInfo hash for the \c "not" operator; for use in @ref where_clauses "where clauses"
     /** @par Example:
         @code{.py}
-*list<auto> rows = table.selectRows(("where": ("name": op_not(op_in(200, 300, 500, 9))))_;
+*list<auto> rows = table.selectRows(("where": ("name": op_not(op_in(200, 300, 500, 9)))));
         @endcode
 
         @return an @ref OperatorInfo hash for use in @ref where_clauses "where clauses"
@@ -10163,7 +10294,7 @@ int rows_updated = t.update(("counter": uop_divide(2)));
 # the rows of a day; on PostgreSQL: where date_trunc('day', ts) = %v
 *list<auto> rows = table.selectRows({"where": {"ts": op_trunc_date(DT_DAY, 2020-01-01)}});
 # the rows from a month on; on PostgreSQL: where date_trunc('month', ts) >= %v
-*list<auto> rows = table.selectRows({"where": {"ts": op_trunc_date(DT_MONTH, op_ge(2020-01-01))}});
+rows = table.selectRows({"where": {"ts": op_trunc_date(DT_MONTH, op_ge(2020-01-01))}});
         @endcode
 
         The column is truncated with the database's implementation of @ref cop_trunc_date() (ex: \c date_trunc() on

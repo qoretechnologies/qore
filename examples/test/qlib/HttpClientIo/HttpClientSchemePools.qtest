@@ -12,6 +12,7 @@
 %requires RestClientIo
 %requires json
 %requires ../../TestCertificates.qm
+%requires ../../RefusedQuicPort.qm
 
 %exec-class HttpClientSchemePoolsTest
 
@@ -365,11 +366,10 @@ class HttpClientSchemePoolsTest inherits QUnit::Test {
 
         # the connection is accepted by the system and the TLS handshake gets no answer; the error of a race of the
         # protocols ("auto") is made from the key of the pool
-        Socket silent();
-        silent.bindINET("127.0.0.1", 0);
-        silent.listen();
+        # "auto" also tries HTTP/3: no HTTP/3 server of another test can have the port
+        GuardedTcpListener silent();
         on_exit silent.close();
-        port = silent.getSocketInfo().port;
+        port = silent.port;
         foreach string protocol in (("h1", "h2", "auto")) {
             hash<HttpClientConnectionManagerOptions> opts = getOptions(protocol);
             opts.connect_timeout = 200;

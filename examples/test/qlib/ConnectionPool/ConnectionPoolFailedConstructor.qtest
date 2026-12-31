@@ -1,0 +1,347 @@
+#!/usr/bin/env qore
+# -*- mode: qore; indent-tabs-mode: nil -*-
+# Copyright (C) 2026 Qore Technologies, s.r.o.
+
+%modern
+
+%prepend-module-path "${SCRIPT_DIR}/../../../../qlib"
+%requires QUnit
+
+%exec-class ConnectionPoolFailedConstructorTest
+
+class Shared {
+    public {
+        #! what happened to the resources, in order
+        static Queue events();
+        #! the resources whose destructor was called, in order
+        static Queue begun();
+        static Mutex guard();
+    }
+
+    #! returns the resources whose destructor was called since the last call
+    static list<auto> takeBegun() {
+        list<auto> rv = ();
+        while (!begun.empty()) {
+            push rv, begun.get();
+        }
+        return rv;
+    }
+}
+
+class TestResource inherits AbstractPoolableResource {
+    private {
+        int id;
+        bool fail;
+    }
+
+    constructor(int id, bool fail) {
+        self.id = id;
+        self.fail = fail;
+    }
+
+    destructor() {
+        Shared::begun.push(id);
+        # the lock of the first block is released before the second block takes it
+        {
+            AutoLock al(Shared::guard);
+        }
+        {
+            AutoLock al(Shared::guard);
+        }
+        Shared::events.push(sprintf("deleted %d", id));
+        if (fail) {
+            throw "RESOURCE-ERROR", sprintf("resource %d", id);
+        }
+    }
+
+    close() {
+        Shared::events.push(sprintf("closed %d", id));
+    }
+}
+
+class CallbackUser {
+    destructor() {
+        Shared::events.push("callback deleted");
+    }
+
+    nothing use() {
+    }
+}
+
+#! runs the given code as the end of its constructor
+class TestPool inherits AbstractConnectionPool {
+    public {
+        #! the resource with this number cannot be created
+        int broken = -1;
+        #! the destructors of the resources raise an exception
+        bool fail = False;
+        int created = 0;
+    }
+
+    constructor(hash<ConnectionPoolOptions> opts, code<nothing(TestPool)> c) : AbstractConnectionPool(opts) {
+        c(self);
+    }
+
+    destructor() {
+        Shared::events.push("pool destructor");
+    }
+
+    AbstractPoolableResource createResource() {
+        if (created == broken) {
+            throw "CREATE-ERROR", sprintf("resource %d", created);
+        }
+        return new TestResource(created++, fail);
+    }
+
+    destroyResource(AbstractPoolableResource resource) {
+        Shared::events.push("destroyResource");
+    }
+}
+
+#! A pool whose constructor fails releases what it has created
+class ConnectionPoolFailedConstructorTest inherits QUnit::Test {
+    private {
+        const Two = <ConnectionPoolOptions>{"min": 2, "max": 2};
+        const One = <ConnectionPoolOptions>{"min": 1, "max": 1};
+        #! only a failure waits this long
+        const MaxWait = 20s;
+        #! set when a failed constructor released the resources of its pool
+        bool released = False;
+    }
+
+    constructor() : QUnit::Test("ConnectionPool with a constructor that fails", "1.0", \ARGV) {
+        addTestCase("the constructor of the subclass raises an exception", \raiseTest());
+        addTestCase("a resource cannot be created", \createTest());
+        addTestCase("the destructor of a resource raises an exception", \resourceErrorTest());
+        addTestCase("the constructor has acquired a resource", \acquiredTest());
+        addTestCase("the warning callback", \callbackTest());
+        addTestCase("the constructor has given the pool to other code", \sharedTest());
+        addTestCase("a thread waits for a resource", \waitingTest());
+        addTestCase("the constructor is canceled", \cancelTest());
+        addTestCase("the time limit of the code that creates the pool", \limitTest());
+        addTestCase("a pool whose constructor returns", \successTest());
+        set_return_value(main());
+    }
+
+    setUp() {
+        Shared::events.clear();
+    }
+
+    #! returns all events; none is left
+    private static list<string> taken() {
+        list<string> rv = ();
+        while (!Shared::events.empty()) {
+            rv += Shared::events.get();
+        }
+        return rv;
+    }
+
+    #! creates a pool in a function of its own, so that no variable has it afterwards
+    private static create(hash<ConnectionPoolOptions> opts, code<nothing(TestPool)> c) {
+        TestPool pool(opts, c);
+        throw "UNEXPECTED", sprintf("the pool was created: %y", pool.getStats());
+    }
+
+    raiseTest() {
+        assertThrows("FAILED", "constructor", \create(), (Two, nothing sub (TestPool pool) {
+            pool.init();
+            throw "FAILED", "constructor";
+        }));
+        assertEq(("deleted 0", "deleted 1"), taken());
+        released = True;
+
+        # before a resource has been created
+        assertThrows("FAILED", "constructor", \create(), (Two, nothing sub (TestPool pool) {
+            throw "FAILED", "constructor";
+        }));
+        assertEq((), taken());
+    }
+
+    createTest() {
+        checkReleased();
+        assertThrows("CREATE-ERROR", "resource 1", \create(), (Two, nothing sub (TestPool pool) {
+            pool.broken = 1;
+            pool.init();
+        }));
+        assertEq(("deleted 0",), taken());
+    }
+
+    resourceErrorTest() {
+        checkReleased();
+        list<string> errors = ();
+        try {
+            create(Two, nothing sub (TestPool pool) {
+                pool.fail = True;
+                pool.init();
+                throw "FAILED", "constructor";
+            });
+        } catch (hash<ExceptionInfo> ex) {
+            *hash<ExceptionInfo> e = ex;
+            while (e) {
+                errors += e.err + ": " + e.desc;
+                e = e.next;
+            }
+        }
+        # each resource is released, and no exception replaces that of the constructor
+        assertEq(("deleted 0", "deleted 1"), taken());
+        assertEq(("FAILED: constructor", "RESOURCE-ERROR: resource 0", "RESOURCE-ERROR: resource 1"), sort(errors));
+        assertEq("FAILED: constructor", errors[0]);
+    }
+
+    acquiredTest() {
+        checkReleased();
+        Queue ended();
+        # the thread has the pool as a thread resource when it ends
+        background sub () {
+            try {
+                create(One, nothing sub (TestPool pool) {
+                    AbstractPoolableResource resource = pool.acquire();
+                    Shared::events.push(resource.className());
+                    throw "FAILED", "constructor";
+                });
+            } catch (hash<ExceptionInfo> ex) {
+                Shared::events.push(ex.err);
+            }
+            ended.push(True);
+        }();
+        assertTrue(ended.get(MaxWait));
+        assertEq(("TestResource", "deleted 0", "FAILED"), taken());
+    }
+
+    callbackTest() {
+        checkReleased();
+        callbackTestIntern("callback", nothing sub (TestPool pool, CallbackUser user) {
+            pool.setWarningCallback(1, sub (hash<auto> stats, auto arg) { user.use(); });
+        });
+        callbackTestIntern("argument", nothing sub (TestPool pool, CallbackUser user) {
+            pool.setWarningCallback(1, sub (hash<auto> stats, auto arg) {}, user);
+        });
+    }
+
+    private callbackTestIntern(string what, code<nothing(TestPool, CallbackUser)> set_callback) {
+        assertThrows("FAILED", "constructor", \create(), (One, nothing sub (TestPool pool) {
+            set_callback(pool, new CallbackUser());
+            pool.init();
+            throw "FAILED", "constructor";
+        }));
+        assertEq(("callback deleted", "deleted 0"), sort(taken()), what);
+    }
+
+    sharedTest() {
+        checkReleased();
+        # the pool goes on as long as other code has it, and its resources are released once
+        foreach bool explicit in ((False, True)) {
+            list<TestPool> kept = ();
+            assertThrows("FAILED", "constructor", \create(), (Two, nothing sub (TestPool pool) {
+                pool.init();
+                kept += pool;
+                throw "FAILED", "constructor";
+            }));
+            assertEq((), taken(), "nothing is released yet");
+            assertEq(2, kept[0].getStats().pool_size);
+            {
+                AbstractPoolableResource resource = kept[0].acquire();
+                assertEq("TestResource", resource.className());
+                kept[0].release();
+            }
+            if (explicit) {
+                TestPool pool = kept[0];
+                delete pool;
+                assertEq(("deleted 0", "deleted 1"), taken(), "explicit deletion");
+            }
+            remove kept;
+            assertEq(explicit ? () : ("deleted 0", "deleted 1"), taken(), "last reference");
+        }
+    }
+
+    waitingTest() {
+        checkReleased();
+        Queue result();
+        list<TestPool> kept = ();
+        assertThrows("FAILED", "constructor", \create(), (One, nothing sub (TestPool pool) {
+            pool.init();
+            # this thread has the only resource
+            pool.acquire();
+            background sub () {
+                try {
+                    pool.acquire();
+                    result.push("acquired");
+                } catch (hash<ExceptionInfo> ex) {
+                    result.push(sprintf("%s: %s", ex.err, ex.desc));
+                }
+            }();
+            pool.waitForWaiters(1, MaxWait);
+            kept += pool;
+            throw "FAILED", "constructor";
+        }));
+        assertEq((), taken());
+        assertEq(1, kept[0].getStats().wait_count);
+        # as for a pool whose constructor returned
+        TestPool pool = kept[0];
+        delete pool;
+        assertEq("CONNECTIONPOOL-ERROR: connection pool shut down while waiting", result.get(MaxWait));
+        assertEq(("deleted 0",), taken());
+    }
+
+    cancelTest() {
+        checkReleased();
+        Queue ready();
+        Queue ended();
+        Queue never();
+        int tid = background sub () {
+            string err = "none";
+            try {
+                create(Two, nothing sub (TestPool pool) {
+                    pool.init();
+                    ready.push(True);
+                    never.get(MaxWait);
+                });
+            } catch (hash<ExceptionInfo> ex) {
+                err = ex.err;
+            }
+            ended.push(err);
+        }();
+        assertTrue(ready.get(MaxWait));
+        cancel_thread(tid);
+        assertEq("THREAD-CANCELLED", ended.get(MaxWait));
+        assertEq(("deleted 0", "deleted 1"), taken(), "the destructors run to their end");
+    }
+
+    limitTest() {
+        checkReleased();
+        SandboxManager manager();
+        Program p(PO_NEW_STYLE);
+        p.setSandboxManager(manager);
+        # trusted code that creates the pool for the code of the Program, which uses up the time
+        p.importFunction("create_pool");
+        p.parse("int sub spin() { while (True) { } return 0; } sub run() { create_pool(\\spin()); }", "limit");
+        # long enough for the pool to create its two resources before the time is over
+        manager.setWallTimeLimit(3000);
+        Shared::takeBegun();
+        assertThrows("SANDBOX-TIMEOUT", \p.callFunction(), "run");
+        assertEq((0, 1), Shared::takeBegun(), "the destructors of the resources are called");
+        taken();
+    }
+
+    #! the other cases use resources of a pool that would not have been released if the first one failed
+    private checkReleased() {
+        if (!released) {
+            testSkip("a failed constructor did not release the resources of its pool");
+        }
+    }
+
+    successTest() {
+        {
+            TestPool pool(Two, nothing sub (TestPool pool) { pool.init(); });
+            assertEq(2, pool.getStats().pool_size);
+        }
+        assertEq(("pool destructor", "destroyResource", "deleted 0", "destroyResource", "deleted 1"), taken());
+    }
+}
+
+sub create_pool(code c) {
+    new TestPool(<ConnectionPoolOptions>{"min": 2, "max": 2}, nothing sub (TestPool pool) {
+        pool.init();
+        c();
+    });
+}

@@ -39,7 +39,7 @@ VRMutex::VRMutex() {
 int VRMutex::enter(ExceptionSink *xsink) {
     int mtid = q_gettid();
     VLock *nvl = getVLock();
-    AutoLocker al(&asl_lock);
+    qore_smart_lock_guard al(this);
     int rc = VRMutex::grabImpl(mtid, nvl, xsink);
     if (!rc)
         mark_and_push(mtid, nvl);
@@ -49,7 +49,7 @@ int VRMutex::enter(ExceptionSink *xsink) {
 int VRMutex::tryEnter() {
     int mtid = q_gettid();
     VLock *nvl = getVLock();
-    AutoLocker al(&asl_lock);
+    qore_smart_lock_guard al(this);
     int rc = VRMutex::tryGrabImpl(mtid, nvl);
     if (!rc) {
         mark_and_push(mtid, nvl);
@@ -58,7 +58,7 @@ int VRMutex::tryEnter() {
 }
 
 int VRMutex::exit() {
-    AutoLocker al(&asl_lock);
+    qore_smart_lock_guard al(this);
     int rc = VRMutex::releaseImpl();
     if (!rc)
         release_and_signal();
@@ -89,7 +89,6 @@ int VRMutex::grabImpl(int mtid, VLock *nvl, ExceptionSink *xsink, int64 timeout_
             if (deadline.active() && !(wait_ms = deadline.remainingMs())) {
                 return -1;
             }
-            qore_smart_lock_ops(this).dropVanishedWaiters();
             ++waiting;
             int rc = nvl->waitOn((AbstractSmartLock *)this, vl, xsink, wait_ms);
             --waiting;

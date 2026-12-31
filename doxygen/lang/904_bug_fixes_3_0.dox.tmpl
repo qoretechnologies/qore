@@ -1135,7 +1135,8 @@
       href="https://github.com/qoretechnologies/qore/issues/8413">issue 8413</a>)
     - a child process that a thread other than the main thread created with @ref fork() "fork()" ends when its last
       thread that %Qore started ends; the signal handling thread and the library's other helper threads kept it
-      running (<a href="https://github.com/qoretechnologies/qore/issues/7613">issue 7613</a>)
+      running (<a href="https://github.com/qoretechnologies/qore/issues/7613">issue 7613</a>,
+      <a href="https://github.com/qoretechnologies/qore/issues/10408">issue 10408</a>)
     - a @ref signal_handling "signal handler" no longer finds the values of @ref thread_local variables of the handler
       that ran before it, nor the thread-local data that the cleanup of that handler's @ref thread_resources
       "thread resources" saved; use a global variable for a value that handlers share
@@ -1184,12 +1185,17 @@
       @ref threadpool_fork "Child Processes")
     - fixed child processes of @ref Qore::fork() "fork()" hanging when other threads ran in the parent; binary modules
       register fork handlers for their own locks with \c qore_register_fork_handler()
+    - a child process of @ref Qore::fork() "fork()" can write to the standard output and error also when another thread
+      was writing to them when the process was copied (see @ref Qore::fork() "fork()")
     - a child process of @ref Qore::fork() "fork()" that deleted a lock which another thread of its parent held at the
       time of the fork got a \c LOCK-ERROR exception, although this thread does not exist in the child
     - a child process of @ref Qore::fork() "fork()" that took a @ref Qore::Thread::Mutex "Mutex",
       @ref Qore::Thread::RWLock "RWLock" or @ref Qore::Thread::Gate "Gate" that another thread of its parent held waited
       for ever, and wake-ups there could be lost to waiting threads of the parent; taking such a lock now raises
       \c LOCK-ERROR at once (see @ref Qore::fork() "fork()")
+    - a child process of @ref Qore::fork() "fork()" could wait for ever for a lock or a
+      @ref Qore::Thread::Queue "Queue" that another thread of its parent was just using; such a lock is free, and such a
+      queue raises \c QUEUE-ERROR until it is cleared (see @ref Qore::fork() "fork()")
     - waits on named pipes on macOS did not see the end of the pipe, and waited for their whole timeout
     - the ends of a pipe from @ref Qore::File::getPipe() "File::getPipe()" were never closed
     - reads and writes of a @ref Qore::File "File" or the standard output on a nonblocking descriptor failed, returned
@@ -1703,6 +1709,9 @@
     - @ref restclientintro "RestClient" can log in at the server of \c oauth2_alt_token_url with
       \c oauth2_token_use_basic_auth or \c oauth2_token_auth_secret_only, which raised a \c RUNTIME-TYPE-ERROR
       exception (@ref restclientv2_41 "RestClient 2.41"; #10235).
+    - @ref AwsRestClient::AwsRestClient "AwsRestClient" refuses a URL with a user name or a password before it connects;
+      without a connection to the server, the error of the connection was raised instead
+      (@ref awsrestclientv1_20 "AwsRestClient 1.20").
     - an error of the connection that @ref Qore::Socket::recv() "Socket::recv()" or
       @ref Qore::Socket::recvBinary() "recvBinary()" with size \c <= \c 0 finds after data is raised by the next read,
       and an HTTP response body that ends with the connection fails with it instead of looking complete
@@ -2154,6 +2163,11 @@
       statement with a driver that describes it without executing it (ex: oracle), which lost the values given to
       @ref Qore::SQL::SQLStatement::bind() "SQLStatement::bind()": the next fetch returned \c NULL for them (<a
       href="https://github.com/qoretechnologies/qore/issues/6690">issue 6690</a>)
+    - @ref Qore::SQL::SQLStatement::prepareRaw() "SQLStatement::prepareRaw()" gives the driver the text without
+      parsing it for value and placeholder specifications, as documented; it was prepared as with
+      @ref Qore::SQL::SQLStatement::prepare() "SQLStatement::prepare()"
+    - @ref Qore::SQL::SQLStatement::exec() "SQLStatement::exec()" without arguments uses the bound values again also
+      after rows of the last execution were read; the driver was given no values then
     - SqlUtil driver modules: the names of types, their attributes, functions, procedures, packages and materialized
       views in the DDL of the PostgreSQL, Oracle, MySQL and SQL Server drivers are quoted as identifiers, as the names
       of tables and columns are, and a PostgreSQL function argument list must be one list of types (issue #6579)
@@ -2456,6 +2470,10 @@
       that was still open or whose object was kept: the end of the search commits them; see
       @ref dbdataprovider_search_transactions "Searches and Transactions"
       (<a href="https://github.com/qoretechnologies/qore/issues/10446">issue 10446</a>)
+    - the data providers of Aftership, Anthropic, AWS S3, Azure OpenAI, Dropbox, EasyPost, Firecrawl, Google (also Drive
+      and Cloud Storage), Grok, Hugging Face, LinkedIn, OneDrive, OpenAI, SendCloud, SharePoint, Tally, Unbounce and
+      Vertex AI give their logger to their REST client: @ref Logger::LoggerWrapper::setLoggerAndGiveTo()
+      "setLoggerAndGiveTo()" (<a href="https://github.com/qoretechnologies/qore/issues/10242">issue 10242</a>)
 
     @section bug_fixes_3_0_modules Standard Modules
 
@@ -2478,6 +2496,10 @@
     - a percent sign in a text that the library modules log, such as the error of a remote service, is no longer taken
       for a format specifier: the messages of the clients of A2A and MCP, of the data providers and of the connections
       were formatted twice
+    - @ref discordwebsocketclientintro "DiscordWebSocketClient": the request for the gateway URL uses the \c proxy option
+      and the CA certificate options of the client; it connected directly
+    - @ref googledataproviderintro "GoogleDataProvider": a data provider loads the Discovery document of its API with
+      the \c proxy option of its client; it connected directly
     - @ref googledataproviderintro "GoogleDataProvider": updating or patching a calendar event or calendar list entry
       changes only the values in the request; before, values that were not given were reset to their defaults
       (<a href="https://github.com/qoretechnologies/qore/issues/10158">issue 10158</a>); default values of fields have
@@ -2642,6 +2664,10 @@
       and the object-creating methods of @ref reflectionintro "reflection" checking a class of a domain that a Program
       must allow explicitly (such as a @ref Qore::DebugProgram "DebugProgram" subclass) the wrong way round, bypassing
       sandboxing, and running a refused class's constructor; new C++ API \c QoreClass::runtimeCheckDomain() checks it
+    - @ref ConnectionProvider::PollingConnectionMonitor::stop() "PollingConnectionMonitor::stop()" of a sandboxed or
+      tenant monitor no longer waits for the ping interval: a @ref Qore::Thread::ThreadPool "ThreadPool" task submitted
+      from an async I/O callback continues for that callback's application (including its cancel callbacks and any
+      timers or operations it adds) (<a href="https://github.com/qoretechnologies/qore/issues/9225">issue 9225</a>)
 
     @section bug_fixes_3_0_tools Tools and Debugging
 
@@ -2687,6 +2713,9 @@
       process, and a copy of a @ref Qore::Breakpoint "Breakpoint" shared the original's ID and Program (see
       @ref programcontrol_object_identity "the identity of ProgramControl objects" and
       @ref Qore::Breakpoint::copy() "Breakpoint::copy()")
+    - removing a %Program from a debugger that another one replaced, or deleting that debugger, no longer detaches the
+      other one, and adding the %Program to it again takes effect (see
+      @ref Qore::DebugProgram::addProgram() "DebugProgram::addProgram()")
     - a breakpoint set with a file name other than the one the file was parsed with, such as an absolute path, found
       no statement (see @ref debugging_breakpoints;
       <a href="https://github.com/qoretechnologies/qore/issues/5558">issue 5558</a>)

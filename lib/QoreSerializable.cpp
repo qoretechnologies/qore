@@ -32,6 +32,7 @@
 #include "qore/Qore.h"
 #include "qore/intern/AbstractIteratorHelper.h"
 #include "qore/intern/QoreNeverDestroyed.h"
+#include "qore/intern/LexicalReflection.h"
 #include "qore/intern/QoreSerializable.h"
 #include "qore/intern/QC_Serializable.h"
 #include "qore/intern/QoreClassIntern.h"
@@ -219,6 +220,36 @@ ObjectIndexMap::~ObjectIndexMap() {
         i.second.discard(xs);
     }
 }
+
+//! Holds an object made for serialized data until the index of the objects takes it
+/** An object that is not taken was not filled, and is released without running the destructors of its classes, as the
+    objects of the index are when the data are refused (see ObjectIndexMap::~ObjectIndexMap())
+*/
+class UnfilledObjectHolder {
+public:
+    //! takes the reference of the object
+    DLLLOCAL UnfilledObjectHolder(QoreObject* obj, ExceptionSink* xsink) : obj(obj), xsink(xsink) {
+    }
+
+    DLLLOCAL ~UnfilledObjectHolder() {
+        if (obj) {
+            qore_object_private::get(*obj)->obliterateMembers(xsink);
+            obj->deref(xsink);
+        }
+    }
+
+    UnfilledObjectHolder(const UnfilledObjectHolder&) = delete;
+    UnfilledObjectHolder& operator=(const UnfilledObjectHolder&) = delete;
+
+    //! the reference was taken over
+    DLLLOCAL void release() {
+        obj = nullptr;
+    }
+
+private:
+    QoreObject* obj;
+    ExceptionSink* xsink;
+};
 
 static int stream_read_string(ExceptionSink* xsink, InputStream& stream, QoreString& str, int max_size = -1) {
     assert(max_size);
@@ -494,13 +525,25 @@ int QoreInternalSerializationContext::serializeStaticVars(const QoreClass& cls, 
     QoreClassStaticMemberIterator mi(cls);
     while (mi.next()) {
         const QoreExternalStaticMember& m = mi.getMember();
-        ValueHolder v(m.getValue(), xsink);
+        // a non-public static variable of a class that trusted code declared that is withheld from the calling code
+        // (qore#7146)
+        const bool withheld = m.getAccess() != Public && caller.withholds(*qc, m.getAccess() == Internal, nullptr);
+        // refused before its initializer runs, so that the calling code gets no exception of the initializer
+        if (withheld && reinterpret_cast<const QoreVarInfo&>(m).isInitPending()) {
+            QoreSerializable::raiseWithheldError(cls, "static var", mi.getName(), false, xsink);
+            return -1;
+        }
+        // this can be the first access to the variable, which runs its initializer
+        ValueHolder v(qore_reflection_static_member_value(m, xsink), xsink);
+        if (*xsink) {
+            xsink->appendLastDescription(" (while serializing static var '%s::%s')", cls.getName(), mi.getName());
+            return -1;
+        }
+        // a withheld variable without a value is left out as any other one
         if (!v) {
             continue;
         }
-        // a non-public static variable of a class that trusted code declared that is withheld from the calling code
-        // (qore#7146)
-        if (m.getAccess() != Public && caller.withholds(*qc, m.getAccess() == Internal, nullptr)) {
+        if (withheld) {
             QoreSerializable::raiseWithheldError(cls, "static var", mi.getName(), false, xsink);
             return -1;
         }
@@ -1524,6 +1567,9 @@ static int qore_copy_index_entries(QoreHashNode& index, ExceptionSink* xsink) {
 QoreValue QoreSerializable::deserialize(ExceptionSink* xsink, const QoreHashNode& h, int64 flags, bool program_data) {
     QoreInternalDeserializationContext context(xsink, flags);
     context.program_data = program_data;
+    // read in the frame of the builtin, before any other code runs
+    context.calling_pgm = qore_builtin_caller_program();
+    context.current_pgm = getProgram();
     return deserializeIntern(xsink, h, context);
 }
 
@@ -1543,12 +1589,22 @@ QoreValue QoreSerializable::deserializeForProgram(ExceptionSink* xsink, QoreProg
         qore_thread_program_stack(caller_pgms);
         caller_pgms.erase(std::remove(caller_pgms.begin(), caller_pgms.end(), pgm), caller_pgms.end());
     }
+    // the restrictions of the calling code decide which classes are allowed, not those of the target Program: the
+    // calling code is read before the target Program is entered.  If it is not known, only the current Program is
+    // asked, such as the Program of a call that is made through a Program object
+    const QoreProgram* current_pgm = getProgram();
+    const QoreProgram* calling_pgm = qore_builtin_caller_program();
+    if (!calling_pgm) {
+        calling_pgm = current_pgm;
+    }
     ProgramThreadCountContextHelper tch(xsink, pgm, true);
     if (*xsink) {
         return QoreValue();
     }
     QoreInternalDeserializationContext context(xsink, flags, std::move(caller_pgms));
     context.program_data = program_data;
+    context.calling_pgm = calling_pgm;
+    context.current_pgm = current_pgm;
     return deserializeIntern(xsink, h, context);
 }
 
@@ -1625,6 +1681,37 @@ int QoreSerializable::checkDeserializationRefused(QoreInternalDeserializationCon
         }
     }
     return 0;
+}
+
+//! Returns true if the member that is set for a name in the data of a class of an object is declared transient
+/** @param cls the class whose data have the name; its own member or the one that it inherits decides
+    @param obj_cls the class of the object: decides if \a cls has no member with the name or cannot access it, as the
+    member is then found there when it is set; a member that can be used only in the class that declares it is not found
+    from another class
+    @param name the name in the data
+    @param rest_only if true, the members that \a cls declares, or inherits and can access, do not count: only those of
+    the other classes of the object
+
+    A member that a class inherits does not have the flag, which is read from the class that declares the member
+*/
+static bool qore_is_transient_member(const qore_class_private& cls, const qore_class_private& obj_cls,
+        const char* name, bool rest_only) {
+    const QoreMemberInfo* mi = cls.members.find(name);
+    if (!mi || mi->access == Inaccessible) {
+        const QoreMemberInfo* obj_mi = obj_cls.members.find(name);
+        if (obj_mi && obj_mi->access <= Private) {
+            mi = obj_mi;
+        } else if (rest_only) {
+            return false;
+        }
+    } else if (rest_only) {
+        return false;
+    }
+    if (mi && !mi->local()) {
+        const qore_class_private* decl = mi->getClass();
+        mi = decl ? decl->members.find(name) : nullptr;
+    }
+    return mi && mi->getTransient();
 }
 
 int qore_class_private::initTransientMembers(QoreObject& o, ExceptionSink* xsink) const {
@@ -1758,6 +1845,124 @@ int qore_class_private::initTransientMembers(QoreObject& o, ExceptionSink* xsink
     return 0;
 }
 
+//! Returns the domains that the parse options \a po deny for each public constructor of \a cls or of a base class, or 0
+/** A class is refused if each of its public constructors is in a denied domain, and also if one of its base classes is
+    refused so, whatever its own constructors declare: they call a constructor of each base class.  A private
+    constructor is not one that the calling code can use, so it does not count, also not one of a base class that a
+    subclass can call; it does not refuse the class either, as no constructor is called for the data: a class is not
+    refused for having only private constructors.
+
+    The domain of the class itself is checked before (see qore_check_deserialized_class()); it includes those of the
+    base classes, but not the domains that are declared on constructors
+*/
+static int64 qore_get_denied_constructor_domains(const QoreClass& cls, const QoreParseOptions& po) {
+    std::vector<const QoreClass*> todo{&cls};
+    std::set<const QoreClass*> done;
+    while (!todo.empty()) {
+        const QoreClass* qc = todo.back();
+        todo.pop_back();
+        if (!done.insert(qc).second) {
+            continue;
+        }
+        if (const BCList* scl = qore_class_private::get(*qc)->scl) {
+            for (const BCNode* n : *scl) {
+                if (n->sclass) {
+                    todo.push_back(n->sclass);
+                }
+            }
+        }
+        const QoreMethod* m = qc->getConstructor();
+        if (!m) {
+            continue;
+        }
+        int64 denied = 0;
+        for (const AbstractQoreFunctionVariant* v : qore_method_private::get(*m)->getFunction()->getVariantList()) {
+            if (METHVB_const(v)->getAccess() != Public) {
+                continue;
+            }
+            const int64 vdenied = qore_parse_options_denied_domains(po, v->getFunctionality());
+            if (!vdenied) {
+                denied = 0;
+                break;
+            }
+            denied |= vdenied;
+        }
+        if (denied) {
+            return denied;
+        }
+    }
+    return 0;
+}
+
+//! Checks that parse options allow a public constructor of a class and of each of its base classes
+/** @return 0 for OK, -1 if CREATE-OBJECT-ERROR was raised
+*/
+static int qore_check_deserialized_constructors(const QoreClass& cls, const QoreParseOptions& po,
+        ExceptionSink* xsink) {
+    if (int64 denied = qore_get_denied_constructor_domains(cls, po)) {
+        xsink->raiseException("CREATE-OBJECT-ERROR", "current Program sandboxing restrictions do not allow access to "
+            "the constructors of the '%s' class; functional domain: %s", cls.getName(),
+            qore_describe_source_domains(denied).c_str());
+        return -1;
+    }
+    return 0;
+}
+
+//! Checks that the parse options of a Program allow a class and its constructors
+/** @return 0 for OK, -1 if CREATE-OBJECT-ERROR was raised
+*/
+static int qore_check_deserialized_class_for_program(const QoreClass& cls, const QoreProgram& pgm,
+        ExceptionSink* xsink) {
+    if (cls.runtimeCheckDomain(pgm, xsink)) {
+        return -1;
+    }
+    return qore_check_deserialized_constructors(cls, pgm.getParseOptions(), xsink);
+}
+
+//! Checks that the calling code is allowed the class of an object in serialized data
+/** The domain of the class is asked first, then those of the constructors: the class, and a public constructor of it
+    and of each of its base classes, must be in no functional domain that the parse options of the Program of the
+    calling code deny.  The class must not be abstract.  Only the code that made the call counts: trusted code, also the
+    code of a module, that deserializes data for a restricted caller gets the classes that its own Program allows.  This
+    is where the rule differs from create_object(), which adds the restrictions of a restricted caller to those of
+    module code.
+
+    A call through a call reference runs in the Program of the code that made the reference, which is asked as well.
+    Each Program is asked for itself, as some domains must be allowed explicitly.
+
+    If the calling code is not known, the rule of create_object() for code of the current Program is applied, with the
+    effective parse options, which can have the restrictions of a caller.
+
+    @param cls the class of an object in the data
+    @param context the deserialization context with the Programs to ask
+    @param pgm the current Program
+    @param xsink CREATE-OBJECT-ERROR or ABSTRACT-CLASS-ERROR is raised here
+
+    @return 0 for OK, -1 if an exception was raised
+*/
+static int qore_check_deserialized_class(const QoreClass& cls, const QoreInternalDeserializationContext& context,
+        const QoreProgram* pgm, ExceptionSink* xsink) {
+    if (context.calling_pgm) {
+        if (qore_check_deserialized_class_for_program(cls, *context.calling_pgm, xsink)
+            || (context.current_pgm && context.current_pgm != context.calling_pgm
+                && qore_check_deserialized_class_for_program(cls, *context.current_pgm, xsink))) {
+            return -1;
+        }
+    } else {
+        if (qore_class_private::runtimeCheckInstantiateClassByName(cls, pgm, xsink)) {
+            return -1;
+        }
+        // the same options as those that runtimeCheckInstantiateClassByName() checks the domain of the class with
+        if (pgm && (qore_check_deserialized_constructors(cls,
+                pgm->getParseOptions() & ~get_module_own_access_parse_options(), xsink)
+            || qore_check_deserialized_constructors(cls, qore_relieve_running_module_code_declared_domains(
+                runtime_get_parse_options(), qore_get_thread_data(), pgm), xsink))) {
+            return -1;
+        }
+    }
+    return cls.runtimeCheckInstantiateClass(xsink);
+}
+
 QoreValue QoreSerializable::deserializeIntern(ExceptionSink* xsink, const QoreHashNode& h,
         QoreInternalDeserializationContext& context) {
     assert(hashdeclSerializationInfo->equal(h.getHashDecl()));
@@ -1817,7 +2022,73 @@ QoreValue QoreSerializable::deserializeIntern(ExceptionSink* xsink, const QoreHa
         }
         // an entry can be a weak reference to its hash
         QoreCheckedValueHolder oh_holder(xsink);
-        // first create the objects and their indices
+        // first check the classes of all the objects, before any object is created: data with an object that is refused
+        // create none.  The class of each object is kept for the pass that creates them, in the order of the index
+        std::vector<const QoreClass*> object_classes;
+        ConstHashIterator ci(*index);
+        while (ci.next()) {
+            const char* key = ci.getKey();
+            const QoreHashNode* oh = oh_holder.resolve<const QoreHashNode>(ci.get(), "DESERIALIZATION-ERROR",
+                "the entry '%s' of '_index'", key);
+            if (!oh) {
+                return QoreValue();
+            }
+            if (!hashdeclObjectSerializationInfo->equal(oh->getHashDecl())) {
+                continue;
+            }
+            QoreValue v = oh->getKeyValue("_class");
+            // the key can be missing in data that was changed
+            if (v.getType() != NT_STRING) {
+                xsink->raiseException("DESERIALIZATION-ERROR", "'_class' key of the entry '%s' of '_index' has "
+                    "invalid type '%s'; expecting 'string'", key, v.getTypeName());
+                return QoreValue();
+            }
+            QoreStringValueHelper cname_str(v);
+            if (qore_check_deserialized_name(**cname_str, "class name", xsink)) {
+                return QoreValue();
+            }
+            const char* cname = cname_str->c_str();
+            const QoreClass* cls = pgm->findClass(cname, xsink);
+            if (!cls) {
+                if (!*xsink) {
+                    xsink->raiseException("DESERIALIZATION-ERROR", "Cannot find class '%s' required for "
+                        "deserialization", cname);
+                }
+                return QoreValue();
+            }
+            // an object of a class of a Program that answers for the host in a lent Program call, made from a
+            // class name in the data, cannot carry the record of the call: its methods would run outside of it,
+            // as with create_object() (qore#8690)
+            if (qore_lent_call_check_object_by_name(*cls, xsink)) {
+                return QoreValue();
+            }
+            // the value of an enum member cannot run user code (qore#9207): a user class has deserialization hooks
+            // and a destructor
+            if (!cls->isSystem() && qore_enum_member_eval_refuses_user_code(xsink, "the deserialization of an "
+                    "object of a user class")) {
+                return QoreValue();
+            }
+            // code that does not get the state of a class cannot create an object of a class whose hierarchy has
+            // non-public state that the class declares, without the object's constructor (qore#7146)
+            if (qore_class_private::get(*cls)->sandboxDeserializationRefused()
+                && checkDeserializationRefused(context, *cls, nullptr, xsink)) {
+                return QoreValue();
+            }
+            // for Program::deserialize(): a name that names a class of the caller with protected state must not
+            // name a class of sandboxed code in the target Program, which would get that state (qore#7146)
+            if (context.checksCallerClasses() && qore_class_private::get(*cls)->isSandboxDeclared(true)
+                && checkProgramDeserializeClass(context, cname, xsink)) {
+                return QoreValue();
+            }
+            // the class must be in no functional domain that the calling code is denied, and not abstract
+            if (qore_check_deserialized_class(*cls, context, pgm, xsink)) {
+                return QoreValue();
+            }
+            object_classes.push_back(cls);
+        }
+
+        // then create the objects and their indices
+        size_t object_index = 0;
         ConstHashIterator hi(*index);
         while (hi.next()) {
             const char* key = hi.getKey();
@@ -1827,50 +2098,10 @@ QoreValue QoreSerializable::deserializeIntern(ExceptionSink* xsink, const QoreHa
                 return QoreValue();
             }
             if (hashdeclObjectSerializationInfo->equal(oh->getHashDecl())) {
-                QoreValue v = oh->getKeyValue("_class");
-                // the key can be missing in data that was changed
-                if (v.getType() != NT_STRING) {
-                    xsink->raiseException("DESERIALIZATION-ERROR", "'_class' key of the entry '%s' of '_index' has "
-                        "invalid type '%s'; expecting 'string'", key, v.getTypeName());
-                    return QoreValue();
-                }
-                QoreStringValueHelper cname_str(v);
-                if (qore_check_deserialized_name(**cname_str, "class name", xsink)) {
-                    return QoreValue();
-                }
+                assert(object_index < object_classes.size());
+                const QoreClass* cls = object_classes[object_index++];
+                QoreStringValueHelper cname_str(oh->getKeyValue("_class"));
                 const char* cname = cname_str->c_str();
-                const QoreClass* cls = pgm->findClass(cname, xsink);
-                if (!cls) {
-                    if (!*xsink) {
-                        xsink->raiseException("DESERIALIZATION-ERROR", "Cannot find class '%s' required for "
-                            "deserialization", cname);
-                    }
-                    return QoreValue();
-                }
-                // an object of a class of a Program that answers for the host in a lent Program call, made from a
-                // class name in the data, cannot carry the record of the call: its methods would run outside of it,
-                // as with create_object() (qore#8690)
-                if (qore_lent_call_check_object_by_name(*cls, xsink)) {
-                    return QoreValue();
-                }
-                // the value of an enum member cannot run user code (qore#9207): a user class has deserialization hooks
-                // and a destructor
-                if (!cls->isSystem() && qore_enum_member_eval_refuses_user_code(xsink, "the deserialization of an "
-                        "object of a user class")) {
-                    return QoreValue();
-                }
-                // code that does not get the state of a class cannot create an object of a class whose hierarchy has
-                // non-public state that the class declares, without the object's constructor (qore#7146)
-                if (qore_class_private::get(*cls)->sandboxDeserializationRefused()
-                    && checkDeserializationRefused(context, *cls, nullptr, xsink)) {
-                    return QoreValue();
-                }
-                // for Program::deserialize(): a name that names a class of the caller with protected state must not
-                // name a class of sandboxed code in the target Program, which would get that state (qore#7146)
-                if (context.checksCallerClasses() && qore_class_private::get(*cls)->isSandboxDeclared(true)
-                    && checkProgramDeserializeClass(context, cname, xsink)) {
-                    return QoreValue();
-                }
                 // Rule 3 (qore#9788): check cheap thread-over flag before walking class hierarchy
                 if (qore_sandbox_seen() && qore_sandbox_has_over_on_thread()
                         && qore_class_private::get(*cls)->hasGovernedHierarchyDestructor()
@@ -1881,33 +2112,31 @@ QoreValue QoreSerializable::deserializeIntern(ExceptionSink* xsink, const QoreHa
                 // Program only for a class without one
                 QoreProgram* obj_pgm = cls->getProgram();
                 QoreObject* obj = new QoreObject(cls, obj_pgm ? obj_pgm : pgm);
-                // held until the map of the objects takes it: a std::bad_alloc before then releases it (qore#8468)
-                ReferenceHolder<QoreObject> obj_holder(obj, xsink);
+                // held until the map of the objects takes it: a refusal or a std::bad_alloc before then releases it
+                // (qore#8468)
+                UnfilledObjectHolder obj_holder(obj, xsink);
                 // an object with lent state, as a method of a lent object creates it, is refused as well to code
                 // restricted from a domain that it is lent for (qore#7983)
                 if (qore_class_private::get(*cls)->sandboxDeserializationRefused()
                     && qore_object_private::get(*obj)->lent_state
                     && checkDeserializationRefused(context, *cls, obj, xsink)) {
-                    obj_holder.release()->deref(xsink);
                     return QoreValue();
                 }
-                v = oh->getKeyValue("_object_type");
+                QoreValue v = oh->getKeyValue("_object_type");
                 if (v) {
                     if (v.getType() != NT_STRING) {
-                        obj_holder.release()->deref(xsink);
                         xsink->raiseException("DESERIALIZATION-ERROR", "'_object_type' key for class '%s' has "
                             "invalid type '%s'; expecting 'string'", cname, v.getTypeName());
                         return QoreValue();
                     }
                     QoreStringValueHelper type_str(v);
                     if (qore_check_deserialized_name(**type_str, "object type name", xsink)) {
-                        obj_holder.release()->deref(xsink);
                         return QoreValue();
                     }
                     const QoreTypeInfo* object_type = qore_get_type_from_string_intern(type_str->c_str());
                     const QoreParameterizedClassTypeInfo* pcti = QoreTypeInfo::getParameterizedClassType(object_type);
-                    if (!pcti || pcti->isOrNothing() || pcti->getBaseClass() != cls) {
-                        obj_holder.release()->deref(xsink);
+                    if (!pcti || QoreTypeInfo::parseAcceptsReturns(object_type, NT_NOTHING)
+                            || pcti->getBaseClass() != cls) {
                         xsink->raiseException("DESERIALIZATION-ERROR", "'_object_type' key has value '%s', which "
                             "is not a concrete parameterized object type for serialized class '%s'%s",
                             qore_get_type_text_shown(type_str->c_str()).c_str(), cname,
@@ -2123,6 +2352,8 @@ QoreValue QoreSerializable::deserializeIntern(ExceptionSink* xsink, const QoreHa
                     // build deserialized meember hash for deserializeMembers() method if it exists
                     ReferenceHolder<QoreHashNode> dmh(deserializeMembers ? new QoreHashNode(autoTypeInfo) : nullptr,
                         xsink);
+                    // the names in the data are those of the class's own serializeMembers() method, not of members
+                    const bool own_names = deserializeMembers && mcls.findLocalMethod("serializeMembers");
 
                     if (cmh) {
                         // deserialize members
@@ -2141,6 +2372,13 @@ QoreValue QoreSerializable::deserializeIntern(ExceptionSink* xsink, const QoreHa
                                     : "code restricted from a functional domain that a lent object is lent for",
                                     cmhi.getKey(), mcls.getName());
                                 return QoreValue();
+                            }
+                            // the class gives a transient member its value, not the data; a deserializeMembers()
+                            // method decides on the transient members that its class has, but gets no value for one of
+                            // another class of the object, such as a derived class, which it does not know
+                            if (!own_names && qore_is_transient_member(*mcls_priv, *qore_class_private::get(cls),
+                                    cmhi.getKey(), deserializeMembers)) {
+                                continue;
                             }
                             ValueHolder vh(deserializeData(cmhi.get(), context, xsink), xsink);
                             if (*xsink) {
@@ -2295,7 +2533,11 @@ int QoreSerializable::deserializeStaticClassVars(ExceptionSink* xsink, const Qor
             // QDF_MERGE_STATIC_CLASS_VARS includes the QDF_STATIC_CLASS_VARS bit, so all its bits must be set
             if ((context.flags & QDF_MERGE_STATIC_CLASS_VARS) == QDF_MERGE_STATIC_CLASS_VARS
                 && v->getType() == NT_HASH) {
-                ValueHolder vh(m->getValue(), xsink);
+                ValueHolder vh(qore_reflection_static_member_value(*m, xsink), xsink);
+                if (*xsink) {
+                    xsink->appendLastDescription(" (while merging static var '%s::%s')", cname, ci.getKey());
+                    return -1;
+                }
                 if (vh->getType() == NT_HASH) {
                     ReferenceHolder<QoreHashNode> h(vh->get<const QoreHashNode>()->realCopy(), xsink);
                     h->merge(v->get<const QoreHashNode>(), xsink);

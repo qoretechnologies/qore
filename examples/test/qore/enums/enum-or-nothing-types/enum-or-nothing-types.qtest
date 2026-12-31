@@ -1,0 +1,157 @@
+#!/usr/bin/env qore
+# -*- mode: qore; indent-tabs-mode: nil -*-
+# Copyright (C) 2026 Qore Technologies, s.r.o.
+# test-exec-mode: children - its checks run in child processes that set their own execution modes and in programs compiled with qcc
+
+%modern
+%no-child-restrictions
+
+%prepend-module-path "${SCRIPT_DIR}/../../../../../qlib"
+%requires QUnit
+%requires FsUtil
+%requires ../../../ExecModeHarness.qm
+%requires ../../../TestInterpreter.qm
+
+%exec-class EnumOrNothingTypesTest
+
+#! The or-nothing type of an enum is *enum<E> also when it is not written with the enum's name
+/** The or-nothing type made for a typedef of an enum (*Alias), for a type parameter given an enum (*T), for a list or
+    hash of enum values and NOTHING, and for a slice of a list of an enum was auto, so any value was accepted; the
+    mandatory type of *enum<E> was auto as well.
+
+    EnumOrNothingTypes.q gives values to each of these types beside the type written with the enum's name, prints the
+    types of containers and compares calls with values of an or-nothing enum type; its output must be the one in
+    EnumOrNothingTypes.expected in every execution mode, on the IR tier and in programs compiled with qcc -O0 and -O3,
+    with the module that exports a typedef of an enum used from its source and compiled.
+
+    EnumOrNothingScalar.q gives a value of the or-nothing type of an enum, and one of the or-nothing type of its base
+    type, to the operators that take a number, a string or an index: the results are the same and there is no warning.
+*/
+class EnumOrNothingTypesTest inherits QUnit::Test {
+    private {
+        const Mod = "EnumOrNothingTypesMod";
+
+        string qore_bin = TestInterpreter::qore_interpreter();
+        string fixture = get_script_dir() + "/EnumOrNothingTypes.q";
+        string expected = ReadOnlyFile::readTextFile(get_script_dir() + "/EnumOrNothingTypes.expected");
+        string scalar_fixture = get_script_dir() + "/EnumOrNothingScalar.q";
+        string scalar_expected = ReadOnlyFile::readTextFile(get_script_dir() + "/EnumOrNothingScalar.expected");
+    }
+
+    constructor() : QUnit::Test("the or-nothing types of enums", "1.0", \ARGV) {
+        foreach string mode in (ExecModeHarness::ExecModes) {
+            string execution_mode = mode;
+            addTestCase("execution mode " + mode, sub () {
+                assertEq(expected, ExecModeHarness::run(command(execution_mode, get_script_dir())));
+            });
+        }
+        addTestCase("IR tier", sub () {
+            assertEq(expected, ExecModeHarness::run_ir_tier(command("tiered", get_script_dir())));
+        });
+        addTestCase("qcc -O0", sub () { checkQcc(0, get_script_dir()); });
+        addTestCase("qcc -O3", sub () { checkQcc(3, get_script_dir()); });
+        addTestCase("module compiled with qcc", \testCompiledModule());
+        foreach string mode in (ExecModeHarness::ExecModes) {
+            string execution_mode = mode;
+            addTestCase("operators, execution mode " + mode, sub () {
+                checkOutput(scalar_expected, sprintf("%s --enable-debug --exec-mode=%s %s", shellQuote(qore_bin),
+                    execution_mode, shellQuote(scalar_fixture)));
+            });
+        }
+        addTestCase("operators, qcc -O0", sub () { checkScalarQcc(0); });
+        addTestCase("operators, qcc -O3", sub () { checkScalarQcc(3); });
+        addTestCase("operators that refuse or warn", \testScalarControls());
+
+        set_return_value(main());
+    }
+
+    #! the environment of a child that finds the fixture's module in the given directory
+    private string env(string module_dir) {
+        return sprintf("QORE_MODULE_DIR=%s ", shellQuote(module_dir + (ENV.QORE_MODULE_DIR
+            ? ":" + ENV.QORE_MODULE_DIR : "")));
+    }
+
+    private string command(string mode, string module_dir) {
+        return sprintf("%s%s --enable-debug --exec-mode=%s %s", env(module_dir), shellQuote(qore_bin), mode,
+            shellQuote(fixture));
+    }
+
+    #! compiles the fixture with qcc and compares the output of the program
+    private checkQcc(int opt, string module_dir) {
+        string qcc_bin = TestInterpreter::require_qcc_compiler();
+        string dir = make_tmp_dir();
+        on_exit remove_tree(dir);
+        string program = dir + "/enum-or-nothing-types";
+        string output = backquote(sprintf("%s%s -O%d -o %s %s 2>&1", env(module_dir), shellQuote(qcc_bin), opt,
+            shellQuote(program), shellQuote(fixture)));
+        assertTrue(is_file(program), "the fixture compiled: " + output);
+        # the program runs in its default environment; a warning of the module loader on stderr is not its output
+        hash<ExecModeHarness::ModeRunResult> r = ExecModeHarness::run_command(env(module_dir) + shellQuote(program),
+            NOTHING, "QORE_JIT_TIMING=1");
+        assertEq(0, r.rc, "exit status: " + r.out);
+        assertEq(expected, r.stdout);
+        assertEq("", r.stderr, "stderr");
+    }
+
+    #! runs a command and checks its output, with nothing on stderr
+    private checkOutput(string expected_output, string cmd) {
+        hash<ExecModeHarness::ModeRunResult> r = ExecModeHarness::run_command(cmd);
+        assertEq(0, r.rc, "exit status: " + r.out);
+        assertEq(expected_output, r.stdout);
+        assertEq("", r.stderr, "stderr");
+    }
+
+    #! compiles the fixture of the operators with qcc and checks the output of the program
+    private checkScalarQcc(int opt) {
+        TmpDir tmp("qore-enum-scalar-");
+        string program = tmp.path + "/enum-scalar";
+        hash<ExecModeHarness::ModeRunResult> r = ExecModeHarness::run_command(sprintf("%s -O%d -o %s %s",
+            shellQuote(TestInterpreter::require_qcc_compiler()), opt, shellQuote(program),
+            shellQuote(scalar_fixture)), NOTHING, "QORE_JIT_TIMING=1");
+        assertEq(0, r.rc, "the fixture compiled: " + r.out);
+        assertEq("", r.stderr, "no warning of the compile");
+        checkOutput(scalar_expected, shellQuote(program));
+    }
+
+    #! a type that does not convert to a scalar is refused, or has a warning, as before
+    testScalarControls() {
+        TmpDir tmp("qore-enum-scalar-");
+        foreach hash<auto> i in ({
+            "string s = \"a\";\n*hash<auto> h;\ns += h;\n": "types with the += operator",
+            "*hash<auto> h;\nauto r = h .. 3;\n": "PARSE-TYPE-ERROR",
+        }.pairIterator()) {
+            string script = tmp.path + "/control.q";
+            File f();
+            f.open2(script, O_WRONLY | O_CREAT | O_TRUNC);
+            f.write("%modern\n%enable-all-warnings\n" + i.key);
+            f.close();
+            hash<ExecModeHarness::ModeRunResult> r = ExecModeHarness::run_command(sprintf("%s --exec-mode=ast %s",
+                shellQuote(qore_bin), shellQuote(script)));
+            assertTrue(r.stderr.find(i.value) != -1, i.value + ": " + r.out);
+        }
+    }
+
+    #! the fixture uses its module compiled with qcc
+    testCompiledModule() {
+        string qcc_bin = TestInterpreter::require_qcc_compiler();
+        string dir = make_tmp_dir();
+        on_exit remove_tree(dir);
+        string source = dir + "/" + Mod + ".qm";
+        copy_file(get_script_dir() + "/" + Mod + ".qm", source);
+        int rc;
+        string output = backquote(sprintf("%s --module --strip-source -o %s %s 2>&1", shellQuote(qcc_bin),
+            shellQuote(dir + "/" + Mod + ".qmod"), shellQuote(source)), \rc);
+        assertEq(0, rc, output);
+        assertTrue(is_file(dir + "/" + Mod + ".qmod"), output);
+        # only the compiled module is left
+        unlink(source);
+        foreach string mode in (ExecModeHarness::ExecModes) {
+            assertEq(expected, ExecModeHarness::run(command(mode, dir)), mode);
+        }
+        checkQcc(0, dir);
+    }
+
+    private static string shellQuote(string value) {
+        return "'" + replace(value, "'", "'\\''") + "'";
+    }
+}

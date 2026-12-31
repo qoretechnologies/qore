@@ -968,6 +968,41 @@ question, so it fails the load of the AOT module, instead of loading it as it
 was compiled (with the branch for the optional module being unavailable) in a
 small thread and finding it stale in a larger one.
 
+### Errors that a load drops
+
+Values are released after the locks, as their release can run code. A load
+collects the errors of what it can do without (a child or an optional module, a
+compiled module replaced by its variant or its source), and the caller of the
+load releases them after the locks that it took for the load:
+`QoreModuleLoadDroppedExceptions`, declared before those locks. The module
+manager's lock stays held in between, because the loader looks for a module's
+optional modules before it reserves the module's name. Errors with plain values
+only are released at once.
+
+An object in an error that a module load drops is destroyed when the load that
+dropped it has returned to its caller. The order of the load's own errors does
+not depend on it; the errors of the objects' destructors are reported after the
+load. In a nested load (one made by the code of a module that is being loaded),
+the locks of the outer load, such as a Program's parse lock, are still held then.
+The child modules of a module loaded in a nested load are loaded by the outermost
+load, which drops their errors.
+
+### The reservation of a module's name
+
+A module's name is reserved by one thread at a time: `ModuleLoadMapHelper` enters
+it in `module_load_map`, and `waitForModuleLoad()`, at the start of a load, waits
+for a load of the name in another thread. A search for optional modules (those
+that a compiled module was compiled without) comes before the reservation, so
+that an optional module that requires the module itself can be loaded; it releases
+the module manager's lock while it loads a module. After it, `isNameTaken()`
+tells whether another thread has reserved the name or registered the module in
+between. If so, the load starts again from its first check: nothing that it read
+before is used, it waits for the other load, and it gets the module or the error
+of that load. What the search loaded stays loaded. Otherwise the lock is held
+until the name is reserved. A module that the thread itself registered during the
+search does not count. Modules linked into a program
+(`registerAOTStaticModuleIntern()`) use the same two functions.
+
 ### Teardown, cycles, and concurrency
 
 A child holds references to the parent's classes and registers data into the

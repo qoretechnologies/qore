@@ -334,12 +334,17 @@ public class RestSchemaActionSet inherits DataProvider::PublishedSchemaObject {
 
         @par Example:
         @code{.py}
+%requires DataProvider
 int before = RestSchemaActionSet::getConstructionCount();
 load_module("StripeDataProvider");
 # loading the module builds no action set; reading its actions does
-assert(RestSchemaActionSet::getConstructionCount() == before);
+if (RestSchemaActionSet::getConstructionCount() != before) {
+    throw "TEST-ERROR", "loading the module constructed an action set";
+}
 DataProviderActionCatalog::getActions("Stripe");
-assert(RestSchemaActionSet::getConstructionCount() > before);
+if (RestSchemaActionSet::getConstructionCount() <= before) {
+    throw "TEST-ERROR", "reading the actions did not construct an action set";
+}
         @endcode
 
         @since RestSchemaActions 1.0

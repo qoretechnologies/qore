@@ -256,6 +256,9 @@ public:
     //! returns the current value of the member; caller owns an reference returned
     /** Returns no value if the calling Program cannot access the member: the Program that defines its class has
         been deleted (see setValue(), which raises \c PROGRAM-ERROR then)
+
+        If this is the first access to the member and its initializer was left to it, the initializer is run; no value
+        is returned if it raises an exception
     */
     DLLEXPORT QoreValue getValue() const;
 

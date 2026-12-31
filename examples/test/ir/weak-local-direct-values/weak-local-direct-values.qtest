@@ -1,0 +1,142 @@
+#!/usr/bin/env qore
+# -*- mode: qore; indent-tabs-mode: nil -*-
+# Copyright (C) 2026 Qore Technologies, s.r.o.
+# test-exec-mode: children - every check runs a script in a child process that sets its own --exec-mode, or AOT
+
+%modern
+
+%prepend-module-path "${SCRIPT_DIR}/../../../../qlib"
+%requires QUnit
+%requires ../../TestInterpreter.qm
+%requires FsUtil
+%requires ../../ExecModeHarness.qm
+%include ../RowCompare.qc
+
+%exec-class WeakLocalDirectValuesTest
+
+#! a value that a weakly assigned local holds itself is kept until its use, as in the AST interpreter
+/** The read of a local that the function also assigns with := or @= gave native code a list, a hash or a string that
+    the local held itself at that moment without a reference, so that an assignment of the local by a later operand of
+    the same expression released the value before its use.  The whole output of the program must be that of the AST
+    interpreter in every execution mode.
+*/
+class WeakLocalDirectValuesTest inherits QUnit::Test {
+    public {
+        #! the environment of a run with the default thresholds: only the compilation trace, which run_command() takes
+        const DefaultEnv = "QORE_JIT_TIMING=1";
+
+        #! parts of the output of the AST interpreter
+        const Expected = (
+            "two list 1,object 1,\"element 1\" | 0\n",
+            "list_receiver 3\n",
+            "hash_receiver 3\n",
+            "string_raise ROW: raised\n",
+        );
+
+        #! the rows in which the IR interpreter copies a list or a hash that the same statement read before (qore#10130,
+        #! qore#10134); native code gives the result of the AST interpreter
+        const OpenIR = "^(list_literal|list_hash_literal|list_plus|hash_literal|hash_hash_literal)(_opaque)?$";
+
+        #! enough rounds for the functions that become hot to change the tier
+        const Rounds = 10;
+    }
+
+    private {
+        string qore_bin;
+        string env;
+        #! the output of the AST interpreter
+        string expected;
+    }
+
+    constructor() : QUnit::Test("values that weakly assigned locals hold themselves", "1.0", \ARGV) {
+        qore_bin = TestInterpreter::qore_interpreter();
+        string libqore_dir = ENV.QORE_LIBDIR ?? dirname(qore_bin);
+        env = sprintf("LD_LIBRARY_PATH=%s DYLD_LIBRARY_PATH=%s QORE_LIBDIR=%s", libqore_dir, libqore_dir, libqore_dir);
+        # the runs with the default thresholds do not inherit others
+        map unsetenv($1), ("QORE_JIT_SYNC_COMPILE", "QORE_IR_THRESHOLD", "QORE_JIT_THRESHOLD");
+
+        addTestCase("every mode", \programTest());
+        addTestCase("a receiver changed in place", \inPlaceTest());
+        set_return_value(main());
+    }
+
+    programTest() {
+        string script = get_script_dir() + "/weak-local-direct-values.q";
+        expected = run(script, "ast", DefaultEnv);
+        foreach string part in (Expected) {
+            assertTrue(expected.find(part) >= 0, "the AST interpreter prints: " + part);
+        }
+        # every execution mode with the default thresholds
+        foreach string mode in (("ir", "jit", "tiered")) {
+            compare(run(script, mode, DefaultEnv), mode, OpenIR);
+        }
+        # the functions run on the IR tier, or as native code, from their first call
+        compare(ExecModeHarness::run_ir_tier(command(script, "tiered")), ExecModeHarness::IRTierName, OpenIR);
+        compare(ExecModeHarness::run(command(script, "jit")), "jit (synchronous)");
+        aotTest(script);
+    }
+
+    #! only a call with an argument keeps the hash that it is called through in native code
+    /** The IR interpreter holds a reference to every container that it reads, so the change makes a copy there.
+    */
+    inPlaceTest() {
+        string script = get_script_dir() + "/weak-receiver-in-place.q";
+        string exp = "no argument: 2 2\nan integer: 3 null\na string: 4 null\na date: 5 null\n"
+            "a constant list: 6 null\nno argument again: 7 7\n";
+        assertEq(exp, run(script, "ast", DefaultEnv), "ast");
+        assertEq(exp, ExecModeHarness::run(command(script, "jit")), "jit (synchronous)");
+
+        string qcc_bin = TestInterpreter::require_qcc_compiler();
+        if (!is_file(qcc_bin)) {
+            testSkip("qcc is not available at " + qcc_bin);
+        }
+        TmpDir dir("weak-receiver-in-place-");
+        foreach int opt in (0, 3) {
+            string exe = sprintf("%s/rows-O%d", dir.path, opt);
+            hash<ExecModeHarness::ModeRunResult> r = ExecModeHarness::run_command(sprintf("%s %s -O%d -o %s %s", env,
+                qcc_bin, opt, exe, script));
+            assertTrue(is_file(exe), sprintf("qcc -O%d compiles the script: %s", opt, r.out));
+            assertEq(exp, runCommand(sprintf("%s %s %d", env, exe, Rounds), DefaultEnv), sprintf("qcc -O%d", opt));
+        }
+    }
+
+    #! the executables of qcc
+    private aotTest(string script) {
+        string qcc_bin = TestInterpreter::require_qcc_compiler();
+        if (!is_file(qcc_bin)) {
+            testSkip("qcc is not available at " + qcc_bin);
+        }
+        TmpDir dir("weak-local-direct-values-");
+        foreach int opt in (0, 3) {
+            string exe = sprintf("%s/rows-O%d", dir.path, opt);
+            hash<ExecModeHarness::ModeRunResult> r = ExecModeHarness::run_command(sprintf("%s %s -O%d -o %s %s", env,
+                qcc_bin, opt, exe, script));
+            assertTrue(is_file(exe), sprintf("qcc -O%d compiles the script: %s", opt, r.out));
+            compare(runCommand(sprintf("%s %s %d", env, exe, Rounds), DefaultEnv), sprintf("qcc -O%d", opt));
+        }
+    }
+
+    private string command(string script, string mode) {
+        return sprintf("%s %s --exec-mode=%s %s %d", env, qore_bin, mode, script, Rounds);
+    }
+
+    private string run(string script, string mode, string run_env) {
+        return runCommand(command(script, mode), run_env);
+    }
+
+    #! returns the output of a run, which must end normally: a fault at exit leaves the output complete
+    private string runCommand(string cmd, string run_env) {
+        hash<ExecModeHarness::ModeRunResult> r = ExecModeHarness::run_command(cmd, NOTHING, run_env);
+        assertEq(0, r.rc, "the exit status of " + cmd);
+        return r.out;
+    }
+
+    #! compares an output with the expected one, and shows only the rows that differ
+    private compare(string out, string label, *string open) {
+        assertEq((), RowCompare::getDiffs(expected, out, open), label);
+        if (open.val()) {
+            assertEq((), RowCompare::getClosed(expected, out, open), label
+                + ": rows that differ no more, to remove from the list");
+        }
+    }
+}

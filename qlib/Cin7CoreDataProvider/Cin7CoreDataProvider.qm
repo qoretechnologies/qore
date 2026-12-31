@@ -30,7 +30,9 @@
 # strict argument handling
 # enable all warnings
 
-%requires(reexport) DataProvider >= 3.70
+%requires(reexport) DataProvider >= 3.76
+
+%requires RestClientIo >= 1.43
 %requires(reexport) Cin7CoreRestClient
 # masks the request and response data in debug output
 %requires HttpServerUtil >= 1.6
@@ -40,7 +42,7 @@
 module Cin7CoreDataProvider {
     # the module registers process-wide functionality (data provider factories, types, apps or callbacks)
     domains = "PROCESS_CONTROL";
-    version = "1.5";
+    version = "1.6";
     desc = "User module providing a data provider API for Cin7Core (DEAR Inventory) services";
     author = "Qore Technologies <info@qoretechnologies.com>";
     url = "https://qore.org";
@@ -872,6 +874,11 @@ printf("Created customer: %s\n", new_customer.ID);
     @endcode
 
     @section cin7coredataproviderrelnotes Release Notes
+
+    @subsection cin7coredataproviderv1_6 Cin7CoreDataProvider v1.6
+    - @ref DataProvider::AbstractDataProvider::updateConnectionObjects() "updateConnectionObjects()" raises
+      \c UPDATE-CONNECTION-UNSUPPORTED with the reason \c "client"; a renewed token is taken over with
+      @ref DataProvider::AbstractDataProvider::updateConnectionToken() "updateConnectionToken()"
 
     @subsection cin7coredataproviderv1_5 Cin7CoreDataProvider v1.5
     - the triggers read all pages of a list, also after an earlier start date has taken a trigger back; before, only the

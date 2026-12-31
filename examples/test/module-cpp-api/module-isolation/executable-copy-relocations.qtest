@@ -86,6 +86,16 @@ class ExecutableCopyRelocationsTest inherits QUnit::Test {
         }
         assertEq((), libraryCopies(readelf, qcc, data), "qcc");
 
+        # Only the two CLI programs may acquire the direct dependency (qore#10110).
+        bool jemalloc = TestInterpreter::links_jemalloc(qore_bin);
+        assertEq(jemalloc, TestInterpreter::links_jemalloc(qcc), "qcc allocator matches qore");
+        assertFalse(TestInterpreter::links_jemalloc(lib), "libqore has no direct jemalloc dependency");
+        string cache = dirname(qore_bin) + DirSep + "CMakeCache.txt";
+        if (is_file(cache)) {
+            bool enabled = ReadOnlyFile::readTextFile(cache) =~ /^QORE_GLIBC_SYSTEM_JEMALLOC:BOOL=(ON|TRUE|1|YES)$/mi;
+            assertEq(enabled, jemalloc, "configured allocator");
+        }
+
         string dir = make_tmp_dir();
         on_exit remove_tree(dir);
         string src = dir + DirSep + "copyreloc.q";
@@ -100,6 +110,7 @@ class ExecutableCopyRelocationsTest inherits QUnit::Test {
             quote(err)));
         assertEq(0, rc, sprintf("qcc: %s", ReadOnlyFile::readTextFile(err)));
         assertEq((), libraryCopies(readelf, exe, data), "qcc executable");
+        assertFalse(TestInterpreter::links_jemalloc(exe), "qcc output does not inherit the allocator");
     }
 
     #! Returns whether the host program reports a copy of QCS_DEFAULT in its own image (see isohost.cpp)

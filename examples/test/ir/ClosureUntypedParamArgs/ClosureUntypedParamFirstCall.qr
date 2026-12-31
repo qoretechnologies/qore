@@ -2,8 +2,10 @@
 # -*- mode: qore; indent-tabs-mode: nil -*-
 # Copyright (C) 2026 Qore Technologies, s.r.o.
 
-# the first call of a closure with an untyped parameter through its code value runs the closure before the JIT
-# compiles it, as the generic call path does (qore#5725; UserVariantBase::fastCallPromotesBeforeRun())
+# a call of a closure with an untyped parameter through its code value, which makes the JIT compile the closure that has
+# IR code, runs the closure before the JIT compiles it, as the generic call path does (qore#5725;
+# UserVariantBase::fastCallPromotesBeforeRun()); each line tells whether functions were compiled between the call and the
+# start of the closure's body, and whether any were during the whole call
 
 our int g_before;
 
@@ -29,7 +31,14 @@ sub main() {
         code f = string sub () { return n; };
         return f();
     };
-    printf("first call: %s\n", call_it(c));
-    printf("second call: %s\n", call_it(c));
+    for (int i = 1; i <= 4; ++i) {
+        string out = call_it(c);
+%ifdef QoreDebug
+        bool compiled = dbg_get_jit_compiled_function_count() > g_before;
+%else
+        bool compiled = False;
+%endif
+        printf("call %d: %s, compiled by the call: %y\n", i, out, compiled);
+    }
 }
 main();

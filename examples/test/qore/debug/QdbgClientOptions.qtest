@@ -1,6 +1,7 @@
 #!/usr/bin/env qore
 # -*- mode: qore; indent-tabs-mode: nil -*-
 # test-platform: macos - the options of the debugger clients, which run in child processes
+# test-exec-mode: children - its checks run qdbg, qdbg-remote, qdbg-server and qdbg-vsc-adapter in child processes with their own default mode
 #
 # Copyright (C) 2026 Qore Technologies, s.r.o.
 #
@@ -63,6 +64,9 @@ public class QdbgClientOptionsTest inherits QUnit::Test {
         const ProxyUser = "fake9973proxyuser";
         const ProxyPass = "fake9973proxypass";
         const Values = (Token, User, Pass, ProxyUser, ProxyPass);
+
+        #! hard ceiling on concurrent child processes per test case (bounded by job CPUs, at most 4)
+        const MaxWorkers = 4;
     }
 
     constructor() : Test("QdbgClientOptions", "1.0", \ARGV) {
@@ -163,6 +167,145 @@ public class QdbgClientOptionsTest inherits QUnit::Test {
         f.write(text);
     }
 
+    #! creates a per-worker home directory under \a base so concurrent children never share .qoredebugadapter.log
+    private string makeWorkDir(string base, string tag) {
+        string dir = base + "/" + tag;
+        mkdir(dir, 0700);
+        return dir;
+    }
+
+    /** concatenates all .qoredebugadapter.log files from \a required_dirs (each must exist) and any present in
+        \a optional_dirs
+    */
+    private string readAdapterLogs(list<string> required_dirs, list<string> optional_dirs = ()) {
+        if (!required_dirs) {
+            throw "ADAPTER-LOG-ERROR", "expected at least one adapter log directory";
+        }
+        string combined = "";
+        foreach string dir in (required_dirs) {
+            combined += readFile(dir + "/.qoredebugadapter.log");
+        }
+        foreach string dir in (optional_dirs) {
+            string path = dir + "/.qoredebugadapter.log";
+            if (is_file(path)) {
+                combined += readFile(path);
+            }
+        }
+        return combined;
+    }
+
+    /** returns the worker count bounded by the job's available CPUs (cgroup cpu.max, QORE_TEST_JOBS, host CPUs), at
+        most MaxWorkers
+    */
+    private static int workerCount() {
+        int cpus = MaxWorkers;
+        try {
+            string n = trim(backquote("getconf _NPROCESSORS_ONLN 2>/dev/null || sysctl -n hw.ncpu 2>/dev/null"
+                " || echo 1"));
+            int host_cpus = n.toInt();
+            if (host_cpus > 0 && host_cpus < cpus) {
+                cpus = host_cpus;
+            }
+        } catch () {
+        }
+        if (ENV.QORE_TEST_JOBS =~ /^[0-9]+$/) {
+            int j = ENV.QORE_TEST_JOBS.toInt();
+            if (j > 0 && j < cpus) {
+                cpus = j;
+            }
+        }
+        # Respect Linux cgroup v2 cpu.max quota when running inside a CI container
+        if (is_file("/proc/self/cgroup") && is_dir("/sys/fs/cgroup")) {
+            try {
+                string cg = ReadOnlyFile::readTextFile("/proc/self/cgroup");
+                string rel = "";
+                foreach string line in (cg.split("\n")) {
+                    if (line =~ /^0::/ && line.find("..") < 0) {
+                        rel = line.substr(3);
+                        rel =~ s/^\/+//;
+                    }
+                }
+                string dir = rel.val() ? "/sys/fs/cgroup/" + rel : "/sys/fs/cgroup";
+                while (True) {
+                    string cmax = dir + "/cpu.max";
+                    if (is_file(cmax)) {
+                        list<string> parts = trim(ReadOnlyFile::readTextFile(cmax)).split(" ");
+                        if (parts.size() >= 2 && parts[0] != "max" && parts[1].toInt() > 0) {
+                            int q = parts[0].toInt() / parts[1].toInt();
+                            if (q < 1) {
+                                q = 1;
+                            }
+                            if (q < cpus) {
+                                cpus = q;
+                            }
+                        }
+                    }
+                    if (dir == "/sys/fs/cgroup" || dir == "/") {
+                        break;
+                    }
+                    dir = dirname(dir);
+                }
+            } catch () {
+            }
+        }
+        return cpus < 1 ? 1 : cpus;
+    }
+
+    #! runs independent tasks concurrently with at most workerCount() threads, returning results in input order
+    private list<auto> runParallel(list<code<auto()>> tasks) {
+        int total = tasks.size();
+        if (!total) {
+            return ();
+        }
+        int limit = workerCount();
+        if (total == 1 || limit <= 1) {
+            return map $1(), tasks;
+        }
+        int workers = total < limit ? total : limit;
+        Queue work();
+        for (int i = 0; i < total; ++i) {
+            work.push(i);
+        }
+        for (int w = 0; w < workers; ++w) {
+            work.push(-1);
+        }
+        list<auto> results = ();
+        for (int i = 0; i < total; ++i) {
+            push results, NOTHING;
+        }
+        *hash<ExceptionInfo> first_err;
+        Mutex lck();
+        Counter done(workers);
+        for (int w = 0; w < workers; ++w) {
+            background sub () {
+                on_exit done.dec();
+                while (True) {
+                    int idx = work.get();
+                    if (idx < 0) {
+                        break;
+                    }
+                    try {
+                        auto res = tasks[idx]();
+                        lck.lock();
+                        on_exit lck.unlock();
+                        results[idx] = res;
+                    } catch (hash<ExceptionInfo> ex) {
+                        lck.lock();
+                        on_exit lck.unlock();
+                        if (!first_err) {
+                            first_err = ex;
+                        }
+                    }
+                }
+            }();
+        }
+        done.waitForZero();
+        if (first_err) {
+            throw first_err.err, first_err.desc, first_err.arg;
+        }
+        return results;
+    }
+
     functionTest() {
         # URLs, also with characters in the user information that have a meaning in a URL, and without a scheme
         map assertEq($1.value, get_display_url($1.key), $1.value), {
@@ -200,6 +343,13 @@ public class QdbgClientOptionsTest inherits QUnit::Test {
         assertEq({"A": "1=2", "B": ""}, parse_header_options(("A=1=2", "B=")));
         assertNothing(parse_header_options());
         assertThrows("GETOPT-ERROR", "header 2 ", \parse_header_options(), (("A=1", "B: 2"),));
+        # adapter log reader must fail when required logs are missing (no vacuous empty-string pass)
+        TmpDir log_tmp("qore-qdbg-opts-");
+        assertThrows("ADAPTER-LOG-ERROR", \readAdapterLogs(), ((),));
+        assertThrows("FILE-OPEN2-ERROR", \readAdapterLogs(), ((log_tmp.path,),));
+        string ok_dir = makeWorkDir(log_tmp.path, "has-log");
+        writeFile(ok_dir + "/.qoredebugadapter.log", "adapter-line\n");
+        assertEq("adapter-line\n", readAdapterLogs((ok_dir,), (log_tmp.path,)));
     }
 
     ideErrorTest() {
@@ -211,9 +361,17 @@ public class QdbgClientOptionsTest inherits QUnit::Test {
         string in_path = tmp.path + "/requests";
         writeFile(in_path, (map sprintf("Content-Length: %d\r\n\r\n%s", $1.size(), $1), requests).join(""));
         # the user information with and without a password
-        foreach string ui in ((User + ":" + Pass, Token)) {
-            hash<auto> res = runTool(tmp.path, (qore_exe, adapter, "-a", sprintf("ws://%s@127.0.0.1:1", ui)), NOTHING,
-                in_path);
+        list<string> uis = (User + ":" + Pass, Token);
+        list<code<auto()>> tasks = ();
+        foreach string ui in (uis) {
+            string dir = makeWorkDir(tmp.path, "ide-" + $#);
+            string url = sprintf("ws://%s@127.0.0.1:1", ui);
+            push tasks, auto sub () {
+                return runTool(dir, (qore_exe, adapter, "-a", url), NOTHING, in_path);
+            };
+        }
+        list<auto> results = runParallel(tasks);
+        foreach hash<auto> res in (results) {
             assertRegex("cannot connect to the debug server at ws://<masked>@127.0.0.1:1", res.out);
             assertShort(res.out, "error of a request");
         }
@@ -221,15 +379,26 @@ public class QdbgClientOptionsTest inherits QUnit::Test {
 
     adapterLogFileTest() {
         TmpDir tmp("qore-qdbg-opts-");
-        foreach string v in (("-v", "-vv", "-vvv")) {
+        list<string> flags = ("-v", "-vv", "-vvv");
+        list<string> logs = ();
+        list<code<auto()>> tasks = ();
+        foreach string v in (flags) {
             string log = sprintf("%s/adapter%s.log", tmp.path, v);
-            hash<auto> res = runClient(tmp.path, adapter, (v, "-l", log) + headerArgs(), NOTHING,
-                User + ":" + Pass + "@");
+            push logs, log;
+            string flag = v;
+            push tasks, auto sub () {
+                return runClient(tmp.path, adapter, (flag, "-l", log) + headerArgs(), NOTHING,
+                    User + ":" + Pass + "@");
+            };
+        }
+        list<auto> results = runParallel(tasks);
+        foreach string v in (flags) {
+            hash<auto> res = results[$#];
             assertTrue(res.client, v);
             assertEq(0, res.rc, res.out);
             # the header itself is sent
             assertEq("Bearer " + Token, res.headers.authorization);
-            string text = readFile(log);
+            string text = readFile(logs[$#]);
             assertShort(res.out, v + ": output");
             assertShort(text, v + ": log");
             # what the log tells: the options, the names of the headers and the address of the server
@@ -282,114 +451,213 @@ public class QdbgClientOptionsTest inherits QUnit::Test {
             {"args": ("-H", "Authorization: Bearer " + Token), "msg": "<name>=<value>"},
             {"args": ("-H", Token), "msg": "<name>=<value>"},
         );
+        list<code<auto()>> tasks = ();
+        list<hash<auto>> meta = ();
+        int seq = 0;
         foreach string tool in ((adapter, qdbg_remote)) {
             foreach hash<auto> c in (cases) {
                 string label = sprintf("%s %d", basename(tool), $# + 1);
-                hash<auto> res = runTool(tmp.path, clientArgs(tool, url, c.args));
-                assertNeq(0, res.rc, label);
+                string dir = makeWorkDir(tmp.path, "cmd-" + (seq++));
+                list<string> cmd_argv = clientArgs(tool, url, c.args);
                 string msg = tool == qdbg_remote && c.remote_msg ? c.remote_msg : c.msg;
-                assertTrue(res.out.find(msg) >= 0, label + ": message");
-                assertShort(res.out, label);
+                push meta, {"kind": "case", "label": label, "msg": msg};
+                push tasks, auto sub () { return runTool(dir, cmd_argv); };
             }
         }
         # negative: an option at the end without its argument
         foreach string tool in ((adapter, qdbg_remote)) {
-            hash<auto> res = runTool(tmp.path, (qore_exe, tool) + h + "-H");
-            assertNeq(0, res.rc);
-            assertRegex("option '-H' requires an argument", res.out);
-            assertShort(res.out, tool);
+            string dir = makeWorkDir(tmp.path, "cmd-" + (seq++));
+            list<string> cmd_argv = (qore_exe, tool) + h + "-H";
+            push meta, {"kind": "missing_arg", "tool": tool};
+            push tasks, auto sub () { return runTool(dir, cmd_argv); };
         }
         # negative: more than one URL
-        hash<auto> res = runTool(tmp.path, clientArgs(qdbg_remote, url, url));
-        assertNeq(0, res.rc);
-        assertRegex("Only one URL", res.out);
-        assertShort(res.out, "two URLs");
+        {
+            string dir = makeWorkDir(tmp.path, "cmd-" + (seq++));
+            list<string> cmd_argv = clientArgs(qdbg_remote, url, url);
+            push meta, {"kind": "two_urls"};
+            push tasks, auto sub () { return runTool(dir, cmd_argv); };
+        }
+        list<auto> results = runParallel(tasks);
+        foreach hash<auto> m in (meta) {
+            hash<auto> res = results[$#];
+            if (m.kind == "case") {
+                assertNeq(0, res.rc, m.label);
+                assertTrue(res.out.find(m.msg) >= 0, m.label + ": message");
+                assertShort(res.out, m.label);
+            } else if (m.kind == "missing_arg") {
+                assertNeq(0, res.rc);
+                assertRegex("option '-H' requires an argument", res.out);
+                assertShort(res.out, m.tool);
+            } else {
+                assertNeq(0, res.rc);
+                assertRegex("Only one URL", res.out);
+                assertShort(res.out, "two URLs");
+            }
+        }
     }
 
     badUrlTest() {
         TmpDir tmp("qore-qdbg-opts-");
         string ui = User + ":" + Pass;
+        list<string> urls = (
+            "ftp://" + ui + "@127.0.0.1:1",
+            "ftp://" + Token + "@127.0.0.1:1",
+            # characters in the user information that have a meaning in a URL
+            "ftp://" + ui + "/x@127.0.0.1:1",
+            "ftp://" + ui + "#x@127.0.0.1:1",
+            "ftp://" + ui + "?x@127.0.0.1:1",
+            "ftp://" + ui + "@x@127.0.0.1:1",
+            "ws://" + ui + "@127.0.0.1:port",
+            "ws://" + ui + "@",
+            "ws://" + ui + "@127.0.0.1:1/debug?token=" + Token,
+            # without a scheme
+            ui + "@127.0.0.1:1",
+        );
+        list<code<auto()>> tasks = ();
+        list<string> labels = ();
+        list<string> dirs = ();
+        int seq = 0;
         foreach string tool in ((adapter, qdbg_remote)) {
-            foreach string url in ((
-                "ftp://" + ui + "@127.0.0.1:1",
-                "ftp://" + Token + "@127.0.0.1:1",
-                # characters in the user information that have a meaning in a URL
-                "ftp://" + ui + "/x@127.0.0.1:1",
-                "ftp://" + ui + "#x@127.0.0.1:1",
-                "ftp://" + ui + "?x@127.0.0.1:1",
-                "ftp://" + ui + "@x@127.0.0.1:1",
-                "ws://" + ui + "@127.0.0.1:port",
-                "ws://" + ui + "@",
-                "ws://" + ui + "@127.0.0.1:1/debug?token=" + Token,
-                # without a scheme
-                ui + "@127.0.0.1:1",
-            )) {
+            foreach string url in (urls) {
                 string label = sprintf("%s URL %d", basename(tool), $# + 1);
-                hash<auto> res = runTool(tmp.path, clientArgs(tool, url, "-vvv"));
-                assertNeq(0, res.rc, label);
-                assertRegex("(ERROR|QORE-DEBUG)[^:]*: ", res.out, label);
-                assertShort(res.out, label);
+                string dir = makeWorkDir(tmp.path, "url-" + (seq++));
+                list<string> cmd_argv = clientArgs(tool, url, "-vvv");
+                push labels, label;
+                if (tool == adapter) {
+                    push dirs, dir;
+                }
+                push tasks, auto sub () { return runTool(dir, cmd_argv); };
             }
         }
-        assertShort(readFile(tmp.path + "/.qoredebugadapter.log"), "log");
+        list<auto> results = runParallel(tasks);
+        foreach string label in (labels) {
+            hash<auto> res = results[$#];
+            assertNeq(0, res.rc, label);
+            assertRegex("(ERROR|QORE-DEBUG)[^:]*: ", res.out, label);
+            assertShort(res.out, label);
+        }
+        assertShort(readAdapterLogs(dirs), "log");
     }
 
     failedConnectionTest() {
         TmpDir tmp("qore-qdbg-opts-");
+        list<code<auto()>> tasks = ();
+        list<string> labels = ();
+        list<string> required_dirs = ();
+        list<string> optional_dirs = ();
+        int seq = 0;
         foreach string tool in ((adapter, qdbg_remote)) {
             foreach softlist<string> v in ((NOTHING, "-v", "-vvv")) {
                 string label = sprintf("%s %y", basename(tool), v);
-                hash<auto> res = runTool(tmp.path, clientArgs(tool, sprintf("ws://%s:%s@127.0.0.1:1", User, Pass),
-                    v + headerArgs()));
-                assertNeq(0, res.rc, label);
-                assertRegex("CONNECT", res.out, label);
-                assertShort(res.out, label);
+                string dir = makeWorkDir(tmp.path, "conn-" + (seq++));
+                list<string> cmd_argv = clientArgs(tool, sprintf("ws://%s:%s@127.0.0.1:1", User, Pass),
+                    v + headerArgs());
+                push labels, label;
+                if (tool == adapter) {
+                    if (v) {
+                        push required_dirs, dir;
+                    } else {
+                        push optional_dirs, dir;
+                    }
+                }
+                push tasks, auto sub () { return runTool(dir, cmd_argv); };
             }
         }
-        assertShort(readFile(tmp.path + "/.qoredebugadapter.log"), "log");
+        list<auto> results = runParallel(tasks);
+        foreach string label in (labels) {
+            hash<auto> res = results[$#];
+            assertNeq(0, res.rc, label);
+            assertRegex("CONNECT", res.out, label);
+            assertShort(res.out, label);
+        }
+        assertShort(readAdapterLogs(required_dirs, optional_dirs), "log");
     }
 
     failedProxyTest() {
         TmpDir tmp("qore-qdbg-opts-");
+        list<string> proxies = (
+            sprintf("http://%s:%s@127.0.0.1:1", ProxyUser, ProxyPass),
+            sprintf("ftp://%s:%s@127.0.0.1:1", ProxyUser, ProxyPass),
+            sprintf("http://%s:%s@127.0.0.1:port", ProxyUser, ProxyPass),
+        );
+        list<code<auto()>> tasks = ();
+        list<string> labels = ();
+        list<string> dirs = ();
+        int seq = 0;
         foreach string tool in ((adapter, qdbg_remote)) {
-            foreach string proxy in ((
-                sprintf("http://%s:%s@127.0.0.1:1", ProxyUser, ProxyPass),
-                sprintf("ftp://%s:%s@127.0.0.1:1", ProxyUser, ProxyPass),
-                sprintf("http://%s:%s@127.0.0.1:port", ProxyUser, ProxyPass),
-            )) {
+            foreach string proxy in (proxies) {
                 string label = sprintf("%s proxy %d", basename(tool), $# + 1);
-                hash<auto> res = runTool(tmp.path, clientArgs(tool, "ws://127.0.0.1:1", ("-vvv", "-P", proxy)
-                    + headerArgs()));
-                assertNeq(0, res.rc, label);
-                assertRegex("ERROR", res.out, label);
-                assertShort(res.out, label);
+                string dir = makeWorkDir(tmp.path, "proxy-" + (seq++));
+                list<string> cmd_argv = clientArgs(tool, "ws://127.0.0.1:1", ("-vvv", "-P", proxy) + headerArgs());
+                push labels, label;
+                if (tool == adapter) {
+                    push dirs, dir;
+                }
+                push tasks, auto sub () { return runTool(dir, cmd_argv); };
             }
         }
-        assertShort(readFile(tmp.path + "/.qoredebugadapter.log"), "log");
+        list<auto> results = runParallel(tasks);
+        foreach string label in (labels) {
+            hash<auto> res = results[$#];
+            assertNeq(0, res.rc, label);
+            assertRegex("ERROR", res.out, label);
+            assertShort(res.out, label);
+        }
+        assertShort(readAdapterLogs(dirs), "log");
     }
 
     endedConnectionTest() {
         TmpDir tmp("qore-qdbg-opts-");
+        list<code<auto()>> tasks = ();
+        list<string> labels = ();
+        list<string> dirs = ();
+        int seq = 0;
         foreach string tool in ((adapter, qdbg_remote)) {
             foreach bool welcome in ((False, True)) {
                 string label = sprintf("%s %y", basename(tool), welcome);
-                hash<auto> res = runClient(tmp.path, tool, ("-vvv", "-w", "-1") + headerArgs(), NOTHING,
-                    User + ":" + Pass + "@", welcome, False);
-                assertTrue(res.client, label);
-                assertNeq(0, res.rc, label);
-                assertRegex("QORE-DEBUG: the debug server \"[^\"]*127\\.0\\.0\\.1:[0-9]+[^\"]*\" closed the "
-                    "connection", res.out, label);
-                assertShort(res.out, label);
+                string dir = makeWorkDir(tmp.path, "end-" + (seq++));
+                string t = tool;
+                bool w = welcome;
+                push labels, label;
+                if (tool == adapter) {
+                    push dirs, dir;
+                }
+                push tasks, auto sub () {
+                    return runClient(dir, t, ("-vvv", "-w", "-1") + headerArgs(), NOTHING,
+                        User + ":" + Pass + "@", w, False);
+                };
             }
         }
-        assertShort(readFile(tmp.path + "/.qoredebugadapter.log"), "log");
+        list<auto> results = runParallel(tasks);
+        foreach string label in (labels) {
+            hash<auto> res = results[$#];
+            assertTrue(res.client, label);
+            assertNeq(0, res.rc, label);
+            assertRegex("QORE-DEBUG: the debug server \"[^\"]*127\\.0\\.0\\.1:[0-9]+[^\"]*\" closed the "
+                "connection", res.out, label);
+            assertShort(res.out, label);
+        }
+        assertShort(readAdapterLogs(dirs), "log");
     }
 
     remoteVerboseTest() {
         TmpDir tmp("qore-qdbg-opts-");
+        list<code<auto()>> tasks = ();
+        list<string> labels = ();
+        int seq = 0;
         foreach softlist<string> args in ((NOTHING, "-v", "-vv", "-vvv", "-vvvv", "--json")) {
             string label = sprintf("%y", args);
-            hash<auto> res = runClient(tmp.path, qdbg_remote, args + headerArgs(), NOTHING, User + ":" + Pass + "@");
+            string dir = makeWorkDir(tmp.path, "remv-" + (seq++));
+            list<string> full_args = args + headerArgs();
+            push labels, label;
+            push tasks, auto sub () {
+                return runClient(dir, qdbg_remote, full_args, NOTHING, User + ":" + Pass + "@");
+            };
+        }
+        list<auto> results = runParallel(tasks);
+        foreach string label in (labels) {
+            hash<auto> res = results[$#];
             assertTrue(res.client, label);
             assertEq("Bearer " + Token, res.headers.authorization, label);
             # the address of the server is shown
@@ -400,42 +668,82 @@ public class QdbgClientOptionsTest inherits QUnit::Test {
 
     tokenFileTest() {
         TmpDir tmp("qore-qdbg-opts-");
-        string path = tmp.path + "/token";
         # the last one is as large as a token file can be
-        foreach string text in ((Token, Token + "\n", Token + "\r\n", "  " + Token + " \n\n",
-            Token + strmul(" ", 65536 - Token.size()))) {
+        list<string> texts = (Token, Token + "\n", Token + "\r\n", "  " + Token + " \n\n",
+            Token + strmul(" ", 65536 - Token.size()));
+        list<code<auto()>> tasks = ();
+        list<string> labels = ();
+        list<string> dirs = ();
+        int seq = 0;
+        foreach string text in (texts) {
+            string path = sprintf("%s/token-%d", tmp.path, $#);
             writeFile(path, text);
             foreach string tool in ((adapter, qdbg_remote)) {
                 foreach softlist<string> args in ((("-k", path), "--token-file=" + path)) {
                     string label = sprintf("%s %d bytes %d", basename(tool), text.size(), $#);
-                    hash<auto> res = runClient(tmp.path, tool, "-vvv" + args);
-                    assertTrue(res.client, label);
-                    assertEq("Bearer " + Token, res.headers.authorization, label);
-                    assertShort(res.out, label);
+                    string dir = makeWorkDir(tmp.path, "tokf-" + (seq++));
+                    string t = tool;
+                    list<string> full_args = "-vvv" + args;
+                    push labels, label;
+                    if (tool == adapter) {
+                        push dirs, dir;
+                    }
+                    push tasks, auto sub () { return runClient(dir, t, full_args); };
                 }
             }
         }
-        assertShort(readFile(tmp.path + "/.qoredebugadapter.log"), "log");
+        list<auto> results = runParallel(tasks);
+        foreach string label in (labels) {
+            hash<auto> res = results[$#];
+            assertTrue(res.client, label);
+            assertEq("Bearer " + Token, res.headers.authorization, label);
+            assertShort(res.out, label);
+        }
+        assertShort(readAdapterLogs(dirs), "log");
     }
 
     tokenEnvTest() {
         TmpDir tmp("qore-qdbg-opts-");
         string path = tmp.path + "/token";
         writeFile(path, Token + "\n");
+        list<code<auto()>> tasks = ();
+        list<hash<auto>> meta = ();
+        list<string> required_dirs = ();
+        list<string> optional_dirs = ();
+        int seq = 0;
         foreach string tool in ((adapter, qdbg_remote)) {
-            hash<auto> res = runClient(tmp.path, tool, "-vvv", {TokenVar: Token});
-            assertTrue(res.client, tool);
-            assertEq("Bearer " + Token, res.headers.authorization, tool);
-            assertShort(res.out, tool);
+            string t = tool;
+            string d1 = makeWorkDir(tmp.path, "toke-" + (seq++));
+            string d2 = makeWorkDir(tmp.path, "toke-" + (seq++));
+            string d3 = makeWorkDir(tmp.path, "toke-" + (seq++));
+            if (tool == adapter) {
+                push required_dirs, d1;
+                optional_dirs += (d2, d3);
+            }
+            push meta, {"kind": "env", "tool": t};
+            push tasks, auto sub () { return runClient(d1, t, "-vvv", {TokenVar: Token}); };
             # the file is used before the variable
-            res = runClient(tmp.path, tool, ("-k", path), {TokenVar: "other"});
-            assertEq("Bearer " + Token, res.headers.authorization, tool);
+            push meta, {"kind": "file_wins", "tool": t};
+            push tasks, auto sub () { return runClient(d2, t, ("-k", path), {TokenVar: "other"}); };
             # negative: no token, no header
-            res = runClient(tmp.path, tool);
-            assertTrue(res.client, tool);
-            assertNothing(res.headers.authorization, tool);
+            push meta, {"kind": "none", "tool": t};
+            push tasks, auto sub () { return runClient(d3, t); };
         }
-        assertShort(readFile(tmp.path + "/.qoredebugadapter.log"), "log");
+        list<auto> results = runParallel(tasks);
+        foreach hash<auto> m in (meta) {
+            hash<auto> res = results[$#];
+            if (m.kind == "env") {
+                assertTrue(res.client, m.tool);
+                assertEq("Bearer " + Token, res.headers.authorization, m.tool);
+                assertShort(res.out, m.tool);
+            } else if (m.kind == "file_wins") {
+                assertEq("Bearer " + Token, res.headers.authorization, m.tool);
+            } else {
+                assertTrue(res.client, m.tool);
+                assertNothing(res.headers.authorization, m.tool);
+            }
+        }
+        assertShort(readAdapterLogs(required_dirs, optional_dirs), "log");
     }
 
     badTokenTest() {
@@ -470,43 +778,85 @@ public class QdbgClientOptionsTest inherits QUnit::Test {
         if (geteuid()) {
             push cases, {"args": ("-k", unreadable), "msg": "cannot read the token file \"[^\"]*/unreadable\""};
         }
+        list<code<auto()>> tasks = ();
+        list<hash<auto>> meta = ();
+        int seq = 0;
         foreach string tool in ((adapter, qdbg_remote)) {
             foreach hash<auto> c in (cases) {
                 string label = sprintf("%s %d", basename(tool), $# + 1);
-                hash<auto> res = runClient(tmp.path, tool, c.args, c.env);
-                assertFalse(res.client, label + ": no connection");
-                assertNeq(0, res.rc, label);
-                assertRegex(c.msg, res.out, label);
-                assertShort(res.out, label);
+                string dir = makeWorkDir(tmp.path, "badt-" + (seq++));
+                string t = tool;
+                *softlist<string> c_args = c.args;
+                *hash<string, string> c_env = c.env;
+                push meta, {"kind": "case", "label": label, "msg": c.msg};
+                push tasks, auto sub () { return runClient(dir, t, c_args, c_env); };
             }
         }
         # negative: the token is for a debug server only
-        hash<auto> res = runTool(tmp.path, (qore_exe, adapter, "-k", empty));
-        assertNeq(0, res.rc);
-        assertRegex("-k.*needs.*-a", res.out);
+        {
+            string dir = makeWorkDir(tmp.path, "badt-" + (seq++));
+            push meta, {"kind": "no_attach"};
+            push tasks, auto sub () { return runTool(dir, (qore_exe, adapter, "-k", empty)); };
+        }
+        list<auto> results = runParallel(tasks);
+        foreach hash<auto> m in (meta) {
+            hash<auto> res = results[$#];
+            if (m.kind == "case") {
+                assertFalse(res.client, m.label + ": no connection");
+                assertNeq(0, res.rc, m.label);
+                assertRegex(m.msg, res.out, m.label);
+                assertShort(res.out, m.label);
+            } else {
+                assertNeq(0, res.rc);
+                assertRegex("-k.*needs.*-a", res.out);
+            }
+        }
     }
 
     tokenAndHeaderTest() {
         TmpDir tmp("qore-qdbg-opts-");
         string path = tmp.path + "/token";
         writeFile(path, Token + "\n");
+        list<code<auto()>> tasks = ();
+        list<hash<auto>> meta = ();
+        int seq = 0;
         foreach string tool in ((adapter, qdbg_remote)) {
+            string t = tool;
             foreach string name in (("Authorization", "authorization", "AUTHORIZATION")) {
+                string hdr = name;
                 # two tokens on the command line: which one is meant is not known
-                hash<auto> res = runClient(tmp.path, tool, ("-k", path, "-H", name + "=Bearer " + Pass));
-                assertFalse(res.client, name);
-                assertNeq(0, res.rc, name);
-                assertRegex("-k.*-H", res.out, name);
-                assertShort(res.out, name);
+                string d1 = makeWorkDir(tmp.path, "th-" + (seq++));
+                push meta, {"kind": "both", "name": hdr};
+                push tasks, auto sub () {
+                    return runClient(d1, t, ("-k", path, "-H", hdr + "=Bearer " + Pass));
+                };
                 # a header on the command line is used before the variable
-                res = runClient(tmp.path, tool, ("-H", name + "=Bearer " + Pass), {TokenVar: Token});
-                assertTrue(res.client, name);
-                assertEq("Bearer " + Pass, res.headers.authorization, name);
+                string d2 = makeWorkDir(tmp.path, "th-" + (seq++));
+                push meta, {"kind": "hdr_wins", "name": hdr};
+                push tasks, auto sub () {
+                    return runClient(d2, t, ("-H", hdr + "=Bearer " + Pass), {TokenVar: Token});
+                };
             }
             # another header
-            hash<auto> res = runClient(tmp.path, tool, ("-k", path, "-H", "X-Fake=1"));
-            assertEq("Bearer " + Token, res.headers.authorization);
-            assertEq("1", res.headers."x-fake");
+            string d3 = makeWorkDir(tmp.path, "th-" + (seq++));
+            push meta, {"kind": "other"};
+            push tasks, auto sub () { return runClient(d3, t, ("-k", path, "-H", "X-Fake=1")); };
+        }
+        list<auto> results = runParallel(tasks);
+        foreach hash<auto> m in (meta) {
+            hash<auto> res = results[$#];
+            if (m.kind == "both") {
+                assertFalse(res.client, m.name);
+                assertNeq(0, res.rc, m.name);
+                assertRegex("-k.*-H", res.out, m.name);
+                assertShort(res.out, m.name);
+            } else if (m.kind == "hdr_wins") {
+                assertTrue(res.client, m.name);
+                assertEq("Bearer " + Pass, res.headers.authorization, m.name);
+            } else {
+                assertEq("Bearer " + Token, res.headers.authorization);
+                assertEq("1", res.headers."x-fake");
+            }
         }
     }
 
@@ -617,18 +967,35 @@ public class QdbgClientOptionsTest inherits QUnit::Test {
         # the variables of all debugger tools, which can be set in the shell that runs qdbg
         hash<string, string> env = map {$1: Token}, DebugTokenVariables;
         assertEq(3, env.size());
+        list<code<auto()>> tasks = ();
+        list<string> names = ();
+        int seq = 0;
         foreach string name in (DebugTokenVariables) {
-            writeFile(tmp.path + "/target.q", getTokenProgram(name));
-            hash<auto> res = runTool(tmp.path, (qore_exe, qdbg, "-n", "-y", ".", "--no-color", "target.q"), env,
-                tmp.path + "/in");
+            string dir = makeWorkDir(tmp.path, "qdbg-" + (seq++));
+            writeFile(dir + "/target.q", getTokenProgram(name));
+            push names, name;
+            push tasks, auto sub () {
+                return runTool(dir, (qore_exe, qdbg, "-n", "-y", ".", "--no-color", "target.q"), env,
+                    tmp.path + "/in");
+            };
+        }
+        # negative: another variable is not removed
+        {
+            string dir = makeWorkDir(tmp.path, "qdbg-" + (seq++));
+            writeFile(dir + "/target.q", getTokenProgram("QDBG_OTHER"));
+            push tasks, auto sub () {
+                return runTool(dir, (qore_exe, qdbg, "-n", "-y", ".", "--no-color", "target.q"),
+                    env + {"QDBG_OTHER": "other"}, tmp.path + "/in");
+            };
+        }
+        list<auto> results = runParallel(tasks);
+        foreach string name in (names) {
+            hash<auto> res = results[$#];
             assertEq(0, res.rc, res.out);
             assertRegex("seen: null null \"?none\"?, created program: True", res.out, name);
             assertShort(res.out, name);
         }
-        # negative: another variable is not removed
-        writeFile(tmp.path + "/target.q", getTokenProgram("QDBG_OTHER"));
-        hash<auto> res = runTool(tmp.path, (qore_exe, qdbg, "-n", "-y", ".", "--no-color", "target.q"),
-            env + {"QDBG_OTHER": "other"}, tmp.path + "/in");
+        hash<auto> res = results[names.size()];
         assertRegex("seen: \"?other\"? \"?other\"? \"?other\"?, created program: True", res.out);
     }
 
@@ -657,8 +1024,14 @@ public class QdbgClientOptionsTest inherits QUnit::Test {
 
     usageTest() {
         TmpDir tmp("qore-qdbg-opts-");
+        list<code<auto()>> tasks = ();
         foreach string tool in ((adapter, qdbg_remote)) {
-            hash<auto> res = runTool(tmp.path, (qore_exe, tool, "-h"));
+            string t = tool;
+            string dir = makeWorkDir(tmp.path, "use-" + $#);
+            push tasks, auto sub () { return runTool(dir, (qore_exe, t, "-h")); };
+        }
+        list<auto> results = runParallel(tasks);
+        foreach hash<auto> res in (results) {
             assertRegex("-k, --token-file=<file>", res.out);
             assertRegex(TokenVar, res.out);
         }

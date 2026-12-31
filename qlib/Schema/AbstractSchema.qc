@@ -594,7 +594,7 @@ public namespace Schema {
         #! Returns the tables of the schema that it shares with other schemas, if any (qore#9426)
         /** An alignment creates a shared table that does not exist in the database, and never aligns one that exists:
             it checks it with checkSharedTableImpl() instead (see checkSharedTables()).  The default returns
-            @ref nothing: every table belongs to the schema alone.
+            @ref nothing "nothing": every table belongs to the schema alone.
 
             @return a hash of the names of the shared tables, or @ref nothing if the schema shares no table
 

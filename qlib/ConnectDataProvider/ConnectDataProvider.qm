@@ -28,14 +28,14 @@
 %requires(reexport) DataProvider >= 3.8
 %requires(reexport) ConnectionProvider >= 3.5
 %requires HttpClientIo >= 1.35
-%requires Connect >= 1.25
+%requires Connect >= 1.27
 %requires Mime >= 1.7
 
 module ConnectDataProvider {
     # the module registers process-wide functionality (data provider factories, types, apps or callbacks)
     # and starts the background thread of its datagram event provider
     domains = "PROCESS_CONTROL,THREAD_CONTROL";
-    version = "1.7";
+    version = "1.8";
     desc = "Data provider module for Connect RPC protocol, providing DataProvider and "
         "ConnectionProvider integration for Connect services including datagram support";
     author = "Qore Technologies, s.r.o.";
@@ -182,8 +182,8 @@ auto events = provider.getChildProvider("Numbers").getChildProvider("Generate")
 events.setObserverRequest({"count": 5});
 
 # Register an observer
-events.registerObserver(new class {
-    update(string event_id, auto data) {
+class StreamObserver inherits DataProvider::Observer {
+    update(string event_id, hash<auto> data) {
         if (event_id == "connect-stream-message") {
             printf("Message: %y\n", data);
         } else if (event_id == "connect-stream-complete") {
@@ -192,7 +192,8 @@ events.registerObserver(new class {
             printf("Error: %s: %s\n", data.err, data.desc);
         }
     }
-}());
+}
+events.registerObserver(new StreamObserver());
 
 # Start the stream
 events.observersReady();
@@ -204,8 +205,9 @@ events.waitForInactive(30s);
     @subsection connectdataproviderconnection Using Connections
 
     @code{.py}
-# Register a connection
-auto conn = ConnectionSchemeCache::getConnection("connect://localhost:8080");
+%requires ConnectionProvider
+# Use a registered Connect connection
+auto conn = get_connection("myconn");
 auto provider = conn.getDataProvider();
 auto result = provider.getChildProvider("Greeter/SayHello").doRequest({"name": "World"});
     @endcode
@@ -237,6 +239,10 @@ ConnectConnection conn("orders", "order service", "connects://orders.example.com
       observable event data provider for datagram RPC methods
 
     @section connectdataproviderrelnotes Release Notes
+
+    @subsection connectdataprovider_v1_8 ConnectDataProvider Module Version 1.8
+    - a message to a datagram channel raises \c QUIC-DATAGRAM-BUFFER-FULL if too many datagrams wait to be sent on the
+      connection, and \c QUIC-STREAM-CLOSED if the connection is closed; the message is not sent
 
     @subsection connectdataprovider_v1_7 ConnectDataProvider Module Version 1.7
     - the data providers of a method cannot be copied: a copy raises a

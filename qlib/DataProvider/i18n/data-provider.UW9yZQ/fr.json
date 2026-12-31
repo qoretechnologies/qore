@@ -1179,6 +1179,42 @@
           "source": "Use asc (default) or desc",
           "message": "Utilisez asc (par défaut) ou desc"
         },
+        "app.UW9yZQ.expression.c29ydF9ieQ.display_name": {
+          "source": "sort_by",
+          "message": "Trier par clés"
+        },
+        "app.UW9yZQ.expression.c29ydF9ieQ.short_desc": {
+          "source": "Stably sorts records by one or more literal keys",
+          "message": "Trie de manière stable des enregistrements selon une ou plusieurs clés littérales"
+        },
+        "app.UW9yZQ.expression.c29ydF9ieQ.desc": {
+          "source": "Stably sorts a list of hash records by one or more literal keys (at most 32), each given as a field path string (ascending) or a hash with 'field' and optional 'direction' ('asc' or 'desc'). Missing and NULL values sort last in either direction. Values under each key must be all numeric, all dates, or all strings; mixed int, float, and number values are compared by exact numeric value, and NaN values sort equal to each other after all other numbers (before NULL in ascending order, first in descending order).",
+          "message": "Trie de manière stable une liste d'enregistrements hash selon une ou plusieurs clés littérales (au plus 32), chacune fournie comme chaîne de chemin de champ (croissant) ou comme hash avec 'field' et 'direction' facultatif ('asc' ou 'desc'). Les valeurs manquantes et NULL sont placées en dernier dans les deux sens. Les valeurs de chaque clé doivent être toutes numériques, toutes des dates ou toutes des chaînes ; les valeurs mixtes int, float et number sont comparées selon leur valeur numérique exacte, et les valeurs NaN sont considérées comme égales entre elles après tous les autres nombres (avant NULL en ordre croissant, en premier en ordre décroissant)."
+        },
+        "app.UW9yZQ.expression.c29ydF9ieQ.arg.0.display_name": {
+          "source": "Records",
+          "message": "Enregistrements"
+        },
+        "app.UW9yZQ.expression.c29ydF9ieQ.arg.0.short_desc": {
+          "source": "List of records to sort",
+          "message": "Liste des enregistrements à trier"
+        },
+        "app.UW9yZQ.expression.c29ydF9ieQ.arg.0.desc": {
+          "source": "A list of hash records to sort stably",
+          "message": "Une liste d'enregistrements de hachage à trier de manière stable"
+        },
+        "app.UW9yZQ.expression.c29ydF9ieQ.arg.1.display_name": {
+          "source": "Keys",
+          "message": "Clés"
+        },
+        "app.UW9yZQ.expression.c29ydF9ieQ.arg.1.short_desc": {
+          "source": "Sort key specifications",
+          "message": "Spécifications des clés de tri"
+        },
+        "app.UW9yZQ.expression.c29ydF9ieQ.arg.1.desc": {
+          "source": "A non-empty list of up to 32 literal sort keys, each a field path string (ascending) or a hash with 'field' and optional 'direction' ('asc' or 'desc')",
+          "message": "Une liste non vide d'au plus 32 clés de tri littérales, chacune étant une chaîne de chemin de champ (croissant) ou un hachage avec 'field' et 'direction' facultatif ('asc' ou 'desc')"
+        },
         "app.UW9yZQ.expression.Z3JvdXBfYnk.display_name": {
           "source": "group_by",
           "message": "Grouper par clé"
@@ -4040,8 +4076,20 @@
           "message": "Renvoie la date/heure courante avec une précision de microseconde"
         },
         "app.UW9yZQ.expression.bm93.desc": {
-          "source": "Returns the current date/time with microsecond precision",
-          "message": "Renvoie la date/heure courante avec une précision de microseconde"
+          "source": "Returns the current time, which can be the transaction start on a database",
+          "message": "Renvoie l’heure actuelle, qui peut être celle du début de la transaction en base de données."
+        },
+        "app.UW9yZQ.expression.c3RhdGVtZW50X3RpbWU.display_name": {
+          "source": "statement_time",
+          "message": "Heure de l’instruction"
+        },
+        "app.UW9yZQ.expression.c3RhdGVtZW50X3RpbWU.short_desc": {
+          "source": "Returns the statement time",
+          "message": "Renvoie l’heure de l’instruction."
+        },
+        "app.UW9yZQ.expression.c3RhdGVtZW50X3RpbWU.desc": {
+          "source": "Reads the clock no earlier than statement start, or on each evaluation in memory",
+          "message": "Lit l’heure au plus tôt au début de l’instruction ou à chaque évaluation en mémoire."
         },
         "app.UW9yZQ.expression.eWVhcnM.display_name": {
           "source": "years",

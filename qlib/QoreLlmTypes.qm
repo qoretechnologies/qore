@@ -32,7 +32,7 @@
 %requires json
 
 module QoreLlmTypes {
-    version = "1.6.2";
+    version = "1.7";
     desc = "user module providing the provider-neutral hashdecls and abstract "
         "provider classes shared by QoreLlmUtils and LLM provider modules";
     author = "Qore Technologies, s.r.o.";
@@ -136,6 +136,18 @@ module QoreLlmTypes {
     thread of the executor (@ref QoreLlmUtils::AbstractLlmProvider::supportsAsyncChat() "supportsAsyncChat()").
 
     @section qorellmtypesrelnotes Release Notes
+
+    @subsection qorellmtypes_1_7 QoreLlmTypes 1.7
+    - added @ref QoreLlmUtils::LlmAttemptRecord "LlmAttemptRecord", enums
+      @ref QoreLlmUtils::LlmAttemptCause "LlmAttemptCause",
+      @ref QoreLlmUtils::LlmAttemptSendState "LlmAttemptSendState",
+      @ref QoreLlmUtils::LlmAttemptOutcome "LlmAttemptOutcome",
+      @ref QoreLlmUtils::LlmAttemptKnownErrorCodes "LlmAttemptKnownErrorCodes",
+      @ref QoreLlmUtils::LlmTelemetryObserver::attempt_callback "LlmTelemetryObserver::attempt_callback",
+      @ref QoreLlmUtils::LlmTelemetryObserver::error_log_callback "LlmTelemetryObserver::error_log_callback",
+      and failover correlation fields on @ref QoreLlmUtils::LlmRequestOptions "LlmRequestOptions"
+      for per-physical-attempt reporting
+      (<a href="https://github.com/qoretechnologies/qore/issues/9838">issue 9838</a>)
 
     @subsection qorellmtypes_1_6_2 QoreLlmTypes 1.6.2
     - more of the internal cleanup that takes a lock completes in a thread that is canceled
@@ -625,6 +637,36 @@ public hashdecl LlmRequestOptions {
         baking those concepts into QoreLlmUtils.
     */
     *hash<auto> telemetry_context;
+    #! Optional attempt correlation ID shared across multi-backend failover calls (qore#9838)
+    /** @since QoreLlmTypes 1.7
+    */
+    *string attempt_correlation_id;
+    #! Optional initial attempt cause override (e.g. @ref LlmAttemptCause::Fallback for a backup backend)
+    /** @since QoreLlmTypes 1.7
+    */
+    *enum<LlmAttemptCause> attempt_cause;
+    #! Optional sanitized reason token for @ref attempt_cause (never peer error text)
+    /** @since QoreLlmTypes 1.7
+    */
+    *string attempt_cause_reason;
+    #! Optional per-call transport attempt sink set by @ref QoreLlmUtils::LlmBackend "LlmBackend" (qore#9838)
+    /** Receives plain transport attempt hashes (such as @ref HttpClientIo::HttpClientAttemptInfo) from
+        HTTP-based providers for this single request only.  May be invoked on an async I/O thread for
+        asynchronous calls and must not block.
+
+        @since QoreLlmTypes 1.7
+    */
+    *code<nothing(hash<auto>)> transport_attempt_callback;
+    #! Attempt reporting of the facade call that this request belongs to, set by @ref QoreLlmUtils::LlmBackend "LlmBackend"
+    /** @ref QoreLlmUtils::LlmBackend::chatCompletions() "LlmBackend::chatCompletions()" and
+        @ref QoreLlmUtils::LlmBackend::chatCompletionsStream() "LlmBackend::chatCompletionsStream()" set it in the options
+        that they give to \c chat() and \c chatStream(), so that all requests of one call are reported together; an
+        overriding method passes it on with the other options.  Another backend ignores it and reports its requests as
+        a call of its own, and it is not given to the provider.  Callers do not set it.
+
+        @since QoreLlmTypes 1.7
+    */
+    *hash<auto> attempt_state;
     #! Optional cancellation token for this call
     /** When the token is cancelled, a request not yet sent is not sent, a retry backoff wait ends, and a
         streaming request in flight has its connection closed at once so the provider stops generating the
@@ -827,6 +869,139 @@ public hashdecl LlmTokenUsage {
     int reranker_tokens = 0;
 }
 
+#! Cause of a physical LLM request attempt (qore#9838)
+public enum LlmAttemptCause : string {
+    #! Unobserved or unknown cause (default)
+    Unknown = "unknown",
+    #! First physical attempt of a logical call
+    First = "first",
+    #! Retry after a failed attempt
+    Retry = "retry",
+    #! HTTP redirect follow
+    Redirect = "redirect",
+    #! Replay after authentication / token refresh
+    AuthReplay = "auth_replay",
+    #! Fallback or structural repair request
+    Fallback = "fallback",
+}
+
+#! Send progress of a physical LLM request attempt (qore#9838)
+public enum LlmAttemptSendState : string {
+    #! Send state not observed or ambiguous (default; never reported as NothingSent)
+    Unknown = "unknown",
+    #! Transport proved no request bytes were written (e.g. pre-connect failure or request_sent === False)
+    NothingSent = "nothing_sent",
+    #! Request was partially written before failure
+    PartlySent = "partly_sent",
+    #! Transport confirmed the complete request was sent (e.g. HTTP response received)
+    CompletelySent = "completely_sent",
+}
+
+#! Terminal outcome of a physical LLM request attempt (qore#9838)
+public enum LlmAttemptOutcome : string {
+    #! Outcome not observed or unknown (default)
+    Unknown = "unknown",
+    #! Attempt completed successfully
+    Succeeded = "succeeded",
+    #! Server returned an HTTP error status
+    HttpError = "http_error",
+    #! Transport, network, or serialization error before a valid response
+    TransportError = "transport_error",
+    #! Attempt was cancelled
+    Cancelled = "cancelled",
+    #! The caller's own stream callback threw an exception while consuming an otherwise healthy response
+    CallerError = "caller_error",
+}
+
+#! Fixed allow-list of sanitized error codes reported in @ref LlmAttemptRecord::error_code (qore#9838)
+/** Any error code not present in this map leaves @ref LlmAttemptRecord::error_code as @ref nothing and sets
+    @ref LlmAttemptRecord::error_code_unlisted to @ref True so peer or application-specific exception names
+    never leak through attempt records while remaining distinguishable from "no error".
+*/
+public const LlmAttemptKnownErrorCodes = {
+    "LLM-ERROR": True,
+    "LLM-CANCELLED": True,
+    "LLM-TIMEOUT": True,
+    "LLM-CONFIG-ERROR": True,
+    "HTTP-CLIENT-RECEIVE-ERROR": True,
+    "HTTP-CLIENT-CONNECT-ERROR": True,
+    "HTTP-CLIENT-TIMEOUT": True,
+    "HTTP-CLIENT-MAXIMUM-REDIRECTS-EXCEEDED": True,
+    "HTTP-CLIENT-REDIRECT-ERROR": True,
+    "HTTP-CLIENT-REDUNDANT-REDIRECT": True,
+    "HTTP-CLIENT-ABORTED": True,
+    "HTTPCLIENT-TIMEOUT": True,
+    "HTTPCLIENT-CONNECT-ERROR": True,
+    "HTTPCLIENT-STATE-ERROR": True,
+    "HTTP1-CONNECTION-CLOSED": True,
+    "HTTP1-UNEXPECTED-DATA": True,
+    "HTTP1-PROTOCOL-ERROR": True,
+    "HTTP1-OPTION-ERROR": True,
+    "HTTP1-STATE-ERROR": True,
+    "HTTP1-STREAM-RECV-ERROR": True,
+    "HTTP2-ERROR": True,
+    "HTTP2-STREAM-ERROR": True,
+    "HTTP2-GOAWAY": True,
+    "HTTP3-ERROR": True,
+    "HTTP3-CONNECTION-CLOSED": True,
+    "HTTP3-READ-ERROR": True,
+    "SOCKET-CONNECT-ERROR": True,
+    "SOCKET-SEND-ERROR": True,
+    "SOCKET-RECV-ERROR": True,
+    "SOCKET-CLOSED": True,
+    "SOCKET-TIMEOUT": True,
+    "SOCKET-SSL-ERROR": True,
+    "QOREADDRINFO-GETINFO-ERROR": True,
+    "REST-RESPONSE-ERROR": True,
+    "OAUTH2-AUTH-ERROR": True,
+    "OAUTH2-ERROR": True,
+    "OAUTH2-SEALED-ERROR": True,
+    "OAUTH2-SIGNER-SETTINGS-ERROR": True,
+    "OAUTH2-TOKEN-URL-NOT-ENCRYPTED": True,
+    "DESERIALIZATION-ERROR": True,
+    "THREAD-CANCELLED": True,
+    "PROGRAM-INTERRUPTED": True,
+    "NETWORK-ACCESS-DENIED": True,
+};
+
+#! Record of a single physical attempt of a logical LLM call (qore#9838)
+/** Intentionally excludes paths, query strings, headers, request/response bodies, credentials, tokens,
+    and peer error text.  Only \c host and \c port are included from the endpoint URL.  Any unobserved
+    field remains @ref nothing.  \c error_code is restricted to @ref LlmAttemptKnownErrorCodes; when an
+    error occurred whose code is outside that list, \c error_code stays @ref nothing and
+    \c error_code_unlisted is @ref True.
+*/
+public hashdecl LlmAttemptRecord {
+    #! Correlation ID shared by all physical attempts of one logical LLM call
+    string correlation_id;
+    #! Unique ID of this physical attempt (e.g. \c "<correlation_id>:<ordinal>")
+    string attempt_id;
+    #! 1-based ordinal number of this physical attempt within the logical call
+    int ordinal = 1;
+    #! Cause of this attempt (defaults to @ref LlmAttemptCause::Unknown)
+    enum<LlmAttemptCause> cause = LlmAttemptCause::Unknown;
+    #! Sanitized reason token for the cause (e.g. \c "http_429", \c "required_tool_no_output"), never peer error text
+    *string cause_reason;
+    #! Send progress of this attempt (defaults to @ref LlmAttemptSendState::Unknown)
+    enum<LlmAttemptSendState> send_state = LlmAttemptSendState::Unknown;
+    #! Terminal outcome of this attempt (defaults to @ref LlmAttemptOutcome::Unknown)
+    enum<LlmAttemptOutcome> outcome = LlmAttemptOutcome::Unknown;
+    #! Target host name (no userinfo, path, query, or fragment)
+    *string host;
+    #! Target TCP/UDP port number
+    *int port;
+    #! HTTP status code when actually observed from an HTTP response; @ref nothing otherwise
+    *int http_status;
+    #! Sanitized error code from @ref LlmAttemptKnownErrorCodes, or @ref nothing if no error or unlisted
+    *string error_code;
+    #! @ref True when an error occurred whose code is not in @ref LlmAttemptKnownErrorCodes
+    bool error_code_unlisted = False;
+    #! Normalized provider usage counters when returned for this attempt
+    *hash<LlmTokenUsage> usage;
+    #! Duration of the attempt itself in milliseconds (excludes any retry backoff wait)
+    *int duration_ms;
+}
+
 #! LLM lifecycle telemetry event
 /** This event intentionally excludes raw prompt and response text.  Callers
     that need content capture should add it explicitly in their own policy
@@ -883,7 +1058,10 @@ public hashdecl LlmTelemetryEvent {
     exceptions so an observability sink cannot affect model-call behavior.
 */
 public hashdecl LlmTelemetryObserver {
-    #! Receives every event
+    #! Receives every lifecycle event (\c "start", \c "stream_delta", \c "end", \c "error", \c "retry")
+    /** Physical attempt records are delivered exclusively to @ref attempt_callback so existing
+        \c event_callback consumers remain unchanged.
+    */
     *code<nothing(hash<LlmTelemetryEvent>)> event_callback;
     #! Receives "start" events
     *code<nothing(hash<LlmTelemetryEvent>)> start_callback;
@@ -898,6 +1076,17 @@ public hashdecl LlmTelemetryObserver {
         sends none.
     */
     *code<nothing(hash<LlmTelemetryEvent>)> retry_callback;
+    #! Receives one @ref LlmAttemptRecord per physical attempt of a logical call (qore#9838)
+    /** Invoked outside locks and never on the async I/O thread; exceptions are caught and logged
+        (via @ref error_log_callback if provided) so the observer cannot alter the call's outcome.
+        Borrowers of an owned/lent client may supply this callback on their own call without an
+        ownership check.
+    */
+    *code<nothing(hash<LlmAttemptRecord>)> attempt_callback;
+    #! Optional callback receiving sanitized error messages when an observer callback throws (qore#9838)
+    /** @since QoreLlmTypes 1.7
+    */
+    *code<nothing(string)> error_log_callback;
 }
 
 #! A streaming event from a chat completion
@@ -1454,7 +1643,7 @@ public class AbstractLlmProvider {
     }
 
     #! Returns @ref True if the provider gives @ref LlmBackendConfig::tls_options to the clients that it creates
-    /** The default implementation returns @ref False: a provider that creates no client of its own (ex: a provider
+    /** The default implementation returns @ref False "False": a provider that creates no client of its own (ex: a provider
         that calls a callback) cannot apply the options, and creating it with them raises \c LLM-CONFIG-ERROR.  A
         provider that creates its REST clients itself overrides this method to return @ref True and gives the
         options of @ref getClientTlsOptions() to every client it creates for its service.
@@ -1965,9 +2154,11 @@ deliverStreamEvent(callback, <ChatStreamEvent>{"done": True}, opts);
         @throw LLM-CANCELLED @ref LlmRequestOptions::cancellation was cancelled before the step ended
     */
     auto callCancellable(code call, *hash<LlmRequestOptions> opts) {
-        # a cancelled call does not start the step
-        if (opts.cancellation) {
-            opts.cancellation.check();
+        # a cancelled call does not start the step: mark request_sent = False since nothing was written
+        if (opts.cancellation && opts.cancellation.isCancelled()) {
+            *string reason = opts.cancellation.getReason();
+            throw "LLM-CANCELLED", sprintf("the LLM request was cancelled%s", reason.val() ? ": " + reason : ""),
+                {"reason": reason, "request_sent": False};
         }
         auto rv;
         try {
@@ -2073,10 +2264,13 @@ deliverStreamEvent(callback, <ChatStreamEvent>{"done": True}, opts);
                     rethrow;
                 }
                 if (opts.cancellation) {
-                    # a cancellation ends the wait at once
+                    # a cancellation ends the wait at once; nothing was sent for the next attempt
                     if (opts.cancellation.waitCancelled(delay)) {
                         retry_info = state.record;
-                        opts.cancellation.check();
+                        *string reason = opts.cancellation.getReason();
+                        throw "LLM-CANCELLED",
+                            sprintf("the LLM request was cancelled%s", reason.val() ? ": " + reason : ""),
+                            {"reason": reason, "request_sent": False};
                     }
                 } else {
                     usleep(delay * 1000);
@@ -2252,8 +2446,21 @@ deliverStreamEvent(callback, <ChatStreamEvent>{"done": True}, opts);
         }
         ++state.attempt;
         state.record.waits_ms += delay;
-        notifyRetry(state, failure, delay, opts);
+        notifyRetry(state, failure, delay, opts, ex);
         return delay;
+    }
+
+    private:internal {
+        static Mutex retry_ex_lock();
+        static hash<string, hash<ExceptionInfo>> retry_ex_by_tid = {};
+    }
+
+    #! Returns the active retry exception on the current thread during a synchronous retry callback, or @ref nothing
+    /** @since QoreLlmTypes 1.7
+    */
+    static *hash<ExceptionInfo> getCurrentRetryException() {
+        AutoLock al(retry_ex_lock);
+        return retry_ex_by_tid{string(gettid())};
     }
 
     #! Reports a retry that @ref nextRetryDelay() decided on to the telemetry observer of the call
@@ -2265,8 +2472,10 @@ deliverStreamEvent(callback, <ChatStreamEvent>{"done": True}, opts);
         @param failure the evidence of the failed request from @ref getRetryFailureEvidence()
         @param delay the wait in milliseconds before the next request
         @param opts the per-call request overrides
+        @param ex optional exception that triggered the retry
     */
-    private:internal notifyRetry(hash<auto> state, hash<auto> failure, int delay, *hash<LlmRequestOptions> opts) {
+    private:internal notifyRetry(hash<auto> state, hash<auto> failure, int delay, *hash<LlmRequestOptions> opts,
+            *hash<ExceptionInfo> ex) {
         *hash<LlmTelemetryObserver> observer = opts.telemetry_observer ?? config_h.telemetry_observer;
         if (!observer || (!observer.event_callback && !observer.retry_callback)) {
             return;
@@ -2288,6 +2497,21 @@ deliverStreamEvent(callback, <ChatStreamEvent>{"done": True}, opts);
         *hash<auto> telemetry_context = getTelemetryContext(opts);
         if (telemetry_context) {
             event.telemetry_context = telemetry_context;
+        }
+        string tid_key = string(gettid());
+        *hash<ExceptionInfo> prev_ex;
+        if (ex) {
+            AutoLock al(retry_ex_lock);
+            prev_ex = retry_ex_by_tid{tid_key};
+            retry_ex_by_tid{tid_key} = ex;
+        }
+        on_exit if (ex) {
+            AutoLock al(retry_ex_lock);
+            if (prev_ex) {
+                retry_ex_by_tid{tid_key} = prev_ex;
+            } else {
+                remove retry_ex_by_tid{tid_key};
+            }
         }
         foreach *code<nothing(hash<LlmTelemetryEvent>)> cb in ((observer.event_callback, observer.retry_callback)) {
             if (!cb) {
@@ -2954,6 +3178,7 @@ public hashdecl LlmAsyncSubmission {
 
     @par Example
     @code{.py}
+%requires QoreLlmUtils
 LlmThreadPoolExecutor executor(4);
 LlmCancellation stop();
 LlmAsyncOperation op = backend.chatCompletionsAsync(body, <LlmAsyncCallOptions>{

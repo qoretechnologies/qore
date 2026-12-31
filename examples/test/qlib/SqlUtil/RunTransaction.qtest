@@ -1,0 +1,257 @@
+#!/usr/bin/env qore
+# Copyright 2026 Qore Technologies, s.r.o.
+%prepend-module-path "${SCRIPT_DIR}/../../../../qlib"
+%requires SqlUtil
+%requires QUnit
+%exec-class RunTransactionTest
+
+class ScriptedDatasource inherits Qore::SQL::AbstractDatasource {
+    *string getPassword() {}
+    *string getOSEncoding() {}
+    *string getDBName() { return "pdtest"; }
+    *string getUserName() { return "pduser"; }
+    *string getHostName() {}
+    *int getPort() {}
+    *string getDBEncoding() {}
+    string getDriverName() { return driver; }
+    auto getServerVersion() {}
+    auto getClientVersion() {}
+    string getConfigString() { return ""; }
+    hash<auto> getConfigHash() { return {}; }
+    public {
+        string driver = "pgsql";
+        bool active = False;
+        int begins = 0;
+        int commits = 0;
+        int rollbacks = 0;
+        *string commit_error;
+        bool fail_begin = False;
+        bool fail_cleanup = False;
+    }
+
+    bool inTransaction() { return active; }
+    bool currentThreadInTransaction() { return active; }
+    nothing beginTransaction() {
+        ++begins;
+        if (fail_begin && begins == 1) {
+            throw "DATASOURCEPOOL-TIMEOUT", "pool busy";
+        }
+        active = True;
+    }
+    nothing commit() {
+        active = False;
+        if (++commits == 1 && commit_error) {
+            throw "DBI:PGSQL:ERROR", "commit failed", {"alterr": commit_error};
+        }
+    }
+    nothing rollback() {
+        ++rollbacks;
+        active = False;
+        if (fail_cleanup) {
+            throw "ROLLBACK-ERROR", "cannot release";
+        }
+    }
+
+    auto exec(string sql, ...) { return 0; }
+    auto vexec(string sql, *softlist<auto> vargs) { return 0; }
+    auto execRaw(string sql) { return 0; }
+    auto select(string sql, ...) {}
+    auto vselect(string sql, *softlist<auto> vargs) {}
+    auto selectRow(string sql, ...) {}
+    auto vselectRow(string sql, *softlist<auto> vargs) {}
+    auto selectRows(string sql, ...) {}
+    auto vselectRows(string sql, *softlist<auto> vargs) {}
+    auto selectTyped(string sql, ...) {}
+    auto vselectTyped(string sql, *softlist<auto> vargs) {}
+    auto selectRowsTyped(string sql, ...) {}
+    auto vselectRowsTyped(string sql, *softlist<auto> vargs) {}
+}
+
+class RunTransactionTest inherits QUnit::Test {
+    constructor() : Test("RunTransaction", "1.0", \ARGV) {
+        addTestCase("transaction ownership", \ownership());
+        addTestCase("commit outcomes and cleanup", \commitTest());
+        addTestCase("driver policy and limits", \drivers());
+        addTestCase("outage deadlines and alerts", \timing());
+        addTestCase("cancellation and diagnostics", \diagnostics());
+        set_return_value(main());
+    }
+
+    private ownership() {
+        ScriptedDatasource ds();
+        auto result = run_transaction(ds, int sub (AbstractDatasource tx) {
+            assertTrue(tx.currentThreadInTransaction());
+            return 42;
+        });
+        assertEq(42, result.value);
+        assertEq("success", result.status);
+        assertEq(1, ds.commits);
+        assertEq(0, ds.rollbacks);
+        ds.beginTransaction();
+        assertThrows("SQLUTIL-TRANSACTION-STATE", sub () { run_transaction(ds, sub (AbstractDatasource tx) {}); });
+        assertTrue(ds.active);
+        ds.rollback();
+        assertThrows("SQLUTIL-TRANSACTION-STATE", sub () {
+            run_transaction(ds, sub (AbstractDatasource tx) { tx.commit(); });
+        });
+        assertEq(3, ds.begins);
+        assertThrows("SQLUTIL-TRANSACTION-OPTIONS", sub () {
+            run_transaction(ds, sub (AbstractDatasource tx) {}, <TransactionRunOptions>{"max_retries": NOTHING, "delay_ms": 0});
+        });
+    }
+
+    private commitTest() {
+        ScriptedDatasource ds();
+        ds.commit_error = "08006";
+        *hash<TransactionOutcome> outcome;
+        assertThrows("DBI:PGSQL:ERROR", sub () {
+            run_transaction(ds, sub (AbstractDatasource tx) {}, <TransactionRunOptions>{}, \outcome);
+        });
+        assertEq("unknown", outcome.status);
+        assertEq(1, ds.begins);
+        ds = new ScriptedDatasource();
+        assertThrows("DBI:PGSQL:CONNECTION-ERROR", sub () {
+            run_transaction(ds, sub (AbstractDatasource tx) {
+                throw "DBI:PGSQL:CONNECTION-ERROR", "lost", {"commit_outcome_unknown": True};
+            }, <TransactionRunOptions>{}, \outcome);
+        });
+        assertEq("unknown", outcome.status);
+        assertEq(1, ds.begins);
+        ds = new ScriptedDatasource();
+        ds.commit_error = "40001";
+        assertEq("recovered", run_transaction(ds, sub (AbstractDatasource tx) {}).status);
+        assertEq(2, ds.begins);
+        ds = new ScriptedDatasource();
+        ds.fail_cleanup = True;
+        try {
+            run_transaction(ds, sub (AbstractDatasource tx) { throw "DBI:PGSQL:CONNECTION-ERROR", "lost"; });
+            fail("cleanup failure must stop retries");
+        } catch (hash<ExceptionInfo> ex) {
+            assertEq("DBI:PGSQL:CONNECTION-ERROR", ex.err);
+            assertEq("ROLLBACK-ERROR", ex.next.err);
+            assertEq(1, ds.begins);
+            assertEq(1, ds.rollbacks);
+        }
+    }
+
+    private drivers() {
+        foreach auto row in (("pgsql", "DBI:PGSQL:ERROR", "busy", {"alterr": "57P03"}),
+                ("mysql", "DBI:MYSQL:ERROR", "lost", {"alterr_code": 2013}),
+                ("oracle", "DBI:ORACLE:ERROR", "ORA-03113", {}),
+                ("sqlite3", "DATASOURCEPOOL-PROCESS-ERROR", "failover", {})) {
+            ScriptedDatasource ds();
+            ds.driver = row[0];
+            auto result = run_transaction(ds, int sub (AbstractDatasource tx) {
+                if (ds.begins == 1) {
+                    throw row[1], row[2], row[3];
+                }
+                return ds.begins;
+            });
+            assertEq(2, result.value);
+            assertEq(1, ds.rollbacks);
+            assertEq(1, result.restarts);
+        }
+        ScriptedDatasource ds();
+        foreach string other in ("freetds", "odbc", "sqlite3", "firebird") {
+            ScriptedDatasource unsupported();
+            unsupported.driver = other;
+            assertThrows("DBI:PGSQL:CONNECTION-ERROR", sub () {
+                run_transaction(unsupported, sub (AbstractDatasource tx) {
+                    throw "DBI:PGSQL:CONNECTION-ERROR", "wrong driver";
+                });
+            });
+            assertEq(1, unsupported.begins);
+        }
+        ds.fail_begin = True;
+        assertEq(1, run_transaction(ds, sub (AbstractDatasource tx) {}).restarts);
+        assertEq(0, ds.rollbacks);
+        assertThrows("DBI:PGSQL:ERROR", sub () {
+            run_transaction(ds, sub (AbstractDatasource tx) { throw "DBI:PGSQL:ERROR", "bad login", {"alterr": "28P01"}; });
+        });
+        assertEq(1, ds.rollbacks);
+        assertThrows("DATASOURCEPOOL-TIMEOUT", sub () {
+            run_transaction(ds, sub (AbstractDatasource tx) {
+                throw "DATASOURCEPOOL-TIMEOUT", "busy";
+            }, <TransactionRunOptions>{"max_retries": 2});
+        });
+        assertEq(4, ds.rollbacks);
+    }
+
+    private timing() {
+        ScriptedDatasource outage();
+        int elapsed_ms = 0;
+        auto recovered = run_transaction(outage, sub (AbstractDatasource tx) {
+            if (outage.begins <= 1001) {
+                throw "DATASOURCEPOOL-TIMEOUT", "busy";
+            }
+        }, <TransactionRunOptions>{"max_retries": NOTHING, "delay_ms": 1,
+            "clock_ms": int sub () { return elapsed_ms; },
+            "wait_ms": sub (int delay) { elapsed_ms += delay; }});
+        assertEq(1001, recovered.restarts);
+        assertEq(999, recovered.elapsed_ms);
+
+        foreach bool give_up in (False, True) {
+            ScriptedDatasource ds();
+            int ms = 100;
+            list<auto> alerts = ();
+            list<int> waits = ();
+            hash<TransactionRunOptions> opts = <TransactionRunOptions>{
+                "max_retries": NOTHING, "immediate_retries": 0, "delay_ms": 10,
+                "timeout_ms": give_up ? 23 : NOTHING, "alert_ms": 15,
+                "clock_ms": int sub () { return ms; },
+                "wait_ms": sub (int n) { waits += n; ms += n; },
+                "alert": sub (string event, int n, int elapsed) {
+                    if (ds.active) {
+                        throw "HELD", "transaction still open";
+                    }
+                    alerts += ((event, n, elapsed),);
+                },
+            };
+            *hash<TransactionOutcome> outcome;
+            try {
+                run_transaction(ds, sub (AbstractDatasource tx) {
+                    if (give_up || ds.begins <= 3) {
+                        throw "DATASOURCEPOOL-TIMEOUT", "busy";
+                    }
+                }, opts, \outcome);
+                assertFalse(give_up);
+            } catch (hash<ExceptionInfo> ex) {
+                assertTrue(give_up);
+                assertEq("DATASOURCEPOOL-TIMEOUT", ex.err);
+            }
+            assertEq(give_up ? "given_up" : "recovered", outcome.status);
+            assertEq(give_up ? 2 : 3, outcome.restarts);
+            assertEq(give_up ? 23 : 30, outcome.elapsed_ms);
+            assertEq((10, 5, 5, give_up ? 3 : 10), waits);
+            assertEq((("alert", 1, 15), (outcome.status, outcome.restarts, outcome.elapsed_ms)), alerts);
+        }
+    }
+
+    private diagnostics() {
+        ScriptedDatasource ds();
+        list<string> logs = ();
+        *hash<TransactionOutcome> result;
+        try {
+            run_transaction(ds, sub (AbstractDatasource tx) {
+                throw "DATASOURCEPOOL-TIMEOUT", "private description", "private argument";
+            }, <TransactionRunOptions>{"max_retries": 1, "code_only": True, "log": sub (string msg) { logs += msg; },
+                "alert_ms": 0, "alert": sub (string event, int n, int elapsed) {
+                    throw "ALERT-ERROR", "private detail";
+                }}, \result);
+            fail("expected timeout");
+        } catch (hash<ExceptionInfo> ex) {
+            assertEq("private description", ex.desc);
+            assertEq("private argument", ex.arg);
+        }
+        assertEq(("ALERT-ERROR", "ALERT-ERROR"), result.hook_errors);
+        assertEq(2, logs.size());
+        assertRegex("DATASOURCEPOOL-TIMEOUT", logs[0]);
+        assertNRegex("private", logs.join(""));
+        assertThrows("THREAD-CANCELLED", sub () {
+            run_transaction(ds, sub (AbstractDatasource tx) { throw "DATASOURCEPOOL-TIMEOUT", "busy"; },
+                <TransactionRunOptions>{"immediate_retries": 0, "clock_ms": int sub () { return 0; },
+                    "wait_ms": sub (int ms) { throw "THREAD-CANCELLED", "cancel"; }});
+        });
+        assertFalse(ds.active);
+    }
+}

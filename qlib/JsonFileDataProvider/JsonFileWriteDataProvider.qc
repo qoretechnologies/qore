@@ -90,12 +90,14 @@ public class JsonFileWriteDataProvider inherits DataProvider::AbstractDataProvid
                     "class_file_location_handler_1_1_file_location_handler.html"
                     "#a9d1ca411ea23126280b9d2e4b4b3ede9)",
                 "example_value": "/tmp/output.json",
+                "exclusive_with": ("stream",),
             },
             "stream": <DataProviderOptionInfo>{
                 "display_name": "Output stream",
                 "short_desc": "An output stream object for the JSON data",
                 "type": AbstractDataProviderType::get(new Type("OutputStream")),
                 "desc": "An output stream to write JSON data to; mutually exclusive with `path`",
+                "exclusive_with": ("path",),
             },
             "encoding": <DataProviderOptionInfo>{
                 "display_name": "Encoding",
@@ -173,19 +175,12 @@ public class JsonFileWriteDataProvider inherits DataProvider::AbstractDataProvid
     }
 
     private:internal {
-        #! Opens the location of the \c path option with the access of the code that created the provider
-        /** A provider that was deserialized has none, and it is not used if a derived class has changed the path:
-            the code that writes opens the location then, with @ref creator_url_mode as a floor
+        #! Manages the output destination and exception-unwinding baseline
+        /** When a provider is deserialized, @ref path and @ref output_stream are restored before this member is
+            initialized, so a deferred helper is created capturing the deserializer's URL parse mode as its floor and
+            the exception baseline at deserialization time
         */
-        transient *code<OutputStreamWrapper()> opener;
-
-        #! The path that @ref opener opens
-        transient *string prepared_path;
-
-        #! The URL parse mode of the code that created or deserialized the provider
-        /** The location is read in at least this mode; it is not serialized, and a derived class cannot set it
-        */
-        transient UrlParseMode creator_url_mode = get_url_parse_mode();
+        transient WriteProviderOutput output = WriteProviderOutput::forDeferred(exists path, output_stream);
 
         #! The number of records that the destructor does not report
         /** They are in data that were generated for a call, were given up, or belong to another object: when a provider
@@ -193,14 +188,8 @@ public class JsonFileWriteDataProvider inherits DataProvider::AbstractDataProvid
         */
         transient int known_records = records.size();
 
-        #! The number of exceptions that were already active when the provider was created and are still active
-        /** They do not lead to the destruction of the provider: it is created and destroyed while they unwind, for
-            example in an \c on_error statement
-        */
+        #! Cached active-exception baseline to avoid a method call into @ref output on every record
         transient int exception_count = active_exception_count();
-
-        #! The thread that created the provider; @ref exception_count applies only to it
-        transient int exception_tid = gettid();
     }
 
     #! Creates the provider from constructor options
@@ -217,14 +206,10 @@ public class JsonFileWriteDataProvider inherits DataProvider::AbstractDataProvid
                     "either one or the other");
             }
             path = copts.path;
-            # the file-system policy in force is applied to a local file already now, but only if this has a value; the
-            # parse options of the code that opens the output are not checked again then: those of the creator count
-            bool local = False;
-            opener = FileLocationHandler::prepareOutputStreamForLocation(path, \local);
-            prepared_path = path;
         } else if (copts.stream) {
             output_stream = copts.stream;
         }
+        output = new WriteProviderOutput(path, output_stream, True);
         encoding = copts.encoding ?? DefaultEncoding;
         pretty_print = copts.pretty_print ?? True;
     }
@@ -233,9 +218,9 @@ public class JsonFileWriteDataProvider inherits DataProvider::AbstractDataProvid
     /** Both have the same records then, and the same output stream, if any
     */
     copy(JsonFileWriteDataProvider old) {
-        setKnown();
+        known_records = records.size();
+        output = output.copy();
         exception_count = active_exception_count();
-        exception_tid = gettid();
     }
 
     #! Destroys the provider; nothing is written
@@ -250,17 +235,10 @@ public class JsonFileWriteDataProvider inherits DataProvider::AbstractDataProvid
     */
     destructor() {
         int lost = records.size() - known_records;
-        if (lost <= 0 || !(exists path || exists output_stream)) {
-            return;
-        }
-        # an exception that ends the scope of the provider must reach the caller alone (qore#9761); exceptions are
-        # counted for each thread.  A derived class can have written the records, also one without a method of its own:
+        # A derived class can have written the records, also one without a method of its own:
         # in its constructor, or with a closure or an object in a member
-        if (active_exception_count() <= (gettid() == exception_tid ? exception_count : 0)
-            && Class::getClass(self).getPathName() == "JsonFileDataProvider::JsonFileWriteDataProvider") {
-            throw "JSON-FILE-WRITE-ERROR", sprintf("%d record%s created with data provider %y %s lost: the provider "
-                "was destroyed without a call to commit() or finishCreate() after the last record was created; call "
-                "rollback() to discard records", lost, lost == 1 ? "" : "s", getName(), lost == 1 ? "is" : "are");
+        if (lost > 0 && Class::getClass(self).getPathName() == "JsonFileDataProvider::JsonFileWriteDataProvider") {
+            output.checkLost("JSON-FILE-WRITE-ERROR", getName(), lost);
         }
     }
 
@@ -287,7 +265,7 @@ public class JsonFileWriteDataProvider inherits DataProvider::AbstractDataProvid
     */
     private *hash<auto> createRecordImpl(hash<auto> rec, *hash<auto> create_options) {
         if (exception_count) {
-            updateExceptionCount();
+            exception_count = output.updateExceptionCount();
         }
         if (keep_limited) {
             keepValue("json-file-write", rec);
@@ -321,40 +299,16 @@ public class JsonFileWriteDataProvider inherits DataProvider::AbstractDataProvid
         The records stay in memory until the provider ends.
     */
     commit() {
-        updateExceptionCount();
+        if (exception_count) {
+            exception_count = output.updateExceptionCount();
+        }
         binary json_data = getJsonData();
         if (exists path) {
-            ProviderOutputStream::writeAll(prepared_path == path ? opener() : openChangedPath(path), json_data,
-                sub () { committed = True; });
+            output.writeData(json_data, path, sub () { committed = True; });
         } else if (exists output_stream) {
-            # code of the stream can delete the provider
-            Qore::OutputStream stream = output_stream;
-            stream.write(json_data);
-            if (stream instanceof OutputStreamWrapper) {
-                OutputStreamWrapper location = cast<OutputStreamWrapper>(stream);
-                {
-                    # another call must not add the array again and complete both
-                    on_error {
-                        location.cancel($1);
-                    }
-                    location.close();
-                }
-                # raises the error of a transfer in the background
-                location.waitForIo();
-            } else {
-                stream.close();
-            }
+            output.writeStream(output_stream, json_data, True);
         }
         committed = True;
-    }
-
-    #! Opens a path that has no prepared opener: that of a deserialized provider or a path that a derived class set
-    /** The location is read in at least the URL parse mode of the code that created or deserialized the provider
-    */
-    private:internal OutputStreamWrapper openChangedPath(string location) {
-        return call_with_url_parse_mode_floor(creator_url_mode, OutputStreamWrapper sub () {
-            return FileLocationHandler::getOutputStreamForLocation(location);
-        });
     }
 
     #! Gives up the records created until now: the destructor does not report them
@@ -365,7 +319,8 @@ public class JsonFileWriteDataProvider inherits DataProvider::AbstractDataProvid
         @since %JsonFileDataProvider 1.3
     */
     rollback() {
-        setKnown();
+        known_records = records.size();
+        output.setDone();
     }
 
     #! Completes the create operations: writes the JSON array to its path or stream, if any
@@ -405,18 +360,6 @@ public class JsonFileWriteDataProvider inherits DataProvider::AbstractDataProvid
     #! Returns static provider info
     private hash<DataProviderInfo> getStaticInfoImpl() {
         return ProviderInfo;
-    }
-
-    #! The destructor does not report the records created until now
-    private:internal setKnown() {
-        known_records = records.size();
-    }
-
-    #! Forgets exceptions that were active when the provider was created and have been handled since
-    private:internal updateExceptionCount() {
-        if (gettid() == exception_tid) {
-            exception_count = min(exception_count, active_exception_count());
-        }
     }
 
     #! Generates JSON binary data from accumulated records

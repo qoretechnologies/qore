@@ -144,10 +144,9 @@ class QoreProgramObjectCache;
 // never destroyed: code run at exit can use it (qore#8458)
 QoreNeverDestroyed<std::mutex> qore_program_cache_registry_lock_storage;
 std::mutex& qore_program_cache_registry_lock = qore_program_cache_registry_lock_storage.value;
-// a child process created with fork() can take the lock (see QoreForkHandlers.h)
-QoreNeverDestroyed<QoreForkStdMutex> qore_program_cache_registry_fork_handler(qore_program_cache_registry_lock,
-    QFLR_LEAF, "program_caches");
-std::set<QoreProgramObjectCache*> qore_program_caches;
+// never destroyed: the fork handler can use it at exit
+QoreNeverDestroyed<std::set<QoreProgramObjectCache*>> qore_program_caches_storage;
+std::set<QoreProgramObjectCache*>& qore_program_caches = qore_program_caches_storage.value;
 
 // The per-Program cache of library classes: values that an owner object keeps for the code of one Program
 /* Each owner has its own values, which no other owner can read; the owner object is held with a weak reference, so
@@ -485,7 +484,47 @@ private:
     std::vector<OwnerValues> pending;
     // true if the Program of the cache is sandboxed
     std::atomic<bool> sandboxed;
+
+    friend class QoreProgramCachesForkHandler;
 };
+
+// a child process created with fork() can take the lock of the registry and that of each cache (see
+// QoreForkHandlers.h)
+/* The locks of the caches are acquired too, in the order above: a cache is changed in several steps, so a child could
+    not use one that a thread of the parent was changing.  Their holders wait for nothing and take no registered lock
+*/
+class QoreProgramCachesForkHandler : public QoreForkStdMutex {
+public:
+    QoreProgramCachesForkHandler() : QoreForkStdMutex(qore_program_cache_registry_lock_storage.value, QFLR_LEAF,
+        "program_caches") {
+    }
+
+    void prepare() noexcept override {
+        QoreForkStdMutex::prepare();
+        for (QoreProgramObjectCache* cache : qore_program_caches) {
+            cache->m.lock();
+        }
+    }
+
+    void parent() noexcept override {
+        unlockCaches();
+        QoreForkStdMutex::parent();
+    }
+
+    void child() noexcept override {
+        unlockCaches();
+        QoreForkStdMutex::child();
+    }
+
+private:
+    static void unlockCaches() noexcept {
+        for (QoreProgramObjectCache* cache : qore_program_caches) {
+            cache->m.unlock();
+        }
+    }
+};
+
+QoreNeverDestroyed<QoreProgramCachesForkHandler> qore_program_cache_registry_fork_handler;
 }
 
 void qore_program_cache_release_values(QoreProgram* pgm, ExceptionSink* xsink) {
@@ -2104,12 +2143,12 @@ bool SandboxManager::getFilesystemDefaultPolicy() {
     uncontrolled APIs, allows them.
 
     A sandbox that allows uncontrolled APIs and whose filesystem or network policy restricts the code (see
-    filesystemRestricts() and networkRestricts(); a new sandbox restricts both until its default policies allow
-    access) still refuses the uncontrolled APIs whose modules do not enforce that restriction class themselves, as
-    their runtimes would not apply the policy: a call raises \c INVALID-FUNCTION-ACCESS, and their module commands are
-    refused (see @ref uncontrolled-api-restriction-classes).  A host that trusts the code with the uncontrolled runtimes
-    therefore also allows the file system and the network (as in the example below), or runs the infrastructure that
-    uses them in a system-policy call.
+    filesystemRestricts() and networkRestricts(); a new sandbox restricts both until its default policies, with the
+    one for binds, allow access) still refuses the uncontrolled APIs whose modules do not enforce that restriction
+    class themselves, as their runtimes would not apply the policy: a call raises \c INVALID-FUNCTION-ACCESS, and
+    their module commands are refused (see @ref uncontrolled-api-restriction-classes).  A host that trusts the code
+    with the uncontrolled runtimes therefore also allows the file system, the network and binds (as in the example
+    below), or runs the infrastructure that uses them in a system-policy call.
 
     @warning allowing uncontrolled APIs trusts the code with the whole process: the runtimes that they give access to
     (Java, Python, JavaScript) reach files, processes, the network and the data of every %Program in the process
@@ -2125,6 +2164,8 @@ bool SandboxManager::getFilesystemDefaultPolicy() {
 SandboxManager sm();
 sm.setFilesystemDefaultPolicy(True);
 sm.setNetworkDefaultPolicy(True);
+# binds have a policy of their own, which also counts as a network restriction
+sm.setNetworkBindDefaultPolicy(True);
 sm.setUncontrolledApiPolicy(True);
 pgm.setSandboxManager(sm);
     @endcode
@@ -4864,6 +4905,10 @@ static nothing SandboxManager::checkUnrestrictedOrigin(auto value) {
       still the sandbox that governs the caller: the code of that sandbox keeps access to it, other tenants do not get
       it
     - a thread that @p call starts inherits the sandbox as from any other code
+    - in a governed call (callGoverned(), callGovernedComposed()) @p call itself is still in the call's scope
+      (isCallerOrGovernedRestricted() answers for the governed %Program while it runs), but the objects and call
+      references that it creates are not: they serve every later user of a process-wide registry, so what they do
+      after the call is checked as for the host's code (qore#9727)
 
     Refused to code that is restricted or acts for restricted code, and to code that a sandbox with an isolation domain
     governs (see setIsolationDomain()), whose domain would be lost with the provenance; it fails closed: it is refused
@@ -6032,7 +6077,9 @@ static bool SandboxManager::isCallerRestricted(softint domain) [flags=RET_VALUE_
     tasks that it starts, and its asynchronous operations, also when they run after the call has returned.  Objects
     created in the call count, not copies made there of objects created outside it, which keep their source's
     provenance.  The code of a module that is initialized in the call, and of a trusted build
-    (createTrustedBuildCall()), is outside the scope while it runs, as it is for isCallerRestricted().
+    (createTrustedBuildCall()), is outside the scope while it runs, as it is for isCallerRestricted(); the objects and
+    call references that callDetached() creates in the call are outside it afterwards (the detached call itself is
+    not).
 
     In a governed call the host's code keeps its own functional domains, so isCallerRestricted() answers for the host
     (the factory can create objects that the governed %Program could not create itself, such as a database provider).

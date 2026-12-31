@@ -196,7 +196,7 @@ qore_validate_plugin_types_v1(&sample_registration, &ctx, true, &xsink);
     The source tree includes a build-tree reference module and an advisory
     linter for module authors:
 
-    @code
+    @code{.sh}
 cmake --build build --target sample-buffer-plugin
 QORE_MODULE_DIR=build/modules/reflection:build/examples/plugins/sample-buffer \
     ./build/qore examples/plugins/qore-plugin-lint sample-buffer
@@ -207,7 +207,7 @@ QORE_MODULE_DIR=build/modules/reflection:build/examples/plugins/sample-buffer \
     can execute a module workload in AST, IR, JIT, and tiered modes with
     \c QORE_PLUGIN_VERIFY=1:
 
-    @code
+    @code{.sh}
 tools/plugin-type-verify.sh --module dataframe \
     --qtest modules/dataframe/test/dataframe.qtest
 
@@ -358,13 +358,16 @@ ColumnarResult filtered_columns = filter.processRecordsShape(
     processors read only the selected DataFrame or ColumnarResult columns and
     keep rectangular event output in the negotiated shape.
 
-    This is not a promise that every DataFrame operation is zero-copy. Existing
-    DataFrame kernels still keep their vector-oriented internal representation
-    for joins, groupby, windows, and ML conversion. Dense source buffers are
-    preserved for columnar export and direct dense column access. Row filtering
-    preserves primitive dense columns by creating filtered dense buffers, and
-    contiguous slicing preserves them with zero-copy buffer views. Ordering,
-    aggregation, and reshaping can allocate new storage.
+    Selecting DataFrame columns with \c select() shares their data until a mutation
+    requires a copy. A contiguous row slice of a buffer-backed column keeps
+    a view of the original dense buffer for columnar export and dense column
+    access. The slice also builds a new vector of typed values and a new null
+    mask for the selected rows. For an \c int64 column, these take nine bytes
+    per row (eight for the value and one for the null flag).
+
+    Filtering noncontiguous rows creates new dense buffers for buffer-backed
+    primitive columns. Reordering, aggregating, or reshaping rows may also
+    allocate new column storage.
 
     The goal of these plugin-type and dense-buffer paths is to make typed
     columnar data a first-class runtime representation instead of a convention
@@ -632,7 +635,7 @@ registry.clearFallbackSites();
       recording, invalid values fall back to 1024, and values above 65536 are
       capped.
 
-    @code
+    @code{.sh}
 QORE_PLUGIN_CROSS_TYPE_TRACE=1 qore my-script.q
     @endcode
 

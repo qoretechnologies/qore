@@ -37,7 +37,7 @@
 //! Abstract class that defines the interface for logger appenders
 /** Event data (@ref LoggerEvent) are formatted before the record is passed to the target
 */
-qclass LoggerAppender [ns=Qore::Logger; arg=QoreLoggerAppender* a; internal_members=LoggerAppenderQueue q,auto filters; flags=registrable; values_visitor=qore_logger_appender_check_values];
+qclass LoggerAppender [ns=Qore::Logger; arg=QoreLoggerAppender* a; internal_members=*LoggerAppenderQueue q,auto filters; flags=registrable; values_visitor=qore_logger_appender_check_values];
 
 //! Destroys the appender
 /** The private data of the appender, which a Logger can still reference, keeps its filters, queue and layout
@@ -60,6 +60,29 @@ LoggerAppender::constructor() {
 */
 LoggerAppender::constructor(string name) {
     self->setPrivate(CID_LOGGERAPPENDER, new QoreLoggerAppender(xsink, self, name));
+}
+
+//! Creates a copy of the appender: an appender of its own, which is closed at first
+/** The copy has the name, the filters and the queue of the original; the objects themselves are not copied, but
+    the copy has a filter list of its own.  Opening and closing the copy has no effect on the original
+
+    @throw SHARED-OBJECT-ERROR the appender is shared (see
+        @ref Qore::SandboxManager::shareObject() "SandboxManager::shareObject()"), such as an appender of a published
+        logger, and the calling code is restricted
+    @throw SANDBOX-REGISTRATION-ERROR a process-wide registration accepted the appender (the publication of a logger
+        does), and a sandbox governs the calling code
+
+    @since %Qore 3.0 an appender can be copied
+*/
+LoggerAppender::copy() {
+    if (qore_logger_check_appender_copy(old, xsink)) {
+        return;
+    }
+    ReferenceHolder<QoreLoggerAppender> na(new QoreLoggerAppender(xsink, self, *a), xsink);
+    if (*xsink || na->copyState(*a, xsink)) {
+        return;
+    }
+    self->setPrivate(CID_LOGGERAPPENDER, na.release());
 }
 
 //! Returns the appender name

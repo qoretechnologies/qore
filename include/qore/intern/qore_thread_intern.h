@@ -1317,7 +1317,7 @@ DLLLOCAL const QoreStackLocation* push_aot_native_call_stack_location(void* thre
 DLLLOCAL void pop_native_call_stack_location(void* thread_data_ptr, const QoreStackLocation* stack_loc,
         const AbstractStatement* runtime_stmt, const QoreProgramLocation* runtime_loc);
 //! Returns true if the location is the call stack frame of a call that AOT-compiled code makes directly to native code
-/** Such a call has no frame on the stack of local variables (see ProgramThreadCountContextHelper::getContextFrame())
+/** Such a call has no frame on the stack of local variables (see QoreInternalStackLocation::hasLocalVarFrame())
 */
 DLLLOCAL bool qore_is_aot_native_call_frame(const QoreStackLocation* loc);
 //! Returns true if the location is one where AOT-compiled native code runs, or if it is not known
@@ -1388,6 +1388,21 @@ DLLLOCAL void swap_toplevel_code_parse_options(const QoreParseOptions& po, const
     and the run of top-level code compiled ahead of time)
 */
 DLLLOCAL void set_toplevel_code_parse_options(const QoreParseOptions& po);
+
+//! Returns true if code with the given options can run in the current frame: the thread's runtime options are those
+//! that entering the code would set (enter_compiled_body_options())
+DLLLOCAL bool runtime_parse_options_match(const QoreParseOptions& po);
+
+//! Sets the runtime parse options of the thread for the lowered code of a function, method or closure that follows
+//! (QoreIROpcode::SetCodeParseOptions)
+/** The code of a module compiled ahead of time also keeps the restrictions that the module inherited from the Program
+    that loaded it, as the options that the function starts with have them (attachAOTEntryStatementBlock()): those of
+    the Program that the function's frame names, which is the one that compiled the code or, for some calls into
+    another Program, that Program, with an override that has the restrictions of the call.  The
+    options are restored by the runtime's call of the function; code whose options change is never called directly by
+    native code (qore_ir_call_keeps_parse_options()).  As when a function is entered, the RuntimeConfig is unchanged.
+*/
+DLLLOCAL void set_function_parse_options(const QoreParseOptions& po);
 
 //! Restores the runtime statement, location and parse options saved by swap_toplevel_code_parse_options()
 DLLLOCAL void restore_toplevel_code_parse_options(const AbstractStatement* stmt, const QoreProgramLocation* loc,
@@ -1791,6 +1806,26 @@ DLLLOCAL qore_program_id_t qore_module_host_caller_app_id(const QoreProgram* cal
 
 //! Returns the application of the operation whose callback runs on the thread, or nullptr if none runs (qore#7010)
 DLLLOCAL const qore_program_id_t* qore_aio_callback_app_id();
+
+//! the application that the code of a callback of an operation runs for (qore#7010)
+DLLLOCAL extern thread_local constinit qore_program_id_t aio_callback_app_id;
+DLLLOCAL extern thread_local constinit bool aio_callback_app_set;
+
+//! Sets the application that the code of a callback of an operation runs for while it exists (qore#7010)
+/** The callback (the operation's step, completion, abort, stream data or result, or a timer's code) runs on a
+    worker thread for the application that the operation was submitted for (see AsyncIoControllerPriv::callerAppId()):
+    an operation that it submits belongs to that application, also when no Program of the application is on the
+    thread's stack
+*/
+class AioCallbackAppScope {
+public:
+    DLLLOCAL explicit AioCallbackAppScope(qore_program_id_t app_id);
+    DLLLOCAL ~AioCallbackAppScope();
+
+private:
+    qore_program_id_t old_id;
+    bool old_set;
+};
 
 //! Returns the application that the calling code acts for in the ownership checks of the async I/O controller
 /** AsyncIoControllerPriv::callerAppId(): the application Program's ID, QORE_NO_PROGRAM_ID for no application; recorded
@@ -3449,6 +3484,12 @@ public:
     bool origin_sandboxed = false;
     //! the ID of the sandboxed Program of that code, or 0 if it is not known
     qore_program_id_t origin_pgm_id = 0;
+    //! The owner of the asynchronous operation or timer that the context was captured for, or an empty string
+    /** Set by capture_async_io_sandbox_context() only, and only in a context with a sandbox.  The references that are
+        released in this context count for the owner (see QoreCallDispatchTypes::AsyncWorkItem::release_counted).  Not
+        copied with the governing properties: other work that runs in a copy isn't work of the operation
+    */
+    std::string async_owner;
     //! The functional-domain restrictions of the code that captured the context (qore_get_calling_code_restrictions())
     /** Work that the context continues on another thread (a step of a poll operation on a worker of the async I/O
         controller, a task of a pool that applies a QoreSandboxCapture) runs for that code: the restrictions replace
@@ -3626,13 +3667,14 @@ DLLLOCAL void qore_set_thread_ending();
 class QoreOsThreadCharge {
 public:
     DLLLOCAL QoreOsThreadCharge() = default;
-    DLLLOCAL QoreOsThreadCharge(QoreOsThreadCharge&& o) noexcept : sm(o.sm) {
+    DLLLOCAL QoreOsThreadCharge(QoreOsThreadCharge&& o) noexcept : sm(o.sm), generation(o.generation) {
         o.sm = nullptr;
     }
     DLLLOCAL QoreOsThreadCharge& operator=(QoreOsThreadCharge&& o) noexcept {
         if (this != &o) {
             reset();
             sm = o.sm;
+            generation = o.generation;
             o.sm = nullptr;
         }
         return *this;
@@ -3672,6 +3714,12 @@ public:
 
 private:
     QoreSandboxManager* sm = nullptr;
+    //! the generation of the process that counted the thread (see qore_fork_get_generation()): a child process created
+    //! with fork() counts from zero
+    unsigned generation = 0;
+
+    //! records the count that was made
+    DLLLOCAL void set(QoreSandboxManager* m);
 };
 
 //! The sandbox that a new thread inherits from the code that starts it
@@ -4099,20 +4147,35 @@ enum qore_dbg_background_start_site_e : int {
     QDBSS_THREAD_PARAMS = 0,
     //! the instantiation of a parameter of the background helper in the new thread (BGThreadHelper::run())
     QDBSS_HELPER_PARAM = 1,
+    //! the creation of the argument of a thread that the current thread starts with q_start_thread() or its variants
+    QDBSS_THREAD_ARG = 2,
+    //! a step of the creation of the object of a Future, such as the result of call_async(), in the current thread
+    QDBSS_FUTURE_OBJECT = 3,
 };
 
 //! Makes a step of the next start of a background thread fail with std::bad_alloc (qore#8324)
 /** The step is armed for the whole process: the next start of a background thread in any Program and thread takes
-    it, so a test that arms it starts no other background thread meanwhile
+    it, so a test that arms it starts no other background thread meanwhile; QDBSS_THREAD_ARG and QDBSS_FUTURE_OBJECT
+    are armed for the current thread only
 
     @param site the step (qore_dbg_background_start_site_e); -1 disarms all steps
-    @param n for QDBSS_HELPER_PARAM, the parameter whose instantiation fails (1 for the first)
+    @param n for QDBSS_HELPER_PARAM, the parameter whose instantiation fails (1 for the first); for QDBSS_THREAD_ARG,
+    the thread whose start fails (1 for the next one, also if it is 0); for QDBSS_FUTURE_OBJECT, the step that fails:
+    1 (or 0) before the next object is made, 2 after it has taken the reference to its state
 */
 DLLLOCAL void qore_dbg_fail_background_start(int site, int64 n);
 
 //! Returns true, and disarms the step, if the creation of the parameters of the next background thread is armed to
 //! fail
 DLLLOCAL bool qore_dbg_background_thread_params_fail();
+
+//! Returns true, and disarms the step, if the creation of the argument of the next thread that the current thread
+//! starts with q_start_thread() or its variants is armed to fail
+DLLLOCAL bool qore_dbg_thread_arg_fails();
+
+//! Returns true, and disarms the step, if this step of the creation of the object of a Future is armed to fail in the
+//! current thread; to be called once for each step
+DLLLOCAL bool qore_dbg_future_object_fails();
 
 //! Takes the parameter armed with qore_dbg_fail_background_start(QDBSS_HELPER_PARAM) and makes its instantiation in
 //! the current thread fail; the instantiations of the thread's local variables are counted until
@@ -7663,6 +7726,16 @@ public:
     DLLLOCAL virtual const QoreStackLocation* getCodeOwnerFrame() const {
         return this;
     }
+
+    //! Returns true if the call has a frame on the thread's stack of local variables
+    /** Asked for the entries of calls of user code only.  A fast path that makes a call without a frame pushes an entry
+        of a type that returns false, so that get_local_vars() and set_local_var_value() can tell that the frame is
+        missing and the call itself does nothing for it (qore#10307; see
+        ProgramThreadCountContextHelper::getContextFrame())
+    */
+    DLLLOCAL virtual bool hasLocalVarFrame() const {
+        return true;
+    }
 };
 
 #ifdef DEBUG
@@ -8821,8 +8894,19 @@ static inline void qore_publish_type_epoch(std::atomic<uint64_t>& slot) {
 */
 class QoreTypeEpochEntryHelper {
 public:
-    DLLLOCAL QoreTypeEpochEntryHelper();
+    //! Publishes the epoch if @a enter is true
+    /** The condition is an argument, and not a reason to hold the object in a std::optional: the slot has a value in
+        any case.  Clang on aarch64 reads the slot of an empty std::optional together with its flag, without a branch,
+        which valgrind reports although the value does not matter
+    */
+    DLLLOCAL explicit QoreTypeEpochEntryHelper(bool enter = true);
     DLLLOCAL ~QoreTypeEpochEntryHelper();
+
+    DLLLOCAL QoreTypeEpochEntryHelper(const QoreTypeEpochEntryHelper&) = delete;
+    DLLLOCAL QoreTypeEpochEntryHelper& operator=(const QoreTypeEpochEntryHelper&) = delete;
+
+    //! Clears the epoch if this object published it; the destructor does nothing afterwards
+    DLLLOCAL void leave();
 
 private:
     std::atomic<uint64_t>* slot = nullptr;
@@ -9141,6 +9225,11 @@ public:
         sandbox_clear_pgm = cur_pgm;
         sandbox_clear_gen = gen;
     }
+
+private:
+    //! raises AOT-FRAME-ERROR if a frame up to the given one is a call without a frame of its own; see lib/thread.cpp
+    DLLLOCAL static int checkFramelessCalls(ThreadData* td, int frame, ExceptionSink* xsink,
+            const QoreProgramLocation*& frame_loc);
 
 protected:
     // a context is created on every call; the members without an initializer are written by set() before they are
@@ -10282,40 +10371,6 @@ DLLLOCAL inline size_t q_thread_ir_lowering_stack_budget() {
 #endif
 }
 
-//! Accounts for the stack that the recursion replaced by a deferred deletion would have used
-/** A deletion nested too deeply is deferred to a loop that makes it from a shallower frame (see
-    RObject::deleteOrDefer()), so the frames of the recursion it replaces are not on the stack.  While this helper
-    exists, the current thread's stack limit is moved towards the current position by the size of those frames, so
-    that every stack check, such as the one made when a destructor is called, raises \c STACK-LIMIT-EXCEEDED at the
-    same logical depth as the recursion would have: a destructor that recurses without end raises an exception
-    instead of iterating without end.  Has no effect on a thread with no stack limit or where the stack is not
-    managed.
-*/
-class QoreElidedStackHelper {
-public:
-    //! Moves the stack limit by the given number of bytes
-    DLLLOCAL explicit QoreElidedStackHelper(size_t elided);
-
-    //! Restores the stack limit
-    DLLLOCAL ~QoreElidedStackHelper();
-
-    //! Returns the current stack position, or 0 where the stack is not managed
-    DLLLOCAL static size_t getStackPos();
-
-    //! Returns the number of stack bytes used since the given stack position, which getStackPos() returned
-    DLLLOCAL static size_t getStackUsedSince(size_t outer_pos);
-
-    QoreElidedStackHelper(const QoreElidedStackHelper&) = delete;
-    QoreElidedStackHelper& operator=(const QoreElidedStackHelper&) = delete;
-
-private:
-    size_t old_limit = 0;
-    //! the thread's record of the limit moved by the helper before this one
-    size_t old_elided_limit = 0;
-    size_t old_elided_old_limit = 0;
-    bool shifted = false;
-};
-
 //! @defgroup destructor_stack_floor Destructors at the stack limit (qore#6861)
 /** A destructor can run with too little stack left for it: that of an object released in the frames that unwind from
     a STACK-LIMIT-EXCEEDED exception, for example.  Its stack check would fail, and the destructor would not run, so
@@ -10338,7 +10393,9 @@ private:
       slice, from the same limit: the depth is the same, and all other limits of the sandbox (wall time, CPU time,
       memory) hold as before
     - only a destructor that was called in the innermost call into a sandbox, or that is this call (that of an object
-      that the code of a sandbox created), gets it, not the code of a sandbox that a destructor calls
+      that the code of a sandbox created), gets it, not the code of a sandbox that a destructor calls.  A call
+      that a destructor of trusted code makes back into the sandbox that the thread is in belongs to the same entry, so
+      it can use the slice of that destructor
     - the floor is never beyond the limit of another call into a sandbox, nor more than QORE_DESTRUCTOR_STACK_SLICE
       bytes beyond the thread's own limit, as that of the sandbox is never beyond it.  In an exit block that has
       QORE_EXIT_BLOCK_STACK_STEP it is counted from the end of the step, as without a sandbox: at most both together

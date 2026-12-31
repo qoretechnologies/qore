@@ -109,5 +109,9 @@ if (sandboxed) {
         case "memory": sm.setMemoryLimit(100 * 1024 * 1024); break;
     }
 }
+# 1101 calls need up to 8 KB each, depending on the compiler: more than the stack that a thread has by default
+if (ARGV[1] == "stack" && Option::HAVE_MANAGE_STACK) {
+    set_default_thread_stack_size(32 * 1024 * 1024);
+}
 p.callFunction("go", ARGV[1], ARGV[2].toBool());
 # the process ends when the thread has ended

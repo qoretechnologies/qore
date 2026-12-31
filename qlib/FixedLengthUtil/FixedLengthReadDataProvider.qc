@@ -58,12 +58,14 @@ public class FixedLengthReadDataProvider inherits DataProvider::AbstractDataProv
                     "[FileLocationHandler::getBinaryStreamFromLocation()](https://qoretechnologies.com/manual/qorus/"
                     "current/qore/modules/FileLocationHandler/html/"
                     "class_file_location_handler_1_1_file_location_handler.html#a29c2338efc901a6b8f24542505e2a094)",
+                "exclusive_with": ("stream",),
             },
             "stream": <DataProviderOptionInfo>{
                 "display_name": "Input stream",
                 "short_desc": "An input stream object for fixed-length data",
                 "type": AbstractDataProviderType::get(new Type("InputStream")),
                 "desc": "The input stream for fixed-length data; mutually exclusive with \"path\"",
+                "exclusive_with": ("path",),
             },
             "spec": <DataProviderOptionInfo>{
                 "display_name": "Record descriptions",

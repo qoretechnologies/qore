@@ -11040,6 +11040,9 @@ int Socket::getQuicSessionId() [guard=none] {
     A server must still call @ref cleanupQuicStream() for a stream whose request was taken with the option
     \c "headers_only", also after this call: the client can open the next stream only then.
 
+    This call can be made in the @ref Qore::AbstractPollOperation::continuePoll() "continuePoll()" step of a poll
+    operation: it does not wait there; the frame is sent by the I/O thread.
+
     @param session_id the QUIC session ID
     @param stream_id the stream ID to cancel
 
@@ -11164,6 +11167,9 @@ nothing Socket::submitQuicResponse(int session_id, int stream_id, int status_cod
     indicating that the server intends to shut down.  After @ref submitQuicShutdown() this is a no-op: the
     identifier of a GOAWAY never increases (RFC 9114 section 5.2).
 
+    This call can be made in the @ref Qore::AbstractPollOperation::continuePoll() "continuePoll()" step of a poll
+    operation: it does not wait there; the frame is sent by the I/O thread.
+
     @param session_id the QUIC session ID
 
     @throw QUIC-ERROR if the session_id is invalid (<= 0)
@@ -11190,6 +11196,9 @@ nothing Socket::submitQuicShutdownNotice(int session_id) [flags=NAMED_ARGS] {
     process.  After this, no new streams will be accepted.  The final GOAWAY is sent once: a later call is a no-op,
     because a later GOAWAY would carry a larger identifier once a request arrived after the first one, which the
     peer must treat as a connection error (RFC 9114 section 5.2).
+
+    This call can be made in the @ref Qore::AbstractPollOperation::continuePoll() "continuePoll()" step of a poll
+    operation: it does not wait there; the frame is sent by the I/O thread.
 
     @param session_id the QUIC session ID
 
@@ -12464,6 +12473,9 @@ bool Socket::isQuicStreamComplete(int session_id, int stream_id) [guard=none; fl
     sock.cleanupQuicStream(session_id, stream_id);
     @endcode
 
+    This call can be made in the @ref Qore::AbstractPollOperation::continuePoll() "continuePoll()" step of a poll
+    operation: it does not wait there; a frame for the peer is sent by the I/O thread.
+
     @param session_id the QUIC session ID
     @param stream_id the HTTP/3 stream ID
 
@@ -12630,6 +12642,9 @@ nothing Socket::deregisterQuicConnectStreamFrameState(int session_id, int stream
     Use this when a body streaming error is detected mid-stream and remaining data must
     be discarded without corrupting subsequent requests on the same session.
 
+    This call can be made in the @ref Qore::AbstractPollOperation::continuePoll() "continuePoll()" step of a poll
+    operation: it does not wait there; the frame is sent by the I/O thread.
+
     @param session_id the QUIC session ID
     @param stream_id the HTTP/3 stream ID
 
@@ -12700,9 +12715,12 @@ nothing Socket::setQuicStreamSendLimit(int session_id, int stream_id, int limit)
 
     @throw QUIC-ERROR if no QUIC session with the given ID is active or parameters are invalid
     @throw QUIC-DATAGRAM-NOT-SUPPORTED if the remote peer does not support QUIC datagrams
-    @throw QUIC-DATAGRAM-SIZE-ERROR if the payload exceeds the maximum datagram size
-    @throw QUIC-STREAM-CLOSED if the stream is an extended CONNECT stream that this server cancelled with
-    @ref cancelQuicStream()
+    @throw QUIC-DATAGRAM-SIZE-ERROR if the payload is larger than @ref getQuicMaxDatagramSize()
+    @throw QUIC-DATAGRAM-BUFFER-FULL if 4096 datagrams or 4 MiB already wait to be sent on the connection, as when the
+    peer acknowledges nothing; the datagram is not sent, and the others and the connection are not affected. The sender
+    leaves it out, as a datagram can be lost anyway, and goes on with a later one
+    @throw QUIC-STREAM-CLOSED if the connection is closed, or if the stream is an extended CONNECT stream that this
+    server cancelled with @ref cancelQuicStream()
 
     @since %Qore 3.0
 
@@ -12861,7 +12879,12 @@ nothing Socket::unregisterQuicDatagramQueue(int session_id, int stream_id) [flag
 
 //! Get the maximum datagram payload size for a QUIC session (RFC 9221)
 /** Returns the maximum payload that can be sent in a single QUIC DATAGRAM frame,
-    accounting for quarter-stream-ID encoding overhead and path MTU.
+    accounting for quarter-stream-ID encoding overhead and the largest packet that the connection can use.
+
+    A connection starts with packets of 1200 bytes and finds out if the network path carries larger ones. A datagram
+    that is larger than the packets of the path at the moment waits until larger ones are found, without delaying
+    others; it is dropped if more than 16 such datagrams wait or the connection ends, so a datagram of the maximum size
+    is accepted, but not sent on every path. A datagram of up to 1100 bytes fits on every path.
 
     @param session_id the QUIC session ID
     @param stream_id the HTTP/3 stream ID (for overhead calculation)

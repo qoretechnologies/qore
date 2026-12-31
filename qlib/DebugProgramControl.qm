@@ -24,7 +24,7 @@
 
 # minimum required Qore version
 %requires qore >= 2.0
-%requires(reexport) DebugUtil >= 0.3
+%requires(reexport) DebugUtil >= 0.4.1
 %requires Logger >= 1.3
 
 %modern
@@ -34,7 +34,7 @@
 %no-child-restrictions
 
 module DebugProgramControl {
-    version = "0.3.3";
+    version = "0.3.5";
     desc = "user module providing common debug server stuff";
     author = "Tomas Mandys <tomas.mandys@qoretechnologies.org>";
     url = "http://qoretechnologies.org";
@@ -90,6 +90,14 @@ module DebugProgramControl {
     \c hits, each with its \c id, \c description, and \c old and \c new values, each with its \c type, its \c text
     and, for a small value, its serialized \c value (see
     @ref DebugProgramControl::DebugProgramControl::describeDataBreakpointValue() "describeDataBreakpointValue()").
+
+    @subsection dc_v0_3_5 v0.3.5
+    - a client can set the condition or the hit condition of a data breakpoint that was added without the protocol
+
+    @subsection dc_v0_3_4 v0.3.4
+    - the end of the run of a launched program is reported with
+      @ref DebugProgramControl::DebugProgramControl::programRunEnded() "programRunEnded()" also if no other code
+      references the object any more; the object lives until then
 
     @subsection dc_v0_3_3 v0.3.3
     - a subclass can handle the end of the run of a program with
@@ -449,7 +457,7 @@ public namespace DebugProgramControl {
             if (outputCapture) {
                 return False;
             }
-            DebugOutputCapture capture(\broadcastOutput(), NOTHING, tee);
+            DebugOutputCapture capture(\broadcastOutput(), NOTHING, tee, self);
             if (!capture.start()) {
                 return False;
             }
@@ -479,9 +487,11 @@ public namespace DebugProgramControl {
             if (!ownOutputCapture) {
                 return;
             }
+            on_exit {
+                remove outputCapture;
+                ownOutputCapture = False;
+            }
             outputCapture.stop();
-            remove outputCapture;
-            ownOutputCapture = False;
         }
 
         #! Sends output of the process to all clients
@@ -769,11 +779,12 @@ public namespace DebugProgramControl {
             int pgm_id = pgm.getProgram().getProgramId();
             # the thread writes an exception that ends the program when its code has ended, and releases its resources
             # after that.  Set after the run, as the program can have the resources of the thread released.  The end is
-            # reported for a cancelled thread as well
+            # reported for a cancelled thread as well.  The argument keeps this object until the end is reported: the
+            # reference of the background call is released before the resources of the thread, and the closure has none
             on_exit defer_thread_cancel(sub () {
-                set_thread_resource(nothing sub () {
+                set_thread_resource(nothing sub (DebugProgramControl owner) {
                     defer_thread_cancel(sub () { programRunEnded(pgm_id); });
-                });
+                }, self);
             });
             return runAndDetach(pgm);
         }
@@ -847,6 +858,9 @@ public namespace DebugProgramControl {
         /** All threads of the program have ended, also those that had just been started when its main code ended, and
             the program is no longer debugged.  If the program ended with an exception, the exception has been
             written to \c stderr.  An exception raised here is written there as well.
+
+            The thread references this object until this method has returned, so that the object can be destroyed in
+            this thread.
 
             This implementation does nothing.
 
@@ -2684,7 +2698,7 @@ public namespace DebugProgramControl {
 
             @return a hash with \c supported (@ref True if the variable can be watched), \c description (the target, as
             \c "h.a[2]", with the number of elements and keys of a hash or a list, as <tt>"h (3 elements)"</tt>),
-            \c accesstypes (<tt>("write",)</tt>), \c canpersist (@ref False: a data breakpoint is not kept for another
+            \c accesstypes (<tt>("write",)</tt>), \c canpersist (@ref False "False": a data breakpoint is not kept for another
             debug session), \c local (@ref True for a local or closure-bound variable), \c kind (\c "global",
             \c "local", \c "closure", \c "member" or \c "thread_local") and \c elements (the number of elements and
             keys of the value; for a \c thread_local variable, of the value of the stopped thread)
@@ -2775,8 +2789,9 @@ public namespace DebugProgramControl {
             getDataBreakpointInfoById(pgm, id);
             DebugProgramControl::withLock(dataBkptLock, sub () {
                 if (!dataBkpts{id}) {
-                    # a data breakpoint added without the protocol
-                    dataBkpts{id} = {"programId": pgm.getProgramId()};
+                    # a data breakpoint added without the protocol: the hash takes the options, which are strings, too
+                    hash<auto!> info = {"programId": pgm.getProgramId()};
+                    dataBkpts{id} = info;
                 }
                 if (v) {
                     dataBkpts{id}{opt} = v;

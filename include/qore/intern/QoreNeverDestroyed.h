@@ -34,6 +34,8 @@
 
 #include "qore/common.h"
 
+#include <new>
+#include <type_traits>
 #include <utility>
 
 //! the storage of an object with static storage duration that is constructed and never destroyed (qore#8450)
@@ -45,6 +47,9 @@
     a reference bound to the member at namespace scope or in a function is a constant, so that the object is accessed
     by its address with no load, as it was before, and a pointer to it can be constant-initialized.  The constructor
     is constexpr, so that an object whose type has a constexpr constructor (std::mutex) is still constant-initialized.
+
+    This is the storage of objects at namespace scope and of static data members, which are initialized when the library
+    is loaded; an object in a function is a QoreNeverDestroyedLocal.
 
     @code{.cpp}
 static QoreNeverDestroyed<std::mutex> name_lock_storage;
@@ -63,13 +68,53 @@ union QoreNeverDestroyed {
     DLLLOCAL QoreNeverDestroyed& operator=(const QoreNeverDestroyed&) = delete;
 
     //! does not destroy the object
-    /** constexpr: a compiler that knows that the destruction is constant does not register the destructor with
-        __cxa_atexit().  Without it, clang does so in debug builds, and the first use of such an object in a function
-        then takes the lock of the C library's atexit() handlers, for which a child created with fork() waits forever
-        if a thread of the parent held it (qore#9941).  gcc leaves the empty destructor out when it optimizes (-Og).
+    /** The compiler can register the destructor with __cxa_atexit() although it is empty: some versions of gcc do so
+        even in optimized builds.  It is constexpr, as a compiler that knows that the destruction is constant can leave
+        that out.  Nothing depends on it: the objects are initialized when the library is loaded.
     */
     DLLLOCAL constexpr ~QoreNeverDestroyed() {
     }
+};
+
+//! the storage of a static object in a function that is constructed at its first use and never destroyed
+/** The object is constructed in an array of bytes, so that this class has no destructor and no compiler registers one
+    with __cxa_atexit() at the first use.  The registration takes the lock of the C library's atexit() handlers, for
+    which a child created with fork() waits forever if a thread of the parent held it (qore#9941).
+
+    The object is constructed under the guard of the static object, as any static object in a function that is not
+    constant-initialized; see "One-time initialization" in design/fork-handlers.md.
+
+    @code{.cpp}
+static QoreNeverDestroyedLocal<std::string> name("name");
+return name.get();
+    @endcode
+*/
+template <typename T>
+class QoreNeverDestroyedLocal {
+public:
+    template <typename... Args>
+    DLLLOCAL explicit QoreNeverDestroyedLocal(Args&&... args) {
+        static_assert(std::is_trivially_destructible_v<QoreNeverDestroyedLocal>,
+            "a destructor would be registered with __cxa_atexit() at the first use");
+        static_assert(sizeof(QoreNeverDestroyedLocal) == sizeof(T) && alignof(QoreNeverDestroyedLocal) == alignof(T));
+        ::new (static_cast<void*>(storage)) T(std::forward<Args>(args)...);
+    }
+
+    DLLLOCAL QoreNeverDestroyedLocal(const QoreNeverDestroyedLocal&) = delete;
+    DLLLOCAL QoreNeverDestroyedLocal& operator=(const QoreNeverDestroyedLocal&) = delete;
+
+    //! returns the object
+    DLLLOCAL T& get() noexcept {
+        return *std::launder(reinterpret_cast<T*>(storage));
+    }
+
+    //! returns the object
+    DLLLOCAL const T& get() const noexcept {
+        return *std::launder(reinterpret_cast<const T*>(storage));
+    }
+
+private:
+    alignas(T) unsigned char storage[sizeof(T)];
 };
 
 #endif

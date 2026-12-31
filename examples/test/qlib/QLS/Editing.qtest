@@ -285,10 +285,8 @@ sub rnHelper(int x) { return x; }
 ";
         string funcUri = setupDoc(funcCode);
 
-        # Usage in another doc
-        string usageCode = "%modern
-rnHelper(5);
-";
+        # Usage in another doc that includes the definition file
+        string usageCode = sprintf("%%modern\n%%include %s\nrnHelper(5);\n", basename(funcUri));
         string usageUri = setupDoc(usageCode);
 
         # Rename "rnHelper" from the definition doc

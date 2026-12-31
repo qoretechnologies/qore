@@ -1,0 +1,42 @@
+#!/usr/bin/env qore
+# -*- mode: qore; indent-tabs-mode: nil -*-
+#
+# Copyright 2026 Qore Technologies, s.r.o.
+
+%modern
+
+%prepend-module-path "${SCRIPT_DIR}/../../../../qlib"
+%requires QUnit
+%requires QoreRagTypes
+
+%exec-class VectorFieldSummaryTest
+
+#! The client-side summary of the records of a vector store, by the type of the grouping field
+class VectorFieldSummaryTest inherits QUnit::Test {
+    constructor() : Test("VectorFieldSummaryTest", "1.0", \ARGV) {
+        addTestCase("grouping field types", \groupingFieldTypes());
+        set_return_value(main());
+    }
+
+    #! Summarizes two records with the value given and one with another value
+    static list<hash<VectorFieldSummary>> getSummary(auto value, auto other) {
+        hash<string, hash<auto>> groups = {};
+        AbstractVectorStore::addToSummary(\groups, value, 2026-01-02T00:00:00Z);
+        AbstractVectorStore::addToSummary(\groups, other, NOTHING);
+        AbstractVectorStore::addToSummary(\groups, value, "2026-01-03T00:00:00Z");
+        return AbstractVectorStore::finishSummary(groups);
+    }
+
+    groupingFieldTypes() {
+        foreach auto value in (("text", 7, 1.5, True, NOTHING)) {
+            list<hash<VectorFieldSummary>> summary = getSummary(value, "other");
+            assertEq(2, summary.size(), sprintf("%y", value));
+            assertEq(value, summary[0].value, sprintf("%y: value", value));
+            assertEq(2, summary[0].count, sprintf("%y: count", value));
+            assertEq(2026-01-03T00:00:00Z, summary[0].last_write, sprintf("%y: last write", value));
+            assertEq("other", summary[1].value, sprintf("%y: other value", value));
+            assertEq(1, summary[1].count, sprintf("%y: other count", value));
+            assertNothing(summary[1].last_write, sprintf("%y: other last write", value));
+        }
+    }
+}

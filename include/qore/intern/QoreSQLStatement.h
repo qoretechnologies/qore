@@ -37,13 +37,20 @@
 #include "qore/intern/DatasourceStatementHelper.h"
 #include "qore/intern/DbiForkRegistry.h"
 #include "qore/intern/QoreForkHandlers.h"
+#include "qore/intern/qore_dbi_private.h"
 
+#include <algorithm>
 #include <atomic>
 
 #define STMT_IDLE      0
 #define STMT_PREPARED  1
 #define STMT_EXECED    2
 #define STMT_DEFINED   3
+
+// what the last bind of a statement failed to bind; see QoreSQLStatement::bind_failed
+#define STMT_BIND_VALUES       (1 << 0)
+#define STMT_BIND_PLACEHOLDERS (1 << 1)
+#define STMT_BIND_ALL          (STMT_BIND_VALUES | STMT_BIND_PLACEHOLDERS)
 
 class DBActionHelper;
 class QoreColumnarResult;
@@ -73,6 +80,29 @@ protected:
     // binding the values again failed: the next preparation binds bind_args, placeholder_args and value_args again
     // (issue #6690)
     bool rebind_after_describe = false;
+    // STMT_BIND_* bits of the kinds whose last bind did not succeed as a whole
+    /** The statement is not executed while a bit is set.  A bit is set before the driver is called, so that it is set
+        however the bind ends, and it is cleared only by a successful bind of its kind (a bind of every position clears
+        both), by the preparation of another statement and by close(); the end of a transaction, a lost connection and
+        a describe() that closes the statement keep it
+    */
+    unsigned char bind_failed = 0;
+    // if the statement has the output of an execution
+    /** Set only by a successful execution, and for a statement that a driver creates for a result set; cleared before
+        the driver is called to bind anything, to execute the statement or to prepare it, and when a lost connection
+        frees the statement, while the status can stay STMT_EXECED
+    */
+    bool output_ready = false;
+    // if a lost connection freed the result of the last execution, while the status stays as it is: nothing is read
+    // from the driver until the statement is executed again
+    bool result_lost = false;
+    // the largest numbers of values and of placeholders that the driver's prepared statement was given, also by a bind
+    // that failed and by a bind of the kept values; see startExecution()
+    size_t given_values = 0;
+    size_t given_placeholders = 0;
+    // if the driver's statement was given nothing but the kept values since it was prepared: preparing it again would
+    // change nothing; see startExecution()
+    bool rebound = false;
     // the lock of the datasource that the statement uses (sql_statement_private::ds)
     /** The datasource that the statement uses is what makes the statement a thread's (issue #2334): a statement of a
         DatasourcePool is used by the thread that holds that connection, and an action in another thread raises
@@ -101,6 +131,56 @@ protected:
     DLLLOCAL void discardBoundValues(ExceptionSink* xsink);
     //! keeps the values given to bind() or exec() as the values bound to every position (issue #6690)
     DLLLOCAL void storeBindArgs(const QoreListNode& l, ExceptionSink* xsink);
+    //! gets the statement ready for a bind of every position
+    /** If the driver's statement will be prepared again, the values bound before are discarded first: they are not
+        bound again only to be replaced, and an error of one of them does not refuse the new ones.  The bind counts as
+        failed from there on, so that the statement is not executed without values if it is not reached
+
+        @return 0 for success, -1 if an exception was raised
+    */
+    DLLLOCAL int startBindAll(DBActionHelper& dba, const char* action, ExceptionSink* xsink);
+    //! releases the values given to bind() or exec() once both kinds were bound after them: none of them is bound then
+    DLLLOCAL void discardReplacedArgs(ExceptionSink* xsink);
+    //! raises an exception and returns -1 if the last bind of the statement failed
+    DLLLOCAL int checkBound(ExceptionSink* xsink) const;
+    //! raises an exception and returns -1 if the statement was executed, but not successfully since its last bind
+    DLLLOCAL int checkOutput(const char* action, ExceptionSink* xsink) const;
+    //! calls the driver to bind values or placeholders
+    /** @param kind the STMT_BIND_* bits of what the driver binds
+        @param l the list that the driver binds
+        @param bind the call of the driver, which returns 0 for success
+
+        @return 0 for success, -1 if an exception was raised; the bits of \a kind are then set in bind_failed
+    */
+    template <typename B>
+    DLLLOCAL int bindIntern(unsigned char kind, const QoreListNode& l, B bind, ExceptionSink* xsink) {
+        bind_failed |= kind;
+        output_ready = false;
+        rebound = false;
+        size_t& given = kind == STMT_BIND_PLACEHOLDERS ? given_placeholders : given_values;
+        given = std::max(given, l.size());
+        // an error counts also if the driver returns 0
+        if (bind(*qore_dbi_private::get(*priv->ds->getDriver())) || *xsink) {
+            return -1;
+        }
+        bind_failed &= ~kind;
+        return 0;
+    }
+    //! returns the number of values that the next execution gives the driver
+    DLLLOCAL size_t getNumValues() const {
+        const QoreListNode* l = value_args ? value_args : (bind_args ? bind_args : prepare_args);
+        return l ? l->size() : 0;
+    }
+    //! prepares the driver's statement again if it was given more values or placeholders before than it has now
+    /** A driver can bind only as many positions as there are values; the statement that is prepared again has nothing
+        at the others.  What is bound now is bound to it again.
+
+        The values given to prepare() count as well, so a statement prepared with more values than it is executed with
+        is prepared twice after each result that was read: this costs time, and changes nothing else
+
+        @return 0 for success, -1 if an exception was raised and the statement must not be executed
+    */
+    DLLLOCAL int startExecution(ExceptionSink* xsink);
     DLLLOCAL int execIntern(DBActionHelper& dba, ExceptionSink* xsink);
     DLLLOCAL int execDescribeIntern(DBActionHelper& dba, ExceptionSink* xsink);
     DLLLOCAL int defineIntern(ExceptionSink* xsink);

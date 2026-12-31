@@ -1179,6 +1179,42 @@
           "source": "Use asc (default) or desc",
           "message": "asc(기본값) 또는 desc를 사용합니다"
         },
+        "app.UW9yZQ.expression.c29ydF9ieQ.display_name": {
+          "source": "sort_by",
+          "message": "키로 정렬"
+        },
+        "app.UW9yZQ.expression.c29ydF9ieQ.short_desc": {
+          "source": "Stably sorts records by one or more literal keys",
+          "message": "하나 이상의 리터럴 키로 레코드를 안정 정렬합니다"
+        },
+        "app.UW9yZQ.expression.c29ydF9ieQ.desc": {
+          "source": "Stably sorts a list of hash records by one or more literal keys (at most 32), each given as a field path string (ascending) or a hash with 'field' and optional 'direction' ('asc' or 'desc'). Missing and NULL values sort last in either direction. Values under each key must be all numeric, all dates, or all strings; mixed int, float, and number values are compared by exact numeric value, and NaN values sort equal to each other after all other numbers (before NULL in ascending order, first in descending order).",
+          "message": "해시 레코드 목록을 하나 이상(최대 32개)의 리터럴 키로 안정 정렬합니다. 각 키는 필드 경로 문자열(오름차순) 또는 'field'와 선택적 'direction'('asc' 또는 'desc')을 가진 해시로 지정합니다. 누락된 값과 NULL 값은 양방향 모두 마지막에 정렬됩니다. 각 키의 값은 모두 숫자, 모두 날짜 또는 모두 문자열이어야 하며, 혼합된 int, float, number 값은 정확한 숫자 값으로 비교되고 NaN 값은 서로 같은 값으로 취급되어 다른 모든 숫자 뒤(오름차순에서는 NULL 앞, 내림차순에서는 맨 앞)에 정렬됩니다."
+        },
+        "app.UW9yZQ.expression.c29ydF9ieQ.arg.0.display_name": {
+          "source": "Records",
+          "message": "레코드"
+        },
+        "app.UW9yZQ.expression.c29ydF9ieQ.arg.0.short_desc": {
+          "source": "List of records to sort",
+          "message": "정렬할 레코드 목록"
+        },
+        "app.UW9yZQ.expression.c29ydF9ieQ.arg.0.desc": {
+          "source": "A list of hash records to sort stably",
+          "message": "안정 정렬할 해시 레코드 목록"
+        },
+        "app.UW9yZQ.expression.c29ydF9ieQ.arg.1.display_name": {
+          "source": "Keys",
+          "message": "키"
+        },
+        "app.UW9yZQ.expression.c29ydF9ieQ.arg.1.short_desc": {
+          "source": "Sort key specifications",
+          "message": "정렬 키 사양"
+        },
+        "app.UW9yZQ.expression.c29ydF9ieQ.arg.1.desc": {
+          "source": "A non-empty list of up to 32 literal sort keys, each a field path string (ascending) or a hash with 'field' and optional 'direction' ('asc' or 'desc')",
+          "message": "최대 32개의 리터럴 정렬 키로 구성된 비어 있지 않은 목록(각 항목은 필드 경로 문자열(오름차순) 또는 'field'와 선택적 'direction'('asc' 또는 'desc')을 가진 해시)"
+        },
         "app.UW9yZQ.expression.Z3JvdXBfYnk.display_name": {
           "source": "group_by",
           "message": "키로 그룹화"
@@ -4040,8 +4076,20 @@
           "message": "현재 날짜/시간을 마이크로초 정확도로 반환합니다."
         },
         "app.UW9yZQ.expression.bm93.desc": {
-          "source": "Returns the current date/time with microsecond precision",
-          "message": "현재 날짜/시간을 마이크로초 정확도로 반환합니다."
+          "source": "Returns the current time, which can be the transaction start on a database",
+          "message": "현재 시각을 반환합니다. 데이터베이스에서는 트랜잭션 시작 시각일 수 있습니다."
+        },
+        "app.UW9yZQ.expression.c3RhdGVtZW50X3RpbWU.display_name": {
+          "source": "statement_time",
+          "message": "명령문 시각"
+        },
+        "app.UW9yZQ.expression.c3RhdGVtZW50X3RpbWU.short_desc": {
+          "source": "Returns the statement time",
+          "message": "명령문 시각을 반환합니다."
+        },
+        "app.UW9yZQ.expression.c3RhdGVtZW50X3RpbWU.desc": {
+          "source": "Reads the clock no earlier than statement start, or on each evaluation in memory",
+          "message": "명령문 시작 시점 또는 그 이후에 시각을 읽습니다. 메모리에서는 평가할 때마다 읽습니다."
         },
         "app.UW9yZQ.expression.eWVhcnM.display_name": {
           "source": "years",

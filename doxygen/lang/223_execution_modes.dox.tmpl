@@ -65,16 +65,17 @@ qore --exec-mode=ir script.qr
 
     @subsection exec_mode_closures Closures
 
-    In the IR, JIT and tiered modes, a @ref closure "closure" whose source is parsed when the program runs starts on
-    the AST tier.  It is lowered to IR on its 100th call, and that call and the following ones run on the IR tier; from
-    then on it can be compiled to native code as a function can in the same mode.  <tt>--jit-ir-threshold=N</tt> sets
-    the number of the call in all three modes; with \c 1, a closure runs on the IR tier from its first call.  A loop in
-    a closure that runs on the AST tier is not compiled to native code while it runs, so a closure that is called only
-    a few times but loops for long can run faster with a lower number.  The results are the same on every tier.
+    In the IR, JIT and tiered modes, a @ref closure "closure" whose source is parsed when the program runs is lowered
+    to IR on its first call, like @ref exec_mode_module_code "user module code", so that a closure that never runs
+    costs nothing and every call runs on the IR tier from its first call; from then on it can be compiled to native
+    code (including hot loops via OSR in tiered mode) as a function can in the same mode.  A closure that cannot be
+    lowered runs on the AST tier (reported as an IR fallback once; set \c QORE_IR_TRACE_FALLBACK to \c 1 to report it
+    on stderr).  The results are the same on every tier.
 
-    A test that must cover a closure's IR or native code in one of these modes has to call the closure often enough, or
-    set the number to \c 1; \c QORE_IR_TRACE_AST_TIER reports each call that runs on the AST tier (see
-    @ref environment_variables).
+    Code evaluated while @ref qcc_tool "qcc" compiles (such as a constant initializer) keeps the
+    <tt>--jit-ir-threshold=N</tt> threshold (default \c 100) in the \c ir, \c jit and \c tiered modes so that
+    compile-time evaluation does not eagerly attach runtime IR to compiled artifacts.  \c QORE_IR_TRACE_AST_TIER
+    reports each call that runs on the AST tier (see @ref environment_variables).
 
     @section exec_mode_jit JIT Execution Mode
 
@@ -94,9 +95,10 @@ qore --exec-mode=jit script.qr
     functions are lowered to @ref exec_mode_ir "IR" only, and each one is queued
     for native compilation when it is first called, so it executes as IR until
     its compiled form is ready and runs native from the next call on. The functions of a user module loaded from
-    its source are lowered on their first call and are compiled the same way (see @ref exec_mode_module_code);
-    neither the module's Program nor the Program that imports it lowers the module's code when it is committed, so
-    startup is not dominated by lowering the entire imported module stack.
+    its source and closures parsed at run time are lowered on their first call and are compiled the same way (see
+    @ref exec_mode_module_code and @ref exec_mode_closures); neither the module's Program nor the Program that
+    imports it lowers the module's code when it is committed, so startup is not dominated by lowering the entire
+    imported module stack.
 
     When a program is destroyed, its queued native compilations are cancelled and
     only a compilation already in progress is awaited; compilations belonging to
@@ -368,14 +370,14 @@ QORE_JIT_SPLIT_MIN_INSTS=0 qore --exec-mode=jit script.qr
     validated for IR lowerability when parsing is committed; lowering gaps are
     reported as parse-time errors because \c %%modern is the contract for
     optimized execution (except in the code of a user module, which then runs on the AST tier; see
-    @ref exec_mode_module_code). Function and method bodies start with cached IR and can promote to
-    JIT (closures start on the AST tier; see @ref exec_mode_closures):
+    @ref exec_mode_module_code). Functions, methods, user module code and closures run on the IR tier
+    from their first call and can promote to JIT (see @ref exec_mode_module_code and @ref exec_mode_closures):
 
     - IR -> JIT after <tt>--jit-jit-threshold=N</tt> calls, default \c 1000
 
     @code{.sh}
 qore --exec-mode=tiered script.qr
-qore --exec-mode=tiered --jit-ir-threshold=50 --jit-jit-threshold=500 script.qr
+qore --exec-mode=tiered --jit-jit-threshold=500 script.qr
     @endcode
 
     Promotion is non-blocking: native compilation is queued on a background
@@ -398,11 +400,11 @@ qore --exec-mode=tiered --jit-ir-threshold=50 --jit-jit-threshold=500 script.qr
     it and no reference is taken to it.  Such a variable has no entry in the hash that \c get_local_vars()
     returns.  Which variables appear on the stack can depend on how the function was called.
 
-    A call can also have no frame of its own on the stack of local variables.  A frame number obtained by
-    counting calls can then select a different call.  In that case \c get_local_vars() can show another call's
-    variables and \c set_local_var_value() can change a variable of the same name in that call.  The latter
-    raises \c UNKNOWN-VARIABLE if the name is absent from the frame it searches.  Use the variable directly
-    when possible.
+    A call can also have no frame of its own on the stack of local variables, as when the IR interpreter runs
+    the function inline or native code calls it directly.  A frame number selects the same call in every mode:
+    if the frame, or a frame before it, is such a call, both functions raise \c AOT-FRAME-ERROR instead of
+    showing or changing the variables of another call.  \c set_local_var_value() raises \c UNKNOWN-VARIABLE if
+    the name is absent from the frame.  Use the variable directly when possible.
 
     In all four modes, @ref Qore::PO_ALLOW_DEBUGGER "PO_ALLOW_DEBUGGER" in the %Program that contains the
     function gives each call a complete frame, even when no debugger is attached.  For code compiled with
@@ -695,14 +697,10 @@ warning: a debugger is attached while code compiled without debugging (qcc -g) i
         variables that the native code keeps on the stack are read and set as in
         interpreted code
 
-    The frames are matched with the calls on the call stack of the thread up to
-    the first frame of top-level code, the first call of a builtin function,
-    such as @ref Qore::Program::run() "Program::run()" or
-    @ref Qore::call_function() "call_function()", or the first call made from
-    another @ref Qore::Program "Program" (as when the code of a child Program
-    calls get_local_vars() from a closure called by AOT-compiled code): calls
-    without a frame beyond it are not recognized, and the frames found there
-    can be those of other calls.  The local variables of the top-level code of a
+    The frames are matched with the calls on the call stack of the thread, also with
+    those that builtin functions make, such as @ref Qore::Program::run() "Program::run()" or
+    @ref Qore::call_function() "call_function()", and those made from another
+    @ref Qore::Program "Program".  The local variables of the top-level code of a
     @ref Qore::Program "Program" are on the stack and can be read and set also
     from AOT-compiled code.
 
@@ -712,8 +710,8 @@ warning: a debugger is attached while code compiled without debugging (qcc -g) i
     code; a call that native code makes directly runs native code without a
     frame also then.  These functions tell such a frame by the location where
     it runs, which in native code is a location constant of the compiled image;
-    a frame whose location is not known (past the end of the matching
-    described above) is taken to run native code.
+    a frame whose location is not known (past the first call made by a builtin
+    function or from another @ref Qore::Program "Program") is taken to run native code.
 
     Where the AOT metadata does not tell which variables are kept in native
     code (AOT binaries compiled before they were recorded, AOT binary format
@@ -729,7 +727,7 @@ warning: a debugger is attached while code compiled without debugging (qcc -g) i
 
     Compile <tt>.qo</tt> objects and <tt>.qmod</tt> modules again, and rebuild standalone executables, after an update
     of %Qore that changes the AOT format: the linker and the runtime refuse files that have another format.  The
-    current format is v63.
+    current format is v66.
 
     Common \c qcc options:
 

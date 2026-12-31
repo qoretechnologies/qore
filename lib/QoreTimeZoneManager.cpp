@@ -30,6 +30,7 @@
 */
 
 #include <qore/Qore.h>
+#include "qore/intern/QoreDiagnosticOutput.h"
 #include "qore/intern/QoreNeverDestroyed.h"
 #include "qore/intern/QoreTimeZoneManager.h"
 #include "qore/intern/qore_date_private.h"
@@ -2191,7 +2192,7 @@ void QoreTimeZoneManager::init_intern(QoreString& TZ) {
         return;
     }
     xsink.clear();
-    fprintf(stderr, "warning: unknown time zone TZ='%s', using UTC\n", TZ.c_str());
+    qore_stderr_printf("warning: unknown time zone TZ='%s', using UTC\n", TZ.c_str());
 }
 
 void QoreTimeZoneManager::init() {

@@ -118,6 +118,8 @@ class ExpressionPresentationTest inherits QUnit::Test {
         auto de = dp_get_all_expression_info("de-DE", opts);
         assertEq(keys original, keys de);
         assertEq("Summe", de.sum.display_name);
+        assertEq("Anweisungszeit", de{DP_FUNC_STATEMENT_TIME}.display_name);
+        assertEq(original{DP_FUNC_STATEMENT_TIME}.desc, dp_get_all_expression_info("zz", opts){DP_FUNC_STATEMENT_TIME}.desc);
         assertNeq(original.sum.groups, de.sum.groups);
         assertNeq(original.parse_int.short_desc, de.parse_int.short_desc);
         assertNeq(original.parse_bool.desc, de.parse_bool.desc);

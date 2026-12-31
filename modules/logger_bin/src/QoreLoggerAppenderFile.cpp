@@ -44,14 +44,25 @@ QoreLoggerAppenderFile::QoreLoggerAppenderFile(QoreObject* self, const QoreObjec
     init(filename, enc, xsink);
 }
 
+QoreLoggerAppenderFile::QoreLoggerAppenderFile(ExceptionSink* xsink, QoreObject* self,
+        const QoreLoggerAppenderFile& old) : QoreLoggerAppenderWithLayout(xsink, self, old) {
+    // the member of the copy holds the file of the original until it is replaced here
+    initFile(old.f->getEncoding(), xsink);
+    lifecycle_markers = old.lifecycle_markers.load();
+}
+
 void QoreLoggerAppenderFile::init(const QoreStringNode* filename, const QoreEncoding* enc, ExceptionSink* xsink) {
+    initFile(enc, xsink);
+    self->setMemberValue("fileName", QC_LOGGERAPPENDERFILE, filename->stringRefSelf(), xsink);
+}
+
+void QoreLoggerAppenderFile::initFile(const QoreEncoding* enc, ExceptionSink* xsink) {
     SimpleRefHolder<File> f(new File(enc));
     this->f = *f;
     this->f->ref();
 
     ReferenceHolder<QoreObject> file(new QoreObject(QC_FILE, getProgram(), f.release()), xsink);
     self->setMemberValue("file", QC_LOGGERAPPENDERFILE, file.release(), xsink);
-    self->setMemberValue("fileName", QC_LOGGERAPPENDERFILE, filename->stringRefSelf(), xsink);
 }
 
 //! Returns the file object for the appender

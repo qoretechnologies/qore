@@ -284,6 +284,30 @@ class TestProxy {
     }
 }
 
+#! Keeps everything that is logged
+class TextAppender inherits LoggerAppenderWithLayout {
+    private {
+        Mutex m();
+        string text = "";
+    }
+
+    constructor() : LoggerAppenderWithLayout("text", new LoggerLayoutPattern("%m")) {
+        open();
+    }
+
+    processEventImpl(int type, auto params) {
+        if (type == LoggerAppender::EVENT_LOG) {
+            AutoLock al(m);
+            text += params.toString() + "\n";
+        }
+    }
+
+    string get() {
+        AutoLock al(m);
+        return text;
+    }
+}
+
 public class HttpClientIoAuthTest inherits QUnit::Test {
     private {
         HttpServer server;
@@ -309,6 +333,7 @@ public class HttpClientIoAuthTest inherits QUnit::Test {
         addTestCase("plain HTTP proxy", \testProxyPlain());
         addTestCase("plain HTTP proxy: the caller's field instead of the Digest answer", \testProxyCallerField());
         addTestCase("CONNECT proxy", \testProxyConnect());
+        addTestCase("the hide_target option through a proxy that needs a login", \testProxyHiddenTarget());
         addTestCase("RestClientIo", \testRestClientIo());
 
         Logger logger("test", LoggerLevel::getLevelError());
@@ -538,6 +563,58 @@ public class HttpClientIoAuthTest inherits QUnit::Test {
         assertThrows("HTTPCLIENT-CONNECT-ERROR", "HTTP 407", \bad.request(), ("https://example.invalid", "GET",
             "/x"));
         assertEq(2, proxy.getRequests().size());
+    }
+
+    #! neither the log nor an error has the target of the request or the login of the proxy, also when the request is
+    #! sent again to answer the challenge of the proxy
+    testProxyHiddenTarget() {
+        string word = encode_url(DigestVerifier::Pass, True);
+        string basic = HttpAuthenticator::getBasicAuthorization(TestProxy::User, DigestVerifier::Pass);
+        list<string> secrets = ("PATH-ZQX", "QUERY-ZQX", DigestVerifier::Pass, word, basic.substr(6));
+        hash<HttpClientRequestOptions> hidden = <HttpClientRequestOptions>{"hide_target": True};
+        foreach string scheme in (("http", "https")) {
+            TextAppender text();
+            Logger logger("test", LoggerLevel::getLevelAll());
+            logger.addAppender(text);
+            HttpClientConnectionManager mgr(<HttpClientConnectionManagerOptions>{
+                "protocol": "h1",
+                "proxy_url": sprintf("http://%s:%s@127.0.0.1:%d", TestProxy::User, word, proxy.getPort()),
+                "max_request_retries": 0,
+                "logger": logger,
+            });
+            on_exit mgr.closeAll();
+            proxy.clear();
+            *hash<auto> resp;
+            *hash<ExceptionInfo> error;
+            try {
+                resp = mgr.request(scheme + "://example.invalid:8080", "GET", "/PATH-ZQX?a=QUERY-ZQX", NOTHING, NOTHING,
+                    NOTHING, True, hidden);
+            } catch (hash<ExceptionInfo> ex) {
+                error = ex;
+            }
+            string err = sprintf("%N", error);
+            if (scheme == "http") {
+                assertEq(NOTHING, error.err, scheme);
+                assertEq(200, resp.status_code, scheme);
+                assertEq("proxied http://example.invalid:8080/PATH-ZQX?a=QUERY-ZQX", resp.body, scheme);
+                assertRegex("requestIntern GET <masked>", text.get(), scheme + ": the message of the request");
+            } else {
+                # the proxy accepts the login of the second CONNECT request, and then refuses the server
+                assertEq("HTTPCLIENT-CONNECT-ERROR", error.err, scheme);
+                assertRegex("HTTP 403", error.desc, scheme);
+                assertRegex("answering the authentication challenge of the proxy for <masked>", text.get(),
+                    scheme + ": the message of the second attempt");
+            }
+            # the first request got the challenge, and the second one answered it
+            list<hash<auto>> reqs = proxy.getRequests();
+            assertEq(2, reqs.size(), scheme + ": the requests that the proxy got");
+            assertRegex("^Basic ", reqs[0].authorization, scheme);
+            assertRegex("^Digest ", reqs[1].authorization, scheme);
+            foreach string secret in (secrets) {
+                assertEq(-1, text.get().find(secret), sprintf("%s: log: secret %d", scheme, $#));
+                assertEq(-1, err.find(secret), sprintf("%s: error: secret %d", scheme, $#));
+            }
+        }
     }
 
     testRestClientIo() {

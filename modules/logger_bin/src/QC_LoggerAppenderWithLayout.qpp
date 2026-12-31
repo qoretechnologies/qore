@@ -65,6 +65,34 @@ LoggerAppenderWithLayout::constructor(*string name, LoggerLayout layout) {
     }
 }
 
+//! Creates a copy of the appender: an appender of its own, which is closed at first
+/** The copy has the name, the filters, the layout and the queue of the original; the objects themselves are not
+    copied, but the copy has a filter list of its own.  Opening and closing the copy has no effect on the original
+
+    @note if the code that makes the copy is restricted from external information, the layout formats no values of the
+    host (\c %%h, \c %%P, \c %%E) for the copy, as for an appender that such code creates; the locations of events are
+    given to the copy only as both the code that set the layout of the original and the code that makes the copy
+    see them
+
+    @throw SHARED-OBJECT-ERROR the appender is shared (see
+        @ref Qore::SandboxManager::shareObject() "SandboxManager::shareObject()"), such as an appender of a published
+        logger, and the calling code is restricted
+    @throw SANDBOX-REGISTRATION-ERROR a process-wide registration accepted the appender (the publication of a logger
+        does), and a sandbox governs the calling code
+
+    @since %Qore 3.0 an appender can be copied
+*/
+LoggerAppenderWithLayout::copy() {
+    if (qore_logger_check_appender_copy(old, xsink)) {
+        return;
+    }
+    ReferenceHolder<QoreLoggerAppenderWithLayout> na(new QoreLoggerAppenderWithLayout(xsink, self, *a), xsink);
+    if (*xsink || na->copyState(*a, xsink)) {
+        return;
+    }
+    self->setPrivate(CID_LOGGERAPPENDERWITHLAYOUT, na.release());
+}
+
 //! Assigns a layout to the appender
 /** @param layout the layout for the appender
 

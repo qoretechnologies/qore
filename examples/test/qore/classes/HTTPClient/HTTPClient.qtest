@@ -20,6 +20,183 @@
 
 %exec-class Main
 
+class LocalHttpProxyServer {
+    private:internal {
+        const IoTimeout = 60s;
+        Socket listener();
+        int port;
+        bool stopping = False;
+        Counter workers();
+        int connect_count = 0;
+        Mutex count_lck();
+    }
+
+    constructor() {
+        if (listener.bind("127.0.0.1:0", True)) {
+            throw "BIND-ERROR", strerror();
+        }
+        if (listener.listen()) {
+            throw "LISTEN-ERROR", strerror();
+        }
+        port = listener.getSocketInfo(False).port;
+        workers.inc();
+        background acceptLoop();
+    }
+
+    int getPort() {
+        return port;
+    }
+
+    int getConnectCount() {
+        AutoLock al(count_lck);
+        return connect_count;
+    }
+
+    stop() {
+        stopping = True;
+        try {
+            listener.shutdown();
+        } catch () {
+        }
+        try {
+            listener.close();
+        } catch () {
+        }
+        workers.waitForZero();
+    }
+
+    private acceptLoop() {
+        on_exit workers.dec();
+        while (!stopping) {
+            try {
+                if (!listener.isDataAvailable(50ms)) {
+                    continue;
+                }
+                *Socket client = listener.accept(50ms);
+                if (!client) {
+                    continue;
+                }
+                workers.inc();
+                background handleClient(client);
+            } catch () {
+                if (stopping) {
+                    break;
+                }
+            }
+        }
+    }
+
+    private handleClient(Socket client) {
+        on_exit {
+            try {
+                client.close();
+            } catch () {
+            }
+            workers.dec();
+        }
+        while (!stopping) {
+            hash<auto> hdr;
+            try {
+                if (!client.isDataAvailable(50ms)) {
+                    continue;
+                }
+                hdr = client.readHTTPHeader(IoTimeout);
+            } catch () {
+                return;
+            }
+            if (hdr.method == "CONNECT") {
+                {
+                    AutoLock al(count_lck);
+                    ++connect_count;
+                }
+                Socket upstream();
+                try {
+                    upstream.connect(hdr.path, IoTimeout);
+                } catch () {
+                    try {
+                        client.send("HTTP/1.1 502 Bad Gateway\r\nContent-Length: 0\r\n\r\n", IoTimeout);
+                    } catch () {
+                    }
+                    return;
+                }
+                on_exit {
+                    try {
+                        upstream.close();
+                    } catch () {
+                    }
+                }
+                client.send("HTTP/1.1 200 Connection Established\r\n\r\n", IoTimeout);
+                relayTunnel(client, upstream);
+                return;
+            }
+            # Forward plain HTTP proxy request to origin server
+            *list<*string> m = (hdr.path =~ x/^http:\/\/([^\/]+)(\/.*)?$/i);
+            if (!m) {
+                client.send("HTTP/1.1 400 Bad Request\r\nContent-Length: 0\r\n\r\n", IoTimeout);
+                return;
+            }
+            string target_host = m[0];
+            string rel_path = m[1] ?? "/";
+            Socket upstream();
+            upstream.connect(target_host, IoTimeout);
+            on_exit {
+                try {
+                    upstream.close();
+                } catch () {
+                }
+            }
+            upstream.send(sprintf("%s %s HTTP/1.1\r\nHost: %s\r\nConnection: close\r\n\r\n",
+                hdr.method, rel_path, target_host), IoTimeout);
+            hash<auto> rhdr = upstream.readHTTPHeader(IoTimeout);
+            string body = "";
+            if (rhdr."content-length") {
+                int clen = rhdr."content-length".toInt();
+                if (clen > 0) {
+                    body = upstream.recv(clen, IoTimeout);
+                }
+            } else if (rhdr."transfer-encoding" == "chunked") {
+                body = upstream.readHTTPChunkedBody(IoTimeout).body;
+            }
+            client.send(sprintf("HTTP/1.1 %d %s\r\nContent-Length: %d\r\nConnection: keep-alive\r\n\r\n%s",
+                rhdr.status_code, rhdr.status_message ?? "OK", body.size(), body), IoTimeout);
+            if (hdr.connection && hdr.connection.lwr() == "close") {
+                return;
+            }
+        }
+    }
+
+    private relayTunnel(Socket a, Socket b) {
+        Counter done(1);
+        background sub () {
+            on_exit done.dec();
+            relayOneWay(b, a);
+        }();
+        relayOneWay(a, b);
+        done.waitForZero();
+    }
+
+    private relayOneWay(Socket src, Socket dst) {
+        while (!stopping) {
+            try {
+                if (!src.isDataAvailable(50ms)) {
+                    continue;
+                }
+                binary data = src.recvBinary(0, IoTimeout);
+                if (!data) {
+                    break;
+                }
+                dst.send(data, IoTimeout);
+            } catch () {
+                break;
+            }
+        }
+        try {
+            dst.shutdown();
+        } catch () {
+        }
+    }
+}
+
 class HttpTestServer {
     public {
         int port;
@@ -989,15 +1166,40 @@ I45SPdad6fpziP1EtT5rfrC0ZH7cMU8edg==
     }
 
     pollProxyTest() {
-        #m_options.proxy = "http://198.59.191.234:8080"; #"http://75.119.130.35:3128";
-        if (!m_options.proxy) {
-            testSkip("no proxy set");
+        *string proxy_url = m_options.proxy;
+        string http_url = "http://hq.qoretechnologies.com";
+        string https_url = "https://hq.qoretechnologies.com";
+        bool local_proxy = !proxy_url;
+        *RealTestHttpServer http_serv;
+        *RealTestHttpServer https_serv;
+        *TempFile cert;
+        *LocalHttpProxyServer proxy_serv;
+        on_exit {
+            if (proxy_serv) {
+                proxy_serv.stop();
+            }
+            if (https_serv) {
+                delete https_serv;
+            }
+            if (http_serv) {
+                delete http_serv;
+            }
+        }
+        if (local_proxy) {
+            http_serv = new RealTestHttpServer(NOTHING, NOTHING, <HttpListenerOptionInfo>{"node": "127.0.0.1"});
+            cert = new TempFile("proxy-cert.pem", TestCert);
+            https_serv = new RealTestHttpServer(cert.getPath(), cert.getPath(),
+                <HttpListenerOptionInfo>{"node": "127.0.0.1"});
+            proxy_serv = new LocalHttpProxyServer();
+            proxy_url = sprintf("http://127.0.0.1:%d", proxy_serv.getPort());
+            http_url = sprintf("http://127.0.0.1:%d", http_serv.getPort());
+            https_url = sprintf("https://127.0.0.1:%d", https_serv.getPort());
         }
 
         {
             HTTPClient hc({
-                "url": "http://hq.qoretechnologies.com",
-                "proxy": m_options.proxy,
+                "url": http_url,
+                "proxy": proxy_url,
             });
 
             SocketPollOperation spop = hc.startPollConnect();
@@ -1031,10 +1233,14 @@ I45SPdad6fpziP1EtT5rfrC0ZH7cMU8edg==
         }
 
         {
-            HTTPClient hc({
-                "url": "https://hq.qoretechnologies.com",
-                "proxy": m_options.proxy,
-            });
+            hash<auto!> https_opts = {
+                "url": https_url,
+                "proxy": proxy_url,
+            };
+            if (local_proxy) {
+                https_opts.ssl_verify_cert = False;
+            }
+            HTTPClient hc(https_opts);
 
             SocketPollOperation spop = hc.startPollConnect();
             assertEq("connect", spop.getGoal());
@@ -1043,8 +1249,23 @@ I45SPdad6fpziP1EtT5rfrC0ZH7cMU8edg==
             pollSocketOperation(spop, 60s);
             assertEq("connected", spop.getState());
             assertTrue(spop.goalReached());
+            # startPollConnect() uses HttpClientConnMgrPollOp (no CONNECT response output)
+            assertNothing(spop.getOutput());
+            if (local_proxy) {
+                assertEq(1, proxy_serv.getConnectCount(), "HTTPS startPollConnect opened one CONNECT tunnel");
+            }
+
+            # Prove the connected HTTPS client sends a request through the proxy tunnel and receives 200
+            spop = hc.startPollSendRecv("GET", "/");
+            assertEq("received", spop.getGoal());
+            pollSocketOperation(spop, 60s);
+            assertEq("received", spop.getState());
+            assertTrue(spop.goalReached());
             hash<auto> h = spop.getOutput();
             assertEq(200, h."code");
+            if (local_proxy) {
+                assertEq(1, proxy_serv.getConnectCount(), "request reused the connected HTTPS proxy tunnel");
+            }
 
             hc.disconnect();
             spop = hc.startPollSendRecv("GET", "/");
@@ -1056,6 +1277,9 @@ I45SPdad6fpziP1EtT5rfrC0ZH7cMU8edg==
             assertTrue(spop.goalReached());
             h = spop.getOutput();
             assertEq(200, h."code");
+            if (local_proxy) {
+                assertEq(2, proxy_serv.getConnectCount(), "reconnect after disconnect opened a second CONNECT tunnel");
+            }
 
             spop = hc.startPollSendRecv("GET", "/");
             assertEq("received", spop.getGoal());

@@ -454,10 +454,15 @@ public class AbstractTable inherits AbstractSqlUtilBase {
                   - \c "key": (required) the column name to return
                   - \c "type": (optional) the data type for the output placeholder buffer (ex: @ref Qore::Type::Number "Type::Number")
 
+            - \c bulk: (@ref bool_type "bool") internal option used by
+              @ref BulkSqlUtil::BulkInsertOperation "BulkInsertOperation" to indicate that \a row is a hash-of-lists
+              block rather than a single row
+
             @note using \c "returning" with a database that does not support this clause will cause an exception to be thrown; see @ref SqlUtil::AbstractTable::hasReturning()
         */
         const InsertOptions = SqlDataCallbackOptions + {
             "returning": "stringhashlist",
+            "bulk": "bool",
         };
 
         #! default upsert option keys
@@ -5427,6 +5432,9 @@ table.insert(row);
         takes it in the SQL, such as the same operator on Oracle (\c "seq.nextval").
 
         @param row a hash representing the row to insert, as given to @ref SqlUtil::AbstractTable::insert() "insert()"
+        @param bulk @ref True "True" when the caller already knows \a row is a hash-of-lists block (internal, used by
+        @ref BulkSqlUtil::BulkInsertOperation "BulkInsertOperation" and
+        @ref TableMapper::InboundTableMapper "InboundTableMapper"; since %SqlUtil 3.43)
 
         @return the values bound to the placeholders of the insert's SQL, in their order; the output placeholders
         of a \c "returning" option follow them
@@ -5435,8 +5443,8 @@ table.insert(row);
 
         @since SqlUtil 3.11
     */
-    list<auto> getInsertArgs(hash<auto> row) {
-        return getInsertSqlAndArgs(row).args;
+    list<auto> getInsertArgs(hash<auto> row, bool bulk = False) {
+        return getInsertSqlAndArgs(row, bulk).args;
     }
 
     #! Inserts a row or a hash-of-lists row batch without transaction management
@@ -5505,7 +5513,7 @@ table.insert(row);
         # check data callback options if any
         validateOptionsIntern("OPTION-ERROR", getInsertOptions(), \opt);
 
-        hash<auto> ia = getInsertSqlAndArgs(row);
+        hash<auto> ia = getInsertSqlAndArgs(row, boolean(opt.bulk));
         sql = ia.sql;
         list<auto> exec_args = ia.args;
         args = exec_args;
@@ -5557,7 +5565,8 @@ table.insert(row);
         driver that binds arrays sets \c row_by_row to @ref True "True" for a row of list values that it cannot bind as
         arrays, which is then inserted row by row (issue #6695)
     */
-    private hash<auto> getInsertSqlAndArgs(hash<auto> row) {
+    private hash<auto> getInsertSqlAndArgs(hash<auto> row, bool bulk = False) {
+        delete bulk;
         # issue #3352: do not execute runtime DML while holding the lock
         if (!columns) {
             l.lock();
@@ -9948,7 +9957,7 @@ string sql = table.getSelectSql(sh, \args);
     }
 
     #! Returns the name of the schema of the table that a name of the table can be given with, if any
-    /** The default implementation returns @ref nothing: a name with a schema is then not the table's own name (see
+    /** The default implementation returns @ref nothing "nothing": a name with a schema is then not the table's own name (see
         isOwnTableName())
 
         @return the name of the schema of the table, or @ref nothing if the driver does not support a schema in a
@@ -10008,7 +10017,7 @@ string sql = table.getSelectSql(sh, \args);
     }
 
     #! Returns the name of the schema in which the connection finds a table whose name is given without a schema, if any
-    /** The default implementation returns @ref nothing: a name without a schema is then this table's name whatever its
+    /** The default implementation returns @ref nothing "nothing": a name without a schema is then this table's name whatever its
         schema (see isForeignConstraintTarget())
 
         @return the name of the default schema of the connection, or @ref nothing if it is not known
@@ -11064,7 +11073,8 @@ string sql = table.getSelectSql(sh, \args);
 
     private string doWhereExpressionIntern(reference<hash<QueryInfo>> info, string cn, auto we, *string column_name,
             *string cprefix) {
-        int wt = we.typeCode();
+        # an object is a value for the driver, also if its class has a typeCode() method of its own
+        int wt = Qore::type(we) == Type::Object ? NT_OBJECT : we.typeCode();
         if (wt == NT_HASH) {
             if (we.hasKey("cop")) {
                 *hash<auto> psm_copy = info.pseudo_column_map;
@@ -11127,7 +11137,7 @@ string sql = table.getSelectSql(sh, \args);
                     throw "WHERE-ERROR", sprintf("%s: operator hash for key %y expects a string column name; got "
                         "type %y instead", getDesc(), cn, we.arg.type());
                 we.arg = getColumnNameIntern(\info, we.arg);
-            } else if (column_name) {
+            } else if (column_name && Qore::type(we.arg) != Type::Object) {
                 *string sql = getWhereColumnComparisonIntern(\info, cn, column_name, cprefix, we.op, we.arg);
                 if (exists sql) {
                     return sql;
@@ -11146,7 +11156,7 @@ string sql = table.getSelectSql(sh, \args);
         if (we === NULL || !exists we) {
             return sprintf("%s is null", cn);
         }
-        if (column_name) {
+        if (column_name && wt != NT_OBJECT) {
             *string sql = getWhereColumnComparisonIntern(\info, cn, column_name, cprefix, OP_EQ, we);
             if (exists sql) {
                 return sql;
@@ -12821,6 +12831,12 @@ string str = table.getSqlValue(date);
         @throw VALUE-ERROR the given value cannot be converted to an SQL string (missing rules for value)
         */
     string getSqlValue(auto v) {
+        # no database has a literal for an object; its class can have a typeCode() or toString() method of its own, so
+        # it is refused before any code asks it
+        if (Qore::type(v) == Type::Object) {
+            throw "VALUE-ERROR", sprintf("%s: class %s cannot convert an object of class %y to an SQL string",
+                getDesc(), self.className(), get_class_name(v));
+        }
         *string str = getSqlValueImpl(v);
         if (!exists str)
             throw "VALUE-ERROR", sprintf("%s: class %s cannot convert type %y to an SQL string (value: %s)",
@@ -19524,6 +19540,52 @@ on_exit printf("SQL> %s\n", sql);
     */
     private *hash<auto> execReturningImpl(hash<auto> opt, string sql, list<auto> args) {
         return execData(opt, sql, args);
+    }
+
+    #! Returns trailing output placeholder bind arguments for a \c "returning" option
+    /** Drivers whose \c "returning" clause binds explicit output placeholders (such as Oracle \c RETURNING ... INTO)
+        override this method to return the placeholder type arguments in clause order so subsequent bulk blocks bind
+        the same output types as the first block.  Drivers that return a result set instead of output placeholders
+        return an empty list.
+
+        @param opt the insert options hash (containing \c "returning")
+        @return a list of output placeholder bind arguments, or an empty list
+
+        @since SqlUtil 3.43
+    */
+    list<auto> getReturningBindArgs(*hash<auto> opt) {
+        return ();
+    }
+
+    #! Normalizes a \c "returning" output hash from a prepared statement to column names
+    /** Drivers that rename non-identifier output placeholder names override this method to map them back to the
+        original column names.
+
+        @param rv the raw output hash from the statement
+        @param opt the insert options hash (containing \c "returning")
+        @return the normalized output hash
+
+        @since SqlUtil 3.43
+    */
+    *hash<auto> normalizeReturningOutput(*hash<auto> rv, *hash<auto> opt) {
+        return rv;
+    }
+
+    #! Returns @ref True "True" if inserting the given row requires row-by-row execution
+    /** Drivers that execute bulk inserts containing certain column value shapes (such as PostgreSQL array columns)
+        one row at a time rather than with array binds override this method so callers reusing a prepared statement
+        across blocks can delegate each block to insert().  The default implementation returns @ref False "False".
+
+        @param row the row or hash-of-lists block to inspect
+        @param bulk @ref True "True" when the caller already knows \a row is a hash-of-lists block (internal, used by
+        @ref BulkSqlUtil::BulkInsertOperation "BulkInsertOperation")
+        @return @ref True "True" if inserting \a row requires row-by-row execution, @ref False "False" otherwise
+
+        @since SqlUtil 3.43
+    */
+    bool isRowByRowInsert(hash<auto> row, bool bulk = False) {
+        delete bulk;
+        return False;
     }
 
     private abstract bool emptyImpl();

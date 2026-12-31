@@ -117,6 +117,11 @@ public:
     //! for the tests: returns the accesses of published rule sets by the checks since the process started (qore#8727)
     DLLLOCAL static RuleReadStats dbgRuleReadStats();
 
+#ifdef DEBUG
+    //! for the tests: calls \a call with the lock held that a thread takes to set the isolation domain of \a sm
+    DLLLOCAL static void dbgCallWithDomainLock(QoreSandboxManager& sm, const std::function<void()>& call);
+#endif
+
     //! The mixed isolation domain value: never a domain that can be set (see qore_isolation_domain_is_mixed())
     DLLLOCAL static const std::string& MixedIsolationDomain;
 

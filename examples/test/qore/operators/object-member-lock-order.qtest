@@ -21,10 +21,10 @@
     `a.o` was `b` and `b.o` was `a`; an assignment releases the first lock before it takes the next one.
 
     The program checks each form with one thread first: its result, and in a debug build that no lock was taken with
-    the lock of another object held, which does not depend on timing.  It then runs each form in two and three threads:
-    a check of the results and against a hang, which does not prove the order of the locks, as two threads rarely meet
-    between the two locks (the "locks" part of a debug build does).  A program that hangs is ended after a time limit,
-    which fails the test.
+    the lock of another object held, which does not depend on timing.  It then runs each form, and all of them mixed,
+    in two and three threads, each with an object of its own: a check that no thread gets an error and none hangs,
+    which does not prove the order of the locks, as two threads rarely meet between the two locks (the "locks" part
+    of a debug build does).  A program that hangs is ended after a time limit, which fails the test.
 
     The program is in \c object-member-lock-order/.
 */
@@ -37,7 +37,7 @@ class ObjectMemberLockOrderTest inherits QUnit::Test {
         #! the number of checks that the program makes
         const Checks = {
             "locks": 264,
-            "threads": 46,
+            "threads": 48,
             # only with a debug build
             "api": 55,
         };

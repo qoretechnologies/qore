@@ -186,6 +186,17 @@ public class Http1ClientConnection inherits HttpClientConnection {
         return getSocketIntern();
     }
 
+    #! Returns @ref True if the caller of a request took the socket of the connection over
+    bool isTakenOver() {
+        {
+            AutoLock al(lock);
+            if (exists upgrade_stream_id && taken_over_stream_id == upgrade_stream_id) {
+                return True;
+            }
+        }
+        return HttpClientConnection::isTakenOver();
+    }
+
     #! Records the latest request submitted on the connection: an upgrade request, whose caller takes the socket over
     #! after a \c 101 response, or another request, after which no upgrade request is the connection's (qore#7544)
     private recordSubmit(int sid, *hash<auto> headers) {

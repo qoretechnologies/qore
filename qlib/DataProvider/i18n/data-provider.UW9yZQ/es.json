@@ -1179,6 +1179,42 @@
           "source": "Use asc (default) or desc",
           "message": "Usar asc (por defecto) o desc"
         },
+        "app.UW9yZQ.expression.c29ydF9ieQ.display_name": {
+          "source": "sort_by",
+          "message": "Ordenar por claves"
+        },
+        "app.UW9yZQ.expression.c29ydF9ieQ.short_desc": {
+          "source": "Stably sorts records by one or more literal keys",
+          "message": "Ordena de forma estable registros por una o más claves literales"
+        },
+        "app.UW9yZQ.expression.c29ydF9ieQ.desc": {
+          "source": "Stably sorts a list of hash records by one or more literal keys (at most 32), each given as a field path string (ascending) or a hash with 'field' and optional 'direction' ('asc' or 'desc'). Missing and NULL values sort last in either direction. Values under each key must be all numeric, all dates, or all strings; mixed int, float, and number values are compared by exact numeric value, and NaN values sort equal to each other after all other numbers (before NULL in ascending order, first in descending order).",
+          "message": "Ordena de forma estable una lista de registros hash por una o más claves literales (como máximo 32), cada una indicada como una cadena de ruta de campo (ascendente) o un hash con 'field' y 'direction' opcional ('asc' o 'desc'). Los valores ausentes y NULL se ordenan al final en ambas direcciones. Los valores de cada clave deben ser todos numéricos, todas fechas o todas cadenas; los valores mixtos int, float y number se comparan por su valor numérico exacto, y los valores NaN se ordenan como iguales entre sí después de todos los demás números (antes de NULL en orden ascendente, primero en descendente)."
+        },
+        "app.UW9yZQ.expression.c29ydF9ieQ.arg.0.display_name": {
+          "source": "Records",
+          "message": "Registros"
+        },
+        "app.UW9yZQ.expression.c29ydF9ieQ.arg.0.short_desc": {
+          "source": "List of records to sort",
+          "message": "Lista de registros para ordenar"
+        },
+        "app.UW9yZQ.expression.c29ydF9ieQ.arg.0.desc": {
+          "source": "A list of hash records to sort stably",
+          "message": "Una lista de registros hash para ordenar de forma estable"
+        },
+        "app.UW9yZQ.expression.c29ydF9ieQ.arg.1.display_name": {
+          "source": "Keys",
+          "message": "Claves"
+        },
+        "app.UW9yZQ.expression.c29ydF9ieQ.arg.1.short_desc": {
+          "source": "Sort key specifications",
+          "message": "Especificaciones de claves de ordenación"
+        },
+        "app.UW9yZQ.expression.c29ydF9ieQ.arg.1.desc": {
+          "source": "A non-empty list of up to 32 literal sort keys, each a field path string (ascending) or a hash with 'field' and optional 'direction' ('asc' or 'desc')",
+          "message": "Una lista no vacía de hasta 32 claves literales de ordenación, cada una como cadena de ruta de campo (ascendente) o hash con 'field' y opcionalmente 'direction' ('asc' o 'desc')"
+        },
         "app.UW9yZQ.expression.Z3JvdXBfYnk.display_name": {
           "source": "group_by",
           "message": "Agrupar por clave"
@@ -4040,8 +4076,20 @@
           "message": "Devuelve la fecha/hora actual con precisión de microsegundos"
         },
         "app.UW9yZQ.expression.bm93.desc": {
-          "source": "Returns the current date/time with microsecond precision",
-          "message": "Devuelve la fecha/hora actual con precisión de microsegundos"
+          "source": "Returns the current time, which can be the transaction start on a database",
+          "message": "Devuelve la hora actual, que en una base de datos puede ser la del inicio de la transacción."
+        },
+        "app.UW9yZQ.expression.c3RhdGVtZW50X3RpbWU.display_name": {
+          "source": "statement_time",
+          "message": "Hora de la sentencia"
+        },
+        "app.UW9yZQ.expression.c3RhdGVtZW50X3RpbWU.short_desc": {
+          "source": "Returns the statement time",
+          "message": "Devuelve la hora de la sentencia."
+        },
+        "app.UW9yZQ.expression.c3RhdGVtZW50X3RpbWU.desc": {
+          "source": "Reads the clock no earlier than statement start, or on each evaluation in memory",
+          "message": "Lee el reloj a partir del inicio de la sentencia o en cada evaluación en memoria."
         },
         "app.UW9yZQ.expression.eWVhcnM.display_name": {
           "source": "years",

@@ -1151,7 +1151,19 @@ public:
             str->sprintf("%d=<%p>, ", i->first, i->second.first);
     }
 
+    //! Releases the private data that the destructors have not taken, when the object is deleted
+    /** The list is empty at the ordinary deletion, as the default destructor of a builtin class takes the private data
+        too (except for QoreClass::setReleasePrivateDataAfterDestructors()).  The list is searched, instead of a flag
+        for a destructor that was not run, as a constructor can still set private data while another thread deletes the
+        object and the turn of the class's destructor has passed.
+    */
     DLLLOCAL void derefAll(ExceptionSink* xsink) const {
+        for (const auto& i : keymap) {
+            if (!i.second.second && i.second.first) {
+                releaseWithoutDestructor(xsink);
+                break;
+            }
+        }
         for (keymap_t::const_iterator i = keymap.begin(), e = keymap.end(); i != e; ++i) {
             if (!i->second.second && i->second.first) {
                 qore_object_private_data_released(i->first, i->second.first);
@@ -1159,6 +1171,11 @@ public:
             }
         }
     }
+
+    //! Calls AbstractDestructorPrivateData::objectReleased() for each private data that has it; the destructor of a
+    //! builtin class takes the private data of the class from the list, so what is still there was not told: no
+    //! destructor was run (the constructor failed), or the call of the destructor was refused
+    DLLLOCAL void releaseWithoutDestructor(ExceptionSink* xsink) const;
 
     DLLLOCAL AbstractPrivateData* getAndClearPtr(qore_classid_t key) {
         keymap_t::iterator i = keymap.find(key);
@@ -1439,7 +1456,8 @@ public:
     //! set when the object's destruction has started; read without the object's locks as status is
     std::atomic<bool> in_destructor;
     bool recursive_ref_found;
-    //! A constructor failed. Even if it published self, deletion must skip the whole destructor chain (#9100).
+    //! A constructor failed, or the copy methods run or did not end. Even if self was published, deletion must skip the
+    //! whole destructor chain (#9100): a copy has the members of its source until its copy methods have ended
     std::atomic<bool> construction_failed{false};
     //! Set when trusted code marks the object as shared by every Program of the process (qore#6843)
     /** Code that a sandbox governs cannot then change the object's members or delete it, except for the code of a
@@ -3347,7 +3365,8 @@ public:
 
     //! Consume the failed construction's reference, including the usual cycle check.
     /** The object is deleted by doDeleteIntern() without its destructor, which would use members that the failed
-        construction did not make; a copy whose members could not be copied can have no member hash (qore#8772)
+        construction did not make, or, for a copy whose copy methods did not end, members that belong to its source; a
+        copy whose members could not be copied can have no member hash (qore#8772)
     */
     DLLLOCAL void obliterate(ExceptionSink* xsink) {
         // Another owner of self can perform the eventual deletion, including an explicit delete.
@@ -3356,6 +3375,20 @@ public:
         // in force for the object then too (qore#9701)
         finishMemberRulesAfterFailure(xsink);
         obj->deref(xsink);
+    }
+
+    //! Marks a copy whose copy methods are about to run: its deletion skips the destructors, as in obliterate()
+    /** No other code has the copy yet, so that nobody can see it without the mark before endCopyMethods() */
+    DLLLOCAL void beginCopyMethods() {
+        construction_failed.store(true, std::memory_order_relaxed);
+    }
+
+    //! The copy methods ended well: the copy has what its destructors release
+    /** A deletion in another thread at the same time runs the destructors or not, depending on what it reads (once, in
+        doDeleteIntern())
+    */
+    DLLLOCAL void endCopyMethods() {
+        construction_failed.store(false, std::memory_order_release);
     }
 
     DLLLOCAL void doPrivateException(const char* mem, ExceptionSink* xsink) const {

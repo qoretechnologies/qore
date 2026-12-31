@@ -1,0 +1,299 @@
+#!/usr/bin/env qore
+# -*- mode: qore; indent-tabs-mode: nil -*-
+# Copyright 2026 Qore Technologies, s.r.o.
+
+/*  An answer of a token server with an access token that is missing, empty or blank gives no login: both REST clients
+    raise the same error for it, whether they share their login or not, and keep the token that they have.  An empty or
+    blank refresh token is no refresh token.
+*/
+
+%modern
+
+%prepend-module-path "${SCRIPT_DIR}/../../../../qlib"
+
+%requires ../../LiveProviderTest.qm
+%requires QUnit
+%requires Util
+%requires HttpServer
+%requires json
+%requires RestClient
+%requires RestClientIo
+%requires AzureAuth
+%requires OneRecordClient
+%requires EmpathicBuildingDataProvider
+%requires TableauRestClient
+%requires ZeyosRestClient
+
+%exec-class TokenAnswerValuesTest
+
+#! A token endpoint that gives the answer of the test
+class TokenServer inherits AbstractHttpRequestHandler {
+    private {
+        Mutex m();
+        hash<auto> answer = {};
+    }
+
+    setAnswer(hash<auto> answer) {
+        AutoLock al(m);
+        self.answer = answer;
+    }
+
+    hash<HttpResponseInfo> handleRequest(HttpListenerInterface listener, Socket s, hash<auto> cx, hash<auto> hdr,
+            *data body) {
+        AutoLock al(m);
+        return <HttpResponseInfo>{
+            "code": 200,
+            "hdr": {"Content-Type": "application/json"},
+            "body": make_json(answer),
+        };
+    }
+}
+
+class TokenAnswerValuesTest inherits QUnit::Test {
+    private {
+        TokenServer handler();
+        HttpServer server(<HttpServerOptionInfo>{});
+        string url;
+
+        #! Answers without a usable token, and what the error says about them
+        const NoToken = (
+            {"answer": {"access_token": "", "token_type": "Bearer"}, "fault": "an empty access_token"},
+            {"answer": {"access_token": "  ", "token_type": "Bearer"}, "fault": "an empty access_token"},
+            {"answer": {"access_token": " \t\r\n", "token_type": "Bearer"}, "fault": "an empty access_token"},
+            {"answer": {"token_type": "Bearer"}, "fault": "no access_token"},
+            {"answer": {"access_token": 5, "token_type": "Bearer"}, "fault": "access_token with type \"integer\""},
+            {"answer": {"access_token": "new-secret"}, "fault": "no token_type"},
+            {"answer": {"OAuth": {}, "access_token": ""}, "fault": "no access_token and no token_type"},
+            {"answer": {"OAuth": {"access_token": " ", "token_type": "Bearer"}}, "fault": "an empty access_token"},
+        );
+    }
+
+    constructor() : QUnit::Test("TokenAnswerValues", "1.0", \ARGV) {
+        server.setDefaultHandler("token", handler);
+        url = sprintf("http://127.0.0.1:%d", server.addListener(<HttpListenerOptionInfo>{
+            "node": "127.0.0.1",
+            "service": 0,
+        }).port);
+        addTestCase("what a token is", \isTokenTest());
+        foreach bool io in ((False, True)) {
+            foreach bool shared in ((False, True)) {
+                foreach bool polled in ((False, True)) {
+                    hash<auto> c = {} + {"io": io, "shared": shared, "polled": polled};
+                    string name = sprintf("%s, %s login, %s", io ? "RestClientIo" : "RestClient",
+                        shared ? "shared" : "own", polled ? "polled" : "blocking");
+                    addTestCase(name + ": no access token", sub () { noTokenTest(c); });
+                    addTestCase(name + ": no refresh token", sub () { noRefreshTokenTest(c); });
+                }
+            }
+        }
+        addTestCase("sealed credentials", \sealedTest());
+        addTestCase("the options of a connection", \connectionTest());
+        addTestCase("AzureAuth", \azureTest());
+        addTestCase("OneRecordClient", \oneRecordTest());
+        addTestCase("EmpathicBuilding connection", \empathicBuildingTest());
+        addTestCase("EmpathicBuilding asynchronous client", \empathicBuildingAsyncTest());
+        addTestCase("ZeyosRestClient", \zeyosTest());
+        addTestCase("Tableau clients", \tableauTest());
+        set_return_value(main());
+    }
+
+    globalTearDown() {
+        delete server;
+    }
+
+    private hash<auto> getOptions() {
+        return {
+            "url": url,
+            "data": "json",
+            "oauth2_client_id": "client",
+            "oauth2_client_secret": "secret",
+            "oauth2_token_url": url + "/token",
+            "oauth2_grant_type": "authorization_code",
+            "oauth2_auth_url": url + "/auth",
+            "oauth2_redirect_url": url + "/redirect",
+            "token": "given",
+            "oauth2_refresh_token": "refresh-0",
+        };
+    }
+
+    private object getClient(hash<auto> c) {
+        return c.io
+            ? new RestClientIo::RestClientIo(getOptions())
+            : new RestClient::RestClient(getOptions(), True);
+    }
+
+    #! Renews the login of the client, and gives it the answer if the caller has to
+    private renew(object client, hash<auto> c) {
+        if (!c.polled) {
+            client.getNewToken();
+            return;
+        }
+        auto h = client.startOAuth2PollRefreshToken();
+        AbstractPollOperation op = c.io
+            # only a shared login has an operation of its own
+            ? (h.poll ?? h.rcio.startPollRawRequestWithOptions("POST", h.path, h.body, h.headers,
+                {"raw_response": True}))
+            : h;
+        while (*hash<SocketPollInfo> info = op.continuePoll()) {
+            Socket::poll((info,), 30s);
+        }
+        hash<auto> output = {} + op.getOutput();
+        auto body = output."response-body" ?? output.body;
+        hash<auto> answer = body.typeCode() == NT_HASH ? body : parse_json(body.toString());
+        if (c.io) {
+            client.updateOAuth2Token(answer, h.token_state);
+        } else {
+            client.gotOAuth2LoginInfo(answer, True);
+        }
+    }
+
+    isTokenTest() {
+        foreach auto value in (("t", " t ", "0")) {
+            assertTrue(RestClient::RestDiagnostics::isToken(value), sprintf("%y", value));
+        }
+        foreach auto value in ((NOTHING, "", " ", "\t\r\n", 1, True, {}, (), <20>)) {
+            assertFalse(RestClient::RestDiagnostics::isToken(value), sprintf("%y", value));
+        }
+        assertNothing(RestClient::RestDiagnostics::getTokenResponseFault({"access_token": "t", "token_type": "B"}));
+    }
+
+    noTokenTest(hash<auto> c) {
+        foreach hash<auto> h in (NoToken) {
+            string info = sprintf("%y", h.answer);
+            object client = getClient(c);
+            # the login is shared with the copy
+            *object other = c.shared ? client.copyWithUrl(url) : NOTHING;
+            handler.setAnswer(h.answer);
+            *hash<ExceptionInfo> ex;
+            try {
+                renew(client, c);
+            } catch (hash<ExceptionInfo> ex0) {
+                ex = ex0;
+            }
+            assertEq("REST-LOGIN-ERROR", ex.err, info);
+            assertRegex(" is invalid: it has " + h.fault + "; keys in the response: ", ex.desc, info);
+            assertFalse(ex.desc =~ /new-secret/, info);
+            assertEq("given", client.getToken(), info);
+            assertEq("refresh-0", client.getOAuth2Options().oauth2_refresh_token, info);
+            if (other) {
+                assertEq("given", other.getToken(), info);
+                # the next renewal is a new request
+                handler.setAnswer({"access_token": "new", "token_type": "Bearer", "refresh_token": "refresh-1"});
+                renew(other, c);
+                assertEq(("new", "refresh-1"), (other.getToken(), other.getOAuth2Options().oauth2_refresh_token), info);
+            }
+        }
+    }
+
+    noRefreshTokenTest(hash<auto> c) {
+        foreach auto refresh in (("", "  ", "\t\n")) {
+            string info = sprintf("%y", refresh);
+            object client = getClient(c);
+            *object other = c.shared ? client.copyWithUrl(url) : NOTHING;
+            handler.setAnswer({"access_token": "new", "token_type": "Bearer", "refresh_token": refresh});
+            renew(client, c);
+            assertEq(("new", "refresh-0"), (client.getToken(), client.getOAuth2Options().oauth2_refresh_token), info);
+            if (other) {
+                # the operation takes the login of the others without a request
+                handler.setAnswer({"access_token": "newer", "token_type": "Bearer"});
+                renew(other, c);
+                assertEq((c.polled ? "new" : "newer", "refresh-0"),
+                    (other.getToken(), other.getOAuth2Options().oauth2_refresh_token), info);
+            }
+        }
+    }
+
+    sealedTest() {
+        # the token URL must be an HTTPS URL, so only the check of the fields is made here
+        foreach auto value in (("", " ")) {
+            assertEq("an empty access_token", RestClient::RestDiagnostics::getTokenResponseFault(
+                SealedOAuth2Credentials::getTokenFields({"access_token": value, "token_type": "Bearer"})));
+        }
+    }
+
+    connectionTest() {
+        RestConnection conn("test", "test", "rest" + url, {}, getOptions() - ("url", "data"));
+        foreach auto value in (("", " ", 5)) {
+            assertThrows("REST-LOGIN-ERROR", "access_token", \conn.processOAuth2TokenResponse(),
+                {"access_token": value, "token_type": "Bearer"});
+        }
+        hash<auto> opts = conn.processOAuth2TokenResponse({"access_token": "new", "refresh_token": " "});
+        assertEq(("new", "refresh-0"), (opts.token, opts.oauth2_refresh_token));
+        # a provider can give its token in another place; the options are not stored in the connection
+        assertEq("given", conn.processOAuth2TokenResponse({"other": "x"}).token);
+    }
+
+    azureTest() {
+        foreach auto value in ((NOTHING, "", " ", 5)) {
+            handler.setAnswer({"access_token": value, "expires_in": 3600});
+            assertThrows("AZURE-AUTH-ERROR", "missing 'access_token'", sub () {
+                getEntraTokenClientCredentials("tenant", "client", "secret", "scope",
+                    {"base_url": url, "force_refresh": True});
+            });
+        }
+    }
+
+    oneRecordTest() {
+        foreach auto value in ((NOTHING, "", " ", 5)) {
+            handler.setAnswer({"access_token": value, "expires_in": 3600});
+            OneRecordClient client(url, <OneRecordClientOptions>{
+                "tokenEndpoint": url + "/token",
+                "clientId": "client",
+                "clientSecret": "secret",
+            });
+            on_exit client.close();
+            assertThrows("ONE-RECORD-AUTH-ERROR", "missing 'access_token'", \client.getServerInfo());
+        }
+    }
+
+    zeyosTest() {
+        foreach auto value in ((NOTHING, "", " ", 5)) {
+            handler.setAnswer({"token": value});
+            assertThrows("REST-LOGIN-ERROR", "does not contain a token", sub () {
+                new ZeyosRestClient({"url": replace(url, "://", "://u:p@"), "appsecret": "s", "instance": "i"});
+            });
+        }
+        handler.setAnswer({"token": "good"});
+        ZeyosRestClient client({"url": replace(url, "://", "://u:p@"), "appsecret": "s", "instance": "i"});
+        assertEq("good", client.getToken());
+    }
+
+    tableauTest() {
+        foreach auto value in ((NOTHING, "", " ")) {
+            handler.setAnswer({"credentials": {"token": value, "site": {"id": "site-1"}}});
+            assertThrows("TABLEAU-ERROR", "does not contain a session token", sub () {
+                TableauRestClient::TableauRestClient client({"url": url, "token_name": "n",
+                    "token_secret": "s"}, True);
+                client.get("sites");
+            });
+        }
+    }
+
+    empathicBuildingAsyncTest() {
+        foreach auto value in ((NOTHING, "", " ")) {
+            handler.setAnswer({"token": value});
+            assertThrows("EMPATHICBUILDING-LOGIN-ERROR", "has no token", sub () {
+                new EmpathicBuildingRestClientIo({"url": url, "username": "u", "password": "p"});
+            });
+            handler.setAnswer({"token": value, "access_token": "good"});
+            EmpathicBuildingRestClientIo client({"url": url, "username": "u", "password": "p"});
+            assertEq("good", client.getToken(), sprintf("%y", value));
+        }
+    }
+
+    empathicBuildingTest() {
+        # a blank "token" value does not replace the access token
+        foreach auto value in (("", " ")) {
+            assertEq("good", EmpathicBuildingRestClient::getHaltianOptions({"token": value, "access_token": "good"},
+                {"token": "good"}).token, sprintf("%y", value));
+            handler.setAnswer({"token": value, "access_token": "good"});
+            EmpathicBuildingRestClient client({"url": url, "username": "u", "password": "p"});
+            assertEq("good", client.getToken(), sprintf("%y", value));
+            # its connection has no user, also when the options are given back
+            client.setOAuth2Options(client.getOAuth2Options());
+            client.setOAuth2Options({"password": "p2"});
+            assertEq((NOTHING, NOTHING), (client.getUsername(), client.getPassword()));
+            assertEq(("u", "p2"), (client.getOAuth2Options().username, client.getOAuth2Options().password));
+        }
+    }
+}

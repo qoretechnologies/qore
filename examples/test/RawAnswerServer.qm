@@ -1,0 +1,129 @@
+# -*- mode: qore; indent-tabs-mode: nil -*-
+#! @file RawAnswerServer.qm an HTTP/1.1 server that gives the answers of a test, byte by byte as the test makes them
+
+/*  RawAnswerServer.qm Copyright (C) 2026 Qore Technologies, s.r.o.
+
+    Permission is hereby granted, free of charge, to any person obtaining a
+    copy of this software and associated documentation files (the "Software"),
+    to deal in the Software without restriction, including without limitation
+    the rights to use, copy, modify, merge, publish, distribute, sublicense,
+    and/or sell copies of the Software, and to permit persons to whom the
+    Software is furnished to do so, subject to the following conditions:
+
+    The above copyright notice and this permission notice shall be included in
+    all copies or substantial portions of the Software.
+
+    THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR
+    IMPLIED, INCLUDING BUT NOT LIMITED TO THE WARRANTIES OF MERCHANTABILITY,
+    FITNESS FOR A PARTICULAR PURPOSE AND NONINFRINGEMENT. IN NO EVENT SHALL THE
+    AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER
+    LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING
+    FROM, OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER
+    DEALINGS IN THE SOFTWARE.
+*/
+
+module RawAnswerServer {
+    version = "1.0";
+    desc    = "an HTTP/1.1 server that gives the answers of a test byte by byte";
+    author  = "David Nichols <david@qore.org>";
+    url     = "http://qore.org";
+    license = "MIT";
+}
+
+/** A client test that needs a response that no real server makes, such as one with a damaged body, starts this server
+    with the bytes of its responses and checks the requests that it got.
+
+    @par Example:
+    @code{.py}
+%requires ../../RawAnswerServer.qm
+
+RawAnswerServer::Server server((RawAnswerServer::Server::answer(200, {"Content-Type": "text/plain"}, "ok"),));
+# a client sends a request to server.getUrl()
+assertEq(("GET /path",), server.getRequests());
+    @endcode
+*/
+public namespace RawAnswerServer {
+#! Gives one answer on each connection
+public class Server {
+    private {
+        #! The time limit of each wait
+        const Guard = 20s;
+
+        #! The port on 127.0.0.1
+        int port;
+
+        #! Each request that was read, or the error of the server
+        Queue seen();
+
+        #! Is decremented when the last connection is closed
+        Counter done(1);
+    }
+
+    #! Starts the server
+    constructor(list<binary> answers) {
+        Socket listener();
+        listener.bind("127.0.0.1:0");
+        listener.listen();
+        port = listener.getSocketInfo().port;
+        background Server::serve(listener, seen, done, answers);
+    }
+
+    string getUrl() {
+        return sprintf("http://127.0.0.1:%d", port);
+    }
+
+    #! Waits for the end of the server and returns the method and the path of each request that it got
+    /** An error of the server is an element of the list too, and so is a server that has not ended in time
+    */
+    list<string> getRequests() {
+        list<string> rv = ();
+        if (done.waitForZero(Guard)) {
+            push rv, "the server has not ended";
+        }
+        while (seen.size()) {
+            push rv, seen.get(Guard);
+        }
+        return rv;
+    }
+
+    #! Returns an answer with its body in one piece
+    static binary answer(int status, hash<auto> hdr, data body) {
+        return binary(getHead(status, hdr + {"Content-Length": body.size()})) + binary(body);
+    }
+
+    #! Returns an answer with the given chunks; the header can have a \c Transfer-Encoding of its own
+    static binary chunkedAnswer(int status, hash<auto> hdr, list<data> chunks) {
+        binary rv = binary(getHead(status, {"Transfer-Encoding": "chunked"} + hdr));
+        foreach data chunk in (chunks) {
+            rv += binary(sprintf("%x\r\n", chunk.size())) + binary(chunk) + binary("\r\n");
+        }
+        return rv + binary("0\r\n\r\n");
+    }
+
+    private static string getHead(int status, hash<auto> hdr) {
+        string rv = sprintf("HTTP/1.1 %d %s\r\nConnection: close\r\n", status, status == 200 ? "OK" : "Refused");
+        map rv += sprintf("%s: %s\r\n", $1.key, $1.value), hdr.pairIterator();
+        return rv + "\r\n";
+    }
+
+    private static serve(Socket listener, Queue seen, Counter done, list<binary> answers) {
+        on_exit done.dec();
+        try {
+            foreach binary answer in (answers) {
+                Socket peer = listener.accept(Guard);
+                on_exit peer.close();
+                hash<auto> hdr = peer.readHTTPHeader(Guard);
+                seen.push(hdr.method + " " + hdr.path);
+                if (hdr."transfer-encoding" == "chunked") {
+                    peer.readHTTPChunkedBodyBinary(Guard);
+                } else if (int size = (hdr."content-length" ?? 0).toInt()) {
+                    peer.recvBinary(size, Guard);
+                }
+                peer.send(answer);
+            }
+        } catch (hash<ExceptionInfo> ex) {
+            seen.push(ex.err + ": " + ex.desc);
+        }
+    }
+}
+}

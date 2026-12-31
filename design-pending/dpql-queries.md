@@ -381,7 +381,7 @@ What each would need. This is no promise, and nothing here is planned before a u
 
 Steps b, c and d do not wait for each other. A text form for joins would be a separate proposal, if at all. For the
 delivery report, a1, a2 and b are enough; the lines per supplier are then the input of a chart
-(`design-pending/charts.md`). A share of late deliveries needs all *expected* deliveries as input: a query over received
+(`design/charts.md`). A share of late deliveries needs all *expected* deliveries as input: a query over received
 events cannot see a delivery that never came.
 
 **Out of scope:** changes of data; other kinds of joins, and joins of more than two sources; subqueries, set operators

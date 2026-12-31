@@ -53,6 +53,7 @@ via $ref.
 @section yamlschemausage Usage
 
 @code{.py}
+%requires yaml
 %requires YamlSchema
 
 hash<auto> schema = {
@@ -61,18 +62,18 @@ hash<auto> schema = {
         "name": {"type": "string"},
         "age": {"type": "integer", "minimum": 0}
     },
-    "required": ["name"]
+    "required": ("name",)
 };
 
 YamlSchemaValidator validator(schema);
 
 # Valid data
 auto data = parse_yaml("name: Alice\nage: 30");
-assertTrue(validator.validate(data));
+bool valid = validator.validate(data);  # True
 
 # Invalid data - missing required field
 data = parse_yaml("age: 30");
-assertFalse(validator.validate(data));
+valid = validator.validate(data);  # False
 @endcode
 
 @section yamlschemaclasses Classes
@@ -134,24 +135,25 @@ public hashdecl YamlSchemaValidationResult {
 
     @par Example: Basic validation
     @code{.py}
+%requires yaml
 hash<auto> schema = {
     "type": "object",
     "properties": {
         "name": {"type": "string"},
         "age": {"type": "integer", "minimum": 0}
     },
-    "required": ["name"]
+    "required": ("name",)
 };
 
 YamlSchemaValidator validator(schema);
 
 # Valid data
 auto data = parse_yaml("name: Alice\nage: 30");
-assertTrue(validator.validate(data));
+bool valid = validator.validate(data);  # True
 
 # Invalid data - missing required field
 data = parse_yaml("age: 30");
-assertFalse(validator.validate(data));
+valid = validator.validate(data);  # False
     @endcode
 
     @par Example: Recursive schema (tree structure)
@@ -168,19 +170,20 @@ hash<auto> schema = {
 };
 
 YamlSchemaValidator validator(schema);
-assertTrue(validator.validate({
+bool valid = validator.validate({
     "name": "root",
-    "children": [
-        {"name": "child1", "children": []},
-        {"name": "child2", "children": [
-            {"name": "grandchild"}
-        ]}
-    ]
-}));
+    "children": (
+        {"name": "child1", "children": ()},
+        {"name": "child2", "children": (
+            {"name": "grandchild"},
+        )}
+    )
+});  # True
     @endcode
 
     @par Example: Detailed error reporting
     @code{.py}
+%requires yaml
 YamlSchemaValidator validator(schema);
 auto data = parse_yaml("name: 123\nage: -5");
 

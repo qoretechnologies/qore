@@ -573,6 +573,12 @@ queue.push(value: "wrong");  # PARSE-TYPE-ERROR
       (@ref Qore::InputStream::readWithTimeout() "InputStream::readWithTimeout()"); and the retries of
       @ref Qore::File::lockBlocking() "File::lockBlocking()"
     - <b>Database operations:</b> waiting for a @ref Qore::SQL::Datasource "Datasource" transaction lock
+    - <b>Calls of builtin functions and methods:</b> once a weak reference to any list or hash was made in the
+      process, a call whose arguments hold many lists and hashes can be a check point before the builtin code runs:
+      about 100 in all arguments together, or fewer if a weak reference designates or designated one of them, as the
+      arguments are searched for such lists and hashes, and these are copied.  Arguments of plain data (without objects,
+      closures, call references and references), in which no weak reference designates or designated a list or a hash,
+      are not affected
 
     A thread blocked at a check point is woken as soon as cancellation is requested, so the wait ends at once with
     \c THREAD-CANCELLED; @ref Qore::Thread::Condition::wait() "Condition::wait()" returns with its lock held also
@@ -699,7 +705,7 @@ hash<auto> sub mount_step(int budget_ms) {
 
     @code{.py}
 %modern
-release() {
+sub release() {
     # BROKEN: on a cancelled thread lock() throws THREAD-CANCELLED, "owned" is never cleared, and
     # every thread waiting for this ownership blocks forever
     m.lock();
@@ -716,7 +722,7 @@ release() {
 
     @code{.py}
 %modern
-release() {
+sub release() {
     defer_thread_cancel(sub () {
         m.lock();
         on_exit m.unlock();

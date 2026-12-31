@@ -88,6 +88,7 @@ module QoreTokenizerUtils {
 
     @par Example: Chunk a document for RAG
     @code{.py}
+%requires json
 %requires QoreTokenizerUtils
 
 hash<auto> config = parse_json(ReadOnlyFile::readTextFile("tokenizer.json"));

@@ -56,7 +56,7 @@ class DeletedObjectGenericVariantTest inherits QUnit::Test {
             "|\"plain-auto\"|RUNTIME-OVERLOAD-ERROR|\"plain-auto\"|\"plain-auto\"|\"plain-auto\""
             "|RUNTIME-OVERLOAD-ERROR|RUNTIME-OVERLOAD-ERROR|RUNTIME-OVERLOAD-ERROR"
             "|base-X,base-auto,base-X,base-auto,base-X,base-auto|base-X,override-auto,base-X,override-auto"
-            "|base-auto,override-auto|X,plain-auto,X|[True, True, True, True]";
+            "|base-auto,override-auto|X,plain-auto,X|[\"0:False:True\", \"1:True:True\", \"2:False:True\", \"3:True:True\"]";
     }
 
     private {

@@ -83,6 +83,10 @@ enum QoreFinalizeLoop : int {
 //! cancellation, once (debug builds only; dbg_force_finalize_cancel()); process-wide: it fires in whichever lowering
 //! first reaches that loop at that index, on any thread, which can be a callee of the batch of another function
 DLLLOCAL void qore_dbg_force_finalize_cancel(int loop, int64_t index);
+
+//! Returns the number of unchecked list reads that the native lowerings emitted as checked reads, as they did not find
+//! the list that their loop reads (QoreIRToLLVM::directListReadFromSource(); debug builds only; process-wide)
+DLLLOCAL int64 qore_dbg_loop_source_fallbacks();
 #endif
 
 //! The metadata that marks the reference that the prologue of a fast entry takes to a boxed argument
@@ -867,6 +871,51 @@ private:
 
     // Typed collection state proven or materialized while lowering the current function.
     std::unordered_map<uint32_t, llvm::Value*> typed_list_data_ptrs;
+    //! the frame slot of the copy that qore_rt_list_loop_source() made of a list read by a loop (or NOTHING): the
+    //! reads of the list's entries that do not use typed_list_data_ptrs read the copy when there is one
+    std::unordered_map<uint32_t, llvm::Value*> loop_source_slots;
+#ifdef DEBUG
+    //! the qore_rt_list_loop_source() call that writes each loop-source slot, and each read of a slot with the call
+    //! that wrote it: every such call dominates its reads (checked when the function is complete), so a read never
+    //! finds the copy of an earlier run of the loop or a slot that its loop's size read did not set on its path
+    std::unordered_map<llvm::Value*, llvm::Instruction*> loop_source_calls;
+    std::vector<std::pair<llvm::Instruction*, llvm::Instruction*>> loop_source_reads;
+    //! the temporary scope open when each loop-source slot was registered (its mark's alloca count and scope id), or
+    //! none: the scope releases the copy when it ends, so it is still open at each read of the slot's list
+    struct LoopSourceOwner {
+        bool scoped = false;
+        size_t invoke_alloca_count = 0;
+        uint32_t scope_id = 0;
+    };
+    std::unordered_map<llvm::Value*, LoopSourceOwner> loop_source_owners;
+    //! asserts that the temporary scope that releases the loop-source slot \a slot has not ended at the read \a inst
+    DLLLOCAL void assertLoopSourceOwnerOpen(llvm::Value* slot, const QoreIRInstruction* inst) const;
+#endif
+
+    //! Returns the list that a loop reads in place of \a list_boxed, the value \a id: the copy in its loop-source slot
+    //! if qore_rt_list_loop_source() made one, otherwise the list itself
+    llvm::Value* loopSourceList(uint32_t id, llvm::Value* list_boxed, const QoreIRInstruction* inst);
+
+    //! Returns true if an unchecked read of the entries of the list value \a id reads the list that its loop reads: the
+    //! address of the values that the loop's size read took, or the list in the loop-source slot of \a id
+    /** Otherwise the read is emitted as a checked read (the index checked, a boxed value referenced): the list that it
+        would read could be the original of a list that a weak reference designates, which another thread can change in
+        place.  Each such read is counted (qore_dbg_loop_source_fallbacks())
+    */
+    bool directListReadFromSource(uint32_t id, const QoreIRInstruction* inst);
+
+    //! Returns the value of the list that the unchecked list read \a inst reads: the list whose size bounds its loop
+    //! (QoreIRInstruction::bounded_list_source_id), or its own operand
+    static uint32_t directListReadSourceId(const QoreIRInstruction* inst);
+
+    //! Returns the list that a loop that reads the entries of \a list_boxed through an address taken once reads: a copy
+    //! that qore_rt_list_loop_source() makes of a list that a weak reference can change in place, or the list itself
+    /** The copy is kept in a slot of the frame, released at the next run of the loop and on every way out of the
+        frame (registerInvokeCleanupAlloca()); \a slot_out, if given, receives the slot.  The copy can fail (out of
+        memory): the exception of \a inst is raised then, before the loop starts
+    */
+    llvm::Value* emitLoopSource(llvm::Module& module, llvm::Function* llvm_func, const QoreIRInstruction* inst,
+            llvm::Value* list_boxed, llvm::Value** slot_out = nullptr);
     std::unordered_set<uint32_t> fixed_typed_list_outputs;
     std::unordered_set<uint32_t> reserve_typed_list_outputs;
     std::unordered_map<uint32_t, BatchCalleeReturnKind> native_call_result_kinds;
@@ -2515,6 +2564,15 @@ private:
     // statement (DiscardTemps), as in the AST interpreter, also the value of a load of a weak-assigned local, which
     // owns a reference when the local holds a reference or a value rather than a weak reference (qore#6559)
     std::unordered_set<uint32_t> receiver_value_ids;
+    // The receivers of calls with an argument (callHasArgs()), if the function has weak-assigned locals: the load of
+    // one keeps also a list, hash or string that the local holds itself, which an argument could release
+    // (qore_rt_load_local_weak_receiver_args()); without an argument it is borrowed, so that the code called can change
+    // it in place, as in the AST interpreter, which holds the receiver of every call with an argument, also a constant
+    std::unordered_set<uint32_t> receiver_args_value_ids;
+    // The Phis with exactly one use, if the function has weak-assigned locals (see findMergedWeakLoads())
+    std::unordered_set<uint32_t> single_use_phis;
+    // The blocks at whose ends a Phi uses a value, by the ID of the value, if the function has weak-assigned locals
+    std::unordered_map<uint32_t, std::unordered_set<const QoreIRBasicBlock*>> phi_use_blocks;
     // The loads of weak-assigned locals that are the receiver of a call (receiver_value_ids) and keep the object of a
     // weak reference for the call (qore_rt_load_local_weak_receiver()): the cleanup slot of the value and the flag of
     // the load, which qore_rt_end_weak_receiver_call() reads when the call returns (endWeakReceiverCall(), qore#6590)
@@ -4069,7 +4127,10 @@ private:
         QoreIRBuilder::createCallDirect() applies the same test when it sets
         `is_self_recursive`; re-applying it at emission also covers the FunctionEntry-keyed
         Invoke path, which derives self-recursion on its own, and neutralizes a stale flag
-        restored from an AOT binary written before that test compared variants. */
+        restored from an AOT binary written before that test compared variants.
+
+        False in code whose parse options change inside it: such a call would run the start of the body with the
+        options of the statement that makes the call; the runtime makes it, and sets them. */
     bool isSelfRecursiveVariant(const AbstractQoreFunctionVariant* variant) const;
 
     //! Emits the release of the active iterators (qore_rt_iterator_cleanup())
@@ -4747,6 +4808,40 @@ private:
         and a weak reference to the variable's container then no longer sees the change.
     */
     bool weakLoadUsedInLoop(uint32_t value_id);
+
+    //! Returns true if the dot-eval call \a inst has or can have an argument
+    bool callHasArgs(const QoreIRInstruction* inst) const;
+
+    //! Returns the loads of weak-assigned locals that reach the call \a inst only as a value of a ??, ?* or ?:
+    /** The value of the operator must be an argument of the call and have no other use, so that nothing uses the load
+        after the call.  Loads in a loop that can run the call again without them are not returned.
+
+        @param use_pending true if the uses by \a inst are not counted down yet
+    */
+    std::vector<uint32_t> findMergedWeakLoads(const QoreIRInstruction* inst, bool use_pending);
+    //! Releases the loads of findMergedWeakLoads() when the call returned; returns true if there is any
+    bool releaseMergedWeakLoads(const QoreIRInstruction* inst, llvm::Module& module, bool use_pending);
+
+    //! Returns true if \a inst is the last use of the load \a value_id of a weak-assigned local, which then releases it
+    /** Called while \a inst is lowered, before its uses are counted down.  Not for the receiver of a call, nor for a
+        value used in a loop that does not run the load again (weakLoadUsedInLoop()), nor for one that a Phi can give
+        (<tt>w ?? x</tt>, <tt>w ?* x</tt>, <tt>c ? w : x</tt>): the use by the Phi is counted and never counted
+        down, as the value can be used after the Phi, so the reference is kept until the call that has the Phi as an
+        argument returns, if this is the only use of the Phi (findMergedWeakLoads()), else to the end of the statement
+    */
+    bool isLastWeakLoadUse(const QoreIRInstruction* inst, uint32_t value_id);
+
+    //! Returns true if releaseWeakLoadsAtInvoke() will release a value for \a inst, whose release can raise
+    bool usesWeakLoadLast(const QoreIRInstruction* inst);
+
+    //! Releases the loads of weak-assigned locals whose last use is \a inst, an invoke, before its terminator
+    /** An instruction that does not end its block releases them after it is lowered (lowerFunctionIntern()).  Without
+        this, the references were kept to the end of the statement in a try block, where a change of the container of
+        the local by a later operand found it shared and copied it, so that another weak reference to it did not see
+        the change.  The loads of findMergedWeakLoads() are released as well.
+        @return true if a release was emitted: it can raise an exception
+    */
+    bool releaseWeakLoadsAtInvoke(const QoreIRInstruction* inst, llvm::Module& module);
 
     //! Returns true if the value is the load of a weak-assigned local that ReleaseOwnedTemp releases (not the receiver
     //! of a call, which lives until the end of its statement), as it releases other temporaries

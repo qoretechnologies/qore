@@ -33,6 +33,10 @@ thread_local *int http_client_request_program_id;
 #! The connection manager that decides with @ref http_client_request_program_id; no other one does
 thread_local *HttpClientIo::HttpClientConnectionManager http_client_request_manager;
 
+#! The code that started the request that the thread continues, with the origin decided for the request, if any
+/** Set only while the connection manager is called; see @ref HttpClientIo::HttpClientRequestScope */
+thread_local *HttpClientIo::HttpClientOwnerIdentity http_client_request_starter;
+
 #! The limit of the outermost @ref HttpClientIo::HttpClientOwnerIdentity::callLimited() call that limits the thread
 /** It only takes rights away: with one, a manager that belongs to a client sends requests only to the origin of that
     client, whoever the caller is.
@@ -78,6 +82,12 @@ public final class HttpClientOwnerIdentity {
 
         #! @ref False if a thread without a caller does not act for this code (qore#9992)
         bool acts = True;
+
+        #! The origin of the request that the calling code may make itself; see @ref decideOrigin()
+        *string decided_origin;
+
+        #! The connection manager that @ref decided_origin was decided for
+        *HttpClientConnectionManager decided_manager;
     }
 
     #! A copy would name another owner
@@ -296,6 +306,57 @@ public final class HttpClientOwnerIdentity {
         return acts ? program_id : NOTHING;
     }
 
+    #! Decides for the request that the calling code starts if a thread without a caller completes it for its origin
+    /** A thread without a caller does not act for the code of a sandbox (see @ref getActingProgramId()).  The calling
+        code decides here, before the request is sent, with the check that a synchronous request makes: the decision
+        holds for this request, for the given connection manager and for exactly the origin of the URL.  With it, the
+        manager keeps the cookies of an answer of that origin; it allows no connection and sends nothing.
+
+        No decision is made if the calling code is bound to another target (see @ref sandbox_lent_connections), is not
+        known, or is not the only code that takes part in the request, nor for code that is not restricted (see
+        @ref isRestricted()), which needs none.
+
+        @param mgr the connection manager of the request
+        @param url the URL of the request; only the origin is used
+
+        @since %HttpClientIo 1.53
+    */
+    decideOrigin(HttpClientConnectionManager mgr, string url) {
+        # nothing is changed then: the identity can be that of several requests, which other threads continue
+        if (!restricted) {
+            return;
+        }
+        remove decided_origin;
+        remove decided_manager;
+        if (!exists program_id || http_client_request_limit || !exists SandboxManager::getCallerProgramId()) {
+            return;
+        }
+        if (*string origin = mgr.getUnboundOrigin(url)) {
+            decided_origin = origin;
+            decided_manager = mgr;
+        }
+    }
+
+    #! Returns @ref True if the origin was decided for the request with the given connection manager
+    /** The decision ends with the first other origin, as when a redirect to another origin was followed
+
+        @param mgr the connection manager that asks
+        @param origin the origin; see @ref HttpClientCreatorProof::getOriginKey()
+
+        @since %HttpClientIo 1.53
+    */
+    bool isDecidedOrigin(HttpClientConnectionManager mgr, string origin) {
+        if (!exists decided_origin || decided_manager !== mgr) {
+            return False;
+        }
+        if (decided_origin != origin) {
+            remove decided_origin;
+            remove decided_manager;
+            return False;
+        }
+        return True;
+    }
+
     #! Returns @ref True if a request of this code gets no rights from the given caller that continues it (qore#9992)
     /** @param caller the ID of the %Program of the calling code, if it is known
 
@@ -465,6 +526,7 @@ public final class HttpClientRequestScope {
         #! The value of the enclosing scope
         *int previous;
         *HttpClientConnectionManager previous_mgr;
+        *HttpClientOwnerIdentity previous_starter;
 
         #! The thread of the scope; not set if neither its begin nor its end changes anything
         *int tid;
@@ -487,6 +549,11 @@ public final class HttpClientRequestScope {
     destructor() {
         # another thread has a scope of its own, or none
         if (exists tid && tid == gettid()) {
+            # the scope can have the last reference to its starter or manager, whose release can raise an exception:
+            # they are kept until all values of the enclosing scope are set again
+            *HttpClientOwnerIdentity starter_pin = http_client_request_starter;
+            *HttpClientConnectionManager mgr_pin = http_client_request_manager;
+            http_client_request_starter = previous_starter;
             http_client_request_program_id = previous;
             http_client_request_manager = previous_mgr;
         }
@@ -498,12 +565,15 @@ public final class HttpClientRequestScope {
         }
         previous = http_client_request_program_id;
         previous_mgr = http_client_request_manager;
+        previous_starter = http_client_request_starter;
         tid = gettid();
         *int id = starter ? starter.getActingProgramId() : NOTHING;
         # the manager is set last: until then, no manager decides with the ID
         http_client_request_manager = NOTHING;
         http_client_request_program_id = id;
         http_client_request_manager = exists id ? mgr : NOTHING;
+        # it decides nothing but the origin decided when the request was started, and only for that manager
+        http_client_request_starter = mgr ? starter : NOTHING;
     }
 
     #! Copying is not supported
@@ -699,6 +769,10 @@ public final class HttpClientCreatorProof {
     /** The connection manager created with the proof is that code's: the code of that Program takes the sockets of its
         connections (see @ref HttpClientIo::HttpClientConnection::getSocket() "HttpClientConnection::getSocket()")
 
+        For trusted code of which the Program is not known, as in a trusted build, this is
+        @ref HttpClientIo::HttpClientOwnerIdentity::TrustedOwnerId "HttpClientOwnerIdentity::TrustedOwnerId", which is
+        the ID of no Program.
+
         @since HttpClientIo 1.0
     */
     *int getOwnerProgramId() {
@@ -829,6 +903,17 @@ public final class HttpClientCreatorProof {
     */
     bool allowsOrigin(bool tls, string host, int port) {
         return origins{HttpClientCreatorProof::getKey(tls, host, port)} ?? False;
+    }
+
+    #! Returns the canonical form of an origin, for comparisons; see the class description
+    /** @param tls @ref Qore::True "True" if the connection uses TLS
+        @param host the host, or the path of a UNIX domain socket
+        @param port the port, or 0 for a UNIX domain socket
+
+        @since %HttpClientIo 1.53
+    */
+    static string getOriginKey(bool tls, string host, int port) {
+        return HttpClientCreatorProof::getKey(tls, host, port);
     }
 
     #! Returns True if the proof allows connections through the given proxy, or with no proxy
@@ -1014,7 +1099,7 @@ public final class HttpClientCreatorProof {
 
     #! Returns True if a URL gives a UNIX domain socket path exactly when its authority is a canonical socket authority
     /** The host and port after the user information must be \c "socket=" followed by the path that parse_url() gives
-        with every reserved character encoded (as @ref encode_url() "encode_url(path, True)" and
+        with every reserved character encoded (as @ref Qore::encode_url() "encode_url(path, True)" and
         @ref Qore::HTTPClient::getURL() "HTTPClient::getURL()" give it), with no port, so that the path is the only
         one that the URL can be read as: a raw \c "@", \c "%", \c ":", \c "#" or \c "?" in the path, or an encoded
         path that decodes to another path, does not match; and a URL whose authority is not a socket authority must not

@@ -223,6 +223,12 @@ public class CdsEntityWatchDataProviderBase inherits DataProvider::AbstractTimes
         #! The REST client used for API calls
         *CdsRestClient::CdsRestClientIo rest;
 
+        #! Lock protecting @ref rest
+        transient Mutex rest_lock();
+
+        #! Cycle-scoped snapshot of @ref rest during a poll (owned by the polling thread)
+        *CdsRestClient::CdsRestClientIo active_poll_rest;
+
         #! The watch condition; selects the column the feed is positioned by
         string condition;
     }
@@ -287,10 +293,10 @@ public class CdsEntityWatchDataProviderBase inherits DataProvider::AbstractTimes
             # response includes the response; stopping the provider cancels the polling thread, which aborts an
             # in-flight request
             hash<RestClient::RestResponseInfo> resp = next
-                ? rest.restDoRequestTarget("GET", <RestClient::RestRequestTarget>{
+                ? getActiveRestClient().restDoRequestTarget("GET", <RestClient::RestRequestTarget>{
                     "mode": RestClient::RestPathMode::OriginAbsolute,
                     "path": CdsRestDataProviderBase::getRequestPath(next)}, NOTHING, hdr)
-                : rest.restGet(uri, hdr);
+                : getActiveRestClient().restGet(uri, hdr);
 
             foreach auto rec in (resp.body.value ?? ()) {
                 if (rec.typeCode() == NT_HASH) {
@@ -328,8 +334,9 @@ public class CdsEntityWatchDataProviderBase inherits DataProvider::AbstractTimes
             try {
                 string field = getTimestampField();
                 # the newest row, which is the one most likely to be populated
-                hash<RestClient::RestResponseInfo> resp = rest.restGet(CdsRestDataProviderBase::encodeRequestPath(
-                    sprintf("%s?$orderby=%s desc&$top=1", getEntitySetName(), field)));
+                hash<RestClient::RestResponseInfo> resp = getActiveRestClient().restGet(
+                    CdsRestDataProviderBase::encodeRequestPath(
+                        sprintf("%s?$orderby=%s desc&$top=1", getEntitySetName(), field)));
                 *list<auto> rows = resp.body.value;
                 if (rows && rows[0].typeCode() == NT_HASH) {
                     return rows[0];
@@ -382,7 +389,8 @@ public class CdsEntityWatchDataProviderBase inherits DataProvider::AbstractTimes
 
     #! Returns the entity's description from the service document, if it can be read
     private *hash<auto> getEntityMetadata() {
-        auto schema = rest.restGet("$metadata?annotations=true").body."edmx:Edmx"."edmx:DataServices".Schema;
+        auto schema = getActiveRestClient().restGet("$metadata?annotations=true")
+            .body."edmx:Edmx"."edmx:DataServices".Schema;
         string logical = getEntityLogicalName();
         foreach auto et in (schema.EntityType) {
             if (et."^attributes^".Name == logical) {
@@ -407,7 +415,61 @@ public class CdsEntityWatchDataProviderBase inherits DataProvider::AbstractTimes
         @ref Logger::LoggerWrapper::setLogger() "LoggerWrapper::setLogger()")
     */
     setLogger(*LoggerInterface logger) {
-        Logger::LoggerWrapper::setLoggerAndGiveTo(logger, (rest,));
+        bool locked = False;
+        on_exit if (locked) {
+            rest_lock.unlock();
+        }
+        rest_lock.lock();
+        locked = True;
+        *CdsRestClient::CdsRestClientIo cur_rest = rest;
+        *CdsRestClient::CdsRestClientIo cur_poll_rest = active_poll_rest;
+        rest_lock.unlock();
+        locked = False;
+        Logger::LoggerWrapper::setLoggerAndGiveTo(logger,
+            cur_poll_rest && cur_poll_rest != cur_rest ? (cur_rest, cur_poll_rest) : (cur_rest,));
+    }
+
+    #! Returns the REST client under @ref rest_lock
+    *CdsRestClient::CdsRestClientIo getRestClient() {
+        AutoLock al(rest_lock);
+        return rest;
+    }
+
+    #! Returns the cycle-scoped REST client snapshot when polling, or snapshots @ref rest under @ref rest_lock
+    private *CdsRestClient::CdsRestClientIo getActiveRestClient() {
+        return active_poll_rest ?? getRestClient();
+    }
+
+    #! Snapshots @ref rest once for the entire poll cycle and releases it on exit
+    private pollOnce(DataProvider::WatchCheckpointCommit commit) {
+        active_poll_rest = getRestClient();
+        on_exit remove active_poll_rest;
+        AbstractTimestampWatchDataProvider::pollOnce(commit);
+    }
+
+    #! Replaces @ref rest in place under @ref rest_lock
+    private updateConnectionObjectsImpl(object conn, object connobj) {
+        if (!(connobj instanceof CdsRestClient::CdsRestClientIo)) {
+            throw "UPDATE-CONNECTION-ERROR", sprintf("Data provider %y requires a "
+                "\"CdsRestClient::CdsRestClientIo\" object; got %y instead",
+                self.className(), connobj.className());
+        }
+        CdsRestClient::CdsRestClientIo r = cast<CdsRestClient::CdsRestClientIo>(connobj);
+        {
+            AutoLock al(rest_lock);
+            rest = r;
+        }
+        # once it is stored, where setLogger() reaches it; it gets the provider's logger if the calling code may give it
+        syncLazyClientLogger(r, NOTHING, True);
+    }
+
+    #! Updates a renewed token in place on the running REST client
+    private bool updateConnectionTokenImpl(hash<DataProvider::ConnectionTokenInfo> info) {
+        *CdsRestClient::CdsRestClientIo r = getRestClient();
+        if (!r) {
+            return False;
+        }
+        return r.updateToken(info.token_type, info.token, info.refresh_token, info.token_expiry);
     }
 }
 
@@ -485,6 +547,10 @@ public class CdsEntityWatchDataProvider inherits CdsEntityWatchDataProviderBase 
     #! Returns data provider static info
     private hash<DataProviderInfo> getStaticInfoImpl() {
         return cast<hash<DataProviderInfo>>(ProviderInfo + {"name": event_name});
+    }
+
+    private *string getUpdateConnectionUnsupportedReasonImpl() {
+        return NOTHING;
     }
 }
 
@@ -635,7 +701,7 @@ public class CdsCustomEntityWatchDataProvider inherits CdsEntityWatchDataProvide
             AbstractODataRecordIterator::getODataStringLiteral(logical_name))
             + ")?$select=EntitySetName,PrimaryIdAttribute";
         # the exception argument of an error response includes the response
-        hash<RestClient::RestResponseInfo> resp = rest.restGet(uri);
+        hash<RestClient::RestResponseInfo> resp = getActiveRestClient().restGet(uri);
 
         if (!resp.body.EntitySetName.val()) {
             throw "CDS-EVENT-ERROR", sprintf("entity %y has no entity set name in this organisation; "

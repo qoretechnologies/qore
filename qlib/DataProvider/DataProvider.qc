@@ -35,6 +35,34 @@ thread_local *int _dp_schema_locks;
 thread_local *bool _dp_reg_scope;
 #! Thread-local owners of the action definitions built in the registration scope: app -> action -> owner
 thread_local *hash<string, hash<string, PublishedSchemaObject>> _dp_reg_owners;
+
+#! set while the per-tenant type-cache host callback runs on this thread (qore#10127)
+/** A type read that the callback itself makes (@ref DataProvider::DataProvider::getType() "getType()",
+    @ref DataProvider::DataProvider::getTypeCache() "getTypeCache()") must not recurse back into the callback; while
+    this is set, getCallerTypeView() reaches the process-wide cache for the callback's own reads so they are not
+    recursed back into it.  The callback is host-owned, trusted code, so the process-wide cache is the right store for
+    its reads.
+
+    This holds only when the callback's own code is not in a module: getCallerTypeView() still asks
+    SandboxManager::isCallingCodeSandboxed() while this is set, and that walks to the nearest frame that is not a
+    module's.  A callback whose own code is in a module is therefore seen as the tenant-isolated caller below it and
+    gets the built-in-only view, not the process-wide cache; such a host must take the cache with
+    @ref DataProvider::DataProvider::getTypeCache() "getTypeCache()" beforehand (outside the callback, from
+    non-sandboxed code) and build the tenant cache from it (qore#10127)
+*/
+thread_local *bool _dp_in_tenant_type_callback;
+
+#! error codes that end the calling thread or its %Program and must never be swallowed (qore#10127)
+/** A host type-cache callback that raises one of these is not an ordinary callback failure (which falls closed to the
+    built-in types): the exception must propagate so the thread or %Program ends as asked
+*/
+const _dp_caller_end_errors = {
+    "THREAD-CANCELLED": True,
+    "PROGRAM-INTERRUPTED": True,
+    "STACK-LIMIT-EXCEEDED": True,
+    "SANDBOX-TIMEOUT": True,
+    "SANDBOX-MEMORY-LIMIT": True,
+};
 /** @defgroup DataProviderGlobalOptions Data Provider Global Options
     These are constants for global data provider behavior
 
@@ -46,7 +74,7 @@ thread_local *hash<string, hash<string, PublishedSchemaObject>> _dp_reg_owners;
 #/@{
 #! Enable servers
 /** If this is set, then external server threads or programs may be started for data provider functionality; in this
-    case the user must call @ref DataProvider::shutdown() before exiting
+    case the user must call @ref DataProvider::DataProvider::shutdown() "DataProvider::shutdown()" before exiting
 */
 public const int DPO_EnableServers                  = (1 << 0);
 
@@ -622,6 +650,12 @@ public class DataProvider {
         #! data provider data type cache
         static DataProviderTypeCache type_cache(True);
 
+        #! the host callback that returns the per-tenant data provider type cache, if set (qore#10127)
+        static *code<*DataProviderTypeCache()> tenant_type_cache_callback;
+
+        #! guards the set-once check-and-set of tenant_type_cache_callback (qore#10127)
+        static Mutex tenant_type_cache_lock();
+
         #! data provider type module map
         static hash<string, string> type_module_map = {};
 
@@ -664,6 +698,14 @@ public class DataProvider {
             checkStaticInitIntern() takes it
         */
         static Mutex static_init_lock();
+
+        #! The process that @ref static_init_lock belongs to, as its fork generation (see Qore::get_fork_generation())
+        /** See checkStaticInitFork()
+        */
+        static int static_init_fork_gen = get_fork_generation();
+
+        #! Serializes checkStaticInitFork(); no other lock is taken and no code of others runs while it is held
+        static Mutex static_init_fork_lock();
 
         #! Shutdown handlers; key -> handler
         static hash<string, code> smap = {};
@@ -1139,7 +1181,7 @@ DataProvider::setModuleHostHooks("TypeScriptActionInterface", {
 
         @par Example:
         @code{.py}
-DbDataProvider db = DataProvider::getFactoryObjectFromString("db{datasource=oracle:user/password@db}/my_table");
+AbstractDataProvider db = DataProvider::getFactoryObjectFromString("db{datasource=oracle:user/password@db}/my_table");
         @endcode
 
         @throw PROVIDER-ERROR the given provider factory or child provider is unknown; the option string cannot be
@@ -1171,7 +1213,7 @@ DbDataProvider db = DataProvider::getFactoryObjectFromString("db{datasource=orac
 
         @par Example:
         @code{.py}
-DbDataProvider db = DataProvider::getFactoryObjectFromStringUseEnv("db{datasource=oracle:user/password@db}/my_table");
+AbstractDataProvider db = DataProvider::getFactoryObjectFromStringUseEnv("db{datasource=oracle:user/password@db}/my_table");
         @endcode
 
         @throw PROVIDER-ERROR the given provider factory or child provider is unknown; the option string cannot be
@@ -1811,12 +1853,178 @@ class MyProvider {
         return call_function_args(build, args);
     }
 
+    #! Registers the host callback that returns the per-tenant data provider type cache (qore#10127)
+    /** Tenant-isolated code (sandboxed, tenant-isolated, with exactly one isolation domain) then sees, through
+        @ref DataProvider::DataProvider::getTypeCache() "getTypeCache()" and the other type reads, a read-only view of
+        the per-tenant cache the callback returns and of the built-in types only (see
+        @ref DataProvider::DataProvider::markBuiltinTypes() "markBuiltinTypes()"); these reads do not show it the
+        host-owned, non-built-in entries of the process-wide cache.  The information of an action contains the types
+        of its options and of its output, also types of the host that are not marked.  The callback returns a live,
+        host-owned @ref DataProvider::DataProviderTypeCache "DataProviderTypeCache" (it may return the process-wide
+        cache itself) or @ref nothing; the library calls no mutator on it and freezes the type objects it exposes where
+        it may (see @ref DataProvider::DataProviderTypeReadView "DataProviderTypeReadView"). May be set only once; the
+        host sets it before the first tenant-isolated type read, so that no tenant-isolated caller sees the
+        process-wide cache before the per-tenant store is in place.
+
+        @param callback the callback; it is called on the thread of the tenant-isolated reader, with that reader's
+        isolation domain, and must return that tenant's cache
+
+        @note A type read that the callback makes while it runs is answered from the process-wide cache only when the
+        callback's own code is not in a module.  A callback whose own code is in a module sees only the types that are
+        visible for the tenant-isolated caller (the built-in types), because the library asks for the nearest calling
+        frame that is not a module's (see
+        @ref DataProvider::DataProvider::getCallerTypeView() "getCallerTypeView()").  A host that builds the tenant
+        cache in a module callback must therefore take the process-wide cache with
+        @ref DataProvider::DataProvider::getTypeCache() "getTypeCache()" beforehand, from non-sandboxed code (outside
+        the callback), and build the tenant cache from it; reading inside the callback would give an incomplete cache
+        with no error (qore#10127)
+
+        @throw DATA-PROVIDER-CALLBACK-ERROR the caller is restricted or acts for restricted code, or the callback
+        records the provenance of a sandbox or runs the code of a sandboxed Program (qore#10127)
+        @throw DATA-PROVIDER-TENANT-TYPE-CACHE-ERROR the callback has already been set
+
+        @since DataProvider 3.76
+    */
+    static setTenantTypeCache(code<*DataProviderTypeCache()> callback) [dom=PROCESS_CONTROL] {
+        DataProvider::checkNotRestricted("set the tenant data provider type cache callback", callback);
+        # the check and the set are done under the lock so that two concurrent calls cannot both pass the check and
+        # the second silently replace the first tenant type-cache callback (qore#10127)
+        AutoLock al(tenant_type_cache_lock);
+        if (exists tenant_type_cache_callback) {
+            throw "DATA-PROVIDER-TENANT-TYPE-CACHE-ERROR", "the tenant data provider type cache callback has "
+                "already been set";
+        }
+        tenant_type_cache_callback = callback;
+    }
+
+    #! Marks the types at the given paths as built-in types visible to tenant-isolated code (qore#10127)
+    /** Built-in types are the types that every tenant-isolated caller sees, in addition to its own per-tenant types
+        (see @ref DataProvider::DataProvider::setTenantTypeCache() "setTenantTypeCache()").  The type reads do not
+        show a type to tenant-isolated code until it is marked here by the host module that registers it, also if the
+        host forgets to mark it (qore#10127); the information of an action contains the types of its options and of its
+        output, marked or not.  The mark sits on the registered entry: replacing, removing or registering a type again
+        at a marked path loses the mark, and the host marks the new type again.
+
+        @param paths the \c "/" separated paths of the types to mark
+
+        @throw DATA-PROVIDER-CALLBACK-ERROR the caller is restricted or acts for restricted code (qore#10127)
+        @throw DATA-PROVIDER-REGISTRATION-DENIED a sandbox governs the calling code, or it acts for sandboxed code: a
+        built-in mark changes what every tenant sees and is refused as any change to the process-wide cache is
+        (qore#10127)
+        @throw PROVIDER-ERROR no data provider type is registered at one of the paths
+
+        @note the paths are marked in order and the marking is not atomic: if a \c PROVIDER-ERROR is thrown for a path
+        with no registered type, the paths before it in the list are already marked and stay marked.  This is safe: a
+        built-in mark only widens what tenant-isolated code may see (to host-chosen types), so a partial application
+        never hides a type that was visible nor exposes a type the host did not name; the host fixes the offending path
+        and calls this again for the rest (qore#10127)
+
+        @since DataProvider 3.76
+    */
+    static markBuiltinTypes(list<string> paths) [dom=PROCESS_CONTROL] {
+        # restricted code, and trusted code acting for restricted code, is refused here; sandboxed code, and trusted
+        # code acting for it, is refused in the cache (type_cache.markBuiltin() -> checkChange()).  Trusted deferred
+        # initialization is exempt from the restricted-code gate, as registerType() is (see its inTrustedDeferredInit()
+        # case): a host that registers its types in a deferred init, run on a governed reader's thread, and marks them
+        # built-in in the same init would otherwise register but fail to mark.  The cache's own sandbox check still
+        # applies (qore#10127)
+        if (!DataProviderSandboxState::inTrustedDeferredInit()) {
+            DataProvider::checkNotRestricted("mark built-in data provider types", NOTHING);
+        }
+        map type_cache.markBuiltin($1), paths;
+    }
+
+    # process-wide registry getter (qore#8245)
+    #! Returns the per-tenant read view of the type cache for the calling code, or @ref nothing to use the
+    #! process-wide cache directly (qore#10127)
+    /** Code that is not sandboxed, and sandboxed code that is not tenant-isolated (\c QSEL_CODE_SAFETY, which runs
+        the main system interfaces and must see the process-wide types), uses the process-wide cache.  A
+        tenant-isolated caller with exactly one isolation domain sees a read view of the per-tenant cache the host
+        callback returns (if any) and the built-in types; with no domain or several domains, or if the callback is
+        not set or throws, it sees the built-in types only and the callback is not called (fails closed).
+
+        Trusted deferred initialization (see @ref DataProvider::DataProvider::deferStaticInit() "deferStaticInit()")
+        uses the process-wide cache, as registerType() does: it registers and reads for everybody, so what it registers
+        never holds one tenant's type and a host type it reads is not hidden from it (qore#10127).
+    */
+    private:internal static *DataProviderTypeReadView getCallerTypeView() {
+        if (DataProviderSandboxState::inTrustedDeferredInit()) {
+            # trusted deferred initialization registers and reads for everybody, as registerType() does (see its
+            # inTrustedDeferredInit() case): it uses the process-wide cache, not a per-tenant view, so a type it
+            # registers never holds one tenant's type and a host type it reads is not hidden from it (qore#10127)
+            return;
+        }
+        if (!SandboxManager::isSandboxed() || !SandboxManager::isTenantIsolated()) {
+            # not sandboxed, or sandboxed only for code safety (QSEL_CODE_SAFETY): the process-wide cache is used.
+            # isTenantIsolated() fails closed - sandboxed code that no manager governs is isolated - so such code
+            # does not reach the process-wide cache here but the built-in-only view below (qore#10127)
+            return;
+        }
+        if (_dp_in_tenant_type_callback) {
+            # a read made while the host callback runs.  The callback is host-owned, trusted code, so its own reads
+            # reach the process-wide cache and the callback is not called again for them.  But if the callback calls
+            # into a sandboxed Program (for example to let the tenant register its own types), that code must not
+            # reach the process-wide cache: it gets the built-in types only, through a view with no per-tenant cache,
+            # and the callback is still not called again for it.  isCallingCodeSandboxed() distinguishes the two by
+            # the calling frames and sees through this module's own frames, as inTrustedDeferredInit() relies on.
+            # Because it asks for the nearest frame that is not a module's, a callback whose own code is in a module is
+            # seen as the tenant-isolated caller below it and takes this built-in-only branch too; such a host must
+            # capture the process-wide cache with getTypeCache() before the callback (from non-sandboxed code) and
+            # build the tenant cache from it rather than read inside the callback (see setTenantTypeCache()) (qore#10127)
+            if (SandboxManager::isCallingCodeSandboxed()) {
+                return new DataProviderTypeReadView(type_cache, NOTHING);
+            }
+            return;
+        }
+        if (!exists tenant_type_cache_callback) {
+            # the host has not opted in to a per-tenant type store: the process-wide cache is used unchanged, as
+            # before (sandboxed code still cannot change it; see checkSharedRegistration()) (qore#10127)
+            return;
+        }
+        *string domain;
+        try {
+            # a single isolation domain returns its value; several or mixed domains throw (fail closed to built-in
+            # types only)
+            domain = SandboxManager::getCallerIsolationDomain();
+        } catch (hash<ExceptionInfo> ex) {
+            domain = NOTHING;
+        }
+        *DataProviderTypeCache tenant;
+        # copy the callback to a local so the parser reads a closure call, not a call to a function of this
+        # name (qore#10127)
+        *code<*DataProviderTypeCache()> cb = tenant_type_cache_callback;
+        if (exists domain) {
+            # set the reentrancy guard around the callback so a type read it makes uses the process-wide cache
+            # directly instead of recursing into the callback (qore#10127)
+            _dp_in_tenant_type_callback = True;
+            on_exit {
+                remove _dp_in_tenant_type_callback;
+            }
+            try {
+                tenant = cb();
+            } catch (hash<ExceptionInfo> ex) {
+                if (_dp_caller_end_errors{ex.err}) {
+                    # a thread-stop, program-interrupt or sandbox-limit exception ends the calling thread or its
+                    # Program: it must propagate, never be swallowed by this fail-closed path (qore#10127)
+                    rethrow;
+                }
+                # any other callback failure falls closed: the caller sees the built-in types only.  A
+                # host-visible diagnostic is deliberately not emitted here: this runs on the tenant-isolated
+                # caller's thread, where terminal or file I/O may be refused by the sandbox (qore#10127)
+                tenant = NOTHING;
+            }
+        }
+        return new DataProviderTypeReadView(type_cache, tenant);
+    }
+
     # process-wide registry getter (qore#8245)
     #! Returns the data provider cache
-    /** The cache is process-wide: sandboxed code cannot change it (see checkSharedRegistration())
+    /** The cache is process-wide, unless the calling code is tenant-isolated: it then gets a read-only, per-tenant
+        view (see @ref DataProvider::DataProviderTypeReadView "DataProviderTypeReadView"); sandboxed code cannot
+        change the process-wide cache (see checkSharedRegistration()) (qore#10127)
     */
     static DataProviderTypeCache getTypeCache() {
-        return type_cache;
+        return DataProvider::getCallerTypeView() ?? type_cache;
     }
 
     #! Register a new data provider type
@@ -1899,6 +2107,10 @@ class MyProvider {
     */
     static *AbstractDataProviderType getType(string path) {
         DataProvider::checkRequest();
+        if (*DataProviderTypeReadView view = DataProvider::getCallerTypeView()) {
+            # tenant-isolated code sees only its own types and the built-in types, and loads no type module on demand
+            return view.getType(path);
+        }
         return type_cache.getTypeImpl(path, False, \DataProvider::tryLoadTypeFromPath());
     }
 
@@ -1916,12 +2128,19 @@ class MyProvider {
     */
     static AbstractDataProviderType getTypeEx(string path) {
         DataProvider::checkRequest();
+        if (*DataProviderTypeReadView view = DataProvider::getCallerTypeView()) {
+            # tenant-isolated code sees only its own types and the built-in types, and loads no type module on demand
+            return view.getTypeEx(path);
+        }
         return type_cache.getTypeImpl(path, True, \DataProvider::tryLoadTypeFromPath());
     }
 
     # process-wide registry getter (qore#8245)
     #! Returns the root type entry
     static DataProviderTypeEntry getTypeRoot() {
+        if (*DataProviderTypeReadView view = DataProvider::getCallerTypeView()) {
+            return view.getRoot();
+        }
         return type_cache.getRoot();
     }
 
@@ -1945,6 +2164,9 @@ class MyProvider {
         and therefore not suitable for indexing)
     */
     static *list<string> listTypes() {
+        if (*DataProviderTypeReadView view = DataProvider::getCallerTypeView()) {
+            return view.listTypes();
+        }
         return type_cache.listTypes();
     }
 
@@ -3184,6 +3406,18 @@ if (errors) {
         DataProvider::registerType("qore/bool", new QoreBoolDataType());
         DataProvider::registerType("qore/binary", new QoreBinaryDataType());
 
+        # the basic qore types are built-in types visible to tenant-isolated code; mark each explicitly.  No type is
+        # marked by the mark of a type above it, so every type-registering module is responsible for marking its own
+        # types.  The @ref TypeMap modules are loaded next; the bare @ref TypeMap keys ("qore/ftp" etc.) are routing
+        # prefixes, not registered types.  Of those modules, FtpPollerUtil marks the type it registers
+        # ("qore/ftp/event") built-in in its own init code; SftpPollerUtil (in the external module-ssh2) and
+        # FsEventPollerUtil do not yet mark theirs, so their types remain host-only and are not visible to
+        # tenant-isolated code until those two modules are updated to mark them (follow-up) (qore#10127)
+        map type_cache.markBuiltin($1), (
+            "qore/hash", "qore/string", "qore/int", "qore/number", "qore/float", "qore/date", "qore/bool",
+            "qore/binary",
+        );
+
         map DataProvider::tryLoad($1, True), TypeMap.iterator();
     }
 
@@ -3302,6 +3536,7 @@ if (errors) {
 
         @par Example:
         @code{.py}
+%requires json
 hash<IndexedDataProviderInfo> indexed = DataProvider::getIndexedInfo(provider.getInfo());
 string json = make_json(indexed);
         @endcode
@@ -3465,6 +3700,10 @@ if (action.data_provider_info) {
         code loads first by its path, \a init is deferred as for any code that no sandbox governs: only a sandbox needs
         protection (qore#8245).  Code that no sandbox governs cannot register an initializer that cannot be checked.
 
+        An initializer must not wait for another thread in a way the catalog's cycle checks do not see (such as a
+        @ref Qore::Thread::Queue "Queue" or @ref Qore::Thread::Counter "Counter") if that thread reads the catalog,
+        because that thread waits for the active static-initializer run (see @ref checkStaticInit()).
+
         @throw DATA-PROVIDER-REGISTRATION-DENIED code that no sandbox governs and that has no restrictions registers
         an initializer that cannot be checked (see
         Qore::SandboxManager::checkUnrestrictedOrigin(); since %DataProvider 3.14)
@@ -3503,19 +3742,74 @@ if (action.data_provider_info) {
         the call does not wait for another thread that runs the initializers, which can need that lock: it returns
         while that thread still runs them.
 
+        A caller that finds the pending list empty while another thread's run is still in progress waits for that run
+        to finish on its own thread (including when it holds an application lock or reads a @ref LazySharedValue
+        outside the catalog), unless it is excluded from waiting (the runner itself, a thread loading a module, a
+        thread holding the catalog or a schema lock, a catalog worker, a thread initializing an app or reading a
+        catalog lazy value, or a wait that would close a cycle).  A host thread loading a module that finds the
+        pending list non-empty while another thread holds the lock only tries to take the lock and returns without
+        waiting, with the initializers possibly unfinished, so a runner that needs the module being loaded does not
+        deadlock.  An initializer must not wait for another thread in a way the catalog's cycle checks do not see
+        (such as a @ref Qore::Thread::Queue "Queue" or @ref Qore::Thread::Counter "Counter") if that thread reads the
+        catalog, as that thread waits for the active run.
+
+        In the child of a \c fork() that another thread than the one that runs the initializers made, the initializers
+        that had not begun run with the first check of the child, before those registered later.  The initializer that
+        was running at the \c fork() is not run again: what it had done until then is in the child too, and the rest is
+        missing there.  A process that forks while modules are being loaded should therefore call this method before
+        it forks.
+
+        Known limits in the child of a \c fork(): if another thread in the parent held \c init_lck (see
+        @ref DataProviderActionCatalog::checkFork()) at the time of \c fork(), that lock remains held by a thread that
+        no longer exists in the child; and if the thread running the initializers itself forks, its active run keeps
+        the parent's fork generation so other threads of the child do not wait for it.
+
         @throw DATA-PROVIDER-LAZY-INIT-ERROR a caller that may not run the initializers is loading a module, or has no
         catalog worker to run them
         @throw DATA-PROVIDER-LAZY-WORKER-STOPPED the catalog worker ended before it ran the initializers
-        @throw SHARED-INIT-CYCLE a catalog worker waits, directly or through others, for the calling thread
 
         @since DataProvider 3.0
     */
     static checkStaticInit() {
-        if (ilist) {
-            # the initializers do not run on the thread of a caller that a sandbox governs (qore#8831)
-            bool no_wait = False;
-            if (!DataProviderActionCatalog::runStaticInitOnWorker(\no_wait)) {
-                DataProvider::checkStaticInitIntern(no_wait);
+        # first: what the thread that runs the initializers has taken from the list is put back
+        if (static_init_fork_gen != get_fork_generation()) {
+            DataProvider::checkStaticInitFork();
+        }
+        while (True) {
+            int seq = Priv::StaticInitRun::seq;
+            *hash<auto> run = Priv::StaticInitRun::run;
+            if (run && run.fork_gen == get_fork_generation()) {
+                if (!DataProviderActionCatalog::waitStaticInitRun(run)) {
+                    # excluded from waiting (runner itself, module loader, lock holder, worker, etc.): still run or
+                    # trylock if ilist is non-empty (e.g. nested run on the runner)
+                    if (ilist) {
+                        string tkey = gettid().toString();
+                        on_exit remove Priv::StaticInitRun::waits{tkey};
+                        bool no_wait = False;
+                        if (!DataProviderActionCatalog::runStaticInitOnWorker(\no_wait)) {
+                            DataProvider::checkStaticInitIntern(no_wait);
+                        }
+                    }
+                    return;
+                }
+                continue;
+            }
+            if (ilist) {
+                # set before the wait is recorded; if this thread runs the initializers already, its record is gone
+                string tkey = gettid().toString();
+                on_exit remove Priv::StaticInitRun::waits{tkey};
+                # the initializers do not run on the thread of a caller that a sandbox governs (qore#8831)
+                bool no_wait = False;
+                if (!DataProviderActionCatalog::runStaticInitOnWorker(\no_wait)) {
+                    DataProvider::checkStaticInitIntern(no_wait);
+                }
+                return;
+            }
+            # re-check Priv::StaticInitRun::run, ilist, and the run sequence after seeing ilist empty: a run may have
+            # started (or failed and been replaced by another run) between the reads above (qore#10061)
+            run = Priv::StaticInitRun::run;
+            if ((!run || run.fork_gen != get_fork_generation()) && !ilist && Priv::StaticInitRun::seq == seq) {
+                return;
             }
         }
     }
@@ -3538,6 +3832,52 @@ if (action.data_provider_info) {
         if (*list<code> l = pop ilist_save) {
             ilist += l;
         }
+    }
+
+    #! Recovers the state of the static initializers in the child of a fork()
+    /** If a thread that the child does not have was running them, the initializers that had not begun are put back
+        ahead of those registered since, in their order, and the lock that this thread held is replaced, as nothing can
+        release it.  The initializer that was running is not run again.  If the thread that runs them made the fork(),
+        it goes on in the child, with its lock
+    */
+    private static checkStaticInitFork() {
+        bool lost = False;
+        # the thread that runs the initializers has their lock in the child too
+        if (!Priv::_static_init_running) {
+            Mutex l = static_init_lock;
+            # the lock tells if its owner exists: LOCK-ERROR is raised at once if not; if another thread of the child
+            # has it, the wait ends after its time, as this thread can hold the lock of the catalog, which that one
+            # needs
+            defer_thread_cancel(sub () {
+                try {
+                    if (!l.lock(1ms)) {
+                        l.unlock();
+                    }
+                } catch (hash<ExceptionInfo> ex) {
+                    if (ex.err != "LOCK-ERROR") {
+                        rethrow;
+                    }
+                    lost = True;
+                }
+            });
+        }
+        AutoLock al(static_init_fork_lock);
+        int fork_gen = get_fork_generation();
+        if (static_init_fork_gen == fork_gen) {
+            return;
+        }
+        if (lost) {
+            # in the order of the lost thread: a nested run ends before the run around it goes on.  The lock is replaced
+            # last: if this ends early, the next check finds the lost owner again and goes on
+            while (Priv::StaticInitRun::taken) {
+                splice ilist, 0, 0, (shift Priv::StaticInitRun::taken);
+            }
+            remove Priv::StaticInitRun::run;
+            remove Priv::StaticInitRun::tid;
+            ++Priv::StaticInitRun::seq;
+            static_init_lock = new Mutex();
+        }
+        static_init_fork_gen = fork_gen;
     }
 
     #! Runs the static initializers with their lock held
@@ -3568,23 +3908,57 @@ if (action.data_provider_info) {
     #! Runs the static initializers; the lock of the static initializers is held
     private static runStaticInit() {
         if (ilist) {
+            # publish the active run before emptying the list, so a second reader never sees both an empty list and
+            # no active run; StaticInitRun::tid is set first (without a fork generation) so cycle checks still find a
+            # runner that forked, and a nested run by the lock owner keeps the outer run
+            *bool running = Priv::_static_init_running;
+            *int runner = Priv::StaticInitRun::tid;
+            int fg = get_fork_generation();
+            bool own_run = !Priv::StaticInitRun::run || Priv::StaticInitRun::run.fork_gen != fg;
+            *Counter done;
+            on_exit {
+                Priv::_static_init_running = running;
+                Priv::StaticInitRun::tid = runner;
+                # as when the outermost initialization of an app ends (see DataProviderActionCatalog::popFrame())
+                if (!running && !Priv::_lazy_frames && !Priv::_in_job) {
+                    remove Priv::_host_job;
+                }
+                if (own_run && done) {
+                    if (Priv::StaticInitRun::run.done == done) {
+                        remove Priv::StaticInitRun::run;
+                    }
+                    done.dec();
+                }
+            }
+            Priv::_static_init_running = True;
+            Priv::StaticInitRun::tid = gettid();
+            if (own_run) {
+                done = new Counter(1);
+                ++Priv::StaticInitRun::seq;
+                Priv::StaticInitRun::run = {
+                    "tid": gettid(),
+                    "fork_gen": fg,
+                    "done": done,
+                };
+            }
+            # in this order: the thread that has the lock is found at any time
+            remove Priv::StaticInitRun::waits{gettid().toString()};
             # the list is emptied first, so an initializer that checks static initialization again does not run the
             # others while it runs; if an initializer fails, or the thread is cancelled between two of them, those that
-            # have not begun are restored ahead of any registered in the meantime, so they are run by the next check
-            # instead of being lost
-            list<code> l = extract ilist, 0;
-            # code that a sandbox governs that the initializers call does not wait for the catalog worker, which
-            # would wait for this thread (see DataProviderActionCatalog::runStaticInitOnWorker())
-            *bool running = Priv::_static_init_running;
-            Priv::_static_init_running = True;
-            on_exit Priv::_static_init_running = running;
-            int begun = 0;
+            # have not begun are restored ahead of any registered in the meantime (in on_error, which runs before the
+            # on_exit above), so they are run by the next check instead of being lost
+            # those that have not begun are kept where the child of a fork() finds them (see checkStaticInitFork())
+            int depth = Priv::StaticInitRun::taken.size();
+            push Priv::StaticInitRun::taken, extract ilist, 0;
+            on_exit {
+                splice Priv::StaticInitRun::taken, depth;
+            }
             on_error {
                 # with one operation: another thread can register an initializer at the same time
-                splice ilist, 0, 0, l[begun..];
+                splice ilist, 0, 0, Priv::StaticInitRun::taken[depth];
             }
-            while (begun < l.size()) {
-                l[begun++]();
+            while (*code init = shift Priv::StaticInitRun::taken[depth]) {
+                init();
             }
         }
     }

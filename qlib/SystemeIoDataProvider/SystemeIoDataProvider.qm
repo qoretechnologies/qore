@@ -27,15 +27,15 @@
 # assume local scope for variables, do not use "$" signs
 %modern
 
-%requires(reexport) DataProvider >= 3.70
+%requires(reexport) DataProvider >= 3.76
 %requires(reexport) SystemeIoRestClient
-%requires RestClientIo >= 1.42
+%requires RestClientIo >= 1.43
 %requires Logger >= 1.12
 
 module SystemeIoDataProvider {
     # the module registers process-wide functionality (data provider factories, types, apps or callbacks)
     domains = "PROCESS_CONTROL";
-    version = "1.7";
+    version = "1.9";
     desc = "User module providing a data provider API for Systeme.io";
     author = "Qore Technologies <info@qoretechnologies.com>";
     url = "https://qore.org";
@@ -770,6 +770,16 @@ module SystemeIoDataProvider {
     the Systeme.io API.
 
     @section systemeio_dataprovider_relnotes Release Notes
+
+    @subsection systemeio_dataprovider_v1_9 SystemeIoDataProvider v1.9
+    - fixed \c getResponseTypeImpl() on the \c delete-* and \c remove-contact-tag providers to return \c hash<auto> to
+      match their return value and action output types
+
+    @subsection systemeio_dataprovider_v1_8 SystemeIoDataProvider v1.8
+    - a running event source takes over a changed connection with
+      @ref DataProvider::AbstractDataProvider::updateConnectionObjects() "updateConnectionObjects()" and keeps its
+      position, and a renewed token with @ref DataProvider::AbstractDataProvider::updateConnectionToken()
+      "updateConnectionToken()"
 
     @subsection systemeio_dataprovider_v1_7 SystemeIoDataProvider v1.7
     - guarded transport retries with @ref RestClientIo::RestClientIo::canRepeatRequest() so non-idempotent requests are not repeated after they may have reached the server (<a href="https://github.com/qoretechnologies/qore/issues/10441">issue 10441</a>)

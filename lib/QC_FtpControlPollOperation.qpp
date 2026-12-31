@@ -797,11 +797,10 @@ FtpControlPollOperation::constructor(string host, int port = 21, bool secure = F
         return;
     }
 
-    // Create QoreObject wrapper — consumes the initial ref from 'new'.
-    QoreObject* sock_obj = new QoreObject(QC_SOCKET, getProgram(), sock_priv);
-    qore_poll_op_set_member(self, "sock", sock_obj, xsink);
+    // Create the QoreObject wrapper, which consumes the initial ref from 'new'; the function takes over the reference of
+    // the object, also if it raises an exception
+    qore_poll_op_set_member(self, "sock", new QoreObject(QC_SOCKET, getProgram(), sock_priv), xsink);
     if (*xsink) {
-        sock_obj->deref(xsink);
         connect_op->deref(xsink);
         return;
     }

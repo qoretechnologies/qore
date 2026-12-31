@@ -38,7 +38,7 @@
 %requires FtpClientIo >= 1.2
 
 module FileLocationHandler {
-    version = "3.27";
+    version = "3.28";
     desc = "user module for reading and writing file data based on URL-like location strings";
     author = "David Nichols <david@qore.org>";
     url = "http://qore.org";
@@ -202,7 +202,7 @@ FileLocationHandler::writeFileToLocation("conn://prod-s3/reports/2026-08.csv", t
     checked with
     @ref FileLocationHandler::AbstractFileLocationHandler::checkTextEncoding() "AbstractFileLocationHandler::checkTextEncoding()".
     The \c encoding_errors read option of the handlers that read text says what text that is not valid gives, one of
-    the @ref encoding_errors_constants:
+    the @ref encoding_errors_constants "encoding error constants":
     - \c "raise" (the default): an \c INVALID-ENCODING exception is raised
     - \c "latin1": the text is returned as \c ISO-8859-1, with its bytes (for data in ISO-8859-1, such as EDIFACT
       and HL7 v2 data often are)
@@ -724,6 +724,15 @@ private OutputStreamWrapper getOutputStreamImpl(string scheme, string location, 
     @since %FileLocationHandler 3.10
 */
 /** @page filelocationhandler_relnotes Release Notes
+
+    @section filelocationhandler_v3_28 FileLocationHandler v3.28
+    - added @ref FileLocationHandler::WriteProviderOutput "WriteProviderOutput" for data providers that write their data
+      as a whole: it prepares the location or the stream when the provider is created, writes the data, keeps the error
+      of a failed write, and reports records that were created but not written
+      (<a href="https://github.com/qoretechnologies/qore/issues/10273">issue 10273</a>)
+    - added @ref FileLocationHandler::ProviderOutputStream::cancel() "ProviderOutputStream::cancel()", which cancels an
+      open output that is not complete; if the thread is cancelled while \c close() waits for another call to end, the
+      output is now cancelled, too (<a href="https://github.com/qoretechnologies/qore/issues/10273">issue 10273</a>)
 
     @section filelocationhandler_v3_27 FileLocationHandler v3.27
     - added @ref FileLocationHandler::FileLocationHandler::isReadOnceLocation()

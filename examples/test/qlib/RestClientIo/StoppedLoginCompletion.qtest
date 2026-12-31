@@ -338,6 +338,7 @@ class StoppedLoginCompletionTest inherits QUnit::Test {
         addTestCase("the end of a login that a token of other code replaced", \unfinishedLoginTest(), True);
         addTestCase("the end of a login is repeated if it is stopped", \completionTest());
         addTestCase("a login that is requested later replaces an answer that was kept", \newerLoginTest());
+        addTestCase("an operation that starts before a login ends has a newer answer", \pollBeforeEndTest());
         addTestCase("BigCommerce: the store of a login that is completed later", \storeTest());
         addTestCase("Salesforce: a logout after a stopped renewal", \logoutTest(), False);
         addTestCase("Salesforce: a logout after a stopped first login", \logoutTest(), True);
@@ -694,6 +695,25 @@ class StoppedLoginCompletionTest inherits QUnit::Test {
                 assertEq("OAUTH2-ERROR", ex.err);
             }
             assertEq((), (select server.requests, $# >= requests && $1 =~ /token-1$/));
+        });
+    }
+
+    pollBeforeEndTest() {
+        LoginServer server();
+        run(server, sub (string url) {
+            object client = getClient("HookClientIo", url, new Queue());
+            assertEq("THREAD-CANCELLED", stopRequest(client, server));
+            server.on_token = NOTHING;
+            # the operation has the refresh token of the answer whose login has not ended yet
+            hash<auto> h = client.startOAuth2PollRefreshToken();
+            assertEq({"ok": True}, request(client));
+            client.updateOAuth2Token({
+                "access_token": "polled",
+                "token_type": "Bearer",
+                "refresh_token": "refresh-polled",
+            }, h.token_state);
+            assertEq("polled", client.getToken());
+            assertEq("refresh-polled", client.getOAuth2Options().oauth2_refresh_token);
         });
     }
 

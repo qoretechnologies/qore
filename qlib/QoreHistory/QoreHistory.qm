@@ -89,6 +89,7 @@ h.save("~/.my-history");
     @par Example: Linenoise Integration
     @code{.py}
 %requires QoreHistory
+%requires linenoise
 
 QoreHistory::History hist({"max_length": 500});
 hist.load(history_path);

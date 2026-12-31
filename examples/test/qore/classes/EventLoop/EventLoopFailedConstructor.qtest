@@ -1,0 +1,128 @@
+#!/usr/bin/env qore
+# -*- mode: qore; indent-tabs-mode: nil -*-
+# test-platform: macos - the end of a wait in the kqueue-based EventLoop when the object is deleted by another thread
+# Copyright (C) 2026 Qore Technologies, s.r.o.
+
+%modern
+
+%prepend-module-path "${SCRIPT_DIR}/../../../../../qlib"
+%requires QUnit
+
+%exec-class EventLoopFailedConstructorTest
+
+#! notes its end
+class Noted {
+    private {
+        Queue ends;
+    }
+
+    constructor(Queue ends) {
+        self.ends = ends;
+    }
+
+    destructor() {
+        ends.push("released");
+    }
+}
+
+#! has a timer with data; its constructor can fail
+class TestLoop inherits EventLoop {
+    public {
+        Queue ends;
+    }
+
+    constructor(Queue ends, bool fail) {
+        self.ends = ends;
+        addTimer(now() + 1h, new Noted(ends));
+        if (fail) {
+            throw "TEST-ERROR", "constructor";
+        }
+    }
+
+    destructor() {
+        ends.push("destructor");
+    }
+}
+
+#! refers to itself, so that it ends with a collection of its cycle
+class CycleLoop inherits EventLoop {
+    public {
+        *CycleLoop me;
+    }
+
+    constructor(Queue ends) {
+        me = self;
+        addTimer(now() + 1h, new Noted(ends));
+        throw "TEST-ERROR", "constructor";
+    }
+}
+
+#! is polled in another thread, and used by the caller, after its constructor failed
+class PolledLoop inherits EventLoop {
+    constructor(Queue kept, Counter started, Queue results) {
+        addTimer(now() + 1h, "timer");
+        kept.push(self);
+        background PolledLoop::pollLoop(self, started, results);
+        started.waitForZero();
+        throw "TEST-ERROR", "constructor";
+    }
+
+    static pollLoop(PolledLoop loop, Counter started, Queue results) {
+        started.dec();
+        try {
+            results.push(loop.poll(60s) ?? "no event");
+        } catch (hash<ExceptionInfo> ex) {
+            # the object was deleted before the poll started
+            results.push(ex.err);
+        }
+    }
+}
+
+#! An EventLoop that ends without its destructor, as a constructor failed, releases its objects and ends its polls
+class EventLoopFailedConstructorTest inherits QUnit::Test {
+    constructor() : Test("EventLoopFailedConstructor", "1.0", \ARGV) {
+        addTestCase("the data of a timer", \timerTest());
+        addTestCase("a loop in a cycle", \cycleTest());
+        addTestCase("a poll in another thread", \pollTest());
+        addTestCase("the constructor does not fail", \successTest());
+        set_return_value(main());
+    }
+
+    timerTest() {
+        Queue ends();
+        assertThrows("TEST-ERROR", "constructor", sub () { TestLoop loop(ends, True); });
+        assertEq(1, ends.size());
+        assertEq("released", ends.get(0));
+    }
+
+    cycleTest() {
+        Queue ends();
+        assertThrows("TEST-ERROR", "constructor", sub () { CycleLoop loop(ends); });
+        assertEq(1, ends.size());
+        assertEq("released", ends.get(0));
+    }
+
+    #! the poll ends when the object is deleted, and does not wait for its timeout or for the timer
+    pollTest() {
+        Queue kept();
+        Counter started(1);
+        Queue results();
+        assertThrows("TEST-ERROR", "constructor", sub () { PolledLoop loop(kept, started, results); });
+        # the other thread is in the poll, or about to call it
+        object loop = kept.get(0);
+        delete loop;
+        assertTrue(inlist(results.get(30s), ("no event", "OBJECT-ALREADY-DELETED", "EVENT-LOOP-ERROR")));
+    }
+
+    #! the destructor releases them as before, once
+    successTest() {
+        Queue ends();
+        TestLoop loop(ends, False);
+        assertEq(1, loop.timerCount());
+        assertEq(0, ends.size());
+        delete loop;
+        assertEq("destructor", ends.get(0));
+        assertEq("released", ends.get(0));
+        assertEq(0, ends.size());
+    }
+}

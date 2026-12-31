@@ -83,6 +83,19 @@ class NestedRestClass inherits EchoRestClass {
     }
 }
 
+#! Changes an address and hands the request to another class
+class AddressesRestClass inherits EchoRestClass {
+    constructor() : EchoRestClass("addresses") {
+        addClass(new EchoRestClass("below"));
+    }
+
+    hash<HttpHandlerResponseInfo> handleRequest(HttpListenerInterface listener, RestHandler rh, Socket s,
+            *list<string> cl, string mn, hash<auto> cx, *hash<auto> args) {
+        return EchoRestClass::handleRequest(listener, rh, s, cl, mn,
+            RestHandlerLateBodyWithheldTest::setField(cx, {"destination": http_get_field(cx.hdr, "x-value")}), args);
+    }
+}
+
 #! Has another handler process the message body of the request
 class ForeignRestClass inherits EchoRestClass {
     private {
@@ -97,6 +110,40 @@ class ForeignRestClass inherits EchoRestClass {
         hash<auto> own_cx = cx;
         *hash<HttpHandlerResponseInfo> err = other.processRequestBody(\own_cx, "{\"b\": 2}");
         return err ?? RestHandler::makeResponse(200, "processed");
+    }
+}
+
+#! Has its own handler process a message body, for the request that the class is called with
+class OwnBodyRestClass inherits EchoRestClass {
+    private {
+        Queue answers;
+    }
+
+    constructor(Queue answers) : EchoRestClass("own") {
+        self.answers = answers;
+    }
+
+    hash<HttpHandlerResponseInfo> handleRequest(HttpListenerInterface listener, RestHandler rh, Socket s,
+            *list<string> cl, string mn, hash<auto> cx, *hash<auto> args) {
+        hash<auto> own_cx = cx + {
+            "raw_path": "/outer",
+            "hdr": cx.hdr + {"content-type": MimeTypeJson},
+        };
+        *hash<HttpHandlerResponseInfo> err = rh.processRequestBody(\own_cx, "{\"b\": 2}");
+        answers.push({"code": err ? err.code : 200, "text": sprintf("%y", err.body)});
+        return RestHandler::makeResponse(200, "done");
+    }
+}
+
+#! Makes an internal call to the class "own" before it handles the request
+class OuterRestClass inherits EchoRestClass {
+    constructor() : EchoRestClass("outer") {
+    }
+
+    hash<HttpHandlerResponseInfo> handleRequest(HttpListenerInterface listener, RestHandler rh, Socket s,
+            *list<string> cl, string mn, hash<auto> cx, *hash<auto> args) {
+        rh.handleExternalRequest("POST", "own", {"c": 3});
+        return EchoRestClass::handleRequest(listener, rh, s, cl, mn, cx, args);
     }
 }
 
@@ -141,12 +188,52 @@ class QuotingSchema inherits OpenApi3Schema {
     }
 }
 
+#! Captures log messages for the body-logging gate rows
+class LateBodyCapturingAppender inherits LoggerAppenderWithLayout {
+    private {
+        Mutex m();
+        list<string> messages = ();
+    }
+
+    constructor() : LoggerAppenderWithLayout("cap", new LoggerLayoutPattern("%m")) {
+        open();
+    }
+
+    processEventImpl(int type, auto params) {
+        if (type == EVENT_LOG) {
+            AutoLock al(m);
+            push messages, params;
+        }
+    }
+
+    string getLog() {
+        AutoLock al(m);
+        return messages.join("\n");
+    }
+}
+
+#! A RestHandler subclass that overrides processRequestBody() with its two arguments, and records that it ran
+class OverrideRestHandler inherits RestHandler {
+    public {
+        Counter processed();
+    }
+
+    constructor(*AbstractAuthenticator auth, *AbstractRestSchemaValidator schema) : RestHandler(auth, schema) {
+    }
+
+    *hash<HttpHandlerResponseInfo> processRequestBody(reference<hash<auto>> cx, data body) {
+        processed.inc();
+        return RestHandler::processRequestBody(\cx, body);
+    }
+}
+
 class RestHandlerLateBodyWithheldTest inherits QUnit::Test {
     private {
         string url;
         string quoting_url;
         string recording_url;
         Queue numbers();
+        Queue own_answers();
 
         #! For each class: the path with the query, and the fields with the credential
         const Requests = {
@@ -192,8 +279,18 @@ class RestHandlerLateBodyWithheldTest inherits QUnit::Test {
             addTestCase(way.key + ": same answer for a changed path", \samePathTest(), (way.value,));
             addTestCase(way.key + ": same answer for a changed field", \sameFieldTest(), (way.value,));
             addTestCase(way.key + ": same answer for a changed address", \sameAddressTest(), (way.value,));
+            addTestCase(way.key + ": address without its query parameter", \addressTest(), (way.value,));
+            addTestCase(way.key + ": address that another class changed", \otherAddressTest(), (way.value,));
+            addTestCase(way.key + ": refused before the body is sent", \answerFirstTest(), (way.value,));
             addTestCase(way.key + ": field in another letter case", \letterCaseTest(), (way.value,));
+            addTestCase(way.key + ": field that the class sets at the top level only", \requiredTest(),
+                (way.value, ("/top", {"Cookie": "session=SECRET"})));
             addTestCase(way.key + ": cookie with query parameters", \queryTest(), (way.value,));
+            addTestCase(way.key + ": 2-argument processRequestBody override runs", \overrideTest(), (way.value,));
+            addTestCase(way.key + ": late body parse error withholds text without log_recv_body",
+                \lateBodyGateTest(), (way.value,));
+            addTestCase(way.key + ": re-parse with withheld fields logs field names only",
+                \lateBodyReparseWithheldTest(), (way.value,));
             addTestCase(way.key + ": call inside the class", \requiredTest(),
                 (way.value, ("/nested", {"Cookie": "session=SECRET"})));
             addTestCase(way.key + ": field as received", \numberTest(), (way.value, "/number", "+5", "\"+5\"", 5));
@@ -204,6 +301,13 @@ class RestHandlerLateBodyWithheldTest inherits QUnit::Test {
         }
 
         addTestCase("another handler does not get the credentials", \foreignTest());
+        addTestCase("a list Content-Type in the parse-error log keeps the 400 response",
+            \listContentTypeKeeps400Test());
+        addTestCase("differing list Content-Type values are refused with a 400",
+            \differingListContentTypeReturns400Test());
+        addTestCase("an empty-list Content-Type is treated as a missing header",
+            \emptyListContentTypeMissingTest());
+        addTestCase("an internal call does not get the credentials", \internalTest());
 
         RestHandler quoting = getHandler(new QuotingSchema(getSchema()));
         HttpServer quoting_server = getServer(quoting);
@@ -211,6 +315,8 @@ class RestHandlerLateBodyWithheldTest inherits QUnit::Test {
         quoting_url = listen(quoting_server);
         RestHandler rest = getHandler(new OpenApi3Schema("", getSchema()));
         rest.addClass(new ForeignRestClass(quoting));
+        rest.addClass(new OwnBodyRestClass(own_answers));
+        rest.addClass(new OuterRestClass());
         HttpServer server = getServer(rest);
         on_exit server.stop();
         url = listen(server);
@@ -311,6 +417,37 @@ class RestHandlerLateBodyWithheldTest inherits QUnit::Test {
         }
     }
 
+    #! An address that the class got without a query parameter, and did not change, is parsed as received
+    addressTest(list<auto> way) {
+        hash<auto> response = send(url, way, "/unchanged", {"Destination": "\"/d?token=SECRET\""});
+        assertEq(200, response.status_code, "status");
+        assertEq({"credential": False, "body": {"b": 2}, "number": NOTHING}, parse_json(response.body), "answer");
+        # the text of an error is not given if it differs without the parameter
+        hash<auto> wrong = send(url, way, "/unchanged", {"Destination": "\"/d?token=SECRET\""}, BadBody);
+        assertEq(400, wrong.status_code, "status of a wrong body");
+        assertEq(-1, wrong.body.find("SECRET"), "credential");
+        assertEq(True, wrong.body.find(NeutralText) >= 0, "text");
+    }
+
+    #! An address that another class changed is parsed as the class has it, whatever that class made of it
+    otherAddressTest(list<auto> way) {
+        foreach string token in ("SECRET", "OTHER") {
+            hash<auto> response = send(url, way, "/addresses/below", {
+                "Destination": "\"/d?token=SECRET\"",
+                "X-Value": "/d?token=" + token,
+            });
+            assertEq(400, response.status_code, "status");
+            assertEq(-1, response.body.find("SECRET"), "credential");
+        }
+    }
+
+    #! The answer to a request that is refused for its header is read before the body is sent
+    answerFirstTest(list<auto> way) {
+        hash<auto> response = send(url, way, "/cookie", {}, Body, True);
+        assertEq(400, response.status_code, "status");
+        assertRegex("missing required", response.body, "text");
+    }
+
     #! A field that the class sets is not joined with the one of the request
     letterCaseTest(list<auto> way) {
         hash<auto> response = send(url, way, "/letter", {"Cookie": "session=SECRET"});
@@ -341,6 +478,165 @@ class RestHandlerLateBodyWithheldTest inherits QUnit::Test {
         assertRegex("missing required cookie parameter", response.body, "text");
     }
 
+    #! An override of processRequestBody() with its two arguments runs when the body is read after the dispatch
+    overrideTest(list<auto> way) {
+        OverrideRestHandler rest(new PlatformAuthenticator(), new OpenApi3Schema("", getSchema()));
+        rest.setFilterRequests();
+        rest.addClass(new EchoRestClass("plain"));
+        HttpServer server = getServer(rest);
+        on_exit server.stop();
+        string ourl = listen(server);
+        hash<auto> response = send(ourl, way, "/plain", {}, Body);
+        assertEq(200, response.status_code, "status");
+        assertEq({"credential": False, "body": {"b": 2}, "number": NOTHING}, parse_json(response.body), "answer");
+        assertGt(0, rest.processed.getCount(),
+            "the 2-argument processRequestBody() override runs for a body read after the dispatch");
+    }
+
+    #! A late body that fails to parse does not log the parse-error text unless the listener enables log_recv_body
+    lateBodyGateTest(list<auto> way) {
+        string marker = "LATE-BODY-GATE-9910";
+        string bad = "{\"b\": \"" + marker + "\"}";
+        # without log_recv_body: only the error code, content type, size and location are logged, never body text
+        string off = gateLog(way, bad, False);
+        assertRegex("REST DBG: SCHEMA-VALIDATION-ERROR \\(content type ", off,
+            "parseLateBody() logs error code, content type, size and location without log_recv_body");
+        assertEq(-1, off.find(marker), "parseLateBody() must not log body text without log_recv_body:\n" + off);
+        assertEq(-1, off.find("User exception:"),
+            "parseLateBody() must not log the full exception detail without log_recv_body:\n" + off);
+        # with log_recv_body: the full (masked) exception text, including the schema detail, is logged
+        string on = gateLog(way, bad, True);
+        assertRegex("REST DBG: User exception:.*SCHEMA-VALIDATION-ERROR", on,
+            "parseLateBody() logs the full exception text with log_recv_body:\n" + on);
+    }
+
+    #! The re-parse of a request with withheld fields logs the error code and the names of those fields only, never
+    #! the body text or a value that a validator error quotes, even when the listener enables log_recv_body
+    lateBodyReparseWithheldTest(list<auto> way) {
+        # QuotingSchema's errors quote the request cookies; the getWholeRequest() re-parse runs with the withheld
+        # cookie put back, so without the names-only gate its error would carry the cookie value into the DEBUG log
+        string on = gateLog(way, BadBody, True, new QuotingSchema(getSchema()));
+        assertRegex("REST DBG: SCHEMA-VALIDATION-ERROR \\(content type .*with-held fields: \\w", on,
+            "the re-parse parse error logs the error code and the names of the withheld fields only:\n" + on);
+        assertEq(-1, on.find("(cookies:"),
+            "the re-parse parse error must not log the validator error text that quotes the withheld cookie:\n" + on);
+        assertEq(-1, on.find("SECRET"),
+            "the re-parse parse error must not log the withheld cookie value:\n" + on);
+    }
+
+    #! Runs a withheld-credential request with a bad late body through a DEBUG server and returns its captured log
+    private static string gateLog(list<auto> way, string bad, bool log_recv_body, *OpenApi3Schema schema) {
+        LateBodyCapturingAppender appender();
+        Logger logger("gate", LoggerLevel::getLevel(LoggerLevel::DEBUG));
+        logger.addAppender(appender);
+        RestHandler rest = getHandler(schema ?? new OpenApi3Schema("", getSchema()));
+        rest.setLogger(logger);
+        HttpServer server(<HttpServerOptionInfo>{"logger": logger});
+        server.setDefaultHandler("rest", rest);
+        on_exit server.stop();
+        int port = server.addListener(<HttpListenerOptionInfo>{
+            "node": "127.0.0.1",
+            "service": 0,
+            "cert": new SSLCertificate(TestCertificates::CertPem),
+            "key": new SSLPrivateKey(TestCertificates::KeyPem),
+            "http_version": "auto",
+        }).port;
+        if (log_recv_body) {
+            server.setListenerLogOptionsID(0, HttpServer::LLO_RECV_BODY);
+        }
+        server.waitForAsyncIo();
+        send(sprintf("https://127.0.0.1:%d", port), way, "/cookie", {"Cookie": "session=SECRET"}, bad);
+        return appender.getLog();
+    }
+
+    #! The Content-Type value in the header hash can be a list; the parse-error log code must take the content type as
+    #! \c auto so that logging the error at the debug level does not throw and lose the 400 response
+    listContentTypeKeeps400Test() {
+        LateBodyCapturingAppender appender();
+        Logger logger("s1", LoggerLevel::getLevelDebug());
+        logger.addAppender(appender);
+        OverrideRestHandler rest();
+        rest.setLogger(logger);
+        assertTrue(rest.isLogDebugEnabled(), "debug logging is on, so the parse-error log code runs");
+
+        string marker = "S1-BODY-MARKER-7731";
+        hash<auto> cx = {
+            "hdr": {"method": "POST", "content-type": ("application/json", "application/json")},
+            "url": {"path": "/plain"},
+        };
+        # an unterminated JSON object: the body cannot be deserialized, so the parse raises a request-body error
+        data body = "{\"b\": \"" + marker + "\"";
+
+        # no request is dispatched on the thread, so mayLogRecvBodyText() is False and the log code takes the content
+        # type with "auto"; a "*string" would throw on the list inside the catch and lose the 400
+        *hash<HttpHandlerResponseInfo> resp = rest.processRequestBody(\cx, body);
+        assertEq(400, resp.code, "the list Content-Type parse error returns a 400 response");
+        assertGt(0, rest.processed.getCount(), "the 2-argument processRequestBody() override ran");
+
+        string log = appender.getLog();
+        assertEq(-1, log.find(marker), "the request body text is not logged without log_recv_body");
+        assertRegex("REST DBG: .*content type.*bytes", log,
+            "the parse error is logged with the content type and size only, not the body text");
+    }
+
+    #! A list of differing Content-Type values in the header hash cannot be read as a single string:
+    #! processRequestBody() refuses it with a 400 before the body is deserialized
+    differingListContentTypeReturns400Test() {
+        LateBodyCapturingAppender appender();
+        Logger logger("s1d", LoggerLevel::getLevelDebug());
+        logger.addAppender(appender);
+        OverrideRestHandler rest();
+        rest.setLogger(logger);
+
+        hash<auto> cx = {
+            "hdr": {"method": "POST", "content-type": ("application/json", "text/plain")},
+            "url": {"path": "/plain"},
+        };
+        # a valid body: the differing Content-Type is refused before the body is parsed, so a 400 can only come
+        # from the Content-Type, not from the body
+        data body = "{\"b\": \"x\"}";
+
+        *hash<HttpHandlerResponseInfo> resp = rest.processRequestBody(\cx, body);
+        assertEq(400, resp.code, "differing list Content-Type values return a 400 response, not a type error");
+        assertGt(0, rest.processed.getCount(), "the 2-argument processRequestBody() override ran");
+        string log = appender.getLog();
+        assertRegex("DESERIALIZATION-ERROR", log, "the parse error is logged as a request-body deserialization error");
+        assertRegex("content type", log, "the error is logged with the content type");
+    }
+
+    #! An empty-list Content-Type is treated as a missing header: the collapse removes it, so the body is
+    #! parsed as without the header
+    emptyListContentTypeMissingTest() {
+        LateBodyCapturingAppender appender();
+        Logger logger("s1e", LoggerLevel::getLevelDebug());
+        logger.addAppender(appender);
+        OverrideRestHandler rest();
+        rest.setLogger(logger);
+
+        hash<auto> cx = {
+            "hdr": {"method": "POST", "content-type": ()},
+            "url": {"path": "/plain"},
+        };
+        data body = "{\"b\": \"x\"}";
+
+        *hash<HttpHandlerResponseInfo> resp = rest.processRequestBody(\cx, body);
+        assertNRegex("RUNTIME-TYPE-ERROR", appender.getLog(),
+            "an empty-list Content-Type is treated as missing");
+        if (exists resp) {
+            assertNeq(500, resp.code, "an empty-list Content-Type does not cause a 500 response");
+        }
+    }
+
+    #! A body that a class processes in an internal call is not a part of the request on the thread
+    internalTest() {
+        hash<auto> response = send(url, Ways."HTTP/1.1 with a length", "/outer", {"Cookie": "session=SECRET"});
+        assertEq(200, response.status_code, "status");
+        assertEq(1, own_answers.size(), "number of internal calls");
+        hash<auto> answer = own_answers.get(1s);
+        assertEq(400, answer.code, "status of the internal call");
+        assertRegex("missing required cookie parameter", answer.text, "text of the internal call");
+    }
+
     private static RestHandler getHandler(OpenApi3Schema schema) {
         RestHandler rest(new PlatformAuthenticator(), schema);
         rest.setFilterRequests();
@@ -369,6 +665,11 @@ class RestHandlerLateBodyWithheldTest inherits QUnit::Test {
                 "destination": http_get_field(cx.hdr, "x-value"),
             });
         }));
+        rest.addClass(new EchoRestClass("unchanged"));
+        rest.addClass(new ChangeRestClass("top", hash<auto> sub (hash<auto> cx) {
+            return cx + {"hdr": cx.hdr + {"cookie": "other=1"}};
+        }));
+        rest.addClass(new AddressesRestClass());
         rest.addClass(new ChangeRestClass("letter", hash<auto> sub (hash<auto> cx) {
             return RestHandlerLateBodyWithheldTest::setField(cx, {"Cookie": "other=1"});
         }));
@@ -429,6 +730,10 @@ class RestHandlerLateBodyWithheldTest inherits QUnit::Test {
             "name": "X-Platform-Key", "in": "header", "required": True,
             "content": {"application/json": {"schema": {"type": "integer"}}},
         };
+        hash<auto> address = {
+            "name": "Destination", "in": "header", "required": True,
+            "content": {"application/json": {"schema": {"type": "string"}}},
+        };
         return {
             "openapi": "3.0.3",
             "info": {"title": "withheld parameters", "version": "1"},
@@ -450,10 +755,11 @@ class RestHandlerLateBodyWithheldTest inherits QUnit::Test {
                     {"name": "note", "in": "query", "schema": {"type": "string"}},
                 )}},
                 "/value": {"post": operation + {"parameters": (number,)}},
-                "/address": {"post": operation + {"parameters": ({
-                    "name": "Destination", "in": "header", "required": True,
-                    "content": {"application/json": {"schema": {"type": "string"}}},
-                },)}},
+                "/address": {"post": operation + {"parameters": (address,)}},
+                "/unchanged": {"post": operation + {"parameters": (address,)}},
+                "/addresses/below": {"post": operation + {"parameters": (address,)}},
+                "/top": {"post": operation + {"parameters": (cookie,)}},
+                "/outer": {"post": operation + {"parameters": (cookie,)}},
                 "/letter": {"post": operation + {"parameters": (cookie,)}},
                 "/other": {"post": operation + {"parameters": (number,)}},
                 "/method": {
@@ -473,7 +779,10 @@ class RestHandlerLateBodyWithheldTest inherits QUnit::Test {
     }
 
     #! Sends a request in the given way and returns the status and the body of the response
-    private static hash<auto> send(string url, list<auto> way, string path, hash<auto> fields, string body = Body) {
+    /** With "answer_first", the body is sent only when the response is complete; for a request without a length
+    */
+    private static hash<auto> send(string url, list<auto> way, string path, hash<auto> fields, string body = Body,
+            bool answer_first = False) {
         HttpClientConnectionManager mgr = getManager(way);
         on_exit mgr.closeAll();
         hash<auto> hdr = {"Content-Type": MimeTypeJson, "Accept": MimeTypeJson} + way[2] + fields;
@@ -486,11 +795,20 @@ class RestHandlerLateBodyWithheldTest inherits QUnit::Test {
         # the server can refuse a request before it has the body, and the rest of the body cannot be sent then: the
         # answer is read in any case, and a request without a complete answer is an error
         string send_error = "none";
-        try {
-            stream.sendData(body.substr(0, 3), False);
-            stream.sendData(body.substr(3), True);
-        } catch (hash<ExceptionInfo> ex) {
-            send_error = ex.err + ": " + ex.desc;
+        code send_body = sub () {
+            try {
+                stream.sendData(body.substr(0, 3), False);
+                stream.sendData(body.substr(3), True);
+            } catch (hash<ExceptionInfo> ex) {
+                # any other error means that the request is not complete, although its stream is open
+                if (!HttpClientStreamHandle::isStreamEndError(ex.err)) {
+                    rethrow;
+                }
+                send_error = ex.err + ": " + ex.desc;
+            }
+        };
+        if (!answer_first) {
+            send_body();
         }
         string text = "";
         date limit = now_us() + 30s;
@@ -510,6 +828,10 @@ class RestHandlerLateBodyWithheldTest inherits QUnit::Test {
                 text += chunk.typeCode() == NT_BINARY ? chunk.toString("UTF-8") : chunk;
             }
         }
-        return {"status_code": stream.getResponse().status_code, "body": text};
+        hash<auto> rv = {"status_code": stream.getResponse().status_code, "body": text};
+        if (answer_first) {
+            send_body();
+        }
+        return rv;
     }
 }

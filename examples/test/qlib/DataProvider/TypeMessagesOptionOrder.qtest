@@ -14,6 +14,21 @@
 
 %exec-class TypeMessagesOptionOrderTest
 
+#! a field that counts how often it is asked for its description
+class CountingField inherits QoreDataField {
+    public {
+        int asked = 0;
+    }
+
+    constructor(string name, string desc, AbstractDataProviderType type) : QoreDataField(name, desc, type) {
+    }
+
+    *string getDescription() {
+        ++asked;
+        return QoreDataField::getDescription();
+    }
+}
+
 class TypeMessagesOptionOrderTest inherits QUnit::Test {
     private {
         const App = {
@@ -36,6 +51,8 @@ class TypeMessagesOptionOrderTest inherits QUnit::Test {
         addTestCase("a type in an alternative of a union", \unionTest());
         addTestCase("a type that is the element type of a list", \listTest());
         addTestCase("two options with the same type", \sameTest());
+        addTestCase("a field is asked once for its texts in an action", \onceTest());
+        addTestCase("two types with one identity and different texts", \conflictTest());
         set_return_value(main());
     }
 
@@ -75,6 +92,44 @@ class TypeMessagesOptionOrderTest inherits QUnit::Test {
         assertEq(AllFields, getFieldsWithMessages(types, {"option_1": types.Y, "option_2": types.Y}));
         # the second option adds no message of a type
         assertEq(getTypeMessages({"option_1": types.Y}), getTypeMessages({"option_1": types.Y, "option_2": types.Y}));
+    }
+
+    onceTest() {
+        # three options reach the type S, each through another type
+        CountingField field("s", "text of S.s", AbstractDataProviderType::get("string"));
+        HashDataType s("S");
+        s.setSchemaIdentity("#/S");
+        s.addField(field);
+        hash<string, AbstractDataProviderType> options = {};
+        foreach string name in ("A", "B", "C") {
+            HashDataType t(name);
+            t.setSchemaIdentity("#/" + name);
+            t.addField(new QoreDataField("s", "text of " + name, s));
+            options{"option_" + name} = t;
+        }
+        field.asked = 0;
+        hash<string, string> messages = getTypeMessages(options);
+        assertEq(1, field.asked);
+        string identity = DataProviderPresentation::actionTypePresentationIdentity(Action, s);
+        string id = DataProviderPresentation::typeFieldMessageId(App.name, identity, "s", "desc");
+        assertEq("text of S.s", messages{id});
+        # the messages of one option have the same texts of the type
+        assertEq(getTypeMessages({"option_A": options.option_A}), messages);
+    }
+
+    conflictTest() {
+        hash<string, AbstractDataProviderType> options = {};
+        foreach string name in ("A", "B") {
+            HashDataType s("S");
+            s.setSchemaIdentity("#/S");
+            s.addField(new QoreDataField("s", "text of S.s below " + name, AbstractDataProviderType::get("string")));
+            HashDataType t(name);
+            t.setSchemaIdentity("#/" + name);
+            t.addField(new QoreDataField("s", "text of " + name, s));
+            options{"option_" + name} = t;
+        }
+        assertThrows("DATA-PROVIDER-PRESENTATION-CATALOG-ERROR", "conflicting source strings", \getTypeMessages(),
+            options);
     }
 
     #! Returns the types X and T, which refer to each other, and Y, which refers to T

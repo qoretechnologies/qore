@@ -1,0 +1,216 @@
+#!/usr/bin/env qore
+# -*- mode: qore; indent-tabs-mode: nil -*-
+
+/*  ResilientKeyProviderTrial.qtest Copyright 2026 Qore Technologies, s.r.o.
+    MIT License
+*/
+
+%modern
+%prepend-module-path "${SCRIPT_DIR}/../../../../qlib"
+%requires QoreCrypto
+%requires QUnit
+
+%exec-class ResilientKeyProviderTrialTest
+
+#! The bound on every blocking wait in this test: a hang guard only, never a timing assertion
+const HangGuard = 60s;
+
+const TestKey = <000102030405060708090a0b0c0d0e0f101112131415161718191a1b1c1d1e1f>;
+
+#! A key provider that calls code of the test in each call that wraps a key
+class HookKeyProvider inherits StaticKeyProvider {
+    public {
+        #! called with the additional authenticated data of the call
+        *code<nothing(string)> hook;
+    }
+
+    constructor() : StaticKeyProvider(TestKey, "hook-provider", "k1") {
+    }
+
+    hash<WrappedKeyInfo> wrapKey(binary dek, *string key_id, string aad) {
+        if (hook) {
+            hook(aad);
+        }
+        return StaticKeyProvider::wrapKey(dek, key_id, aad);
+    }
+}
+
+#! Only the trial call of a half-open circuit releases its slot
+class ResilientKeyProviderTrialTest inherits QUnit::Test {
+    private {
+        HookKeyProvider inner;
+        ResilientKeyProvider provider;
+        date now;
+        #! the clock raises an exception
+        bool clock_fails;
+    }
+
+    constructor() : Test("ResilientKeyProviderTrialTest", "1.0") {
+        addTestCase("a call that was admitted earlier does not end the trial", \otherCall());
+        addTestCase("a trial call that ends late does not end the trial of another call", \lateTrial());
+        addTestCase("the trial call releases its own slot", \ownSlot());
+        addTestCase("a trial call releases its slot if the clock fails", \clockFailure());
+        addTestCase("a trial call leaves nothing behind after a reset", \resetInTrial());
+
+        set_return_value(main());
+    }
+
+    #! creates a provider whose circuit opens with the first failure
+    setUp() {
+        inner = new HookKeyProvider();
+        now = 2026-01-01T00:00:00Z;
+        clock_fails = False;
+        provider = new ResilientKeyProvider(inner, <KeyProviderResilienceOptions>{
+            "max_attempts": 1,
+            "failure_threshold": 1,
+            "open_ms": 1000,
+            "delay_handler": nothing sub (int delay_ms) {},
+            "clock": date sub () {
+                if (clock_fails) {
+                    throw "CLOCK-ERROR", "test";
+                }
+                return now;
+            },
+        });
+    }
+
+    #! opens the circuit, and lets its cooldown pass: the next call is the trial call
+    private openCircuit() {
+        *code<nothing(string)> hook = inner.hook;
+        on_exit inner.hook = hook;
+        inner.hook = nothing sub (string aad) { throw "KMS-TIMEOUT", "test"; };
+        assertThrows("QORE-CRYPTO-PROVIDER-UNAVAILABLE", \provider.wrapKey(), (TestKey, "k1", "open"));
+        assertEq(KEY_PROVIDER_CIRCUIT_OPEN, provider.getCircuitState("k1").state);
+        now += 2s;
+    }
+
+    #! wraps a key in another thread; the outcome is "ok" or the error code
+    private start(code<nothing()> call, Queue result) {
+        background sub () {
+            try {
+                call();
+                result.push("ok");
+            } catch (hash<ExceptionInfo> ex) {
+                result.push(ex.err);
+            }
+        }();
+    }
+
+    #! A call that was admitted before the circuit opened ends while the trial call of another thread runs
+    private otherCall() {
+        Queue entered();
+        hash<string, Queue> gates = {
+            "early": new Queue(),
+            "trial": new Queue(),
+        };
+        # the calls end also if an assertion fails
+        on_exit map $1.push(False), gates.iterator();
+        inner.hook = nothing sub (string aad) {
+            if (*Queue gate = gates{aad}) {
+                entered.push(aad);
+                # a deterministic error says nothing about the health of the provider
+                if (gate.get(HangGuard)) {
+                    throw "QORE-CRYPTO-KEY-ERROR", "test";
+                }
+            }
+        };
+        Queue early();
+        start(nothing sub () { provider.wrapKey(TestKey, "k1", "early"); }, early);
+        assertEq("early", entered.get(HangGuard));
+
+        openCircuit();
+        Queue trial();
+        start(nothing sub () { provider.wrapKey(TestKey, "k1", "trial"); }, trial);
+        assertEq("trial", entered.get(HangGuard));
+
+        gates.early.push(True);
+        assertEq("QORE-CRYPTO-KEY-ERROR", early.get(HangGuard));
+        assertTrue(provider.getCircuitState("k1").trial_in_flight);
+        assertThrows("QORE-CRYPTO-PROVIDER-UNAVAILABLE", "already in flight", \provider.wrapKey(),
+            (TestKey, "k1", "second"));
+
+        gates.trial.push(False);
+        assertEq("ok", trial.get(HangGuard));
+        assertEq(KEY_PROVIDER_CIRCUIT_CLOSED, provider.getCircuitState("k1").state);
+    }
+
+    #! A trial call ends after the circuit was opened again and another trial call was admitted
+    private lateTrial() {
+        Queue entered();
+        hash<string, Queue> gates = map {$1: new Queue()}, ("early", "first", "second");
+        on_exit map $1.push(NOTHING), gates.iterator();
+        inner.hook = nothing sub (string aad) {
+            if (*Queue gate = gates{aad}) {
+                entered.push(aad);
+                if (*string err = gate.get(HangGuard)) {
+                    throw err, "test";
+                }
+            }
+        };
+        hash<string, Queue> results = map {$1: new Queue()}, keys gates;
+        code<nothing(string)> run = nothing sub (string aad) {
+            start(nothing sub () { provider.wrapKey(TestKey, "k1", aad); }, results{aad});
+            assertEq(aad, entered.get(HangGuard));
+        };
+        run("early");
+        openCircuit();
+        run("first");
+        # a transient error of the call that was admitted first opens the circuit during the trial
+        gates.early.push("KMS-TIMEOUT");
+        assertEq("QORE-CRYPTO-PROVIDER-UNAVAILABLE", results.early.get(HangGuard));
+        assertEq(KEY_PROVIDER_CIRCUIT_OPEN, provider.getCircuitState("k1").state);
+        now += 2s;
+        run("second");
+
+        gates.first.push("QORE-CRYPTO-KEY-ERROR");
+        assertEq("QORE-CRYPTO-KEY-ERROR", results.first.get(HangGuard));
+        assertTrue(provider.getCircuitState("k1").trial_in_flight);
+        assertThrows("QORE-CRYPTO-PROVIDER-UNAVAILABLE", "already in flight", \provider.wrapKey(),
+            (TestKey, "k1", "third"));
+
+        gates.second.push(NOTHING);
+        assertEq("ok", results.second.get(HangGuard));
+        assertEq(KEY_PROVIDER_CIRCUIT_CLOSED, provider.getCircuitState("k1").state);
+    }
+
+    #! A deterministic error of the trial call says nothing about the health of the provider: the next call is the trial
+    private ownSlot() {
+        openCircuit();
+        inner.hook = nothing sub (string aad) { throw "QORE-CRYPTO-KEY-ERROR", "test"; };
+        assertThrows("QORE-CRYPTO-KEY-ERROR", \provider.wrapKey(), (TestKey, "k1", "trial"));
+        hash<KeyProviderCircuitState> state = provider.getCircuitState("k1");
+        assertEq(KEY_PROVIDER_CIRCUIT_HALF_OPEN, state.state);
+        assertFalse(state.trial_in_flight);
+        inner.hook = NOTHING;
+        assertEq("k1", provider.wrapKey(TestKey, "k1", "next").key_id);
+        assertEq(KEY_PROVIDER_CIRCUIT_CLOSED, provider.getCircuitState("k1").state);
+    }
+
+    #! The clock fails while the failure of the trial call is recorded: the circuit stays half-open without a trial call
+    private clockFailure() {
+        openCircuit();
+        inner.hook = nothing sub (string aad) {
+            clock_fails = True;
+            throw "KMS-TIMEOUT", "test";
+        };
+        assertThrows("CLOCK-ERROR", \provider.wrapKey(), (TestKey, "k1", "trial"));
+        clock_fails = False;
+        hash<KeyProviderCircuitState> state = provider.getCircuitState("k1");
+        assertEq(KEY_PROVIDER_CIRCUIT_HALF_OPEN, state.state);
+        assertFalse(state.trial_in_flight);
+        inner.hook = NOTHING;
+        assertEq("k1", provider.wrapKey(TestKey, "k1", "next").key_id);
+        assertEq(KEY_PROVIDER_CIRCUIT_CLOSED, provider.getCircuitState("k1").state);
+    }
+
+    #! The circuits are reset while the trial call runs: its end adds no state
+    private resetInTrial() {
+        openCircuit();
+        inner.hook = nothing sub (string aad) {
+            provider.resetCircuits();
+            throw "QORE-CRYPTO-KEY-ERROR", "test";
+        };
+        assertThrows("QORE-CRYPTO-KEY-ERROR", \provider.wrapKey(), (TestKey, "k1", "trial"));
+        assertEq({}, provider.getCircuits());
+    }
+}

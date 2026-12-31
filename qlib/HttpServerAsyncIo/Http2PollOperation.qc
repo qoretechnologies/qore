@@ -142,13 +142,20 @@ public class Http2PollOperation inherits Http2PollOperationBase, HttpConnectionP
             AutoLock al(stream_listener_mutex);
             callback = remove response_send_callbacks{stream_key};
         }
+        # without a callback, the code that handles the end of the connection has taken it and reads the record itself
         if (callback) {
+            # the result is delivered here: its record is not needed any more
+            takeResponseSent(stream_key.toInt());
             callback(sent);
         }
     }
 
-    #! Reports every response still watched as not sent; called when the connection is closed
-    /** Responses cannot be watched afterwards.  Idempotent.
+    #! Reports every response still watched; called when the connection is closed
+    /** A response is reported as not sent, unless it has been written to the socket and only its result has not been
+        delivered with @ref onStreamSendResult() yet: the client can have read it and closed the connection before a
+        worker thread runs.
+
+        Responses cannot be watched afterwards.  Idempotent.
     */
     failResponseSendWatches() {
         # pinned for the method: see @ref httpasyncio_lock_pin
@@ -162,9 +169,10 @@ public class Http2PollOperation inherits Http2PollOperationBase, HttpConnectionP
         if (!callbacks) {
             return;
         }
-        foreach code callback in (callbacks.iterator()) {
+        foreach string stream_key in (keys callbacks) {
             try {
-                callback(False);
+                code callback = callbacks{stream_key};
+                callback(takeResponseSent(stream_key.toInt()));
             } catch (hash<ExceptionInfo> ex) {
                 # the callbacks handle their own errors; the remaining callbacks must still be called
             }
@@ -331,8 +339,8 @@ public class Http2PollOperation inherits Http2PollOperationBase, HttpConnectionP
     #! Creates the poll operation
     /** @param sock the client socket with an established HTTP/2 connection
         @param headers_only if True, dispatch requests as soon as headers arrive
-        (before END_STREAM), enabling bidirectional streaming; the handler must read
-        the body via Socket::readHttp2StreamDataBlock()
+        (before END_STREAM), enabling bidirectional streaming; the handler reads
+        the body via the server-owned streaming body queue (\c open_body_queue())
     */
     constructor(Socket sock, bool headers_only = False) :
             Http2PollOperationBase(sock,
@@ -418,9 +426,9 @@ if (css_stream > 0) {
         @par Example:
         @code{.py}
 # In HttpServer handler context
-code<int(string, *hash<auto>)> push = h2op.getPushResourceCallback();
-if (push) {
-    int stream_id = push("/style.css", {"content-type": "text/css"});
+*code<int(string, *hash<auto>)> push_resource = h2op.getPushResourceCallback();
+if (push_resource) {
+    int stream_id = push_resource("/style.css", {"content-type": "text/css"});
     if (stream_id > 0) {
         # Send the pushed content
         h2op.startSendPushedResponse(stream_id, 200, {"content-type": "text/css"}, css_data);

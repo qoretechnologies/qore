@@ -27,7 +27,8 @@ import threading
 import unittest
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
-from test_watchdog import BUILD_DIR, HAVE_QORE, HAVE_TIMEOUT, ROOT, RUN_TESTS, RunnerTree, no_core_dumps  # noqa: E402
+from test_watchdog import (BUILD_DIR, HAVE_QORE, HAVE_TIMEOUT, ROOT, RUN_TESTS, RunnerTree,  # noqa: E402
+                           no_core_dumps, release_fifo)
 
 PODMAN_TEST = ROOT / "examples/test/qlib/RestClient/RestClientPoolPerf.qtest"
 
@@ -95,7 +96,10 @@ class LeftoverProcessesTest(unittest.TestCase):
             self.pids.extend((helper_pid, leaked_pid))
             self.assertNotEqual(0, result.returncode, result.output)
             self.assertIn("*** FAILURE: the test left processes running; they are killed: ***", result.output)
-            self.assertIn("sleep 302", result.output)
+            self.assertIn("pid %d (" % leaked_pid, result.output)
+            self.assertIn("comm sleep", result.output)
+            self.assertIn("test ./examples/test/tests/leaks.qtest", result.output)
+            self.assertNotIn("302", result.output)
             self.assertNotIn("FAILURE: the test left processes running; they are killed: ***\n  pid %d" % helper_pid,
                              result.output)
             self.assertEqual(1, result.output.count("not ending process %d:" % helper_pid),
@@ -162,6 +166,24 @@ class LeftoverProcessesTest(unittest.TestCase):
                     runner.wait()
                 os.close(ready_r)
 
+    def test_a_process_that_waits_at_a_pipe_is_released(self):
+        # the cleanup for a run that did not end the process, which waits at the second pipe or has not come to it yet
+        with tempfile.TemporaryDirectory(prefix="qore-runner-leftover-") as directory:
+            started, unopened = Path(directory) / "started", Path(directory) / "unopened"
+            for pipe in (started, unopened):
+                os.mkfifo(pipe)
+            with subprocess.Popen(["cat", str(started), str(unopened)], start_new_session=True,
+                                  stdin=subprocess.DEVNULL, stderr=subprocess.DEVNULL) as process:
+                try:
+                    with open(started, "w"):
+                        pass
+                    release_fifo(unopened)
+                    # it has read the end of the file, or has found no file
+                    self.assertIn(process.wait(timeout=30), (0, 1))
+                finally:
+                    process.kill()
+            self.assertFalse(unopened.exists())
+
     def test_namespaced_leak_that_holds_the_output_of_the_test_is_reported(self):
         # a leak in a user namespace of its own that holds the test's output keeps a CI job from ending, so the
         # namespace does not excuse it (a parallel run: the output of a test is its log, which no other runner holds)
@@ -169,28 +191,34 @@ class LeftoverProcessesTest(unittest.TestCase):
             self.skipTest("user namespaces are not available")
         with tempfile.TemporaryDirectory(prefix="qore-runner-leftover-") as directory:
             tree = RunnerTree(directory)
+            started, unopened = tree.root / "started", tree.root / "unopened"
+            for pipe in (started, unopened):
+                os.mkfifo(pipe)
             tree.add_test("holds.qtest", f"""\
                 import os
                 import subprocess
                 import sys
-                import time
                 # no redirection: the child keeps the test's output open
-                p = subprocess.Popen(["unshare", "-U", "--map-root-user", "sleep", "305"], start_new_session=True,
-                                     stdin=subprocess.DEVNULL)
-                mine = os.readlink("/proc/self/ns/user")
-                deadline = time.monotonic() + 30
-                while os.readlink("/proc/%d/ns/user" % p.pid) == mine:
-                    if p.poll() is not None or time.monotonic() > deadline:
-                        sys.exit("the helper did not make its user namespace")
-                    os.sched_yield()
-                open({str(tree.root / "pid")!r}, "w").write(str(p.pid))
+                p = subprocess.Popen(["unshare", "-U", "--map-root-user", "cat", {str(started)!r}, {str(unopened)!r}],
+                                     start_new_session=True, stdin=subprocess.DEVNULL)
+                # waits until cat has opened the pipe: unshare has made the namespace and is cat then, which waits at
+                # the second pipe until it is killed
+                with open({str(started)!r}, "w"):
+                    pass
+                if os.readlink("/proc/%d/ns/user" % p.pid) == os.readlink("/proc/self/ns/user"):
+                    sys.exit("the helper did not make its user namespace")
                 """)
             tree.add_test("other.qtest", "print('other')\n")
-            result = tree.run(QORE_TEST_JOBS="2")
-            self.pids.append(int((tree.root / "pid").read_text()))
+            try:
+                result = tree.run(QORE_TEST_JOBS="2")
+            finally:
+                # also if the run was given up: the process is in a session of its own
+                release_fifo(unopened)
             self.assertNotEqual(0, result.returncode, result.output)
             self.assertIn("*** FAILURE: the test left processes running; they are killed: ***", result.output)
-            self.assertIn("sleep 305", result.output)
+            self.assertIn("comm cat", result.output)
+            self.assertIn("test ./examples/test/tests/holds.qtest", result.output)
+            self.assertNotIn(unopened.name, result.output)
 
     def test_detached_leak_in_the_runner_user_namespace_is_ended(self):
         # a leak that only calls setsid() (no namespace of its own) is still a leak
@@ -205,7 +233,9 @@ class LeftoverProcessesTest(unittest.TestCase):
             result = tree.run()
             self.pids.append(int((tree.root / "pid").read_text()))
             self.assertNotEqual(0, result.returncode, result.output)
-            self.assertIn("sleep 304", result.output)
+            self.assertIn("comm sleep", result.output)
+            self.assertIn("test ./examples/test/tests/detaches.qtest", result.output)
+            self.assertNotIn("304", result.output)
 
 
 def write_fake_podman(tree, log, rm_rc=0, inspect_rc=0):

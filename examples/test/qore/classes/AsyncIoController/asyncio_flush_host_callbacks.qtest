@@ -69,6 +69,45 @@ nothing sub add_held(Counter added, Queue entered, Queue release, Queue ended, s
 nothing sub start_held_outside_timer(int tid, Queue entered, Queue release, string owner) {
     FlushOwner::start_held_outside_timer(tid, entered, release, owner);
 }
+class HeldOperation inherits AbstractPollOperation<auto> {
+    private {
+        code step;
+        bool done = False;
+    }
+    constructor(code step) {
+        self.step = step;
+    }
+    string getGoal() {
+        return 'done';
+    }
+    string getState() {
+        return done ? 'done' : 'running';
+    }
+    bool goalReached() {
+        return done;
+    }
+    *hash<SocketPollInfo> continuePoll() {
+        step();
+        done = True;
+        return NOTHING;
+    }
+}
+# the only step of the operation ends when the host lets it: only the operation holds the object then, and only the
+# controller the operation, so that the controller's release of its references runs the destructor
+nothing sub start_held_operation(Queue go, Queue entered, Queue release, Queue ended, string owner) {
+    Held held(entered, release, ended);
+    EventNotifier n();
+    AsyncIoController::submit(<SocketPollOperationInfo>{
+        'sock': n,
+        'spop': new HeldOperation(sub () {
+            go.get();
+            held.className();
+        }),
+        'owner': owner,
+        'key': owner,
+        'to': 60s,
+    });
+}
 ";
 
 #! A module that adds a timer in a thread of its own: its callback has an owner, but runs for no application
@@ -182,6 +221,12 @@ class AsyncIoFlushHostCallbacksTest inherits QUnit::Test {
             addTestCase("such a destructor does not hide another callback: " + func, \outsideDestructorTest(),
                 (func, True));
         }
+        addTestCase("the release of an operation's references is waited for with its owner", \releaseTest());
+        addTestCase("the same in a callback of the host: the release of an operation's references", \releaseTest(),
+            True);
+        addTestCase("the same with a short name of the owner: the release of an operation's references",
+            \releaseTest(), (False, "own"));
+        addTestCase("a flush of the callbacks of the owner does not wait for a release", \releaseByOwnerTest());
         set_return_value(main());
     }
 
@@ -338,6 +383,85 @@ class AsyncIoFlushHostCallbacksTest inherits QUnit::Test {
         assertEq(1, flushed.get(HangTimeout), "the flush returns when the callback has ended");
     }
 
+    #! Starts an operation of a sandbox and returns when a destructor waits that the release of its references runs
+    private startRelease(Program p, Queue release, Queue ended, string owner) {
+        Queue go();
+        Queue entered();
+        on_exit go.push(True);
+        p.callFunction("start_held_operation", go, entered, release, ended, owner);
+        # the step ends after the call above, so that the destructor cannot run in this thread
+        go.push(True);
+        assertEq("destructor", entered.get(HangTimeout), "the destructor runs");
+    }
+
+    #! flushHostCallbacks(): the release of the references of an operation of a sandbox counts for its owner
+    /** @param in_callback if the flush is called in a callback of the host
+        @param owner_name the owner; a string of a few bytes is held in the value itself
+    */
+    releaseTest(bool in_callback = False, *string owner_name) {
+        skipIfNoDebugging();
+        Program p = getSandbox();
+        string owner = owner_name ?? getName("flush-release");
+        Queue release();
+        Queue ended();
+        Counter flusher_done();
+        on_exit flusher_done.waitForZero(HangTimeout);
+        on_exit release.push(True);
+        startRelease(p, release, ended, owner);
+
+        Queue flushed();
+        code<nothing(string)> run = nothing sub (string flush_owner) {
+            flusher_done.inc();
+            code<nothing()> flush = nothing sub () {
+                on_exit flusher_done.dec();
+                AsyncIoController::flushHostCallbacks(flush_owner);
+                flushed.push(ended.size());
+            };
+            if (in_callback) {
+                AsyncIoController::addTimerDelay(0s, flush);
+            } else {
+                background flush();
+            }
+        };
+        run("other");
+        assertEq(0, flushed.get(HangTimeout), "not waited for with another owner");
+        run(owner);
+        # a flush that does not wait has returned, or returns, with nothing ended
+        if (call_function("dbg_async_io_wait_flush_blocked", 5s)) {
+            assertEq(0, flushed.size(), "the flush has not returned");
+            release.push(True);
+        }
+        assertEq(1, flushed.get(HangTimeout), "the flush returns when the destructor has ended");
+        # nothing is left counted for the owner
+        AsyncIoController::flushHostCallbacks(owner);
+    }
+
+    #! flushCallbacksByOwner(): waits for the callbacks, not for the release of references
+    releaseByOwnerTest() {
+        Program p = getSandbox();
+        string owner = getName("flush-release-by-owner");
+        Queue release();
+        Queue ended();
+        on_exit release.push(True);
+        startRelease(p, release, ended, owner);
+        Queue flushed();
+        Counter flusher_done(1);
+        on_exit {
+            release.push(True);
+            flusher_done.waitForZero(HangTimeout);
+        }
+        background sub () {
+            on_exit flusher_done.dec();
+            AsyncIoController::flushCallbacksByOwner(owner);
+            flushed.push(ended.size());
+        }();
+        assertEq(0, flushed.get(HangTimeout), "the flush returns while the destructor waits");
+        # the mark of the owner has not dropped the release
+        release.push(True);
+        assertEq("ended", ended.get(HangTimeout), "the destructor ends");
+        AsyncIoController::flushHostCallbacks(owner);
+    }
+
     #! flushHostCallbacks(): a callback that waits outside the flushes of the calling thread is not waited for, and the
     #! others are, those of the same owner and those of another one
     outsideCallbackTest() {
@@ -378,7 +502,7 @@ class AsyncIoFlushHostCallbacksTest inherits QUnit::Test {
         }
     }
 
-    #! A callback that has returned counts for its owner until its references have been released: a destructor that waits
+    #! A callback that has returned counts for its owner until its references are released: a destructor that waits
     #! outside the flushes of the calling thread meanwhile is not waited for, and hides no other callback of the owner
     /** @param func the method that flushes the callbacks of the owner
         @param with_other if another callback of the owner runs

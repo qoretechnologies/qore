@@ -1915,6 +1915,7 @@ if (published && published.sha256 != ProviderIndexUtil::getIndexSha256()) {
 
         @par Example:
         @code{.py}
+%requires DataProvider
 list<hash<auto>> actions = ProviderIndexUtil::getIndexedActionInfo(DataProviderActionCatalog::getActions("Csv"));
         @endcode
 
@@ -2025,6 +2026,7 @@ if (!exists actions) {
 
         @par Example:
         @code{.py}
+%requires DataProvider
 *hash<auto> info = ProviderIndexUtil::tryGetIndexedFactoryInfo("swagger");
 if (!info && !ProviderIndexUtil::hasIndexedFactoryInfo()) {
     # the index predates factory info: load the factory instead
@@ -2310,9 +2312,17 @@ if (*hash<ProviderIndexFailureInfo> failure = ProviderIndexUtil::tryGetAppFailur
 
         @par Example:
         @code{.py}
+%requires DataProvider
 # restore only the actions that send messages
-list<hash<auto>> actions = map ProviderIndexUtil::tryGetActionMetadata($1.app, $1.action),
-    ProviderIndexUtil::tryGetActionSummariesForApp("Slack") ?? (), $1.action_code == DPAT_SEND_MESSAGE;
+list<hash<auto>> actions = ();
+foreach auto summary in (ProviderIndexUtil::tryGetActionSummariesForApp("Slack") ?? ()) {
+    if (summary.action_code == DPAT_SEND_MESSAGE) {
+        *hash<auto> action = ProviderIndexUtil::tryGetActionMetadata(summary.app, summary.action);
+        if (action) {
+            actions += action;
+        }
+    }
+}
         @endcode
 
         @note An index published before action summaries were recorded (ProviderIndexUtil 1.2 metadata cache

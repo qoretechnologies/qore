@@ -27,15 +27,15 @@
 
 %requires(reexport) Mime >= 1.3
 %requires(reexport) RestClient >= 2.12
-%requires(reexport) RestClientIo
+%requires(reexport) RestClientIo >= 1.43
 %requires(reexport) ConnectionProvider >= 3.1
 %requires OpenAiRestClient >= 1.11
 %requires HttpClientIo >= 1.30
-%requires AzureAuth >= 1.2
+%requires AzureAuth >= 1.4
 %requires QoreLlmTypes >= 1.5
 
 module AzureOpenAiRestClient {
-    version = "1.4";
+    version = "1.5";
     desc = "Authenticated synchronous and asynchronous Azure OpenAI REST clients and LLM provider "
         "with API key, Entra client credentials, and managed identity authentication";
     author = "Qore Technologies, s.r.o.";
@@ -150,6 +150,9 @@ hash<ChatResponse> r = p.chat((<ChatMessage>{"role": "user", "content": "hi"},))
     given the same options, which apply only when it is reached over \c https (see @ref azureauthintro "AzureAuth").
 
     @section azureopenairestclientrelnotes Release Notes
+
+    @subsection azureopenairestclient_v1_5 AzureOpenAiRestClient v1.5
+    - the Entra token request of the clients goes through their proxy
 
     @subsection azureopenairestclient_v1_4 AzureOpenAiRestClient v1.4
     - @ref AzureOpenAiRestClient::AzureOpenAiLlmProvider accepts explicit v1 roots and forwards \c prompt_cache_key
@@ -301,7 +304,7 @@ public class AzureOpenAiRestClientBase {
         string token;
         if (mode == AuthModeEntraClientCredentials) {
             token = AzureAuth::getEntraTokenClientCredentials(azure_options.azure_tenant_id,
-                azure_options.azure_client_id, azure_options.azure_client_secret, scope, NOTHING, tls_trust);
+                azure_options.azure_client_id, azure_options.azure_client_secret, scope, getTokenProxy(), tls_trust);
         } else {
             string resource = scope;
             resource =~ s/\/\.default$//;
@@ -309,6 +312,11 @@ public class AzureOpenAiRestClientBase {
                 azure_options.azure_managed_identity_client_id ?? azure_options.azure_client_id, NOTHING, tls_trust);
         }
         return {"authorization": "Bearer " + token};
+    }
+
+    #! Returns a hash with the \c proxy option of the Entra token exchange, if any; the clients return their proxy
+    private *hash<auto> getTokenProxy() {
+        return NOTHING;
     }
 
     #! Returns an explicit audience override or the default for this endpoint
@@ -346,6 +354,12 @@ public class AzureOpenAiRestClient inherits RestClient::RestClient, AzureOpenAiR
         hdr = h;
     }
 
+    #! Returns a hash with the current proxy of the client, also one set with \c setProxyURL()
+    private *hash<auto> getTokenProxy() {
+        *string proxy = getProxyURL();
+        return proxy ? {"proxy": proxy} : NOTHING;
+    }
+
     private AbstractRestClient copySelf(hash<auto> options) {
         return new AzureOpenAiRestClient(options + azure_options, True);
     }
@@ -370,6 +384,11 @@ public class AzureOpenAiRestClientIo inherits RestClientIo::RestClientIo, AzureO
         if (project) {
             setConnectionPath(project);
         }
+    }
+
+    #! Returns a hash with the proxy of the connection manager of the client, also of a shared one
+    private *hash<auto> getTokenProxy() {
+        return getCredentialProxyOptions();
     }
 
     private hash<auto> prepareRequestIntern(string method, reference<string> path, auto body,

@@ -104,8 +104,10 @@ int sub failures(hash<ExceptionInfo> ex) {
 int sub max_depth(code w) {
     int lo = 0;
     int hi = 200000;
+    # Double the probe until it brackets the limit, then bisect. Starting at 100000
+    # repeatedly overflows small stacks before the search reaches a depth that fits.
+    int d = 512;
     while (lo < hi) {
-        int d = (lo + hi + 1) / 2;
         try {
             down(d, w);
             lo = d;
@@ -113,6 +115,7 @@ int sub max_depth(code w) {
             if (ex.err != "STACK-LIMIT-EXCEEDED") { rethrow; }
             hi = d - 1;
         }
+        d = lo && lo * 2 < hi ? lo * 2 : (lo + hi + 1) / 2;
     }
     return lo;
 }

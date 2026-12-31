@@ -30,9 +30,9 @@
 # strict argument handling
 # enable all warnings
 
-%requires(reexport) DataProvider >= 3.67
-%requires(reexport) RestClientIo >= 1.38
-%requires RestClient >= 2.53
+%requires(reexport) DataProvider >= 3.76
+%requires(reexport) RestClientIo >= 1.44
+%requires RestClient >= 2.58
 %requires json
 %requires Logger >= 1.12
 %try-module uuid
@@ -42,7 +42,7 @@
 module EmpathicBuildingDataProvider {
     # the module registers process-wide functionality (data provider factories, types, apps or callbacks)
     domains = "PROCESS_CONTROL";
-    version = "1.15";
+    version = "1.17";
     desc = "user module providing a data provider API for Haltian EmpathicBuilding services";
     author = "David Nichols <david@qore.org>";
     url = "http://qore.org";
@@ -193,6 +193,17 @@ module EmpathicBuildingDataProvider {
 
     @section empathicbuildingdataprovider_relnotes Release Notes
 
+    @subsection empathicbuildingdataprovider_v1_17 EmpathicBuildingDataProvider v1.17
+    - an empty or blank \c token value of a login response does not replace its \c access_token, and a response with
+      neither raises \c REST-LOGIN-ERROR, and \c EMPATHICBUILDING-LOGIN-ERROR in the asynchronous client
+
+    @subsection empathicbuildingdataprovider_v1_16 EmpathicBuildingDataProvider v1.16
+    - a running event source takes over a changed connection with
+      @ref DataProvider::AbstractDataProvider::updateConnectionObjects() "updateConnectionObjects()", and a renewed
+      token with @ref DataProvider::AbstractDataProvider::updateConnectionToken() "updateConnectionToken()"
+    - a changed connection raises an event for an unchanged sensor reading only if the server or the login is
+      another one than that of the connection before it; a client that has only a token does not tell its login
+
     @subsection empathicbuildingdataprovider_v1_15 EmpathicBuildingDataProvider v1.15
     - a new login is not lost if the thread is stopped after the server has answered (see @ref restclient_token_state;
       <a href="https://github.com/qoretechnologies/qore/issues/10057">issue 10057</a>)
@@ -226,7 +237,7 @@ module EmpathicBuildingDataProvider {
 
     @subsection empathicbuildingdataprovider_v1_9 EmpathicBuildingDataProvider v1.9
     - fixed data provider constructors so the default \c url option no longer replaces the URL of a supplied
-      \c restclient (including clients created by @ref EmpathicBuildingRestConnection::getDataProvider()); explicit
+      \c restclient (including clients created by @ref EmpathicBuildingDataProvider::EmpathicBuildingRestConnection::getDataProvider() "EmpathicBuildingRestConnection::getDataProvider()"); explicit
       \c url overrides still apply, and child providers now also use the default URL when neither \c restclient nor
       \c url is given (<a href="https://github.com/qoretechnologies/qore/issues/10100">issue 10100</a>)
 

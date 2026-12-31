@@ -1,0 +1,20 @@
+#!/usr/bin/env qore
+# -*- mode: qore; indent-tabs-mode: nil -*-
+# Copyright 2026 Qore Technologies, s.r.o.
+# test-exec-mode: children - its checks run in child processes that set their own execution modes
+
+%modern
+
+%prepend-module-path "${SCRIPT_DIR}/../../../../../qlib"
+%requires QUnit
+%requires ../../../TestInterpreter.qm
+%requires ../../../ExecModeHarness.qm
+%include destructor-releases.qc
+
+%exec-class DestructorReleasesPart3
+
+#! runs part 3 of 4 of the cases of DestructorReleasesBase: --exec-mode=jit
+class DestructorReleasesPart3 inherits DestructorReleasesBase {
+    constructor() : DestructorReleasesBase("DestructorReleasesPart3", 3) {
+    }
+}

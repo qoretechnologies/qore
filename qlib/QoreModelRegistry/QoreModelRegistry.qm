@@ -157,6 +157,7 @@ list<string> tenants = admin.listTenants();  # ("acme-corp", "globex-inc")
     @code{.py}
 %requires QoreModelRegistry
 %requires ml
+%requires QoreOnnxTools
 
 QoreModelRegistry::ModelRegistry reg({"path": "/var/models"});
 
@@ -206,8 +207,8 @@ hash<auto> tensor_outputs = adapter.runFeatureMatrixTensors(
 ML::Tensor dense_input(new buffer<float32>((1.0, 2.0, 3.0)), (1, 3), "float32");
 hash<auto> dense_outputs = adapter.runFeatureTensor(dense_input, NOTHING, ("embeddings",));
 hash<auto> mapped_outputs = adapter.runTensors({
-    "input_ids": ML::Tensor(data: ((101, 7592, 102),), dtype: "int64"),
-    "attention_mask": ML::Tensor(data: ((1, 1, 1),), dtype: "int64"),
+    "input_ids": new ML::Tensor(data: ((101, 7592, 102),), dtype: "int64"),
+    "attention_mask": new ML::Tensor(data: ((1, 1, 1),), dtype: "int64"),
 }, ("embeddings",));
 # Adapter dtype helpers return the ML::Tensor storage dtype to use with Qore.
 # For example, ONNX float16/bfloat16 inputs use float32 storage, and unsigned
@@ -218,7 +219,7 @@ printf("provider=%s\n", adapter.getProviderDiagnostics().active_provider);
 
 # Create and register a provider-specific optimized deployment artifact.
 hash<QoreModelRegistry::ModelArtifactInfo> opt =
-    reg.registerOptimizedOnnxArtifact("bge-small-en", vid, "model.cpu.ort", {
+    reg.registerOptimizedOnnxArtifact("bge-small-en", vid, "model.cpu.ort", <QoreOnnxTools::OnnxOptimizationOptions>{
         "ort_format": True,
         "session_config": <ML::OnnxSessionConfig>{"providers": ()},
     });
@@ -291,12 +292,12 @@ hash<auto> inspection = reg.inspectOnnxVersion("customer-score", vid);
 hash<QoreOnnxTools::OnnxValidationResult> validation =
     reg.validateOnnxVersion("customer-score", vid);
 hash<QoreOnnxTools::OnnxBenchmarkResult> benchmark =
-    reg.benchmarkOnnxVersion("customer-score", vid, NOTHING, {
+    reg.benchmarkOnnxVersion("customer-score", vid, NOTHING, <QoreOnnxTools::OnnxBenchmarkOptions>{
         "runs": 100,
         "warmup_runs": 5,
     });
 hash<QoreOnnxTools::OnnxCompareResult> comparison =
-    reg.compareOnnxVersions("customer-score", vid, vid, {
+    reg.compareOnnxVersions("customer-score", vid, vid, <QoreOnnxTools::OnnxCompareOptions>{
         "benchmark": True,
         "runs": 10,
     });
@@ -305,7 +306,7 @@ printf("valid=%y avg=%fms match=%y\n",
     validation.valid, benchmark.average_ms, comparison.outputs_match);
 
 QoreModelRegistry::ModelRegistryDataProvider dp(reg);
-AbstractDataProvider versions = dp.getChildProvider("customer-score");
+AbstractDataProvider versions = dp.getChildProviderEx("customer-score");
 AbstractDataProviderRecordIterator it =
     versions.searchRecords({"version_id": vid});
 if (it.next()) {

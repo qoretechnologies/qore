@@ -205,6 +205,14 @@ RestrictedLogger::constructor(LoggerInterface logger) {
     self->setPrivate(CID_RESTRICTEDLOGGER, pd.release());
 }
 
+//! Destroys the object
+/** A call that still runs in another thread logs through the wrapped logger to its end
+*/
+RestrictedLogger::destructor() {
+    rl->destructor();
+    rl->deref(xsink);
+}
+
 //! Raises an exception: a RestrictedLogger cannot be copied
 /** @throw RESTRICTED-LOGGER-ERROR a RestrictedLogger cannot be copied
 */

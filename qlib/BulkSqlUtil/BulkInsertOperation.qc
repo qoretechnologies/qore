@@ -97,6 +97,18 @@ on_error ds.rollback();
 
             #! caller-requested returning arguments
             softlist<auto> returning_args;
+
+            #! insert options cached from the first block (non-NOTHING when returning output is requested)
+            *hash<auto> insert_opts;
+
+            #! set once the first block has been flushed
+            bool initialized = False;
+
+            #! True when every block is inserted through AbstractTable::insert()
+            bool use_insert_per_block = False;
+
+            #! trailing output placeholder bind arguments for drivers whose returning clause uses output placeholders
+            list<auto> ret_bind_args = ();
         }
 
         #! creates the object from the supplied arguments
@@ -230,26 +242,49 @@ inserter.setRowCode(rowcode);
             # sets (qore#8977)
             SqlUtil::AbstractTable t = getTable();
             *hash rh;
-            if (!stmt) {
+            hash<auto> row = hbuf + cval + static_ret_expr;
+            if (!initialized) {
+                list<auto> ret = returning_args + ret_args;
+                insert_opts = rowcode && ret ? {"returning": ret} : NOTHING;
+                bool per_block = (!t.hasArrayBind() && insert_opts) || t.isRowByRowInsert(row, True);
+                hash<auto> block_opts = insert_opts ? insert_opts + {"bulk": True} : {"bulk": True};
                 string sql;
                 # insert the data
-                rh = t.insert(hbuf + cval + static_ret_expr, \sql,
-                    rowcode ? ("returning": returning_args + ret_args) : NOTHING);
-                # create the statement for future inserts
-                stmt = t.getDatasource().getSQLStatement();
-                stmt.prepare(sql);
+                rh = t.insert(row, \sql, block_opts);
+                if (!per_block) {
+                    if (insert_opts) {
+                        ret_bind_args = t.getReturningBindArgs(insert_opts);
+                    }
+                    # create the statement for future inserts before assigning stmt
+                    AbstractSQLStatement s = t.getDatasource().getSQLStatement();
+                    s.prepare(sql);
+                    stmt = s;
+                }
+                use_insert_per_block = per_block;
+                initialized = True;
+            } else if (use_insert_per_block) {
+                rh = t.insert(row, insert_opts ? insert_opts + {"bulk": True} : {"bulk": True});
             } else {
-                # execute the statement on the args
+                # bind exactly the arguments the prepared SQL binds (omitting immediate SQL operators such as
+                # iop_seq() and appending any driver-specific returning placeholder types)
+                list<auto> args = t.getInsertArgs(row, True);
                 if (t.hasArrayBind()) {
-                    stmt.execArgs(t.transformBulkBindArgs(hbuf + cval + static_ret_expr));
-                    rh = stmt.getOutput();
+                    stmt.execArgs(args + ret_bind_args);
+                    if (insert_opts) {
+                        rh = t.normalizeReturningOutput(stmt.getOutput(), insert_opts);
+                    }
                 } else {
-                    list<auto> args = t.getRowBindArgs(hbuf + cval + static_ret_expr);
                     int size = 0;
                     foreach auto arg in (args) {
                         if (arg.typeCode() == NT_LIST) {
                             size = arg.size();
                             break;
+                        }
+                    }
+                    if (!size && hbuf) {
+                        auto first = hbuf.firstValue();
+                        if (first.typeCode() == NT_LIST) {
+                            size = first.size();
                         }
                     }
                     if (size) {

@@ -1,0 +1,1196 @@
+#!/usr/bin/env qore
+# -*- mode: qore; indent-tabs-mode: nil -*-
+
+%modern
+%prepend-module-path "${SCRIPT_DIR}/../../../../qlib"
+
+%requires QUnit
+%requires json
+%requires DataProvider
+%requires HttpServer
+%requires Logger
+%requires DropboxRestClient
+%requires DropboxDataProvider
+%requires GoogleRestClient
+%requires GoogleDataProvider
+%requires GoogleDriveDataProvider
+%requires OneDriveRestClient
+%requires OneDriveDataProvider
+%requires SharePointDataProvider
+%requires SmartSheetRestClient
+%requires SmartSheetDataProvider
+%requires BaseLinkerRestClient
+%requires BaseLinkerDataProvider
+%requires ImapClient
+%requires ImapClientDataProvider
+
+%exec-class WatchAccountCheckpointTest
+
+class CapturingAppender inherits Logger::LoggerAppenderWithLayout {
+    public {
+        Mutex m();
+        list<hash<auto>> entries = ();
+    }
+    constructor() : LoggerAppenderWithLayout("cap", new LoggerLayoutPattern("%p %m")) {}
+    processEventImpl(int type, auto params) {
+        if (type == EVENT_LOG) {
+            AutoLock al(m);
+            push entries, {"msg": string(params)};
+        }
+    }
+    list<string> messages() {
+        AutoLock al(m);
+        return map $1.msg, entries;
+    }
+}
+
+class MockHandler inherits HttpServer::AbstractHttpRequestHandler {
+    public {
+        Mutex m();
+        list<hash<auto>> reqs = ();
+        code responder;
+    }
+    constructor(code responder) {
+        self.responder = responder;
+    }
+    hash<auto> handleRequest(hash<auto> cx, hash<auto> hdr, *data body) {
+        int n;
+        {
+            AutoLock al(m);
+            n = reqs.size() + 1;
+            push reqs, {"n": n, "method": hdr.method, "path": hdr.path, "body": body};
+        }
+        return responder(n, hdr, body);
+    }
+    list<hash<auto>> getReqs() {
+        AutoLock al(m);
+        return reqs;
+    }
+}
+
+class RecordingObserver inherits DataProvider::Observer {
+    public {
+        Queue q();
+    }
+    update(string event_id, hash<auto> data_) {
+        q.push({"event_id": event_id, "data": data_});
+    }
+}
+
+class FlakyObserver inherits DataProvider::Observer {
+    private {
+        code cb;
+    }
+    constructor(code cb) {
+        self.cb = cb;
+    }
+    update(string event_id, hash<auto> data_) {
+        cb(event_id, data_);
+    }
+}
+
+class MockImapWatchServer {
+    private {
+        Socket listener();
+        int port;
+        Mutex lck();
+        Counter done(1);
+        bool stop_flag = False;
+        int uidvalidity;
+        list<int> uids;
+    }
+
+    constructor(int uidvalidity, list<int> uids) {
+        self.uidvalidity = uidvalidity;
+        self.uids = uids;
+        listener.bind("127.0.0.1:0");
+        listener.listen(4);
+        port = listener.getSocketInfo().port;
+    }
+
+    int getPort() {
+        return port;
+    }
+
+    string getUrl() {
+        return sprintf("imap://127.0.0.1:%d", port);
+    }
+
+    start() {
+        background acceptLoop();
+    }
+
+    stop() {
+        {
+            AutoLock al(lck);
+            stop_flag = True;
+        }
+        done.waitForZero(15s);
+    }
+
+    private acceptLoop() {
+        on_exit done.dec();
+        while (True) {
+            {
+                AutoLock al(lck);
+                if (stop_flag) {
+                    return;
+                }
+            }
+            *Socket client;
+            try {
+                client = listener.accept(100ms);
+            } catch () {
+                return;
+            }
+            if (!client) {
+                continue;
+            }
+            try {
+                serve(client);
+            } catch () {
+            }
+            try {
+                client.close();
+            } catch () {
+            }
+        }
+    }
+
+    private string readLine(Socket c) {
+        string s = "";
+        while (True) {
+            int ch = c.recvu1(5s);
+            s += chr(ch);
+            if (ch == 10) {
+                return s;
+            }
+        }
+    }
+
+    private serve(Socket c) {
+        c.send("* OK [CAPABILITY IMAP4rev1] MockImap ready\r\n");
+        while (True) {
+            string line = trim(readLine(c));
+            *list<*string> m = (line =~ x/^(\S+)\s+(\S+)(?:\s+(.*))?$/);
+            if (!m) {
+                continue;
+            }
+            string tag = m[0];
+            string cmd = m[1].upr();
+            string args = m[2] ?? "";
+            switch (cmd) {
+                case "CAPABILITY":
+                    c.send("* CAPABILITY IMAP4rev1\r\n");
+                    c.send(sprintf("%s OK CAPABILITY completed\r\n", tag));
+                    break;
+                case "LOGIN":
+                case "AUTHENTICATE":
+                case "NOOP":
+                    c.send(sprintf("%s OK %s completed\r\n", tag, cmd));
+                    break;
+                case "SELECT":
+                case "EXAMINE":
+                    c.send(sprintf("* %d EXISTS\r\n", uids.size()));
+                    c.send("* 0 RECENT\r\n");
+                    c.send(sprintf("* OK [UIDVALIDITY %d] UIDs valid\r\n", uidvalidity));
+                    c.send(sprintf("* OK [UIDNEXT %d] next\r\n", (uids ? uids.last() + 1 : 1)));
+                    c.send(sprintf("%s OK [READ-WRITE] %s completed\r\n", tag, cmd));
+                    break;
+                case "UID": {
+                    if (args =~ /^SEARCH/i) {
+                        c.send(sprintf("* SEARCH%s\r\n", uids ? " " + join(" ", (map string($1), uids)) : ""));
+                        c.send(sprintf("%s OK UID SEARCH completed\r\n", tag));
+                    } else {
+                        c.send(sprintf("%s OK UID completed\r\n", tag));
+                    }
+                    break;
+                }
+                case "LOGOUT":
+                    c.send("* BYE\r\n");
+                    c.send(sprintf("%s OK LOGOUT completed\r\n", tag));
+                    return;
+                default:
+                    c.send(sprintf("%s OK %s completed\r\n", tag, cmd));
+                    break;
+            }
+        }
+    }
+}
+
+class FastDropboxWatch inherits DropboxDataProvider::DropboxWatchNewFileDataProvider {
+    constructor(DropboxRestClient::DropboxRestClientIo r, *hash<auto> opts)
+            : DropboxWatchNewFileDataProvider(r, opts) {
+        poll_interval_secs = 1;
+    }
+    *string getCursor() { return cursor; }
+}
+
+class FastGoogleDriveWatch inherits GoogleDriveDataProvider::GoogleDriveWatchNewFileDataProvider {
+    constructor(GoogleRestClient::GoogleRestClientIo r, *hash<auto> opts)
+            : GoogleDriveWatchNewFileDataProvider(r, opts) {
+        poll_interval_secs = 1;
+    }
+    *string getPageToken() { return page_token; }
+}
+
+class FastOneDriveWatch inherits OneDriveDataProvider::OneDriveWatchChangesDataProvider {
+    constructor(OneDriveRestClient::OneDriveRestClientIo r, *hash<auto> opts)
+            : OneDriveWatchChangesDataProvider(r, opts) {
+        poll_interval_secs = 1;
+    }
+    *string getDeltaLink() { return delta_link; }
+}
+
+class FastSharePointWatch inherits SharePointDataProvider::SharePointNewFileDataProvider {
+    constructor(OneDriveRestClient::OneDriveRestClientIo r, *hash<auto> opts)
+            : SharePointNewFileDataProvider(r, opts) {
+        poll_interval_secs = 1;
+    }
+    *string getDeltaLink() { return delta_link; }
+}
+
+class FastSmartSheetWatch inherits SmartSheetDataProvider::SmartSheetWatchRowCreatedDataProvider {
+    constructor(SmartSheetRestClient::SmartSheetRestClientIo r, *hash<auto> opts)
+            : SmartSheetWatchRowCreatedDataProvider(r, opts) {
+        poll_interval_secs = 1;
+    }
+    *string getStreamPosition() { return stream_position; }
+}
+
+class FastBaseLinkerWatch inherits BaseLinkerDataProvider::BaseLinkerWatchOrderCreatedDataProvider {
+    constructor(BaseLinkerRestClient::BaseLinkerRestClientIo r, *hash<auto> opts)
+            : BaseLinkerWatchOrderCreatedDataProvider(r, opts) {
+        poll_interval_secs = 1;
+    }
+    int getLastLogId() { return last_log_id; }
+}
+
+public class WatchAccountCheckpointTest inherits QUnit::Test {
+    constructor() : Test("WatchAccountCheckpointTest", "1.0") {
+        addTestCase("feature constant, enum, and restart handler guards", \testConstantsAndHandlerGuards());
+        addTestCase("account digest: same resumes, missing upgrades, different resets, transient retries",
+            \testAccountDigestLifecycle());
+        addTestCase("Dropbox 409 reset vs 401/429/500 and consecutive refusal guard", \testDropboxRefusedPosition());
+        addTestCase("Dropbox 409 reset retries comparison after 500, second-page failure, and observer error",
+            \testDropboxResetRetryAndPagination());
+        addTestCase("GoogleDrive 410 and 400 pageToken vs 401/429/500", \testGoogleDriveRefusedPosition());
+        addTestCase("OneDrive and SharePoint 410/resyncRequired vs 401/429/500", \testGraphRefusedPosition());
+        addTestCase("SmartSheet 410/1262 vs 401/429/500", \testSmartSheetRefusedPosition());
+        addTestCase("BaseLinker token digest secrecy and refused last_log_id recovery",
+            \testBaseLinkerAccountAndRefused());
+        addTestCase("IMAP host+username+mailbox identity excludes password/token", \testImapAccountIdentity());
+        set_return_value(main());
+    }
+
+    private hash<auto> startServer(MockHandler handler) {
+        Logger logger("srv", LoggerLevel::getLevelError());
+        HttpServer srv(<HttpServerOptionInfo>{"logger": logger});
+        srv.setDefaultHandler("test", handler);
+        int port = srv.addListener(<HttpListenerOptionInfo>{"service": 0, "node": "127.0.0.1"}).port;
+        return {"srv": srv, "url": sprintf("http://127.0.0.1:%d", port)};
+    }
+
+    testConstantsAndHandlerGuards() {
+        assertTrue(DataProvider::DP_HAS_WATCH_ACCOUNT_CHECKPOINT);
+        assertEq("account", WRR_ACCOUNT);
+        assertEq("refused", WRR_REFUSED);
+
+        # Rejected after observersReady()
+        OneDriveRestClient::OneDriveRestClientIo od({"url": "http://127.0.0.1:1", "token": "t"});
+        FastOneDriveWatch w(od);
+        w.observersReady();
+        on_exit w.stopEvents();
+        assertThrows("WATCH-HANDLER-ERROR", \w.setWatchRestartedHandler(),
+            (sub (hash<WatchRestartInfo> info) {},));
+
+        # Copy does not inherit restart handler or restored checkpoint state
+        OneDriveRestClient::OneDriveRestClientIo od2({"url": "http://127.0.0.1:1", "token": "t"});
+        FastOneDriveWatch orig(od2);
+        int orig_restarts = 0;
+        orig.setWatchRestartedHandler(sub (hash<WatchRestartInfo> info) { ++orig_restarts; });
+        FastOneDriveWatch cp_watch = orig.copy();
+        assertNothing(cp_watch.getDeltaLink());
+
+        # Sample request (getExampleEventData) at automation save is not a poll: neither stores nor resets position
+        {
+            MockHandler eh(hash<auto> sub (int n, hash<auto> hdr, *data body) {
+                return {"code": 200, "hdr": {"Content-Type": "application/json"},
+                    "body": make_json({"entries": (), "cursor": "sample-cursor", "has_more": False})};
+            });
+            hash<auto> es = startServer(eh);
+            on_exit es.srv.stop();
+            DropboxRestClient::DropboxRestClientIo edb({"url": es.url, "token": "sample-tok"});
+            FastDropboxWatch ew(edb, {"path": "/docs"});
+            int sample_saves = 0;
+            int sample_restarts = 0;
+            ew.setWatchRestartedHandler(sub (hash<WatchRestartInfo> info) { ++sample_restarts; });
+            ew.setCheckpointPersistence({
+                "version": 1,
+                "cursor": "keep-before-sample",
+                "seen": ("id:existing",),
+                "account_digest": "dropbox:other-acct".toSHA256(),
+            }, sub (hash<auto> cp) { ++sample_saves; });
+            auto ex_data = ew.getExampleEventData(DropboxDataProvider::EVENT_NEW_FILE);
+            assertEq(NT_HASH, ex_data.typeCode());
+            assertEq(0, sample_saves, "getExampleEventData must not persist a checkpoint");
+            assertEq(0, sample_restarts, "getExampleEventData must not trigger a watch restart");
+            assertEq("keep-before-sample", ew.getCursor(), "getExampleEventData must not reset stored position");
+        }
+
+        # Sandboxed borrower cannot install restart handler on lent watch
+        string code = '
+%modern
+%requires DataProvider
+%requires OneDriveRestClient
+%requires OneDriveDataProvider
+object sub make_w() {
+    return new OneDriveWatchChangesDataProvider(
+        new OneDriveRestClient::OneDriveRestClientIo({"url": "http://127.0.0.1:1", "token": "t"}));
+}
+string sub try_set(object w) {
+    try {
+        w.setWatchRestartedHandler(sub (hash<DataProvider::WatchRestartInfo> info) {});
+        return "ok";
+    } catch (hash<ExceptionInfo> ex) {
+        return ex.err;
+    }
+}
+';
+        Program host(PO_NEW_STYLE | PO_NO_CHILD_PO_RESTRICTIONS);
+        host.parse(code, "host");
+        Program tenant(PO_NEW_STYLE | PO_NO_CHILD_PO_RESTRICTIONS);
+        tenant.parse(code, "tenant");
+        SandboxManager sm();
+        sm.setIsolationDomain("tenant-cp");
+        sm.setNetworkDefaultPolicy(True);
+        tenant.setSandboxManager(sm);
+        assertEq("SANDBOX-OBJECT-ACCESS-ERROR", tenant.callFunction("try_set", host.callFunction("make_w")));
+    }
+
+    testAccountDigestLifecycle() {
+        # 1. Missing digest (legacy row): resumes without loss and writes account_digest!
+        {
+            Queue cp_q();
+            Queue delta_q();
+            MockHandler h(hash<auto> sub (int n, hash<auto> hdr, *data body) {
+                if (hdr.path !~ /delta/) {
+                    return {"code": 200, "hdr": {"Content-Type": "application/json"},
+                        "body": make_json({"id": "drive-acct-A"})};
+                }
+                delta_q.push(hdr.path);
+                return {"code": 200, "hdr": {"Content-Type": "application/json"},
+                    "body": make_json({"value": (),
+                        "@odata.deltaLink": "https://graph.microsoft.com/v1.0/me/drive/root/delta?token=next1"})};
+            });
+            hash<auto> s = startServer(h);
+            on_exit s.srv.stop();
+
+            OneDriveRestClient::OneDriveRestClientIo od({"url": s.url, "token": "tok-a"});
+            FastOneDriveWatch w(od);
+            int restarts = 0;
+            w.setWatchRestartedHandler(sub (hash<WatchRestartInfo> info) { ++restarts; });
+            w.setCheckpointPersistence({
+                "version": 1,
+                "delta_link": "https://graph.microsoft.com/v1.0/me/drive/root/delta?token=legacy-pos",
+            }, sub (hash<auto> cp) { cp_q.push(cp); });
+            w.observersReady();
+            on_exit w.stopEvents();
+
+            # Upgraded checkpoint written immediately with account_digest, and poll resumes from legacy-pos!
+            hash<auto> cp1 = cp_q.get(10s);
+            assertEq("onedrive:drive-acct-A".toSHA256(), cp1.account_digest);
+            assertTrue(cp1.position_time instanceof date);
+            string polled_path = delta_q.get(10s);
+            assertRegex("legacy-pos", polled_path);
+            assertEq(0, restarts, "legacy checkpoint upgrade must not trigger restart");
+        }
+
+        # 2. Same digest: resumes without triggering restart handler
+        {
+            Queue delta_q();
+            MockHandler h(hash<auto> sub (int n, hash<auto> hdr, *data body) {
+                if (hdr.path !~ /delta/) {
+                    return {"code": 200, "hdr": {"Content-Type": "application/json"},
+                        "body": make_json({"id": "drive-acct-A"})};
+                }
+                delta_q.push(hdr.path);
+                return {"code": 200, "hdr": {"Content-Type": "application/json"},
+                    "body": make_json({"value": (),
+                        "@odata.deltaLink": "https://graph.microsoft.com/v1.0/me/drive/root/delta?token=same2"})};
+            });
+            hash<auto> s = startServer(h);
+            on_exit s.srv.stop();
+
+            OneDriveRestClient::OneDriveRestClientIo od({"url": s.url, "token": "tok-a2"});
+            FastOneDriveWatch w(od);
+            int restarts = 0;
+            w.setWatchRestartedHandler(sub (hash<WatchRestartInfo> info) { ++restarts; });
+            w.setCheckpointPersistence({
+                "version": 1,
+                "delta_link": "https://graph.microsoft.com/v1.0/me/drive/root/delta?token=keep-pos",
+                "account_digest": "onedrive:drive-acct-A".toSHA256(),
+            }, sub (hash<auto> cp) {});
+            w.observersReady();
+            on_exit w.stopEvents();
+
+            assertRegex("keep-pos", delta_q.get(10s));
+            assertEq(0, restarts);
+        }
+
+        # 3. Different digest: resets to fresh baseline, logs WARNING (no raw id / no digest), calls handler once!
+        {
+            Queue restart_q();
+            Queue delta_q();
+            Queue cp_q();
+            MockHandler h(hash<auto> sub (int n, hash<auto> hdr, *data body) {
+                if (hdr.path !~ /delta/) {
+                    return {"code": 200, "hdr": {"Content-Type": "application/json"},
+                        "body": make_json({"id": "drive-acct-B-secret-id"})};
+                }
+                delta_q.push(hdr.path);
+                return {"code": 200, "hdr": {"Content-Type": "application/json"},
+                    "body": make_json({"value": (),
+                        "@odata.deltaLink": "https://graph.microsoft.com/v1.0/me/drive/root/delta?token=fresh-B"})};
+            });
+            hash<auto> s = startServer(h);
+            on_exit s.srv.stop();
+
+            CapturingAppender cap();
+            cap.open();
+            Logger logger("acct-diff", LoggerLevel::getLevelDebug());
+            logger.addAppender(cap);
+
+            date prev_ts = now_us() - 1h;
+            OneDriveRestClient::OneDriveRestClientIo od({"url": s.url, "token": "tok-b"});
+            FastOneDriveWatch w(od);
+            w.setLogger(logger);
+            # Also verify a throwing restart handler does NOT stop polling!
+            w.setWatchRestartedHandler(sub (hash<WatchRestartInfo> info) {
+                restart_q.push(info);
+                throw "HANDLER-BOOM", "handler failure must be logged and ignored";
+            });
+            w.setCheckpointPersistence({
+                "version": 1,
+                "delta_link": "https://graph.microsoft.com/v1.0/me/drive/root/delta?token=old-A-pos",
+                "account_digest": "onedrive:drive-acct-A".toSHA256(),
+                "position_time": prev_ts,
+            }, sub (hash<auto> cp) { cp_q.push(cp); });
+            w.observersReady();
+            on_exit w.stopEvents();
+
+            hash<WatchRestartInfo> ri = restart_q.get(10s);
+            assertEq(WRR_ACCOUNT, ri.reason);
+            assertEq(prev_ts, ri.previous_position_time);
+            assertTrue(ri.restart_time >= prev_ts);
+
+            # Poll starts afresh with token=latest, NOT old-A-pos!
+            string polled = delta_q.get(10s);
+            assertRegex("token=latest", polled);
+            hash<auto> cp_new = cp_q.get(10s);
+            assertEq("onedrive:drive-acct-B-secret-id".toSHA256(), cp_new.account_digest);
+
+            # Neither raw account ID nor its digest appears in any log message, and account change logs one INFO line
+            string raw_id = "drive-acct-B-secret-id";
+            string dig = "onedrive:drive-acct-B-secret-id".toSHA256();
+            int restart_info_lines = 0;
+            int restart_warn_lines = 0;
+            foreach string msg in (cap.messages()) {
+                assertEq(-1, msg.find(raw_id), "raw account id must not be logged");
+                assertEq(-1, msg.find(dig), "account digest must not be logged");
+                if (msg =~ /restarted from a fresh position/) {
+                    if (msg =~ /^INFO /) {
+                        ++restart_info_lines;
+                    } else if (msg =~ /^WARN /) {
+                        ++restart_warn_lines;
+                    }
+                }
+            }
+            assertEq(1, restart_info_lines, "account change must log exactly one INFO line");
+            assertEq(0, restart_warn_lines, "account change must not log at WARN level");
+        }
+
+        # 4. Transient account-lookup failure (500): keeps position, does NOT poll, retries and resumes!
+        {
+            Mutex fm();
+            int id_attempts = 0;
+            Queue delta_q();
+            MockHandler h(hash<auto> sub (int n, hash<auto> hdr, *data body) {
+                if (hdr.path !~ /delta/) {
+                    int a;
+                    {
+                        AutoLock al(fm);
+                        a = ++id_attempts;
+                    }
+                    if (a == 1) {
+                        return {"code": 503, "hdr": {"Content-Type": "application/json"},
+                            "body": make_json({"error": {"code": "serviceUnavailable"}})};
+                    }
+                    return {"code": 200, "hdr": {"Content-Type": "application/json"},
+                        "body": make_json({"id": "drive-acct-A"})};
+                }
+                delta_q.push(hdr.path);
+                return {"code": 200, "hdr": {"Content-Type": "application/json"},
+                    "body": make_json({"value": (),
+                        "@odata.deltaLink": "https://graph.microsoft.com/v1.0/me/drive/root/delta?token=after-retry"})};
+            });
+            hash<auto> s = startServer(h);
+            on_exit s.srv.stop();
+
+            OneDriveRestClient::OneDriveRestClientIo od({"url": s.url, "token": "tok-a"});
+            FastOneDriveWatch w(od);
+            int restarts = 0;
+            w.setWatchRestartedHandler(sub (hash<WatchRestartInfo> info) { ++restarts; });
+            w.setCheckpointPersistence({
+                "version": 1,
+                "delta_link": "https://graph.microsoft.com/v1.0/me/drive/root/delta?token=saved-before-503",
+                "account_digest": "onedrive:drive-acct-A".toSHA256(),
+            }, sub (hash<auto> cp) {});
+            w.observersReady();
+            on_exit w.stopEvents();
+
+            # Once attempt 2 succeeds, delta poll resumes from saved-before-503 with ZERO restarts!
+            string polled = delta_q.get(10s);
+            assertRegex("saved-before-503", polled);
+            assertEq(0, restarts);
+        }
+    }
+
+    testDropboxRefusedPosition() {
+        # 401/429/500 keep cursor; 409 reset restarts ONCE; consecutive 409 does NOT loop!
+        Mutex dm();
+        int stage = 0;
+        Queue cp_q();
+        Queue restart_q();
+        Queue saw_401();
+        Queue saw_second_409();
+        MockHandler h(hash<auto> sub (int n, hash<auto> hdr, *data body) {
+            if (hdr.path =~ /get_current_account/) {
+                return {"code": 200, "hdr": {"Content-Type": "application/json"},
+                    "body": make_json({"account_id": "dbid:ACCT-1"})};
+            }
+            if (hdr.path =~ /list_folder\/continue/) {
+                int st;
+                {
+                    AutoLock al(dm);
+                    st = ++stage;
+                }
+                if (st == 1) {
+                    saw_401.push(True);
+                    return {"code": 401, "hdr": {"Content-Type": "application/json"},
+                        "body": make_json({"error_summary": "expired_access_token/."})};
+                }
+                if (st == 2) {
+                    return {"code": 409, "hdr": {"Content-Type": "application/json"},
+                        "body": make_json({"error": {".tag": "reset"}, "error_summary": "reset/."})};
+                }
+                # Even if re-seeded cursor fails on next poll, consecutive refusal guard prevents looping
+                saw_second_409.push(True);
+                return {"code": 409, "hdr": {"Content-Type": "application/json"},
+                    "body": make_json({"error": {".tag": "reset"}, "error_summary": "reset/."})};
+            }
+            # list_folder fresh walk after 409 reset returns previously seen id:old0 plus new gap file id:gap3
+            return {"code": 200, "hdr": {"Content-Type": "application/json"},
+                "body": make_json({
+                    "entries": (
+                        {".tag": "file", "id": "id:old0", "name": "old0.txt", "path_display": "/docs/old0.txt",
+                            "path_lower": "/docs/old0.txt", "size": 10},
+                        {".tag": "file", "id": "id:gap3", "name": "gap3.txt", "path_display": "/docs/gap3.txt",
+                            "path_lower": "/docs/gap3.txt", "size": 20},
+                    ),
+                    "cursor": "db-fresh-cursor",
+                    "has_more": False,
+                })};
+        });
+        hash<auto> s = startServer(h);
+        on_exit s.srv.stop();
+
+        DropboxRestClient::DropboxRestClientIo db({"url": s.url, "token": "db-tok"});
+        FastDropboxWatch w(db, {"path": "/docs"});
+        RecordingObserver obs();
+        w.registerObserver(obs);
+        w.setWatchRestartedHandler(sub (hash<WatchRestartInfo> info) { restart_q.push(info); });
+        w.setCheckpointPersistence({
+            "version": 1,
+            "cursor": "db-old-cursor",
+            "seen": ("id:old0",),
+            "account_digest": "dropbox:dbid:ACCT-1".toSHA256(),
+        }, sub (hash<auto> cp) { cp_q.push(cp); });
+        w.observersReady();
+        on_exit w.stopEvents();
+
+        # Poll 1: 401 -> keeps db-old-cursor, NO restart!
+        assertTrue(saw_401.get(10s));
+        # Poll 2: 409 reset -> restarts ONCE, reports gap3.txt (NOT old0.txt), and commits db-fresh-cursor!
+        hash<WatchRestartInfo> ri = restart_q.get(10s);
+        assertEq(WRR_REFUSED, ri.reason);
+        hash<auto> ev = obs.q.get(10s);
+        assertEq("id:gap3", ev.data.id, "gap file must be delivered via seen-preserving fresh walk");
+        assertTrue(obs.q.empty(), "previously seen file id:old0 must not be re-reported");
+        hash<auto> cp = cp_q.get(10s);
+        assertEq("db-fresh-cursor", cp.cursor);
+        assertEq("dropbox:dbid:ACCT-1".toSHA256(), cp.account_digest);
+        # Poll 3: immediate second 409 -> wait until poll 4 arrives so poll 3's catch block has finished,
+        # then verify consecutive refusal guard prevented a second restart!
+        assertTrue(saw_second_409.get(10s));
+        assertTrue(saw_second_409.get(10s));
+        assertTrue(restart_q.empty(), "consecutive 409 directly after reset must not fire restart again");
+    }
+
+    private static hash<auto> makeDropboxFile(string id) {
+        return {
+            ".tag": "file",
+            "id": id,
+            "name": id + ".txt",
+            "path_display": "/docs/" + id + ".txt",
+            "path_lower": "/docs/" + id + ".txt",
+            "size": 10,
+        };
+    }
+
+    testDropboxResetRetryAndPagination() {
+        # 1. 409 reset -> 500 on list_folder -> next poll retries comparison (NOT seedCursor):
+        #    r3 is reported once, r0..r2 are not!
+        {
+            Mutex dm();
+            int list_calls = 0;
+            Queue cp_q();
+            Queue saw_500();
+            Queue restart_q();
+            MockHandler h(hash<auto> sub (int n, hash<auto> hdr, *data body) {
+                if (hdr.path =~ /get_current_account/) {
+                    return {"code": 200, "hdr": {"Content-Type": "application/json"},
+                        "body": make_json({"account_id": "dbid:ACCT-R1"})};
+                }
+                if (hdr.path =~ /list_folder\/continue/) {
+                    hash<auto> req = parse_json(string(body));
+                    if (req.cursor == "db-old") {
+                        return {"code": 409, "hdr": {"Content-Type": "application/json"},
+                            "body": make_json({"error": {".tag": "reset"}, "error_summary": "reset/."})};
+                    }
+                    return {"code": 200, "hdr": {"Content-Type": "application/json"},
+                        "body": make_json({"entries": (), "cursor": req.cursor, "has_more": False})};
+                }
+                int lc;
+                {
+                    AutoLock al(dm);
+                    lc = ++list_calls;
+                }
+                if (lc == 1) {
+                    saw_500.push(True);
+                    return {"code": 500, "hdr": {"Content-Type": "application/json"},
+                        "body": make_json({"error_summary": "internal_error"})};
+                }
+                return {"code": 200, "hdr": {"Content-Type": "application/json"},
+                    "body": make_json({
+                        "entries": (makeDropboxFile("r0"), makeDropboxFile("r1"), makeDropboxFile("r2"),
+                            makeDropboxFile("r3")),
+                        "cursor": "db-after-500",
+                        "has_more": False,
+                    })};
+            });
+            hash<auto> s = startServer(h);
+            on_exit s.srv.stop();
+
+            DropboxRestClient::DropboxRestClientIo db({"url": s.url, "token": "db-tok"});
+            FastDropboxWatch w(db, {"path": "/docs"});
+            RecordingObserver obs();
+            w.registerObserver(obs);
+            w.setWatchRestartedHandler(sub (hash<WatchRestartInfo> info) { restart_q.push(info); });
+            w.setCheckpointPersistence({
+                "version": 1,
+                "cursor": "db-old",
+                "seen": ("r0", "r1", "r2"),
+                "account_digest": "dropbox:dbid:ACCT-R1".toSHA256(),
+            }, sub (hash<auto> cp) { cp_q.push(cp); });
+            w.observersReady();
+            on_exit w.stopEvents();
+
+            assertEq(WRR_REFUSED, restart_q.get(10s).reason);
+            assertTrue(saw_500.get(10s));
+            hash<auto> ev = obs.q.get(10s);
+            assertEq("r3", ev.data.id, "r3 must be reported once after 500 retry");
+            hash<auto> cp = cp_q.get(10s);
+            assertEq("db-after-500", cp.cursor);
+            assertTrue(obs.q.empty(), "r0..r2 must not be reported and r3 must not be duplicated");
+        }
+
+        # 2. 409 reset -> page 1 succeeds (r0, r1), page 2 fails with 500 -> next poll repeats comparison
+        #    across both pages: r3 is reported once, r0..r2 are not!
+        {
+            Mutex dm();
+            int page2_calls = 0;
+            Queue cp_q();
+            Queue saw_page2_500();
+            Queue restart_q();
+            MockHandler h(hash<auto> sub (int n, hash<auto> hdr, *data body) {
+                if (hdr.path =~ /get_current_account/) {
+                    return {"code": 200, "hdr": {"Content-Type": "application/json"},
+                        "body": make_json({"account_id": "dbid:ACCT-R2"})};
+                }
+                if (hdr.path =~ /list_folder\/continue/) {
+                    hash<auto> req = parse_json(string(body));
+                    if (req.cursor == "db-old-p") {
+                        return {"code": 409, "hdr": {"Content-Type": "application/json"},
+                            "body": make_json({"error": {".tag": "reset"}, "error_summary": "reset/."})};
+                    }
+                    if (req.cursor == "page-1-cur") {
+                        int pc;
+                        {
+                            AutoLock al(dm);
+                            pc = ++page2_calls;
+                        }
+                        if (pc == 1) {
+                            saw_page2_500.push(True);
+                            return {"code": 500, "hdr": {"Content-Type": "application/json"},
+                                "body": make_json({"error_summary": "page2_boom"})};
+                        }
+                        return {"code": 200, "hdr": {"Content-Type": "application/json"},
+                            "body": make_json({
+                                "entries": (makeDropboxFile("r2"), makeDropboxFile("r3")),
+                                "cursor": "db-after-page2",
+                                "has_more": False,
+                            })};
+                    }
+                    return {"code": 200, "hdr": {"Content-Type": "application/json"},
+                        "body": make_json({"entries": (), "cursor": req.cursor, "has_more": False})};
+                }
+                # list_folder page 1
+                return {"code": 200, "hdr": {"Content-Type": "application/json"},
+                    "body": make_json({
+                        "entries": (makeDropboxFile("r0"), makeDropboxFile("r1")),
+                        "cursor": "page-1-cur",
+                        "has_more": True,
+                    })};
+            });
+            hash<auto> s = startServer(h);
+            on_exit s.srv.stop();
+
+            DropboxRestClient::DropboxRestClientIo db({"url": s.url, "token": "db-tok"});
+            FastDropboxWatch w(db, {"path": "/docs"});
+            RecordingObserver obs();
+            w.registerObserver(obs);
+            w.setWatchRestartedHandler(sub (hash<WatchRestartInfo> info) { restart_q.push(info); });
+            w.setCheckpointPersistence({
+                "version": 1,
+                "cursor": "db-old-p",
+                "seen": ("r0", "r1", "r2"),
+                "account_digest": "dropbox:dbid:ACCT-R2".toSHA256(),
+            }, sub (hash<auto> cp) { cp_q.push(cp); });
+            w.observersReady();
+            on_exit w.stopEvents();
+
+            assertEq(WRR_REFUSED, restart_q.get(10s).reason);
+            assertTrue(saw_page2_500.get(10s));
+            hash<auto> ev = obs.q.get(10s);
+            assertEq("r3", ev.data.id, "r3 must be reported once after second-page 500 retry");
+            hash<auto> cp = cp_q.get(10s);
+            assertEq("db-after-page2", cp.cursor);
+            assertTrue(obs.q.empty(), "r0..r2 must not be reported after second-page retry");
+        }
+
+        # 3. 409 reset -> observer fails once during walk -> next poll repeats comparison and delivers r3!
+        {
+            Queue cp_q();
+            Queue failed_obs();
+            Queue delivered();
+            int obs_calls = 0;
+            Mutex om();
+            MockHandler h(hash<auto> sub (int n, hash<auto> hdr, *data body) {
+                if (hdr.path =~ /get_current_account/) {
+                    return {"code": 200, "hdr": {"Content-Type": "application/json"},
+                        "body": make_json({"account_id": "dbid:ACCT-R3"})};
+                }
+                if (hdr.path =~ /list_folder\/continue/) {
+                    hash<auto> req = parse_json(string(body));
+                    if (req.cursor == "db-old-o") {
+                        return {"code": 409, "hdr": {"Content-Type": "application/json"},
+                            "body": make_json({"error": {".tag": "reset"}, "error_summary": "reset/."})};
+                    }
+                    return {"code": 200, "hdr": {"Content-Type": "application/json"},
+                        "body": make_json({"entries": (), "cursor": req.cursor, "has_more": False})};
+                }
+                return {"code": 200, "hdr": {"Content-Type": "application/json"},
+                    "body": make_json({
+                        "entries": (makeDropboxFile("r0"), makeDropboxFile("r1"), makeDropboxFile("r2"),
+                            makeDropboxFile("r3")),
+                        "cursor": "db-after-obs",
+                        "has_more": False,
+                    })};
+            });
+            hash<auto> s = startServer(h);
+            on_exit s.srv.stop();
+
+            DropboxRestClient::DropboxRestClientIo db({"url": s.url, "token": "db-tok"});
+            FastDropboxWatch w(db, {"path": "/docs"});
+            w.registerObserver(new FlakyObserver(sub (string eid, hash<auto> d) {
+                int c;
+                {
+                    AutoLock al(om);
+                    c = ++obs_calls;
+                }
+                if (c == 1) {
+                    failed_obs.push(d.id);
+                    throw "OBSERVER-BOOM", "transient observer error";
+                }
+                delivered.push(d.id);
+            }));
+            w.setCheckpointPersistence({
+                "version": 1,
+                "cursor": "db-old-o",
+                "seen": ("r0", "r1", "r2"),
+                "account_digest": "dropbox:dbid:ACCT-R3".toSHA256(),
+            }, sub (hash<auto> cp) { cp_q.push(cp); });
+            w.observersReady();
+            on_exit w.stopEvents();
+
+            assertEq("r3", failed_obs.get(10s));
+            assertEq("r3", delivered.get(10s), "r3 must be delivered once observer recovers");
+            hash<auto> cp = cp_q.get(10s);
+            assertEq("db-after-obs", cp.cursor);
+            assertTrue(delivered.empty(), "r0..r2 must not be delivered after observer failure");
+        }
+    }
+
+    testGoogleDriveRefusedPosition() {
+        Mutex gm();
+        int calls = 0;
+        int probe_calls = 0;
+        Queue cp_q();
+        Queue restart_q();
+        Queue saw_failed_probe();
+        MockHandler h(hash<auto> sub (int n, hash<auto> hdr, *data body) {
+            if (hdr.path =~ /about/) {
+                return {"code": 200, "hdr": {"Content-Type": "application/json"},
+                    "body": make_json({"user": {"permissionId": "perm-123"}})};
+            }
+            if (hdr.path =~ /startPageToken/) {
+                int pc;
+                {
+                    AutoLock al(gm);
+                    pc = ++probe_calls;
+                }
+                if (pc == 1) {
+                    # First probe fails (403): login/drive broken -> MUST NOT reset position!
+                    saw_failed_probe.push(True);
+                    return {"code": 403, "hdr": {"Content-Type": "application/json"},
+                        "body": make_json({"error": {"code": 403, "message": "forbidden"}})};
+                }
+                return {"code": 200, "hdr": {"Content-Type": "application/json"},
+                    "body": make_json({"startPageToken": "gd-fresh-tok"})};
+            }
+            int c;
+            {
+                AutoLock al(gm);
+                c = ++calls;
+            }
+            if (c == 1) {
+                # 500 keeps page_token without probing
+                return {"code": 500, "hdr": {"Content-Type": "application/json"},
+                    "body": make_json({"error": {"code": 500, "message": "backend error"}})};
+            }
+            if (c == 2) {
+                # 400 when probe fails (403) -> keeps gd-old-tok!
+                return {"code": 400, "hdr": {"Content-Type": "application/json"},
+                    "body": make_json({"error": {"code": 400, "message": "Invalid Value"}})};
+            }
+            if (c == 3) {
+                # General 400 when probe succeeds -> resets page_token!
+                return {"code": 400, "hdr": {"Content-Type": "application/json"},
+                    "body": make_json({"error": {"code": 400, "message": "Invalid Value"}})};
+            }
+            return {"code": 200, "hdr": {"Content-Type": "application/json"},
+                "body": make_json({"changes": (), "newStartPageToken": "gd-next-tok"})};
+        });
+        hash<auto> s = startServer(h);
+        on_exit s.srv.stop();
+
+        GoogleRestClient::GoogleRestClientIo g({"url": s.url, "token": "gd-tok"});
+        FastGoogleDriveWatch w(g);
+        w.setWatchRestartedHandler(sub (hash<WatchRestartInfo> info) { restart_q.push(info); });
+        w.setCheckpointPersistence({
+            "version": 1,
+            "page_token": "gd-old-tok",
+            "since": now_us() - 1h,
+            "account_digest": "gdrive:perm-123:".toSHA256(),
+        }, sub (hash<auto> cp) { cp_q.push(cp); });
+        w.observersReady();
+        on_exit w.stopEvents();
+
+        assertTrue(saw_failed_probe.get(10s));
+        assertTrue(restart_q.empty(), "failed startPageToken probe must keep old page_token without restarting");
+        hash<WatchRestartInfo> ri = restart_q.get(10s);
+        assertEq(WRR_REFUSED, ri.reason);
+        hash<auto> cp = cp_q.get(10s);
+        assertEq("gd-fresh-tok", cp.page_token);
+    }
+
+    testGraphRefusedPosition() {
+        # Test SharePoint 410 -> reset + consecutive refusal guard (seed ALSO returns 410 -> NO loop!)
+        Mutex spm();
+        int delta_calls = 0;
+        Queue restart_q();
+        Queue seed_failed_q();
+        MockHandler h(hash<auto> sub (int n, hash<auto> hdr, *data body) {
+            if (hdr.path !~ /delta/) {
+                return {"code": 200, "hdr": {"Content-Type": "application/json"},
+                    "body": make_json({"id": "drv-1", "parentReference": {"siteId": "site-1"}})};
+            }
+            int dc;
+            {
+                AutoLock al(spm);
+                dc = ++delta_calls;
+            }
+            if (dc == 1) {
+                # 429 must NOT reset!
+                return {"code": 429, "hdr": {"Content-Type": "application/json"},
+                    "body": make_json({"error": {"code": "activityLimitReached"}})};
+            }
+            if (dc == 2) {
+                # 410 resets ONCE!
+                return {"code": 410, "hdr": {"Content-Type": "application/json"},
+                    "body": make_json({"error": {"code": "resyncRequired"}})};
+            }
+            # dc >= 3: seed ALSO returns 410 -> consecutive-refusal guard stops looping!
+            seed_failed_q.push(dc);
+            return {"code": 410, "hdr": {"Content-Type": "application/json"},
+                "body": make_json({"error": {"code": "resyncRequired"}})};
+        });
+        hash<auto> s = startServer(h);
+        on_exit s.srv.stop();
+
+        OneDriveRestClient::OneDriveRestClientIo od({"url": s.url, "token": "sp-tok"});
+        FastSharePointWatch w(od, {"site_id": "site-1", "drive_id": "drv-1"});
+        int restart_count = 0;
+        Mutex rm();
+        w.setWatchRestartedHandler(sub (hash<WatchRestartInfo> info) {
+            {
+                AutoLock al(rm);
+                ++restart_count;
+            }
+            restart_q.push(info);
+        });
+        w.setCheckpointPersistence({
+            "version": 1,
+            "delta_link": "https://graph.microsoft.com/v1.0/drives/drv-1/root/delta?token=old-sp",
+            "account_digest": "sharepoint:site-1:drv-1".toSHA256(),
+        }, sub (hash<auto> cp) {});
+        w.observersReady();
+        on_exit w.stopEvents();
+
+        hash<WatchRestartInfo> ri = restart_q.get(10s);
+        assertEq(WRR_REFUSED, ri.reason);
+        # Wait for the failed re-seed (dc == 3)
+        assertEq(3, seed_failed_q.get(10s));
+        # Wait for one more poll (dc == 4) to confirm restart_count stayed 1 (NO loop!)
+        assertEq(4, seed_failed_q.get(10s));
+        {
+            AutoLock al(rm);
+            assertEq(1, restart_count, "consecutive refusal must not fire restart handler again");
+        }
+    }
+
+    testSmartSheetRefusedPosition() {
+        Mutex sm();
+        int ev_calls = 0;
+        Queue cp_q();
+        Queue restart_q();
+        MockHandler h(hash<auto> sub (int n, hash<auto> hdr, *data body) {
+            if (hdr.path =~ /users\/me/) {
+                return {"code": 200, "hdr": {"Content-Type": "application/json"},
+                    "body": make_json({"id": 99001})};
+            }
+            int c;
+            {
+                AutoLock al(sm);
+                c = ++ev_calls;
+            }
+            if (c == 1) {
+                return {"code": 400, "hdr": {"Content-Type": "application/json"},
+                    "body": make_json({"errorCode": 1018,
+                        "message": "The value was not valid for the parameter streamPosition."})};
+            }
+            return {"code": 200, "hdr": {"Content-Type": "application/json"},
+                "body": make_json({"data": (), "nextStreamPosition": "ss-fresh-pos"})};
+        });
+        hash<auto> s = startServer(h);
+        on_exit s.srv.stop();
+
+        SmartSheetRestClient::SmartSheetRestClientIo ss({"url": s.url, "token": "ss-tok"});
+        FastSmartSheetWatch w(ss, {"sheetId": "777"});
+        w.setWatchRestartedHandler(sub (hash<WatchRestartInfo> info) { restart_q.push(info); });
+        w.setCheckpointPersistence({
+            "version": 1,
+            "stream_position": "ss-old-pos",
+            "account_digest": "smartsheet:99001:777".toSHA256(),
+        }, sub (hash<auto> cp) { cp_q.push(cp); });
+        w.observersReady();
+        on_exit w.stopEvents();
+
+        hash<WatchRestartInfo> ri = restart_q.get(10s);
+        assertEq(WRR_REFUSED, ri.reason);
+        # the new start is stored before the page is reported, as the refused position is of no use after a restart
+        hash<auto> cp = cp_q.get(10s);
+        assertFalse(exists cp.stream_position);
+        assertEq(NT_INT, cp.start_us.typeCode());
+        assertEq("smartsheet:99001:777".toSHA256(), cp.account_digest);
+        cp = cp_q.get(10s);
+        assertEq("ss-fresh-pos", cp.stream_position);
+        assertEq("smartsheet:99001:777".toSHA256(), cp.account_digest);
+    }
+
+    testBaseLinkerAccountAndRefused() {
+        string secret_key = "bl-secret-token-never-logged-98765";
+        string expected_digest = ("baselinker:" + secret_key).toSHA256();
+
+        Mutex bm();
+        int calls = 0;
+        Queue cp_q();
+        Queue restart_q();
+        MockHandler h(hash<auto> sub (int n, hash<auto> hdr, *data body) {
+            int c;
+            {
+                AutoLock al(bm);
+                c = ++calls;
+            }
+            if (c == 1) {
+                # ERROR_BAD_TOKEN must NOT drop last_log_id
+                return {"code": 200, "hdr": {"Content-Type": "application/json"},
+                    "body": make_json({"status": "ERROR", "error_code": "ERROR_BAD_TOKEN",
+                        "error_message": "Invalid token"})};
+            }
+            if (c == 2) {
+                # ERROR_BAD_LAST_LOG_ID resets last_log_id
+                return {"code": 200, "hdr": {"Content-Type": "application/json"},
+                    "body": make_json({"status": "ERROR", "error_code": "ERROR_BAD_LAST_LOG_ID",
+                        "error_message": "Invalid last_log_id"})};
+            }
+            return {"code": 200, "hdr": {"Content-Type": "application/json"},
+                "body": make_json({"status": "SUCCESS", "logs": ({"log_id": 500, "log_type": 1, "order_id": 42},)})};
+        });
+        hash<auto> s = startServer(h);
+        on_exit s.srv.stop();
+
+        CapturingAppender cap();
+        cap.open();
+        Logger logger("bl-test", LoggerLevel::getLevelDebug());
+        logger.addAppender(cap);
+
+        BaseLinkerRestClient::BaseLinkerRestClientIo bl({"url": s.url, "apikey": secret_key});
+        FastBaseLinkerWatch w(bl);
+        w.setLogger(logger);
+        w.setWatchRestartedHandler(sub (hash<WatchRestartInfo> info) { restart_q.push(info); });
+        w.setCheckpointPersistence({
+            "version": 1,
+            "last_log_id": 999999,
+            "account_digest": expected_digest,
+        }, sub (hash<auto> cp) { cp_q.push(cp); });
+        RecordingObserver obs();
+        w.registerObserver(obs);
+        w.observersReady();
+        on_exit w.stopEvents();
+
+        hash<WatchRestartInfo> ri = restart_q.get(10s);
+        assertEq(WRR_REFUSED, ri.reason);
+        # the new start is stored before the journal is read again
+        hash<auto> cp = cp_q.get(10s);
+        assertEq(0, cp.last_log_id);
+        assertTrue(cp.start_secs > 0);
+        assertFalse(exists cp.start_passed);
+        assertEq(expected_digest, cp.account_digest);
+        assertTrue(cp.start_is_local);
+        # and once more with the time of the service, which its answer has given
+        cp = cp_q.get(10s);
+        assertEq(0, cp.last_log_id);
+        assertFalse(exists cp.start_is_local);
+        cp = cp_q.get(10s);
+        assertEq(500, cp.last_log_id);
+        assertEq(expected_digest, cp.account_digest);
+
+        # Stop polling before snapshotting logs so the background thread cannot race with cap.messages()
+        w.stopEvents();
+
+        # Verify raw BaseLinker token NEVER appears in checkpoint or logs, and digest NEVER appears in logs!
+        assertEq(-1, make_json(cp).find(secret_key), "raw BaseLinker token must never be stored in checkpoint");
+        list<string> bl_msgs = cap.messages();
+        assertTrue(bl_msgs.size() > 0, "BaseLinker restart must log at least one message");
+        assertEq((), (select bl_msgs, $1.find(secret_key) >= 0),
+            "raw BaseLinker token must never be logged");
+        assertEq((), (select bl_msgs, $1.find(expected_digest) >= 0),
+            "BaseLinker token digest must never be logged");
+    }
+
+    testImapAccountIdentity() {
+        # Same host + username + mailbox with DIFFERENT passwords -> identical digest (password excluded!)
+        ImapClient::ImapClient im1("imaps://127.0.0.1:993", {"username": "alice", "password": "pw1"});
+        ImapClient::ImapClient im2("imaps://127.0.0.1:993", {"username": "alice", "password": "pw2"});
+        ImapClient::ImapClient im3("imaps://127.0.0.1:993", {"username": "bob", "password": "pw1"});
+        assertEq("127.0.0.1:993", im1.getConnectTarget());
+        assertEq("alice", im1.getUsername());
+        assertEq(im1.getConnectTarget(), im2.getConnectTarget());
+        assertEq(im1.getUsername(), im2.getUsername());
+        assertNeq(im1.getUsername(), im3.getUsername());
+
+        # End-to-end IMAP loopback test:
+        # (a) UIDVALIDITY change -> WRR_REFUSED with PREVIOUS position_time preserved!
+        # (b) Account username change (bob vs alice) -> WRR_ACCOUNT!
+        MockImapWatchServer srv(55555, (10, 20));
+        srv.start();
+        on_exit srv.stop();
+
+        string target = sprintf("127.0.0.1:%d", srv.getPort());
+        string alice_digest = sprintf("imap:%s:alice:INBOX", target).toSHA256();
+        date prev_ts = now_us() - 2h;
+
+        # (a) Same account (alice, different password pw2) with changed UIDVALIDITY 44444 -> 55555
+        {
+            Queue restart_q();
+            Queue cp_q();
+            ImapClient::ImapClient im(srv.getUrl(), {"username": "alice", "password": "pw2"});
+            ImapClientDataProvider::ImapMessageWatchDataProvider w(im, {"mailbox": "INBOX", "poll_interval": 1});
+            w.setWatchRestartedHandler(sub (hash<WatchRestartInfo> info) { restart_q.push(info); });
+            w.setCheckpointPersistence({
+                "version": 1,
+                "uidvalidity": 44444,
+                "last_uid": 5,
+                "account_digest": alice_digest,
+                "position_time": prev_ts,
+            }, sub (hash<auto> cp) { cp_q.push(cp); });
+            w.observersReady();
+            on_exit w.stopEvents();
+
+            hash<WatchRestartInfo> ri = restart_q.get(10s);
+            assertEq(WRR_REFUSED, ri.reason);
+            assertEq(prev_ts, ri.previous_position_time);
+            hash<auto> cp = cp_q.get(10s);
+            assertEq(55555, cp.uidvalidity);
+            assertEq(20, cp.last_uid);
+            assertEq(alice_digest, cp.account_digest);
+        }
+
+        # (b) Different username (bob vs alice) -> WRR_ACCOUNT
+        {
+            Queue restart_q();
+            Queue cp_q();
+            ImapClient::ImapClient im(srv.getUrl(), {"username": "bob", "password": "pw1"});
+            ImapClientDataProvider::ImapMessageWatchDataProvider w(im, {"mailbox": "INBOX", "poll_interval": 1});
+            w.setWatchRestartedHandler(sub (hash<WatchRestartInfo> info) { restart_q.push(info); });
+            w.setCheckpointPersistence({
+                "version": 1,
+                "uidvalidity": 55555,
+                "last_uid": 15,
+                "account_digest": alice_digest,
+                "position_time": prev_ts,
+            }, sub (hash<auto> cp) { cp_q.push(cp); });
+            w.observersReady();
+            on_exit w.stopEvents();
+
+            hash<WatchRestartInfo> ri = restart_q.get(10s);
+            assertEq(WRR_ACCOUNT, ri.reason);
+            assertEq(prev_ts, ri.previous_position_time);
+            hash<auto> cp = cp_q.get(10s);
+            assertEq(sprintf("imap:%s:bob:INBOX", target).toSHA256(), cp.account_digest);
+            assertEq(20, cp.last_uid);
+        }
+    }
+}

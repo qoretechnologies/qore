@@ -1,0 +1,269 @@
+#!/usr/bin/env qore
+# -*- mode: qore; indent-tabs-mode: nil -*-
+#
+# Copyright 2026 Qore Technologies, s.r.o.
+#
+# Tests the time of the service that a REST client takes from the Date header of the answers
+
+%prepend-module-path "${SCRIPT_DIR}/../../../../qlib"
+%requires QUnit
+%requires Logger
+%requires RestClientIo
+%requires ./StagedHttpServer.qm
+
+%exec-class ServiceClockTest
+
+#! Returns the text of a date in the form of a Date header
+string sub http_date(date d) {
+    return gmtime(d).format("Dy, DD Mon YYYY HH:mm:SS") + " GMT";
+}
+
+#! Keeps what is logged
+class KeepingAppender inherits LoggerAppenderWithLayout {
+    public {
+        list<string> warnings = ();
+    }
+
+    constructor() : LoggerAppenderWithLayout("keep", new LoggerLayoutPattern("%m")) {
+        open();
+    }
+
+    processEventImpl(int type, auto params) {
+        if (type == EVENT_LOG && params =~ /header of an answer/) {
+            push warnings, params;
+        }
+    }
+}
+
+#! A client whose URL can change, as with a login that names another server
+class MovingClient inherits RestClientIo {
+    public {
+        bool repeat = False;
+    }
+
+    constructor(hash<auto> opts) : RestClientIo(opts) {
+    }
+
+    #! Lets the client repeat a request that was answered with status 401
+    private bool tryNegotiateAuthRetry(hash<auto> response_headers, reference<hash<auto>> hdr,
+            reference<*auto> gss_context) {
+        return repeat;
+    }
+
+    move(string url) {
+        self.url = url;
+    }
+}
+
+public class ServiceClockTest inherits QUnit::Test {
+    private {
+        StagedServer server();
+        StagedServer other();
+        KeepingAppender appender();
+        MovingClient rest;
+
+        #! the headers of the next answers
+        hash<auto> headers;
+        #! the Date header has the time of the answer plus this
+        *date answer_date;
+    }
+
+    constructor() : Test("RestClientIoServiceClock", "1.0") {
+        addTestCase("no header", \noHeaderTest());
+        addTestCase("equal clocks", \equalTest());
+        addTestCase("clocks that differ", \differTest());
+        addTestCase("a clock that is set back by a moment", \setBackTest());
+        addTestCase("age", \ageTest());
+        addTestCase("headers that cannot be used", \badHeaderTest());
+        addTestCase("a header that cannot be used after a right one", \badLaterTest());
+        addTestCase("redirects", \redirectTest());
+        addTestCase("errors", \errorTest());
+        addTestCase("another url", \urlTest());
+        addTestCase("signed and repeated requests", \otherRequestTest());
+        set_return_value(main());
+    }
+
+    setUp() {
+        Logger logger("test", LoggerLevel::getLevelAll());
+        appender = new KeepingAppender();
+        logger.addAppender(appender);
+        rest = new MovingClient({"url": server.url});
+        rest.setLogger(logger);
+        headers = {};
+        remove answer_date;
+        server.answers = {
+            "/x": hash<StagedAnswer> sub (hash<auto> hdr) {
+                return <StagedAnswer>{"headers": headers + (exists answer_date
+                    ? {"Date": http_date(now_us() + answer_date)}
+                    : NOTHING)};
+            },
+            "/bad": hash<StagedAnswer> sub (hash<auto> hdr) {
+                return <StagedAnswer>{"status": 500, "headers": headers};
+            },
+            "/far": <StagedAnswer>{"status": 302, "headers": {"Location": other.url + "/y"}},
+            "/near": <StagedAnswer>{"status": 302, "headers": {"Location": server.url + "/x"}},
+        };
+    }
+
+    tearDown() {
+        delete rest;
+    }
+
+    globalTearDown() {
+        server.stop();
+        other.stop();
+    }
+
+    #! Makes a request to a service whose clock differs by the given time, and checks what the client knows then
+    private checkClock(date differs, string path = "/x") {
+        date before = now_us();
+        headers.Date = http_date(before + differs);
+        doRequest(path);
+        date took = now_us() - before;
+        date offset = rest.getServiceClockOffset();
+        # the header has whole seconds, and the client doesn't know when the service answered
+        assertTrue(offset <= differs, sprintf("not too late: %y", offset));
+        assertTrue(offset >= differs - 1s - took, sprintf("not too early: %y", offset));
+    }
+
+    private doRequest(string path = "/x") {
+        rest.restDoRawRequest("GET", path);
+    }
+
+    noHeaderTest() {
+        assertEq(0s, rest.getServiceClockOffset());
+        doRequest();
+        assertEq(0s, rest.getServiceClockOffset());
+        # what is known stays known
+        checkClock(-10m);
+        date offset = rest.getServiceClockOffset();
+        headers = {};
+        doRequest();
+        assertEq(offset, rest.getServiceClockOffset());
+        assertEq((), appender.warnings);
+    }
+
+    equalTest() {
+        # the first answer of a service that is a part of a second behind, in the same second as the local clock: equal
+        # clocks are possible as well, but the time of the service would be too late then
+        date now = now_us();
+        checkClock(-microseconds(get_microseconds(now)));
+    }
+
+    setBackTest() {
+        # the later answer has the same second: the service has set its clock back by a moment.  What the first answer
+        # gave is still possible, but would be too late
+        date service = date(http_date(now_us() + 10s));
+        headers.Date = http_date(service);
+        doRequest();
+        assertTrue(rest.getServiceClockOffset() > 8s);
+        date before = now_us();
+        doRequest();
+        assertTrue(rest.getServiceClockOffset() < service - before);
+    }
+
+    differTest() {
+        checkClock(-10m);
+        checkClock(10m);
+        checkClock(-3s);
+        checkClock(-23h);
+        checkClock(23h);
+        checkClock(0s);
+        # both old forms of a date
+        date service = gmtime(now_us() - 10m);
+        headers.Date = service.format("Day, DD-Mon-YY HH:mm:SS") + " GMT";
+        doRequest();
+        assertTrue(rest.getServiceClockOffset() < -9m, headers.Date);
+        checkClock(0s);
+        headers.Date = service.format("Dy Mon DD HH:mm:SS YYYY");
+        doRequest();
+        assertTrue(rest.getServiceClockOffset() < -9m, headers.Date);
+    }
+
+    ageTest() {
+        # an answer that a cache has had for ten minutes
+        headers.Age = "600";
+        answer_date = -10m;
+        date before = now_us();
+        doRequest();
+        assertTrue(rest.getServiceClockOffset() <= 0s);
+        assertTrue(rest.getServiceClockOffset() >= -1s - (now_us() - before));
+        remove answer_date;
+        foreach string age in ("x", "-5", "99999999999999999999", "") {
+            headers.Age = age;
+            checkClock(-10m);
+        }
+    }
+
+    badHeaderTest() {
+        # the day of today is no HTTP date, and is within a day of the time of the answer
+        foreach string value in ("yesterday", now_us().format("YYYY-MM-DD"), "0", "Mon, 99 Foo 2026 25:00:00 GMT",
+                http_date(now_us() - 25h), http_date(now_us() + 25h), "Thu, 01 Jan 1970 00:00:00 GMT") {
+            headers.Date = value;
+            doRequest();
+            assertEq(0s, rest.getServiceClockOffset(), value);
+        }
+        assertEq(1, appender.warnings.size());
+        assertRegex("is no HTTP date.*the local time is used", appender.warnings[0]);
+        # what is known stays known
+        checkClock(-10m);
+        date offset = rest.getServiceClockOffset();
+        headers.Date = "yesterday";
+        doRequest();
+        assertEq(offset, rest.getServiceClockOffset());
+        assertEq(1, appender.warnings.size());
+    }
+
+    badLaterTest() {
+        # the text says what is used: here the time that an earlier answer gave
+        checkClock(-10m);
+        date offset = rest.getServiceClockOffset();
+        headers.Date = "yesterday";
+        doRequest();
+        assertEq(offset, rest.getServiceClockOffset());
+        assertEq(1, appender.warnings.size());
+        assertRegex("is no HTTP date.*earlier answer", appender.warnings[0]);
+        assertFalse(appender.warnings[0] =~ /local time is used/);
+    }
+
+    redirectTest() {
+        other.answers{"/y"} = <StagedAnswer>{"headers": {"Date": http_date(now_us() - 10m)}};
+        doRequest("/far");
+        assertEq(1, other.takeRequests().size());
+        assertEq(0s, rest.getServiceClockOffset());
+        # on the same server
+        checkClock(-10m, "/near");
+    }
+
+    errorTest() {
+        headers.Date = http_date(now_us() - 10m);
+        assertThrows("REST-RESPONSE-ERROR", \rest.restDoRequest(), ("GET", "/bad"));
+        assertTrue(rest.getServiceClockOffset() < -9m);
+    }
+
+    urlTest() {
+        checkClock(-10m);
+        rest.move(other.url);
+        assertEq(0s, rest.getServiceClockOffset());
+        rest.move(server.url + "/api");
+        assertTrue(rest.getServiceClockOffset() < -9m);
+    }
+
+    otherRequestTest() {
+        code signer = string sub (hash<auto> info) { return "signature"; };
+        headers.Date = http_date(now_us() - 10m);
+        rest.doSignedRequest("X-Signature", signer, "GET", "/x");
+        assertTrue(rest.getServiceClockOffset() < -9m);
+
+        # the answer to the first request does not have the header
+        int count = 0;
+        server.answers{"/login"} = hash<StagedAnswer> sub (hash<auto> hdr) {
+            return ++count == 1 ? <StagedAnswer>{"status": 401} : <StagedAnswer>{"headers": headers};
+        };
+        rest = new MovingClient({"url": server.url});
+        rest.repeat = True;
+        doRequest("/login");
+        assertEq(2, count);
+        assertTrue(rest.getServiceClockOffset() < -9m);
+    }
+}

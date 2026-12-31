@@ -84,7 +84,7 @@ module GoogleRestClient {
 %requires GoogleRestClient
 %requires ConnectionProvider
 
-GoogleRestClient rest = get_connection("my-google-connection");
+GoogleRestClient rest = cast<GoogleRestClient>(get_connection("my-google-connection").get());
 hash<auto> ans = rest.get("/calendar/users/me/calendarList");
 printf("%Y\n", ans.body);
     @endcode

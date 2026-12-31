@@ -57,6 +57,12 @@ public class ShippoDataProviderBase inherits DataProvider::AbstractDataProvider 
         #! The REST client object for API calls
         ShippoRestClient::ShippoRestClientIo rest;
 
+        #! Lock protecting @ref rest
+        transient Mutex rest_lock();
+
+        #! Cycle-scoped snapshot of @ref rest during a poll (owned by the polling thread)
+        *ShippoRestClient::ShippoRestClientIo active_poll_rest;
+
         #! The connection object, if applicable
         *ShippoRestClient::ShippoRestConnection conn;
     }
@@ -95,6 +101,7 @@ public class ShippoDataProviderBase inherits DataProvider::AbstractDataProvider 
 
     #! Returns the REST client
     ShippoRestClient::ShippoRestClientIo getRestClient() {
+        AutoLock al(rest_lock);
         return rest;
     }
 
@@ -109,6 +116,7 @@ public class ShippoDataProviderBase inherits DataProvider::AbstractDataProvider 
 
     #! Returns the connection, if any
     *ShippoRestClient::ShippoRestConnection getConnection() {
+        AutoLock al(rest_lock);
         return conn;
     }
 
@@ -122,9 +130,18 @@ public class ShippoDataProviderBase inherits DataProvider::AbstractDataProvider 
         @ref Logger::LoggerWrapper::setLogger() "LoggerWrapper::setLogger()")
     */
     setLogger(*LoggerInterface logger) {
-        # the owner check, then the REST client (read once here), which gets the logger only if the caller may give it
-        # to it, and the logger of the provider, which its child providers get: all or nothing (qore#9623)
-        Logger::LoggerWrapper::setLoggerAndGiveTo(logger, (rest,));
+        bool locked = False;
+        on_exit if (locked) {
+            rest_lock.unlock();
+        }
+        rest_lock.lock();
+        locked = True;
+        *ShippoRestClient::ShippoRestClientIo cur_rest = rest;
+        *ShippoRestClient::ShippoRestClientIo cur_poll_rest = active_poll_rest;
+        rest_lock.unlock();
+        locked = False;
+        Logger::LoggerWrapper::setLoggerAndGiveTo(logger,
+            cur_poll_rest && cur_poll_rest != cur_rest ? (cur_rest, cur_poll_rest) : (cur_rest,));
     }
 
     #! Makes a GET request to the Shippo API
@@ -136,13 +153,13 @@ public class ShippoDataProviderBase inherits DataProvider::AbstractDataProvider 
     */
     auto doGet(string path, *hash<auto> params) {
         @assert(path.val(), "API path cannot be empty");
-        @assert(rest, "REST client must be initialized before making API calls");
+        @assert(getActiveRestClient(), "REST client must be initialized before making API calls");
         @debug(log(LoggerLevel::DEBUG, "doGet: GET %s with params: %y", path, http_mask_value(params)));
         string url = path;
         if (params) {
             url += "?" + buildQueryString(params);
         }
-        hash<auto> response = rest.restGet(url);
+        hash<auto> response = getActiveRestClient().restGet(url);
         checkResponse(response);
         @debug(log(LoggerLevel::DEBUG, "doGet: success, response keys: %y", keys response.body));
         return response.body;
@@ -173,9 +190,9 @@ public class ShippoDataProviderBase inherits DataProvider::AbstractDataProvider 
     */
     hash<auto> doPost(string path, *hash<auto> body) {
         @assert(path.val(), "API path cannot be empty");
-        @assert(rest, "REST client must be initialized before making API calls");
+        @assert(getActiveRestClient(), "REST client must be initialized before making API calls");
         @debug(log(LoggerLevel::DEBUG, "doPost: POST %s with body: %y", path, http_mask_value(body)));
-        hash<auto> response = rest.restPost(path, body);
+        hash<auto> response = getActiveRestClient().restPost(path, body);
         checkResponse(response);
         @debug(log(LoggerLevel::DEBUG, "doPost: success, response keys: %y", keys response.body));
         return response.body;
@@ -190,9 +207,9 @@ public class ShippoDataProviderBase inherits DataProvider::AbstractDataProvider 
     */
     hash<auto> doPut(string path, *hash<auto> body) {
         @assert(path.val(), "API path cannot be empty");
-        @assert(rest, "REST client must be initialized before making API calls");
+        @assert(getActiveRestClient(), "REST client must be initialized before making API calls");
         @debug(log(LoggerLevel::DEBUG, "doPut: PUT %s with body: %y", path, http_mask_value(body)));
-        hash<auto> response = rest.restPut(path, body);
+        hash<auto> response = getActiveRestClient().restPut(path, body);
         checkResponse(response);
         @debug(log(LoggerLevel::DEBUG, "doPut: success, response keys: %y", keys response.body));
         return response.body;
@@ -206,9 +223,9 @@ public class ShippoDataProviderBase inherits DataProvider::AbstractDataProvider 
     */
     hash<auto> doDelete(string path) {
         @assert(path.val(), "API path cannot be empty");
-        @assert(rest, "REST client must be initialized before making API calls");
+        @assert(getActiveRestClient(), "REST client must be initialized before making API calls");
         @debug(log(LoggerLevel::DEBUG, "doDelete: DELETE %s", path));
-        hash<auto> response = rest.restDel(path, NOTHING);
+        hash<auto> response = getActiveRestClient().restDel(path, NOTHING);
         checkResponse(response);
         @debug(log(LoggerLevel::DEBUG, "doDelete: success"));
         return response.body;
@@ -398,6 +415,48 @@ public class ShippoDataProviderBase inherits DataProvider::AbstractDataProvider 
                 log_get_masked_exception_desc(ex)));
         }
         return rv;
+    }
+
+    #! Returns the cycle-scoped REST client snapshot when polling, or snapshots @ref rest under @ref rest_lock
+    private ShippoRestClient::ShippoRestClientIo getActiveRestClient() {
+        return active_poll_rest ?? getRestClient();
+    }
+
+    #! Runs a polling cycle with a single snapshot of @ref rest and releases it on exit
+    private auto runWithRestSnapshot(code call) {
+        active_poll_rest = getRestClient();
+        on_exit remove active_poll_rest;
+        return call();
+    }
+
+    #! Replaces @ref rest in place under @ref rest_lock
+    private updateConnectionObjectsImpl(object conn, object connobj) {
+        if (!(connobj instanceof ShippoRestClient::ShippoRestClientIo)) {
+            throw "UPDATE-CONNECTION-ERROR", sprintf("Data provider %y requires a "
+                "\"ShippoRestClient::ShippoRestClientIo\" object; got %y instead",
+                self.className(), connobj.className());
+        }
+        ShippoRestClient::ShippoRestClientIo r = cast<ShippoRestClient::ShippoRestClientIo>(connobj);
+        {
+            AutoLock al(rest_lock);
+            rest = r;
+            if (conn instanceof ShippoRestClient::ShippoRestConnection) {
+                self.conn = cast<ShippoRestClient::ShippoRestConnection>(conn);
+            } else {
+                remove self.conn;
+            }
+        }
+        # once it is stored, where setLogger() reaches it; it gets the provider's logger if the calling code may give it
+        syncLazyClientLogger(r, NOTHING, True);
+    }
+
+    #! Updates a renewed token in place on the running REST client
+    private bool updateConnectionTokenImpl(hash<DataProvider::ConnectionTokenInfo> info) {
+        *ShippoRestClient::ShippoRestClientIo r = getRestClient();
+        if (!r) {
+            return False;
+        }
+        return r.updateToken(info.token_type, info.token, info.refresh_token, info.token_expiry);
     }
 }
 

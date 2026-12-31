@@ -58,7 +58,7 @@ module QoreRepl {
     # its caller only as the constructor declares the domain itself; never otherwise a Program, Expression or
     # ProgramControl that a caller gives (the proxy check of qore#9125 guards that)
     domains = "EMBEDDED_LOGIC";
-    version = "1.8";
+    version = "1.8.1";
     desc = "Qore REPL (Read-Eval-Print Loop) module";
     author = "Qore Technologies, s.r.o.";
     url = "https://qoretechnologies.com";
@@ -74,7 +74,8 @@ module QoreRepl {
     @section qorereplintro Introduction to the QoreRepl Module
 
     The %QoreRepl module provides a reusable REPL (Read-Eval-Print Loop) implementation
-    for Qore. It can be used from:
+    for Qore. The command @c qore starts it when it is called without a script in a terminal, or with
+    <tt>\--interactive</tt>. It can be used from:
     - Command-line applications (with linenoise for line editing)
     - Network handlers (WebSocket, HTTP, etc.)
     - WebSocket server for remote REPL access

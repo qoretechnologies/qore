@@ -30,7 +30,7 @@
 %modern
 
 module MllpUtil {
-    version = "1.4";
+    version = "1.4.1";
     desc = "user module for sending and receiving MLLP-framed HL7 v2 messages";
     author = "Qore Technologies, s.r.o.";
     url = "https://qore.org";

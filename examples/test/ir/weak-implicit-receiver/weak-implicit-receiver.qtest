@@ -1,0 +1,116 @@
+#!/usr/bin/env qore
+# -*- mode: qore; indent-tabs-mode: nil -*-
+# Copyright (C) 2026 Qore Technologies, s.r.o.
+# test-exec-mode: children - every check runs a script in a child process that sets its own --exec-mode, or AOT
+
+%modern
+
+%prepend-module-path "${SCRIPT_DIR}/../../../../qlib"
+%requires QUnit
+%requires ../../TestInterpreter.qm
+%requires FsUtil
+%requires ../../ExecModeHarness.qm
+%include ../RowCompare.qc
+
+%exec-class WeakImplicitReceiverTest
+
+#! a method called on an implicit argument that is a weak reference keeps its object, as in the AST interpreter
+/** The implicit argument is the element as it is, so the caller holds no reference to the object.  The compiled modes
+    called the method without one, so that a method that removed the last strong reference to its object went on with
+    a deleted object.  The whole output of the program, with the place where each object is destroyed, must be that of
+    the AST interpreter in every execution mode.
+*/
+class WeakImplicitReceiverTest inherits QUnit::Test {
+    public {
+        #! the environment of a run with the default thresholds: only the compilation trace, which run_command() takes
+        const DefaultEnv = "QORE_JIT_TIMING=1";
+
+        #! parts of the output of the AST interpreter
+        const Expected = (
+            "dropped\ndestroyed 11\n",
+            "sub dropped\ndestroyed 11\n",
+            "ROW: raised 1\"\nnot held\nreleased\n",
+        );
+
+        #! the rows in which the object of an element is destroyed when the call returns, not during it: the element is
+        #! read with a strong reference in every mode but ast
+        const Open = "^map_member_(drop|drop_sub|no_try)$";
+
+        #! enough rounds for the functions that become hot to change the tier
+        const Rounds = 10;
+    }
+
+    private {
+        string qore_bin;
+        string env;
+        #! the output of the AST interpreter
+        string expected;
+    }
+
+    constructor() : QUnit::Test("methods called on weak implicit arguments", "1.0", \ARGV) {
+        qore_bin = TestInterpreter::qore_interpreter();
+        string libqore_dir = ENV.QORE_LIBDIR ?? dirname(qore_bin);
+        env = sprintf("LD_LIBRARY_PATH=%s DYLD_LIBRARY_PATH=%s QORE_LIBDIR=%s", libqore_dir, libqore_dir, libqore_dir);
+        # the runs with the default thresholds do not inherit others
+        map unsetenv($1), ("QORE_JIT_SYNC_COMPILE", "QORE_IR_THRESHOLD", "QORE_JIT_THRESHOLD");
+
+        addTestCase("every mode", \programTest());
+        set_return_value(main());
+    }
+
+    programTest() {
+        string script = get_script_dir() + "/weak-implicit-receiver.q";
+        expected = run(script, "ast", DefaultEnv);
+        foreach string part in (Expected) {
+            assertTrue(expected.find(part) >= 0, "the AST interpreter prints: " + part);
+        }
+        # every execution mode with the default thresholds
+        foreach string mode in (("ir", "jit", "tiered")) {
+            compare(run(script, mode, DefaultEnv), mode, Open);
+        }
+        # the functions run on the IR tier, or as native code, from their first call
+        compare(ExecModeHarness::run_ir_tier(command(script, "tiered")), ExecModeHarness::IRTierName, Open);
+        compare(ExecModeHarness::run(command(script, "jit")), "jit (synchronous)", Open);
+        aotTest(script);
+    }
+
+    #! the executables of qcc
+    private aotTest(string script) {
+        string qcc_bin = TestInterpreter::require_qcc_compiler();
+        if (!is_file(qcc_bin)) {
+            testSkip("qcc is not available at " + qcc_bin);
+        }
+        TmpDir dir("weak-implicit-receiver-");
+        foreach int opt in (0, 3) {
+            string exe = sprintf("%s/rows-O%d", dir.path, opt);
+            hash<ExecModeHarness::ModeRunResult> r = ExecModeHarness::run_command(sprintf("%s %s -O%d -o %s %s", env,
+                qcc_bin, opt, exe, script));
+            assertTrue(is_file(exe), sprintf("qcc -O%d compiles the script: %s", opt, r.out));
+            compare(runCommand(sprintf("%s %s %d", env, exe, Rounds), DefaultEnv), sprintf("qcc -O%d", opt), Open);
+        }
+    }
+
+    private string command(string script, string mode) {
+        return sprintf("%s %s --exec-mode=%s %s %d", env, qore_bin, mode, script, Rounds);
+    }
+
+    private string run(string script, string mode, string run_env) {
+        return runCommand(command(script, mode), run_env);
+    }
+
+    #! returns the output of a run, which must end normally: a fault at exit leaves the output complete
+    private string runCommand(string cmd, string run_env) {
+        hash<ExecModeHarness::ModeRunResult> r = ExecModeHarness::run_command(cmd, NOTHING, run_env);
+        assertEq(0, r.rc, "the exit status of " + cmd);
+        return r.out;
+    }
+
+    #! compares an output with the expected one, and shows only the rows that differ
+    private compare(string out, string label, *string open) {
+        assertEq((), RowCompare::getDiffs(expected, out, open), label);
+        if (open.val()) {
+            assertEq((), RowCompare::getClosed(expected, out, open), label
+                + ": rows that differ no more, to remove from the list");
+        }
+    }
+}

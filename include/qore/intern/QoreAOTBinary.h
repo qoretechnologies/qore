@@ -67,6 +67,7 @@ class AbstractQoreZoneInfo;
 class QoreValue;
 class QoreProgram;
 class QoreTypeInfo;
+class HashDeclMemberInfo;
 class qore_class_private;
 class qore_ns_private;
 class QoreIRFunction;
@@ -409,6 +410,32 @@ const TypedHashDecl* qore_aot_resolve_hashdecl_path(QoreProgram* pgm, const char
 */
 DLLLOCAL std::string qore_aot_encode_expr_hashdecl_path(const TypedHashDecl* hd);
 
+//! what the conversion of a constant value to a declared type needs besides the value
+enum class QoreAOTConversionNeed : uint8_t {
+    //! only the value
+    Nothing = 0,
+    //! it evaluates an initializer
+    Initializer = 1,
+    //! it makes a hash of a hashdecl whose members are not all known yet, as it or a parent is declared in the source
+    //! that is compiled and not committed yet; only while a binary is loaded for a compile
+    Members = 2,
+};
+
+//! returns what the conversion of a constant value to a declared type needs besides the value
+/** It evaluates an initializer if it makes a hash of a hashdecl from a hash that has no hashdecl and no value for a
+    member whose initializer is an expression.
+
+    @param v the value
+    @param ti the declared type
+    @param depth the nesting level; the default value of a member of a hashdecl can need a hash of the same hashdecl, so
+    that the conversion has no end: QoreAOTConversionNeed::Initializer is returned above a fixed number of levels, and
+    the conversion raises the error when the program needs the value
+
+    @return the first need that is found
+*/
+DLLLOCAL QoreAOTConversionNeed qore_aot_get_conversion_need(const QoreValue& v, const QoreTypeInfo* ti,
+        unsigned depth = 0);
+
 //! Resolves a path written by qore_aot_encode_expr_hashdecl_path() when the expression is read
 /** A path with type parameters is resolved with the signature whose default value is being read (see
     QoreAOTDefaultTypeParamSignatureHelper) or the class that owns them; the hashdecl has type parameters, which are
@@ -604,7 +631,8 @@ constexpr uint32_t QORE_AOT_BINARY_MAGIC = 0x44524F51;
 //!      - top-level code whose statements have different parse options sets the options of each statement where they
 //!        change with a SetCodeParseOptions instruction (QoreIROpcode::SetCodeParseOptions, 439: the options as four
 //!        32-bit ConstInt words), whose native code calls qore_rt_set_code_parse_options(); the AOT runtime identity
-//!        changes with the runtime entry (qore#6293)
+//!        changes with the runtime entry (qore#6293); in a function it has a fifth operand and calls
+//!        qore_rt_set_function_parse_options()
 //! v43 (batch AC; one format version for the format changes of the batch, one line each):
 //!      - the encoded metadata is followed by the XXH64 checksum (seed 0, u64 little-endian) of all of its bytes,
 //!        and the header flags have QORE_AOT_FLAG_METADATA_CHECKSUM; the reader checks it before it reads anything
@@ -934,6 +962,28 @@ constexpr uint16_t QORE_AOT_DECLARED_TYPE_CHECKS_VERSION = 62;
 //!        read from a hash that a weak reference designates, and releases the slot at the end of the statement; the
 //!        calls of earlier native code have fewer arguments (qore#9670)
 constexpr uint16_t QORE_AOT_WEAK_CONTAINER_READ_VERSION = 63;
+//! v64 (the sources of the loops that read a list through the address of its values; the reader refuses v63 and older
+//! images, also those that a qcc executable embeds):
+//!      - native code calls qore_rt_list_loop_source(), which gives such a loop a copy of a list that a weak reference
+//!        designates, and reads the entries of an unchecked list read from the list whose size bounds its loop
+//!      - the flags operand of an IteratorCreateSource instruction with QoreIRIteratorSourceKind::Value can have
+//!        QoreIRIteratorValueFlag::WeakTargets
+//!        (a v63 reader refuses a v64 image by its version first)
+constexpr uint16_t QORE_AOT_LOOP_LIST_SOURCE_VERSION = 64;
+//! v65 (the parse options of compiled code; the reader refuses v64 and older images, also those that a qcc executable
+//! embeds):
+//!      - each CLOSURE_CREATE record has the parse options of the closure's own code
+//!        (QORE_AOT_CLOSURE_FLAG_PARSE_OPTIONS), and a record without them is refused
+//!      - closure records and the signatures of user variants mark code whose parse options change inside its body
+//!        (QORE_AOT_CLOSURE_FLAG_PARSE_OPTIONS_VARY, QORE_AOT_SIG_FLAG_PARSE_OPTIONS_VARY); in an earlier image a
+//!        missing mark says nothing
+//!        (a v64 reader refuses a v65 image by its version first)
+constexpr uint16_t QORE_AOT_BODY_PARSE_OPTIONS_VERSION = 65;
+//! v66 (release of unobservable index receivers, qore#9234):
+//!      - adds opcode ReleaseIndexReceiver (455) at the end of QoreIROpcode / aot_opcode_layouts
+//!        (a v65 reader refuses a v66 image by its version first; v65 images use only opcodes 0..454 and read cleanly,
+//!        so QORE_AOT_BINARY_MIN_VERSION stays at v65)
+constexpr uint16_t QORE_AOT_RELEASE_INDEX_RECEIVER_VERSION = 66;
 //! First format version whose IR and native code check the limits of sandboxed code between the elements of an operator
 //! (see v60 above, qore#10192)
 constexpr uint16_t QORE_AOT_ELEMENT_LIMITS_VERSION = QORE_AOT_BATCH_AOT9_VERSION;
@@ -1066,7 +1116,14 @@ constexpr uint16_t QORE_AOT_TYPED_RELEASE_OWNED_TEMP_VERSION = QORE_AOT_BATCH_AO
 //! second one, and its native code checks the elements of a typed foreach loop with another helper
 //! Old compiled artifacts must be rebuilt (see v63 above): the reader refuses v62 and older images the same way; the
 //! native code of a v62 image calls the helpers of member reads with other arguments (qore#9670)
-constexpr uint16_t QORE_AOT_BINARY_MIN_VERSION = QORE_AOT_WEAK_CONTAINER_READ_VERSION;
+//! Old compiled artifacts must be rebuilt (see v64 above): the reader refuses v63 and older images
+//! the same way; the native code of a v64 image gives the loops that read a list through the address of its values
+//! their source with qore_rt_list_loop_source(), and its IteratorCreateSource instructions can have
+//! QoreIRIteratorValueFlag::WeakTargets
+//! Old compiled artifacts must be rebuilt (see v65 above): the reader refuses v64 and older images the same way; the
+//! closure records of a v65 image have the parse options of the closure's code, and its closures and variants are
+//! marked when these options change inside them
+constexpr uint16_t QORE_AOT_BINARY_MIN_VERSION = QORE_AOT_BODY_PARSE_OPTIONS_VERSION;
 //! Member-flags bit of an instance member of a CLASSES record: the member's initialization expression needs an object
 //! (it refers to self, a member or a method of the object, or starts a background expression in its context; see
 //! QoreParseObjectUseRecorder, qore#8987)
@@ -1096,8 +1153,12 @@ constexpr uint16_t QORE_AOT_SIG_FLAG_DEPRECATED = 0x0020;
 //! which is not above the format floor (QORE_AOT_BINARY_MIN_VERSION), so every image that a reader accepts has it
 //! where the parse of the source sets the mark
 constexpr uint16_t QORE_AOT_SIG_FLAG_READS_IMPLICIT_ARGS = 0x0040;
+//! Signature-flags bit of a user variant's signature (writeVariantSignature()): the parse options change inside the
+//! variant's body (StatementBlock::parse_options_vary), so that the options in the record, which are those of its
+//! block, are not the ones of all of its code, and no direct native call is made of it or by it
+constexpr uint16_t QORE_AOT_SIG_FLAG_PARSE_OPTIONS_VARY = 0x0080;
 //! Closure-flags bits of CLOSURE_CREATE records (QORE_AOT_FEAT_CLOSURE_VARARGS_FLAGS; bits 1, 3, and 4 added in v57,
-//! qore#8236; bit 5 added in v58, qore#8613)
+//! qore#8236; bit 5 added in v58, qore#8613; bits 7 and 8: the options of the closure's own code)
 constexpr uint16_t QORE_AOT_CLOSURE_FLAG_USES_EXTRA_ARGS     = 0x0001; //!< variant->hasVarargs() (QCF_USES_EXTRA_ARGS)
 constexpr uint16_t QORE_AOT_CLOSURE_FLAG_SYNCHRONIZED        = 0x0002; //!< variant->isSynchronized() (per-closure VRMutex gate)
 constexpr uint16_t QORE_AOT_CLOSURE_FLAG_SIG_VARARGS         = 0x0004; //!< sig->hasVarargs() (literal `...` in signature)
@@ -1106,12 +1167,22 @@ constexpr uint16_t QORE_AOT_CLOSURE_FLAG_HAS_DEPRECATION_MSG = 0x0010; //!< u32 
 //! the closure reads the implicit arguments of its own call ($1, $$): the reader marks its variant
 //! (UserVariantBase::readsImplicitArgs(), see v58 above, qore#8613)
 constexpr uint16_t QORE_AOT_CLOSURE_FLAG_READS_IMPLICIT_ARGS = 0x0020;
+//! the parse options of the closure's block follow the deprecation message, if any, as two i64 words; the closure runs
+//! with them, and not with those of its Program, as the functions of the image do (UserClosureVariant::
+//! setAOTParseOptions()); always set: a closure has a block, and a record without the bit is refused; bit 6 is unknown
+//! (aot-closure-flags.qtest)
+constexpr uint16_t QORE_AOT_CLOSURE_FLAG_PARSE_OPTIONS       = 0x0080;
+//! only with QORE_AOT_CLOSURE_FLAG_PARSE_OPTIONS: they change inside the closure, as in
+//! QORE_AOT_SIG_FLAG_PARSE_OPTIONS_VARY
+constexpr uint16_t QORE_AOT_CLOSURE_FLAG_PARSE_OPTIONS_VARY  = 0x0100;
 constexpr uint16_t QORE_AOT_CLOSURE_FLAG_VALID_MASK = QORE_AOT_CLOSURE_FLAG_USES_EXTRA_ARGS
     | QORE_AOT_CLOSURE_FLAG_SYNCHRONIZED
     | QORE_AOT_CLOSURE_FLAG_SIG_VARARGS
     | QORE_AOT_CLOSURE_FLAG_DEPRECATED
     | QORE_AOT_CLOSURE_FLAG_HAS_DEPRECATION_MSG
-    | QORE_AOT_CLOSURE_FLAG_READS_IMPLICIT_ARGS;
+    | QORE_AOT_CLOSURE_FLAG_READS_IMPLICIT_ARGS
+    | QORE_AOT_CLOSURE_FLAG_PARSE_OPTIONS
+    | QORE_AOT_CLOSURE_FLAG_PARSE_OPTIONS_VARY;
 static_assert(QORE_AOT_CLOSURE_FLAG_USES_EXTRA_ARGS
     && (QORE_AOT_CLOSURE_FLAG_USES_EXTRA_ARGS & (QORE_AOT_CLOSURE_FLAG_USES_EXTRA_ARGS - 1)) == 0
     && QORE_AOT_CLOSURE_FLAG_SYNCHRONIZED
@@ -1123,7 +1194,11 @@ static_assert(QORE_AOT_CLOSURE_FLAG_USES_EXTRA_ARGS
     && QORE_AOT_CLOSURE_FLAG_HAS_DEPRECATION_MSG
     && (QORE_AOT_CLOSURE_FLAG_HAS_DEPRECATION_MSG & (QORE_AOT_CLOSURE_FLAG_HAS_DEPRECATION_MSG - 1)) == 0
     && QORE_AOT_CLOSURE_FLAG_READS_IMPLICIT_ARGS
-    && (QORE_AOT_CLOSURE_FLAG_READS_IMPLICIT_ARGS & (QORE_AOT_CLOSURE_FLAG_READS_IMPLICIT_ARGS - 1)) == 0,
+    && (QORE_AOT_CLOSURE_FLAG_READS_IMPLICIT_ARGS & (QORE_AOT_CLOSURE_FLAG_READS_IMPLICIT_ARGS - 1)) == 0
+    && QORE_AOT_CLOSURE_FLAG_PARSE_OPTIONS
+    && (QORE_AOT_CLOSURE_FLAG_PARSE_OPTIONS & (QORE_AOT_CLOSURE_FLAG_PARSE_OPTIONS - 1)) == 0
+    && QORE_AOT_CLOSURE_FLAG_PARSE_OPTIONS_VARY
+    && (QORE_AOT_CLOSURE_FLAG_PARSE_OPTIONS_VARY & (QORE_AOT_CLOSURE_FLAG_PARSE_OPTIONS_VARY - 1)) == 0,
     "closure flag constants must each be a single non-zero bit");
 static_assert(static_cast<uint32_t>(QORE_AOT_CLOSURE_FLAG_VALID_MASK)
     == static_cast<uint32_t>(QORE_AOT_CLOSURE_FLAG_USES_EXTRA_ARGS)
@@ -1132,6 +1207,8 @@ static_assert(static_cast<uint32_t>(QORE_AOT_CLOSURE_FLAG_VALID_MASK)
         + static_cast<uint32_t>(QORE_AOT_CLOSURE_FLAG_DEPRECATED)
         + static_cast<uint32_t>(QORE_AOT_CLOSURE_FLAG_HAS_DEPRECATION_MSG)
         + static_cast<uint32_t>(QORE_AOT_CLOSURE_FLAG_READS_IMPLICIT_ARGS)
+        + static_cast<uint32_t>(QORE_AOT_CLOSURE_FLAG_PARSE_OPTIONS)
+        + static_cast<uint32_t>(QORE_AOT_CLOSURE_FLAG_PARSE_OPTIONS_VARY)
     && static_cast<uint32_t>(QORE_AOT_CLOSURE_FLAG_VALID_MASK) <= 0xFFFFu,
     "closure flag constants must be pairwise distinct and fit in uint16_t");
 //! First format version with source locations of calls, members and default arguments (see v26 above).
@@ -1280,7 +1357,7 @@ static_assert(QORE_AOT_TEMP_SCOPES_VERSION == QORE_AOT_BATCH_AN_VERSION,
 constexpr uint16_t QORE_AOT_LOCAL_UNWIND_LOCATIONS_VERSION = 51;
 static_assert(QORE_AOT_LOCAL_UNWIND_LOCATIONS_VERSION == QORE_AOT_BATCH_AO_VERSION,
     "the format changes of batch AO share one format version (v51)");
-constexpr uint16_t QORE_AOT_BINARY_VERSION = QORE_AOT_WEAK_CONTAINER_READ_VERSION;
+constexpr uint16_t QORE_AOT_BINARY_VERSION = QORE_AOT_RELEASE_INDEX_RECEIVER_VERSION;
 static_assert(QORE_AOT_EXIT_RESTORE_VERSION == QORE_AOT_BATCH_AOT_IDENTITY2_VERSION
     && QORE_AOT_TYPED_RELEASE_OWNED_TEMP_VERSION == QORE_AOT_BATCH_AOT_IDENTITY2_VERSION,
     "the format changes of the second AOT-identity batch share one format version (v53)");
@@ -1309,10 +1386,15 @@ static_assert(QORE_AOT_ELEMENT_LIMITS_VERSION == QORE_AOT_BATCH_AOT9_VERSION
     "the format changes of the AOT9 batch share one format version (v60)");
 static_assert(QORE_AOT_CLASS_CONSTANT_SIGNATURE_VERSION < QORE_AOT_DECLARED_TYPE_CHECKS_VERSION
     && QORE_AOT_DECLARED_TYPE_CHECKS_VERSION < QORE_AOT_WEAK_CONTAINER_READ_VERSION
-    && QORE_AOT_BINARY_MIN_VERSION == QORE_AOT_WEAK_CONTAINER_READ_VERSION
-    && QORE_AOT_BINARY_VERSION == QORE_AOT_WEAK_CONTAINER_READ_VERSION,
-    "rebuild images whose native code calls the helpers of member reads with their earlier arguments (v63), whose code "
-    "takes the declared type of a value as proven (v62), and those whose class hashes depend on constant "
+    && QORE_AOT_WEAK_CONTAINER_READ_VERSION < QORE_AOT_LOOP_LIST_SOURCE_VERSION
+    && QORE_AOT_LOOP_LIST_SOURCE_VERSION < QORE_AOT_BODY_PARSE_OPTIONS_VERSION
+    && QORE_AOT_BODY_PARSE_OPTIONS_VERSION < QORE_AOT_RELEASE_INDEX_RECEIVER_VERSION
+    && QORE_AOT_BINARY_MIN_VERSION == QORE_AOT_BODY_PARSE_OPTIONS_VERSION
+    && QORE_AOT_BINARY_VERSION == QORE_AOT_RELEASE_INDEX_RECEIVER_VERSION,
+    "rebuild images whose closures have no parse options of their own (v65), those whose loops read a list through "
+    "the address of its values without their source (v64), those "
+    "whose native code calls the helpers of member reads with their earlier arguments (v63), whose code takes the "
+    "declared type of a value as proven (v62), and those whose class hashes depend on constant "
     "initialization order (v61)");
 
 //! The tag of the runtime location of a serialized IR instruction (QORE_AOT_STATEMENT_LOCATIONS_VERSION)
@@ -4499,6 +4581,7 @@ bool qore_aot_top_level_local_ref(const QoreAOTBinaryWriter& writer, const VarRe
 bool qore_aot_top_level_local_ref(const QoreAOTBinaryWriter& writer, const LocalVar* lv, std::string& ref);
 
 class QoreAOTBinaryDeserializer {
+    friend class QoreAOTHashDeclLoad;
     QoreAOTBinaryReader reader;
     QoreAOTTypeResolver* type_resolver = nullptr;
     QoreProgram* pgm = nullptr;
@@ -4738,6 +4821,10 @@ class QoreAOTBinaryDeserializer {
     // Map from hashdecl pointer to pending members
     std::vector<std::pair<TypedHashDecl*, std::vector<PendingHashdeclMember>>> pending_hashdecl_members;
 
+    //! The hashdecls of the binary with a parent that is no parameterized type, and the paths of their parents, which
+    //! resolveHashdeclParents() resolves
+    std::vector<std::pair<TypedHashDecl*, std::string>> pending_hashdecl_parents;
+
     //! The expression default value of a hashdecl member, which is read after the member is added (qore#7493)
     /** The expression can reference functions, global variables, static class members and methods, which are
         registered after the members of the hashdecl (resolveTypes()); it is read by
@@ -4860,6 +4947,22 @@ private:
     std::vector<std::pair<QoreFunction*, qore_ns_private*>> loaded_functions;
     //! the hashdecls created by the binary, which initializeLoadedHashDecls() initializes
     std::vector<TypedHashDecl*> loaded_hashdecls;
+    //! a static class variable whose initial value is a constant list or hash
+    struct PendingStaticValue {
+        const QoreClass* qc;
+        QoreVarInfo* vi;
+        std::string name;
+    };
+    //! the variables that get their initial values in convertConstantInitialValuesPhase()
+    std::vector<PendingStaticValue> pending_static_values;
+    //! the default value of a member of a hashdecl that needs a hashdecl whose members are not all known yet
+    struct PendingHashDeclDefault {
+        const TypedHashDecl* hd;
+        const char* name;
+        HashDeclMemberInfo* mi;
+    };
+    //! the default values that convertPendingConstantInitialValuesPhase() converts
+    std::vector<PendingHashDeclDefault> pending_hashdecl_defaults;
 
     //! Legacy owned copies used only for deterministic borrowed-blob A/B tests.
     //! The pointed-to vector buffers remain stable when the outer vector grows.
@@ -4915,7 +5018,10 @@ private:
     bool resolveClassConstantValues(std::string& error);
     bool resolveNamespaceConstants(std::string& error);
     bool resolveClassConstants(std::string& error);
+    //! adds the members of the hashdecls with their types, without default values, and resolves parameterized parents
     bool resolveHashdeclMembers(std::string& error);
+    //! reads the default values of the members, which can be converted to types that name any hashdecl of the load
+    bool resolveHashdeclMemberDefaults(std::string& error);
     //! reads the expression default values of hashdecl members (qore#7493); see PendingHashdeclMemberExpr
     bool resolveHashdeclMemberExprDefaults(std::string& error);
     bool resolveTypedefs(std::string& error);
@@ -5043,7 +5149,21 @@ public:
         sibling session. */
     bool resolveAll(std::string& error);
 
-    //! Resolve bases, types, and hashdecl defaults after constant-shell registration.
+    //! Sets the parents of the hashdecls of the binary, except parameterized ones, which parseInit() resolves
+    /** Run for every binary of a batch once all of them have created their hashdecls, and before anything that can
+        read the members of a hashdecl: the parent of a hashdecl can be in any of the binaries.  A parent that is not
+        found, or that inherits the hashdecl itself, is an error.
+
+        @param error the error, if any
+        @param preload true before the source of a compile is parsed, which can declare a parent itself: only the
+        parents found are set, and the call after the parse reports the others
+    */
+    bool resolveHashdeclParents(std::string& error, bool preload = false);
+
+    //! Resolve bases, types, and hashdecl members after constant-shell registration.
+    /** Runs in the scope of a QoreAOTHashDeclLoad: a parameterized form of a hashdecl of the load that is made here
+        has no members until QoreAOTHashDeclLoad::complete() has run, and nothing here reads them.
+    */
     bool resolveTypes(std::string& error);
 
     //! Refuses a class injected in place of a class that reaches it through the classes that it references (the
@@ -5116,6 +5236,31 @@ public:
         and after deserializeFunctionsAndMethods() so defaults can call functions and class
         static methods. */
     bool resolveMembers(std::string& error);
+
+    //! converts the constant list and hash defaults of this session's hashdecl members and static class variables
+    /** Batch mode: must wait until every session has finished resolveMembers(), as the value can be converted to a
+        hashdecl of any session.  A value whose conversion would evaluate the initializer of a member of a hashdecl is
+        not converted: the initializer is evaluated for each new hash of the hashdecl, and once for a static variable,
+        by its init function (or by the first access, if that comes first).
+
+        The hashdecls of the binaries have their parents and members (see QoreAOTHashDeclLoad).  A value that needs a
+        hashdecl of the source that is compiled, also as a parent, waits for
+        convertPendingConstantInitialValuesPhase(): the types and the default values of its members are resolved when
+        the source is committed.
+    */
+    bool convertConstantInitialValuesPhase(std::string& error);
+    //! converts the values that convertConstantInitialValuesPhase() left for the members of their hashdecls
+    /** Batch mode: must wait until every session has finished finalizePostIndex()
+    */
+    bool convertPendingConstantInitialValuesPhase(std::string& error);
+    //! converts the initial values of static class variables; see convertConstantInitialValuesPhase()
+    bool convertStaticInitialValues(std::string& error);
+    //! converts a default value; see convertConstantInitialValuesPhase()
+    /** A value that cannot be converted stays as it is: a new hash of the hashdecl raises the error
+
+        @return false, with \a error set, if memory was missing
+    */
+    bool convertHashDeclDefault(const PendingHashDeclDefault& def, std::string& error);
 
     //! Phase-split 2a compatibility entry point — resolve base classes, types,
     //! constants, static members, functions/methods, and this session's OWN
@@ -5256,6 +5401,26 @@ public:
     //! the single cross-session index rebuild.
     bool finalizePostIndex(std::string& error);
 
+    //! returns true if the parse sink of the Program holds no exception
+    bool isParseSinkClean() const;
+
+    //! returns true if the parse sink of the Program held no exception when the binary was opened
+    bool wasParseSinkClean() const {
+        return load_sink_clean;
+    }
+
+    //! Checks at the end of the last phase of a load that no step of it left an exception in the Program's parse sink
+    /** A step can raise an error there and go on, for example when it makes a parameterized form of a declaration: the
+        load fails with that error, which would otherwise stay in the Program
+
+        @param sink_clean true if the parse sink held no exception when the load began; if false, nothing is checked,
+        as an exception in the sink can be an earlier one
+        @param error set to the reason if the load fails
+
+        @return true if the load can go on, false if it fails
+    */
+    bool checkLoadParseSink(bool sink_clean, std::string& error);
+
     //! reads the default arguments that read a top-level local, once the top-level locals of the Program exist
     /** The top-level locals of an AOT executable are set when its top-level code is registered
         (TopLevelStatementBlock::setLVarsFromAOTContext()), after the default arguments were first read (qore#5868)
@@ -5347,6 +5512,39 @@ public:
         }
         return false;
     }
+};
+
+//! Adds the members and default values of the hashdecls of a load in two steps
+/** The types of base classes, typedefs, enums and members can name a parameterized form of a hashdecl whose members are
+    added later, also by another binary of the batch.  Such a form is made without a parent and without members while the
+    object exists, and complete() gives it both, once the hashdecls of all binaries have theirs; the default values of
+    the members are read then (see QoreAOTBinaryDeserializer::convertConstantInitialValuesPhase() for their types).
+
+    If the load ends before all forms are complete and within the limits of types (with an error, a cancellation or a C++
+    exception), the destructor lets every form of the hashdecls of the load accept no value: the Program can go on after
+    a batch that failed.  It runs while the Program lives, with the parse lock of the Program held.
+*/
+class QoreAOTHashDeclLoad {
+public:
+    //! The object keeps a reference to \a sessions: all binaries of the load, before the types of any are resolved
+    DLLLOCAL QoreAOTHashDeclLoad(const std::vector<QoreAOTBinaryDeserializer*>& sessions);
+
+    DLLLOCAL ~QoreAOTHashDeclLoad();
+
+    DLLLOCAL QoreAOTHashDeclLoad(const QoreAOTHashDeclLoad&) = delete;
+    DLLLOCAL QoreAOTHashDeclLoad& operator=(const QoreAOTHashDeclLoad&) = delete;
+
+    //! Completes the forms and reads the default values, when the types of all binaries have been resolved
+    /** @return false in case of an error, which is stored in \a error
+    */
+    DLLLOCAL bool complete(std::string& error);
+
+private:
+    const std::vector<QoreAOTBinaryDeserializer*>& sessions;
+    //! the forms to complete, with a reference each
+    std::vector<const typed_hash_decl_private*> forms;
+    //! set when all forms are complete and within the limits of types
+    bool forms_done = false;
 };
 
 //! Phase 4 slice 10: multi-blob AOT metadata deserializer.
@@ -5585,6 +5783,12 @@ private:
     */
     template <typename F>
     bool resolveTypesAndCheckInjections(F& runSessionPhase, std::string& error) {
+        std::vector<QoreAOTBinaryDeserializer*> all;
+        all.reserve(sessions.size());
+        for (auto& sess : sessions) {
+            all.push_back(sess.get());
+        }
+        QoreAOTHashDeclLoad hashdecl_load(all);
         bool ok = runSessionPhase("AOT type resolution",
             [&error](QoreAOTBinaryDeserializer& sess) {
                 return sess.resolveTypes(error);
@@ -5593,7 +5797,7 @@ private:
         if (!checkClassInjectionCycles(ok ? error : injection_error)) {
             ok = false;
         }
-        return ok;
+        return ok && hashdecl_load.complete(error);
     }
 
     bool addBlobIntern(QoreAOTBinaryReader&& reader, std::string& error, uint64_t t0) {
@@ -5706,6 +5910,10 @@ public:
         // Class::staticMethod(), and signature defaults that reference
         // globals declared in sibling script fragments.
         AOT_PHASE_TIME(1, {
+            if (!runSessionPhase("AOT parent hashdecl resolution",
+                    [&error](QoreAOTBinaryDeserializer& sess) {
+                        return sess.resolveHashdeclParents(error);
+                    })) return false;
             if (!runSessionPhase("AOT constant shell registration",
                     [&error](QoreAOTBinaryDeserializer& sess) {
                         return sess.registerConstantShellsPhase(error);
@@ -5751,6 +5959,10 @@ public:
             if (!runSessionPhase("AOT member resolution",
                     [&error](QoreAOTBinaryDeserializer& sess) {
                         return sess.resolveMembers(error);
+                    })) return false;
+            if (!runSessionPhase("AOT constant initial value conversion",
+                    [&error](QoreAOTBinaryDeserializer& sess) {
+                        return sess.convertConstantInitialValuesPhase(error);
                     })) return false;
         });
         // 2a-sml: re-propagate super-class map lists now that
@@ -5860,9 +6072,16 @@ public:
                     [&error](QoreAOTBinaryDeserializer& sess) {
                         return sess.finalizePostIndex(error);
                     })) return false;
+            if (!runSessionPhase("AOT pending constant initial value conversion",
+                    [&error](QoreAOTBinaryDeserializer& sess) {
+                        return sess.convertPendingConstantInitialValuesPhase(error);
+                    })) return false;
         });
 #undef AOT_PHASE_TIME
-        return true;
+        // once for all binaries: the work for one of them can raise the error of a declaration of another one, and the
+        // first one was opened before anything of the others was resolved
+        return sessions.empty()
+            || sessions.front()->checkLoadParseSink(sessions.front()->wasParseSinkClean(), error);
     }
 
     //! Resolve sibling blobs far enough that a following source parseCommit()
@@ -5907,6 +6126,12 @@ public:
             rebuildRootIndexesOnce();
         }
 
+        if (!runSessionPhase("AOT parent hashdecl resolution",
+                [&error](QoreAOTBinaryDeserializer& sess) {
+                    return sess.resolveHashdeclParents(error);
+                })) {
+            return false;
+        }
         if (!runSessionPhase("AOT constant shell registration",
                 [&error](QoreAOTBinaryDeserializer& sess) {
                     return sess.registerConstantShellsPhase(error);
@@ -5969,6 +6194,12 @@ public:
         if (!runSessionPhase("AOT member resolution",
                 [&error](QoreAOTBinaryDeserializer& sess) {
                     return sess.resolveMembers(error);
+                })) {
+            return false;
+        }
+        if (!runSessionPhase("AOT constant initial value conversion",
+                [&error](QoreAOTBinaryDeserializer& sess) {
+                    return sess.convertConstantInitialValuesPhase(error);
                 })) {
             return false;
         }
@@ -6043,6 +6274,9 @@ public:
             return false;
         }
 
+        // the state after the commit of the source, whose own errors are not those of the binaries
+        const bool sink_clean = sessions.empty() || sessions.front()->isParseSinkClean();
+
         auto runSessionPhase = [this, &error](const char* context, auto&& fn) -> bool {
             size_t i = 0;
             for (auto& sess : sessions) {
@@ -6110,10 +6344,17 @@ public:
         if (!sessions.empty()) {
             rebuildRootIndexesOnce();
         }
-        return runSessionPhase("AOT post-index finalization",
-            [&error](QoreAOTBinaryDeserializer& sess) {
-                return sess.finalizePostIndex(error);
-            });
+        if (!runSessionPhase("AOT post-index finalization",
+                [&error](QoreAOTBinaryDeserializer& sess) {
+                    return sess.finalizePostIndex(error);
+                })
+                || !runSessionPhase("AOT pending constant initial value conversion",
+                    [&error](QoreAOTBinaryDeserializer& sess) {
+                        return sess.convertPendingConstantInitialValuesPhase(error);
+                    })) {
+            return false;
+        }
+        return sessions.empty() || sessions.front()->checkLoadParseSink(sink_clean, error);
     }
 
     //! Number of blobs currently in-session.
@@ -6121,9 +6362,20 @@ public:
 
     //! Rebuild root namespace indexes after shell preload so source parsing can
     //! resolve sibling `.qo` declarations before the later resolution pass.
+    /** Also sets the parents of the preloaded hashdecls that are preloaded themselves.  The parse makes no concrete
+        form of a hashdecl, so that it always has the parent that resolveForSourceParse() sets, also one that the
+        source declares.
+    */
     void rebuildShellIndexes() {
         if (!sessions.empty()) {
             rebuildRootIndexesOnce();
+            // what is not done here is done, or reported, by resolveForSourceParse()
+            std::string ignored;
+            for (auto& sess : sessions) {
+                if (!sess->resolveHashdeclParents(ignored, true)) {
+                    break;
+                }
+            }
         }
     }
 

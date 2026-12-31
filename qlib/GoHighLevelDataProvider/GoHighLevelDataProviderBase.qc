@@ -60,6 +60,12 @@ public class GoHighLevelDataProviderBase inherits DataProvider::AbstractDataProv
         #! The REST client object for API calls
         GoHighLevelRestClient::GoHighLevelRestClientIo rest;
 
+        #! Lock protecting @ref rest
+        transient Mutex rest_lock();
+
+        #! Cycle-scoped snapshot of @ref rest during a poll (owned by the polling thread)
+        *GoHighLevelRestClient::GoHighLevelRestClientIo active_poll_rest;
+
         #! The connection object, if applicable
         *GoHighLevelRestClient::GoHighLevelRestConnection conn;
     }
@@ -92,6 +98,7 @@ public class GoHighLevelDataProviderBase inherits DataProvider::AbstractDataProv
 
     #! Returns the REST client
     GoHighLevelRestClient::GoHighLevelRestClientIo getRestClient() {
+        AutoLock al(rest_lock);
         return rest;
     }
 
@@ -106,6 +113,7 @@ public class GoHighLevelDataProviderBase inherits DataProvider::AbstractDataProv
 
     #! Returns the connection, if any
     *GoHighLevelRestClient::GoHighLevelRestConnection getConnection() {
+        AutoLock al(rest_lock);
         return conn;
     }
 
@@ -119,9 +127,18 @@ public class GoHighLevelDataProviderBase inherits DataProvider::AbstractDataProv
         @ref Logger::LoggerWrapper::setLogger() "LoggerWrapper::setLogger()")
     */
     setLogger(*LoggerInterface logger) {
-        # the owner check, then the REST client (read once here), which gets the logger only if the caller may give it
-        # to it, and the logger of the provider, which its child providers get: all or nothing (qore#9623)
-        Logger::LoggerWrapper::setLoggerAndGiveTo(logger, (rest,));
+        bool locked = False;
+        on_exit if (locked) {
+            rest_lock.unlock();
+        }
+        rest_lock.lock();
+        locked = True;
+        *GoHighLevelRestClient::GoHighLevelRestClientIo cur_rest = rest;
+        *GoHighLevelRestClient::GoHighLevelRestClientIo cur_poll_rest = active_poll_rest;
+        rest_lock.unlock();
+        locked = False;
+        Logger::LoggerWrapper::setLoggerAndGiveTo(logger,
+            cur_poll_rest && cur_poll_rest != cur_rest ? (cur_rest, cur_poll_rest) : (cur_rest,));
     }
 
     #! Makes a GET request to the GoHighLevel API
@@ -346,7 +363,7 @@ public class GoHighLevelDataProviderBase inherits DataProvider::AbstractDataProv
                 if (!exists send_body) {
                     throw "GOHIGHLEVEL-ERROR", sprintf("unsupported HTTP method: %s", method);
                 }
-                hash<auto> response = rest.restDoRequest(method, path, send_body ? body : NOTHING);
+                hash<auto> response = getActiveRestClient().restDoRequest(method, path, send_body ? body : NOTHING);
 
                 checkResponse(response);
                 return response.body ?? {};
@@ -583,6 +600,49 @@ public class GoHighLevelDataProviderBase inherits DataProvider::AbstractDataProv
     #! Returns a date as the number of milliseconds since 1970-01-01Z, as the GoHighLevel API takes it in filters
     static int getEpochMilliseconds(date dt) {
         return get_epoch_seconds(dt) * 1000 + get_milliseconds(dt);
+    }
+
+    #! Returns the cycle-scoped REST client snapshot when polling, or snapshots @ref rest under @ref rest_lock
+    private GoHighLevelRestClient::GoHighLevelRestClientIo getActiveRestClient() {
+        return active_poll_rest ?? getRestClient();
+    }
+
+    #! Runs a polling cycle with a single snapshot of @ref rest and releases it on exit
+    private auto runWithRestSnapshot(code call) {
+        active_poll_rest = getRestClient();
+        on_exit remove active_poll_rest;
+        return call();
+    }
+
+    #! Replaces @ref rest in place under @ref rest_lock
+    private updateConnectionObjectsImpl(object conn, object connobj) {
+        if (!(connobj instanceof GoHighLevelRestClient::GoHighLevelRestClientIo)) {
+            throw "UPDATE-CONNECTION-ERROR", sprintf("Data provider %y requires a "
+                "\"GoHighLevelRestClient::GoHighLevelRestClientIo\" object; got %y instead",
+                self.className(), connobj.className());
+        }
+        GoHighLevelRestClient::GoHighLevelRestClientIo r =
+            cast<GoHighLevelRestClient::GoHighLevelRestClientIo>(connobj);
+        {
+            AutoLock al(rest_lock);
+            rest = r;
+            if (conn instanceof GoHighLevelRestClient::GoHighLevelRestConnection) {
+                self.conn = cast<GoHighLevelRestClient::GoHighLevelRestConnection>(conn);
+            } else {
+                remove self.conn;
+            }
+        }
+        # once it is stored, where setLogger() reaches it; it gets the provider's logger if the calling code may give it
+        syncLazyClientLogger(r, NOTHING, True);
+    }
+
+    #! Updates a renewed token in place on the running REST client
+    private bool updateConnectionTokenImpl(hash<DataProvider::ConnectionTokenInfo> info) {
+        *GoHighLevelRestClient::GoHighLevelRestClientIo r = getRestClient();
+        if (!r) {
+            return False;
+        }
+        return r.updateToken(info.token_type, info.token, info.refresh_token, info.token_expiry);
     }
 }
 

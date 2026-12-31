@@ -27,9 +27,9 @@
 # assume local scope for variables, do not use "$" signs
 %modern
 
-%requires(reexport) DataProvider >= 3.70
+%requires(reexport) DataProvider >= 3.77
 %requires(reexport) BaseLinkerRestClient
-%requires RestClientIo >= 1.42
+%requires RestClientIo >= 1.44
 %requires json
 %requires Util
 %requires Logger >= 1.12
@@ -38,7 +38,7 @@
 module BaseLinkerDataProvider {
     # the module registers process-wide functionality (data provider factories, types, apps or callbacks)
     domains = "PROCESS_CONTROL";
-    version = "1.5";
+    version = "1.7";
     desc = "BaseLinker e-commerce multichannel integration data provider";
     author = "Qore Technologies <info@qoretechnologies.com>";
     url = "https://qore.org";
@@ -1262,6 +1262,21 @@ module BaseLinkerDataProvider {
     with traffic.
 
     @section baselinker_dataprovider_relnotes Release Notes
+
+    @subsection baselinker_dataprovider_v1_7 BaseLinkerDataProvider v1.7
+    - a new trigger without a start date starts at the time of the service, if its answers give it; before, it
+      started at the local time, and with a local clock that is ahead, what happened in the first time after the start
+      was not reported
+    - the time of the service is only known to the second, so the start can be some seconds too early, but never too
+      late; an event from just before the start can be reported
+
+    @subsection baselinker_dataprovider_v1_6 BaseLinkerDataProvider v1.6
+    - the stored position of an event source has a mark of its account: with another account, or if the service
+      refuses the position, the event source starts anew and calls the handler given to
+      @ref DataProvider::AbstractWatchDataProviderBase::setWatchRestartedHandler() "setWatchRestartedHandler()"
+    - @ref DataProvider::AbstractDataProvider::updateConnectionObjects() "updateConnectionObjects()" of an event
+      source raises \c UPDATE-CONNECTION-UNSUPPORTED with the reason \c "position"; a renewed token is taken over
+      with @ref DataProvider::AbstractDataProvider::updateConnectionToken() "updateConnectionToken()"
 
     @subsection baselinker_dataprovider_v1_4 BaseLinkerDataProvider v1.4
     - the event actions declare the options of their events, and the values that are set on an action reach its event

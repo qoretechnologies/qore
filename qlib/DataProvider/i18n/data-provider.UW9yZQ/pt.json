@@ -6,6 +6,42 @@
         "app.UW9yZQ.action.aGlzdG9ncmFt.display_name": {
           "source": "Count value ranges",
           "message": "Contar intervalos de valores"
+        },
+        "app.UW9yZQ.expression.c29ydF9ieQ.display_name": {
+          "source": "sort_by",
+          "message": "Ordenar por chaves"
+        },
+        "app.UW9yZQ.expression.c29ydF9ieQ.short_desc": {
+          "source": "Stably sorts records by one or more literal keys",
+          "message": "Ordena de forma estável registros por uma ou mais chaves literais"
+        },
+        "app.UW9yZQ.expression.c29ydF9ieQ.desc": {
+          "source": "Stably sorts a list of hash records by one or more literal keys (at most 32), each given as a field path string (ascending) or a hash with 'field' and optional 'direction' ('asc' or 'desc'). Missing and NULL values sort last in either direction. Values under each key must be all numeric, all dates, or all strings; mixed int, float, and number values are compared by exact numeric value, and NaN values sort equal to each other after all other numbers (before NULL in ascending order, first in descending order).",
+          "message": "Ordena de forma estável uma lista de registros hash por uma ou mais chaves literais (no máximo 32), cada uma informada como uma string de caminho de campo (crescente) ou um hash com 'field' e 'direction' opcional ('asc' ou 'desc'). Valores ausentes e NULL ficam por último em ambas as direções. Os valores de cada chave devem ser todos numéricos, todas datas ou todas strings; valores mistos int, float e number são comparados pelo valor numérico exato, e valores NaN são ordenados como iguais entre si após todos os outros números (antes de NULL em ordem crescente, primeiro em ordem decrescente)."
+        },
+        "app.UW9yZQ.expression.c29ydF9ieQ.arg.0.display_name": {
+          "source": "Records",
+          "message": "Registros"
+        },
+        "app.UW9yZQ.expression.c29ydF9ieQ.arg.0.short_desc": {
+          "source": "List of records to sort",
+          "message": "Lista de registros para ordenar"
+        },
+        "app.UW9yZQ.expression.c29ydF9ieQ.arg.0.desc": {
+          "source": "A list of hash records to sort stably",
+          "message": "Uma lista de registros hash para ordenar de forma estável"
+        },
+        "app.UW9yZQ.expression.c29ydF9ieQ.arg.1.display_name": {
+          "source": "Keys",
+          "message": "Chaves"
+        },
+        "app.UW9yZQ.expression.c29ydF9ieQ.arg.1.short_desc": {
+          "source": "Sort key specifications",
+          "message": "Especificações das chaves de ordenação"
+        },
+        "app.UW9yZQ.expression.c29ydF9ieQ.arg.1.desc": {
+          "source": "A non-empty list of up to 32 literal sort keys, each a field path string (ascending) or a hash with 'field' and optional 'direction' ('asc' or 'desc')",
+          "message": "Uma lista não vazia de até 32 chaves literais de ordenação, cada uma como string de caminho de campo (crescente) ou hash com 'field' e opcionalmente 'direction' ('asc' ou 'desc')"
         }
       }
     }

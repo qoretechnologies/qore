@@ -10,20 +10,20 @@
 # (qore_ci_stop_stack_capture).  Off CI there is no helper, and run_tests.sh runs the debugger as itself.
 #
 # Trust boundary: the helper runs as root and reads requests from a FIFO that only root and the runner's group can
-# write (mode 0620 in a directory of root's own, mode 0711).  A request is one line, "<pid> <seconds> <mark> <tool>
+# write (mode 0620 in a directory of root's own, mode 0711).  A request is one line, "<pid> <seconds> <root> <tool>
 # <reply>", and nothing in it is ever run or used as a path by root:
-# - <seconds> is the capture's time limit (1 to 300), <mark> has the runner's form (<runner pid>.<test number>), and
+# - <seconds> is the capture's time limit (1 to 300), <root> identifies the test's process root (<test pid> or
+#   <test pid>.<helper pid>, where the per-test subreaper helper from run_tests.sh adopts escaped descendants), and
 #   <tool> names one of the fixed commands below (gdb or eu-stack, with fixed options and gdb's auto-loading off),
 #   which root runs under "timeout -s KILL <seconds>";
 # - <reply> is the absolute path of the FIFO where the runner reads the answer; it is opened by a process of the
 #   runner's user (gosu), never by root, so the request can only reach files that the runner's user could write
 #   itself, and no file in the runner's directories is owned by root;
 # - <pid> must be a process of the runner's user (its effective user ID, the owner of /proc/<pid>) without
-#   capabilities that carries QORE_TEST_PROCESS_MARK=<mark> in its environment, or that is in the process group of such
-#   a process (a test leads its group).  The mark keeps a capture from reaching a process outside the tests by accident
-#   (a stale or mistaken request); it is no barrier against a hostile process of the runner's user, which can give
-#   itself any mark, but such a process can only have processes of the runner's user without capabilities captured,
-#   which it could debug itself.
+#   capabilities that descends from the test's root or per-test subreaper helper (or is in the test's process group),
+#   verified via /proc/<pid>/stat only (never reading /proc/*/environ).  The ancestry/group check keeps a capture from
+#   reaching a process outside the test by accident (a stale or mistaken request); it is no barrier against a hostile
+#   process of the runner's user, which can only have processes of the runner's user without capabilities captured.
 # What is guaranteed about the process whose stacks are sent: the tool's output is kept in a file that only root can
 # read until these checks have passed, and nothing of it is sent otherwise.
 # - Its identity (/proc/<pid>/stat's start time, start of its stack and of its arguments and environment, which every
@@ -219,13 +219,41 @@ qore_ci_stack_capture_gdb_status() {
         END { exit !(!bad && (uids && gids && caps == 3 || !stacks)) }' "$1"
 }
 
-# Returns 0 if the given process (/proc/<pid>) carries QORE_TEST_PROCESS_MARK=<mark> (the second argument); the read
-# of its environment is limited, as it waits for a process that holds its memory map's lock (a fault stuck in D state)
-qore_ci_stack_capture_has_mark() {
-    timeout -s KILL 5 cat "/proc/$1/environ" 2>/dev/null | tr '\0' '\n' | grep -qxF "QORE_TEST_PROCESS_MARK=$2"
+# Returns 0 if the given process ($1) belongs to the test identified by <test_pid> ($3) or <helper_pid> ($4) (with
+# runner UID $2): either $1 is in test_pid's process group, or $1 descends from test_pid or helper_pid (verified via
+# /proc/<pid>/stat only; never reads /proc/*/environ).
+qore_ci_stack_capture_belongs() {
+    timeout -s KILL 5 awk -v target="$1" -v root_test="$3" -v root_helper="$4" 'BEGIN {
+        rt = root_test + 0
+        rh = (root_helper != "" ? root_helper + 0 : 0)
+        p = target + 0
+        for (n = 0; n < 100000 && p > 1; ++n) {
+            f = "/proc/" p "/stat"
+            if ((getline line < f) <= 0) {
+                break
+            }
+            close(f)
+            last = 0
+            while ((j = index(substr(line, last + 1), ")")) > 0) {
+                last += j
+            }
+            split(substr(line, last + 2), field, " ")
+            ppid = field[2] + 0
+            pgid = field[3] + 0
+            if ((rt > 1 && p == rt) || (rh > 1 && p == rh)) {
+                exit 0
+            }
+            if ((n == 0 && rt > 1 && pgid == rt) || (rt > 1 && ppid == rt) || (rh > 1 && ppid == rh)) {
+                exit 0
+            }
+            p = ppid
+        }
+        exit 1
+    }' 2>/dev/null
 }
 
-# Prints why the given process may not be captured for the given user ID and mark, or nothing if it may (see above)
+# Prints why the given process may not be captured for the given user ID and root (<test_pid>[.<helper_pid>]), or
+# nothing if it may (see above).  Never reads /proc/*/environ.
 qore_ci_stack_capture_check() {
     if qore_ci_stack_capture_ended "$1"; then
         echo "process $1 has ended"
@@ -235,14 +263,13 @@ qore_ci_stack_capture_check() {
         echo "process $1 is not a process of the runner's user"
         return
     fi
-    # a process of another user's environment can be read only with ptrace's access (CAP_SYS_PTRACE), which a
-    # debugger needs as well: without it, run_tests.sh reports the restriction once, as for a refused attach; a
-    # process that ended meanwhile is no restriction
-    _qore_ci_sc_err=$(timeout -s KILL 5 head -c 1 "/proc/$1/environ" 2>&1 > /dev/null)
+    # Reading /proc/<pid>/exe requires the same PTRACE_MODE_READ_FSCREDS access check as a debugger (CAP_SYS_PTRACE
+    # across users) without ever reading /proc/<pid>/environ.
+    _qore_ci_sc_err=$(timeout -s KILL 5 readlink "/proc/$1/exe" 2>&1 > /dev/null)
     case $? in
         0) ;;
         124|137)
-            echo "the environment of process $1 could not be read within 5s"
+            echo "the executable of process $1 could not be read within 5s"
             return
             ;;
         *)
@@ -252,26 +279,30 @@ qore_ci_stack_capture_check() {
             fi
             case "${_qore_ci_sc_err}" in
                 *"Permission denied"*|*"Operation not permitted"*)
-                    echo "ptrace restricted: the helper may not read the environment of process $1 (it has no" \
-                        "CAP_SYS_PTRACE)"
+                    echo "ptrace restricted: the helper may not inspect process $1 (it has no CAP_SYS_PTRACE)"
+                    return
                     ;;
-                *) echo "the environment of process $1 cannot be read: ${_qore_ci_sc_err}" ;;
             esac
-            return
             ;;
     esac
-    if qore_ci_stack_capture_has_mark "$1" "$3"; then
+    _qore_ci_sc_root_test=${3%%.*}
+    _qore_ci_sc_root_helper=""
+    case "$3" in
+        *.*) _qore_ci_sc_root_helper=${3#*.} ;;
+    esac
+    # At least one named root must belong to the runner's user.
+    _qore_ci_sc_root_ok=0
+    if [ "$(stat -c %u "/proc/${_qore_ci_sc_root_test}" 2>/dev/null)" = "$2" ]; then
+        _qore_ci_sc_root_ok=1
+    fi
+    if [ -n "${_qore_ci_sc_root_helper}" ] && [ "$(stat -c %u "/proc/${_qore_ci_sc_root_helper}" 2>/dev/null)" = "$2" ]; then
+        _qore_ci_sc_root_ok=1
+    fi
+    if [ "${_qore_ci_sc_root_ok}" -eq 1 ] && qore_ci_stack_capture_belongs "$1" "$2" \
+            "${_qore_ci_sc_root_test}" "${_qore_ci_sc_root_helper}"; then
         return
     fi
-    # the process group: the 3rd field after the command name
-    set -- "$@" $(qore_ci_stack_capture_stat "$1")
-    _qore_ci_sc_group=$6
-    if qore_ci_stack_capture_number "${_qore_ci_sc_group}" 9 && [ "${_qore_ci_sc_group}" != "$1" ] \
-            && [ "$(stat -c %u "/proc/${_qore_ci_sc_group}" 2>/dev/null)" = "$2" ] \
-            && qore_ci_stack_capture_has_mark "${_qore_ci_sc_group}" "$3"; then
-        return
-    fi
-    echo "process $1 is not a process of the test with mark $3"
+    echo "process $1 is not a process of test $3"
 }
 
 # Writes the answer (the file given) to the reply FIFO as the given user (name and ID), for at most 15 seconds: the
@@ -282,6 +313,19 @@ qore_ci_stack_capture_reply() {
     else
         timeout -s KILL 15 gosu "$1" sh -c 'exec cat > "$1"' sh "$3" < "$4"
     fi
+}
+
+# Returns 0 if the given argument is a valid test root: <pid> or <test_pid>.<helper_pid>
+qore_ci_stack_capture_root_valid() {
+    case "$1" in
+        *.*.*) return 1 ;;
+        *.*)
+            qore_ci_stack_capture_number "${1%%.*}" 9 && qore_ci_stack_capture_number "${1#*.}" 9
+            ;;
+        *)
+            qore_ci_stack_capture_number "$1" 9
+            ;;
+    esac
 }
 
 # Answers one request (the user, the user's ID, the work directory and the request's line; see above)
@@ -317,8 +361,8 @@ qore_ci_stack_capture_request() {
         _qore_ci_sc_why="the process ID is not a number"
     elif ! qore_ci_stack_capture_number "$2" 3 || [ "$2" -gt ${QORE_CI_STACK_CAPTURE_MAX_SECS} ]; then
         _qore_ci_sc_why="the time limit is not 1 to ${QORE_CI_STACK_CAPTURE_MAX_SECS} seconds"
-    elif ! expr "x$3" : 'x[1-9][0-9]\{0,8\}\.[0-9]\{1,9\}$' > /dev/null; then
-        _qore_ci_sc_why="the mark is not a test's"
+    elif ! qore_ci_stack_capture_root_valid "$3"; then
+        _qore_ci_sc_why="the test root is not a process ID"
     else
         case "$4" in
             gdb|eu-stack)

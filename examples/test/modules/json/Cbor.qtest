@@ -388,9 +388,9 @@ binary sub test(auto data) {
     }
 
     testSandboxDepthLimitParse() {
-        # Build CBOR with 257 levels outside sandbox
+        # Build CBOR with 257 levels outside sandbox (opt in to deeper nesting)
         hash<auto> data257 = makeNestedHash(256);
-        binary cbor = make_cbor(data257);
+        binary cbor = make_cbor(data257, {"max_depth": 300});
 
         string code = "
 %new-style
@@ -415,7 +415,7 @@ auto sub test(binary data) {
     # the depth limit refuses a container, so both need the same abort handling.
     testSandboxDepthLimitParseList() {
         auto data257 = makeNestedList(256);
-        binary cbor = make_cbor(data257);
+        binary cbor = make_cbor(data257, {"max_depth": 300});
 
         Program p(PO_NEW_STYLE | PO_REQUIRE_TYPES | PO_STRICT_ARGS);
         p.setSandboxManager(new SandboxManager());
@@ -448,13 +448,13 @@ auto sub test(binary data) {
         p.parse(SandboxParseCode, "sandbox-test");
 
         assertThrows("CBOR-LIMIT-ERROR", "depth", \p.callFunction(),
-            ("test", make_cbor(makeNestedHash(256))));
+            ("test", make_cbor(makeNestedHash(256), {"max_depth": 300})));
         # the same program must still parse ordinary data correctly afterwards
         assertEq({"a": 1, "b": ("x", "y")},
             p.callFunction("test", make_cbor({"a": 1, "b": ("x", "y")})));
         # ... and must still enforce the limit on a second oversized document
         assertThrows("CBOR-LIMIT-ERROR", "depth", \p.callFunction(),
-            ("test", make_cbor(makeNestedList(256))));
+            ("test", make_cbor(makeNestedList(256), {"max_depth": 300})));
 
         # Also exercise the visitor's own sandbox depth abort and recovery (max_depth: 0)
         Program p2(PO_NEW_STYLE | PO_REQUIRE_TYPES | PO_STRICT_ARGS);
@@ -470,11 +470,11 @@ auto sub test(binary data) {
 }
 ", "sandbox-visitor-recovery-test");
         assertThrows("CBOR-PARSE-ERROR", "depth", \p2.callFunction(),
-            ("test", make_cbor(makeNestedHash(256))));
+            ("test", make_cbor(makeNestedHash(256), {"max_depth": 300})));
         assertEq({"a": 1, "b": ("x", "y")},
             p2.callFunction("test", make_cbor({"a": 1, "b": ("x", "y")})));
         assertThrows("CBOR-PARSE-ERROR", "depth", \p2.callFunction(),
-            ("test", make_cbor(makeNestedList(256))));
+            ("test", make_cbor(makeNestedList(256), {"max_depth": 300})));
     }
 
     testSandboxInterruptMake() {

@@ -91,6 +91,10 @@
         @ref connectionprovider_3_8 "ConnectionProvider 3.8", @ref connectionprovider_3_7 "ConnectionProvider 3.7", @ref connectionprovider_3_6 "ConnectionProvider 3.6",
         @ref connectionprovider_3_5 "ConnectionProvider 3.5", @ref connectionprovider_3_4 "ConnectionProvider 3.4", @ref connectionprovider_3_3 "ConnectionProvider 3.3", @ref connectionprovider_3_2 "ConnectionProvider 3.2" and @ref connectionprovider_3_1 "ConnectionProvider 3.1" for all changes
     - @ref dataproviderintro "DataProvider" module
+      - event-source providers now refuse @ref DataProvider::AbstractDataProvider::updateConnectionObjects()
+        "updateConnectionObjects()" by default, support in-place token renewal via
+        @ref DataProvider::AbstractDataProvider::updateConnectionToken() "updateConnectionToken()", and support
+        account-marked watch checkpoints (see @ref dataprovider_v3_74 "DataProvider v3.74")
       - a pipeline's threads belong to the code that created the pipeline, and each record is processed under the
         sandbox of the code that submitted it (see @ref dataprovider_pipeline_threads "Data Provider Pipeline Threads";
         <a href="https://github.com/qoretechnologies/qore/issues/7002">issue 7002</a>)
@@ -556,6 +560,9 @@
       - see @ref pop3client_v2_4 "Pop3Client 2.4", @ref pop3client_v2_2 "Pop3Client 2.2" and
         @ref pop3client_v2_1 "Pop3Client 2.1" for all changes
     - @ref restclientintro "RestClient" module
+      - added @ref RestClient::RestClient::updateToken() "RestClient::updateToken()" and updated
+        @ref RestClient::RestClient::setToken() "RestClient::setToken()" for \c token_api_key_header and custom
+        \c Authorization headers (see @ref restclientv2_57 "RestClient v2.57")
       - request headers replace default headers regardless of letter case (see @ref restclientv2_44 "RestClient v2.44")
       - a request header set to \c NOTHING now suppresses the default header regardless of letter case
         (@ref restclientv2_40 "RestClient v2.40"; <a href="https://github.com/qoretechnologies/qore/issues/10209">issue
@@ -962,7 +969,7 @@
     - @ref sqlutilintro "SqlUtil" module
       - a column's data field supplies the literal default value without SQL quotes or casts (see
         @ref sqlutilv3_36 "SqlUtil v3.36", <a href="https://github.com/qoretechnologies/qore/issues/10274">issue 10274</a>)
-      - a mapper can omit a nullable column of a database-specific type such as `uuid` from a batch (see
+      - a mapper can omit a nullable column of a database-specific type such as \c uuid from a batch (see
         @ref sqlutilv3_38 "SqlUtil v3.38", <a href="https://github.com/qoretechnologies/qore/issues/10216">issue 10216</a>)
       - fixed the data types of columns in a sandboxed Program that cannot use reflection (see
         @ref sqlutilv3_33 "SqlUtil v3.33"; <a href="https://github.com/qoretechnologies/qore/issues/9939">issue
@@ -1036,7 +1043,7 @@
         between batches (see @ref tablemapperv1_11 "TableMapper v1.11", <a href="https://github.com/qoretechnologies/qore/issues/10261">issue 10261</a>)
       - when the input omits a field, the database computes the column's default expression (see
         @ref tablemapper_missing_fields "missing fields", <a href="https://github.com/qoretechnologies/qore/issues/10278">issue 10278</a>)
-      - a mapping can specify the `mand` option for a column (see @ref tablemapperv1_12 "TableMapper v1.12")
+      - a mapping can specify the \c mand option for a column (see @ref tablemapperv1_12 "TableMapper v1.12")
       - @ref tablemapperv1_10 "Input record discovery" executes a generated select only when required by the driver
         and skips validation of raw SQL input fields when prepared metadata is unavailable
       - code whose sandbox refuses SQL text creates no mapper subclass of its own (see
@@ -1366,6 +1373,8 @@
     - @ref sap4hanarestclientintro "Sap4HanaRestClient" module
       - the connection scheme and HTTPS mapping now use the registered name \c sap4hanarests
         (see @ref sap4hanarestclientv1_4 "Sap4HanaRestClient v1.4")
+      - the \c headers option can have values that are not strings when an API key is used
+        (see @ref sap4hanarestclientv1_5 "Sap4HanaRestClient v1.5")
     - @ref servicenowrestclientintro "ServiceNowRestClient" module
       - the new @ref ServiceNowRestClient::ServiceNowRestClientIo "ServiceNowRestClientIo" (HTTP/1.1, HTTP/2 and
         HTTP/3), which the data providers of the connections use for their API calls, and the connections for their
@@ -1425,7 +1434,11 @@
       - type names in module documentation that are given without their namespace, such as \c LoggerInterface, are
         links to the documentation of the type
       - see @ref qdx_1_2 "Qdx v1.2" for all changes
-    - @ref qorizeintro "Qorize" module (0.1.3)
+    - @ref qorizeintro "Qorize" module (0.1.4)
+      - the source code gives the original values of strings, hash keys, dates, floats, special values, lists with one
+        element and empty hashes; dates have their UTC offset
+      - the generated code changes for texts with a backslash: a program that doubled backslashes itself before the
+        call must no longer do so
       - the table of the objects that a call has written already is keyed by the engine's identity of an object, so
         that an object whose class declares \c uniqueHash() is not written as a reference to another
         (<a href="https://github.com/qoretechnologies/qore/issues/9539">issue 9539</a>)
@@ -1523,6 +1536,7 @@
 
     - @ref avroutilintro "AvroUtil": maps @ref avrointro "avro" schemas to data provider types
     - @ref awseventstreamintro "AwsEventStream": encoding and decoding of the AWS event-stream binary format
+    - @ref chartsintro "Charts" builds Vega-Lite bar, line and scatter charts and plain text tables from records
     - @ref datastreamutilintro "DataStreamUtil": data stream framing and serialization (from module-yaml)
     - @ref edifactutilintro "EdifactUtil": parsing and generation of UN/EDIFACT messages
       - the read provider starts each file or data search at the beginning (see @ref edifactutil_v1_3 "EdifactUtil 1.3")
@@ -1807,11 +1821,13 @@
     - @ref qlsintro "QLS": Language Server Protocol (LSP) server for %Qore
     - @ref qoreapimetadataintro "QoreApiMetadata": structured API metadata extraction for %Qore
     - @ref qorecodecompletionintro "QoreCodeCompletion": code completion engine for %Qore tools
+    - @ref obligationsintro "Obligations" tracks expected deliveries and reports missing or late arrivals
     - @ref qorecodeformatintro "QoreCodeFormat": %Qore source code formatting
     - @ref qorehistoryintro "QoreHistory": history management for %Qore tools
     - @ref qorereplintro "QoreRepl": reusable REPL for %Qore
     - @ref sandboxpublicationintro "SandboxPublication": explains why the publication of a value to every
       %Program was refused, naming the module that declares its class and the remedy
     - @ref terminalformatintro "TerminalFormat": rendering of markdown and rich text on ANSI terminals
+    - @ref workcalendarintro "WorkCalendar" counts working days and resolves local deadlines across time zone changes
 
 */

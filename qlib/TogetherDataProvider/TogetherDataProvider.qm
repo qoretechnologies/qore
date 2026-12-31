@@ -34,7 +34,7 @@
 module TogetherDataProvider {
     # the module registers process-wide functionality (data provider factories, types, apps or callbacks)
     domains = "PROCESS_CONTROL";
-    version = "1.5";
+    version = "1.6";
     desc = "user module providing a data provider API for Together AI services";
     author = "David Nichols <david@qore.org>";
     url = "http://qore.org";
@@ -161,6 +161,9 @@ printf("Image URL: %s\n", result.data[0].url);
     operations are not ordinary request actions.
 
     @section TogetherDataProviderRelnotes Release Notes
+
+    @subsection togetherdataproviderv1_6 TogetherDataProvider v1.6
+    - made \c usage optional on \c TogetherChatCompletionResponseDataType
 
     @subsection togetherdataproviderv1_5 TogetherDataProvider v1.5
     - calling \c setLogger() on a data provider now also forwards the logger to the underlying REST client(s)

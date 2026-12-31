@@ -161,6 +161,27 @@ holds `QoreIRInterpreter.cpp`; that file compiles beside it in a parallel build 
 memory of the build as the other sources outside the single compilation unit do. The library is 1.05 MB (2.8%)
 larger, from the inlined copies of the exported functions.
 
+## Optional system jemalloc on glibc Linux
+
+Configure with `-DQORE_GLIBC_SYSTEM_JEMALLOC=ON` to link the installed shared jemalloc into
+`qore` and `qcc`. The default is OFF. An enabled build needs the shared library at configure time
+and the matching runtime package wherever the programs run. Leave this option OFF to use system malloc
+for Valgrind, ASan and TSan. The musl build has its own allocator settings.
+
+The two programs load jemalloc before libc at startup. Its initial-exec TLS is then part of the initial
+TLS allocation. The dependency does not propagate to libqore, programs built by qcc, or Python and Java
+hosts that open libqore later. Within each CLI process, libraries including libstdc++ and binary modules
+must agree on the allocation functions for objects exchanged between them. Do not mix the option with
+another allocator in `LD_PRELOAD`. A signal handler library such as libjsig may still be preloaded.
+The system package determines jemalloc's defaults, including how long it retains address space.
+
+With an interposed allocator, Qore declines `RTLD_DEEPBIND` to avoid freeing an allocation through
+a different allocator. The protobuf module then refuses conflicting protobuf libraries with
+`PROTOBUF-LIBRARY-CONFLICT`. Keep the option OFF when using modules that require this isolation.
+The module isolation tests exercise both the interpreter and separate host executables. Only the
+interpreter's expected behavior changes. The protobuf conflict test checks for the refusal directly
+and omits the redundant preload of a second allocator.
+
 ## The allocator on musl
 
 On musl, jemalloc is linked into `libqore`, which then defines and exports `malloc()`, `free()` and the other allocation

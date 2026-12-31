@@ -107,6 +107,53 @@ sub main() {
         printf("error: %s\n", do_parse(get_child(get_parent(constants)), "const A = fail(\"A\");"));
     }
 
+    # the commit runs every initializer, and the parse reports the error whichever of the constants fails
+    foreach string constants in ("", "const P1 = 1;", "const P1 = 1; const P2 = 2;",
+        "const P1 = 1; const P2 = 2; const P3 = 3;") {
+        foreach string name in ("A", "B", "C") {
+            string source = "";
+            foreach string constant in ("A", "B", "C") {
+                source += sprintf("const %s = %s(\"%s\"); ", constant, constant == name ? "fail" : "note", constant);
+            }
+            printf("%s fails: %s\n", name, do_parse(get_child(get_parent(constants)), source));
+        }
+    }
+
+    # also in a namespace that the child shares with the parent, in a class, and if a function uses the constant
+    printf("fails in a namespace: %s\n", do_parse(get_child(get_parent("public namespace N { const P1 = 1; "
+        "const P2 = 2; }")), "namespace N { const A = note(\"A\"); const B = fail(\"B\"); }"));
+    printf("fails in a class: %s\n", do_parse(get_child(get_parent("const P1 = 1; const P2 = 2;")),
+        "class K { public { const A = note(\"A\"); const B = fail(\"B\"); } }"));
+    printf("fails, used: %s\n", do_parse(get_child(get_parent("const P1 = 1; const P2 = 2;")),
+        "auto sub get() { return A; } const A = fail(\"A\");"));
+
+    # code parsed in two parts: the commit runs the initializers of both
+    foreach string func in ("note", "fail") {
+        Program c = get_child(get_parent("const P1 = 1; const P2 = 2;"));
+        Log = ();
+        c.parsePending("const A = note(\"A\");", "part 1");
+        c.parsePending(sprintf("const B = %s(\"B\");", func), "part 2");
+        printf("two parts, %s, before the commit: %y\n", func, Log);
+        string rv;
+        try {
+            c.parseCommit();
+            rv = "committed";
+        } catch (hash<ExceptionInfo> ex) {
+            rv = ex.err;
+        }
+        printf("two parts, %s: %s, %y\n", func, rv, Log);
+    }
+
+    # constants that the parent gets after it has created the child
+    {
+        Program p = get_parent("const P1 = 1; const P2 = 2;", PO_ALLOW_REPARSE);
+        Program c = get_child(p);
+        Program c1 = get_child(p);
+        p.parse("const P3 = 3; public const U3 = 3; const P4 = 4;", "later");
+        printf("changed parent: %s\n", check(c, three));
+        printf("changed parent, error: %s\n", do_parse(c1, "const A = fail(\"A\");"));
+    }
+
     # the commit of a later parse leaves its constants to their first read today, as in any other Program
     {
         Program c = get_child(get_parent("const P1 = 1; const P2 = 2;"), PO_ALLOW_REPARSE);

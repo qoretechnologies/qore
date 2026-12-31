@@ -182,8 +182,8 @@ public:
     //! Returns true if the walk that references the declarations of the type is known to find none (issue #6126)
     /** Set when the declarations of the type are referenced (QoreExternalTypeDeclRefs, QoreTypeDeclRefs) and the walk
         of the type finds none, under the type lock (the walk follows the element types of containers, the type
-        arguments of parameterized classes, wildcard bounds and the signatures of typed code, but not the target of a
-        reference type nor more than 64 levels); the declarations that a type names are fixed when the type is made
+        arguments of parameterized classes, wildcard bounds, the targets of reference types and the signatures of typed
+        code, to a fixed depth); the declarations that a type names are fixed when the type is made
         (an orphaned pointer is repointed to a tombstone declaration of the same kind only), so the walk of such a type
         never finds one, and the references of the type are made without the lock and without a walk; a type is marked
         also when its walk stopped at the depth limit, as a later walk stops at the same types and finds none, as
@@ -1962,6 +1962,14 @@ public:
         return isBeyondLimit(ti) && ti->getFirstAcceptSpec().spec.getType() == NT_NEVER;
     }
 
+#ifdef DEBUG
+    //! Returns true if no answer that depends on the members of a hashdecl has been stored in the type
+    DLLLOCAL bool hasNoConversionCache() const {
+        return !store_entries_cache.load(std::memory_order_relaxed)
+            && convert_runs_code_cache.load(std::memory_order_relaxed) == -1;
+    }
+#endif
+
     //! Marks the type before it is published and lets it accept no value, also not no value (NOTHING)
     /** The return types are kept: they tell what kind of type it is, and what it is made of (see getNamingSpec()).
     */
@@ -3040,7 +3048,8 @@ protected:
 
     // returns true if there is no type or if the type can be converted to a scalar value, false if otherwise
     DLLLOCAL virtual bool canConvertToScalarImpl() const {
-        return false;
+        // as for *int and *string, which are the or-nothing types of the values of enums
+        return true;
     }
 
     DLLLOCAL virtual bool hasDefaultValueImpl() const {
@@ -6136,6 +6145,9 @@ public:
         type; the types of a user signature are looked up by name, and a placeholder class is in no namespace.
     */
     DLLLOCAL void addMortalParts(const QoreTypeInfo* ti);
+
+    //! References the mortal declarations across all parts of every type in \a types under one type lock
+    DLLLOCAL void addMortalParts(const QoreTypeInfo* const* types, size_t count);
 
     //! Returns true if the type is built on a mortal declaration, as addMortalParts() finds them, or is a mortal
     //! derived type; takes no lock and no reference

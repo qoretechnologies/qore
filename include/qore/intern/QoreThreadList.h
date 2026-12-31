@@ -772,14 +772,41 @@ public:
         }
     }
 
-    //! called without the lock after the release of the last TID in a child without a main thread (see releaseIntern())
+    //! called without the lock when only service threads are left in a child without a main thread (see
+    //! releaseIntern() and addServiceThreads())
     /** Such a child ends when its last thread that runs Qore code has ended (qore#7613); it is ended once, by the
-        thread whose release left no TID in use, also if a TID is used and released again meanwhile (a foreign thread)
+        thread that left no other TID in use, also if a TID is used and released again meanwhile (a foreign thread).
+        Returns only if another thread ends the process already
     */
     DLLLOCAL void afterLastRelease() {
         if (!fork_child_ending.exchange(true)) {
             qore_fork_child_threads_ended();
         }
+    }
+
+    //! Returns true in a child process that a thread other than the main thread created with fork() (qore#7613)
+    /** Takes no lock: only changed by forkChild(), while the child has one thread
+    */
+    DLLLOCAL bool forkChildWithoutMain() const {
+        return fork_child_without_main;
+    }
+
+    //! Changes the number of service threads in a child without a main thread; lck must not be held (qore#10408)
+    /** A service thread is a thread of the library's asynchronous I/O that only waits for work: an I/O thread, or a
+        callback worker without an item.  It has a TID, but does not keep such a child alive.  The numbers are kept in
+        such a child only.
+
+        @param delta the change
+
+        @return true if no other thread is left: the caller then calls afterLastRelease(), holding no lock
+    */
+    DLLLOCAL bool addServiceThreads(int delta) {
+        assert(fork_child_without_main);
+        AutoLocker al(lck);
+        assert(delta >= 0 || service_threads >= static_cast<unsigned>(-delta));
+        service_threads += delta;
+        assert(service_threads <= num_threads.load(std::memory_order_relaxed));
+        return delta > 0 && num_threads.load(std::memory_order_relaxed) == service_threads;
     }
 
     //! wakes the threads in joinThread(); lck must not be held
@@ -1372,6 +1399,8 @@ protected:
     bool fork_thread_not_main = false;
     //! true in a child process that a thread other than the main thread created with fork() (qore#7613)
     bool fork_child_without_main = false;
+    //! the number of threads in use that are service threads, in such a child only (see addServiceThreads())
+    unsigned service_threads = 0;
     //! set when such a child ends (see afterLastRelease())
     std::atomic<bool> fork_child_ending{false};
 
@@ -1382,9 +1411,10 @@ protected:
     QoreCondition dbg_wait_cond;
 #endif
 
-    //! releases the TID; returns true if it was the last TID in use in a child without a main thread (qore#7613)
-    /** Decided with the lock held, so that only the thread whose release left no TID in use ends the child (see
-        afterLastRelease())
+    //! releases the TID; returns true if it was the last TID in use in a child without a main thread (qore#7613), apart
+    //! from those of service threads (qore#10408)
+    /** Decided with the lock held, so that only the thread whose release left no other TID in use ends the child (see
+        afterLastRelease()); a service thread stops being one before it releases its TID
 
         @param tid the TID to release
         @param may_end false for the TID of a foreign thread: its end does not end the child, whose application goes
@@ -1396,7 +1426,8 @@ protected:
         entry[tid].cleanup();
         ++entry[tid].release_count;
         if (tid) {
-            return !--num_threads && fork_child_without_main && may_end;
+            // no thread is a service thread in any other process
+            return --num_threads == service_threads && fork_child_without_main && may_end;
         }
         return false;
     }

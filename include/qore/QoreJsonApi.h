@@ -118,8 +118,8 @@ struct QoreJsonApi {
         raised; an empty input string returns @ref nothing without raising an exception.  The
         caller owns any reference returned.
 
-        Raises \c JSON-PARSE-ERROR on a syntax error, and \c INVALID-ENCODING if \a str is not
-        valid in its encoding (since json 3.0).
+        Raises \c JSON-PARSE-ERROR on a syntax error or if the text has more than 256 nesting
+        levels, and \c INVALID-ENCODING if \a str is not valid in its encoding (since json 3.0).
     */
     QoreValue (*parse)(const QoreString& str, ExceptionSink* xsink);
 
@@ -131,7 +131,8 @@ struct QoreJsonApi {
         the caller owns the reference returned.
 
         Raises \c JSON-SERIALIZATION-ERROR if the value cannot be serialized to JSON (ex: an
-        object), and \c ENCODING-CONVERSION-ERROR on an error converting strings to \a enc.
+        object) or has more than 256 nesting levels, and \c ENCODING-CONVERSION-ERROR on an error
+        converting strings to \a enc.
 
         @note <a href="https://tools.ietf.org/html/rfc7159">RFC 7159</a> allows only UTF-8, UTF-16
         and UTF-32 for JSON text, but any encoding may be given here
@@ -144,13 +145,14 @@ struct QoreJsonApi {
         or the starting indent level otherwise.
 
         Returns 0 for OK, -1 if an exception was raised; raises \c JSON-SERIALIZATION-ERROR if the
-        value cannot be serialized to JSON.
+        value cannot be serialized to JSON or has more than 256 nesting levels; the levels of the
+        document around it are not known here and are not counted.
     */
     int (*serialize_value)(QoreString& str, QoreValue data, int indent, ExceptionSink* xsink);
 
     //! appends the JSON serialization of a list to an existing string, skipping \a offset elements
     /** Returns 0 for OK, -1 if an exception was raised; raises \c JSON-SERIALIZATION-ERROR if an
-        element cannot be serialized to JSON.
+        element cannot be serialized to JSON or the list has more than 256 nesting levels.
     */
     int (*serialize_list)(QoreString& str, const QoreListNode* l, int indent, ExceptionSink* xsink,
             unsigned offset);

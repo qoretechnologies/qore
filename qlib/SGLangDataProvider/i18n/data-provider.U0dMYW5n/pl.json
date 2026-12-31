@@ -807,18 +807,6 @@
           "source": "Convenience field merged into `sampling_params.max_new_tokens`.  Maximum number of tokens to generate.  Increase for long-form output; decrease to cap cost.",
           "message": "Pole wygody scalane z `sampling_params.max_new_tokens`. Maksymalna liczba tokenów do wygenerowania. Zwiększ dla dłuższych odpowiedzi; zmniejsz, aby ograniczyć koszty."
         },
-        "app.U0dMYW5n.action.Z2VuZXJhdGU.option.aW5wdXRfaWRz.display_name": {
-          "source": "Input token IDs",
-          "message": "Identyfikatory tokenów wejściowych"
-        },
-        "app.U0dMYW5n.action.Z2VuZXJhdGU.option.aW5wdXRfaWRz.short_desc": {
-          "source": "Pre-tokenized input as a list of integer token IDs",
-          "message": "Wstępnie ztokenizowane wejście jako lista całkowitych identyfikatorów tokenów"
-        },
-        "app.U0dMYW5n.action.Z2VuZXJhdGU.option.aW5wdXRfaWRz.desc": {
-          "source": "Alternative to `text` — pass a pre-tokenized list of integer token IDs directly.  Useful when you've already run the tokenizer yourself and want to skip re-tokenization.  Provide exactly one of `text` or `input_ids`.",
-          "message": "Alternatywa dla `text` — przekazanie wstępnie ztokenizowanej listy całkowitych identyfikatorów tokenów bezpośrednio. Przydatne, gdy tokenizator został już uruchomiony we własnym zakresie i chcesz pominąć ponowną tokenizację. Podaj dokładnie jedno z: `text` lub `input_ids`."
-        },
         "app.U0dMYW5n.action.Z2VuZXJhdGU.option.c2FtcGxpbmdfcGFyYW1z.display_name": {
           "source": "Sampling parameters",
           "message": "Parametry próbkowania"

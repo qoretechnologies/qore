@@ -302,17 +302,17 @@ string str = foldl $1 + ", " + $2, (map $1.desc, get_iterator(), $1.type == Exte
     @par Example
     @code{.py}
         int n = (6,2,7,4)[2];
-        list l = (6,2,7,4)[3,1];
-        list l = (6,2,7,4)[2..0];
+        list l1 = (6,2,7,4)[3,1];
+        list l2 = (6,2,7,4)[2..0];
         int last = (6,2,7,4)[-1];
         list tail = (6,2,7,4)[-2..];
         char c = "asdf"[2];
-        string s = "asdf"[3,1];
-        string s = "asdf"[1..];
+        string s1 = "asdf"[3,1];
+        string s2 = "asdf"[1..];
         string suffix = "asdf"[-2..-1];
         int hex = <4e8a23fe>[2];
-        binary b = <4e8a23fe>[3,1];
-        binary b = <4e8a23fe>[..2];
+        binary b1 = <4e8a23fe>[3,1];
+        binary b2 = <4e8a23fe>[..2];
         binary last_bytes = <4e8a23fe>[-2..];
     @endcode
 
@@ -454,7 +454,7 @@ string str = foldl $1 + ", " + $2, (map $1.desc, get_iterator(), $1.type == Exte
     @par Examples
     @code{.py}
 # create an object
-Mutex obj = new Qore::Mutex();
+Mutex obj = new Qore::Thread::Mutex();
 
 # instantiate a new type-safe hash
 hash<MyHash> h1 = new hash<MyHash>();
@@ -659,7 +659,7 @@ list nlist = remove l[2,5..7,8];
     - <tt><b>cast</b>&lt;<b>*enum</b>&lt;</tt><em>@ref enums "enum_identifier"</em><tt>&gt;&gt;(</tt><em>@ref expressions "expression"</em><tt>)</tt>
 
     @par Return Type
-    - If a @ref qore_classes "class name" is given as the target type, then this operator returns an object of the specific class given at runtime.
+    - If a @ref qore_classes "class name" is given as the target type, then this operator returns an object of the specific class given at runtime; if the class is given with type arguments (ex: \c cast<Box<int>>(obj)), the object must also be compatible with them as in an assignment to a variable of the type: concrete type arguments are invariant and wildcards accept every compatible instantiation (see @ref generic_classes "generic classes").  An object that an assignment refuses, such as one made without type arguments (ex: an object made with \c "new Queue()" for \c cast<Queue<int>>(obj)), raises a \c RUNTIME-TYPE-ERROR exception
     - If @ref object_type "object" is given as the target type, the runtime type must be a valid object or a runtime exception will be raised; no conversion is performed on the object.
     - If a @ref hashdecl "type-safe hash" type is given as the target type, then this operator returns a hash of the given type
     at runtime; in this case the hash also undergoes conversion and initialization to the specified type; see
@@ -706,7 +706,7 @@ auto l = cast<list>(new list<int>(1));
 
     <b>Target Type Argument Processed by cast<>()</b>
     |!Argument|!Processing
-    |<em>@ref qore_classes "class_identifier"</em>|This must be a literal unquoted string giving a class name or a namespace-qualified path to a class (ex: \c Namespace::MyClass); a runtime check for compatibility with the target class is performed on the evaluated expression
+    |<em>@ref qore_classes "class_identifier"</em>|This must be a literal unquoted string giving a class name or a namespace-qualified path to a class (ex: \c Namespace::MyClass); a runtime check for compatibility with the target class, and with its type arguments if they are given (ex: \c MyClass<int>), is performed on the evaluated expression
     |<tt>@ref object_type "object"&lt;</tt><em>@ref qore_classes "class_identifier"</em><tt>&gt;</tt>|this is equivalent to <em>@ref qore_classes "class_identifier"</em> alone; a runtime check for compatibility with the target class is performed on the evaluated expression
     |<em>@ref hashdecl "hashdecl_identifier"</em>|This must be a literal unquoted string giving a @ref hashdecl "type-safe hash" name or a namespace-qualified path to a type-safe hash (ex: \c Namespace::MyHash); a runtime check for compatibility with the target @ref hashdecl "hashdecl" is performed on the evaluated expression; any keys missing from the expression that have default initializer expressions in the @ref hashdecl "hashdecl" are initialized accordingly
     |<tt>@ref hash_type "hash"&lt;string, </tt><em>@ref data_type_declarations "data_type"</em><tt>&gt;</tt>|The second type in the type parameter list gives the hash value type; the values, including those of nested containers, are converted to it as an assignment converts them, and a value that an assignment refuses raises a \c RUNTIME-TYPE-ERROR exception
@@ -715,6 +715,7 @@ auto l = cast<list>(new list<int>(1));
     |<tt><b>*enum</b>&lt;</tt><em>@ref enums "enum_identifier"</em><tt>&gt;</tt>|As <tt><b>enum</b>&lt;</tt><em>@ref enums "enum_identifier"</em><tt>&gt;</tt>, but \c NOTHING is also accepted and returned
 
     @throw RUNTIME-CAST-ERROR The expression given does not evaluate to a value that can be converted to the given type
+    @throw RUNTIME-TYPE-ERROR The expression gives an object of the class with other type arguments than those of the given type, or a value or element that an assignment to the given container type refuses
 
     <hr>
     @subsection logical_negation_operator Logical Not Operator (!)
@@ -2391,7 +2392,7 @@ if (x || y)
     @ref list_type "list"
 
     @par Example
-    @code{.py} a = 1, 2, "three";@endcode
+    @code{.py} a = (1, 2, "three");@endcode
 
     <b>Arguments Processed by ,</b>
     |!Argument|!Processing

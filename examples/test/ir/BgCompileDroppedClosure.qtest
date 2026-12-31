@@ -336,11 +336,13 @@ printf(\"sums=%y\\n\", keys sums);
         } else {
             # The CI debugger can attach where a sibling of the child cannot. Use the same one-line
             # request as run_tests.sh, with a private reply FIFO and a time limit on both opens.
-            if (ENV.QORE_TEST_STACK_CAPTURE_HELPER && ENV.QORE_TEST_PROCESS_MARK) {
+            if (ENV.QORE_TEST_STACK_CAPTURE_HELPER) {
                 try {
                     string reply = dir + "/reply";
                     if (!mkfifo(reply)) {
-                        string request = sprintf("%d 15 %s gdb %s", pid, ENV.QORE_TEST_PROCESS_MARK, reply);
+                        string root = getpid().toString()
+                            + (ENV.QORE_TEST_SIGNAL_PARENT ? "." + ENV.QORE_TEST_SIGNAL_PARENT : "");
+                        string request = sprintf("%d 15 %s gdb %s", pid, root, reply);
                         push tools, ("sh", "-c", 'echo "$2" > "$1" && exec cat "$3"', "sh",
                             ENV.QORE_TEST_STACK_CAPTURE_HELPER, request, reply);
                     }

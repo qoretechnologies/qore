@@ -292,7 +292,7 @@ public class QoreDataField inherits AbstractDataField {
             }
         }
         foreach hash<AllowedValueInfo> choice in (converted) {
-            choice.value = type.acceptsValue(choice.value);
+            choice.value = DataProviderAllowedValueKeys::acceptChoiceValue(type, choice.value);
             converted[$#] = choice;
         }
         # the type of a field that is a shared object or frozen is shared as well (qore#7728, qore#9085)
@@ -344,7 +344,7 @@ public class QoreDataField inherits AbstractDataField {
             "element_allowed_values": element_allowed_values,
             "element_allowed_values_creatable": element_allowed_values_creatable ?? False,
             "type": getType().getConfigInfo(),
-            "attr": attr,
+            "attr": attr.hasKey(Priv::OptionalMember) ? Priv::get_described_attributes(attr) : attr,
         };
     }
 

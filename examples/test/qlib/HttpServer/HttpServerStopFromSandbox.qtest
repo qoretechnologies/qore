@@ -111,6 +111,8 @@ class CountedStopListener inherits HttpListener {
         Counter first(1);
         #! decremented by the second stop
         Counter second(1);
+        #! decremented by the third stop
+        Counter third(1);
         Counter release(1);
         Sequence calls(0);
 
@@ -126,12 +128,15 @@ class CountedStopListener inherits HttpListener {
     }
 
     stop(*bool silent) {
-        bool is_first = !calls.next();
+        int n = calls.next();
+        bool is_first = !n;
         if (is_first) {
             first_tid = gettid();
             first.dec();
-        } else if (second.getCount()) {
+        } else if (n == 1) {
             second.dec();
+        } else if (n == 2) {
+            third.dec();
         }
         release.waitForZero();
         if (is_first && fail) {
@@ -765,7 +770,7 @@ class HttpServerStopFromSandboxTest inherits QUnit::Test {
         server.stop();
     }
 
-    #! The thread that stops a listener for sandboxed code can be cancelled: the next stop is made anyway
+    #! The thread that stops a listener for sandboxed code can be cancelled: its stop and the next one are made anyway
     private cancelledStopTest() {
         CountedStopServer server(<HttpServerOptionInfo>{});
         startListener(server);
@@ -780,10 +785,12 @@ class HttpServerStopFromSandboxTest inherits QUnit::Test {
         # asked for while the first one runs, whose wait then ends with the cancellation
         tenant.callFunction("run", sub () { listener.stopNoWait(); });
         cancel_thread(listener.first_tid);
-        assertEq(0, listener.second.waitForZero(HangGuard), "the second stop is made");
+        assertEq(0, listener.second.waitForZero(HangGuard), "the cancelled thread makes its stop again");
         listener.release.dec();
         assertEq(0, server.waitStop(HangGuard), "the listener is stopped");
-        assertEq(2, listener.calls.getCurrent(), "the number of stops");
+        # after the one that the cancelled thread makes again; it can begin when the listener has been stopped
+        assertEq(0, listener.third.waitForZero(HangGuard), "the stop that was asked for meanwhile is made");
+        assertEq(3, listener.calls.getCurrent(), "the number of stops");
         server.stop();
     }
 

@@ -34,6 +34,7 @@
 
 #include <atomic>
 #include <condition_variable>
+#include <cstdio>
 #include <initializer_list>
 #include <mutex>
 #include <shared_mutex>
@@ -116,7 +117,8 @@ enum QoreForkLockRank : int {
     QFLR_PLUGIN_REGISTRY = 310,
     //! the time zone manager's zone map (QTZM): loading a zone checks for cancellation (thread list)
     QFLR_TIME_ZONES = 320,
-    //! the process-wide thread counters (thread_counter, tp_thread_counter): waits check for cancellation
+    //! the process-wide thread counters (thread_counter, tp_thread_counter) and the counts of the OS threads of the
+    //! sandboxes: waits check for cancellation
     QFLR_THREAD_COUNTERS = 400,
     //! module locks whose holders check for cancellation (QFR_MODULE_CANCELLABLE): take the thread list
     QFLR_MODULE_CANCELLABLE = 450,
@@ -200,12 +202,21 @@ enum QoreForkLockRank : int {
     //! the registry of the provenance of call references and closures: taken when one is created, called or destroyed
     //! where a sandbox is involved; its holders can release a record of the restrictions of the creating code
     QFLR_CALL_REFERENCE_PROVENANCE = 1070,
+    //! the tables of what is known of an object, a buffer or a sandbox manager and kept apart from it (the classes that
+    //! vouch for an object, the owners and holders of a buffer, the serial numbers of the managers), and the record of
+    //! the URLs reported in the URL parse mode Warn: taken when such a value is created, used or destroyed, which can
+    //! be under any lock above; their holders take no other lock
+    QFLR_SIDE_TABLES = 1075,
     //! the registry of the sandbox managers that untrusted code created: taken when a manager is destroyed, which can
     //! be under any lock above; its holders take no other lock
     QFLR_SANDBOX_CREATORS = 1080,
     //! the registry of the cancel callbacks registered at the sandboxes that enclose the governing one: taken when a
     //! driver starts or ends an operation that an interrupt cancels; its holders take no other lock
     QFLR_SANDBOX_ENCLOSING_CANCEL = 1085,
+    //! the process-end callbacks of the modules (qore_register_process_end_callback()): a module can deregister one
+    //! with any lock of its own held, also one at the rank of the leaf locks; no callback is called while it is held,
+    //! and its holders take no other lock
+    QFLR_PROCESS_END_CALLBACKS = 1090,
     //! the LLVM target initialization lock (see qore_llvm_initialize_targets()): held while LLVM registers its
     //! targets, which takes no registered lock; it ranks after the leaf locks so that their holders may compile
     QFLR_LLVM_TARGET_INIT = 1100,
@@ -226,6 +237,10 @@ enum QoreForkLockRank : int {
     //! the registry of the keyed hash sites of debug builds (qore#7750): taken when a container with a keyed hash is
     //! constructed, also with the locks above held; its holder only records the site
     QFLR_KEYED_HASH_SITES = 1610,
+    //! the first uses of conditions, smart locks and queues in a child process (qore#9941): taken by the first use of
+    //! such an object, which can be under any lock above; its holder waits for nothing: it initializes the object again,
+    //! and only tries the object's own lock
+    QFLR_CONDITION_RENEW = 1615,
     //! the table of the sites of the smart locks that are held exclusively, of debug builds (qore#8166): taken at each
     //! exclusive grab and release of a smart lock, also with the locks above held; its holder only records or removes
     //! a site.  Not acquired before fork() (QFLM_RESET), as it is taken with the smart lock's own lock held: the child
@@ -233,6 +248,11 @@ enum QoreForkLockRank : int {
     QFLR_SMART_LOCK_SITES = 1620,
     //! the debug output lock (printd())
     QFLR_DEBUG_OUTPUT = 1900,
+    //! the locks of stdout and stderr (see QoreStdStreamLocker), which belong to the C library and are held while text
+    //! is written, which can wait for the reader of a pipe without bound: never acquired before fork().  The child
+    //! handler finds the streams that another thread was using; it runs before those of the locks above, so that they
+    //! can write diagnostics
+    QFLR_STD_STREAMS = 1925,
     //! the allocation tracking locks (only with ENABLE_ALLOC_TRACKING), which malloc() and free() take
     QFLR_ALLOC_TRACKING = 1950,
 };
@@ -329,10 +349,63 @@ DLLLOCAL int qore_fork_get_tid();
 */
 DLLLOCAL unsigned qore_fork_get_generation();
 
+struct QoreStdStreamState;
+
+//! holds the lock of a stream of the C library, so that the text written is not mixed with other output to the stream
+/** The output of programs, the reports of exceptions and the messages of the library go through this class; see "The
+    standard streams" in design/fork-handlers.md for the diagnostics that do not.
+
+    A thread can hold the lock of a stream for any time (it waits for the reader of a pipe), so fork() does not wait for
+    it, and a child process created with fork() can inherit the lock held by a thread that does not exist there.  glibc
+    initializes the locks of streams again in the child; musl and macOS do not.  There, the child handler
+    (QFLR_STD_STREAMS) marks such a stream as lost: it is not used any more in the child nor in the processes that the
+    child creates with fork(), and its text is written directly to the descriptor, with a lock of the library's own held
+    in place of the stream's.  The text that was in the buffer of the stream belongs to the parent, which writes it; a
+    child that finds the stream in use never does.
+
+    The lock can be taken recursively.  A thread must not call fork() while it has an object of this class.
+*/
+class QoreStdStreamLocker {
+public:
+    //! takes the lock of the stream
+    DLLLOCAL explicit QoreStdStreamLocker(FILE* fp) noexcept;
+
+    //! releases the lock
+    DLLLOCAL ~QoreStdStreamLocker();
+
+    QoreStdStreamLocker(const QoreStdStreamLocker&) = delete;
+    QoreStdStreamLocker& operator=(const QoreStdStreamLocker&) = delete;
+
+    //! returns true if no function of the C library may be called for the stream: see getDescriptor()
+    DLLLOCAL bool isLost() const {
+        return lost;
+    }
+
+    //! returns the descriptor of a lost stream
+    /** the number of the standard descriptor, as fileno() takes the lock of the stream in musl and macOS
+    */
+    DLLLOCAL int getDescriptor() const;
+
+    //! writes to the descriptor of a lost stream; like fwrite(), it does not wait for room in a nonblocking descriptor
+    DLLLOCAL void writeLost(const char* buf, size_t len) const noexcept;
+
+private:
+    FILE* fp;
+    //! the state of stdout or stderr, nullptr for any other stream
+    QoreStdStreamState* state;
+    bool lost = false;
+};
+
+//! writes the buffer of the stream given, as fflush() does; does nothing for a stream that is lost in this process
+/** see QoreStdStreamLocker
+*/
+DLLLOCAL void qore_stdio_flush(FILE* fp) noexcept;
+
 //! writes the buffers of the output streams of the C library before a process ends with _exit()
 /** In a child process created with fork(), a thread of the parent can have held the lock of a stream when the process
     was copied.  glibc initializes these locks again in the child; musl and macOS do not, so that only stdout and
-    stderr are written there, each only if its lock is free: the function never waits for such a lock (qore#9941)
+    stderr are written there, each only if it is not lost (see QoreStdStreamLocker) and its lock is free: the function
+    never waits for such a lock (qore#9941)
 */
 DLLLOCAL void qore_flush_streams_at_exit();
 

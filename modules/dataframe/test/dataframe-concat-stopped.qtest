@@ -1,0 +1,123 @@
+#!/usr/bin/env qore
+# -*- mode: qore; indent-tabs-mode: nil -*-
+
+%modern
+%prepend-module-path "${SCRIPT_DIR}/../../../qlib"
+
+%requires QUnit
+
+%requires dataframe
+
+%exec-class DataFrameConcatStoppedTest
+
+#! A vertical concat() of string columns with dense storage that is stopped leaves its DataFrames unchanged
+class DataFrameConcatStoppedTest inherits QUnit::Test {
+    private {
+        const Rows = 120;
+
+        #! where a stop must have been reached
+        const Stages = ("building string buffer offsets", "building string buffer data");
+
+        const Code = "
+%modern
+our DataFrame::DataFrame a;
+our DataFrame::DataFrame b;
+sub init(buffer<*string> x, buffer<*string> y) {
+    a = new DataFrame::DataFrame({'s': x});
+    b = new DataFrame::DataFrame({'s': y});
+}
+auto sub get_a() { return a.getColumnBuffer('s'); }
+auto sub get_b() { return b.getColumnBuffer('s'); }
+auto sub op() { return DataFrame::DataFrame::concat((a, b)).getColumnBuffer('s'); }
+string sub op_in_scope() {
+    CancellationScope scope();
+    try {
+        DataFrame::DataFrame::concat(scope.cancel() ? (a, b) : (b, a));
+    } catch (hash<ExceptionInfo> ex) {
+        scope.release();
+        return ex.err + ': ' + ex.desc;
+    }
+    return 'done';
+}
+";
+    }
+
+    constructor() : Test("DataFrameConcatStoppedTest", "1.0", \ARGV) {
+        addTestCase("cancellation scope", \scopeTest());
+        addTestCase("interrupts", \interruptTest());
+        set_return_value(main());
+    }
+
+    private list<auto> strings(string prefix) {
+        return map ($1 % 7 ? ($1 % 5 ? sprintf("%s é %d", prefix, $1) : "") : NOTHING), xrange(Rows);
+    }
+
+    private Program getProgram(*SandboxManager sm) {
+        Program p(PO_NEW_STYLE);
+        p.loadModule("dataframe");
+        if (sm) {
+            p.setSandboxManager(sm);
+        }
+        p.parse(Code, "dataframe-concat-stopped");
+        p.callFunction("init", new buffer<*string>(strings("a")), new buffer<*string>(strings("b")));
+        return p;
+    }
+
+    private bool same(auto b, list<auto> values) {
+        return b.fullType() == "buffer<*string>" && b.size() == values.size() && b.toList() === values
+            && b.count() == (foldl $1 + $2, (map (exists $1 ? 1 : 0), values));
+    }
+
+    private bool unchanged(Program p) {
+        return same(p.callFunction("get_a"), strings("a")) && same(p.callFunction("get_b"), strings("b"));
+    }
+
+    scopeTest() {
+        Program p = getProgram();
+        string result = p.callFunction("op_in_scope");
+        assertTrue(result.startsWith("THREAD-CANCELLED: ") && result.find("concatenating DataFrame") > 0, result);
+        assertTrue(unchanged(p), "the DataFrames");
+        assertTrue(same(p.callFunction("op"), strings("a") + strings("b")), "the result without a scope");
+    }
+
+    interruptTest() {
+        if (!Option::HAVE_LIBRARY_DEBUGGING) {
+            testSkip("needs a debug build of the library");
+        }
+        SandboxManager sm();
+        Program p = getProgram(sm);
+        list<string> failures = ();
+        int stopped = 0;
+        # the stops while the storage of the result's column is made, by the text of the exception
+        hash<string, bool> found;
+        # the first checks one by one, then some of them, if the result's column is made in many steps
+        for (int check = 1; ; check += (check < 60 ? 1 : 37)) {
+            string result = "done";
+            *buffer<*string> r;
+            call_function("dbg_sandbox_interrupt_at_check", sm, check);
+            try {
+                r = p.callFunction("op");
+            } catch (hash<ExceptionInfo> ex) {
+                result = ex.err;
+                map found{$1} = True, Stages, ex.desc.find($1) >= 0;
+            }
+            call_function("dbg_sandbox_interrupt_at_check", sm, 0);
+            bool interrupted = sm.isInterruptRequested();
+            sm.clearInterrupt();
+            if (result != (interrupted ? "PROGRAM-INTERRUPTED" : "done")) {
+                push failures, sprintf("check %d: %s", check, result);
+            }
+            if (!unchanged(p)) {
+                push failures, sprintf("check %d: a DataFrame was changed", check);
+            }
+            if (!interrupted) {
+                assertTrue(same(r, strings("a") + strings("b")), "the result without an interrupt");
+                break;
+            }
+            ++stopped;
+        }
+        assertEq((), failures);
+        assertGe(Stages.size(), stopped, "checks");
+        map assertTrue(found{$1} ?? False, "stopped at: " + $1), Stages;
+    }
+}
