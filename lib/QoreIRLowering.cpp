@@ -31830,6 +31830,22 @@ QoreIRValue QoreIRLowering::lowerLazyPipelineFused(const QoreValue& base_source,
     }
     builder.setBlock(final_block);
     auto* result_phi = builder.createPhi(final_incoming, loc);
+    // whether the source or a stage can give a value that holds an object: only the release of such a value can throw
+    // (qore#10084)
+    auto pipeline_may_hold_object = [&]() -> bool {
+        if (!qore_ir_type_holds_only_immediates(getExprTypeInfo(base_source))) {
+            return true;
+        }
+        for (const LazyPipelineStage& stage : stages) {
+            if (stage.primary && !qore_ir_type_holds_only_immediates(getExprTypeInfo(*stage.primary))) {
+                return true;
+            }
+            if (stage.secondary && !qore_ir_type_holds_only_immediates(getExprTypeInfo(*stage.secondary))) {
+                return true;
+            }
+        }
+        return false;
+    };
     // a pipeline that stops before its iterator is exhausted (a take, takewhile or takeuntil stage, or first, any and
     // all at the root) releases the element that the iterator gave last and then the iterator, which holds the base
     // source, when it returns, as the AST interpreter releases the operators' functional iterators; an exhausted
@@ -31882,20 +31898,6 @@ QoreIRValue QoreIRLowering::lowerLazyPipelineFused(const QoreValue& base_source,
         // replaces the previous one (the source's temporary is released again after the operator, see
         // lowerWithSourceRelease(), which finds nothing then); the element and the stage values hold the value's
         // reference until it gets its own
-        auto pipeline_may_hold_object = [&]() -> bool {
-            if (!qore_ir_type_holds_only_immediates(getExprTypeInfo(base_source))) {
-                return true;
-            }
-            for (const LazyPipelineStage& stage : stages) {
-                if (stage.primary && !qore_ir_type_holds_only_immediates(getExprTypeInfo(*stage.primary))) {
-                    return true;
-                }
-                if (stage.secondary && !qore_ir_type_holds_only_immediates(getExprTypeInfo(*stage.secondary))) {
-                    return true;
-                }
-            }
-            return false;
-        };
         if (owned_source.isValid()) {
             builder.createReleaseOwnedTemp(owned_source, loc);
         }
@@ -31907,20 +31909,6 @@ QoreIRValue QoreIRLowering::lowerLazyPipelineFused(const QoreValue& base_source,
         emitExitReleaseCheck(pipeline_may_hold_object(), loc);
         return owned;
     }
-    auto pipeline_may_hold_object = [&]() -> bool {
-        if (!qore_ir_type_holds_only_immediates(getExprTypeInfo(base_source))) {
-            return true;
-        }
-        for (const LazyPipelineStage& stage : stages) {
-            if (stage.primary && !qore_ir_type_holds_only_immediates(getExprTypeInfo(*stage.primary))) {
-                return true;
-            }
-            if (stage.secondary && !qore_ir_type_holds_only_immediates(getExprTypeInfo(*stage.secondary))) {
-                return true;
-            }
-        }
-        return false;
-    };
     builder.createReleaseOwnedTemp(iter_element, loc);
     for (const QoreIRValue& v : stage_values) {
         builder.createReleaseOwnedTemp(v, loc);
