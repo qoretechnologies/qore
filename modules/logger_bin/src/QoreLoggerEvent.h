@@ -139,7 +139,7 @@ public:
     DLLLOCAL QoreStringNode* getCategoryName() const;
 
     using AbstractPrivateData::deref;
-    DLLLOCAL virtual void deref(ExceptionSink* xsink) {
+    DLLLOCAL virtual void deref(ExceptionSink* xsink) override {
         if (ROdereference()) {
             if (lvl) {
                 lvl->deref(xsink);
