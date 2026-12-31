@@ -1,0 +1,37 @@
+# -*- mode: qore; indent-tabs-mode: nil -*-
+# PendingFailedExternalIoFixture.qm has a connection of a module whose deferred app PendingAppModule.qtest registers
+
+# Copyright (C) 2026 Qore Technologies, s.r.o.
+
+
+%requires ConnectionProvider >= 3.1
+
+module PendingFailedExternalIoFixture {
+    version = "1.0";
+    desc = "a connection beside a deferred app whose initialization fails";
+    author = "Qore Technologies";
+    url = "http://qore.org";
+    license = "MIT";
+}
+
+#! The object that the connection of the fixture returns
+public class PendingFailedClient {
+}
+
+#! A connection of the module, which is not one of the app
+public class PendingFailedOtherConnection inherits AbstractConnection {
+    constructor() : AbstractConnection({
+        "name": "pending-failed-other",
+        "desc": "another connection of the module",
+        "url": "qoretestpendingfailedother://localhost",
+    }) {
+    }
+
+    string getType() {
+        return "qoretestpendingfailedother";
+    }
+
+    private PendingFailedClient getImpl(bool connect = True, *hash<auto> rtopts) {
+        return new PendingFailedClient();
+    }
+}

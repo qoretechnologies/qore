@@ -38,12 +38,7 @@ public class PendingAppModuleTest inherits QUnit::Test {
         assertEq(("PendingLookupExternalIoFixture.qm",),
             (map basename($1), DataProviderActionCatalog::getModulePathsForApp(app)) ?? (), "the module of the app");
 
-        SandboxManager sm();
-        sm.blockPrivateNetworks();
-        sm.setNetworkDefaultPolicy(True);
-        Program p(PO_NEW_STYLE);
-        p.setSandboxManager(sm);
-        p.parse("auto sub through(code c) { return c(); }", "pending-app-module-sandbox");
+        Program p = getSandboxed();
         assertThrows("APP-SANDBOX-ACCESS-DENIED", app, sub () {
             p.callFunction("through", sub () { other.get(); });
         }, NOTHING, "another connection of the module");
@@ -65,9 +60,19 @@ public class PendingAppModuleTest inherits QUnit::Test {
         }
     }
 
+    #! the declarations of an app that is registered after its initialization failed decide for its module
     failedInitTest() {
-        string module_path = "/no/such/directory/PendingAppModuleTestFailed.qm";
+        string module_path = normalize_dir(get_script_dir()) + "/PendingFailedExternalIoFixture.qm";
+        load_module(module_path);
+        AbstractConnection other = Class::forName("PendingFailedOtherConnection").newObject();
+        Program p = getSandboxed();
+        code use = string sub () {
+            return p.callFunction("through", string sub () { return other.get().className(); });
+        };
+        assertEq("PendingFailedClient", use(), "the module has no app");
+
         hash<DataProviderAppInfo> app = getApp("QoreTestPendingFailed");
+        app.external_io = True;
         int runs = 0;
         DataProviderActionCatalog::registerPendingApp(app.name, sub () {
             ++runs;
@@ -77,6 +82,8 @@ public class PendingAppModuleTest inherits QUnit::Test {
         assertNothing(DataProviderActionCatalog::getApp(app.name), "the app is not registered");
         assertEq(1, runs, "premise: the initialization ran");
         DataProviderActionCatalog::registerApp(app);
+        assertThrows("APP-SANDBOX-ACCESS-DENIED", app.name, use, NOTHING, "another connection of the module");
+        assertEq("PendingFailedClient", other.get().className(), "trusted code");
         assertEq((module_path,), DataProviderActionCatalog::getModulePathsForApp(app.name) ?? ());
         assertEq(1, runs, "the failed initialization does not run again");
     }
@@ -116,6 +123,17 @@ public class PendingAppModuleTest inherits QUnit::Test {
                 assertThrows("PARSE-EXCEPTION", "DataProviderSandboxState", \p.parse(), (src, "internal"), src);
             }
         }
+    }
+
+    #! Returns a Program with a sandbox that calls the code it is given
+    private static Program getSandboxed() {
+        SandboxManager sm();
+        sm.blockPrivateNetworks();
+        sm.setNetworkDefaultPolicy(True);
+        Program p(PO_NEW_STYLE);
+        p.setSandboxManager(sm);
+        p.parse("auto sub through(code c) { return c(); }", "pending-app-module-sandbox");
+        return p;
     }
 
     private hash<DataProviderAppInfo> getApp(string name) {
