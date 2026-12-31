@@ -33,7 +33,7 @@
 %allow-weak-references
 
 %requires(reexport) DataProvider >= 3.67
-%requires RestSchemaValidator >= 2.22
+%requires RestSchemaValidator >= 2.25
 %requires(reexport) OpenApi3 >= 1.23
 %requires(reexport) RestClientIo >= 1.9
 %requires HttpClientIo >= 1.6
@@ -112,6 +112,8 @@ module OpenApi3DataProvider {
       object that would be sent with the name of another query parameter or of an API key, and for an empty list or
       object that would leave out a required parameter
       (see @ref OpenApi3::ParameterObject::writeQueryObject() "ParameterObject::writeQueryObject()")
+    - an empty string value for a path parameter raises \c INVALID-REQUEST (matching empty arrays and objects) and
+      shared path-parameter handling now uses @ref RestSchemaValidator::RestSchemaPathParams "RestSchemaPathParams"
 
     @subsection openapi3dataprovider_v1_12 OpenApi3DataProvider v1.12
     - serialize query objects according to the parameter style and validate the original properties (issue #10355).

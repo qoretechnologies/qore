@@ -584,6 +584,9 @@ OpenApi3Schema doc = OpenApi3Loader::fromFile(path, {
       is a property with the delimiter of its style; not every object that can be sent can be read by a server with this
       module (see @ref OpenApi3::ParameterObject::writeQueryObject() "ParameterObject::writeQueryObject()")
     - the error for a query argument that is a property of two objects names their parameters
+    - added @ref OpenApi3::ParameterObject::serializePathValue() "ParameterObject::serializePathValue()" and
+      @ref OpenApi3::ParameterObject::getSchemaFormat() "ParameterObject::getSchemaFormat()" for shared OpenAPI 3
+      path parameter serialization across data providers
 
     @section openapi3_1_22 OpenApi3 v1.22
     - scalar oneOf and anyOf parameters are converted before validation. Object query parameters retain their
@@ -7132,6 +7135,109 @@ public class ParameterObject inherits ParameterBase {
         }
         return explode || style == "deepObject" ? join(separator, parts) : encode_url(name, True) + "="
             + join(delimiter, parts);
+    }
+
+    #! Returns the declared wire format for an OpenAPI 3 schema object
+    /** @since OpenApi3 1.23
+    */
+    static *string getSchemaFormat(*SchemaObject s) {
+        if (!s) {
+            return NOTHING;
+        }
+        if (s.format.val()) {
+            return s.format;
+        }
+        list<SchemaObject> branches = s.oneOf + s.anyOf;
+        if (branches) {
+            *string rv;
+            foreach SchemaObject branch in (branches) {
+                if (branch.nullType) {
+                    continue;
+                }
+                *string bf = getSchemaFormat(branch);
+                if (!bf.val()) {
+                    return NOTHING;
+                }
+                if (exists rv && rv != bf) {
+                    return NOTHING;
+                }
+                rv = bf;
+            }
+            return rv;
+        }
+        return NOTHING;
+    }
+
+    #! Serializes a path parameter value in the parameter's declared style or media type
+    /** A parameter with \c content is serialized in its media type. For \c simple, \c label and \c matrix, each value
+        and property name is percent-encoded before the style's delimiters are inserted.
+
+        @param value the value to serialize
+        @param raw_value any raw string value(s) captured before DataProvider type coercion
+        @param utc_dates if @ref True, convert real date values to UTC before formatting
+
+        @return the serialized URI path segment
+
+        @throw INVALID-REQUEST an object property is not a non-null scalar, or the value would produce an empty path
+        segment
+
+        @since OpenApi3 1.23
+    */
+    string serializePathValue(auto value, auto raw_value, bool utc_dates = False) {
+        if (content) {
+            string rv = encode_url(serializeContent(value), True);
+            if (!rv.val()) {
+                throw "INVALID-REQUEST", sprintf("Path parameter %y would produce an empty path segment", name);
+            }
+            return rv;
+        }
+        bool label = style == "label";
+        bool matrix = style == "matrix";
+        bool obj = value.typeCode() == NT_HASH;
+        string prefix = label ? "." : matrix ? ";" : "";
+        if (matrix && !(obj && explode)) {
+            prefix += encode_url(name, True) + "=";
+        }
+        string sep = explode ? (label ? "." : matrix ? (obj ? ";" : prefix) : ",") : ",";
+        list<string> parts = ();
+        if (obj) {
+            foreach hash<auto> i in (value.pairIterator()) {
+                if (!exists i.value || i.value.typeCode() == NT_LIST || i.value.typeCode() == NT_HASH) {
+                    throw "INVALID-REQUEST", sprintf("Path parameter %y requires a non-null scalar for property %y",
+                        name, i.key);
+                }
+                string key = RestSchemaValidator::RestSchemaPathParams::encodePathScalar(i.key, NOTHING, utc_dates,
+                    label);
+                *string fmt = getSchemaFormat(schema.properties{i.key});
+                auto pv = (fmt == "date" || fmt == "date-time")
+                    ? RestSchemaValidator::RestSchemaPathParams::preserveRawParamValue(i.value, raw_value{i.key})
+                    : i.value;
+                string part = RestSchemaValidator::RestSchemaPathParams::encodePathScalar(pv, fmt, utc_dates, label);
+                parts += key + (explode ? "=" : ",") + part;
+            }
+        } else if (value.typeCode() == NT_LIST) {
+            *string fmt = getSchemaFormat(schema.items);
+            for (int idx = 0; idx < value.size(); ++idx) {
+                auto iv = (fmt == "date" || fmt == "date-time")
+                    ? RestSchemaValidator::RestSchemaPathParams::preserveRawParamValue(value[idx], raw_value[idx])
+                    : value[idx];
+                parts += RestSchemaValidator::RestSchemaPathParams::encodePathScalar(iv, fmt, utc_dates, label);
+            }
+        } else {
+            *string fmt = getSchemaFormat(schema);
+            auto sv = (fmt == "date" || fmt == "date-time")
+                ? RestSchemaValidator::RestSchemaPathParams::preserveRawParamValue(value, raw_value)
+                : value;
+            string rv = prefix + RestSchemaValidator::RestSchemaPathParams::encodePathScalar(sv, fmt, utc_dates, False);
+            if (!rv.val()) {
+                throw "INVALID-REQUEST", sprintf("Path parameter %y would produce an empty path segment", name);
+            }
+            return rv;
+        }
+        if (!prefix && !parts) {
+            throw "INVALID-REQUEST", sprintf("Path parameter %y would produce an empty path segment", name);
+        }
+        return prefix + parts.join(sep);
     }
 
     #! Converts the parts of the text of an object to the types of its properties

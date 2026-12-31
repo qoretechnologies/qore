@@ -61,6 +61,13 @@ public class RestSchemaRequestDataProvider inherits RestSchemaDataProviderBase {
 
         #! Disable checking the request type
         bool disable_request_type_check;
+
+        #! The path parameters that a request gives in its \c path field, as the URI path leaves them open
+        /** They are the path parameters of the operation whose segment of the URI path is the template segment
+            itself (\c "{id}"), or the wildcard \c "*" of the data provider's path for a segment that is just a
+            template (\c "/orders/*" for \c "/orders/{id}")
+        */
+        *hash<string, bool> request_path_params;
     }
 
     #! Creates the object from the arguments (Swagger)
@@ -73,6 +80,9 @@ public class RestSchemaRequestDataProvider inherits RestSchemaDataProviderBase {
         self.op := op;
 
         resolve_uri = valueNeedsResolution(uri_path);
+        if (!resolve_uri) {
+            setupPathParams();
+        }
 
         # check for any successful response data structure
         RestSchemaValidator::AbstractResponsesObject responses = op.getResponses();
@@ -94,6 +104,9 @@ public class RestSchemaRequestDataProvider inherits RestSchemaDataProviderBase {
         self.op := op;
 
         resolve_uri = valueNeedsResolution(uri_path);
+        if (!resolve_uri) {
+            setupPathParams();
+        }
 
         # check for any successful response data structure
         RestSchemaValidator::AbstractResponsesObject responses = op.getResponses();
@@ -114,6 +127,12 @@ public class RestSchemaRequestDataProvider inherits RestSchemaDataProviderBase {
         remove response_type;
         remove response_headers;
         remove record_type;
+    }
+
+    #! Finds the path parameters that the URI path leaves open, and gives their segments the template's form
+    private setupPathParams() {
+        request_path_params = RestSchemaValidator::RestSchemaPathParams::findOpenPathParams(op.path, \uri_path,
+            op.getParameters(), pio.getParameters());
     }
 
     #! Returns the data provider name
@@ -180,44 +199,11 @@ public class RestSchemaRequestDataProvider inherits RestSchemaDataProviderBase {
     */
     auto doRequest(auto req, *hash<auto> request_options) {
         if (!disable_request_type_check) {
-            push rs_raw_req_stack, extractRawParamStrings(req);
+            push rs_raw_req_stack, RestSchemaValidator::RestSchemaPathParams::extractRawParamStrings(req);
             on_exit pop rs_raw_req_stack;
             return AbstractDataProvider::doRequest(req, request_options);
         }
         return doRequestImpl(req, validateRequestOptions(request_options));
-    }
-
-    private static *hash<string, auto> extractRawParamStrings(auto req) {
-        if (req.typeCode() != NT_HASH) {
-            return;
-        }
-        *hash<string, auto> rv;
-        if (req.query.typeCode() == NT_HASH) {
-            foreach hash<auto> i in (req.query.pairIterator()) {
-                if (i.value.typeCode() == NT_STRING
-                    || ((i.value.typeCode() == NT_LIST || i.value.typeCode() == NT_HASH) && i.value)) {
-                    rv.query{i.key} = i.value;
-                }
-            }
-        }
-        return rv;
-    }
-
-    private static auto preserveRawParamValue(auto v, auto raw_v) {
-        if (!exists raw_v) {
-            return v;
-        }
-        if (raw_v.typeCode() == NT_STRING) {
-            return raw_v;
-        }
-        if (raw_v.typeCode() == NT_LIST && v.typeCode() == NT_LIST && raw_v.size() == v.size()) {
-            list<auto> rv = ();
-            for (int idx = 0; idx < v.size(); ++idx) {
-                push rv, raw_v[idx].typeCode() == NT_STRING ? raw_v[idx] : v[idx];
-            }
-            return rv;
-        }
-        return v;
     }
 
     # process-wide registry getter (qore#8245)
@@ -318,7 +304,7 @@ public class RestSchemaRequestDataProvider inherits RestSchemaDataProviderBase {
         bool required = False;
         *hash<string, Swagger::AbstractSwaggerParameterObject> params = swagger_pio.parameters + swagger_op.parameters;
         if (params) {
-            swagger.addFieldsFromParameters(rv, params, \required);
+            swagger.addFieldsFromParameters(rv, params, \required, request_path_params);
         }
         *Swagger::AbstractSwaggerParameterObject body = swagger_op.body ?? swagger_pio.body;
         if (body) {
@@ -351,7 +337,7 @@ public class RestSchemaRequestDataProvider inherits RestSchemaDataProviderBase {
         bool required = False;
         *hash<string, OpenApi3::ParameterBase> params = openapi3_pio.parameters + openapi3_op.parameters;
         if (params) {
-            openapi3.addFieldsFromParameters(rv, params, \required);
+            openapi3.addFieldsFromParameters(rv, params, \required, request_path_params);
         }
         # In OpenAPI 3.0, body is converted to a ParameterObject just like in Swagger
         *OpenApi3::ParameterObject body = openapi3_op.body ?? openapi3_pio.body;
@@ -517,11 +503,12 @@ public class RestSchemaRequestDataProvider inherits RestSchemaDataProviderBase {
         # a path variable is one path segment, so every reserved character in it has to be escaped: a
         # branch called "release/1.0" or a file called "a b.txt" would otherwise change the path it
         # addresses, or produce a request line the server cannot parse at all
-        if (options.path_vars) {
-            map uri_path = replace(uri_path, "{" + $1.key + "}", getUriPathArg($1.key, $1.value)),
-                options.path_vars.pairIterator();
-            checkPathDotSegments(uri_path, getMethod());
-        }
+        *hash<auto> req_path = remove req.path;
+        uri_path = RestSchemaValidator::RestSchemaPathParams::applyPathParams(uri_path, self.uri_path, getMethod(),
+            request_path_params, req_path, options.path_vars, raw_req.path,
+            string sub (string name, auto value, auto raw_value, bool from_path_vars) {
+                return getUriPathArg(name, value, raw_value, from_path_vars);
+            });
         # the request is checked with the values in its "query" field, not with the text made from them, where the keys
         # of an object are parameters of their own
         hash<UriQueryInfo> uri_info = parse_uri_query(uri_path);
@@ -617,35 +604,6 @@ public class RestSchemaRequestDataProvider inherits RestSchemaDataProviderBase {
         }
     }
 
-    #! Returns the declared wire format for an OpenAPI 3 schema object
-    private *string getSchemaFormat(*OpenApi3::SchemaObject s) {
-        if (!s) {
-            return NOTHING;
-        }
-        if (s.format.val()) {
-            return s.format;
-        }
-        list<OpenApi3::SchemaObject> branches = s.oneOf + s.anyOf;
-        if (branches) {
-            *string rv;
-            foreach OpenApi3::SchemaObject branch in (branches) {
-                if (branch.nullType) {
-                    continue;
-                }
-                *string bf = getSchemaFormat(branch);
-                if (!bf.val()) {
-                    return NOTHING;
-                }
-                if (exists rv && rv != bf) {
-                    return NOTHING;
-                }
-                rv = bf;
-            }
-            return rv;
-        }
-        return NOTHING;
-    }
-
     #! Returns the declared wire format for a parameter (or its array items)
     private *string getParamFormat(*AbstractParameterObject parameter, bool array_item = False) {
         if (parameter instanceof OpenApi3::ParameterBase) {
@@ -653,7 +611,7 @@ public class RestSchemaRequestDataProvider inherits RestSchemaDataProviderBase {
             if (array_item) {
                 s = s.items;
             }
-            return getSchemaFormat(s);
+            return OpenApi3::ParameterObject::getSchemaFormat(s);
         }
         if (parameter instanceof Swagger::TypedParameter) {
             Swagger::TypedParameter p = cast<Swagger::TypedParameter>(parameter);
@@ -662,66 +620,27 @@ public class RestSchemaRequestDataProvider inherits RestSchemaDataProviderBase {
         return NOTHING;
     }
 
-    #! Formats a path parameter value declared with format \c "date" or \c "date-time" as one escaped URI segment
-    /** A date given as a string is sent unchanged regardless of the process time zone and \c utc_dates.
-        For a real date value the value's own zone decides the day; with \c utc_dates it is converted to UTC first.
-        \c query_date_format never applies to path parameters.
-    */
-    private string formatPathDateValue(auto v, string fmt) {
-        if (v.typeCode() == NT_LIST) {
-            return (map formatPathDateValue($1, fmt), v).join(",");
-        }
-        if (v.typeCode() == NT_STRING) {
-            return encode_url(v, True);
-        }
-        if (v.typeCode() == NT_DATE) {
-            if (schema.getUtcDates()) {
-                TimeZone utc(0);
-                v = utc.date(v);
-            }
-            return encode_url(v.format(fmt == "date" ? "YYYY-MM-DD" : "IF"), True);
-        }
-        return encode_url(v.toString(), True);
-    }
-
-    #! Rejects dot segments ("." or "..", including percent-encoded forms) produced by path parameter substitution
-    private checkPathDotSegments(string uri_path, string method) {
-        int qpos = uri_path.find("?");
-        string path_only = qpos >= 0 ? uri_path.substr(0, qpos) : uri_path;
-        foreach string seg in (path_only.split("/")) {
-            string decoded = decode_url(seg);
-            if (seg == "." || seg == ".." || decoded == "." || decoded == "..") {
-                throw "INVALID-REQUEST", sprintf("%s %s: path parameter value resolves to dot segment %y, which "
-                    "would alter the request path", method.upr(), self.uri_path, seg);
-            }
-        }
-    }
-
     #! Serializes a path parameter as one URI segment
     /** Parameters declared with \c format: \c "date" serialize Qore date values as \c "YYYY-MM-DD" and parameters
         with \c format: \c "date-time" serialize Qore date values as ISO 8601, both in one escaped segment without
         applying \c query_date_format. For a real date value the value's own zone decides the day; with \c utc_dates it
-        is converted to UTC first. Parameters without those formats use \c toString() as before.
+        is converted to UTC first. A date given as a string is sent unchanged regardless of the process time zone and
+        \c utc_dates.
     */
-    private string getUriPathArg(string name, auto value) {
+    private string getUriPathArg(string name, auto value, auto raw_value, bool from_path_vars = False) {
         *AbstractParameterObject parameter = op.getParameters(){name} ?? pio.getParameters(){name};
-        if (parameter instanceof OpenApi3::ParameterBase) {
-            OpenApi3::ParameterBase p = cast<OpenApi3::ParameterBase>(parameter);
-            if (p.content) {
-                return encode_url(p.serializeContent(value), True);
-            }
-            if (p.style && p.style != "simple") {
+        if (parameter instanceof OpenApi3::ParameterObject) {
+            OpenApi3::ParameterObject p = cast<OpenApi3::ParameterObject>(parameter);
+            if (from_path_vars && p.style && p.style != "simple") {
                 return value.toString();
             }
+            return p.serializePathValue(value, raw_value, schema.getUtcDates());
         }
         *string fmt = getParamFormat(parameter, value.typeCode() == NT_LIST);
-        if (fmt == "date" || fmt == "date-time") {
-            return formatPathDateValue(value, fmt);
-        }
-        if (value.typeCode() == NT_LIST) {
-            return (map encode_url(getUriValue($1), True), value).join(",");
-        }
-        return encode_url(value.toString(), True);
+        string delimiter = value.typeCode() == NT_LIST && parameter instanceof Swagger::TypedParameter
+            ? cast<Swagger::TypedParameter>(parameter).getCollectionSeparator(encode_url(name, True)) : ",";
+        return RestSchemaValidator::RestSchemaPathParams::encodePathSegment(name, value, raw_value, fmt,
+            schema.getUtcDates(), delimiter);
     }
 
     #! Serializes a query parameter using the content or array format declared by its schema
@@ -737,16 +656,18 @@ public class RestSchemaRequestDataProvider inherits RestSchemaDataProviderBase {
             if (value.typeCode() == NT_HASH) {
                 return cast<OpenApi3::ParameterObject>(p).writeQueryObject(value, "&",
                     string sub (string key, auto v, *OpenApi3::SchemaObject s) {
-                        *string fmt = getSchemaFormat(s);
+                        *string fmt = OpenApi3::ParameterObject::getSchemaFormat(s);
                         return getUriArgValue((fmt == "date" || fmt == "date-time")
-                            ? preserveRawParamValue(v, raw_value{key}) : v, fmt);
+                            ? RestSchemaValidator::RestSchemaPathParams::preserveRawParamValue(v, raw_value{key}) : v,
+                            fmt);
                     });
             }
             allow_reserved = p.allowReserved ?? False;
         }
         if (value.typeCode() != NT_LIST) {
             *string fmt = getParamFormat(parameter);
-            auto ser_val = (fmt == "date" || fmt == "date-time") ? preserveRawParamValue(value, raw_value) : value;
+            auto ser_val = (fmt == "date" || fmt == "date-time")
+                ? RestSchemaValidator::RestSchemaPathParams::preserveRawParamValue(value, raw_value) : value;
             return encoded_name + "=" + getUriArgValue(ser_val, fmt, allow_reserved);
         }
         bool repeated = False;
@@ -769,7 +690,7 @@ public class RestSchemaRequestDataProvider inherits RestSchemaDataProviderBase {
         }
         *string item_format = getParamFormat(parameter, True);
         auto ser_list = (item_format == "date" || item_format == "date-time")
-            ? preserveRawParamValue(value, raw_value) : value;
+            ? RestSchemaValidator::RestSchemaPathParams::preserveRawParamValue(value, raw_value) : value;
         list<string> parts = map getUriArgValue($1, item_format, allow_reserved), ser_list;
         if (repeated) {
             return join("&", map encoded_name + "=" + $1, parts);
