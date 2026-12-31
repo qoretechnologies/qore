@@ -25,6 +25,7 @@ class ForkProcessIdentityTest inherits QUnit::Test {
         addTestCase("a network lease of the parent", \testLease());
         addTestCase("the process-end callbacks of the parent", \testCallbacks());
         addTestCase("a shared value that the parent builds", \testLazy());
+        addTestCase("the token of the krb5 module", \testKrb5());
         set_return_value(main());
     }
 
@@ -46,6 +47,12 @@ class ForkProcessIdentityTest inherits QUnit::Test {
 
     testLazy() {
         checkCase("lazy");
+    }
+
+    testKrb5() {
+        string dir = make_tmp_dir("fork-process-identity-");
+        on_exit remove_tree(dir);
+        checkCase("krb5", sprintf("TMPDIR=%s ", quote(dir)));
     }
 
     #! runs a case of ForkProcessIdentity.qr
