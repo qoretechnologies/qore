@@ -367,6 +367,7 @@ gate - qlib/DataProvider/DataProvider.qc DataProvider::tryLoadTypeFromPath
 gate - qlib/DataProvider/DataProvider.qc DataProviderModuleLoader::loadKnownFactories
 unchecked never-handed-out qlib/DataProvider/DataProviderActionCatalog.qc DataProviderActionCatalog::abortDiscovery discovery  # needs the session that beginDiscovery() gave its caller
 entry never-handed-out+code qlib/DataProvider/DataProviderActionCatalog.qc DataProviderActionCatalog::addCatalogChangeListener catalog-change-listeners
+entry handed-out-live:d+code qlib/DataProvider/DataProviderActionCatalog.qc DataProviderActionCatalog::addClaimRollback
 unchecked never-handed-out qlib/DataProvider/DataProviderActionCatalog.qc DataProviderActionCatalog::addDiscoveryExpectedInventory discovery  # needs the session that beginDiscovery() gave its caller
 gate - qlib/DataProvider/DataProviderActionCatalog.qc DataProviderActionCatalog::answerFromIndex
 unchecked never-handed-out qlib/DataProvider/DataProviderActionCatalog.qc DataProviderActionCatalog::assertQualifiedDiscovery discovery  # needs the token that sealDiscovery() gave its caller

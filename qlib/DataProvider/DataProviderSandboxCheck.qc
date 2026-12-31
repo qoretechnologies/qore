@@ -187,7 +187,8 @@ public final class DataProviderSandboxCheck {
 
         @param hook the hook, called without a lock after a state was read, on the thread of the check, or @ref nothing
         to remove it; its arguments are the name of the module and \c "uncontrolled" or \c "pending", or the name of
-        the app and \c "app" for the check of an action (see DataProviderActionCatalog::checkActionSandboxAccess())
+        the app and \c "app" for the check of an action (see DataProviderActionCatalog::checkActionSandboxAccess()) or
+        \c "name" for the check of an app by name (see DataProviderActionCatalog::checkSandboxAccess())
 
         @throw SANDBOX-REGISTRATION-ERROR the caller is restricted code or acts for it; code that a sandbox governs
         registers only values that record no sandbox provenance and run no code of a sandboxed Program (create them in

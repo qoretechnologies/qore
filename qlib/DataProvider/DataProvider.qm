@@ -832,6 +832,13 @@ $env:QORE_DATA_PROVIDERS="MyDataProvider;OtherDataProvider"
       statement does not count any more.
     - It belongs to one registration: an app that is registered as pending again without it is initialized first.
 
+    A module whose own code refuses sandboxed code an app can claim this with the \c refused_by_module argument of
+    @ref DataProvider::DataProviderActionCatalog::registerApp() "registerApp()", and of
+    @ref DataProvider::DataProviderActionCatalog::deregisterFailedApp() "deregisterFailedApp()" for an app whose start
+    failed.  Such an app closes only itself: the catalog refuses the app and its actions by name, but not the
+    connections and factories of the module, which then rest on the module's own check (see
+    @ref dataprovider_refused_by_module).
+
     The declarations are made per app.  A factory reached by name is refused as described above, by the module that
     defines its class: a factory of a module that registers no app, or only apps without uncontrolled external I/O,
     is not refused, and an action that a module contributes to the app of another module is decided by that app's
@@ -2660,6 +2667,17 @@ auto v = limit.acceptsValue(NOTHING);  # NOTHING, not 20
       to sandboxed code itself can claim this, so that its other apps stay usable meanwhile;
       @ref DataProvider::DataProviderActionCatalog::deregisterDynamicApp() "DataProviderActionCatalog::deregisterDynamicApp()"
       removes everything, as before
+    - a module that refuses sandboxed code an app with uncontrolled I/O itself can claim this with the new argument
+      \c refused_by_module of @ref DataProvider::DataProviderActionCatalog::registerApp()
+      "DataProviderActionCatalog::registerApp()": the app then does not close the other connections and factories of its
+      module for sandboxed code (see @ref dataprovider_refused_by_module)
+    - @ref DataProvider::DataProviderActionCatalog::checkSandboxAccess()
+      "DataProviderActionCatalog::checkSandboxAccess()" and
+      @ref DataProvider::DataProviderActionCatalog::isSandboxAllowed()
+      "DataProviderActionCatalog::isSandboxAllowed()" by name refuse sandboxed code an app that was removed with
+      @ref DataProvider::DataProviderActionCatalog::deregisterFailedApp()
+      "DataProviderActionCatalog::deregisterFailedApp()" until it is registered again, also if the provider index
+      describes it
     - a deferred app of a module stays registered, with its actions, if it is initialized while another module is loaded
       whose load then fails
     - a module can state with the new argument \c sandbox_allowed of

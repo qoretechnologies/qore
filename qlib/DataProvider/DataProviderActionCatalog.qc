@@ -2358,10 +2358,17 @@ public class DataProviderActionCatalog {
 
         #! The apps with uncontrolled external I/O by the module that registers them: module name -> app -> True
         /** An app is listed if it declares @ref DataProvider::DataProviderAppInfo::external_io "external_io" and not
-            @ref DataProvider::DataProviderAppInfo::sandbox_aware "sandbox_aware"; maintained with @ref appmodmap
-            under the catalog lock, and read without a lock by checkFactorySandboxAccess()
+            @ref DataProvider::DataProviderAppInfo::sandbox_aware "sandbox_aware", unless its module claims that it
+            refuses the app itself (see @ref self_refused_apps); maintained with @ref appmodmap under the catalog
+            lock, and read without a lock by checkFactorySandboxAccess()
         */
         static hash<string, hash<string, bool>> external_io_module_apps = {};
+
+        #! The registered apps with uncontrolled external I/O whose module claims that it refuses them itself
+        /** App -> the path and the name of the module; see the \c refused_by_module argument of registerApp().  Such an
+            app is not in @ref external_io_module_apps.  Used under the catalog lock only
+        */
+        static hash<string, hash<string, string>> self_refused_apps = {};
 
         #! Whether sandboxed callers may use each registered app: app -> isSandboxAllowed()
         /** @ref False for an app that declares @ref DataProvider::DataProviderAppInfo::external_io "external_io" and
@@ -4930,19 +4937,54 @@ map log("unavailable: %s: %s", $1.identity, $1.error), qualification.getReport()
         description, logo and connection scheme), also if the failed module gave it.  Dynamic applications are not
         rolled back.
 
+        @anchor dataprovider_refused_by_module
+        An application that declares @ref DataProvider::DataProviderAppInfo::external_io "external_io" without
+        @ref DataProvider::DataProviderAppInfo::sandbox_aware "sandbox_aware" closes its whole module for sandboxed
+        code: the connections, factories and other objects of the module are refused, also those that belong to
+        another application of the module (see @ref dataprovider_external_io).  A module whose own code refuses
+        sandboxed code the application can state this with \a refused_by_module: such an application closes only
+        itself.  The catalog then still refuses the application and its actions by name, as without the claim, but
+        not the other objects of the module, nor those that belong to this application: they rest on the module's own
+        check alone, which the catalog cannot verify.  Use the claim only if every connection, factory and data
+        provider of the module checks its own application before it does anything for sandboxed code.
+
+        The claim does not end a use that has begun: with or without it, a client that a connection has handed out, an
+        event source or a poll operation that runs, and the code that a search has returned to read its records are not
+        refused later because the application is registered.
+
+        The claim belongs to this registration.  It ends when the application is removed, when the load of the module
+        fails, and when the application is registered a second time, by whichever code: the application then closes its
+        modules as without the claim.  The load of a module that fails does not end the claim if the application
+        belongs to this module only because other code named the module as \c module_context in registerPendingApp()
+        while it was being loaded.  If the claim is not accepted, nothing is registered, and the caller can make the
+        call without it.  For an application that sandboxed code may use, the claim has no effect.
+
         @param app the application to register
+        @param refused_by_module if @ref True, the caller claims that the module of the application refuses sandboxed
+        code this application itself (since %DataProvider 3.79)
 
         @throw APP-ERROR missing or invalid attributes, app already registered
+        @throw APP-REFUSAL-NOT-ACCEPTED \a refused_by_module is @ref True, and the caller is code whose statement in
+        registerPendingApp() would not count either (a sandbox governs it or it has restrictions), or the application
+        does not belong to exactly one module, or the initialization of this module failed, or the application is
+        registered already (since %DataProvider 3.79)
         @throw DATA-PROVIDER-REGISTRATION-DENIED the calling code is restricted or acts for restricted code, also
         through a policy barrier or a system-policy capability, or a sandbox governs it and the registered value records
         the provenance of a sandbox or runs the code of a sandboxed Program (create it in
         Qore::SandboxManager::callDetached(); since %DataProvider 3.12)
     */
-    static registerApp(hash<DataProviderAppInfo> app) [dom=PROCESS_CONTROL] {
+    static registerApp(hash<DataProviderAppInfo> app, bool refused_by_module = False) [dom=PROCESS_CONTROL] {
         # an app name taken by restricted code would be denied to the module that owns it
         DataProviderSandboxState::checkRegistrationAdmission("application", app.name ?? "", app, NOTHING, True);
+        # as for the statement in registerPendingApp(); before the registration is detached from a sandbox, as the
+        # caller would not be known then
+        if (refused_by_module && !DataProviderActionCatalog::mayPublishBuiltValue()) {
+            throw "APP-REFUSAL-NOT-ACCEPTED", sprintf("app %y is not registered: code that a sandbox governs or that "
+                "has restrictions cannot claim that its module refuses the app to sandboxed code", app.name);
+        }
         # code that a trusted (governed) sandbox governs: the registration runs detached from it (qore#7745)
         if (DataProviderSandboxState::detachRegistration()) {
+            # a sandbox governs the caller: there is no claim
             DataProviderSandboxState::runRegistration(sub () { DataProviderActionCatalog::registerApp(app); });
             return;
         }
@@ -5002,6 +5044,12 @@ map log("unavailable: %s: %s", $1.identity, $1.error), qualification.getReport()
                 hash<auto> existing_cmp = existing_app - AppActionFlags - ("disable_generic_api_call",);
                 hash<auto> incoming_cmp = app - AppActionFlags - ("disable_generic_api_call",);
                 if (existing_cmp == incoming_cmp) {
+                    if (refused_by_module) {
+                        throw "APP-REFUSAL-NOT-ACCEPTED", sprintf("app %y is registered already, and a claim that its "
+                            "module refuses it to sandboxed code belongs to its first registration", app.name);
+                    }
+                    # the claim was made for one registration
+                    DataProviderActionCatalog::endSelfRefusal(app.name);
                     if (owner.firstKey().val()) {
                         bool new_owner = !appmodmap{app.name}{owner.firstKey()};
                         # first, as below
@@ -5014,6 +5062,7 @@ map log("unavailable: %s: %s", $1.identity, $1.error), qualification.getReport()
                         if (new_owner) {
                             ++catalog_revision;
                         }
+                        DataProviderActionCatalog::addClaimRollback(app, owner);
                     }
                     DataProviderActionCatalog::addContributor(app.name, owner);
                     # OR-merge the disable_generic_api_call opt-out: if EITHER caller sets the
@@ -5050,12 +5099,23 @@ map log("unavailable: %s: %s", $1.identity, $1.error), qualification.getReport()
             # for example, or one after a failed initialization, which have no module, or that of another module
             hash<string, string> pending_owners = DataProviderActionCatalog::getPendingOwners(app.name)
                 - (owner.firstKey() ?? "");
-            # its declarations are recorded for its modules before the app is stored: a stop of the thread meanwhile
-            # leaves no app whose modules are not checked
+            hash<string, string> app_owners = pending_owners;
             if (owner.firstKey().val()) {
-                DataProviderActionCatalog::addExternalIoModuleApp(app, owner.firstValue());
+                app_owners += owner;
             }
-            map DataProviderActionCatalog::addExternalIoModuleApp(app, $1.value), pending_owners.pairIterator();
+            if (refused_by_module) {
+                DataProviderActionCatalog::checkSelfRefusal(app.name, app_owners);
+            }
+            # before the claim is stored, so that no claim stays without its rollback
+            DataProviderActionCatalog::addClaimRollback(app, app_owners);
+            # its declarations are recorded for its modules before the app is stored: a stop of the thread meanwhile
+            # leaves no app whose modules are not checked, and no claim that counts for another registration
+            if (refused_by_module && !DataProviderActionCatalog::isSandboxAllowed(app)) {
+                self_refused_apps{app.name} = app_owners;
+            } else {
+                remove self_refused_apps{app.name};
+                map DataProviderActionCatalog::addExternalIoModuleApp(app, $1), app_owners.iterator();
+            }
 
             # initmap is keyed by app name (string), not by the DataProviderAppInfo hash —
             # the previous `remove initmap{app}` was a silent no-op (Qore even warns about it
@@ -5072,10 +5132,6 @@ map log("unavailable: %s: %s", $1.identity, $1.error), qualification.getReport()
             ++catalog_revision;
             DataProviderActionCatalog::clearSuccessfulInitializationState(
                 app.name, NOTHING);
-            hash<string, string> app_owners = pending_owners;
-            if (owner.firstKey().val()) {
-                app_owners += owner;
-            }
             if (app_owners) {
                 appmodmap{app.name} += app_owners;
             }
@@ -5662,9 +5718,13 @@ map log("unavailable: %s: %s", $1.identity, $1.error), qualification.getReport()
 
         The next registration of the application, with registerApp(), makes the actions available again.  Until then,
         no reader runs their initializations, which would fail without the application, and the application and its
-        actions are not found, as after deregisterDynamicApp().  hasOpenRegistrations() returns @ref True while an
-        action waits.  If the application never comes back, the actions wait without an error until
-        deregisterDynamicApp() removes them.  What a module registered is removed as well if its load fails.
+        actions are not found, as after deregisterDynamicApp().  The provider index can still describe the application,
+        for sandboxed code, too, but checkSandboxAccess() by name refuses it to sandboxed code, and isSandboxAllowed()
+        by name returns @ref False for it, whatever the index says.  Whether and when the application is started again
+        is up to its module: if it cannot start it again in the same process, the application stays refused until the
+        process ends.  hasOpenRegistrations() returns @ref True while an action waits.  If the application never comes
+        back, the actions wait without an error until deregisterDynamicApp() removes them.  What a module registered is
+        removed as well if its load fails.
 
         A deferred registration that runs during the removal waits as well if it ends before the application is
         registered again.  If it ends later, the actions that it had registered before the removal are missing, and an
@@ -5682,12 +5742,13 @@ map log("unavailable: %s: %s", $1.identity, $1.error), qualification.getReport()
         A module whose own code refuses sandboxed code the application can state this with \a refused_by_module: the
         other objects of the module are then not refused because of this application.  This is a claim of the caller,
         which the catalog cannot check: the catalog refuses only what it finds by the name of the application (its
-        actions, their data providers, and @ref checkSandboxAccess()).  Use it only if every connection, factory and
+        actions, their data providers, and checkSandboxAccess() by name).  Use it only if every connection, factory and
         data provider of the module checks itself that its application is started; the check of an object does not
         know its application.  The claim counts for this removal only: the next registration of the application,
-        deferred or not, decides anew, and so does the next call of this method.  It also ends if the load of the module
-        fails; a module that is loaded stays loaded until the process ends.  If the claim is not accepted, nothing is
-        changed, and the caller can make the call without it, with the strict rule above.
+        deferred or not, decides anew, and so does the next call of this method; registerApp() has a claim of its own
+        for an application that is started (see @ref dataprovider_refused_by_module).  It also ends if the load of the
+        module fails; a module that is loaded stays loaded until the process ends.  If the claim is not accepted,
+        nothing is changed, and the caller can make the call without it, with the strict rule above.
 
         @par Example
         @code{.py}
@@ -5852,15 +5913,18 @@ connectToServer();
                 map DataProviderSandboxState::setAppPending($1.value, name, $1.key, recorded),
                     app_modules.pairIterator();
             }
-            rv = DataProviderActionCatalog::removeDynamicApp(name, True);
-            awaited_apps{name} = {
+            # before the app is removed, too: a check by name that does not find the app finds this
+            # (see findAppForCheck())
+            hash<auto> awaited = {
                 "serial": serial,
                 "modules": app_modules,
                 "actions": own_actions,
             };
             if (refused_by_module) {
-                awaited_apps{name}.statement = statement;
+                awaited.statement = statement;
             }
+            awaited_apps{name} = awaited;
+            rv = DataProviderActionCatalog::removeDynamicApp(name, True);
             if (pending) {
                 initactionmap{name} = pending;
                 expected_initialization_map{name} = map {$1.key: $1.value.registrant.firstValue() ?? ""},
@@ -5962,11 +6026,12 @@ connectToServer();
 
     #! Removes a dynamic app with everything that is registered for it; lck is held
     /** @param name the name of the app
-        @param keep_owners if the modules in which the app is pending stay recorded
+        @param awaited if the app waits for its next start: the record of it, and the modules in which the app is
+        pending, stay
 
         @return the app, if it was registered
     */
-    private:internal static *hash<DataProviderAppInfo> removeDynamicApp(string name, bool keep_owners = False) {
+    private:internal static *hash<DataProviderAppInfo> removeDynamicApp(string name, bool awaited = False) {
         *hash<DataProviderAppInfo> app = appcache{name};
         bool had_unmaterialized_state = exists initmap{name}
             || exists initialization_failure_map{name}
@@ -5978,7 +6043,7 @@ connectToServer();
             || exists pending_generic_api_call_apps{name};
         # the app is removed as a whole: a stop of the thread is raised after it
         defer_thread_cancel(\DataProviderActionCatalog::removeDynamicAppIntern(), name, exists app,
-            had_unmaterialized_state, keep_owners);
+            had_unmaterialized_state, awaited);
         return app;
     }
 
@@ -5989,16 +6054,17 @@ connectToServer();
         @param name the name of the app
         @param registered @ref True if the app is registered
         @param had_unmaterialized_state @ref True if the catalog has other state of the app
-        @param keep_owners if the modules in which the app is pending stay recorded
+        @param awaited if the app waits for its next start: the record of it, and the modules in which the app is
+        pending, stay
     */
     private:internal static removeDynamicAppIntern(string name, bool registered, bool had_unmaterialized_state,
-            bool keep_owners) {
+            bool awaited) {
         # what is removed is released when lck is released (see keepUntilUnlocked())
         DataProviderActionCatalog::keepUntilUnlocked(remove initmap{name});
-        if (!keep_owners) {
+        if (!awaited) {
             DataProviderSandboxState::clearAppPending(name);
+            remove awaited_apps{name};
         }
-        remove awaited_apps{name};
         DataProviderActionCatalog::keepUntilUnlocked(remove initialization_failure_map{name});
         remove output_type_retry{name};
         remove expected_initialization_map{name};
@@ -6021,6 +6087,7 @@ connectToServer();
         DataProviderActionCatalog::keepUntilUnlocked(remove completed_registrations{name});
         DataProviderActionCatalog::removeOptionsGenerations(name);
         DataProviderActionCatalog::removeExternalIoModuleApp(name);
+        remove self_refused_apps{name};
         remove app_sandbox_state{name};
         remove appmodmap{name};
         remove actionmodmap{name};
@@ -7635,17 +7702,18 @@ foreach string app in (DataProviderActionCatalog::getAppNamesNoInit()) {
     #! Returns @ref True if sandboxed callers may use the registered app with the given name
     /** The decision is made from the app's registered info: the catalog's, or the provider index's if the app is
         not loaded; nothing is initialized or loaded.  An app that is registered nowhere cannot be decided on, and is
-        not allowed.
+        not allowed; neither is an app whose last start failed (see deregisterFailedApp()), whatever the index says,
+        until it is registered again or removed with deregisterDynamicApp() (since %DataProvider 3.79).
 
         @param app the app's name
 
-        @return @ref True if sandboxed callers may use the app, @ref False if they must be refused or if the app is
-        not registered
+        @return @ref True if sandboxed callers may use the app, @ref False if they must be refused, if the app is not
+        registered, or if its last start failed
 
         @since %DataProvider 3.12
     */
     static bool isSandboxAllowed(string app) {
-        *hash<DataProviderAppInfo> info = DataProviderActionCatalog::getRegisteredAppInfo(app);
+        *hash<DataProviderAppInfo> info = DataProviderActionCatalog::findAppForCheck(app).info;
         return info ? DataProviderActionCatalog::isSandboxAllowed(info) : False;
     }
 
@@ -7701,13 +7769,15 @@ foreach string app in (DataProviderActionCatalog::getAppNamesNoInit()) {
     #! Refuses a sandboxed caller the use of the registered app with the given name, as checkSandboxAccess() does
     /** The decision is made from the app's registered info: the catalog's, or the provider index's if the app is
         not loaded; nothing is initialized or loaded.  A sandboxed caller is refused an app that is registered
-        nowhere, as whether it may use it cannot be decided.
+        nowhere, as whether it may use it cannot be decided, and an app whose last start failed (see
+        deregisterFailedApp()), whatever the index says, until it is registered again or removed with
+        deregisterDynamicApp() (since %DataProvider 3.79).
 
         @param app the app's name
         @param sandboxed whether the caller is sandboxed; see checkSandboxAccess(hash<DataProviderAppInfo>, *bool)
 
         @throw APP-SANDBOX-ACCESS-DENIED the caller is sandboxed, and the app does I/O that the sandbox does not
-        control and is not declared sandbox-aware, or it is not registered
+        control and is not declared sandbox-aware, or it is not registered, or its last start failed
 
         @par Example:
         @code{.py}
@@ -7718,12 +7788,17 @@ DataProviderActionCatalog::checkSandboxAccess(app_name, True);
         @since %DataProvider 3.12
     */
     static checkSandboxAccess(string app, *bool sandboxed) {
-        if (*hash<DataProviderAppInfo> info = DataProviderActionCatalog::getRegisteredAppInfo(app)) {
+        hash<auto> found = DataProviderActionCatalog::findAppForCheck(app);
+        if (*hash<DataProviderAppInfo> info = found.info) {
             DataProviderActionCatalog::checkSandboxAccess(info, sandboxed);
             return;
         }
         if (!(sandboxed ?? SandboxManager::isRestricted())) {
             return;
+        }
+        if (found.start_failed) {
+            throw "APP-SANDBOX-ACCESS-DENIED", sprintf("the last start of application %y failed, so sandboxed code "
+                "cannot use it until a later start succeeds", app);
         }
         throw "APP-SANDBOX-ACCESS-DENIED", sprintf("application %y is not registered, so whether sandboxed code may "
             "use it cannot be decided", app);
@@ -7859,6 +7934,66 @@ DataProviderActionCatalog::checkSandboxAccess(app_name, True);
         }
     }
 
+    #! Raises an exception if a module cannot claim that it refuses an app itself; the catalog lock is held
+    /** @param app the app that is about to be registered
+        @param owners the modules of the app: path -> name
+
+        @throw APP-REFUSAL-NOT-ACCEPTED see registerApp()
+    */
+    private:internal static checkSelfRefusal(string app, hash<string, string> owners) {
+        if (owners.size() != 1) {
+            throw "APP-REFUSAL-NOT-ACCEPTED", sprintf("app %y is not registered: it belongs to modules %y, and only "
+                "for an app of one module can it be claimed that the module refuses it to sandboxed code", app,
+                sort(owners.values()));
+        }
+        if (get_module_hash(){owners.firstValue()}.init_failed) {
+            throw "APP-REFUSAL-NOT-ACCEPTED", sprintf("app %y is not registered: the initialization of its module %y "
+                "failed, so it cannot be claimed that the module refuses the app to sandboxed code", app,
+                owners.firstValue());
+        }
+    }
+
+    #! Adds the rollback of a claim for a dynamic app and a module that is being loaded; the catalog lock is held
+    /** A dynamic app stays registered if the load of its module fails, but a claim that the module refuses the app
+        itself ends then: that of registerApp() and that of deregisterFailedApp().  Every registration of the app needs
+        this, also one without a claim, as another thread can remove the app, and register it again, with a claim
+        before the load ends.  An app that is not dynamic has the rollback of addContributor(), and a pending one that
+        of addPendingRegistrant()
+
+        @param app the app
+        @param owners the modules of the app: path -> name
+    */
+    private:internal static addClaimRollback(hash<DataProviderAppInfo> app, hash<string, string> owners) {
+        *string path = get_module_context_path();
+        if (app.dynamic && path.val() && owners{path}) {
+            string name = app.name;
+            ImplicitModuleTransaction::add(sub () {
+                DataProviderCatalogLock al(lck, \DataProviderActionCatalog::deliverCatalogChanges());
+                DataProviderActionCatalog::endSelfRefusal(name, path);
+                # the claim of deregisterFailedApp(), if the app waits for its next start: it still waits
+                if (awaited_apps{name}.modules{path}) {
+                    DataProviderActionCatalog::endRefusalClaim(name);
+                }
+            });
+        }
+    }
+
+    #! Ends the claim that a module refuses an app itself: the app closes its module; the catalog lock is held
+    /** @param app the app
+        @param path if given, only a claim of this module ends
+    */
+    private:internal static endSelfRefusal(string app, *string path) {
+        *hash<string, string> owner = self_refused_apps{app};
+        if (!owner || (exists path && !owner{path})) {
+            return;
+        }
+        # first: a stop of the thread leaves the stricter state, and the next call ends the claim
+        if (*hash<DataProviderAppInfo> info = appcache{app}) {
+            DataProviderActionCatalog::addExternalIoModuleApp(info, owner.firstValue());
+        }
+        remove self_refused_apps{app};
+    }
+
     #! Removes an app from @ref external_io_module_apps, whichever modules it is recorded under
     /** The catalog lock is held.  No cancellation point: a stop of the thread is raised when the app is removed from
         all of its modules, and not between them, while the caller has not removed the app itself yet
@@ -7909,14 +8044,36 @@ DataProviderActionCatalog::checkSandboxAccess(app_name, True);
         return name ?* path;
     }
 
-    #! Returns the registered info of an app without initializing anything: the catalog's, else the index's
-    private:internal static *hash<DataProviderAppInfo> getRegisteredAppInfo(string app) {
-        if (*hash<DataProviderAppInfo> info = appcache{app}) {
-            return info;
+    #! Finds what decides whether sandboxed code may use an app, without initializing anything
+    /** The catalog's info, else, unless the app waits for its next start (see deregisterFailedApp()), the index's.
+
+        No lock is taken.  The app is recorded as waiting before it is removed, and is registered, with a new serial
+        number, before the record goes: as long as no registration comes between the two reads, a reader that does not
+        find the app finds the record.  If one does, both are read again; an app that is registered and gone again
+        each time is handled as one that waits
+
+        @return \c info: the info of the app, if any; \c start_failed: @ref True if the app waits for its next start
+    */
+    private:internal static hash<auto> findAppForCheck(string app) {
+        for (int i = 0; i < DataProviderSandboxState::MaxCheckRounds; ++i) {
+            int serial = app_serial;
+            if (*hash<DataProviderAppInfo> info = appcache{app}) {
+                return {"info": info};
+            }
+%ifdef QoreDebug
+            if (DataProviderSandboxState::dbg_read_hook) {
+                DataProviderSandboxState::dbg_read_hook(app, "name");
+            }
+%endif
+            if (awaited_apps{app}) {
+                break;
+            }
+            if (app_serial == serial) {
+                *hash<auto> indexed = ProviderIndexUtil::tryGetAppInfo(app);
+                return indexed ? {"info": cast<hash<DataProviderAppInfo>>(indexed)} : {};
+            }
         }
-        if (*hash<auto> indexed = ProviderIndexUtil::tryGetAppInfo(app)) {
-            return cast<hash<DataProviderAppInfo>>(indexed);
-        }
+        return {"start_failed": True};
     }
 
     # process-wide registry getter (qore#8245)
@@ -10747,6 +10904,7 @@ DataProviderActionCatalog::checkSandboxAccess(app_name, True);
             if (!actionmodmap{name}) {
                 remove actionmodmap{name};
             }
+            DataProviderActionCatalog::endSelfRefusal(name, path);
             if (*string module_name = remove appmodmap{name}{path}) {
                 if (!appmodmap{name}) {
                     remove appmodmap{name};
@@ -10852,6 +11010,7 @@ DataProviderActionCatalog::checkSandboxAccess(app_name, True);
         DataProviderActionCatalog::keepUntilUnlocked(remove completed_registrations{name});
         DataProviderActionCatalog::removeOptionsGenerations(name);
         DataProviderActionCatalog::removeExternalIoModuleApp(name);
+        remove self_refused_apps{name};
         remove app_sandbox_state{name};
         remove appmodmap{name};
         remove actionmodmap{name};
@@ -13782,6 +13941,7 @@ DataProviderActionCatalog::checkSandboxAccess(app_name, True);
             }
             DataProviderActionCatalog::removePendingActionsOf(app, path);
             DataProviderActionCatalog::removeAwaitedModule(app, path);
+            DataProviderActionCatalog::endSelfRefusal(app, path);
         }
         if (exists (*int serial = app_serials{app})) {
             DataProviderActionCatalog::rollbackContributor(app, serial, path);

@@ -748,7 +748,10 @@ busy).
 
   Only such trusted code may also attribute a pending app to a module other than its own (`module_context` of
   `registerPendingApp()`, `checkModuleContext()`). The module an app is attributed to owns it, and for an app with
-  uncontrolled external I/O that module is marked as uncontrolled.
+  uncontrolled external I/O that module is marked as uncontrolled.  The exception is an app that is registered with
+  the claim that its module refuses it itself (`refused_by_module` of `registerApp()`): it does not mark the module, and
+  the catalog refuses only the app and its actions, by name.  The claim is accepted from code whose statement counts in
+  `registerPendingApp()`, for an app of one module, and ends with the registration.
 
 - **Modules that are not library code.** Such a module takes the restrictions of the code that loads it first, so
   if restricted code loads it first, its classes are declared by restricted code: a sandboxed loader's module
