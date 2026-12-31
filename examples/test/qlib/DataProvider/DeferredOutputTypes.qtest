@@ -206,7 +206,12 @@ public class DeferredOutputTypesTest inherits QUnit::Test {
             });
         });
         assertFalse(!!DataProviderActionCatalog::getActionsNoInit(app));
+        list<hash<DataProviderActionInfo>> listed = DataProviderActionCatalog::getActions(app, False, False);
+        assertEq(1, listed.size());
+        assertEq(listed, DataProviderActionCatalog::getActionsEx(app, False));
+        assertEq(0, Callbacks::count(app, "meta"));
         hash<DataProviderActionInfo> lazy = DataProviderActionCatalog::getAppAction(app, "meta", False);
+        assertEq(lazy, listed[0]);
         assertEq(DPAT_API, lazy.action_code);
         assertTrue(exists lazy.get_output_type);
         assertNothing(lazy.output_type);
@@ -248,6 +253,8 @@ public class DeferredOutputTypesTest inherits QUnit::Test {
         hash<DataProviderActionInfo> resolved = DataProviderActionCatalog::getAppActionEx(app, "meta");
         assertTrue(exists resolved.output_type);
         assertEq(resolved.output_type, DataProviderActionCatalog::getAppActionEx(app, "meta", False).output_type);
+        assertEq((resolved,), DataProviderActionCatalog::getActions(app, True, False));
+        assertEq((resolved,), DataProviderActionCatalog::getActionsEx(app, False));
         assertEq(2, Callbacks::count(app, "meta"));
     }
 

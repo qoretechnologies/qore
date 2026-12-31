@@ -290,7 +290,7 @@ public class PineconeSchema {
             admin_set = new RestSchemaActions::RestSchemaActionSet(
                 PineconeSchema::getSchemaIntern(AdminSchemaFileName), PineconeAdminManifest::Manifest,
                 PineconeAdminManifest::ReferenceData,
-                NOTHING, NOTHING, RestSchemaActions::RestSchemaActionSet::LazyResponseTypes);
+                NOTHING, NOTHING, RestSchemaActions::RestSchemaActionSet::LazyTypes);
         }
         return admin_set;
     }
@@ -350,7 +350,7 @@ public class PineconeSchema {
                 PineconeManifest::DataReferenceData,
                 (PineconeSchema::getControlActionSetIntern(),
                     PineconeSchema::getInferenceActionSetIntern()),
-                NOTHING, RestSchemaActions::RestSchemaActionSet::LazyResponseTypes);
+                NOTHING, RestSchemaActions::RestSchemaActionSet::LazyTypes);
         }
         return data_set;
     }
@@ -375,7 +375,7 @@ public class PineconeSchema {
             inference_set = new RestSchemaActions::RestSchemaActionSet(
                 PineconeSchema::getSchemaIntern(InferenceSchemaFileName),
                 PineconeManifest::InferenceManifest, PineconeManifest::InferenceReferenceData,
-                NOTHING, NOTHING, RestSchemaActions::RestSchemaActionSet::LazyResponseTypes);
+                NOTHING, NOTHING, RestSchemaActions::RestSchemaActionSet::LazyTypes);
         }
         return inference_set;
     }
@@ -387,7 +387,7 @@ public class PineconeSchema {
                 PineconeSchema::getSchemaIntern(ControlSchemaFileName),
                 PineconeManifest::ControlManifest, PineconeManifest::ControlReferenceData,
                 PineconeSchema::getInferenceActionSetIntern(), PineconeManifest::HostSources,
-                RestSchemaActions::RestSchemaActionSet::LazyResponseTypes);
+                RestSchemaActions::RestSchemaActionSet::LazyTypes);
         }
         return control_set;
     }

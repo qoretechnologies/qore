@@ -194,10 +194,10 @@ public class BedrockSchema {
         );
         RestSchemaActions::RestSchemaActionSet control(parsed[0],
             BedrockControlManifest::Manifest, BedrockControlManifest::ReferenceData,
-            NOTHING, NOTHING, RestSchemaActions::RestSchemaActionSet::LazyResponseTypes);
+            NOTHING, NOTHING, RestSchemaActions::RestSchemaActionSet::LazyTypes);
         RestSchemaActions::RestSchemaActionSet runtime(parsed[1],
             BedrockRuntimeManifest::Manifest, NOTHING, (control,),
-            NOTHING, RestSchemaActions::RestSchemaActionSet::LazyResponseTypes);
+            NOTHING, RestSchemaActions::RestSchemaActionSet::LazyTypes);
         return {"schemas": parsed, "action_sets": (control, runtime)};
     }
 }

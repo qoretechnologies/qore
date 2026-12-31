@@ -61,7 +61,7 @@ module DataProvider {
     # of lazy registrations and the restore of a pending one, the second copy of a failure that a stop ended, the
     # removal of a thread's frame of a lazy value or an app, and the wait for the static initializers
     domains = "DATABASE,PROCESS_CONTROL,THREAD_CONTROL,EMBEDDED_LOGIC";
-    version = "3.76";
+    version = "3.77";
     desc = "user module for data integration patterns and data and API introspection";
     author = "David Nichols <david@qore.org>";
     url = "http://qore.org";
@@ -2613,6 +2613,16 @@ auto v = limit.acceptsValue(NOTHING);  # NOTHING, not 20
 */
 /** @page dataprovider_relnotes Release Notes
 
+    @section dataprovider_v3_77 DataProvider v3.77
+    - an action can give its options with the callback
+      @ref DataProvider::DataProviderActionInfo::get_options "get_options", which the catalog calls when the options are
+      first needed; code that is given an action and reads its options calls
+      @ref DataProvider::DataProviderActionCatalog::resolveActionOptions()
+      "DataProviderActionCatalog::resolveActionOptions()" first (see
+      @ref dataprovider_deferred_options "deferred options"; until the options are built,
+      @ref DataProvider::DataProviderActionCatalog::getActionsNoInit()
+      "DataProviderActionCatalog::getActionsNoInit()" gives such an action without \c options;
+      <a href="https://github.com/qoretechnologies/qore/issues/10474">issue 10474</a>)
 
     @section dataprovider_v3_76 DataProvider v3.76
     - code that a sandbox governs gets what it needs from the catalog also when a catalog worker waits for its thread: a

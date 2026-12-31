@@ -3117,8 +3117,8 @@ SandboxManager::checkPublishedObjects({"entry": h});
       @endcode
     - The \c DataProvider action catalog registers entries through
       @ref Qore::SandboxManager::checkProcessWideRegistrationOf() "checkProcessWideRegistrationOf()", resolves
-      deferred \c get_output_type and \c get_dynamic_options callbacks eagerly for governed callers, and runs
-      non-governed deferred callbacks for routed readers on its worker.  The \c DataProvider factory and type
+      deferred \c get_output_type, \c get_options and \c get_dynamic_options callbacks eagerly for governed callers,
+      and runs non-governed deferred callbacks for routed readers on its worker.  The \c DataProvider factory and type
       registries and the setters of the process-wide async I/O loggers publish what they store (see above);
       migration of the other \c qlib registries to
       @ref Qore::SandboxManager::freezePublishedObjects() "freezePublishedObjects()" is tracked in

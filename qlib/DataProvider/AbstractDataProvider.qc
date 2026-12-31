@@ -4980,10 +4980,11 @@ if (provider.supportsRequestObservation()) {
     *hash<string, hash<ActionOptionInfo>> tryGetActionOptionsWithOptions(hash<DataProviderActionInfo> action,
             *hash<auto> options) {
         if (!action.data_dependent_options) {
-            return action.options;
+            return DataProviderActionCatalog::resolveActionOptions(action).options;
         }
         try {
-            return tryGetActionOptionsWithOptionsImpl(action, options);
+            return tryGetActionOptionsWithOptionsImpl(DataProviderActionCatalog::resolveActionOptions(action),
+                options);
         } catch (hash<ExceptionInfo> ex) {
             DataProviderIndexDiagnostics::report(ProviderIndexDiagnosticReason::ActionOptionsFailed,
                 NOTHING, action.app, action.action);
@@ -5009,7 +5010,8 @@ if (provider.supportsRequestObservation()) {
             hash<DataProviderActionInfo> action, *hash<auto> options) {
         try {
             checkObservable();
-            return tryGetActionOptionsForEventWithOptionsImpl(action, options);
+            return tryGetActionOptionsForEventWithOptionsImpl(DataProviderActionCatalog::resolveActionOptions(action),
+                options);
         } catch (hash<ExceptionInfo> ex) {
             DataProviderIndexDiagnostics::report(ProviderIndexDiagnosticReason::ActionOptionsFailed,
                 NOTHING, action.app, action.action);
@@ -5035,7 +5037,8 @@ if (provider.supportsRequestObservation()) {
             hash<DataProviderActionInfo> action, *hash<auto> options) {
         try {
             checkRequest();
-            return tryGetActionOptionsForRequestWithOptionsImpl(action, options);
+            return tryGetActionOptionsForRequestWithOptionsImpl(DataProviderActionCatalog::resolveActionOptions(action),
+                options);
         } catch (hash<ExceptionInfo> ex) {
             DataProviderIndexDiagnostics::report(ProviderIndexDiagnosticReason::ActionOptionsFailed,
                 NOTHING, action.app, action.action);
@@ -5061,7 +5064,8 @@ if (provider.supportsRequestObservation()) {
             hash<DataProviderActionInfo> action, *hash<auto> options) {
         try {
             checkMessages();
-            return tryGetActionOptionsForMessageWithOptionsImpl(action, options);
+            return tryGetActionOptionsForMessageWithOptionsImpl(DataProviderActionCatalog::resolveActionOptions(action),
+                options);
         } catch (hash<ExceptionInfo> ex) {
             DataProviderIndexDiagnostics::report(ProviderIndexDiagnosticReason::ActionOptionsFailed,
                 NOTHING, action.app, action.action);
@@ -5087,7 +5091,8 @@ if (provider.supportsRequestObservation()) {
             hash<DataProviderActionInfo> action, *hash<auto> options) {
         try {
             checkRead();
-            return tryGetActionOptionsForSearchWithOptionsImpl(action, options);
+            return tryGetActionOptionsForSearchWithOptionsImpl(DataProviderActionCatalog::resolveActionOptions(action),
+                options);
         } catch (hash<ExceptionInfo> ex) {
             DataProviderIndexDiagnostics::report(ProviderIndexDiagnosticReason::ActionOptionsFailed,
                 NOTHING, action.app, action.action);
@@ -5113,7 +5118,8 @@ if (provider.supportsRequestObservation()) {
             hash<DataProviderActionInfo> action, *hash<auto> options) {
         try {
             checkCreate();
-            return tryGetActionOptionsForCreateWithOptionsImpl(action, options);
+            return tryGetActionOptionsForCreateWithOptionsImpl(DataProviderActionCatalog::resolveActionOptions(action),
+                options);
         } catch (hash<ExceptionInfo> ex) {
             DataProviderIndexDiagnostics::report(ProviderIndexDiagnosticReason::ActionOptionsFailed,
                 NOTHING, action.app, action.action);
@@ -5139,7 +5145,8 @@ if (provider.supportsRequestObservation()) {
             hash<DataProviderActionInfo> action, *hash<auto> options) {
         try {
             checkUpsert();
-            return tryGetActionOptionsForUpsertWithOptionsImpl(action, options);
+            return tryGetActionOptionsForUpsertWithOptionsImpl(DataProviderActionCatalog::resolveActionOptions(action),
+                options);
         } catch (hash<ExceptionInfo> ex) {
             DataProviderIndexDiagnostics::report(ProviderIndexDiagnosticReason::ActionOptionsFailed,
                 NOTHING, action.app, action.action);
@@ -5163,7 +5170,8 @@ if (provider.supportsRequestObservation()) {
             hash<DataProviderActionInfo> action, *hash<auto> options) {
         try {
             checkUpdate();
-            return tryGetActionOptionsForUpdateWithOptionsImpl(action, options);
+            return tryGetActionOptionsForUpdateWithOptionsImpl(DataProviderActionCatalog::resolveActionOptions(action),
+                options);
         } catch (hash<ExceptionInfo> ex) {
             DataProviderIndexDiagnostics::report(ProviderIndexDiagnosticReason::ActionOptionsFailed,
                 NOTHING, action.app, action.action);
@@ -5189,7 +5197,8 @@ if (provider.supportsRequestObservation()) {
             hash<DataProviderActionInfo> action, *hash<auto> options) {
         try {
             checkDelete();
-            return tryGetActionOptionsForDeleteWithOptionsImpl(action, options);
+            return tryGetActionOptionsForDeleteWithOptionsImpl(DataProviderActionCatalog::resolveActionOptions(action),
+                options);
         } catch (hash<ExceptionInfo> ex) {
             DataProviderIndexDiagnostics::report(ProviderIndexDiagnosticReason::ActionOptionsFailed,
                 NOTHING, action.app, action.action);
@@ -5215,7 +5224,8 @@ if (provider.supportsRequestObservation()) {
             hash<DataProviderActionInfo> action, *hash<auto> options) {
         try {
             checkPipelineProcessor();
-            return tryGetActionOptionsForPipelineProcessorWithOptionsImpl(action, options);
+            return tryGetActionOptionsForPipelineProcessorWithOptionsImpl(
+                DataProviderActionCatalog::resolveActionOptions(action), options);
         } catch (hash<ExceptionInfo> ex) {
             DataProviderIndexDiagnostics::report(ProviderIndexDiagnosticReason::ActionOptionsFailed,
                 NOTHING, action.app, action.action);

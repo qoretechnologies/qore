@@ -35,7 +35,7 @@
 %requires QoreAsyncJobUtils
 %requires QoreMediaUtils >= 1.1
 %requires json
-%requires(reexport) RestSchemaActions
+%requires(reexport) RestSchemaActions >= 1.18
 
 module BflRestClient {
     version = "1.6";

@@ -52,7 +52,7 @@ class ProviderExamplesBase inherits QUnit::Test {
     }
 
     checkApp(string app) {
-        list<hash<DataProviderActionInfo>> actions = DataProviderActionCatalog::getActions(app, False);
+        list<hash<DataProviderActionInfo>> actions = DataProviderActionCatalog::getActions(app, False, False);
         assertTrue(actions.size() > 0, app + " has actions");
         int count = 0;
         foreach hash<DataProviderActionInfo> action in (actions) {

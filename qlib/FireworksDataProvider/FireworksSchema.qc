@@ -136,19 +136,19 @@ public class FireworksSchema {
         hash<string, RestSchemaActionSet> pending;
         pending.Control = new RestSchemaActionSet(FireworksSchema::loadSchema("control"),
             FireworksManifest::ControlManifest, FireworksManifest::ReferenceData,
-            NOTHING, NOTHING, RestSchemaActionSet::LazyResponseTypes);
+            NOTHING, NOTHING, RestSchemaActionSet::LazyTypes);
         pending.Upload = new RestSchemaActionSet(FireworksSchema::loadSchema("upload"),
             FireworksManifest::UploadManifest, NOTHING, pending.Control,
-            NOTHING, RestSchemaActionSet::LazyResponseTypes);
+            NOTHING, RestSchemaActionSet::LazyTypes);
         pending.Text = new RestSchemaActionSet(FireworksSchema::loadSchema("text"),
             FireworksManifest::TextManifest, NOTHING, pending.Control,
-            NOTHING, RestSchemaActionSet::LazyResponseTypes);
+            NOTHING, RestSchemaActionSet::LazyTypes);
         pending.Responses = new RestSchemaActionSet(FireworksSchema::loadSchema("responses"),
             FireworksManifest::ResponsesManifest, FireworksManifest::ResponseReferenceData, pending.Control,
-            NOTHING, RestSchemaActionSet::LazyResponseTypes);
+            NOTHING, RestSchemaActionSet::LazyTypes);
         pending.Messages = new RestSchemaActionSet(FireworksSchema::loadSchema("messages"),
             FireworksManifest::MessagesManifest, NOTHING, pending.Control,
-            NOTHING, RestSchemaActionSet::LazyResponseTypes);
+            NOTHING, RestSchemaActionSet::LazyTypes);
         return pending;
     }
 

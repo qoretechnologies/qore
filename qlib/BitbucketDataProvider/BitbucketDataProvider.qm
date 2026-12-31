@@ -30,7 +30,7 @@
 
 %requires Mime >= 1.3
 %requires(reexport) DataProvider >= 3.76
-%requires(reexport) RestSchemaActions >= 1.1
+%requires(reexport) RestSchemaActions >= 1.18
 %requires BitbucketRestClient
 %requires RestClientIo >= 1.43
 

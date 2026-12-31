@@ -57,9 +57,9 @@ public class AzureDocumentIntelligenceSchema {
                 Priv::AzureDocumentIntelligenceStreamsText, True);
             RestSchemaActionSet main(main_schema, AzureDocumentIntelligenceManifest::Main,
                 AzureDocumentIntelligenceManifest::ReferenceData,
-                NOTHING, NOTHING, RestSchemaActionSet::LazyResponseTypes);
+                NOTHING, NOTHING, RestSchemaActionSet::LazyTypes);
             RestSchemaActionSet streams(stream_schema, AzureDocumentIntelligenceManifest::Streams, NOTHING, (main,),
-                NOTHING, RestSchemaActionSet::LazyResponseTypes);
+                NOTHING, RestSchemaActionSet::LazyTypes);
             sets = (main, streams);
         }
         return sets;
