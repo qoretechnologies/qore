@@ -114,6 +114,9 @@ public class TallyWatchDataProviderBase inherits TallyDataProviderBase,
         #! The time of the first poll, also if it failed; not set when all submissions from before it were read
         *date first_attempt;
 
+        #! @ref True if @ref first_attempt is the local time and not yet that of the service
+        bool attempt_is_local = False;
+
         #! Submissions up to this time are not read any more; not set before the first poll that succeeds
         *date since;
 
@@ -259,9 +262,17 @@ public class TallyWatchDataProviderBase inherits TallyDataProviderBase,
         date now = now_us();
         if (!exists since && !exists first_attempt) {
             first_attempt = now;
+            attempt_is_local = True;
         }
         date start = since ?? (first_attempt - PartialSubmissionWindow);
         list<hash<auto>> submissions = fetchSubmissions(start);
+        # the time of the service is known now; the first list goes back far enough for both times
+        date offset = getServiceClockOffset();
+        now += offset;
+        if (attempt_is_local) {
+            first_attempt += offset;
+            attempt_is_local = False;
+        }
 
         hash<string, date> new_completed = completed;
         hash<string, date> new_partial = partial;

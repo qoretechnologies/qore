@@ -27,7 +27,7 @@
 # assume local scope for variables, do not use "$" signs
 %modern
 
-%requires(reexport) DataProvider >= 3.70
+%requires(reexport) DataProvider >= 3.75
 %requires(reexport) SmartSheetRestClient
 %requires RestClientIo
 %requires Logger >= 1.12
@@ -35,7 +35,7 @@
 module SmartSheetDataProvider {
     # the module registers process-wide functionality (data provider factories, types, apps or callbacks)
     domains = "PROCESS_CONTROL";
-    version = "1.4";
+    version = "1.5";
     desc = "User module providing a data provider API for Smartsheet spreadsheet and work "
         "management";
     author = "Qore Technologies <info@qoretechnologies.com>";
@@ -655,6 +655,11 @@ module SmartSheetDataProvider {
     To use this module, use \c "%requires SmartSheetDataProvider" in your code.
 
     @section smartsheetdataproviderrelnotes Release Notes
+
+    @subsection smartsheetdataproviderv1_5 SmartSheetDataProvider v1.5
+    - a new trigger starts at the time of the service, if its answers give it; before, it
+      started at the local time, and with a local clock that is ahead, what happened in the first time after the start
+      was not reported
 
     @subsection smartsheetdataproviderv1_4 SmartSheetDataProvider v1.4
     - the event actions declare the options of their events, and the values that are set on an action reach its event

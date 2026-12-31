@@ -81,6 +81,9 @@ public class BaseLinkerWatchDataProviderBase inherits BaseLinkerDataProviderBase
         */
         *int start_secs;
 
+        #! The local time of the first poll, until an answer has given the time of the service
+        *date local_start;
+
         #! @ref True if the journal has been read to its end since the start: the date does not count any more
         bool start_passed = False;
 
@@ -214,14 +217,27 @@ public class BaseLinkerWatchDataProviderBase inherits BaseLinkerDataProviderBase
         of them.  An answer that has only such entries is passed at once, and the next one is read
     */
     private list<hash<WatchItemInfo>> fetchWatchItems() {
-        int look_secs = get_epoch_seconds(now_us());
+        date look = now_us();
         if (!restored && !exists start_secs) {
             # before the request: an entry that is made while it runs is new
-            start_secs = exists since ? get_epoch_seconds(since) : look_secs;
+            start_secs = get_epoch_seconds(since ?? look + getServiceClockOffset());
+            if (!exists since) {
+                local_start = look;
+            }
             # stored at once: after a restart, the entries since then must not count as older ones
             commitCheckpoint(last_log_id);
         }
         list<auto> entries = getJournal(last_log_id);
+        if (exists local_start) {
+            # before an entry counts as older than the start; stored again, as a restart must not bring the local time
+            # back
+            int secs = get_epoch_seconds(local_start + getServiceClockOffset());
+            if (secs != start_secs) {
+                start_secs = secs;
+                commitCheckpoint(last_log_id);
+            }
+            remove local_start;
+        }
         while (entries) {
             list<auto> wanted = select entries, !isBeforeStart($1);
             if (wanted) {
@@ -232,7 +248,7 @@ public class BaseLinkerWatchDataProviderBase inherits BaseLinkerDataProviderBase
             entries = getJournal(last_log_id);
         }
         if (!entries) {
-            passStart(look_secs);
+            passStart(get_epoch_seconds(look + getServiceClockOffset()));
         }
         list<hash<WatchItemInfo>> items = ();
         *hash<WatchItemInfo> last_old;

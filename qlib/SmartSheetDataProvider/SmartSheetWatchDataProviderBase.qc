@@ -52,6 +52,9 @@ public class SmartSheetWatchDataProviderBase inherits SmartSheetDataProviderBase
     }
 
     private {
+        #! How long before the start the first request asks for events
+        const StartOverlap = 5m;
+
         #! Stream position for event cursor
         *string stream_position;
 
@@ -137,14 +140,22 @@ public class SmartSheetWatchDataProviderBase inherits SmartSheetDataProviderBase
     private pollOnce() {
         try {
             hash<auto> params;
+            date look = now_us();
+            date offset = getServiceClockOffset();
             # since and streamPosition are mutually exclusive per Smartsheet API docs
             if (stream_position) {
                 params.streamPosition = stream_position;
             } else {
-                params.since = format_date("YYYY-MM-DDTHH:mm:SS.000Z", now_us() - 5m);
+                params.since = format_date("YYYY-MM-DDTHH:mm:SS.000Z", look + offset - StartOverlap);
             }
 
             hash<auto> response = doGet("events", params);
+            if (!stream_position && getServiceClockOffset() < offset) {
+                # the local clock is ahead: the answer lacks the events since the start
+                params.since = format_date("YYYY-MM-DDTHH:mm:SS.000Z",
+                    look + getServiceClockOffset() - StartOverlap);
+                response = doGet("events", params);
+            }
 
             if (response.data) {
                 foreach hash<auto> event in (response.data) {

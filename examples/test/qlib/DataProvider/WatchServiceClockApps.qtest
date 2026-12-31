@@ -1,0 +1,293 @@
+#!/usr/bin/env qore
+# -*- mode: qore; indent-tabs-mode: nil -*-
+#
+# Copyright 2026 Qore Technologies, s.r.o.
+#
+# Tests the start of the triggers that keep a start time of their own when the local clock differs from the one of the
+# service
+
+%prepend-module-path "${SCRIPT_DIR}/../../../../qlib"
+%requires QUnit
+%requires json
+%requires Util
+%requires DataProvider
+%requires RestClientIo
+%requires BaseLinkerDataProvider
+%requires GoogleDriveDataProvider
+%requires SmartSheetDataProvider
+%requires TallyDataProvider
+%requires ../RestClientIo/StagedHttpServer.qm
+
+%exec-class WatchServiceClockAppsTest
+
+#! A service with a clock of its own
+class Service {
+    public {
+        StagedServer server();
+        #! how far its clock is from the local one
+        date differs;
+        list<hash<auto>> requests = ();
+        #! returns the body of the answer to a request
+        code<hash<auto>(hash<auto>)> body;
+    }
+
+    constructor(date clock_differs, code<hash<auto>(hash<auto>)> get_body) {
+        differs = clock_differs;
+        body = get_body;
+        server.any_answer = hash<StagedAnswer> sub (hash<auto> hdr) {
+            push requests, hdr;
+            return <StagedAnswer>{
+                "headers": {
+                    "Content-Type": "application/json",
+                    "Date": gmtime(time()).format("Dy, DD Mon YYYY HH:mm:SS") + " GMT",
+                },
+                "parts": (binary(make_json(body(hdr))),),
+            };
+        };
+    }
+
+    destructor() {
+        server.stop();
+    }
+
+    date time() {
+        return now_us() + differs;
+    }
+
+    RestClientIo getClient() {
+        return new RestClientIo({"url": server.url});
+    }
+}
+
+class Collector inherits DataProvider::Observer {
+    public {
+        list<hash<auto>> events = ();
+        bool refuse = False;
+    }
+
+    update(string event_id, hash<auto> data_) {
+        if (refuse) {
+            throw "REFUSED", "the event is refused";
+        }
+        push events, data_;
+    }
+}
+
+class OrderWatch inherits BaseLinkerWatchOrderCreatedDataProvider {
+    constructor(RestClientIo rest, *hash<auto> options) : BaseLinkerWatchOrderCreatedDataProvider(rest, options) {
+    }
+
+    look() {
+        pollOnce();
+    }
+}
+
+class RowWatch inherits SmartSheetWatchRowCreatedDataProvider {
+    constructor(RestClientIo rest) : SmartSheetWatchRowCreatedDataProvider(rest) {
+    }
+
+    look() {
+        pollOnce();
+    }
+}
+
+class SubmissionWatch inherits TallyWatchFormSubmissionDataProvider {
+    constructor(RestClientIo rest) : TallyWatchFormSubmissionDataProvider(rest, {"form_id": "f1"}) {
+    }
+
+    look() {
+        pollOnce();
+    }
+}
+
+class FileWatch inherits GoogleDriveWatchNewFileDataProvider {
+    constructor(RestClientIo rest) : GoogleDriveWatchNewFileDataProvider(rest) {
+    }
+
+    look() {
+        pollOnce();
+    }
+}
+
+public class WatchServiceClockAppsTest inherits QUnit::Test {
+    private {
+        # the local clock is ahead, behind and right
+        const Differences = (-10m, 10m, 0s);
+    }
+
+    constructor() : Test("WatchServiceClockApps", "1.0") {
+        addTestCase("BaseLinker", \baseLinkerTest());
+        addTestCase("BaseLinker: a start date", \baseLinkerSinceTest());
+        addTestCase("BaseLinker: a restart", \baseLinkerRestartTest());
+        addTestCase("Smartsheet", \smartSheetTest());
+        addTestCase("Tally", \tallyTest());
+        addTestCase("Tally: a time in the future", \tallyFutureTest());
+        addTestCase("Google Drive", \driveTest());
+        set_return_value(main());
+    }
+
+    #! Returns the value of a parameter in the query of the request
+    private static *string getParam(hash<auto> hdr, string name) {
+        foreach string part in (hdr.path.split("?")[1].split("&")) {
+            if (part.split("=")[0] == name) {
+                return decode_url(part.split("=")[1]);
+            }
+        }
+        return NOTHING;
+    }
+
+    #! Returns a journal of a shop as the service gives it
+    private static code<hash<auto>(hash<auto>)> getJournal(list<hash<auto>> entries) {
+        return hash<auto> sub (hash<auto> hdr) {
+            string body = decode_url(hdr.body.toString());
+            int last = (body =~ x/"last_log_id":([0-9]+)/)[0].toInt();
+            return {"status": "SUCCESS", "logs": (select entries, $1.log_id > last)};
+        };
+    }
+
+    private static hash<auto> getEntry(int id, date time) {
+        return {"log_id": id, "log_type": 1, "order_id": 100 + id, "object_id": 0,
+            "date": get_epoch_seconds(time)};
+    }
+
+    baseLinkerTest() {
+        foreach date differs in (Differences) {
+            date now = now_us() + differs;
+            Service service(differs, WatchServiceClockAppsTest::getJournal((
+                WatchServiceClockAppsTest::getEntry(1, now - 1m),
+                WatchServiceClockAppsTest::getEntry(2, now + 2s),
+            )));
+            OrderWatch w(service.getClient());
+            Collector c();
+            w.registerObserver(c);
+            w.look();
+            assertEq((102,), (map $1.order_id, c.events), string(differs));
+        }
+    }
+
+    baseLinkerSinceTest() {
+        foreach date differs in (Differences) {
+            date since = now_us() - 1h;
+            Service service(differs, WatchServiceClockAppsTest::getJournal((
+                WatchServiceClockAppsTest::getEntry(1, since - 1s),
+                WatchServiceClockAppsTest::getEntry(2, since),
+            )));
+            OrderWatch w(service.getClient(), {"since": since});
+            Collector c();
+            w.registerObserver(c);
+            w.look();
+            assertEq((102,), (map $1.order_id, c.events), string(differs));
+        }
+    }
+
+    baseLinkerRestartTest() {
+        # what is stored in the first look has the time of the service, so a restart goes on with it
+        foreach date differs in (-10m, 10m) {
+            foreach bool refuse in (False, True) {
+                date now = now_us() + differs;
+                Service service(differs, WatchServiceClockAppsTest::getJournal(refuse
+                    ? (WatchServiceClockAppsTest::getEntry(1, now + 2s),)
+                    : ()));
+                OrderWatch w(service.getClient());
+                list<hash<auto>> stored = ();
+                w.setCheckpointPersistence(NOTHING, sub (hash<auto> cp) { push stored, cp; });
+                Collector c();
+                c.refuse = refuse;
+                w.registerObserver(c);
+                w.look();
+                string label = sprintf("%s refuse: %y", differs, refuse);
+                assertTrue(stored.last().start_secs <= get_epoch_seconds(now_us() + differs), label);
+                assertTrue(stored.last().start_secs >= get_epoch_seconds(now) - 5, label);
+                # the look ended at the time of the service, which is not before the start
+                assertEq(refuse ? NOTHING : True, stored.last().start_passed, label);
+            }
+        }
+    }
+
+    smartSheetTest() {
+        foreach date differs in (Differences) {
+            Service service(differs, hash<auto> sub (hash<auto> hdr) { return {}; });
+            hash<auto> event = {"objectType": "ROW", "eventAction": "CREATED", "action": "CREATE", "objectId": 5,
+                "eventTimestamp": service.time()};
+            service.body = hash<auto> sub (hash<auto> hdr) {
+                *string since = WatchServiceClockAppsTest::getParam(hdr, "since");
+                return {
+                    "data": since && date(since) <= event.eventTimestamp ? (event,) : (),
+                    "nextStreamPosition": "p2",
+                };
+            };
+            RowWatch w(service.getClient());
+            Collector c();
+            w.registerObserver(c);
+            w.look();
+            assertEq((5,), (map $1.objectId, c.events), string(differs));
+            # another request only with a local clock that is ahead
+            assertEq(differs < 0s ? 2 : 1, service.requests.size());
+            w.look();
+            assertEq("p2", WatchServiceClockAppsTest::getParam(service.requests.last(), "streamPosition"));
+        }
+    }
+
+    tallyTest() {
+        foreach date differs in (Differences) {
+            date now = now_us() + differs;
+            list<hash<auto>> submissions = (
+                {"id": "old", "isCompleted": True, "submittedAt": gmtime(now - 1m).format("YYYY-MM-DDTHH:mm:SS") + "Z"},
+                {"id": "new", "isCompleted": True, "submittedAt": gmtime(now + 2s).format("YYYY-MM-DDTHH:mm:SS") + "Z"},
+            );
+            Service service(differs, hash<auto> sub (hash<auto> hdr) {
+                # the start is kept until a list of several pages was read again
+                bool first = WatchServiceClockAppsTest::getParam(hdr, "page") == "1";
+                return {"submissions": first ? submissions : (), "hasMore": first};
+            });
+            SubmissionWatch w(service.getClient());
+            Collector c();
+            w.registerObserver(c);
+            w.look();
+            assertEq(("new",), (map $1.id, c.events), string(differs));
+            # the start stays where it is
+            submissions += {"id": "late", "isCompleted": True,
+                "submittedAt": gmtime(now - 2m).format("YYYY-MM-DDTHH:mm:SS") + "Z"};
+            w.look();
+            assertEq(("new",), (map $1.id, c.events), string(differs));
+        }
+    }
+
+    tallyFutureTest() {
+        # it is in the future for the service, but not for the local clock, which is ahead
+        Service service(-3h, hash<auto> sub (hash<auto> hdr) {
+            return {"submissions": ({"id": "future", "isCompleted": True,
+                "submittedAt": gmtime(now_us() - 2m).format("YYYY-MM-DDTHH:mm:SS") + "Z"},), "hasMore": False};
+        });
+        SubmissionWatch w(service.getClient());
+        w.look();
+        w.look();
+        # the next list does not leave out what is submitted until then
+        assertLe(service.time(), date(WatchServiceClockAppsTest::getParam(service.requests.last(), "startDate")));
+    }
+
+    driveTest() {
+        foreach date differs in (Differences) {
+            date now = now_us() + differs;
+            Service service(differs, hash<auto> sub (hash<auto> hdr) {
+                return hdr.path =~ /startPageToken/ ? {"startPageToken": "1"} : {
+                    "newStartPageToken": "2",
+                    "changes": map {"file": {
+                        "id": $1.key,
+                        "name": $1.key,
+                        "mimeType": "text/plain",
+                        "createdTime": gmtime($1.value).format("YYYY-MM-DDTHH:mm:SS") + "Z",
+                    }}, {"old": now - 1m, "new": now + 2s}.pairIterator(),
+                };
+            });
+            FileWatch w(service.getClient());
+            Collector c();
+            w.registerObserver(c);
+            # the first look only takes the position
+            w.look();
+            assertEq((), c.events);
+            w.look();
+            assertEq(("new",), (map $1.id, c.events), string(differs));
+        }
+    }
+}

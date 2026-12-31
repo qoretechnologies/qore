@@ -155,7 +155,8 @@ public class GoogleDriveWatchDataProviderBase inherits GoogleDriveDataProviderBa
         }
         # the instant the cursor was established never moves; it is what separates a file created since the
         # watch started from one that merely changed
-        date established = since ?? now_us();
+        # the token was requested before, so the time of the service is known: files are compared with it
+        date established = since ?? getServiceTime();
         persistCheckpoint({
             "version": 1,
             "page_token": next_page_token,
