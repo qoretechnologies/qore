@@ -1199,6 +1199,29 @@ public class ProviderOutputStream inherits Qore::OutputStream {
         cast<OutputStreamWrapper>(output).cancel(ex);
     }
 
+    #! Cancels an open destination whose output is not complete
+    /** Has no effect if the destination is not open, was already completed, or was already cancelled.  If \a ex is a
+        \c BROKEN-PIPE-ERROR on a background transfer, calls @ref OutputStreamWrapper::waitForIo() "waitForIo()" after
+        cancelling so the transfer error is raised instead.
+
+        @param ex the error that caused the cancellation, if any
+
+        @since %FileLocationHandler 3.28
+    */
+    cancel(*hash<ExceptionInfo> ex) {
+        lock();
+        on_exit lck.unlock();
+        if (closed || !opened) {
+            return;
+        }
+        closed = True;
+        giveUp(ex ?? error ?? ProviderOutputStream::getInterruptedError());
+        if (ex.err == "BROKEN-PIPE-ERROR" && output instanceof OutputStreamWrapper) {
+            on_error error = $1;
+            cast<OutputStreamWrapper>(output).waitForIo();
+        }
+    }
+
     #! Completes even an empty output
     /** If this fails, or if data could not be written before, a location is cancelled, and each further call raises the
         error again. The call has no effect if the output is complete

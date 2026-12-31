@@ -1,0 +1,897 @@
+#!/usr/bin/env qore
+# -*- mode: qore; indent-tabs-mode: nil -*-
+# Copyright (C) 2026 Qore Technologies, s.r.o.
+
+%modern
+
+%prepend-module-path "${SCRIPT_DIR}/../../../../qlib"
+%requires QUnit
+%requires FsUtil
+%requires FileLocationHandler
+%requires JsonFileDataProvider
+%requires YamlDocumentDataProvider
+
+%exec-class WriteProviderOutputTest
+
+class RecordingOutputStream inherits Qore::OutputStream {
+    public {
+        binary data = binary();
+        int closes = 0;
+        *string fail_on;
+        *code on_write;
+    }
+
+    write(binary d) {
+        if (fail_on == "write") {
+            throw "TEST-WRITE-ERROR", "simulated write failure";
+        }
+        if (fail_on == "broken_pipe") {
+            throw "BROKEN-PIPE-ERROR", "simulated broken pipe";
+        }
+        data += d;
+        if (on_write) {
+            code cb = remove on_write;
+            cb();
+        }
+    }
+
+    close() {
+        ++closes;
+        if (fail_on == "close") {
+            throw "TEST-CLOSE-ERROR", "simulated close failure";
+        }
+    }
+}
+
+class MockWrapperState {
+    public {
+        RecordingOutputStream inner;
+        bool cancelled = False;
+        int cancel_count = 0;
+        bool dropped = False;
+        *hash<ExceptionInfo> cancel_ex;
+        bool waited = False;
+        UrlParseMode open_url_mode;
+    }
+
+    constructor(RecordingOutputStream inner, UrlParseMode mode) {
+        self.inner = inner;
+        self.open_url_mode = mode;
+    }
+}
+
+class MockOutputStreamWrapper inherits FileLocationHandler::OutputStreamWrapper {
+    public {
+        MockWrapperState rec;
+        *string fail_wait;
+    }
+
+    constructor(MockWrapperState rec, *string fail_wait) : OutputStreamWrapper(rec.inner, new WaitGroup()) {
+        self.rec = rec;
+        self.fail_wait = fail_wait;
+    }
+
+    cancel(*hash<ExceptionInfo> ex) {
+        rec.cancelled = True;
+        ++rec.cancel_count;
+        rec.cancel_ex = ex;
+    }
+
+    private dropImpl() {
+        rec.dropped = True;
+    }
+
+    waitForIo() {
+        rec.waited = True;
+        if (fail_wait) {
+            throw fail_wait, "simulated background transfer error";
+        }
+    }
+}
+
+class MockSchemeState {
+    public {
+        static *string fail_open;
+        static *string fail_write;
+        static *string fail_close;
+        static *string fail_wait;
+        static list<MockWrapperState> records = ();
+    }
+
+    static reset() {
+        remove fail_open;
+        remove fail_write;
+        remove fail_close;
+        remove fail_wait;
+        records = ();
+    }
+}
+
+class MockLocationHandler inherits FileLocationHandler::AbstractFileLocationHandler {
+    string getName() {
+        return "wpotest";
+    }
+
+    private binary getBinaryFileImpl(string scheme, string location, *hash<auto> opts) {
+        throw "UNSUPPORTED", "read not implemented";
+    }
+
+    private string getTextFileImpl(string scheme, string location, *hash<auto> opts) {
+        throw "UNSUPPORTED", "read not implemented";
+    }
+
+    private Qore::InputStream getBinaryStreamImpl(string scheme, string location, *hash<auto> opts) {
+        throw "UNSUPPORTED", "read not implemented";
+    }
+
+    private Qore::StreamReader getStreamReaderImpl(string scheme, string location, *hash<auto> opts) {
+        throw "UNSUPPORTED", "read not implemented";
+    }
+
+    private OutputStreamWrapper getOutputStreamImpl(string scheme, string location, *hash<auto> opts) {
+        if (MockSchemeState::fail_open) {
+            throw MockSchemeState::fail_open, "simulated open failure";
+        }
+        RecordingOutputStream inner();
+        inner.fail_on = MockSchemeState::fail_write ?? MockSchemeState::fail_close;
+        MockWrapperState rec(inner, get_url_parse_mode());
+        MockSchemeState::records += rec;
+        return new MockOutputStreamWrapper(rec, MockSchemeState::fail_wait);
+    }
+
+    private writeFileImpl(string scheme, string location, data contents, *hash<auto> opts) {
+        throw "UNSUPPORTED", "writeFile not implemented";
+    }
+
+    private AbstractPollOperation getIoPollerForLocationImpl(string scheme, string location, *hash<auto> opts) {
+        throw "UNSUPPORTED", "poller not implemented";
+    }
+
+    private hash<string, hash<FileHandlerOptionInfo>> getReadOptionsImpl() {
+        return {};
+    }
+
+    private hash<string, hash<FileHandlerOptionInfo>> getWriteOptionsImpl() {
+        return {};
+    }
+}
+
+class WriteProviderOutputTest inherits QUnit::Test {
+    constructor() : Test("WriteProviderOutputTest", "1.0", \ARGV) {
+        FileLocationHandler::tryRegisterHandler("wpotest", new MockLocationHandler());
+
+        addTestCase("constructor and hasOutput", \constructorAndHasOutputTest());
+        addTestCase("single-use location write", \singleUseLocationWriteTest());
+        addTestCase("repeatable location write and writeData", \repeatableLocationWriteAndWriteDataTest());
+        addTestCase("forDeferred and URL parse mode floor", \forDeferredAndUrlParseModeFloorTest());
+        addTestCase("writeStream and wrapper handling", \writeStreamTest());
+        addTestCase("lost records and exception unwinding", \lostRecordsAndExceptionUnwindingTest());
+        addTestCase("copy semantics", \copyTest());
+        addTestCase("sandbox and filesystem confinement", \sandboxAndConfinementTest());
+        addTestCase("JSON and YAML provider integration", \providerIntegrationTest());
+
+        set_return_value(main());
+    }
+
+    constructorAndHasOutputTest() {
+        TmpDir tmp("wpo-ctor-");
+        string p = tmp.path + "/out.bin";
+        RecordingOutputStream s();
+
+        WriteProviderOutput none_out();
+        assertFalse(none_out.hasOutput());
+        none_out.recordCreated();
+        none_out.checkLost("TEST-ERR", "none");
+        none_out.write(sub (Qore::OutputStream os) {
+            fail("write callback must not run when there is no output");
+        });
+        none_out.writeData(binary("ignored"));
+
+        WriteProviderOutput single_path(p);
+        assertTrue(single_path.hasOutput());
+        assertFalse(is_file(p), "unconfined local file is not created until write()");
+
+        WriteProviderOutput rep_path(p, NOTHING, True);
+        assertTrue(rep_path.hasOutput());
+        assertFalse(is_file(p));
+
+        WriteProviderOutput stream_only(NOTHING, s);
+        assertTrue(stream_only.hasOutput());
+
+        WriteProviderOutput rep_stream(NOTHING, s, True);
+        assertTrue(rep_stream.hasOutput());
+
+        assertThrows("WRITE-PROVIDER-OUTPUT-ERROR", sub () {
+            WriteProviderOutput bad(p, s);
+        });
+    }
+
+    singleUseLocationWriteTest() {
+        TmpDir tmp("wpo-single-");
+        string p = tmp.path + "/doc.txt";
+
+        # Happy path: single write, consumed afterwards
+        {
+            WriteProviderOutput out(p);
+            out.recordCreated();
+            out.write(sub (Qore::OutputStream os) {
+                os.write(binary("first"));
+            });
+            assertEq(binary("first"), ReadOnlyFile::readBinaryFile(p));
+            out.checkWritten();
+            out.checkLost("TEST-LOST", p);
+
+            # Second write is a no-op because single-use location was consumed
+            bool ran = False;
+            out.write(sub (Qore::OutputStream os) {
+                ran = True;
+                os.write(binary("second"));
+            });
+            assertFalse(ran);
+            assertEq(binary("first"), ReadOnlyFile::readBinaryFile(p));
+        }
+
+        # Open failure is reported BEFORE write_to callback runs, retained for checkWritten() and subsequent write()
+        {
+            string bad_path = tmp.path + "/no-such-dir/doc.txt";
+            WriteProviderOutput out(bad_path);
+            out.recordCreated();
+            bool callback_ran = False;
+            assertThrows("FILE-OPEN2-ERROR", sub () {
+                out.write(sub (Qore::OutputStream os) {
+                    callback_ran = True;
+                    os.write(binary("data"));
+                });
+            });
+            assertFalse(callback_ran, "open error must fire before callback serializes data");
+            assertThrows("FILE-OPEN2-ERROR", \out.checkWritten());
+            assertThrows("FILE-OPEN2-ERROR", sub () {
+                out.write(sub (Qore::OutputStream os) {
+                    callback_ran = True;
+                });
+            });
+            assertFalse(callback_ran);
+            # pending was cleared on write() entry so destructor does not emit a second lost-records error
+            out.checkLost("TEST-LOST", bad_path);
+            # setDone() clears the retained write error
+            out.setDone();
+            out.checkWritten();
+        }
+
+        # Failure during write_to on a local file cancels and removes the incomplete file from disk
+        {
+            string partial_file = tmp.path + "/partial-cancel.txt";
+            WriteProviderOutput out(partial_file);
+            out.recordCreated();
+            assertThrows("SERIALIZE-ERROR", sub () {
+                out.write(sub (Qore::OutputStream os) {
+                    os.write(binary("partial"));
+                    throw "SERIALIZE-ERROR", "encoder failed";
+                });
+            });
+            assertFalse(is_file(partial_file), "failed single-use local write must remove incomplete file");
+            assertThrows("SERIALIZE-ERROR", \out.checkWritten());
+            out.checkLost("TEST-LOST", partial_file);
+        }
+
+        # Failure during write_to cancels OutputStreamWrapper explicitly with the exception and retains the error
+        {
+            MockSchemeState::reset();
+            on_exit MockSchemeState::reset();
+            WriteProviderOutput out("wpotest://single-cancel");
+            out.recordCreated();
+            assertThrows("SERIALIZE-ERROR", sub () {
+                out.write(sub (Qore::OutputStream os) {
+                    os.write(binary("partial"));
+                    throw "SERIALIZE-ERROR", "encoder failed";
+                });
+            });
+            assertEq(1, MockSchemeState::records.size());
+            assertTrue(MockSchemeState::records[0].cancelled, "partial write must cancel OutputStreamWrapper");
+            assertEq(1, MockSchemeState::records[0].cancel_count, "cancel must run exactly once");
+            assertEq("SERIALIZE-ERROR", MockSchemeState::records[0].cancel_ex.err);
+            assertEq(0, MockSchemeState::records[0].inner.closes, "partial write must not close stream");
+            assertThrows("SERIALIZE-ERROR", \out.checkWritten());
+            out.checkLost("TEST-LOST", "wpotest://single-cancel");
+        }
+
+        # Single-use write() maps BROKEN-PIPE-ERROR to background transfer error from waitForIo()
+        {
+            MockSchemeState::reset();
+            on_exit MockSchemeState::reset();
+            MockSchemeState::fail_write = "broken_pipe";
+            MockSchemeState::fail_wait = "HTTP-502-ERROR";
+            WriteProviderOutput out("wpotest://single-broken-pipe");
+            assertThrows("HTTP-502-ERROR", sub () {
+                out.write(sub (Qore::OutputStream os) {
+                    os.write(binary("payload"));
+                });
+            });
+            assertEq(1, MockSchemeState::records.size());
+            assertTrue(MockSchemeState::records[0].cancelled);
+            assertEq(1, MockSchemeState::records[0].cancel_count);
+            assertEq("BROKEN-PIPE-ERROR", MockSchemeState::records[0].cancel_ex.err);
+            assertTrue(MockSchemeState::records[0].waited);
+            assertThrows("HTTP-502-ERROR", \out.checkWritten());
+        }
+
+        # Single-use thread_exit inside write_to cancels local file and OutputStreamWrapper with STREAM-INTERRUPTED-ERROR
+        {
+            string thr_file = tmp.path + "/single-thread-exit.txt";
+            WriteProviderOutput local_out(thr_file);
+            Counter done(1);
+            background sub () {
+                on_exit done.dec();
+                local_out.write(sub (Qore::OutputStream os) {
+                    os.write(binary("half"));
+                    thread_exit;
+                });
+            }();
+            done.waitForZero();
+            assertFalse(is_file(thr_file), "thread_exit in single-use local write must remove incomplete file");
+
+            MockSchemeState::reset();
+            on_exit MockSchemeState::reset();
+            WriteProviderOutput mock_out("wpotest://single-thread-exit");
+            Counter done2(1);
+            background sub () {
+                on_exit done2.dec();
+                mock_out.write(sub (Qore::OutputStream os) {
+                    os.write(binary("half"));
+                    thread_exit;
+                });
+            }();
+            done2.waitForZero();
+            assertEq(1, MockSchemeState::records.size());
+            assertEq(1, MockSchemeState::records[0].cancel_count);
+            assertEq("STREAM-INTERRUPTED-ERROR", MockSchemeState::records[0].cancel_ex.err);
+        }
+
+        # Direct ProviderOutputStream::cancel() edge cases: unopened, closed, prior write error, BROKEN-PIPE transfer error
+        {
+            # Unopened and already-closed cancel() are no-ops
+            string pos_file = tmp.path + "/pos-cancel.txt";
+            ProviderOutputStream pos_unopened(pos_file);
+            pos_unopened.cancel();
+            assertFalse(is_file(pos_file));
+
+            ProviderOutputStream pos_closed(pos_file);
+            pos_closed.open();
+            pos_closed.write(binary("done"));
+            pos_closed.finish();
+            pos_closed.cancel();
+            assertEq(binary("done"), ReadOnlyFile::readBinaryFile(pos_file));
+
+            # Prior write error is preserved by no-arg cancel()
+            MockSchemeState::reset();
+            on_exit MockSchemeState::reset();
+            MockSchemeState::fail_write = "write";
+            ProviderOutputStream pos_err("wpotest://pos-prior-err");
+            pos_err.open();
+            assertThrows("TEST-WRITE-ERROR", \pos_err.write(), (binary("x"),));
+            pos_err.cancel();
+            assertEq(1, MockSchemeState::records.size());
+            assertEq(1, MockSchemeState::records[0].cancel_count);
+            assertEq("TEST-WRITE-ERROR", MockSchemeState::records[0].cancel_ex.err);
+            assertThrows("TEST-WRITE-ERROR", \pos_err.finish());
+
+            # cancel(BROKEN-PIPE-ERROR) updates retained error to the waitForIo() transfer error
+            MockSchemeState::reset();
+            MockSchemeState::fail_wait = "HTTP-503-ERROR";
+            ProviderOutputStream pos_bp("wpotest://pos-bp");
+            pos_bp.open();
+            assertThrows("HTTP-503-ERROR", \pos_bp.cancel(), (<ExceptionInfo>{
+                "err": "BROKEN-PIPE-ERROR",
+                "desc": "pipe broke",
+            },));
+            assertThrows("HTTP-503-ERROR", \pos_bp.finish());
+        }
+
+        # writeData() is rejected on single-use locations and when current_path is passed to single-use stream/empty helpers
+        {
+            string single_p = tmp.path + "/single-reject.txt";
+            WriteProviderOutput out(single_p);
+            assertThrows("WRITE-PROVIDER-OUTPUT-ERROR", \out.writeData(), (binary("x"), single_p));
+            assertThrows("WRITE-PROVIDER-OUTPUT-ERROR", \out.writeData(), (binary("x"),));
+            out.write(sub (Qore::OutputStream os) {
+                os.write(binary("ok"));
+            });
+            assertThrows("WRITE-PROVIDER-OUTPUT-ERROR", \out.writeData(), (binary("y"), single_p));
+            assertEq(binary("ok"), ReadOnlyFile::readBinaryFile(single_p));
+
+            RecordingOutputStream s();
+            WriteProviderOutput single_stream(NOTHING, s);
+            assertThrows("WRITE-PROVIDER-OUTPUT-ERROR", \single_stream.writeData(), (binary("nope"), single_p));
+            WriteProviderOutput single_empty();
+            assertThrows("WRITE-PROVIDER-OUTPUT-ERROR", \single_empty.writeData(), (binary("nope"), single_p));
+        }
+    }
+
+    repeatableLocationWriteAndWriteDataTest() {
+        TmpDir tmp("wpo-repeat-");
+        string p1 = tmp.path + "/a.txt";
+        string p2 = tmp.path + "/b.txt";
+
+        # Repeated writeData() calls overwrite and invoke completed callback
+        {
+            WriteProviderOutput out(p1, NOTHING, True);
+            int completed_calls = 0;
+            out.recordCreated();
+            out.writeData(binary("v1"), NOTHING, sub () { ++completed_calls; });
+            assertEq(binary("v1"), ReadOnlyFile::readBinaryFile(p1));
+            assertEq(1, completed_calls);
+
+            out.recordCreated();
+            out.writeData(binary("v2"), p1, sub () { ++completed_calls; });
+            assertEq(binary("v2"), ReadOnlyFile::readBinaryFile(p1));
+            assertEq(2, completed_calls);
+
+            # Changed path opens the new location instead of prepared_path
+            out.writeData(binary("v3"), p2, sub () { ++completed_calls; });
+            assertEq(binary("v2"), ReadOnlyFile::readBinaryFile(p1));
+            assertEq(binary("v3"), ReadOnlyFile::readBinaryFile(p2));
+            assertEq(3, completed_calls);
+            out.checkLost("TEST-LOST", p1);
+        }
+
+        # Repeatable failure cancels and retains error; subsequent retry succeeds and clears error
+        {
+            MockSchemeState::reset();
+            on_exit MockSchemeState::reset();
+            MockSchemeState::fail_write = "write";
+            WriteProviderOutput out("wpotest://retry", NOTHING, True);
+            out.recordCreated();
+            assertThrows("TEST-WRITE-ERROR", \out.writeData(), (binary("attempt1"),));
+            assertEq(1, MockSchemeState::records.size());
+            assertTrue(MockSchemeState::records[0].cancelled);
+            assertThrows("TEST-WRITE-ERROR", \out.checkWritten());
+
+            remove MockSchemeState::fail_write;
+            out.writeData(binary("attempt2"));
+            assertEq(2, MockSchemeState::records.size());
+            assertFalse(MockSchemeState::records[1].cancelled);
+            assertTrue(MockSchemeState::records[1].waited);
+            assertEq(binary("attempt2"), MockSchemeState::records[1].inner.data);
+            out.checkWritten();
+        }
+
+        # Repeatable write(callback) maps BROKEN-PIPE-ERROR to background transfer error and preserves cancel_ex
+        {
+            MockSchemeState::reset();
+            on_exit MockSchemeState::reset();
+            MockSchemeState::fail_write = "broken_pipe";
+            MockSchemeState::fail_wait = "HTTP-500-ERROR";
+            WriteProviderOutput out("wpotest://broken-pipe", NOTHING, True);
+            assertThrows("HTTP-500-ERROR", sub () {
+                out.write(sub (Qore::OutputStream os) {
+                    os.write(binary("payload"));
+                });
+            });
+            assertEq(1, MockSchemeState::records.size());
+            assertTrue(MockSchemeState::records[0].cancelled);
+            assertEq(1, MockSchemeState::records[0].cancel_count, "cancel must run exactly once");
+            assertEq("BROKEN-PIPE-ERROR", MockSchemeState::records[0].cancel_ex.err,
+                "cancel_ex must not be clobbered by a second cancel() in on_exit");
+            assertTrue(MockSchemeState::records[0].waited);
+            assertThrows("HTTP-500-ERROR", \out.checkWritten());
+
+            # Repeatable write(callback) failure on close() cancels once with close error, then retry succeeds
+            MockSchemeState::reset();
+            MockSchemeState::fail_close = "close";
+            assertThrows("TEST-CLOSE-ERROR", sub () {
+                out.write(sub (Qore::OutputStream os) {
+                    os.write(binary("first"));
+                });
+            });
+            assertEq(1, MockSchemeState::records.size());
+            assertTrue(MockSchemeState::records[0].cancelled);
+            assertEq(1, MockSchemeState::records[0].cancel_count);
+            assertEq("TEST-CLOSE-ERROR", MockSchemeState::records[0].cancel_ex.err);
+            assertThrows("TEST-CLOSE-ERROR", \out.checkWritten());
+
+            remove MockSchemeState::fail_close;
+            out.write(sub (Qore::OutputStream os) {
+                os.write(binary("retry-ok"));
+            });
+            assertEq(2, MockSchemeState::records.size());
+            assertFalse(MockSchemeState::records[1].cancelled);
+            assertTrue(MockSchemeState::records[1].waited);
+            assertEq(binary("retry-ok"), MockSchemeState::records[1].inner.data);
+            out.checkWritten();
+
+            # Repeatable thread_exit inside write_to cancels once with STREAM-INTERRUPTED-ERROR
+            MockSchemeState::reset();
+            Counter done(1);
+            background sub () {
+                on_exit done.dec();
+                out.write(sub (Qore::OutputStream os) {
+                    os.write(binary("half"));
+                    thread_exit;
+                });
+            }();
+            done.waitForZero();
+            assertEq(1, MockSchemeState::records.size());
+            assertEq(1, MockSchemeState::records[0].cancel_count);
+            assertEq("STREAM-INTERRUPTED-ERROR", MockSchemeState::records[0].cancel_ex.err);
+        }
+    }
+
+    forDeferredAndUrlParseModeFloorTest() {
+        TmpDir tmp("wpo-deferred-");
+        string p = tmp.path + "/deferred.txt";
+
+        # Reject both has_location and stream
+        {
+            RecordingOutputStream s();
+            assertThrows("WRITE-PROVIDER-OUTPUT-ERROR", sub () {
+                WriteProviderOutput::forDeferred(True, s);
+            });
+        }
+
+        WriteProviderOutput d_none = WriteProviderOutput::forDeferred(False);
+        assertFalse(d_none.hasOutput());
+        d_none.recordCreated();
+        d_none.checkLost("TEST-LOST", "none");
+
+        WriteProviderOutput d_loc = WriteProviderOutput::forDeferred(True, NOTHING, UrlParseMode::Strict);
+        assertTrue(d_loc.hasOutput());
+        d_loc.recordCreated();
+        # Calling write() or writeData() without current_path fails loudly AND preserves pending + clean checkWritten()
+        assertThrows("WRITE-PROVIDER-OUTPUT-ERROR", sub () {
+            d_loc.write(sub (Qore::OutputStream os) {
+                os.write(binary("nope"));
+            });
+        });
+        assertThrows("WRITE-PROVIDER-OUTPUT-ERROR", \d_loc.writeData(), (binary("nope"),));
+        d_loc.checkWritten();
+        assertThrows("TEST-LOST", "1 record created", \d_loc.checkLost(), ("TEST-LOST", p));
+        d_loc.writeData(binary("deferred-payload"), p);
+        assertEq(binary("deferred-payload"), ReadOnlyFile::readBinaryFile(p));
+        d_loc.checkLost("TEST-LOST", p);
+
+        # Verify creator_url_mode floor is applied when opening a deferred/changed location from Compat mode
+        {
+            MockSchemeState::reset();
+            on_exit MockSchemeState::reset();
+            UrlParseMode saved_mode = get_global_url_parse_mode();
+            set_global_url_parse_mode(UrlParseMode::Compat);
+            on_exit set_global_url_parse_mode(saved_mode);
+            WriteProviderOutput d_strict = WriteProviderOutput::forDeferred(True, NOTHING, UrlParseMode::Strict);
+            assertEq(UrlParseMode::Compat, get_url_parse_mode());
+            d_strict.writeData(binary("strict-floor"), "wpotest://floor-check");
+            assertEq(1, MockSchemeState::records.size());
+            assertEq(UrlParseMode::Strict, MockSchemeState::records[0].open_url_mode,
+                "openChangedPath() must enforce creator_url_mode floor");
+            assertEq(UrlParseMode::Compat, get_url_parse_mode(), "caller URL parse mode restored after write");
+        }
+    }
+
+    writeStreamTest() {
+        # close_stream = False leaves stream open
+        {
+            RecordingOutputStream s();
+            WriteProviderOutput out(NOTHING, s, True);
+            out.recordCreated();
+            out.writeStream(s, binary("abc"), False);
+            assertEq(binary("abc"), s.data);
+            assertEq(0, s.closes);
+            out.checkLost("TEST-LOST", "stream");
+        }
+
+        # close_stream = True closes plain OutputStream
+        {
+            RecordingOutputStream s();
+            WriteProviderOutput out(NOTHING, s, True);
+            out.writeStream(s, binary("def"), True);
+            assertEq(binary("def"), s.data);
+            assertEq(1, s.closes);
+        }
+
+        # close_stream = True on OutputStreamWrapper calls waitForIo() and raises transfer error
+        {
+            RecordingOutputStream inner();
+            MockWrapperState rec(inner, get_url_parse_mode());
+            MockOutputStreamWrapper w(rec, "TRANSFER-LATE-ERROR");
+            WriteProviderOutput out(NOTHING, w, True);
+            assertThrows("TRANSFER-LATE-ERROR", \out.writeStream(), (w, binary("ghi"), True));
+            assertEq(binary("ghi"), inner.data);
+            assertEq(1, inner.closes);
+            assertTrue(rec.waited);
+            assertFalse(rec.cancelled);
+            assertThrows("TRANSFER-LATE-ERROR", \out.checkWritten());
+        }
+
+        # close_stream = True on OutputStreamWrapper cancels on close() failure
+        {
+            RecordingOutputStream inner();
+            inner.fail_on = "close";
+            MockWrapperState rec(inner, get_url_parse_mode());
+            MockOutputStreamWrapper w(rec);
+            WriteProviderOutput out(NOTHING, w, True);
+            assertThrows("TEST-CLOSE-ERROR", \out.writeStream(), (w, binary("jkl"), True));
+            assertTrue(rec.cancelled);
+            assertEq("TEST-CLOSE-ERROR", rec.cancel_ex.err);
+            assertFalse(rec.waited);
+        }
+
+        # Callback creating a record during writeStream() leaves pending == 1 for checkLost()
+        {
+            RecordingOutputStream s();
+            WriteProviderOutput out(NOTHING, s, True);
+            out.recordCreated();
+            s.on_write = sub () {
+                out.recordCreated();
+            };
+            out.writeStream(s, binary("cb"), False);
+            assertThrows("TEST-LOST", "1 record created.*is lost", \out.checkLost(), ("TEST-LOST", "cb-stream"));
+            out.setDone();
+            out.checkLost("TEST-LOST", "cb-stream");
+        }
+    }
+
+    lostRecordsAndExceptionUnwindingTest() {
+        RecordingOutputStream s();
+
+        # 0, 1 (singular), and 3 (plural) pending records + URL password masking
+        {
+            WriteProviderOutput out(NOTHING, s, True);
+            out.checkLost("TEST-LOST", "https://alice:topsecret@example.com/data.json");
+
+            out.recordCreated();
+            assertThrows("TEST-LOST", "1 record created with data provider.*is lost", sub () {
+                try {
+                    out.checkLost("TEST-LOST", "https://alice:topsecret@example.com/data.json");
+                } catch (hash<ExceptionInfo> ex) {
+                    assertFalse(ex.desc.find("topsecret") >= 0, "password must be masked in error message: " + ex.desc);
+                    rethrow;
+                }
+            });
+
+            out.recordCreated();
+            out.recordCreated();
+            assertThrows("TEST-LOST", "3 records created.*are lost", \out.checkLost(), ("TEST-LOST", "my-prov"));
+            # Explicit lost_count overrides internal pending (including 0 when pending > 0)
+            out.checkLost("TEST-LOST", "my-prov", 0);
+            assertThrows("TEST-LOST", "2 records created.*are lost", \out.checkLost(), ("TEST-LOST", "my-prov", 2));
+
+            out.setDone();
+            out.checkLost("TEST-LOST", "my-prov");
+        }
+
+        # Active exception raised after creation suppresses checkLost() (verify no chained ex.next)
+        {
+            *hash<ExceptionInfo> caught;
+            try {
+                WriteProviderOutput out(NOTHING, s, True);
+                on_exit out.checkLost("TEST-LOST", "unwind");
+                out.recordCreated();
+                throw "APP-ERROR", "primary failure";
+            } catch (hash<ExceptionInfo> ex) {
+                caught = ex;
+            }
+            assertEq("APP-ERROR", caught.err);
+            assertNothing(caught.next, "checkLost() must not chain onto primary exception");
+        }
+
+        # Created while an outer exception is active (on_error) and destroyed while the SAME exception is active:
+        # checkLost() MUST still report the lost record
+        {
+            bool caught_lost = False;
+            try {
+                on_error {
+                    WriteProviderOutput out(NOTHING, s, True);
+                    out.recordCreated();
+                    try {
+                        out.checkLost("TEST-LOST", "in-on-error");
+                    } catch (hash<ExceptionInfo> ex) {
+                        if (ex.err == "TEST-LOST") {
+                            caught_lost = True;
+                        }
+                    }
+                }
+                throw "OUTER-ERROR", "outer";
+            } catch (hash<ExceptionInfo> ex) {
+                assertEq("OUTER-ERROR", ex.err);
+            }
+            assertTrue(caught_lost, "lost record inside on_error must be reported when no newer exception is active");
+        }
+
+        # Created while an outer exception is active, outer exception handled, then updateExceptionCount() lowers
+        # baseline, then a NEW exception is thrown -> new exception propagates alone (no chained ex.next)
+        {
+            *WriteProviderOutput escaped;
+            try {
+                on_error {
+                    escaped = new WriteProviderOutput(NOTHING, s, True);
+                }
+                throw "OUTER-ERROR", "outer";
+            } catch (hash<ExceptionInfo> ex) {
+                assertEq("OUTER-ERROR", ex.err);
+            }
+            *hash<ExceptionInfo> caught;
+            try {
+                on_exit escaped.checkLost("TEST-LOST", "after-outer", 1);
+                escaped.updateExceptionCount();
+                throw "NEW-ERROR", "new failure";
+            } catch (hash<ExceptionInfo> ex) {
+                caught = ex;
+            }
+            assertEq("NEW-ERROR", caught.err);
+            assertNothing(caught.next, "checkLost() must not chain onto NEW-ERROR after updateExceptionCount()");
+        }
+
+        # Cross-thread: created on thread A while an exception is active on thread A,
+        # checked on thread B while an exception is active on thread B -> thread B's exception propagates alone
+        {
+            *WriteProviderOutput cross;
+            try {
+                on_error {
+                    cross = new WriteProviderOutput(NOTHING, s, True);
+                    cross.recordCreated();
+                }
+                throw "THREAD-A-ERR", "a";
+            } catch (hash<ExceptionInfo> ex) {
+                assertEq("THREAD-A-ERR", ex.err);
+            }
+            Counter done(1);
+            *hash<ExceptionInfo> thread_b_ex;
+            background sub () {
+                on_exit done.dec();
+                try {
+                    on_exit cross.checkLost("TEST-LOST", "cross-thread");
+                    throw "THREAD-B-ERR", "b";
+                } catch (hash<ExceptionInfo> ex) {
+                    thread_b_ex = ex;
+                }
+            }();
+            done.waitForZero();
+            assertEq("THREAD-B-ERR", thread_b_ex.err);
+            assertNothing(thread_b_ex.next, "checkLost() must not chain onto THREAD-B-ERR");
+        }
+    }
+
+    copyTest() {
+        TmpDir tmp("wpo-copy-");
+        string p = tmp.path + "/copy.txt";
+
+        # Single-use location cannot be copied before or after write()
+        {
+            WriteProviderOutput single(p);
+            assertThrows("COPY-ERROR", sub () { single.copy(); });
+            single.write(sub (Qore::OutputStream os) {
+                os.write(binary("one"));
+            });
+            assertThrows("COPY-ERROR", sub () { single.copy(); });
+        }
+
+        # Repeatable location copy starts with fresh pending = 0 and no retained error
+        {
+            MockSchemeState::reset();
+            on_exit MockSchemeState::reset();
+            MockSchemeState::fail_write = "write";
+            WriteProviderOutput orig("wpotest://copy-rep", NOTHING, True);
+            assertThrows("TEST-WRITE-ERROR", \orig.writeData(), (binary("bad"),));
+            orig.recordCreated();
+            orig.recordCreated();
+
+            WriteProviderOutput dup = orig.copy();
+            dup.checkWritten();
+            dup.checkLost("TEST-LOST", "dup");
+            assertThrows("TEST-LOST", "2 records created", \orig.checkLost(), ("TEST-LOST", "orig"));
+
+            remove MockSchemeState::fail_write;
+            dup.writeData(binary("from-dup"));
+            assertEq(binary("from-dup"), MockSchemeState::records[1].inner.data);
+            orig.setDone();
+        }
+
+        # Stream-only, deferred, and no-output copies succeed with fresh pending = 0
+        {
+            RecordingOutputStream s();
+            WriteProviderOutput orig(NOTHING, s);
+            orig.recordCreated();
+            WriteProviderOutput dup = orig.copy();
+            dup.checkLost("TEST-LOST", "dup-stream");
+            orig.setDone();
+
+            WriteProviderOutput d = WriteProviderOutput::forDeferred(True);
+            d.recordCreated();
+            WriteProviderOutput d_dup = d.copy();
+            d_dup.checkLost("TEST-LOST", "dup-deferred");
+            d.setDone();
+
+            WriteProviderOutput empty();
+            WriteProviderOutput empty_dup = empty.copy();
+            assertFalse(empty_dup.hasOutput());
+        }
+    }
+
+    sandboxAndConfinementTest() {
+        TmpDir tmp("wpo-sb-");
+        string allowed_dir = tmp.path + "/allowed";
+        string denied_dir = tmp.path + "/denied";
+        mkdir(allowed_dir);
+        mkdir(denied_dir);
+
+        # Single-use WriteProviderOutput under filesystem root confinement opens immediately
+        string confined_file = allowed_dir + "/confined.txt";
+        WriteProviderOutput confined_out = SandboxManager::callWithFilesystemRoot(allowed_dir,
+            QSEC_READ | QSEC_WRITE | QSEC_CREATE,
+            WriteProviderOutput sub () {
+                return new WriteProviderOutput(confined_file);
+            });
+        assertTrue(is_file(confined_file), "confined single-use WriteProviderOutput opens immediately");
+        confined_out.write(sub (Qore::OutputStream os) {
+            os.write(binary("confined-data"));
+        });
+        assertEq(binary("confined-data"), ReadOnlyFile::readBinaryFile(confined_file));
+
+        # SandboxManager denying path rejects both single-use and repeatable modes at construction
+        SandboxManager sm();
+        sm.addFilesystemAllowedPath(allowed_dir, QSEC_READ | QSEC_WRITE | QSEC_CREATE);
+        Program pgm(PO_NEW_STYLE | PO_NO_CHILD_PO_RESTRICTIONS);
+        pgm.loadModule("FileLocationHandler");
+        pgm.setSandboxManager(sm);
+        pgm.parse(sprintf("%%modern
+sub check_denied(string p, bool rep) {
+    WriteProviderOutput o(p, NOTHING, rep);
+}
+sub check_allowed(string p, bool rep) {
+    WriteProviderOutput o(p, NOTHING, rep);
+}
+"), "sb-wpo");
+
+        string denied_file = denied_dir + "/nope.txt";
+        assertThrows("FILESYSTEM-ACCESS-DENIED", \pgm.callFunction(), ("check_denied", denied_file, False));
+        assertThrows("FILESYSTEM-ACCESS-DENIED", \pgm.callFunction(), ("check_denied", denied_file, True));
+        assertFalse(is_file(denied_file));
+
+        string allowed_file = allowed_dir + "/ok.txt";
+        pgm.callFunction("check_allowed", allowed_file, True);
+        assertFalse(is_file(allowed_file), "repeatable WriteProviderOutput must not create file at construction");
+    }
+
+    providerIntegrationTest() {
+        TmpDir tmp("wpo-int-");
+
+        # JsonFileWriteDataProvider copy keeps independent pending tracking and rollback clears it
+        {
+            string jp = tmp.path + "/out.json";
+            JsonFileWriteDataProvider p({"path": jp});
+            p.createRecord({"a": 1});
+            JsonFileWriteDataProvider p2 = p.copy();
+            # p2 has 0 pending records of its own, so destroying p2 does not throw
+            delete p2;
+            p.commit();
+            assertTrue(is_file(jp));
+
+            # rollback() discards pending records so destructor does not throw
+            JsonFileWriteDataProvider p3({"path": tmp.path + "/rolled-back.json"});
+            p3.createRecord({"b": 2});
+            p3.rollback();
+            delete p3;
+            assertFalse(is_file(tmp.path + "/rolled-back.json"));
+        }
+
+        # YamlDocumentWriteDataProvider copy, empty-string path in both constructors, and non-closing stream behavior
+        {
+            RecordingOutputStream s();
+            YamlDocumentWriteDataProvider y({"stream": s});
+            y.createRecord({"k": "v"});
+            YamlDocumentWriteDataProvider y2 = y.copy();
+            y2.commit();
+            assertEq(0, s.closes, "YamlDocumentWriteDataProvider must not close caller stream");
+            assertRegex("k: \"?v\"?", s.data.toString("UTF-8"));
+
+            YamlDocumentWriteDataProvider y_empty_untyped({"path": ""});
+            y_empty_untyped.createRecord({"x": 1});
+            y_empty_untyped.commit();
+            assertRegex("x: 1", y_empty_untyped.getData().toString("UTF-8"));
+
+            YamlDocumentWriteDataProvider y_empty_typed(<YamlDocumentWriteDataProviderOptions>{"path": ""});
+            y_empty_typed.createRecord({"y": 2});
+            y_empty_typed.commit();
+            assertRegex("\"?y\"?: 2", y_empty_typed.getData().toString("UTF-8"));
+        }
+    }
+}
