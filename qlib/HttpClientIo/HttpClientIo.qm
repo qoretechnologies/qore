@@ -338,6 +338,11 @@ if (state == HttpClientConnectionState::Draining) {
     @section httpclientio_relnotes Release Notes
 
     @subsection httpclientio_v1_53 Version 1.53
+    - a request with cookies that sandboxed code starts with
+      @ref HttpClientIo::HttpClientConnectionManager::requestAsync() "requestAsync()" for a target that this code may
+      use returns its answer and keeps the cookies of the answer, also if the code owns the connection manager with a
+      proof; added
+      @ref HttpClientIo::HttpClientOwnerIdentity::decideOrigin() "HttpClientOwnerIdentity::decideOrigin()"
     - added the request option @ref HttpClientIo::HttpClientRequestOptions::hide_target "hide_target": the messages of
       the request give \c "<masked>" for its target and its URL
     - added @ref HttpClientIo::HttpClientConnectionManager::parseProxyUrl()
