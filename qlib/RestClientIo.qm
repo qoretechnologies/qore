@@ -30,7 +30,7 @@
 %requires DataProvider >= 3.14
 %requires(reexport) RestClient >= 2.56
 %requires HttpServerUtil >= 1.6
-%requires(reexport) HttpClientIo >= 1.52
+%requires(reexport) HttpClientIo >= 1.53
 %requires(reexport) HttpClientStreamingIo >= 1.3
 %requires(reexport) RestSchemaValidator >= 2.16
 %requires Swagger >= 2.19
@@ -48,7 +48,7 @@
 %requires json
 
 module RestClientIo {
-    version = "1.42";
+    version = "1.43";
     desc = "REST client over HTTP/1.1, HTTP/2, and HTTP/3 connections";
     author = "Qore Technologies, s.r.o.";
     url = "https://qore.org";
@@ -288,6 +288,12 @@ resp = rc.restGet("/api/data");
     it is in the I/O threads for the messages of every asynchronous request.
 
     @section restclientio_relnotes Release Notes
+
+    @subsection restclientio_v1_43 Version 1.43
+    - added per-request physical HTTP attempt reporting via @ref HttpClientIo::HttpClientAttemptInfo
+      "HttpClientAttemptInfo" across synchronous, asynchronous, and SSE requests, including redirects,
+      authentication replays, and transport retries
+      (<a href="https://github.com/qoretechnologies/qore/issues/9838">issue 9838</a>)
 
     @subsection restclientio_v1_42 Version 1.42
     - a connect error after a redirected write, or after a write that the server answered and that is sent again
@@ -4305,10 +4311,17 @@ while (*hash<SseMessageInfo> evt = reader.readEvent(30s)) {
                     rethrow mex.err, mex.desc, mex.arg;
                 }
             }
-            ensureTokenFor(hdr);
+            {
+                HttpClientIo::HttpClientAttemptScope suppress_token_attempts(NOTHING);
+                ensureTokenFor(hdr);
+            }
             # the thread can be in a request of its own with this client
             enterRequestLogin();
             on_exit leaveRequestLogin();
+            *code<nothing(hash<HttpClientIo::HttpClientAttemptInfo>)> attempt_cb
+                = HttpClientIo::HttpClientAttemptScope::current();
+            string attempt_cause = "first";
+            *string attempt_cause_reason;
             # the caller's headers may be narrowed to one value type (e.g. hash<string, int> for {"X-Count": 1}),
             # so the Accept header is added in a hash that accepts values of any type
             {
@@ -4342,15 +4355,17 @@ while (*hash<SseMessageInfo> evt = reader.readEvent(30s)) {
                 }
                 string origin = redirected ? rf.getOrigin() : url;
                 string req_path = redirected ? rf.getPath() : path;
-
-                # the cookie jar of the connection manager supplies cookies as with other requests; the server of a
-                # redirect target of another origin is verified whatever the opt-out of the client (qore#9124)
-                HttpClientIo::HttpClientStreamHandle stream = redirected
-                    ? mgr.acquireAndStartRedirectStreaming(rf, addClientCookiesIntern(origin, req_path,
-                        rf.getHeaders()))
-                    : mgr.acquireAndStartStreaming(origin, method, req_path,
-                        addClientCookiesIntern(origin, req_path, hdr), False, prepared.serialized_body);
+                int attempt_start_us = attempt_cb ? clock_get_monotonic_us() : 0;
+                bool attempt_reported = False;
+                *HttpClientIo::HttpClientStreamHandle stream;
                 try {
+                    # the cookie jar of the connection manager supplies cookies as with other requests; the server of a
+                    # redirect target of another origin is verified whatever the opt-out of the client (qore#9124)
+                    stream = redirected
+                        ? mgr.acquireAndStartRedirectStreaming(rf, addClientCookiesIntern(origin, req_path,
+                            rf.getHeaders()))
+                        : mgr.acquireAndStartStreaming(origin, method, req_path,
+                            addClientCookiesIntern(origin, req_path, hdr), False, prepared.serialized_body);
                     if (on_stream) {
                         on_stream(stream);
                     }
@@ -4359,12 +4374,28 @@ while (*hash<SseMessageInfo> evt = reader.readEvent(30s)) {
                     *hash<auto> response = response_start.response;
                     if (response) {
                         answered = True;
+                        if (attempt_cb) {
+                            attempt_reported = True;
+                            hash<auto> ep = HttpClientIo::HttpClientAttemptScope::extractEndpoint(origin);
+                            int dur_ms = max(0, (clock_get_monotonic_us() - attempt_start_us) / 1000);
+                            HttpClientIo::HttpClientAttemptScope::emit(attempt_cb, <HttpClientIo::HttpClientAttemptInfo>{
+                                "host": ep.host,
+                                "port": ep.port,
+                                "http_status": response.status_code,
+                                "send_state": "completely_sent",
+                                "duration_ms": dur_ms,
+                                "cause": attempt_cause,
+                                "cause_reason": attempt_cause_reason,
+                            });
+                        }
                     }
                     if (!redirected && !negotiate_retried && response && response.status_code == 401
                             && !request_context.authentication_given
                             && tryNegotiateAuthRetry(response.headers ?? {}, \hdr,
                                 \negotiate_context)) {
                         negotiate_retried = True;
+                        attempt_cause = "auth_replay";
+                        attempt_cause_reason = "http_401";
                         stream.cancel();
                         continue;
                     }
@@ -4389,6 +4420,8 @@ while (*hash<SseMessageInfo> evt = reader.readEvent(30s)) {
                             # the body of the redirect response is discarded
                             stream.cancel();
                             rf.follow(response.status_code, response.status_message, response.headers ?? {});
+                            attempt_cause = "redirect";
+                            attempt_cause_reason = sprintf("http_%d", response.status_code);
                             continue;
                         }
                         # an error response reports where it came from
@@ -4410,7 +4443,23 @@ while (*hash<SseMessageInfo> evt = reader.readEvent(30s)) {
                     return new RestClientIoSseStreamReader(self, stream,
                         http_get_list_field(response, "content-encoding"), initial_data, max_size > 0 ? max_size : 0);
                 } catch (hash<ExceptionInfo> ex) {
-                    stream.cancel();
+                    if (attempt_cb && !attempt_reported) {
+                        attempt_reported = True;
+                        hash<auto> ep = HttpClientIo::HttpClientAttemptScope::extractEndpoint(origin);
+                        int dur_ms = max(0, (clock_get_monotonic_us() - attempt_start_us) / 1000);
+                        HttpClientIo::HttpClientAttemptScope::emit(attempt_cb, <HttpClientIo::HttpClientAttemptInfo>{
+                            "host": ep.host,
+                            "port": ep.port,
+                            "send_state": HttpClientIo::HttpClientAttemptScope::classifyFailedSendState(stream, ex),
+                            "error_code": ex.err,
+                            "duration_ms": dur_ms,
+                            "cause": attempt_cause,
+                            "cause_reason": attempt_cause_reason,
+                        });
+                    }
+                    if (stream) {
+                        stream.cancel();
+                    }
                     rethrow;
                 }
             }
@@ -4725,6 +4774,10 @@ while (*binary chunk = resp.stream.read(64 * 1024)) {
                 throw "RESTCLIENTIO-OPTION-ERROR",
                     sprintf("max_response_body_size must be non-negative; got %y",
                         call_opts.max_response_body_size);
+            }
+            if (exists call_opts.attempt_callback && !call_opts.attempt_callback.callp()) {
+                throw "RESTCLIENTIO-OPTION-ERROR",
+                    sprintf("attempt_callback must be callable; got %y", call_opts.attempt_callback.type());
             }
             # the values take the rule of the client's boolean options (qore#9045)
             # in a new hash, as the caller's can have a value type that takes no bool
@@ -5327,7 +5380,10 @@ hash<RestClient::RestResponseInfo> resp = client.restDoRequestWithResponseLimit(
                     rethrow $1.err, RestClient::RedirectedRequest::addNote($1.desc, refused), $1.arg;
                 }
             }
-            ensureTokenFor(hdr);
+            {
+                HttpClientIo::HttpClientAttemptScope suppress_token_attempts(NOTHING);
+                ensureTokenFor(hdr);
+            }
 
             # 1. Snapshot config state and serialize body (or skip serialization for raw)
             hash<auto> prepared = prepareRequestAttempt(method, \path, body, \hdr, raw, request_context, keep_stream);
@@ -5366,6 +5422,15 @@ hash<RestClient::RestResponseInfo> resp = client.restDoRequestWithResponseLimit(
             if (exists call_opts.redirect_passthru) {
                 req_opts.redirect_passthru = call_opts.redirect_passthru;
             }
+            if (exists call_opts.attempt_callback) {
+                req_opts.attempt_callback = call_opts.attempt_callback;
+            }
+            if (exists call_opts.attempt_cause) {
+                req_opts.attempt_cause = call_opts.attempt_cause;
+            }
+            if (exists call_opts.attempt_cause_reason) {
+                req_opts.attempt_cause_reason = call_opts.attempt_cause_reason;
+            }
             bool stop_redirect = !exists max_redirects && isAppWrite(method);
             *bool allow_resume;
             if (stop_redirect) {
@@ -5393,15 +5458,23 @@ hash<RestClient::RestResponseInfo> resp = client.restDoRequestWithResponseLimit(
             # 3. If 401 and Negotiate is configured, run one SPNEGO challenge retry
             if (!own_auth && raw_resp.status_code == 401 && (!refused || refused.repeat)
                     && tryNegotiateAuthRetry(raw_resp.headers, \hdr, \negotiate_context)) {
+                hash<HttpClientIo::HttpClientRequestOptions> replay_opts(req_opts + {
+                    "attempt_cause": "auth_replay",
+                    "attempt_cause_reason": "http_401",
+                });
                 raw_resp = retryRequest(method, \path, body, \hdr, raw, \prepared, \refused, raw_resp, req_to,
-                    False, req_opts, NOTHING, NOTHING, keep_stream, allow_resume);
+                    False, replay_opts, NOTHING, NOTHING, keep_stream, allow_resume);
             }
 
             # 3b. If 401 and the client has a user name and password, answer a Basic or Digest challenge once
             if (!own_auth && raw_resp.status_code == 401 && (!refused || refused.repeat)
                     && tryHttpAuthRetry(raw_resp.headers, \hdr)) {
+                hash<HttpClientIo::HttpClientRequestOptions> replay_opts(req_opts + {
+                    "attempt_cause": "auth_replay",
+                    "attempt_cause_reason": "http_401",
+                });
                 raw_resp = retryRequest(method, \path, body, \hdr, raw, \prepared, \refused, raw_resp, req_to,
-                    False, req_opts, NOTHING, NOTHING, keep_stream, allow_resume);
+                    False, replay_opts, NOTHING, NOTHING, keep_stream, allow_resume);
             }
 
             # 4. If the token was rejected and OAuth2 is configured, try to refresh token and retry once
@@ -5411,6 +5484,7 @@ hash<RestClient::RestResponseInfo> resp = client.restDoRequestWithResponseLimit(
             }
             if (!own_auth && (!refused || refused.same_origin) && canRenewToken(raw_resp - "body_stream", hdr)) {
                 try {
+                    HttpClientIo::HttpClientAttemptScope suppress_token_attempts(NOTHING);
                     refreshTokenForRequest(hdr);
                 } catch () {
                     if (raisesRenewalError()) {
@@ -5429,8 +5503,12 @@ hash<RestClient::RestResponseInfo> resp = client.restDoRequestWithResponseLimit(
                 if (!refused || refused.repeat) {
                     # Remove the stale request header so it cannot override the refreshed default.
                     hdr -= getAuthHeaderName();
+                    hash<HttpClientIo::HttpClientRequestOptions> replay_opts(req_opts + {
+                        "attempt_cause": "auth_replay",
+                        "attempt_cause_reason": "oauth2_refresh",
+                    });
                     raw_resp = retryRequest(method, \path, body, \hdr, raw, \prepared, \refused, raw_resp, req_to,
-                        False, req_opts, NOTHING, NOTHING, keep_stream, allow_resume);
+                        False, replay_opts, NOTHING, NOTHING, keep_stream, allow_resume);
                 }
             }
 
@@ -5457,6 +5535,7 @@ hash<RestClient::RestResponseInfo> resp = client.restDoRequestWithResponseLimit(
                 if (!own_auth && (!refused || refused.same_origin)
                         && (canRetryAuth() || canUseNewLogin(hdr))) {
                     try {
+                        HttpClientIo::HttpClientAttemptScope suppress_token_attempts(NOTHING);
                         refreshTokenForRequest(hdr);
                     } catch () {
                         if (raisesRenewalError()) {
@@ -5471,8 +5550,12 @@ hash<RestClient::RestResponseInfo> resp = client.restDoRequestWithResponseLimit(
                     if (repeat) {
                         hdr -= getAuthHeaderName();
                         add_note = exists refused;
+                        hash<HttpClientIo::HttpClientRequestOptions> replay_opts(req_opts + {
+                            "attempt_cause": "auth_replay",
+                            "attempt_cause_reason": "body_auth_error",
+                        });
                         raw_resp = retryRequest(method, \path, body, \hdr, raw, \prepared, \refused, raw_resp, req_to,
-                            False, req_opts, NOTHING, NOTHING, keep_stream, allow_resume);
+                            False, replay_opts, NOTHING, NOTHING, keep_stream, allow_resume);
                         return buildResponse(raw_resp, prepared.error_passthru,
                             prepared.allow_any_response, method, path, hdr,
                             prepared.serialized_body, prepared.request_context);
@@ -5526,6 +5609,9 @@ hash<RestClient::RestResponseInfo> resp = client.restDoRequestWithResponseLimit(
                     ? mgr.getRequestMaxRedirects(req_opts.max_redirects)
                     : NOTHING,
                 "redirect_passthru": req_opts.redirect_passthru,
+                "attempt_callback": req_opts.attempt_callback,
+                "attempt_cause": req_opts.attempt_cause,
+                "attempt_cause_reason": req_opts.attempt_cause_reason,
             });
             HttpClientIo::HttpCancellableFuture future = op.startAsync();
             hash<auto> rv = {};
@@ -12998,6 +13084,17 @@ public class RestClientIoAsyncRequestOperation inherits Qore::AbstractPollOperat
             keeps a Future of its own.
         */
         *Future held_future;
+
+        #! Optional per-request physical attempt callback captured at construction (qore#9838)
+        *code<nothing(hash<HttpClientIo::HttpClientAttemptInfo>)> attempt_cb;
+        #! Cause of the current physical attempt
+        string attempt_cause = "first";
+        #! Sanitized reason token for @ref attempt_cause
+        *string attempt_cause_reason;
+        #! Monotonic start timestamp (us) of the current physical attempt
+        int attempt_start_us = 0;
+        #! True once the current physical attempt has been emitted
+        bool attempt_reported = False;
     }
 
     #! Creates a new async request operation
@@ -13036,6 +13133,12 @@ public class RestClientIoAsyncRequestOperation inherits Qore::AbstractPollOperat
         connector = new RestClientIoAsyncConnector(rcio);
         state = SPS_CONNECTING;
         starter = RestClientIoCookieAccess::getStarter(rcio, maker, self, False);
+        attempt_cb = request_context.call_options.attempt_callback ?? HttpClientIo::HttpClientAttemptScope::current();
+        attempt_cause = request_context.call_options.attempt_cause ?? "first";
+        attempt_cause_reason = request_context.call_options.attempt_cause_reason;
+        if (attempt_cb) {
+            attempt_start_us = clock_get_monotonic_us();
+        }
     }
 
     #! Starts the operation on the global async-I/O controller
@@ -13144,7 +13247,14 @@ public class RestClientIoAsyncRequestOperation inherits Qore::AbstractPollOperat
             try {
                 return continuePollIntern();
             } catch (hash<ExceptionInfo> ex) {
+                emitAttemptFailure(ex);
                 if (resendAfter(ex)) {
+                    attempt_cause = "retry";
+                    attempt_cause_reason = "transport_retry";
+                    attempt_reported = False;
+                    if (attempt_cb) {
+                        attempt_start_us = clock_get_monotonic_us();
+                    }
                     continue;
                 }
                 # secret URL path segments are masked in the error of the Promise and in the one raised to the
@@ -13214,12 +13324,20 @@ public class RestClientIoAsyncRequestOperation inherits Qore::AbstractPollOperat
     #! Called by the controller on completion, timeout, or cancellation
     nothing onComplete(hash<SocketPollResultInfo> result) {
         if (result.canceled) {
+            emitAttemptFailure(<ExceptionInfo>{
+                "err": "HTTPCLIENT-CANCELLED",
+                "desc": "async request was canceled",
+            });
             cancelPendingStream();
             reject(<ExceptionInfo>{
                 "err": "HTTPCLIENT-CANCELLED",
                 "desc": "async request was canceled",
             });
         } else if (result.ex) {
+            hash<ExceptionInfo> eff_ex = result.ex.err == "SOCKET-TIMEOUT"
+                ? <ExceptionInfo>{"err": "HTTPCLIENT-TIMEOUT", "desc": result.ex.desc, "arg": result.ex.arg}
+                : result.ex;
+            emitAttemptFailure(eff_ex);
             cancelPendingStream();
             if (result.ex.err == "SOCKET-TIMEOUT") {
                 reject(<ExceptionInfo>{
@@ -13231,6 +13349,10 @@ public class RestClientIoAsyncRequestOperation inherits Qore::AbstractPollOperat
                 reject(result.ex);
             }
         } else if (!goal_reached) {
+            emitAttemptFailure(<ExceptionInfo>{
+                "err": "RESTCLIENTIO-ASYNC-ERROR",
+                "desc": sprintf("async request ended in state %y without a response", state),
+            });
             cancelPendingStream();
             reject(<ExceptionInfo>{
                 "err": "RESTCLIENTIO-ASYNC-ERROR",
@@ -13362,6 +13484,7 @@ public class RestClientIoAsyncRequestOperation inherits Qore::AbstractPollOperat
 
                 io_notifier.acknowledge();
                 hash<auto> resp = pending_future.get();
+                emitAttemptResponse(resp.status_code);
                 # the server got the request, also if it is sent again with another login (see reject())
                 previous_submission = True;
                 delete pending_future;
@@ -13373,6 +13496,8 @@ public class RestClientIoAsyncRequestOperation inherits Qore::AbstractPollOperat
                         && rcio.tryPingNegotiateAuthRetry(resp.headers, \hdr,
                             \negotiate_context)) {
                     negotiate_retried = True;
+                    attempt_cause = "auth_replay";
+                    attempt_cause_reason = "http_401";
                     startNextAttempt();
                     continue;
                 }
@@ -13387,6 +13512,8 @@ public class RestClientIoAsyncRequestOperation inherits Qore::AbstractPollOperat
                         && rcio.tryHttpAuthRetry(resp.headers, \hdr)) {
                     http_auth_retried = True;
                     delete prepared_attempt;
+                    attempt_cause = "auth_replay";
+                    attempt_cause_reason = "http_401";
                     startNextAttempt();
                     continue;
                 }
@@ -13414,6 +13541,12 @@ public class RestClientIoAsyncRequestOperation inherits Qore::AbstractPollOperat
                     connector = new RestClientIoAsyncConnector(rcio, NOTHING, rf);
                     waiting_for_connection = False;
                     self_signaled_notifier = False;
+                    attempt_cause = "redirect";
+                    attempt_cause_reason = sprintf("http_%d", resp.status_code);
+                    attempt_reported = False;
+                    if (attempt_cb) {
+                        attempt_start_us = clock_get_monotonic_us();
+                    }
                     state = SPS_CONNECTING;
                     continue;
                 }
@@ -13544,6 +13677,8 @@ public class RestClientIoAsyncRequestOperation inherits Qore::AbstractPollOperat
         delete prepared_attempt;
         delete rf;
         connector = new RestClientIoAsyncConnector(rcio);
+        attempt_cause = "auth_replay";
+        attempt_cause_reason = "oauth2_refresh";
         startNextAttempt();
         return True;
     }
@@ -13557,7 +13692,49 @@ public class RestClientIoAsyncRequestOperation inherits Qore::AbstractPollOperat
         connection_ready_notifier = NOTHING;
         waiting_for_connection = False;
         self_signaled_notifier = False;
+        attempt_reported = False;
+        if (attempt_cb) {
+            attempt_start_us = clock_get_monotonic_us();
+        }
         state = SPS_CONNECTING;
+    }
+
+    private:internal emitAttemptResponse(*int status_code) {
+        if (!attempt_cb || attempt_reported) {
+            return;
+        }
+        attempt_reported = True;
+        hash<auto> ep = HttpClientIo::HttpClientAttemptScope::extractEndpoint(
+            isRedirected() ? rf.getOrigin() : rcio.getUrl());
+        int dur_ms = max(0, (clock_get_monotonic_us() - attempt_start_us) / 1000);
+        HttpClientIo::HttpClientAttemptScope::emit(attempt_cb, <HttpClientIo::HttpClientAttemptInfo>{
+            "host": ep.host,
+            "port": ep.port,
+            "http_status": status_code,
+            "send_state": "completely_sent",
+            "duration_ms": dur_ms,
+            "cause": attempt_cause,
+            "cause_reason": attempt_cause_reason,
+        });
+    }
+
+    private:internal emitAttemptFailure(hash<ExceptionInfo> ex) {
+        if (!attempt_cb || attempt_reported) {
+            return;
+        }
+        attempt_reported = True;
+        hash<auto> ep = HttpClientIo::HttpClientAttemptScope::extractEndpoint(
+            isRedirected() ? rf.getOrigin() : rcio.getUrl());
+        int dur_ms = max(0, (clock_get_monotonic_us() - attempt_start_us) / 1000);
+        HttpClientIo::HttpClientAttemptScope::emit(attempt_cb, <HttpClientIo::HttpClientAttemptInfo>{
+            "host": ep.host,
+            "port": ep.port,
+            "send_state": HttpClientIo::HttpClientAttemptScope::classifyFailedSendState(pending_stream, ex),
+            "error_code": ex.err,
+            "duration_ms": dur_ms,
+            "cause": attempt_cause,
+            "cause_reason": attempt_cause_reason,
+        });
     }
 
     private doStartConnecting() {
@@ -13868,6 +14045,17 @@ public class RestClientIoSseObservableStartOperation inherits Qore::AbstractPoll
         bool goal_reached = False;
         bool done = False;
         Mutex m();
+
+        #! Optional per-request physical attempt callback captured at construction (qore#9838)
+        *code<nothing(hash<HttpClientIo::HttpClientAttemptInfo>)> attempt_cb;
+        #! Cause of the current physical attempt
+        string attempt_cause = "first";
+        #! Sanitized reason token for @ref attempt_cause
+        *string attempt_cause_reason;
+        #! Monotonic start timestamp (us) of the current physical attempt
+        int attempt_start_us = 0;
+        #! True once the current physical attempt has been emitted
+        bool attempt_reported = False;
     }
 
     #! Creates the startup of an observable's stream
@@ -13900,6 +14088,10 @@ public class RestClientIoSseObservableStartOperation inherits Qore::AbstractPoll
         self.hdr = hdr;
         connector = new RestClientIoAsyncConnector(rcio);
         starter = RestClientIoCookieAccess::getStarter(rcio, makers, self, False);
+        attempt_cb = HttpClientIo::HttpClientAttemptScope::current();
+        if (attempt_cb) {
+            attempt_start_us = clock_get_monotonic_us();
+        }
     }
 
     #! Starts the request of the event stream
@@ -13937,6 +14129,7 @@ public class RestClientIoSseObservableStartOperation inherits Qore::AbstractPoll
                 "has_on_complete": True,
             });
         } catch (hash<ExceptionInfo> ex) {
+            emitSseAttemptFailure(ex);
             bool cancelled;
             # also in a cancelled thread, which gets no lock: the stream of the request is ended
             defer_thread_cancel(sub () {
@@ -14000,12 +14193,20 @@ public class RestClientIoSseObservableStartOperation inherits Qore::AbstractPoll
 
     nothing onComplete(hash<SocketPollResultInfo> result) {
         if (result.canceled) {
+            emitSseAttemptFailure(<ExceptionInfo>{
+                "err": "HTTPCLIENT-CANCELLED",
+                "desc": "SSE observable startup was canceled",
+            });
             cancelPendingStream();
             fail(<ExceptionInfo>{
                 "err": "HTTPCLIENT-CANCELLED",
                 "desc": "SSE observable startup was canceled",
             });
         } else if (result.ex) {
+            hash<ExceptionInfo> eff_ex = result.ex.err == "SOCKET-TIMEOUT"
+                ? <ExceptionInfo>{"err": "HTTPCLIENT-TIMEOUT", "desc": result.ex.desc, "arg": result.ex.arg}
+                : result.ex;
+            emitSseAttemptFailure(eff_ex);
             cancelPendingStream();
             if (result.ex.err == "SOCKET-TIMEOUT") {
                 fail(<ExceptionInfo>{
@@ -14017,6 +14218,10 @@ public class RestClientIoSseObservableStartOperation inherits Qore::AbstractPoll
                 fail(result.ex);
             }
         } else if (!goal_reached) {
+            emitSseAttemptFailure(<ExceptionInfo>{
+                "err": "RESTCLIENTIO-SSE-STARTUP-ERROR",
+                "desc": sprintf("SSE observable startup ended in state %y", state),
+            });
             cancelPendingStream();
             fail(<ExceptionInfo>{
                 "err": "RESTCLIENTIO-SSE-STARTUP-ERROR",
@@ -14273,12 +14478,51 @@ public class RestClientIoSseObservableStartOperation inherits Qore::AbstractPoll
         return pending_stream.getResponse();
     }
 
+    private:internal emitSseAttemptResponse(*int status_code) {
+        if (!attempt_cb || attempt_reported) {
+            return;
+        }
+        attempt_reported = True;
+        hash<auto> ep = HttpClientIo::HttpClientAttemptScope::extractEndpoint(
+            isRedirected() ? rf.getOrigin() : rcio.getUrl());
+        int dur_ms = max(0, (clock_get_monotonic_us() - attempt_start_us) / 1000);
+        HttpClientIo::HttpClientAttemptScope::emit(attempt_cb, <HttpClientIo::HttpClientAttemptInfo>{
+            "host": ep.host,
+            "port": ep.port,
+            "http_status": status_code,
+            "send_state": "completely_sent",
+            "duration_ms": dur_ms,
+            "cause": attempt_cause,
+            "cause_reason": attempt_cause_reason,
+        });
+    }
+
+    private:internal emitSseAttemptFailure(hash<ExceptionInfo> ex) {
+        if (!attempt_cb || attempt_reported) {
+            return;
+        }
+        attempt_reported = True;
+        hash<auto> ep = HttpClientIo::HttpClientAttemptScope::extractEndpoint(
+            isRedirected() ? rf.getOrigin() : rcio.getUrl());
+        int dur_ms = max(0, (clock_get_monotonic_us() - attempt_start_us) / 1000);
+        HttpClientIo::HttpClientAttemptScope::emit(attempt_cb, <HttpClientIo::HttpClientAttemptInfo>{
+            "host": ep.host,
+            "port": ep.port,
+            "send_state": HttpClientIo::HttpClientAttemptScope::classifyFailedSendState(pending_stream, ex),
+            "error_code": ex.err,
+            "duration_ms": dur_ms,
+            "cause": attempt_cause,
+            "cause_reason": attempt_cause_reason,
+        });
+    }
+
     private handleResponseStart(auto item, hash<auto> start_response) {
         response = start_response;
         # the server got the request, also if it is sent again as the answer to a challenge
         previous_submission = True;
         hash<auto> response_headers = response.headers ?? {};
         int status_code = response.status_code.toInt();
+        emitSseAttemptResponse(status_code);
 
         # Negotiate authenticates the original request; a redirect target is not challenged
         if (status_code == 401 && !negotiate_retried && !isRedirected()
@@ -14286,6 +14530,12 @@ public class RestClientIoSseObservableStartOperation inherits Qore::AbstractPoll
                 && rcio.tryPingNegotiateAuthRetry(response_headers, \hdr,
                     \negotiate_context)) {
             negotiate_retried = True;
+            attempt_cause = "auth_replay";
+            attempt_cause_reason = "http_401";
+            attempt_reported = False;
+            if (attempt_cb) {
+                attempt_start_us = clock_get_monotonic_us();
+            }
             cancelPendingStream();
             clearPendingStream();
             doStartConnecting();
@@ -14315,6 +14565,12 @@ public class RestClientIoSseObservableStartOperation inherits Qore::AbstractPoll
             connector = new RestClientIoAsyncConnector(rcio, NOTHING, rf);
             waiting_for_connection = False;
             self_signaled_notifier = False;
+            attempt_cause = "redirect";
+            attempt_cause_reason = sprintf("http_%d", status_code);
+            attempt_reported = False;
+            if (attempt_cb) {
+                attempt_start_us = clock_get_monotonic_us();
+            }
             state = SPS_CONNECTING;
             return;
         }

@@ -132,6 +132,21 @@ public hashdecl HttpClientRequestPollOptions {
         @since HttpClientIo 1.0
     */
     *string path;
+
+    #! Optional per-request callback receiving @ref HttpClientAttemptInfo for each physical wire attempt
+    /** @since HttpClientIo 1.53
+    */
+    *code<nothing(hash<HttpClientAttemptInfo>)> attempt_callback;
+
+    #! Optional initial attempt cause override (e.g. \c "auth_replay")
+    /** @since HttpClientIo 1.53
+    */
+    *string attempt_cause;
+
+    #! Optional sanitized reason token for @ref attempt_cause
+    /** @since HttpClientIo 1.53
+    */
+    *string attempt_cause_reason;
 }
 
 #! The settlement of the Future of an HttpClientRequestPollOperation, made once the operation's lock is released
@@ -334,6 +349,19 @@ public class HttpClientRequestPollOperation inherits Qore::AbstractPollOperation
 
         #! @ref True during the first step of startAsync(), which ends when the request is sent (qore#9992)
         bool starting = False;
+
+        #! Optional per-request physical attempt callback captured at construction (qore#9838)
+        *code<nothing(hash<HttpClientAttemptInfo>)> attempt_cb;
+        #! Cause of the current physical attempt
+        string attempt_cause = "first";
+        #! Sanitized reason token for @ref attempt_cause
+        *string attempt_cause_reason;
+        #! Monotonic start timestamp (us) of the current physical attempt
+        int attempt_start_us = 0;
+        #! True once the current physical attempt has been queued for emission
+        bool attempt_reported = False;
+        #! Queued attempt records to emit after releasing @ref m
+        list<hash<HttpClientAttemptInfo>> pending_attempts = ();
     }
 
     #! Creates the operation; no I/O is performed until @ref continuePoll() or @ref startAsync() is called
@@ -357,6 +385,12 @@ public class HttpClientRequestPollOperation inherits Qore::AbstractPollOperation
         self.mgr = mgr;
         starter = HttpClientOwnerIdentity::getStarter(maker, self, True, False);
         self.opts = opts ?? <HttpClientRequestPollOptions>{};
+        self.attempt_cb = self.opts.attempt_callback ?? HttpClientAttemptScope::current();
+        self.attempt_cause = self.opts.attempt_cause ?? "first";
+        self.attempt_cause_reason = self.opts.attempt_cause_reason;
+        if (self.attempt_cb) {
+            self.attempt_start_us = clock_get_monotonic_us();
+        }
         # a negative redirect limit is refused before any I/O; the limit is capped at the manager's limit when the
         # redirect follower is created (getFollower()), so that a value that a subclass changes in the options after
         # construction is capped too; a subclass that overrides getFollower() makes its own follower, as the cap is a
@@ -540,11 +574,26 @@ public class HttpClientRequestPollOperation inherits Qore::AbstractPollOperation
         # caller that it wakes can delete the operation at once (qore#9101)
         *hash<HttpClientRequestSettlement> s;
         on_exit HttpClientRequestPollOperation::settle(s);
+        *code<nothing(hash<HttpClientAttemptInfo>)> cb_pin = attempt_cb;
+        list<hash<HttpClientAttemptInfo>> emit_attempts = ();
+        on_exit {
+            if (cb_pin && emit_attempts) {
+                foreach hash<HttpClientAttemptInfo> info in (emit_attempts) {
+                    HttpClientAttemptScope::emit(cb_pin, info);
+                }
+            }
+        }
         Mutex m_pin = m;
         HttpClientRequestSettlementHolder s_pin = settlement;
         m_pin.lock();
         on_exit m_pin.unlock();
-        on_exit s = s_pin.take();
+        on_exit {
+            if (pending_attempts) {
+                emit_attempts = pending_attempts;
+                pending_attempts = ();
+            }
+            s = s_pin.take();
+        }
         while (True) {
             try {
                 return continuePollIntern();
@@ -557,17 +606,21 @@ public class HttpClientRequestPollOperation inherits Qore::AbstractPollOperation
                     HttpClientIoSocketAccess::retireTimedOutStream(stream);
                 }
                 if (stream && !done && rf && resendAfter(ex)) {
+                    queueAttemptFailureLocked(ex);
                     # the error of every earlier attempt is kept, so that the request names the first cause
                     # (qore#9114); resendRequest() forgets it, as for a new request
                     previous_submission = previous_submission || stream.isSubmitted();
                     *hash<auto> before = retried_error;
                     cancelStream();
+                    attempt_cause = "retry";
+                    attempt_cause_reason = "transport_retry";
                     resendRequest();
                     # a request that was sent again names the error of the attempt that it was sent again for in a
                     # later error, also a timeout of its next connection
                     retried_error = before ? HttpClientRequestPollOperation::withRetriedError(ex, before) : ex;
                     continue;
                 }
+                queueAttemptFailureLocked(ex);
                 # an attempt that failed after a resent one names the error that the request was sent again for
                 # (qore#9114)
                 if (retried_error) {
@@ -1049,6 +1102,7 @@ hash<HttpClientResponseInfo> resp = f.get(30s);
             return True;
         }
         response.processed = True;
+        queueAttemptResponseLocked(response.status_code);
         # cookies set by a response are stored before a redirect is followed
         {
             HttpClientRequestScope scope(mgr, starter);
@@ -1090,8 +1144,12 @@ hash<HttpClientResponseInfo> resp = f.get(30s);
     private bool processEnd() {
         if (redirecting) {
             if (auth_retry) {
+                attempt_cause = "auth_replay";
+                attempt_cause_reason = sprintf("http_%d", response.status_code ?? 401);
                 resendRequest();
             } else {
+                attempt_cause = "redirect";
+                attempt_cause_reason = sprintf("http_%d", response.status_code ?? 300);
                 followRedirect();
             }
             return False;
@@ -1258,7 +1316,49 @@ hash<HttpClientResponseInfo> resp = f.get(30s);
         failures = 0;
         # a new request has no attempt before it, unless its caller records the error that it resends for
         remove retried_error;
+        attempt_reported = False;
+        if (attempt_cb) {
+            attempt_start_us = clock_get_monotonic_us();
+        }
         state = ST_CONNECTING;
+    }
+
+    #! Queues a response attempt record while @ref m is held (emitted after unlock)
+    private:internal queueAttemptResponseLocked(*int status_code) {
+        if (!attempt_cb || attempt_reported) {
+            return;
+        }
+        attempt_reported = True;
+        hash<auto> ep = HttpClientAttemptScope::extractEndpoint(rf ? rf.getOrigin() : url);
+        int dur_ms = max(0, (clock_get_monotonic_us() - attempt_start_us) / 1000);
+        push pending_attempts, <HttpClientAttemptInfo>{
+            "host": ep.host,
+            "port": ep.port,
+            "http_status": status_code,
+            "send_state": "completely_sent",
+            "duration_ms": dur_ms,
+            "cause": attempt_cause,
+            "cause_reason": attempt_cause_reason,
+        };
+    }
+
+    #! Queues a failed attempt record while @ref m is held (emitted after unlock)
+    private:internal queueAttemptFailureLocked(hash<ExceptionInfo> ex) {
+        if (!attempt_cb || attempt_reported) {
+            return;
+        }
+        attempt_reported = True;
+        hash<auto> ep = HttpClientAttemptScope::extractEndpoint(rf ? rf.getOrigin() : url);
+        int dur_ms = max(0, (clock_get_monotonic_us() - attempt_start_us) / 1000);
+        push pending_attempts, <HttpClientAttemptInfo>{
+            "host": ep.host,
+            "port": ep.port,
+            "send_state": HttpClientAttemptScope::classifyFailedSendState(stream, ex),
+            "error_code": ex.err,
+            "duration_ms": dur_ms,
+            "cause": attempt_cause,
+            "cause_reason": attempt_cause_reason,
+        };
     }
 
     #! Raises \c HTTPCLIENT-TIMEOUT if the deadline has passed, or if no data was received for the request for the

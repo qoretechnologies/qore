@@ -980,8 +980,12 @@ try {
             });
         }
         try {
+            *HttpClientIo::HttpClientAttemptScope transport_scope = attempt_tracker
+                ? new HttpClientIo::HttpClientAttemptScope(attempt_tracker.getTransportCallback())
+                : NOTHING;
             hash<LlmCompletionResult> response = provider.complete(system_prompt,
                 user_prompt, output_schema, withRetryTelemetry(observer, "complete", opts, attempt_tracker));
+            remove transport_scope;
             if (attempt_tracker) {
                 attempt_tracker.finishSuccess(response.usage);
             }
@@ -1064,8 +1068,12 @@ try {
             });
         }
         try {
+            *HttpClientIo::HttpClientAttemptScope transport_scope = attempt_tracker
+                ? new HttpClientIo::HttpClientAttemptScope(attempt_tracker.getTransportCallback())
+                : NOTHING;
             hash<ChatResponse> response = provider.chat(messages, tools,
                 withRetryTelemetry(observer, "chat", opts, attempt_tracker));
+            remove transport_scope;
             if (attempt_tracker) {
                 attempt_tracker.finishSuccess(response.usage, response.model);
             }
@@ -1174,6 +1182,9 @@ llm.chatStream(
                 throw "LLM-CANCELLED", reason.val() ? sprintf("LLM request cancelled: %s", reason)
                     : "LLM request cancelled", {"reason": reason, "request_sent": False};
             }
+            *HttpClientIo::HttpClientAttemptScope transport_scope = telemetry.attempt_tracker
+                ? new HttpClientIo::HttpClientAttemptScope(telemetry.attempt_tracker.getTransportCallback())
+                : NOTHING;
             provider.chatStream(messages, sub (hash<ChatStreamEvent> event) {
                 notifyStreamDelta(\telemetry, event);
                 try {
@@ -1183,6 +1194,7 @@ llm.chatStream(
                     rethrow;
                 }
             }, tools, withRetryTelemetry(telemetry.observer, "chat_stream", opts, telemetry.attempt_tracker));
+            remove transport_scope;
             notifyStreamEnd(telemetry);
         } catch (hash<ExceptionInfo> ex) {
             notifyStreamError(telemetry, ex);
@@ -1814,6 +1826,9 @@ LlmAsyncOperation op = backend.chatCompletionsAsync(body, <LlmAsyncCallOptions>{
             });
         }
         *hash<LlmRequestOptions> provider_opts = withRetryTelemetry(observer, "chat", opts, attempt_tracker);
+        *HttpClientIo::HttpClientAttemptScope transport_scope = attempt_tracker
+            ? new HttpClientIo::HttpClientAttemptScope(attempt_tracker.getTransportCallback())
+            : NOTHING;
         provider.startChatAsync(op, messages, tools, provider_opts, sub (hash<ChatResponse> response) {
             if (attempt_tracker) {
                 attempt_tracker.finishSuccess(response.usage, response.model);
@@ -1859,6 +1874,9 @@ LlmAsyncOperation op = backend.chatCompletionsAsync(body, <LlmAsyncCallOptions>{
             op.fail(cancel_ex);
             return;
         }
+        *HttpClientIo::HttpClientAttemptScope transport_scope = telemetry.attempt_tracker
+            ? new HttpClientIo::HttpClientAttemptScope(telemetry.attempt_tracker.getTransportCallback())
+            : NOTHING;
         provider.startChatStreamAsync(op, messages, sub (hash<ChatStreamEvent> event) {
             notifyStreamDelta(\telemetry, event);
             try {

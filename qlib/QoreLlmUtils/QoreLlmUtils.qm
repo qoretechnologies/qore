@@ -27,6 +27,7 @@
 %modern
 
 %requires(reexport) QoreLlmTypes >= 1.7
+%requires HttpClientIo >= 1.53
 %requires reflection
 
 %requires json
@@ -268,9 +269,11 @@ hash<LlmCompletionResult> res = complete_with_failover((
     @section qorellmutilsrelnotes QoreLlmUtils Module Release Notes
 
     @subsection qorellmutils_1_8 QoreLlmUtils Module Version 1.8
-    - added per-physical-attempt reporting (@ref QoreLlmUtils::LlmAttemptTracker "LlmAttemptTracker" and
-      @ref QoreLlmUtils::LlmTelemetryObserver::attempt_callback "LlmTelemetryObserver::attempt_callback") across
-      synchronous, streaming, asynchronous, retry, and tool-repair fallback LLM calls with zero-listener fast path
+    - added per-physical-attempt reporting (@ref QoreLlmUtils::LlmAttemptTracker "LlmAttemptTracker",
+      @ref QoreLlmUtils::LlmAttemptTracker::recordTransportAttempt() "LlmAttemptTracker::recordTransportAttempt()",
+      and @ref QoreLlmUtils::LlmTelemetryObserver::attempt_callback "LlmTelemetryObserver::attempt_callback") across
+      synchronous, streaming, asynchronous, redirect, authentication-replay, retry, and tool-repair fallback LLM calls
+      with single-writer transport merging and a zero-listener fast path
       (<a href="https://github.com/qoretechnologies/qore/issues/9838">issue 9838</a>)
 
     @subsection qorellmutils_1_7 QoreLlmUtils Module Version 1.7

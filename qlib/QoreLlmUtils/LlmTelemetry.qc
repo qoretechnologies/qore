@@ -606,6 +606,7 @@ public class LlmAttemptTracker {
         enum<LlmAttemptCause> current_cause = LlmAttemptCause::First;
         *string current_cause_reason;
         date attempt_started;
+        *hash<auto> pending_transport_facts;
     }
 
     constructor(*hash<LlmTelemetryObserver> observer, string operation, string provider_mode,
@@ -662,7 +663,36 @@ public class LlmAttemptTracker {
         if (next_operation.val()) {
             operation = next_operation;
         }
+        remove pending_transport_facts;
         attempt_started = now_us();
+    }
+
+    #! Returns a transport-level attempt callback bound to @ref recordTransportAttempt()
+    code<nothing(hash<HttpClientIo::HttpClientAttemptInfo>)> getTransportCallback() {
+        return sub (hash<HttpClientIo::HttpClientAttemptInfo> info) {
+            recordTransportAttempt(info);
+        };
+    }
+
+    #! Records authoritative transport-level facts for a physical wire attempt (qore#9838)
+    /** Single-writer coordination: the latest physical attempt is buffered until either another physical
+        attempt begins within the same provider call (e.g. an HTTP redirect, 401 auth replay, or transport
+        retry — in which case the previous attempt is flushed immediately with its own ordinal), or until
+        @ref recordRetryFailure(), @ref finishSuccess(), or @ref finishError() merges the buffered transport
+        facts with LLM-level fields (usage, outcome, cause) and emits exactly one @ref LlmAttemptRecord.
+    */
+    recordTransportAttempt(hash<auto> facts) {
+        *hash<LlmAttemptRecord> flushed;
+        {
+            AutoLock al(lock);
+            if (pending_transport_facts) {
+                flushed = buildIntermediateTransportRecordLocked(pending_transport_facts);
+            }
+            pending_transport_facts = facts;
+        }
+        if (flushed) {
+            emit(flushed);
+        }
     }
 
     #! Emits one failed attempt record when a provider retry is scheduled, and advances to the next attempt
@@ -670,38 +700,49 @@ public class LlmAttemptTracker {
         hash<LlmAttemptRecord> rec;
         {
             AutoLock al(lock);
+            *hash<auto> tf = remove pending_transport_facts;
             int ord = ++ordinal;
-            *int http_status = exists retry_attrs.status && retry_attrs.status.toInt() > 0
-                ? retry_attrs.status.toInt()
-                : NOTHING;
+            *int http_status = tf && exists tf.http_status
+                ? tf.http_status.toInt()
+                : (exists retry_attrs.status && retry_attrs.status.toInt() > 0
+                    ? retry_attrs.status.toInt()
+                    : NOTHING);
             enum<LlmAttemptOutcome> outcome = exists http_status && http_status >= 400
                 ? LlmAttemptOutcome::HttpError
                 : LlmAttemptOutcome::TransportError;
-            *bool request_sent;
-            if (retry_ex && retry_ex.arg.typeCode() == NT_HASH && retry_ex.arg.hasKey("request_sent")
-                    && retry_ex.arg.request_sent.typeCode() == NT_BOOLEAN) {
-                request_sent = retry_ex.arg.request_sent;
-            }
             enum<LlmAttemptSendState> send_state;
-            if (request_sent === False) {
-                send_state = LlmAttemptSendState::NothingSent;
-            } else if (exists http_status && http_status >= 400) {
-                send_state = LlmAttemptSendState::CompletelySent;
+            if (tf && tf.send_state.val()) {
+                send_state = mapTransportSendState(tf.send_state);
             } else {
-                send_state = LlmAttemptSendState::Unknown;
+                *bool request_sent;
+                if (retry_ex && retry_ex.arg.typeCode() == NT_HASH && retry_ex.arg.hasKey("request_sent")
+                        && retry_ex.arg.request_sent.typeCode() == NT_BOOLEAN) {
+                    request_sent = retry_ex.arg.request_sent;
+                }
+                if (request_sent === False) {
+                    send_state = LlmAttemptSendState::NothingSent;
+                } else if (exists http_status && http_status >= 400) {
+                    send_state = LlmAttemptSendState::CompletelySent;
+                } else {
+                    send_state = LlmAttemptSendState::Unknown;
+                }
             }
-            hash<auto> err_info = LlmTelemetry::sanitizeAttemptErrorCode(retry_ex ? retry_ex.err : NOTHING);
-            int dur = max(0, (now_us() - attempt_started).durationMicroseconds() / 1000);
+            *string raw_err = tf && tf.error_code.val() ? tf.error_code : (retry_ex ? retry_ex.err : NOTHING);
+            hash<auto> err_info = LlmTelemetry::sanitizeAttemptErrorCode(raw_err);
+            int dur = tf && exists tf.duration_ms
+                ? max(0, tf.duration_ms.toInt())
+                : max(0, (now_us() - attempt_started).durationMicroseconds() / 1000);
+            hash<auto> cause_info = resolveAttemptCauseLocked(tf);
             rec = <LlmAttemptRecord>{
                 "correlation_id": correlation_id,
                 "attempt_id": sprintf("%s:%d", correlation_id, ord),
                 "ordinal": ord,
-                "cause": current_cause,
-                "cause_reason": current_cause_reason,
+                "cause": cause_info.cause,
+                "cause_reason": cause_info.reason,
                 "send_state": send_state,
                 "outcome": outcome,
-                "host": host,
-                "port": port,
+                "host": (tf && tf.host.val()) ? tf.host : host,
+                "port": (tf && exists tf.port) ? tf.port.toInt() : port,
                 "http_status": http_status,
                 "error_code": err_info.error_code,
                 "error_code_unlisted": err_info.error_code_unlisted,
@@ -723,19 +764,27 @@ public class LlmAttemptTracker {
         hash<LlmAttemptRecord> rec;
         {
             AutoLock al(lock);
+            *hash<auto> tf = remove pending_transport_facts;
             int ord = ++ordinal;
-            int dur = max(0, (now_us() - attempt_started).durationMicroseconds() / 1000);
+            int wall_dur = max(0, (now_us() - attempt_started).durationMicroseconds() / 1000);
+            int dur = tf && exists tf.duration_ms
+                ? (operation == "chat_stream" ? max(tf.duration_ms.toInt(), wall_dur) : max(0, tf.duration_ms.toInt()))
+                : wall_dur;
+            hash<auto> cause_info = resolveAttemptCauseLocked(tf);
+            *int eff_status = exists http_status
+                ? http_status
+                : (tf && exists tf.http_status ? tf.http_status.toInt() : NOTHING);
             rec = <LlmAttemptRecord>{
                 "correlation_id": correlation_id,
                 "attempt_id": sprintf("%s:%d", correlation_id, ord),
                 "ordinal": ord,
-                "cause": current_cause,
-                "cause_reason": current_cause_reason,
+                "cause": cause_info.cause,
+                "cause_reason": cause_info.reason,
                 "send_state": LlmAttemptSendState::CompletelySent,
                 "outcome": LlmAttemptOutcome::Succeeded,
-                "host": host,
-                "port": port,
-                "http_status": http_status,
+                "host": (tf && tf.host.val()) ? tf.host : host,
+                "port": (tf && exists tf.port) ? tf.port.toInt() : port,
+                "http_status": eff_status,
                 "usage": raw_usage ? LlmTelemetry::normalizeUsage(raw_usage) : NOTHING,
                 "duration_ms": dur,
             };
@@ -752,27 +801,131 @@ public class LlmAttemptTracker {
         hash<LlmAttemptRecord> rec;
         {
             AutoLock al(lock);
+            *hash<auto> tf = remove pending_transport_facts;
             int ord = ++ordinal;
             hash<auto> cls = LlmTelemetry::classifyAttemptException(ex, stream_had_delta, caller_callback_error);
-            int dur = max(0, (now_us() - attempt_started).durationMicroseconds() / 1000);
+            int wall_dur = max(0, (now_us() - attempt_started).durationMicroseconds() / 1000);
+            int dur = tf && exists tf.duration_ms
+                ? (operation == "chat_stream" ? max(tf.duration_ms.toInt(), wall_dur) : max(0, tf.duration_ms.toInt()))
+                : wall_dur;
+            hash<auto> cause_info = resolveAttemptCauseLocked(tf);
+            *int eff_status = tf && exists tf.http_status ? tf.http_status.toInt() : cls.http_status;
+            enum<LlmAttemptSendState> send_state = tf && tf.send_state.val()
+                ? mapTransportSendState(tf.send_state)
+                : cls.send_state;
+            if (stream_had_delta || (exists eff_status && eff_status >= 200)) {
+                send_state = LlmAttemptSendState::CompletelySent;
+            }
+            *string err_code = cls.error_code;
+            bool err_unlisted = cls.error_code_unlisted;
+            if (tf && tf.error_code.val() && !caller_callback_error) {
+                hash<auto> tf_err = LlmTelemetry::sanitizeAttemptErrorCode(tf.error_code);
+                if (tf_err.error_code.val()) {
+                    err_code = tf_err.error_code;
+                    err_unlisted = False;
+                }
+            }
+            enum<LlmAttemptOutcome> outcome = cls.outcome;
+            if (!caller_callback_error && outcome == LlmAttemptOutcome::TransportError
+                    && exists eff_status && eff_status >= 400) {
+                outcome = LlmAttemptOutcome::HttpError;
+            }
             rec = <LlmAttemptRecord>{
                 "correlation_id": correlation_id,
                 "attempt_id": sprintf("%s:%d", correlation_id, ord),
                 "ordinal": ord,
-                "cause": current_cause,
-                "cause_reason": current_cause_reason,
-                "send_state": cls.send_state,
-                "outcome": cls.outcome,
-                "host": host,
-                "port": port,
-                "http_status": cls.http_status,
-                "error_code": cls.error_code,
-                "error_code_unlisted": cls.error_code_unlisted,
+                "cause": cause_info.cause,
+                "cause_reason": cause_info.reason,
+                "send_state": send_state,
+                "outcome": outcome,
+                "host": (tf && tf.host.val()) ? tf.host : host,
+                "port": (tf && exists tf.port) ? tf.port.toInt() : port,
+                "http_status": eff_status,
+                "error_code": err_code,
+                "error_code_unlisted": err_unlisted,
                 "usage": raw_usage ? LlmTelemetry::normalizeUsage(raw_usage) : NOTHING,
                 "duration_ms": dur,
             };
         }
         emit(rec);
+    }
+
+    private hash<LlmAttemptRecord> buildIntermediateTransportRecordLocked(hash<auto> tf) {
+        int ord = ++ordinal;
+        hash<auto> cause_info = resolveAttemptCauseLocked(tf);
+        *int http_status = exists tf.http_status ? tf.http_status.toInt() : NOTHING;
+        enum<LlmAttemptSendState> send_state = tf.send_state.val()
+            ? mapTransportSendState(tf.send_state)
+            : (exists http_status ? LlmAttemptSendState::CompletelySent : LlmAttemptSendState::Unknown);
+        enum<LlmAttemptOutcome> outcome;
+        if (exists http_status) {
+            outcome = http_status >= 400 ? LlmAttemptOutcome::HttpError : LlmAttemptOutcome::Succeeded;
+        } else if (tf.error_code == "HTTPCLIENT-CANCELLED" || tf.error_code == "LLM-CANCELLED"
+                || tf.error_code == "THREAD-CANCELLED" || tf.error_code == "PROGRAM-INTERRUPTED") {
+            outcome = LlmAttemptOutcome::Cancelled;
+        } else {
+            outcome = LlmAttemptOutcome::TransportError;
+        }
+        hash<auto> err_info = LlmTelemetry::sanitizeAttemptErrorCode(tf.error_code);
+        return <LlmAttemptRecord>{
+            "correlation_id": correlation_id,
+            "attempt_id": sprintf("%s:%d", correlation_id, ord),
+            "ordinal": ord,
+            "cause": cause_info.cause,
+            "cause_reason": cause_info.reason,
+            "send_state": send_state,
+            "outcome": outcome,
+            "host": tf.host.val() ? tf.host : host,
+            "port": exists tf.port ? tf.port.toInt() : port,
+            "http_status": http_status,
+            "error_code": err_info.error_code,
+            "error_code_unlisted": err_info.error_code_unlisted,
+            "duration_ms": exists tf.duration_ms ? max(0, tf.duration_ms.toInt()) : 0,
+        };
+    }
+
+    private hash<auto> resolveAttemptCauseLocked(*hash<auto> tf) {
+        if (tf && tf.cause.val() && tf.cause != "first") {
+            enum<LlmAttemptCause> mapped = mapTransportCause(tf.cause);
+            return {
+                "cause": mapped,
+                "reason": tf.cause_reason.val() ? tf.cause_reason : current_cause_reason,
+            };
+        }
+        return {
+            "cause": current_cause,
+            "reason": current_cause_reason,
+        };
+    }
+
+    private static enum<LlmAttemptCause> mapTransportCause(string cause) {
+        switch (cause) {
+            case "redirect":
+                return LlmAttemptCause::Redirect;
+            case "auth_replay":
+                return LlmAttemptCause::AuthReplay;
+            case "retry":
+                return LlmAttemptCause::Retry;
+            case "fallback":
+                return LlmAttemptCause::Fallback;
+            case "first":
+                return LlmAttemptCause::First;
+            default:
+                return LlmAttemptCause::Unknown;
+        }
+    }
+
+    private static enum<LlmAttemptSendState> mapTransportSendState(string state) {
+        switch (state) {
+            case "nothing_sent":
+                return LlmAttemptSendState::NothingSent;
+            case "partly_sent":
+                return LlmAttemptSendState::PartlySent;
+            case "completely_sent":
+                return LlmAttemptSendState::CompletelySent;
+            default:
+                return LlmAttemptSendState::Unknown;
+        }
     }
 
     private emit(hash<LlmAttemptRecord> rec) {
