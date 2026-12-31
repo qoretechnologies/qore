@@ -30,6 +30,7 @@
 %requires DataProvider
 %requires SqlUtil
 %requires DbDataProvider
+%requires ElasticSearchDataProvider
 
 %try-module sqlite3
 %define NoSqlite3
@@ -90,6 +91,10 @@ class SchemalessQueryProvider inherits AbstractDataProvider {
 }
 
 class TypedMemoryQueryProvider inherits AbstractDataProvider {
+    public {
+        int record_type_calls = 0;
+    }
+
     private {
         hash<string, AbstractDataField> rec_fields;
         list<hash<auto>> rows;
@@ -115,6 +120,7 @@ class TypedMemoryQueryProvider inherits AbstractDataProvider {
     }
 
     private *hash<string, AbstractDataField> getRecordTypeImpl(*hash<auto> search_options) {
+        ++record_type_calls;
         return rec_fields;
     }
 
@@ -145,6 +151,8 @@ public class DpqlNestedFieldPathTest inherits QUnit::Test {
         addTestCase("verifyExpression and verifyGenericExpression", \testVerifyExpression());
         addTestCase("DataProviderQueryPlanner and searchQuery (where, order_by, output, group_by)",
             \testQueryPlanner());
+        addTestCase("omitted top-level fields, record-type call cost, and ElasticSearch objects",
+            \testOmittedTopLevelAndElasticSearch());
         addTestCase("schemaless provider and DbTableDataProvider", \testProviders());
         set_return_value(main());
     }
@@ -420,6 +428,59 @@ public class DpqlNestedFieldPathTest inherits QUnit::Test {
         assertTrue(exists_plan.executable, "exists should not be refused in planQuery");
     }
 
+    testOmittedTopLevelAndElasticSearch() {
+        TypedMemoryQueryProvider prov(fields, ());
+        hash<DataProviderQueryOptions> opts = <DataProviderQueryOptions>{
+            "allow_local": True,
+            "max_scan_records": 100,
+        };
+
+        # A provider whose getRecordType() omits a top-level field (e.g. _id or an ElasticSearch alias):
+        # where_cond, order_by, group_by, and output referencing that omitted top-level field stay executable,
+        # and getRecordType() is NOT called when no path in the query has more than one segment
+        assertEq(0, prov.record_type_calls);
+        assertTrue(prov.planQuery(<DataProviderQuery>{
+            "where_cond": eq_expr("_id", 1),
+        }, opts).executable, "omitted top-level field in where_cond stays executable");
+        assertTrue(prov.planQuery(<DataProviderQuery>{
+            "order_by": (<DataProviderQueryOrder>{"name": "_id"},),
+        }, opts).executable, "omitted top-level field in order_by stays executable");
+        assertTrue(prov.planQuery(<DataProviderQuery>{
+            "group_by": (dp_field("_id"),),
+            "output": (<DataProviderQueryOutput>{"name": "g", "expression": dp_field("_id")},),
+        }, opts).executable, "omitted top-level field in group_by and output stays executable");
+        assertTrue(prov.planQuery(<DataProviderQuery>{
+            "output": (<DataProviderQueryOutput>{"name": "a", "expression": dp_field("alias_field")},),
+        }, opts).executable, "omitted top-level field in output stays executable");
+        assertEq(0, prov.record_type_calls, "getRecordType() not called when query has no nested field paths");
+
+        # Top-level unknown field is also not refused by verifyExpression / verifyGenericExpression
+        AbstractDataProvider::verifyExpression(ER_Search, DataProviderGenericExpressions, LC_All,
+            AbstractDataProviderTypeMap."bool", eq_expr("_id", 1), fields);
+        AbstractDataProvider::verifyGenericExpression(eq_expr("_id", 1), fields);
+
+        # ElasticSearchIndexTableDataProvider::getTypeForProperty() (offline, no server):
+        # default dynamic object is open so unlisted nested fields are allowed; dynamic: "strict" is closed
+        AbstractDataProviderType es_open = ElasticSearchIndexTableDataProvider::getTypeForProperty("meta", {
+            "properties": {"tag": {"type": "keyword"}},
+        });
+        AbstractDataProviderType es_strict = ElasticSearchIndexTableDataProvider::getTypeForProperty("strict_meta", {
+            "dynamic": "strict",
+            "properties": {"tag": {"type": "keyword"}},
+        });
+        hash<string, AbstractDataField> es_fields = {
+            "meta": new QoreDataField("meta", "dynamic ES object", es_open),
+            "strict_meta": new QoreDataField("strict_meta", "strict ES object", es_strict),
+        };
+        assertEq(NOTHING, AbstractDataProvider::getFieldReferencePathProblem(dp_field("meta.nope"), es_fields),
+            "ElasticSearch dynamic object allows unlisted nested fields");
+        assertEq(NOTHING, AbstractDataProvider::getFieldReferencePathProblem(dp_field("strict_meta.tag"), es_fields),
+            "ElasticSearch strict object allows declared nested field");
+        assertEq("Unknown field 'nope' in 'strict_meta.nope' (at level 'strict_meta')",
+            AbstractDataProvider::getFieldReferencePathProblem(dp_field("strict_meta.nope"), es_fields),
+            "ElasticSearch strict object refuses unlisted nested field");
+    }
+
     testProviders() {
         # Schemaless provider (like MongoDbCollectionDataProvider where getRecordType() == NOTHING) refuses nothing
         SchemalessQueryProvider sm_prov();
@@ -434,7 +495,7 @@ public class DpqlNestedFieldPathTest inherits QUnit::Test {
         assertTrue(sm_plan.executable, "schemaless provider refuses nothing");
 
 %ifndef NoSqlite3
-        # DbTableDataProvider: validates field paths against table columns
+        # DbTableDataProvider: accepts known columns cleanly
         Datasource ds("sqlite3:@:memory:");
         ds.exec("create table t_nested_check (id integer primary key, name text)");
         ds.commit();
@@ -447,20 +508,6 @@ public class DpqlNestedFieldPathTest inherits QUnit::Test {
             "order_by": (<DataProviderQueryOrder>{"name": "id"},),
         });
         assertTrue(db_ok.executable, "DbTableDataProvider accepts known columns");
-
-        hash<DataProviderQueryPlan> db_bad = table_prov.planQuery(<DataProviderQuery>{
-            "where_cond": eq_expr("no_such_col", 1),
-        });
-        assertFalse(db_bad.executable, "DbTableDataProvider refuses unknown column in where_cond");
-        assertEq("INVALID-QUERY", db_bad.problems[0].code);
-        assertEq("Unknown field 'no_such_col'", db_bad.problems[0].desc);
-
-        hash<DataProviderQueryPlan> db_bad_ord = table_prov.planQuery(<DataProviderQuery>{
-            "order_by": (<DataProviderQueryOrder>{"name": "no_such_col"},),
-        });
-        assertFalse(db_bad_ord.executable, "DbTableDataProvider refuses unknown column in order_by");
-        assertEq("INVALID-QUERY", db_bad_ord.problems[0].code);
-        assertEq("Unknown field 'no_such_col'", db_bad_ord.problems[0].desc);
 %endif
     }
 }

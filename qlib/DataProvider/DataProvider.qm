@@ -2628,16 +2628,10 @@ auto v = limit.acceptsValue(NOTHING);  # NOTHING, not 20
       logic query evaluation, shared exact-decimal accumulation with memory and scan limits, and \c null_groups and
       \c exact options on @ref DataProvider::QoreGroupByProcessor "QoreGroupByProcessor"
       (<a href="https://github.com/qoretechnologies/qore/issues/10458">issue 10458</a>)
-    - DPQL validation (\c DPQL-E010), expression verification
-      (@ref DataProvider::AbstractDataProvider::verifyExpression() "AbstractDataProvider::verifyExpression()"), and
-      typed query validation
-      (@ref DataProvider::DataProviderQueryPlanner::validateQuery() "DataProviderQueryPlanner::validateQuery()") now
-      validate every segment of nested field paths through
-      @ref DataProvider::AbstractDataProvider::getFieldReferencePathProblem() "getFieldReferencePathProblem()"
-      while each level has a known closed type (a \c hashdecl or a @ref DataProvider::HashDataType "HashDataType" with
-      declared fields and no default other field type, unwrapping list, soft, and or-nothing types and handling
-      escaped dots), naming both the path and the level in the error while permitting arbitrary segments below open or
-      untyped levels
+    - nested field-path segments in DPQL (\c DPQL-E010, which also checks the first segment),
+      @ref DataProvider::AbstractDataProvider::verifyExpression() "verifyExpression()", and
+      @ref DataProvider::DataProviderQueryPlanner::validateQuery() "DataProviderQueryPlanner" are checked via
+      @ref DataProvider::AbstractDataProvider::getFieldReferencePathProblem() "getFieldReferencePathProblem()" on closed levels
 
     @section dataprovider_v3_76 DataProvider v3.76
     - code that a sandbox governs gets what it needs from the catalog also when a catalog worker waits for its thread: a

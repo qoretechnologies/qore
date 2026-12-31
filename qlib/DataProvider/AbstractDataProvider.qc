@@ -8693,20 +8693,20 @@ AbstractDataProvider::checkFieldPathOption("CONSTRUCTOR-ERROR", "fields", fields
         return type;
     }
 
-    #! Validates every segment of a field reference path against the known fields of a record
-    /** Walks each segment of the path as long as the type of the current level is known and closed (a @ref hashdecl or
-        a @ref HashDataType that declares fields and has no
-        @ref HashDataType::getDefaultOtherFieldType() "default other field type").  List types on the way (including
-        nested lists, soft lists, and or-nothing lists) are unwrapped through their element type.  As soon as a level
-        allows unlisted fields, is \c auto or \c any, or has no known fields, validation stops and nothing further is
-        refused.
+    #! Validates nested segments of a field reference path against the known fields of a record
+    /** If the first segment is present in \a fields and the path has further segments, walks each nested segment as
+        long as the type of the current level is known and closed (a @ref hashdecl or a @ref HashDataType that declares
+        fields and has no @ref HashDataType::getDefaultOtherFieldType() "default other field type").  List types on the
+        way (including nested lists, soft lists, and or-nothing lists) are unwrapped through their element type.  If
+        the first segment is not in \a fields, or as soon as a level allows unlisted fields, is \c auto or \c any, or
+        has no known fields, validation stops and nothing is refused.
 
         @param ref the field reference (uses \c field_path if present, otherwise splits \c field with
         @ref getFieldPath(), which handles escaped dots such as <tt>outer.a\\.b</tt>)
         @param fields the top-level fields of the record; if @ref nothing or empty, nothing is refused
 
-        @return an error description naming the path and level if a segment is unknown at a known closed level, or
-        @ref nothing if the path is valid or reaches an open or untyped level
+        @return an error description naming the path and level if a nested segment is unknown at a known closed level,
+        or @ref nothing if the path is valid, the first segment is not listed, or it reaches an open or untyped level
 
         @since DataProvider 3.77
     */
@@ -8716,18 +8716,12 @@ AbstractDataProvider::checkFieldPathOption("CONSTRUCTOR-ERROR", "fields", fields
             return;
         }
         list<string> path = ref.field_path ?? AbstractDataProvider::getFieldPath(ref.field);
-        if (!path) {
+        if (path.size() < 2) {
             return;
         }
         string first = path[0];
         *AbstractDataField field = fields{first};
         if (!field) {
-            if (path.size() == 1) {
-                return sprintf("Unknown field '%s'", ref.field);
-            }
-            return sprintf("Unknown field '%s' in '%s' (at top level)", first, ref.field);
-        }
-        if (path.size() == 1) {
             return;
         }
         AbstractDataProviderType type = field.getType();

@@ -541,12 +541,16 @@ public class ElasticSearchIndexTableDataProvider inherits ElasticSearchDataProvi
     }
 
     #! Returns a data type for a property
-    DataProvider::AbstractDataProviderType getTypeForProperty(string name, hash<auto> prop) {
+    static DataProvider::AbstractDataProviderType getTypeForProperty(string name, hash<auto> prop) {
         if (prop.properties) {
             HashDataType type();
             map type.addField(new QoreDataField($1.key, NOTHING,
                 ElasticSearchIndexTableDataProvider::getTypeForProperty($1.key, $1.value))),
                 prop.properties.pairIterator();
+            # ElasticSearch objects allow unlisted fields unless dynamic mapping is explicitly "strict"
+            if (prop.dynamic !== "strict") {
+                type.setDefaultOtherFieldType(AbstractDataProviderTypeMap."auto");
+            }
             return type;
         }
 

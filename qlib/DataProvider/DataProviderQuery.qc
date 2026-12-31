@@ -1200,7 +1200,7 @@ public class DataProviderQueryPlanner {
 
         # 1. Validate query structure, limits, and conflicting search options
         validateQuery(query, opts, search_options, \problems);
-        if (!problems) {
+        if (!problems && hasNestedFieldPath(query)) {
             if (*hash<string, AbstractDataField> fields = provider.getRecordType(search_options)) {
                 validateQueryFieldPaths(query, fields, \problems);
             }
@@ -1729,6 +1729,64 @@ public class DataProviderQueryPlanner {
         if (fields && !problems) {
             validateQueryFieldPaths(query, fields, \problems);
         }
+    }
+
+    #! Returns @ref True if any field path in the query has more than one segment
+    private static bool hasNestedFieldPath(hash<DataProviderQuery> query) {
+        if (query.where_cond && exprHasNestedFieldPath(query.where_cond)) {
+            return True;
+        }
+        if (query.group_by) {
+            foreach hash<DataProviderFieldReference> gf in (query.group_by) {
+                if (gf.field.val() && (gf.field_path ?? AbstractDataProvider::getFieldPath(gf.field)).size() > 1) {
+                    return True;
+                }
+            }
+        }
+        if (query.output) {
+            foreach hash<DataProviderQueryOutput> o in (query.output) {
+                if (o.expression instanceof hash<DataProviderFieldReference>) {
+                    hash<DataProviderFieldReference> ref = cast<hash<DataProviderFieldReference>>(o.expression);
+                    if (ref.field.val()
+                            && (ref.field_path ?? AbstractDataProvider::getFieldPath(ref.field)).size() > 1) {
+                        return True;
+                    }
+                } else if (o.expression instanceof hash<DataProviderExpression>
+                        && exprHasNestedFieldPath(cast<hash<DataProviderExpression>>(o.expression))) {
+                    return True;
+                }
+            }
+        } else if (query.order_by) {
+            foreach hash<DataProviderQueryOrder> ord in (query.order_by) {
+                if (ord.name.val() && AbstractDataProvider::getFieldPath(ord.name).size() > 1) {
+                    return True;
+                }
+            }
+        }
+        return False;
+    }
+
+    #! Returns @ref True if an expression contains any non-item-scoped field path with more than one segment
+    private static bool exprHasNestedFieldPath(hash<DataProviderExpression> exp) {
+        if (exp.exp == DP_OP_EXISTS) {
+            return False;
+        }
+        foreach auto arg in (exp.args) {
+            if (DpqlParser::isItemScopedArg(exp, $#)) {
+                continue;
+            }
+            if (arg instanceof hash<DataProviderFieldReference>) {
+                hash<DataProviderFieldReference> ref = cast<hash<DataProviderFieldReference>>(arg);
+                if (ref.field.val()
+                        && (ref.field_path ?? AbstractDataProvider::getFieldPath(ref.field)).size() > 1) {
+                    return True;
+                }
+            } else if (arg instanceof hash<DataProviderExpression>
+                    && exprHasNestedFieldPath(cast<hash<DataProviderExpression>>(arg))) {
+                return True;
+            }
+        }
+        return False;
     }
 
     #! Validates field reference paths in a query against the provider's record type
