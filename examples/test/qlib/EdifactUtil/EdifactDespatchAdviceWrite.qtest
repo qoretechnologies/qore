@@ -368,6 +368,20 @@ class EdifactDespatchAdviceWriteTest inherits QUnit::Test {
             dp_lim_data.createRecord(makeNestedShipment());
         });
 
+        # Lowered max_lines_per_message caps package count BEFORE package validation
+        assertThrows("EDIFACT-LIMIT-ERROR", "package count.*max_lines_per_message", sub () {
+            EdifactDespatchAdviceWriter w_pkg_lim({"limits": {"max_lines_per_message": 1}});
+            w_pkg_lim.addDespatchAdvice(makeNestedShipment("DES-PKGLIM")); # 2 packages > 1
+        });
+
+        # keep_limit below max_output_bytes refuses at the record that exceeds it (during createRecord, before finishCreate)
+        EdifactDespatchAdviceWriteDataProvider dp_kl({"limits": {"max_output_bytes": 100000}});
+        dp_kl.setKeepLimit(new DesadvTestKeepLimit(800));
+        dp_kl.createRecord(makeNestedShipment("DES-KL-1"));
+        assertThrows("CREATE-RECORD-ERROR", "KEEP-LIMIT-ERROR", sub () {
+            dp_kl.createRecord(makeNestedShipment("DES-KL-2"));
+        });
+
         # Exact ISO-8859-1 byte boundary with repeated umlauts (exact wire length succeeds, exact - 1 fails)
         hash<EdiDespatchAdvice> uml = makeNestedShipment("DES-UML");
         uml.buyer.name = strmul("ü", 30);
@@ -479,6 +493,27 @@ class EdifactDespatchAdviceWriteTest inherits QUnit::Test {
             w2.addDespatchAdvice(bad_qual);
         });
 
+        # GS1 Mod-10 check digit enforced on GLN (qualifier 9) and GTIN (SRV/EN); non-GS1 party qualifier allowed
+        hash<EdiDespatchAdvice> bad_gln = makeNestedShipment("DES-GLN");
+        bad_gln.buyer.id = "5412345000019"; # check digit should be 3, not 9
+        assertThrows("EDIFACT-VALIDATION-ERROR", "GS1 GLN check digit", sub () {
+            EdifactDespatchAdviceWriter w_gln();
+            w_gln.addDespatchAdvice(bad_gln);
+        });
+        hash<EdiDespatchAdvice> non_gs1 = makeNestedShipment("DES-NG");
+        non_gs1.buyer.id = "CUST-42";
+        non_gs1.buyer.id_qualifier = "92";
+        EdifactDespatchAdviceWriter w_ng();
+        w_ng.addDespatchAdvice(non_gs1);
+        assertTrue(w_ng.renderBinary().size() > 0);
+
+        hash<EdiDespatchAdvice> bad_gtin = makeNestedShipment("DES-GTIN");
+        bad_gtin.lines[0].gtin = "4000862141409"; # check digit should be 4, not 9
+        assertThrows("EDIFACT-VALIDATION-ERROR", "GS1 GTIN check digit", sub () {
+            EdifactDespatchAdviceWriter w_gtin();
+            w_gtin.addDespatchAdvice(bad_gtin);
+        });
+
         # Unrepresentable character (€) refused without leaking sentinel
         hash<EdiDespatchAdvice> bad_char = makeNestedShipment("SECRET-DES-€");
         bool threw = False;
@@ -503,5 +538,32 @@ class EdifactDespatchAdviceWriteTest inherits QUnit::Test {
         assertThrows("EDIFACT-PROFILE-ERROR", sub () {
             w.addDespatchAdvice(bad_std);
         });
+    }
+}
+
+class DesadvTestKeepLimit inherits DataProvider::AbstractDataKeepLimit {
+    private {
+        int max_bytes;
+        int cur_bytes = 0;
+    }
+
+    constructor(int max_bytes) {
+        self.max_bytes = max_bytes;
+    }
+
+    int keep(string what, auto value) {
+        return 0;
+    }
+
+    int keepSize(string what, int size) {
+        if (cur_bytes + size > max_bytes) {
+            throw "KEEP-LIMIT-ERROR", sprintf("keep_limit exceeded (%d + %d > %d)", cur_bytes, size, max_bytes);
+        }
+        cur_bytes += size;
+        return size;
+    }
+
+    release(string what, int count, int size) {
+        cur_bytes -= size;
     }
 }

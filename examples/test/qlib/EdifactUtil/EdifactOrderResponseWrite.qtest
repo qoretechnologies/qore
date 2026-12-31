@@ -333,6 +333,14 @@ class EdifactOrderResponseWriteTest inherits QUnit::Test {
             w_small.addResponse(many_notes);
         });
 
+        # keep_limit below max_output_bytes refuses at the record that exceeds it (during createRecord, before finishCreate)
+        EdifactOrderResponseWriteDataProvider dp_kl({"limits": {"max_output_bytes": 100000}});
+        dp_kl.setKeepLimit(new OrdrspTestKeepLimit(500));
+        dp_kl.createRecord(makeAcceptedResponse("ORSP-KL-1", "PO-KL-1"));
+        assertThrows("CREATE-RECORD-ERROR", "KEEP-LIMIT-ERROR", sub () {
+            dp_kl.createRecord(makeAcceptedResponse("ORSP-KL-2", "PO-KL-2"));
+        });
+
         # Hard cap cannot be raised
         assertThrows("EDIFACT-LIMIT-ERROR", "hard cap", sub () {
             new EdifactOrderResponseWriter({"limits": {"max_output_bytes": HardMaxOutputBytes + 1}});
@@ -523,6 +531,27 @@ class EdifactOrderResponseWriteTest inherits QUnit::Test {
         assertFalse(pin_ic.test_indicator);
         assertEq(2, pin_ic.messages.size());
 
+        # GS1 Mod-10 check digit enforced on GLN (qualifier 9) and GTIN (SRV/EN); non-GS1 party qualifier allowed
+        hash<EdiOrderResponse> bad_gln = makeAcceptedResponse();
+        bad_gln.buyer.id = "5412345000019"; # check digit should be 3, not 9
+        assertThrows("EDIFACT-VALIDATION-ERROR", "GS1 GLN check digit", sub () {
+            EdifactOrderResponseWriter w_gln();
+            w_gln.addResponse(bad_gln);
+        });
+        hash<EdiOrderResponse> non_gs1_party = makeAcceptedResponse();
+        non_gs1_party.buyer.id = "CUST-42";
+        non_gs1_party.buyer.id_qualifier = "92";
+        EdifactOrderResponseWriter w_non_gs1();
+        w_non_gs1.addResponse(non_gs1_party);
+        assertTrue(w_non_gs1.renderBinary().size() > 0);
+
+        hash<EdiOrderResponse> bad_gtin = makeAcceptedResponse();
+        bad_gtin.lines[0].gtin = "4000862141409"; # check digit should be 4, not 9
+        assertThrows("EDIFACT-VALIDATION-ERROR", "GS1 GTIN check digit", sub () {
+            EdifactOrderResponseWriter w_gtin();
+            w_gtin.addResponse(bad_gtin);
+        });
+
         # Error privacy: raw sentinel value never leaked in error message
         string secret = "SECRET-SENTINEL-888-€";
         hash<EdiOrderResponse> priv = makeAcceptedResponse();
@@ -535,5 +564,32 @@ class EdifactOrderResponseWriteTest inherits QUnit::Test {
             assertEq(-1, ex.desc.find("SECRET-SENTINEL"), sprintf("leaked raw value: %s", ex.desc));
         }
         assertTrue(threw);
+    }
+}
+
+class OrdrspTestKeepLimit inherits DataProvider::AbstractDataKeepLimit {
+    private {
+        int max_bytes;
+        int cur_bytes = 0;
+    }
+
+    constructor(int max_bytes) {
+        self.max_bytes = max_bytes;
+    }
+
+    int keep(string what, auto value) {
+        return 0;
+    }
+
+    int keepSize(string what, int size) {
+        if (cur_bytes + size > max_bytes) {
+            throw "KEEP-LIMIT-ERROR", sprintf("keep_limit exceeded (%d + %d > %d)", cur_bytes, size, max_bytes);
+        }
+        cur_bytes += size;
+        return size;
+    }
+
+    release(string what, int count, int size) {
+        cur_bytes -= size;
     }
 }

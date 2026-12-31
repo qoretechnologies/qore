@@ -352,7 +352,8 @@ public namespace EdifactUtil {
                     throw "EDIFACT-VALIDATION-ERROR", sprintf("%s, field package_id: references unknown package", lctx);
                 }
                 if (exists line.gtin && line.gtin.val()) {
-                    EdifactWriterSupport::checkElement(line.gtin, 35, syntax_id, lctx + ", field gtin");
+                    EdifactWriterSupport::checkGtin(line.gtin, item_id_qualifiers.gtin, syntax_id,
+                        lctx + ", field gtin");
                 }
                 if (exists line.supplier_sku && line.supplier_sku.val()) {
                     EdifactWriterSupport::checkElement(line.supplier_sku, 35, syntax_id, lctx + ", field supplier_sku");

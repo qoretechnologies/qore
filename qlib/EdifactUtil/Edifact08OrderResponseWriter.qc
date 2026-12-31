@@ -195,6 +195,19 @@ public namespace EdifactUtil {
             }
         }
 
+        #! Validates a GTIN element; when item_qual is GS1 ("SRV" or "EN"), enforces 8/12/13/14 digits + Mod-10
+        static string checkGtin(string gtin, string item_qual, string syntax_id, string ctx) {
+            checkElement(gtin, 35, syntax_id, ctx);
+            if (item_qual == "SRV" || item_qual == "EN") {
+                if (gtin !~ /^([0-9]{8}|[0-9]{12}|[0-9]{13}|[0-9]{14})$/) {
+                    throw "EDIFACT-VALIDATION-ERROR", sprintf("%s: GS1 GTIN (%s) must be 8, 12, 13, or 14 digits",
+                        ctx, item_qual);
+                }
+                checkGs1Mod10(gtin, "GS1 GTIN", ctx);
+            }
+            return gtin;
+        }
+
         #! Escapes EDIFACT delimiter characters using the active release character
         static string escapeComponent(string val, hash<EdifactDelimiterInfo> delim) {
             string res = "";
@@ -270,7 +283,14 @@ public namespace EdifactUtil {
             string pid = checkElement(party.id, 35, syntax_id, ctx + ".id");
             *string pqual = party.id_qualifier.val() ? party.id_qualifier : default_id_qual;
             if (exists pqual) {
-                checkElement(pqual, 3, syntax_id, ctx + ".id_qualifier");
+                checkQualifier(pqual, syntax_id, ctx + ".id_qualifier");
+                if (pqual == "9") {
+                    if (pid !~ /^[0-9]{13}$/) {
+                        throw "EDIFACT-VALIDATION-ERROR", sprintf("%s.id: GS1 GLN (qualifier 9) must be exactly 13 "
+                            "digits", ctx);
+                    }
+                    checkGs1Mod10(pid, "GS1 GLN", ctx + ".id");
+                }
             }
             list<string> c082 = exists pqual ? (pid, "", pqual) : (pid,);
             list<string> name_parts = ();
@@ -715,7 +735,8 @@ public namespace EdifactUtil {
                     throw "EDIFACT-VALIDATION-ERROR", sprintf("%s, field line_amount: must be non-negative", lctx);
                 }
                 if (exists line.gtin && line.gtin.val()) {
-                    EdifactWriterSupport::checkElement(line.gtin, 35, syntax_id, lctx + ", field gtin");
+                    EdifactWriterSupport::checkGtin(line.gtin, item_id_qualifiers.gtin, syntax_id,
+                        lctx + ", field gtin");
                 }
                 if (exists line.supplier_sku && line.supplier_sku.val()) {
                     EdifactWriterSupport::checkElement(line.supplier_sku, 35, syntax_id, lctx + ", field supplier_sku");
