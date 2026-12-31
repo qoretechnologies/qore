@@ -735,12 +735,16 @@ thread_local constinit const AbstractQoreNode* qore_parse_init_entry = nullptr;
 
 thread_local constinit ParseNarrowedTypeScope* ParseNarrowedTypeScope::current = nullptr;
 thread_local constinit bool ParseImplicitArgTypeHelper::narrowed = false;
+thread_local constinit bool ParseImplicitArgTypeHelper::inferred = false;
 
-void ParseNode::markNarrowedType(QoreValue val) {
+void ParseNode::markNarrowedType(QoreValue val, bool inferred) {
     // a value has a type of its own, and only a parse node is evaluated
     if (val.hasNode()) {
         if (auto* node = dynamic_cast<ParseNode*>(val.getInternalNode())) {
             node->parse_analysis.setFlag(QoreParseAnalysis::NarrowedType);
+            if (inferred) {
+                node->parse_analysis.setFlag(QoreParseAnalysis::InferredType);
+            }
         }
     }
 }
@@ -748,6 +752,11 @@ void ParseNode::markNarrowedType(QoreValue val) {
 bool ParseNode::valueHasNarrowedType(const QoreValue& val) {
     const auto* node = val.hasNode() ? dynamic_cast<const ParseNode*>(val.getInternalNode()) : nullptr;
     return node && node->hasNarrowedType();
+}
+
+bool ParseNode::valueHasInferredType(const QoreValue& val) {
+    const auto* node = val.hasNode() ? dynamic_cast<const ParseNode*>(val.getInternalNode()) : nullptr;
+    return node && node->hasInferredType();
 }
 
 namespace {

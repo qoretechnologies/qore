@@ -48,8 +48,18 @@ struct QoreParseAnalysis {
         /** The parser takes that type for the checks of the code that follows, but the variable, or the lvalue that the
             reference names, can hold a value of another type when the expression is evaluated.  See
             ParseNode::hasNarrowedType()
+
+            A new origin of the flag needs a look at qore_ir_loop_body_expr_is_inert() (QoreIRLowering.cpp), which
+            relies on the known ones: it does not test the flag itself
         */
         NarrowedType = 1 << 4,
+        //! the narrowed type is not only the target type of a reference: it depends on the type of the last value
+        //! assigned to a variable of an auto type or on the return type of a typed code reference
+        /** Set only with NarrowedType, for every origin but a reference.  A reference is declared with its target type,
+            and the operators that have an int, a float or a bool form take the form of that type and convert the value
+            to it; an inferred type chooses no form.  See ParseNode::valueHasInferredType()
+        */
+        InferredType = 1 << 5,
     };
 
     uint32_t flags = None;

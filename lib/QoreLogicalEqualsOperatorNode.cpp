@@ -288,7 +288,9 @@ int QoreLogicalEqualsOperatorNode::parseInitImpl(QoreValue& val, QoreParseContex
     // type (float, then int or char), which the generic comparison compares as that type: ex: int == union<int, float>
     // and int == *float compare floats (an or-nothing or union type is not of a value type for QoreTypeInfo::isType();
     // qore#5875), and char == bool compares the char's code point as an int (qore#6048)
-    if (!QoreTypeInfo::parseReturns(lti, NT_STRING) && !QoreTypeInfo::parseReturns(rti, NT_STRING)
+    // an inferred type (ParseNode::hasInferredType()) is no fact about the value, so the values decide
+    if (!valueHasInferredType(left) && !valueHasInferredType(right)
+        && !QoreTypeInfo::parseReturns(lti, NT_STRING) && !QoreTypeInfo::parseReturns(rti, NT_STRING)
         && !QoreTypeInfo::parseReturns(lti, NT_NUMBER) && !QoreTypeInfo::parseReturns(rti, NT_NUMBER)) {
         bool can_be_float = QoreTypeInfo::parseReturns(lti, NT_FLOAT) || QoreTypeInfo::parseReturns(rti, NT_FLOAT);
         bool can_be_int = QoreTypeInfo::parseReturns(lti, NT_INT) || QoreTypeInfo::parseReturns(rti, NT_INT);
