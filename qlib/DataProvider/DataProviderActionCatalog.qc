@@ -1658,6 +1658,7 @@ public class DataProviderCatalogChangeListener {
           "PublishedSchemaObject::runPublication()"), so the listener may read the catalog and wait for a type build
           of a schema in another thread; it must return quickly and must not wait for another thread that may be
           changing the catalog
+        - the listener must not use an app that is not in the catalog yet: the thread can be the one that registers it
         - calls for successive changes can run concurrently on different threads, and their revisions can arrive
           out of order; one call can stand for several changes
         - an exception raised here is retained by the catalog
@@ -2486,9 +2487,12 @@ public class DataProviderActionCatalog {
         (since %DataProvider 3.79)
         @param sandbox_allowed @ref True states that the app's declarations let sandboxed code use it (see
         isSandboxAllowed()), so that a sandboxed caller of another object of the module does not initialize the app
-        first; see @ref dataprovider_pending_app_statement.  Only for a module whose connections and factories
-        initialize and check their own app themselves.  It counts only from code that no sandbox governs and that has
-        no restrictions, and is ignored from any other code (since %DataProvider 3.79)
+        first; see @ref dataprovider_pending_app_statement.  Only for a module whose connections check their own app in
+        \c checkSandboxAccess(), or give it with \c setSandboxAccessApp() (both of
+        \c ConnectionProvider::AbstractConnection), and whose providers do so in their constructor: a provider can also
+        be created without its factory, and then no check of the module is made.  A connection whose provider is in
+        another module checks its app first and loads that module afterwards.  The statement counts only from code that
+        no sandbox governs and that has no restrictions, and is ignored from any other code (since %DataProvider 3.79)
 
         Code that a sandbox governs (also under a policy barrier) cannot register a pending app, as it registers no
         app (see registerApp()); for a sandboxed reader, the registrations that trusted code made run on a catalog
@@ -7428,7 +7432,7 @@ foreach string app in (DataProviderActionCatalog::getAppNamesNoInit()) {
                         || ex.err === "DATA-PROVIDER-LAZY-WORKER-STOPPED") {
                     rethrow;
                 }
-                # otherwise the failure is recorded with the app's initialization state, and the app stays pending
+                # otherwise the failure is recorded with the app, whose initialization is not run again
             }
         }
     }

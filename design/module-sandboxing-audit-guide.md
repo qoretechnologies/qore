@@ -2215,6 +2215,13 @@ Audit findings for apps:
    created with the object (in a member initializer, not lazily while serving a caller, as its methods run with the
    provenance of the code that created it). A module whose I/O Qore does not control checks the caller where a client
    is created (`getImpl()` and `getAsyncImpl()` of its connection classes), not only where a connection is asked for one
+   The connection classes of the `amqp` and `nats` modules and `SftpServerConnection` of the `ssh` module override
+   `getDataProvider()` without `getLentDataProviderSource()`, and the test above reads `qlib` only: such a method must
+   call it first if its module ever declares `external_io`. Sandboxed code cannot restore a connection from serialized
+   data (`AbstractConnection` does not inherit `SandboxSerializable`), so `deserializeMembers()` needs no such check; it
+   would also refuse a host that restores a connection in a sandboxed Program with `Program::deserialize()`. Trusted
+   class code that calls `Program::deserialize()` or `Serializable::deserializeTrusted()` for a sandboxed caller decides
+   that itself; the check of the connection still applies to its use
 6. **Uncontrolled actions in a controlled app**: an action's provider is decided by the declarations of the app it
    belongs to, so a module must not contribute an action whose class does uncontrolled external I/O to the app of
    another module that does not declare `external_io` (or that is `sandbox_aware`); register such an action in an

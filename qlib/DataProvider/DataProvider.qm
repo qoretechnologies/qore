@@ -823,8 +823,11 @@ $env:QORE_DATA_PROVIDERS="MyDataProvider;OtherDataProvider"
       @ref DataProvider::DataProviderActionCatalog::isSandboxAllowed() "isSandboxAllowed()" never use the statement.
     - The factories and connections of the module are decided by module, also those that belong to this app: while the
       app is not initialized, the statement counts for them, too.  So a module may pass the statement only if its
-      connections and factories initialize and check their own app before they do anything for sandboxed code, and
-      refuse it if the app could not be initialized.
+      connections and providers initialize and check their own app before they do anything for sandboxed code, and
+      refuse it if the app could not be initialized: a connection in \c checkSandboxAccess(), or by giving its app with
+      \c setSandboxAccessApp() (both of \c ConnectionProvider::AbstractConnection), and a provider in its constructor,
+      as it can also be created without its factory, and then no check of the module is made.  A connection whose
+      provider is in another module checks its app first and loads that module afterwards.
     - An app whose declarations differ from the statement is decided by its declarations when it is initialized: it is
       refused, and from then on the factories and connections of its module are, too.
     - If the initialization of such an app fails, the app cannot be used, and the statement still counts for the

@@ -5363,6 +5363,11 @@ sm.addFilesystemAllowedPath("/proc/cpuinfo", QSEC_READ);
 sm.addFilesystemAllowedPath("/bin/sh", QSEC_EXECUTE);
     @endcode
 
+    The sandbox decides if the program can be started, here, with exec() and with the process module, but not what it
+    does.  The program runs outside %Qore: neither the filesystem policy nor the network policy applies to what it
+    does.  Allow only programs that may use the files and the network of the host; code that is to start none is parsed
+    with @ref Qore::PO_NO_EXTERNAL_PROCESS "PO_NO_EXTERNAL_PROCESS".
+
     @subsection sandbox_process_control Process Control
 
     kill() and the functions that act on the whole process - exit(), abort(), fork(), setuid(), seteuid(), setgid(),
