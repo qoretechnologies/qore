@@ -1,0 +1,369 @@
+#!/usr/bin/env qore
+# -*- mode: qore; indent-tabs-mode: nil -*-
+# test-exec-mode: children - its checks run in child processes that set their own execution modes
+
+# Copyright 2026 Qore Technologies, s.r.o.
+
+%modern
+%no-child-restrictions
+
+%prepend-module-path "${SCRIPT_DIR}/../../../../../qlib"
+%prepend-module-path "${SCRIPT_DIR}/../../.."
+%requires QUnit
+%requires ../../../TestInterpreter.qm
+%requires FsUtil
+%requires ExecModeHarness
+
+%exec-class ModuleLoadNameReservationTest
+
+#! The name of a module is reserved by one thread at a time
+/** The loader looks for the optional modules that a compiled module was compiled without before it reserves the name of
+    the module.  A load that finds the name taken after the search waits for the other thread's load and starts again,
+    so it gets the module, or the error, of that load.
+
+    The order of the threads is fixed with counters and with the debug hook that waits until a thread waits for the
+    load of a module; no case depends on time.  The cases run a child Qore in every execution mode, which ends itself
+    when its time limit is reached.
+*/
+class ModuleLoadNameReservationTest inherits QUnit::Test {
+    private {
+        string qore_bin;
+        string libqore_dir;
+        TmpDir tmp("qore-module-load-name-reservation-");
+        #! the modules that the compiled modules require
+        string base_dir;
+        #! the optional modules, which the compiler does not find
+        string opt_dir;
+        #! the compiled modules
+        string qmod_dir;
+        #! a compiled module with its source
+        string source_dir;
+        #! the module that requires the module that requires it
+        string cross_dir;
+        string script_path;
+
+        #! the module that counts the initializations and runs the code that a case gives for them
+        const RegSource = "%modern
+module NrReg {
+    version = \"1.0\";
+    desc = \"test module: the initializations of modules\";
+    author = \"Qore\";
+    license = \"MIT\";
+}
+
+public class NrReg {
+    public {
+        static hash<string, int> runs;
+        static hash<string, code> hooks;
+        static Mutex lck();
+    }
+
+    static nothing run(string name) {
+        *code hook;
+        {
+            AutoLock al(lck);
+            runs{name} = (runs{name} ?? 0) + 1;
+            hook = hooks{name};
+        }
+        if (hook) {
+            hook();
+        }
+    }
+}
+";
+
+        #! runs the case given as the argument
+        const Script = "%modern
+%requires NrReg
+
+const Limit = 60000;
+
+our Counter done(1);
+our Mutex result_lock();
+our hash<string, string> results = {};
+our hash<string, int> tids = {};
+our Queue ended();
+
+# ends the process when the time limit is reached
+sub limit() {
+    if (done.waitForZero(120s)) {
+        stderr.printf(\"the time limit was reached\\n\");
+        kill(getpid(), SIGKILL);
+    }
+}
+
+# loads a module in a Program of its own, so that no thread waits for the parse lock of another one
+sub load(string tag, string name) {
+    {
+        AutoLock al(result_lock);
+        tids{tag} = gettid();
+    }
+    string result = \"ok\";
+    try {
+        Program p(PO_NEW_STYLE);
+        p.loadModule(name);
+    } catch (hash<ExceptionInfo> ex) {
+        if (ex.err == \"THREAD-CANCELLED\") {
+            # the request stays pending otherwise, and the lock below would raise it again
+            clear_thread_cancel();
+            result = \"cancelled\";
+        } else if (ex.desc =~ /failed to load in another thread/) {
+            result = \"failed in another thread\";
+        } else if (ex.desc =~ /circular module dependency/) {
+            result = \"circular\";
+        } else if (ex.desc =~ /the initialization of NrDep fails/) {
+            result = \"failed\";
+        } else {
+            result = ex.err + \": \" + ex.desc;
+        }
+    }
+    {
+        AutoLock al(result_lock);
+        results{tag} = result;
+    }
+    ended.push(tag);
+}
+
+sub waitWaiter(string name) {
+    if (!dbg_module_load_waiters(name, 1, Limit)) {
+        printf(\"no thread waits for %s\\n\", name);
+    }
+}
+
+# starts two loads that both look for the optional module before the name of a module is reserved: the first loads the
+# optional module, and the second waits for it
+sub start(string name1, string name2) {
+    Counter entered(1);
+    Counter release(1);
+    NrReg::hooks{\"NrOpt\"} = sub () {
+        entered.dec();
+        release.waitForZero();
+    };
+    background load(\"a\", name1);
+    entered.waitForZero();
+    background load(\"b\", name2);
+    waitWaiter(\"NrOpt\");
+    release.dec();
+}
+
+sub report() {
+    printf(\"%s\\n\", (map $1 + \": \" + NrReg::runs{$1}, sort(keys NrReg::runs)).join(\", \"));
+}
+
+background limit();
+switch (ARGV[0]) {
+    # two loads of one module: the dependency of the module, which is loaded with the name reserved, waits until the
+    # other thread waits for the module
+    case \"two\":
+    case \"failure\": {
+        NrReg::hooks{\"NrDep\"} = sub () {
+            waitWaiter(\"NrMain\");
+            if (ARGV[0] == \"failure\") {
+                throw \"INIT-ERROR\", \"the initialization of NrDep fails\";
+            }
+        };
+        start(\"NrMain\", \"NrMain\");
+        ended.get();
+        ended.get();
+        printf(\"%s\\n\", sort(results.values()).join(\", \"));
+        report();
+        if (ARGV[0] == \"two\") {
+            printf(\"%s\\n\", get_module_hash().NrMain.filename =~ /\\.qm$/ ? \"source\" : \"compiled\");
+        }
+        break;
+    }
+
+    # the thread that waits for the module after the search is cancelled
+    case \"cancel\": {
+        Counter waiting(1);
+        Counter go(1);
+        int owner;
+        NrReg::hooks{\"NrDep\"} = sub () {
+            waitWaiter(\"NrMain\");
+            owner = gettid();
+            waiting.dec();
+            go.waitForZero();
+        };
+        start(\"NrMain\", \"NrMain\");
+        waiting.waitForZero();
+        cancel_thread((select tids.values(), $1 != owner)[0]);
+        # the other thread cannot end before it is released
+        string tag = ended.get();
+        printf(\"%s\\n\", results{tag});
+        go.dec();
+        tag = ended.get();
+        printf(\"%s\\n\", results{tag});
+        load(\"c\", \"NrMain\");
+        printf(\"%s\\n\", results.c);
+        report();
+        break;
+    }
+
+    # the module and its dependency require each other, each loaded by a thread of its own
+    case \"cross\": {
+        start(\"NrCross\", \"NrCrossDep\");
+        ended.get();
+        ended.get();
+        # which of the two waits closes the cycle depends on the threads; exactly one of them does
+        printf(\"%s\\n\", sort(results.values()).join(\", \"));
+        report();
+        break;
+    }
+
+    # the optional module requires the module, in one thread
+    case \"circular\": {
+        load(\"a\", \"NrCirc\");
+        printf(\"%s\\n\", results.a);
+        report();
+        break;
+    }
+}
+done.dec();
+";
+    }
+
+    constructor() : QUnit::Test("ModuleLoadNameReservationTest", "1.0", \ARGV) {
+        qore_bin = TestInterpreter::qore_interpreter();
+        libqore_dir = ENV.QORE_LIBDIR ?? dirname(qore_bin);
+        base_dir = makeDir("base");
+        opt_dir = makeDir("opt");
+        qmod_dir = makeDir("qmod");
+        source_dir = makeDir("source");
+        cross_dir = makeDir("cross");
+        script_path = writeFile(tmp.path + "/load.q", Script);
+
+        writeFile(base_dir + "/NrReg.qm", RegSource);
+        writeFile(base_dir + "/NrDep.qm", moduleCode("NrDep"));
+        writeFile(base_dir + "/NrCrossDep.qm", moduleCode("NrCrossDep"));
+        writeFile(cross_dir + "/NrCrossDep.qm", moduleCode("NrCrossDep", "%requires NrCross\n"));
+        writeFile(opt_dir + "/NrOpt.qm", moduleCode("NrOpt"));
+        writeFile(opt_dir + "/NrCircOpt.qm", moduleCode("NrCircOpt", "%requires NrCirc\n"));
+
+        addTestCase("two threads load a compiled module", \testTwoThreads());
+        addTestCase("two threads load a compiled module that is replaced by its source", \testSource());
+        addTestCase("the load of the thread that reserved the name fails", \testFailure());
+        addTestCase("the thread that waits for the other load is cancelled", \testCancel());
+        addTestCase("a circular dependency of the loads of two threads", \testCross());
+        addTestCase("the optional module requires the module", \testCircular());
+        set_return_value(main());
+    }
+
+    private string makeDir(string name) {
+        string dir = tmp.path + "/" + name;
+        mkdir(dir);
+        return dir;
+    }
+
+    private string writeFile(string path, string contents) {
+        File f();
+        f.open2(path, O_WRONLY | O_CREAT | O_TRUNC);
+        f.write(contents);
+        f.close();
+        return path;
+    }
+
+    #! returns the source of a module that records its initialization
+    private string moduleCode(string name, *string directives) {
+        return sprintf("%%modern
+%%requires NrReg
+%s
+module %s {
+    version = \"1.0\";
+    desc = \"test module of module-load-name-reservation.qtest\";
+    author = \"Qore\";
+    license = \"MIT\";
+    init = sub () { NrReg::run(\"%s\"); };
+}
+
+public namespace %s {
+    public const Value = 1;
+}
+", directives ?? "", name, name, name);
+    }
+
+    #! compiles a module that requires another module without its optional module
+    private compile(string dir, string name, string optional, *string dependency) {
+        string source = moduleCode(name, (dependency ? "%requires " + dependency + "\n" : "") + "%try-module "
+            + optional + "\n%define No" + optional + "\n%endtry\n");
+        string src = writeFile(tmp.path + "/" + name + ".qm", source);
+        int rc;
+        string out = backquote(sprintf("LD_LIBRARY_PATH=%s DYLD_LIBRARY_PATH=%s QORE_LIBDIR=%s QORE_MODULE_DIR_ONLY=1 "
+            "QORE_MODULE_DIR=%s %s -m -o %s/%s.qmod %s 2>&1", libqore_dir, libqore_dir, libqore_dir, base_dir,
+            TestInterpreter::require_qcc_compiler(), dir, name, src), \rc);
+        assertEq(0, rc, "compile " + name + ": " + out);
+        if (dir == source_dir) {
+            writeFile(dir + "/" + name + ".qm", source);
+        }
+    }
+
+    #! runs a case in every execution mode and checks its output
+    private check(string test_case, string module_dir, string expected) {
+        foreach string mode in (ExecModeHarness::ExecModes) {
+            hash<ExecModeHarness::ModeRunResult> r = ExecModeHarness::run_command(sprintf("LD_LIBRARY_PATH=%s "
+                "DYLD_LIBRARY_PATH=%s QORE_LIBDIR=%s QORE_MODULE_DIR_ONLY=1 QORE_MODULE_DIR=%s:%s:%s %s -b "
+                "--enable-debug --exec-mode=%s %s %s", libqore_dir, libqore_dir, libqore_dir, module_dir, base_dir,
+                opt_dir, qore_bin, mode, script_path, test_case), True);
+            assertEq(0, r.rc, sprintf("%s, %s: exit status; output: %s", test_case, mode, r.out));
+            assertEq(expected, r.stdout, sprintf("%s, %s: output", test_case, mode));
+        }
+    }
+
+    private bool checkHooks() {
+        if (!Option::HAVE_LIBRARY_DEBUGGING) {
+            testSkip("the debug hook that orders the threads is only available in a debug build");
+            return False;
+        }
+        return True;
+    }
+
+    #! the module is loaded once, and both threads get it
+    testTwoThreads() {
+        if (!checkHooks()) {
+            return;
+        }
+        compile(qmod_dir, "NrMain", "NrOpt", "NrDep");
+        check("two", qmod_dir, "ok, ok\nNrDep: 1, NrMain: 1, NrOpt: 1\ncompiled\n");
+    }
+
+    #! the source replaces the compiled module, as the optional module is there now
+    testSource() {
+        if (!checkHooks()) {
+            return;
+        }
+        compile(source_dir, "NrMain", "NrOpt", "NrDep");
+        check("two", source_dir, "ok, ok\nNrDep: 1, NrMain: 1, NrOpt: 1\nsource\n");
+    }
+
+    #! the thread that waits gets the error of the other thread's load, as at the start of a load
+    testFailure() {
+        if (!checkHooks()) {
+            return;
+        }
+        compile(qmod_dir, "NrMain", "NrOpt", "NrDep");
+        check("failure", qmod_dir, "failed, failed in another thread\nNrDep: 1, NrOpt: 1\n");
+    }
+
+    #! the other thread's load goes on, and the module can be loaded afterwards
+    testCancel() {
+        if (!checkHooks()) {
+            return;
+        }
+        compile(qmod_dir, "NrMain", "NrOpt", "NrDep");
+        check("cancel", qmod_dir, "cancelled\nok\nok\nNrDep: 1, NrMain: 1, NrOpt: 1\n");
+    }
+
+    #! the two waits close a cycle: one load gets that error, and the other one the error of that load
+    testCross() {
+        if (!checkHooks()) {
+            return;
+        }
+        compile(qmod_dir, "NrCross", "NrOpt", "NrCrossDep");
+        check("cross", cross_dir + ":" + qmod_dir, "circular, failed in another thread\nNrOpt: 1\n");
+    }
+
+    #! the module that this thread registered during the search is no load of another thread
+    testCircular() {
+        compile(qmod_dir, "NrCirc", "NrCircOpt");
+        check("circular", qmod_dir, "ok\nNrCirc: 1, NrCircOpt: 1\n");
+    }
+}
