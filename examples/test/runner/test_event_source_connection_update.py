@@ -274,18 +274,22 @@ def scan_qlib(qlib_dir: Path):
     return discovered, scan_errors
 
 
-def logger_before_store(qlib_dir: Path):
-    """Returns the updateConnectionObjectsImpl() methods that give the new client a logger before they store it."""
+def logger_not_after_store(qlib_dir: Path):
+    """Returns the updateConnectionObjectsImpl() methods that do not give the new client its logger after storing it.
+
+    A method without a recognized store is returned too; only the base method stores nothing.
+    """
     found = []
     for path in sorted(list(qlib_dir.rglob("*.qc")) + list(qlib_dir.rglob("*.qm"))):
         text = path.read_text(encoding="utf-8")
-        if "updateConnectionObjectsImpl(" not in text:
+        if path.name == "AbstractDataProvider.qc" or "updateConnectionObjectsImpl(" not in text:
             continue
-        for part in strip_comments_and_strings(text).split("private updateConnectionObjectsImpl(")[1:]:
+        code = strip_comments_and_strings(text)
+        for part in re.split(r"\bupdateConnectionObjectsImpl\s*\((?=[^)]*\)\s*\{)", code)[1:]:
             body = part.split("\n    }\n", 1)[0]
-            logger = re.search(r"\bsetLogger(?:Of)?\s*\(|\bsyncLazyClientLogger\s*\(", body)
-            stores = list(re.finditer(r"\brest\s*=[^=]", body))
-            if logger and stores and logger.start() < stores[-1].start():
+            stores = [m.start() for m in re.finditer(r"\brest\s*=[^=]", body)]
+            loggers = [m.start() for m in re.finditer(r"\b(?:setLogger(?:Of)?|syncLazyClientLogger)\s*\(", body)]
+            if not stores or not loggers or loggers[0] < stores[-1]:
                 found.append(path.name)
     return found
 
@@ -339,17 +343,25 @@ class EventSourceConnectionUpdateTest(unittest.TestCase):
         self.assertEqual([], errors, "\n".join(errors))
 
     def test_new_client_gets_its_logger_after_it_is_stored(self):
-        # a client that gets its logger first keeps an old one if setLogger() is called before it is stored
-        self.assertEqual([], logger_before_store(QLIB))
+        self.assertEqual([], logger_not_after_store(QLIB))
+        store = "        rest = r;\n"
+        sync = "        syncLazyClientLogger(r, NOTHING, True);\n"
+        old = "        Logger::LoggerWrapper::setLoggerOf(r, l, self);\n"
         with tempfile.TemporaryDirectory() as tmp:
-            for name, body, expected in (
-                ("A.qc", "        syncLazyClientLogger(r, NOTHING, True);\n        rest = r;\n", ["A.qc"]),
-                ("A.qc", "        rest = r;\n        syncLazyClientLogger(r, NOTHING, True);\n", []),
+            for head, body, expected in (
+                ("private ", store + sync, []),
+                ("private ", sync + store, ["A.qc"]),
+                ("private ", old + store, ["A.qc"]),
+                ("private ", old + store + sync, ["A.qc"]),
+                ("private ", store, ["A.qc"]),
+                ("private ", "        client = r;\n" + sync, ["A.qc"]),
+                ("private:internal ", old + store, ["A.qc"]),
             ):
-                Path(tmp, name).write_text(
-                    "class A {\n    private updateConnectionObjectsImpl(object conn, object connobj) {\n"
-                    + body + "    }\n}\n", encoding="utf-8")
-                self.assertEqual(expected, logger_before_store(Path(tmp)))
+                with self.subTest(head=head, body=body):
+                    Path(tmp, "A.qc").write_text(
+                        "class A {\n    " + head + "updateConnectionObjectsImpl(object conn, object connobj) {\n"
+                        + body + "    }\n}\n", encoding="utf-8")
+                    self.assertEqual(expected, logger_not_after_store(Path(tmp)))
 
     def test_planted_fault_unclassified_event_source_fails(self):
         with tempfile.TemporaryDirectory() as td:

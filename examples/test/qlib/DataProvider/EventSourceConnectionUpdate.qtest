@@ -27,6 +27,9 @@
 %requires GoogleRestClient
 %requires GoogleDataProvider
 %requires GmailDataProvider
+%requires AwsRestClient
+%requires AwsS3DataProvider
+%requires UnbounceDataProvider
 %requires GoogleDriveDataProvider
 %requires DropboxRestClient
 %requires DropboxDataProvider
@@ -219,6 +222,24 @@ class TestGoogleProvider inherits GoogleDataProvider::GoogleDataProviderBase {
     }
 }
 
+class TestUnbounceProvider inherits UnbounceDataProvider::UnbounceDataProviderBase {
+    constructor(RestClientIo::RestClientIo r) : UnbounceDataProviderBase(r) {}
+    auto poll(code call) { return runWithRestSnapshot(call); }
+    string getName() { return "unbounce-test"; }
+    private hash<DataProvider::DataProviderInfo> getStaticInfoImpl() {
+        return <DataProvider::DataProviderInfo>{"name": "unbounce-test", "type": "TestUnbounceProvider"};
+    }
+}
+
+class TestAwsS3Provider inherits AwsS3DataProvider::AwsS3DataProviderBase {
+    constructor(AwsRestClient::AwsRestClientIo r) : AwsS3DataProviderBase(r) {}
+    auto poll(code call) { return runWithRestSnapshot(call); }
+    string getName() { return "awss3-test"; }
+    private hash<DataProvider::DataProviderInfo> getStaticInfoImpl() {
+        return <DataProvider::DataProviderInfo>{"name": "awss3-test", "type": "TestAwsS3Provider"};
+    }
+}
+
 class FastApolloWatch inherits ApolloDataProvider::ApolloWatchContactsCreatedDataProvider {
     constructor(ApolloRestClient::ApolloRestClientIo r, *hash<auto> opts)
             : ApolloWatchContactsCreatedDataProvider(r, opts) {
@@ -313,6 +334,7 @@ public class EventSourceConnectionUpdateTest inherits QUnit::Test {
         addTestCase("refusals by reason (webhook, position, client) and polling continues", \testRefusalsByReason());
         addTestCase("three OAuth2 token renewals in a row without recreation or cache drop", \testTokenRenewals());
         addTestCase("a logger that is set while the client is replaced", \testLoggerDuringSwap());
+        addTestCase("a logger that is set during a poll with the replaced client", \testLoggerDuringPoll());
         addTestCase("concurrent swaps from two threads", \testConcurrentSwaps());
         addTestCase("sandboxed non-owner denied on concrete providers", \testSandboxOwnership());
         set_return_value(main());
@@ -461,7 +483,7 @@ public class EventSourceConnectionUpdateTest inherits QUnit::Test {
         assertTrue(prov.getRestClient() === c3);
     }
 
-    # the new client must end with the logger that another thread gives the provider during the replacement
+    # another thread sets the logger after the new client was stored and before the new client gets its logger
     testLoggerDuringSwap() {
         {
             RestClientIo::RestClientIo c1({"url": "http://127.0.0.1:1"});
@@ -473,6 +495,40 @@ public class EventSourceConnectionUpdateTest inherits QUnit::Test {
             HookedApolloClient c2({"url": "http://127.0.0.1:1", "apikey": "k2"});
             checkLoggerDuringSwap(new FastApolloWatch(c1), c2);
         }
+    }
+
+    # a poll that goes on with the replaced client: setLogger() reaches this client and the new one
+    testLoggerDuringPoll() {
+        {
+            RestClientIo::RestClientIo c1({"url": "http://127.0.0.1:1"});
+            RestClientIo::RestClientIo c2({"url": "http://127.0.0.1:1"});
+            checkLoggerDuringPoll(new TestUnbounceProvider(c1), c1, c2);
+        }
+        {
+            hash<auto> opts = {
+                "url": "http://127.0.0.1:1",
+                "aws_keyid": "x",
+                "aws_secret": "y",
+                "aws_region": "eu-central-1",
+                "aws_service": "s3",
+                "aws_s3": True,
+            };
+            AwsRestClient::AwsRestClientIo c1(opts);
+            AwsRestClient::AwsRestClientIo c2(opts);
+            checkLoggerDuringPoll(new TestAwsS3Provider(c1), c1, c2);
+        }
+    }
+
+    private checkLoggerDuringPoll(object prov, object c1, object c2) {
+        string name = prov.className();
+        Logger log("during poll", LoggerLevel::getLevelInfo());
+        prov.poll(sub () {
+            prov.updateConnectionObjects(c2, c2);
+            prov.setLogger(log);
+        });
+        assertTrue(prov.getRestClient() === c2, name + ": client replaced");
+        assertTrue(c1.getLogger() === log, name + ": logger of the client of the poll");
+        assertTrue(c2.getLogger() === log, name + ": logger of the new client");
     }
 
     private checkLoggerDuringSwap(object prov, object client) {
