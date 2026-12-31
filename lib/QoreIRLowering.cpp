@@ -30832,6 +30832,20 @@ QoreIRValue QoreIRLowering::lowerLazyPipelineFused(const QoreValue& base_source,
         // replaces the previous one (the source's temporary is released again after the operator, see
         // lowerWithSourceRelease(), which finds nothing then); the element and the stage values hold the value's
         // reference until it gets its own
+        auto pipeline_may_hold_object = [&]() -> bool {
+            if (!qore_ir_type_holds_only_immediates(getExprTypeInfo(base_source))) {
+                return true;
+            }
+            for (const LazyPipelineStage& stage : stages) {
+                if (stage.primary && !qore_ir_type_holds_only_immediates(getExprTypeInfo(*stage.primary))) {
+                    return true;
+                }
+                if (stage.secondary && !qore_ir_type_holds_only_immediates(getExprTypeInfo(*stage.secondary))) {
+                    return true;
+                }
+            }
+            return false;
+        };
         if (owned_source.isValid()) {
             builder.createReleaseOwnedTemp(owned_source, loc);
         }
@@ -30840,12 +30854,23 @@ QoreIRValue QoreIRLowering::lowerLazyPipelineFused(const QoreValue& base_source,
         for (const QoreIRValue& v : stage_values) {
             builder.createReleaseOwnedTemp(v, loc);
         }
-        if (QoreIRBasicBlock* handler = getCurrentExceptionTarget()) {
-            auto* check_inst = builder.createCheckException(loc);
-            check_inst->exception_target = handler;
-        }
+        emitExitReleaseCheck(pipeline_may_hold_object(), loc);
         return owned;
     }
+    auto pipeline_may_hold_object = [&]() -> bool {
+        if (!qore_ir_type_holds_only_immediates(getExprTypeInfo(base_source))) {
+            return true;
+        }
+        for (const LazyPipelineStage& stage : stages) {
+            if (stage.primary && !qore_ir_type_holds_only_immediates(getExprTypeInfo(*stage.primary))) {
+                return true;
+            }
+            if (stage.secondary && !qore_ir_type_holds_only_immediates(getExprTypeInfo(*stage.secondary))) {
+                return true;
+            }
+        }
+        return false;
+    };
     builder.createReleaseOwnedTemp(iter_element, loc);
     for (const QoreIRValue& v : stage_values) {
         builder.createReleaseOwnedTemp(v, loc);
@@ -30857,10 +30882,7 @@ QoreIRValue QoreIRLowering::lowerLazyPipelineFused(const QoreValue& base_source,
         builder.createReleaseOwnedTemp(v, loc)->exception_cleanup_release = true;
     }
     builder.createIteratorRelease(iter_val, loc);
-    if (QoreIRBasicBlock* handler = getCurrentExceptionTarget()) {
-        auto* check_inst = builder.createCheckException(loc);
-        check_inst->exception_target = handler;
-    }
+    emitExitReleaseCheck(pipeline_may_hold_object(), loc);
     return result;
 }
 
@@ -32123,10 +32145,7 @@ QoreIRValue QoreIRLowering::lowerStreamingNative(const QoreStreamingOperatorNode
                 builder.createReleaseOwnedTemp(element_val, loc);
             }
             builder.createIteratorRelease(iter_val, loc);
-            if (QoreIRBasicBlock* handler = getCurrentExceptionTarget()) {
-                auto* check_inst = builder.createCheckException(loc);
-                check_inst->exception_target = handler;
-            }
+            emitExitReleaseCheck(!qore_ir_type_holds_only_immediates(getExprTypeInfo(op->getSource())), loc);
             return result_phi->result;
         }
 
@@ -32380,10 +32399,7 @@ QoreIRValue QoreIRLowering::lowerStreamingNative(const QoreStreamingOperatorNode
     // an exhausted iterator has released both already (qore#5670)
     builder.createReleaseOwnedTemp(element_val, loc);
     builder.createIteratorRelease(iter_val, loc);
-    if (QoreIRBasicBlock* handler = getCurrentExceptionTarget()) {
-        auto* check_inst = builder.createCheckException(loc);
-        check_inst->exception_target = handler;
-    }
+    emitExitReleaseCheck(!qore_ir_type_holds_only_immediates(getExprTypeInfo(op->getSource())), loc);
     return result_phi->result;
 }
 
