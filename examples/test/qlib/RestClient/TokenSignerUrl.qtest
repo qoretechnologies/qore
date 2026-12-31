@@ -259,7 +259,7 @@ class TokenSignerUrlTest inherits QUnit::Test {
                 handler.take();
                 hash<auto> req = client.startOAuth2PollRefreshToken();
                 string label = sprintf("%y %y", target.alt, signature);
-                assertEq(("poll",), keys req, label);
+                assertEq(("poll", "token_state"), keys req, label);
                 AbstractPollOperation op = req.poll;
                 while (*hash<SocketPollInfo> info = op.continuePoll()) {
                     Socket::poll((info,), 10s);

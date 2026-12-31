@@ -1266,6 +1266,11 @@
     @ref Qore::Socket::setHttpFieldsAtTopLevel() "Socket::setHttpFieldsAtTopLevel()" and
     @ref HttpUtil::http_get_field() "http_get_field()"; issues #6761, #6811, #6851, #6869).
 
+    @par RestClient::setOAuth2Options() Sets Every Option That Is Given
+    @ref RestClient::RestClient::setOAuth2Options() "RestClient::setOAuth2Options()" also sets the options that it
+    ignored before, such as \c oauth2_scopes and \c oauth2_auto_refresh: do not pass an option that is not to change
+    (see @ref restclientv2_58 "RestClient v2.58"); a user name given alone keeps the password that the client has.
+
     @par RestClient Requires the HTTP Fields at the Top Level of a Response
     @ref restclientintro "RestClient" and the clients built on it raise \c RESTCLIENT-ERROR for the HTTPClient option
     \c http_fields_at_top_level set to @ref False, as they read the fields of a response at its top level (see

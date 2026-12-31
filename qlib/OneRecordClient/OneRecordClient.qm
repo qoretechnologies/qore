@@ -31,13 +31,13 @@
 %requires JsonLd
 %requires HttpClientIo >= 1.20
 %requires HttpUtil >= 1.3
-%requires RestClient >= 2.32
+%requires RestClient >= 2.58
 %requires(reexport) ConnectionProvider >= 3.2
 
 %modern
 
 module OneRecordClient {
-    version = "1.9";
+    version = "1.10";
     desc = "IATA ONE Record client module for air cargo data sharing via REST/JSON-LD";
     author = "David Nichols <david@qore.org>";
     url = "http://qore.org";
@@ -219,6 +219,9 @@ module OneRecordClient {
     @endcode
 
     @section onerecordclientrelnotes OneRecordClient Release Notes
+
+    @subsection onerecordclientv1_10 OneRecordClient v1.10
+    - a token response with a blank \c access_token raises \c ONE-RECORD-AUTH-ERROR, as one with an empty token does
 
     @subsection onerecordclientv1_9 OneRecordClient v1.9
     - copying a client is refused with \c COPY-ERROR; previously the deletion of the copy closed the connections of the

@@ -744,7 +744,7 @@ public class OneRecordClient inherits HttpClientIo::AbstractOwnedObjects {
         }
 
         hash<auto> token_response = parse_json(body_str, json_peer_parse_options());
-        if (!exists token_response.access_token || !token_response.access_token.val()) {
+        if (!RestClient::RestDiagnostics::isToken(token_response.access_token)) {
             throw "ONE-RECORD-AUTH-ERROR",
                 "OAuth token response missing 'access_token' field";
         }

@@ -1,0 +1,15 @@
+#!/usr/bin/env qore
+# -*- mode: qore; indent-tabs-mode: nil -*-
+# Copyright 2026 Qore Technologies, s.r.o.
+# started by SharedLoginRefusedRenewal.qtest: renews a shared login now, or at the end of the process ("late")
+# arguments: when, the class of the client, its options as JSON
+
+%requires AaLateRenewal
+%requires json
+
+list<object> clients = get_clients(ARGV[1], parse_json(ARGV[2]));
+if (ARGV[0] == "late") {
+    renew_at_end(clients);
+} else {
+    printf("renewal: %s\n", renew(clients[0]));
+}

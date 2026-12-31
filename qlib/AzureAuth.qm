@@ -25,7 +25,7 @@
 %requires qore >= 2.0
 %modern
 
-%requires(reexport) RestClient >= 2.32
+%requires(reexport) RestClient >= 2.58
 %requires(reexport) RestClientIo
 
 %requires json
@@ -34,7 +34,7 @@
 %requires HttpClientIo >= 1.53
 
 module AzureAuth {
-    version = "1.4";
+    version = "1.5";
     desc = "Entra (Azure AD) OAuth2 token broker: client_credentials flow and "
         "managed-identity (IMDS-for-Azure) token retrieval with caching";
     author = "Qore Technologies, s.r.o.";
@@ -116,6 +116,9 @@ string token = AzureAuth::getEntraTokenClientCredentials(
     @endcode
 
     @section azureauthrelnotes Release Notes
+
+    @subsection azureauth_v1_5 AzureAuth v1.5
+    - a token response with a blank \c access_token raises \c AZURE-AUTH-ERROR, as one with an empty token does
 
     @subsection azureauth_v1_4 AzureAuth v1.4
     - the client-credentials functions take a \c proxy option for the request to the token endpoint; the IMDS endpoint
@@ -604,8 +607,8 @@ list<auto> sub parseTokenResponse(auto body) {
         throw "AZURE-AUTH-ERROR",
             sprintf("unexpected token response body type %s", body.type());
     }
-    *string token = data.access_token;
-    if (!token.val()) {
+    auto token = data.access_token;
+    if (!RestClient::RestDiagnostics::isToken(token)) {
         # only the names of the keys: the response can hold other tokens, such as a refresh or ID token (qore#9192)
         throw "AZURE-AUTH-ERROR",
             sprintf("token response missing 'access_token': %s", http_get_value_summary(data));
