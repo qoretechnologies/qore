@@ -959,6 +959,9 @@ map printf("%s\n", $1), hash.keyIterator();
     has the element type of the map expression, also when it is empty (ex: a \c map of a key of an empty
     <tt>list&lt;hash&lt;string, int&gt;&gt;</tt> returns an empty <tt>list&lt;*int&gt;</tt>).  Each value is converted
     to that element type as it is stored.
+    If the type of the map expression is only inferred (ex: it reads an element of a variable declared
+    <tt>list&lt;auto&gt;</tt>, or is the call of a typed code reference), the values are stored as they are, and an
+    empty list returned has the element type \c auto.
     The @ref hmap "hash map" and @ref select "select" operators type their results in the same way.
 
     This operator does not throw any exceptions (however note that exceptions could be thrown by expressions executed by this operator).
