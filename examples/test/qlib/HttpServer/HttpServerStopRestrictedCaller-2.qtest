@@ -1,0 +1,21 @@
+#!/usr/bin/env qore
+# -*- mode: qore; indent-tabs-mode: nil -*-
+# Copyright (C) 2026 Qore Technologies, s.r.o.
+# test-exec-mode: children - the stops run in worker processes that set their execution mode
+# test-platform: macos - closing listening sockets and connections in the threads that stop a server
+
+%modern
+
+%requires QUnit
+%requires Util
+%requires ../../ExecModeHarness.qm
+%requires ../../TestInterpreter.qm
+%include HttpServerStopRestrictedCaller.qc
+
+%exec-class HttpServerStopRestrictedCallerPart2
+
+#! runs part 2 of 4 of the cases of HttpServerStopRestrictedCallerBase: --exec-mode=ir
+class HttpServerStopRestrictedCallerPart2 inherits HttpServerStopRestrictedCallerBase {
+    constructor() : HttpServerStopRestrictedCallerBase("HttpServerStopRestrictedCallerPart2", 2) {
+    }
+}
