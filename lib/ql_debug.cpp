@@ -48332,6 +48332,7 @@ static size_t ut_aot_read(AotCraft& a, const std::vector<uint8_t>& payload, std:
 
 static void ut_aot_value_reader_bounds(UnitTestCounters& c) {
     AotCraft a;
+    a.w.feature_flags |= QORE_AOT_FEAT_CLOSURE_VARARGS_FLAGS;
     // valid values of every kind that needs no Program, written by the writer: reading and skipping each consume the
     // same bytes, as a value that fails is skipped
     std::vector<std::vector<uint8_t>> valid;
@@ -48508,8 +48509,8 @@ static void ut_aot_value_reader_bounds(UnitTestCounters& c) {
             } else {
                 e.intv(5);
             }
-            // varargs flag (old form), no captures, IR of 4 bytes
-            e.u8(0).u16(0).u8(1).u32(4).u32(0);
+            // closure flags with the parse options, no captures, IR of 4 bytes
+            e.u16(QORE_AOT_CLOSURE_FLAG_PARSE_OPTIONS).i64(0).i64(0).u16(0).u8(1).u32(4).u32(0);
             return e;
         };
         Bytes full = closure(true);
@@ -48739,6 +48740,25 @@ static void ut_aot_value_reader_bounds(UnitTestCounters& c) {
                 UT_ASSERT(c, cv->UserVariantBase::getParseOptions(QoreParseOptions()) == closure_options,
                     "AOT closure flags: the closure starts with the parse options of its block");
             }
+            v.discard(nullptr);
+        }
+
+        // An image without closure flags has an older form of the record: a good record of this form is refused there
+        {
+            AotCraft a_old;
+            a_old.w.feature_flags &= ~QORE_AOT_FEAT_CLOSURE_VARARGS_FLAGS;
+            // the same strings in the same order, so that the references of the record are right
+            a_old.ref("");
+            a_old.ref("0,0,0");
+            a_old.ref("use replacement");
+            UT_ASSERT(c, a_old.finish(), "AOT closure flags: the craft image without closure flags opens");
+            Bytes rec = make_v57_closure(QORE_AOT_CLOSURE_FLAG_PARSE_OPTIONS, 0);
+            const uint8_t* p = rec.b.data();
+            const uint8_t* end = p + rec.b.size();
+            std::string err;
+            QoreValue v = readOneExpr(a_old.r, p, end, err, getProgram(), nullptr, 0, nullptr, 0);
+            UT_ASSERT(c, err.find("no closure flags") != std::string::npos && p <= end && !v.hasNode(),
+                ("AOT closure flags: a closure of an image without closure flags is rejected: " + err).c_str());
             v.discard(nullptr);
         }
 

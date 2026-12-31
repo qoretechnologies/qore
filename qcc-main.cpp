@@ -3335,30 +3335,28 @@ static bool dump_skip_expr_payload(const QoreAOTBinaryReader& reader,
                     return false;
                 }
             }
-            if ((reader.getHeader().feature_flags & QORE_AOT_FEAT_CLOSURE_VARARGS_FLAGS) != 0) {
-                uint16_t closure_flags = 0;
-                if (!dump_read_u16(p, end, closure_flags)) {
+            // an older form of the record, without flags, has no parse options: the readers refuse it
+            if ((reader.getHeader().feature_flags & QORE_AOT_FEAT_CLOSURE_VARARGS_FLAGS) == 0) {
+                return false;
+            }
+            uint16_t closure_flags = 0;
+            if (!dump_read_u16(p, end, closure_flags)) {
+                return false;
+            }
+            if (closure_flags & ~QORE_AOT_CLOSURE_FLAG_VALID_MASK) {
+                return false;
+            }
+            if ((closure_flags & QORE_AOT_CLOSURE_FLAG_HAS_DEPRECATION_MSG) != 0) {
+                if ((closure_flags & QORE_AOT_CLOSURE_FLAG_DEPRECATED) == 0) {
                     return false;
                 }
-                if (closure_flags & ~QORE_AOT_CLOSURE_FLAG_VALID_MASK) {
+                if (!dump_skip_string_ref(reader, p, end)) {
                     return false;
                 }
-                if ((closure_flags & QORE_AOT_CLOSURE_FLAG_HAS_DEPRECATION_MSG) != 0) {
-                    if ((closure_flags & QORE_AOT_CLOSURE_FLAG_DEPRECATED) == 0) {
-                        return false;
-                    }
-                    if (!dump_skip_string_ref(reader, p, end)) {
-                        return false;
-                    }
-                }
-                // the parse options of the closure, two 64-bit words, which every record has
-                if ((closure_flags & QORE_AOT_CLOSURE_FLAG_PARSE_OPTIONS) == 0 || !dump_skip_bytes(p, end, 16)) {
-                    return false;
-                }
-            } else {
-                if (!dump_skip_bytes(p, end, 1)) {
-                    return false;
-                }
+            }
+            // the parse options of the closure, two 64-bit words, which every record has
+            if ((closure_flags & QORE_AOT_CLOSURE_FLAG_PARSE_OPTIONS) == 0 || !dump_skip_bytes(p, end, 16)) {
+                return false;
             }
             uint16_t ncaptured = 0;
             if (!dump_read_u16(p, end, ncaptured)) {

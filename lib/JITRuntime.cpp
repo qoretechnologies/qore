@@ -33225,8 +33225,8 @@ static QORE_INTERN_NOINLINE bool qore_rt_call_static_method_reference_native_t(c
     ThreadData* td = qore_get_thread_data();
     assert(uvb && uvb->pgm == runtime_get_program(td));
     // the admission checked that the body runs in the caller's Program; the native entry compares the parse options of
-    // the body, which the runtime's fast call sets; the reference's sandbox provenance is not applied to the native entry's call, as none is recorded for it (see
-    // qore_rt_call_function_reference_native_t())
+    // the body, which the runtime's fast call sets; the reference's sandbox provenance is not applied to the native
+    // entry's call, as none is recorded for it (see qore_rt_call_function_reference_native_t())
     if (qore_rt_try_call_jit_callref_entry_t<CONSUME>(uvb, variant->getMethodVariantBase()->getClassPriv(),
             true, td, uvb->pgm, args, arg_cleanups, nargs, xsink, result)) {
 #ifdef DEBUG
