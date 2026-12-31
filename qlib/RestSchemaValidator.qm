@@ -120,6 +120,8 @@ module RestSchemaValidator {
       @ref RestSchemaValidator::SchemaVisit "SchemaVisit", which records the schemas that a check has met
     - an array schema takes a single value as a list with one element only once: a single value for an array whose
       elements lead back to the array, such as a list of lists of any depth, is refused with \c SCHEMA-VALIDATION-ERROR
+    - in a composition, a single value is made a list with one element only if the value as it is is refused; see
+      @ref asyncapi_single_values "AsyncApi"
 
     @subsection restschemavalidator_2_26 RestSchemaValidator v2.26
     - checking a value takes less work if its schema has no \c enum or \c not
@@ -1657,6 +1659,11 @@ public namespace RestSchemaValidator {
                 if (!exists value || value.typeCode() == NT_LIST) {
                     checkArrayParam(serialize, request, items, path, method, name, \value);
                     return;
+                }
+                # a composition asks first if the value is accepted as it is
+                if (NotSchemaHandOver::refusesSingleValue(not_hand_over)) {
+                    throw "SCHEMA-VALIDATION-ERROR", sprintf("Parameter %y for %s %y and %s %y has type %y; expecting "
+                        "an array", name, getPathLabel(), path, getMethodLabel(), method, value.type());
                 }
                 # the element is the same value: if the elements lead back to this schema, the value is no list
                 if (visited_schemas && SchemaVisit::isWrapping(self)) {
@@ -3699,8 +3706,60 @@ public namespace RestSchemaValidator {
     */
     public final class NotSchemaHandOver {
         public {
+            #! No composition checks the value: an array schema takes a single value as a list with one element
+            const Anywhere = 0;
+
+            #! The value is checked as it is: an array schema refuses a single value
+            const AsItIs = 1;
+
+            #! The value as it is is refused: an array schema takes a single value that no alternative accepts as it is
+            const Lists = 2;
+
             #! The schema, the object with the value and the sender, if there is something to take
             *hash<auto> given;
+
+            #! What an array schema does with a single value: @ref Anywhere, @ref AsItIs or @ref Lists
+            int single = Anywhere;
+
+            #! Set when an array schema refused a single value because of @ref AsItIs
+            bool list_wanted = False;
+        }
+
+        #! Returns @ref True if an array schema must not take a single value as a list, and records that one was met
+        static bool refusesSingleValue(*NotSchemaHandOver place) {
+            if (!place || place.single != AsItIs) {
+                return False;
+            }
+            place.list_wanted = True;
+            return True;
+        }
+
+        #! Returns the value with the lists that a check made of single values, and without its other conversions
+        /** @param given the value before the check
+            @param checked the value that the check returned for it
+
+            @return \a given, in which each single value that is a list in \a checked is a list with one element
+        */
+        static auto getWithLists(auto given, auto checked) {
+            if (checked.typeCode() == NT_LIST) {
+                bool single = given.typeCode() != NT_LIST;
+                if (single && (checked.size() != 1 || !exists given)) {
+                    return given;
+                }
+                list<auto!> rv = ();
+                foreach auto element in (single ? (given,) : given) {
+                    push rv, NotSchemaHandOver::getWithLists(element, checked[$#]);
+                }
+                return rv;
+            }
+            if (checked.typeCode() == NT_HASH && given.typeCode() == NT_HASH) {
+                hash<auto!> rv = {};
+                foreach hash<auto> i in (given.pairIterator()) {
+                    rv{i.key} = NotSchemaHandOver::getWithLists(i.value, checked{i.key});
+                }
+                return rv;
+            }
+            return given;
         }
     }
 
@@ -3724,6 +3783,15 @@ public namespace RestSchemaValidator {
 
             # the array schemas that had taken the value as a list with one element before this object was made
             *hash<string, bool> arrays;
+
+            # what an array schema does with a single value in the check of the whole value
+            int single = (not_hand_over.single ?? NotSchemaHandOver::Anywhere);
+
+            # the alternatives that are taken for the value, by the key of getChoiceKey()
+            *hash<string, int> choices;
+
+            # the object that this one was made of for one alternative
+            *NotSchemaValue origin;
 
             # why a "not" could not be decided; only the object of the outermost schema has it
             *string undecided;
@@ -3802,6 +3870,33 @@ public namespace RestSchemaValidator {
             return new NotSchemaValue(self, part);
         }
 
+        #! Returns the object for the value that is sent if an alternative of a composition is taken
+        /** @param schema the schema with the composition
+            @param keyword \c "oneOf" or \c "anyOf"
+            @param alternative the index of the alternative
+            @param value the value that the alternatives check
+
+            @since RestSchemaValidator 2.27
+        */
+        NotSchemaValue getChoice(AbstractSchemaObject schema, string keyword, int alternative, auto value) {
+            # the value of a part is the one that the schema of the part sends
+            NotSchemaValue rv = parent ? new NotSchemaValue(schema, isSent(), isRequest(), value)
+                : new NotSchemaValue(self.schema, serialize, request, before);
+            if (!parent) {
+                rv.arrays = arrays;
+            }
+            rv.choices = (parent ? {} : choices ?? {}) + {
+                NotSchemaValue::getChoiceKey(schema, keyword): alternative,
+            };
+            rv.origin = self;
+            return rv;
+        }
+
+        #! Returns the key for the alternative that is taken in a composition
+        static string getChoiceKey(AbstractSchemaObject schema, string keyword) {
+            return keyword + get_object_unique_hash(schema);
+        }
+
         #! Returns the object for the same value as another schema sends it
         NotSchemaValue getOther(auto value) {
             NotSchemaValue rv(self, NOTHING);
@@ -3818,8 +3913,8 @@ public namespace RestSchemaValidator {
 
         #! Sets why a \c "not" for the value or a part of it could not be decided, and returns the reason set before
         *string setUndecided(*string reason) {
-            if (parent) {
-                return parent.setUndecided(reason);
+            if (parent || origin) {
+                return (parent ?? origin).setUndecided(reason);
             }
             *string rv = undecided;
             undecided = reason;
@@ -3886,8 +3981,14 @@ public namespace RestSchemaValidator {
                 } else {
                     checkRefused();
                     *SchemaVisit visit = SchemaVisit::enterWholeValue(arrays);
+                    # an alternative can be checked as it is while the whole value can have lists
+                    NotSchemaHandOver place = NotSchemaValue::getPlace();
+                    int single_now = place.single;
+                    on_exit place.single = single_now;
+                    place.single = single;
                     try {
-                        value = schema.getNotValue(serialize, value, {"value": value, "request": request});
+                        value = schema.getNotValue(serialize, value,
+                            {"value": value, "request": request, "choices": choices});
                     } catch (hash<ExceptionInfo> ex) {
                         if (NotSchemaCheck::isNoAlternative(ex)) {
                             refused = ex;
@@ -3904,6 +4005,9 @@ public namespace RestSchemaValidator {
     #! The alternatives of a composition that accept the value unless a \c "not" matches it, which is not known
     /** A clear refusal of an alternative counts, whether it comes before or after such a \c "not".
 
+        If the value can be sent with lists made of single values, all alternatives are first asked for the value as it
+        is, and only if none accepts it, for the value with lists; see tryLists().
+
         @since RestSchemaValidator 2.22
     */
     public class NotSchemaAlternatives {
@@ -3911,13 +4015,72 @@ public namespace RestSchemaValidator {
             *NotSchemaValue not_value;
             *string earlier;
             *string undecided;
+
+            # set while the alternatives are asked for the value as it is before they are asked for it with lists
+            *NotSchemaHandOver place;
+            bool wanted_before = False;
+
+            # set if each alternative is asked for the value that is sent if it is taken
+            bool own = False;
         }
 
-        constructor(*NotSchemaValue not_value) {
+        constructor(*NotSchemaValue not_value, *NotSchemaHandOver place) {
+            if (place.single == NotSchemaHandOver::Lists) {
+                self.place = place;
+                own = True;
+                wanted_before = place.list_wanted;
+                place.single = NotSchemaHandOver::AsItIs;
+                place.list_wanted = False;
+            }
             if (not_value) {
                 self.not_value = not_value;
                 earlier = not_value.setUndecided();
             }
+        }
+
+        destructor() {
+            endAsItIs();
+        }
+
+        private:internal endAsItIs() {
+            if (place) {
+                place.single = NotSchemaHandOver::Lists;
+                place.list_wanted = wanted_before;
+                remove place;
+            }
+        }
+
+        #! Returns the object that an alternative gets for its "not"
+        /** While lists are looked for, there is no value yet that all schemas send: each alternative is asked for the
+            value that is sent if it is the one that is taken.  The value that is found is checked by all schemas
+            after that.
+
+            @param schema the schema with the composition
+            @param keyword \c "oneOf" or \c "anyOf"
+            @param alternative the index of the alternative
+            @param value the value that the alternatives check
+
+            @since RestSchemaValidator 2.27
+        */
+        *NotSchemaValue getNotValue(AbstractSchemaObject schema, string keyword, int alternative, auto value) {
+            return own && not_value ? not_value.getChoice(schema, keyword, alternative, value) : not_value;
+        }
+
+        #! Returns if the alternatives have to be asked again, for the value with lists made of single values
+        /** @param matched if an alternative accepted the value
+
+            @since RestSchemaValidator 2.27
+        */
+        bool tryLists(bool matched) {
+            if (!place) {
+                return False;
+            }
+            bool again = !matched && place.list_wanted;
+            endAsItIs();
+            if (again) {
+                remove undecided;
+            }
+            return again;
         }
 
         #! Returns if the alternative that accepted the value did so in any case

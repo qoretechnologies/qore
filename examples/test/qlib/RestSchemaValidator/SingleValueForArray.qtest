@@ -198,20 +198,19 @@ public class SingleValueForArrayTest inherits QUnit::Test {
                 object schema = getSchema(doc, "both");
                 foreach bool send in (True, False) {
                     string label = sprintf("%s, %s, %y", api, keyword, send);
-                    assertEq(("x",), check(schema, send, "x"), label);
-                    # AsyncAPI decides no "oneOf" where the "not" of an alternative is not decided for a sent value
-                    assertEq(api == "AsyncApi" && keyword == "oneOf" && send ? Refused : "abc",
-                        check(schema, send, "abc"), label);
+                    # no value is a text and a list
+                    assertEq(Refused, check(schema, send, "x"), label);
+                    assertEq("abc", check(schema, send, "abc"), label);
                 }
             }
-            # both alternatives accept the value: the first one decides an "anyOf", and a "oneOf" refuses it
+            # only the text accepts the value
             object doc = load(api, {"list": array(text + {"not": {"enum": ("abc",)}}),
                 "both": {"anyOf": ({"allOf": (text, ref("list"))}, text)},
                 "one": {"oneOf": ({"allOf": (text, ref("list"))}, text)}});
             foreach bool send in (True, False) {
-                assertEq(("x",), check(getSchema(doc, "both"), send, "x"), sprintf("%s, %y", api, send));
+                assertEq("x", check(getSchema(doc, "both"), send, "x"), sprintf("%s, %y", api, send));
                 assertEq("abc", check(getSchema(doc, "both"), send, "abc"), sprintf("%s, %y", api, send));
-                assertEq(Refused, check(getSchema(doc, "one"), send, "x"), sprintf("%s, %y", api, send));
+                assertEq("x", check(getSchema(doc, "one"), send, "x"), sprintf("%s, %y", api, send));
             }
         }
     }
@@ -238,43 +237,32 @@ public class SingleValueForArrayTest inherits QUnit::Test {
                         foreach bool send in (True, False) {
                             string label = sprintf("%s, %s, %s, array first: %y, send: %y", api, keyword, i.key,
                                 array_first, send);
-                            # AsyncApi makes no list of a received value for a "not"
-                            if (send || api == "OpenApi3") {
-                                assertEq(Refused, check(schema, send, "abc"), label);
-                                assertEq(Refused, check(schema, send, ("abc",)), label);
-                            }
-                            # OpenApi3 takes a text for an array only if no alternative is a text
-                            if (api == "OpenApi3" && i.key != "member") {
-                                assertEq("x", check(schema, send, "x"), label);
-                            } else if (keyword == "anyOf") {
-                                assertEq(array_first ? ("x",) : "x", check(schema, send, "x"), label);
-                            }
+                            assertEq(Refused, check(schema, send, "abc"), label);
+                            assertEq(Refused, check(schema, send, ("abc",)), label);
+                            # the text accepts the value as it is
+                            assertEq("x", check(schema, send, "x"), label);
                         }
                     }
                 }
             }
-            # only the array accepts the value; OpenApi3 takes a text for an array only beside a text
+            # no value is a text and a list
             object schema = getSchema(load(api, {"list": array(other),
                 "one": {"oneOf": ({"allOf": (text, ref("list"))}, {"type": "integer"})}}), "one");
             foreach bool send in (True, False) {
-                # the "not" is beside the alternatives; AsyncApi makes no list of a received value for a "not"
-                *list<bool> orders = send || api == "OpenApi3" ? (True, False) : NOTHING;
-                foreach bool array_first in (orders) {
-                    list<auto> alternatives = array_first ? (array(text), text) : (text, array(text));
+                foreach list<auto> alternatives in ((array(text), text), (text, array(text))) {
+                    # the "not" is beside the alternatives
                     object beside = getSchema(load(api, {
                         "beside": {"anyOf": alternatives, "not": {"enum": ("abc",)}}}), "beside");
-                    bool as_list = array_first && api == "AsyncApi";
-                    assertEq(as_list ? ("abc",) : Refused, check(beside, send, "abc"), api);
-                    assertEq(as_list ? ("x",) : "x", check(beside, send, "x"), api);
+                    # the text accepts the value as it is, so that it is not sent as a list, and the "not" refuses it
+                    assertEq(Refused, check(beside, send, "abc"), api);
+                    assertEq("x", check(beside, send, "x"), api);
                     beside = getSchema(load(api, {
                         "beside": {"anyOf": alternatives, "not": {"type": "array"}}}), "beside");
-                    assertEq(as_list ? Refused : "x", check(beside, send, "x"), api);
+                    assertEq("x", check(beside, send, "x"), api);
                 }
-                assertEq(("x",), check(schema, send, "x"), api);
+                assertEq(Refused, check(schema, send, "x"), api);
                 assertEq(5, check(schema, send, 5), api);
-                if (send || api == "OpenApi3") {
-                    assertEq(Refused, check(schema, send, "abc"), api);
-                }
+                assertEq(Refused, check(schema, send, "abc"), api);
             }
         }
     }

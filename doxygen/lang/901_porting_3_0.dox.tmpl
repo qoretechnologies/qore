@@ -2284,6 +2284,15 @@
     oneOf or first matching anyOf alternative. A received date or byte string can now be a date or binary value.
     Remove any second conversion in application code.
 
+    @par Single Values and Lists in Schema Alternatives
+    %Qore 2.2 has no module for OpenAPI 3 and AsyncAPI, and Swagger 2.0 has neither \c anyOf nor \c oneOf, so nothing
+    changes for code written for it.  @ref asyncapiintro "AsyncApi" makes a list with one element of a single value only
+    if no alternative accepts the value as it is, as @ref openapi3intro "OpenApi3" does (see
+    @ref asyncapi_single_values "Single Values for Arrays"):
+    - with <tt>{"anyOf": [{"type": "array", "items": {"type": "string"}}, {"type": "string"}]}</tt>, <tt>"x"</tt> is sent
+      as <tt>"x"</tt>
+    - <tt>{"oneOf": [{"type": "string"}, {"type": "array", "items": {"type": "string"}}]}</tt> accepts <tt>"x"</tt>
+
     @par OpenAPI 3.1 Lists of Types
     @ref openapi3intro "OpenApi3" tries the listed types in order for parameter text. With integer before string,
     \c 007 and \c abc now stay strings. With boolean before integer, \c 1 now gives the integer 1.

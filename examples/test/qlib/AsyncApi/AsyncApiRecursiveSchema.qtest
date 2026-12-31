@@ -808,7 +808,8 @@ class AsyncApiRecursiveSchemaTest inherits QUnit::Test {
         nr.validateIncomingMessage("main", \v_rows_list, {});
         assertEq({"id": 1, "rows": (("x",),)}, v_rows_list);
 
-        # array<oneOf[array<string>, string]> with single value still reports multiple matches (unchanged)
+        # array<oneOf[array<string>, string]>: the single value is made a list for the outer array only, as an
+        # alternative accepts it as it is (qore#10270)
         string oneof_nr_doc = makeDoc({
             "L": {
                 "type": "array",
@@ -822,9 +823,13 @@ class AsyncApiRecursiveSchemaTest inherits QUnit::Test {
         }, {"$ref": "#/components/schemas/L"});
         AsyncApi::AsyncApi3Schema oneof_nr = AsyncApi::AsyncApi3Loader::fromString(oneof_nr_doc, True);
         auto v_amb = "x";
-        assertThrows("SCHEMA-VALIDATION-ERROR", "matches multiple", sub () {
-            oneof_nr.validateIncomingMessage("main", \v_amb, {});
-        });
+        oneof_nr.validateIncomingMessage("main", \v_amb, {});
+        assertEq(("x",), v_amb);
+        v_amb = (("x",), "y");
+        oneof_nr.validateIncomingMessage("main", \v_amb, {});
+        assertEq((("x",), "y"), v_amb);
+        v_amb = 1;
+        assertThrows("SCHEMA-VALIDATION-ERROR", sub () { oneof_nr.validateIncomingMessage("main", \v_amb, {}); });
 
         # 2. Direct self-referencing array: null accepted, single value / single value in list / NULL refused
         string self_arr_doc = makeDoc({
@@ -867,11 +872,10 @@ class AsyncApiRecursiveSchemaTest inherits QUnit::Test {
         auto so_scalar = "ok";
         so.validateIncomingMessage("main", \so_scalar, {});
         assertEq(("ok",), so_scalar);
-        # Inside a real list, "ok" can match both TreeList (via single-value wrap) and string, as in non-recursive oneOf
-        auto so_amb_list = ("ok",);
-        assertThrows("SCHEMA-VALIDATION-ERROR", "matches multiple", sub () {
-            so.validateIncomingMessage("main", \so_amb_list, {});
-        });
+        # Inside a real list, "ok" is a string as it is, so it is not made a list for TreeList, as in a non-recursive oneOf
+        auto so_text_list = ("ok",);
+        so.validateIncomingMessage("main", \so_text_list, {});
+        assertEq(("ok",), so_text_list);
         auto so_bad_scalar = 42;
         assertThrows("SCHEMA-VALIDATION-ERROR", sub () {
             so.validateIncomingMessage("main", \so_bad_scalar, {});

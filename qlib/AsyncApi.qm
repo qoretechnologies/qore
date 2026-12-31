@@ -97,12 +97,18 @@ module AsyncApi {
     @section asyncapi_1_13 AsyncApi v1.13
     - a value whose check comes back to the same schema for the same value is refused with \c INVALID-REFERENCE, which
       shows the way (see @ref asyncapi_circles)
-    - <b>behaviour change</b>: the elements of an array have a \c not, and a single value is sent for it:
-      - for \c {anyOf: [list, text]} the value is a list with one element if the list accepts it, as a received value and
-        as without the \c not
-      - for \c {oneOf: [list, integer]} the value is accepted if the list accepts it; it was refused, as the \c not was
-        "not decided"
-      - a value that no alternative accepts because of a \c not is refused
+    - <b>behaviour change</b>: a single value is made a list with one element only if no alternative of an \c anyOf or
+      \c oneOf accepts it as it is, for a value that is sent and for one that is received, also in a property or an
+      element (see @ref asyncapi_single_values):
+      - for \c {anyOf: [list of text, text]} a text stays a text; it was made a list, as the list comes first
+      - \c {oneOf: [text, list of text]} accepts a text; it was refused, as both alternatives took it
+      - a \c oneOf of two objects is refused if both accept the text in a property as it is, also if one of them has
+        a \c oneOf of a text and a list for it; the object was accepted
+    - <b>behaviour change</b>: every schema of a composition, and every \c not, accepts the value with its lists: a text
+      for \c {allOf: [text, list of text]} is refused, where a list was sent, as is a single value whose list a
+      \c not of the elements excludes
+    - for \c {oneOf: [list, integer]} with a \c not for the elements of the list, a single value is accepted if the list
+      accepts it; it was refused, as the \c not was "not decided"
     - <b>behaviour change</b>: a single value that is sent for an array is refused with \c INVALID-REFERENCE if the
       elements have a \c not and their schema leads back to itself for the same value, as with \c a and \c b that are
       each an alternative of the other one; it was made a list with one element, although a list with that element was
@@ -315,6 +321,8 @@ wsc.setAsyncApiValidator(asyncapi, "myChannel");
     <tt>{type: object, not: {type: object, properties: {a: {type: array, items: {type: integer}}}}}</tt> therefore
     accepts <tt>{a: 1}</tt> and refuses <tt>{a: [1]}</tt>.
 
+    See @ref asyncapi_single_values for a single value in a composition.
+
     These limits apply:
     - a \c oneOf refuses a value that one alternative accepts if the \c not of another one is not decided; an \c anyOf
       accepts it
@@ -326,6 +334,26 @@ wsc.setAsyncApiValidator(asyncapi, "myChannel");
     - a raw text frame that can be JSON or plain text is refused as not decided only if neither of the two is accepted
     - a document that was serialized by an older version of this module does not apply \c not after it is restored;
       read the document again to have it applied
+
+    @section asyncapi_single_values Single Values for Arrays
+
+    A schema with the type \c array takes a single value as a list with one element.  With an \c allOf, \c oneOf or
+    \c anyOf, also in a schema around it, the value is checked in two steps:
+    - as it is: no schema makes a list of a single value.  If the value is accepted, it stays as it is
+    - else with lists: each \c oneOf and \c anyOf first asks its alternatives for the value as it is, and only if none
+      accepts it, for the value as a list with one element.  Then every schema and every \c not checks the value with
+      these lists again, and refuses it or accepts it as it is now
+
+    |!Schema|!Value|!Result
+    |<tt>{anyOf: [{type: array, items: {type: string}}, {type: string}]}</tt>|<tt>"x"</tt>|<tt>"x"</tt>
+    |<tt>{oneOf: [{type: string}, {type: array, items: {type: string}}]}</tt>|<tt>"x"</tt>|<tt>"x"</tt>
+    |<tt>{anyOf: [{type: array, items: {type: string}}, {type: integer}]}</tt>|<tt>"x"</tt>|<tt>["x"]</tt>
+    |<tt>{allOf: [{type: string}, {type: array, items: {type: string}}]}</tt>|<tt>"x"</tt>|refused
+
+    A list that a \c oneOf makes stays a list for an \c anyOf in the same schema, and both have to accept it.  Other
+    conversions, as of dates and binary values, are not made in steps.
+
+    @since AsyncApi 1.13
 
     @section asyncapi_circles Schemas that Refer Back to Themselves
 
@@ -1955,25 +1983,58 @@ public class SchemaObject inherits ObjectBase, SchemaBase, RestSchemaValidator::
         # A received value retains its wire representation for "not". Only the format of a date
         # can come from the members. Probing a received value here would recursively recheck its own "not".
         if (!serialize) {
-            list<auto> members = (allOf ?? ()) + (oneOf ?? ()) + (anyOf ?? ());
+            list<auto> members = (allOf ?? ()) + getTaken("oneOf", before.choices) + getTaken("anyOf", before.choices);
             return foldl $2.getNotValue(False, $1, before), (value,) + members;
         }
         foreach SchemaObject member in (allOf) {
             value = member.getNotValue(serialize, value, before);
         }
-        value = getAlternativeValue(serialize, oneOf, value, before);
-        return getAlternativeValue(serialize, anyOf, value, before);
+        value = getAlternativeValue(serialize, "oneOf", value, before);
+        return getAlternativeValue(serialize, "anyOf", value, before);
+    }
+
+    #! Returns the alternatives of a composition, or the one that is taken; see NotSchemaValue::getChoice()
+    private:internal list<SchemaObject> getTaken(string keyword, *hash<auto> choices) {
+        *list<SchemaObject> schemas = keyword == "oneOf" ? oneOf : anyOf;
+        *int taken = schemas && choices ? choices{NotSchemaValue::getChoiceKey(self, keyword)} : NOTHING;
+        return exists taken ? (schemas[taken],) : schemas ?? ();
     }
 
     #! Returns the value that the alternatives of a composition send: if it differs, that of the first one that accepts it
-    private:internal auto getAlternativeValue(bool serialize, *list<SchemaObject> schemas, auto value,
-            hash<auto> before) {
+    private:internal auto getAlternativeValue(bool serialize, string keyword, auto value, hash<auto> before) {
+        *list<SchemaObject> schemas = keyword == "oneOf" ? oneOf : anyOf;
+        if (!schemas) {
+            return value;
+        }
+        # the alternative that is asked for the value that is sent if it is taken
+        if (before.choices
+            && exists (*int taken = before.choices{NotSchemaValue::getChoiceKey(self, keyword)})) {
+            return schemas[taken].getNotValue(serialize, value, before);
+        }
         list<auto!> found = ();
         # A scalar already wrapped by this array cannot enter that alternative again, including in the
         # validation that selects a wire representation when the alternatives differ.
         *list<SchemaObject> matching = select schemas, !(value.typeCode() == NT_HASH
             && $1.excludesObject(before.value ?? value)) && !(value.typeCode() != NT_LIST && $1.type == "array"
             && (before.lists{get_object_unique_hash($1)} || SchemaVisit::isWrapping($1)));
+        # as in the check, an alternative that accepts the value as it is comes first
+        NotSchemaHandOver place = Priv::not_hand_over ?? Priv::get_not_hand_over();
+        if (place.single == NotSchemaHandOver::Lists) {
+            on_exit place.single = NotSchemaHandOver::Lists;
+            place.single = NotSchemaHandOver::AsItIs;
+            foreach SchemaObject schema in (matching) {
+                try {
+                    auto sent = schema.getNotValue(serialize, value, before);
+                    if (isAccepting(schema, serialize, value, sent, before)) {
+                        return sent;
+                    }
+                } catch (hash<ExceptionInfo> ex) {
+                    if (!NotSchemaCheck::isNoAlternative(ex)) {
+                        rethrow;
+                    }
+                }
+            }
+        }
         bool same = True;
         list<SchemaObject> accepting = ();
         foreach SchemaObject schema in (matching) {
@@ -1990,25 +2051,33 @@ public class SchemaObject inherits ObjectBase, SchemaBase, RestSchemaValidator::
             same = same && (found[0] === found.last() || NotSchemaCheck::isSameValue(found[0], found.last()));
         }
         foreach SchemaObject schema in (same ? () : accepting) {
-            on_exit NotSchemaValue::give(schema);
-            try {
-                auto candidate = value;
-                NotSchemaValue::give(schema, new NotSchemaValue(schema, serialize, before.request, before.value,
-                    {"value": found[$#]}));
-                schema.check(serialize, before.request, "", "", "", \candidate);
+            if (isAccepting(schema, serialize, value, found[$#], before)) {
                 return found[$#];
-            } catch (hash<ExceptionInfo> ex) {
-                # this alternative does not accept the value, unless its check failed or was ended
-                if (cast<ValueCheckAccess>((Priv::check_access ?? Priv::get_check_access()).getCurrent()).isUsedUp()
-                    || AbstractDataProviderType::isAlternativeCheckFailure(ex.err) || SchemaCircle::isRefusal(ex)) {
-                    rethrow;
-                }
             }
         }
         if (matching && !(same && found)) {
             NotSchemaCheck::refuseNoAlternative(name);
         }
         return found ? found[0] : value;
+    }
+
+    #! Returns if an alternative accepts a value; @a sent is the value as the alternative sends it
+    private:internal bool isAccepting(SchemaObject schema, bool serialize, auto value, auto sent, hash<auto> before) {
+        on_exit NotSchemaValue::give(schema);
+        try {
+            auto candidate = value;
+            NotSchemaValue::give(schema, new NotSchemaValue(schema, serialize, before.request, before.value,
+                {"value": sent}));
+            schema.check(serialize, before.request, "", "", "", \candidate);
+            return True;
+        } catch (hash<ExceptionInfo> ex) {
+            # this alternative does not accept the value, unless its check failed or was ended
+            if (cast<ValueCheckAccess>((Priv::check_access ?? Priv::get_check_access()).getCurrent()).isUsedUp()
+                || AbstractDataProviderType::isAlternativeCheckFailure(ex.err) || SchemaCircle::isRefusal(ex)) {
+                rethrow;
+            }
+            return False;
+        }
     }
 
     #! Returns a value as this schema sends it without its composition
@@ -2021,6 +2090,9 @@ public class SchemaObject inherits ObjectBase, SchemaBase, RestSchemaValidator::
             # the second time, the value stays as it is
             *hash<auto> lists;
             if (value.typeCode() != NT_LIST) {
+                if (NotSchemaHandOver::refusesSingleValue(Priv::not_hand_over ?? Priv::get_not_hand_over())) {
+                    return value;
+                }
                 string key = get_object_unique_hash(self);
                 if (before.lists{key}) {
                     return value;
@@ -2032,7 +2104,8 @@ public class SchemaObject inherits ObjectBase, SchemaBase, RestSchemaValidator::
             list<auto!> parts = ();
             foreach auto element in (value.typeCode() == NT_LIST ? value : (value,)) {
                 push parts, items ? cast<SchemaObject>(items).getNotValue(serialize, element, before
-                    + {"value": NotSchemaCheck::getPartBefore(before.value, $#), "lists": lists}) : element;
+                    + {"value": NotSchemaCheck::getPartBefore(before.value, $#),
+                        "lists": lists, "choices": NOTHING}) : element;
             }
             return parts;
         }
@@ -2043,7 +2116,8 @@ public class SchemaObject inherits ObjectBase, SchemaBase, RestSchemaValidator::
                 *SchemaObject prop = properties{i.key}
                     ?? (additionalProperties.typeCode() == NT_OBJECT ? additionalProperties : NOTHING);
                 rv{i.key} = prop ? prop.getNotValue(serialize, i.value, before
-                    + {"value": NotSchemaCheck::getPartBefore(before.value, i.key), "lists": NOTHING}) : i.value;
+                    + {"value": NotSchemaCheck::getPartBefore(before.value, i.key),
+                        "lists": NOTHING, "choices": NOTHING}) : i.value;
             }
             return rv;
         }
@@ -2088,9 +2162,68 @@ public class SchemaObject inherits ObjectBase, SchemaBase, RestSchemaValidator::
         checkParts(serialize, request, channel, operation, pname, not_value, \value);
     }
 
+    #! Checks a value with a composition that no other composition checks
+    /** The value is checked as it is first.  If that refuses it, and an array schema met a single value, the check is
+        made again with single values as lists where no alternative accepts them as they are.  The value with these
+        lists is then checked as it is, so that each schema, also each \c "not", decides about the value that is sent
+    */
+    private:internal checkComposition(NotSchemaHandOver place, bool serialize, bool request, string channel,
+            string operation, string pname, reference<auto> value) {
+        auto given = value;
+        on_exit place.single = NotSchemaHandOver::Anywhere;
+        place.single = NotSchemaHandOver::AsItIs;
+        place.list_wanted = False;
+        try {
+            checkParts(serialize, request, channel, operation, pname, NOTHING, \value);
+            return;
+        } catch (hash<ExceptionInfo> ex) {
+            if (!place.list_wanted || AbstractDataProviderType::isAlternativeCheckFailure(ex.err)
+                || cast<ValueCheckAccess>((Priv::check_access ?? Priv::get_check_access()).getCurrent()).isUsedUp()) {
+                rethrow;
+            }
+        }
+        place.single = NotSchemaHandOver::Lists;
+        value = given;
+        checkParts(serialize, request, channel, operation, pname, NOTHING, \value);
+        value = NotSchemaHandOver::getWithLists(given, value);
+        place.single = NotSchemaHandOver::AsItIs;
+        checkParts(serialize, request, channel, operation, pname, NOTHING, \value);
+    }
+
+    #! Asks the \c "not" of the schema for a received value that has all its lists
+    private:internal checkReceivedNot(NotSchemaHandOver place, bool request, string pname, auto value) {
+        bool list_wanted = place.list_wanted;
+        on_exit {
+            place.single = NotSchemaHandOver::Lists;
+            place.list_wanted = list_wanted;
+        }
+        place.single = NotSchemaHandOver::AsItIs;
+        if (getNotResult(request, getNotValue(False, value, {"value": value, "request": request}))
+            == NotSchemaCheck::Yes) {
+            throw "SCHEMA-VALIDATION-ERROR", sprintf("Parameter %y must not match the 'not' schema%s", pname,
+                NotSchemaCheck::getUnknownText(not_source, False, True));
+        }
+    }
+
     #! Checks a value with the composition and the \c "not" of the schema, and then its type
+    /** @param without_not if the caller asks the \c "not" after this
+    */
     private:internal checkParts(bool serialize, bool request, string channel, string operation, string pname,
-            *NotSchemaValue not_value, reference<auto> value) {
+            *NotSchemaValue not_value, reference<auto> value, bool without_not = False) {
+        NotSchemaHandOver place = Priv::not_hand_over ?? Priv::get_not_hand_over();
+        if (place.single == NotSchemaHandOver::Anywhere && !not_value && (allOf || oneOf || anyOf || notSchema)) {
+            checkComposition(place, serialize, request, channel, operation, pname, \value);
+            return;
+        }
+
+        # which lists a received value has is known only when the alternatives are decided: the "not" is asked then
+        if (notSchema && !serialize && !without_not && place.single == NotSchemaHandOver::Lists) {
+            auto given = value;
+            checkParts(serialize, request, channel, operation, pname, not_value, \value, True);
+            checkReceivedNot(place, request, pname, NotSchemaHandOver::getWithLists(given, value));
+            return;
+        }
+
         # only a schema with a composition can lead back to itself for the same value
         *SchemaVisit visit = exists on_circle ? enterCheck("") : NOTHING;
 
@@ -2117,7 +2250,7 @@ public class SchemaObject inherits ObjectBase, SchemaBase, RestSchemaValidator::
         }
 
         # Handle not - must NOT match the schema
-        if (notSchema && getNotResult(request, not_value ? not_value.getReceived(self)
+        if (notSchema && !without_not && getNotResult(request, not_value ? not_value.getReceived(self)
                 : getNotValue(serialize, value, {"value": value, "request": request})) == NotSchemaCheck::Yes) {
             throw "SCHEMA-VALIDATION-ERROR", sprintf("Parameter %y must not match the 'not' schema%s", pname,
                 NotSchemaCheck::getUnknownText(not_source, False, True));
@@ -2146,31 +2279,33 @@ public class SchemaObject inherits ObjectBase, SchemaBase, RestSchemaValidator::
             }
             int matches = 0;
             auto accepted;
-            NotSchemaAlternatives alternatives(not_value);
-            foreach SchemaObject schema in (oneOf) {
-                if (mode == ValueCheckAccess::Counted) {
-                    budget.useAlternative(mode, start, value);
-                }
-                if (value.typeCode() == NT_HASH && schema.excludesObject(value)) {
-                    continue;
-                }
-                try {
-                    auto testVal = value;
-                    NotSchemaValue::give(schema, not_value);
-                    schema.check(serialize, request, channel, operation, pname, \testVal);
-                    if (alternatives.isClear()) {
-                        accepted = testVal;
-                        ++matches;
+            NotSchemaAlternatives alternatives(not_value, place);
+            do {
+                foreach SchemaObject schema in (oneOf) {
+                    if (mode == ValueCheckAccess::Counted) {
+                        budget.useAlternative(mode, start, value);
                     }
-                } catch (hash<ExceptionInfo> ex) {
-                    if (budget.isUsedUp() || AbstractDataProviderType::isAlternativeCheckFailure(ex.err)) {
-                        # it is not known if this schema accepts the value
-                        rethrow;
+                    if (value.typeCode() == NT_HASH && schema.excludesObject(value)) {
+                        continue;
                     }
-                    alternatives.addError(ex);
-                    # the value does not match this schema
+                    try {
+                        auto testVal = value;
+                        NotSchemaValue::give(schema, alternatives.getNotValue(self, "oneOf", $#, value));
+                        schema.check(serialize, request, channel, operation, pname, \testVal);
+                        if (alternatives.isClear()) {
+                            accepted = testVal;
+                            ++matches;
+                        }
+                    } catch (hash<ExceptionInfo> ex) {
+                        if (budget.isUsedUp() || AbstractDataProviderType::isAlternativeCheckFailure(ex.err)) {
+                            # it is not known if this schema accepts the value
+                            rethrow;
+                        }
+                        alternatives.addError(ex);
+                        # the value does not match this schema
+                    }
                 }
-            }
+            } while (alternatives.tryLists(matches > 0));
             if (!alternatives.isUndecided(pname, matches < 2) && matches == 0) {
                 throw "SCHEMA-VALIDATION-ERROR", sprintf("Parameter %y does not match any oneOf schemas", pname);
             }
@@ -2189,32 +2324,34 @@ public class SchemaObject inherits ObjectBase, SchemaBase, RestSchemaValidator::
                 NotSchemaValue::give(self);
             }
             bool matched = False;
-            NotSchemaAlternatives alternatives(not_value);
-            foreach SchemaObject schema in (anyOf) {
-                if (mode == ValueCheckAccess::Counted) {
-                    budget.useAlternative(mode, start, value);
-                }
-                if (value.typeCode() == NT_HASH && schema.excludesObject(value)) {
-                    continue;
-                }
-                try {
-                    auto testVal = value;
-                    NotSchemaValue::give(schema, not_value);
-                    schema.check(serialize, request, channel, operation, pname, \testVal);
-                    if (alternatives.isClear()) {
-                        value = testVal;
-                        matched = True;
-                        break;
+            NotSchemaAlternatives alternatives(not_value, place);
+            do {
+                foreach SchemaObject schema in (anyOf) {
+                    if (mode == ValueCheckAccess::Counted) {
+                        budget.useAlternative(mode, start, value);
                     }
-                } catch (hash<ExceptionInfo> ex) {
-                    if (budget.isUsedUp() || AbstractDataProviderType::isAlternativeCheckFailure(ex.err)) {
-                        # it is not known if this schema accepts the value
-                        rethrow;
+                    if (value.typeCode() == NT_HASH && schema.excludesObject(value)) {
+                        continue;
                     }
-                    alternatives.addError(ex);
-                    # the value does not match this schema
+                    try {
+                        auto testVal = value;
+                        NotSchemaValue::give(schema, alternatives.getNotValue(self, "anyOf", $#, value));
+                        schema.check(serialize, request, channel, operation, pname, \testVal);
+                        if (alternatives.isClear()) {
+                            value = testVal;
+                            matched = True;
+                            break;
+                        }
+                    } catch (hash<ExceptionInfo> ex) {
+                        if (budget.isUsedUp() || AbstractDataProviderType::isAlternativeCheckFailure(ex.err)) {
+                            # it is not known if this schema accepts the value
+                            rethrow;
+                        }
+                        alternatives.addError(ex);
+                        # the value does not match this schema
+                    }
                 }
-            }
+            } while (alternatives.tryLists(matched));
             if (!alternatives.isUndecided(pname, !matched) && !matched) {
                 throw "SCHEMA-VALIDATION-ERROR", sprintf("Parameter %y does not match any anyOf schemas", pname);
             }

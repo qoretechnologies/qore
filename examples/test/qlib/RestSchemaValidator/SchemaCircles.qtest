@@ -467,8 +467,9 @@ public class SchemaCirclesTest inherits QUnit::Test {
                     foreach bool send in (True, False) {
                         string label = sprintf("%s, %s, %y: %y", api, i.key, send, value);
                         hash<auto> found = check(loaded{i.key}, send, value);
-                        if (api == "AsyncApi" && !send) {
-                            # all alternatives are looked at for a received value
+                        if (api == "AsyncApi" && !send && i.key != "single") {
+                            # all alternatives are looked at for a received value; a value that no alternative accepts,
+                            # not even as a list, is refused as such
                             assertEq("INVALID-REFERENCE", found.err, label);
                             continue;
                         }
