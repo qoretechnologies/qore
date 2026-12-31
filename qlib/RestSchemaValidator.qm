@@ -122,10 +122,19 @@ module RestSchemaValidator {
       elements lead back to the array, such as a list of lists of any depth, is refused with \c SCHEMA-VALIDATION-ERROR
     - in a composition, a single value is made a list with one element only if the value as it is is refused; see
       @ref asyncapi_single_values "AsyncApi"
+    - the limits \c enum, \c pattern, \c minLength and \c maxLength of a string with the format \c byte, \c date or
+      \c date-time are checked for a received value, too, with the text that was received; before, they were ignored,
+      so that a value that broke them was accepted
+    - @ref RestSchemaValidator::AbstractParameterObject::convertQueryArg() "AbstractParameterObject::convertQueryArg()"
+      has the argument \a keep_text, with which such a text is not converted before the check of its schema
 
     @subsection restschemavalidator_2_26 RestSchemaValidator v2.26
+    - added @ref RestSchemaValidator::RestSchemaPathParams "RestSchemaPathParams" for shared open path parameter
+      discovery, single-segment serialization, dot-segment, empty-segment, and query/fragment delimiter (\c "?" and
+      \c "#") refusal, and raw parameter string preservation across REST schema data providers
     - checking a value takes less work if its schema has no \c enum or \c not
-    - added @ref RestSchemaValidator::NotSchemaHandOver "NotSchemaHandOver", which only the modules that check values use
+    - added @ref RestSchemaValidator::NotSchemaHandOver "NotSchemaHandOver", which only the modules that check values
+      use
 
     @subsection restschemavalidator_2_25 RestSchemaValidator v2.25
     - added shared boolean formatting for query and header parameters and case-insensitive header override checks
@@ -606,6 +615,9 @@ public namespace RestSchemaValidator {
 
     #! The object with the value that a \c "not" is about in this thread (see NotSchemaValue::getPlace())
     thread_local *NotSchemaHandOver not_hand_over;
+
+    #! If the thread checks a value that was received and that is not converted: the text of a \c "byte" is encoded
+    thread_local *bool received_text;
 
     #! The schemas that the thread has met for the value that it checks now; see SchemaVisit
     thread_local *hash<string, hash<string, bool>> visited_schemas;
@@ -2018,7 +2030,11 @@ public namespace RestSchemaValidator {
             if (serialize) {
                 switch (format) {
                     case "byte":
-                        value = make_base64_string(v);
+                        if (received_text) {
+                            checkBase64Text(path, method, name, v);
+                        } else {
+                            value = make_base64_string(v);
+                        }
                         break;
                     case "binary":
                         value = binary(v);
@@ -2032,16 +2048,14 @@ public namespace RestSchemaValidator {
                         break;
                 }
             } else {
+                if (inlist(format, ("byte", "date", "date-time"))) {
+                    # the limits are those of the text, which the conversion does not keep
+                    checkStringIntern(path, method, name, v);
+                }
                 switch (format) {
                     # NOTE: deserializes to a binary object
                     case "byte":
-                        try {
-                            value = parse_base64_string(v);
-                        } catch (hash<ExceptionInfo> ex) {
-                            throw "SCHEMA-VALIDATION-ERROR", sprintf("Parameter %y for %s %y and %s %y of type %y "
-                                "is invalid (%s)", name, getPathLabel(), path, getMethodLabel(), method, format,
-                                ex.err);
-                        }
+                        value = checkBase64Text(path, method, name, v);
                         break;
                     # NOTE: deserializes to a binary object
                     case "binary":
@@ -2069,6 +2083,16 @@ public namespace RestSchemaValidator {
             }
             if (value.typeCode() == NT_STRING) {
                 checkStringIntern(path, method, name, value);
+            }
+        }
+
+        #! Returns the data of a base64 text that was received
+        private:internal binary checkBase64Text(string path, string method, string name, string v) {
+            try {
+                return parse_base64_string(v);
+            } catch (hash<ExceptionInfo> ex) {
+                throw "SCHEMA-VALIDATION-ERROR", sprintf("Parameter %y for %s %y and %s %y of type %y is invalid (%s)",
+                    name, getPathLabel(), path, getMethodLabel(), method, "byte", ex.err);
             }
         }
 
@@ -3044,6 +3068,17 @@ public namespace RestSchemaValidator {
                 : (value.microseconds() ? "YYYY-MM-DDTHH:mm:SS.y@" : "YYYY-MM-DDTHH:mm:SS@"));
         }
 
+        #! Sets if the thread checks a value that was received and that is not converted; returns the setting before
+        static *bool setReceivedText(*bool received) {
+            on_exit received_text = received;
+            return received_text;
+        }
+
+        #! Returns if the thread checks a value that was received and that is not converted
+        static bool isReceivedText() {
+            return received_text ?? False;
+        }
+
         #! Sets if the thread checks a value whose converted values are not sent, and returns the setting before
         static *bool setUnsent(*bool unsent) {
             on_exit unsent_result = unsent;
@@ -3699,8 +3734,8 @@ public namespace RestSchemaValidator {
     }
 
     #! Holds what a schema hands over to the method that it calls next in the same thread; see NotSchemaValue::give()
-    /** A method can see here without a call that there is nothing to take, as for nearly all values.  Each thread has one
-        object, which only the modules that check values get.
+    /** A method can see here without a call that there is nothing to take, as for nearly all values.  Each thread has
+        one object, which only the modules that check values get.
 
         @since RestSchemaValidator 2.26
     */
@@ -6317,6 +6352,9 @@ public namespace RestSchemaValidator {
             @param dates if @ref True, a date, such as \c "2026-01-31", is accepted for every integer, as its
             epoch seconds; otherwise only for an integer with the format \c "unix-time" (since RestSchemaValidator
             2.20)
+            @param keep_text if @ref True, a string with the format \c "date", \c "date-time" or \c "byte" is returned
+            as it is, for a value that was received: the check of its schema applies the limits to the text and then
+            converts it (since RestSchemaValidator 2.27)
 
             @return the converted value; a value the schema does not describe is returned unchanged
 
@@ -6329,10 +6367,11 @@ public namespace RestSchemaValidator {
             @since RestSchemaValidator 2.5
         */
         static auto convertQueryArg(*string type, *string format, *AbstractSchemaObject items, string path,
-                string method, string name, auto value, bool allow_empty = False, bool dates = True) {
+                string method, string name, auto value, bool allow_empty = False, bool dates = True,
+                bool keep_text = False) {
             if (type != "array") {
                 return AbstractParameterObject::convertQueryScalar(type, format, path, method, name, value,
-                    allow_empty, dates);
+                    allow_empty, dates, keep_text);
             }
             switch (value.typeCode()) {
                 case NT_STRING:
@@ -6350,7 +6389,7 @@ public namespace RestSchemaValidator {
             list<auto> rv = ();
             foreach auto v in (value) {
                 rv += AbstractParameterObject::convertQueryScalar(items.type, items.format, path, method,
-                    name, v, allow_empty, dates);
+                    name, v, allow_empty, dates, keep_text);
             }
             return rv;
         }
@@ -6359,7 +6398,11 @@ public namespace RestSchemaValidator {
         /** @see @ref convertQueryArg()
         */
         private static auto convertQueryScalar(*string type, *string format, string path, string method,
-                string name, auto value, bool allow_empty = False, bool dates = True) {
+                string name, auto value, bool allow_empty = False, bool dates = True, bool keep_text = False) {
+            if (keep_text && type == "string" && value.typeCode() == NT_STRING
+                && inlist(format, ("byte", "date", "date-time"))) {
+                return value;
+            }
             switch (type) {
                 case "integer": {
                     if (value.typeCode() == NT_STRING) {
@@ -9629,6 +9672,274 @@ setCatalogType(AbstractRestSchemaObject so, AbstractDataProviderType t) {
             Reflection::Class cls = Reflection::Class::forName(className);
             Reflection::StaticMethod method = cls.getMethod("fromFile");
             return method.call(filepath, opts);
+        }
+    }
+
+    #! Path parameters of REST schemas: discovery, serialization, validation, and preservation of raw values
+    /** @since RestSchemaValidator 2.26
+    */
+    public class RestSchemaPathParams {
+        #! Splits a URI path into its segments
+        /** @param path the URI path to split, beginning with a slash
+
+            @return the segments of the path; the first is the empty string before the leading slash, and a path
+            ending in a slash ends with an empty segment, so that \c "/a" and \c "/a/" are different paths
+        */
+        static list<string> splitPath(string path) {
+            list<string> rv = path.split("/");
+            # split() drops one trailing empty field; the root path "/" has no segment after its slash
+            if (path.size() > 1 && path =~ /\/$/) {
+                push rv, "";
+            }
+            return rv;
+        }
+
+        #! Finds the path parameters that \a uri_path leaves open and normalizes wildcard segments to template form
+        /** A segment of the data provider's path that is the wildcard \c "*", where the operation's path has a
+            segment that is just a template (\c "{id}"), is replaced with that template segment so that a request can
+            give its value.
+
+            @param op_path the operation's template URI path (for example \c "/orders/{id}")
+            @param uri_path reference to the data provider's URI path; wildcard segments matching a single-parameter
+            template segment are rewritten to the template segment in place
+            @param op_params operation-level parameters, if any
+            @param pio_params path-item-level parameters, if any
+
+            @return a hash of open path parameter names mapped to @ref True, or @ref nothing if no path parameters
+            remain open
+        */
+        static *hash<string, bool> findOpenPathParams(string op_path, reference<string> uri_path,
+                *hash<string, AbstractParameterObject> op_params,
+                *hash<string, AbstractParameterObject> pio_params) {
+            list<string> tsegs = splitPath(op_path);
+            list<string> usegs = splitPath(uri_path);
+            if (tsegs.size() != usegs.size()) {
+                return;
+            }
+            *hash<string, bool> rv;
+            bool changed;
+            foreach string tseg in (tsegs) {
+                if (index(tseg, "{") < 0) {
+                    continue;
+                }
+                int i = $#;
+                if (usegs[i] == "*" && tseg =~ /^\{[^{}]+\}$/) {
+                    usegs[i] = tseg;
+                    changed = True;
+                }
+                if (usegs[i] != tseg) {
+                    continue;
+                }
+                foreach string name in (tseg =~ x/\{([^{}]+)\}/g) {
+                    *AbstractParameterObject param = op_params{name} ?? pio_params{name};
+                    if (param && param.inLoc == "path") {
+                        rv{name} = True;
+                    }
+                }
+            }
+            if (changed) {
+                uri_path = usegs.join("/");
+            }
+            return rv;
+        }
+
+        #! Preserves raw string parameter values from \c path and \c query sections across DataProvider type coercion
+        static *hash<string, auto> extractRawParamStrings(auto req) {
+            if (req.typeCode() != NT_HASH) {
+                return;
+            }
+            *hash<string, auto> rv;
+            foreach string section in (("path", "query")) {
+                if (req{section}.typeCode() == NT_HASH) {
+                    foreach hash<auto> i in (req{section}.pairIterator()) {
+                        if (i.value.typeCode() == NT_STRING
+                            || ((i.value.typeCode() == NT_LIST || i.value.typeCode() == NT_HASH) && i.value)) {
+                            rv{section}{i.key} = i.value;
+                        }
+                    }
+                }
+            }
+            return rv;
+        }
+
+        #! Returns the raw string value (or list of raw string values) captured before type coercion, if any
+        static auto preserveRawParamValue(auto v, auto raw_v) {
+            if (!exists raw_v) {
+                return v;
+            }
+            if (raw_v.typeCode() == NT_STRING) {
+                return raw_v;
+            }
+            if (raw_v.typeCode() == NT_LIST && v.typeCode() == NT_LIST && raw_v.size() == v.size()) {
+                list<auto> rv = ();
+                for (int idx = 0; idx < v.size(); ++idx) {
+                    push rv, raw_v[idx].typeCode() == NT_STRING ? raw_v[idx] : v[idx];
+                }
+                return rv;
+            }
+            return v;
+        }
+
+        #! Formats and percent-encodes a single scalar path parameter value as one URI segment
+        /** Parameters declared with \c format: \c "date" serialize Qore date values as \c "YYYY-MM-DD" and parameters
+            with \c format: \c "date-time" serialize Qore date values as ISO 8601, both in one escaped segment without
+            applying \c query_date_format. For a real date value the value's own zone decides the day; with
+            \a utc_dates it is converted to UTC first. A date given as a string is sent unchanged regardless of the
+            process time zone and \a utc_dates.
+
+            @param v the scalar value to format
+            @param fmt optional schema format (\c "date", \c "date-time", etc.)
+            @param utc_dates if @ref True, convert real date values to UTC before formatting
+            @param escape_dots if @ref True, also percent-encode \c "." as \c "%2E" (for OpenAPI 3 \c label style)
+
+            @return the percent-encoded URI path segment
+        */
+        static string encodePathScalar(auto v, *string fmt, bool utc_dates = False, bool escape_dots = False) {
+            string part;
+            if (fmt == "date" || fmt == "date-time") {
+                if (v.typeCode() == NT_STRING) {
+                    part = encode_url(v, True);
+                } else if (v.typeCode() == NT_DATE) {
+                    if (utc_dates) {
+                        TimeZone utc(0);
+                        v = utc.date(v);
+                    }
+                    part = encode_url(v.format(fmt == "date" ? "YYYY-MM-DD" : "IF"), True);
+                } else {
+                    part = encode_url(v.toString(), True);
+                }
+            } else {
+                part = encode_url(v.typeCode() == NT_BOOLEAN ? (v ? "true" : "false") : v.toString(), True);
+            }
+            return escape_dots ? replace(part, ".", "%2E") : part;
+        }
+
+        #! Serializes a scalar or array path parameter as one percent-encoded URI path segment
+        /** @param name the parameter name (for error messages)
+            @param value the parameter value
+            @param raw_value any raw string value(s) captured before type coercion
+            @param fmt optional schema format for the scalar value or array items
+            @param utc_dates if @ref True, convert real date values to UTC before formatting
+            @param delimiter the separator for array elements (default \c ",")
+
+            @return the percent-encoded URI path segment
+
+            @throw INVALID-REQUEST the value would produce an empty path segment
+        */
+        static string encodePathSegment(string name, auto value, auto raw_value, *string fmt,
+                bool utc_dates = False, string delimiter = ",") {
+            if (value.typeCode() == NT_LIST) {
+                if (!value) {
+                    throw "INVALID-REQUEST", sprintf("Path parameter %y would produce an empty path segment", name);
+                }
+                list<string> parts = ();
+                for (int idx = 0; idx < value.size(); ++idx) {
+                    auto item = (fmt == "date" || fmt == "date-time")
+                        ? preserveRawParamValue(value[idx], raw_value[idx])
+                        : value[idx];
+                    push parts, encodePathScalar(item, fmt, utc_dates);
+                }
+                string rv = parts.join(delimiter);
+                if (!rv.val()) {
+                    throw "INVALID-REQUEST", sprintf("Path parameter %y would produce an empty path segment", name);
+                }
+                return rv;
+            }
+            auto v = (fmt == "date" || fmt == "date-time") ? preserveRawParamValue(value, raw_value) : value;
+            string rv = encodePathScalar(v, fmt, utc_dates);
+            if (!rv.val()) {
+                throw "INVALID-REQUEST", sprintf("Path parameter %y would produce an empty path segment", name);
+            }
+            return rv;
+        }
+
+        #! Rejects dot segments (\c "." or \c "..", also percent-encoded) produced by path parameter substitution
+        static checkPathDotSegments(string uri_path, string method, string orig_uri_path) {
+            int qpos = uri_path.find("?");
+            string path_only = qpos >= 0 ? uri_path.substr(0, qpos) : uri_path;
+            foreach string seg in (path_only.split("/")) {
+                string decoded = decode_url(seg);
+                if (seg == "." || seg == ".." || decoded == "." || decoded == "..") {
+                    throw "INVALID-REQUEST", sprintf("%s %s: path parameter value resolves to dot segment %y, which "
+                        "would alter the request path", method.upr(), orig_uri_path, seg);
+                }
+            }
+        }
+
+        #! Applies \c req.path and \c options.path_vars substitutions and checks for dot segments and missing parameters
+        /** @param uri_path the URI path with template placeholders
+            @param orig_uri_path the provider's URI path for error reporting
+            @param method the HTTP method for error reporting
+            @param request_path_params the open path parameters for this request, if any
+            @param req_path the \c path hash from the request, if any
+            @param path_vars the \c path_vars hash from request options, if any
+            @param raw_path raw string values captured from \c req.path before type coercion, if any
+            @param serialize_param callback
+            <tt>string sub (string name, auto value, auto raw_value, bool from_path_vars)</tt>
+            returning the serialized URI segment for a parameter
+
+            @return the substituted URI path
+
+            @throw INVALID-REQUEST a parameter is not open, produces an empty or dot segment, or an open path
+            parameter has no value
+        */
+        static string applyPathParams(string uri_path, string orig_uri_path, string method,
+                *hash<string, bool> request_path_params, *hash<auto> req_path, *hash<auto> path_vars,
+                *hash<string, auto> raw_path, code<string(string, auto, auto, bool)> serialize_param) {
+            bool had_path_subst = False;
+            if (exists req_path) {
+                had_path_subst = True;
+                foreach hash<auto> i in (req_path.pairIterator()) {
+                    if (!request_path_params{i.key}) {
+                        throw "INVALID-REQUEST", sprintf("%s %s: %y is not a path parameter that the URI path leaves "
+                            "open; path parameters of the request: %y", method.upr(), orig_uri_path, i.key,
+                            keys request_path_params);
+                    }
+                    string encoded = serialize_param(i.key, i.value, raw_path{i.key}, False);
+                    if (!encoded.val()) {
+                        throw "INVALID-REQUEST", sprintf("Path parameter %y would produce an empty path segment",
+                            i.key);
+                    }
+                    if (encoded.find("?") >= 0 || encoded.find("#") >= 0) {
+                        throw "INVALID-REQUEST", sprintf("%s %s: path parameter %y value %y contains a query or "
+                            "fragment delimiter, which would alter the request target", method.upr(), orig_uri_path,
+                            i.key, encoded);
+                    }
+                    uri_path = replace(uri_path, "{" + i.key + "}", encoded);
+                }
+            }
+            if (path_vars) {
+                had_path_subst = True;
+                foreach hash<auto> i in (path_vars.pairIterator()) {
+                    string placeholder = "{" + i.key + "}";
+                    if (uri_path.find(placeholder) < 0) {
+                        continue;
+                    }
+                    string encoded = serialize_param(i.key, i.value, NOTHING, True);
+                    if (!encoded.val()) {
+                        throw "INVALID-REQUEST", sprintf("Path parameter %y would produce an empty path segment",
+                            i.key);
+                    }
+                    if (encoded.find("?") >= 0 || encoded.find("#") >= 0) {
+                        throw "INVALID-REQUEST", sprintf("%s %s: path parameter %y value %y contains a query or "
+                            "fragment delimiter, which would alter the request target", method.upr(), orig_uri_path,
+                            i.key, encoded);
+                    }
+                    uri_path = replace(uri_path, placeholder, encoded);
+                }
+            }
+            if (had_path_subst) {
+                checkPathDotSegments(uri_path, method, orig_uri_path);
+            }
+            # a request without the value of an open path parameter would be sent to the template's path
+            foreach string name in (keys request_path_params) {
+                if (uri_path.find("{" + name + "}") >= 0) {
+                    throw "INVALID-REQUEST", sprintf("%s %s: missing a value for path parameter %y; give it in the "
+                        "\"path\" field of the request or in the \"path_vars\" request option", method.upr(),
+                        orig_uri_path, name);
+                }
+            }
+            return uri_path;
         }
     }
 }

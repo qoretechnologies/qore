@@ -2281,8 +2281,13 @@
 
     @par Converted Values of Schema Alternatives
     @ref asyncapiintro "AsyncApi" and @ref openapi3intro "OpenApi3" keep the value converted by the matching
-    oneOf or first matching anyOf alternative. A received date or byte string can now be a date or binary value.
-    Remove any second conversion in application code.
+    oneOf or first matching anyOf alternative. With OpenApi3, a received date or byte string can now be a date or
+    binary value: remove any second conversion in application code.
+
+    @par Limits of Received Dates and Base64 Texts
+    @ref openapi3intro "OpenApi3" and @ref swaggerintro "Swagger" check \c enum, \c pattern, \c minLength and
+    \c maxLength of a string with the format \c byte, \c date or \c date-time with the text that they receive, and
+    refuse a value that breaks them. Before, these limits were ignored for received values.
 
     @par Single Values and Lists in Schema Alternatives
     %Qore 2.2 has no module for OpenAPI 3 and AsyncAPI, and Swagger 2.0 has neither \c anyOf nor \c oneOf, so nothing
@@ -2444,6 +2449,12 @@
     between CSV items. Numeric, boolean and date items still accept escaped commas as CSV separators.
     An integer array with \c pipeDelimited rejects \c 1,2. Use \c 1%7C2. For Swagger \c collectionFormat
     \c multi, use <tt>?m=1&amp;m=2</tt> for integers. The form <tt>?m=1,2</tt> is refused (issue #10355).
+
+    @par Objects in Query Parameters
+    Data providers of OpenAPI 3 schemas leave out a property of an object with the value @ref null and raise
+    \c INVALID-REQUEST for a value without a clear form. Objects with \c spaceDelimited or \c pipeDelimited are sent
+    with the delimiter of the style, as in <tt>p=x%7C1%7Cy%7C2</tt>. See
+    @ref OpenApi3::ParameterObject::writeQueryObject() "ParameterObject::writeQueryObject()".
 
     @par Data Provider Path Parameters
     OpenApi3DataProvider now sends object values and \c label and \c matrix parameters in the \c path field where it

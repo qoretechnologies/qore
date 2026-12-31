@@ -1,0 +1,417 @@
+#!/usr/bin/env qore
+# -*- mode: qore; indent-tabs-mode: nil -*-
+# Copyright (C) 2026 Qore Technologies, s.r.o.
+
+# A received message is checked as it is on the wire, and the application gets it as it came
+
+%modern
+
+%prepend-module-path "${SCRIPT_DIR}/../../../../qlib"
+
+%requires QUnit
+%requires AsyncApi
+%requires AsyncApiDataProvider
+%requires DataProvider
+%requires HttpServerUtil
+%requires HttpServer
+%requires WebSocketHandler
+%requires WebSocketClient
+%requires ServerSentEventHandler
+%requires ServerSentEventClient
+%requires json
+
+%exec-class AsyncApiReceivedMessagesTest
+
+#! Returns each text frame to its sender, after it has recorded it
+class EchoConnection inherits WebSocketConnection {
+    private {
+        Queue seen;
+    }
+
+    constructor(WebSocketHandler handler, Queue seen) : WebSocketConnection(handler) {
+        self.seen = seen;
+    }
+
+    gotMessage(string msg) {
+        seen.push(msg);
+        send(msg);
+    }
+}
+
+class EchoHandler inherits WebSocketHandler {
+    public {
+        Queue seen();
+    }
+
+    constructor(*hash<auto> opts) : WebSocketHandler(NOTHING, opts) {
+    }
+
+    WebSocketConnection getConnectionImpl(hash<auto> cx, hash<auto> hdr, string cid) {
+        return new EchoConnection(self, seen);
+    }
+}
+
+class EventHandler inherits ServerSentEventHandler {
+    constructor() : ServerSentEventHandler(NOTHING, NOTHING) {
+    }
+
+    connectionRegisteredImpl(ServerSentEventConnection conn) {
+        # the clients refuse the first one
+        conn.send(<SseMessageInfo>{"data": {"file": "not base64!"}});
+        conn.send(<SseMessageInfo>{"data": {"file": "YWJj", "day": "2026-12-30", "tags": "a"}});
+    }
+}
+
+class QueueObserver inherits DataProvider::Observer {
+    public {
+        Queue events();
+        string wanted;
+    }
+
+    constructor(string wanted) {
+        self.wanted = wanted;
+    }
+
+    update(string event_id, hash<auto> data_) {
+        if (event_id == wanted) {
+            events.push(data_);
+        }
+    }
+}
+
+class CallbackTransport inherits AbstractAsyncApiTransport {
+    public {
+        *code callback;
+    }
+
+    send(string channel, auto msg, *hash<auto> headers) {
+    }
+
+    auto subscribe(string channel, code callback, *hash<auto> options) {
+        self.callback = callback;
+        return 1;
+    }
+
+    unsubscribe(auto handle) {
+        remove callback;
+    }
+
+    string getProtocol() {
+        return "ws";
+    }
+
+    bool isConnected() {
+        return True;
+    }
+
+    connect() {
+    }
+}
+
+class AsyncApiReceivedMessagesTest inherits QUnit::Test {
+    public {
+        const Err = "SCHEMA-VALIDATION-ERROR";
+
+        const File = {"type": "string", "format": "byte"};
+
+        const Document = {
+            "type": "object",
+            "properties": {
+                "file": File,
+                "day": {"type": "string", "format": "date"},
+                "time": {"type": "string", "format": "date-time"},
+                "tags": {"type": "array", "items": {"type": "string"}},
+                "files": {"type": "array", "items": File},
+            },
+        };
+    }
+
+    constructor() : Test("AsyncApiReceivedMessages", "1.0", \ARGV) {
+        addTestCase("the values stay as they came", \unchangedTest());
+        addTestCase("base64 text", \base64Test());
+        addTestCase("compositions and not", \compositionTest());
+        addTestCase("the perspective does not matter", \perspectiveTest());
+        addTestCase("messages that are sent", \sentTest());
+        addTestCase("headers", \headerTest());
+        addTestCase("serialized messages", \parseTest());
+        addTestCase("text frames", \frameTest());
+        addTestCase("a data provider for an operation", \providerTest());
+        addTestCase("WebSocket server and clients", \webSocketTest());
+        addTestCase("server-sent events", \sseTest());
+        set_return_value(main());
+    }
+
+    unchangedTest() {
+        AsyncApi3Schema s = schema(Document);
+        foreach hash<auto> msg in ((
+            {"file": "YWJj"},
+            {"day": "2026-12-30"},
+            {"time": "2026-12-30T10:00:00.5Z"},
+            {"time": "2026-12-30T10:00:00+02:00"},
+            {"tags": "a"},
+            {"tags": ("a",)},
+            {"files": "YWJj"},
+            {"files": ("YWJj", "eHl6")},
+            {"file": "YWJj", "day": "2026-12-30", "tags": "a", "other": 1},
+        )) {
+            assertEq(msg, receive(s, msg), make_json(msg));
+        }
+        assertEq("YWJj", receive(schema(File), "YWJj"));
+        # so does a text with the format "binary", alone and as a property
+        hash<auto> bytes = {"type": "string", "format": "binary"};
+        auto text = receive(schema(bytes), "text");
+        assertEq(("string", "text"), (text.type(), text));
+        text = receive(schema({"type": "object", "properties": {"b": bytes}}), {"b": "text"}).b;
+        assertEq(("string", "text"), (text.type(), text));
+        # a value that a deserializer has converted stays as it is, too
+        assertEq({"day": 2026-12-30Z}, receive(s, {"day": 2026-12-30Z}));
+        assertEq({"file": <616263>}, receive(s, {"file": <616263>}));
+        # a message that does not match is refused and not changed
+        auto msg = {"file": "YWJj", "tags": (1,)};
+        hash<auto> none = {};
+        assertThrows(Err, sub () { s.validateIncomingMessage("c", \msg, none); });
+        assertEq({"file": "YWJj", "tags": (1,)}, msg);
+    }
+
+    base64Test() {
+        AsyncApi3Schema s = schema(Document);
+        refuse(s, {"file": "not base64!"}, "file");
+        refuse(s, {"files": ("YWJj", "not base64!")}, "files");
+        refuse(schema(File), "not base64!", "payload");
+        receive(s, {"file": ""});
+        # the limits are those of the text on the wire
+        s = schema(File + {"maxLength": 4});
+        receive(s, "YWJj");
+        refuse(s, "YWJjYWJj", "maxLength");
+        s = schema(File + {"enum": ("YWJj",)});
+        receive(s, "YWJj");
+        refuse(s, "eHl6", "enum");
+        s = schema(File + {"pattern": "^YW"});
+        receive(s, "YWJj");
+        refuse(s, "eHl6", "pattern");
+    }
+
+    compositionTest() {
+        foreach string key in (("allOf", "oneOf", "anyOf")) {
+            AsyncApi3Schema s = schema({key: (File,)});
+            assertEq("YWJj", receive(s, "YWJj"), key);
+            refuse(s, "not base64!", "", key);
+        }
+        # several parts say that the text is base64 text
+        AsyncApi3Schema s = schema({"allOf": (File, File + {"maxLength": 4})});
+        assertEq("YWJj", receive(s, "YWJj"));
+        refuse(s, "YWJjYWJj", "maxLength");
+        # the "not" is about the text on the wire
+        s = schema(File + {"not": {"enum": ("YWJj",)}});
+        assertEq("eHl6", receive(s, "eHl6"));
+        refuse(s, "YWJj", "");
+        s = schema({"allOf": (File,), "not": {"enum": ("YWJj",)}});
+        assertEq("eHl6", receive(s, "eHl6"));
+        refuse(s, "YWJj", "");
+        s = schema({"type": "object", "properties": {"f": File}, "not": {"properties": {"f": {"enum": ("YWJj",)}}}});
+        assertEq({"f": "eHl6"}, receive(s, {"f": "eHl6"}));
+        refuse(s, {"f": "YWJj"}, "");
+    }
+
+    perspectiveTest() {
+        # the action of the operation is that of the other side here; the message is received all the same
+        foreach string perspective in (("client", "server")) {
+            foreach string action in (("send", "receive")) {
+                AsyncApi3Schema s = schema(Document, NOTHING, {"x-qore-perspective": perspective}, action);
+                bool client = (perspective == "client") == (action == "receive");
+                foreach bool raw in ((False, True)) {
+                    string label = sprintf("%s %s raw: %y", perspective, action, raw);
+                    auto msg = {"file": "YWJj", "day": "2026-12-30", "tags": "a"};
+                    auto bad = {"file": "not base64!"};
+                    hash<auto> hdrs = {};
+                    if (client) {
+                        s.validateClientIncomingMessage("c", \msg, hdrs, raw);
+                        assertThrows(Err, sub () { s.validateClientIncomingMessage("c", \bad, hdrs, raw); });
+                    } else {
+                        s.validateServerIncomingMessage("c", \msg, hdrs, NOTHING, raw);
+                        assertThrows(Err, sub () { s.validateServerIncomingMessage("c", \bad, hdrs, NOTHING, raw); });
+                    }
+                    assertEq({"file": "YWJj", "day": "2026-12-30", "tags": "a"}, msg, label);
+                    # what the same side sends in such an operation is converted
+                    msg = {"file": <616263>, "day": 2026-12-30Z};
+                    if (client) {
+                        s.validateServerOutgoingMessage("c", \msg, \hdrs, NOTHING, raw);
+                    } else {
+                        s.validateClientOutgoingMessage("c", \msg, \hdrs, raw);
+                    }
+                    assertEq({"file": "YWJj", "day": "2026-12-30"}, msg, label);
+                }
+            }
+        }
+    }
+
+    sentTest() {
+        AsyncApi3Schema s = schema(Document, NOTHING, NOTHING, "send");
+        auto msg = {"file": "abc", "day": 2026-12-30Z, "tags": "a"};
+        hash<auto> hdrs = {};
+        s.validateOutgoingMessage("c", \msg, \hdrs);
+        assertEq({"file": "YWJj", "day": "2026-12-30", "tags": ("a",)}, msg);
+        # a received message that is refused changes nothing for the next one that is sent
+        auto bad = {"file": "not base64!"};
+        assertThrows(Err, sub () { s.validateServerIncomingMessage("c", \bad, {}, AsyncApiPerspective::Client); });
+        msg = {"file": "abc"};
+        s.validateOutgoingMessage("c", \msg, \hdrs);
+        assertEq({"file": "YWJj"}, msg);
+    }
+
+    headerTest() {
+        AsyncApi3Schema s = schema(Document, {
+            "type": "object",
+            "properties": {"X-Key": File, "X-Sent": {"type": "string", "format": "date-time"},
+                "X-Count": {"type": "integer"}},
+        });
+        MessageObject m = s.getChannel("c").getMessage("m");
+        foreach hash<auto> given in ((
+            {"X-Key": "YWJj", "X-Sent": "2026-12-30T10:00:00Z", "X-Count": "5"},
+            {"X-Sent": 2026-12-30T10:00:00Z, "X-Count": 5},
+        )) {
+            hash<auto> hdrs = given;
+            m.validateHeaders("c", "o", \hdrs, True);
+            assertEq(given, hdrs);
+            auto msg = {"file": "YWJj"};
+            s.getOperation("o").validateMessageAndGetSchema(\msg, \hdrs, False, True);
+            assertEq(given, hdrs);
+            assertEq({"file": "YWJj"}, msg);
+        }
+        hash<auto> bad = {"X-Key": "not base64!"};
+        assertThrows(Err, "X-Key", sub () { m.validateHeaders("c", "o", \bad, True); });
+    }
+
+    parseTest() {
+        AsyncApi3Schema s = schema(Document);
+        hash<auto> hdrs = {"content-type": "application/json"};
+        assertEq({"file": "YWJj", "day": "2026-12-30", "tags": "a"},
+            s.parseMessage("c", '{"file": "YWJj", "day": "2026-12-30", "tags": "a"}', hdrs));
+        assertThrows(Err, "file", sub () { s.parseMessage("c", '{"file": "not base64!"}', hdrs); });
+    }
+
+    frameTest() {
+        AsyncApi3Schema s = schema(Document);
+        hash<auto> hdrs = {};
+        auto frame = '{ "file" : "YWJj", "tags": "a" }';
+        s.validateServerIncomingMessage("c", \frame, hdrs, NOTHING, True);
+        assertEq('{ "file" : "YWJj", "tags": "a" }', frame);
+        auto bad = '{"file": "not base64!"}';
+        assertThrows(Err, sub () { s.validateServerIncomingMessage("c", \bad, hdrs, NOTHING, True); });
+        # a text that is not JSON
+        s = schema(File, NOTHING, {"defaultContentType": "text/plain"});
+        frame = "YWJj";
+        s.validateServerIncomingMessage("c", \frame, hdrs, NOTHING, True);
+        assertEq("YWJj", frame);
+        bad = "not base64!";
+        assertThrows(Err, sub () { s.validateServerIncomingMessage("c", \bad, hdrs, NOTHING, True); });
+    }
+
+    providerTest() {
+        CallbackTransport transport();
+        AsyncApiDataProvider dp({"schema": schema(Document), "transport": transport});
+        AbstractDataProvider op = dp.getChildProviderPath("c/o");
+        QueueObserver observer("m");
+        cast<Observable>(op).registerObserver(observer);
+        cast<DelayedObservable>(op).observersReady();
+        transport.callback({"file": "YWJj", "tags": "a"}, {});
+        hash<auto> event = observer.events.get(-1);
+        assertEq({"file": "YWJj", "tags": "a"}, event{"file", "tags"});
+        # a hash whose values have one type only takes the message ID, which is a string
+        hash<string, int> numbers = {"count": 5};
+        transport.callback(numbers, {});
+        event = observer.events.get(-1);
+        assertEq(5, event.count);
+        assertEq(Type::String, event.message_id.type());
+        assertEq({"count": 5}, numbers);
+    }
+
+    webSocketTest() {
+        AsyncApi3Schema s = schema(Document, NOTHING, {
+            "operations": {
+                "o": {"action": "receive", "channel": {"$ref": "#/channels/c"}},
+                "p": {"action": "send", "channel": {"$ref": "#/channels/c"}},
+            },
+        });
+        EchoHandler handler({"validator": s, "asyncapi_channel": "c"});
+        HttpServer server(<HttpServerOptionInfo>{});
+        on_exit server.stop();
+        server.setDefaultHandler("ws", handler);
+        string url = sprintf("ws://127.0.0.1:%d/c",
+            server.addListener(<HttpListenerOptionInfo>{"node": "127.0.0.1", "service": 0}).port);
+
+        # the application gets the frame itself, on both sides
+        Queue replies();
+        WebSocketClient client(sub (*data msg) {
+            if (exists msg) {
+                replies.push(msg);
+            }
+        }, {"url": url, "validator": s, "asyncapi_channel": "c"});
+        client.connect();
+        on_exit client.disconnect();
+        string frame = '{ "file" : "YWJj", "day": "2026-12-30", "tags": "a" }';
+        client.send('{"file": "not base64!"}');
+        client.send(frame);
+        # the first frame was refused by the server
+        assertEq(frame, handler.seen.get(30s));
+        assertEq(frame, replies.get(30s));
+
+        # a client that deserializes the frames gives the values in them
+        WebSocketClientWithSerialization events({"url": url, "data": "json", "validator": s,
+            "asyncapi_channel": "c"});
+        QueueObserver observer(WebSocketClient::EVENT_WS_DATA);
+        events.registerObserver(observer);
+        events.observersReady();
+        on_exit events.stopEvents();
+        events.send(frame);
+        assertEq({"file": "YWJj", "day": "2026-12-30", "tags": "a"}, observer.events.get(30s).data);
+    }
+
+    sseTest() {
+        AsyncApi3Schema s = schema(Document);
+        HttpServer server(<HttpServerOptionInfo>{});
+        on_exit server.stop();
+        server.setDefaultHandler("sse", new EventHandler());
+        int port = server.addListener(<HttpListenerOptionInfo>{"node": "127.0.0.1", "service": 0}).port;
+        hash<auto> opts = {"data": "json", "validator": s, "asyncapi_channel": "c"};
+        hash<auto> expected = {"file": "YWJj", "day": "2026-12-30", "tags": "a"};
+        {
+            ServerSentEventClientIo client(opts + {"url": sprintf("http://127.0.0.1:%d/c", port)});
+            QueueObserver observer(ServerSentEventClient::EVENT_SSE_DATA);
+            client.registerObserver(observer);
+            client.observersReady();
+            on_exit client.stopEvents();
+            assertEq(expected, observer.events.get(30s).data);
+        }
+        ServerSentEventClient client(opts + {"url": sprintf("sse://127.0.0.1:%d/c", port)});
+        QueueObserver observer(ServerSentEventClient::EVENT_SSE_DATA);
+        client.registerObserver(observer);
+        client.observersReady();
+        on_exit client.stopEvents();
+        assertEq(expected, observer.events.get(30s).data);
+    }
+
+    #! Returns the message after it was checked as a received one
+    private auto receive(AsyncApi3Schema s, auto msg) {
+        s.validateIncomingMessage("c", \msg, {});
+        return msg;
+    }
+
+    private refuse(AsyncApi3Schema s, auto msg, string text, *string label) {
+        assertThrows(Err, text, sub () { s.validateIncomingMessage("c", \msg, {}); }, NOTHING, label);
+    }
+
+    private static AsyncApi3Schema schema(hash<auto> payload, *hash<auto> headers, *hash<auto> doc,
+            string action = "receive") {
+        hash<auto> message = {"name": "m", "payload": payload};
+        if (headers) {
+            message.headers = headers;
+        }
+        return new AsyncApi3Schema("", {
+            "asyncapi": "3.0.0",
+            "info": {"title": "t", "version": "1"},
+            "channels": {"c": {"address": "/c", "messages": {"m": message}}},
+            "operations": {"o": {"action": action, "channel": {"$ref": "#/channels/c"}}},
+        } + doc);
+    }
+}

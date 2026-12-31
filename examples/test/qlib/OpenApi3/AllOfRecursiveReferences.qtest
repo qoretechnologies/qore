@@ -302,6 +302,25 @@ public class AllOfRecursiveReferencesTest inherits QUnit::Test {
         assertEq(kind == "OpenApi3" ? ("a", "b") + links : ("a",) + links,
             fields(schemaType(doc, "C"), "p11", "p3", "p0", "p11"));
 
+        # two properties have the same composition, and a third member adds to one of them only
+        if (kind == "OpenApi3") {
+            doc = document(kind, {
+                "A": obj({"k": ref(kind, "A"), "a": S}),
+                "B": obj({"k": ref(kind, "B"), "b": I}),
+                "PA": obj({"p": ref(kind, "A"), "q": ref(kind, "A")}),
+                "PB": obj({"p": ref(kind, "B"), "q": ref(kind, "B")}),
+                "PZ": obj({"p": obj({"z": I})}),
+                "C": {"allOf": (ref(kind, "PA"), ref(kind, "PB"), ref(kind, "PZ"))},
+                "D": {"allOf": (map obj({"in": ref(kind, $1)}), ("PA", "PB", "PZ"))},
+            });
+            foreach hash<auto> i in (({"name": "C"}, {"name": "D", "way": "in"})) {
+                list<auto> top = (schemaType(doc, i.name),) + (i.way ? (i.way,) : ());
+                assertEq(("a", "b", "k", "z"), call_function_args(\fields(), top + "p"), i.name);
+                assertEq(("a", "b", "k"), call_function_args(\fields(), top + "q"), i.name + ": only the other one");
+                assertEq(("a", "b", "k"), call_function_args(\fields(), top + ("p", "k")), i.name);
+            }
+        }
+
         # an object in its own "allOf" has nothing to add to itself
         doc = document(kind, {"D": {"allOf": (ref(kind, "D"),)} + obj({"k": ref(kind, "D")})});
         assertEq(("k",), fields(schemaType(doc, "D"), "k", "k"));

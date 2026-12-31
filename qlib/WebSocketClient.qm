@@ -3635,7 +3635,7 @@ WebSocketClient ws(\event(), {
     }
 
     #! Validates an incoming message against the AsyncAPI schema
-    /** @param msg the message to validate (reference, may be modified)
+    /** @param msg the message to validate (reference); it is not changed
         @param headers optional headers hash for validation
 
         @throws SCHEMA-VALIDATION-ERROR if the message fails validation

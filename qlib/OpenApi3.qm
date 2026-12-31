@@ -467,7 +467,8 @@ or a date, and a \c date-time string property of an object alternative a date
     schema can be used, and a value that is decided before its check comes back to the schema is accepted or refused as
     with any other schema, for example by an alternative before the one that leads back.  If the check comes back to
     the schema for the same value, the value is refused with \c INVALID-REFERENCE, in requests and in responses; the
-    error shows the way from the schema back to itself.
+    error shows the way from the schema back to itself.  This is so for schemas in other files, too, also if two files
+    refer to each other.
 
     @subsection openapi3_check_limit Limit of the Checks in Alternatives
 
@@ -612,8 +613,26 @@ OpenApi3Schema doc = OpenApi3Loader::fromFile(path, {
       \c RUNTIME-CAST-ERROR
     - <b>behaviour change</b>: an object is refused for an \c allOf with a member of another type, such as
       \c {allOf: [text, list]}, which no value meets; it was accepted if the types of the members exclude each other
+    - a reference to another file or location gives one schema for each place in it, so that a schema there that refers
+      back to itself is found as one in the document is; before, a value for it ended with \c STACK-LIMIT-EXCEEDED
+    - the limits \c enum, \c pattern, \c minLength and \c maxLength of a string with the format \c byte, \c date or
+      \c date-time are checked for a received value, too, with the text that was received; before, they were ignored,
+      so that a value that broke them was accepted, in bodies and in parameters
+    - each schema of a composition checks a received value as it came, also the elements of a list and the properties of
+      an object; before, a schema got what the schema before it had converted, so that its limits were ignored for a
+      date
 
     @section openapi3_1_24 OpenApi3 v1.24
+    - added @ref OpenApi3::ParameterObject::serializePathValue() "ParameterObject::serializePathValue()" and
+      @ref OpenApi3::ParameterObject::getSchemaFormat() "ParameterObject::getSchemaFormat()" for shared OpenAPI 3
+      path parameter serialization across data providers
+    - objects in query parameters with the styles \c spaceDelimited and \c pipeDelimited are sent and read with the
+      delimiters of these styles; a text without the delimiter of the style is read in the form with commas
+    - a property with the format \c date of an object in a query is sent as a date
+    - a client request with an object or a list in a property of such an object is refused with \c INVALID-REQUEST, as
+      is a property with the delimiter of its style; not every object that can be sent can be read by a server with this
+      module (see @ref OpenApi3::ParameterObject::writeQueryObject() "ParameterObject::writeQueryObject()")
+    - the error for a query argument that is a property of two objects names their parameters
     - checking a value takes less work if its schema has no \c not
 
     @section openapi3_1_23 OpenApi3 v1.23
@@ -1680,6 +1699,15 @@ public class OpenApi3Schema inherits ObjectBase, AbstractRestSchemaValidator {
         #! The schema objects whose \c "allOf" is composed when the outermost one is read (qore#9810)
         transient list<SchemaObject> pending_compositions = ();
 
+        #! the names of the schema objects for external references, by reference, so that each has one object
+        transient *hash<string, string> external_names;
+
+        #! the schema objects for external references, by reference, while the document is read
+        transient *hash<string, SchemaObject> external_schemas;
+
+        #! the definitions being read that only refer to another schema, in their order
+        transient *hash<string, bool> open_references;
+
         #! type map; identifer -> {Y,N} -> type
         hash<string, hash<string, AbstractDataProviderType>> typemap;
 
@@ -2099,7 +2127,7 @@ public class OpenApi3Schema inherits ObjectBase, AbstractRestSchemaValidator {
         # the discriminator mappings are resolved now, while only this thread can read the document, so that the
         # validation of a value of a shared or published document finds them and writes nothing (qore#6947)
         resolveDiscriminatorMappings();
-        SchemaCircle::mark(components.schemas);
+        SchemaCircle::mark((components.schemas ?? {}) + remove external_schemas);
         # the sources of the schemas are not needed any more
         finishNotSchemas();
         load_complete = True;
@@ -2388,14 +2416,7 @@ SchemaObject op = schema.getSchemaObjectAt("#/components/schemas/FilterCondition
     SchemaObject resolveSchemaObject(string name, string refstr, hash<auto> oh) {
         # resolve external reference
         if (refstr !~ /^#\//) {
-            hash<auto> source = getExternalReference(refstr);
-            if (!load_complete) {
-                external_sources{refstr} = source;
-            }
-            SchemaObject external = SchemaObject::newSchemaObject(name, source, self, NOTHING, NOTHING, refstr);
-            return oh."x-qore-sensitive"
-                ? external.copyForUse(self, NOTHING, oh."x-qore-sensitive")
-                : external;
+            return resolveExternalSchema(name, refstr, oh, {});
         }
         if (refstr !~ /^#\/components\/schemas\//)
             throw "INVALID-REFERENCE", sprintf("cannot resolve SchemaObject %y reference %y", name, refstr);
@@ -2417,6 +2438,55 @@ SchemaObject op = schema.getSchemaObjectAt("#/components/schemas/FilterCondition
             ref = ref.copyForUse(self, NOTHING, oh."x-qore-sensitive");
         }
         return ref;
+    }
+
+    #! Resolves a reference to a schema in another file
+    /** Each reference has one schema object, also where a schema in the file refers back to it, so that a schema that
+        refers to itself for a part of its value ends, and one that does it for the same value is found by
+        \c SchemaCircle.  The object has the name of the first use.
+
+        @param name the name of the object
+        @param refstr the reference
+        @param oh the object with the reference
+        @param way the references that lead here, if each of them is only a reference
+
+        @throw INVALID-REFERENCE invalid reference, or it only leads back to itself
+    */
+    private:internal SchemaObject resolveExternalSchema(string name, string refstr, hash<auto> oh,
+            hash<string, bool> way) {
+        if (way{refstr}) {
+            throw "INVALID-REFERENCE", sprintf("cannot resolve SchemaObject %y: the external reference %y only refers "
+                "back to itself: %s", name, refstr, (keys way + refstr).join(" -> "));
+        }
+        # also checks the access to the file each time
+        hash<auto> source = getExternalReference(refstr);
+        if (!load_complete) {
+            external_sources{refstr} = source;
+        }
+        SchemaObject external;
+        auto next = source."$ref";
+        if (next.typeCode() == NT_STRING && next !~ /^#\//) {
+            external = resolveExternalSchema(name, next, source, way + {refstr: True});
+        } else if (exists next) {
+            external = SchemaObject::newSchemaObject(name, source, self, NOTHING, NOTHING, refstr);
+        } else {
+            string key = external_names{refstr} ?? name;
+            string hash_str;
+            bool created = !exists tryGetSchemaObject(key, source, \hash_str);
+            if (created) {
+                # set before the schema is read, as it can refer back to itself
+                external_names{refstr} = key;
+            }
+            external = SchemaObject::newSchemaObject(key, source, self, NOTHING, NOTHING, refstr);
+            if (!load_complete) {
+                external_schemas{refstr} = external;
+            } else if (created) {
+                SchemaCircle::mark({refstr: external});
+            }
+        }
+        return oh."x-qore-sensitive"
+            ? external.copyForUse(self, NOTHING, oh."x-qore-sensitive")
+            : external;
     }
 
     #! resolves a reference to a parameter
@@ -3802,6 +3872,17 @@ SchemaObject op = schema.getSchemaObjectAt("#/components/schemas/FilterCondition
         if (value.typeCode() != NT_HASH)
             throw "INVALID-FIELD-TYPE", sprintf("OpenApi3 Object: invalid definition datatype %y (val %y) for key %y",
                 value.type(), value, key);
+        if (value."$ref".typeCode() != NT_STRING) {
+            return components.schemas{key} = SchemaObject::newSchemaObject(key, value, self, NOTHING, NOTHING,
+                AbstractRestSchemaObject::childSchemaIdentity("#/components/schemas", key));
+        }
+        # a definition that is only a reference has no schema object before the other one is read
+        if (open_references{key}) {
+            throw "INVALID-REFERENCE", sprintf("schema %y only refers back to itself: %s", key,
+                (keys open_references + key).join(" -> "));
+        }
+        open_references{key} = True;
+        on_exit remove open_references{key};
         return components.schemas{key} = SchemaObject::newSchemaObject(key, value, self, NOTHING, NOTHING,
             AbstractRestSchemaObject::childSchemaIdentity("#/components/schemas", key));
     }
@@ -5237,7 +5318,56 @@ public class OperationObject inherits ObjectBase, ParameterGroup, RestSchemaVali
         return value.toString();
     }
 
+    #! Checks that no key of an object in a query is sent with a name that stands for another value
+    /** @param schema the schema of the operation, for the names of API keys in the query
+        @param pio the PathItemObject corresponding to the URI path
+        @param query the values of the request by the names of their parameters
+        @param parts the serialized text of each parameter, with \c "&" between its arguments
+
+        @throw INVALID-REQUEST two parameters are sent with the same name, or a key of an object would be sent with the
+        name of another query parameter of the operation, also if the request does not have it, or of an API key in the
+        query
+
+        @since OpenApi3 1.24
+    */
+    checkQueryNames(OpenApi3Schema schema, PathItemObject pio, hash<auto> query, hash<string, string> parts) {
+        # only the keys of objects are sent with other names than those of their parameters
+        hash<string, bool> objects = map {$1.key: True}, query.pairIterator(), $1.value.typeCode() == NT_HASH
+            && !(parameters{$1.key} ?? pio.parameters{$1.key}).content;
+        if (!objects) {
+            return;
+        }
+        hash<string, bool> api_keys = map {$1.name: True}, schema.components.securitySchemes.iterator(),
+            $1.type == "apiKey" && $1.inLoc == "query";
+        hash<string, string> sent = {};
+        foreach hash<auto> i in (parts.pairIterator()) {
+            hash<string, bool> names = map {decode_url($1.split("=")[0]): True}, i.value.split("&");
+            foreach string name in (keys names) {
+                if (exists sent{name}) {
+                    throw "INVALID-REQUEST", sprintf("query parameters %y and %y would both be sent with the name %y",
+                        sent{name}, i.key, name);
+                }
+                if (objects{i.key} && api_keys{name}) {
+                    throw "INVALID-REQUEST", sprintf("a key of query parameter %y would be sent with the name of the "
+                        "API key %y", i.key, name);
+                }
+                if (objects{i.key} && name != i.key
+                    && (parameters{name} ?? pio.parameters{name}).inLoc == "query") {
+                    throw "INVALID-REQUEST", sprintf("a key of query parameter %y would be sent with the name of query "
+                        "parameter %y", i.key, name);
+                }
+                sent{name} = i.key;
+            }
+        }
+    }
+
     #! Group object properties before validation. Collect exploded fields separately as one can have its object's name.
+    /** Reads fewer forms than can be sent; see
+        @ref OpenApi3::ParameterObject::writeQueryObject() "ParameterObject::writeQueryObject()"
+
+        @throw SCHEMA-VALIDATION-ERROR an argument belongs to the properties of two objects, also if the request has a
+        value for only one of them; or an object cannot be read from its text
+    */
     readQueryObjects(string uri, PathItemObject pio, reference<hash<UriQueryInfo>> h) {
         if ((!query_objs && !pio.query_objs) || !h.params) {
             return;
@@ -5284,7 +5414,8 @@ public class OperationObject inherits ObjectBase, ParameterGroup, RestSchemaVali
                     continue;
                 }
                 if (exists owner) {
-                    error("SCHEMA-VALIDATION-ERROR", "ambiguous query property %y", key);
+                    error("SCHEMA-VALIDATION-ERROR", "ambiguous query argument %y: the object query parameters %y "
+                        "and %y both have a property that is sent with this name", key, owner, item.key);
                 }
                 owner = item.key;
             }
@@ -5401,7 +5532,7 @@ public class OperationObject inherits ObjectBase, ParameterGroup, RestSchemaVali
                             if (cookies.hasKey(prop.key)) {
                                 found = True;
                                 obj{prop.key} = OperationObject::convertCookieValueForSchema(prop.value, path, method,
-                                    prop.key, cookies{prop.key});
+                                    prop.key, cookies{prop.key}, True);
                             }
                         }
                         if (found) {
@@ -5994,7 +6125,7 @@ public class OperationObject inherits ObjectBase, ParameterGroup, RestSchemaVali
 
     #! Converts a cookie wire value for a given schema (scalar or array) without exposing the value on error
     private static auto convertCookieValueForSchema(SchemaObject schema, string path, string method, string name,
-            auto value) {
+            auto value, bool keep_text = False) {
         if (ParameterObject::listedSchema(schema)) {
             return ParameterObject::convertListed(schema, path, method, name, value);
         }
@@ -6019,11 +6150,12 @@ public class OperationObject inherits ObjectBase, ParameterGroup, RestSchemaVali
                 SchemaObject elem = cast<SchemaObject>(schema.items);
                 rv += ParameterObject::listedSchema(elem)
                     ? ParameterObject::convertListed(elem, path, method, name, item)
-                    : OperationObject::convertCookieScalar(elem.type, elem.format, path, method, name, item);
+                    : OperationObject::convertCookieScalar(elem.type, elem.format, path, method, name, item,
+                        keep_text);
             }
             return rv;
         }
-        return OperationObject::convertCookieScalar(schema.type, schema.format, path, method, name, value);
+        return OperationObject::convertCookieScalar(schema.type, schema.format, path, method, name, value, keep_text);
     }
 
     #! Parses the HTTP \c Cookie header from a request header or message hash into a map of cookie name to value
@@ -6094,7 +6226,8 @@ public class OperationObject inherits ObjectBase, ParameterGroup, RestSchemaVali
     }
 
     #! Converts a cookie parameter wire value (\c form style) to its target schema type without exposing the value on error
-    static auto convertCookieArg(ParameterObject po, string path, string method, string name, auto value) {
+    static auto convertCookieArg(ParameterObject po, string path, string method, string name, auto value,
+            bool keep_text = False) {
         if (!po.schema) {
             return value;
         }
@@ -6117,18 +6250,18 @@ public class OperationObject inherits ObjectBase, ParameterGroup, RestSchemaVali
                 *SchemaObject prop_schema = cast<*SchemaObject>(po.schema.properties{prop_name});
                 if (prop_schema) {
                     prop_val = OperationObject::convertCookieValueForSchema(prop_schema, path, method, prop_name,
-                        prop_val);
+                        prop_val, keep_text);
                 }
                 obj{prop_name} = prop_val;
             }
             return obj;
         }
-        return OperationObject::convertCookieValueForSchema(po.schema, path, method, name, value);
+        return OperationObject::convertCookieValueForSchema(po.schema, path, method, name, value, keep_text);
     }
 
     #! Converts one scalar cookie wire value to its declared schema type without including the value in any error
     private static auto convertCookieScalar(*string type, *string format, string path, string method, string name,
-            auto value) {
+            auto value, bool keep_text = False) {
         if (value.typeCode() != NT_STRING) {
             return value;
         }
@@ -6146,7 +6279,7 @@ public class OperationObject inherits ObjectBase, ParameterGroup, RestSchemaVali
                 "\"boolean\" is invalid", name, path, method);
         }
         return RestSchemaValidator::AbstractParameterObject::convertQueryArg(type, format, NOTHING, path,
-            method, name, value, False, False);
+            method, name, value, False, False, keep_text);
     }
 
     #! Formats one cookie parameter value into a wire \c "name=value" (or repeated pairs for exploded arrays)
@@ -6702,9 +6835,9 @@ public class ParameterObject inherits ParameterBase {
                 value = convertListed(schema, path, method, name, value);
             }
             value = RestSchemaValidator::AbstractParameterObject::convertQueryArg(schema.type, schema.format,
-                schema.items, path, method, name, value, allowEmptyValue);
+                schema.items, path, method, name, value, allowEmptyValue, True, !serialize);
         } else if (inLoc == "cookie") {
-            value = OperationObject::convertCookieArg(self, path, method, name, value);
+            value = OperationObject::convertCookieArg(self, path, method, name, value, !serialize);
         } else if (inLoc == "header") {
             auto arg = convertHeaderArg(path, method, value);
             if (serialize && value.typeCode() == NT_STRING && arg.typeCode() != NT_STRING) {
@@ -6979,17 +7112,30 @@ public class ParameterObject inherits ParameterBase {
 
     #! Read a form object given by name, decoding each property after splitting.
     hash<auto> readQueryPairs(string path, string method, string raw) {
-        list<string> parts = raw == "" ? () : raw.split(",", False, True);
+        string delimiter = getQueryDelimiter();
+        list<string> parts = ();
+        if (raw != "") {
+            if (delimiter != ",") {
+                # these delimiters are percent-encoded themselves
+                parts = decode_url(raw).split(delimiter, False, True);
+            }
+            if (parts.size() < 2) {
+                # An object has a delimiter after each key.  A text without the delimiter of the style is read in the
+                # form with commas, which some clients send for every style.  An encoded comma belongs to a key or to a
+                # value.
+                parts = map decode_url($1), raw.split(",", False, True);
+            }
+        }
         if (parts.size() % 2) {
             throw "SCHEMA-VALIDATION-ERROR", sprintf("Unpaired query property in parameter %y", name);
         }
         hash<auto> rv = {};
         for (int i = 0; i < parts.size(); i += 2) {
-            string key = decode_url(parts[i]);
+            string key = parts[i];
             if (key.contains(chr(0)) || rv.hasKey(key)) {
                 throw "SCHEMA-VALIDATION-ERROR", sprintf("Invalid query property in parameter %y", name);
             }
-            rv{key} = readQueryProperty(path, method, key, decode_url(parts[i + 1]));
+            rv{key} = readQueryProperty(path, method, key, parts[i + 1]);
         }
         return rv;
     }
@@ -7002,22 +7148,218 @@ public class ParameterObject inherits ParameterBase {
         }
         return part && listedSchema(part) ? convertListed(part, path, method, key, value)
             : RestSchemaValidator::AbstractParameterObject::convertQueryArg(part.type, part.format, part.items,
-                path, method, key, value);
+                path, method, key, value, False, True, True);
+    }
+
+    #! Returns the delimiter of the keys and values of a query object without \c explode, before its encoding
+    private string getQueryDelimiter() {
+        return style == "spaceDelimited" ? " " : style == "pipeDelimited" ? "|" : ",";
+    }
+
+    #! Returns the schema of a property of a query object, if it is declared
+    /** A schema that is made only of alternatives has no properties of its own; the first alternative that declares the
+        property gives its schema.
+    */
+    private *SchemaObject getQueryPropertySchema(string key) {
+        foreach SchemaObject s in ((schema,) + schema.oneOf + schema.anyOf) {
+            if (s.properties{key}) {
+                return cast<SchemaObject>(s.properties{key});
+            }
+        }
+        return schema.additionalProperties instanceof SchemaObject
+            ? cast<SchemaObject>(schema.additionalProperties)
+            : NOTHING;
+    }
+
+    #! Checks that a list as the value of a query parameter has no object
+    /** @param value the list
+
+        @throw INVALID-REQUEST the list has an object, also in a list in it; the OpenAPI Specification has no form for
+        this
+
+        @since OpenApi3 1.24
+    */
+    checkQueryList(list<auto> value) {
+        foreach auto v in (value) {
+            if (v.typeCode() == NT_HASH) {
+                throw "INVALID-REQUEST", sprintf("query parameter %y has a list with an object, for which the OpenAPI "
+                    "Specification has no form", name);
+            }
+            if (v.typeCode() == NT_LIST) {
+                checkQueryList(v);
+            }
+        }
     }
 
     #! Serialize a query object with delimiters outside the encoded property names and values.
-    string writeQueryObject(hash<auto> value, string separator = "&") {
+    /** @note More objects can be sent than a server that uses this module can read.  It does not read an object:
+        - whose schema does not have the type \c "object" itself, such as a schema with only \c oneOf
+        - with the style \c spaceDelimited or \c pipeDelimited and \c explode
+        - with the style \c form and \c explode, if a key is not declared in \c properties and the operation has
+          another object in its query parameters, or if two objects declare the key, also when only one of them is sent
+
+        With the style \c form and \c explode, a key that is not declared in \c properties and has the name of another
+        query parameter of the operation is read as that parameter.
+
+        @param value the object; its properties must have single values
+        @param separator the separator of the arguments of the query
+        @param get_text returns the percent-encoded text of a property for its key, its value and its schema, if it is
+        declared; with this argument, \a value has the values of a request and not values read from a query: a property
+        without a value or with the value @ref null is left out, as an empty text is another value, and a required
+        parameter must not be left out
+
+        @return the serialized object
+
+        @throw INVALID-REQUEST a property has an object or a list, which have no form in the OpenAPI Specification; a
+        key or a value has the delimiter of the style \c spaceDelimited or \c pipeDelimited, so that a server would read
+        other properties; or an object without a value would leave out a required parameter
+    */
+    string writeQueryObject(hash<auto> value, string separator = "&",
+            *code<string(string, auto, *SchemaObject)> get_text) {
+        string delimiter = encode_url(getQueryDelimiter(), True);
+        if (delimiter == "%2C") {
+            delimiter = ",";
+        }
         list<string> parts = ();
         foreach hash<auto> item in (value.pairIterator()) {
+            int tc = item.value.typeCode();
+            if (get_text && (tc == NT_NOTHING || tc == NT_NULL)) {
+                continue;
+            }
+            if (tc == NT_HASH || tc == NT_LIST) {
+                throw "INVALID-REQUEST", sprintf("query parameter %y has an object value with %s in property %y; the "
+                    "OpenAPI Specification has a form only for objects with single values", name,
+                    tc == NT_HASH ? "an object" : "a list", item.key);
+            }
+            *SchemaObject prop = getQueryPropertySchema(item.key);
             string key = encode_url(style == "deepObject" ? name + "[" + item.key + "]" : item.key, True);
-            string text = encode_url(OperationObject::formScalar(item.value), True);
+            string text;
+            if (get_text) {
+                text = get_text(item.key, item.value, prop);
+            } else if (tc == NT_DATE && prop.format == "date") {
+                text = item.value.format("YYYY-MM-DD");
+            } else {
+                text = encode_url(OperationObject::formScalar(item.value), True);
+            }
             if (explode || style == "deepObject") {
                 parts += key + "=" + text;
             } else {
+                if (delimiter != "," && (key.find(delimiter) >= 0 || text.find(delimiter) >= 0)) {
+                    throw "INVALID-REQUEST", sprintf("query parameter %y has an object value with the delimiter %y of "
+                        "its style %y in the name or value of property %y", name, getQueryDelimiter(), style, item.key);
+                }
                 parts += (key, text);
             }
         }
-        return explode || style == "deepObject" ? join(separator, parts) : encode_url(name, True) + "=" + join(",", parts);
+        if (get_text && required && !parts && (explode || style == "deepObject")) {
+            throw "INVALID-REQUEST", sprintf("required query parameter %y would not be sent: the object has no value",
+                name);
+        }
+        return explode || style == "deepObject" ? join(separator, parts) : encode_url(name, True) + "="
+            + join(delimiter, parts);
+    }
+
+    #! Returns the declared wire format for an OpenAPI 3 schema object
+    /** @since OpenApi3 1.24
+    */
+    static *string getSchemaFormat(*SchemaObject s) {
+        if (!s) {
+            return NOTHING;
+        }
+        if (s.format.val()) {
+            return s.format;
+        }
+        list<SchemaObject> branches = s.oneOf + s.anyOf;
+        if (branches) {
+            *string rv;
+            foreach SchemaObject branch in (branches) {
+                if (branch.nullType) {
+                    continue;
+                }
+                *string bf = getSchemaFormat(branch);
+                if (!bf.val()) {
+                    return NOTHING;
+                }
+                if (exists rv && rv != bf) {
+                    return NOTHING;
+                }
+                rv = bf;
+            }
+            return rv;
+        }
+        return NOTHING;
+    }
+
+    #! Serializes a path parameter value in the parameter's declared style or media type
+    /** A parameter with \c content is serialized in its media type. For \c simple, \c label and \c matrix, each value
+        and property name is percent-encoded before the style's delimiters are inserted.
+
+        @param value the value to serialize
+        @param raw_value any raw string value(s) captured before DataProvider type coercion
+        @param utc_dates if @ref True, convert real date values to UTC before formatting
+
+        @return the serialized URI path segment
+
+        @throw INVALID-REQUEST an object property is not a non-null scalar, or the value would produce an empty path
+        segment
+
+        @since OpenApi3 1.24
+    */
+    string serializePathValue(auto value, auto raw_value, bool utc_dates = False) {
+        if (content) {
+            string rv = encode_url(serializeContent(value), True);
+            if (!rv.val()) {
+                throw "INVALID-REQUEST", sprintf("Path parameter %y would produce an empty path segment", name);
+            }
+            return rv;
+        }
+        bool label = style == "label";
+        bool matrix = style == "matrix";
+        bool obj = value.typeCode() == NT_HASH;
+        string prefix = label ? "." : matrix ? ";" : "";
+        if (matrix && !(obj && explode)) {
+            prefix += encode_url(name, True) + "=";
+        }
+        string sep = explode ? (label ? "." : matrix ? (obj ? ";" : prefix) : ",") : ",";
+        list<string> parts = ();
+        if (obj) {
+            foreach hash<auto> i in (value.pairIterator()) {
+                if (!exists i.value || i.value.typeCode() == NT_LIST || i.value.typeCode() == NT_HASH) {
+                    throw "INVALID-REQUEST", sprintf("Path parameter %y requires a non-null scalar for property %y",
+                        name, i.key);
+                }
+                string key = RestSchemaValidator::RestSchemaPathParams::encodePathScalar(i.key, NOTHING, utc_dates,
+                    label);
+                *string fmt = getSchemaFormat(schema.properties{i.key});
+                auto pv = (fmt == "date" || fmt == "date-time")
+                    ? RestSchemaValidator::RestSchemaPathParams::preserveRawParamValue(i.value, raw_value{i.key})
+                    : i.value;
+                string part = RestSchemaValidator::RestSchemaPathParams::encodePathScalar(pv, fmt, utc_dates, label);
+                parts += key + (explode ? "=" : ",") + part;
+            }
+        } else if (value.typeCode() == NT_LIST) {
+            *string fmt = getSchemaFormat(schema.items);
+            for (int idx = 0; idx < value.size(); ++idx) {
+                auto iv = (fmt == "date" || fmt == "date-time")
+                    ? RestSchemaValidator::RestSchemaPathParams::preserveRawParamValue(value[idx], raw_value[idx])
+                    : value[idx];
+                parts += RestSchemaValidator::RestSchemaPathParams::encodePathScalar(iv, fmt, utc_dates, label);
+            }
+        } else {
+            *string fmt = getSchemaFormat(schema);
+            auto sv = (fmt == "date" || fmt == "date-time")
+                ? RestSchemaValidator::RestSchemaPathParams::preserveRawParamValue(value, raw_value)
+                : value;
+            string rv = prefix + RestSchemaValidator::RestSchemaPathParams::encodePathScalar(sv, fmt, utc_dates, False);
+            if (!rv.val()) {
+                throw "INVALID-REQUEST", sprintf("Path parameter %y would produce an empty path segment", name);
+            }
+            return rv;
+        }
+        if (!prefix && !parts) {
+            throw "INVALID-REQUEST", sprintf("Path parameter %y would produce an empty path segment", name);
+        }
+        return prefix + parts.join(sep);
     }
 
     #! Converts the parts of the text of an object to the types of its properties
@@ -8498,6 +8840,9 @@ public class SchemaObject inherits ObjectBase, SchemaBase, RestSchemaValidator::
         /** Not known in the same cases as @ref uses_not; see usesByte()
         */
         *bool uses_byte;
+
+        #! If the schema can convert a property as a member of an \c "allOf"; not set before this is known
+        *bool converts_member;
 
         #! What is needed to compose the schema when the outermost schema is read; not set later (qore#9810)
         transient *hash<auto> pending_composition;
@@ -10561,6 +10906,11 @@ public class SchemaObject inherits ObjectBase, SchemaBase, RestSchemaValidator::
                 : getNotValue(serialize, value, {"value": value, "request": request}));
         }
 
+        # for a received value: the value as it came, and what the schemas of a composition have made of it
+        bool joined;
+        auto given;
+        auto converted;
+
         # Object compositions are checked with their merged property context in checkIntern().
         # Scalar and array alternatives must also enforce their own bounds and enum constraints.
         if ((allOf || oneOf || anyOf) && value.typeCode() != NT_HASH) {
@@ -10570,6 +10920,9 @@ public class SchemaObject inherits ObjectBase, SchemaBase, RestSchemaValidator::
             }
             ValueCheckAccess budget = cast<ValueCheckAccess>(
                 (Priv::check_access ?? Priv::get_check_access()).getCurrent());
+            # each schema gets a received value as it came: its limits are those of the texts, not of what another
+            # schema has converted them to
+            given = value;
             if (allOf) {
                 # the elements of a list are checked by each member and by this schema, so the checks of the members are
                 # counted like those of alternatives
@@ -10581,8 +10934,18 @@ public class SchemaObject inherits ObjectBase, SchemaBase, RestSchemaValidator::
                         budget.useAlternative(mode, start, value);
                     }
                     NotSchemaValue::give(member, not_value);
+                    if (!serialize) {
+                        auto result = given;
+                        member.check(serialize, request, path, method, name, \result);
+                        value = SchemaObject::joinConverted(given, value, result);
+                        continue;
+                    }
                     member.check(serialize, request, path, method, name, \value);
                 }
+            }
+            if (!serialize && value.typeCode() == NT_LIST && given.typeCode() != NT_LIST) {
+                # a single value for an array is a list now
+                given = (given,);
             }
             foreach string keyword in (("oneOf", "anyOf")) {
                 list<SchemaObject> branches = keyword == "oneOf" ? oneOf : anyOf;
@@ -10591,6 +10954,7 @@ public class SchemaObject inherits ObjectBase, SchemaBase, RestSchemaValidator::
                 }
                 int matches = 0;
                 auto accepted;
+                auto checked = serialize ? value : given;
                 NotSchemaAlternatives alternatives(not_value, place);
                 int mode = budget.getMode(value, hasOneCheck());
                 int start = budget.enter(mode);
@@ -10600,12 +10964,12 @@ public class SchemaObject inherits ObjectBase, SchemaBase, RestSchemaValidator::
                         if (mode == ValueCheckAccess::Counted) {
                             budget.useAlternative(mode, start, value);
                         }
-                        if (!SchemaObject::matchesScalarBranch(member, value)) {
+                        if (!SchemaObject::matchesScalarBranch(member, checked)) {
                             continue;
                         }
                         try {
-                            auto candidate = value;
-                            NotSchemaValue::give(member, alternatives.getNotValue(self, keyword, $#, value));
+                            auto candidate = checked;
+                            NotSchemaValue::give(member, alternatives.getNotValue(self, keyword, $#, checked));
                             member.check(serialize, request, path, method, name, \candidate);
                             if (!matches) {
                                 accepted = candidate;
@@ -10630,8 +10994,14 @@ public class SchemaObject inherits ObjectBase, SchemaBase, RestSchemaValidator::
                         method.upr(), path, name, keyword);
                 }
                 if (matches) {
-                    value = accepted;
+                    value = serialize ? accepted : SchemaObject::joinConverted(given, value, accepted);
                 }
+            }
+            if (!serialize) {
+                # this schema checks the value as it came, too
+                joined = True;
+                converted = value;
+                value = given;
             }
         }
 
@@ -10680,9 +11050,72 @@ public class SchemaObject inherits ObjectBase, SchemaBase, RestSchemaValidator::
         } else {
             SchemaBase::check(serialize, request, type, wire_format, items, path, method, name, \value);
         }
+        if (joined) {
+            value = SchemaObject::joinConverted(given, converted, value);
+        }
         if (outermost) {
             outermost.checkDecided(name);
         }
+    }
+
+    #! Returns @ref True if this member of an \c "allOf" can convert a property of a received object
+    /** The properties that it declares are checked by the schema with the \c "allOf"
+    */
+    private:internal bool convertsMember() {
+        if (!exists converts_member) {
+            bool rv = oneOf || anyOf;
+            foreach SchemaObject member in (allOf) {
+                if (rv) {
+                    break;
+                }
+                rv = member.convertsMember();
+            }
+            converts_member = rv;
+        }
+        return converts_member;
+    }
+
+    #! Returns a received value with the conversions of two schemas that have both checked it as it came
+    /** @param given the value as it came
+        @param value the value with the conversions of the schemas before
+        @param result the value with the conversions of the next schema
+
+        A part that the next schema has not converted stays as the schemas before have made it.
+    */
+    private:internal static auto joinConverted(auto given, auto value, auto result) {
+        int code = result.typeCode();
+        if (code == NT_LIST && given.typeCode() != NT_LIST) {
+            # a single value for an array
+            if (value.typeCode() != NT_LIST) {
+                return result;
+            }
+            given = (given,);
+        }
+        if (result === given) {
+            return value;
+        }
+        if (value.typeCode() != code) {
+            return result;
+        }
+        if (code == NT_LIST && value.size() == result.size() && given.size() == result.size()) {
+            list<auto!> rv = ();
+            foreach auto element in (result) {
+                push rv, SchemaObject::joinConverted(given[$#], value[$#], element);
+            }
+            return rv;
+        }
+        if (code == NT_HASH) {
+            # a check can leave out a property without a value
+            hash<auto!> rv = {};
+            foreach string key in (keys result) {
+                if (!value.hasKey(key)) {
+                    continue;
+                }
+                rv{key} = SchemaObject::joinConverted(given{key}, value{key}, result{key});
+            }
+            return rv;
+        }
+        return result;
     }
 
     #! Returns @ref True if the parts of a value are checked only once although the schema has a composition
@@ -11217,10 +11650,22 @@ public class SchemaObject inherits ObjectBase, SchemaBase, RestSchemaValidator::
                 not_value ? not_value.getOther(judged).getReceived(self) : judged);
         }
 
+        # each schema gets a received object as it came: the limits of its properties are those of the texts, not of
+        # what another schema has converted them to
+        hash<auto> came = value;
+        bool converted;
+
         # check "allOf" schemas, if any
         foreach SchemaObject schema in (allOf) {
             NotSchemaValue::give(schema, not_value, sender);
-            schema.checkIntern(serialize, request, schema.type ?? type, NOTHING, path, method, name, v, \value, True);
+            hash<auto> result = serialize ? value : came;
+            schema.checkIntern(serialize, request, schema.type ?? type, NOTHING, path, method, name, v, \result, True);
+            if (serialize) {
+                value = result;
+            } else if (schema.convertsMember()) {
+                value = converted ? SchemaObject::joinConverted(came, value, result) : result;
+                converted = True;
+            }
         }
 
         # check "oneOf" schemas, if any - value must match exactly one schema
@@ -11235,21 +11680,22 @@ public class SchemaObject inherits ObjectBase, SchemaBase, RestSchemaValidator::
             int mode = budget.getMode(value, !no_check_others && hasOneCheck());
             int start = budget.enter(mode);
             on_exit budget.leave(mode);
+            hash<auto> checked = serialize ? value : came;
             do {
                 foreach SchemaObject schema in (oneOf) {
-                    budget.useAlternative(mode, start, value);
-                    if (schema.excludesObject(request, value)) {
+                    budget.useAlternative(mode, start, checked);
+                    if (schema.excludesObject(request, checked)) {
                         continue;
                     }
                     try {
-                        hash<auto> test_value = value;
+                        hash<auto> test_value = checked;
                         # the properties are checked, unlike for "allOf" above: an alternative is chosen by
                         # whether the value satisfies it, and its properties are usually the only thing that
                         # tells one alternative from another.  Skipping them made every alternative match
                         # anything of the right base type, so a "oneOf" of two object shapes always reported
                         # "matches multiple" and could never be satisfied - Intercom's search filter is exactly
                         # that, two objects differing only by their "operator" enum
-                        NotSchemaValue::give(schema, alternatives.getNotValue(self, "oneOf", $#, value), sender);
+                        NotSchemaValue::give(schema, alternatives.getNotValue(self, "oneOf", $#, checked), sender);
                         schema.checkIntern(serialize, request, schema.type ?? type, NOTHING, path, method, name, v,
                             \test_value, NOTHING, True);
                         if (alternatives.isClear()) {
@@ -11276,7 +11722,8 @@ public class SchemaObject inherits ObjectBase, SchemaBase, RestSchemaValidator::
                     "(%y); must match exactly one", method.upr(), path, name, matched_schemas);
             }
             if (matches) {
-                value = accepted;
+                value = converted ? SchemaObject::joinConverted(came, value, accepted) : accepted;
+                converted = !serialize;
             }
         }
 
@@ -11290,20 +11737,22 @@ public class SchemaObject inherits ObjectBase, SchemaBase, RestSchemaValidator::
             int mode = budget.getMode(value, !no_check_others && hasOneCheck());
             int start = budget.enter(mode);
             on_exit budget.leave(mode);
+            hash<auto> checked = serialize ? value : came;
             do {
                 foreach SchemaObject schema in (anyOf) {
-                    budget.useAlternative(mode, start, value);
-                    if (schema.excludesObject(request, value)) {
+                    budget.useAlternative(mode, start, checked);
+                    if (schema.excludesObject(request, checked)) {
                         continue;
                     }
                     try {
-                        hash<auto> test_value = value;
+                        hash<auto> test_value = checked;
                         # the properties are checked, for the same reason as "oneOf" above
-                        NotSchemaValue::give(schema, alternatives.getNotValue(self, "anyOf", $#, value), sender);
+                        NotSchemaValue::give(schema, alternatives.getNotValue(self, "anyOf", $#, checked), sender);
                         schema.checkIntern(serialize, request, schema.type ?? type, NOTHING, path, method, name, v,
                             \test_value, NOTHING, True);
                         if (alternatives.isClear()) {
-                            value = test_value;
+                            value = converted ? SchemaObject::joinConverted(came, value, test_value) : test_value;
+                            converted = !serialize;
                             matched = True;
                             break;
                         }
@@ -11336,6 +11785,12 @@ public class SchemaObject inherits ObjectBase, SchemaBase, RestSchemaValidator::
         # controls unknown keys only; it must not disable validation of keys whose schemas are known.
         if (type != "any" && !no_check_others) {
             *SchemaVisit part = SchemaVisit::enterPart();
+            # without a declaration of a property there is nothing to check in the values
+            *hash<auto> before;
+            if (converted && (properties || additionalProperties instanceof SchemaObject)) {
+                before = value;
+                value = came;
+            }
             # issue #4825: write the hash keys to another hash in case values need to change type
             hash<auto> nv;
             foreach string key in (keys value) {
@@ -11367,6 +11822,9 @@ public class SchemaObject inherits ObjectBase, SchemaBase, RestSchemaValidator::
             }
             if (nv) {
                 value = nv;
+            }
+            if (before) {
+                value = SchemaObject::joinConverted(came, before, value);
             }
         }
         # check for missing required properties
