@@ -941,6 +941,313 @@ public class DbTableDataProvider inherits DbDataProviderBase {
         return DbTableReadHelper::getReadIterator(table, where_cond, search_options);
     }
 
+    #! Declares exact native query capabilities for this database table (qore#10458)
+    /** Values are always passed via SQL bind parameters; clauses or operators that cannot be executed with exact
+        @ref DataProvider::DataProviderQuery "DataProviderQuery" semantics are left for local execution (or refused
+        when @c allow_local is @ref False).
+
+        @since DbDataProvider 2.27
+    */
+    private hash<DataProviderQueryCapabilities> getQueryCapabilitiesImpl(*hash<DataProviderQuery> query,
+            *hash<DataProviderQueryOptions> query_opts) {
+        string drv = table.getDatasource().getDriverName();
+        # Standard SQL:2003 NULLS LAST is natively supported by these drivers
+        bool nulls_last = (drv == "pgsql" || drv == "oracle" || drv == "sqlite3" || drv == "firebird");
+
+        # Only push exact SQL 3VL operators supported by the table's expression map
+        hash<auto> tmap = table.getExpressionMap();
+        hash<string, bool> ops;
+        foreach string op in ((
+            DP_OP_AND, DP_OP_OR, DP_SEARCH_OP_NOT,
+            DP_SEARCH_OP_EQ, DP_SEARCH_OP_NE,
+            DP_SEARCH_OP_LT, DP_SEARCH_OP_LE, DP_SEARCH_OP_GT, DP_SEARCH_OP_GE,
+            DP_SEARCH_OP_IN, DP_SEARCH_OP_BETWEEN,
+        )) {
+            if (tmap.hasKey(op)) {
+                ops{op} = True;
+            }
+        }
+
+        # Verify that referenced columns exist in table metadata before allowing native pushdown of clauses
+        Columns cols = table.describe();
+        bool where_cols_ok = !query || !query.where_cond || allQueryColsExist(query.where_cond, cols);
+        bool output_cols_ok = True;
+        bool group_cols_ok = True;
+        if (query) {
+            if (query.group_by) {
+                foreach hash<DataProviderFieldReference> gf in (query.group_by) {
+                    *hash<DataProviderFieldReference> cref = DbTableDataProvider::getColumnReference(gf);
+                    if (!cref || !cols.hasKey(cref.field)) {
+                        group_cols_ok = False;
+                        break;
+                    }
+                }
+            }
+            if (query.output) {
+                foreach hash<DataProviderQueryOutput> o in (query.output) {
+                    if (exists o.aggregate) {
+                        if (o.aggregate != DataProviderAggregate::Count) {
+                            if (!(o.expression instanceof hash<DataProviderFieldReference>)) {
+                                group_cols_ok = False;
+                                break;
+                            }
+                            *hash<DataProviderFieldReference> cref = DbTableDataProvider::getColumnReference(
+                                cast<hash<DataProviderFieldReference>>(o.expression));
+                            if (!cref || !cols.hasKey(cref.field)) {
+                                group_cols_ok = False;
+                                break;
+                            }
+                        }
+                    } else if (o.expression instanceof hash<DataProviderFieldReference>) {
+                        *hash<DataProviderFieldReference> cref = DbTableDataProvider::getColumnReference(
+                            cast<hash<DataProviderFieldReference>>(o.expression));
+                        if (!cref || !cols.hasKey(cref.field)) {
+                            output_cols_ok = False;
+                            group_cols_ok = False;
+                            break;
+                        }
+                    }
+                }
+            }
+            if (query.order_by && !query.output) {
+                foreach hash<DataProviderQueryOrder> ord in (query.order_by) {
+                    if (!cols.hasKey(ord.name)) {
+                        nulls_last = False;
+                        break;
+                    }
+                }
+            }
+        }
+
+        # Check if any text column is referenced in where_cond, group_by, or order_by
+        bool uses_text_col = query ? queryUsesTextColumn(query, cols) : True;
+
+        return <DataProviderQueryCapabilities>{
+            "complete_results": True,
+            "supports_where": where_cols_ok && boolean(ops),
+            "supports_output": output_cols_ok,
+            "supports_group_by": group_cols_ok,
+            "supports_having": False,
+            "supports_order_by": nulls_last,
+            "supports_mixed_order_direction": nulls_last,
+            "supports_nulls_last": nulls_last,
+            "supports_limit": True,
+            "supports_offset": True,
+            # Conservative: exact code-point text comparison is only pushed when no text column is involved
+            # (or when the caller opts into source_text = True)
+            "supports_exact_text": !uses_text_col,
+            # Conservative: exact arbitrary-precision decimal sums run in the local decimal accumulator
+            "supports_exact_decimal_sum": False,
+            "supports_count_requests": False,
+            "supported_operators": ops,
+            "supported_aggregates": {
+                "count": True,
+                "count_values": True,
+                "min": True,
+                "max": True,
+            },
+        };
+    }
+
+    #! Executes pushed @ref DataProvider::DataProviderQuery "DataProviderQuery" clauses natively via SqlUtil
+    /** All values are passed as bind parameters via SqlUtil; output names that are not safe lowercase SQL
+        identifiers are mapped through safe generated aliases and renamed back locally.
+
+        @since DbDataProvider 2.27
+    */
+    private AbstractDataProviderRecordIterator searchQueryImpl(hash<DataProviderQueryPlan> plan) {
+        hash<auto> spec = plan.execution_spec;
+        hash<DataProviderQuery> query = spec.query;
+        hash<auto> sql_opts = spec.search_options ?? {};
+        hash<string, string> alias_map;
+        hash<string, string> out_to_sql;
+        int gen_idx = 0;
+
+        if (spec.push_group) {
+            list<auto> sql_cols = ();
+            foreach hash<DataProviderQueryOutput> o in (query.output) {
+                string sql_alias = makeSafeSqlAlias(o.name, \gen_idx);
+                if (sql_alias != o.name) {
+                    alias_map{sql_alias} = o.name;
+                }
+                out_to_sql{o.name} = sql_alias;
+                if (exists o.aggregate) {
+                    switch (o.aggregate) {
+                        case DataProviderAggregate::Count:
+                            push sql_cols, cop_as(cop_count(), sql_alias);
+                            break;
+                        case DataProviderAggregate::CountValues: {
+                            string col = cast<hash<DataProviderFieldReference>>(o.expression).field;
+                            push sql_cols, cop_as(cop_count(col), sql_alias);
+                            break;
+                        }
+                        case DataProviderAggregate::Min: {
+                            string col = cast<hash<DataProviderFieldReference>>(o.expression).field;
+                            push sql_cols, cop_as(cop_min(col), sql_alias);
+                            break;
+                        }
+                        case DataProviderAggregate::Max: {
+                            string col = cast<hash<DataProviderFieldReference>>(o.expression).field;
+                            push sql_cols, cop_as(cop_max(col), sql_alias);
+                            break;
+                        }
+                        default:
+                            throw "QUERY-INTERNAL-ERROR", sprintf("unexpected pushed aggregate %y", o.aggregate);
+                    }
+                } else {
+                    string col = cast<hash<DataProviderFieldReference>>(o.expression).field;
+                    push sql_cols, cop_as(col, sql_alias);
+                }
+            }
+            sql_opts.columns = sql_cols;
+            if (query.group_by) {
+                sql_opts.groupby = map $1.field, query.group_by;
+            }
+        } else if (spec.push_output && query.output) {
+            list<auto> sql_cols = ();
+            foreach hash<DataProviderQueryOutput> o in (query.output) {
+                string col = cast<hash<DataProviderFieldReference>>(o.expression).field;
+                string sql_alias = makeSafeSqlAlias(o.name, \gen_idx);
+                if (sql_alias != o.name) {
+                    alias_map{sql_alias} = o.name;
+                }
+                out_to_sql{o.name} = sql_alias;
+                if (sql_alias == col) {
+                    push sql_cols, col;
+                } else {
+                    push sql_cols, cop_as(col, sql_alias);
+                }
+            }
+            sql_opts.columns = sql_cols;
+        }
+
+        if (spec.push_order && query.order_by) {
+            list<auto> ob = ();
+            foreach hash<DataProviderQueryOrder> ord in (query.order_by) {
+                string col = out_to_sql{ord.name} ?? ord.name;
+                push ob, {
+                    "column": col,
+                    "desc": ord.desc,
+                    "nulls": "last",
+                };
+            }
+            sql_opts.orderby = ob;
+        }
+
+        if (spec.push_offset && exists query.offset) {
+            sql_opts.offset = query.offset;
+        }
+        if (spec.push_limit && exists query.limit) {
+            sql_opts.limit = query.limit;
+        }
+
+        AbstractDataProviderRecordIterator src = DbTableReadHelper::getReadIterator(table, spec.source_where, sql_opts);
+        if (alias_map) {
+            src = new DbQueryAliasRecordIterator(src, alias_map);
+        }
+        return new DataProviderQueryRecordIterator(src, spec);
+    }
+
+    #! Returns @ref True if all field references in \a exp are valid single-segment columns of \a cols
+    private static bool allQueryColsExist(hash<DataProviderExpression> exp, Columns cols) {
+        foreach auto arg in (exp.args) {
+            if (arg instanceof hash<DataProviderFieldReference>) {
+                *hash<DataProviderFieldReference> cref = DbTableDataProvider::getColumnReference(
+                    cast<hash<DataProviderFieldReference>>(arg));
+                if (!cref || !cols.hasKey(cref.field)) {
+                    return False;
+                }
+            } else if (arg instanceof hash<DataProviderExpression>) {
+                if (!allQueryColsExist(cast<hash<DataProviderExpression>>(arg), cols)) {
+                    return False;
+                }
+            }
+        }
+        return True;
+    }
+
+    #! Returns @ref True if a column's native type is a text/character type
+    private static bool isTextColumn(AbstractColumn col) {
+        string nt = col.native_type.lwr();
+        return nt =~ /char|text|clob|string|citext/;
+    }
+
+    #! Returns @ref True if \a query compares, groups, or orders by any text column
+    private static bool queryUsesTextColumn(hash<DataProviderQuery> query, Columns cols) {
+        if (query.where_cond && exprUsesTextColumn(query.where_cond, cols)) {
+            return True;
+        }
+        if (query.group_by) {
+            foreach hash<DataProviderFieldReference> gf in (query.group_by) {
+                *hash<DataProviderFieldReference> cref = DbTableDataProvider::getColumnReference(gf);
+                if (!cref || !cols.hasKey(cref.field) || isTextColumn(cols{cref.field})) {
+                    return True;
+                }
+            }
+        }
+        if (query.order_by) {
+            hash<string, hash<DataProviderQueryOutput>> out_map;
+            if (query.output) {
+                foreach hash<DataProviderQueryOutput> o in (query.output) {
+                    out_map{o.name} = o;
+                }
+            }
+            foreach hash<DataProviderQueryOrder> ord in (query.order_by) {
+                if (out_map.hasKey(ord.name)) {
+                    hash<DataProviderQueryOutput> o = out_map{ord.name};
+                    if (exists o.aggregate) {
+                        if (o.aggregate == DataProviderAggregate::Min || o.aggregate == DataProviderAggregate::Max) {
+                            if (o.expression instanceof hash<DataProviderFieldReference>) {
+                                *hash<DataProviderFieldReference> cref = DbTableDataProvider::getColumnReference(
+                                    cast<hash<DataProviderFieldReference>>(o.expression));
+                                if (!cref || !cols.hasKey(cref.field) || isTextColumn(cols{cref.field})) {
+                                    return True;
+                                }
+                            }
+                        }
+                    } else if (o.expression instanceof hash<DataProviderFieldReference>) {
+                        *hash<DataProviderFieldReference> cref = DbTableDataProvider::getColumnReference(
+                            cast<hash<DataProviderFieldReference>>(o.expression));
+                        if (!cref || !cols.hasKey(cref.field) || isTextColumn(cols{cref.field})) {
+                            return True;
+                        }
+                    }
+                } else if (!cols.hasKey(ord.name) || isTextColumn(cols{ord.name})) {
+                    return True;
+                }
+            }
+        }
+        return False;
+    }
+
+    private static bool exprUsesTextColumn(hash<DataProviderExpression> exp, Columns cols) {
+        foreach auto arg in (exp.args) {
+            if (arg.typeCode() == NT_STRING) {
+                return True;
+            }
+            if (arg instanceof hash<DataProviderFieldReference>) {
+                *hash<DataProviderFieldReference> cref = DbTableDataProvider::getColumnReference(
+                    cast<hash<DataProviderFieldReference>>(arg));
+                if (!cref || !cols.hasKey(cref.field) || isTextColumn(cols{cref.field})) {
+                    return True;
+                }
+            } else if (arg instanceof hash<DataProviderExpression>) {
+                if (exprUsesTextColumn(cast<hash<DataProviderExpression>>(arg), cols)) {
+                    return True;
+                }
+            }
+        }
+        return False;
+    }
+
+    #! Returns a safe lowercase SQL alias, generating one when \a name is not a plain lowercase identifier
+    private static string makeSafeSqlAlias(string name, reference<int> gen_idx) {
+        if (name =~ /^[a-z_][a-z0-9_]*$/) {
+            return name;
+        }
+        return sprintf("__dpq_%d", gen_idx++);
+    }
+
     #! Returns the field reference to the column of a field reference of an expression, or @ref nothing
     /** The field of a field reference is a field path
         (@ref DataProvider::AbstractDataProvider::getFieldPath() "AbstractDataProvider::getFieldPath()"): a path of one key is the column of that name, and SqlUtil quotes it if
@@ -1290,6 +1597,41 @@ column = DbTableDataProvider::getColumnReference(<DataProviderFieldReference>{"f
     */
     private bool currentThreadInTransactionImpl() {
         return table.getDatasource().currentThreadInTransaction();
+    }
+}
+
+#! Internal record iterator mapping safe generated SQL column aliases back to query output names (qore#10458)
+class DbQueryAliasRecordIterator inherits AbstractDataProviderRecordIterator {
+    private {
+        AbstractDataProviderRecordIterator src;
+        hash<string, string> alias_map;
+    }
+
+    constructor(AbstractDataProviderRecordIterator src, hash<string, string> alias_map) {
+        self.src = src;
+        self.alias_map = alias_map;
+    }
+
+    bool valid() {
+        return src.valid();
+    }
+
+    hash<auto> getValue() {
+        hash<auto> row = src.getValue();
+        hash<auto> rv = {};
+        foreach hash<auto> i in (row.pairIterator()) {
+            string out_name = alias_map{i.key} ?? i.key;
+            rv{out_name} = i.value;
+        }
+        return rv;
+    }
+
+    *hash<string, AbstractDataField> getRecordType() {
+        return NOTHING;
+    }
+
+    private bool nextImpl() {
+        return src.next();
     }
 }
 }

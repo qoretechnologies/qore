@@ -1,0 +1,299 @@
+#!/usr/bin/env qore
+# -*- mode: qore; indent-tabs-mode: nil -*-
+
+/*  DbTableDataProviderQuery.qtest Copyright 2026 Qore Technologies, s.r.o.
+
+    Permission is hereby granted, free of charge, to any person obtaining a
+    copy of this software and associated documentation files (the "Software"),
+    to deal in the Software without restriction, including without limitation
+    the rights to use, copy, modify, merge, publish, distribute, sublicense,
+    and/or sell copies of the Software, and to permit persons to whom the
+    Software is furnished to do so, subject to the following conditions:
+
+    The above copyright notice and this permission notice shall be included in
+    all copies or substantial portions of the Software.
+
+    THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR
+    IMPLIED, INCLUDING BUT NOT LIMITED TO THE WARRANTIES OF MERCHANTABILITY,
+    FITNESS FOR A PARTICULAR PURPOSE AND NONINFRINGEMENT. IN NO EVENT SHALL THE
+    AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER
+    LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING
+    FROM, OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER
+    DEALINGS IN THE SOFTWARE.
+*/
+
+%modern
+
+%prepend-module-path "${SCRIPT_DIR}/../../../../qlib"
+
+%requires QUnit
+%requires DataProvider
+%requires SqlUtil
+%requires DbDataProvider
+
+%try-module sqlite3
+%define NoSqlite3
+%endtry
+
+%exec-class DbTableDataProviderQueryTest
+
+class ReferenceMemoryProvider inherits AbstractDataProvider {
+    private {
+        list<hash<auto>> data;
+    }
+
+    constructor(list<hash<auto>> data) {
+        self.data = data;
+    }
+
+    string getName() {
+        return "ref-mem";
+    }
+
+    private hash<DataProviderInfo> getStaticInfoImpl() {
+        return <DataProviderInfo>{
+            "type": "ReferenceMemoryProvider",
+            "supports_read": True,
+            "has_record": True,
+        };
+    }
+
+    private *hash<string, AbstractDataField> getRecordTypeImpl(*hash<auto> search_options) {
+        return NOTHING;
+    }
+
+    private hash<DataProviderQueryCapabilities> getQueryCapabilitiesImpl(*hash<DataProviderQuery> query,
+            *hash<DataProviderQueryOptions> query_opts) {
+        return <DataProviderQueryCapabilities>{"complete_results": True};
+    }
+
+    private AbstractDataProviderRecordIterator searchRecordsImpl(*hash<auto> where_cond,
+            *hash<auto> search_options) {
+        return new DefaultRecordIterator(data.iterator(), where_cond, search_options);
+    }
+}
+
+public class DbTableDataProviderQueryTest inherits QUnit::Test {
+    private {
+        *Datasource ds;
+        *AbstractTable at;
+        *DbTableDataProvider prov;
+        list<hash<auto>> seed_rows;
+    }
+
+    constructor() : Test("DbTableDataProviderQueryTest", "1.0") {
+        addTestCase("native SQL pushdown without allow_local (where, output, order NULLS LAST, limit, offset)",
+            \testNativeSqlPushdown());
+        addTestCase("native SQL grouping and aggregates (Count, CountValues, Min, Max) with safe aliases",
+            \testNativeGroupingAndSafeAliases());
+        addTestCase("bind-value safety against SQL injection payloads", \testBindValueSafety());
+        addTestCase("hybrid pushdown + local exact decimal Sum/Avg/having/text vs reference",
+            \testHybridAndDifferentialReference());
+        addTestCase("negative cases: allow_local=False refusals and conflicting options",
+            \testNegativeRefusals());
+        set_return_value(main());
+    }
+
+    globalSetUp() {
+%ifdef NoSqlite3
+        return;
+%else
+        ds = new Datasource("sqlite3:@:memory:");
+        ds.exec("create table items (id integer primary key, grp integer, label text, qty integer)");
+        seed_rows = (
+            {"id": 1, "grp": 10, "label": "Alpha", "qty": 15},
+            {"id": 2, "grp": 10, "label": "alpha", "qty": 25},
+            {"id": 3, "grp": 20, "label": "Beta", "qty": NULL},
+            {"id": 4, "grp": NULL, "label": "Gamma", "qty": 5},
+            {"id": 5, "grp": NULL, "label": "' OR 1=1 --", "qty": 30},
+            {"id": 6, "grp": 30, "label": "Delta", "qty": 10},
+        );
+        foreach hash<auto> r in (seed_rows) {
+            ds.exec("insert into items (id, grp, label, qty) values (%v, %v, %v, %v)",
+                r.id, r.grp, r.label, r.qty);
+        }
+        ds.commit();
+        Table t(ds, "items");
+        at = t.getTable();
+        prov = new DbTableDataProvider(at);
+%endif
+    }
+
+    globalTearDown() {
+        delete prov;
+        delete at;
+        if (ds) {
+            ds.close();
+            delete ds;
+        }
+    }
+
+    private list<hash<auto>> collect(AbstractDataProviderRecordIterator it) {
+        list<hash<auto>> rv = ();
+        while (it.next()) {
+            push rv, it.getValue();
+        }
+        return rv;
+    }
+
+    testNativeSqlPushdown() {
+%ifdef NoSqlite3
+        testSkip("sqlite3 module not available");
+%endif
+        # Pure numeric filter + projection + NULLS LAST order (asc & desc) + limit/offset with allow_local=False!
+        hash<DataProviderQuery> q_asc = <DataProviderQuery>{
+            "where_cond": <DataProviderExpression>{"exp": DP_SEARCH_OP_GE, "args": (<DataProviderFieldReference>{"field": "id"}, 1)},
+            "output": (
+                <DataProviderQueryOutput>{"name": "id", "expression": <DataProviderFieldReference>{"field": "id"}},
+                <DataProviderQueryOutput>{"name": "qty", "expression": <DataProviderFieldReference>{"field": "qty"}},
+            ),
+            "order_by": (
+                <DataProviderQueryOrder>{"name": "qty", "desc": False},
+                <DataProviderQueryOrder>{"name": "id", "desc": False},
+            ),
+            "limit": 4,
+            "offset": 1,
+        };
+        # allow_local is False (default); must be 100% native source execution!
+        hash<DataProviderQueryPlan> plan = prov.planQuery(q_asc);
+        assertTrue(plan.executable);
+        assertEq(0, (select plan.steps, $1.location == "local").size());
+
+        list<hash<auto>> res_asc = collect(prov.searchQuery(q_asc));
+        # Sorted by qty asc NULLS LAST: 4(5), 6(10), 1(15), 2(25), 5(30), 3(NULL) -> offset 1, limit 4 -> 6, 1, 2, 5
+        assertEq((6, 1, 2, 5), (map $1.id, res_asc));
+
+        # Descending NULLS LAST: 5(30), 2(25), 1(15), 6(10), 4(5), 3(NULL)
+        hash<DataProviderQuery> q_desc = <DataProviderQuery>{
+            "output": (
+                <DataProviderQueryOutput>{"name": "id", "expression": <DataProviderFieldReference>{"field": "id"}},
+                <DataProviderQueryOutput>{"name": "qty", "expression": <DataProviderFieldReference>{"field": "qty"}},
+            ),
+            "order_by": (
+                <DataProviderQueryOrder>{"name": "qty", "desc": True},
+                <DataProviderQueryOrder>{"name": "id", "desc": False},
+            ),
+        };
+        list<hash<auto>> res_desc = collect(prov.searchQuery(q_desc));
+        assertEq((5, 2, 1, 6, 4, 3), (map $1.id, res_desc));
+
+        # == NULL pushes natively
+        list<hash<auto>> res_null = collect(prov.searchQuery(<DataProviderQuery>{
+            "where_cond": <DataProviderExpression>{"exp": DP_SEARCH_OP_EQ, "args": (<DataProviderFieldReference>{"field": "qty"}, NULL)},
+            "output": (<DataProviderQueryOutput>{"name": "id", "expression": <DataProviderFieldReference>{"field": "id"}},),
+        }));
+        assertEq((3,), (map $1.id, res_null));
+
+        # limit 0 returns empty without reading
+        assertEq((), collect(prov.searchQuery(<DataProviderQuery>{"limit": 0})));
+    }
+
+    testNativeGroupingAndSafeAliases() {
+%ifdef NoSqlite3
+        testSkip("sqlite3 module not available");
+%endif
+        # Native SQL group_by with mixed-case / punctuation output names (mapped via safe generated aliases!)
+        hash<DataProviderQuery> q = <DataProviderQuery>{
+            "group_by": (<DataProviderFieldReference>{"field": "grp"},),
+            "output": (
+                <DataProviderQueryOutput>{"name": "Group.Key", "expression": <DataProviderFieldReference>{"field": "grp"}},
+                <DataProviderQueryOutput>{"name": "Row Count", "aggregate": DataProviderAggregate::Count},
+                <DataProviderQueryOutput>{"name": "NonNull;Drop", "expression": <DataProviderFieldReference>{"field": "qty"}, "aggregate": DataProviderAggregate::CountValues},
+                <DataProviderQueryOutput>{"name": "MaxQty", "expression": <DataProviderFieldReference>{"field": "qty"}, "aggregate": DataProviderAggregate::Max},
+            ),
+            "order_by": (<DataProviderQueryOrder>{"name": "Group.Key", "desc": False},),
+        };
+        # Numeric grouping with source_text=True (or allow_local=True) -> test source_text=True native execution!
+        hash<DataProviderQueryPlan> plan = prov.planQuery(q, <DataProviderQueryOptions>{"source_text": True});
+        assertTrue(plan.executable);
+        assertEq(0, (select plan.steps, $1.location == "local").size());
+
+        list<hash<auto>> res = collect(prov.searchQuery(q, <DataProviderQueryOptions>{"source_text": True}));
+        assertEq(4, res.size());
+        # Groups ordered asc NULLS LAST: 10, 20, 30, NULL
+        assertEq({"Group.Key": 10, "Row Count": 2, "NonNull;Drop": 2, "MaxQty": 25}, res[0]);
+        assertEq({"Group.Key": 20, "Row Count": 1, "NonNull;Drop": 0, "MaxQty": NULL}, res[1]);
+        assertEq({"Group.Key": 30, "Row Count": 1, "NonNull;Drop": 1, "MaxQty": 10}, res[2]);
+        assertEq({"Group.Key": NULL, "Row Count": 2, "NonNull;Drop": 2, "MaxQty": 30}, res[3]);
+    }
+
+    testBindValueSafety() {
+%ifdef NoSqlite3
+        testSkip("sqlite3 module not available");
+%endif
+        # SQL injection string in where_cond must match ONLY row 5 via bind parameter, never execute as SQL
+        hash<DataProviderQuery> q = <DataProviderQuery>{
+            "where_cond": <DataProviderExpression>{
+                "exp": DP_SEARCH_OP_EQ,
+                "args": (<DataProviderFieldReference>{"field": "label"}, "' OR 1=1 --"),
+            },
+            "output": (<DataProviderQueryOutput>{"name": "id", "expression": <DataProviderFieldReference>{"field": "id"}},),
+        };
+        list<hash<auto>> res = collect(prov.searchQuery(q, <DataProviderQueryOptions>{"source_text": True}));
+        assertEq(({"id": 5},), res);
+    }
+
+    testHybridAndDifferentialReference() {
+%ifdef NoSqlite3
+        testSkip("sqlite3 module not available");
+%endif
+        ReferenceMemoryProvider ref_prov(seed_rows);
+        hash<DataProviderQueryOptions> opts = <DataProviderQueryOptions>{"allow_local": True, "max_scan_records": 100};
+
+        # Hybrid: numeric filter pushed to SQLite, exact decimal Sum + Avg + having + order run locally
+        hash<DataProviderQuery> q = <DataProviderQuery>{
+            "where_cond": <DataProviderExpression>{"exp": DP_SEARCH_OP_GE, "args": (<DataProviderFieldReference>{"field": "id"}, 1)},
+            "group_by": (<DataProviderFieldReference>{"field": "grp"},),
+            "output": (
+                <DataProviderQueryOutput>{"name": "grp", "expression": <DataProviderFieldReference>{"field": "grp"}},
+                <DataProviderQueryOutput>{"name": "cnt", "aggregate": DataProviderAggregate::Count},
+                <DataProviderQueryOutput>{"name": "tot", "expression": <DataProviderFieldReference>{"field": "qty"}, "aggregate": DataProviderAggregate::Sum},
+                <DataProviderQueryOutput>{"name": "avg_q", "expression": <DataProviderFieldReference>{"field": "qty"}, "aggregate": DataProviderAggregate::Avg},
+            ),
+            "having": <DataProviderExpression>{"exp": DP_SEARCH_OP_GT, "args": (<DataProviderFieldReference>{"field": "cnt"}, 1)},
+            "order_by": (<DataProviderQueryOrder>{"name": "tot", "desc": True},),
+        };
+        hash<DataProviderQueryPlan> plan = prov.planQuery(q, opts);
+        assertTrue(plan.executable);
+        assertEq(1, (select plan.steps, $1.location == "source" && $1.kind == "condition").size());
+        assertEq(1, (select plan.steps, $1.location == "local" && $1.kind == "group").size());
+
+        list<hash<auto>> db_res = collect(prov.searchQuery(q, opts));
+        list<hash<auto>> ref_res = collect(ref_prov.searchQuery(q, opts));
+        assertEq(ref_res, db_res);
+        assertEq(2, db_res.size());
+        assertEq(10, db_res[0].grp);
+        assertEq(40n, db_res[0].tot);
+        assertEq(NULL, db_res[1].grp);
+        assertEq(35n, db_res[1].tot);
+
+        # Exact code-point text filter ("Alpha" != "alpha") matches reference
+        hash<DataProviderQuery> q_txt = <DataProviderQuery>{
+            "where_cond": <DataProviderExpression>{"exp": DP_SEARCH_OP_EQ, "args": (<DataProviderFieldReference>{"field": "label"}, "Alpha")},
+            "output": (<DataProviderQueryOutput>{"name": "id", "expression": <DataProviderFieldReference>{"field": "id"}},),
+        };
+        assertEq(collect(ref_prov.searchQuery(q_txt, opts)), collect(prov.searchQuery(q_txt, opts)));
+    }
+
+    testNegativeRefusals() {
+%ifdef NoSqlite3
+        testSkip("sqlite3 module not available");
+%endif
+        # 1. Exact decimal Sum without allow_local is refused (SQLite SUM is not exact decimal)
+        hash<DataProviderQueryPlan> p_sum = prov.planQuery(<DataProviderQuery>{
+            "output": (<DataProviderQueryOutput>{"name": "tot", "expression": <DataProviderFieldReference>{"field": "qty"}, "aggregate": DataProviderAggregate::Sum},),
+        });
+        assertFalse(p_sum.executable);
+        assertTrue((select p_sum.problems, $1.code == "LOCAL-WORK-NOT-ALLOWED").size() > 0);
+        assertThrows("QUERY-NOT-EXECUTABLE", sub () {
+            prov.searchQuery(<DataProviderQuery>{
+                "output": (<DataProviderQueryOutput>{"name": "tot", "expression": <DataProviderFieldReference>{"field": "qty"}, "aggregate": DataProviderAggregate::Sum},),
+            });
+        });
+
+        # 2. Conflicting search_options refused
+        hash<DataProviderQueryPlan> p_conf = prov.planQuery(<DataProviderQuery>{}, NOTHING, {"limit": 5});
+        assertFalse(p_conf.executable);
+        assertTrue((select p_conf.problems, $1.code == "CONFLICTING-SEARCH-OPTION").size() > 0);
+    }
+}
