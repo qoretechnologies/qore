@@ -43,6 +43,7 @@
 #include "qore/intern/FunctionCallNode.h"
 #include "qore/intern/QoreAllocFailure.h"
 #include "qore/intern/RuntimeConfig.h"
+#include "qore/intern/QC_FtpDataPollOperation.h"
 #include "qore/intern/QC_CallContext.h"
 #include "qore/intern/QoreHashNodeIntern.h"
 #include "qore/intern/QoreTypeDeclPin.h"
@@ -37071,6 +37072,18 @@ static QoreValue f_dbg_test_binary_size_overflow(const QoreListNode* params, Run
     return rv.release();
 }
 
+//! Debug-only: lets the next submissions of an FTP data operation to the I/O controller fail
+/** @param count the number of submissions; 0 ends it
+
+    @return the number that was left of an earlier call
+*/
+static QoreValue f_dbg_fail_ftp_data_submit(const QoreListNode* params, RuntimeConfig& rc, ExceptionSink* xsink) {
+    int64 count = get_param_value(params, 0).getAsBigInt();
+    int left = dbg_ftp_data_submit_failures.exchange(static_cast<int>(QORE_MIN(QORE_MAX(count, 0ll), 1000ll)),
+        std::memory_order_relaxed);
+    return QORE_MAX(left, 0);
+}
+
 //! Debug-only: returns the sizes of the time zone region name caches (qore#7592)
 /** Keys: \c region_names (region names with zones), \c spelling_zones (zones of region spellings that are not the
     name of the entry in the zoneinfo directory that they reach), \c spelling_names (spellings beyond the limit whose
@@ -70511,6 +70524,8 @@ void init_debug_functions(QoreNamespace& qns) {
         QDOM_DEBUG_HOOK, nothingTypeInfo, 1, bigIntTypeInfo, QORE_PARAM_NO_ARG, "size");
     qns.addBuiltinVariant("dbg_test_binary_size_overflow", f_dbg_test_binary_size_overflow, QCF_NO_FLAGS,
         QDOM_DEBUG_HOOK, hashTypeInfo);
+    qns.addBuiltinVariant("dbg_fail_ftp_data_submit", f_dbg_fail_ftp_data_submit, QCF_NO_FLAGS,
+        QDOM_DEBUG_HOOK, bigIntTypeInfo, 1, bigIntTypeInfo, QORE_PARAM_NO_ARG, "count");
     qns.addBuiltinVariant("dbg_tz_region_cache", f_dbg_tz_region_cache, QCF_NO_FLAGS, QDOM_DEBUG_HOOK,
         hashTypeInfo);
     qns.addBuiltinVariant("dbg_tz_set_zoneinfo_root", f_dbg_tz_set_zoneinfo_root, QCF_NO_FLAGS, QDOM_DEBUG_HOOK,

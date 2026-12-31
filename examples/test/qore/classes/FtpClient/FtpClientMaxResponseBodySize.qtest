@@ -32,6 +32,10 @@ class FtpClientMaxResponseBodySizeTest inherits QUnit::Test {
         #! the data that a server sends before the operation receives them
         const StepData = 700000;
 
+        #! the data that the server sends in the memory test, and the largest buffer of a binary value then
+        const MemoryData = 4000000;
+        const MemoryLimit = 1000000;
+
         #! the most data that a server sends without a pause
         const TurnSize = 256 * 1024 * 1024;
 
@@ -66,6 +70,8 @@ class FtpClientMaxResponseBodySizeTest inherits QUnit::Test {
         addTestCase("streams and local files are not limited", \streamTest());
         addTestCase("FtpDataPollOperation", \dataOperationTest());
         addTestCase("FtpDataPollOperation: one step does not receive all data", \stepTest());
+        addTestCase("a data operation whose memory cannot be allocated", \memoryTest());
+        addTestCase("active mode: data to send whose memory cannot be allocated", \activeMemoryTest());
         addTestCase("FtpDataPollOperation: other connections of the I/O thread have their turn", \turnTest());
         set_return_value(main());
     }
@@ -260,6 +266,123 @@ class FtpClientMaxResponseBodySizeTest inherits QUnit::Test {
                 assertEq(StepData, op.getOutput().size(), "all data are received");
             }
         }
+    }
+
+    memoryTest() {
+        if (!Option::HAVE_LIBRARY_DEBUGGING) {
+            testSkip("dbg_fail_binary_reserve_over() is only in debug builds of the library");
+        }
+        Socket listener();
+        listener.bindINET("127.0.0.1", "0", True);
+        listener.listen();
+        int data_port = listener.getSocketInfo().port;
+
+        # sending: the data are copied for the socket when the connection is there, which can be in the first step
+        {
+            FtpDataPollOperation op("127.0.0.1", data_port, binary(strmul("x", 24)));
+            {
+                call_function("dbg_fail_binary_reserve_over", 16);
+                on_exit call_function("dbg_fail_binary_reserve_over", 0);
+                assertThrows("MEMORY-ALLOCATION-ERROR", \drive(), op);
+            }
+            Socket s = listener.accept(20s);
+            assertEq("data-closed", op.getState(), "sending");
+            # the operation is still there, but its connection is not
+            assertThrows("SOCKET-CLOSED", \s.recv(), (1, 20s));
+        }
+
+        # receiving: each part has room for itself, but not all of them together
+        {
+            FtpDataPollOperation op(host: "127.0.0.1", port: data_port);
+            assertEq(True, exists op.continuePoll(), "receiving: the connection is started");
+            Socket s = listener.accept(20s);
+            Queue result();
+            background sub () {
+                string err = "none";
+                try {
+                    s.send(strmul("x", MemoryData), 20s);
+                    # the server keeps the connection open: it ends only if the client closes it
+                    s.recv(1, 20s);
+                } catch (hash<ExceptionInfo> ex) {
+                    err = ex.err;
+                }
+                result.push(err);
+            }();
+            {
+                call_function("dbg_fail_binary_reserve_over", MemoryLimit);
+                on_exit call_function("dbg_fail_binary_reserve_over", 0);
+                assertThrows("MEMORY-ALLOCATION-ERROR", \drive(), op);
+            }
+            assertEq("data-closed", op.getState(), "receiving");
+            string err = result.get(30s);
+            assertTrue(err != "none" && err != "SOCKET-TIMEOUT", "the server sees the end of the connection: " + err);
+        }
+    }
+
+    activeMemoryTest() {
+        if (!Option::HAVE_LIBRARY_DEBUGGING) {
+            testSkip("dbg_fail_binary_reserve_over() is only in debug builds of the library");
+        }
+        # a server that connects to the client and then only waits for the data
+        Socket listener();
+        listener.bindINET("127.0.0.1", "0", True);
+        listener.listen();
+        Queue result();
+        Counter done(1);
+        background sub () {
+            on_exit done.dec();
+            string err = "none";
+            try {
+                Socket control = listener.accept(20s);
+                control.send("220 ready\r\n", 20s);
+                *string data_target;
+                while (True) {
+                    string cmd = "";
+                    while (cmd !~ /\n$/) {
+                        cmd += control.recv(1, 20s);
+                    }
+                    trim cmd;
+                    if (cmd =~ /^USER /) {
+                        control.send("331 password\r\n", 20s);
+                    } else if (cmd =~ /^PASS /) {
+                        control.send("230 logged in\r\n", 20s);
+                    } else if (cmd =~ /^PORT /) {
+                        list<string> l = split(",", cmd[5..]);
+                        data_target = sprintf("127.0.0.1:%d", l[4].toInt() * 256 + l[5].toInt());
+                        control.send("200 OK\r\n", 20s);
+                    } else if (cmd =~ /^STOR /) {
+                        Socket s();
+                        s.connect(data_target, 20s);
+                        control.send("150 send the data\r\n", 20s);
+                        try {
+                            err = "data: " + s.recv(1, 20s);
+                        } catch (hash<ExceptionInfo> ex) {
+                            err = ex.err;
+                        }
+                        break;
+                    } else {
+                        control.send("200 OK\r\n", 20s);
+                    }
+                }
+            } catch (hash<ExceptionInfo> ex) {
+                err = sprintf("%s: %s", ex.err, ex.desc);
+            }
+            result.push(err);
+        }();
+
+        FtpClient ftp(sprintf("ftp://user:pass@127.0.0.1:%d", listener.getSocketInfo().port));
+        ftp.setModePORT();
+        ftp.connect();
+        # much more than any command or reply, so that only the copy of the data to send can fail
+        binary data = binary(strmul("x", 1048576));
+        {
+            call_function("dbg_fail_binary_reserve_over", 524288);
+            on_exit call_function("dbg_fail_binary_reserve_over", 0);
+            assertThrows("MEMORY-ALLOCATION-ERROR", \ftp.putData(), (data, "file"));
+        }
+        # the client still exists, but its data connection does not
+        assertEq("SOCKET-CLOSED", result.get(30s), "the server sees the end of the data connection");
+        assertEq(0, done.waitForZero(30s));
     }
 
     turnTest() {
