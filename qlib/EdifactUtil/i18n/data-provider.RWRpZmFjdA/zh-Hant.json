@@ -538,6 +538,686 @@
         "app.RWRpZmFjdA.action.c2NoZW1hLXN1bW1hcnk.option.c3RyaWN0.desc": {
           "source": "If `True`, validate EDMD files more strictly (segment table header, indentation, and structural integrity).",
           "message": "若為 `True`，則更嚴格地驗證 EDMD 檔案（段表標頭、縮排與結構完整性）。"
+        },
+        "app.RWRpZmFjdA.action.cmVhZC1vcmRlcnM.display_name": {
+          "source": "Read EDIFACT orders file",
+          "message": "讀取 EDIFACT 訂單檔案"
+        },
+        "app.RWRpZmFjdA.action.cmVhZC1vcmRlcnM.short_desc": {
+          "source": "Read GS1 EANCOM 2002 S3 (D.01B) ORDERS purchase orders from a file location",
+          "message": "從檔案位置讀取 GS1 EANCOM 2002 S3 (D.01B) ORDERS 採購訂單"
+        },
+        "app.RWRpZmFjdA.action.cmVhZC1vcmRlcnM.desc": {
+          "source": "Read and validate GS1 EANCOM 2002 S3 (`ORDERS:D:01B:UN:EAN010`) purchase order interchanges from a file path or FileLocationHandler URI, returning transport-neutral `EdiOrder` records. Validates the complete interchange envelope and all orders before yielding the first record.",
+          "message": "從檔案路徑或 FileLocationHandler URI 讀取並驗證 GS1 EANCOM 2002 S3（`ORDERS:D:01B:UN:EAN010`）採購訂單交換檔，回傳與傳輸無關的 `EdiOrder` 記錄。在輸出第一筆記錄前會先驗證整個交換封套與所有訂單。"
+        },
+        "app.RWRpZmFjdA.action.cmVhZC1vcmRlcnM.option.cGF0aA.display_name": {
+          "source": "File location",
+          "message": "檔案位置"
+        },
+        "app.RWRpZmFjdA.action.cmVhZC1vcmRlcnM.option.cGF0aA.short_desc": {
+          "source": "Location of the EDIFACT ORDERS file to read",
+          "message": "要讀取的 EDIFACT ORDERS 檔案位置"
+        },
+        "app.RWRpZmFjdA.action.cmVhZC1vcmRlcnM.option.cGF0aA.desc": {
+          "source": "Absolute or relative path or FileLocationHandler URI (such as `file://`, `data://`, `http://`, `https://`, or `sftp://`) of the EDIFACT ORDERS interchange to read",
+          "message": "要讀取之 EDIFACT ORDERS 交換檔的絕對或相對路徑，或 FileLocationHandler URI（例如 `file://`、`data://`、`http://`、`https://` 或 `sftp://`）"
+        },
+        "app.RWRpZmFjdA.action.cmVhZC1vcmRlcnM.option.ZW5jb2Rpbmc.display_name": {
+          "source": "Character encoding",
+          "message": "字元編碼"
+        },
+        "app.RWRpZmFjdA.action.cmVhZC1vcmRlcnM.option.ZW5jb2Rpbmc.short_desc": {
+          "source": "Optional character encoding override",
+          "message": "選擇性的字元編碼覆寫"
+        },
+        "app.RWRpZmFjdA.action.cmVhZC1vcmRlcnM.option.ZW5jb2Rpbmc.desc": {
+          "source": "Optional character encoding override. When omitted, the reader maps the `UNB` syntax identifier (`UNOA`/`UNOB` to `ASCII`, `UNOC` to `ISO-8859-1`)",
+          "message": "選擇性的字元編碼覆寫。省略時，讀取器會依 `UNB` 語法識別碼對應編碼（`UNOA`/`UNOB` 對應 `ASCII`，`UNOC` 對應 `ISO-8859-1`）"
+        },
+        "app.RWRpZmFjdA.action.cmVhZC1vcmRlcnM.option.ZW5jb2Rpbmc.allowed-value.c3RyaW5nOklTTy04ODU5LTE.desc": {
+          "source": "ISO 8859-1 (Latin-1, default)",
+          "message": "ISO 8859-1（Latin-1，預設值）"
+        },
+        "app.RWRpZmFjdA.action.cmVhZC1vcmRlcnM.option.ZW5jb2Rpbmc.allowed-value.c3RyaW5nOlVURi04.desc": {
+          "source": "UTF-8 (recommended for Unicode)",
+          "message": "UTF-8（推薦用於 Unicode）"
+        },
+        "app.RWRpZmFjdA.action.cmVhZC1vcmRlcnM.option.ZW5jb2Rpbmc.allowed-value.c3RyaW5nOkFTQ0lJ.desc": {
+          "source": "US-ASCII (basic)",
+          "message": "US-ASCII（基本）"
+        },
+        "app.RWRpZmFjdA.action.cmVhZC1vcmRlcnM.option.ZW5jb2Rpbmc.allowed-value.c3RyaW5nOklTTy04ODU5LTI.desc": {
+          "source": "ISO 8859-2 (Central European)",
+          "message": "ISO 8859-2（中歐語系）"
+        },
+        "app.RWRpZmFjdA.action.cmVhZC1vcmRlcnM.option.ZW5jb2Rpbmc.allowed-value.c3RyaW5nOklTTy04ODU5LTU.desc": {
+          "source": "ISO 8859-5 (Cyrillic)",
+          "message": "ISO 8859-5（斯拉夫語系）"
+        },
+        "app.RWRpZmFjdA.action.cmVhZC1vcmRlcnM.option.ZW5jb2Rpbmc.allowed-value.c3RyaW5nOklTTy04ODU5LTk.desc": {
+          "source": "ISO 8859-9 (Turkish)",
+          "message": "ISO 8859-9（土耳其語）"
+        },
+        "app.RWRpZmFjdA.action.cmVhZC1vcmRlcnM.option.ZW5jb2RpbmdfZXJyb3Jz.display_name": {
+          "source": "Encoding errors",
+          "message": "編碼錯誤"
+        },
+        "app.RWRpZmFjdA.action.cmVhZC1vcmRlcnM.option.ZW5jb2RpbmdfZXJyb3Jz.short_desc": {
+          "source": "What text that is not valid in its character encoding gives",
+          "message": "在其字元編碼中無效的文字的處理方式"
+        },
+        "app.RWRpZmFjdA.action.cmVhZC1vcmRlcnM.option.ZW5jb2RpbmdfZXJyb3Jz.desc": {
+          "source": "What input text that is not valid in its character encoding gives: `raise` (the default) raises an `INVALID-ENCODING` error, `latin1` reads the invalid text (a whole line, for data read by line) as `ISO-8859-1`, and `keep` keeps it in the input encoding without a check",
+          "message": "在其字元編碼中無效的輸入文字的處理方式：`raise`（預設值）會引發 `INVALID-ENCODING` 錯誤，`latin1` 會將無效的文字（對於逐行讀取的資料則為整行）讀取為 `ISO-8859-1`，`keep` 則不經檢查而保留為輸入編碼"
+        },
+        "app.RWRpZmFjdA.action.cmVhZC1vcmRlcnM.option.ZW5jb2RpbmdfZXJyb3Jz.allowed-value.c3RyaW5nOnJhaXNl.display_name": {
+          "source": "Raise an error",
+          "message": "引發錯誤"
+        },
+        "app.RWRpZmFjdA.action.cmVhZC1vcmRlcnM.option.ZW5jb2RpbmdfZXJyb3Jz.allowed-value.c3RyaW5nOnJhaXNl.desc": {
+          "source": "Raise an `INVALID-ENCODING` error for text that is not valid; the default",
+          "message": "對無效的文字引發 `INVALID-ENCODING` 錯誤；預設值"
+        },
+        "app.RWRpZmFjdA.action.cmVhZC1vcmRlcnM.option.ZW5jb2RpbmdfZXJyb3Jz.allowed-value.c3RyaW5nOmxhdGluMQ.display_name": {
+          "source": "Read as Latin-1",
+          "message": "讀取為 Latin-1"
+        },
+        "app.RWRpZmFjdA.action.cmVhZC1vcmRlcnM.option.ZW5jb2RpbmdfZXJyb3Jz.allowed-value.c3RyaW5nOmxhdGluMQ.desc": {
+          "source": "Read text that is not valid (a whole line, for data read by line) as `ISO-8859-1`, with its bytes",
+          "message": "將無效的文字（對於逐行讀取的資料則為整行）以其位元組讀取為 `ISO-8859-1`"
+        },
+        "app.RWRpZmFjdA.action.cmVhZC1vcmRlcnM.option.ZW5jb2RpbmdfZXJyb3Jz.allowed-value.c3RyaW5nOmtlZXA.display_name": {
+          "source": "Keep without a check",
+          "message": "不經檢查而保留"
+        },
+        "app.RWRpZmFjdA.action.cmVhZC1vcmRlcnM.option.ZW5jb2RpbmdfZXJyb3Jz.allowed-value.c3RyaW5nOmtlZXA.desc": {
+          "source": "Keep the text in the input encoding as read, without a check",
+          "message": "將文字依讀取時的樣子保留為輸入編碼，不經檢查"
+        },
+        "app.RWRpZmFjdA.action.cmVhZC1vcmRlcnM.option.YWNjZXB0X3Rlc3Q.display_name": {
+          "source": "Accept test interchanges",
+          "message": "接受測試交換檔"
+        },
+        "app.RWRpZmFjdA.action.cmVhZC1vcmRlcnM.option.YWNjZXB0X3Rlc3Q.short_desc": {
+          "source": "Allow interchanges marked with UNB test indicator 1",
+          "message": "允許標記為 UNB 測試指標 1 的交換檔"
+        },
+        "app.RWRpZmFjdA.action.cmVhZC1vcmRlcnM.option.YWNjZXB0X3Rlc3Q.desc": {
+          "source": "When `False` (default), interchanges carrying `UNB` DE 0035 = `1` are refused with `EDIFACT-ENVELOPE-ERROR`. Set to `True` to read test interchanges and set `interchange.test_indicator` to `True`",
+          "message": "設為 `False`（預設）時，帶有 `UNB` DE 0035 = `1` 的交換檔會以 `EDIFACT-ENVELOPE-ERROR` 拒絕。設為 `True` 可讀取測試交換檔並將 `interchange.test_indicator` 設為 `True`"
+        },
+        "app.RWRpZmFjdA.action.cmVhZC1vcmRlcnM.option.dGltZXpvbmU.display_name": {
+          "source": "Timezone",
+          "message": "時區"
+        },
+        "app.RWRpZmFjdA.action.cmVhZC1vcmRlcnM.option.dGltZXpvbmU.short_desc": {
+          "source": "Timezone for EDIFACT dates without a timezone",
+          "message": "不含時區之 EDIFACT 日期所用的時區"
+        },
+        "app.RWRpZmFjdA.action.cmVhZC1vcmRlcnM.option.dGltZXpvbmU.desc": {
+          "source": "IANA timezone name (default `UTC`) applied to `DTM` and `UNB` dates that carry no timezone. Date-only `DTM` format `102` (`CCYYMMDD`) is kept at midnight in this timezone so the calendar date does not shift",
+          "message": "套用於不含時區之 `DTM` 與 `UNB` 日期的 IANA 時區名稱（預設為 `UTC`）。純日期的 `DTM` 格式 `102`（`CCYYMMDD`）會保持在該時區的午夜，以避免日曆日期偏移"
+        },
+        "app.RWRpZmFjdA.action.cmVhZC1vcmRlcnM.option.cGFydG5lcl9wcm9maWxl.display_name": {
+          "source": "Partner profile",
+          "message": "夥伴設定檔"
+        },
+        "app.RWRpZmFjdA.action.cmVhZC1vcmRlcnM.option.cGFydG5lcl9wcm9maWxl.short_desc": {
+          "source": "Bounded qualifier overrides for a trading partner",
+          "message": "交易夥伴的有限修飾詞覆寫"
+        },
+        "app.RWRpZmFjdA.action.cmVhZC1vcmRlcnM.option.cGFydG5lcl9wcm9maWxl.desc": {
+          "source": "Optional bounded qualifier overrides (`party_qualifiers`, `party_id_qualifier`, `item_id_qualifiers`, `price_qualifier`, `date_qualifiers`, `quantity_qualifiers`, and `check_quantity_sum`)",
+          "message": "選擇性的有限修飾詞覆寫（`party_qualifiers`、`party_id_qualifier`、`item_id_qualifiers`、`price_qualifier`、`date_qualifiers`、`quantity_qualifiers` 與 `check_quantity_sum`）"
+        },
+        "app.RWRpZmFjdA.action.cmVhZC1vcmRlcnM.option.cGFydG5lcl9wcm9maWxl.field.Y2hlY2tfcXVhbnRpdHlfc3Vt.display_name": {
+          "source": "Check quantity sum",
+          "message": "檢查數量總和"
+        },
+        "app.RWRpZmFjdA.action.cmVhZC1vcmRlcnM.option.cGFydG5lcl9wcm9maWxl.field.Y2hlY2tfcXVhbnRpdHlfc3Vt.short_desc": {
+          "source": "Verify CNT+1 against summed line quantities",
+          "message": "比對 CNT+1 與明細數量總和"
+        },
+        "app.RWRpZmFjdA.action.cmVhZC1vcmRlcnM.option.cGFydG5lcl9wcm9maWxl.field.Y2hlY2tfcXVhbnRpdHlfc3Vt.desc": {
+          "source": "When `True` (default), verify `CNT+1` against the sum of ordered line quantities whenever `CNT+1` is present; set to `False` for partners whose orders mix units",
+          "message": "設為 `True`（預設）時，只要出現 `CNT+1` 即會與訂單明細數量總和比對；若夥伴訂單混用不同單位，請設為 `False`"
+        },
+        "app.RWRpZmFjdA.action.cmVhZC1vcmRlcnM.option.cGFydG5lcl9wcm9maWxl.field.ZGF0ZV9xdWFsaWZpZXJz.display_name": {
+          "source": "Date qualifiers",
+          "message": "日期修飾詞"
+        },
+        "app.RWRpZmFjdA.action.cmVhZC1vcmRlcnM.option.cGFydG5lcl9wcm9maWxl.field.ZGF0ZV9xdWFsaWZpZXJz.short_desc": {
+          "source": "Custom DTM date qualifiers",
+          "message": "自訂 DTM 日期修飾詞"
+        },
+        "app.RWRpZmFjdA.action.cmVhZC1vcmRlcnM.option.cGFydG5lcl9wcm9maWxl.field.ZGF0ZV9xdWFsaWZpZXJz.desc": {
+          "source": "Optional map overriding default `DTM` qualifiers for `order` (`137`), `requested_delivery` (`2`), `earliest_delivery` (`64`), and `latest_delivery` (`63`)",
+          "message": "選擇性對應表，用於覆寫 `order`（`137`）、`requested_delivery`（`2`）、`earliest_delivery`（`64`）與 `latest_delivery`（`63`）的預設 `DTM` 修飾詞"
+        },
+        "app.RWRpZmFjdA.action.cmVhZC1vcmRlcnM.option.cGFydG5lcl9wcm9maWxl.field.aXRlbV9pZF9xdWFsaWZpZXJz.display_name": {
+          "source": "Item ID qualifiers",
+          "message": "品項 ID 修飾詞"
+        },
+        "app.RWRpZmFjdA.action.cmVhZC1vcmRlcnM.option.cGFydG5lcl9wcm9maWxl.field.aXRlbV9pZF9xdWFsaWZpZXJz.short_desc": {
+          "source": "Custom item identifier qualifiers",
+          "message": "自訂品項識別碼修飾詞"
+        },
+        "app.RWRpZmFjdA.action.cmVhZC1vcmRlcnM.option.cGFydG5lcl9wcm9maWxl.field.aXRlbV9pZF9xdWFsaWZpZXJz.desc": {
+          "source": "Optional map overriding default item identifier qualifiers for `gtin` (`SRV`), `supplier_sku` (`SA`), and `buyer_sku` (`BP`)",
+          "message": "選擇性對應表，用於覆寫 `gtin`（`SRV`）、`supplier_sku`（`SA`）與 `buyer_sku`（`BP`）的預設品項識別碼修飾詞"
+        },
+        "app.RWRpZmFjdA.action.cmVhZC1vcmRlcnM.option.cGFydG5lcl9wcm9maWxl.field.cGFydHlfaWRfcXVhbGlmaWVy.display_name": {
+          "source": "Party ID qualifier",
+          "message": "交易方 ID 修飾詞"
+        },
+        "app.RWRpZmFjdA.action.cmVhZC1vcmRlcnM.option.cGFydG5lcl9wcm9maWxl.field.cGFydHlfaWRfcXVhbGlmaWVy.short_desc": {
+          "source": "Default party identifier qualifier",
+          "message": "預設交易方識別碼修飾詞"
+        },
+        "app.RWRpZmFjdA.action.cmVhZC1vcmRlcnM.option.cGFydG5lcl9wcm9maWxl.field.cGFydHlfaWRfcXVhbGlmaWVy.desc": {
+          "source": "Optional override for the default party identifier qualifier (`9` for GS1 GLN)",
+          "message": "選擇性覆寫預設交易方識別碼修飾詞（GS1 GLN 為 `9`）"
+        },
+        "app.RWRpZmFjdA.action.cmVhZC1vcmRlcnM.option.cGFydG5lcl9wcm9maWxl.field.cGFydHlfcXVhbGlmaWVycw.display_name": {
+          "source": "Party qualifiers",
+          "message": "交易方修飾詞"
+        },
+        "app.RWRpZmFjdA.action.cmVhZC1vcmRlcnM.option.cGFydG5lcl9wcm9maWxl.field.cGFydHlfcXVhbGlmaWVycw.short_desc": {
+          "source": "Custom NAD party role qualifiers",
+          "message": "自訂 NAD 交易方角色修飾詞"
+        },
+        "app.RWRpZmFjdA.action.cmVhZC1vcmRlcnM.option.cGFydG5lcl9wcm9maWxl.field.cGFydHlfcXVhbGlmaWVycw.desc": {
+          "source": "Optional map overriding default `NAD` qualifiers for `buyer` (`BY`), `supplier` (`SU`), `ship_to` (`DP`), and `invoice_to` (`IV`)",
+          "message": "選擇性對應表，用於覆寫 `buyer`（`BY`）、`supplier`（`SU`）、`ship_to`（`DP`）與 `invoice_to`（`IV`）的預設 `NAD` 修飾詞"
+        },
+        "app.RWRpZmFjdA.action.cmVhZC1vcmRlcnM.option.cGFydG5lcl9wcm9maWxl.field.cHJpY2VfcXVhbGlmaWVy.display_name": {
+          "source": "Price qualifier",
+          "message": "價格修飾詞"
+        },
+        "app.RWRpZmFjdA.action.cmVhZC1vcmRlcnM.option.cGFydG5lcl9wcm9maWxl.field.cHJpY2VfcXVhbGlmaWVy.short_desc": {
+          "source": "Preferred PRI price qualifier",
+          "message": "偏好的 PRI 價格修飾詞"
+        },
+        "app.RWRpZmFjdA.action.cmVhZC1vcmRlcnM.option.cGFydG5lcl9wcm9maWxl.field.cHJpY2VfcXVhbGlmaWVy.desc": {
+          "source": "Optional preferred `PRI` qualifier (`AAA` for net price or `AAB` for gross price)",
+          "message": "選擇性的偏好評價修飾詞 `PRI`（淨價為 `AAA`，總價為 `AAB`）"
+        },
+        "app.RWRpZmFjdA.action.cmVhZC1vcmRlcnM.option.cGFydG5lcl9wcm9maWxl.field.cHJpY2VfcXVhbGlmaWVy.allowed-value.c3RyaW5nOkFBQQ.display_name": {
+          "source": "Net price (AAA)",
+          "message": "淨價 (AAA)"
+        },
+        "app.RWRpZmFjdA.action.cmVhZC1vcmRlcnM.option.cGFydG5lcl9wcm9maWxl.field.cHJpY2VfcXVhbGlmaWVy.allowed-value.c3RyaW5nOkFBQQ.desc": {
+          "source": "Prefer net calculation price (`PRI+AAA`)",
+          "message": "優先使用淨計算價（`PRI+AAA`）"
+        },
+        "app.RWRpZmFjdA.action.cmVhZC1vcmRlcnM.option.cGFydG5lcl9wcm9maWxl.field.cHJpY2VfcXVhbGlmaWVy.allowed-value.c3RyaW5nOkFBQg.display_name": {
+          "source": "Gross price (AAB)",
+          "message": "總價 (AAB)"
+        },
+        "app.RWRpZmFjdA.action.cmVhZC1vcmRlcnM.option.cGFydG5lcl9wcm9maWxl.field.cHJpY2VfcXVhbGlmaWVy.allowed-value.c3RyaW5nOkFBQg.desc": {
+          "source": "Prefer gross calculation price (`PRI+AAB`)",
+          "message": "優先使用總計算價（`PRI+AAB`）"
+        },
+        "app.RWRpZmFjdA.action.cmVhZC1vcmRlcnM.option.cGFydG5lcl9wcm9maWxl.field.cXVhbnRpdHlfcXVhbGlmaWVycw.display_name": {
+          "source": "Quantity qualifiers",
+          "message": "數量修飾詞"
+        },
+        "app.RWRpZmFjdA.action.cmVhZC1vcmRlcnM.option.cGFydG5lcl9wcm9maWxl.field.cXVhbnRpdHlfcXVhbGlmaWVycw.short_desc": {
+          "source": "Custom QTY quantity qualifiers",
+          "message": "自訂 QTY 數量修飾詞"
+        },
+        "app.RWRpZmFjdA.action.cmVhZC1vcmRlcnM.option.cGFydG5lcl9wcm9maWxl.field.cXVhbnRpdHlfcXVhbGlmaWVycw.desc": {
+          "source": "Optional map overriding default `QTY` qualifiers for `ordered` (`21`)",
+          "message": "選擇性對應表，用於覆寫 `ordered`（`21`）的預設 `QTY` 修飾詞"
+        },
+        "app.RWRpZmFjdA.action.cmVhZC1vcmRlcnM.option.bGltaXRz.display_name": {
+          "source": "Parser limits",
+          "message": "剖析器限制"
+        },
+        "app.RWRpZmFjdA.action.cmVhZC1vcmRlcnM.option.bGltaXRz.short_desc": {
+          "source": "Resource limits for streaming and decoded parsing",
+          "message": "串流與解碼剖析的資源限制"
+        },
+        "app.RWRpZmFjdA.action.cmVhZC1vcmRlcnM.option.bGltaXRz.desc": {
+          "source": "Optional parser limits (`max_input_bytes`, `max_segment_bytes`, `max_segments`, `max_messages`, `max_lines_per_message`, `max_decoded_elements`). Hard caps cannot be raised above the module ceilings",
+          "message": "選擇性的剖析器限制（`max_input_bytes`、`max_segment_bytes`、`max_segments`、`max_messages`、`max_lines_per_message`、`max_decoded_elements`）。硬性上限無法高於模組天花板"
+        },
+        "app.RWRpZmFjdA.action.cmVhZC1vcmRlcnM.option.bGltaXRz.field.bWF4X2RlY29kZWRfZWxlbWVudHM.display_name": {
+          "source": "Maximum decoded elements",
+          "message": "最大解碼元素數"
+        },
+        "app.RWRpZmFjdA.action.cmVhZC1vcmRlcnM.option.bGltaXRz.field.bWF4X2RlY29kZWRfZWxlbWVudHM.short_desc": {
+          "source": "Maximum total decoded elements and components",
+          "message": "已解碼元素與元件的總數上限"
+        },
+        "app.RWRpZmFjdA.action.cmVhZC1vcmRlcnM.option.bGltaXRz.field.bWF4X2RlY29kZWRfZWxlbWVudHM.desc": {
+          "source": "Maximum total decoded elements and components (including empty repeats) across one interchange (default 200,000, hard cap 500,000)",
+          "message": "單次交換中所有已解碼元素與元件（含空重複項）的總數上限（預設 200,000，硬性上限 500,000）"
+        },
+        "app.RWRpZmFjdA.action.cmVhZC1vcmRlcnM.option.bGltaXRz.field.bWF4X2lucHV0X2J5dGVz.display_name": {
+          "source": "Maximum input bytes",
+          "message": "最大輸入位元組數"
+        },
+        "app.RWRpZmFjdA.action.cmVhZC1vcmRlcnM.option.bGltaXRz.field.bWF4X2lucHV0X2J5dGVz.short_desc": {
+          "source": "Maximum encoded input size in bytes",
+          "message": "已編碼輸入的最大位元組大小"
+        },
+        "app.RWRpZmFjdA.action.cmVhZC1vcmRlcnM.option.bGltaXRz.field.bWF4X2lucHV0X2J5dGVz.desc": {
+          "source": "Maximum encoded input size in bytes (default 10 MiB, hard cap 50 MiB)",
+          "message": "已編碼輸入的最大位元組大小（預設 10 MiB，硬性上限 50 MiB）"
+        },
+        "app.RWRpZmFjdA.action.cmVhZC1vcmRlcnM.option.bGltaXRz.field.bWF4X2xpbmVzX3Blcl9tZXNzYWdl.display_name": {
+          "source": "Maximum lines per message",
+          "message": "每則訊息的最大明細行數"
+        },
+        "app.RWRpZmFjdA.action.cmVhZC1vcmRlcnM.option.bGltaXRz.field.bWF4X2xpbmVzX3Blcl9tZXNzYWdl.short_desc": {
+          "source": "Maximum order lines per message",
+          "message": "每則訊息的最大訂單明細行數"
+        },
+        "app.RWRpZmFjdA.action.cmVhZC1vcmRlcnM.option.bGltaXRz.field.bWF4X2xpbmVzX3Blcl9tZXNzYWdl.desc": {
+          "source": "Maximum number of `LIN` line items allowed in a single message (default 10,000, hard cap 100,000)",
+          "message": "單則訊息允許的 `LIN` 明細項目上限（預設 10,000，硬性上限 100,000）"
+        },
+        "app.RWRpZmFjdA.action.cmVhZC1vcmRlcnM.option.bGltaXRz.field.bWF4X21lc3NhZ2Vz.display_name": {
+          "source": "Maximum messages",
+          "message": "最大訊息數"
+        },
+        "app.RWRpZmFjdA.action.cmVhZC1vcmRlcnM.option.bGltaXRz.field.bWF4X21lc3NhZ2Vz.short_desc": {
+          "source": "Maximum messages per interchange",
+          "message": "每次交換的最大訊息數"
+        },
+        "app.RWRpZmFjdA.action.cmVhZC1vcmRlcnM.option.bGltaXRz.field.bWF4X21lc3NhZ2Vz.desc": {
+          "source": "Maximum number of messages allowed in one interchange (default 5,000, hard cap 50,000)",
+          "message": "單次交換允許的訊息數上限（預設 5,000，硬性上限 50,000）"
+        },
+        "app.RWRpZmFjdA.action.cmVhZC1vcmRlcnM.option.bGltaXRz.field.bWF4X3NlZ21lbnRfYnl0ZXM.display_name": {
+          "source": "Maximum segment bytes",
+          "message": "最大區段位元組數"
+        },
+        "app.RWRpZmFjdA.action.cmVhZC1vcmRlcnM.option.bGltaXRz.field.bWF4X3NlZ21lbnRfYnl0ZXM.short_desc": {
+          "source": "Maximum size of a single segment in bytes",
+          "message": "單一區段的最大位元組大小"
+        },
+        "app.RWRpZmFjdA.action.cmVhZC1vcmRlcnM.option.bGltaXRz.field.bWF4X3NlZ21lbnRfYnl0ZXM.desc": {
+          "source": "Maximum byte length of a single EDIFACT segment (default 64 KiB, hard cap 1 MiB)",
+          "message": "單一 EDIFACT 區段的最大位元組長度（預設 64 KiB，硬性上限 1 MiB）"
+        },
+        "app.RWRpZmFjdA.action.cmVhZC1vcmRlcnM.option.bGltaXRz.field.bWF4X3NlZ21lbnRz.display_name": {
+          "source": "Maximum segments",
+          "message": "最大區段數"
+        },
+        "app.RWRpZmFjdA.action.cmVhZC1vcmRlcnM.option.bGltaXRz.field.bWF4X3NlZ21lbnRz.short_desc": {
+          "source": "Maximum segments per interchange",
+          "message": "每次交換的最大區段數"
+        },
+        "app.RWRpZmFjdA.action.cmVhZC1vcmRlcnM.option.bGltaXRz.field.bWF4X3NlZ21lbnRz.desc": {
+          "source": "Maximum number of segments allowed in one interchange (default 50,000, hard cap 500,000)",
+          "message": "單次交換允許的區段數上限（預設 50,000，硬性上限 500,000）"
+        },
+        "app.RWRpZmFjdA.action.cmVhZC1vcmRlcnM.option.c2NoZW1hX3JlbGVhc2U.display_name": {
+          "source": "Schema release",
+          "message": "結構版本"
+        },
+        "app.RWRpZmFjdA.action.cmVhZC1vcmRlcnM.option.c2NoZW1hX3JlbGVhc2U.short_desc": {
+          "source": "Optional EDIFACT directory release to validate strictly",
+          "message": "用於嚴格驗證的選擇性 EDIFACT 目錄版本"
+        },
+        "app.RWRpZmFjdA.action.cmVhZC1vcmRlcnM.option.c2NoZW1hX3JlbGVhc2U.desc": {
+          "source": "Optional EDIFACT directory release name (for example `D01B`) loaded strictly via `EdifactSchemaRegistry::loadRelease()`",
+          "message": "選擇性的 EDIFACT 目錄版本名稱（例如 `D01B`），透過 `EdifactSchemaRegistry::loadRelease()` 嚴格載入"
+        },
+        "app.RWRpZmFjdA.action.cmVhZC1vcmRlcnM.option.c2NoZW1hX2Rpcg.display_name": {
+          "source": "Schema directory",
+          "message": "結構目錄"
+        },
+        "app.RWRpZmFjdA.action.cmVhZC1vcmRlcnM.option.c2NoZW1hX2Rpcg.short_desc": {
+          "source": "Optional flat-file directory path for schema_release",
+          "message": "用於 schema_release 的選擇性純文字檔目錄路徑"
+        },
+        "app.RWRpZmFjdA.action.cmVhZC1vcmRlcnM.option.c2NoZW1hX2Rpcg.desc": {
+          "source": "Optional local directory containing EDIFACT flat-file schema definitions for `schema_release`",
+          "message": "包含 `schema_release` 之 EDIFACT 純文字檔結構定義的選擇性本機目錄"
+        },
+        "app.RWRpZmFjdA.action.cmVhZC1vcmRlcnMtZGF0YQ.display_name": {
+          "source": "Read EDIFACT orders data",
+          "message": "讀取 EDIFACT 訂單資料"
+        },
+        "app.RWRpZmFjdA.action.cmVhZC1vcmRlcnMtZGF0YQ.short_desc": {
+          "source": "Read GS1 EANCOM 2002 S3 (D.01B) ORDERS purchase orders from inline data",
+          "message": "從內嵌資料讀取 GS1 EANCOM 2002 S3 (D.01B) ORDERS 採購訂單"
+        },
+        "app.RWRpZmFjdA.action.cmVhZC1vcmRlcnMtZGF0YQ.desc": {
+          "source": "Read and validate GS1 EANCOM 2002 S3 (`ORDERS:D:01B:UN:EAN010`) purchase order interchanges from an inline string or binary payload, returning transport-neutral `EdiOrder` records. Validates the complete interchange envelope and all orders before yielding the first record.",
+          "message": "從內嵌字串或二進位承載讀取並驗證 GS1 EANCOM 2002 S3（`ORDERS:D:01B:UN:EAN010`）採購訂單交換檔，回傳與傳輸無關的 `EdiOrder` 記錄。在輸出第一筆記錄前會先驗證整個交換封套與所有訂單。"
+        },
+        "app.RWRpZmFjdA.action.cmVhZC1vcmRlcnMtZGF0YQ.option.ZGF0YQ.display_name": {
+          "source": "EDIFACT data",
+          "message": "EDIFACT 資料"
+        },
+        "app.RWRpZmFjdA.action.cmVhZC1vcmRlcnMtZGF0YQ.option.ZGF0YQ.short_desc": {
+          "source": "Inline EDIFACT ORDERS interchange data",
+          "message": "內嵌 EDIFACT ORDERS 交換資料"
+        },
+        "app.RWRpZmFjdA.action.cmVhZC1vcmRlcnMtZGF0YQ.option.ZGF0YQ.desc": {
+          "source": "Inline EDIFACT ORDERS interchange as a string or binary payload. Use this option instead of `path` when the interchange is already in memory",
+          "message": "以字串或二進位承載提供的內嵌 EDIFACT ORDERS 交換資料。當交換資料已在記憶體中時，請使用此選項而非 `path`"
+        },
+        "app.RWRpZmFjdA.action.cmVhZC1vcmRlcnMtZGF0YQ.option.ZW5jb2Rpbmc.display_name": {
+          "source": "Character encoding",
+          "message": "字元編碼"
+        },
+        "app.RWRpZmFjdA.action.cmVhZC1vcmRlcnMtZGF0YQ.option.ZW5jb2Rpbmc.short_desc": {
+          "source": "Optional character encoding override",
+          "message": "選擇性的字元編碼覆寫"
+        },
+        "app.RWRpZmFjdA.action.cmVhZC1vcmRlcnMtZGF0YQ.option.ZW5jb2Rpbmc.desc": {
+          "source": "Optional character encoding override. When omitted, the reader maps the `UNB` syntax identifier (`UNOA`/`UNOB` to `ASCII`, `UNOC` to `ISO-8859-1`)",
+          "message": "選擇性的字元編碼覆寫。省略時，讀取器會依 `UNB` 語法識別碼對應編碼（`UNOA`/`UNOB` 對應 `ASCII`，`UNOC` 對應 `ISO-8859-1`）"
+        },
+        "app.RWRpZmFjdA.action.cmVhZC1vcmRlcnMtZGF0YQ.option.ZW5jb2Rpbmc.allowed-value.c3RyaW5nOklTTy04ODU5LTE.desc": {
+          "source": "ISO 8859-1 (Latin-1, default)",
+          "message": "ISO 8859-1（Latin-1，預設值）"
+        },
+        "app.RWRpZmFjdA.action.cmVhZC1vcmRlcnMtZGF0YQ.option.ZW5jb2Rpbmc.allowed-value.c3RyaW5nOlVURi04.desc": {
+          "source": "UTF-8 (recommended for Unicode)",
+          "message": "UTF-8（推薦用於 Unicode）"
+        },
+        "app.RWRpZmFjdA.action.cmVhZC1vcmRlcnMtZGF0YQ.option.ZW5jb2Rpbmc.allowed-value.c3RyaW5nOkFTQ0lJ.desc": {
+          "source": "US-ASCII (basic)",
+          "message": "US-ASCII（基本）"
+        },
+        "app.RWRpZmFjdA.action.cmVhZC1vcmRlcnMtZGF0YQ.option.ZW5jb2Rpbmc.allowed-value.c3RyaW5nOklTTy04ODU5LTI.desc": {
+          "source": "ISO 8859-2 (Central European)",
+          "message": "ISO 8859-2（中歐語系）"
+        },
+        "app.RWRpZmFjdA.action.cmVhZC1vcmRlcnMtZGF0YQ.option.ZW5jb2Rpbmc.allowed-value.c3RyaW5nOklTTy04ODU5LTU.desc": {
+          "source": "ISO 8859-5 (Cyrillic)",
+          "message": "ISO 8859-5（斯拉夫語系）"
+        },
+        "app.RWRpZmFjdA.action.cmVhZC1vcmRlcnMtZGF0YQ.option.ZW5jb2Rpbmc.allowed-value.c3RyaW5nOklTTy04ODU5LTk.desc": {
+          "source": "ISO 8859-9 (Turkish)",
+          "message": "ISO 8859-9（土耳其語）"
+        },
+        "app.RWRpZmFjdA.action.cmVhZC1vcmRlcnMtZGF0YQ.option.ZW5jb2RpbmdfZXJyb3Jz.display_name": {
+          "source": "Encoding errors",
+          "message": "編碼錯誤"
+        },
+        "app.RWRpZmFjdA.action.cmVhZC1vcmRlcnMtZGF0YQ.option.ZW5jb2RpbmdfZXJyb3Jz.short_desc": {
+          "source": "What text that is not valid in its character encoding gives",
+          "message": "在其字元編碼中無效的文字的處理方式"
+        },
+        "app.RWRpZmFjdA.action.cmVhZC1vcmRlcnMtZGF0YQ.option.ZW5jb2RpbmdfZXJyb3Jz.desc": {
+          "source": "What input text that is not valid in its character encoding gives: `raise` (the default) raises an `INVALID-ENCODING` error, `latin1` reads the invalid text (a whole line, for data read by line) as `ISO-8859-1`, and `keep` keeps it in the input encoding without a check",
+          "message": "在其字元編碼中無效的輸入文字的處理方式：`raise`（預設值）會引發 `INVALID-ENCODING` 錯誤，`latin1` 會將無效的文字（對於逐行讀取的資料則為整行）讀取為 `ISO-8859-1`，`keep` 則不經檢查而保留為輸入編碼"
+        },
+        "app.RWRpZmFjdA.action.cmVhZC1vcmRlcnMtZGF0YQ.option.ZW5jb2RpbmdfZXJyb3Jz.allowed-value.c3RyaW5nOnJhaXNl.display_name": {
+          "source": "Raise an error",
+          "message": "引發錯誤"
+        },
+        "app.RWRpZmFjdA.action.cmVhZC1vcmRlcnMtZGF0YQ.option.ZW5jb2RpbmdfZXJyb3Jz.allowed-value.c3RyaW5nOnJhaXNl.desc": {
+          "source": "Raise an `INVALID-ENCODING` error for text that is not valid; the default",
+          "message": "對無效的文字引發 `INVALID-ENCODING` 錯誤；預設值"
+        },
+        "app.RWRpZmFjdA.action.cmVhZC1vcmRlcnMtZGF0YQ.option.ZW5jb2RpbmdfZXJyb3Jz.allowed-value.c3RyaW5nOmxhdGluMQ.display_name": {
+          "source": "Read as Latin-1",
+          "message": "讀取為 Latin-1"
+        },
+        "app.RWRpZmFjdA.action.cmVhZC1vcmRlcnMtZGF0YQ.option.ZW5jb2RpbmdfZXJyb3Jz.allowed-value.c3RyaW5nOmxhdGluMQ.desc": {
+          "source": "Read text that is not valid (a whole line, for data read by line) as `ISO-8859-1`, with its bytes",
+          "message": "將無效的文字（對於逐行讀取的資料則為整行）以其位元組讀取為 `ISO-8859-1`"
+        },
+        "app.RWRpZmFjdA.action.cmVhZC1vcmRlcnMtZGF0YQ.option.ZW5jb2RpbmdfZXJyb3Jz.allowed-value.c3RyaW5nOmtlZXA.display_name": {
+          "source": "Keep without a check",
+          "message": "不經檢查而保留"
+        },
+        "app.RWRpZmFjdA.action.cmVhZC1vcmRlcnMtZGF0YQ.option.ZW5jb2RpbmdfZXJyb3Jz.allowed-value.c3RyaW5nOmtlZXA.desc": {
+          "source": "Keep the text in the input encoding as read, without a check",
+          "message": "將文字依讀取時的樣子保留為輸入編碼，不經檢查"
+        },
+        "app.RWRpZmFjdA.action.cmVhZC1vcmRlcnMtZGF0YQ.option.YWNjZXB0X3Rlc3Q.display_name": {
+          "source": "Accept test interchanges",
+          "message": "接受測試交換檔"
+        },
+        "app.RWRpZmFjdA.action.cmVhZC1vcmRlcnMtZGF0YQ.option.YWNjZXB0X3Rlc3Q.short_desc": {
+          "source": "Allow interchanges marked with UNB test indicator 1",
+          "message": "允許標記為 UNB 測試指標 1 的交換檔"
+        },
+        "app.RWRpZmFjdA.action.cmVhZC1vcmRlcnMtZGF0YQ.option.YWNjZXB0X3Rlc3Q.desc": {
+          "source": "When `False` (default), interchanges carrying `UNB` DE 0035 = `1` are refused with `EDIFACT-ENVELOPE-ERROR`. Set to `True` to read test interchanges and set `interchange.test_indicator` to `True`",
+          "message": "設為 `False`（預設）時，帶有 `UNB` DE 0035 = `1` 的交換檔會以 `EDIFACT-ENVELOPE-ERROR` 拒絕。設為 `True` 可讀取測試交換檔並將 `interchange.test_indicator` 設為 `True`"
+        },
+        "app.RWRpZmFjdA.action.cmVhZC1vcmRlcnMtZGF0YQ.option.dGltZXpvbmU.display_name": {
+          "source": "Timezone",
+          "message": "時區"
+        },
+        "app.RWRpZmFjdA.action.cmVhZC1vcmRlcnMtZGF0YQ.option.dGltZXpvbmU.short_desc": {
+          "source": "Timezone for EDIFACT dates without a timezone",
+          "message": "不含時區之 EDIFACT 日期所用的時區"
+        },
+        "app.RWRpZmFjdA.action.cmVhZC1vcmRlcnMtZGF0YQ.option.dGltZXpvbmU.desc": {
+          "source": "IANA timezone name (default `UTC`) applied to `DTM` and `UNB` dates that carry no timezone. Date-only `DTM` format `102` (`CCYYMMDD`) is kept at midnight in this timezone so the calendar date does not shift",
+          "message": "套用於不含時區之 `DTM` 與 `UNB` 日期的 IANA 時區名稱（預設為 `UTC`）。純日期的 `DTM` 格式 `102`（`CCYYMMDD`）會保持在該時區的午夜，以避免日曆日期偏移"
+        },
+        "app.RWRpZmFjdA.action.cmVhZC1vcmRlcnMtZGF0YQ.option.cGFydG5lcl9wcm9maWxl.display_name": {
+          "source": "Partner profile",
+          "message": "夥伴設定檔"
+        },
+        "app.RWRpZmFjdA.action.cmVhZC1vcmRlcnMtZGF0YQ.option.cGFydG5lcl9wcm9maWxl.short_desc": {
+          "source": "Bounded qualifier overrides for a trading partner",
+          "message": "交易夥伴的有限修飾詞覆寫"
+        },
+        "app.RWRpZmFjdA.action.cmVhZC1vcmRlcnMtZGF0YQ.option.cGFydG5lcl9wcm9maWxl.desc": {
+          "source": "Optional bounded qualifier overrides (`party_qualifiers`, `party_id_qualifier`, `item_id_qualifiers`, `price_qualifier`, `date_qualifiers`, `quantity_qualifiers`, and `check_quantity_sum`)",
+          "message": "選擇性的有限修飾詞覆寫（`party_qualifiers`、`party_id_qualifier`、`item_id_qualifiers`、`price_qualifier`、`date_qualifiers`、`quantity_qualifiers` 與 `check_quantity_sum`）"
+        },
+        "app.RWRpZmFjdA.action.cmVhZC1vcmRlcnMtZGF0YQ.option.cGFydG5lcl9wcm9maWxl.field.Y2hlY2tfcXVhbnRpdHlfc3Vt.display_name": {
+          "source": "Check quantity sum",
+          "message": "檢查數量總和"
+        },
+        "app.RWRpZmFjdA.action.cmVhZC1vcmRlcnMtZGF0YQ.option.cGFydG5lcl9wcm9maWxl.field.Y2hlY2tfcXVhbnRpdHlfc3Vt.short_desc": {
+          "source": "Verify CNT+1 against summed line quantities",
+          "message": "比對 CNT+1 與明細數量總和"
+        },
+        "app.RWRpZmFjdA.action.cmVhZC1vcmRlcnMtZGF0YQ.option.cGFydG5lcl9wcm9maWxl.field.Y2hlY2tfcXVhbnRpdHlfc3Vt.desc": {
+          "source": "When `True` (default), verify `CNT+1` against the sum of ordered line quantities whenever `CNT+1` is present; set to `False` for partners whose orders mix units",
+          "message": "設為 `True`（預設）時，只要出現 `CNT+1` 即會與訂單明細數量總和比對；若夥伴訂單混用不同單位，請設為 `False`"
+        },
+        "app.RWRpZmFjdA.action.cmVhZC1vcmRlcnMtZGF0YQ.option.cGFydG5lcl9wcm9maWxl.field.ZGF0ZV9xdWFsaWZpZXJz.display_name": {
+          "source": "Date qualifiers",
+          "message": "日期修飾詞"
+        },
+        "app.RWRpZmFjdA.action.cmVhZC1vcmRlcnMtZGF0YQ.option.cGFydG5lcl9wcm9maWxl.field.ZGF0ZV9xdWFsaWZpZXJz.short_desc": {
+          "source": "Custom DTM date qualifiers",
+          "message": "自訂 DTM 日期修飾詞"
+        },
+        "app.RWRpZmFjdA.action.cmVhZC1vcmRlcnMtZGF0YQ.option.cGFydG5lcl9wcm9maWxl.field.ZGF0ZV9xdWFsaWZpZXJz.desc": {
+          "source": "Optional map overriding default `DTM` qualifiers for `order` (`137`), `requested_delivery` (`2`), `earliest_delivery` (`64`), and `latest_delivery` (`63`)",
+          "message": "選擇性對應表，用於覆寫 `order`（`137`）、`requested_delivery`（`2`）、`earliest_delivery`（`64`）與 `latest_delivery`（`63`）的預設 `DTM` 修飾詞"
+        },
+        "app.RWRpZmFjdA.action.cmVhZC1vcmRlcnMtZGF0YQ.option.cGFydG5lcl9wcm9maWxl.field.aXRlbV9pZF9xdWFsaWZpZXJz.display_name": {
+          "source": "Item ID qualifiers",
+          "message": "品項 ID 修飾詞"
+        },
+        "app.RWRpZmFjdA.action.cmVhZC1vcmRlcnMtZGF0YQ.option.cGFydG5lcl9wcm9maWxl.field.aXRlbV9pZF9xdWFsaWZpZXJz.short_desc": {
+          "source": "Custom item identifier qualifiers",
+          "message": "自訂品項識別碼修飾詞"
+        },
+        "app.RWRpZmFjdA.action.cmVhZC1vcmRlcnMtZGF0YQ.option.cGFydG5lcl9wcm9maWxl.field.aXRlbV9pZF9xdWFsaWZpZXJz.desc": {
+          "source": "Optional map overriding default item identifier qualifiers for `gtin` (`SRV`), `supplier_sku` (`SA`), and `buyer_sku` (`BP`)",
+          "message": "選擇性對應表，用於覆寫 `gtin`（`SRV`）、`supplier_sku`（`SA`）與 `buyer_sku`（`BP`）的預設品項識別碼修飾詞"
+        },
+        "app.RWRpZmFjdA.action.cmVhZC1vcmRlcnMtZGF0YQ.option.cGFydG5lcl9wcm9maWxl.field.cGFydHlfaWRfcXVhbGlmaWVy.display_name": {
+          "source": "Party ID qualifier",
+          "message": "交易方 ID 修飾詞"
+        },
+        "app.RWRpZmFjdA.action.cmVhZC1vcmRlcnMtZGF0YQ.option.cGFydG5lcl9wcm9maWxl.field.cGFydHlfaWRfcXVhbGlmaWVy.short_desc": {
+          "source": "Default party identifier qualifier",
+          "message": "預設交易方識別碼修飾詞"
+        },
+        "app.RWRpZmFjdA.action.cmVhZC1vcmRlcnMtZGF0YQ.option.cGFydG5lcl9wcm9maWxl.field.cGFydHlfaWRfcXVhbGlmaWVy.desc": {
+          "source": "Optional override for the default party identifier qualifier (`9` for GS1 GLN)",
+          "message": "選擇性覆寫預設交易方識別碼修飾詞（GS1 GLN 為 `9`）"
+        },
+        "app.RWRpZmFjdA.action.cmVhZC1vcmRlcnMtZGF0YQ.option.cGFydG5lcl9wcm9maWxl.field.cGFydHlfcXVhbGlmaWVycw.display_name": {
+          "source": "Party qualifiers",
+          "message": "交易方修飾詞"
+        },
+        "app.RWRpZmFjdA.action.cmVhZC1vcmRlcnMtZGF0YQ.option.cGFydG5lcl9wcm9maWxl.field.cGFydHlfcXVhbGlmaWVycw.short_desc": {
+          "source": "Custom NAD party role qualifiers",
+          "message": "自訂 NAD 交易方角色修飾詞"
+        },
+        "app.RWRpZmFjdA.action.cmVhZC1vcmRlcnMtZGF0YQ.option.cGFydG5lcl9wcm9maWxl.field.cGFydHlfcXVhbGlmaWVycw.desc": {
+          "source": "Optional map overriding default `NAD` qualifiers for `buyer` (`BY`), `supplier` (`SU`), `ship_to` (`DP`), and `invoice_to` (`IV`)",
+          "message": "選擇性對應表，用於覆寫 `buyer`（`BY`）、`supplier`（`SU`）、`ship_to`（`DP`）與 `invoice_to`（`IV`）的預設 `NAD` 修飾詞"
+        },
+        "app.RWRpZmFjdA.action.cmVhZC1vcmRlcnMtZGF0YQ.option.cGFydG5lcl9wcm9maWxl.field.cHJpY2VfcXVhbGlmaWVy.display_name": {
+          "source": "Price qualifier",
+          "message": "價格修飾詞"
+        },
+        "app.RWRpZmFjdA.action.cmVhZC1vcmRlcnMtZGF0YQ.option.cGFydG5lcl9wcm9maWxl.field.cHJpY2VfcXVhbGlmaWVy.short_desc": {
+          "source": "Preferred PRI price qualifier",
+          "message": "偏好的 PRI 價格修飾詞"
+        },
+        "app.RWRpZmFjdA.action.cmVhZC1vcmRlcnMtZGF0YQ.option.cGFydG5lcl9wcm9maWxl.field.cHJpY2VfcXVhbGlmaWVy.desc": {
+          "source": "Optional preferred `PRI` qualifier (`AAA` for net price or `AAB` for gross price)",
+          "message": "選擇性的偏好評價修飾詞 `PRI`（淨價為 `AAA`，總價為 `AAB`）"
+        },
+        "app.RWRpZmFjdA.action.cmVhZC1vcmRlcnMtZGF0YQ.option.cGFydG5lcl9wcm9maWxl.field.cHJpY2VfcXVhbGlmaWVy.allowed-value.c3RyaW5nOkFBQQ.display_name": {
+          "source": "Net price (AAA)",
+          "message": "淨價 (AAA)"
+        },
+        "app.RWRpZmFjdA.action.cmVhZC1vcmRlcnMtZGF0YQ.option.cGFydG5lcl9wcm9maWxl.field.cHJpY2VfcXVhbGlmaWVy.allowed-value.c3RyaW5nOkFBQQ.desc": {
+          "source": "Prefer net calculation price (`PRI+AAA`)",
+          "message": "優先使用淨計算價（`PRI+AAA`）"
+        },
+        "app.RWRpZmFjdA.action.cmVhZC1vcmRlcnMtZGF0YQ.option.cGFydG5lcl9wcm9maWxl.field.cHJpY2VfcXVhbGlmaWVy.allowed-value.c3RyaW5nOkFBQg.display_name": {
+          "source": "Gross price (AAB)",
+          "message": "總價 (AAB)"
+        },
+        "app.RWRpZmFjdA.action.cmVhZC1vcmRlcnMtZGF0YQ.option.cGFydG5lcl9wcm9maWxl.field.cHJpY2VfcXVhbGlmaWVy.allowed-value.c3RyaW5nOkFBQg.desc": {
+          "source": "Prefer gross calculation price (`PRI+AAB`)",
+          "message": "優先使用總計算價（`PRI+AAB`）"
+        },
+        "app.RWRpZmFjdA.action.cmVhZC1vcmRlcnMtZGF0YQ.option.cGFydG5lcl9wcm9maWxl.field.cXVhbnRpdHlfcXVhbGlmaWVycw.display_name": {
+          "source": "Quantity qualifiers",
+          "message": "數量修飾詞"
+        },
+        "app.RWRpZmFjdA.action.cmVhZC1vcmRlcnMtZGF0YQ.option.cGFydG5lcl9wcm9maWxl.field.cXVhbnRpdHlfcXVhbGlmaWVycw.short_desc": {
+          "source": "Custom QTY quantity qualifiers",
+          "message": "自訂 QTY 數量修飾詞"
+        },
+        "app.RWRpZmFjdA.action.cmVhZC1vcmRlcnMtZGF0YQ.option.cGFydG5lcl9wcm9maWxl.field.cXVhbnRpdHlfcXVhbGlmaWVycw.desc": {
+          "source": "Optional map overriding default `QTY` qualifiers for `ordered` (`21`)",
+          "message": "選擇性對應表，用於覆寫 `ordered`（`21`）的預設 `QTY` 修飾詞"
+        },
+        "app.RWRpZmFjdA.action.cmVhZC1vcmRlcnMtZGF0YQ.option.bGltaXRz.display_name": {
+          "source": "Parser limits",
+          "message": "剖析器限制"
+        },
+        "app.RWRpZmFjdA.action.cmVhZC1vcmRlcnMtZGF0YQ.option.bGltaXRz.short_desc": {
+          "source": "Resource limits for streaming and decoded parsing",
+          "message": "串流與解碼剖析的資源限制"
+        },
+        "app.RWRpZmFjdA.action.cmVhZC1vcmRlcnMtZGF0YQ.option.bGltaXRz.desc": {
+          "source": "Optional parser limits (`max_input_bytes`, `max_segment_bytes`, `max_segments`, `max_messages`, `max_lines_per_message`, `max_decoded_elements`). Hard caps cannot be raised above the module ceilings",
+          "message": "選擇性的剖析器限制（`max_input_bytes`、`max_segment_bytes`、`max_segments`、`max_messages`、`max_lines_per_message`、`max_decoded_elements`）。硬性上限無法高於模組天花板"
+        },
+        "app.RWRpZmFjdA.action.cmVhZC1vcmRlcnMtZGF0YQ.option.bGltaXRz.field.bWF4X2RlY29kZWRfZWxlbWVudHM.display_name": {
+          "source": "Maximum decoded elements",
+          "message": "最大解碼元素數"
+        },
+        "app.RWRpZmFjdA.action.cmVhZC1vcmRlcnMtZGF0YQ.option.bGltaXRz.field.bWF4X2RlY29kZWRfZWxlbWVudHM.short_desc": {
+          "source": "Maximum total decoded elements and components",
+          "message": "已解碼元素與元件的總數上限"
+        },
+        "app.RWRpZmFjdA.action.cmVhZC1vcmRlcnMtZGF0YQ.option.bGltaXRz.field.bWF4X2RlY29kZWRfZWxlbWVudHM.desc": {
+          "source": "Maximum total decoded elements and components (including empty repeats) across one interchange (default 200,000, hard cap 500,000)",
+          "message": "單次交換中所有已解碼元素與元件（含空重複項）的總數上限（預設 200,000，硬性上限 500,000）"
+        },
+        "app.RWRpZmFjdA.action.cmVhZC1vcmRlcnMtZGF0YQ.option.bGltaXRz.field.bWF4X2lucHV0X2J5dGVz.display_name": {
+          "source": "Maximum input bytes",
+          "message": "最大輸入位元組數"
+        },
+        "app.RWRpZmFjdA.action.cmVhZC1vcmRlcnMtZGF0YQ.option.bGltaXRz.field.bWF4X2lucHV0X2J5dGVz.short_desc": {
+          "source": "Maximum encoded input size in bytes",
+          "message": "已編碼輸入的最大位元組大小"
+        },
+        "app.RWRpZmFjdA.action.cmVhZC1vcmRlcnMtZGF0YQ.option.bGltaXRz.field.bWF4X2lucHV0X2J5dGVz.desc": {
+          "source": "Maximum encoded input size in bytes (default 10 MiB, hard cap 50 MiB)",
+          "message": "已編碼輸入的最大位元組大小（預設 10 MiB，硬性上限 50 MiB）"
+        },
+        "app.RWRpZmFjdA.action.cmVhZC1vcmRlcnMtZGF0YQ.option.bGltaXRz.field.bWF4X2xpbmVzX3Blcl9tZXNzYWdl.display_name": {
+          "source": "Maximum lines per message",
+          "message": "每則訊息的最大明細行數"
+        },
+        "app.RWRpZmFjdA.action.cmVhZC1vcmRlcnMtZGF0YQ.option.bGltaXRz.field.bWF4X2xpbmVzX3Blcl9tZXNzYWdl.short_desc": {
+          "source": "Maximum order lines per message",
+          "message": "每則訊息的最大訂單明細行數"
+        },
+        "app.RWRpZmFjdA.action.cmVhZC1vcmRlcnMtZGF0YQ.option.bGltaXRz.field.bWF4X2xpbmVzX3Blcl9tZXNzYWdl.desc": {
+          "source": "Maximum number of `LIN` line items allowed in a single message (default 10,000, hard cap 100,000)",
+          "message": "單則訊息允許的 `LIN` 明細項目上限（預設 10,000，硬性上限 100,000）"
+        },
+        "app.RWRpZmFjdA.action.cmVhZC1vcmRlcnMtZGF0YQ.option.bGltaXRz.field.bWF4X21lc3NhZ2Vz.display_name": {
+          "source": "Maximum messages",
+          "message": "最大訊息數"
+        },
+        "app.RWRpZmFjdA.action.cmVhZC1vcmRlcnMtZGF0YQ.option.bGltaXRz.field.bWF4X21lc3NhZ2Vz.short_desc": {
+          "source": "Maximum messages per interchange",
+          "message": "每次交換的最大訊息數"
+        },
+        "app.RWRpZmFjdA.action.cmVhZC1vcmRlcnMtZGF0YQ.option.bGltaXRz.field.bWF4X21lc3NhZ2Vz.desc": {
+          "source": "Maximum number of messages allowed in one interchange (default 5,000, hard cap 50,000)",
+          "message": "單次交換允許的訊息數上限（預設 5,000，硬性上限 50,000）"
+        },
+        "app.RWRpZmFjdA.action.cmVhZC1vcmRlcnMtZGF0YQ.option.bGltaXRz.field.bWF4X3NlZ21lbnRfYnl0ZXM.display_name": {
+          "source": "Maximum segment bytes",
+          "message": "最大區段位元組數"
+        },
+        "app.RWRpZmFjdA.action.cmVhZC1vcmRlcnMtZGF0YQ.option.bGltaXRz.field.bWF4X3NlZ21lbnRfYnl0ZXM.short_desc": {
+          "source": "Maximum size of a single segment in bytes",
+          "message": "單一區段的最大位元組大小"
+        },
+        "app.RWRpZmFjdA.action.cmVhZC1vcmRlcnMtZGF0YQ.option.bGltaXRz.field.bWF4X3NlZ21lbnRfYnl0ZXM.desc": {
+          "source": "Maximum byte length of a single EDIFACT segment (default 64 KiB, hard cap 1 MiB)",
+          "message": "單一 EDIFACT 區段的最大位元組長度（預設 64 KiB，硬性上限 1 MiB）"
+        },
+        "app.RWRpZmFjdA.action.cmVhZC1vcmRlcnMtZGF0YQ.option.bGltaXRz.field.bWF4X3NlZ21lbnRz.display_name": {
+          "source": "Maximum segments",
+          "message": "最大區段數"
+        },
+        "app.RWRpZmFjdA.action.cmVhZC1vcmRlcnMtZGF0YQ.option.bGltaXRz.field.bWF4X3NlZ21lbnRz.short_desc": {
+          "source": "Maximum segments per interchange",
+          "message": "每次交換的最大區段數"
+        },
+        "app.RWRpZmFjdA.action.cmVhZC1vcmRlcnMtZGF0YQ.option.bGltaXRz.field.bWF4X3NlZ21lbnRz.desc": {
+          "source": "Maximum number of segments allowed in one interchange (default 50,000, hard cap 500,000)",
+          "message": "單次交換允許的區段數上限（預設 50,000，硬性上限 500,000）"
+        },
+        "app.RWRpZmFjdA.action.cmVhZC1vcmRlcnMtZGF0YQ.option.c2NoZW1hX3JlbGVhc2U.display_name": {
+          "source": "Schema release",
+          "message": "結構版本"
+        },
+        "app.RWRpZmFjdA.action.cmVhZC1vcmRlcnMtZGF0YQ.option.c2NoZW1hX3JlbGVhc2U.short_desc": {
+          "source": "Optional EDIFACT directory release to validate strictly",
+          "message": "用於嚴格驗證的選擇性 EDIFACT 目錄版本"
+        },
+        "app.RWRpZmFjdA.action.cmVhZC1vcmRlcnMtZGF0YQ.option.c2NoZW1hX3JlbGVhc2U.desc": {
+          "source": "Optional EDIFACT directory release name (for example `D01B`) loaded strictly via `EdifactSchemaRegistry::loadRelease()`",
+          "message": "選擇性的 EDIFACT 目錄版本名稱（例如 `D01B`），透過 `EdifactSchemaRegistry::loadRelease()` 嚴格載入"
+        },
+        "app.RWRpZmFjdA.action.cmVhZC1vcmRlcnMtZGF0YQ.option.c2NoZW1hX2Rpcg.display_name": {
+          "source": "Schema directory",
+          "message": "結構目錄"
+        },
+        "app.RWRpZmFjdA.action.cmVhZC1vcmRlcnMtZGF0YQ.option.c2NoZW1hX2Rpcg.short_desc": {
+          "source": "Optional flat-file directory path for schema_release",
+          "message": "用於 schema_release 的選擇性純文字檔目錄路徑"
+        },
+        "app.RWRpZmFjdA.action.cmVhZC1vcmRlcnMtZGF0YQ.option.c2NoZW1hX2Rpcg.desc": {
+          "source": "Optional local directory containing EDIFACT flat-file schema definitions for `schema_release`",
+          "message": "包含 `schema_release` 之 EDIFACT 純文字檔結構定義的選擇性本機目錄"
         }
       }
     }

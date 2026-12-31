@@ -44,6 +44,7 @@ module EdifactUtil {
         DataProvider::registerFactory(new EdifactReadDataProviderFactory());
         DataProvider::registerFactory(new EdifactWriteDataProviderFactory());
         DataProvider::registerFactory(new EdifactSchemaDataProviderFactory());
+        DataProvider::registerFactory(new EdifactOrdersReadDataProviderFactory());
 
         # register the data provider application
         DataProviderActionCatalog::registerApp(<DataProviderAppInfo>{
@@ -148,6 +149,54 @@ module EdifactUtil {
                 }
             ),
         };
+        push actions, <DataProviderActionInfo>{
+            "app": EdifactUtil::AppName,
+            "path": "/",
+            "action": "read-orders",
+            "subtype": "edifactordersread",
+            "display_name": "Read EDIFACT orders file",
+            "short_desc": "Read GS1 EANCOM 2002 S3 (D.01B) ORDERS purchase orders from a file location",
+            "desc": "Read and validate GS1 EANCOM 2002 S3 (`ORDERS:D:01B:UN:EAN010`) purchase order interchanges "
+                "from a file path or FileLocationHandler URI, returning transport-neutral `EdiOrder` records. "
+                "Validates the complete interchange envelope and all orders before yielding the first record.",
+            "action_code": DPAT_FIND,
+            "cls": "EdifactUtil::EdifactOrdersReadDataProvider",
+            "options": DataProviderActionCatalog::getActionOptionFromFields(
+                EdifactOrdersReadDataProvider::ConstructorOptions{"path",}, {
+                    "preselected": True,
+                    "required": True,
+                    "loc": "constructor",
+                }
+            ) + DataProviderActionCatalog::getActionOptionFromFields(
+                EdifactOrdersReadDataProvider::ConstructorOptions - ("path", "data", "stream"), {
+                    "loc": "constructor",
+                }
+            ),
+        };
+        push actions, <DataProviderActionInfo>{
+            "app": EdifactUtil::AppName,
+            "path": "/",
+            "action": "read-orders-data",
+            "subtype": "edifactordersread",
+            "display_name": "Read EDIFACT orders data",
+            "short_desc": "Read GS1 EANCOM 2002 S3 (D.01B) ORDERS purchase orders from inline data",
+            "desc": "Read and validate GS1 EANCOM 2002 S3 (`ORDERS:D:01B:UN:EAN010`) purchase order interchanges "
+                "from an inline string or binary payload, returning transport-neutral `EdiOrder` records. "
+                "Validates the complete interchange envelope and all orders before yielding the first record.",
+            "action_code": DPAT_FIND,
+            "cls": "EdifactUtil::EdifactOrdersReadDataProvider",
+            "options": DataProviderActionCatalog::getActionOptionFromFields(
+                EdifactOrdersReadDataProvider::ConstructorOptions{"data",}, {
+                    "preselected": True,
+                    "required": True,
+                    "loc": "constructor",
+                }
+            ) + DataProviderActionCatalog::getActionOptionFromFields(
+                EdifactOrdersReadDataProvider::ConstructorOptions - ("path", "data", "stream"), {
+                    "loc": "constructor",
+                }
+            ),
+        };
         DataProviderActionCatalog::registerActions(actions);
     };
 }
@@ -233,8 +282,16 @@ module EdifactUtil {
 
     <b>DataProvider Integration</b>
     - @ref EdifactUtil::EdifactReadDataProvider "EdifactReadDataProvider": Data provider for reading
+    - @ref EdifactUtil::EdifactOrdersReadDataProvider "EdifactOrdersReadDataProvider": Ready data provider for
+      reading GS1 EANCOM 2002 S3 (\c ORDERS:D:01B:UN:EAN010) purchase orders as transport-neutral @ref EdiOrder records
     - @ref EdifactUtil::EdifactWriteDataProvider "EdifactWriteDataProvider": Data provider for writing
     - @ref EdifactUtil::EdifactSchemaDataProvider "EdifactSchemaDataProvider": Data provider for loading schemas
+
+    <b>Ready EDI Business Readers</b>
+    - @ref EdifactUtil::EdifactEnvelopeValidator "EdifactEnvelopeValidator": Streaming scanner, limit enforcer, and
+      envelope validator for profile \c eancom-2002-s3-d01b
+    - @ref EdifactUtil::EdifactOrdersReader "EdifactOrdersReader": Whole-interchange GS1 EANCOM 2002 S3 \c ORDERS
+      reader returning @ref EdiOrder records
 
     See @subpage edifactutil_relnotes "Release Notes" for the changes in each version.
 */
@@ -495,10 +552,44 @@ EdifactSchema schema = EdifactSchemaRegistry::loadRelease("D21A", (
 ));
     @endcode
 
+    @section edifactutil_usage_orders Read GS1 EANCOM 2002 S3 ORDERS purchase orders
+
+    The ready actions \c read-orders and \c read-orders-data (backed by @ref EdifactUtil::EdifactOrdersReader
+    "EdifactOrdersReader") enforce the GS1 EANCOM 2002 S3 (\c D.01B, \c ORDERS:D:01B:UN:EAN010) profile and
+    validate the complete interchange before yielding any @ref EdifactUtil::EdiOrder "EdiOrder" record.
+    By contrast, <tt>examples/edifact-orders.qr</tt> uses the lower-level segment iterator and accepts generic
+    UN/EDIFACT \c ORDERS without EANCOM association codes.
+
+    @code{.py}
+%requires EdifactUtil
+
+string edi = "UNA:+.? '"
+    "UNB+UNOC:3+5412345000013:14+5412345000020:14+260501:0930+IC0001'"
+    "UNH+1+ORDERS:D:01B:UN:EAN010'"
+    "BGM+220+PO-2026-001+9'"
+    "DTM+137:20260501:102'"
+    "DTM+2:20260510:102'"
+    "NAD+BY+5412345000013::9++Acme Retail'"
+    "CUX+2:EUR:9'"
+    "LIN+1++4000862141404:SRV'"
+    "QTY+21:24:PCE'"
+    "PRI+AAA:12.50'"
+    "UNS+S'"
+    "CNT+2:1'"
+    "UNT+12+1'"
+    "UNZ+1+IC0001'";
+
+EdifactOrdersReader reader();
+list<hash<EdiOrder>> orders = reader.readString(edi);
+printf("Order %s: %d line(s)\n", orders[0].order_number, orders[0].lines.size());
+    @endcode
+
     @section edifactutil_usage_qdp DataProvider usage
 
     @verbatim
 qdp '@Edifact/read{path=/tmp/in.edi}' search {}
+qdp '@Edifact/read-orders{path=/tmp/orders.edi}' search {}
+qdp '@Edifact/read-orders-data{data="..."}' search {}
 qdp '@Edifact/write{path=/tmp/out.edi}' create ("messages": $data)
 qdp '@Edifact/schema{release=D21A,dir=/path/to/edifact/D21A,skip_cache_read=true,cache_error=warn}' search {}
     @endverbatim

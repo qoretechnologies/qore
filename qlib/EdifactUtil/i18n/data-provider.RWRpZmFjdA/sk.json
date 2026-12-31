@@ -538,6 +538,686 @@
         "app.RWRpZmFjdA.action.c2NoZW1hLXN1bW1hcnk.option.c3RyaWN0.desc": {
           "source": "If `True`, validate EDMD files more strictly (segment table header, indentation, and structural integrity).",
           "message": "Ak je `True`, overovať súbory EDMD prísnejšie (hlavička tabuľky segmentov, odsadenie a štrukturálna integrita)."
+        },
+        "app.RWRpZmFjdA.action.cmVhZC1vcmRlcnM.display_name": {
+          "source": "Read EDIFACT orders file",
+          "message": "Čítať súbor objednávok EDIFACT"
+        },
+        "app.RWRpZmFjdA.action.cmVhZC1vcmRlcnM.short_desc": {
+          "source": "Read GS1 EANCOM 2002 S3 (D.01B) ORDERS purchase orders from a file location",
+          "message": "Čítať nákupné objednávky GS1 EANCOM 2002 S3 (D.01B) ORDERS z umiestnenia súboru"
+        },
+        "app.RWRpZmFjdA.action.cmVhZC1vcmRlcnM.desc": {
+          "source": "Read and validate GS1 EANCOM 2002 S3 (`ORDERS:D:01B:UN:EAN010`) purchase order interchanges from a file path or FileLocationHandler URI, returning transport-neutral `EdiOrder` records. Validates the complete interchange envelope and all orders before yielding the first record.",
+          "message": "Číta a validuje výmeny nákupných objednávok GS1 EANCOM 2002 S3 (`ORDERS:D:01B:UN:EAN010`) z cesty k súboru alebo URI FileLocationHandler a vracia prenosovo neutrálne záznamy `EdiOrder`. Pred vrátením prvého záznamu zvaliduje celú obálku výmeny a všetky objednávky."
+        },
+        "app.RWRpZmFjdA.action.cmVhZC1vcmRlcnM.option.cGF0aA.display_name": {
+          "source": "File location",
+          "message": "Umiestnenie súboru"
+        },
+        "app.RWRpZmFjdA.action.cmVhZC1vcmRlcnM.option.cGF0aA.short_desc": {
+          "source": "Location of the EDIFACT ORDERS file to read",
+          "message": "Umiestnenie súboru EDIFACT ORDERS na čítanie"
+        },
+        "app.RWRpZmFjdA.action.cmVhZC1vcmRlcnM.option.cGF0aA.desc": {
+          "source": "Absolute or relative path or FileLocationHandler URI (such as `file://`, `data://`, `http://`, `https://`, or `sftp://`) of the EDIFACT ORDERS interchange to read",
+          "message": "Absolútna alebo relatívna cesta alebo URI FileLocationHandler (napr. `file://`, `data://`, `http://`, `https://` alebo `sftp://`) výmeny EDIFACT ORDERS na čítanie"
+        },
+        "app.RWRpZmFjdA.action.cmVhZC1vcmRlcnM.option.ZW5jb2Rpbmc.display_name": {
+          "source": "Character encoding",
+          "message": "Kódovanie znakov"
+        },
+        "app.RWRpZmFjdA.action.cmVhZC1vcmRlcnM.option.ZW5jb2Rpbmc.short_desc": {
+          "source": "Optional character encoding override",
+          "message": "Voliteľné prepísanie znakového kódovania"
+        },
+        "app.RWRpZmFjdA.action.cmVhZC1vcmRlcnM.option.ZW5jb2Rpbmc.desc": {
+          "source": "Optional character encoding override. When omitted, the reader maps the `UNB` syntax identifier (`UNOA`/`UNOB` to `ASCII`, `UNOC` to `ISO-8859-1`)",
+          "message": "Voliteľné prepísanie znakového kódovania. Ak nie je zadané, čítačka mapuje syntaktický identifikátor `UNB` (`UNOA`/`UNOB` na `ASCII`, `UNOC` na `ISO-8859-1`)"
+        },
+        "app.RWRpZmFjdA.action.cmVhZC1vcmRlcnM.option.ZW5jb2Rpbmc.allowed-value.c3RyaW5nOklTTy04ODU5LTE.desc": {
+          "source": "ISO 8859-1 (Latin-1, default)",
+          "message": "ISO 8859-1 (Latin-1, predvolené)"
+        },
+        "app.RWRpZmFjdA.action.cmVhZC1vcmRlcnM.option.ZW5jb2Rpbmc.allowed-value.c3RyaW5nOlVURi04.desc": {
+          "source": "UTF-8 (recommended for Unicode)",
+          "message": "UTF-8 (odporúčané pre Unicode)"
+        },
+        "app.RWRpZmFjdA.action.cmVhZC1vcmRlcnM.option.ZW5jb2Rpbmc.allowed-value.c3RyaW5nOkFTQ0lJ.desc": {
+          "source": "US-ASCII (basic)",
+          "message": "US-ASCII (základné)"
+        },
+        "app.RWRpZmFjdA.action.cmVhZC1vcmRlcnM.option.ZW5jb2Rpbmc.allowed-value.c3RyaW5nOklTTy04ODU5LTI.desc": {
+          "source": "ISO 8859-2 (Central European)",
+          "message": "ISO 8859-2 (stredoeurópske)"
+        },
+        "app.RWRpZmFjdA.action.cmVhZC1vcmRlcnM.option.ZW5jb2Rpbmc.allowed-value.c3RyaW5nOklTTy04ODU5LTU.desc": {
+          "source": "ISO 8859-5 (Cyrillic)",
+          "message": "ISO 8859-5 (cyrilika)"
+        },
+        "app.RWRpZmFjdA.action.cmVhZC1vcmRlcnM.option.ZW5jb2Rpbmc.allowed-value.c3RyaW5nOklTTy04ODU5LTk.desc": {
+          "source": "ISO 8859-9 (Turkish)",
+          "message": "ISO 8859-9 (turecké)"
+        },
+        "app.RWRpZmFjdA.action.cmVhZC1vcmRlcnM.option.ZW5jb2RpbmdfZXJyb3Jz.display_name": {
+          "source": "Encoding errors",
+          "message": "Chyby kódovania"
+        },
+        "app.RWRpZmFjdA.action.cmVhZC1vcmRlcnM.option.ZW5jb2RpbmdfZXJyb3Jz.short_desc": {
+          "source": "What text that is not valid in its character encoding gives",
+          "message": "Čo dáva text, ktorý nie je platný vo svojom kódovaní znakov"
+        },
+        "app.RWRpZmFjdA.action.cmVhZC1vcmRlcnM.option.ZW5jb2RpbmdfZXJyb3Jz.desc": {
+          "source": "What input text that is not valid in its character encoding gives: `raise` (the default) raises an `INVALID-ENCODING` error, `latin1` reads the invalid text (a whole line, for data read by line) as `ISO-8859-1`, and `keep` keeps it in the input encoding without a check",
+          "message": "Čo dáva vstupný text, ktorý nie je platný vo svojom kódovaní znakov: `raise` (predvolené) vyvolá chybu `INVALID-ENCODING`, `latin1` prečíta neplatný text (pri dátach čítaných po riadkoch celý riadok) ako `ISO-8859-1` a `keep` ho ponechá vo vstupnom kódovaní bez kontroly"
+        },
+        "app.RWRpZmFjdA.action.cmVhZC1vcmRlcnM.option.ZW5jb2RpbmdfZXJyb3Jz.allowed-value.c3RyaW5nOnJhaXNl.display_name": {
+          "source": "Raise an error",
+          "message": "Vyvolať chybu"
+        },
+        "app.RWRpZmFjdA.action.cmVhZC1vcmRlcnM.option.ZW5jb2RpbmdfZXJyb3Jz.allowed-value.c3RyaW5nOnJhaXNl.desc": {
+          "source": "Raise an `INVALID-ENCODING` error for text that is not valid; the default",
+          "message": "Vyvolať chybu `INVALID-ENCODING` pre neplatný text; predvolené"
+        },
+        "app.RWRpZmFjdA.action.cmVhZC1vcmRlcnM.option.ZW5jb2RpbmdfZXJyb3Jz.allowed-value.c3RyaW5nOmxhdGluMQ.display_name": {
+          "source": "Read as Latin-1",
+          "message": "Čítať ako Latin-1"
+        },
+        "app.RWRpZmFjdA.action.cmVhZC1vcmRlcnM.option.ZW5jb2RpbmdfZXJyb3Jz.allowed-value.c3RyaW5nOmxhdGluMQ.desc": {
+          "source": "Read text that is not valid (a whole line, for data read by line) as `ISO-8859-1`, with its bytes",
+          "message": "Čítať neplatný text (pri dátach čítaných po riadkoch celý riadok) ako `ISO-8859-1` s jeho bajtmi"
+        },
+        "app.RWRpZmFjdA.action.cmVhZC1vcmRlcnM.option.ZW5jb2RpbmdfZXJyb3Jz.allowed-value.c3RyaW5nOmtlZXA.display_name": {
+          "source": "Keep without a check",
+          "message": "Ponechať bez kontroly"
+        },
+        "app.RWRpZmFjdA.action.cmVhZC1vcmRlcnM.option.ZW5jb2RpbmdfZXJyb3Jz.allowed-value.c3RyaW5nOmtlZXA.desc": {
+          "source": "Keep the text in the input encoding as read, without a check",
+          "message": "Ponechať text vo vstupnom kódovaní tak, ako bol prečítaný, bez kontroly"
+        },
+        "app.RWRpZmFjdA.action.cmVhZC1vcmRlcnM.option.YWNjZXB0X3Rlc3Q.display_name": {
+          "source": "Accept test interchanges",
+          "message": "Prijať testovacie výmeny"
+        },
+        "app.RWRpZmFjdA.action.cmVhZC1vcmRlcnM.option.YWNjZXB0X3Rlc3Q.short_desc": {
+          "source": "Allow interchanges marked with UNB test indicator 1",
+          "message": "Povoliť výmeny označené testovacím indikátorom UNB 1"
+        },
+        "app.RWRpZmFjdA.action.cmVhZC1vcmRlcnM.option.YWNjZXB0X3Rlc3Q.desc": {
+          "source": "When `False` (default), interchanges carrying `UNB` DE 0035 = `1` are refused with `EDIFACT-ENVELOPE-ERROR`. Set to `True` to read test interchanges and set `interchange.test_indicator` to `True`",
+          "message": "Pri hodnote `False` (predvolene) sú výmeny s `UNB` DE 0035 = `1` odmietnuté s chybou `EDIFACT-ENVELOPE-ERROR`. Nastavte na `True` na čítanie testovacích výmen a nastavenie `interchange.test_indicator` na `True`"
+        },
+        "app.RWRpZmFjdA.action.cmVhZC1vcmRlcnM.option.dGltZXpvbmU.display_name": {
+          "source": "Timezone",
+          "message": "Časové pásmo"
+        },
+        "app.RWRpZmFjdA.action.cmVhZC1vcmRlcnM.option.dGltZXpvbmU.short_desc": {
+          "source": "Timezone for EDIFACT dates without a timezone",
+          "message": "Časové pásmo pre dátumy EDIFACT bez časového pásma"
+        },
+        "app.RWRpZmFjdA.action.cmVhZC1vcmRlcnM.option.dGltZXpvbmU.desc": {
+          "source": "IANA timezone name (default `UTC`) applied to `DTM` and `UNB` dates that carry no timezone. Date-only `DTM` format `102` (`CCYYMMDD`) is kept at midnight in this timezone so the calendar date does not shift",
+          "message": "Názov časového pásma IANA (predvolene `UTC`) použitý pre dátumy `DTM` a `UNB` bez časového pásma. Dátum bez času vo formáte `DTM` `102` (`CCYYMMDD`) zostáva o polnoci v tomto pásme, takže sa kalendárny dátum neposunie"
+        },
+        "app.RWRpZmFjdA.action.cmVhZC1vcmRlcnM.option.cGFydG5lcl9wcm9maWxl.display_name": {
+          "source": "Partner profile",
+          "message": "Profil partnera"
+        },
+        "app.RWRpZmFjdA.action.cmVhZC1vcmRlcnM.option.cGFydG5lcl9wcm9maWxl.short_desc": {
+          "source": "Bounded qualifier overrides for a trading partner",
+          "message": "Obmedzené prepisy kvalifikátorov pre obchodného partnera"
+        },
+        "app.RWRpZmFjdA.action.cmVhZC1vcmRlcnM.option.cGFydG5lcl9wcm9maWxl.desc": {
+          "source": "Optional bounded qualifier overrides (`party_qualifiers`, `party_id_qualifier`, `item_id_qualifiers`, `price_qualifier`, `date_qualifiers`, `quantity_qualifiers`, and `check_quantity_sum`)",
+          "message": "Voliteľné obmedzené prepisy kvalifikátorov (`party_qualifiers`, `party_id_qualifier`, `item_id_qualifiers`, `price_qualifier`, `date_qualifiers`, `quantity_qualifiers` a `check_quantity_sum`)"
+        },
+        "app.RWRpZmFjdA.action.cmVhZC1vcmRlcnM.option.cGFydG5lcl9wcm9maWxl.field.Y2hlY2tfcXVhbnRpdHlfc3Vt.display_name": {
+          "source": "Check quantity sum",
+          "message": "Kontrolovať súčet množstva"
+        },
+        "app.RWRpZmFjdA.action.cmVhZC1vcmRlcnM.option.cGFydG5lcl9wcm9maWxl.field.Y2hlY2tfcXVhbnRpdHlfc3Vt.short_desc": {
+          "source": "Verify CNT+1 against summed line quantities",
+          "message": "Overiť CNT+1 oproti súčtu množstiev na riadkoch"
+        },
+        "app.RWRpZmFjdA.action.cmVhZC1vcmRlcnM.option.cGFydG5lcl9wcm9maWxl.field.Y2hlY2tfcXVhbnRpdHlfc3Vt.desc": {
+          "source": "When `True` (default), verify `CNT+1` against the sum of ordered line quantities whenever `CNT+1` is present; set to `False` for partners whose orders mix units",
+          "message": "Pri hodnote `True` (predvolene) overí `CNT+1` oproti súčtu objednaných množstiev na riadkoch, kedykoľvek je `CNT+1` prítomný; nastavte na `False` pre partnerov, ktorých objednávky miešajú jednotky"
+        },
+        "app.RWRpZmFjdA.action.cmVhZC1vcmRlcnM.option.cGFydG5lcl9wcm9maWxl.field.ZGF0ZV9xdWFsaWZpZXJz.display_name": {
+          "source": "Date qualifiers",
+          "message": "Kvalifikátory dátumov"
+        },
+        "app.RWRpZmFjdA.action.cmVhZC1vcmRlcnM.option.cGFydG5lcl9wcm9maWxl.field.ZGF0ZV9xdWFsaWZpZXJz.short_desc": {
+          "source": "Custom DTM date qualifiers",
+          "message": "Vlastné kvalifikátory dátumov DTM"
+        },
+        "app.RWRpZmFjdA.action.cmVhZC1vcmRlcnM.option.cGFydG5lcl9wcm9maWxl.field.ZGF0ZV9xdWFsaWZpZXJz.desc": {
+          "source": "Optional map overriding default `DTM` qualifiers for `order` (`137`), `requested_delivery` (`2`), `earliest_delivery` (`64`), and `latest_delivery` (`63`)",
+          "message": "Voliteľná mapa prepisujúca predvolené kvalifikátory `DTM` pre `order` (`137`), `requested_delivery` (`2`), `earliest_delivery` (`64`) a `latest_delivery` (`63`)"
+        },
+        "app.RWRpZmFjdA.action.cmVhZC1vcmRlcnM.option.cGFydG5lcl9wcm9maWxl.field.aXRlbV9pZF9xdWFsaWZpZXJz.display_name": {
+          "source": "Item ID qualifiers",
+          "message": "Kvalifikátory ID položiek"
+        },
+        "app.RWRpZmFjdA.action.cmVhZC1vcmRlcnM.option.cGFydG5lcl9wcm9maWxl.field.aXRlbV9pZF9xdWFsaWZpZXJz.short_desc": {
+          "source": "Custom item identifier qualifiers",
+          "message": "Vlastné kvalifikátory identifikátorov položiek"
+        },
+        "app.RWRpZmFjdA.action.cmVhZC1vcmRlcnM.option.cGFydG5lcl9wcm9maWxl.field.aXRlbV9pZF9xdWFsaWZpZXJz.desc": {
+          "source": "Optional map overriding default item identifier qualifiers for `gtin` (`SRV`), `supplier_sku` (`SA`), and `buyer_sku` (`BP`)",
+          "message": "Voliteľná mapa prepisujúca predvolené kvalifikátory identifikátorov položiek pre `gtin` (`SRV`), `supplier_sku` (`SA`) a `buyer_sku` (`BP`)"
+        },
+        "app.RWRpZmFjdA.action.cmVhZC1vcmRlcnM.option.cGFydG5lcl9wcm9maWxl.field.cGFydHlfaWRfcXVhbGlmaWVy.display_name": {
+          "source": "Party ID qualifier",
+          "message": "Kvalifikátor ID strany"
+        },
+        "app.RWRpZmFjdA.action.cmVhZC1vcmRlcnM.option.cGFydG5lcl9wcm9maWxl.field.cGFydHlfaWRfcXVhbGlmaWVy.short_desc": {
+          "source": "Default party identifier qualifier",
+          "message": "Predvolený kvalifikátor identifikátora strany"
+        },
+        "app.RWRpZmFjdA.action.cmVhZC1vcmRlcnM.option.cGFydG5lcl9wcm9maWxl.field.cGFydHlfaWRfcXVhbGlmaWVy.desc": {
+          "source": "Optional override for the default party identifier qualifier (`9` for GS1 GLN)",
+          "message": "Voliteľné prepísanie predvoleného kvalifikátora identifikátora strany (`9` pre GS1 GLN)"
+        },
+        "app.RWRpZmFjdA.action.cmVhZC1vcmRlcnM.option.cGFydG5lcl9wcm9maWxl.field.cGFydHlfcXVhbGlmaWVycw.display_name": {
+          "source": "Party qualifiers",
+          "message": "Kvalifikátory strán"
+        },
+        "app.RWRpZmFjdA.action.cmVhZC1vcmRlcnM.option.cGFydG5lcl9wcm9maWxl.field.cGFydHlfcXVhbGlmaWVycw.short_desc": {
+          "source": "Custom NAD party role qualifiers",
+          "message": "Vlastné kvalifikátory rolí strán NAD"
+        },
+        "app.RWRpZmFjdA.action.cmVhZC1vcmRlcnM.option.cGFydG5lcl9wcm9maWxl.field.cGFydHlfcXVhbGlmaWVycw.desc": {
+          "source": "Optional map overriding default `NAD` qualifiers for `buyer` (`BY`), `supplier` (`SU`), `ship_to` (`DP`), and `invoice_to` (`IV`)",
+          "message": "Voliteľná mapa prepisujúca predvolené kvalifikátory `NAD` pre `buyer` (`BY`), `supplier` (`SU`), `ship_to` (`DP`) a `invoice_to` (`IV`)"
+        },
+        "app.RWRpZmFjdA.action.cmVhZC1vcmRlcnM.option.cGFydG5lcl9wcm9maWxl.field.cHJpY2VfcXVhbGlmaWVy.display_name": {
+          "source": "Price qualifier",
+          "message": "Kvalifikátor ceny"
+        },
+        "app.RWRpZmFjdA.action.cmVhZC1vcmRlcnM.option.cGFydG5lcl9wcm9maWxl.field.cHJpY2VfcXVhbGlmaWVy.short_desc": {
+          "source": "Preferred PRI price qualifier",
+          "message": "Preferovaný cenový kvalifikátor PRI"
+        },
+        "app.RWRpZmFjdA.action.cmVhZC1vcmRlcnM.option.cGFydG5lcl9wcm9maWxl.field.cHJpY2VfcXVhbGlmaWVy.desc": {
+          "source": "Optional preferred `PRI` qualifier (`AAA` for net price or `AAB` for gross price)",
+          "message": "Voliteľný preferovaný kvalifikátor `PRI` (`AAA` pre čistú cenu alebo `AAB` pre hrubú cenu)"
+        },
+        "app.RWRpZmFjdA.action.cmVhZC1vcmRlcnM.option.cGFydG5lcl9wcm9maWxl.field.cHJpY2VfcXVhbGlmaWVy.allowed-value.c3RyaW5nOkFBQQ.display_name": {
+          "source": "Net price (AAA)",
+          "message": "Čistá cena (AAA)"
+        },
+        "app.RWRpZmFjdA.action.cmVhZC1vcmRlcnM.option.cGFydG5lcl9wcm9maWxl.field.cHJpY2VfcXVhbGlmaWVy.allowed-value.c3RyaW5nOkFBQQ.desc": {
+          "source": "Prefer net calculation price (`PRI+AAA`)",
+          "message": "Preferovať čistú kalkulačnú cenu (`PRI+AAA`)"
+        },
+        "app.RWRpZmFjdA.action.cmVhZC1vcmRlcnM.option.cGFydG5lcl9wcm9maWxl.field.cHJpY2VfcXVhbGlmaWVy.allowed-value.c3RyaW5nOkFBQg.display_name": {
+          "source": "Gross price (AAB)",
+          "message": "Hrubá cena (AAB)"
+        },
+        "app.RWRpZmFjdA.action.cmVhZC1vcmRlcnM.option.cGFydG5lcl9wcm9maWxl.field.cHJpY2VfcXVhbGlmaWVy.allowed-value.c3RyaW5nOkFBQg.desc": {
+          "source": "Prefer gross calculation price (`PRI+AAB`)",
+          "message": "Preferovať hrubú kalkulačnú cenu (`PRI+AAB`)"
+        },
+        "app.RWRpZmFjdA.action.cmVhZC1vcmRlcnM.option.cGFydG5lcl9wcm9maWxl.field.cXVhbnRpdHlfcXVhbGlmaWVycw.display_name": {
+          "source": "Quantity qualifiers",
+          "message": "Kvalifikátory množstva"
+        },
+        "app.RWRpZmFjdA.action.cmVhZC1vcmRlcnM.option.cGFydG5lcl9wcm9maWxl.field.cXVhbnRpdHlfcXVhbGlmaWVycw.short_desc": {
+          "source": "Custom QTY quantity qualifiers",
+          "message": "Vlastné kvalifikátory množstva QTY"
+        },
+        "app.RWRpZmFjdA.action.cmVhZC1vcmRlcnM.option.cGFydG5lcl9wcm9maWxl.field.cXVhbnRpdHlfcXVhbGlmaWVycw.desc": {
+          "source": "Optional map overriding default `QTY` qualifiers for `ordered` (`21`)",
+          "message": "Voliteľná mapa prepisujúca predvolené kvalifikátory `QTY` pre `ordered` (`21`)"
+        },
+        "app.RWRpZmFjdA.action.cmVhZC1vcmRlcnM.option.bGltaXRz.display_name": {
+          "source": "Parser limits",
+          "message": "Limity parsera"
+        },
+        "app.RWRpZmFjdA.action.cmVhZC1vcmRlcnM.option.bGltaXRz.short_desc": {
+          "source": "Resource limits for streaming and decoded parsing",
+          "message": "Limity prostriedkov pre prúdové a dekódované parsovanie"
+        },
+        "app.RWRpZmFjdA.action.cmVhZC1vcmRlcnM.option.bGltaXRz.desc": {
+          "source": "Optional parser limits (`max_input_bytes`, `max_segment_bytes`, `max_segments`, `max_messages`, `max_lines_per_message`, `max_decoded_elements`). Hard caps cannot be raised above the module ceilings",
+          "message": "Voliteľné limity parsera (`max_input_bytes`, `max_segment_bytes`, `max_segments`, `max_messages`, `max_lines_per_message`, `max_decoded_elements`). Pevné stropy nemožno zvýšiť nad limity modulu"
+        },
+        "app.RWRpZmFjdA.action.cmVhZC1vcmRlcnM.option.bGltaXRz.field.bWF4X2RlY29kZWRfZWxlbWVudHM.display_name": {
+          "source": "Maximum decoded elements",
+          "message": "Maximum dekódovaných prvkov"
+        },
+        "app.RWRpZmFjdA.action.cmVhZC1vcmRlcnM.option.bGltaXRz.field.bWF4X2RlY29kZWRfZWxlbWVudHM.short_desc": {
+          "source": "Maximum total decoded elements and components",
+          "message": "Maximálny celkový počet dekódovaných prvkov a komponentov"
+        },
+        "app.RWRpZmFjdA.action.cmVhZC1vcmRlcnM.option.bGltaXRz.field.bWF4X2RlY29kZWRfZWxlbWVudHM.desc": {
+          "source": "Maximum total decoded elements and components (including empty repeats) across one interchange (default 200,000, hard cap 500,000)",
+          "message": "Maximálny celkový počet dekódovaných prvkov a komponentov (vrátane prázdnych opakovaní) v jednej výmene (predvolene 200 000, pevný strop 500 000)"
+        },
+        "app.RWRpZmFjdA.action.cmVhZC1vcmRlcnM.option.bGltaXRz.field.bWF4X2lucHV0X2J5dGVz.display_name": {
+          "source": "Maximum input bytes",
+          "message": "Maximum vstupných bajtov"
+        },
+        "app.RWRpZmFjdA.action.cmVhZC1vcmRlcnM.option.bGltaXRz.field.bWF4X2lucHV0X2J5dGVz.short_desc": {
+          "source": "Maximum encoded input size in bytes",
+          "message": "Maximálna veľkosť zakódovaného vstupu v bajtoch"
+        },
+        "app.RWRpZmFjdA.action.cmVhZC1vcmRlcnM.option.bGltaXRz.field.bWF4X2lucHV0X2J5dGVz.desc": {
+          "source": "Maximum encoded input size in bytes (default 10 MiB, hard cap 50 MiB)",
+          "message": "Maximálna veľkosť zakódovaného vstupu v bajtoch (predvolene 10 MiB, pevný strop 50 MiB)"
+        },
+        "app.RWRpZmFjdA.action.cmVhZC1vcmRlcnM.option.bGltaXRz.field.bWF4X2xpbmVzX3Blcl9tZXNzYWdl.display_name": {
+          "source": "Maximum lines per message",
+          "message": "Maximum riadkov na správu"
+        },
+        "app.RWRpZmFjdA.action.cmVhZC1vcmRlcnM.option.bGltaXRz.field.bWF4X2xpbmVzX3Blcl9tZXNzYWdl.short_desc": {
+          "source": "Maximum order lines per message",
+          "message": "Maximum riadkov objednávky na správu"
+        },
+        "app.RWRpZmFjdA.action.cmVhZC1vcmRlcnM.option.bGltaXRz.field.bWF4X2xpbmVzX3Blcl9tZXNzYWdl.desc": {
+          "source": "Maximum number of `LIN` line items allowed in a single message (default 10,000, hard cap 100,000)",
+          "message": "Maximálny počet položiek `LIN` povolených v jednej správe (predvolene 10 000, pevný strop 100 000)"
+        },
+        "app.RWRpZmFjdA.action.cmVhZC1vcmRlcnM.option.bGltaXRz.field.bWF4X21lc3NhZ2Vz.display_name": {
+          "source": "Maximum messages",
+          "message": "Maximum správ"
+        },
+        "app.RWRpZmFjdA.action.cmVhZC1vcmRlcnM.option.bGltaXRz.field.bWF4X21lc3NhZ2Vz.short_desc": {
+          "source": "Maximum messages per interchange",
+          "message": "Maximum správ na výmenu"
+        },
+        "app.RWRpZmFjdA.action.cmVhZC1vcmRlcnM.option.bGltaXRz.field.bWF4X21lc3NhZ2Vz.desc": {
+          "source": "Maximum number of messages allowed in one interchange (default 5,000, hard cap 50,000)",
+          "message": "Maximálny počet správ povolených v jednej výmene (predvolene 5 000, pevný strop 50 000)"
+        },
+        "app.RWRpZmFjdA.action.cmVhZC1vcmRlcnM.option.bGltaXRz.field.bWF4X3NlZ21lbnRfYnl0ZXM.display_name": {
+          "source": "Maximum segment bytes",
+          "message": "Maximum bajtov segmentu"
+        },
+        "app.RWRpZmFjdA.action.cmVhZC1vcmRlcnM.option.bGltaXRz.field.bWF4X3NlZ21lbnRfYnl0ZXM.short_desc": {
+          "source": "Maximum size of a single segment in bytes",
+          "message": "Maximálna veľkosť jedného segmentu v bajtoch"
+        },
+        "app.RWRpZmFjdA.action.cmVhZC1vcmRlcnM.option.bGltaXRz.field.bWF4X3NlZ21lbnRfYnl0ZXM.desc": {
+          "source": "Maximum byte length of a single EDIFACT segment (default 64 KiB, hard cap 1 MiB)",
+          "message": "Maximálna dĺžka jedného segmentu EDIFACT v bajtoch (predvolene 64 KiB, pevný strop 1 MiB)"
+        },
+        "app.RWRpZmFjdA.action.cmVhZC1vcmRlcnM.option.bGltaXRz.field.bWF4X3NlZ21lbnRz.display_name": {
+          "source": "Maximum segments",
+          "message": "Maximum segmentov"
+        },
+        "app.RWRpZmFjdA.action.cmVhZC1vcmRlcnM.option.bGltaXRz.field.bWF4X3NlZ21lbnRz.short_desc": {
+          "source": "Maximum segments per interchange",
+          "message": "Maximum segmentov na výmenu"
+        },
+        "app.RWRpZmFjdA.action.cmVhZC1vcmRlcnM.option.bGltaXRz.field.bWF4X3NlZ21lbnRz.desc": {
+          "source": "Maximum number of segments allowed in one interchange (default 50,000, hard cap 500,000)",
+          "message": "Maximálny počet segmentov povolených v jednej výmene (predvolene 50 000, pevný strop 500 000)"
+        },
+        "app.RWRpZmFjdA.action.cmVhZC1vcmRlcnM.option.c2NoZW1hX3JlbGVhc2U.display_name": {
+          "source": "Schema release",
+          "message": "Vydanie schémy"
+        },
+        "app.RWRpZmFjdA.action.cmVhZC1vcmRlcnM.option.c2NoZW1hX3JlbGVhc2U.short_desc": {
+          "source": "Optional EDIFACT directory release to validate strictly",
+          "message": "Voliteľné vydanie adresára EDIFACT na striktnú validáciu"
+        },
+        "app.RWRpZmFjdA.action.cmVhZC1vcmRlcnM.option.c2NoZW1hX3JlbGVhc2U.desc": {
+          "source": "Optional EDIFACT directory release name (for example `D01B`) loaded strictly via `EdifactSchemaRegistry::loadRelease()`",
+          "message": "Voliteľný názov vydania adresára EDIFACT (napríklad `D01B`) načítaný striktne cez `EdifactSchemaRegistry::loadRelease()`"
+        },
+        "app.RWRpZmFjdA.action.cmVhZC1vcmRlcnM.option.c2NoZW1hX2Rpcg.display_name": {
+          "source": "Schema directory",
+          "message": "Adresár schémy"
+        },
+        "app.RWRpZmFjdA.action.cmVhZC1vcmRlcnM.option.c2NoZW1hX2Rpcg.short_desc": {
+          "source": "Optional flat-file directory path for schema_release",
+          "message": "Voliteľná cesta k adresáru plochých súborov pre schema_release"
+        },
+        "app.RWRpZmFjdA.action.cmVhZC1vcmRlcnM.option.c2NoZW1hX2Rpcg.desc": {
+          "source": "Optional local directory containing EDIFACT flat-file schema definitions for `schema_release`",
+          "message": "Voliteľný lokálny adresár obsahujúci definície schém EDIFACT v plochých súboroch pre `schema_release`"
+        },
+        "app.RWRpZmFjdA.action.cmVhZC1vcmRlcnMtZGF0YQ.display_name": {
+          "source": "Read EDIFACT orders data",
+          "message": "Čítať dáta objednávok EDIFACT"
+        },
+        "app.RWRpZmFjdA.action.cmVhZC1vcmRlcnMtZGF0YQ.short_desc": {
+          "source": "Read GS1 EANCOM 2002 S3 (D.01B) ORDERS purchase orders from inline data",
+          "message": "Čítať nákupné objednávky GS1 EANCOM 2002 S3 (D.01B) ORDERS z vložených dát"
+        },
+        "app.RWRpZmFjdA.action.cmVhZC1vcmRlcnMtZGF0YQ.desc": {
+          "source": "Read and validate GS1 EANCOM 2002 S3 (`ORDERS:D:01B:UN:EAN010`) purchase order interchanges from an inline string or binary payload, returning transport-neutral `EdiOrder` records. Validates the complete interchange envelope and all orders before yielding the first record.",
+          "message": "Číta a validuje výmeny nákupných objednávok GS1 EANCOM 2002 S3 (`ORDERS:D:01B:UN:EAN010`) z vloženého reťazca alebo binárnych dát a vracia prenosovo neutrálne záznamy `EdiOrder`. Pred vrátením prvého záznamu zvaliduje celú obálku výmeny a všetky objednávky."
+        },
+        "app.RWRpZmFjdA.action.cmVhZC1vcmRlcnMtZGF0YQ.option.ZGF0YQ.display_name": {
+          "source": "EDIFACT data",
+          "message": "Dáta EDIFACT"
+        },
+        "app.RWRpZmFjdA.action.cmVhZC1vcmRlcnMtZGF0YQ.option.ZGF0YQ.short_desc": {
+          "source": "Inline EDIFACT ORDERS interchange data",
+          "message": "Vložené dáta výmeny EDIFACT ORDERS"
+        },
+        "app.RWRpZmFjdA.action.cmVhZC1vcmRlcnMtZGF0YQ.option.ZGF0YQ.desc": {
+          "source": "Inline EDIFACT ORDERS interchange as a string or binary payload. Use this option instead of `path` when the interchange is already in memory",
+          "message": "Vložená výmena EDIFACT ORDERS ako reťazec alebo binárne dáta. Použite túto voľbu namiesto `path`, keď je výmena už v pamäti"
+        },
+        "app.RWRpZmFjdA.action.cmVhZC1vcmRlcnMtZGF0YQ.option.ZW5jb2Rpbmc.display_name": {
+          "source": "Character encoding",
+          "message": "Kódovanie znakov"
+        },
+        "app.RWRpZmFjdA.action.cmVhZC1vcmRlcnMtZGF0YQ.option.ZW5jb2Rpbmc.short_desc": {
+          "source": "Optional character encoding override",
+          "message": "Voliteľné prepísanie znakového kódovania"
+        },
+        "app.RWRpZmFjdA.action.cmVhZC1vcmRlcnMtZGF0YQ.option.ZW5jb2Rpbmc.desc": {
+          "source": "Optional character encoding override. When omitted, the reader maps the `UNB` syntax identifier (`UNOA`/`UNOB` to `ASCII`, `UNOC` to `ISO-8859-1`)",
+          "message": "Voliteľné prepísanie znakového kódovania. Ak nie je zadané, čítačka mapuje syntaktický identifikátor `UNB` (`UNOA`/`UNOB` na `ASCII`, `UNOC` na `ISO-8859-1`)"
+        },
+        "app.RWRpZmFjdA.action.cmVhZC1vcmRlcnMtZGF0YQ.option.ZW5jb2Rpbmc.allowed-value.c3RyaW5nOklTTy04ODU5LTE.desc": {
+          "source": "ISO 8859-1 (Latin-1, default)",
+          "message": "ISO 8859-1 (Latin-1, predvolené)"
+        },
+        "app.RWRpZmFjdA.action.cmVhZC1vcmRlcnMtZGF0YQ.option.ZW5jb2Rpbmc.allowed-value.c3RyaW5nOlVURi04.desc": {
+          "source": "UTF-8 (recommended for Unicode)",
+          "message": "UTF-8 (odporúčané pre Unicode)"
+        },
+        "app.RWRpZmFjdA.action.cmVhZC1vcmRlcnMtZGF0YQ.option.ZW5jb2Rpbmc.allowed-value.c3RyaW5nOkFTQ0lJ.desc": {
+          "source": "US-ASCII (basic)",
+          "message": "US-ASCII (základné)"
+        },
+        "app.RWRpZmFjdA.action.cmVhZC1vcmRlcnMtZGF0YQ.option.ZW5jb2Rpbmc.allowed-value.c3RyaW5nOklTTy04ODU5LTI.desc": {
+          "source": "ISO 8859-2 (Central European)",
+          "message": "ISO 8859-2 (stredoeurópske)"
+        },
+        "app.RWRpZmFjdA.action.cmVhZC1vcmRlcnMtZGF0YQ.option.ZW5jb2Rpbmc.allowed-value.c3RyaW5nOklTTy04ODU5LTU.desc": {
+          "source": "ISO 8859-5 (Cyrillic)",
+          "message": "ISO 8859-5 (cyrilika)"
+        },
+        "app.RWRpZmFjdA.action.cmVhZC1vcmRlcnMtZGF0YQ.option.ZW5jb2Rpbmc.allowed-value.c3RyaW5nOklTTy04ODU5LTk.desc": {
+          "source": "ISO 8859-9 (Turkish)",
+          "message": "ISO 8859-9 (turecké)"
+        },
+        "app.RWRpZmFjdA.action.cmVhZC1vcmRlcnMtZGF0YQ.option.ZW5jb2RpbmdfZXJyb3Jz.display_name": {
+          "source": "Encoding errors",
+          "message": "Chyby kódovania"
+        },
+        "app.RWRpZmFjdA.action.cmVhZC1vcmRlcnMtZGF0YQ.option.ZW5jb2RpbmdfZXJyb3Jz.short_desc": {
+          "source": "What text that is not valid in its character encoding gives",
+          "message": "Čo dáva text, ktorý nie je platný vo svojom kódovaní znakov"
+        },
+        "app.RWRpZmFjdA.action.cmVhZC1vcmRlcnMtZGF0YQ.option.ZW5jb2RpbmdfZXJyb3Jz.desc": {
+          "source": "What input text that is not valid in its character encoding gives: `raise` (the default) raises an `INVALID-ENCODING` error, `latin1` reads the invalid text (a whole line, for data read by line) as `ISO-8859-1`, and `keep` keeps it in the input encoding without a check",
+          "message": "Čo dáva vstupný text, ktorý nie je platný vo svojom kódovaní znakov: `raise` (predvolené) vyvolá chybu `INVALID-ENCODING`, `latin1` prečíta neplatný text (pri dátach čítaných po riadkoch celý riadok) ako `ISO-8859-1` a `keep` ho ponechá vo vstupnom kódovaní bez kontroly"
+        },
+        "app.RWRpZmFjdA.action.cmVhZC1vcmRlcnMtZGF0YQ.option.ZW5jb2RpbmdfZXJyb3Jz.allowed-value.c3RyaW5nOnJhaXNl.display_name": {
+          "source": "Raise an error",
+          "message": "Vyvolať chybu"
+        },
+        "app.RWRpZmFjdA.action.cmVhZC1vcmRlcnMtZGF0YQ.option.ZW5jb2RpbmdfZXJyb3Jz.allowed-value.c3RyaW5nOnJhaXNl.desc": {
+          "source": "Raise an `INVALID-ENCODING` error for text that is not valid; the default",
+          "message": "Vyvolať chybu `INVALID-ENCODING` pre neplatný text; predvolené"
+        },
+        "app.RWRpZmFjdA.action.cmVhZC1vcmRlcnMtZGF0YQ.option.ZW5jb2RpbmdfZXJyb3Jz.allowed-value.c3RyaW5nOmxhdGluMQ.display_name": {
+          "source": "Read as Latin-1",
+          "message": "Čítať ako Latin-1"
+        },
+        "app.RWRpZmFjdA.action.cmVhZC1vcmRlcnMtZGF0YQ.option.ZW5jb2RpbmdfZXJyb3Jz.allowed-value.c3RyaW5nOmxhdGluMQ.desc": {
+          "source": "Read text that is not valid (a whole line, for data read by line) as `ISO-8859-1`, with its bytes",
+          "message": "Čítať neplatný text (pri dátach čítaných po riadkoch celý riadok) ako `ISO-8859-1` s jeho bajtmi"
+        },
+        "app.RWRpZmFjdA.action.cmVhZC1vcmRlcnMtZGF0YQ.option.ZW5jb2RpbmdfZXJyb3Jz.allowed-value.c3RyaW5nOmtlZXA.display_name": {
+          "source": "Keep without a check",
+          "message": "Ponechať bez kontroly"
+        },
+        "app.RWRpZmFjdA.action.cmVhZC1vcmRlcnMtZGF0YQ.option.ZW5jb2RpbmdfZXJyb3Jz.allowed-value.c3RyaW5nOmtlZXA.desc": {
+          "source": "Keep the text in the input encoding as read, without a check",
+          "message": "Ponechať text vo vstupnom kódovaní tak, ako bol prečítaný, bez kontroly"
+        },
+        "app.RWRpZmFjdA.action.cmVhZC1vcmRlcnMtZGF0YQ.option.YWNjZXB0X3Rlc3Q.display_name": {
+          "source": "Accept test interchanges",
+          "message": "Prijať testovacie výmeny"
+        },
+        "app.RWRpZmFjdA.action.cmVhZC1vcmRlcnMtZGF0YQ.option.YWNjZXB0X3Rlc3Q.short_desc": {
+          "source": "Allow interchanges marked with UNB test indicator 1",
+          "message": "Povoliť výmeny označené testovacím indikátorom UNB 1"
+        },
+        "app.RWRpZmFjdA.action.cmVhZC1vcmRlcnMtZGF0YQ.option.YWNjZXB0X3Rlc3Q.desc": {
+          "source": "When `False` (default), interchanges carrying `UNB` DE 0035 = `1` are refused with `EDIFACT-ENVELOPE-ERROR`. Set to `True` to read test interchanges and set `interchange.test_indicator` to `True`",
+          "message": "Pri hodnote `False` (predvolene) sú výmeny s `UNB` DE 0035 = `1` odmietnuté s chybou `EDIFACT-ENVELOPE-ERROR`. Nastavte na `True` na čítanie testovacích výmen a nastavenie `interchange.test_indicator` na `True`"
+        },
+        "app.RWRpZmFjdA.action.cmVhZC1vcmRlcnMtZGF0YQ.option.dGltZXpvbmU.display_name": {
+          "source": "Timezone",
+          "message": "Časové pásmo"
+        },
+        "app.RWRpZmFjdA.action.cmVhZC1vcmRlcnMtZGF0YQ.option.dGltZXpvbmU.short_desc": {
+          "source": "Timezone for EDIFACT dates without a timezone",
+          "message": "Časové pásmo pre dátumy EDIFACT bez časového pásma"
+        },
+        "app.RWRpZmFjdA.action.cmVhZC1vcmRlcnMtZGF0YQ.option.dGltZXpvbmU.desc": {
+          "source": "IANA timezone name (default `UTC`) applied to `DTM` and `UNB` dates that carry no timezone. Date-only `DTM` format `102` (`CCYYMMDD`) is kept at midnight in this timezone so the calendar date does not shift",
+          "message": "Názov časového pásma IANA (predvolene `UTC`) použitý pre dátumy `DTM` a `UNB` bez časového pásma. Dátum bez času vo formáte `DTM` `102` (`CCYYMMDD`) zostáva o polnoci v tomto pásme, takže sa kalendárny dátum neposunie"
+        },
+        "app.RWRpZmFjdA.action.cmVhZC1vcmRlcnMtZGF0YQ.option.cGFydG5lcl9wcm9maWxl.display_name": {
+          "source": "Partner profile",
+          "message": "Profil partnera"
+        },
+        "app.RWRpZmFjdA.action.cmVhZC1vcmRlcnMtZGF0YQ.option.cGFydG5lcl9wcm9maWxl.short_desc": {
+          "source": "Bounded qualifier overrides for a trading partner",
+          "message": "Obmedzené prepisy kvalifikátorov pre obchodného partnera"
+        },
+        "app.RWRpZmFjdA.action.cmVhZC1vcmRlcnMtZGF0YQ.option.cGFydG5lcl9wcm9maWxl.desc": {
+          "source": "Optional bounded qualifier overrides (`party_qualifiers`, `party_id_qualifier`, `item_id_qualifiers`, `price_qualifier`, `date_qualifiers`, `quantity_qualifiers`, and `check_quantity_sum`)",
+          "message": "Voliteľné obmedzené prepisy kvalifikátorov (`party_qualifiers`, `party_id_qualifier`, `item_id_qualifiers`, `price_qualifier`, `date_qualifiers`, `quantity_qualifiers` a `check_quantity_sum`)"
+        },
+        "app.RWRpZmFjdA.action.cmVhZC1vcmRlcnMtZGF0YQ.option.cGFydG5lcl9wcm9maWxl.field.Y2hlY2tfcXVhbnRpdHlfc3Vt.display_name": {
+          "source": "Check quantity sum",
+          "message": "Kontrolovať súčet množstva"
+        },
+        "app.RWRpZmFjdA.action.cmVhZC1vcmRlcnMtZGF0YQ.option.cGFydG5lcl9wcm9maWxl.field.Y2hlY2tfcXVhbnRpdHlfc3Vt.short_desc": {
+          "source": "Verify CNT+1 against summed line quantities",
+          "message": "Overiť CNT+1 oproti súčtu množstiev na riadkoch"
+        },
+        "app.RWRpZmFjdA.action.cmVhZC1vcmRlcnMtZGF0YQ.option.cGFydG5lcl9wcm9maWxl.field.Y2hlY2tfcXVhbnRpdHlfc3Vt.desc": {
+          "source": "When `True` (default), verify `CNT+1` against the sum of ordered line quantities whenever `CNT+1` is present; set to `False` for partners whose orders mix units",
+          "message": "Pri hodnote `True` (predvolene) overí `CNT+1` oproti súčtu objednaných množstiev na riadkoch, kedykoľvek je `CNT+1` prítomný; nastavte na `False` pre partnerov, ktorých objednávky miešajú jednotky"
+        },
+        "app.RWRpZmFjdA.action.cmVhZC1vcmRlcnMtZGF0YQ.option.cGFydG5lcl9wcm9maWxl.field.ZGF0ZV9xdWFsaWZpZXJz.display_name": {
+          "source": "Date qualifiers",
+          "message": "Kvalifikátory dátumov"
+        },
+        "app.RWRpZmFjdA.action.cmVhZC1vcmRlcnMtZGF0YQ.option.cGFydG5lcl9wcm9maWxl.field.ZGF0ZV9xdWFsaWZpZXJz.short_desc": {
+          "source": "Custom DTM date qualifiers",
+          "message": "Vlastné kvalifikátory dátumov DTM"
+        },
+        "app.RWRpZmFjdA.action.cmVhZC1vcmRlcnMtZGF0YQ.option.cGFydG5lcl9wcm9maWxl.field.ZGF0ZV9xdWFsaWZpZXJz.desc": {
+          "source": "Optional map overriding default `DTM` qualifiers for `order` (`137`), `requested_delivery` (`2`), `earliest_delivery` (`64`), and `latest_delivery` (`63`)",
+          "message": "Voliteľná mapa prepisujúca predvolené kvalifikátory `DTM` pre `order` (`137`), `requested_delivery` (`2`), `earliest_delivery` (`64`) a `latest_delivery` (`63`)"
+        },
+        "app.RWRpZmFjdA.action.cmVhZC1vcmRlcnMtZGF0YQ.option.cGFydG5lcl9wcm9maWxl.field.aXRlbV9pZF9xdWFsaWZpZXJz.display_name": {
+          "source": "Item ID qualifiers",
+          "message": "Kvalifikátory ID položiek"
+        },
+        "app.RWRpZmFjdA.action.cmVhZC1vcmRlcnMtZGF0YQ.option.cGFydG5lcl9wcm9maWxl.field.aXRlbV9pZF9xdWFsaWZpZXJz.short_desc": {
+          "source": "Custom item identifier qualifiers",
+          "message": "Vlastné kvalifikátory identifikátorov položiek"
+        },
+        "app.RWRpZmFjdA.action.cmVhZC1vcmRlcnMtZGF0YQ.option.cGFydG5lcl9wcm9maWxl.field.aXRlbV9pZF9xdWFsaWZpZXJz.desc": {
+          "source": "Optional map overriding default item identifier qualifiers for `gtin` (`SRV`), `supplier_sku` (`SA`), and `buyer_sku` (`BP`)",
+          "message": "Voliteľná mapa prepisujúca predvolené kvalifikátory identifikátorov položiek pre `gtin` (`SRV`), `supplier_sku` (`SA`) a `buyer_sku` (`BP`)"
+        },
+        "app.RWRpZmFjdA.action.cmVhZC1vcmRlcnMtZGF0YQ.option.cGFydG5lcl9wcm9maWxl.field.cGFydHlfaWRfcXVhbGlmaWVy.display_name": {
+          "source": "Party ID qualifier",
+          "message": "Kvalifikátor ID strany"
+        },
+        "app.RWRpZmFjdA.action.cmVhZC1vcmRlcnMtZGF0YQ.option.cGFydG5lcl9wcm9maWxl.field.cGFydHlfaWRfcXVhbGlmaWVy.short_desc": {
+          "source": "Default party identifier qualifier",
+          "message": "Predvolený kvalifikátor identifikátora strany"
+        },
+        "app.RWRpZmFjdA.action.cmVhZC1vcmRlcnMtZGF0YQ.option.cGFydG5lcl9wcm9maWxl.field.cGFydHlfaWRfcXVhbGlmaWVy.desc": {
+          "source": "Optional override for the default party identifier qualifier (`9` for GS1 GLN)",
+          "message": "Voliteľné prepísanie predvoleného kvalifikátora identifikátora strany (`9` pre GS1 GLN)"
+        },
+        "app.RWRpZmFjdA.action.cmVhZC1vcmRlcnMtZGF0YQ.option.cGFydG5lcl9wcm9maWxl.field.cGFydHlfcXVhbGlmaWVycw.display_name": {
+          "source": "Party qualifiers",
+          "message": "Kvalifikátory strán"
+        },
+        "app.RWRpZmFjdA.action.cmVhZC1vcmRlcnMtZGF0YQ.option.cGFydG5lcl9wcm9maWxl.field.cGFydHlfcXVhbGlmaWVycw.short_desc": {
+          "source": "Custom NAD party role qualifiers",
+          "message": "Vlastné kvalifikátory rolí strán NAD"
+        },
+        "app.RWRpZmFjdA.action.cmVhZC1vcmRlcnMtZGF0YQ.option.cGFydG5lcl9wcm9maWxl.field.cGFydHlfcXVhbGlmaWVycw.desc": {
+          "source": "Optional map overriding default `NAD` qualifiers for `buyer` (`BY`), `supplier` (`SU`), `ship_to` (`DP`), and `invoice_to` (`IV`)",
+          "message": "Voliteľná mapa prepisujúca predvolené kvalifikátory `NAD` pre `buyer` (`BY`), `supplier` (`SU`), `ship_to` (`DP`) a `invoice_to` (`IV`)"
+        },
+        "app.RWRpZmFjdA.action.cmVhZC1vcmRlcnMtZGF0YQ.option.cGFydG5lcl9wcm9maWxl.field.cHJpY2VfcXVhbGlmaWVy.display_name": {
+          "source": "Price qualifier",
+          "message": "Kvalifikátor ceny"
+        },
+        "app.RWRpZmFjdA.action.cmVhZC1vcmRlcnMtZGF0YQ.option.cGFydG5lcl9wcm9maWxl.field.cHJpY2VfcXVhbGlmaWVy.short_desc": {
+          "source": "Preferred PRI price qualifier",
+          "message": "Preferovaný cenový kvalifikátor PRI"
+        },
+        "app.RWRpZmFjdA.action.cmVhZC1vcmRlcnMtZGF0YQ.option.cGFydG5lcl9wcm9maWxl.field.cHJpY2VfcXVhbGlmaWVy.desc": {
+          "source": "Optional preferred `PRI` qualifier (`AAA` for net price or `AAB` for gross price)",
+          "message": "Voliteľný preferovaný kvalifikátor `PRI` (`AAA` pre čistú cenu alebo `AAB` pre hrubú cenu)"
+        },
+        "app.RWRpZmFjdA.action.cmVhZC1vcmRlcnMtZGF0YQ.option.cGFydG5lcl9wcm9maWxl.field.cHJpY2VfcXVhbGlmaWVy.allowed-value.c3RyaW5nOkFBQQ.display_name": {
+          "source": "Net price (AAA)",
+          "message": "Čistá cena (AAA)"
+        },
+        "app.RWRpZmFjdA.action.cmVhZC1vcmRlcnMtZGF0YQ.option.cGFydG5lcl9wcm9maWxl.field.cHJpY2VfcXVhbGlmaWVy.allowed-value.c3RyaW5nOkFBQQ.desc": {
+          "source": "Prefer net calculation price (`PRI+AAA`)",
+          "message": "Preferovať čistú kalkulačnú cenu (`PRI+AAA`)"
+        },
+        "app.RWRpZmFjdA.action.cmVhZC1vcmRlcnMtZGF0YQ.option.cGFydG5lcl9wcm9maWxl.field.cHJpY2VfcXVhbGlmaWVy.allowed-value.c3RyaW5nOkFBQg.display_name": {
+          "source": "Gross price (AAB)",
+          "message": "Hrubá cena (AAB)"
+        },
+        "app.RWRpZmFjdA.action.cmVhZC1vcmRlcnMtZGF0YQ.option.cGFydG5lcl9wcm9maWxl.field.cHJpY2VfcXVhbGlmaWVy.allowed-value.c3RyaW5nOkFBQg.desc": {
+          "source": "Prefer gross calculation price (`PRI+AAB`)",
+          "message": "Preferovať hrubú kalkulačnú cenu (`PRI+AAB`)"
+        },
+        "app.RWRpZmFjdA.action.cmVhZC1vcmRlcnMtZGF0YQ.option.cGFydG5lcl9wcm9maWxl.field.cXVhbnRpdHlfcXVhbGlmaWVycw.display_name": {
+          "source": "Quantity qualifiers",
+          "message": "Kvalifikátory množstva"
+        },
+        "app.RWRpZmFjdA.action.cmVhZC1vcmRlcnMtZGF0YQ.option.cGFydG5lcl9wcm9maWxl.field.cXVhbnRpdHlfcXVhbGlmaWVycw.short_desc": {
+          "source": "Custom QTY quantity qualifiers",
+          "message": "Vlastné kvalifikátory množstva QTY"
+        },
+        "app.RWRpZmFjdA.action.cmVhZC1vcmRlcnMtZGF0YQ.option.cGFydG5lcl9wcm9maWxl.field.cXVhbnRpdHlfcXVhbGlmaWVycw.desc": {
+          "source": "Optional map overriding default `QTY` qualifiers for `ordered` (`21`)",
+          "message": "Voliteľná mapa prepisujúca predvolené kvalifikátory `QTY` pre `ordered` (`21`)"
+        },
+        "app.RWRpZmFjdA.action.cmVhZC1vcmRlcnMtZGF0YQ.option.bGltaXRz.display_name": {
+          "source": "Parser limits",
+          "message": "Limity parsera"
+        },
+        "app.RWRpZmFjdA.action.cmVhZC1vcmRlcnMtZGF0YQ.option.bGltaXRz.short_desc": {
+          "source": "Resource limits for streaming and decoded parsing",
+          "message": "Limity prostriedkov pre prúdové a dekódované parsovanie"
+        },
+        "app.RWRpZmFjdA.action.cmVhZC1vcmRlcnMtZGF0YQ.option.bGltaXRz.desc": {
+          "source": "Optional parser limits (`max_input_bytes`, `max_segment_bytes`, `max_segments`, `max_messages`, `max_lines_per_message`, `max_decoded_elements`). Hard caps cannot be raised above the module ceilings",
+          "message": "Voliteľné limity parsera (`max_input_bytes`, `max_segment_bytes`, `max_segments`, `max_messages`, `max_lines_per_message`, `max_decoded_elements`). Pevné stropy nemožno zvýšiť nad limity modulu"
+        },
+        "app.RWRpZmFjdA.action.cmVhZC1vcmRlcnMtZGF0YQ.option.bGltaXRz.field.bWF4X2RlY29kZWRfZWxlbWVudHM.display_name": {
+          "source": "Maximum decoded elements",
+          "message": "Maximum dekódovaných prvkov"
+        },
+        "app.RWRpZmFjdA.action.cmVhZC1vcmRlcnMtZGF0YQ.option.bGltaXRz.field.bWF4X2RlY29kZWRfZWxlbWVudHM.short_desc": {
+          "source": "Maximum total decoded elements and components",
+          "message": "Maximálny celkový počet dekódovaných prvkov a komponentov"
+        },
+        "app.RWRpZmFjdA.action.cmVhZC1vcmRlcnMtZGF0YQ.option.bGltaXRz.field.bWF4X2RlY29kZWRfZWxlbWVudHM.desc": {
+          "source": "Maximum total decoded elements and components (including empty repeats) across one interchange (default 200,000, hard cap 500,000)",
+          "message": "Maximálny celkový počet dekódovaných prvkov a komponentov (vrátane prázdnych opakovaní) v jednej výmene (predvolene 200 000, pevný strop 500 000)"
+        },
+        "app.RWRpZmFjdA.action.cmVhZC1vcmRlcnMtZGF0YQ.option.bGltaXRz.field.bWF4X2lucHV0X2J5dGVz.display_name": {
+          "source": "Maximum input bytes",
+          "message": "Maximum vstupných bajtov"
+        },
+        "app.RWRpZmFjdA.action.cmVhZC1vcmRlcnMtZGF0YQ.option.bGltaXRz.field.bWF4X2lucHV0X2J5dGVz.short_desc": {
+          "source": "Maximum encoded input size in bytes",
+          "message": "Maximálna veľkosť zakódovaného vstupu v bajtoch"
+        },
+        "app.RWRpZmFjdA.action.cmVhZC1vcmRlcnMtZGF0YQ.option.bGltaXRz.field.bWF4X2lucHV0X2J5dGVz.desc": {
+          "source": "Maximum encoded input size in bytes (default 10 MiB, hard cap 50 MiB)",
+          "message": "Maximálna veľkosť zakódovaného vstupu v bajtoch (predvolene 10 MiB, pevný strop 50 MiB)"
+        },
+        "app.RWRpZmFjdA.action.cmVhZC1vcmRlcnMtZGF0YQ.option.bGltaXRz.field.bWF4X2xpbmVzX3Blcl9tZXNzYWdl.display_name": {
+          "source": "Maximum lines per message",
+          "message": "Maximum riadkov na správu"
+        },
+        "app.RWRpZmFjdA.action.cmVhZC1vcmRlcnMtZGF0YQ.option.bGltaXRz.field.bWF4X2xpbmVzX3Blcl9tZXNzYWdl.short_desc": {
+          "source": "Maximum order lines per message",
+          "message": "Maximum riadkov objednávky na správu"
+        },
+        "app.RWRpZmFjdA.action.cmVhZC1vcmRlcnMtZGF0YQ.option.bGltaXRz.field.bWF4X2xpbmVzX3Blcl9tZXNzYWdl.desc": {
+          "source": "Maximum number of `LIN` line items allowed in a single message (default 10,000, hard cap 100,000)",
+          "message": "Maximálny počet položiek `LIN` povolených v jednej správe (predvolene 10 000, pevný strop 100 000)"
+        },
+        "app.RWRpZmFjdA.action.cmVhZC1vcmRlcnMtZGF0YQ.option.bGltaXRz.field.bWF4X21lc3NhZ2Vz.display_name": {
+          "source": "Maximum messages",
+          "message": "Maximum správ"
+        },
+        "app.RWRpZmFjdA.action.cmVhZC1vcmRlcnMtZGF0YQ.option.bGltaXRz.field.bWF4X21lc3NhZ2Vz.short_desc": {
+          "source": "Maximum messages per interchange",
+          "message": "Maximum správ na výmenu"
+        },
+        "app.RWRpZmFjdA.action.cmVhZC1vcmRlcnMtZGF0YQ.option.bGltaXRz.field.bWF4X21lc3NhZ2Vz.desc": {
+          "source": "Maximum number of messages allowed in one interchange (default 5,000, hard cap 50,000)",
+          "message": "Maximálny počet správ povolených v jednej výmene (predvolene 5 000, pevný strop 50 000)"
+        },
+        "app.RWRpZmFjdA.action.cmVhZC1vcmRlcnMtZGF0YQ.option.bGltaXRz.field.bWF4X3NlZ21lbnRfYnl0ZXM.display_name": {
+          "source": "Maximum segment bytes",
+          "message": "Maximum bajtov segmentu"
+        },
+        "app.RWRpZmFjdA.action.cmVhZC1vcmRlcnMtZGF0YQ.option.bGltaXRz.field.bWF4X3NlZ21lbnRfYnl0ZXM.short_desc": {
+          "source": "Maximum size of a single segment in bytes",
+          "message": "Maximálna veľkosť jedného segmentu v bajtoch"
+        },
+        "app.RWRpZmFjdA.action.cmVhZC1vcmRlcnMtZGF0YQ.option.bGltaXRz.field.bWF4X3NlZ21lbnRfYnl0ZXM.desc": {
+          "source": "Maximum byte length of a single EDIFACT segment (default 64 KiB, hard cap 1 MiB)",
+          "message": "Maximálna dĺžka jedného segmentu EDIFACT v bajtoch (predvolene 64 KiB, pevný strop 1 MiB)"
+        },
+        "app.RWRpZmFjdA.action.cmVhZC1vcmRlcnMtZGF0YQ.option.bGltaXRz.field.bWF4X3NlZ21lbnRz.display_name": {
+          "source": "Maximum segments",
+          "message": "Maximum segmentov"
+        },
+        "app.RWRpZmFjdA.action.cmVhZC1vcmRlcnMtZGF0YQ.option.bGltaXRz.field.bWF4X3NlZ21lbnRz.short_desc": {
+          "source": "Maximum segments per interchange",
+          "message": "Maximum segmentov na výmenu"
+        },
+        "app.RWRpZmFjdA.action.cmVhZC1vcmRlcnMtZGF0YQ.option.bGltaXRz.field.bWF4X3NlZ21lbnRz.desc": {
+          "source": "Maximum number of segments allowed in one interchange (default 50,000, hard cap 500,000)",
+          "message": "Maximálny počet segmentov povolených v jednej výmene (predvolene 50 000, pevný strop 500 000)"
+        },
+        "app.RWRpZmFjdA.action.cmVhZC1vcmRlcnMtZGF0YQ.option.c2NoZW1hX3JlbGVhc2U.display_name": {
+          "source": "Schema release",
+          "message": "Vydanie schémy"
+        },
+        "app.RWRpZmFjdA.action.cmVhZC1vcmRlcnMtZGF0YQ.option.c2NoZW1hX3JlbGVhc2U.short_desc": {
+          "source": "Optional EDIFACT directory release to validate strictly",
+          "message": "Voliteľné vydanie adresára EDIFACT na striktnú validáciu"
+        },
+        "app.RWRpZmFjdA.action.cmVhZC1vcmRlcnMtZGF0YQ.option.c2NoZW1hX3JlbGVhc2U.desc": {
+          "source": "Optional EDIFACT directory release name (for example `D01B`) loaded strictly via `EdifactSchemaRegistry::loadRelease()`",
+          "message": "Voliteľný názov vydania adresára EDIFACT (napríklad `D01B`) načítaný striktne cez `EdifactSchemaRegistry::loadRelease()`"
+        },
+        "app.RWRpZmFjdA.action.cmVhZC1vcmRlcnMtZGF0YQ.option.c2NoZW1hX2Rpcg.display_name": {
+          "source": "Schema directory",
+          "message": "Adresár schémy"
+        },
+        "app.RWRpZmFjdA.action.cmVhZC1vcmRlcnMtZGF0YQ.option.c2NoZW1hX2Rpcg.short_desc": {
+          "source": "Optional flat-file directory path for schema_release",
+          "message": "Voliteľná cesta k adresáru plochých súborov pre schema_release"
+        },
+        "app.RWRpZmFjdA.action.cmVhZC1vcmRlcnMtZGF0YQ.option.c2NoZW1hX2Rpcg.desc": {
+          "source": "Optional local directory containing EDIFACT flat-file schema definitions for `schema_release`",
+          "message": "Voliteľný lokálny adresár obsahujúci definície schém EDIFACT v plochých súboroch pre `schema_release`"
         }
       }
     }

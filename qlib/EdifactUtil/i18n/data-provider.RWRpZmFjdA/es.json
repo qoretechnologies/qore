@@ -538,6 +538,686 @@
         "app.RWRpZmFjdA.action.c2NoZW1hLXN1bW1hcnk.option.c3RyaWN0.desc": {
           "source": "If `True`, validate EDMD files more strictly (segment table header, indentation, and structural integrity).",
           "message": "Si es `True`, validar los archivos EDMD de forma más estricta (encabezado de tabla de segmentos, sangría e integridad estructural)."
+        },
+        "app.RWRpZmFjdA.action.cmVhZC1vcmRlcnM.display_name": {
+          "source": "Read EDIFACT orders file",
+          "message": "Leer archivo de pedidos EDIFACT"
+        },
+        "app.RWRpZmFjdA.action.cmVhZC1vcmRlcnM.short_desc": {
+          "source": "Read GS1 EANCOM 2002 S3 (D.01B) ORDERS purchase orders from a file location",
+          "message": "Leer pedidos de compra GS1 EANCOM 2002 S3 (D.01B) ORDERS desde una ubicación de archivo"
+        },
+        "app.RWRpZmFjdA.action.cmVhZC1vcmRlcnM.desc": {
+          "source": "Read and validate GS1 EANCOM 2002 S3 (`ORDERS:D:01B:UN:EAN010`) purchase order interchanges from a file path or FileLocationHandler URI, returning transport-neutral `EdiOrder` records. Validates the complete interchange envelope and all orders before yielding the first record.",
+          "message": "Lee y valida intercambios de pedidos de compra GS1 EANCOM 2002 S3 (`ORDERS:D:01B:UN:EAN010`) desde una ruta de archivo o URI de FileLocationHandler, devolviendo registros `EdiOrder` independientes del transporte. Valida el sobre completo del intercambio y todos los pedidos antes de emitir el primer registro."
+        },
+        "app.RWRpZmFjdA.action.cmVhZC1vcmRlcnM.option.cGF0aA.display_name": {
+          "source": "File location",
+          "message": "Ubicación del archivo"
+        },
+        "app.RWRpZmFjdA.action.cmVhZC1vcmRlcnM.option.cGF0aA.short_desc": {
+          "source": "Location of the EDIFACT ORDERS file to read",
+          "message": "Ubicación del archivo EDIFACT ORDERS a leer"
+        },
+        "app.RWRpZmFjdA.action.cmVhZC1vcmRlcnM.option.cGF0aA.desc": {
+          "source": "Absolute or relative path or FileLocationHandler URI (such as `file://`, `data://`, `http://`, `https://`, or `sftp://`) of the EDIFACT ORDERS interchange to read",
+          "message": "Ruta absoluta o relativa o URI de FileLocationHandler (como `file://`, `data://`, `http://`, `https://` o `sftp://`) del intercambio EDIFACT ORDERS a leer"
+        },
+        "app.RWRpZmFjdA.action.cmVhZC1vcmRlcnM.option.ZW5jb2Rpbmc.display_name": {
+          "source": "Character encoding",
+          "message": "Codificación de caracteres"
+        },
+        "app.RWRpZmFjdA.action.cmVhZC1vcmRlcnM.option.ZW5jb2Rpbmc.short_desc": {
+          "source": "Optional character encoding override",
+          "message": "Anulación opcional de la codificación de caracteres"
+        },
+        "app.RWRpZmFjdA.action.cmVhZC1vcmRlcnM.option.ZW5jb2Rpbmc.desc": {
+          "source": "Optional character encoding override. When omitted, the reader maps the `UNB` syntax identifier (`UNOA`/`UNOB` to `ASCII`, `UNOC` to `ISO-8859-1`)",
+          "message": "Anulación opcional de la codificación de caracteres. Si se omite, el lector asigna el identificador de sintaxis `UNB` (`UNOA`/`UNOB` a `ASCII`, `UNOC` a `ISO-8859-1`)"
+        },
+        "app.RWRpZmFjdA.action.cmVhZC1vcmRlcnM.option.ZW5jb2Rpbmc.allowed-value.c3RyaW5nOklTTy04ODU5LTE.desc": {
+          "source": "ISO 8859-1 (Latin-1, default)",
+          "message": "ISO 8859-1 (Latin-1, predeterminado)"
+        },
+        "app.RWRpZmFjdA.action.cmVhZC1vcmRlcnM.option.ZW5jb2Rpbmc.allowed-value.c3RyaW5nOlVURi04.desc": {
+          "source": "UTF-8 (recommended for Unicode)",
+          "message": "UTF-8 (recomendado para Unicode)"
+        },
+        "app.RWRpZmFjdA.action.cmVhZC1vcmRlcnM.option.ZW5jb2Rpbmc.allowed-value.c3RyaW5nOkFTQ0lJ.desc": {
+          "source": "US-ASCII (basic)",
+          "message": "US-ASCII (básico)"
+        },
+        "app.RWRpZmFjdA.action.cmVhZC1vcmRlcnM.option.ZW5jb2Rpbmc.allowed-value.c3RyaW5nOklTTy04ODU5LTI.desc": {
+          "source": "ISO 8859-2 (Central European)",
+          "message": "ISO 8859-2 (centroeuropeo)"
+        },
+        "app.RWRpZmFjdA.action.cmVhZC1vcmRlcnM.option.ZW5jb2Rpbmc.allowed-value.c3RyaW5nOklTTy04ODU5LTU.desc": {
+          "source": "ISO 8859-5 (Cyrillic)",
+          "message": "ISO 8859-5 (cirílico)"
+        },
+        "app.RWRpZmFjdA.action.cmVhZC1vcmRlcnM.option.ZW5jb2Rpbmc.allowed-value.c3RyaW5nOklTTy04ODU5LTk.desc": {
+          "source": "ISO 8859-9 (Turkish)",
+          "message": "ISO 8859-9 (turco)"
+        },
+        "app.RWRpZmFjdA.action.cmVhZC1vcmRlcnM.option.ZW5jb2RpbmdfZXJyb3Jz.display_name": {
+          "source": "Encoding errors",
+          "message": "Errores de codificación"
+        },
+        "app.RWRpZmFjdA.action.cmVhZC1vcmRlcnM.option.ZW5jb2RpbmdfZXJyb3Jz.short_desc": {
+          "source": "What text that is not valid in its character encoding gives",
+          "message": "Lo que produce el texto que no es válido en su codificación de caracteres"
+        },
+        "app.RWRpZmFjdA.action.cmVhZC1vcmRlcnM.option.ZW5jb2RpbmdfZXJyb3Jz.desc": {
+          "source": "What input text that is not valid in its character encoding gives: `raise` (the default) raises an `INVALID-ENCODING` error, `latin1` reads the invalid text (a whole line, for data read by line) as `ISO-8859-1`, and `keep` keeps it in the input encoding without a check",
+          "message": "Lo que produce el texto de entrada que no es válido en su codificación de caracteres: `raise` (el valor predeterminado) genera un error `INVALID-ENCODING`, `latin1` lee el texto no válido (una línea completa, para datos leídos por líneas) como `ISO-8859-1`, y `keep` lo conserva en la codificación de entrada sin comprobación"
+        },
+        "app.RWRpZmFjdA.action.cmVhZC1vcmRlcnM.option.ZW5jb2RpbmdfZXJyb3Jz.allowed-value.c3RyaW5nOnJhaXNl.display_name": {
+          "source": "Raise an error",
+          "message": "Generar un error"
+        },
+        "app.RWRpZmFjdA.action.cmVhZC1vcmRlcnM.option.ZW5jb2RpbmdfZXJyb3Jz.allowed-value.c3RyaW5nOnJhaXNl.desc": {
+          "source": "Raise an `INVALID-ENCODING` error for text that is not valid; the default",
+          "message": "Generar un error `INVALID-ENCODING` para el texto no válido; el valor predeterminado"
+        },
+        "app.RWRpZmFjdA.action.cmVhZC1vcmRlcnM.option.ZW5jb2RpbmdfZXJyb3Jz.allowed-value.c3RyaW5nOmxhdGluMQ.display_name": {
+          "source": "Read as Latin-1",
+          "message": "Leer como Latin-1"
+        },
+        "app.RWRpZmFjdA.action.cmVhZC1vcmRlcnM.option.ZW5jb2RpbmdfZXJyb3Jz.allowed-value.c3RyaW5nOmxhdGluMQ.desc": {
+          "source": "Read text that is not valid (a whole line, for data read by line) as `ISO-8859-1`, with its bytes",
+          "message": "Leer el texto no válido (una línea completa, para datos leídos por líneas) como `ISO-8859-1`, con sus bytes"
+        },
+        "app.RWRpZmFjdA.action.cmVhZC1vcmRlcnM.option.ZW5jb2RpbmdfZXJyb3Jz.allowed-value.c3RyaW5nOmtlZXA.display_name": {
+          "source": "Keep without a check",
+          "message": "Conservar sin comprobación"
+        },
+        "app.RWRpZmFjdA.action.cmVhZC1vcmRlcnM.option.ZW5jb2RpbmdfZXJyb3Jz.allowed-value.c3RyaW5nOmtlZXA.desc": {
+          "source": "Keep the text in the input encoding as read, without a check",
+          "message": "Conservar el texto en la codificación de entrada tal como se leyó, sin comprobación"
+        },
+        "app.RWRpZmFjdA.action.cmVhZC1vcmRlcnM.option.YWNjZXB0X3Rlc3Q.display_name": {
+          "source": "Accept test interchanges",
+          "message": "Aceptar intercambios de prueba"
+        },
+        "app.RWRpZmFjdA.action.cmVhZC1vcmRlcnM.option.YWNjZXB0X3Rlc3Q.short_desc": {
+          "source": "Allow interchanges marked with UNB test indicator 1",
+          "message": "Permitir intercambios marcados con el indicador de prueba UNB 1"
+        },
+        "app.RWRpZmFjdA.action.cmVhZC1vcmRlcnM.option.YWNjZXB0X3Rlc3Q.desc": {
+          "source": "When `False` (default), interchanges carrying `UNB` DE 0035 = `1` are refused with `EDIFACT-ENVELOPE-ERROR`. Set to `True` to read test interchanges and set `interchange.test_indicator` to `True`",
+          "message": "Cuando es `False` (predeterminado), los intercambios con `UNB` DE 0035 = `1` se rechazan con `EDIFACT-ENVELOPE-ERROR`. Establézcalo en `True` para leer intercambios de prueba y establecer `interchange.test_indicator` en `True`"
+        },
+        "app.RWRpZmFjdA.action.cmVhZC1vcmRlcnM.option.dGltZXpvbmU.display_name": {
+          "source": "Timezone",
+          "message": "Zona horaria"
+        },
+        "app.RWRpZmFjdA.action.cmVhZC1vcmRlcnM.option.dGltZXpvbmU.short_desc": {
+          "source": "Timezone for EDIFACT dates without a timezone",
+          "message": "Zona horaria para fechas EDIFACT sin zona horaria"
+        },
+        "app.RWRpZmFjdA.action.cmVhZC1vcmRlcnM.option.dGltZXpvbmU.desc": {
+          "source": "IANA timezone name (default `UTC`) applied to `DTM` and `UNB` dates that carry no timezone. Date-only `DTM` format `102` (`CCYYMMDD`) is kept at midnight in this timezone so the calendar date does not shift",
+          "message": "Nombre de zona horaria IANA (predeterminado `UTC`) aplicado a las fechas `DTM` y `UNB` sin zona horaria. Las fechas sin hora en formato `DTM` `102` (`CCYYMMDD`) se mantienen a medianoche en esta zona horaria para que no cambie la fecha del calendario"
+        },
+        "app.RWRpZmFjdA.action.cmVhZC1vcmRlcnM.option.cGFydG5lcl9wcm9maWxl.display_name": {
+          "source": "Partner profile",
+          "message": "Perfil de socio"
+        },
+        "app.RWRpZmFjdA.action.cmVhZC1vcmRlcnM.option.cGFydG5lcl9wcm9maWxl.short_desc": {
+          "source": "Bounded qualifier overrides for a trading partner",
+          "message": "Anulaciones limitadas de calificadores para un socio comercial"
+        },
+        "app.RWRpZmFjdA.action.cmVhZC1vcmRlcnM.option.cGFydG5lcl9wcm9maWxl.desc": {
+          "source": "Optional bounded qualifier overrides (`party_qualifiers`, `party_id_qualifier`, `item_id_qualifiers`, `price_qualifier`, `date_qualifiers`, `quantity_qualifiers`, and `check_quantity_sum`)",
+          "message": "Anulaciones limitadas opcionales de calificadores (`party_qualifiers`, `party_id_qualifier`, `item_id_qualifiers`, `price_qualifier`, `date_qualifiers`, `quantity_qualifiers` y `check_quantity_sum`)"
+        },
+        "app.RWRpZmFjdA.action.cmVhZC1vcmRlcnM.option.cGFydG5lcl9wcm9maWxl.field.Y2hlY2tfcXVhbnRpdHlfc3Vt.display_name": {
+          "source": "Check quantity sum",
+          "message": "Comprobar suma de cantidades"
+        },
+        "app.RWRpZmFjdA.action.cmVhZC1vcmRlcnM.option.cGFydG5lcl9wcm9maWxl.field.Y2hlY2tfcXVhbnRpdHlfc3Vt.short_desc": {
+          "source": "Verify CNT+1 against summed line quantities",
+          "message": "Verificar CNT+1 frente a la suma de cantidades de las líneas"
+        },
+        "app.RWRpZmFjdA.action.cmVhZC1vcmRlcnM.option.cGFydG5lcl9wcm9maWxl.field.Y2hlY2tfcXVhbnRpdHlfc3Vt.desc": {
+          "source": "When `True` (default), verify `CNT+1` against the sum of ordered line quantities whenever `CNT+1` is present; set to `False` for partners whose orders mix units",
+          "message": "Cuando es `True` (predeterminado), verifica `CNT+1` frente a la suma de cantidades pedidas de las líneas siempre que `CNT+1` esté presente; establézcalo en `False` para socios cuyos pedidos mezclen unidades"
+        },
+        "app.RWRpZmFjdA.action.cmVhZC1vcmRlcnM.option.cGFydG5lcl9wcm9maWxl.field.ZGF0ZV9xdWFsaWZpZXJz.display_name": {
+          "source": "Date qualifiers",
+          "message": "Calificadores de fecha"
+        },
+        "app.RWRpZmFjdA.action.cmVhZC1vcmRlcnM.option.cGFydG5lcl9wcm9maWxl.field.ZGF0ZV9xdWFsaWZpZXJz.short_desc": {
+          "source": "Custom DTM date qualifiers",
+          "message": "Calificadores de fecha DTM personalizados"
+        },
+        "app.RWRpZmFjdA.action.cmVhZC1vcmRlcnM.option.cGFydG5lcl9wcm9maWxl.field.ZGF0ZV9xdWFsaWZpZXJz.desc": {
+          "source": "Optional map overriding default `DTM` qualifiers for `order` (`137`), `requested_delivery` (`2`), `earliest_delivery` (`64`), and `latest_delivery` (`63`)",
+          "message": "Mapa opcional que anula los calificadores `DTM` predeterminados para `order` (`137`), `requested_delivery` (`2`), `earliest_delivery` (`64`) y `latest_delivery` (`63`)"
+        },
+        "app.RWRpZmFjdA.action.cmVhZC1vcmRlcnM.option.cGFydG5lcl9wcm9maWxl.field.aXRlbV9pZF9xdWFsaWZpZXJz.display_name": {
+          "source": "Item ID qualifiers",
+          "message": "Calificadores de ID de artículo"
+        },
+        "app.RWRpZmFjdA.action.cmVhZC1vcmRlcnM.option.cGFydG5lcl9wcm9maWxl.field.aXRlbV9pZF9xdWFsaWZpZXJz.short_desc": {
+          "source": "Custom item identifier qualifiers",
+          "message": "Calificadores personalizados de identificador de artículo"
+        },
+        "app.RWRpZmFjdA.action.cmVhZC1vcmRlcnM.option.cGFydG5lcl9wcm9maWxl.field.aXRlbV9pZF9xdWFsaWZpZXJz.desc": {
+          "source": "Optional map overriding default item identifier qualifiers for `gtin` (`SRV`), `supplier_sku` (`SA`), and `buyer_sku` (`BP`)",
+          "message": "Mapa opcional que anula los calificadores predeterminados de identificador de artículo para `gtin` (`SRV`), `supplier_sku` (`SA`) y `buyer_sku` (`BP`)"
+        },
+        "app.RWRpZmFjdA.action.cmVhZC1vcmRlcnM.option.cGFydG5lcl9wcm9maWxl.field.cGFydHlfaWRfcXVhbGlmaWVy.display_name": {
+          "source": "Party ID qualifier",
+          "message": "Calificador de ID de parte"
+        },
+        "app.RWRpZmFjdA.action.cmVhZC1vcmRlcnM.option.cGFydG5lcl9wcm9maWxl.field.cGFydHlfaWRfcXVhbGlmaWVy.short_desc": {
+          "source": "Default party identifier qualifier",
+          "message": "Calificador predeterminado de identificador de parte"
+        },
+        "app.RWRpZmFjdA.action.cmVhZC1vcmRlcnM.option.cGFydG5lcl9wcm9maWxl.field.cGFydHlfaWRfcXVhbGlmaWVy.desc": {
+          "source": "Optional override for the default party identifier qualifier (`9` for GS1 GLN)",
+          "message": "Anulación opcional del calificador predeterminado de identificador de parte (`9` para GS1 GLN)"
+        },
+        "app.RWRpZmFjdA.action.cmVhZC1vcmRlcnM.option.cGFydG5lcl9wcm9maWxl.field.cGFydHlfcXVhbGlmaWVycw.display_name": {
+          "source": "Party qualifiers",
+          "message": "Calificadores de parte"
+        },
+        "app.RWRpZmFjdA.action.cmVhZC1vcmRlcnM.option.cGFydG5lcl9wcm9maWxl.field.cGFydHlfcXVhbGlmaWVycw.short_desc": {
+          "source": "Custom NAD party role qualifiers",
+          "message": "Calificadores personalizados de rol de parte NAD"
+        },
+        "app.RWRpZmFjdA.action.cmVhZC1vcmRlcnM.option.cGFydG5lcl9wcm9maWxl.field.cGFydHlfcXVhbGlmaWVycw.desc": {
+          "source": "Optional map overriding default `NAD` qualifiers for `buyer` (`BY`), `supplier` (`SU`), `ship_to` (`DP`), and `invoice_to` (`IV`)",
+          "message": "Mapa opcional que anula los calificadores `NAD` predeterminados para `buyer` (`BY`), `supplier` (`SU`), `ship_to` (`DP`) e `invoice_to` (`IV`)"
+        },
+        "app.RWRpZmFjdA.action.cmVhZC1vcmRlcnM.option.cGFydG5lcl9wcm9maWxl.field.cHJpY2VfcXVhbGlmaWVy.display_name": {
+          "source": "Price qualifier",
+          "message": "Calificador de precio"
+        },
+        "app.RWRpZmFjdA.action.cmVhZC1vcmRlcnM.option.cGFydG5lcl9wcm9maWxl.field.cHJpY2VfcXVhbGlmaWVy.short_desc": {
+          "source": "Preferred PRI price qualifier",
+          "message": "Calificador de precio PRI preferido"
+        },
+        "app.RWRpZmFjdA.action.cmVhZC1vcmRlcnM.option.cGFydG5lcl9wcm9maWxl.field.cHJpY2VfcXVhbGlmaWVy.desc": {
+          "source": "Optional preferred `PRI` qualifier (`AAA` for net price or `AAB` for gross price)",
+          "message": "Calificador `PRI` preferido opcional (`AAA` para precio neto o `AAB` para precio bruto)"
+        },
+        "app.RWRpZmFjdA.action.cmVhZC1vcmRlcnM.option.cGFydG5lcl9wcm9maWxl.field.cHJpY2VfcXVhbGlmaWVy.allowed-value.c3RyaW5nOkFBQQ.display_name": {
+          "source": "Net price (AAA)",
+          "message": "Precio neto (AAA)"
+        },
+        "app.RWRpZmFjdA.action.cmVhZC1vcmRlcnM.option.cGFydG5lcl9wcm9maWxl.field.cHJpY2VfcXVhbGlmaWVy.allowed-value.c3RyaW5nOkFBQQ.desc": {
+          "source": "Prefer net calculation price (`PRI+AAA`)",
+          "message": "Preferir precio de cálculo neto (`PRI+AAA`)"
+        },
+        "app.RWRpZmFjdA.action.cmVhZC1vcmRlcnM.option.cGFydG5lcl9wcm9maWxl.field.cHJpY2VfcXVhbGlmaWVy.allowed-value.c3RyaW5nOkFBQg.display_name": {
+          "source": "Gross price (AAB)",
+          "message": "Precio bruto (AAB)"
+        },
+        "app.RWRpZmFjdA.action.cmVhZC1vcmRlcnM.option.cGFydG5lcl9wcm9maWxl.field.cHJpY2VfcXVhbGlmaWVy.allowed-value.c3RyaW5nOkFBQg.desc": {
+          "source": "Prefer gross calculation price (`PRI+AAB`)",
+          "message": "Preferir precio de cálculo bruto (`PRI+AAB`)"
+        },
+        "app.RWRpZmFjdA.action.cmVhZC1vcmRlcnM.option.cGFydG5lcl9wcm9maWxl.field.cXVhbnRpdHlfcXVhbGlmaWVycw.display_name": {
+          "source": "Quantity qualifiers",
+          "message": "Calificadores de cantidad"
+        },
+        "app.RWRpZmFjdA.action.cmVhZC1vcmRlcnM.option.cGFydG5lcl9wcm9maWxl.field.cXVhbnRpdHlfcXVhbGlmaWVycw.short_desc": {
+          "source": "Custom QTY quantity qualifiers",
+          "message": "Calificadores de cantidad QTY personalizados"
+        },
+        "app.RWRpZmFjdA.action.cmVhZC1vcmRlcnM.option.cGFydG5lcl9wcm9maWxl.field.cXVhbnRpdHlfcXVhbGlmaWVycw.desc": {
+          "source": "Optional map overriding default `QTY` qualifiers for `ordered` (`21`)",
+          "message": "Mapa opcional que anula los calificadores `QTY` predeterminados para `ordered` (`21`)"
+        },
+        "app.RWRpZmFjdA.action.cmVhZC1vcmRlcnM.option.bGltaXRz.display_name": {
+          "source": "Parser limits",
+          "message": "Límites del analizador"
+        },
+        "app.RWRpZmFjdA.action.cmVhZC1vcmRlcnM.option.bGltaXRz.short_desc": {
+          "source": "Resource limits for streaming and decoded parsing",
+          "message": "Límites de recursos para análisis en flujo y decodificado"
+        },
+        "app.RWRpZmFjdA.action.cmVhZC1vcmRlcnM.option.bGltaXRz.desc": {
+          "source": "Optional parser limits (`max_input_bytes`, `max_segment_bytes`, `max_segments`, `max_messages`, `max_lines_per_message`, `max_decoded_elements`). Hard caps cannot be raised above the module ceilings",
+          "message": "Límites opcionales del analizador (`max_input_bytes`, `max_segment_bytes`, `max_segments`, `max_messages`, `max_lines_per_message`, `max_decoded_elements`). Los límites máximos no se pueden elevar por encima de los topes del módulo"
+        },
+        "app.RWRpZmFjdA.action.cmVhZC1vcmRlcnM.option.bGltaXRz.field.bWF4X2RlY29kZWRfZWxlbWVudHM.display_name": {
+          "source": "Maximum decoded elements",
+          "message": "Máximo de elementos decodificados"
+        },
+        "app.RWRpZmFjdA.action.cmVhZC1vcmRlcnM.option.bGltaXRz.field.bWF4X2RlY29kZWRfZWxlbWVudHM.short_desc": {
+          "source": "Maximum total decoded elements and components",
+          "message": "Máximo total de elementos y componentes decodificados"
+        },
+        "app.RWRpZmFjdA.action.cmVhZC1vcmRlcnM.option.bGltaXRz.field.bWF4X2RlY29kZWRfZWxlbWVudHM.desc": {
+          "source": "Maximum total decoded elements and components (including empty repeats) across one interchange (default 200,000, hard cap 500,000)",
+          "message": "Máximo total de elementos y componentes decodificados (incluidas repeticiones vacías) en un intercambio (predeterminado 200 000, límite máximo 500 000)"
+        },
+        "app.RWRpZmFjdA.action.cmVhZC1vcmRlcnM.option.bGltaXRz.field.bWF4X2lucHV0X2J5dGVz.display_name": {
+          "source": "Maximum input bytes",
+          "message": "Máximo de bytes de entrada"
+        },
+        "app.RWRpZmFjdA.action.cmVhZC1vcmRlcnM.option.bGltaXRz.field.bWF4X2lucHV0X2J5dGVz.short_desc": {
+          "source": "Maximum encoded input size in bytes",
+          "message": "Tamaño máximo de entrada codificada en bytes"
+        },
+        "app.RWRpZmFjdA.action.cmVhZC1vcmRlcnM.option.bGltaXRz.field.bWF4X2lucHV0X2J5dGVz.desc": {
+          "source": "Maximum encoded input size in bytes (default 10 MiB, hard cap 50 MiB)",
+          "message": "Tamaño máximo de entrada codificada en bytes (predeterminado 10 MiB, límite máximo 50 MiB)"
+        },
+        "app.RWRpZmFjdA.action.cmVhZC1vcmRlcnM.option.bGltaXRz.field.bWF4X2xpbmVzX3Blcl9tZXNzYWdl.display_name": {
+          "source": "Maximum lines per message",
+          "message": "Máximo de líneas por mensaje"
+        },
+        "app.RWRpZmFjdA.action.cmVhZC1vcmRlcnM.option.bGltaXRz.field.bWF4X2xpbmVzX3Blcl9tZXNzYWdl.short_desc": {
+          "source": "Maximum order lines per message",
+          "message": "Máximo de líneas de pedido por mensaje"
+        },
+        "app.RWRpZmFjdA.action.cmVhZC1vcmRlcnM.option.bGltaXRz.field.bWF4X2xpbmVzX3Blcl9tZXNzYWdl.desc": {
+          "source": "Maximum number of `LIN` line items allowed in a single message (default 10,000, hard cap 100,000)",
+          "message": "Número máximo de líneas `LIN` permitidas en un solo mensaje (predeterminado 10 000, límite máximo 100 000)"
+        },
+        "app.RWRpZmFjdA.action.cmVhZC1vcmRlcnM.option.bGltaXRz.field.bWF4X21lc3NhZ2Vz.display_name": {
+          "source": "Maximum messages",
+          "message": "Máximo de mensajes"
+        },
+        "app.RWRpZmFjdA.action.cmVhZC1vcmRlcnM.option.bGltaXRz.field.bWF4X21lc3NhZ2Vz.short_desc": {
+          "source": "Maximum messages per interchange",
+          "message": "Máximo de mensajes por intercambio"
+        },
+        "app.RWRpZmFjdA.action.cmVhZC1vcmRlcnM.option.bGltaXRz.field.bWF4X21lc3NhZ2Vz.desc": {
+          "source": "Maximum number of messages allowed in one interchange (default 5,000, hard cap 50,000)",
+          "message": "Número máximo de mensajes permitidos en un intercambio (predeterminado 5 000, límite máximo 50 000)"
+        },
+        "app.RWRpZmFjdA.action.cmVhZC1vcmRlcnM.option.bGltaXRz.field.bWF4X3NlZ21lbnRfYnl0ZXM.display_name": {
+          "source": "Maximum segment bytes",
+          "message": "Máximo de bytes por segmento"
+        },
+        "app.RWRpZmFjdA.action.cmVhZC1vcmRlcnM.option.bGltaXRz.field.bWF4X3NlZ21lbnRfYnl0ZXM.short_desc": {
+          "source": "Maximum size of a single segment in bytes",
+          "message": "Tamaño máximo de un solo segmento en bytes"
+        },
+        "app.RWRpZmFjdA.action.cmVhZC1vcmRlcnM.option.bGltaXRz.field.bWF4X3NlZ21lbnRfYnl0ZXM.desc": {
+          "source": "Maximum byte length of a single EDIFACT segment (default 64 KiB, hard cap 1 MiB)",
+          "message": "Longitud máxima en bytes de un solo segmento EDIFACT (predeterminado 64 KiB, límite máximo 1 MiB)"
+        },
+        "app.RWRpZmFjdA.action.cmVhZC1vcmRlcnM.option.bGltaXRz.field.bWF4X3NlZ21lbnRz.display_name": {
+          "source": "Maximum segments",
+          "message": "Máximo de segmentos"
+        },
+        "app.RWRpZmFjdA.action.cmVhZC1vcmRlcnM.option.bGltaXRz.field.bWF4X3NlZ21lbnRz.short_desc": {
+          "source": "Maximum segments per interchange",
+          "message": "Máximo de segmentos por intercambio"
+        },
+        "app.RWRpZmFjdA.action.cmVhZC1vcmRlcnM.option.bGltaXRz.field.bWF4X3NlZ21lbnRz.desc": {
+          "source": "Maximum number of segments allowed in one interchange (default 50,000, hard cap 500,000)",
+          "message": "Número máximo de segmentos permitidos en un intercambio (predeterminado 50 000, límite máximo 500 000)"
+        },
+        "app.RWRpZmFjdA.action.cmVhZC1vcmRlcnM.option.c2NoZW1hX3JlbGVhc2U.display_name": {
+          "source": "Schema release",
+          "message": "Versión del esquema"
+        },
+        "app.RWRpZmFjdA.action.cmVhZC1vcmRlcnM.option.c2NoZW1hX3JlbGVhc2U.short_desc": {
+          "source": "Optional EDIFACT directory release to validate strictly",
+          "message": "Versión opcional del directorio EDIFACT para validar estrictamente"
+        },
+        "app.RWRpZmFjdA.action.cmVhZC1vcmRlcnM.option.c2NoZW1hX3JlbGVhc2U.desc": {
+          "source": "Optional EDIFACT directory release name (for example `D01B`) loaded strictly via `EdifactSchemaRegistry::loadRelease()`",
+          "message": "Nombre opcional de versión del directorio EDIFACT (por ejemplo `D01B`) cargado estrictamente mediante `EdifactSchemaRegistry::loadRelease()`"
+        },
+        "app.RWRpZmFjdA.action.cmVhZC1vcmRlcnM.option.c2NoZW1hX2Rpcg.display_name": {
+          "source": "Schema directory",
+          "message": "Directorio de esquema"
+        },
+        "app.RWRpZmFjdA.action.cmVhZC1vcmRlcnM.option.c2NoZW1hX2Rpcg.short_desc": {
+          "source": "Optional flat-file directory path for schema_release",
+          "message": "Ruta opcional del directorio de archivos planos para schema_release"
+        },
+        "app.RWRpZmFjdA.action.cmVhZC1vcmRlcnM.option.c2NoZW1hX2Rpcg.desc": {
+          "source": "Optional local directory containing EDIFACT flat-file schema definitions for `schema_release`",
+          "message": "Directorio local opcional que contiene las definiciones de esquema de archivos planos EDIFACT para `schema_release`"
+        },
+        "app.RWRpZmFjdA.action.cmVhZC1vcmRlcnMtZGF0YQ.display_name": {
+          "source": "Read EDIFACT orders data",
+          "message": "Leer datos de pedidos EDIFACT"
+        },
+        "app.RWRpZmFjdA.action.cmVhZC1vcmRlcnMtZGF0YQ.short_desc": {
+          "source": "Read GS1 EANCOM 2002 S3 (D.01B) ORDERS purchase orders from inline data",
+          "message": "Leer pedidos de compra GS1 EANCOM 2002 S3 (D.01B) ORDERS desde datos en línea"
+        },
+        "app.RWRpZmFjdA.action.cmVhZC1vcmRlcnMtZGF0YQ.desc": {
+          "source": "Read and validate GS1 EANCOM 2002 S3 (`ORDERS:D:01B:UN:EAN010`) purchase order interchanges from an inline string or binary payload, returning transport-neutral `EdiOrder` records. Validates the complete interchange envelope and all orders before yielding the first record.",
+          "message": "Lee y valida intercambios de pedidos de compra GS1 EANCOM 2002 S3 (`ORDERS:D:01B:UN:EAN010`) desde una cadena en línea o carga binaria, devolviendo registros `EdiOrder` independientes del transporte. Valida el sobre completo del intercambio y todos los pedidos antes de emitir el primer registro."
+        },
+        "app.RWRpZmFjdA.action.cmVhZC1vcmRlcnMtZGF0YQ.option.ZGF0YQ.display_name": {
+          "source": "EDIFACT data",
+          "message": "Datos EDIFACT"
+        },
+        "app.RWRpZmFjdA.action.cmVhZC1vcmRlcnMtZGF0YQ.option.ZGF0YQ.short_desc": {
+          "source": "Inline EDIFACT ORDERS interchange data",
+          "message": "Datos en línea de intercambio EDIFACT ORDERS"
+        },
+        "app.RWRpZmFjdA.action.cmVhZC1vcmRlcnMtZGF0YQ.option.ZGF0YQ.desc": {
+          "source": "Inline EDIFACT ORDERS interchange as a string or binary payload. Use this option instead of `path` when the interchange is already in memory",
+          "message": "Intercambio EDIFACT ORDERS en línea como cadena o carga binaria. Use esta opción en lugar de `path` cuando el intercambio ya esté en memoria"
+        },
+        "app.RWRpZmFjdA.action.cmVhZC1vcmRlcnMtZGF0YQ.option.ZW5jb2Rpbmc.display_name": {
+          "source": "Character encoding",
+          "message": "Codificación de caracteres"
+        },
+        "app.RWRpZmFjdA.action.cmVhZC1vcmRlcnMtZGF0YQ.option.ZW5jb2Rpbmc.short_desc": {
+          "source": "Optional character encoding override",
+          "message": "Anulación opcional de la codificación de caracteres"
+        },
+        "app.RWRpZmFjdA.action.cmVhZC1vcmRlcnMtZGF0YQ.option.ZW5jb2Rpbmc.desc": {
+          "source": "Optional character encoding override. When omitted, the reader maps the `UNB` syntax identifier (`UNOA`/`UNOB` to `ASCII`, `UNOC` to `ISO-8859-1`)",
+          "message": "Anulación opcional de la codificación de caracteres. Si se omite, el lector asigna el identificador de sintaxis `UNB` (`UNOA`/`UNOB` a `ASCII`, `UNOC` a `ISO-8859-1`)"
+        },
+        "app.RWRpZmFjdA.action.cmVhZC1vcmRlcnMtZGF0YQ.option.ZW5jb2Rpbmc.allowed-value.c3RyaW5nOklTTy04ODU5LTE.desc": {
+          "source": "ISO 8859-1 (Latin-1, default)",
+          "message": "ISO 8859-1 (Latin-1, predeterminado)"
+        },
+        "app.RWRpZmFjdA.action.cmVhZC1vcmRlcnMtZGF0YQ.option.ZW5jb2Rpbmc.allowed-value.c3RyaW5nOlVURi04.desc": {
+          "source": "UTF-8 (recommended for Unicode)",
+          "message": "UTF-8 (recomendado para Unicode)"
+        },
+        "app.RWRpZmFjdA.action.cmVhZC1vcmRlcnMtZGF0YQ.option.ZW5jb2Rpbmc.allowed-value.c3RyaW5nOkFTQ0lJ.desc": {
+          "source": "US-ASCII (basic)",
+          "message": "US-ASCII (básico)"
+        },
+        "app.RWRpZmFjdA.action.cmVhZC1vcmRlcnMtZGF0YQ.option.ZW5jb2Rpbmc.allowed-value.c3RyaW5nOklTTy04ODU5LTI.desc": {
+          "source": "ISO 8859-2 (Central European)",
+          "message": "ISO 8859-2 (centroeuropeo)"
+        },
+        "app.RWRpZmFjdA.action.cmVhZC1vcmRlcnMtZGF0YQ.option.ZW5jb2Rpbmc.allowed-value.c3RyaW5nOklTTy04ODU5LTU.desc": {
+          "source": "ISO 8859-5 (Cyrillic)",
+          "message": "ISO 8859-5 (cirílico)"
+        },
+        "app.RWRpZmFjdA.action.cmVhZC1vcmRlcnMtZGF0YQ.option.ZW5jb2Rpbmc.allowed-value.c3RyaW5nOklTTy04ODU5LTk.desc": {
+          "source": "ISO 8859-9 (Turkish)",
+          "message": "ISO 8859-9 (turco)"
+        },
+        "app.RWRpZmFjdA.action.cmVhZC1vcmRlcnMtZGF0YQ.option.ZW5jb2RpbmdfZXJyb3Jz.display_name": {
+          "source": "Encoding errors",
+          "message": "Errores de codificación"
+        },
+        "app.RWRpZmFjdA.action.cmVhZC1vcmRlcnMtZGF0YQ.option.ZW5jb2RpbmdfZXJyb3Jz.short_desc": {
+          "source": "What text that is not valid in its character encoding gives",
+          "message": "Lo que produce el texto que no es válido en su codificación de caracteres"
+        },
+        "app.RWRpZmFjdA.action.cmVhZC1vcmRlcnMtZGF0YQ.option.ZW5jb2RpbmdfZXJyb3Jz.desc": {
+          "source": "What input text that is not valid in its character encoding gives: `raise` (the default) raises an `INVALID-ENCODING` error, `latin1` reads the invalid text (a whole line, for data read by line) as `ISO-8859-1`, and `keep` keeps it in the input encoding without a check",
+          "message": "Lo que produce el texto de entrada que no es válido en su codificación de caracteres: `raise` (el valor predeterminado) genera un error `INVALID-ENCODING`, `latin1` lee el texto no válido (una línea completa, para datos leídos por líneas) como `ISO-8859-1`, y `keep` lo conserva en la codificación de entrada sin comprobación"
+        },
+        "app.RWRpZmFjdA.action.cmVhZC1vcmRlcnMtZGF0YQ.option.ZW5jb2RpbmdfZXJyb3Jz.allowed-value.c3RyaW5nOnJhaXNl.display_name": {
+          "source": "Raise an error",
+          "message": "Generar un error"
+        },
+        "app.RWRpZmFjdA.action.cmVhZC1vcmRlcnMtZGF0YQ.option.ZW5jb2RpbmdfZXJyb3Jz.allowed-value.c3RyaW5nOnJhaXNl.desc": {
+          "source": "Raise an `INVALID-ENCODING` error for text that is not valid; the default",
+          "message": "Generar un error `INVALID-ENCODING` para el texto no válido; el valor predeterminado"
+        },
+        "app.RWRpZmFjdA.action.cmVhZC1vcmRlcnMtZGF0YQ.option.ZW5jb2RpbmdfZXJyb3Jz.allowed-value.c3RyaW5nOmxhdGluMQ.display_name": {
+          "source": "Read as Latin-1",
+          "message": "Leer como Latin-1"
+        },
+        "app.RWRpZmFjdA.action.cmVhZC1vcmRlcnMtZGF0YQ.option.ZW5jb2RpbmdfZXJyb3Jz.allowed-value.c3RyaW5nOmxhdGluMQ.desc": {
+          "source": "Read text that is not valid (a whole line, for data read by line) as `ISO-8859-1`, with its bytes",
+          "message": "Leer el texto no válido (una línea completa, para datos leídos por líneas) como `ISO-8859-1`, con sus bytes"
+        },
+        "app.RWRpZmFjdA.action.cmVhZC1vcmRlcnMtZGF0YQ.option.ZW5jb2RpbmdfZXJyb3Jz.allowed-value.c3RyaW5nOmtlZXA.display_name": {
+          "source": "Keep without a check",
+          "message": "Conservar sin comprobación"
+        },
+        "app.RWRpZmFjdA.action.cmVhZC1vcmRlcnMtZGF0YQ.option.ZW5jb2RpbmdfZXJyb3Jz.allowed-value.c3RyaW5nOmtlZXA.desc": {
+          "source": "Keep the text in the input encoding as read, without a check",
+          "message": "Conservar el texto en la codificación de entrada tal como se leyó, sin comprobación"
+        },
+        "app.RWRpZmFjdA.action.cmVhZC1vcmRlcnMtZGF0YQ.option.YWNjZXB0X3Rlc3Q.display_name": {
+          "source": "Accept test interchanges",
+          "message": "Aceptar intercambios de prueba"
+        },
+        "app.RWRpZmFjdA.action.cmVhZC1vcmRlcnMtZGF0YQ.option.YWNjZXB0X3Rlc3Q.short_desc": {
+          "source": "Allow interchanges marked with UNB test indicator 1",
+          "message": "Permitir intercambios marcados con el indicador de prueba UNB 1"
+        },
+        "app.RWRpZmFjdA.action.cmVhZC1vcmRlcnMtZGF0YQ.option.YWNjZXB0X3Rlc3Q.desc": {
+          "source": "When `False` (default), interchanges carrying `UNB` DE 0035 = `1` are refused with `EDIFACT-ENVELOPE-ERROR`. Set to `True` to read test interchanges and set `interchange.test_indicator` to `True`",
+          "message": "Cuando es `False` (predeterminado), los intercambios con `UNB` DE 0035 = `1` se rechazan con `EDIFACT-ENVELOPE-ERROR`. Establézcalo en `True` para leer intercambios de prueba y establecer `interchange.test_indicator` en `True`"
+        },
+        "app.RWRpZmFjdA.action.cmVhZC1vcmRlcnMtZGF0YQ.option.dGltZXpvbmU.display_name": {
+          "source": "Timezone",
+          "message": "Zona horaria"
+        },
+        "app.RWRpZmFjdA.action.cmVhZC1vcmRlcnMtZGF0YQ.option.dGltZXpvbmU.short_desc": {
+          "source": "Timezone for EDIFACT dates without a timezone",
+          "message": "Zona horaria para fechas EDIFACT sin zona horaria"
+        },
+        "app.RWRpZmFjdA.action.cmVhZC1vcmRlcnMtZGF0YQ.option.dGltZXpvbmU.desc": {
+          "source": "IANA timezone name (default `UTC`) applied to `DTM` and `UNB` dates that carry no timezone. Date-only `DTM` format `102` (`CCYYMMDD`) is kept at midnight in this timezone so the calendar date does not shift",
+          "message": "Nombre de zona horaria IANA (predeterminado `UTC`) aplicado a las fechas `DTM` y `UNB` sin zona horaria. Las fechas sin hora en formato `DTM` `102` (`CCYYMMDD`) se mantienen a medianoche en esta zona horaria para que no cambie la fecha del calendario"
+        },
+        "app.RWRpZmFjdA.action.cmVhZC1vcmRlcnMtZGF0YQ.option.cGFydG5lcl9wcm9maWxl.display_name": {
+          "source": "Partner profile",
+          "message": "Perfil de socio"
+        },
+        "app.RWRpZmFjdA.action.cmVhZC1vcmRlcnMtZGF0YQ.option.cGFydG5lcl9wcm9maWxl.short_desc": {
+          "source": "Bounded qualifier overrides for a trading partner",
+          "message": "Anulaciones limitadas de calificadores para un socio comercial"
+        },
+        "app.RWRpZmFjdA.action.cmVhZC1vcmRlcnMtZGF0YQ.option.cGFydG5lcl9wcm9maWxl.desc": {
+          "source": "Optional bounded qualifier overrides (`party_qualifiers`, `party_id_qualifier`, `item_id_qualifiers`, `price_qualifier`, `date_qualifiers`, `quantity_qualifiers`, and `check_quantity_sum`)",
+          "message": "Anulaciones limitadas opcionales de calificadores (`party_qualifiers`, `party_id_qualifier`, `item_id_qualifiers`, `price_qualifier`, `date_qualifiers`, `quantity_qualifiers` y `check_quantity_sum`)"
+        },
+        "app.RWRpZmFjdA.action.cmVhZC1vcmRlcnMtZGF0YQ.option.cGFydG5lcl9wcm9maWxl.field.Y2hlY2tfcXVhbnRpdHlfc3Vt.display_name": {
+          "source": "Check quantity sum",
+          "message": "Comprobar suma de cantidades"
+        },
+        "app.RWRpZmFjdA.action.cmVhZC1vcmRlcnMtZGF0YQ.option.cGFydG5lcl9wcm9maWxl.field.Y2hlY2tfcXVhbnRpdHlfc3Vt.short_desc": {
+          "source": "Verify CNT+1 against summed line quantities",
+          "message": "Verificar CNT+1 frente a la suma de cantidades de las líneas"
+        },
+        "app.RWRpZmFjdA.action.cmVhZC1vcmRlcnMtZGF0YQ.option.cGFydG5lcl9wcm9maWxl.field.Y2hlY2tfcXVhbnRpdHlfc3Vt.desc": {
+          "source": "When `True` (default), verify `CNT+1` against the sum of ordered line quantities whenever `CNT+1` is present; set to `False` for partners whose orders mix units",
+          "message": "Cuando es `True` (predeterminado), verifica `CNT+1` frente a la suma de cantidades pedidas de las líneas siempre que `CNT+1` esté presente; establézcalo en `False` para socios cuyos pedidos mezclen unidades"
+        },
+        "app.RWRpZmFjdA.action.cmVhZC1vcmRlcnMtZGF0YQ.option.cGFydG5lcl9wcm9maWxl.field.ZGF0ZV9xdWFsaWZpZXJz.display_name": {
+          "source": "Date qualifiers",
+          "message": "Calificadores de fecha"
+        },
+        "app.RWRpZmFjdA.action.cmVhZC1vcmRlcnMtZGF0YQ.option.cGFydG5lcl9wcm9maWxl.field.ZGF0ZV9xdWFsaWZpZXJz.short_desc": {
+          "source": "Custom DTM date qualifiers",
+          "message": "Calificadores de fecha DTM personalizados"
+        },
+        "app.RWRpZmFjdA.action.cmVhZC1vcmRlcnMtZGF0YQ.option.cGFydG5lcl9wcm9maWxl.field.ZGF0ZV9xdWFsaWZpZXJz.desc": {
+          "source": "Optional map overriding default `DTM` qualifiers for `order` (`137`), `requested_delivery` (`2`), `earliest_delivery` (`64`), and `latest_delivery` (`63`)",
+          "message": "Mapa opcional que anula los calificadores `DTM` predeterminados para `order` (`137`), `requested_delivery` (`2`), `earliest_delivery` (`64`) y `latest_delivery` (`63`)"
+        },
+        "app.RWRpZmFjdA.action.cmVhZC1vcmRlcnMtZGF0YQ.option.cGFydG5lcl9wcm9maWxl.field.aXRlbV9pZF9xdWFsaWZpZXJz.display_name": {
+          "source": "Item ID qualifiers",
+          "message": "Calificadores de ID de artículo"
+        },
+        "app.RWRpZmFjdA.action.cmVhZC1vcmRlcnMtZGF0YQ.option.cGFydG5lcl9wcm9maWxl.field.aXRlbV9pZF9xdWFsaWZpZXJz.short_desc": {
+          "source": "Custom item identifier qualifiers",
+          "message": "Calificadores personalizados de identificador de artículo"
+        },
+        "app.RWRpZmFjdA.action.cmVhZC1vcmRlcnMtZGF0YQ.option.cGFydG5lcl9wcm9maWxl.field.aXRlbV9pZF9xdWFsaWZpZXJz.desc": {
+          "source": "Optional map overriding default item identifier qualifiers for `gtin` (`SRV`), `supplier_sku` (`SA`), and `buyer_sku` (`BP`)",
+          "message": "Mapa opcional que anula los calificadores predeterminados de identificador de artículo para `gtin` (`SRV`), `supplier_sku` (`SA`) y `buyer_sku` (`BP`)"
+        },
+        "app.RWRpZmFjdA.action.cmVhZC1vcmRlcnMtZGF0YQ.option.cGFydG5lcl9wcm9maWxl.field.cGFydHlfaWRfcXVhbGlmaWVy.display_name": {
+          "source": "Party ID qualifier",
+          "message": "Calificador de ID de parte"
+        },
+        "app.RWRpZmFjdA.action.cmVhZC1vcmRlcnMtZGF0YQ.option.cGFydG5lcl9wcm9maWxl.field.cGFydHlfaWRfcXVhbGlmaWVy.short_desc": {
+          "source": "Default party identifier qualifier",
+          "message": "Calificador predeterminado de identificador de parte"
+        },
+        "app.RWRpZmFjdA.action.cmVhZC1vcmRlcnMtZGF0YQ.option.cGFydG5lcl9wcm9maWxl.field.cGFydHlfaWRfcXVhbGlmaWVy.desc": {
+          "source": "Optional override for the default party identifier qualifier (`9` for GS1 GLN)",
+          "message": "Anulación opcional del calificador predeterminado de identificador de parte (`9` para GS1 GLN)"
+        },
+        "app.RWRpZmFjdA.action.cmVhZC1vcmRlcnMtZGF0YQ.option.cGFydG5lcl9wcm9maWxl.field.cGFydHlfcXVhbGlmaWVycw.display_name": {
+          "source": "Party qualifiers",
+          "message": "Calificadores de parte"
+        },
+        "app.RWRpZmFjdA.action.cmVhZC1vcmRlcnMtZGF0YQ.option.cGFydG5lcl9wcm9maWxl.field.cGFydHlfcXVhbGlmaWVycw.short_desc": {
+          "source": "Custom NAD party role qualifiers",
+          "message": "Calificadores personalizados de rol de parte NAD"
+        },
+        "app.RWRpZmFjdA.action.cmVhZC1vcmRlcnMtZGF0YQ.option.cGFydG5lcl9wcm9maWxl.field.cGFydHlfcXVhbGlmaWVycw.desc": {
+          "source": "Optional map overriding default `NAD` qualifiers for `buyer` (`BY`), `supplier` (`SU`), `ship_to` (`DP`), and `invoice_to` (`IV`)",
+          "message": "Mapa opcional que anula los calificadores `NAD` predeterminados para `buyer` (`BY`), `supplier` (`SU`), `ship_to` (`DP`) e `invoice_to` (`IV`)"
+        },
+        "app.RWRpZmFjdA.action.cmVhZC1vcmRlcnMtZGF0YQ.option.cGFydG5lcl9wcm9maWxl.field.cHJpY2VfcXVhbGlmaWVy.display_name": {
+          "source": "Price qualifier",
+          "message": "Calificador de precio"
+        },
+        "app.RWRpZmFjdA.action.cmVhZC1vcmRlcnMtZGF0YQ.option.cGFydG5lcl9wcm9maWxl.field.cHJpY2VfcXVhbGlmaWVy.short_desc": {
+          "source": "Preferred PRI price qualifier",
+          "message": "Calificador de precio PRI preferido"
+        },
+        "app.RWRpZmFjdA.action.cmVhZC1vcmRlcnMtZGF0YQ.option.cGFydG5lcl9wcm9maWxl.field.cHJpY2VfcXVhbGlmaWVy.desc": {
+          "source": "Optional preferred `PRI` qualifier (`AAA` for net price or `AAB` for gross price)",
+          "message": "Calificador `PRI` preferido opcional (`AAA` para precio neto o `AAB` para precio bruto)"
+        },
+        "app.RWRpZmFjdA.action.cmVhZC1vcmRlcnMtZGF0YQ.option.cGFydG5lcl9wcm9maWxl.field.cHJpY2VfcXVhbGlmaWVy.allowed-value.c3RyaW5nOkFBQQ.display_name": {
+          "source": "Net price (AAA)",
+          "message": "Precio neto (AAA)"
+        },
+        "app.RWRpZmFjdA.action.cmVhZC1vcmRlcnMtZGF0YQ.option.cGFydG5lcl9wcm9maWxl.field.cHJpY2VfcXVhbGlmaWVy.allowed-value.c3RyaW5nOkFBQQ.desc": {
+          "source": "Prefer net calculation price (`PRI+AAA`)",
+          "message": "Preferir precio de cálculo neto (`PRI+AAA`)"
+        },
+        "app.RWRpZmFjdA.action.cmVhZC1vcmRlcnMtZGF0YQ.option.cGFydG5lcl9wcm9maWxl.field.cHJpY2VfcXVhbGlmaWVy.allowed-value.c3RyaW5nOkFBQg.display_name": {
+          "source": "Gross price (AAB)",
+          "message": "Precio bruto (AAB)"
+        },
+        "app.RWRpZmFjdA.action.cmVhZC1vcmRlcnMtZGF0YQ.option.cGFydG5lcl9wcm9maWxl.field.cHJpY2VfcXVhbGlmaWVy.allowed-value.c3RyaW5nOkFBQg.desc": {
+          "source": "Prefer gross calculation price (`PRI+AAB`)",
+          "message": "Preferir precio de cálculo bruto (`PRI+AAB`)"
+        },
+        "app.RWRpZmFjdA.action.cmVhZC1vcmRlcnMtZGF0YQ.option.cGFydG5lcl9wcm9maWxl.field.cXVhbnRpdHlfcXVhbGlmaWVycw.display_name": {
+          "source": "Quantity qualifiers",
+          "message": "Calificadores de cantidad"
+        },
+        "app.RWRpZmFjdA.action.cmVhZC1vcmRlcnMtZGF0YQ.option.cGFydG5lcl9wcm9maWxl.field.cXVhbnRpdHlfcXVhbGlmaWVycw.short_desc": {
+          "source": "Custom QTY quantity qualifiers",
+          "message": "Calificadores de cantidad QTY personalizados"
+        },
+        "app.RWRpZmFjdA.action.cmVhZC1vcmRlcnMtZGF0YQ.option.cGFydG5lcl9wcm9maWxl.field.cXVhbnRpdHlfcXVhbGlmaWVycw.desc": {
+          "source": "Optional map overriding default `QTY` qualifiers for `ordered` (`21`)",
+          "message": "Mapa opcional que anula los calificadores `QTY` predeterminados para `ordered` (`21`)"
+        },
+        "app.RWRpZmFjdA.action.cmVhZC1vcmRlcnMtZGF0YQ.option.bGltaXRz.display_name": {
+          "source": "Parser limits",
+          "message": "Límites del analizador"
+        },
+        "app.RWRpZmFjdA.action.cmVhZC1vcmRlcnMtZGF0YQ.option.bGltaXRz.short_desc": {
+          "source": "Resource limits for streaming and decoded parsing",
+          "message": "Límites de recursos para análisis en flujo y decodificado"
+        },
+        "app.RWRpZmFjdA.action.cmVhZC1vcmRlcnMtZGF0YQ.option.bGltaXRz.desc": {
+          "source": "Optional parser limits (`max_input_bytes`, `max_segment_bytes`, `max_segments`, `max_messages`, `max_lines_per_message`, `max_decoded_elements`). Hard caps cannot be raised above the module ceilings",
+          "message": "Límites opcionales del analizador (`max_input_bytes`, `max_segment_bytes`, `max_segments`, `max_messages`, `max_lines_per_message`, `max_decoded_elements`). Los límites máximos no se pueden elevar por encima de los topes del módulo"
+        },
+        "app.RWRpZmFjdA.action.cmVhZC1vcmRlcnMtZGF0YQ.option.bGltaXRz.field.bWF4X2RlY29kZWRfZWxlbWVudHM.display_name": {
+          "source": "Maximum decoded elements",
+          "message": "Máximo de elementos decodificados"
+        },
+        "app.RWRpZmFjdA.action.cmVhZC1vcmRlcnMtZGF0YQ.option.bGltaXRz.field.bWF4X2RlY29kZWRfZWxlbWVudHM.short_desc": {
+          "source": "Maximum total decoded elements and components",
+          "message": "Máximo total de elementos y componentes decodificados"
+        },
+        "app.RWRpZmFjdA.action.cmVhZC1vcmRlcnMtZGF0YQ.option.bGltaXRz.field.bWF4X2RlY29kZWRfZWxlbWVudHM.desc": {
+          "source": "Maximum total decoded elements and components (including empty repeats) across one interchange (default 200,000, hard cap 500,000)",
+          "message": "Máximo total de elementos y componentes decodificados (incluidas repeticiones vacías) en un intercambio (predeterminado 200 000, límite máximo 500 000)"
+        },
+        "app.RWRpZmFjdA.action.cmVhZC1vcmRlcnMtZGF0YQ.option.bGltaXRz.field.bWF4X2lucHV0X2J5dGVz.display_name": {
+          "source": "Maximum input bytes",
+          "message": "Máximo de bytes de entrada"
+        },
+        "app.RWRpZmFjdA.action.cmVhZC1vcmRlcnMtZGF0YQ.option.bGltaXRz.field.bWF4X2lucHV0X2J5dGVz.short_desc": {
+          "source": "Maximum encoded input size in bytes",
+          "message": "Tamaño máximo de entrada codificada en bytes"
+        },
+        "app.RWRpZmFjdA.action.cmVhZC1vcmRlcnMtZGF0YQ.option.bGltaXRz.field.bWF4X2lucHV0X2J5dGVz.desc": {
+          "source": "Maximum encoded input size in bytes (default 10 MiB, hard cap 50 MiB)",
+          "message": "Tamaño máximo de entrada codificada en bytes (predeterminado 10 MiB, límite máximo 50 MiB)"
+        },
+        "app.RWRpZmFjdA.action.cmVhZC1vcmRlcnMtZGF0YQ.option.bGltaXRz.field.bWF4X2xpbmVzX3Blcl9tZXNzYWdl.display_name": {
+          "source": "Maximum lines per message",
+          "message": "Máximo de líneas por mensaje"
+        },
+        "app.RWRpZmFjdA.action.cmVhZC1vcmRlcnMtZGF0YQ.option.bGltaXRz.field.bWF4X2xpbmVzX3Blcl9tZXNzYWdl.short_desc": {
+          "source": "Maximum order lines per message",
+          "message": "Máximo de líneas de pedido por mensaje"
+        },
+        "app.RWRpZmFjdA.action.cmVhZC1vcmRlcnMtZGF0YQ.option.bGltaXRz.field.bWF4X2xpbmVzX3Blcl9tZXNzYWdl.desc": {
+          "source": "Maximum number of `LIN` line items allowed in a single message (default 10,000, hard cap 100,000)",
+          "message": "Número máximo de líneas `LIN` permitidas en un solo mensaje (predeterminado 10 000, límite máximo 100 000)"
+        },
+        "app.RWRpZmFjdA.action.cmVhZC1vcmRlcnMtZGF0YQ.option.bGltaXRz.field.bWF4X21lc3NhZ2Vz.display_name": {
+          "source": "Maximum messages",
+          "message": "Máximo de mensajes"
+        },
+        "app.RWRpZmFjdA.action.cmVhZC1vcmRlcnMtZGF0YQ.option.bGltaXRz.field.bWF4X21lc3NhZ2Vz.short_desc": {
+          "source": "Maximum messages per interchange",
+          "message": "Máximo de mensajes por intercambio"
+        },
+        "app.RWRpZmFjdA.action.cmVhZC1vcmRlcnMtZGF0YQ.option.bGltaXRz.field.bWF4X21lc3NhZ2Vz.desc": {
+          "source": "Maximum number of messages allowed in one interchange (default 5,000, hard cap 50,000)",
+          "message": "Número máximo de mensajes permitidos en un intercambio (predeterminado 5 000, límite máximo 50 000)"
+        },
+        "app.RWRpZmFjdA.action.cmVhZC1vcmRlcnMtZGF0YQ.option.bGltaXRz.field.bWF4X3NlZ21lbnRfYnl0ZXM.display_name": {
+          "source": "Maximum segment bytes",
+          "message": "Máximo de bytes por segmento"
+        },
+        "app.RWRpZmFjdA.action.cmVhZC1vcmRlcnMtZGF0YQ.option.bGltaXRz.field.bWF4X3NlZ21lbnRfYnl0ZXM.short_desc": {
+          "source": "Maximum size of a single segment in bytes",
+          "message": "Tamaño máximo de un solo segmento en bytes"
+        },
+        "app.RWRpZmFjdA.action.cmVhZC1vcmRlcnMtZGF0YQ.option.bGltaXRz.field.bWF4X3NlZ21lbnRfYnl0ZXM.desc": {
+          "source": "Maximum byte length of a single EDIFACT segment (default 64 KiB, hard cap 1 MiB)",
+          "message": "Longitud máxima en bytes de un solo segmento EDIFACT (predeterminado 64 KiB, límite máximo 1 MiB)"
+        },
+        "app.RWRpZmFjdA.action.cmVhZC1vcmRlcnMtZGF0YQ.option.bGltaXRz.field.bWF4X3NlZ21lbnRz.display_name": {
+          "source": "Maximum segments",
+          "message": "Máximo de segmentos"
+        },
+        "app.RWRpZmFjdA.action.cmVhZC1vcmRlcnMtZGF0YQ.option.bGltaXRz.field.bWF4X3NlZ21lbnRz.short_desc": {
+          "source": "Maximum segments per interchange",
+          "message": "Máximo de segmentos por intercambio"
+        },
+        "app.RWRpZmFjdA.action.cmVhZC1vcmRlcnMtZGF0YQ.option.bGltaXRz.field.bWF4X3NlZ21lbnRz.desc": {
+          "source": "Maximum number of segments allowed in one interchange (default 50,000, hard cap 500,000)",
+          "message": "Número máximo de segmentos permitidos en un intercambio (predeterminado 50 000, límite máximo 500 000)"
+        },
+        "app.RWRpZmFjdA.action.cmVhZC1vcmRlcnMtZGF0YQ.option.c2NoZW1hX3JlbGVhc2U.display_name": {
+          "source": "Schema release",
+          "message": "Versión del esquema"
+        },
+        "app.RWRpZmFjdA.action.cmVhZC1vcmRlcnMtZGF0YQ.option.c2NoZW1hX3JlbGVhc2U.short_desc": {
+          "source": "Optional EDIFACT directory release to validate strictly",
+          "message": "Versión opcional del directorio EDIFACT para validar estrictamente"
+        },
+        "app.RWRpZmFjdA.action.cmVhZC1vcmRlcnMtZGF0YQ.option.c2NoZW1hX3JlbGVhc2U.desc": {
+          "source": "Optional EDIFACT directory release name (for example `D01B`) loaded strictly via `EdifactSchemaRegistry::loadRelease()`",
+          "message": "Nombre opcional de versión del directorio EDIFACT (por ejemplo `D01B`) cargado estrictamente mediante `EdifactSchemaRegistry::loadRelease()`"
+        },
+        "app.RWRpZmFjdA.action.cmVhZC1vcmRlcnMtZGF0YQ.option.c2NoZW1hX2Rpcg.display_name": {
+          "source": "Schema directory",
+          "message": "Directorio de esquema"
+        },
+        "app.RWRpZmFjdA.action.cmVhZC1vcmRlcnMtZGF0YQ.option.c2NoZW1hX2Rpcg.short_desc": {
+          "source": "Optional flat-file directory path for schema_release",
+          "message": "Ruta opcional del directorio de archivos planos para schema_release"
+        },
+        "app.RWRpZmFjdA.action.cmVhZC1vcmRlcnMtZGF0YQ.option.c2NoZW1hX2Rpcg.desc": {
+          "source": "Optional local directory containing EDIFACT flat-file schema definitions for `schema_release`",
+          "message": "Directorio local opcional que contiene las definiciones de esquema de archivos planos EDIFACT para `schema_release`"
         }
       }
     }
