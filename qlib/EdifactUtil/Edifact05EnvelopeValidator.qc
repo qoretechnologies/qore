@@ -268,7 +268,7 @@ public namespace EdifactUtil {
         }
 
         #! Validates an EDIFACT interchange from a string without copying into a full binary buffer
-        hash<EdifactValidatedInterchange> validateString(string data) {
+        hash<EdifactValidatedInterchange> validateString(string data, *object kept) {
             # Enforce max_input_bytes on encoded byte length before scanning
             if (data.size() > limits.max_input_bytes) {
                 throw "EDIFACT-LIMIT-ERROR", sprintf("input exceeds max_input_bytes limit (%d bytes) at byte %d",
@@ -276,17 +276,17 @@ public namespace EdifactUtil {
             }
             bool input_is_utf8_string = !exists explicit_encoding && data.encoding() == "UTF-8";
             StringInputStream sis(data);
-            return validateStream(sis, input_is_utf8_string);
+            return validateStream(sis, input_is_utf8_string, kept);
         }
 
         #! Validates an EDIFACT interchange from binary data
-        hash<EdifactValidatedInterchange> validateBinary(binary data) {
+        hash<EdifactValidatedInterchange> validateBinary(binary data, *object kept) {
             if (data.size() > limits.max_input_bytes) {
                 throw "EDIFACT-LIMIT-ERROR", sprintf("input exceeds max_input_bytes limit (%d bytes) at byte %d",
                     limits.max_input_bytes, data.size());
             }
             BinaryInputStream bis(data);
-            return validateStream(bis, False);
+            return validateStream(bis, False, kept);
         }
 
         #! Validates an EDIFACT interchange from a streaming InputStream

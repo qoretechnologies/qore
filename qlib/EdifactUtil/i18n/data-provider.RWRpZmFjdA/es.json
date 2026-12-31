@@ -1814,6 +1814,602 @@
         "app.RWRpZmFjdA.action.d3JpdGUtb3JkZXItcmVzcG9uc2UtZGF0YQ.option.bGltaXRz.field.bWF4X291dHB1dF9ieXRlcw.desc": {
           "source": "Maximum encoded output size in bytes enforced before writing to any sink (default 10 MiB, hard cap 50 MiB)",
           "message": "Tamaño máximo de salida codificada en bytes aplicado antes de escribir en cualquier destino (predeterminado 10 MiB, límite máximo 50 MiB)"
+        },
+        "app.RWRpZmFjdA.action.d3JpdGUtZGVzcGF0Y2gtYWR2aWNl.display_name": {
+          "source": "Write EDIFACT despatch advice file",
+          "message": "Escribir archivo de aviso de expedición EDIFACT"
+        },
+        "app.RWRpZmFjdA.action.d3JpdGUtZGVzcGF0Y2gtYWR2aWNl.short_desc": {
+          "source": "Write GS1 EANCOM 2002 S3 (D.01B, EAN007) DESADV despatch advices to a file location",
+          "message": "Escribir avisos de expedición GS1 EANCOM 2002 S3 (D.01B, EAN007) DESADV en una ubicación de archivo"
+        },
+        "app.RWRpZmFjdA.action.d3JpdGUtZGVzcGF0Y2gtYWR2aWNl.desc": {
+          "source": "Validate and stage GS1 EANCOM 2002 S3 (`DESADV:D:01B:UN:EAN007`) despatch advice records including hierarchical SSCC-18 packaging and write the interchange to a file path or FileLocationHandler URI in `finishCreate()`. An invalid record or size-limit breach writes zero bytes.",
+          "message": "Valida y prepara registros de aviso de expedición GS1 EANCOM 2002 S3 (`DESADV:D:01B:UN:EAN007`), incluido el embalaje jerárquico SSCC-18, y escribe el intercambio en una ruta de archivo o URI de FileLocationHandler en `finishCreate()`. Un registro no válido o un exceso de tamaño escribe cero bytes."
+        },
+        "app.RWRpZmFjdA.action.d3JpdGUtZGVzcGF0Y2gtYWR2aWNl.option.cGF0aA.display_name": {
+          "source": "File location",
+          "message": "Ubicación del archivo"
+        },
+        "app.RWRpZmFjdA.action.d3JpdGUtZGVzcGF0Y2gtYWR2aWNl.option.cGF0aA.short_desc": {
+          "source": "Destination location for the generated EDIFACT DESADV file",
+          "message": "Ubicación de destino para el archivo EDIFACT DESADV generado"
+        },
+        "app.RWRpZmFjdA.action.d3JpdGUtZGVzcGF0Y2gtYWR2aWNl.option.cGF0aA.desc": {
+          "source": "Absolute or relative path or FileLocationHandler URI where the generated EDIFACT DESADV interchange will be written in `finishCreate()`. Omit for in-memory generation",
+          "message": "Ruta absoluta o relativa o URI de FileLocationHandler donde se escribirá el intercambio EDIFACT DESADV generado en `finishCreate()`. Omítalo para generación en memoria"
+        },
+        "app.RWRpZmFjdA.action.d3JpdGUtZGVzcGF0Y2gtYWR2aWNl.option.c3ludGF4X2lkZW50aWZpZXI.display_name": {
+          "source": "Syntax identifier",
+          "message": "Identificador de sintaxis"
+        },
+        "app.RWRpZmFjdA.action.d3JpdGUtZGVzcGF0Y2gtYWR2aWNl.option.c3ludGF4X2lkZW50aWZpZXI.short_desc": {
+          "source": "UN/EDIFACT syntax level for output encoding",
+          "message": "Nivel de sintaxis UN/EDIFACT para la codificación de salida"
+        },
+        "app.RWRpZmFjdA.action.d3JpdGUtZGVzcGF0Y2gtYWR2aWNl.option.c3ludGF4X2lkZW50aWZpZXI.desc": {
+          "source": "UN/EDIFACT syntax level for `UNB` S001/0001 (`UNOC` ISO-8859-1 default, `UNOB` ASCII, or `UNOA` uppercase ASCII); unrepresentable characters are refused",
+          "message": "Nivel de sintaxis UN/EDIFACT para `UNB` S001/0001 (`UNOC` ISO-8859-1 predeterminado, `UNOB` ASCII o `UNOA` mayúsculas ASCII); se rechazan los caracteres no representables"
+        },
+        "app.RWRpZmFjdA.action.d3JpdGUtZGVzcGF0Y2gtYWR2aWNl.option.c3ludGF4X2lkZW50aWZpZXI.allowed-value.c3RyaW5nOlVOT0M.desc": {
+          "source": "Level C - ISO 8859-1 (Latin-1, default)",
+          "message": "Nivel C: ISO 8859-1 (Latin-1, predeterminado)"
+        },
+        "app.RWRpZmFjdA.action.d3JpdGUtZGVzcGF0Y2gtYWR2aWNl.option.c3ludGF4X2lkZW50aWZpZXI.allowed-value.c3RyaW5nOlVOT0I.desc": {
+          "source": "Level B - ASCII upper and lowercase",
+          "message": "Nivel B: mayúsculas y minúsculas ASCII"
+        },
+        "app.RWRpZmFjdA.action.d3JpdGUtZGVzcGF0Y2gtYWR2aWNl.option.c3ludGF4X2lkZW50aWZpZXI.allowed-value.c3RyaW5nOlVOT0E.desc": {
+          "source": "Level A - ASCII uppercase only",
+          "message": "Nivel A: solo mayúsculas ASCII"
+        },
+        "app.RWRpZmFjdA.action.d3JpdGUtZGVzcGF0Y2gtYWR2aWNl.option.d3JpdGVfdW5h.display_name": {
+          "source": "Write UNA segment",
+          "message": "Escribir segmento UNA"
+        },
+        "app.RWRpZmFjdA.action.d3JpdGUtZGVzcGF0Y2gtYWR2aWNl.option.d3JpdGVfdW5h.short_desc": {
+          "source": "Emit UNA service string advice at start of interchange",
+          "message": "Emitir el segmento UNA al inicio del intercambio"
+        },
+        "app.RWRpZmFjdA.action.d3JpdGUtZGVzcGF0Y2gtYWR2aWNl.option.d3JpdGVfdW5h.desc": {
+          "source": "When `True` (default), emit the 9-character `UNA` segment declaring the active delimiters",
+          "message": "Cuando es `True` (predeterminado), emite el segmento `UNA` de 9 caracteres que declara los delimitadores activos"
+        },
+        "app.RWRpZmFjdA.action.d3JpdGUtZGVzcGF0Y2gtYWR2aWNl.option.bGluZV9icmVhaw.display_name": {
+          "source": "Line break after segment",
+          "message": "Salto de línea tras segmento"
+        },
+        "app.RWRpZmFjdA.action.d3JpdGUtZGVzcGF0Y2gtYWR2aWNl.option.bGluZV9icmVhaw.short_desc": {
+          "source": "Append a newline after each segment terminator",
+          "message": "Añadir un salto de línea después de cada terminador de segmento"
+        },
+        "app.RWRpZmFjdA.action.d3JpdGUtZGVzcGF0Y2gtYWR2aWNl.option.bGluZV9icmVhaw.desc": {
+          "source": "When `True`, append a Unix newline (`\\n`) after each segment terminator for readability",
+          "message": "Cuando es `True`, añade un salto de línea Unix (`\\n`) tras cada terminador de segmento para facilitar la lectura"
+        },
+        "app.RWRpZmFjdA.action.d3JpdGUtZGVzcGF0Y2gtYWR2aWNl.option.c2VuZGVyX2lk.display_name": {
+          "source": "Sender ID",
+          "message": "ID de remitente"
+        },
+        "app.RWRpZmFjdA.action.d3JpdGUtZGVzcGF0Y2gtYWR2aWNl.option.c2VuZGVyX2lk.short_desc": {
+          "source": "Interchange sender identifier for UNB",
+          "message": "Identificador de remitente del intercambio para UNB"
+        },
+        "app.RWRpZmFjdA.action.d3JpdGUtZGVzcGF0Y2gtYWR2aWNl.option.c2VuZGVyX2lk.desc": {
+          "source": "Optional `UNB` sender identifier (max 35 chars); falls back to record `interchange.sender_id` or `supplier.id`",
+          "message": "Identificador de remitente `UNB` opcional (máx. 35 caracteres); en su defecto usa `interchange.sender_id` o `supplier.id` del registro"
+        },
+        "app.RWRpZmFjdA.action.d3JpdGUtZGVzcGF0Y2gtYWR2aWNl.option.c2VuZGVyX3F1YWxpZmllcg.display_name": {
+          "source": "Sender qualifier",
+          "message": "Calificador de remitente"
+        },
+        "app.RWRpZmFjdA.action.d3JpdGUtZGVzcGF0Y2gtYWR2aWNl.option.c2VuZGVyX3F1YWxpZmllcg.short_desc": {
+          "source": "Interchange sender qualifier for UNB",
+          "message": "Calificador de remitente del intercambio para UNB"
+        },
+        "app.RWRpZmFjdA.action.d3JpdGUtZGVzcGF0Y2gtYWR2aWNl.option.c2VuZGVyX3F1YWxpZmllcg.desc": {
+          "source": "Optional `UNB` sender qualifier (for example `14` for GS1 GLN)",
+          "message": "Calificador de remitente `UNB` opcional (por ejemplo `14` para GS1 GLN)"
+        },
+        "app.RWRpZmFjdA.action.d3JpdGUtZGVzcGF0Y2gtYWR2aWNl.option.cmVjaXBpZW50X2lk.display_name": {
+          "source": "Recipient ID",
+          "message": "ID de destinatario"
+        },
+        "app.RWRpZmFjdA.action.d3JpdGUtZGVzcGF0Y2gtYWR2aWNl.option.cmVjaXBpZW50X2lk.short_desc": {
+          "source": "Interchange recipient identifier for UNB",
+          "message": "Identificador de destinatario del intercambio para UNB"
+        },
+        "app.RWRpZmFjdA.action.d3JpdGUtZGVzcGF0Y2gtYWR2aWNl.option.cmVjaXBpZW50X2lk.desc": {
+          "source": "Optional `UNB` recipient identifier (max 35 chars); falls back to record `interchange.recipient_id` or `buyer.id`",
+          "message": "Identificador de destinatario `UNB` opcional (máx. 35 caracteres); en su defecto usa `interchange.recipient_id` o `buyer.id` del registro"
+        },
+        "app.RWRpZmFjdA.action.d3JpdGUtZGVzcGF0Y2gtYWR2aWNl.option.cmVjaXBpZW50X3F1YWxpZmllcg.display_name": {
+          "source": "Recipient qualifier",
+          "message": "Calificador de destinatario"
+        },
+        "app.RWRpZmFjdA.action.d3JpdGUtZGVzcGF0Y2gtYWR2aWNl.option.cmVjaXBpZW50X3F1YWxpZmllcg.short_desc": {
+          "source": "Interchange recipient qualifier for UNB",
+          "message": "Calificador de destinatario del intercambio para UNB"
+        },
+        "app.RWRpZmFjdA.action.d3JpdGUtZGVzcGF0Y2gtYWR2aWNl.option.cmVjaXBpZW50X3F1YWxpZmllcg.desc": {
+          "source": "Optional `UNB` recipient qualifier (for example `14` for GS1 GLN)",
+          "message": "Calificador de destinatario `UNB` opcional (por ejemplo `14` para GS1 GLN)"
+        },
+        "app.RWRpZmFjdA.action.d3JpdGUtZGVzcGF0Y2gtYWR2aWNl.option.Y29udHJvbF9yZWZlcmVuY2U.display_name": {
+          "source": "Control reference",
+          "message": "Referencia de control"
+        },
+        "app.RWRpZmFjdA.action.d3JpdGUtZGVzcGF0Y2gtYWR2aWNl.option.Y29udHJvbF9yZWZlcmVuY2U.short_desc": {
+          "source": "Interchange control reference for UNB and UNZ",
+          "message": "Referencia de control del intercambio para UNB y UNZ"
+        },
+        "app.RWRpZmFjdA.action.d3JpdGUtZGVzcGF0Y2gtYWR2aWNl.option.Y29udHJvbF9yZWZlcmVuY2U.desc": {
+          "source": "Optional `UNB`/`UNZ` control reference (max 14 chars); falls back to record `interchange.control_reference` or `1`",
+          "message": "Referencia de control `UNB`/`UNZ` opcional (máx. 14 caracteres); en su defecto usa `interchange.control_reference` del registro o `1`"
+        },
+        "app.RWRpZmFjdA.action.d3JpdGUtZGVzcGF0Y2gtYWR2aWNl.option.dGVzdF9pbmRpY2F0b3I.display_name": {
+          "source": "Test indicator",
+          "message": "Indicador de prueba"
+        },
+        "app.RWRpZmFjdA.action.d3JpdGUtZGVzcGF0Y2gtYWR2aWNl.option.dGVzdF9pbmRpY2F0b3I.short_desc": {
+          "source": "Mark generated interchange as a test (UNB DE 0035 = 1)",
+          "message": "Marcar el intercambio generado como prueba (UNB DE 0035 = 1)"
+        },
+        "app.RWRpZmFjdA.action.d3JpdGUtZGVzcGF0Y2gtYWR2aWNl.option.dGVzdF9pbmRpY2F0b3I.desc": {
+          "source": "When `True`, emit `UNB` element 11 (DE 0035) = `1` to mark the interchange as a test",
+          "message": "Cuando es `True`, emite el elemento `UNB` 11 (DE 0035) = `1` para marcar el intercambio como prueba"
+        },
+        "app.RWRpZmFjdA.action.d3JpdGUtZGVzcGF0Y2gtYWR2aWNl.option.cGFydG5lcl9wcm9maWxl.display_name": {
+          "source": "Partner profile",
+          "message": "Perfil de socio"
+        },
+        "app.RWRpZmFjdA.action.d3JpdGUtZGVzcGF0Y2gtYWR2aWNl.option.cGFydG5lcl9wcm9maWxl.short_desc": {
+          "source": "Bounded qualifier overrides for a trading partner",
+          "message": "Anulaciones limitadas de calificadores para un socio comercial"
+        },
+        "app.RWRpZmFjdA.action.d3JpdGUtZGVzcGF0Y2gtYWR2aWNl.option.cGFydG5lcl9wcm9maWxl.desc": {
+          "source": "Optional bounded qualifier overrides (`party_qualifiers`, `party_id_qualifier`, `item_id_qualifiers`)",
+          "message": "Anulaciones limitadas opcionales de calificadores (`party_qualifiers`, `party_id_qualifier`, `item_id_qualifiers`)"
+        },
+        "app.RWRpZmFjdA.action.d3JpdGUtZGVzcGF0Y2gtYWR2aWNl.option.cGFydG5lcl9wcm9maWxl.field.Y2hlY2tfcXVhbnRpdHlfc3Vt.display_name": {
+          "source": "Check quantity sum",
+          "message": "Comprobar suma de cantidades"
+        },
+        "app.RWRpZmFjdA.action.d3JpdGUtZGVzcGF0Y2gtYWR2aWNl.option.cGFydG5lcl9wcm9maWxl.field.Y2hlY2tfcXVhbnRpdHlfc3Vt.short_desc": {
+          "source": "Verify CNT+1 against summed line quantities",
+          "message": "Verificar CNT+1 frente a la suma de cantidades de las líneas"
+        },
+        "app.RWRpZmFjdA.action.d3JpdGUtZGVzcGF0Y2gtYWR2aWNl.option.cGFydG5lcl9wcm9maWxl.field.Y2hlY2tfcXVhbnRpdHlfc3Vt.desc": {
+          "source": "When `True` (default), verify `CNT+1` against the sum of ordered line quantities whenever `CNT+1` is present; set to `False` for partners whose orders mix units",
+          "message": "Cuando es `True` (predeterminado), verifica `CNT+1` frente a la suma de cantidades pedidas de las líneas siempre que `CNT+1` esté presente; establézcalo en `False` para socios cuyos pedidos mezclen unidades"
+        },
+        "app.RWRpZmFjdA.action.d3JpdGUtZGVzcGF0Y2gtYWR2aWNl.option.cGFydG5lcl9wcm9maWxl.field.ZGF0ZV9xdWFsaWZpZXJz.display_name": {
+          "source": "Date qualifiers",
+          "message": "Calificadores de fecha"
+        },
+        "app.RWRpZmFjdA.action.d3JpdGUtZGVzcGF0Y2gtYWR2aWNl.option.cGFydG5lcl9wcm9maWxl.field.ZGF0ZV9xdWFsaWZpZXJz.short_desc": {
+          "source": "Custom DTM date qualifiers",
+          "message": "Calificadores de fecha DTM personalizados"
+        },
+        "app.RWRpZmFjdA.action.d3JpdGUtZGVzcGF0Y2gtYWR2aWNl.option.cGFydG5lcl9wcm9maWxl.field.ZGF0ZV9xdWFsaWZpZXJz.desc": {
+          "source": "Optional map overriding default `DTM` qualifiers for `order` (`137`), `requested_delivery` (`2`), `earliest_delivery` (`64`), and `latest_delivery` (`63`)",
+          "message": "Mapa opcional que anula los calificadores `DTM` predeterminados para `order` (`137`), `requested_delivery` (`2`), `earliest_delivery` (`64`) y `latest_delivery` (`63`)"
+        },
+        "app.RWRpZmFjdA.action.d3JpdGUtZGVzcGF0Y2gtYWR2aWNl.option.cGFydG5lcl9wcm9maWxl.field.aXRlbV9pZF9xdWFsaWZpZXJz.display_name": {
+          "source": "Item ID qualifiers",
+          "message": "Calificadores de ID de artículo"
+        },
+        "app.RWRpZmFjdA.action.d3JpdGUtZGVzcGF0Y2gtYWR2aWNl.option.cGFydG5lcl9wcm9maWxl.field.aXRlbV9pZF9xdWFsaWZpZXJz.short_desc": {
+          "source": "Custom item identifier qualifiers",
+          "message": "Calificadores personalizados de identificador de artículo"
+        },
+        "app.RWRpZmFjdA.action.d3JpdGUtZGVzcGF0Y2gtYWR2aWNl.option.cGFydG5lcl9wcm9maWxl.field.aXRlbV9pZF9xdWFsaWZpZXJz.desc": {
+          "source": "Optional map overriding default item identifier qualifiers for `gtin` (`SRV`), `supplier_sku` (`SA`), and `buyer_sku` (`BP`)",
+          "message": "Mapa opcional que anula los calificadores predeterminados de identificador de artículo para `gtin` (`SRV`), `supplier_sku` (`SA`) y `buyer_sku` (`BP`)"
+        },
+        "app.RWRpZmFjdA.action.d3JpdGUtZGVzcGF0Y2gtYWR2aWNl.option.cGFydG5lcl9wcm9maWxl.field.cGFydHlfaWRfcXVhbGlmaWVy.display_name": {
+          "source": "Party ID qualifier",
+          "message": "Calificador de ID de parte"
+        },
+        "app.RWRpZmFjdA.action.d3JpdGUtZGVzcGF0Y2gtYWR2aWNl.option.cGFydG5lcl9wcm9maWxl.field.cGFydHlfaWRfcXVhbGlmaWVy.short_desc": {
+          "source": "Default party identifier qualifier",
+          "message": "Calificador predeterminado de identificador de parte"
+        },
+        "app.RWRpZmFjdA.action.d3JpdGUtZGVzcGF0Y2gtYWR2aWNl.option.cGFydG5lcl9wcm9maWxl.field.cGFydHlfaWRfcXVhbGlmaWVy.desc": {
+          "source": "Optional override for the default party identifier qualifier (`9` for GS1 GLN)",
+          "message": "Anulación opcional del calificador predeterminado de identificador de parte (`9` para GS1 GLN)"
+        },
+        "app.RWRpZmFjdA.action.d3JpdGUtZGVzcGF0Y2gtYWR2aWNl.option.cGFydG5lcl9wcm9maWxl.field.cGFydHlfcXVhbGlmaWVycw.display_name": {
+          "source": "Party qualifiers",
+          "message": "Calificadores de parte"
+        },
+        "app.RWRpZmFjdA.action.d3JpdGUtZGVzcGF0Y2gtYWR2aWNl.option.cGFydG5lcl9wcm9maWxl.field.cGFydHlfcXVhbGlmaWVycw.short_desc": {
+          "source": "Custom NAD party role qualifiers",
+          "message": "Calificadores personalizados de rol de parte NAD"
+        },
+        "app.RWRpZmFjdA.action.d3JpdGUtZGVzcGF0Y2gtYWR2aWNl.option.cGFydG5lcl9wcm9maWxl.field.cGFydHlfcXVhbGlmaWVycw.desc": {
+          "source": "Optional map overriding default `NAD` qualifiers for `buyer` (`BY`), `supplier` (`SU`), `ship_to` (`DP`), and `invoice_to` (`IV`)",
+          "message": "Mapa opcional que anula los calificadores `NAD` predeterminados para `buyer` (`BY`), `supplier` (`SU`), `ship_to` (`DP`) e `invoice_to` (`IV`)"
+        },
+        "app.RWRpZmFjdA.action.d3JpdGUtZGVzcGF0Y2gtYWR2aWNl.option.cGFydG5lcl9wcm9maWxl.field.cHJpY2VfcXVhbGlmaWVy.display_name": {
+          "source": "Price qualifier",
+          "message": "Calificador de precio"
+        },
+        "app.RWRpZmFjdA.action.d3JpdGUtZGVzcGF0Y2gtYWR2aWNl.option.cGFydG5lcl9wcm9maWxl.field.cHJpY2VfcXVhbGlmaWVy.short_desc": {
+          "source": "Preferred PRI price qualifier",
+          "message": "Calificador de precio PRI preferido"
+        },
+        "app.RWRpZmFjdA.action.d3JpdGUtZGVzcGF0Y2gtYWR2aWNl.option.cGFydG5lcl9wcm9maWxl.field.cHJpY2VfcXVhbGlmaWVy.desc": {
+          "source": "Optional preferred `PRI` qualifier (`AAA` for net price or `AAB` for gross price)",
+          "message": "Calificador `PRI` preferido opcional (`AAA` para precio neto o `AAB` para precio bruto)"
+        },
+        "app.RWRpZmFjdA.action.d3JpdGUtZGVzcGF0Y2gtYWR2aWNl.option.cGFydG5lcl9wcm9maWxl.field.cHJpY2VfcXVhbGlmaWVy.allowed-value.c3RyaW5nOkFBQQ.display_name": {
+          "source": "Net price (AAA)",
+          "message": "Precio neto (AAA)"
+        },
+        "app.RWRpZmFjdA.action.d3JpdGUtZGVzcGF0Y2gtYWR2aWNl.option.cGFydG5lcl9wcm9maWxl.field.cHJpY2VfcXVhbGlmaWVy.allowed-value.c3RyaW5nOkFBQQ.desc": {
+          "source": "Prefer net calculation price (`PRI+AAA`)",
+          "message": "Preferir precio de cálculo neto (`PRI+AAA`)"
+        },
+        "app.RWRpZmFjdA.action.d3JpdGUtZGVzcGF0Y2gtYWR2aWNl.option.cGFydG5lcl9wcm9maWxl.field.cHJpY2VfcXVhbGlmaWVy.allowed-value.c3RyaW5nOkFBQg.display_name": {
+          "source": "Gross price (AAB)",
+          "message": "Precio bruto (AAB)"
+        },
+        "app.RWRpZmFjdA.action.d3JpdGUtZGVzcGF0Y2gtYWR2aWNl.option.cGFydG5lcl9wcm9maWxl.field.cHJpY2VfcXVhbGlmaWVy.allowed-value.c3RyaW5nOkFBQg.desc": {
+          "source": "Prefer gross calculation price (`PRI+AAB`)",
+          "message": "Preferir precio de cálculo bruto (`PRI+AAB`)"
+        },
+        "app.RWRpZmFjdA.action.d3JpdGUtZGVzcGF0Y2gtYWR2aWNl.option.cGFydG5lcl9wcm9maWxl.field.cXVhbnRpdHlfcXVhbGlmaWVycw.display_name": {
+          "source": "Quantity qualifiers",
+          "message": "Calificadores de cantidad"
+        },
+        "app.RWRpZmFjdA.action.d3JpdGUtZGVzcGF0Y2gtYWR2aWNl.option.cGFydG5lcl9wcm9maWxl.field.cXVhbnRpdHlfcXVhbGlmaWVycw.short_desc": {
+          "source": "Custom QTY quantity qualifiers",
+          "message": "Calificadores de cantidad QTY personalizados"
+        },
+        "app.RWRpZmFjdA.action.d3JpdGUtZGVzcGF0Y2gtYWR2aWNl.option.cGFydG5lcl9wcm9maWxl.field.cXVhbnRpdHlfcXVhbGlmaWVycw.desc": {
+          "source": "Optional map overriding default `QTY` qualifiers for `ordered` (`21`)",
+          "message": "Mapa opcional que anula los calificadores `QTY` predeterminados para `ordered` (`21`)"
+        },
+        "app.RWRpZmFjdA.action.d3JpdGUtZGVzcGF0Y2gtYWR2aWNl.option.bGltaXRz.display_name": {
+          "source": "Writer limits",
+          "message": "Límites del escritor"
+        },
+        "app.RWRpZmFjdA.action.d3JpdGUtZGVzcGF0Y2gtYWR2aWNl.option.bGltaXRz.short_desc": {
+          "source": "Resource limits for generated output",
+          "message": "Límites de recursos para la salida generada"
+        },
+        "app.RWRpZmFjdA.action.d3JpdGUtZGVzcGF0Y2gtYWR2aWNl.option.bGltaXRz.desc": {
+          "source": "Optional writer limits (`max_output_bytes`, `max_messages`, `max_lines_per_message`). Hard caps cannot be raised above the module ceilings",
+          "message": "Límites opcionales del escritor (`max_output_bytes`, `max_messages`, `max_lines_per_message`). Los límites máximos no se pueden elevar por encima de los topes del módulo"
+        },
+        "app.RWRpZmFjdA.action.d3JpdGUtZGVzcGF0Y2gtYWR2aWNl.option.bGltaXRz.field.bWF4X2xpbmVzX3Blcl9tZXNzYWdl.display_name": {
+          "source": "Maximum lines per message",
+          "message": "Máximo de líneas por mensaje"
+        },
+        "app.RWRpZmFjdA.action.d3JpdGUtZGVzcGF0Y2gtYWR2aWNl.option.bGltaXRz.field.bWF4X2xpbmVzX3Blcl9tZXNzYWdl.short_desc": {
+          "source": "Maximum lines per message",
+          "message": "Máximo de líneas por mensaje"
+        },
+        "app.RWRpZmFjdA.action.d3JpdGUtZGVzcGF0Y2gtYWR2aWNl.option.bGltaXRz.field.bWF4X2xpbmVzX3Blcl9tZXNzYWdl.desc": {
+          "source": "Maximum number of `LIN` line items allowed in a single generated message (default 10,000, hard cap 100,000)",
+          "message": "Número máximo de líneas `LIN` permitidas en un solo mensaje generado (predeterminado 10 000, límite máximo 100 000)"
+        },
+        "app.RWRpZmFjdA.action.d3JpdGUtZGVzcGF0Y2gtYWR2aWNl.option.bGltaXRz.field.bWF4X21lc3NhZ2Vz.display_name": {
+          "source": "Maximum messages",
+          "message": "Máximo de mensajes"
+        },
+        "app.RWRpZmFjdA.action.d3JpdGUtZGVzcGF0Y2gtYWR2aWNl.option.bGltaXRz.field.bWF4X21lc3NhZ2Vz.short_desc": {
+          "source": "Maximum messages per interchange",
+          "message": "Máximo de mensajes por intercambio"
+        },
+        "app.RWRpZmFjdA.action.d3JpdGUtZGVzcGF0Y2gtYWR2aWNl.option.bGltaXRz.field.bWF4X21lc3NhZ2Vz.desc": {
+          "source": "Maximum number of messages allowed in one generated interchange (default 5,000, hard cap 50,000)",
+          "message": "Número máximo de mensajes permitidos en un intercambio generado (predeterminado 5 000, límite máximo 50 000)"
+        },
+        "app.RWRpZmFjdA.action.d3JpdGUtZGVzcGF0Y2gtYWR2aWNl.option.bGltaXRz.field.bWF4X291dHB1dF9ieXRlcw.display_name": {
+          "source": "Maximum output bytes",
+          "message": "Máximo de bytes de salida"
+        },
+        "app.RWRpZmFjdA.action.d3JpdGUtZGVzcGF0Y2gtYWR2aWNl.option.bGltaXRz.field.bWF4X291dHB1dF9ieXRlcw.short_desc": {
+          "source": "Maximum encoded output size in bytes",
+          "message": "Tamaño máximo de salida codificada en bytes"
+        },
+        "app.RWRpZmFjdA.action.d3JpdGUtZGVzcGF0Y2gtYWR2aWNl.option.bGltaXRz.field.bWF4X291dHB1dF9ieXRlcw.desc": {
+          "source": "Maximum encoded output size in bytes enforced before writing to any sink (default 10 MiB, hard cap 50 MiB)",
+          "message": "Tamaño máximo de salida codificada en bytes aplicado antes de escribir en cualquier destino (predeterminado 10 MiB, límite máximo 50 MiB)"
+        },
+        "app.RWRpZmFjdA.action.d3JpdGUtZGVzcGF0Y2gtYWR2aWNlLWRhdGE.display_name": {
+          "source": "Create EDIFACT despatch advice data",
+          "message": "Crear datos de aviso de expedición EDIFACT"
+        },
+        "app.RWRpZmFjdA.action.d3JpdGUtZGVzcGF0Y2gtYWR2aWNlLWRhdGE.short_desc": {
+          "source": "Generate GS1 EANCOM 2002 S3 (D.01B, EAN007) DESADV despatch advice bytes in memory",
+          "message": "Generar en memoria bytes de aviso de expedición GS1 EANCOM 2002 S3 (D.01B, EAN007) DESADV"
+        },
+        "app.RWRpZmFjdA.action.d3JpdGUtZGVzcGF0Y2gtYWR2aWNlLWRhdGE.desc": {
+          "source": "Validate and stage GS1 EANCOM 2002 S3 (`DESADV:D:01B:UN:EAN007`) despatch advice records including hierarchical SSCC-18 packaging and return the generated interchange bytes and record count as `GeneratedDataInfo` without writing a file. An invalid record or size-limit breach fails before returning data.",
+          "message": "Valida y prepara registros de aviso de expedición GS1 EANCOM 2002 S3 (`DESADV:D:01B:UN:EAN007`), incluido el embalaje jerárquico SSCC-18, y devuelve los bytes del intercambio generado y el número de registros como `GeneratedDataInfo` sin escribir ningún archivo. Un registro no válido o un exceso de tamaño falla antes de devolver datos."
+        },
+        "app.RWRpZmFjdA.action.d3JpdGUtZGVzcGF0Y2gtYWR2aWNlLWRhdGE.option.c3ludGF4X2lkZW50aWZpZXI.display_name": {
+          "source": "Syntax identifier",
+          "message": "Identificador de sintaxis"
+        },
+        "app.RWRpZmFjdA.action.d3JpdGUtZGVzcGF0Y2gtYWR2aWNlLWRhdGE.option.c3ludGF4X2lkZW50aWZpZXI.short_desc": {
+          "source": "UN/EDIFACT syntax level for output encoding",
+          "message": "Nivel de sintaxis UN/EDIFACT para la codificación de salida"
+        },
+        "app.RWRpZmFjdA.action.d3JpdGUtZGVzcGF0Y2gtYWR2aWNlLWRhdGE.option.c3ludGF4X2lkZW50aWZpZXI.desc": {
+          "source": "UN/EDIFACT syntax level for `UNB` S001/0001 (`UNOC` ISO-8859-1 default, `UNOB` ASCII, or `UNOA` uppercase ASCII); unrepresentable characters are refused",
+          "message": "Nivel de sintaxis UN/EDIFACT para `UNB` S001/0001 (`UNOC` ISO-8859-1 predeterminado, `UNOB` ASCII o `UNOA` mayúsculas ASCII); se rechazan los caracteres no representables"
+        },
+        "app.RWRpZmFjdA.action.d3JpdGUtZGVzcGF0Y2gtYWR2aWNlLWRhdGE.option.c3ludGF4X2lkZW50aWZpZXI.allowed-value.c3RyaW5nOlVOT0M.desc": {
+          "source": "Level C - ISO 8859-1 (Latin-1, default)",
+          "message": "Nivel C: ISO 8859-1 (Latin-1, predeterminado)"
+        },
+        "app.RWRpZmFjdA.action.d3JpdGUtZGVzcGF0Y2gtYWR2aWNlLWRhdGE.option.c3ludGF4X2lkZW50aWZpZXI.allowed-value.c3RyaW5nOlVOT0I.desc": {
+          "source": "Level B - ASCII upper and lowercase",
+          "message": "Nivel B: mayúsculas y minúsculas ASCII"
+        },
+        "app.RWRpZmFjdA.action.d3JpdGUtZGVzcGF0Y2gtYWR2aWNlLWRhdGE.option.c3ludGF4X2lkZW50aWZpZXI.allowed-value.c3RyaW5nOlVOT0E.desc": {
+          "source": "Level A - ASCII uppercase only",
+          "message": "Nivel A: solo mayúsculas ASCII"
+        },
+        "app.RWRpZmFjdA.action.d3JpdGUtZGVzcGF0Y2gtYWR2aWNlLWRhdGE.option.d3JpdGVfdW5h.display_name": {
+          "source": "Write UNA segment",
+          "message": "Escribir segmento UNA"
+        },
+        "app.RWRpZmFjdA.action.d3JpdGUtZGVzcGF0Y2gtYWR2aWNlLWRhdGE.option.d3JpdGVfdW5h.short_desc": {
+          "source": "Emit UNA service string advice at start of interchange",
+          "message": "Emitir el segmento UNA al inicio del intercambio"
+        },
+        "app.RWRpZmFjdA.action.d3JpdGUtZGVzcGF0Y2gtYWR2aWNlLWRhdGE.option.d3JpdGVfdW5h.desc": {
+          "source": "When `True` (default), emit the 9-character `UNA` segment declaring the active delimiters",
+          "message": "Cuando es `True` (predeterminado), emite el segmento `UNA` de 9 caracteres que declara los delimitadores activos"
+        },
+        "app.RWRpZmFjdA.action.d3JpdGUtZGVzcGF0Y2gtYWR2aWNlLWRhdGE.option.bGluZV9icmVhaw.display_name": {
+          "source": "Line break after segment",
+          "message": "Salto de línea tras segmento"
+        },
+        "app.RWRpZmFjdA.action.d3JpdGUtZGVzcGF0Y2gtYWR2aWNlLWRhdGE.option.bGluZV9icmVhaw.short_desc": {
+          "source": "Append a newline after each segment terminator",
+          "message": "Añadir un salto de línea después de cada terminador de segmento"
+        },
+        "app.RWRpZmFjdA.action.d3JpdGUtZGVzcGF0Y2gtYWR2aWNlLWRhdGE.option.bGluZV9icmVhaw.desc": {
+          "source": "When `True`, append a Unix newline (`\\n`) after each segment terminator for readability",
+          "message": "Cuando es `True`, añade un salto de línea Unix (`\\n`) tras cada terminador de segmento para facilitar la lectura"
+        },
+        "app.RWRpZmFjdA.action.d3JpdGUtZGVzcGF0Y2gtYWR2aWNlLWRhdGE.option.c2VuZGVyX2lk.display_name": {
+          "source": "Sender ID",
+          "message": "ID de remitente"
+        },
+        "app.RWRpZmFjdA.action.d3JpdGUtZGVzcGF0Y2gtYWR2aWNlLWRhdGE.option.c2VuZGVyX2lk.short_desc": {
+          "source": "Interchange sender identifier for UNB",
+          "message": "Identificador de remitente del intercambio para UNB"
+        },
+        "app.RWRpZmFjdA.action.d3JpdGUtZGVzcGF0Y2gtYWR2aWNlLWRhdGE.option.c2VuZGVyX2lk.desc": {
+          "source": "Optional `UNB` sender identifier (max 35 chars); falls back to record `interchange.sender_id` or `supplier.id`",
+          "message": "Identificador de remitente `UNB` opcional (máx. 35 caracteres); en su defecto usa `interchange.sender_id` o `supplier.id` del registro"
+        },
+        "app.RWRpZmFjdA.action.d3JpdGUtZGVzcGF0Y2gtYWR2aWNlLWRhdGE.option.c2VuZGVyX3F1YWxpZmllcg.display_name": {
+          "source": "Sender qualifier",
+          "message": "Calificador de remitente"
+        },
+        "app.RWRpZmFjdA.action.d3JpdGUtZGVzcGF0Y2gtYWR2aWNlLWRhdGE.option.c2VuZGVyX3F1YWxpZmllcg.short_desc": {
+          "source": "Interchange sender qualifier for UNB",
+          "message": "Calificador de remitente del intercambio para UNB"
+        },
+        "app.RWRpZmFjdA.action.d3JpdGUtZGVzcGF0Y2gtYWR2aWNlLWRhdGE.option.c2VuZGVyX3F1YWxpZmllcg.desc": {
+          "source": "Optional `UNB` sender qualifier (for example `14` for GS1 GLN)",
+          "message": "Calificador de remitente `UNB` opcional (por ejemplo `14` para GS1 GLN)"
+        },
+        "app.RWRpZmFjdA.action.d3JpdGUtZGVzcGF0Y2gtYWR2aWNlLWRhdGE.option.cmVjaXBpZW50X2lk.display_name": {
+          "source": "Recipient ID",
+          "message": "ID de destinatario"
+        },
+        "app.RWRpZmFjdA.action.d3JpdGUtZGVzcGF0Y2gtYWR2aWNlLWRhdGE.option.cmVjaXBpZW50X2lk.short_desc": {
+          "source": "Interchange recipient identifier for UNB",
+          "message": "Identificador de destinatario del intercambio para UNB"
+        },
+        "app.RWRpZmFjdA.action.d3JpdGUtZGVzcGF0Y2gtYWR2aWNlLWRhdGE.option.cmVjaXBpZW50X2lk.desc": {
+          "source": "Optional `UNB` recipient identifier (max 35 chars); falls back to record `interchange.recipient_id` or `buyer.id`",
+          "message": "Identificador de destinatario `UNB` opcional (máx. 35 caracteres); en su defecto usa `interchange.recipient_id` o `buyer.id` del registro"
+        },
+        "app.RWRpZmFjdA.action.d3JpdGUtZGVzcGF0Y2gtYWR2aWNlLWRhdGE.option.cmVjaXBpZW50X3F1YWxpZmllcg.display_name": {
+          "source": "Recipient qualifier",
+          "message": "Calificador de destinatario"
+        },
+        "app.RWRpZmFjdA.action.d3JpdGUtZGVzcGF0Y2gtYWR2aWNlLWRhdGE.option.cmVjaXBpZW50X3F1YWxpZmllcg.short_desc": {
+          "source": "Interchange recipient qualifier for UNB",
+          "message": "Calificador de destinatario del intercambio para UNB"
+        },
+        "app.RWRpZmFjdA.action.d3JpdGUtZGVzcGF0Y2gtYWR2aWNlLWRhdGE.option.cmVjaXBpZW50X3F1YWxpZmllcg.desc": {
+          "source": "Optional `UNB` recipient qualifier (for example `14` for GS1 GLN)",
+          "message": "Calificador de destinatario `UNB` opcional (por ejemplo `14` para GS1 GLN)"
+        },
+        "app.RWRpZmFjdA.action.d3JpdGUtZGVzcGF0Y2gtYWR2aWNlLWRhdGE.option.Y29udHJvbF9yZWZlcmVuY2U.display_name": {
+          "source": "Control reference",
+          "message": "Referencia de control"
+        },
+        "app.RWRpZmFjdA.action.d3JpdGUtZGVzcGF0Y2gtYWR2aWNlLWRhdGE.option.Y29udHJvbF9yZWZlcmVuY2U.short_desc": {
+          "source": "Interchange control reference for UNB and UNZ",
+          "message": "Referencia de control del intercambio para UNB y UNZ"
+        },
+        "app.RWRpZmFjdA.action.d3JpdGUtZGVzcGF0Y2gtYWR2aWNlLWRhdGE.option.Y29udHJvbF9yZWZlcmVuY2U.desc": {
+          "source": "Optional `UNB`/`UNZ` control reference (max 14 chars); falls back to record `interchange.control_reference` or `1`",
+          "message": "Referencia de control `UNB`/`UNZ` opcional (máx. 14 caracteres); en su defecto usa `interchange.control_reference` del registro o `1`"
+        },
+        "app.RWRpZmFjdA.action.d3JpdGUtZGVzcGF0Y2gtYWR2aWNlLWRhdGE.option.dGVzdF9pbmRpY2F0b3I.display_name": {
+          "source": "Test indicator",
+          "message": "Indicador de prueba"
+        },
+        "app.RWRpZmFjdA.action.d3JpdGUtZGVzcGF0Y2gtYWR2aWNlLWRhdGE.option.dGVzdF9pbmRpY2F0b3I.short_desc": {
+          "source": "Mark generated interchange as a test (UNB DE 0035 = 1)",
+          "message": "Marcar el intercambio generado como prueba (UNB DE 0035 = 1)"
+        },
+        "app.RWRpZmFjdA.action.d3JpdGUtZGVzcGF0Y2gtYWR2aWNlLWRhdGE.option.dGVzdF9pbmRpY2F0b3I.desc": {
+          "source": "When `True`, emit `UNB` element 11 (DE 0035) = `1` to mark the interchange as a test",
+          "message": "Cuando es `True`, emite el elemento `UNB` 11 (DE 0035) = `1` para marcar el intercambio como prueba"
+        },
+        "app.RWRpZmFjdA.action.d3JpdGUtZGVzcGF0Y2gtYWR2aWNlLWRhdGE.option.cGFydG5lcl9wcm9maWxl.display_name": {
+          "source": "Partner profile",
+          "message": "Perfil de socio"
+        },
+        "app.RWRpZmFjdA.action.d3JpdGUtZGVzcGF0Y2gtYWR2aWNlLWRhdGE.option.cGFydG5lcl9wcm9maWxl.short_desc": {
+          "source": "Bounded qualifier overrides for a trading partner",
+          "message": "Anulaciones limitadas de calificadores para un socio comercial"
+        },
+        "app.RWRpZmFjdA.action.d3JpdGUtZGVzcGF0Y2gtYWR2aWNlLWRhdGE.option.cGFydG5lcl9wcm9maWxl.desc": {
+          "source": "Optional bounded qualifier overrides (`party_qualifiers`, `party_id_qualifier`, `item_id_qualifiers`)",
+          "message": "Anulaciones limitadas opcionales de calificadores (`party_qualifiers`, `party_id_qualifier`, `item_id_qualifiers`)"
+        },
+        "app.RWRpZmFjdA.action.d3JpdGUtZGVzcGF0Y2gtYWR2aWNlLWRhdGE.option.cGFydG5lcl9wcm9maWxl.field.Y2hlY2tfcXVhbnRpdHlfc3Vt.display_name": {
+          "source": "Check quantity sum",
+          "message": "Comprobar suma de cantidades"
+        },
+        "app.RWRpZmFjdA.action.d3JpdGUtZGVzcGF0Y2gtYWR2aWNlLWRhdGE.option.cGFydG5lcl9wcm9maWxl.field.Y2hlY2tfcXVhbnRpdHlfc3Vt.short_desc": {
+          "source": "Verify CNT+1 against summed line quantities",
+          "message": "Verificar CNT+1 frente a la suma de cantidades de las líneas"
+        },
+        "app.RWRpZmFjdA.action.d3JpdGUtZGVzcGF0Y2gtYWR2aWNlLWRhdGE.option.cGFydG5lcl9wcm9maWxl.field.Y2hlY2tfcXVhbnRpdHlfc3Vt.desc": {
+          "source": "When `True` (default), verify `CNT+1` against the sum of ordered line quantities whenever `CNT+1` is present; set to `False` for partners whose orders mix units",
+          "message": "Cuando es `True` (predeterminado), verifica `CNT+1` frente a la suma de cantidades pedidas de las líneas siempre que `CNT+1` esté presente; establézcalo en `False` para socios cuyos pedidos mezclen unidades"
+        },
+        "app.RWRpZmFjdA.action.d3JpdGUtZGVzcGF0Y2gtYWR2aWNlLWRhdGE.option.cGFydG5lcl9wcm9maWxl.field.ZGF0ZV9xdWFsaWZpZXJz.display_name": {
+          "source": "Date qualifiers",
+          "message": "Calificadores de fecha"
+        },
+        "app.RWRpZmFjdA.action.d3JpdGUtZGVzcGF0Y2gtYWR2aWNlLWRhdGE.option.cGFydG5lcl9wcm9maWxl.field.ZGF0ZV9xdWFsaWZpZXJz.short_desc": {
+          "source": "Custom DTM date qualifiers",
+          "message": "Calificadores de fecha DTM personalizados"
+        },
+        "app.RWRpZmFjdA.action.d3JpdGUtZGVzcGF0Y2gtYWR2aWNlLWRhdGE.option.cGFydG5lcl9wcm9maWxl.field.ZGF0ZV9xdWFsaWZpZXJz.desc": {
+          "source": "Optional map overriding default `DTM` qualifiers for `order` (`137`), `requested_delivery` (`2`), `earliest_delivery` (`64`), and `latest_delivery` (`63`)",
+          "message": "Mapa opcional que anula los calificadores `DTM` predeterminados para `order` (`137`), `requested_delivery` (`2`), `earliest_delivery` (`64`) y `latest_delivery` (`63`)"
+        },
+        "app.RWRpZmFjdA.action.d3JpdGUtZGVzcGF0Y2gtYWR2aWNlLWRhdGE.option.cGFydG5lcl9wcm9maWxl.field.aXRlbV9pZF9xdWFsaWZpZXJz.display_name": {
+          "source": "Item ID qualifiers",
+          "message": "Calificadores de ID de artículo"
+        },
+        "app.RWRpZmFjdA.action.d3JpdGUtZGVzcGF0Y2gtYWR2aWNlLWRhdGE.option.cGFydG5lcl9wcm9maWxl.field.aXRlbV9pZF9xdWFsaWZpZXJz.short_desc": {
+          "source": "Custom item identifier qualifiers",
+          "message": "Calificadores personalizados de identificador de artículo"
+        },
+        "app.RWRpZmFjdA.action.d3JpdGUtZGVzcGF0Y2gtYWR2aWNlLWRhdGE.option.cGFydG5lcl9wcm9maWxl.field.aXRlbV9pZF9xdWFsaWZpZXJz.desc": {
+          "source": "Optional map overriding default item identifier qualifiers for `gtin` (`SRV`), `supplier_sku` (`SA`), and `buyer_sku` (`BP`)",
+          "message": "Mapa opcional que anula los calificadores predeterminados de identificador de artículo para `gtin` (`SRV`), `supplier_sku` (`SA`) y `buyer_sku` (`BP`)"
+        },
+        "app.RWRpZmFjdA.action.d3JpdGUtZGVzcGF0Y2gtYWR2aWNlLWRhdGE.option.cGFydG5lcl9wcm9maWxl.field.cGFydHlfaWRfcXVhbGlmaWVy.display_name": {
+          "source": "Party ID qualifier",
+          "message": "Calificador de ID de parte"
+        },
+        "app.RWRpZmFjdA.action.d3JpdGUtZGVzcGF0Y2gtYWR2aWNlLWRhdGE.option.cGFydG5lcl9wcm9maWxl.field.cGFydHlfaWRfcXVhbGlmaWVy.short_desc": {
+          "source": "Default party identifier qualifier",
+          "message": "Calificador predeterminado de identificador de parte"
+        },
+        "app.RWRpZmFjdA.action.d3JpdGUtZGVzcGF0Y2gtYWR2aWNlLWRhdGE.option.cGFydG5lcl9wcm9maWxl.field.cGFydHlfaWRfcXVhbGlmaWVy.desc": {
+          "source": "Optional override for the default party identifier qualifier (`9` for GS1 GLN)",
+          "message": "Anulación opcional del calificador predeterminado de identificador de parte (`9` para GS1 GLN)"
+        },
+        "app.RWRpZmFjdA.action.d3JpdGUtZGVzcGF0Y2gtYWR2aWNlLWRhdGE.option.cGFydG5lcl9wcm9maWxl.field.cGFydHlfcXVhbGlmaWVycw.display_name": {
+          "source": "Party qualifiers",
+          "message": "Calificadores de parte"
+        },
+        "app.RWRpZmFjdA.action.d3JpdGUtZGVzcGF0Y2gtYWR2aWNlLWRhdGE.option.cGFydG5lcl9wcm9maWxl.field.cGFydHlfcXVhbGlmaWVycw.short_desc": {
+          "source": "Custom NAD party role qualifiers",
+          "message": "Calificadores personalizados de rol de parte NAD"
+        },
+        "app.RWRpZmFjdA.action.d3JpdGUtZGVzcGF0Y2gtYWR2aWNlLWRhdGE.option.cGFydG5lcl9wcm9maWxl.field.cGFydHlfcXVhbGlmaWVycw.desc": {
+          "source": "Optional map overriding default `NAD` qualifiers for `buyer` (`BY`), `supplier` (`SU`), `ship_to` (`DP`), and `invoice_to` (`IV`)",
+          "message": "Mapa opcional que anula los calificadores `NAD` predeterminados para `buyer` (`BY`), `supplier` (`SU`), `ship_to` (`DP`) e `invoice_to` (`IV`)"
+        },
+        "app.RWRpZmFjdA.action.d3JpdGUtZGVzcGF0Y2gtYWR2aWNlLWRhdGE.option.cGFydG5lcl9wcm9maWxl.field.cHJpY2VfcXVhbGlmaWVy.display_name": {
+          "source": "Price qualifier",
+          "message": "Calificador de precio"
+        },
+        "app.RWRpZmFjdA.action.d3JpdGUtZGVzcGF0Y2gtYWR2aWNlLWRhdGE.option.cGFydG5lcl9wcm9maWxl.field.cHJpY2VfcXVhbGlmaWVy.short_desc": {
+          "source": "Preferred PRI price qualifier",
+          "message": "Calificador de precio PRI preferido"
+        },
+        "app.RWRpZmFjdA.action.d3JpdGUtZGVzcGF0Y2gtYWR2aWNlLWRhdGE.option.cGFydG5lcl9wcm9maWxl.field.cHJpY2VfcXVhbGlmaWVy.desc": {
+          "source": "Optional preferred `PRI` qualifier (`AAA` for net price or `AAB` for gross price)",
+          "message": "Calificador `PRI` preferido opcional (`AAA` para precio neto o `AAB` para precio bruto)"
+        },
+        "app.RWRpZmFjdA.action.d3JpdGUtZGVzcGF0Y2gtYWR2aWNlLWRhdGE.option.cGFydG5lcl9wcm9maWxl.field.cHJpY2VfcXVhbGlmaWVy.allowed-value.c3RyaW5nOkFBQQ.display_name": {
+          "source": "Net price (AAA)",
+          "message": "Precio neto (AAA)"
+        },
+        "app.RWRpZmFjdA.action.d3JpdGUtZGVzcGF0Y2gtYWR2aWNlLWRhdGE.option.cGFydG5lcl9wcm9maWxl.field.cHJpY2VfcXVhbGlmaWVy.allowed-value.c3RyaW5nOkFBQQ.desc": {
+          "source": "Prefer net calculation price (`PRI+AAA`)",
+          "message": "Preferir precio de cálculo neto (`PRI+AAA`)"
+        },
+        "app.RWRpZmFjdA.action.d3JpdGUtZGVzcGF0Y2gtYWR2aWNlLWRhdGE.option.cGFydG5lcl9wcm9maWxl.field.cHJpY2VfcXVhbGlmaWVy.allowed-value.c3RyaW5nOkFBQg.display_name": {
+          "source": "Gross price (AAB)",
+          "message": "Precio bruto (AAB)"
+        },
+        "app.RWRpZmFjdA.action.d3JpdGUtZGVzcGF0Y2gtYWR2aWNlLWRhdGE.option.cGFydG5lcl9wcm9maWxl.field.cHJpY2VfcXVhbGlmaWVy.allowed-value.c3RyaW5nOkFBQg.desc": {
+          "source": "Prefer gross calculation price (`PRI+AAB`)",
+          "message": "Preferir precio de cálculo bruto (`PRI+AAB`)"
+        },
+        "app.RWRpZmFjdA.action.d3JpdGUtZGVzcGF0Y2gtYWR2aWNlLWRhdGE.option.cGFydG5lcl9wcm9maWxl.field.cXVhbnRpdHlfcXVhbGlmaWVycw.display_name": {
+          "source": "Quantity qualifiers",
+          "message": "Calificadores de cantidad"
+        },
+        "app.RWRpZmFjdA.action.d3JpdGUtZGVzcGF0Y2gtYWR2aWNlLWRhdGE.option.cGFydG5lcl9wcm9maWxl.field.cXVhbnRpdHlfcXVhbGlmaWVycw.short_desc": {
+          "source": "Custom QTY quantity qualifiers",
+          "message": "Calificadores de cantidad QTY personalizados"
+        },
+        "app.RWRpZmFjdA.action.d3JpdGUtZGVzcGF0Y2gtYWR2aWNlLWRhdGE.option.cGFydG5lcl9wcm9maWxl.field.cXVhbnRpdHlfcXVhbGlmaWVycw.desc": {
+          "source": "Optional map overriding default `QTY` qualifiers for `ordered` (`21`)",
+          "message": "Mapa opcional que anula los calificadores `QTY` predeterminados para `ordered` (`21`)"
+        },
+        "app.RWRpZmFjdA.action.d3JpdGUtZGVzcGF0Y2gtYWR2aWNlLWRhdGE.option.bGltaXRz.display_name": {
+          "source": "Writer limits",
+          "message": "Límites del escritor"
+        },
+        "app.RWRpZmFjdA.action.d3JpdGUtZGVzcGF0Y2gtYWR2aWNlLWRhdGE.option.bGltaXRz.short_desc": {
+          "source": "Resource limits for generated output",
+          "message": "Límites de recursos para la salida generada"
+        },
+        "app.RWRpZmFjdA.action.d3JpdGUtZGVzcGF0Y2gtYWR2aWNlLWRhdGE.option.bGltaXRz.desc": {
+          "source": "Optional writer limits (`max_output_bytes`, `max_messages`, `max_lines_per_message`). Hard caps cannot be raised above the module ceilings",
+          "message": "Límites opcionales del escritor (`max_output_bytes`, `max_messages`, `max_lines_per_message`). Los límites máximos no se pueden elevar por encima de los topes del módulo"
+        },
+        "app.RWRpZmFjdA.action.d3JpdGUtZGVzcGF0Y2gtYWR2aWNlLWRhdGE.option.bGltaXRz.field.bWF4X2xpbmVzX3Blcl9tZXNzYWdl.display_name": {
+          "source": "Maximum lines per message",
+          "message": "Máximo de líneas por mensaje"
+        },
+        "app.RWRpZmFjdA.action.d3JpdGUtZGVzcGF0Y2gtYWR2aWNlLWRhdGE.option.bGltaXRz.field.bWF4X2xpbmVzX3Blcl9tZXNzYWdl.short_desc": {
+          "source": "Maximum lines per message",
+          "message": "Máximo de líneas por mensaje"
+        },
+        "app.RWRpZmFjdA.action.d3JpdGUtZGVzcGF0Y2gtYWR2aWNlLWRhdGE.option.bGltaXRz.field.bWF4X2xpbmVzX3Blcl9tZXNzYWdl.desc": {
+          "source": "Maximum number of `LIN` line items allowed in a single generated message (default 10,000, hard cap 100,000)",
+          "message": "Número máximo de líneas `LIN` permitidas en un solo mensaje generado (predeterminado 10 000, límite máximo 100 000)"
+        },
+        "app.RWRpZmFjdA.action.d3JpdGUtZGVzcGF0Y2gtYWR2aWNlLWRhdGE.option.bGltaXRz.field.bWF4X21lc3NhZ2Vz.display_name": {
+          "source": "Maximum messages",
+          "message": "Máximo de mensajes"
+        },
+        "app.RWRpZmFjdA.action.d3JpdGUtZGVzcGF0Y2gtYWR2aWNlLWRhdGE.option.bGltaXRz.field.bWF4X21lc3NhZ2Vz.short_desc": {
+          "source": "Maximum messages per interchange",
+          "message": "Máximo de mensajes por intercambio"
+        },
+        "app.RWRpZmFjdA.action.d3JpdGUtZGVzcGF0Y2gtYWR2aWNlLWRhdGE.option.bGltaXRz.field.bWF4X21lc3NhZ2Vz.desc": {
+          "source": "Maximum number of messages allowed in one generated interchange (default 5,000, hard cap 50,000)",
+          "message": "Número máximo de mensajes permitidos en un intercambio generado (predeterminado 5 000, límite máximo 50 000)"
+        },
+        "app.RWRpZmFjdA.action.d3JpdGUtZGVzcGF0Y2gtYWR2aWNlLWRhdGE.option.bGltaXRz.field.bWF4X291dHB1dF9ieXRlcw.display_name": {
+          "source": "Maximum output bytes",
+          "message": "Máximo de bytes de salida"
+        },
+        "app.RWRpZmFjdA.action.d3JpdGUtZGVzcGF0Y2gtYWR2aWNlLWRhdGE.option.bGltaXRz.field.bWF4X291dHB1dF9ieXRlcw.short_desc": {
+          "source": "Maximum encoded output size in bytes",
+          "message": "Tamaño máximo de salida codificada en bytes"
+        },
+        "app.RWRpZmFjdA.action.d3JpdGUtZGVzcGF0Y2gtYWR2aWNlLWRhdGE.option.bGltaXRz.field.bWF4X291dHB1dF9ieXRlcw.desc": {
+          "source": "Maximum encoded output size in bytes enforced before writing to any sink (default 10 MiB, hard cap 50 MiB)",
+          "message": "Tamaño máximo de salida codificada en bytes aplicado antes de escribir en cualquier destino (predeterminado 10 MiB, límite máximo 50 MiB)"
         }
       }
     }

@@ -1814,6 +1814,602 @@
         "app.RWRpZmFjdA.action.d3JpdGUtb3JkZXItcmVzcG9uc2UtZGF0YQ.option.bGltaXRz.field.bWF4X291dHB1dF9ieXRlcw.desc": {
           "source": "Maximum encoded output size in bytes enforced before writing to any sink (default 10 MiB, hard cap 50 MiB)",
           "message": "Максимальний розмір закодованого виводу в байтах, що перевіряється перед записом у будь-який приймач (за замовчуванням 10 МіБ, жорсткий ліміт 50 МіБ)"
+        },
+        "app.RWRpZmFjdA.action.d3JpdGUtZGVzcGF0Y2gtYWR2aWNl.display_name": {
+          "source": "Write EDIFACT despatch advice file",
+          "message": "Записати файл повідомлення про відвантаження EDIFACT"
+        },
+        "app.RWRpZmFjdA.action.d3JpdGUtZGVzcGF0Y2gtYWR2aWNl.short_desc": {
+          "source": "Write GS1 EANCOM 2002 S3 (D.01B, EAN007) DESADV despatch advices to a file location",
+          "message": "Записати повідомлення про відвантаження GS1 EANCOM 2002 S3 (D.01B, EAN007) DESADV у розташування файлу"
+        },
+        "app.RWRpZmFjdA.action.d3JpdGUtZGVzcGF0Y2gtYWR2aWNl.desc": {
+          "source": "Validate and stage GS1 EANCOM 2002 S3 (`DESADV:D:01B:UN:EAN007`) despatch advice records including hierarchical SSCC-18 packaging and write the interchange to a file path or FileLocationHandler URI in `finishCreate()`. An invalid record or size-limit breach writes zero bytes.",
+          "message": "Перевіряє та буферизує записи повідомлення про відвантаження GS1 EANCOM 2002 S3 (`DESADV:D:01B:UN:EAN007`), включно з ієрархічним пакуванням SSCC-18, і записує обмін у шлях файлу або URI FileLocationHandler у `finishCreate()`. Некоректний запис або перевищення ліміту записує нуль байтів."
+        },
+        "app.RWRpZmFjdA.action.d3JpdGUtZGVzcGF0Y2gtYWR2aWNl.option.cGF0aA.display_name": {
+          "source": "File location",
+          "message": "Розташування файлу"
+        },
+        "app.RWRpZmFjdA.action.d3JpdGUtZGVzcGF0Y2gtYWR2aWNl.option.cGF0aA.short_desc": {
+          "source": "Destination location for the generated EDIFACT DESADV file",
+          "message": "Цільове розташування для згенерованого файлу EDIFACT DESADV"
+        },
+        "app.RWRpZmFjdA.action.d3JpdGUtZGVzcGF0Y2gtYWR2aWNl.option.cGF0aA.desc": {
+          "source": "Absolute or relative path or FileLocationHandler URI where the generated EDIFACT DESADV interchange will be written in `finishCreate()`. Omit for in-memory generation",
+          "message": "Абсолютний або відносний шлях чи URI FileLocationHandler, куди згенерований обмін EDIFACT DESADV буде записано у `finishCreate()`. Пропустіть для генерації в пам'яті"
+        },
+        "app.RWRpZmFjdA.action.d3JpdGUtZGVzcGF0Y2gtYWR2aWNl.option.c3ludGF4X2lkZW50aWZpZXI.display_name": {
+          "source": "Syntax identifier",
+          "message": "Ідентифікатор синтаксису"
+        },
+        "app.RWRpZmFjdA.action.d3JpdGUtZGVzcGF0Y2gtYWR2aWNl.option.c3ludGF4X2lkZW50aWZpZXI.short_desc": {
+          "source": "UN/EDIFACT syntax level for output encoding",
+          "message": "Рівень синтаксису UN/EDIFACT для кодування виводу"
+        },
+        "app.RWRpZmFjdA.action.d3JpdGUtZGVzcGF0Y2gtYWR2aWNl.option.c3ludGF4X2lkZW50aWZpZXI.desc": {
+          "source": "UN/EDIFACT syntax level for `UNB` S001/0001 (`UNOC` ISO-8859-1 default, `UNOB` ASCII, or `UNOA` uppercase ASCII); unrepresentable characters are refused",
+          "message": "Рівень синтаксису UN/EDIFACT для `UNB` S001/0001 (`UNOC` ISO-8859-1 за замовчуванням, `UNOB` ASCII або `UNOA` великі літери ASCII); непредставні символи відхиляються"
+        },
+        "app.RWRpZmFjdA.action.d3JpdGUtZGVzcGF0Y2gtYWR2aWNl.option.c3ludGF4X2lkZW50aWZpZXI.allowed-value.c3RyaW5nOlVOT0M.desc": {
+          "source": "Level C - ISO 8859-1 (Latin-1, default)",
+          "message": "Рівень C — ISO 8859-1 (Latin-1, за замовчуванням)"
+        },
+        "app.RWRpZmFjdA.action.d3JpdGUtZGVzcGF0Y2gtYWR2aWNl.option.c3ludGF4X2lkZW50aWZpZXI.allowed-value.c3RyaW5nOlVOT0I.desc": {
+          "source": "Level B - ASCII upper and lowercase",
+          "message": "Рівень B — великі та малі літери ASCII"
+        },
+        "app.RWRpZmFjdA.action.d3JpdGUtZGVzcGF0Y2gtYWR2aWNl.option.c3ludGF4X2lkZW50aWZpZXI.allowed-value.c3RyaW5nOlVOT0E.desc": {
+          "source": "Level A - ASCII uppercase only",
+          "message": "Рівень A — лише великі літери ASCII"
+        },
+        "app.RWRpZmFjdA.action.d3JpdGUtZGVzcGF0Y2gtYWR2aWNl.option.d3JpdGVfdW5h.display_name": {
+          "source": "Write UNA segment",
+          "message": "Записати сегмент UNA"
+        },
+        "app.RWRpZmFjdA.action.d3JpdGUtZGVzcGF0Y2gtYWR2aWNl.option.d3JpdGVfdW5h.short_desc": {
+          "source": "Emit UNA service string advice at start of interchange",
+          "message": "Виводити сегмент UNA на початку обміну"
+        },
+        "app.RWRpZmFjdA.action.d3JpdGUtZGVzcGF0Y2gtYWR2aWNl.option.d3JpdGVfdW5h.desc": {
+          "source": "When `True` (default), emit the 9-character `UNA` segment declaring the active delimiters",
+          "message": "Коли `True` (за замовчуванням), виводить 9-символьний сегмент `UNA`, що оголошує активні роздільники"
+        },
+        "app.RWRpZmFjdA.action.d3JpdGUtZGVzcGF0Y2gtYWR2aWNl.option.bGluZV9icmVhaw.display_name": {
+          "source": "Line break after segment",
+          "message": "Новий рядок після сегмента"
+        },
+        "app.RWRpZmFjdA.action.d3JpdGUtZGVzcGF0Y2gtYWR2aWNl.option.bGluZV9icmVhaw.short_desc": {
+          "source": "Append a newline after each segment terminator",
+          "message": "Додавати новий рядок після кожного завершувача сегмента"
+        },
+        "app.RWRpZmFjdA.action.d3JpdGUtZGVzcGF0Y2gtYWR2aWNl.option.bGluZV9icmVhaw.desc": {
+          "source": "When `True`, append a Unix newline (`\\n`) after each segment terminator for readability",
+          "message": "Коли `True`, додає Unix-перенос рядка (`\\n`) після кожного завершувача сегмента для зручності читання"
+        },
+        "app.RWRpZmFjdA.action.d3JpdGUtZGVzcGF0Y2gtYWR2aWNl.option.c2VuZGVyX2lk.display_name": {
+          "source": "Sender ID",
+          "message": "ID відправника"
+        },
+        "app.RWRpZmFjdA.action.d3JpdGUtZGVzcGF0Y2gtYWR2aWNl.option.c2VuZGVyX2lk.short_desc": {
+          "source": "Interchange sender identifier for UNB",
+          "message": "Ідентифікатор відправника обміну для UNB"
+        },
+        "app.RWRpZmFjdA.action.d3JpdGUtZGVzcGF0Y2gtYWR2aWNl.option.c2VuZGVyX2lk.desc": {
+          "source": "Optional `UNB` sender identifier (max 35 chars); falls back to record `interchange.sender_id` or `supplier.id`",
+          "message": "Необов'язковий ідентифікатор відправника `UNB` (макс. 35 символів); інакше береться `interchange.sender_id` або `supplier.id` запису"
+        },
+        "app.RWRpZmFjdA.action.d3JpdGUtZGVzcGF0Y2gtYWR2aWNl.option.c2VuZGVyX3F1YWxpZmllcg.display_name": {
+          "source": "Sender qualifier",
+          "message": "Кваліфікатор відправника"
+        },
+        "app.RWRpZmFjdA.action.d3JpdGUtZGVzcGF0Y2gtYWR2aWNl.option.c2VuZGVyX3F1YWxpZmllcg.short_desc": {
+          "source": "Interchange sender qualifier for UNB",
+          "message": "Кваліфікатор відправника обміну для UNB"
+        },
+        "app.RWRpZmFjdA.action.d3JpdGUtZGVzcGF0Y2gtYWR2aWNl.option.c2VuZGVyX3F1YWxpZmllcg.desc": {
+          "source": "Optional `UNB` sender qualifier (for example `14` for GS1 GLN)",
+          "message": "Необов'язковий кваліфікатор відправника `UNB` (наприклад `14` для GS1 GLN)"
+        },
+        "app.RWRpZmFjdA.action.d3JpdGUtZGVzcGF0Y2gtYWR2aWNl.option.cmVjaXBpZW50X2lk.display_name": {
+          "source": "Recipient ID",
+          "message": "ID отримувача"
+        },
+        "app.RWRpZmFjdA.action.d3JpdGUtZGVzcGF0Y2gtYWR2aWNl.option.cmVjaXBpZW50X2lk.short_desc": {
+          "source": "Interchange recipient identifier for UNB",
+          "message": "Ідентифікатор отримувача обміну для UNB"
+        },
+        "app.RWRpZmFjdA.action.d3JpdGUtZGVzcGF0Y2gtYWR2aWNl.option.cmVjaXBpZW50X2lk.desc": {
+          "source": "Optional `UNB` recipient identifier (max 35 chars); falls back to record `interchange.recipient_id` or `buyer.id`",
+          "message": "Необов'язковий ідентифікатор отримувача `UNB` (макс. 35 символів); інакше береться `interchange.recipient_id` або `buyer.id` запису"
+        },
+        "app.RWRpZmFjdA.action.d3JpdGUtZGVzcGF0Y2gtYWR2aWNl.option.cmVjaXBpZW50X3F1YWxpZmllcg.display_name": {
+          "source": "Recipient qualifier",
+          "message": "Кваліфікатор отримувача"
+        },
+        "app.RWRpZmFjdA.action.d3JpdGUtZGVzcGF0Y2gtYWR2aWNl.option.cmVjaXBpZW50X3F1YWxpZmllcg.short_desc": {
+          "source": "Interchange recipient qualifier for UNB",
+          "message": "Кваліфікатор отримувача обміну для UNB"
+        },
+        "app.RWRpZmFjdA.action.d3JpdGUtZGVzcGF0Y2gtYWR2aWNl.option.cmVjaXBpZW50X3F1YWxpZmllcg.desc": {
+          "source": "Optional `UNB` recipient qualifier (for example `14` for GS1 GLN)",
+          "message": "Необов'язковий кваліфікатор отримувача `UNB` (наприклад `14` для GS1 GLN)"
+        },
+        "app.RWRpZmFjdA.action.d3JpdGUtZGVzcGF0Y2gtYWR2aWNl.option.Y29udHJvbF9yZWZlcmVuY2U.display_name": {
+          "source": "Control reference",
+          "message": "Контрольне посилання"
+        },
+        "app.RWRpZmFjdA.action.d3JpdGUtZGVzcGF0Y2gtYWR2aWNl.option.Y29udHJvbF9yZWZlcmVuY2U.short_desc": {
+          "source": "Interchange control reference for UNB and UNZ",
+          "message": "Контрольне посилання обміну для UNB та UNZ"
+        },
+        "app.RWRpZmFjdA.action.d3JpdGUtZGVzcGF0Y2gtYWR2aWNl.option.Y29udHJvbF9yZWZlcmVuY2U.desc": {
+          "source": "Optional `UNB`/`UNZ` control reference (max 14 chars); falls back to record `interchange.control_reference` or `1`",
+          "message": "Необов'язкове контрольне посилання `UNB`/`UNZ` (макс. 14 символів); інакше береться `interchange.control_reference` запису або `1`"
+        },
+        "app.RWRpZmFjdA.action.d3JpdGUtZGVzcGF0Y2gtYWR2aWNl.option.dGVzdF9pbmRpY2F0b3I.display_name": {
+          "source": "Test indicator",
+          "message": "Тестовий індикатор"
+        },
+        "app.RWRpZmFjdA.action.d3JpdGUtZGVzcGF0Y2gtYWR2aWNl.option.dGVzdF9pbmRpY2F0b3I.short_desc": {
+          "source": "Mark generated interchange as a test (UNB DE 0035 = 1)",
+          "message": "Позначити згенерований обмін як тестовий (UNB DE 0035 = 1)"
+        },
+        "app.RWRpZmFjdA.action.d3JpdGUtZGVzcGF0Y2gtYWR2aWNl.option.dGVzdF9pbmRpY2F0b3I.desc": {
+          "source": "When `True`, emit `UNB` element 11 (DE 0035) = `1` to mark the interchange as a test",
+          "message": "Коли `True`, виводить елемент `UNB` 11 (DE 0035) = `1`, щоб позначити обмін як тестовий"
+        },
+        "app.RWRpZmFjdA.action.d3JpdGUtZGVzcGF0Y2gtYWR2aWNl.option.cGFydG5lcl9wcm9maWxl.display_name": {
+          "source": "Partner profile",
+          "message": "Профіль партнера"
+        },
+        "app.RWRpZmFjdA.action.d3JpdGUtZGVzcGF0Y2gtYWR2aWNl.option.cGFydG5lcl9wcm9maWxl.short_desc": {
+          "source": "Bounded qualifier overrides for a trading partner",
+          "message": "Обмежені перевизначення кваліфікаторів для торгового партнера"
+        },
+        "app.RWRpZmFjdA.action.d3JpdGUtZGVzcGF0Y2gtYWR2aWNl.option.cGFydG5lcl9wcm9maWxl.desc": {
+          "source": "Optional bounded qualifier overrides (`party_qualifiers`, `party_id_qualifier`, `item_id_qualifiers`)",
+          "message": "Необов'язкові обмежені перевизначення кваліфікаторів (`party_qualifiers`, `party_id_qualifier`, `item_id_qualifiers`)"
+        },
+        "app.RWRpZmFjdA.action.d3JpdGUtZGVzcGF0Y2gtYWR2aWNl.option.cGFydG5lcl9wcm9maWxl.field.Y2hlY2tfcXVhbnRpdHlfc3Vt.display_name": {
+          "source": "Check quantity sum",
+          "message": "Перевіряти суму кількостей"
+        },
+        "app.RWRpZmFjdA.action.d3JpdGUtZGVzcGF0Y2gtYWR2aWNl.option.cGFydG5lcl9wcm9maWxl.field.Y2hlY2tfcXVhbnRpdHlfc3Vt.short_desc": {
+          "source": "Verify CNT+1 against summed line quantities",
+          "message": "Перевіряти CNT+1 щодо суми кількостей у рядках"
+        },
+        "app.RWRpZmFjdA.action.d3JpdGUtZGVzcGF0Y2gtYWR2aWNl.option.cGFydG5lcl9wcm9maWxl.field.Y2hlY2tfcXVhbnRpdHlfc3Vt.desc": {
+          "source": "When `True` (default), verify `CNT+1` against the sum of ordered line quantities whenever `CNT+1` is present; set to `False` for partners whose orders mix units",
+          "message": "Коли `True` (за замовчуванням), перевіряє `CNT+1` щодо суми замовлених кількостей у рядках за наявності `CNT+1`; встановіть `False` для партнерів, чиї замовлення змішують одиниці виміру"
+        },
+        "app.RWRpZmFjdA.action.d3JpdGUtZGVzcGF0Y2gtYWR2aWNl.option.cGFydG5lcl9wcm9maWxl.field.ZGF0ZV9xdWFsaWZpZXJz.display_name": {
+          "source": "Date qualifiers",
+          "message": "Кваліфікатори дат"
+        },
+        "app.RWRpZmFjdA.action.d3JpdGUtZGVzcGF0Y2gtYWR2aWNl.option.cGFydG5lcl9wcm9maWxl.field.ZGF0ZV9xdWFsaWZpZXJz.short_desc": {
+          "source": "Custom DTM date qualifiers",
+          "message": "Власні кваліфікатори дат DTM"
+        },
+        "app.RWRpZmFjdA.action.d3JpdGUtZGVzcGF0Y2gtYWR2aWNl.option.cGFydG5lcl9wcm9maWxl.field.ZGF0ZV9xdWFsaWZpZXJz.desc": {
+          "source": "Optional map overriding default `DTM` qualifiers for `order` (`137`), `requested_delivery` (`2`), `earliest_delivery` (`64`), and `latest_delivery` (`63`)",
+          "message": "Необов'язкова мапа для перевизначення стандартних кваліфікаторів `DTM` для `order` (`137`), `requested_delivery` (`2`), `earliest_delivery` (`64`) і `latest_delivery` (`63`)"
+        },
+        "app.RWRpZmFjdA.action.d3JpdGUtZGVzcGF0Y2gtYWR2aWNl.option.cGFydG5lcl9wcm9maWxl.field.aXRlbV9pZF9xdWFsaWZpZXJz.display_name": {
+          "source": "Item ID qualifiers",
+          "message": "Кваліфікатори ID товарів"
+        },
+        "app.RWRpZmFjdA.action.d3JpdGUtZGVzcGF0Y2gtYWR2aWNl.option.cGFydG5lcl9wcm9maWxl.field.aXRlbV9pZF9xdWFsaWZpZXJz.short_desc": {
+          "source": "Custom item identifier qualifiers",
+          "message": "Власні кваліфікатори ідентифікаторів товарів"
+        },
+        "app.RWRpZmFjdA.action.d3JpdGUtZGVzcGF0Y2gtYWR2aWNl.option.cGFydG5lcl9wcm9maWxl.field.aXRlbV9pZF9xdWFsaWZpZXJz.desc": {
+          "source": "Optional map overriding default item identifier qualifiers for `gtin` (`SRV`), `supplier_sku` (`SA`), and `buyer_sku` (`BP`)",
+          "message": "Необов'язкова мапа для перевизначення стандартних кваліфікаторів ідентифікаторів товарів для `gtin` (`SRV`), `supplier_sku` (`SA`) і `buyer_sku` (`BP`)"
+        },
+        "app.RWRpZmFjdA.action.d3JpdGUtZGVzcGF0Y2gtYWR2aWNl.option.cGFydG5lcl9wcm9maWxl.field.cGFydHlfaWRfcXVhbGlmaWVy.display_name": {
+          "source": "Party ID qualifier",
+          "message": "Кваліфікатор ID сторони"
+        },
+        "app.RWRpZmFjdA.action.d3JpdGUtZGVzcGF0Y2gtYWR2aWNl.option.cGFydG5lcl9wcm9maWxl.field.cGFydHlfaWRfcXVhbGlmaWVy.short_desc": {
+          "source": "Default party identifier qualifier",
+          "message": "Кваліфікатор ідентифікатора сторони за замовчуванням"
+        },
+        "app.RWRpZmFjdA.action.d3JpdGUtZGVzcGF0Y2gtYWR2aWNl.option.cGFydG5lcl9wcm9maWxl.field.cGFydHlfaWRfcXVhbGlmaWVy.desc": {
+          "source": "Optional override for the default party identifier qualifier (`9` for GS1 GLN)",
+          "message": "Необов'язкове перевизначення стандартного кваліфікатора ідентифікатора сторони (`9` для GS1 GLN)"
+        },
+        "app.RWRpZmFjdA.action.d3JpdGUtZGVzcGF0Y2gtYWR2aWNl.option.cGFydG5lcl9wcm9maWxl.field.cGFydHlfcXVhbGlmaWVycw.display_name": {
+          "source": "Party qualifiers",
+          "message": "Кваліфікатори сторін"
+        },
+        "app.RWRpZmFjdA.action.d3JpdGUtZGVzcGF0Y2gtYWR2aWNl.option.cGFydG5lcl9wcm9maWxl.field.cGFydHlfcXVhbGlmaWVycw.short_desc": {
+          "source": "Custom NAD party role qualifiers",
+          "message": "Власні кваліфікатори ролей сторін NAD"
+        },
+        "app.RWRpZmFjdA.action.d3JpdGUtZGVzcGF0Y2gtYWR2aWNl.option.cGFydG5lcl9wcm9maWxl.field.cGFydHlfcXVhbGlmaWVycw.desc": {
+          "source": "Optional map overriding default `NAD` qualifiers for `buyer` (`BY`), `supplier` (`SU`), `ship_to` (`DP`), and `invoice_to` (`IV`)",
+          "message": "Необов'язкова мапа для перевизначення стандартних кваліфікаторів `NAD` для `buyer` (`BY`), `supplier` (`SU`), `ship_to` (`DP`) і `invoice_to` (`IV`)"
+        },
+        "app.RWRpZmFjdA.action.d3JpdGUtZGVzcGF0Y2gtYWR2aWNl.option.cGFydG5lcl9wcm9maWxl.field.cHJpY2VfcXVhbGlmaWVy.display_name": {
+          "source": "Price qualifier",
+          "message": "Кваліфікатор ціни"
+        },
+        "app.RWRpZmFjdA.action.d3JpdGUtZGVzcGF0Y2gtYWR2aWNl.option.cGFydG5lcl9wcm9maWxl.field.cHJpY2VfcXVhbGlmaWVy.short_desc": {
+          "source": "Preferred PRI price qualifier",
+          "message": "Бажаний ціновий кваліфікатор PRI"
+        },
+        "app.RWRpZmFjdA.action.d3JpdGUtZGVzcGF0Y2gtYWR2aWNl.option.cGFydG5lcl9wcm9maWxl.field.cHJpY2VfcXVhbGlmaWVy.desc": {
+          "source": "Optional preferred `PRI` qualifier (`AAA` for net price or `AAB` for gross price)",
+          "message": "Необов'язковий бажаний кваліфікатор `PRI` (`AAA` для нетто-ціни або `AAB` для брутто-ціни)"
+        },
+        "app.RWRpZmFjdA.action.d3JpdGUtZGVzcGF0Y2gtYWR2aWNl.option.cGFydG5lcl9wcm9maWxl.field.cHJpY2VfcXVhbGlmaWVy.allowed-value.c3RyaW5nOkFBQQ.display_name": {
+          "source": "Net price (AAA)",
+          "message": "Нетто-ціна (AAA)"
+        },
+        "app.RWRpZmFjdA.action.d3JpdGUtZGVzcGF0Y2gtYWR2aWNl.option.cGFydG5lcl9wcm9maWxl.field.cHJpY2VfcXVhbGlmaWVy.allowed-value.c3RyaW5nOkFBQQ.desc": {
+          "source": "Prefer net calculation price (`PRI+AAA`)",
+          "message": "Надавати перевагу нетто-ціні розрахунку (`PRI+AAA`)"
+        },
+        "app.RWRpZmFjdA.action.d3JpdGUtZGVzcGF0Y2gtYWR2aWNl.option.cGFydG5lcl9wcm9maWxl.field.cHJpY2VfcXVhbGlmaWVy.allowed-value.c3RyaW5nOkFBQg.display_name": {
+          "source": "Gross price (AAB)",
+          "message": "Брутто-ціна (AAB)"
+        },
+        "app.RWRpZmFjdA.action.d3JpdGUtZGVzcGF0Y2gtYWR2aWNl.option.cGFydG5lcl9wcm9maWxl.field.cHJpY2VfcXVhbGlmaWVy.allowed-value.c3RyaW5nOkFBQg.desc": {
+          "source": "Prefer gross calculation price (`PRI+AAB`)",
+          "message": "Надавати перевагу брутто-ціні розрахунку (`PRI+AAB`)"
+        },
+        "app.RWRpZmFjdA.action.d3JpdGUtZGVzcGF0Y2gtYWR2aWNl.option.cGFydG5lcl9wcm9maWxl.field.cXVhbnRpdHlfcXVhbGlmaWVycw.display_name": {
+          "source": "Quantity qualifiers",
+          "message": "Кваліфікатори кількості"
+        },
+        "app.RWRpZmFjdA.action.d3JpdGUtZGVzcGF0Y2gtYWR2aWNl.option.cGFydG5lcl9wcm9maWxl.field.cXVhbnRpdHlfcXVhbGlmaWVycw.short_desc": {
+          "source": "Custom QTY quantity qualifiers",
+          "message": "Власні кваліфікатори кількості QTY"
+        },
+        "app.RWRpZmFjdA.action.d3JpdGUtZGVzcGF0Y2gtYWR2aWNl.option.cGFydG5lcl9wcm9maWxl.field.cXVhbnRpdHlfcXVhbGlmaWVycw.desc": {
+          "source": "Optional map overriding default `QTY` qualifiers for `ordered` (`21`)",
+          "message": "Необов'язкова мапа для перевизначення стандартних кваліфікаторів `QTY` для `ordered` (`21`)"
+        },
+        "app.RWRpZmFjdA.action.d3JpdGUtZGVzcGF0Y2gtYWR2aWNl.option.bGltaXRz.display_name": {
+          "source": "Writer limits",
+          "message": "Обмеження записувача"
+        },
+        "app.RWRpZmFjdA.action.d3JpdGUtZGVzcGF0Y2gtYWR2aWNl.option.bGltaXRz.short_desc": {
+          "source": "Resource limits for generated output",
+          "message": "Обмеження ресурсів для згенерованого виводу"
+        },
+        "app.RWRpZmFjdA.action.d3JpdGUtZGVzcGF0Y2gtYWR2aWNl.option.bGltaXRz.desc": {
+          "source": "Optional writer limits (`max_output_bytes`, `max_messages`, `max_lines_per_message`). Hard caps cannot be raised above the module ceilings",
+          "message": "Необов'язкові обмеження записувача (`max_output_bytes`, `max_messages`, `max_lines_per_message`). Жорсткі ліміти не можна підняти вище меж модуля"
+        },
+        "app.RWRpZmFjdA.action.d3JpdGUtZGVzcGF0Y2gtYWR2aWNl.option.bGltaXRz.field.bWF4X2xpbmVzX3Blcl9tZXNzYWdl.display_name": {
+          "source": "Maximum lines per message",
+          "message": "Максимум рядків на повідомлення"
+        },
+        "app.RWRpZmFjdA.action.d3JpdGUtZGVzcGF0Y2gtYWR2aWNl.option.bGltaXRz.field.bWF4X2xpbmVzX3Blcl9tZXNzYWdl.short_desc": {
+          "source": "Maximum lines per message",
+          "message": "Максимум рядків на повідомлення"
+        },
+        "app.RWRpZmFjdA.action.d3JpdGUtZGVzcGF0Y2gtYWR2aWNl.option.bGltaXRz.field.bWF4X2xpbmVzX3Blcl9tZXNzYWdl.desc": {
+          "source": "Maximum number of `LIN` line items allowed in a single generated message (default 10,000, hard cap 100,000)",
+          "message": "Максимальна кількість позицій `LIN` в одному згенерованому повідомленні (за замовчуванням 10 000, жорсткий ліміт 100 000)"
+        },
+        "app.RWRpZmFjdA.action.d3JpdGUtZGVzcGF0Y2gtYWR2aWNl.option.bGltaXRz.field.bWF4X21lc3NhZ2Vz.display_name": {
+          "source": "Maximum messages",
+          "message": "Максимум повідомлень"
+        },
+        "app.RWRpZmFjdA.action.d3JpdGUtZGVzcGF0Y2gtYWR2aWNl.option.bGltaXRz.field.bWF4X21lc3NhZ2Vz.short_desc": {
+          "source": "Maximum messages per interchange",
+          "message": "Максимум повідомлень на обмін"
+        },
+        "app.RWRpZmFjdA.action.d3JpdGUtZGVzcGF0Y2gtYWR2aWNl.option.bGltaXRz.field.bWF4X21lc3NhZ2Vz.desc": {
+          "source": "Maximum number of messages allowed in one generated interchange (default 5,000, hard cap 50,000)",
+          "message": "Максимальна кількість повідомлень в одному згенерованому обміні (за замовчуванням 5 000, жорсткий ліміт 50 000)"
+        },
+        "app.RWRpZmFjdA.action.d3JpdGUtZGVzcGF0Y2gtYWR2aWNl.option.bGltaXRz.field.bWF4X291dHB1dF9ieXRlcw.display_name": {
+          "source": "Maximum output bytes",
+          "message": "Максимум вихідних байтів"
+        },
+        "app.RWRpZmFjdA.action.d3JpdGUtZGVzcGF0Y2gtYWR2aWNl.option.bGltaXRz.field.bWF4X291dHB1dF9ieXRlcw.short_desc": {
+          "source": "Maximum encoded output size in bytes",
+          "message": "Максимальний розмір закодованого виводу в байтах"
+        },
+        "app.RWRpZmFjdA.action.d3JpdGUtZGVzcGF0Y2gtYWR2aWNl.option.bGltaXRz.field.bWF4X291dHB1dF9ieXRlcw.desc": {
+          "source": "Maximum encoded output size in bytes enforced before writing to any sink (default 10 MiB, hard cap 50 MiB)",
+          "message": "Максимальний розмір закодованого виводу в байтах, що перевіряється перед записом у будь-який приймач (за замовчуванням 10 МіБ, жорсткий ліміт 50 МіБ)"
+        },
+        "app.RWRpZmFjdA.action.d3JpdGUtZGVzcGF0Y2gtYWR2aWNlLWRhdGE.display_name": {
+          "source": "Create EDIFACT despatch advice data",
+          "message": "Створити дані повідомлення про відвантаження EDIFACT"
+        },
+        "app.RWRpZmFjdA.action.d3JpdGUtZGVzcGF0Y2gtYWR2aWNlLWRhdGE.short_desc": {
+          "source": "Generate GS1 EANCOM 2002 S3 (D.01B, EAN007) DESADV despatch advice bytes in memory",
+          "message": "Згенерувати в пам'яті байти повідомлення про відвантаження GS1 EANCOM 2002 S3 (D.01B, EAN007) DESADV"
+        },
+        "app.RWRpZmFjdA.action.d3JpdGUtZGVzcGF0Y2gtYWR2aWNlLWRhdGE.desc": {
+          "source": "Validate and stage GS1 EANCOM 2002 S3 (`DESADV:D:01B:UN:EAN007`) despatch advice records including hierarchical SSCC-18 packaging and return the generated interchange bytes and record count as `GeneratedDataInfo` without writing a file. An invalid record or size-limit breach fails before returning data.",
+          "message": "Перевіряє та буферизує записи повідомлення про відвантаження GS1 EANCOM 2002 S3 (`DESADV:D:01B:UN:EAN007`), включно з ієрархічним пакуванням SSCC-18, і повертає згенеровані байти обміну та кількість записів як `GeneratedDataInfo` без запису файлу. Некоректний запис або перевищення ліміту завершується помилкою до повернення даних."
+        },
+        "app.RWRpZmFjdA.action.d3JpdGUtZGVzcGF0Y2gtYWR2aWNlLWRhdGE.option.c3ludGF4X2lkZW50aWZpZXI.display_name": {
+          "source": "Syntax identifier",
+          "message": "Ідентифікатор синтаксису"
+        },
+        "app.RWRpZmFjdA.action.d3JpdGUtZGVzcGF0Y2gtYWR2aWNlLWRhdGE.option.c3ludGF4X2lkZW50aWZpZXI.short_desc": {
+          "source": "UN/EDIFACT syntax level for output encoding",
+          "message": "Рівень синтаксису UN/EDIFACT для кодування виводу"
+        },
+        "app.RWRpZmFjdA.action.d3JpdGUtZGVzcGF0Y2gtYWR2aWNlLWRhdGE.option.c3ludGF4X2lkZW50aWZpZXI.desc": {
+          "source": "UN/EDIFACT syntax level for `UNB` S001/0001 (`UNOC` ISO-8859-1 default, `UNOB` ASCII, or `UNOA` uppercase ASCII); unrepresentable characters are refused",
+          "message": "Рівень синтаксису UN/EDIFACT для `UNB` S001/0001 (`UNOC` ISO-8859-1 за замовчуванням, `UNOB` ASCII або `UNOA` великі літери ASCII); непредставні символи відхиляються"
+        },
+        "app.RWRpZmFjdA.action.d3JpdGUtZGVzcGF0Y2gtYWR2aWNlLWRhdGE.option.c3ludGF4X2lkZW50aWZpZXI.allowed-value.c3RyaW5nOlVOT0M.desc": {
+          "source": "Level C - ISO 8859-1 (Latin-1, default)",
+          "message": "Рівень C — ISO 8859-1 (Latin-1, за замовчуванням)"
+        },
+        "app.RWRpZmFjdA.action.d3JpdGUtZGVzcGF0Y2gtYWR2aWNlLWRhdGE.option.c3ludGF4X2lkZW50aWZpZXI.allowed-value.c3RyaW5nOlVOT0I.desc": {
+          "source": "Level B - ASCII upper and lowercase",
+          "message": "Рівень B — великі та малі літери ASCII"
+        },
+        "app.RWRpZmFjdA.action.d3JpdGUtZGVzcGF0Y2gtYWR2aWNlLWRhdGE.option.c3ludGF4X2lkZW50aWZpZXI.allowed-value.c3RyaW5nOlVOT0E.desc": {
+          "source": "Level A - ASCII uppercase only",
+          "message": "Рівень A — лише великі літери ASCII"
+        },
+        "app.RWRpZmFjdA.action.d3JpdGUtZGVzcGF0Y2gtYWR2aWNlLWRhdGE.option.d3JpdGVfdW5h.display_name": {
+          "source": "Write UNA segment",
+          "message": "Записати сегмент UNA"
+        },
+        "app.RWRpZmFjdA.action.d3JpdGUtZGVzcGF0Y2gtYWR2aWNlLWRhdGE.option.d3JpdGVfdW5h.short_desc": {
+          "source": "Emit UNA service string advice at start of interchange",
+          "message": "Виводити сегмент UNA на початку обміну"
+        },
+        "app.RWRpZmFjdA.action.d3JpdGUtZGVzcGF0Y2gtYWR2aWNlLWRhdGE.option.d3JpdGVfdW5h.desc": {
+          "source": "When `True` (default), emit the 9-character `UNA` segment declaring the active delimiters",
+          "message": "Коли `True` (за замовчуванням), виводить 9-символьний сегмент `UNA`, що оголошує активні роздільники"
+        },
+        "app.RWRpZmFjdA.action.d3JpdGUtZGVzcGF0Y2gtYWR2aWNlLWRhdGE.option.bGluZV9icmVhaw.display_name": {
+          "source": "Line break after segment",
+          "message": "Новий рядок після сегмента"
+        },
+        "app.RWRpZmFjdA.action.d3JpdGUtZGVzcGF0Y2gtYWR2aWNlLWRhdGE.option.bGluZV9icmVhaw.short_desc": {
+          "source": "Append a newline after each segment terminator",
+          "message": "Додавати новий рядок після кожного завершувача сегмента"
+        },
+        "app.RWRpZmFjdA.action.d3JpdGUtZGVzcGF0Y2gtYWR2aWNlLWRhdGE.option.bGluZV9icmVhaw.desc": {
+          "source": "When `True`, append a Unix newline (`\\n`) after each segment terminator for readability",
+          "message": "Коли `True`, додає Unix-перенос рядка (`\\n`) після кожного завершувача сегмента для зручності читання"
+        },
+        "app.RWRpZmFjdA.action.d3JpdGUtZGVzcGF0Y2gtYWR2aWNlLWRhdGE.option.c2VuZGVyX2lk.display_name": {
+          "source": "Sender ID",
+          "message": "ID відправника"
+        },
+        "app.RWRpZmFjdA.action.d3JpdGUtZGVzcGF0Y2gtYWR2aWNlLWRhdGE.option.c2VuZGVyX2lk.short_desc": {
+          "source": "Interchange sender identifier for UNB",
+          "message": "Ідентифікатор відправника обміну для UNB"
+        },
+        "app.RWRpZmFjdA.action.d3JpdGUtZGVzcGF0Y2gtYWR2aWNlLWRhdGE.option.c2VuZGVyX2lk.desc": {
+          "source": "Optional `UNB` sender identifier (max 35 chars); falls back to record `interchange.sender_id` or `supplier.id`",
+          "message": "Необов'язковий ідентифікатор відправника `UNB` (макс. 35 символів); інакше береться `interchange.sender_id` або `supplier.id` запису"
+        },
+        "app.RWRpZmFjdA.action.d3JpdGUtZGVzcGF0Y2gtYWR2aWNlLWRhdGE.option.c2VuZGVyX3F1YWxpZmllcg.display_name": {
+          "source": "Sender qualifier",
+          "message": "Кваліфікатор відправника"
+        },
+        "app.RWRpZmFjdA.action.d3JpdGUtZGVzcGF0Y2gtYWR2aWNlLWRhdGE.option.c2VuZGVyX3F1YWxpZmllcg.short_desc": {
+          "source": "Interchange sender qualifier for UNB",
+          "message": "Кваліфікатор відправника обміну для UNB"
+        },
+        "app.RWRpZmFjdA.action.d3JpdGUtZGVzcGF0Y2gtYWR2aWNlLWRhdGE.option.c2VuZGVyX3F1YWxpZmllcg.desc": {
+          "source": "Optional `UNB` sender qualifier (for example `14` for GS1 GLN)",
+          "message": "Необов'язковий кваліфікатор відправника `UNB` (наприклад `14` для GS1 GLN)"
+        },
+        "app.RWRpZmFjdA.action.d3JpdGUtZGVzcGF0Y2gtYWR2aWNlLWRhdGE.option.cmVjaXBpZW50X2lk.display_name": {
+          "source": "Recipient ID",
+          "message": "ID отримувача"
+        },
+        "app.RWRpZmFjdA.action.d3JpdGUtZGVzcGF0Y2gtYWR2aWNlLWRhdGE.option.cmVjaXBpZW50X2lk.short_desc": {
+          "source": "Interchange recipient identifier for UNB",
+          "message": "Ідентифікатор отримувача обміну для UNB"
+        },
+        "app.RWRpZmFjdA.action.d3JpdGUtZGVzcGF0Y2gtYWR2aWNlLWRhdGE.option.cmVjaXBpZW50X2lk.desc": {
+          "source": "Optional `UNB` recipient identifier (max 35 chars); falls back to record `interchange.recipient_id` or `buyer.id`",
+          "message": "Необов'язковий ідентифікатор отримувача `UNB` (макс. 35 символів); інакше береться `interchange.recipient_id` або `buyer.id` запису"
+        },
+        "app.RWRpZmFjdA.action.d3JpdGUtZGVzcGF0Y2gtYWR2aWNlLWRhdGE.option.cmVjaXBpZW50X3F1YWxpZmllcg.display_name": {
+          "source": "Recipient qualifier",
+          "message": "Кваліфікатор отримувача"
+        },
+        "app.RWRpZmFjdA.action.d3JpdGUtZGVzcGF0Y2gtYWR2aWNlLWRhdGE.option.cmVjaXBpZW50X3F1YWxpZmllcg.short_desc": {
+          "source": "Interchange recipient qualifier for UNB",
+          "message": "Кваліфікатор отримувача обміну для UNB"
+        },
+        "app.RWRpZmFjdA.action.d3JpdGUtZGVzcGF0Y2gtYWR2aWNlLWRhdGE.option.cmVjaXBpZW50X3F1YWxpZmllcg.desc": {
+          "source": "Optional `UNB` recipient qualifier (for example `14` for GS1 GLN)",
+          "message": "Необов'язковий кваліфікатор отримувача `UNB` (наприклад `14` для GS1 GLN)"
+        },
+        "app.RWRpZmFjdA.action.d3JpdGUtZGVzcGF0Y2gtYWR2aWNlLWRhdGE.option.Y29udHJvbF9yZWZlcmVuY2U.display_name": {
+          "source": "Control reference",
+          "message": "Контрольне посилання"
+        },
+        "app.RWRpZmFjdA.action.d3JpdGUtZGVzcGF0Y2gtYWR2aWNlLWRhdGE.option.Y29udHJvbF9yZWZlcmVuY2U.short_desc": {
+          "source": "Interchange control reference for UNB and UNZ",
+          "message": "Контрольне посилання обміну для UNB та UNZ"
+        },
+        "app.RWRpZmFjdA.action.d3JpdGUtZGVzcGF0Y2gtYWR2aWNlLWRhdGE.option.Y29udHJvbF9yZWZlcmVuY2U.desc": {
+          "source": "Optional `UNB`/`UNZ` control reference (max 14 chars); falls back to record `interchange.control_reference` or `1`",
+          "message": "Необов'язкове контрольне посилання `UNB`/`UNZ` (макс. 14 символів); інакше береться `interchange.control_reference` запису або `1`"
+        },
+        "app.RWRpZmFjdA.action.d3JpdGUtZGVzcGF0Y2gtYWR2aWNlLWRhdGE.option.dGVzdF9pbmRpY2F0b3I.display_name": {
+          "source": "Test indicator",
+          "message": "Тестовий індикатор"
+        },
+        "app.RWRpZmFjdA.action.d3JpdGUtZGVzcGF0Y2gtYWR2aWNlLWRhdGE.option.dGVzdF9pbmRpY2F0b3I.short_desc": {
+          "source": "Mark generated interchange as a test (UNB DE 0035 = 1)",
+          "message": "Позначити згенерований обмін як тестовий (UNB DE 0035 = 1)"
+        },
+        "app.RWRpZmFjdA.action.d3JpdGUtZGVzcGF0Y2gtYWR2aWNlLWRhdGE.option.dGVzdF9pbmRpY2F0b3I.desc": {
+          "source": "When `True`, emit `UNB` element 11 (DE 0035) = `1` to mark the interchange as a test",
+          "message": "Коли `True`, виводить елемент `UNB` 11 (DE 0035) = `1`, щоб позначити обмін як тестовий"
+        },
+        "app.RWRpZmFjdA.action.d3JpdGUtZGVzcGF0Y2gtYWR2aWNlLWRhdGE.option.cGFydG5lcl9wcm9maWxl.display_name": {
+          "source": "Partner profile",
+          "message": "Профіль партнера"
+        },
+        "app.RWRpZmFjdA.action.d3JpdGUtZGVzcGF0Y2gtYWR2aWNlLWRhdGE.option.cGFydG5lcl9wcm9maWxl.short_desc": {
+          "source": "Bounded qualifier overrides for a trading partner",
+          "message": "Обмежені перевизначення кваліфікаторів для торгового партнера"
+        },
+        "app.RWRpZmFjdA.action.d3JpdGUtZGVzcGF0Y2gtYWR2aWNlLWRhdGE.option.cGFydG5lcl9wcm9maWxl.desc": {
+          "source": "Optional bounded qualifier overrides (`party_qualifiers`, `party_id_qualifier`, `item_id_qualifiers`)",
+          "message": "Необов'язкові обмежені перевизначення кваліфікаторів (`party_qualifiers`, `party_id_qualifier`, `item_id_qualifiers`)"
+        },
+        "app.RWRpZmFjdA.action.d3JpdGUtZGVzcGF0Y2gtYWR2aWNlLWRhdGE.option.cGFydG5lcl9wcm9maWxl.field.Y2hlY2tfcXVhbnRpdHlfc3Vt.display_name": {
+          "source": "Check quantity sum",
+          "message": "Перевіряти суму кількостей"
+        },
+        "app.RWRpZmFjdA.action.d3JpdGUtZGVzcGF0Y2gtYWR2aWNlLWRhdGE.option.cGFydG5lcl9wcm9maWxl.field.Y2hlY2tfcXVhbnRpdHlfc3Vt.short_desc": {
+          "source": "Verify CNT+1 against summed line quantities",
+          "message": "Перевіряти CNT+1 щодо суми кількостей у рядках"
+        },
+        "app.RWRpZmFjdA.action.d3JpdGUtZGVzcGF0Y2gtYWR2aWNlLWRhdGE.option.cGFydG5lcl9wcm9maWxl.field.Y2hlY2tfcXVhbnRpdHlfc3Vt.desc": {
+          "source": "When `True` (default), verify `CNT+1` against the sum of ordered line quantities whenever `CNT+1` is present; set to `False` for partners whose orders mix units",
+          "message": "Коли `True` (за замовчуванням), перевіряє `CNT+1` щодо суми замовлених кількостей у рядках за наявності `CNT+1`; встановіть `False` для партнерів, чиї замовлення змішують одиниці виміру"
+        },
+        "app.RWRpZmFjdA.action.d3JpdGUtZGVzcGF0Y2gtYWR2aWNlLWRhdGE.option.cGFydG5lcl9wcm9maWxl.field.ZGF0ZV9xdWFsaWZpZXJz.display_name": {
+          "source": "Date qualifiers",
+          "message": "Кваліфікатори дат"
+        },
+        "app.RWRpZmFjdA.action.d3JpdGUtZGVzcGF0Y2gtYWR2aWNlLWRhdGE.option.cGFydG5lcl9wcm9maWxl.field.ZGF0ZV9xdWFsaWZpZXJz.short_desc": {
+          "source": "Custom DTM date qualifiers",
+          "message": "Власні кваліфікатори дат DTM"
+        },
+        "app.RWRpZmFjdA.action.d3JpdGUtZGVzcGF0Y2gtYWR2aWNlLWRhdGE.option.cGFydG5lcl9wcm9maWxl.field.ZGF0ZV9xdWFsaWZpZXJz.desc": {
+          "source": "Optional map overriding default `DTM` qualifiers for `order` (`137`), `requested_delivery` (`2`), `earliest_delivery` (`64`), and `latest_delivery` (`63`)",
+          "message": "Необов'язкова мапа для перевизначення стандартних кваліфікаторів `DTM` для `order` (`137`), `requested_delivery` (`2`), `earliest_delivery` (`64`) і `latest_delivery` (`63`)"
+        },
+        "app.RWRpZmFjdA.action.d3JpdGUtZGVzcGF0Y2gtYWR2aWNlLWRhdGE.option.cGFydG5lcl9wcm9maWxl.field.aXRlbV9pZF9xdWFsaWZpZXJz.display_name": {
+          "source": "Item ID qualifiers",
+          "message": "Кваліфікатори ID товарів"
+        },
+        "app.RWRpZmFjdA.action.d3JpdGUtZGVzcGF0Y2gtYWR2aWNlLWRhdGE.option.cGFydG5lcl9wcm9maWxl.field.aXRlbV9pZF9xdWFsaWZpZXJz.short_desc": {
+          "source": "Custom item identifier qualifiers",
+          "message": "Власні кваліфікатори ідентифікаторів товарів"
+        },
+        "app.RWRpZmFjdA.action.d3JpdGUtZGVzcGF0Y2gtYWR2aWNlLWRhdGE.option.cGFydG5lcl9wcm9maWxl.field.aXRlbV9pZF9xdWFsaWZpZXJz.desc": {
+          "source": "Optional map overriding default item identifier qualifiers for `gtin` (`SRV`), `supplier_sku` (`SA`), and `buyer_sku` (`BP`)",
+          "message": "Необов'язкова мапа для перевизначення стандартних кваліфікаторів ідентифікаторів товарів для `gtin` (`SRV`), `supplier_sku` (`SA`) і `buyer_sku` (`BP`)"
+        },
+        "app.RWRpZmFjdA.action.d3JpdGUtZGVzcGF0Y2gtYWR2aWNlLWRhdGE.option.cGFydG5lcl9wcm9maWxl.field.cGFydHlfaWRfcXVhbGlmaWVy.display_name": {
+          "source": "Party ID qualifier",
+          "message": "Кваліфікатор ID сторони"
+        },
+        "app.RWRpZmFjdA.action.d3JpdGUtZGVzcGF0Y2gtYWR2aWNlLWRhdGE.option.cGFydG5lcl9wcm9maWxl.field.cGFydHlfaWRfcXVhbGlmaWVy.short_desc": {
+          "source": "Default party identifier qualifier",
+          "message": "Кваліфікатор ідентифікатора сторони за замовчуванням"
+        },
+        "app.RWRpZmFjdA.action.d3JpdGUtZGVzcGF0Y2gtYWR2aWNlLWRhdGE.option.cGFydG5lcl9wcm9maWxl.field.cGFydHlfaWRfcXVhbGlmaWVy.desc": {
+          "source": "Optional override for the default party identifier qualifier (`9` for GS1 GLN)",
+          "message": "Необов'язкове перевизначення стандартного кваліфікатора ідентифікатора сторони (`9` для GS1 GLN)"
+        },
+        "app.RWRpZmFjdA.action.d3JpdGUtZGVzcGF0Y2gtYWR2aWNlLWRhdGE.option.cGFydG5lcl9wcm9maWxl.field.cGFydHlfcXVhbGlmaWVycw.display_name": {
+          "source": "Party qualifiers",
+          "message": "Кваліфікатори сторін"
+        },
+        "app.RWRpZmFjdA.action.d3JpdGUtZGVzcGF0Y2gtYWR2aWNlLWRhdGE.option.cGFydG5lcl9wcm9maWxl.field.cGFydHlfcXVhbGlmaWVycw.short_desc": {
+          "source": "Custom NAD party role qualifiers",
+          "message": "Власні кваліфікатори ролей сторін NAD"
+        },
+        "app.RWRpZmFjdA.action.d3JpdGUtZGVzcGF0Y2gtYWR2aWNlLWRhdGE.option.cGFydG5lcl9wcm9maWxl.field.cGFydHlfcXVhbGlmaWVycw.desc": {
+          "source": "Optional map overriding default `NAD` qualifiers for `buyer` (`BY`), `supplier` (`SU`), `ship_to` (`DP`), and `invoice_to` (`IV`)",
+          "message": "Необов'язкова мапа для перевизначення стандартних кваліфікаторів `NAD` для `buyer` (`BY`), `supplier` (`SU`), `ship_to` (`DP`) і `invoice_to` (`IV`)"
+        },
+        "app.RWRpZmFjdA.action.d3JpdGUtZGVzcGF0Y2gtYWR2aWNlLWRhdGE.option.cGFydG5lcl9wcm9maWxl.field.cHJpY2VfcXVhbGlmaWVy.display_name": {
+          "source": "Price qualifier",
+          "message": "Кваліфікатор ціни"
+        },
+        "app.RWRpZmFjdA.action.d3JpdGUtZGVzcGF0Y2gtYWR2aWNlLWRhdGE.option.cGFydG5lcl9wcm9maWxl.field.cHJpY2VfcXVhbGlmaWVy.short_desc": {
+          "source": "Preferred PRI price qualifier",
+          "message": "Бажаний ціновий кваліфікатор PRI"
+        },
+        "app.RWRpZmFjdA.action.d3JpdGUtZGVzcGF0Y2gtYWR2aWNlLWRhdGE.option.cGFydG5lcl9wcm9maWxl.field.cHJpY2VfcXVhbGlmaWVy.desc": {
+          "source": "Optional preferred `PRI` qualifier (`AAA` for net price or `AAB` for gross price)",
+          "message": "Необов'язковий бажаний кваліфікатор `PRI` (`AAA` для нетто-ціни або `AAB` для брутто-ціни)"
+        },
+        "app.RWRpZmFjdA.action.d3JpdGUtZGVzcGF0Y2gtYWR2aWNlLWRhdGE.option.cGFydG5lcl9wcm9maWxl.field.cHJpY2VfcXVhbGlmaWVy.allowed-value.c3RyaW5nOkFBQQ.display_name": {
+          "source": "Net price (AAA)",
+          "message": "Нетто-ціна (AAA)"
+        },
+        "app.RWRpZmFjdA.action.d3JpdGUtZGVzcGF0Y2gtYWR2aWNlLWRhdGE.option.cGFydG5lcl9wcm9maWxl.field.cHJpY2VfcXVhbGlmaWVy.allowed-value.c3RyaW5nOkFBQQ.desc": {
+          "source": "Prefer net calculation price (`PRI+AAA`)",
+          "message": "Надавати перевагу нетто-ціні розрахунку (`PRI+AAA`)"
+        },
+        "app.RWRpZmFjdA.action.d3JpdGUtZGVzcGF0Y2gtYWR2aWNlLWRhdGE.option.cGFydG5lcl9wcm9maWxl.field.cHJpY2VfcXVhbGlmaWVy.allowed-value.c3RyaW5nOkFBQg.display_name": {
+          "source": "Gross price (AAB)",
+          "message": "Брутто-ціна (AAB)"
+        },
+        "app.RWRpZmFjdA.action.d3JpdGUtZGVzcGF0Y2gtYWR2aWNlLWRhdGE.option.cGFydG5lcl9wcm9maWxl.field.cHJpY2VfcXVhbGlmaWVy.allowed-value.c3RyaW5nOkFBQg.desc": {
+          "source": "Prefer gross calculation price (`PRI+AAB`)",
+          "message": "Надавати перевагу брутто-ціні розрахунку (`PRI+AAB`)"
+        },
+        "app.RWRpZmFjdA.action.d3JpdGUtZGVzcGF0Y2gtYWR2aWNlLWRhdGE.option.cGFydG5lcl9wcm9maWxl.field.cXVhbnRpdHlfcXVhbGlmaWVycw.display_name": {
+          "source": "Quantity qualifiers",
+          "message": "Кваліфікатори кількості"
+        },
+        "app.RWRpZmFjdA.action.d3JpdGUtZGVzcGF0Y2gtYWR2aWNlLWRhdGE.option.cGFydG5lcl9wcm9maWxl.field.cXVhbnRpdHlfcXVhbGlmaWVycw.short_desc": {
+          "source": "Custom QTY quantity qualifiers",
+          "message": "Власні кваліфікатори кількості QTY"
+        },
+        "app.RWRpZmFjdA.action.d3JpdGUtZGVzcGF0Y2gtYWR2aWNlLWRhdGE.option.cGFydG5lcl9wcm9maWxl.field.cXVhbnRpdHlfcXVhbGlmaWVycw.desc": {
+          "source": "Optional map overriding default `QTY` qualifiers for `ordered` (`21`)",
+          "message": "Необов'язкова мапа для перевизначення стандартних кваліфікаторів `QTY` для `ordered` (`21`)"
+        },
+        "app.RWRpZmFjdA.action.d3JpdGUtZGVzcGF0Y2gtYWR2aWNlLWRhdGE.option.bGltaXRz.display_name": {
+          "source": "Writer limits",
+          "message": "Обмеження записувача"
+        },
+        "app.RWRpZmFjdA.action.d3JpdGUtZGVzcGF0Y2gtYWR2aWNlLWRhdGE.option.bGltaXRz.short_desc": {
+          "source": "Resource limits for generated output",
+          "message": "Обмеження ресурсів для згенерованого виводу"
+        },
+        "app.RWRpZmFjdA.action.d3JpdGUtZGVzcGF0Y2gtYWR2aWNlLWRhdGE.option.bGltaXRz.desc": {
+          "source": "Optional writer limits (`max_output_bytes`, `max_messages`, `max_lines_per_message`). Hard caps cannot be raised above the module ceilings",
+          "message": "Необов'язкові обмеження записувача (`max_output_bytes`, `max_messages`, `max_lines_per_message`). Жорсткі ліміти не можна підняти вище меж модуля"
+        },
+        "app.RWRpZmFjdA.action.d3JpdGUtZGVzcGF0Y2gtYWR2aWNlLWRhdGE.option.bGltaXRz.field.bWF4X2xpbmVzX3Blcl9tZXNzYWdl.display_name": {
+          "source": "Maximum lines per message",
+          "message": "Максимум рядків на повідомлення"
+        },
+        "app.RWRpZmFjdA.action.d3JpdGUtZGVzcGF0Y2gtYWR2aWNlLWRhdGE.option.bGltaXRz.field.bWF4X2xpbmVzX3Blcl9tZXNzYWdl.short_desc": {
+          "source": "Maximum lines per message",
+          "message": "Максимум рядків на повідомлення"
+        },
+        "app.RWRpZmFjdA.action.d3JpdGUtZGVzcGF0Y2gtYWR2aWNlLWRhdGE.option.bGltaXRz.field.bWF4X2xpbmVzX3Blcl9tZXNzYWdl.desc": {
+          "source": "Maximum number of `LIN` line items allowed in a single generated message (default 10,000, hard cap 100,000)",
+          "message": "Максимальна кількість позицій `LIN` в одному згенерованому повідомленні (за замовчуванням 10 000, жорсткий ліміт 100 000)"
+        },
+        "app.RWRpZmFjdA.action.d3JpdGUtZGVzcGF0Y2gtYWR2aWNlLWRhdGE.option.bGltaXRz.field.bWF4X21lc3NhZ2Vz.display_name": {
+          "source": "Maximum messages",
+          "message": "Максимум повідомлень"
+        },
+        "app.RWRpZmFjdA.action.d3JpdGUtZGVzcGF0Y2gtYWR2aWNlLWRhdGE.option.bGltaXRz.field.bWF4X21lc3NhZ2Vz.short_desc": {
+          "source": "Maximum messages per interchange",
+          "message": "Максимум повідомлень на обмін"
+        },
+        "app.RWRpZmFjdA.action.d3JpdGUtZGVzcGF0Y2gtYWR2aWNlLWRhdGE.option.bGltaXRz.field.bWF4X21lc3NhZ2Vz.desc": {
+          "source": "Maximum number of messages allowed in one generated interchange (default 5,000, hard cap 50,000)",
+          "message": "Максимальна кількість повідомлень в одному згенерованому обміні (за замовчуванням 5 000, жорсткий ліміт 50 000)"
+        },
+        "app.RWRpZmFjdA.action.d3JpdGUtZGVzcGF0Y2gtYWR2aWNlLWRhdGE.option.bGltaXRz.field.bWF4X291dHB1dF9ieXRlcw.display_name": {
+          "source": "Maximum output bytes",
+          "message": "Максимум вихідних байтів"
+        },
+        "app.RWRpZmFjdA.action.d3JpdGUtZGVzcGF0Y2gtYWR2aWNlLWRhdGE.option.bGltaXRz.field.bWF4X291dHB1dF9ieXRlcw.short_desc": {
+          "source": "Maximum encoded output size in bytes",
+          "message": "Максимальний розмір закодованого виводу в байтах"
+        },
+        "app.RWRpZmFjdA.action.d3JpdGUtZGVzcGF0Y2gtYWR2aWNlLWRhdGE.option.bGltaXRz.field.bWF4X291dHB1dF9ieXRlcw.desc": {
+          "source": "Maximum encoded output size in bytes enforced before writing to any sink (default 10 MiB, hard cap 50 MiB)",
+          "message": "Максимальний розмір закодованого виводу в байтах, що перевіряється перед записом у будь-який приймач (за замовчуванням 10 МіБ, жорсткий ліміт 50 МіБ)"
         }
       }
     }

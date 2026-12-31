@@ -162,14 +162,14 @@ public namespace EdifactUtil {
         }
 
         #! Reads and validates all purchase orders from a string
-        list<hash<EdiOrder>> readString(string data) {
-            hash<EdifactValidatedInterchange> ic = validator.validateString(data);
+        list<hash<EdiOrder>> readString(string data, *object kept) {
+            hash<EdifactValidatedInterchange> ic = validator.validateString(data, kept);
             return buildOrders(ic);
         }
 
         #! Reads and validates all purchase orders from binary data
-        list<hash<EdiOrder>> readBinary(binary data) {
-            hash<EdifactValidatedInterchange> ic = validator.validateBinary(data);
+        list<hash<EdiOrder>> readBinary(binary data, *object kept) {
+            hash<EdifactValidatedInterchange> ic = validator.validateBinary(data, kept);
             return buildOrders(ic);
         }
 
@@ -874,13 +874,10 @@ public namespace EdifactUtil {
             *object kept = keep_limited ? countKeptData("edifact-orders-read") : NOTHING;
             list<hash<EdiOrder>> orders;
             if (has_inline_data) {
-                if (kept) {
-                    kept.add(inline_data.size());
-                }
                 if (inline_data.typeCode() == NT_BINARY) {
-                    orders = reader.readBinary(inline_data);
+                    orders = reader.readBinary(inline_data, kept);
                 } else {
-                    orders = reader.readString(inline_data);
+                    orders = reader.readString(inline_data, kept);
                 }
             } else {
                 Qore::InputStream is = open_input ? open_input() : takeStream();

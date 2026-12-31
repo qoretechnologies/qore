@@ -26,6 +26,11 @@ scanner and DataProvider framework. Version 1 implements a single pinned profile
   `Edifact/write-order-response-data` (`DPAT_CREATE`, `mutates_state: False`, `DPAD_CREATE_OUTPUT`,
   `GeneratedDataOutputDataType`), backed by `EdifactOrderResponseWriter`. Validates and stages all responses
   in memory before writing or returning bytes (`max_output_bytes` enforced on both sinks; 0 bytes on failure).
+- **Commit 3 (`DESADV`):** `Edifact/write-despatch-advice` (`DPAT_CREATE`, `path`) and
+  `Edifact/write-despatch-advice-data` (`DPAT_CREATE`, `mutates_state: False`, `DPAD_CREATE_OUTPUT`,
+  `GeneratedDataOutputDataType`), backed by `EdifactDespatchAdviceWriter`. Emits pinned
+  `DESADV:D:01B:UN:EAN007` with acyclic hierarchical SSCC-18 packaging (`CPS`/`PAC`/`MEA`/`PCI`/`GIN`),
+  enforcing `max_output_bytes` on both sinks (0 bytes on failure).
 
 ## GS1 EANCOM 2002 S3 (`D.01B`) Field Mapping Table
 

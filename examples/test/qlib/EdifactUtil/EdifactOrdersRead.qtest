@@ -853,7 +853,7 @@ class EdifactOrdersReadTest inherits QUnit::Test {
             reader.readBinary(latin1_ic_over);
         });
 
-        # KeptData counts decoded UTF-8 byte sizes (exceeds raw ISO-8859-1 byte count when umlauts are present)
+        # KeptData counts decoded UTF-8 byte sizes on both readStream() and readBinary()
         binary latin1_small = binary("UNB+UNOC:3+S+R+260501:0930+1'UNH+1+ORDERS:D:01B:UN:EAN010'"
             + "BGM+220+P+9'NAD+BY+B::9'FTX+ZZZ+++") + latin1_60
             + binary("'LIN+1'QTY+21:1'UNT+7+1'UNZ+1+1'");
@@ -865,6 +865,9 @@ class EdifactOrdersReadTest inherits QUnit::Test {
         assertTrue(kept_counter.total > latin1_small.size(),
             sprintf("KeptData (%d) should reflect decoded UTF-8 bytes (> raw %d)",
                 kept_counter.total, latin1_small.size()));
+        MockKeptData kept_bin();
+        assertEq(1, kept_reader.readBinary(latin1_small, kept_bin).size());
+        assertEq(kept_counter.total, kept_bin.total);
 
         # max_lines_per_message is enforced during streaming scan on LIN (names segment and LIN)
         assertThrows("EDIFACT-LIMIT-ERROR", "segment .*\\(LIN\\).*max_lines_per_message", sub () {

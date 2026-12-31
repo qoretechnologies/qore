@@ -46,6 +46,7 @@ module EdifactUtil {
         DataProvider::registerFactory(new EdifactSchemaDataProviderFactory());
         DataProvider::registerFactory(new EdifactOrdersReadDataProviderFactory());
         DataProvider::registerFactory(new EdifactOrderResponseWriteDataProviderFactory());
+        DataProvider::registerFactory(new EdifactDespatchAdviceWriteDataProviderFactory());
 
         # register the data provider application
         DataProviderActionCatalog::registerApp(<DataProviderAppInfo>{
@@ -243,6 +244,52 @@ module EdifactUtil {
                 }
             ),
         };
+        push actions, <DataProviderActionInfo>{
+            "app": EdifactUtil::AppName,
+            "path": "/",
+            "action": "write-despatch-advice",
+            "subtype": "edifactdesadvwrite",
+            "display_name": "Write EDIFACT despatch advice file",
+            "short_desc": "Write GS1 EANCOM 2002 S3 (D.01B, EAN007) DESADV despatch advices to a file location",
+            "desc": "Validate and stage GS1 EANCOM 2002 S3 (`DESADV:D:01B:UN:EAN007`) despatch advice records "
+                "including hierarchical SSCC-18 packaging and write the interchange to a file path or "
+                "FileLocationHandler URI in `finishCreate()`. An invalid record or size-limit breach writes zero bytes.",
+            "action_code": DPAT_CREATE,
+            "cls": "EdifactUtil::EdifactDespatchAdviceWriteDataProvider",
+            "options": DataProviderActionCatalog::getActionOptionFromFields(
+                EdifactDespatchAdviceWriteDataProvider::ConstructorOptions{"path",}, {
+                    "preselected": True,
+                    "required": True,
+                    "loc": "constructor",
+                }
+            ) + DataProviderActionCatalog::getActionOptionFromFields(
+                EdifactDespatchAdviceWriteDataProvider::ConstructorOptions - ("path", "stream"), {
+                    "loc": "constructor",
+                }
+            ),
+        };
+        push actions, <DataProviderActionInfo>{
+            "app": EdifactUtil::AppName,
+            "path": "/",
+            "action": "write-despatch-advice-data",
+            "subtype": "edifactdesadvwrite",
+            "display_name": "Create EDIFACT despatch advice data",
+            "short_desc": "Generate GS1 EANCOM 2002 S3 (D.01B, EAN007) DESADV despatch advice bytes in memory",
+            "desc": "Validate and stage GS1 EANCOM 2002 S3 (`DESADV:D:01B:UN:EAN007`) despatch advice records "
+                "including hierarchical SSCC-18 packaging and return the generated interchange bytes and record "
+                "count as `GeneratedDataInfo` without writing a file. An invalid record or size-limit breach fails "
+                "before returning data.",
+            "action_code": DPAT_CREATE,
+            "mutates_state": False,
+            "output_data_type": DPAD_CREATE_OUTPUT,
+            "output_type": GeneratedDataOutputDataType,
+            "cls": "EdifactUtil::EdifactDespatchAdviceWriteDataProvider",
+            "options": DataProviderActionCatalog::getActionOptionFromFields(
+                EdifactDespatchAdviceWriteDataProvider::ConstructorOptions - ("path", "stream"), {
+                    "loc": "constructor",
+                }
+            ),
+        };
         DataProviderActionCatalog::registerActions(actions);
     };
 }
@@ -332,6 +379,8 @@ module EdifactUtil {
       reading GS1 EANCOM 2002 S3 (\c ORDERS:D:01B:UN:EAN010) purchase orders as transport-neutral @ref EdiOrder records
     - @ref EdifactUtil::EdifactOrderResponseWriteDataProvider "EdifactOrderResponseWriteDataProvider": Ready data
       provider for writing GS1 EANCOM 2002 S3 (\c ORDRSP:D:01B:UN:EAN009) order responses to a file or in-memory bytes
+    - @ref EdifactUtil::EdifactDespatchAdviceWriteDataProvider "EdifactDespatchAdviceWriteDataProvider": Ready data
+      provider for writing GS1 EANCOM 2002 S3 (\c DESADV:D:01B:UN:EAN007) despatch advices to a file or in-memory bytes
     - @ref EdifactUtil::EdifactWriteDataProvider "EdifactWriteDataProvider": Data provider for writing
     - @ref EdifactUtil::EdifactSchemaDataProvider "EdifactSchemaDataProvider": Data provider for loading schemas
 
@@ -342,6 +391,8 @@ module EdifactUtil {
       reader returning @ref EdiOrder records
     - @ref EdifactUtil::EdifactOrderResponseWriter "EdifactOrderResponseWriter": Staged GS1 EANCOM 2002 S3 \c ORDRSP
       writer emitting pinned \c ORDRSP:D:01B:UN:EAN009 interchanges
+    - @ref EdifactUtil::EdifactDespatchAdviceWriter "EdifactDespatchAdviceWriter": Staged GS1 EANCOM 2002 S3 \c DESADV
+      writer emitting pinned \c DESADV:D:01B:UN:EAN007 interchanges with hierarchical SSCC-18 packaging
 
     See @subpage edifactutil_relnotes "Release Notes" for the changes in each version.
 */
@@ -681,6 +732,8 @@ qdp '@Edifact/read-orders{path=/tmp/orders.edi}' search {}
 qdp '@Edifact/read-orders-data{data="..."}' search {}
 qdp '@Edifact/write-order-response{path=/tmp/ordrsp.edi}' create ...
 qdp '@Edifact/write-order-response-data{}' create ...
+qdp '@Edifact/write-despatch-advice{path=/tmp/desadv.edi}' create ...
+qdp '@Edifact/write-despatch-advice-data{}' create ...
 qdp '@Edifact/write{path=/tmp/out.edi}' create ("messages": $data)
 qdp '@Edifact/schema{release=D21A,dir=/path/to/edifact/D21A,skip_cache_read=true,cache_error=warn}' search {}
     @endverbatim
