@@ -128,6 +128,9 @@ class HttpServerConcurrentStopsBase inherits QUnit::Test {
     }
 
     private deletedTest(string mode) {
+        if (!Option::HAVE_LIBRARY_DEBUGGING) {
+            testSkip("needs a debug build of the library to hold the stop of a listener");
+        }
         check(runWorker(mode, "deleted"), "getListeners(): returned: 1,2\nlast listener: stopped\nserver: returned\n"
             "listeners: 0\n");
     }
