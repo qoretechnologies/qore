@@ -2020,17 +2020,16 @@ static QoreValue read_expr_closure_create(AOTExprReadCtx& ctx) {
         }
         closure_has_parse_options = (closure_flags & QORE_AOT_CLOSURE_FLAG_PARSE_OPTIONS) != 0;
         closure_parse_options_vary = (closure_flags & QORE_AOT_CLOSURE_FLAG_PARSE_OPTIONS_VARY) != 0;
-        if (closure_parse_options_vary && !closure_has_parse_options) {
-            return fail_malformed("varying parse options without parse options");
+        // without them, the closure would run with the options of its Program
+        if (!closure_has_parse_options) {
+            return fail_malformed("no parse options");
         }
-        if (closure_has_parse_options) {
-            if (!have(16)) {
-                return fail("parse options");
-            }
-            int64_t po_lo = QoreAOTBinaryReader::readI64(ctx.ptr);
-            int64_t po_hi = QoreAOTBinaryReader::readI64(ctx.ptr);
-            closure_parse_options = QoreParseOptions(po_lo, po_hi);
+        if (!have(16)) {
+            return fail("parse options");
         }
+        int64_t po_lo = QoreAOTBinaryReader::readI64(ctx.ptr);
+        int64_t po_hi = QoreAOTBinaryReader::readI64(ctx.ptr);
+        closure_parse_options = QoreParseOptions(po_lo, po_hi);
     } else {
         bool old_varargs = QoreAOTBinaryReader::readU8(ctx.ptr) != 0;
         closure_sig_has_varargs = old_varargs;

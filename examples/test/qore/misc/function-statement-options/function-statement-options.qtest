@@ -61,8 +61,11 @@ class FunctionStatementOptionsTest inherits QUnit::Test {
             "closure member: 210 0\n"
             "closure parameter: 211 0\n";
 
-        #! a module with a function and a method whose options change inside; they give the restriction that they run
-        #! with at four places, and the option that changes at their start and at their end
+        #! a module with a function and a method whose options change inside
+        /** They give the restriction that they run with at four places, the option that changes at their start and at
+            their end, and both options of a closure; the closures that module_closure() and getClosure() return give
+            both options when the other Program calls them.
+        */
         const ModuleSource = "%new-style
 %require-types
 %strict-args
@@ -71,29 +74,53 @@ module FunctionStatementOptionsMod {
 }
 public namespace FunctionStatementOptionsMod {
     public class OptionsClass {
+        code getClosure() {
+            return string sub () {
+                return sprintf(\" %y %y\", Program::hasParseOption(\"no-external-info\"),
+                    Program::hasParseOption(\"allow-returns\"));
+            };
+        }
+
         string get() {
             string rv = sprintf(\"%y\", Program::hasParseOption(\"no-external-info\"));
             string vary = sprintf(\" %y\", Program::hasParseOption(\"allow-returns\"));
+            # parsed before the directive: neither it nor the options of the Program change its options
+            code c = string sub () {
+                return sprintf(\" %y %y\", Program::hasParseOption(\"no-external-info\"),
+                    Program::hasParseOption(\"allow-returns\"));
+            };
 %allow-returns
             rv += sprintf(\" %y\", Program::hasParseOption(\"no-external-info\"));
             for (int i = 0; i < 2; ++i) {
                 rv += sprintf(\" %y\", Program::hasParseOption(\"no-external-info\"));
             }
             vary += sprintf(\" %y\", Program::hasParseOption(\"allow-returns\"));
-            return rv + vary;
+            return rv + vary + c();
         }
+    }
+
+    public code sub module_closure() {
+        return string sub () {
+            return sprintf(\" %y %y\", Program::hasParseOption(\"no-external-info\"),
+                Program::hasParseOption(\"allow-weak-references\"));
+        };
     }
 
     public string sub module_options() {
         string rv = sprintf(\"%y\", Program::hasParseOption(\"no-external-info\"));
         string vary = sprintf(\" %y\", Program::hasParseOption(\"allow-weak-references\"));
+        # parsed before the directive: neither it nor the options of the Program change its options
+        code c = string sub () {
+            return sprintf(\" %y %y\", Program::hasParseOption(\"no-external-info\"),
+                Program::hasParseOption(\"allow-weak-references\"));
+        };
 %allow-weak-references
         rv += sprintf(\" %y\", Program::hasParseOption(\"no-external-info\"));
         for (int i = 0; i < 2; ++i) {
             rv += sprintf(\" %y\", Program::hasParseOption(\"no-external-info\"));
         }
         vary += sprintf(\" %y\", Program::hasParseOption(\"allow-weak-references\"));
-        return rv + vary;
+        return rv + vary + c();
     }
 }
 ";
@@ -107,7 +134,7 @@ sub run_case(string label, int po, bool sandbox) {
         p.setSandboxManager(new SandboxManager());
     }
     p.loadModule(\"FunctionStatementOptionsMod\");
-    p.parse(\"string sub t() { return module_options(); }\", \"t\");
+    p.parse(\"string sub t() { code c = module_closure(); return module_options() + c(); }\", \"t\");
     string first = p.callFunction(\"t\");
     for (int i = 0; i < 60; ++i) {
         string v = p.callFunction(\"t\");
@@ -125,7 +152,7 @@ sub run_other_program() {
     p.parse(\"sub give(Program q) { q.importClass(\\\"OptionsClass\\\"); }\", \"give\");
     Program q(PO_NEW_STYLE);
     p.callFunction(\"give\", q);
-    q.parse(\"string sub t() { return new OptionsClass().get(); }\", \"t\");
+    q.parse(\"string sub t() { OptionsClass o(); code c = o.getClosure(); return o.get() + c(); }\", \"t\");
     string first = q.callFunction(\"t\");
     for (int i = 0; i < 60; ++i) {
         string v = q.callFunction(\"t\");
@@ -208,9 +235,12 @@ run_other_program();
             *string line = (select expected.split("\n"), $1.startsWith(label + ": "))[0];
             assertTrue(exists line, label + ": " + expected);
             list<string> values = (line ?? "").split(" ");
-            assertEq(7, values.size(), label);
+            assertEq(11, values.size(), label);
             assertEq(4, (select values[1..4], $1 == values[1]).size(), label + ": the restriction does not change");
             assertEq(("False", "True"), values[5..6], label + ": the options change inside the function");
+            assertEq((values[1], "False"), values[7..8], label + ": the closure has its own options and the "
+                "restriction");
+            assertEq((values[1], "False"), values[9..10], label + ": as a closure that the module returned has");
         }
         foreach string dir in ((src_dir, qmod_dir)) {
             foreach string mode in (ExecModeHarness::ExecModes) {

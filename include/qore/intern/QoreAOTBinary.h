@@ -1113,7 +1113,8 @@ constexpr uint16_t QORE_AOT_CLOSURE_FLAG_HAS_DEPRECATION_MSG = 0x0010; //!< u32 
 constexpr uint16_t QORE_AOT_CLOSURE_FLAG_READS_IMPLICIT_ARGS = 0x0020;
 //! the parse options of the closure's block follow the deprecation message, if any, as two i64 words; the closure runs
 //! with them, and not with those of its Program, as the functions of the image do (UserClosureVariant::
-//! setAOTParseOptions()); bit 6 is unknown (aot-closure-flags.qtest)
+//! setAOTParseOptions()); always set: a closure has a block, and a record without the bit is refused; bit 6 is unknown
+//! (aot-closure-flags.qtest)
 constexpr uint16_t QORE_AOT_CLOSURE_FLAG_PARSE_OPTIONS       = 0x0080;
 //! only with QORE_AOT_CLOSURE_FLAG_PARSE_OPTIONS: they change inside the closure, as in
 //! QORE_AOT_SIG_FLAG_PARSE_OPTIONS_VARY

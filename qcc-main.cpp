@@ -3351,12 +3351,8 @@ static bool dump_skip_expr_payload(const QoreAOTBinaryReader& reader,
                         return false;
                     }
                 }
-                // the parse options of the closure, two 64-bit words
-                if ((closure_flags & QORE_AOT_CLOSURE_FLAG_PARSE_OPTIONS) != 0) {
-                    if (!dump_skip_bytes(p, end, 16)) {
-                        return false;
-                    }
-                } else if ((closure_flags & QORE_AOT_CLOSURE_FLAG_PARSE_OPTIONS_VARY) != 0) {
+                // the parse options of the closure, two 64-bit words, which every record has
+                if ((closure_flags & QORE_AOT_CLOSURE_FLAG_PARSE_OPTIONS) == 0 || !dump_skip_bytes(p, end, 16)) {
                     return false;
                 }
             } else {

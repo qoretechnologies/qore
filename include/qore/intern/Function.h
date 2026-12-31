@@ -2903,7 +2903,8 @@ public:
 
     //! Returns the parse options that all of the variant's code runs with, or nullptr if they are not known
     /** Those of the body's block, also as recorded in an AOT image: never those of the Program, which each parse can
-        change after the code was parsed.  They are not known for a body without a block, and for one whose options
+        change after the code was parsed.  They are not known for a body without a block, except a closure from an AOT
+        image, which has them from its record (UserClosureVariant::setAOTParseOptions()), and for one whose options
         change inside (StatementBlock::parse_options_vary).
 
         A direct native call does not set the options of the called code: it can be made only if this gives the
