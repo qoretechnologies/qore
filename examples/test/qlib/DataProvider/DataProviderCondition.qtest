@@ -1024,6 +1024,27 @@ public class DataProviderConditionTest inherits QUnit::Test {
         assertThrows("DELETE-RECORDS-ERROR", "WHERE-ERROR: field \"rate\": a decimal number and a floating-point "
             "number that are equal only by rounding", \near_provider.deleteRecords(), {"rate": dp_op_gt(0.3n)});
         assertEq(0, near_provider.changes);
+        # both rules together: a record without a value is spared and not compared, also beside a near number
+        foreach auto val in ((NOTHING, NULL)) {
+            list<hash<auto>> some = map Row + {"rate": $1}, (0.5, val, 0.3);
+            foreach hash<auto> i in ((
+                {"op": "==", "n": 1}, {"op": "!=", "n": 1}, {"op": "<", "n": 0}, {"op": "<=", "n": 1},
+                {"op": ">", "n": 1}, {"op": ">=", "n": 2}, {"op": "in", "n": 1}, {"op": "not ==", "n": 1},
+                {"op": "not in", "n": 1},
+            )) {
+                hash<auto> cond = {"rate": ops{i.op}(0.3n)};
+                string label = sprintf("%y beside a missing value: %s", val, i.op);
+                assertEq(i.n, (map $1, some, AbstractDataProviderRecordIterator::matchGeneric($1, cond)).lsize(),
+                    "search " + label);
+                MemoryProvider p(some);
+                assertEq(i.n, p.updateRecords({"name": "x"}, cond), "update " + label);
+                assertEq(i.n, p.deleteRecords(cond), "delete " + label);
+            }
+            MemoryProvider near_missing(some + (Row + {"rate": 0.1 + 0.2}));
+            assertThrows("DELETE-RECORDS-ERROR", "equal only by rounding", \near_missing.deleteRecords(),
+                {"rate": dp_op_ne(0.3n)});
+            assertEq(0, near_missing.changes);
+        }
         # an integer and a float have exact values
         assertFalse(fits({"f": dp_op_eq(3)}, 3.0000000000000004));
         assertTrue(fits({"f": dp_op_ne(3)}, 3.0000000000000004));
