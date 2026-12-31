@@ -8794,8 +8794,9 @@ public:
                 }
                 continue;
             }
-            const QoreWildcardTypeInfo* wti = QoreTypeInfo::getWildcardType(t);
-            assert(wti);
+            // is_open() was true, so a type that is not a union is a wildcard type itself
+            assert(QoreTypeInfo::getWildcardType(t) == t);
+            const QoreWildcardTypeInfo* wti = static_cast<const QoreWildcardTypeInfo*>(t);
             const QoreTypeInfo* bound = wti->getBound();
             if (wti->getKind() != QoreWildcardKind::Super) {
                 part(bound, d + 1);
