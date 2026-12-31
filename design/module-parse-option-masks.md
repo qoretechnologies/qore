@@ -6,9 +6,9 @@ Copyright (C) 2026 Qore Technologies, s.r.o.
 
 - A **library module** (a user module whose file is in a directory of the process-wide module path,
   `QoreModuleManager::isTrustedModulePath()`, not loaded into a container of code that is not trusted, and either
-  found by the module search there or given by a path by code that is not restricted:
-  `qore_module_load_has_own_options()`, decided before the module initialization barrier hides the loader; a file in
-  such a directory that restricted code names by its path keeps the rule below, as it can be any file there) is
+  found by the module search there, given by a path that leads to the file that the search loads for the name, or
+  given by any path there by code that is not restricted: `qore_module_load_has_own_options()`, decided before the
+  module initialization barrier hides the loader; see "A module given by its path") is
   parsed and initialized with its **own**
   options: it inherits nothing from the Program that loads it except `PO_ENABLE_DEBUG` (from a loader that may
   control the process), neither the loader's restrictions nor its explicitly-allowed options, nor the restrictions
@@ -45,6 +45,46 @@ Copyright (C) 2026 Qore Technologies, s.r.o.
   `SandboxManager` (which makes its restrictions apply to module code as well) or `PO_NO_MODULES`.
 - A `thread_local` declaration in a user module (`PO_IN_MODULE`) is not refused by `PO_NO_THREAD_CONTROL`
   (`qore_ns_private::checkGlobalVarDecl()`): thread-local storage is not thread control. In user code it still is.
+
+## A module given by its path
+
+`QoreModuleManager::isLibraryModuleLoad()` decides whether a file in a directory of the process-wide module path that
+code names by its path is library code:
+
+| File | Sandboxed code | Other restricted or governed code | Trusted code |
+|---|---|---|---|
+| the one that the search loads for the name (`isSearchedModulePath()`) | library module, own options | library module, own options | library module, own options |
+| any other | that code's own choice | library module, the restrictions of the loader | library module, own options; the restrictions of the target if it loads the file into a Program that a sandbox governs |
+
+- The search's file is the one that `findTrustedModule()` finds as the search does.  If that is an AOT module, the
+  source in the same directory of the module path, which the search loads when the AOT module cannot be used, is the
+  same module; a source in another directory is another file, although the search can fall back to it by the module's
+  name.  The AOT module's optional-module variant is the same module when the loader loads it in place of it.  Links
+  and `..` are resolved on both sides, and the resolved path is the one that is loaded.
+- Sandboxed code is code that `qore_caller_is_restricted()` reports; a state that cannot be told counts as sandboxed.
+  Code that a sandbox that trusts it governs, and code that only parse options restrict, are not sandboxed.
+- The code that gives the path is asked (`qore_module_path_chooser_is_restricted()`): trusted code that loads a module
+  into a sandboxed Program chose the path itself, while a path in a parse directive is given by the Program that the
+  directive is in.  In a directive of a Program with functional-domain restrictions that other code parses, any other
+  file is that Program's choice too (qore#7908).
+  Trusted code that sandboxed code called counts as sandboxed here, as elsewhere: a file that it names by a path in
+  such a call is the sandboxed code's choice.
+- A file that is a code's own choice has the restrictions of that code, is refused the name of a library module (the
+  error of a call says to load the module by its name or to give the file another name; that of a parse directive names
+  the module that has the name), and with a name of its own only that
+  code can use it.  When sandboxed code loads it with a call, it is still read as a file of the module path: its source
+  and its resources are read as those of a library module are, without the file-system policy of the code.  A file that
+  a directive of a restricted Program names is read with that policy.
+
+The initialization of a library module can still depend on who loads it first:
+
+- a mask, and a container or a restricted Program that the host itself chose for a module that is not library code, add
+  their restrictions;
+- a module that sandboxed code chose under a name that the host has only in a directory of its own Program is refused to
+  the host, as module names are process-wide;
+- the few functions that look at the loader while a library module is initialized refuse it for restricted loaders:
+  the re-export of a class or a hashdecl, an unknown character encoding, and the load of a module that is not library
+  code (`qore_caller_is_restricted_or_untrusted()`).
 
 ## First load: source and AOT
 

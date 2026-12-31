@@ -25,6 +25,7 @@ entry data-only lib/ModuleManager.cpp QoreModuleManager::mayChangeModulePath
 gate - lib/ModuleManager.cpp inherit_module_sandbox_manager
 gate - lib/ModuleManager.cpp module_msg_hides_other_loads  # decides only which text the messages of a module load have (qore#9004)
 gate - lib/ModuleManager.cpp qore_command_issuer_is_sandboxed
+gate - lib/ModuleManager.cpp qore_load_has_restrictions  # decides only whether a failed initialization can lead to the variant of a module
 gate - lib/ModuleManager.cpp qore_module_load_gets_own_options
 getter frozen-on-publish+code lib/QC_AsyncIoController.qpp AsyncIoController::getLogger async-io-controller-logger
 entry data-only lib/QC_AsyncIoController.qpp AsyncIoController::setAutostop async-io-controller-settings
@@ -144,6 +145,7 @@ gate - lib/thread.cpp qore_granted_caller_is_sandboxed
 gate - lib/thread.cpp qore_host_registry_refused  # a call that a Program lends for a sandboxed caller answers as that caller
 gate - lib/thread.cpp qore_lent_new_record_sandboxed
 gate - lib/thread.cpp qore_module_load_requester_id  # names the Program that requested a module load, for the text that a waiting thread gets (qore#9004)
+gate - lib/thread.cpp qore_module_path_chooser_is_restricted  # decides whether a file named by its path is library code for the code that names it
 gate - lib/thread.cpp qore_receiver_caller_is_restricted
 gate - lib/thread.cpp qore_receiver_caller_is_sandboxed
 gate - lib/thread.cpp qore_sandbox_call_governed_intern

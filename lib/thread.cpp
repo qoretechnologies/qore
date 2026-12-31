@@ -16536,6 +16536,21 @@ bool qore_caller_is_restricted(qore_program_id_t* pgm_id) {
     return qore_caller_sandbox_state_intern(pgm_id, true) != 0;
 }
 
+bool qore_module_path_chooser_is_restricted(const QoreProgram* directive_pgm) {
+    ThreadData* td = thread_data.get();
+    // before the library is initialized, only the embedding application runs
+    if (!td) {
+        return false;
+    }
+    if (!td->switch_helper || !td->switch_helper->isSwitchTarget(td->current_pgm, td->current_pgm_ctx)) {
+        return qore_caller_is_restricted();
+    }
+    // a parse or module load in another Program, which is current now: the path is that of its own directive, or that
+    // of the code that switched to it
+    return (directive_pgm == td->current_pgm && qore_program_is_restricted(directive_pgm))
+        || td->switch_helper->isRestricted();
+}
+
 bool qore_calling_code_is_restricted() {
     ThreadData* td = thread_data.get();
     if (!td) {

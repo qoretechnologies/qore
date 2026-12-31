@@ -304,6 +304,19 @@ public:
     }
 
     DLLLOCAL void setInitFailed(ExceptionSink& xsink);
+
+    //! returns true if restrictions can be the reason for the module's failed initialization
+    /** Such a failure says nothing about the module as other code would get it: no variant of another module is loaded
+        because of it.  True if the initialization ran with restrictions, or if code that is not trusted chose the
+        module (see isTenantChosen()): the initialization then ran in the sandbox of that code, if any, whose limits
+        can have ended it, also if the sandbox does not restrict the code otherwise
+
+        Only to be called when isInitFailed() returned true, for a registered module
+    */
+    DLLLOCAL bool isInitFailureRestricted() const {
+        return init_failure_restricted || tenant_chosen;
+    }
+
     DLLLOCAL void reportInitFailure(ExceptionSink& xsink, const char* name) const;
 
     //! returns true if the module is library code: it was loaded from a directory of library code
@@ -527,6 +540,8 @@ protected:
     // Published with init_failed and immutable thereafter. Never retain the exception or its Program.
     std::string init_failure_detail;
     bool init_failure_host_origin = false;
+    // published with init_failed: the initialization ran with restrictions; see isInitFailureRestricted()
+    bool init_failure_restricted = false;
 
     // guards po_mask, which a privileged Program can change while other threads import the module
     mutable std::mutex po_mask_lock;
@@ -930,6 +945,13 @@ public:
         return mi && mi->isTenantChosen();
     }
 
+    //! Returns true if a load for \a pgm is refused a registered module, as code that is not trusted chose it
+    /** \a pgm is the target of the load, if any; see mayUseTenantModule()
+    */
+    DLLLOCAL static bool isModuleRefused(const QoreAbstractModule& mi, const QoreProgram* pgm) {
+        return mi.isTenantChosen() && !mayUseTenantModule(mi, pgm);
+    }
+
     //! Marks a registered module whose initialization failed (an AOT module, registered before it is initialized)
     /** The module stays registered, but a later load reports the failure, and code that requires it fails
         (qore#6217)
@@ -1136,6 +1158,39 @@ public:
     DLLLOCAL bool isTrustedModulePath(const char* path, std::string* load_path = nullptr,
             const QoreModuleFoundIn* found_in = nullptr) const;
 
+    //! Decides whether the module that a load starts for \a feature from \a path is library code for the loading code
+    /** A module that the module search found is judged by isTrustedModulePath().  A path that code gives leads to
+        library code
+        - for all code, if it leads to the module that the search for the name loads (isSearchedModulePath()): the
+          module is the same as when it is named;
+        - otherwise, if it is in a directory of library code and the code that gives it is not sandboxed.  For
+          sandboxed code (qore_caller_is_restricted(), where a state that cannot be told counts as sandboxed), and for
+          a parse directive of a restricted target Program, any other file there is that code's own choice, as a file
+          elsewhere is
+
+        @param path the module's file or directory
+        @param feature the module's feature name
+        @param load_path set to the path to load a library file from (see isTrustedModulePath())
+        @param found_in where the module search found the module, if it searched for it by its name
+        @param library_file set to true if the file is in a directory of library code, whoever loads it, except for a
+        file that such a parse directive chose
+        @param searched set to true if a path that code gave leads to the module that the search loads
+        @param variant_missing for an optional-module variant, the modules that it was compiled without
+
+        @return true if the module is library code
+    */
+    DLLLOCAL bool isLibraryModuleLoad(const char* path, const char* feature, std::string& load_path,
+            const QoreModuleFoundIn* found_in, bool& library_file, bool& searched,
+            const std::set<std::string>* variant_missing = nullptr) const;
+
+    //! Returns true if \a path leads to the module that the module search loads for \a feature from library code
+    /** The module that findTrustedModule() finds as the search does, or, if that is an AOT module, the source in the
+        same directory of library code, which the search loads when the AOT module cannot be used; with
+        \a variant_missing, the variant of that AOT module.  Links and \c ".." are resolved on both sides
+    */
+    DLLLOCAL bool isSearchedModulePath(const char* path, const char* feature,
+            const std::set<std::string>* variant_missing = nullptr) const;
+
     //! Returns true if a directory of the module search is a directory of library code itself, in any spelling
     /** By its canonical path, as isTrustedModulePath() judges it: a directory with a \c ".." in its path or one that
         is reached through a link is the same directory (qore#10198); false for a directory below one of library code
@@ -1199,12 +1254,16 @@ public:
         @param kind the kind of load: a load into a Program container of that code that is not private cannot have
         the name of a library module either; a private one has a name of its own
         @param found_in where the module search found the module, if it searched for it by its name
+        @param library_file true if the module's file is in a directory of library code (see isLibraryModuleLoad()): if
+        the module is not library code (\a trusted is false), a load that is not into a container is that of a file that
+        sandboxed code chose there
 
         @return 0 if the load is allowed, -1 if \c LOAD-MODULE-ERROR was raised
     */
     DLLLOCAL int checkShadowingLoad(ExceptionSink& xsink, const char* path, const char* feature, bool trusted,
             bool& tenant_chosen, QoreSandboxManager*& owner, qore_program_id_t& owner_pgm_id,
-            qore_shadow_load_e kind = QSL_LOAD, const QoreModuleFoundIn* found_in = nullptr) const;
+            qore_shadow_load_e kind = QSL_LOAD, const QoreModuleFoundIn* found_in = nullptr,
+            bool library_file = false) const;
 
     //! Returns true if the code running on the current thread may use a module that code that is not trusted chose
     /** Only code that is not trusted, with the same sandbox as the code that loaded the module, or, if that code has
@@ -1783,6 +1842,12 @@ protected:
     // list of module directories
     UniqueDirectoryList moduleDirList;
 
+    //! Returns true if the module at \a path is in a directory of library code, whoever gives the path
+    /** see isTrustedModulePath(), which also looks at the code that gives the path
+    */
+    DLLLOCAL bool isTrustedModuleLocation(const char* path, std::string* load_path,
+            const QoreModuleFoundIn* found_in) const;
+
     //! a directory of library code; see isTrustedModulePath()
     struct TrustedModuleDir {
         //! the directory as configured, if it is an absolute path with no "." or ".." component; otherwise empty
@@ -1840,6 +1905,10 @@ protected:
     /** For a load that found the module neither registered nor in progress, and that has released the mutex since,
         before it reserves the name; the mutex must be held and must stay held until the name is reserved.  The load
         starts again then.  A module that this thread registered in between (a circular request) does not count.
+
+        Never called for a load that replaces a registered module (QMLO_REINJECT), which would find the name taken by
+        that module each time and start again for ever: such a load brings its Program, and compiled modules, whose
+        optional modules are looked for, are refused for it before
     */
     DLLLOCAL bool isNameTaken(const char* name);
 
@@ -1975,8 +2044,35 @@ protected:
             QoreUserModuleDefContextHelper& qmd, unsigned load_opt = QMLO_NONE, int warning_mask = QP_WARN_MODULES);
 
     DLLLOCAL void reinjectModule(QoreAbstractModule* mi);
+
+    //! Registers a new version of a module whose load failed after its initialization had started
+    /** The version can also be a good one: a limit of the caller that is raised after the registration fails the load of
+        an initialized module (qore#10144).
+
+        Other modules can refer to declarations of the new version, so it is not deleted: it is registered as a private
+        module under a unique name and linked to the version that stays in use, which deletes it (see delOrig()); the
+        \c del closure of each version runs once at the end of the process.  The mutex must be held.
+
+        @param failed the new version; it must not be registered
+        @param mi the version that stays in use, registered under the module's name
+    */
+    DLLLOCAL void addFailedReplacement(QoreAbstractModule* failed, QoreAbstractModule* mi);
+
+    //! Returns true for the unique name of a private module or of a version of a module that is not in use
+    /** see getUniqueName(); such a name cannot be used to load the module
+    */
+    DLLLOCAL static bool isUniqueName(const char* name) {
+        return name[0] == '!' && name[1] == '!';
+    }
+
     DLLLOCAL void delOrig(QoreAbstractModule* mi);
     DLLLOCAL void getUniqueName(QoreString& nname, const char* name, const char* prefix);
+
+    //! Gives a private module that is not registered yet the unique name that it is registered under
+    /** Every private module is renamed before it is registered, also one whose initialization failed, so that it does
+        not take the name of the module, which other code can load; the original name is kept (getOrigName())
+    */
+    DLLLOCAL void renamePrivateModule(QoreAbstractModule& mi);
 
     DLLLOCAL int checkBlacklist(ExceptionSink& xsink, const char* name);
 

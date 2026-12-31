@@ -1064,6 +1064,11 @@
     module name a second time with \c LOAD-MODULE-ERROR (see @ref module_teardown_loading;
     <a href="https://github.com/qoretechnologies/qore/issues/5578">issue 5578</a>).
 
+    @par Private and Replaced Modules Cannot Be Loaded by Their Unique Names
+    Loading a private module, or a version of a module that reload_module() or a reinjection replaced, by the unique
+    name under which it is kept (such as \c "!!private-MyModule-1") raises \c LOAD-MODULE-ERROR; load the module by its
+    own name (see @ref user_module_declarations "the initialization of modules").
+
     @par Closures Run in the Program That Compiled Them
     A closure created in a method of a class imported from another @ref Qore::Program "Program" runs in the %Program
     that compiled it, as the method does, so the names that its code looks up at run time resolve there (see

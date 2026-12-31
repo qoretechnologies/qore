@@ -6602,6 +6602,16 @@ DLLLOCAL bool qore_runtime_in_library_trusted_build();
 */
 DLLLOCAL bool qore_caller_is_restricted(qore_program_id_t* pgm_id = nullptr);
 
+//! Returns true if the code that gives the path of the module being loaded is sandboxed (qore_caller_is_restricted())
+/** For a parse or module load in another Program, the target is the current Program, but the code that made the call
+    gives the path: trusted code that loads a module by its path into a sandboxed Program chose the path itself.  A path
+    in a parse directive is given by the Program that the directive is in, whatever code parses it.  Fails closed: a
+    state that cannot be told counts as sandboxed.
+
+    @param directive_pgm the Program whose parse directive the load is for, or nullptr for another load
+*/
+DLLLOCAL bool qore_module_path_chooser_is_restricted(const QoreProgram* directive_pgm);
+
 //! Returns true if the code that calls an external-process or process-control builtin is restricted (qore#7871)
 /** True if a governing sandbox that refuses uncontrolled APIs governs the code, resolved as for a filesystem or
     network policy check (a policy barrier, a system-policy capability or a capability frame of trusted code is
