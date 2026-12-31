@@ -1,0 +1,336 @@
+#!/usr/bin/env qore
+# -*- mode: qore; indent-tabs-mode: nil -*-
+
+/*  Copyright 2026 Qore Technologies, s.r.o.
+
+    Permission is hereby granted, free of charge, to any person obtaining a
+    copy of this software and associated documentation files (the "Software"),
+    to deal in the Software without restriction, including without limitation
+    the rights to use, copy, modify, merge, publish, distribute, sublicense,
+    and/or sell copies of the Software, and to permit persons to whom the
+    Software is furnished to do so, subject to the following conditions:
+
+    The above copyright notice and this permission notice shall be included in
+    all copies or substantial portions of the Software.
+
+    THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR
+    IMPLIED, INCLUDING BUT NOT LIMITED TO THE WARRANTIES OF MERCHANTABILITY,
+    FITNESS FOR A PARTICULAR PURPOSE AND NONINFRINGEMENT. IN NO EVENT SHALL THE
+    AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER
+    LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING
+    FROM, OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER
+    DEALINGS IN THE SOFTWARE.
+
+    The trailer fields whose value is a URI (AbstractStreamRequest::UriHeaders) are filtered as the header fields are,
+    in the request context of a handler and in the trailers of a stream request, over HTTP/1.1, HTTP/2 and HTTP/3:
+    without the user information, and without the query parameters that a trusted authenticator declares
+*/
+
+%modern
+
+%prepend-module-path "${SCRIPT_DIR}/../../../../qlib"
+%requires QUnit
+%requires Mime
+%requires Logger
+%requires HttpServerUtil
+%requires HttpServer
+%requires HttpClientIo
+%requires ../../TestCertificates.qm
+%requires json
+
+%exec-class HttpServerTrailerFieldsTest
+
+#! the code of the tenant: a restricted Program
+const Tenant = "%requires HttpServerUtil
+%requires json
+
+# returns what the code gets
+hash<auto> sub response(*hash<auto> trailers, hash<auto> hdr) {
+    return {
+        'code': 200,
+        'hdr': {'Content-Type': 'application/json'},
+        'body': make_json({
+            'trailers': trailers,
+            'hdr': hdr{'referer', 'destination', 'content-location'},
+        }),
+    };
+}
+
+# a handler: the trailer fields are in the request context
+class TenantHandler inherits AbstractHttpRequestHandler {
+    constructor(*AbstractAuthenticator auth) : AbstractHttpRequestHandler(auth) {
+    }
+
+    hash<HttpResponseInfo> handleRequest(hash<auto> cx, hash<auto> hdr, *data body) {
+        return cast<hash<HttpResponseInfo>>(response(cx.trailers, hdr));
+    }
+}
+
+# a stream request: the trailer fields are received after the body
+class TenantRequest inherits AbstractStreamRequest {
+    private:internal {
+        *hash<auto> trailers;
+        hash<auto> given;
+    }
+
+    constructor(HttpListenerInterface listener, AbstractHttpRequestHandler handler, Socket s, hash<auto> cx,
+            hash<auto> hdr, auto body) : AbstractStreamRequest(listener, handler, s, cx, hdr, body) {
+        given = hdr;
+    }
+
+    private nothing recvImpl(hash<auto> v) {
+        if (v.hdr) {
+            trailers = v.hdr;
+        }
+    }
+
+    private hash<HttpResponseInfo> getResponseHeaderMessageImpl() {
+        return cast<hash<HttpResponseInfo>>(response(trailers, given));
+    }
+}
+
+class TenantStreamHandler inherits AbstractHttpRequestHandler {
+    constructor(*AbstractAuthenticator auth) : AbstractHttpRequestHandler(auth, True) {
+    }
+
+    private AbstractStreamRequest getStreamRequestImpl(HttpListenerInterface listener, Socket s, hash<auto> cx,
+            hash<auto> hdr, *data body) {
+        return new TenantRequest(listener, self, s, cx, hdr, body);
+    }
+}
+
+AbstractHttpRequestHandler sub handler(*AbstractAuthenticator auth) {
+    return new TenantHandler(auth);
+}
+
+AbstractHttpRequestHandler sub stream_handler(*AbstractAuthenticator auth) {
+    return new TenantStreamHandler(auth);
+}
+";
+
+#! a trusted authenticator that declares the query parameter of the platform's credential and accepts every request
+class DeclaringAuthenticator inherits AbstractAuthenticator {
+    *list<string> getPlatformCredentialQueryParams() {
+        return ("Token",);
+    }
+
+    bool requiresAuthentication() {
+        return False;
+    }
+}
+
+#! a handler of trusted code, which gets the request as the server made it
+class TrustedHandler inherits AbstractHttpRequestHandler {
+    constructor(*AbstractAuthenticator auth) : AbstractHttpRequestHandler(auth) {
+    }
+
+    hash<HttpResponseInfo> handleRequest(hash<auto> cx, hash<auto> hdr, *data body) {
+        return <HttpResponseInfo>{
+            "code": 200,
+            "hdr": {"Content-Type": MimeTypeJson},
+            "body": make_json({"trailers": cx.trailers}),
+        };
+    }
+}
+
+class HttpServerTrailerFieldsTest inherits QUnit::Test {
+    private {
+        #! the bound of each blocking step of the test, which only a hang reaches
+        const HangGuard = 120s;
+
+        const Protocols = ("h1", "h2", "h3");
+
+        #! the kinds of handlers of the tenant
+        const Kinds = ("handler", "stream_handler");
+
+        #! the fields that the requests of the test have; all values are invented
+        const Fields = {
+            "Referer": "https://user:SECRETU@host/page?token=SECRETQ&keep=1",
+            "Destination": "//user:SECRETU@host/y?%74oken=SECRETQ;keep=2",
+            # a query that cannot be decoded
+            "Content-Location": "https://host/p?x=%ff&token=SECRETQ",
+            # not a field whose value is a URI
+            "X-Other": "https://user:kept@host/?token=kept",
+        };
+
+        #! without the user information and the declared query parameter
+        const Filtered = {
+            "referer": "https://host/page?keep=1",
+            "destination": "//host/y?keep=2",
+            "content-location": "https://host/p",
+            "x-other": "https://user:kept@host/?token=kept",
+        };
+
+        #! without the user information only
+        const NoUserInfo = {
+            "referer": "https://host/page?token=SECRETQ&keep=1",
+            "destination": "//host/y?%74oken=SECRETQ;keep=2",
+            "content-location": "https://host/p?x=%ff&token=SECRETQ",
+            "x-other": "https://user:kept@host/?token=kept",
+        };
+    }
+
+    constructor() : Test("HttpServerTrailerFieldsTest", "1.0") {
+        addTestCase("a declared query parameter", \declaredTest());
+        addTestCase("no declaration: the user information", \userInfoTest());
+        addTestCase("a field received more than once", \repeatedTest());
+        addTestCase("no trailer fields", \noTrailersTest());
+        addTestCase("a trusted handler gets the trailer fields as received", \trustedTest());
+        addTestCase("filterRequest() and filterTrailers()", \filterTest());
+        set_return_value(main());
+    }
+
+    #! returns the tenant's Program: restricted by a sandbox that does not trust its code
+    static Program tenantProgram() {
+        Program p(PO_NEW_STYLE | PO_STRICT_ARGS | PO_REQUIRE_TYPES);
+        p.setSandboxManager(new SandboxManager());
+        p.parse(Tenant, "tenant");
+        return p;
+    }
+
+    #! sends a POST request with a chunked or a multiplexed body and trailer fields; returns the parsed response
+    private hash<auto> call(AbstractHttpRequestHandler h, string proto, *hash<string, string> trailers,
+            *hash<string, string> headers) {
+        HttpServer server(<HttpServerOptionInfo>{"logger": new Logger("server", LoggerLevel::getLevelError())});
+        on_exit server.stop();
+        server.setHandler("probe", "^probe", NOTHING, h);
+        hash<HttpListenerOptionInfo> opts = <HttpListenerOptionInfo>{
+            "node": "127.0.0.1",
+            "service": 0,
+        };
+        if (proto != "h1") {
+            opts.cert = new SSLCertificate(TestCertificates::CertPem);
+            opts.key = new SSLPrivateKey(TestCertificates::KeyPem);
+        }
+        if (proto == "h2") {
+            opts.enable_h3 = False;
+        }
+        int port = (proto == "h3" ? server.addQuicListener(opts) : server.addListener(opts)).port;
+        server.waitForAsyncIo();
+        HttpClientConnectionManager mgr(<HttpClientConnectionManagerOptions>{
+            "ssl_verify_mode": SSL_VERIFY_NONE,
+            "protocol": proto,
+            "accept_encoding": "",
+        });
+        on_exit mgr.closeAll();
+        HttpClientStreamHandle sh = mgr.acquireStream(sprintf("%s://127.0.0.1:%d", proto == "h1" ? "http" : "https",
+            port));
+        sh.startStreaming("POST", "/probe", {"Content-Type": MimeTypeText} + headers, True);
+        if (trailers) {
+            sh.setTrailers(trailers);
+        }
+        sh.sendData("part1-", False);
+        sh.sendData("part2", True);
+        string body = "";
+        int deadline = clock_get_monotonic_us() + get_duration_microseconds(HangGuard);
+        while (True) {
+            if (clock_get_monotonic_us() > deadline) {
+                throw "TEST-TIMEOUT", proto + ": no response";
+            }
+            auto chunk = sh.readData(5s);
+            if (chunk.typeCode() == NT_HASH) {
+                if (chunk.error) {
+                    throw "TEST-STREAM-ERROR", sprintf("%s: %y", proto, chunk);
+                }
+                if (chunk.end_stream) {
+                    break;
+                }
+            } else if (exists chunk) {
+                body += chunk.typeCode() == NT_BINARY ? chunk.toString() : chunk;
+            }
+        }
+        assertEq(200, sh.getResponse().status_code, proto + ": " + body);
+        return parse_json(body);
+    }
+
+    #! the trailer fields have the same values as the header fields that the code gets
+    private checkFields(hash<auto> expected, hash<auto> rv, string label) {
+        assertEq(expected, rv.trailers, label + ": trailer fields");
+        assertEq(expected - "x-other", rv.hdr, label + ": header fields");
+    }
+
+    declaredTest() {
+        Program t = tenantProgram();
+        foreach string kind in (Kinds) {
+            foreach string proto in (Protocols) {
+                AbstractHttpRequestHandler h = t.callFunction(kind, new DeclaringAuthenticator());
+                checkFields(Filtered, call(h, proto, Fields, Fields), kind + " " + proto);
+            }
+        }
+    }
+
+    userInfoTest() {
+        Program t = tenantProgram();
+        # with no declaration, only the user information is removed
+        foreach string kind in (Kinds) {
+            foreach string proto in (Protocols) {
+                checkFields(NoUserInfo, call(t.callFunction(kind), proto, Fields, Fields), kind + " " + proto);
+            }
+        }
+    }
+
+    repeatedTest() {
+        Program t = tenantProgram();
+        # the names differ in case: the server gets the same field twice
+        hash<string, string> twice = {
+            "Referer": Fields.Referer,
+            "REFERER": "/x?keep=3&TOKEN=SECRETQ",
+        };
+        foreach string kind in (Kinds) {
+            foreach string proto in (Protocols) {
+                AbstractHttpRequestHandler h = t.callFunction(kind, new DeclaringAuthenticator());
+                hash<auto> rv = call(h, proto, twice);
+                assertEq({"referer": (Filtered.referer, "/x?keep=3")}, rv.trailers, kind + " " + proto);
+            }
+        }
+    }
+
+    noTrailersTest() {
+        Program t = tenantProgram();
+        foreach string kind in (Kinds) {
+            foreach string proto in (Protocols) {
+                AbstractHttpRequestHandler h = t.callFunction(kind, new DeclaringAuthenticator());
+                assertNothing(call(h, proto).trailers, kind + " " + proto);
+            }
+        }
+    }
+
+    trustedTest() {
+        foreach string proto in (Protocols) {
+            hash<auto> rv = call(new TrustedHandler(new DeclaringAuthenticator()), proto, Fields);
+            assertEq((map {$1.key.lwr(): $1.value}, Fields.pairIterator()), rv.trailers, proto);
+        }
+    }
+
+    filterTest() {
+        hash<auto> fields = map {$1.key.lwr(): $1.value}, Fields.pairIterator();
+        # the names of the parameters are compared without regard to case, and one name can be given without a list
+        assertEq(Filtered, AbstractStreamRequest::filterTrailers(fields, ("TOKEN",)));
+        assertEq(Filtered, AbstractStreamRequest::filterTrailers(fields, "token"));
+        assertEq(NoUserInfo, AbstractStreamRequest::filterTrailers(fields));
+        assertEq(NoUserInfo, AbstractStreamRequest::filterTrailers(fields, ()));
+        assertNothing(AbstractStreamRequest::filterTrailers(NOTHING, "token"));
+        # a list of values, and values that are not strings
+        assertEq({"REFERER": ("https://host/", "/p?keep=1", 1), "destination": 2},
+            AbstractStreamRequest::filterTrailers({
+                "REFERER": ("https://user@host/?token=SECRETQ", "/p?token=SECRETQ&keep=1", 1),
+                "destination": 2,
+            }, "token"));
+        # the user information ends at the last "@" of the authority; an "@" of the path or the query is data
+        assertEq({"referer": ("https://host/", "https://host/a@b?c=d@e", "/a@b", "//host", "https:/a@b", "")},
+            AbstractStreamRequest::filterTrailers({
+                "referer": ("https://user:p@SECRETU@host/", "https://host/a@b?c=d@e", "/a@b", "//a@b@host", "https:/a@b",
+                    ""),
+            }));
+
+        # the same in the request filter: what was withheld is named
+        hash<HttpFilteredRequestInfo> f = AbstractStreamRequest::filterRequest({"trailers": fields}, {},
+            <HttpRequestFilterOptions>{"platform_query_params": ("token",)});
+        assertEq(Filtered, f.cx.trailers);
+        assertEq(("query", "query:token", "url-userinfo"), sort(f.withheld));
+        f = AbstractStreamRequest::filterRequest({"trailers": fields}, fields);
+        assertEq(NoUserInfo, f.cx.trailers);
+        assertEq(NoUserInfo, f.hdr);
+        assertEq(("url-userinfo",), f.withheld);
+    }
+}
