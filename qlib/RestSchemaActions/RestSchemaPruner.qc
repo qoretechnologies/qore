@@ -351,10 +351,12 @@ public class RestSchemaPruner {
 
         @return the referenced node, or @ref nothing if the pointer does not resolve
 
-        @note the pointer's escape sequences are decoded: \c "~1" is a literal \c "/" in a member
-        name and \c "~0" a literal \c "~", so a component named \c "a/b" is addressed as
-        \c "#/components/schemas/a~1b".  Decoding \c "~1" before \c "~0" would turn \c "~01" into
-        \c "/" instead of \c "~1"
+        @throw INVALID-REFERENCE a percent-encoded name is not valid text
+
+        @note the names are decoded as the schema modules do it, with
+        @ref RestSchemaValidator::AbstractRestSchemaValidator::decodeReferenceToken()
+        "AbstractRestSchemaValidator::decodeReferenceToken()": a component named \c "a/b" is addressed as
+        \c "#/components/schemas/a~1b", and one named \c "a b" as \c "#/components/schemas/a%20b"
     */
     static auto resolveRef(hash<auto> root, string ref) {
         if (!ref.equalPartial("#/")) {
@@ -366,9 +368,7 @@ public class RestSchemaPruner {
         # pointer then fails to resolve.  A trailing empty token is a member literally named "",
         # which is a legal JSON pointer, so it is kept
         foreach string raw in (split("/", ref.substr(2), False, True)) {
-            string token = raw;
-            token =~ s/~1/\//g;
-            token =~ s/~0/~/g;
+            string token = AbstractRestSchemaValidator::decodeReferenceToken(raw);
             if (node.typeCode() == NT_HASH) {
                 if (!node.hasKey(token)) {
                     return;
@@ -396,22 +396,19 @@ public class RestSchemaPruner {
         @param wanted the reachable reference set
 
         @return the reachable members, in the container's own order
+
+        @throw INVALID-REFERENCE a percent-encoded name in a reference is not valid text
     */
     static hash<auto> keepReachable(auto members, string prefix, hash<string, bool> wanted) {
         if (members.typeCode() != NT_HASH) {
             return {};
         }
-        hash<auto> rv = {};
-        foreach string name in (keys members) {
-            # the member name is escaped the same way a pointer to it would be
-            string escaped = name;
-            escaped =~ s/~/~0/g;
-            escaped =~ s/\//~1/g;
-            if (wanted{prefix + escaped}) {
-                rv{name} = members{name};
-            }
-        }
-        return rv;
+        # the names are compared, as a reference can write one name in several ways ("a b", "a%20b"); one that goes on
+        # below a member does not name the member
+        int len = prefix.length();
+        hash<string, bool> names = map {AbstractRestSchemaValidator::decodeReferenceToken($1.substr(len)): True},
+            keys wanted, $1.equalPartial(prefix) && $1.find("/", len) < 0;
+        return map {$1: members{$1}}, keys members, names{$1};
     }
 }
 }

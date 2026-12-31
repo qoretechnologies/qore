@@ -124,6 +124,16 @@ class TestExternalNames inherits OpenApi3Schema {
     }
 }
 
+#! A Swagger document that shows the names of the schema objects for its external references
+class TestSwaggerNames inherits SwaggerSchema {
+    constructor(hash<auto> doc, hash<auto> opts) : SwaggerSchema("", doc, opts) {
+    }
+
+    *hash<string, string> getNames() {
+        return external_names;
+    }
+}
+
 public class ValidationCacheWritesTest inherits QUnit::Test {
     constructor() : Test("ValidationCacheWritesTest", "1.0") {
         addTestCase("schema pattern: compiled when created, copied and deserialized", \patternFillTest());
@@ -140,7 +150,7 @@ public class ValidationCacheWritesTest inherits QUnit::Test {
             "that needs it, not the build of the document", \failedMappingTest());
         addTestCase("OpenAPI 3 members of an allOf: known when the document is read; a check writes nothing",
             \allOfMemberTest());
-        addTestCase("OpenAPI 3 external references: a published document keeps nothing of a refused one",
+        addTestCase("OpenAPI 3 and Swagger external references: a published document keeps nothing of a refused one",
             \externalNameTest());
         set_return_value(main());
     }
@@ -186,11 +196,12 @@ public class ValidationCacheWritesTest inherits QUnit::Test {
             "bad.json": {"type": "object", "properties": 5},
         };
         code get = string sub (string name) { return make_json(files{name}); };
-        TestExternalNames doc({
-            "openapi": "3.0.3",
-            "info": {"title": "t", "version": "1"},
-            "paths": {},
-        }, {"try_import": get});
+        hash<auto> source = {"info": {"title": "t", "version": "1"}, "paths": {}};
+        checkExternalNames(new TestExternalNames(source + {"openapi": "3.0.3"}, {"try_import": get}));
+        checkExternalNames(new TestSwaggerNames(source + {"swagger": "2.0"}, {"try_import": get}));
+    }
+
+    private checkExternalNames(object doc) {
         # a schema that cannot be read leaves nothing
         assertThrows("INVALID-FIELD-TYPE", sub () { doc.resolveSchemaObject("bad", "bad.json", {}); });
         assertFalse(exists doc.getNames(){"bad.json"});

@@ -8628,19 +8628,23 @@ setCatalogType(AbstractRestSchemaObject so, AbstractDataProviderType t) {
         #! Returns the name of a part of a document that a reference in its fragment has at one place
         /** The fragment of a \c "$ref" is part of a URI, so its percent-encoding is decoded first (RFC 6901 section 6),
             then \c "~1" is \c "/" and at last \c "~0" is \c "~" (section 4).  A \c "%" without two hexadecimal digits
-            after it stays as it is.
+            after it stays as it is, and \c "%2F" is a \c "/" in the name: it does not separate two names.
 
             @param token the text in the reference
 
             @return the name in the document
 
-            @throw INVALID-REFERENCE the decoded bytes are not valid UTF-8 text
+            @throw INVALID-REFERENCE the decoded bytes are not valid UTF-8 text, or the text has a \c "%00"
 
             @since RestSchemaValidator 2.29
         */
         static string decodeReferenceToken(string token) {
             string rv = token;
             if (token.find("%") >= 0) {
+                if (token.find("%00") >= 0) {
+                    throw "INVALID-REFERENCE", sprintf("the text %y of a reference has a \"%%00\", which no name can "
+                        "have", token);
+                }
                 try {
                     rv = decode_url(token);
                 } catch (hash<ExceptionInfo> ex) {
