@@ -1362,9 +1362,8 @@ printf(\"job runs at the end: %y\\n\", running.get(60s));
         }, !reader_first);
         assertEq("THREAD-CANCELLED", ended, "premise: the scope ended the first wait");
         assertTrue(waits, "premise: the first of the two waits");
-        # a reader that waited for the end of its first job has another one, which finds nothing left to run
-        assertEq(reader_first ? 2 : 1, DataProviderActionCatalog::getHostThreadsStarted() - before,
-            "the host threads started");
+        # a reader that waited for the end of its first job needs no other one, as nothing is left to run
+        assertEq(1, DataProviderActionCatalog::getHostThreadsStarted() - before, "the host threads started");
         if (reader_first) {
             assertEq(("inner",), result, "the reader waited for the job");
             assertEq((), h.seen.get(LockLimit), "the job did not wait for the app");

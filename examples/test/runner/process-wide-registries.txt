@@ -508,6 +508,7 @@ entry never-handed-out+code qlib/DataProvider/DataProviderActionCatalog.qc DataP
 reader - qlib/DataProvider/DataProviderActionCatalog.qc DataProviderActionCatalog::throwOptionsFailure
 reader - qlib/DataProvider/DataProviderActionCatalog.qc DataProviderActionCatalog::throwOutputTypeFailures
 gate - qlib/DataProvider/DataProviderActionCatalog.qc DataProviderActionCatalog::unlockCatalog
+gate - qlib/DataProvider/DataProviderActionCatalog.qc DataProviderActionCatalog::waitForAppJobWait
 gate - qlib/DataProvider/DataProviderActionCatalog.qc DataProviderActionCatalog::waitForHostJobWait
 gate - qlib/DataProvider/DataProviderActionCatalog.qc DataProviderActionCatalog::waitForInitWait
 gate - qlib/DataProvider/DataProviderActionCatalog.qc DataProviderActionCatalog::waitForLazyInitsQueued

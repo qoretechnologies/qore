@@ -687,12 +687,21 @@ busy).
   - the reader waits for the worker's job (`runOnWorker()`); a reader that is loading a module cannot wait (the module
     cannot be loaded by another thread meanwhile) and is refused with `DATA-PROVIDER-LAZY-INIT-ERROR`, and the
     registration stays pending for the next reader;
+  - the registrations of an app take one worker at a time (`lazy_app_jobs`).  A reader whose app has a job already
+    waits for the end of this job (`waitForAppJob()`), and one whose app another thread initializes waits for that
+    thread (`waitForInit()`), both on its own thread.  It then looks again at what is pending, and does not get an
+    error of the job, which belongs to the job's reader.  Both waits are recorded in `init_waits`.  A reader that must
+    not wait for the job, as the job waits for the reader's thread or needs a worker that does, has a job of its own,
+    which is not recorded for the app.  A worker that takes a job for which neither its own reader nor another reader
+    of the app waits drops it, in the step in which it would claim it (`claimJob()`): the registrations stay pending.
+    Four workers run at most, so four apps whose registrations take long, or wait for a further one, delay the other
+    readers and the deliveries of catalog changes;
   - code that may not publish what it builds and that a worker's registration or callback calls is a reader as any
     other, although it is on the worker's thread (qore#8407, qore#8970).  It does not queue its job, which could wait
     for this worker: `runOnWorker()` starts a host thread for this job only (`startHostThread()`), which no sandbox governs and
     which runs it as a worker does.  The host thread's ID (`lazy_job_running`) and then the reader's wait for the job
     (`init_waits`) are recorded after the thread started and before it gets the job, so that the cycle checks
-    (`waitReaches()`, `keyJobWaitsFor()`) never see a wait for a job that no thread runs, and find the host thread by
+    (`waitReaches()`, `jobWaitsFor()`) never see a wait for a job that no thread runs, and find the host thread by
     its job also when the reader ended its wait.  If the thread cannot start, the reader gets
     `DATA-PROVIDER-LAZY-INIT-ERROR` and the registration stays pending.  The host thread is not ended with the wait
     of its reader, so a reader has at most one (`lazy_host_jobs`): it waits for the end of the earlier job first, a wait
