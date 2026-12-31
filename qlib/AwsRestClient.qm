@@ -43,7 +43,7 @@
 %requires Util >= 3.13
 
 module AwsRestClient {
-    version = "1.19";
+    version = "1.20";
     desc = "user module for calling AWS REST services";
     author = "David Nichols <david@qore.org>";
     url = "http://qore.org";
@@ -158,6 +158,9 @@ printf("%Y\n", ans.body);
     credentials' session token are never moved to another server or to plain HTTP.
 
     @section Awsrestclientrelnotes Release Notes
+
+    @subsection awsrestclientv1_20 AwsRestClient v1.20
+    - @ref AwsRestClient::AwsRestClient "AwsRestClient" refuses a URL with a user name or a password before it connects
 
     @subsection awsrestclientv1_19 AwsRestClient v1.19
     - the prepared path of an asynchronous request is signed as the path of a synchronous request
@@ -668,6 +671,33 @@ public class AwsRestClientBase {
         # collapse multiple spaces to a single space
         str =~ s/ +/ /g;
         return str;
+    }
+
+    #! Refuses a URL with a user name or a password: AWS does not support basic authentication
+    /** For the arguments of the base class constructor, which connects
+
+        @param opts the constructor options
+
+        @return the options
+
+        @throw AWSRESTCLIENT-ERROR the URL has a user name or a password
+    */
+    private static hash<auto> checkUrlLogin(hash<auto> opts) {
+        # the base class constructor raises the error for a URL that is missing or not valid
+        if (opts.url.typeCode() != NT_STRING) {
+            return opts;
+        }
+        hash<UrlInfo> url_info;
+        try {
+            url_info = parse_url(opts.url);
+        } catch (hash<ExceptionInfo> ex) {
+            return opts;
+        }
+        if (url_info{"username", "password"}) {
+            throw "AWSRESTCLIENT-ERROR", sprintf("AWS URL must not contain a username or password; URL: %y",
+                mask_diagnostic_url(opts.url));
+        }
+        return opts;
     }
 
     #! Fills in AWS credential/region keys from environment variables where unset
@@ -1464,14 +1494,9 @@ AwsRestClient rest({
         paths, so their existing behavior is unchanged.
     */
     constructor(hash<auto> opts, *softbool do_not_connect)
-            : RestClient(RestClient::rest_service_tls_options({"data": "json"} + opts
+            : RestClient(RestClient::rest_service_tls_options({"data": "json"} + AwsRestClientBase::checkUrlLogin(opts)
                 + (opts.aws_s3 ? {"pre_encoded_urls": True} : {})), do_not_connect) {
-        # AWS does not support basic authentication
         hash<UrlInfo> url_info = parse_url(opts.url);
-        if (url_info{"username", "password"}) {
-            throw "AWSRESTCLIENT-ERROR", sprintf("AWS URL must not contain a username or password; URL: %y",
-                mask_diagnostic_url(opts.url));
-        }
 
         # set the region automatically from the URL if not provided in an option
         *list<string> url_components = (url_info.host =~ x/([^\.]+)/g);
