@@ -1048,6 +1048,16 @@ private:
         inst->exception_target = getCurrentExceptionTarget();
         return inst;
     }
+    //! Emits a CheckException targeting the active handler after exit cleanup releases when a released value can hold
+    //! an object (qore#10084); emits nothing for immediate-only types or outside an exception handler
+    void emitExitReleaseCheck(bool may_hold_object, const QoreProgramLocation* loc) {
+        if (may_hold_object) {
+            if (QoreIRBasicBlock* handler = getCurrentExceptionTarget()) {
+                auto* check_inst = builder.createCheckException(loc);
+                check_inst->exception_target = handler;
+            }
+        }
+    }
     //! The constant operands of the check that createElementLimitCheck() makes for each element of a loop
     struct ElementLimitCheck {
         QoreIRValue point;

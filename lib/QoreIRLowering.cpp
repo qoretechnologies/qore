@@ -514,7 +514,8 @@ static bool qore_ir_type_holds_only_immediates(const QoreTypeInfo* ti, unsigned 
     @param operands the operands in the order of their release (the last evaluated first), with their expressions
 */
 static void qore_ir_release_operator_operand_temps(QoreIRBuilder& builder,
-        std::initializer_list<std::pair<QoreIRValue, QoreValue>> operands, const QoreProgramLocation* loc) {
+        std::initializer_list<std::pair<QoreIRValue, QoreValue>> operands, const QoreProgramLocation* loc,
+        QoreIRBasicBlock* exception_target = nullptr) {
     for (const auto& [value, operand_expr] : operands) {
         if (!value.isValid() || !qore_ir_expr_is_temporary(operand_expr)) {
             continue;
@@ -523,7 +524,10 @@ static void qore_ir_release_operator_operand_temps(QoreIRBuilder& builder,
         if (ti && QoreTypeInfo::hasType(ti) && !QoreTypeInfo::needsScan(ti)) {
             continue;
         }
-        builder.createReleaseOwnedTemp(value, loc);
+        auto* rel = builder.createReleaseOwnedTemp(value, loc);
+        if (exception_target) {
+            rel->exception_target = exception_target;
+        }
     }
 }
 
@@ -10514,13 +10518,14 @@ public:
         // releases the temporary
         try {
             if (intermediate.isValid()) {
-                lowering.builder.createReleaseOwnedTemp(intermediate, loc);
+                lowering.withExceptionTarget(lowering.builder.createReleaseOwnedTemp(intermediate, loc));
             }
             if (value.isValid()) {
                 auto* release = lowering.builder.createReleaseOwnedTemp(value, loc);
                 if (may_read_reference) {
                     release->opcode = QoreIROpcode::ReleasePlainLocalRead;
                 }
+                lowering.withExceptionTarget(release);
             }
         } catch (const std::bad_alloc&) {
         }
@@ -15868,7 +15873,7 @@ QoreIRValue QoreIRLowering::lowerSquareBracketsRange(const QoreValue& expr, std:
         result = builder.createTernaryOp(opcode, seq, start, end, op->loc)->result;
     }
     // the slice references the sequence's elements, not the sequence
-    qore_ir_release_operator_operand_temps(builder, {{seq, op->get(0)}}, op->loc);
+    qore_ir_release_operator_operand_temps(builder, {{seq, op->get(0)}}, op->loc, getCurrentExceptionTarget());
     maybeInsertNotNothingGuard(result, &expr, op->loc, nullptr);
     return result;
 }
@@ -18342,7 +18347,7 @@ QoreIRValue QoreIRLowering::lowerListAssignment(const QoreValue& expr, std::stri
     }
     if (capture) {
         // see captureLoopList()
-        builder.createReleaseOwnedTemp(elements, op->loc);
+        withExceptionTarget(builder.createReleaseOwnedTemp(elements, op->loc));
     }
     // Return RHS if return value is needed, otherwise NOTHING
     if (op->needsReturnValue()) {
@@ -19514,7 +19519,7 @@ QoreIRValue QoreIRLowering::lowerDotEval(const QoreValue& expr, std::string& err
                 result = inst->result;
             }
             if (pinned.isValid()) {
-                builder.createReleaseOwnedTemp(pinned, op->loc);
+                withExceptionTarget(builder.createReleaseOwnedTemp(pinned, op->loc));
             }
             return finish_call(result);
         }
@@ -20586,7 +20591,7 @@ QoreIRValue QoreIRLowering::lowerBuiltinTypeConversion(const QoreValue& expr, st
     if ((arg_expr.getType() == NT_VARREF || arg_expr.getType() == NT_SELF_VARREF
                 || arg_expr.getType() == NT_CLASS_VARREF || qore_ir_expr_is_temporary(arg_expr))
             && !isImmediateCleanupFreeType(getExprTypeInfo(arg_expr))) {
-        builder.createReleaseOwnedTemp(operands[0], call->loc);
+        withExceptionTarget(builder.createReleaseOwnedTemp(operands[0], call->loc));
     }
     return result;
 }
@@ -21733,7 +21738,7 @@ QoreIRValue QoreIRLowering::lowerFunctionCall(const QoreValue& expr, std::string
                     QoreValue arg_expr = qore_ir_get_call_arg(call->getParseArgs(), call->getArgs(), i);
                     if ((arg_expr.getType() == NT_VARREF || qore_ir_expr_is_temporary(arg_expr))
                             && !isImmediateCleanupFreeType(getExprTypeInfo(arg_expr))) {
-                        builder.createReleaseOwnedTemp(operands[i], call->loc);
+                        withExceptionTarget(builder.createReleaseOwnedTemp(operands[i], call->loc));
                     }
                 }
             } else {
@@ -22665,7 +22670,7 @@ QoreIRValue QoreIRLowering::ownUnwrappedOperatorValue(QoreIRValue unwrapped, Qor
         const QoreProgramLocation* loc) {
     QoreIRValue owned = builder.createRefSelf(unwrapped, loc)->result;
     builder.createReleaseOwnedTemp(unwrapped, loc);
-    builder.createReleaseOwnedTemp(list, loc);
+    withExceptionTarget(builder.createReleaseOwnedTemp(list, loc));
     return owned;
 }
 
@@ -26540,7 +26545,7 @@ QoreIRValue QoreIRLowering::lowerMapNative(const QoreMapOperatorNode* map, const
             builder.createPopImplicitLoopContext(loop_ctx, map->loc);
         }
         // see captureLoopList()
-        builder.createReleaseOwnedTemp(loop_list, map->loc);
+        withExceptionTarget(builder.createReleaseOwnedTemp(loop_list, map->loc));
         if (type_state_phi && fold_value_type) {
             withExceptionTarget(
                 builder.createListSetCommonType(result_list, type_state_phi->result, map->getMapExpType(), map->loc));
@@ -27173,7 +27178,7 @@ QoreIRValue QoreIRLowering::lowerSelectNative(const QoreSelectOperatorNode* sele
             withExceptionTarget(builder.createListSetScannedType(result_list, nullptr, loop_list, select->loc));
         }
         // see captureLoopList()
-        builder.createReleaseOwnedTemp(loop_list, select->loc);
+        withExceptionTarget(builder.createReleaseOwnedTemp(loop_list, select->loc));
         builder.createBranch(final_block, select->loc);
 
         builder.setBlock(nothing_block);
@@ -27623,7 +27628,7 @@ QoreIRValue QoreIRLowering::lowerFoldlNative(const QoreFoldlOperatorNode* foldl,
 
         auto* result_phi = builder.createPhi(result_incoming, foldl->loc);
         // see captureLoopList()
-        builder.createReleaseOwnedTemp(loop_list, foldl->loc);
+        withExceptionTarget(builder.createReleaseOwnedTemp(loop_list, foldl->loc));
 
         return result_phi->result;
     }
@@ -27973,7 +27978,7 @@ QoreIRValue QoreIRLowering::lowerFoldrNativeValue(const QoreFoldrOperatorNode* f
             {accum_val, header_block},
         }, foldr->loc);
         // see captureLoopList()
-        builder.createReleaseOwnedTemp(loop_list, foldr->loc);
+        withExceptionTarget(builder.createReleaseOwnedTemp(loop_list, foldr->loc));
         return result_phi->result;
     }
 
@@ -28538,7 +28543,7 @@ QoreIRValue QoreIRLowering::lowerMapSelectNative(const QoreMapSelectOperatorNode
             builder.createPopImplicitLoopContext(loop_ctx, ms->loc);
         }
         // see captureLoopList()
-        builder.createReleaseOwnedTemp(loop_list, ms->loc);
+        withExceptionTarget(builder.createReleaseOwnedTemp(loop_list, ms->loc));
         if (use_typed_scalar_construction) {
             builder.createListSetLength(result_list, output_index, ms->loc);
         }
@@ -29147,7 +29152,7 @@ QoreIRValue QoreIRLowering::lowerHashMapNative(const QoreHashMapOperatorNode* hm
         // Exit block: result_hash is the result (empty for size 0)
         builder.setBlock(exit_block);
         // see captureLoopList()
-        builder.createReleaseOwnedTemp(loop_list, hm->loc);
+        withExceptionTarget(builder.createReleaseOwnedTemp(loop_list, hm->loc));
         if (type_state_phi) {
             builder.createHashSetCommonType(result_hash, type_state_phi->result, hm->loc);
         }
@@ -29642,7 +29647,7 @@ QoreIRValue QoreIRLowering::lowerHashMapSelectNative(const QoreHashMapSelectOper
         // Exit block: result_hash is the result (empty for size 0)
         builder.setBlock(exit_block);
         // see captureLoopList()
-        builder.createReleaseOwnedTemp(loop_list, hms->loc);
+        withExceptionTarget(builder.createReleaseOwnedTemp(loop_list, hms->loc));
         if (type_state_phi) {
             builder.createHashSetCommonType(result_hash, type_state_phi->result, hms->loc);
         }
@@ -31877,6 +31882,20 @@ QoreIRValue QoreIRLowering::lowerLazyPipelineFused(const QoreValue& base_source,
         // replaces the previous one (the source's temporary is released again after the operator, see
         // lowerWithSourceRelease(), which finds nothing then); the element and the stage values hold the value's
         // reference until it gets its own
+        auto pipeline_may_hold_object = [&]() -> bool {
+            if (!qore_ir_type_holds_only_immediates(getExprTypeInfo(base_source))) {
+                return true;
+            }
+            for (const LazyPipelineStage& stage : stages) {
+                if (stage.primary && !qore_ir_type_holds_only_immediates(getExprTypeInfo(*stage.primary))) {
+                    return true;
+                }
+                if (stage.secondary && !qore_ir_type_holds_only_immediates(getExprTypeInfo(*stage.secondary))) {
+                    return true;
+                }
+            }
+            return false;
+        };
         if (owned_source.isValid()) {
             builder.createReleaseOwnedTemp(owned_source, loc);
         }
@@ -31885,8 +31904,23 @@ QoreIRValue QoreIRLowering::lowerLazyPipelineFused(const QoreValue& base_source,
         for (const QoreIRValue& v : stage_values) {
             builder.createReleaseOwnedTemp(v, loc);
         }
+        emitExitReleaseCheck(pipeline_may_hold_object(), loc);
         return owned;
     }
+    auto pipeline_may_hold_object = [&]() -> bool {
+        if (!qore_ir_type_holds_only_immediates(getExprTypeInfo(base_source))) {
+            return true;
+        }
+        for (const LazyPipelineStage& stage : stages) {
+            if (stage.primary && !qore_ir_type_holds_only_immediates(getExprTypeInfo(*stage.primary))) {
+                return true;
+            }
+            if (stage.secondary && !qore_ir_type_holds_only_immediates(getExprTypeInfo(*stage.secondary))) {
+                return true;
+            }
+        }
+        return false;
+    };
     builder.createReleaseOwnedTemp(iter_element, loc);
     for (const QoreIRValue& v : stage_values) {
         builder.createReleaseOwnedTemp(v, loc);
@@ -31898,6 +31932,7 @@ QoreIRValue QoreIRLowering::lowerLazyPipelineFused(const QoreValue& base_source,
         builder.createReleaseOwnedTemp(v, loc)->exception_cleanup_release = true;
     }
     builder.createIteratorRelease(iter_val, loc);
+    emitExitReleaseCheck(pipeline_may_hold_object(), loc);
     return result;
 }
 
@@ -33161,6 +33196,7 @@ QoreIRValue QoreIRLowering::lowerStreamingNative(const QoreStreamingOperatorNode
                 builder.createReleaseOwnedTemp(element_val, loc);
             }
             builder.createIteratorRelease(iter_val, loc);
+            emitExitReleaseCheck(!qore_ir_type_holds_only_immediates(getExprTypeInfo(op->getSource())), loc);
             return result_phi->result;
         }
 
@@ -33414,6 +33450,7 @@ QoreIRValue QoreIRLowering::lowerStreamingNative(const QoreStreamingOperatorNode
     // an exhausted iterator has released both already (qore#5670)
     builder.createReleaseOwnedTemp(element_val, loc);
     builder.createIteratorRelease(iter_val, loc);
+    emitExitReleaseCheck(!qore_ir_type_holds_only_immediates(getExprTypeInfo(op->getSource())), loc);
     return result_phi->result;
 }
 
