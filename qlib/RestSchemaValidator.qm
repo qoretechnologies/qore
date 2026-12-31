@@ -125,6 +125,10 @@ module RestSchemaValidator {
       so that a value that broke them was accepted
     - @ref RestSchemaValidator::AbstractParameterObject::convertQueryArg() "AbstractParameterObject::convertQueryArg()"
       has the argument \a keep_text, with which such a text is not converted before the check of its schema
+    - added @ref RestSchemaValidator::AbstractRestSchemaValidator::decodeReferenceToken()
+      "AbstractRestSchemaValidator::decodeReferenceToken()" and
+      @ref RestSchemaValidator::AbstractRestSchemaValidator::encodeReferenceToken()
+      "AbstractRestSchemaValidator::encodeReferenceToken()" for the names in references
 
     @subsection restschemavalidator_2_26 RestSchemaValidator v2.26
     - added @ref RestSchemaValidator::RestSchemaPathParams "RestSchemaPathParams" for shared open path parameter
@@ -3085,7 +3089,9 @@ public namespace RestSchemaValidator {
         #! Returns the references of the mapped schemas of a discriminator by value
         private:internal static hash<auto> getMapping(auto discriminator) {
             return discriminator.typeCode() == NT_HASH && discriminator.mapping.typeCode() == NT_HASH
-                ? map {$1.key: $1.value =~ /[\/#:]/ ? $1.value : "#/components/schemas/" + replace($1.value, "~", "~0")},
+                ? map {$1.key: $1.value =~ /[\/#:]/
+                        ? $1.value
+                        : "#/components/schemas/" + AbstractRestSchemaValidator::encodeReferenceToken($1.value)},
                     discriminator.mapping.pairIterator(), $1.value.typeCode() == NT_STRING
                 : {};
         }
@@ -8165,6 +8171,45 @@ setCatalogType(AbstractRestSchemaObject so, AbstractDataProviderType t) {
                     "schema gives its own base path and logger with AbstractRestSchemaValidator::runInView()", action,
                     obj.className());
             }
+        }
+
+        #! Returns the name of a part of a document that a reference in its fragment has at one place
+        /** The fragment of a \c "$ref" is part of a URI, so its percent-encoding is decoded first (RFC 6901 section 6),
+            then \c "~1" is \c "/" and at last \c "~0" is \c "~" (section 4).  A \c "%" without two hexadecimal digits
+            after it stays as it is.
+
+            @param token the text in the reference
+
+            @return the name in the document
+
+            @throw INVALID-REFERENCE the decoded bytes are not valid UTF-8 text
+
+            @since RestSchemaValidator 2.27
+        */
+        static string decodeReferenceToken(string token) {
+            string rv = token;
+            if (token.find("%") >= 0) {
+                try {
+                    rv = decode_url(token);
+                } catch (hash<ExceptionInfo> ex) {
+                    throw "INVALID-REFERENCE", sprintf("cannot decode the percent-encoded text %y of a reference: %s: "
+                        "%s", token, ex.err, ex.desc);
+                }
+            }
+            return replace(replace(rv, "~1", "/"), "~0", "~");
+        }
+
+        #! Returns a name in the form that it has in the fragment of a reference
+        /** The opposite of @ref decodeReferenceToken()
+
+            @param name the name in the document
+
+            @return the text for the reference
+
+            @since RestSchemaValidator 2.27
+        */
+        static string encodeReferenceToken(string name) {
+            return replace(replace(replace(name, "~", "~0"), "/", "~1"), "%", "%25");
         }
 
         #! Returns the view of this schema that the thread runs code in, if any (see runInView())

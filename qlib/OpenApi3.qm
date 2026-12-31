@@ -599,6 +599,9 @@ OpenApi3Schema doc = OpenApi3Loader::fromFile(path, {
     - each schema of a composition checks a received value as it came, also the elements of a list and the properties of
       an object; before, a schema got what the schema before it had converted, so that its limits were ignored for a
       date
+    - percent-encoded text in the fragment of a \c "$ref" is decoded, and \c "~1" and \c "~0" also in references to
+      parameters, responses, headers and request bodies; a \c "%" in a name is written \c "%25"
+    - a \c "$ref" to a whole file (ex: \c "types.json") is read; before, it raised \c RUNTIME-TYPE-ERROR
 
     @section openapi3_1_24 OpenApi3 v1.24
     - added @ref OpenApi3::ParameterObject::serializePathValue() "ParameterObject::serializePathValue()" and
@@ -2106,6 +2109,13 @@ public class OpenApi3Schema inherits ObjectBase, AbstractRestSchemaValidator {
         # validation of a value of a shared or published document finds them and writes nothing (qore#6947)
         resolveDiscriminatorMappings();
         SchemaCircle::mark((components.schemas ?? {}) + remove external_schemas);
+        foreach hash<string, SchemaObject> variants in (so_map.iterator()) {
+            foreach *SchemaObject so in (variants.iterator()) {
+                if (so) {
+                    so.markConversions();
+                }
+            }
+        }
         # the sources of the schemas are not needed any more
         finishNotSchemas();
         load_complete = True;
@@ -2175,7 +2185,7 @@ public class OpenApi3Schema inherits ObjectBase, AbstractRestSchemaValidator {
             return external_sources{ref};
         }
         foreach string part in (ref.substr(21).split("/")) {
-            part = replace(replace(part, "~1", "/"), "~0", "~");
+            part = AbstractRestSchemaValidator::decodeReferenceToken(part);
             if (rv.typeCode() == NT_LIST && part =~ /^[0-9]+$/) {
                 rv = rv[part.toInt()];
             } else {
@@ -2378,12 +2388,20 @@ SchemaObject op = schema.getSchemaObjectAt("#/components/schemas/FilterCondition
     }
 
     cacheSchemaObject(string name, string hash_str, SchemaObject so) {
-        # a published document is immutable, except in its type builds, which cache the schema objects that they
-        # create (qore#6947)
+        checkCanCache();
+        so_map{name}{hash_str} := so;
+    }
+
+    #! Raises an exception if the document takes no more schema objects
+    /** A published document is immutable, except in its type builds, which cache the schema objects that they create
+        (qore#6947)
+
+        @throw SCHEMA-PUBLISHED-ERROR the document is published
+    */
+    private:internal checkCanCache() {
         if (load_complete && !isTypeBuildActive()) {
             RestSchemaValidator::AbstractRestSchemaValidator::checkNotPublished(self, "cache a schema object");
         }
-        so_map{name}{hash_str} := so;
     }
 
     #! resolves a reference to a schema object
@@ -2398,8 +2416,8 @@ SchemaObject op = schema.getSchemaObjectAt("#/components/schemas/FilterCondition
         }
         if (refstr !~ /^#\/components\/schemas\//)
             throw "INVALID-REFERENCE", sprintf("cannot resolve SchemaObject %y reference %y", name, refstr);
-        string rstr = (refstr =~ x/^#\/components\/schemas\/(.*)$/)[0];
-        rstr = replace(replace(rstr, "~1", "/"), "~0", "~");
+        string rstr = AbstractRestSchemaValidator::decodeReferenceToken(
+            (refstr =~ x/^#\/components\/schemas\/(.*)$/)[0]);
         *SchemaObject ref = components.schemas{rstr};
         if (!ref) {
             if (exists (*hash<auto> def = source_definition_hash{rstr})) {
@@ -2451,7 +2469,12 @@ SchemaObject op = schema.getSchemaObjectAt("#/components/schemas/FilterCondition
             string key = external_names{refstr} ?? name;
             string hash_str;
             bool created = !exists tryGetSchemaObject(key, source, \hash_str);
+            bool named = external_names.hasKey(refstr);
+            on_error if (!named) {
+                remove external_names{refstr};
+            }
             if (created) {
+                checkCanCache();
                 # set before the schema is read, as it can refer back to itself
                 external_names{refstr} = key;
             }
@@ -2477,7 +2500,8 @@ SchemaObject op = schema.getSchemaObjectAt("#/components/schemas/FilterCondition
         if (refstr !~ /^#\/components\/parameters\//)
             throw "INVALID-REFERENCE", sprintf("cannot resolve ParameterObject %y reference %y; expecting "
                 "\"#/components/parameters/...\"", name, refstr);
-        string rstr = (refstr =~ x/^#\/components\/parameters\/(.*)$/)[0];
+        string rstr = AbstractRestSchemaValidator::decodeReferenceToken(
+            (refstr =~ x/^#\/components\/parameters\/(.*)$/)[0]);
         *ParameterObject ref = components.parameters{rstr};
         if (!ref)
             throw "INVALID-REFERENCE", sprintf("cannot resolve ParameterObject %y reference %y; known parameter "
@@ -2499,7 +2523,8 @@ SchemaObject op = schema.getSchemaObjectAt("#/components/schemas/FilterCondition
         if (refstr !~ /^#\/components\/responses\//)
             throw "INVALID-RESPONSE", sprintf("cannot resolve ResponseObject %y reference %y; expecting "
                 "\"#/components/responses/...\"", name, refstr);
-        string rstr = (refstr =~ x/^#\/components\/responses\/(.*)$/)[0];
+        string rstr = AbstractRestSchemaValidator::decodeReferenceToken(
+            (refstr =~ x/^#\/components\/responses\/(.*)$/)[0]);
         *ResponseObject res = components.responses{rstr};
         if (!res)
             throw "INVALID-RESPONSE", sprintf("cannot resolve ResponseObject %y reference %y; known response "
@@ -2524,7 +2549,8 @@ SchemaObject op = schema.getSchemaObjectAt("#/components/schemas/FilterCondition
             throw "INVALID-REFERENCE", sprintf("cannot resolve HeaderObject %y reference %y; expecting "
                 "\"#/components/headers/...\"", name, refstr);
         }
-        string rstr = (refstr =~ x/^#\/components\/headers\/(.*)$/)[0];
+        string rstr = AbstractRestSchemaValidator::decodeReferenceToken(
+            (refstr =~ x/^#\/components\/headers\/(.*)$/)[0]);
         *HeaderObject ref = components.headers{rstr};
         if (!ref) {
             throw "INVALID-REFERENCE", sprintf("cannot resolve HeaderObject %y reference %y; known header "
@@ -2544,7 +2570,8 @@ SchemaObject op = schema.getSchemaObjectAt("#/components/schemas/FilterCondition
         if (refstr !~ /^#\/components\/requestBodies\//)
             throw "INVALID-REQUEST-BODY", sprintf("cannot resolve requestBody reference %y; expecting "
                 "\"#/components/requestBodies/...\"", refstr);
-        string rstr = (refstr =~ x/^#\/components\/requestBodies\/(.*)$/)[0];
+        string rstr = AbstractRestSchemaValidator::decodeReferenceToken(
+            (refstr =~ x/^#\/components\/requestBodies\/(.*)$/)[0]);
         *hash<auto> requestBody = components.requestBodies{rstr};
         if (!requestBody)
             throw "INVALID-REQUEST-BODY", sprintf("cannot resolve requestBody reference %y; known requestBody "
@@ -2908,7 +2935,15 @@ SchemaObject op = schema.getSchemaObjectAt("#/components/schemas/FilterCondition
     /** @throw INVALID-REFERENCE invalid reference
     */
     private hash<auto> getExternalReference(string refstr) {
-        (string ext_ref, *string int_ref) = (refstr =~ x/([^#]+)(?:#\/(.*))/);
+        # the location, and the name in it, if any: "file", "file#", "file#/" and "file#/name"
+        (*string ext_ref, *string int_ref) = (refstr =~ x/^([^#]+)(?:#(?:\/(.*))?)?$/);
+        if (!ext_ref) {
+            throw "INVALID-REFERENCE", sprintf("%y: expecting an external reference such as \"file.json\" or "
+                "\"file.json#/name\"", refstr);
+        }
+        if (int_ref) {
+            int_ref = AbstractRestSchemaValidator::decodeReferenceToken(int_ref);
+        }
 
         #! get file content
         string content;
@@ -8812,7 +8847,9 @@ public class SchemaObject inherits ObjectBase, SchemaBase, RestSchemaValidator::
         */
         *bool uses_byte;
 
-        #! If the schema can convert a property as a member of an \c "allOf"; not set before this is known
+        #! If the schema can convert a property as a member of an \c "allOf"; set at the end of the load
+        /** Not set in a schema object that is made later; see convertsMember()
+        */
         *bool converts_member;
 
         #! What is needed to compose the schema when the outermost schema is read; not set later (qore#9810)
@@ -10091,14 +10128,15 @@ public class SchemaObject inherits ObjectBase, SchemaBase, RestSchemaValidator::
 
     #! Returns the local reference named by a discriminator mapping value
     /** A mapping value is either a reference or a bare component schema name; a bare name names a
-        schema in \c "#/components/schemas/" and is escaped as a JSON pointer token.
+        schema in \c "#/components/schemas/" and is escaped as in the fragment of a reference.
 
         @param target the declared mapping value
 
         @return the reference the mapping names
     */
     static string getDiscriminatorReference(string target) {
-        return (target =~ /[\/#:]/) ? target : "#/components/schemas/" + replace(target, "~", "~0");
+        return (target =~ /[\/#:]/) ? target : "#/components/schemas/"
+            + AbstractRestSchemaValidator::encodeReferenceToken(target);
     }
 
     #! Resolves one explicitly mapped discriminator branch
@@ -10901,17 +10939,43 @@ public class SchemaObject inherits ObjectBase, SchemaBase, RestSchemaValidator::
     /** The properties that it declares are checked by the schema with the \c "allOf"
     */
     private:internal bool convertsMember() {
-        if (!exists converts_member) {
-            bool rv = oneOf || anyOf;
-            foreach SchemaObject member in (allOf) {
-                if (rv) {
-                    break;
-                }
-                rv = member.convertsMember();
-            }
-            converts_member = rv;
+        # a check writes nothing, as other threads can use the same schema; one made after the load is not marked
+        if (exists converts_member) {
+            return converts_member;
         }
-        return converts_member;
+        hash<string, bool> seen = {};
+        return findConversions(\seen);
+    }
+
+    #! Looks for a schema with alternatives here and in the members of the \c "allOf"
+    /** @param seen the schemas that were looked at; an \c "allOf" that leads back to itself is refused only when a
+        value is checked
+    */
+    private:internal bool findConversions(reference<hash<string, bool>> seen) {
+        if (exists converts_member) {
+            return converts_member;
+        }
+        if (oneOf || anyOf) {
+            return True;
+        }
+        string id = get_object_unique_hash(self);
+        if (seen{id}) {
+            return False;
+        }
+        seen{id} = True;
+        foreach SchemaObject member in (allOf) {
+            if (member.findConversions(\seen)) {
+                return True;
+            }
+        }
+        return False;
+    }
+
+    #! Sets for each member of the \c "allOf" if it can convert a property; called at the end of the load
+    markConversions() {
+        foreach SchemaObject member in (allOf) {
+            member.converts_member = member.convertsMember();
+        }
     }
 
     #! Returns a received value with the conversions of two schemas that have both checked it as it came

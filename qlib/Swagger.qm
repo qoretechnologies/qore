@@ -170,6 +170,9 @@ RestHandler handler(NOTHING, swagger);
     - the limits \c enum, \c pattern, \c minLength and \c maxLength of a string with the format \c byte, \c date or
       \c date-time are checked for a received value, too, with the text that was received; before, they were ignored,
       so that a value that broke them was accepted, in bodies and in parameters
+    - percent-encoded text, \c "~1" and \c "~0" in the fragment of a \c "$ref" are decoded; a \c "%" in a name is
+      written \c "%25"
+    - a \c "$ref" to a whole file (ex: \c "types.json") is read; before, it raised \c RUNTIME-TYPE-ERROR
 
     @section swagger_2_32 Swagger v2.32
     - @ref Swagger::SwaggerSchema::addFieldsFromParameters() "SwaggerSchema::addFieldsFromParameters()" can add open
@@ -1639,7 +1642,7 @@ public class SwaggerSchema inherits ParameterGroup, AbstractRestSchemaValidator 
             return resolveExternalSchema(name, refstr, oh, {});
         if (refstr !~ /^#\/definitions\//)
             throw "INVALID-REFERENCE", sprintf("cannot resolve SchemaObject %y reference %y", name, refstr);
-        string rstr = (refstr =~ x/^#\/definitions\/(.*)$/)[0];
+        string rstr = AbstractRestSchemaValidator::decodeReferenceToken((refstr =~ x/^#\/definitions\/(.*)$/)[0]);
         *SchemaObject ref = definitions{rstr};
         if (!ref) {
             if (exists (*hash<auto> def = source_definition_hash{rstr})) {
@@ -1715,7 +1718,7 @@ public class SwaggerSchema inherits ParameterGroup, AbstractRestSchemaValidator 
         if (refstr !~ /^#\/definitions\//)
             throw "INVALID-REFERENCE", sprintf("cannot resolve parameter items SchemaObject %y reference %y", name,
                 refstr);
-        string rstr = (refstr =~ x/^#\/definitions\/(.*)$/)[0];
+        string rstr = AbstractRestSchemaValidator::decodeReferenceToken((refstr =~ x/^#\/definitions\/(.*)$/)[0]);
         *SchemaObject ref = definitions{rstr};
         if (!ref)
             throw "INVALID-REFERENCE", sprintf("cannot resolve parameter items SchemaObject %y reference %y", name,
@@ -1740,7 +1743,7 @@ public class SwaggerSchema inherits ParameterGroup, AbstractRestSchemaValidator 
         if (refstr !~ /^#\/parameters\//)
             throw "INVALID-REFERENCE", sprintf("cannot resolve ParameterObject %y reference %y; expecting "
                 "\"#/parameters/...\"", name, refstr);
-        string rstr = (refstr =~ x/^#\/parameters\/(.*)$/)[0];
+        string rstr = AbstractRestSchemaValidator::decodeReferenceToken((refstr =~ x/^#\/parameters\/(.*)$/)[0]);
         *AbstractSwaggerParameterObject ref = parameters{rstr};
         if (!ref)
             throw "INVALID-REFERENCE", sprintf("cannot resolve ParameterObject %y reference %y; known parameter "
@@ -1762,7 +1765,7 @@ public class SwaggerSchema inherits ParameterGroup, AbstractRestSchemaValidator 
         if (refstr !~ /^#\/responses\//)
             throw "INVALID-RESPONSE", sprintf("cannot resolve ResponseObject %y reference %y; expecting "
                 "\"#/responses/...\"", name, refstr);
-        string rstr = (refstr =~ x/^#\/responses\/(.*)$/)[0];
+        string rstr = AbstractRestSchemaValidator::decodeReferenceToken((refstr =~ x/^#\/responses\/(.*)$/)[0]);
         *ResponseObject res = responses{rstr};
         if (!res)
             throw "INVALID-RESPONSE", sprintf("cannot resolve ResponseObject %y reference %y; known response "
@@ -2902,7 +2905,15 @@ public class SwaggerSchema inherits ParameterGroup, AbstractRestSchemaValidator 
     /** @throw INVALID-REFERENCE invalid reference
     */
     private hash<auto> getExternalReference(string refstr) {
-        (string ext_ref, *string int_ref) = (refstr =~ x/([^#]+)(?:#\/(.*))/);
+        # the location, and the name in it, if any: "file", "file#", "file#/" and "file#/name"
+        (*string ext_ref, *string int_ref) = (refstr =~ x/^([^#]+)(?:#(?:\/(.*))?)?$/);
+        if (!ext_ref) {
+            throw "INVALID-REFERENCE", sprintf("%y: expecting an external reference such as \"file.json\" or "
+                "\"file.json#/name\"", refstr);
+        }
+        if (int_ref) {
+            int_ref = AbstractRestSchemaValidator::decodeReferenceToken(int_ref);
+        }
 
         #! get file content
         string content;
