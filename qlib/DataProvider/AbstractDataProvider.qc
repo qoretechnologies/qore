@@ -3543,6 +3543,95 @@ hash<GeneratedDataInfo> output = prov.finishCreate();
         return searchRecordsImpl(getSearchExpression(where_cond, search_options), search_options);
     }
 
+    #! Returns the exact query capabilities declared by this provider for @ref planQuery() and @ref searchQuery()
+    /** Providers that do not override @ref getQueryCapabilitiesImpl() declare no native query support and
+        \c complete_results = @ref False, preserving existing behavior unchanged.
+
+        @param query optional query being planned
+        @param query_opts optional execution options
+
+        @return the declared @ref DataProviderQueryCapabilities
+
+        @since DataProvider 3.77
+    */
+    hash<DataProviderQueryCapabilities> getQueryCapabilities(*hash<DataProviderQuery> query,
+            *hash<DataProviderQueryOptions> query_opts) {
+        return getQueryCapabilitiesImpl(query, query_opts);
+    }
+
+    #! Plans a @ref DataProviderQuery without reading any records from the source
+    /** Validates query structure, expression depth/size limits, and conflicting search options, then partitions
+        clauses between source pushdown and local execution according to @ref getQueryCapabilities().
+
+        @param query the typed query specification
+        @param query_opts optional execution options (local work is off by default)
+        @param search_options optional provider-specific search options (conflicting options such as \c columns or
+        \c limit are refused)
+
+        @return a @ref DataProviderQueryPlan describing the steps and any refusal problems or warnings
+
+        @throw INVALID-OPERATION the data provider does not support reading
+
+        @since DataProvider 3.77
+    */
+    hash<DataProviderQueryPlan> planQuery(hash<DataProviderQuery> query,
+            *hash<DataProviderQueryOptions> query_opts, *hash<auto> search_options) {
+        checkRead();
+        return DataProviderQueryPlanner::plan(self, query, query_opts, search_options);
+    }
+
+    #! Executes a @ref DataProviderQuery using the exact plan produced by @ref planQuery()
+    /** If the plan is not executable, throws \c QUERY-NOT-EXECUTABLE before reading any records from the source.
+
+        @param query the typed query specification
+        @param query_opts optional execution options (local work is off by default)
+        @param search_options optional provider-specific search options
+
+        @return a record iterator yielding the query results
+
+        @throw INVALID-OPERATION the data provider does not support reading
+        @throw QUERY-NOT-EXECUTABLE the query cannot be executed under the provider's capabilities and \a query_opts
+        (the \c arg member contains \c problems from the plan)
+        @throw QUERY-LIMIT-EXCEEDED a runtime execution limit (\c max_scan_records, \c max_groups, \c max_bytes,
+        \c max_requests, or \c max_time) was exceeded
+
+        @since DataProvider 3.77
+    */
+    AbstractDataProviderRecordIterator searchQuery(hash<DataProviderQuery> query,
+            *hash<DataProviderQueryOptions> query_opts, *hash<auto> search_options) {
+        hash<DataProviderQueryPlan> plan = planQuery(query, query_opts, search_options);
+        if (!plan.executable) {
+            list<string> descs = map sprintf("%s: %s", $1.code, $1.desc), plan.problems;
+            throw "QUERY-NOT-EXECUTABLE",
+                sprintf("query cannot be executed: %s", descs.join("; ")),
+                {"problems": plan.problems, "plan": plan};
+        }
+        if (plan.execution_spec.limit_zero) {
+            return new DataProviderQueryRecordIterator(NOTHING, plan.execution_spec);
+        }
+        return searchQueryImpl(plan);
+    }
+
+    #! Override in subclasses to declare exact native query capabilities
+    /** @since DataProvider 3.77
+    */
+    private hash<DataProviderQueryCapabilities> getQueryCapabilitiesImpl(*hash<DataProviderQuery> query,
+            *hash<DataProviderQueryOptions> query_opts) {
+        return <DataProviderQueryCapabilities>{};
+    }
+
+    #! Override in subclasses to execute pushed query clauses natively
+    /** The default implementation executes any pushed @c source_where via @ref searchRecords() and wraps the
+        resulting iterator in @ref DataProviderQueryRecordIterator to run remaining clauses locally.
+
+        @since DataProvider 3.77
+    */
+    private AbstractDataProviderRecordIterator searchQueryImpl(hash<DataProviderQueryPlan> plan) {
+        hash<auto> spec = plan.execution_spec;
+        AbstractDataProviderRecordIterator src = searchRecords(spec.source_where, spec.search_options);
+        return new DataProviderQueryRecordIterator(src, spec);
+    }
+
     #! Returns an iterator for zero or more records matching the search options according to an API request
     /** @param req the request to serialize and make according to the request type
         @param where_cond the search criteria; will be processed by processSearchParameters(); if there is no condition

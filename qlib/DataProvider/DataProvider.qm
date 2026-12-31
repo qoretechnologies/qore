@@ -61,7 +61,7 @@ module DataProvider {
     # of lazy registrations and the restore of a pending one, the second copy of a failure that a stop ended, the
     # removal of a thread's frame of a lazy value or an app, and the wait for the static initializers
     domains = "DATABASE,PROCESS_CONTROL,THREAD_CONTROL,EMBEDDED_LOGIC";
-    version = "3.76";
+    version = "3.77";
     desc = "user module for data integration patterns and data and API introspection";
     author = "David Nichols <david@qore.org>";
     url = "http://qore.org";
@@ -2613,6 +2613,21 @@ auto v = limit.acceptsValue(NOTHING);  # NOTHING, not 20
 */
 /** @page dataprovider_relnotes Release Notes
 
+
+    @section dataprovider_v3_77 DataProvider v3.77
+    - added typed query objects (@ref DataProvider::DataProviderQuery "DataProviderQuery",
+      @ref DataProvider::DataProviderAggregate "DataProviderAggregate",
+      @ref DataProvider::DataProviderQueryOutput "DataProviderQueryOutput",
+      @ref DataProvider::DataProviderQueryOrder "DataProviderQueryOrder",
+      @ref DataProvider::DataProviderQueryOptions "DataProviderQueryOptions",
+      @ref DataProvider::DataProviderQueryCapabilities "DataProviderQueryCapabilities",
+      @ref DataProvider::DataProviderQueryPlan "DataProviderQueryPlan"), query planning and execution
+      (@ref DataProvider::AbstractDataProvider::getQueryCapabilities() "AbstractDataProvider::getQueryCapabilities()",
+      @ref DataProvider::AbstractDataProvider::planQuery() "AbstractDataProvider::planQuery()",
+      @ref DataProvider::AbstractDataProvider::searchQuery() "AbstractDataProvider::searchQuery()"), SQL three-valued
+      logic query evaluation, shared exact-decimal accumulation with memory and scan limits, and \c null_groups and
+      \c exact options on @ref DataProvider::QoreGroupByProcessor "QoreGroupByProcessor"
+      (<a href="https://github.com/qoretechnologies/qore/issues/10458">issue 10458</a>)
 
     @section dataprovider_v3_76 DataProvider v3.76
     - code that a sandbox governs gets what it needs from the catalog also when a catalog worker waits for its thread: a

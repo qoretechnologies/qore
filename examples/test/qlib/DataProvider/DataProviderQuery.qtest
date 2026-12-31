@@ -1,0 +1,819 @@
+#!/usr/bin/env qore
+# -*- mode: qore; indent-tabs-mode: nil -*-
+
+/*  DataProviderQuery.qtest Copyright 2026 Qore Technologies, s.r.o.
+
+    Permission is hereby granted, free of charge, to any person obtaining a
+    copy of this software and associated documentation files (the "Software"),
+    to deal in the Software without restriction, including without limitation
+    the rights to use, copy, modify, merge, publish, distribute, sublicense,
+    and/or sell copies of the Software, and to permit persons to whom the
+    Software is furnished to do so, subject to the following conditions:
+
+    The above copyright notice and this permission notice shall be included in
+    all copies or substantial portions of the Software.
+
+    THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR
+    IMPLIED, INCLUDING BUT NOT LIMITED TO THE WARRANTIES OF MERCHANTABILITY,
+    FITNESS FOR A PARTICULAR PURPOSE AND NONINFRINGEMENT. IN NO EVENT SHALL THE
+    AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER
+    LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING
+    FROM, OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER
+    DEALINGS IN THE SOFTWARE.
+*/
+
+%modern
+
+%prepend-module-path "${SCRIPT_DIR}/../../../../qlib"
+
+%requires QUnit
+%requires DataProvider
+
+%exec-class DataProviderQueryTest
+
+#! Provider that declares NO query capabilities (tests default unchanged behavior)
+class DefaultCapabilitiesProvider inherits AbstractDataProvider {
+    public {
+        int read_calls = 0;
+        list<hash<auto>> data;
+    }
+
+    constructor(list<hash<auto>> data) {
+        self.data = data;
+    }
+
+    string getName() {
+        return "default-caps";
+    }
+
+    private hash<DataProviderInfo> getStaticInfoImpl() {
+        return <DataProviderInfo>{
+            "type": "DefaultCapabilitiesProvider",
+            "supports_read": True,
+            "has_record": True,
+        };
+    }
+
+    private *hash<string, AbstractDataField> getRecordTypeImpl(*hash<auto> search_options) {
+        return NOTHING;
+    }
+
+    private AbstractDataProviderRecordIterator searchRecordsImpl(*hash<auto> where_cond,
+            *hash<auto> search_options) {
+        ++read_calls;
+        return new DefaultRecordIterator(data.iterator(), where_cond, search_options);
+    }
+}
+
+#! In-memory test provider declaring configurable query capabilities and tracking source reads/pushdown
+class InMemoryQueryProvider inherits AbstractDataProvider {
+    public {
+        list<hash<auto>> data;
+        hash<DataProviderQueryCapabilities> caps;
+        int read_calls = 0;
+        int records_yielded = 0;
+        *hash<DataProviderExpression> last_source_where;
+        *hash<auto> last_search_options;
+    }
+
+    constructor(list<hash<auto>> data, *hash<DataProviderQueryCapabilities> caps) {
+        self.data = data;
+        self.caps = caps ?? <DataProviderQueryCapabilities>{
+            "complete_results": True,
+        };
+    }
+
+    string getName() {
+        return "in-memory-query";
+    }
+
+    private hash<DataProviderInfo> getStaticInfoImpl() {
+        return <DataProviderInfo>{
+            "type": "InMemoryQueryProvider",
+            "supports_read": True,
+            "supports_search_expressions": True,
+            "expressions": DataProviderGenericExpressions,
+            "has_record": True,
+        };
+    }
+
+    private hash<DataProviderQueryCapabilities> getQueryCapabilitiesImpl(*hash<DataProviderQuery> query,
+            *hash<DataProviderQueryOptions> query_opts) {
+        return caps;
+    }
+
+    private *hash<string, AbstractDataField> getRecordTypeImpl(*hash<auto> search_options) {
+        return NOTHING;
+    }
+
+    private AbstractDataProviderRecordIterator searchRecordsImpl(*hash<auto> where_cond,
+            *hash<auto> search_options) {
+        ++read_calls;
+        last_source_where = where_cond instanceof hash<DataProviderExpression>
+            ? cast<hash<DataProviderExpression>>(where_cond)
+            : NOTHING;
+        last_search_options = search_options;
+        list<hash<auto>> matched = ();
+        foreach hash<auto> r in (data) {
+            if (!last_source_where || DataProviderQueryEvaluator::evalCondition(r, last_source_where) === True) {
+                push matched, r;
+            }
+        }
+        return new CountingRecordIterator(matched, \records_yielded);
+    }
+}
+
+class CountingRecordIterator inherits AbstractDataProviderRecordIterator {
+    private {
+        list<hash<auto>> data;
+        int pos = -1;
+        reference<int> counter;
+    }
+
+    constructor(list<hash<auto>> data, reference<int> counter) {
+        self.data = data;
+        self.counter = \counter;
+    }
+
+    bool valid() {
+        return pos >= 0 && pos < data.size();
+    }
+
+    hash<auto> getValue() {
+        if (!valid()) {
+            throw "INVALID-ITERATOR", "not valid";
+        }
+        return data[pos];
+    }
+
+    *hash<string, AbstractDataField> getRecordType() {
+        return NOTHING;
+    }
+
+    private bool nextImpl() {
+        ++pos;
+        if (pos < data.size()) {
+            ++counter;
+            return True;
+        }
+        return False;
+    }
+}
+
+public class DataProviderQueryTest inherits QUnit::Test {
+    constructor() : Test("DataProviderQueryTest", "1.0") {
+        addTestCase("default provider unchanged and refused before read", \testDefaultProviderUnchanged());
+        addTestCase("delivery report end-to-end (where, group, having, order, limit, offset)", \testDeliveryReport());
+        addTestCase("SQL three-valued logic (null, missing, exists, in, between, types)", \testThreeValuedLogic());
+        addTestCase("exact decimal sum, 20-sig-digit half-up avg, float promotion, empty source", \testExactDecimalsAndEmpty());
+        addTestCase("null-last ordering (asc, desc, mixed) and warnings", \testNullLastOrderingAndWarnings());
+        addTestCase("residual where_cond blocks limit pushdown and limit 0 skips source read", \testResidualPushdownAndLimitZero());
+        addTestCase("all limits at boundary and one beyond (before holding rows)", \testLimitsAtAndBeyond());
+        addTestCase("negative validation and refusal cases (never reads source)", \testNegativeValidationAndRefusals());
+        addTestCase("QoreGroupByProcessor legacy unchanged vs exact/null_groups mode", \testGroupByProcessorCompatibility());
+        addTestCase("differential reference test (pushed vs forced-local vs independent reference)", \testDifferentialReference());
+        set_return_value(main());
+    }
+
+    private list<hash<auto>> collect(AbstractDataProviderRecordIterator it) {
+        list<hash<auto>> rv = ();
+        while (it.next()) {
+            push rv, it.getValue();
+        }
+        return rv;
+    }
+
+    testDefaultProviderUnchanged() {
+        list<hash<auto>> rows = ({"id": 1, "name": "a"}, {"id": 2, "name": "b"});
+        DefaultCapabilitiesProvider prov(rows);
+
+        # Default capabilities declare complete_results = False
+        hash<DataProviderQueryCapabilities> caps = prov.getQueryCapabilities();
+        assertFalse(caps.complete_results);
+        assertFalse(caps.supports_where);
+        assertFalse(caps.supports_group_by);
+
+        # planQuery refuses with SOURCE-INCOMPLETE and never reads
+        hash<DataProviderQuery> q = <DataProviderQuery>{};
+        hash<DataProviderQueryPlan> plan = prov.planQuery(q);
+        assertFalse(plan.executable);
+        assertEq(0, prov.read_calls);
+        assertTrue((select plan.problems, $1.code == "SOURCE-INCOMPLETE").size() > 0);
+
+        # searchQuery throws QUERY-NOT-EXECUTABLE before reading anything
+        assertThrows("QUERY-NOT-EXECUTABLE", sub () {
+            prov.searchQuery(q);
+        });
+        assertEq(0, prov.read_calls);
+
+        # Existing searchRecords() works identically to before
+        list<hash<auto>> legacy = collect(prov.searchRecords({"id": 2}));
+        assertEq(1, prov.read_calls);
+        assertEq(({"id": 2, "name": "b"},), legacy);
+    }
+
+    testDeliveryReport() {
+        # Mirrors section 1 of design-pending/dpql-queries.md: late deliveries per supplier
+        list<hash<auto>> deliveries = (
+            {"supplier_id": "S1", "due": 2026-12-05T06:00:00Z, "status": "late", "delay_minutes": 15},
+            {"supplier_id": "S1", "due": 2026-12-10T06:00:00Z, "status": "late", "delay_minutes": 45},
+            {"supplier_id": "S1", "due": 2026-12-15T06:00:00Z, "status": "late", "delay_minutes": 30},
+            {"supplier_id": "S2", "due": 2026-12-02T06:00:00Z, "status": "late", "delay_minutes": 60},
+            {"supplier_id": "S2", "due": 2026-12-08T06:00:00Z, "status": "on_time", "delay_minutes": 0},
+            {"supplier_id": "S3", "due": 2026-12-03T06:00:00Z, "status": "late", "delay_minutes": 10},
+            {"supplier_id": "S3", "due": 2026-12-04T06:00:00Z, "status": "late", "delay_minutes": 20},
+            {"supplier_id": "S3", "due": 2026-12-05T06:00:00Z, "status": "late", "delay_minutes": 25},
+            {"supplier_id": "S3", "due": 2026-12-06T06:00:00Z, "status": "late", "delay_minutes": 5},
+            {"supplier_id": "S4", "due": 2026-11-30T06:00:00Z, "status": "late", "delay_minutes": 99},
+            {"supplier_id": "S5", "due": 2026-12-20T06:00:00Z, "status": "late", "delay_minutes": 12},
+            {"supplier_id": "S5", "due": 2026-12-21T06:00:00Z, "status": "late", "delay_minutes": 18},
+            {"supplier_id": "S5", "due": 2026-12-22T06:00:00Z, "status": "late", "delay_minutes": 22},
+        );
+        InMemoryQueryProvider prov(deliveries);
+
+        hash<DataProviderQuery> q = <DataProviderQuery>{
+            "where_cond": <DataProviderExpression>{
+                "exp": DP_OP_AND,
+                "args": (
+                    <DataProviderExpression>{"exp": DP_SEARCH_OP_GE, "args": (<DataProviderFieldReference>{"field": "due"}, 2026-12-01T00:00:00Z)},
+                    <DataProviderExpression>{"exp": DP_SEARCH_OP_LT, "args": (<DataProviderFieldReference>{"field": "due"}, 2027-01-01T00:00:00Z)},
+                    <DataProviderExpression>{"exp": DP_SEARCH_OP_EQ, "args": (<DataProviderFieldReference>{"field": "status"}, "late")},
+                ),
+            },
+            "output": (
+                <DataProviderQueryOutput>{"name": "supplier", "expression": <DataProviderFieldReference>{"field": "supplier_id"}},
+                <DataProviderQueryOutput>{"name": "late", "aggregate": DataProviderAggregate::Count},
+                <DataProviderQueryOutput>{"name": "worst", "expression": <DataProviderFieldReference>{"field": "delay_minutes"}, "aggregate": DataProviderAggregate::Max},
+            ),
+            "group_by": (<DataProviderFieldReference>{"field": "supplier_id"},),
+            "having": <DataProviderExpression>{"exp": DP_SEARCH_OP_GT, "args": (<DataProviderFieldReference>{"field": "late"}, 2)},
+            "order_by": (
+                <DataProviderQueryOrder>{"name": "late", "desc": True},
+                <DataProviderQueryOrder>{"name": "supplier", "desc": False},
+            ),
+            "limit": 2,
+            "offset": 0,
+        };
+        hash<DataProviderQueryOptions> opts = <DataProviderQueryOptions>{
+            "allow_local": True,
+            "max_scan_records": 100,
+        };
+
+        hash<DataProviderQueryPlan> plan = prov.planQuery(q, opts);
+        assertTrue(plan.executable);
+        assertNothing(plan.warnings);
+
+        list<hash<auto>> res = collect(prov.searchQuery(q, opts));
+        assertEq(2, res.size());
+        # S3 has 4 late (worst 25), S1 has 3 late (worst 45), S5 has 3 late (worst 22) -> top 2 are S3, S1
+        assertEq({"supplier": "S3", "late": 4, "worst": 25}, res[0]);
+        assertEq({"supplier": "S1", "late": 3, "worst": 45}, res[1]);
+
+        # Offset 1, limit 2 -> S1, S5
+        q.offset = 1;
+        list<hash<auto>> res2 = collect(prov.searchQuery(q, opts));
+        assertEq(2, res2.size());
+        assertEq("S1", res2[0].supplier);
+        assertEq("S5", res2[1].supplier);
+    }
+
+    testThreeValuedLogic() {
+        list<hash<auto>> rows = (
+            {"id": 1, "a": 1, "b": 1, "s": "abc", "d": 2026-06-01T12:00:00Z},
+            {"id": 2, "a": NULL, "b": NULL, "s": "ABC", "d": 2026-06-01T14:00:00+02:00},
+            {"id": 3, "b": 1, "s": "1"},
+            {"id": 4, "a": 2, "b": 3, "s": "xyz"},
+        );
+        InMemoryQueryProvider prov(rows);
+        hash<DataProviderQueryOptions> opts = <DataProviderQueryOptions>{"allow_local": True, "max_scan_records": 50};
+
+        # 1. @a == @b: NULL == NULL is UNKNOWN (row 2 excluded); missing == 1 is UNKNOWN (row 3 excluded)
+        list<hash<auto>> r_eq = collect(prov.searchQuery(<DataProviderQuery>{
+            "where_cond": <DataProviderExpression>{"exp": DP_SEARCH_OP_EQ, "args": (
+                <DataProviderFieldReference>{"field": "a"},
+                <DataProviderFieldReference>{"field": "b"},
+            )},
+        }, opts));
+        assertEq((1,), (map $1.id, r_eq));
+
+        # 2. !(@a == 1): for row 2 (NULL) and row 3 (missing), @a == 1 is UNKNOWN, !UNKNOWN is UNKNOWN -> excluded!
+        list<hash<auto>> r_not = collect(prov.searchQuery(<DataProviderQuery>{
+            "where_cond": <DataProviderExpression>{"exp": DP_SEARCH_OP_NOT, "args": (
+                <DataProviderExpression>{"exp": DP_SEARCH_OP_EQ, "args": (<DataProviderFieldReference>{"field": "a"}, 1)},
+            )},
+        }, opts));
+        assertEq((4,), (map $1.id, r_not));
+
+        # 3. @a == NULL (literal NULL): matches BOTH present NULL (row 2) and missing (row 3)
+        list<hash<auto>> r_isnull = collect(prov.searchQuery(<DataProviderQuery>{
+            "where_cond": <DataProviderExpression>{"exp": DP_SEARCH_OP_EQ, "args": (<DataProviderFieldReference>{"field": "a"}, NULL)},
+        }, opts));
+        assertEq((2, 3), (map $1.id, r_isnull));
+
+        # 4. @a != NULL (literal NULL): matches rows 1 and 4
+        list<hash<auto>> r_notnull = collect(prov.searchQuery(<DataProviderQuery>{
+            "where_cond": <DataProviderExpression>{"exp": DP_SEARCH_OP_NE, "args": (<DataProviderFieldReference>{"field": "a"}, NULL)},
+        }, opts));
+        assertEq((1, 4), (map $1.id, r_notnull));
+
+        # 5. exists @a: True for present NULL (row 2), False for missing (row 3)
+        list<hash<auto>> r_exists = collect(prov.searchQuery(<DataProviderQuery>{
+            "where_cond": <DataProviderExpression>{"exp": DP_OP_EXISTS, "args": (<DataProviderFieldReference>{"field": "a"},)},
+        }, opts));
+        assertEq((1, 2, 4), (map $1.id, r_exists));
+
+        # 6. @a in (1, NULL): True for 1 (row 1), UNKNOWN for 2 (row 4) and NULL/missing (rows 2, 3)
+        list<hash<auto>> r_in = collect(prov.searchQuery(<DataProviderQuery>{
+            "where_cond": <DataProviderExpression>{"exp": DP_SEARCH_OP_IN, "args": (<DataProviderFieldReference>{"field": "a"}, (1, NULL))},
+        }, opts));
+        assertEq((1,), (map $1.id, r_in));
+
+        # 7. !(@a in (1, NULL)): False for 1, UNKNOWN for 2 (because of NULL in list!) -> 0 rows!
+        list<hash<auto>> r_notin = collect(prov.searchQuery(<DataProviderQuery>{
+            "where_cond": <DataProviderExpression>{"exp": DP_SEARCH_OP_NOT, "args": (
+                <DataProviderExpression>{"exp": DP_SEARCH_OP_IN, "args": (<DataProviderFieldReference>{"field": "a"}, (1, NULL))},
+            )},
+        }, opts));
+        assertEq((), r_notin);
+
+        # 8. 3VL && and ||: false && unknown -> false; true || unknown -> true
+        list<hash<auto>> r_or = collect(prov.searchQuery(<DataProviderQuery>{
+            "where_cond": <DataProviderExpression>{"exp": DP_OP_OR, "args": (
+                <DataProviderExpression>{"exp": DP_SEARCH_OP_EQ, "args": (<DataProviderFieldReference>{"field": "id"}, 2)},
+                <DataProviderExpression>{"exp": DP_SEARCH_OP_EQ, "args": (<DataProviderFieldReference>{"field": "a"}, 1)},
+            )},
+        }, opts));
+        assertEq((1, 2), (map $1.id, r_or));
+
+        # 9. Type safety: string "1" == int 1 is UNKNOWN (not True!)
+        list<hash<auto>> r_type = collect(prov.searchQuery(<DataProviderQuery>{
+            "where_cond": <DataProviderExpression>{"exp": DP_SEARCH_OP_EQ, "args": (<DataProviderFieldReference>{"field": "s"}, 1)},
+        }, opts));
+        assertEq((), r_type);
+
+        # 10. Exact code-point string comparison: "abc" != "ABC"
+        list<hash<auto>> r_text = collect(prov.searchQuery(<DataProviderQuery>{
+            "where_cond": <DataProviderExpression>{"exp": DP_SEARCH_OP_EQ, "args": (<DataProviderFieldReference>{"field": "s"}, "abc")},
+        }, opts));
+        assertEq((1,), (map $1.id, r_text));
+
+        # 11. Dates in different zones compared as instants: 12:00Z == 14:00+02:00
+        list<hash<auto>> r_date = collect(prov.searchQuery(<DataProviderQuery>{
+            "where_cond": <DataProviderExpression>{"exp": DP_SEARCH_OP_EQ, "args": (<DataProviderFieldReference>{"field": "d"}, 2026-06-01T12:00:00Z)},
+        }, opts));
+        assertEq((1, 2), (map $1.id, r_date));
+    }
+
+    testExactDecimalsAndEmpty() {
+        # 1. Exact 30-digit decimals and int64 overflow avoidance in Sum; 20-sig-digit half-up Avg
+        number big1 = 123456789012345678901234567890n;
+        number big2 = 1n;
+        list<hash<auto>> rows = (
+            {"g": "dec", "v": big1},
+            {"g": "dec", "v": big2},
+            {"g": "dec", "v": NULL},
+            {"g": "third", "v": 1},
+            {"g": "third", "v": 0},
+            {"g": "third", "v": 0},
+            {"g": "flt", "v": 1},
+            {"g": "flt", "v": 2.5},
+            {"g": NULL, "v": 10},
+            {"v": 20}, # missing g -> same NULL group as g: NULL!
+        );
+        InMemoryQueryProvider prov(rows);
+        hash<DataProviderQueryOptions> opts = <DataProviderQueryOptions>{"allow_local": True, "max_scan_records": 50};
+
+        hash<DataProviderQuery> q = <DataProviderQuery>{
+            "group_by": (<DataProviderFieldReference>{"field": "g"},),
+            "output": (
+                <DataProviderQueryOutput>{"name": "g", "expression": <DataProviderFieldReference>{"field": "g"}},
+                <DataProviderQueryOutput>{"name": "cnt", "aggregate": DataProviderAggregate::Count},
+                <DataProviderQueryOutput>{"name": "cnt_v", "expression": <DataProviderFieldReference>{"field": "v"}, "aggregate": DataProviderAggregate::CountValues},
+                <DataProviderQueryOutput>{"name": "cnt_d", "expression": <DataProviderFieldReference>{"field": "v"}, "aggregate": DataProviderAggregate::CountDistinct},
+                <DataProviderQueryOutput>{"name": "tot", "expression": <DataProviderFieldReference>{"field": "v"}, "aggregate": DataProviderAggregate::Sum},
+                <DataProviderQueryOutput>{"name": "avg_v", "expression": <DataProviderFieldReference>{"field": "v"}, "aggregate": DataProviderAggregate::Avg},
+                <DataProviderQueryOutput>{"name": "min_v", "expression": <DataProviderFieldReference>{"field": "v"}, "aggregate": DataProviderAggregate::Min},
+                <DataProviderQueryOutput>{"name": "max_v", "expression": <DataProviderFieldReference>{"field": "v"}, "aggregate": DataProviderAggregate::Max},
+            ),
+            "order_by": (<DataProviderQueryOrder>{"name": "g", "desc": False},),
+        };
+        list<hash<auto>> res = collect(prov.searchQuery(q, opts));
+        assertEq(4, res.size());
+        # Order: "dec", "flt", "third", NULL (nulls last!)
+        assertEq("dec", res[0].g);
+        assertEq(3, res[0].cnt);
+        assertEq(2, res[0].cnt_v);
+        assertEq(2, res[0].cnt_d);
+        assertEq(NT_NUMBER, res[0].tot.typeCode());
+        assertEq(123456789012345678901234567891n, res[0].tot);
+
+        assertEq("flt", res[1].g);
+        assertEq(NT_FLOAT, res[1].tot.typeCode());
+        assertEq(3.5, res[1].tot);
+
+        assertEq("third", res[2].g);
+        assertEq(3, res[2].cnt);
+        assertEq(3, res[2].cnt_v);
+        assertEq(2, res[2].cnt_d);
+        assertEq(NT_NUMBER, res[2].avg_v.typeCode());
+        # 1/3 rounded to 20 significant digits
+        assertEq(0.33333333333333333333n, res[2].avg_v);
+
+        # Missing and NULL g merged into one group with g == NULL
+        assertEq(NULL, res[3].g);
+        assertEq(2, res[3].cnt);
+        assertEq(30n, res[3].tot);
+        assertEq(10, res[3].min_v);
+        assertEq(20, res[3].max_v);
+
+        # 2. Empty source with ungrouped aggregates -> 1 record!
+        InMemoryQueryProvider empty_prov(());
+        list<hash<auto>> empty_res = collect(empty_prov.searchQuery(<DataProviderQuery>{
+            "output": (
+                <DataProviderQueryOutput>{"name": "cnt", "aggregate": DataProviderAggregate::Count},
+                <DataProviderQueryOutput>{"name": "cnt_v", "expression": <DataProviderFieldReference>{"field": "v"}, "aggregate": DataProviderAggregate::CountValues},
+                <DataProviderQueryOutput>{"name": "cnt_d", "expression": <DataProviderFieldReference>{"field": "v"}, "aggregate": DataProviderAggregate::CountDistinct},
+                <DataProviderQueryOutput>{"name": "tot", "expression": <DataProviderFieldReference>{"field": "v"}, "aggregate": DataProviderAggregate::Sum},
+                <DataProviderQueryOutput>{"name": "avg_v", "expression": <DataProviderFieldReference>{"field": "v"}, "aggregate": DataProviderAggregate::Avg},
+                <DataProviderQueryOutput>{"name": "min_v", "expression": <DataProviderFieldReference>{"field": "v"}, "aggregate": DataProviderAggregate::Min},
+                <DataProviderQueryOutput>{"name": "max_v", "expression": <DataProviderFieldReference>{"field": "v"}, "aggregate": DataProviderAggregate::Max},
+            ),
+        }, opts));
+        assertEq(1, empty_res.size());
+        assertEq(0, empty_res[0].cnt);
+        assertEq(0, empty_res[0].cnt_v);
+        assertEq(0, empty_res[0].cnt_d);
+        assertEq(NULL, empty_res[0].tot);
+        assertEq(NULL, empty_res[0].avg_v);
+        assertEq(NULL, empty_res[0].min_v);
+        assertEq(NULL, empty_res[0].max_v);
+    }
+
+    testNullLastOrderingAndWarnings() {
+        list<hash<auto>> rows = (
+            {"id": 1, "k": NULL},
+            {"id": 2, "k": 10},
+            {"id": 3},
+            {"id": 4, "k": 5},
+        );
+        InMemoryQueryProvider prov(rows);
+        hash<DataProviderQueryOptions> opts = <DataProviderQueryOptions>{"allow_local": True, "max_scan_records": 20};
+
+        # Ascending: 5, 10, NULL, NULL
+        list<hash<auto>> asc = collect(prov.searchQuery(<DataProviderQuery>{
+            "output": (
+                <DataProviderQueryOutput>{"name": "id", "expression": <DataProviderFieldReference>{"field": "id"}},
+                <DataProviderQueryOutput>{"name": "k", "expression": <DataProviderFieldReference>{"field": "k"}},
+            ),
+            "order_by": (
+                <DataProviderQueryOrder>{"name": "k", "desc": False},
+                <DataProviderQueryOrder>{"name": "id", "desc": False},
+            ),
+        }, opts));
+        assertEq((4, 2, 1, 3), (map $1.id, asc));
+
+        # Descending: 10, 5, NULL, NULL (NULLs STILL last!)
+        list<hash<auto>> desc = collect(prov.searchQuery(<DataProviderQuery>{
+            "output": (
+                <DataProviderQueryOutput>{"name": "id", "expression": <DataProviderFieldReference>{"field": "id"}},
+                <DataProviderQueryOutput>{"name": "k", "expression": <DataProviderFieldReference>{"field": "k"}},
+            ),
+            "order_by": (
+                <DataProviderQueryOrder>{"name": "k", "desc": True},
+                <DataProviderQueryOrder>{"name": "id", "desc": False},
+            ),
+        }, opts));
+        assertEq((2, 4, 1, 3), (map $1.id, desc));
+
+        # Warning when limit/offset is specified without order_by
+        hash<DataProviderQueryPlan> plan = prov.planQuery(<DataProviderQuery>{"limit": 2}, opts);
+        assertTrue(plan.executable);
+        assertEq(1, plan.warnings.size());
+    }
+
+    testResidualPushdownAndLimitZero() {
+        list<hash<auto>> rows = (
+            {"id": 1, "active": True, "score": 10},
+            {"id": 2, "active": True, "score": 50},
+            {"id": 3, "active": False, "score": 90},
+            {"id": 4, "active": True, "score": 80},
+        );
+        # Provider supports == and limit, but NOT > (so score > 40 is residual -> limit MUST NOT be pushed!)
+        InMemoryQueryProvider prov(rows, <DataProviderQueryCapabilities>{
+            "complete_results": True,
+            "supports_where": True,
+            "supports_limit": True,
+            "supported_operators": {DP_SEARCH_OP_EQ: True},
+        });
+        hash<DataProviderQueryOptions> opts = <DataProviderQueryOptions>{"allow_local": True, "max_scan_records": 20};
+
+        hash<DataProviderQuery> q = <DataProviderQuery>{
+            "where_cond": <DataProviderExpression>{
+                "exp": DP_OP_AND,
+                "args": (
+                    <DataProviderExpression>{"exp": DP_SEARCH_OP_EQ, "args": (<DataProviderFieldReference>{"field": "active"}, True)},
+                    <DataProviderExpression>{"exp": DP_SEARCH_OP_GT, "args": (<DataProviderFieldReference>{"field": "score"}, 40)},
+                ),
+            },
+            "limit": 1,
+        };
+        hash<DataProviderQueryPlan> plan = prov.planQuery(q, opts);
+        assertTrue(plan.executable);
+        assertEq(1, (select plan.steps, $1.location == "source" && $1.kind == "condition").size());
+        assertEq(1, (select plan.steps, $1.location == "local" && $1.kind == "condition").size());
+        assertEq(1, (select plan.steps, $1.location == "local" && $1.kind == "limit").size());
+        assertEq(0, (select plan.steps, $1.location == "source" && $1.kind == "limit").size());
+
+        list<hash<auto>> res = collect(prov.searchQuery(q, opts));
+        assertEq(1, res.size());
+        assertEq(2, res[0].id);
+
+        # limit 0 skips source read completely
+        prov.read_calls = 0;
+        list<hash<auto>> res0 = collect(prov.searchQuery(<DataProviderQuery>{"limit": 0}));
+        assertEq((), res0);
+        assertEq(0, prov.read_calls);
+    }
+
+    testLimitsAtAndBeyond() {
+        list<hash<auto>> rows = (
+            {"g": "g1", "v": 1},
+            {"g": "g2", "v": 2},
+            {"g": "g3", "v": 3},
+        );
+        InMemoryQueryProvider prov(rows);
+
+        # 1. max_scan_records: at 3 succeeds, at 2 throws QUERY-LIMIT-EXCEEDED on 3rd record
+        hash<DataProviderQuery> q_scan = <DataProviderQuery>{
+            "where_cond": <DataProviderExpression>{"exp": DP_SEARCH_OP_GT, "args": (<DataProviderFieldReference>{"field": "v"}, 0)},
+        };
+        assertEq(3, collect(prov.searchQuery(q_scan, <DataProviderQueryOptions>{"allow_local": True, "max_scan_records": 3})).size());
+        assertThrows("QUERY-LIMIT-EXCEEDED", sub () {
+            collect(prov.searchQuery(q_scan, <DataProviderQueryOptions>{"allow_local": True, "max_scan_records": 2}));
+        });
+
+        # 2. max_groups: at 3 succeeds, at 2 throws BEFORE storing 3rd group
+        hash<DataProviderQuery> q_grp = <DataProviderQuery>{
+            "group_by": (<DataProviderFieldReference>{"field": "g"},),
+            "output": (
+                <DataProviderQueryOutput>{"name": "g", "expression": <DataProviderFieldReference>{"field": "g"}},
+                <DataProviderQueryOutput>{"name": "c", "aggregate": DataProviderAggregate::Count},
+            ),
+        };
+        assertEq(3, collect(prov.searchQuery(q_grp, <DataProviderQueryOptions>{"allow_local": True, "max_scan_records": 10, "max_groups": 3})).size());
+        assertThrows("QUERY-LIMIT-EXCEEDED", sub () {
+            collect(prov.searchQuery(q_grp, <DataProviderQueryOptions>{"allow_local": True, "max_scan_records": 10, "max_groups": 2}));
+        });
+        # Verify accumulator directly does NOT hold the 3rd group when max_groups = 2
+        DataProviderQueryAccumulator acc(q_grp.output, q_grp.group_by, 2);
+        acc.addRecord(rows[0]);
+        acc.addRecord(rows[1]);
+        assertThrows("QUERY-LIMIT-EXCEEDED", sub () {
+            acc.addRecord(rows[2]);
+        });
+        assertEq(2, acc.getGroupCount());
+
+        # 3. max_bytes: at exact bytes succeeds, 1 byte less throws BEFORE storing
+        DataProviderQueryAccumulator acc_probe(q_grp.output, q_grp.group_by);
+        acc_probe.addRecord(rows[0]);
+        int one_group_bytes = acc_probe.getUsedBytes();
+        DataProviderQueryAccumulator acc_at(q_grp.output, q_grp.group_by, NOTHING, one_group_bytes);
+        acc_at.addRecord(rows[0]);
+        assertEq(1, acc_at.getGroupCount());
+        DataProviderQueryAccumulator acc_below(q_grp.output, q_grp.group_by, NOTHING, one_group_bytes - 1);
+        assertThrows("QUERY-LIMIT-EXCEEDED", sub () {
+            acc_below.addRecord(rows[0]);
+        });
+        assertEq(0, acc_below.getGroupCount());
+
+        # 4. max_requests: refused at plan time when provider cannot count requests
+        hash<DataProviderQueryPlan> p_req = prov.planQuery(<DataProviderQuery>{},
+            <DataProviderQueryOptions>{"max_requests": 5});
+        assertFalse(p_req.executable);
+        assertTrue((select p_req.problems, $1.code == "MAX-REQUESTS-UNSUPPORTED").size() > 0);
+
+        # 5. max_time: 0ms expires immediately (at limit = 60s passes, beyond = 0ms fails)
+        assertEq(3, collect(prov.searchQuery(q_scan, <DataProviderQueryOptions>{"allow_local": True, "max_scan_records": 10, "max_time": 60s})).size());
+        assertThrows("QUERY-LIMIT-EXCEEDED", sub () {
+            # Force deadline already in the past via negative/zero timeout check after 1ms
+            AbstractDataProviderRecordIterator it = prov.searchQuery(q_scan,
+                <DataProviderQueryOptions>{"allow_local": True, "max_scan_records": 10, "max_time": 0ms});
+            usleep(2ms);
+            it.next();
+        });
+
+        # 6. Expression nesting depth: DpqlMaxExpressionLevels (128) allowed, 129 refused in planQuery
+        hash<DataProviderExpression> ok_exp = <DataProviderExpression>{"exp": DP_SEARCH_OP_EQ, "args": (1, 1)};
+        for (int i = 1; i < DpqlMaxExpressionLevels; ++i) {
+            ok_exp = <DataProviderExpression>{"exp": DP_SEARCH_OP_NOT, "args": (ok_exp,)};
+        }
+        hash<DataProviderQueryPlan> p_ok = prov.planQuery(<DataProviderQuery>{"where_cond": ok_exp},
+            <DataProviderQueryOptions>{"allow_local": True, "max_scan_records": 10});
+        assertTrue(p_ok.executable);
+
+        hash<DataProviderExpression> deep_exp = <DataProviderExpression>{"exp": DP_SEARCH_OP_NOT, "args": (ok_exp,)};
+        hash<DataProviderQueryPlan> p_deep = prov.planQuery(<DataProviderQuery>{"where_cond": deep_exp},
+            <DataProviderQueryOptions>{"allow_local": True, "max_scan_records": 10});
+        assertFalse(p_deep.executable);
+        assertTrue((select p_deep.problems, $1.code == "QUERY-LIMIT-ERROR").size() > 0);
+    }
+
+    testNegativeValidationAndRefusals() {
+        InMemoryQueryProvider prov(({"a": 1, "b": "x"},));
+
+        # 1. Local work off by default
+        hash<DataProviderQueryPlan> p_nolocal = prov.planQuery(<DataProviderQuery>{
+            "where_cond": <DataProviderExpression>{"exp": DP_SEARCH_OP_EQ, "args": (<DataProviderFieldReference>{"field": "a"}, 1)},
+        });
+        assertFalse(p_nolocal.executable);
+        assertTrue((select p_nolocal.problems, $1.code == "LOCAL-WORK-NOT-ALLOWED").size() > 0);
+
+        # 2. allow_local without max_scan_records refused
+        hash<DataProviderQueryPlan> p_noscan = prov.planQuery(<DataProviderQuery>{
+            "where_cond": <DataProviderExpression>{"exp": DP_SEARCH_OP_EQ, "args": (<DataProviderFieldReference>{"field": "a"}, 1)},
+        }, <DataProviderQueryOptions>{"allow_local": True});
+        assertFalse(p_noscan.executable);
+        assertTrue((select p_noscan.problems, $1.code == "MAX-SCAN-RECORDS-REQUIRED").size() > 0);
+
+        # 3. source_text with local text work refused
+        hash<DataProviderQueryPlan> p_st = prov.planQuery(<DataProviderQuery>{
+            "where_cond": <DataProviderExpression>{"exp": DP_SEARCH_OP_EQ, "args": (<DataProviderFieldReference>{"field": "b"}, "x")},
+        }, <DataProviderQueryOptions>{"allow_local": True, "max_scan_records": 10, "source_text": True});
+        assertFalse(p_st.executable);
+        assertTrue((select p_st.problems, $1.code == "SOURCE-TEXT-LOCAL-CONFLICT").size() > 0);
+
+        # 4. Conflicting search_options refused
+        foreach string opt in (("columns", "limit", "offset", "orderby", "groupby", "having")) {
+            hash<DataProviderQueryPlan> p_conf = prov.planQuery(<DataProviderQuery>{}, NOTHING, {opt: 1});
+            assertFalse(p_conf.executable);
+            assertTrue((select p_conf.problems, $1.code == "CONFLICTING-SEARCH-OPTION").size() > 0);
+        }
+
+        # 5. Negative limit / offset
+        assertFalse(prov.planQuery(<DataProviderQuery>{"limit": -1}).executable);
+        assertFalse(prov.planQuery(<DataProviderQuery>{"offset": -1}).executable);
+
+        # 6. Duplicate output names
+        assertFalse(prov.planQuery(<DataProviderQuery>{
+            "output": (
+                <DataProviderQueryOutput>{"name": "x", "expression": <DataProviderFieldReference>{"field": "a"}},
+                <DataProviderQueryOutput>{"name": "x", "expression": <DataProviderFieldReference>{"field": "b"}},
+            ),
+        }).executable);
+
+        # 7. Count with expression / Sum without expression
+        assertFalse(prov.planQuery(<DataProviderQuery>{
+            "output": (<DataProviderQueryOutput>{"name": "c", "expression": <DataProviderFieldReference>{"field": "a"}, "aggregate": DataProviderAggregate::Count},),
+        }).executable);
+        assertFalse(prov.planQuery(<DataProviderQuery>{
+            "output": (<DataProviderQueryOutput>{"name": "s", "aggregate": DataProviderAggregate::Sum},),
+        }).executable);
+
+        # 8. having without group_by or aggregates
+        assertFalse(prov.planQuery(<DataProviderQuery>{
+            "having": <DataProviderExpression>{"exp": DP_SEARCH_OP_GT, "args": (<DataProviderFieldReference>{"field": "a"}, 0)},
+        }).executable);
+
+        # 9. Non-group output field in grouped query
+        assertFalse(prov.planQuery(<DataProviderQuery>{
+            "group_by": (<DataProviderFieldReference>{"field": "a"},),
+            "output": (
+                <DataProviderQueryOutput>{"name": "a", "expression": <DataProviderFieldReference>{"field": "a"}},
+                <DataProviderQueryOutput>{"name": "b", "expression": <DataProviderFieldReference>{"field": "b"}},
+            ),
+        }).executable);
+
+        # 10. order_by referencing unknown output name
+        assertFalse(prov.planQuery(<DataProviderQuery>{
+            "output": (<DataProviderQueryOutput>{"name": "a", "expression": <DataProviderFieldReference>{"field": "a"}},),
+            "order_by": (<DataProviderQueryOrder>{"name": "missing"},),
+        }).executable);
+
+        # None of these invalid/refused plans ever read the source
+        assertEq(0, prov.read_calls);
+    }
+
+    testGroupByProcessorCompatibility() {
+        list<hash<auto>> rows = (
+            {"g": "a", "v": 10},
+            {"g": "a", "v": 20},
+            {"g": NULL, "v": 5},
+            {"v": 7},
+        );
+
+        # 1. Legacy mode (defaults: null_groups = False, exact = False): skips missing g, keeps present NULL, identical to before
+        QoreGroupByProcessor legacy({"group_by": "g", "aggregates": "cnt=count(),tot=sum(v)"});
+        foreach hash<auto> r in (rows) {
+            legacy.processRecord(r);
+        }
+        *list<auto> legacy_out = legacy.flushRecords();
+        assertEq(2, legacy_out.size());
+        assertEq("a", legacy_out[0].g);
+        assertEq(2, legacy_out[0].cnt);
+        assertEq(30.0, legacy_out[0].tot);
+        assertEq(NULL, legacy_out[1].g);
+        assertEq(1, legacy_out[1].cnt);
+        assertEq(5.0, legacy_out[1].tot);
+
+        # count_values / count_distinct refused in legacy mode
+        assertThrows("CONSTRUCTOR-ERROR", sub () {
+            new QoreGroupByProcessor({"group_by": "g", "aggregates": "cv=count_values(v)"});
+        });
+
+        # 2. Exact + null_groups mode: keeps NULL/missing group, exact decimal sum, count_values & count_distinct
+        QoreGroupByProcessor exact_proc({
+            "group_by": "g",
+            "aggregates": "cnt=count(),cv=count_values(v),cd=count_distinct(v),tot=sum(v)",
+            "null_groups": True,
+            "exact": True,
+        });
+        foreach hash<auto> r in (rows) {
+            exact_proc.processRecord(r);
+        }
+        *list<auto> exact_out = exact_proc.flushRecords();
+        assertEq(2, exact_out.size());
+        assertEq("a", exact_out[0].g);
+        assertEq(2, exact_out[0].cnt);
+        assertEq(2, exact_out[0].cv);
+        assertEq(2, exact_out[0].cd);
+        assertEq(NT_NUMBER, exact_out[0].tot.typeCode());
+        assertEq(30n, exact_out[0].tot);
+        assertEq(NULL, exact_out[1].g);
+        assertEq(2, exact_out[1].cnt);
+        assertEq(12n, exact_out[1].tot);
+    }
+
+    testDifferentialReference() {
+        # Independent reference records: nulls, missing keys, case-differing text, duplicates, 30-digit decimals,
+        # multi-zone dates
+        list<hash<auto>> rows = (
+            {"id": 1, "cat": "Alpha", "amt": 100000000000000000000000000001n, "ts": 2026-06-01T10:00:00Z, "flag": True},
+            {"id": 2, "cat": "alpha", "amt": 200000000000000000000000000002n, "ts": 2026-06-01T12:00:00+02:00, "flag": False},
+            {"id": 3, "cat": "Alpha", "amt": NULL, "ts": 2026-06-01T08:00:00-02:00, "flag": NULL},
+            {"id": 4, "cat": NULL, "amt": 5n, "ts": 2026-06-02T00:00:00Z, "flag": True},
+            {"id": 5, "amt": 7n, "flag": True}, # missing cat and ts
+            {"id": 6, "cat": "Beta", "amt": 5n, "ts": 2026-06-01T10:00:00Z, "flag": False},
+            {"id": 7, "cat": "Beta", "amt": 5n, "ts": 2026-06-03T00:00:00Z, "flag": True},
+        );
+        # Provider A: forces everything local
+        InMemoryQueryProvider local_prov(rows, <DataProviderQueryCapabilities>{"complete_results": True});
+        # Provider B: pushes == and && (exact text), leaving grouping/order/limit local
+        InMemoryQueryProvider push_prov(rows, <DataProviderQueryCapabilities>{
+            "complete_results": True,
+            "supports_where": True,
+            "supports_exact_text": True,
+            "supported_operators": {DP_OP_AND: True, DP_SEARCH_OP_EQ: True},
+        });
+        hash<DataProviderQueryOptions> opts = <DataProviderQueryOptions>{"allow_local": True, "max_scan_records": 100};
+
+        # Query 1: exact-text filter + grouped aggregates + order nulls-last
+        hash<DataProviderQuery> q1 = <DataProviderQuery>{
+            "where_cond": <DataProviderExpression>{"exp": DP_SEARCH_OP_EQ, "args": (<DataProviderFieldReference>{"field": "flag"}, True)},
+            "group_by": (<DataProviderFieldReference>{"field": "cat"},),
+            "output": (
+                <DataProviderQueryOutput>{"name": "cat", "expression": <DataProviderFieldReference>{"field": "cat"}},
+                <DataProviderQueryOutput>{"name": "cnt", "aggregate": DataProviderAggregate::Count},
+                <DataProviderQueryOutput>{"name": "tot", "expression": <DataProviderFieldReference>{"field": "amt"}, "aggregate": DataProviderAggregate::Sum},
+            ),
+            "order_by": (<DataProviderQueryOrder>{"name": "cat", "desc": False},),
+        };
+        list<hash<auto>> expected1 = (
+            {"cat": "Alpha", "cnt": 1, "tot": 100000000000000000000000000001n},
+            {"cat": "Beta", "cnt": 1, "tot": 5n},
+            {"cat": NULL, "cnt": 2, "tot": 12n},
+        );
+        assertEq(expected1, collect(local_prov.searchQuery(q1, opts)));
+        assertEq(expected1, collect(push_prov.searchQuery(q1, opts)));
+
+        # Query 2: multi-zone instant equality (rows 1, 2, 3, 6 all equal 2026-06-01T10:00:00Z) + count_distinct
+        hash<DataProviderQuery> q2 = <DataProviderQuery>{
+            "where_cond": <DataProviderExpression>{"exp": DP_SEARCH_OP_EQ, "args": (<DataProviderFieldReference>{"field": "ts"}, 2026-06-01T10:00:00Z)},
+            "output": (
+                <DataProviderQueryOutput>{"name": "n", "aggregate": DataProviderAggregate::Count},
+                <DataProviderQueryOutput>{"name": "distinct_cats", "expression": <DataProviderFieldReference>{"field": "cat"}, "aggregate": DataProviderAggregate::CountDistinct},
+            ),
+        };
+        # Cats among rows 1, 2, 3, 6 are "Alpha", "alpha", "Alpha", "Beta" -> 3 distinct (case-sensitive!)
+        list<hash<auto>> expected2 = ({"n": 4, "distinct_cats": 3},);
+        assertEq(expected2, collect(local_prov.searchQuery(q2, opts)));
+        assertEq(expected2, collect(push_prov.searchQuery(q2, opts)));
+
+        # Query 3: compound where with pushed == and residual > + limit
+        hash<DataProviderQuery> q3 = <DataProviderQuery>{
+            "where_cond": <DataProviderExpression>{
+                "exp": DP_OP_AND,
+                "args": (
+                    <DataProviderExpression>{"exp": DP_SEARCH_OP_EQ, "args": (<DataProviderFieldReference>{"field": "flag"}, True)},
+                    <DataProviderExpression>{"exp": DP_SEARCH_OP_GT, "args": (<DataProviderFieldReference>{"field": "id"}, 1)},
+                ),
+            },
+            "output": (<DataProviderQueryOutput>{"name": "id", "expression": <DataProviderFieldReference>{"field": "id"}},),
+            "order_by": (<DataProviderQueryOrder>{"name": "id", "desc": True},),
+            "limit": 2,
+        };
+        # Matching rows: 4, 5, 7 -> desc limit 2 -> 7, 5
+        list<hash<auto>> expected3 = ({"id": 7}, {"id": 5});
+        assertEq(expected3, collect(local_prov.searchQuery(q3, opts)));
+        assertEq(expected3, collect(push_prov.searchQuery(q3, opts)));
+    }
+}

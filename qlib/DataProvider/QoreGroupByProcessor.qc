@@ -115,11 +115,31 @@ public class QoreGroupByProcessor inherits AbstractDataProvider {
                 "required": True,
                 "example_value": "total=sum(amount),orders=count(),avg=avg(amount)",
             },
+            "null_groups": <DataProviderOptionInfo>{
+                "display_name": "Include null groups",
+                "short_desc": "Group records with missing or null group-by keys into a single null group",
+                "desc": "If `True`, records with missing or `NULL` group-by keys are grouped together with `NULL` "
+                    "as the key value instead of being skipped; defaults to `False` (legacy behavior)",
+                "type": AbstractDataProviderTypeMap."bool",
+                "default_value": False,
+            },
+            "exact": <DataProviderOptionInfo>{
+                "display_name": "Exact query semantics",
+                "short_desc": "Use exact decimal query accumulation semantics",
+                "desc": "If `True`, uses the shared exact-decimal `DataProviderQueryAccumulator` (exact `number` "
+                    "sums, 20-significant-digit half-up averages, `NULL` for empty `sum`/`avg`/`min`/`max`, single "
+                    "output row on empty ungrouped input, and `count_values`/`count_distinct` aggregates); defaults "
+                    "to `False` (legacy behavior)",
+                "type": AbstractDataProviderTypeMap."bool",
+                "default_value": False,
+            },
         };
 
         #! Supported aggregate operations
         const hash<string, bool> SupportedOps = {
             "count": True,
+            "count_values": True,
+            "count_distinct": True,
             "sum": True,
             "avg": True,
             "min": True,
@@ -168,6 +188,18 @@ public class QoreGroupByProcessor inherits AbstractDataProvider {
 
         #! A native partial must not coerce a previous number sum or extremum to a float
         bool decimal_state = False;
+
+        #! True when null_groups or exact query semantics are enabled (delegates to DataProviderQueryAccumulator)
+        bool use_query_accumulator = False;
+
+        #! Output specs for DataProviderQueryAccumulator when use_query_accumulator is True
+        *list<hash<DataProviderQueryOutput>> query_output_specs;
+
+        #! Group-by field references for DataProviderQueryAccumulator when use_query_accumulator is True
+        *list<hash<DataProviderFieldReference>> query_group_by;
+
+        #! Shared exact accumulator instance when use_query_accumulator is True
+        *DataProviderQueryAccumulator query_acc;
     }
 
     #! Creates the object with no options (for data provider navigation)
@@ -191,6 +223,39 @@ public class QoreGroupByProcessor inherits AbstractDataProvider {
         AbstractDataProvider::checkFieldPathOption("CONSTRUCTOR-ERROR", "aggregates",
             map $1.field, agg_specs, $1.field);
         QoreGroupByProcessor::checkOutputNames(group_by_fields, agg_specs);
+
+        bool opt_null_groups = copts.null_groups ?? False;
+        bool opt_exact = copts.exact ?? False;
+        use_query_accumulator = opt_null_groups || opt_exact;
+        if (!use_query_accumulator) {
+            foreach hash<GroupByAggSpec> spec in (agg_specs) {
+                if (spec.op == "count_values" || spec.op == "count_distinct") {
+                    throw "CONSTRUCTOR-ERROR",
+                        sprintf("aggregate operation %y requires exact = True", spec.op);
+                }
+            }
+        } else {
+            query_group_by = map <DataProviderFieldReference>{"field": $1}, group_by_fields;
+            query_output_specs = ();
+            for (int i = 0; i < group_by_fields.size(); ++i) {
+                push query_output_specs, <DataProviderQueryOutput>{
+                    "name": group_by_output_names[i],
+                    "expression": <DataProviderFieldReference>{"field": group_by_fields[i]},
+                };
+            }
+            foreach hash<GroupByAggSpec> spec in (agg_specs) {
+                if (spec.op == "first" || spec.op == "last") {
+                    throw "CONSTRUCTOR-ERROR",
+                        sprintf("aggregate operation %y is not supported with exact/null_groups query mode", spec.op);
+                }
+                push query_output_specs, <DataProviderQueryOutput>{
+                    "name": spec.output_name,
+                    "expression": spec.field ? <DataProviderFieldReference>{"field": spec.field} : NOTHING,
+                    "aggregate": cast<enum<DataProviderAggregate>>(spec.op),
+                };
+            }
+            query_acc = new DataProviderQueryAccumulator(query_output_specs, query_group_by);
+        }
         configured = True;
     }
 
@@ -265,6 +330,10 @@ public class QoreGroupByProcessor inherits AbstractDataProvider {
     private accumulateRecord(auto record, bool limited = hasKeepLimit()) {
         if (!configured) {
             throw "PROCESSOR-ERROR", "QoreGroupByProcessor: not configured; provide constructor options";
+        }
+        if (use_query_accumulator) {
+            query_acc.addRecord(record);
+            return;
         }
         # build group key and capture group values
         hash<auto> gv;
@@ -375,6 +444,9 @@ public class QoreGroupByProcessor inherits AbstractDataProvider {
 
     #! Returns True if all configured group and aggregate fields can use column-block accumulation
     private bool canUseColumnBlockAccumulator() {
+        if (use_query_accumulator) {
+            return False;
+        }
         return (all isColumnBlockField($1), group_by_fields)
             && (all !$1.field || isColumnBlockField($1.field), agg_specs);
     }
@@ -474,7 +546,14 @@ public class QoreGroupByProcessor inherits AbstractDataProvider {
 
     #! Builds one result record per group with computed aggregates
     private *list<auto> buildFlushRows() {
-        if (!configured || !groups) {
+        if (!configured) {
+            return;
+        }
+        if (use_query_accumulator) {
+            list<hash<auto>> rv = query_acc.finish();
+            return rv ? rv : NOTHING;
+        }
+        if (!groups) {
             return;
         }
 
@@ -514,6 +593,9 @@ public class QoreGroupByProcessor inherits AbstractDataProvider {
     #! Clears accumulated group and shape state after a flush
     private clearAccumulatedState() {
         remove groups;
+        if (use_query_accumulator) {
+            query_acc = new DataProviderQueryAccumulator(query_output_specs, query_group_by);
+        }
         decimal_state = False;
         pending_output_shape = cast<enum<DataProviderShape>>(DataProviderShape::RowRecords);
         pending_output_shape_set = False;
@@ -852,7 +934,7 @@ public class QoreGroupByProcessor inherits AbstractDataProvider {
 
     #! Attempts a native DataFrame group-by aggregate for simple aggregate specs
     private *auto tryNativeDataFrameAggregate(auto records) {
-        if (!canUseNativeDataFrameAggregate() || inlist("auto", records.dtypes())) {
+        if (use_query_accumulator || !canUseNativeDataFrameAggregate() || inlist("auto", records.dtypes())) {
             return;
         }
 
