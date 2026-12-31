@@ -3030,6 +3030,9 @@ nothing parseURL() [flags=RUNTIME_NOOP] {
       that @ref Qore::SandboxManager::requestInterrupt() "requestInterrupt()" can terminate the entire process group.
     - Without a SandboxManager, the child stays in the current process group, so terminal signals (for example, Ctrl-C)
       are delivered to both the parent and child as usual.
+    - On a system without \c posix_spawn() (no supported platform), the child always stays in the current process group,
+      and a running command is not ended when the thread is cancelled, when the sandbox is interrupted or when its time
+      limit ends.
 
     @par Output pipe:
     The output of the command is read from a pipe whose ends are close-on-exec: a process that another thread starts
