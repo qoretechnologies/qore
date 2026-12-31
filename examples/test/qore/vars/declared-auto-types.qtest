@@ -21,15 +21,18 @@
     type; a loop can give the variable a value of another type, and so can other code the lvalue that a reference
     names.  Compiled code takes the values as they are, except that a division is the int or float division in every
     mode if the parser chose it.  The AST interpreter also compares values with the comparison that the parser chose,
-    so \c rows.q and \c references.q have an output of their own for each of the
-    two, ex: \c rows.ast.expected and \c rows.compiled.expected.  Beside each row that depends on such a type is its
-    twin, the same code with a type that the parser does not narrow, which gives the same output in every mode.
+    so \c rows.q has an output of its own for each of the two, \c rows.ast.expected and \c rows.compiled.expected.
+    Beside each row that depends on such a type is its twin, the same code with a type that the parser does not narrow,
+    which gives the same output in every mode.
 
     - \c rows.q: operators, the map operators and the statements that run code in another order than the parser
       reads it
     - \c overload.q: calls of a function with several variants, the same output in every mode
+    - \c variant-kept.q and \c variant-refused.q: calls of a method with one variant of its own and an inherited one,
+      and of a function with two variants, where the variant that the parser found takes the value and where it refuses
+      it, the same output in every mode
     - \c literal.q: hash literals, which have the type that the parser found, the same output in every mode
-    - \c references.q: values read through a variable of a reference type
+    - \c references.q: values read through a variable of a reference type, the same output in every mode
     - \c operators.q and \c operators-hash.q: + with lists and hashes, slices and the iterate operator, the same
       output in every mode
     - \c containers.q: arguments that are variables of the declared type of the parameter, a list or a hash with an
@@ -48,8 +51,10 @@ class DeclaredAutoTypesTest inherits QUnit::Test {
         const Programs = {
             "rows": ("rows.ast.expected", "rows.compiled.expected"),
             "overload": ("overload.expected", "overload.expected"),
+            "variant-kept": ("variant-kept.expected", "variant-kept.expected"),
+            "variant-refused": ("variant-refused.expected", "variant-refused.expected"),
             "literal": ("literal.expected", "literal.expected"),
-            "references": ("references.ast.expected", "references.compiled.expected"),
+            "references": ("references.expected", "references.expected"),
             "operators": ("operators.expected", "operators.expected"),
             "operators-hash": ("operators-hash.expected", "operators-hash.expected"),
             "containers": ("containers.expected", "containers.expected"),
@@ -57,8 +62,8 @@ class DeclaredAutoTypesTest inherits QUnit::Test {
         };
 
         #! the programs that are also compiled with qcc
-        const CompiledPrograms = ("rows", "literal", "references", "operators", "operators-hash", "containers",
-            "arguments");
+        const CompiledPrograms = ("rows", "variant-kept", "literal", "references", "operators", "operators-hash",
+            "containers", "arguments");
     }
 
     constructor() : QUnit::Test("DeclaredAutoTypesTest", "1.0", \ARGV) {

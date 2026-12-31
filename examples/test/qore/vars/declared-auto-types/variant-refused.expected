@@ -1,0 +1,6 @@
+variant refuses: inherited integer:1 own string:"a"
+variant refuses, twin: inherited integer:1 own string:"a"
+variant refuses, try: inherited integer:1 own string:"a"
+variant refuses, try, twin: inherited integer:1 own string:"a"
+function, variant refuses: first integer:1 second string:"a"
+function, variant refuses, twin: first integer:1 second string:"a"
