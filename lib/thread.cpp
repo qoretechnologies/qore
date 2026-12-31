@@ -13454,12 +13454,12 @@ int ProgramThreadCountContextHelper::checkFramelessCalls(ThreadData* td, int fra
         if (entry) {
             if (!entry->hasLocalVarFrame()) {
                 if (i == frame) {
-                    xsink->raiseException("AOT-FRAME-ERROR", "frame %d is a call of '%s' that was made directly to "
-                        "compiled code, which has no frame of its own: its local variables cannot be accessed", i,
+                    xsink->raiseException("AOT-FRAME-ERROR", "frame %d is a call of '%s' that was made without a "
+                        "frame of its own: its local variables cannot be accessed", i,
                         loc->getCallName().c_str());
                 } else {
-                    xsink->raiseException("AOT-FRAME-ERROR", "frame %d is a call of '%s' that was made directly to "
-                        "compiled code, which has no frame of its own: frame %d cannot be found", i,
+                    xsink->raiseException("AOT-FRAME-ERROR", "frame %d is a call of '%s' that was made without a "
+                        "frame of its own: frame %d cannot be found", i,
                         loc->getCallName().c_str(), frame);
                 }
                 return -1;
