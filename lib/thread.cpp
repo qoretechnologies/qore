@@ -15790,6 +15790,15 @@ QoreSandboxLimitCaps qore_sandbox_limit_caps() {
             caps.async_tasks = info.max_tasks;
             caps.async_timers = info.max_timers;
             caps.creators.add(governing.get());
+            // what waits for the code counts in the sandboxes of the calls that it is in as well; each enforces its
+            // own limits, which do not become limits of the new sandbox, as its code could read them there
+            auto add_enclosing = [&caps](const QoreSandboxManager* sm) -> bool {
+                caps.creators.add(sm);
+                return true;
+            };
+            if (ThreadData* td = thread_data.get()) {
+                visit_thread_call_sandboxes(td, true, add_enclosing);
+            }
         }
     }
     if (!qore_calling_code_is_untrusted()) {
