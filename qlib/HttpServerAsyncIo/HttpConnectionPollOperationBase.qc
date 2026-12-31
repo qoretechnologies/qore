@@ -59,6 +59,11 @@ public class HttpConnectionPollOperationBase inherits AbstractPollOperation<auto
         *HttpAsyncTarget completion_target;
     }
 
+    private:internal {
+        #! The object for the log value of the request that the operation serves, if any
+        *object log_context;
+    }
+
     #! Sets the completion context for onComplete() dispatch
     /** Called by HttpAsyncSocketIoController before submitting the operation.
         @param controller the controller to call handleConnectionResult() on
@@ -102,6 +107,22 @@ public class HttpConnectionPollOperationBase inherits AbstractPollOperation<auto
         completion_uh = uh;
         completion_state = state;
         completion_target = target;
+    }
+
+    #! Sets the object for the log value of the request that the operation serves (qore#10377)
+    /** Called by HttpAsyncSocketIoController before submitting the operation, if it has a log callback
+
+        @nodoc
+    */
+    setLogContext(object log_context) {
+        self.log_context = log_context;
+    }
+
+    #! Returns the object for the log value of the request that the operation serves, if any
+    /** @nodoc
+    */
+    *object getLogContext() {
+        return log_context;
     }
 
     #! Called when the operation completes; dispatches result to the controller

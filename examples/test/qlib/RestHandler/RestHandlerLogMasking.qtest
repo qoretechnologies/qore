@@ -205,6 +205,17 @@ class CustomMaskRestHandler inherits RestHandler {
     }
 }
 
+#! Handles requests with a context that does not have the header
+class NoHeaderRestHandler inherits RestHandler {
+    constructor(Logger logger) : RestHandler(logger) {
+    }
+
+    hash<HttpResponseInfo> handleRequest(HttpListenerInterface listener, Socket s, hash<auto> cx, hash<auto> hdr,
+            *data b) {
+        return RestHandler::handleRequest(listener, s, cx - "hdr", hdr, b);
+    }
+}
+
 #! Counts the values masked for log messages
 class CountingRestHandler inherits RestHandler {
     public {
@@ -393,6 +404,8 @@ public class RestHandlerLogMaskingTest inherits QUnit::Test {
         addTestCase("an unknown subclass", \testUnknownSubclass());
         addTestCase("listener header and body logging", \testListenerLogging());
         addTestCase("no handler for a request with credentials", \testNoHandler());
+        addTestCase("requests that the server refuses", \testRefusedRequests());
+        addTestCase("a message body error without a header in the context", \testNoHeaderInContext());
         addTestCase("URL-bearing headers", \testUrlHeaders());
         addTestCase("query values of request targets", \testRequestTargetQuery());
         addTestCase("REST arguments from the query", \testQueryArgs());
@@ -405,6 +418,7 @@ public class RestHandlerLogMaskingTest inherits QUnit::Test {
         addTestCase("multi-hop REST dispatch re-masks when handleRequest tightens query_log_mask (qore#9637)",
             \testMultiHopStrictQueryMaskReMasks());
         addTestCase("a method that is not implemented", \testUnimplementedMethod());
+        addTestCase("names of methods and classes from the request", \testRequestNames());
         addTestCase("arguments with many parts", \testManyParts());
         addTestCase("a large error for the client", \testLargeError());
         addTestCase("a credential in a long argument name is masked whole before the length cap",
@@ -721,6 +735,8 @@ public class RestHandlerLogMaskingTest inherits QUnit::Test {
             hash<auto> info;
             try {
                 client.send(NOTHING, "GET", "/none", {
+                    "Content-Type": "https://public-user:SECRET-REQ-type@public-type.invalid/a",
+                    "User-Agent": "public-agent (https://public-user:SECRET-REQ-agent@public-type.invalid/b)",
                     "Authorization": "Bearer SECRET-REQ-header",
                     "X-Api-Key": "SECRET-REQ-key",
                     "X-Public": "public-header",
@@ -729,9 +745,59 @@ public class RestHandlerLogMaskingTest inherits QUnit::Test {
                 assertEq("HTTP-CLIENT-RECEIVE-ERROR", ex.err);
             }
         });
-        assertRegex("no handler", log);
+        assertRegex("no handler for [^\n]*, content-type=[^\n]*public-type", log);
         checkNoSecrets(log);
-        checkPublic(log, ("public-header",));
+        checkPublic(log, ("public-header", "agent: \"public-agent (https://<masked>@public-type"));
+    }
+
+    #! the values that the server quotes when it refuses a request are masked in its log, and unchanged in the answer
+    testRefusedRequests() {
+        string address = "https://public-user:SECRET-REQ-value@public-value.invalid/x";
+        string long_method = strmul("M", 500);
+        string log = run(sub (HTTPClient client) {
+            hash<UrlInfo> url = parse_url(client.getURL());
+            foreach hash<auto> i in ((
+                {"method": address, "code": 501},
+                {"method": long_method, "code": 501},
+                {"method": "GET", "field": "Expect: " + address, "code": 400},
+                {"method": "GET", "field": "Expect: token=SECRET-REQ-expect", "code": 400},
+                {"method": "GET", "field": "Content-Length: token=SECRET-REQ-length", "code": 400},
+            )) {
+                Socket s();
+                s.connect(url.host + ":" + url.port, 20s);
+                s.send(sprintf("%s /root HTTP/1.1\r\nHost: 127.0.0.1\r\nConnection: close\r\n%s\r\n", i.method,
+                    i.field ? i.field + "\r\n" : ""));
+                hash<auto> hdr = s.readHTTPHeader(20s);
+                assertEq(i.code, hdr.status_code, i.method + " " + i.field);
+                string answer = s.recv(hdr."content-length".toInt(), 20s);
+                string value = i.field ? i.field.substr(i.field.find(": ") + 2) : i.method;
+                assertGt(-1, answer.find(value), "the answer has the value as it is");
+            }
+        });
+        checkNoSecrets(log);
+        assertEq(-1, log.find(strmul("M", 101)), "a long method is shortened");
+        assertRegex("unknown / unsupported HTTP method \"https://<masked>@public-value", log);
+        assertRegex("unrecognized 'Expect' header: \"https://<masked>@public-value", log);
+        assertRegex("invalid Content-Length \"[^\"\n]*<masked>", log);
+    }
+
+    #! the error of a message body is logged and answered if the context of the request does not have the header
+    testNoHeaderInContext() {
+        CapturingAppender appender();
+        Logger logger("capture", LoggerLevel::getLevel(LoggerLevel::DEBUG));
+        logger.addAppender(appender);
+        NoHeaderRestHandler rest(logger);
+        rest.addClass(new RootRestClass());
+        serve(rest, "^root", sub (HTTPClient client) {
+            hash<auto> info;
+            try {
+                client.send("{\"SECRET-REQ-body", "POST", "/root", {"Content-Type": "application/json"}, False, \info);
+                fail("no error for an invalid message body");
+            } catch (hash<ExceptionInfo> ex) {
+                assertEq(400, ex.arg.status_code, ex.err + ": " + ex.desc);
+            }
+        });
+        checkNoSecrets(foldl $1 + "\n" + $2, appender.messages);
     }
 
     #! the query values and user information of URL-bearing headers are masked in the logged headers (qore#8485)
@@ -949,6 +1015,46 @@ public class RestHandlerLogMaskingTest inherits QUnit::Test {
         string strict_log = foldl $1 + "\n" + $2, strict_lines;
         assertRegex("\"page\"", strict_log);
         assertNRegex("FakeQueryV9637", strict_log);
+    }
+
+    #! names that come from the request are logged masked and shortened; the call and the answer use them as they are
+    testRequestNames() {
+        string address = "https://public-user:SECRET-REQ-name@public-name.invalid/x";
+        string long_name = strmul("n", 500);
+        code requests = sub (HTTPClient client) {
+            foreach hash<auto> i in ((
+                {"path": "/root?action=" + address, "code": 501, "text": address.substr(1)},
+                {"path": "/root?action=" + long_name, "code": 501, "text": long_name.substr(1)},
+                {"path": "/root/" + encode_url(address, True), "code": 404, "text": "public-user"},
+            )) {
+                hash<auto> info;
+                try {
+                    client.send(NOTHING, "GET", i.path, {"Accept": "application/json"}, False, \info);
+                    fail("no error for " + i.path);
+                } catch (hash<ExceptionInfo> ex) {
+                    assertEq("HTTP-CLIENT-RECEIVE-ERROR", ex.err);
+                    assertEq(i.code, ex.arg.status_code, i.path);
+                    assertGt(-1, ex.arg.body.toString().find(i.text), "the answer has the name as it is");
+                }
+            }
+        };
+        foreach int level in ((LoggerLevel::DEBUG, LoggerLevel::ERROR)) {
+            CapturingAppender appender();
+            CountingRestHandler rest = countingHandler(level, appender);
+            serve(rest, "^root", requests);
+            string log = foldl $1 + "\n" + $2, appender.messages;
+            assertRegex("DISPATCH-ERROR: cannot dispatch to unimplemented method "
+                "\"getHttps://<masked>@public-name", log);
+            assertRegex("DISPATCH-ERROR: cannot dispatch to unimplemented method \"getN" + strmul("n", 96)
+                + "\\.\\.\\.\"", log);
+            checkNoSecrets(log);
+            assertEq(-1, log.find(strmul("n", 100)), "a long name is shortened");
+            if (level == LoggerLevel::DEBUG) {
+                assertRegex("dispatching method \"getHttps://<masked>@public-name", log);
+                # an address with encoded characters is masked whole
+                assertRegex("unknown subclass \"<masked>\"", log);
+            }
+        }
     }
 
     testUnimplementedMethod() {

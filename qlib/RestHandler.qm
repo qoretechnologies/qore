@@ -594,6 +594,9 @@ Content-Length: 16
       "AbstractHttpRequestHandler::getDispatchWithheldHeaders()", and gets the plain data of the request context under
       the keys that the handler names with @ref HttpServer::AbstractHttpRequestHandler::getDispatchContextKeys()
       "AbstractHttpRequestHandler::getDispatchContextKeys()"
+    - a method or class name in a log message about the dispatch of a request, which can come from the request, is
+      logged as with @ref HttpServer::http_get_masked_excerpt() "http_get_masked_excerpt()": masked, and at most its
+      first 100 characters
 
     @section rh_1_33 RestHandler v1.33
     - the dispatch and \c DISPATCH-ERROR log messages give the names of the arguments, without values and types at any
@@ -2414,7 +2417,9 @@ public namespace RestHandler {
                     }
 
                     if (rh.isLogDebugEnabled()) {
-                        rh.logDebug("REST DBG: class %y: unknown subclass %y: method %y args: %s", name(), cname, mn,
+                        rh.logDebug("REST DBG: class %y: unknown subclass %y: method %y args: %s",
+                            AbstractRestClass::getMaskedNameForLog(name()),
+                            AbstractRestClass::getMaskedNameForLog(cname), AbstractRestClass::getMaskedNameForLog(mn),
                             AbstractRestClass::getMaskedArgNamesLogString(rh, cx, args));
                     }
                     return unknownSubClassError(cname, cx, args);
@@ -2428,8 +2433,10 @@ public namespace RestHandler {
 
                 # INVARIANT: only argument names are logged, never their values or types
                 if (rh.isLogDebugEnabled()) {
-                    rh.logDebug("REST DBG: class %y: dispatching to subclass %y: method %y args: %s", name(), cname,
-                        mn, AbstractRestClass::getMaskedArgNamesLogString(rh, cx, args));
+                    rh.logDebug("REST DBG: class %y: dispatching to subclass %y: method %y args: %s",
+                        AbstractRestClass::getMaskedNameForLog(name()), AbstractRestClass::getMaskedNameForLog(cname),
+                        AbstractRestClass::getMaskedNameForLog(mn),
+                        AbstractRestClass::getMaskedArgNamesLogString(rh, cx, args));
                 }
 
                 # decided when the class is handed the request, whatever the handler hosted when the request started
@@ -2443,7 +2450,8 @@ public namespace RestHandler {
                     filtered ? rh.getRestClassArgs(cx, args) : args);
             }
             if (rh.isLogDebugEnabled()) {
-                rh.logDebug("REST DBG: class %y: dispatching method %y args: %s", name(), mn,
+                rh.logDebug("REST DBG: class %y: dispatching method %y args: %s",
+                    AbstractRestClass::getMaskedNameForLog(name()), AbstractRestClass::getMaskedNameForLog(mn),
                     AbstractRestClass::getMaskedArgNamesLogString(rh, cx, args));
             }
             if (*hash<HttpHandlerResponseInfo> refused = rest_check_session_code()) {
@@ -2672,7 +2680,9 @@ public namespace RestHandler {
                     string desc = !cx.debug
                         ? sprintf("%s: %s", get_ex_pos(ex), log_get_masked_exception_summary(ex))
                         : log_get_masked_exception_string(ex);
-                    rh.logDebug("REST DBG: class %y: stream method %y: %s", name(), sn, rh.maskData(desc));
+                    rh.logDebug("REST DBG: class %y: stream method %y: %s",
+                        AbstractRestClass::getMaskedNameForLog(name()), AbstractRestClass::getMaskedNameForLog(sn),
+                        rh.maskData(desc));
                 }
                 rethrow;
             }
@@ -2724,7 +2734,9 @@ public namespace RestHandler {
                     string desc = !cx.debug
                         ? sprintf("%s: %s", get_ex_pos(ex), log_get_masked_exception_summary(ex))
                         : log_get_masked_exception_string(ex);
-                    rh.logDebug("REST DBG: class %y: stream method %y: %s", name(), sn, rh.maskData(desc));
+                    rh.logDebug("REST DBG: class %y: stream method %y: %s",
+                        AbstractRestClass::getMaskedNameForLog(name()), AbstractRestClass::getMaskedNameForLog(sn),
+                        rh.maskData(desc));
                 }
                 rethrow;
             }
@@ -2752,9 +2764,12 @@ public namespace RestHandler {
                     # the message is always given to logError(), which a subclass can reimplement;
                     # log only argument names, never their values
                     bool log = rh.isLogErrorEnabled();
+                    string log_mn = AbstractRestClass::getMaskedNameForLog(mn);
                     rh.logError("DISPATCH-ERROR: cannot dispatch to unimplemented method %y: class %y, args: %s: %s",
-                        mn, name(), log ? AbstractRestClass::getMaskedArgNamesLogString(rh, cx, ah) : "<omitted>",
-                        log ? rh.maskData(get_exception_string(ex)) : log_get_masked_exception_code(ex));
+                        log_mn, AbstractRestClass::getMaskedNameForLog(name()),
+                        log ? AbstractRestClass::getMaskedArgNamesLogString(rh, cx, ah) : "<omitted>",
+                        log ? AbstractRestClass::getMissingMethodText(rh, ex, mn, log_mn)
+                            : log_get_masked_exception_code(ex));
                     # see if alternate methods would work
                     list<string> hl = ();
                     # break flag
@@ -2791,7 +2806,9 @@ public namespace RestHandler {
                     string desc = !cx.debug
                         ? sprintf("%s: %s", get_ex_pos(ex), log_get_masked_exception_summary(ex))
                         : log_get_masked_exception_string(ex);
-                    rh.logDebug("REST DBG: class %y: method %y: %s", name(), mn, rh.maskData(desc));
+                    rh.logDebug("REST DBG: class %y: method %y: %s",
+                        AbstractRestClass::getMaskedNameForLog(name()), AbstractRestClass::getMaskedNameForLog(mn),
+                        rh.maskData(desc));
                 }
                 rethrow;
             }
@@ -2811,6 +2828,26 @@ public namespace RestHandler {
                     == HttpServer::HttpQueryLogMasking::MaskAll;
             } catch () {
                 return True;
+            }
+        }
+
+        #! returns the name of a method or class for a log message: masked and at most its first 100 characters
+        /** The name can come from the request: the \c action argument or an element of the path
+        */
+        private:internal static string getMaskedNameForLog(string name) {
+            return http_get_masked_excerpt(name);
+        }
+
+        #! returns the masked text of an exception for the call of a missing method for the log
+        /** The text has the name of the method as well, which is replaced with the one for the log
+        */
+        private:internal static string getMissingMethodText(RestHandler rh, hash<ExceptionInfo> ex, string mn,
+                string log_mn) {
+            try {
+                return rh.maskData(replace(get_exception_string(ex), mn, log_mn));
+            } catch () {
+                # a name that cannot be converted to the encoding of the text
+                return log_get_masked_exception_code(ex);
             }
         }
 
@@ -3660,7 +3697,7 @@ public namespace RestHandler {
             @param ex the parse exception
             @param hdr the request header hash (for the \c Content-Type)
             @param body the request body as received (for its size)
-            @param withheld_names the names of the fields put back for a getWholeRequest() re-parse; when set, the
+            @param withheld_names the names of what was withheld, for a getWholeRequest() re-parse; when set, the
             error is logged with the code and these names only, never body text, even when \c log_recv_body is set
         */
         private:internal logRequestBodyParseError(hash<ExceptionInfo> ex, hash<auto> hdr, *data body,
@@ -3715,7 +3752,7 @@ public namespace RestHandler {
         #! Logs a request parsing exception and builds an HTTP 400/405 response if applicable, or NOTHING to rethrow
         private:internal *hash<HttpResponseInfo> makeRequestParseErrorResponse(hash<auto> cx, auto http_method,
                 string path, hash<ExceptionInfo> ex, *data body) {
-            logRequestBodyParseError(ex, cx.hdr, body);
+            logRequestBodyParseError(ex, cx.hdr ?? {}, body);
             # return a 400 Bad Request response to encoding, serialization, or validation errors
             if (isRequestBodyError(ex.err)) {
                 return AbstractHttpRequestHandler::makeResponse(400, sprintf("%s: %s", ex.err, ex.desc),
