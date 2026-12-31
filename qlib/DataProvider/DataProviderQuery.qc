@@ -544,26 +544,33 @@ public class DataProviderQueryEvaluator {
         bool neg = num < 0n;
         number anum = neg ? -num : num;
         number d = number(denom);
-        # Determine exact base-10 exponent floor(log10(anum / d)) without text formatting
-        int exp = int(floor(log10(float(anum / d))));
+        # Determine exact base-10 exponent floor(log10(anum / d)) on MPFR number (no float narrowing!)
+        int exp = int(floor(log10(anum / d)));
         number ten_sig = pow10n(sig_digits);
         number ten_sig_m1 = pow10n(sig_digits - 1);
         int scale_exp = sig_digits - 1 - exp;
-        number scaled = scale_exp >= 0 ? (anum * pow10n(scale_exp)) : (anum / pow10n(-scale_exp));
-        number q_int = floor(scaled / d);
-        # Exact boundary adjustment so ten_sig_m1 <= q_int < ten_sig
-        while (q_int >= ten_sig) {
+        number num_s = scale_exp >= 0 ? (anum * pow10n(scale_exp)) : anum;
+        number den_s = scale_exp >= 0 ? d : (d * pow10n(-scale_exp));
+        number q_int = floor(num_s / den_s);
+        # Exact boundary adjustment so ten_sig_m1 <= q_int < ten_sig (bounded loop)
+        int guard = 0;
+        while (q_int >= ten_sig && guard < 8) {
+            ++guard;
             --scale_exp;
-            scaled = scale_exp >= 0 ? (anum * pow10n(scale_exp)) : (anum / pow10n(-scale_exp));
-            q_int = floor(scaled / d);
+            num_s = scale_exp >= 0 ? (anum * pow10n(scale_exp)) : anum;
+            den_s = scale_exp >= 0 ? d : (d * pow10n(-scale_exp));
+            q_int = floor(num_s / den_s);
         }
-        while (q_int < ten_sig_m1) {
+        guard = 0;
+        while (q_int < ten_sig_m1 && guard < 8) {
+            ++guard;
             ++scale_exp;
-            scaled = scale_exp >= 0 ? (anum * pow10n(scale_exp)) : (anum / pow10n(-scale_exp));
-            q_int = floor(scaled / d);
+            num_s = scale_exp >= 0 ? (anum * pow10n(scale_exp)) : anum;
+            den_s = scale_exp >= 0 ? d : (d * pow10n(-scale_exp));
+            q_int = floor(num_s / den_s);
         }
-        number rem = scaled - q_int * d;
-        if (rem * 2n >= d) {
+        number rem = num_s - q_int * den_s;
+        if (rem * 2n >= den_s) {
             q_int += 1n;
             if (q_int >= ten_sig) {
                 q_int = ten_sig_m1;
@@ -665,7 +672,7 @@ public class DataProviderQueryEvaluator {
             return exists evalValue(rec, args[0]);
         }
 
-        # Equality: only literal NULL tests for null or missing; comparison with NaN is False
+        # Equality: only literal NULL tests for null or missing; NULL yields UNKNOWN before NaN -> False
         if (op == DP_SEARCH_OP_EQ) {
             if (isNullLiteral(args[1])) {
                 return isNullOrMissing(evalValue(rec, args[0]));
@@ -675,6 +682,9 @@ public class DataProviderQueryEvaluator {
             }
             auto va = evalValue(rec, args[0]);
             auto vb = evalValue(rec, args[1]);
+            if (isNullOrMissing(va) || isNullOrMissing(vb)) {
+                return NOTHING;
+            }
             if (isNanValue(va) || isNanValue(vb)) {
                 return False;
             }
@@ -682,7 +692,7 @@ public class DataProviderQueryEvaluator {
             return exists c ? (c == 0) : NOTHING;
         }
 
-        # Inequality: only literal NULL tests for non-null; comparison with NaN is False
+        # Inequality: only literal NULL tests for non-null; NULL yields UNKNOWN before NaN -> False
         if (op == DP_SEARCH_OP_NE) {
             if (isNullLiteral(args[1])) {
                 return !isNullOrMissing(evalValue(rec, args[0]));
@@ -692,6 +702,9 @@ public class DataProviderQueryEvaluator {
             }
             auto va = evalValue(rec, args[0]);
             auto vb = evalValue(rec, args[1]);
+            if (isNullOrMissing(va) || isNullOrMissing(vb)) {
+                return NOTHING;
+            }
             if (isNanValue(va) || isNanValue(vb)) {
                 return False;
             }
@@ -699,10 +712,13 @@ public class DataProviderQueryEvaluator {
             return exists c ? (c != 0) : NOTHING;
         }
 
-        # Ordering comparisons: comparison with NaN is False
+        # Ordering comparisons: NULL yields UNKNOWN before NaN -> False
         if (op == DP_SEARCH_OP_LT || op == DP_SEARCH_OP_LE || op == DP_SEARCH_OP_GT || op == DP_SEARCH_OP_GE) {
             auto va = evalValue(rec, args[0]);
             auto vb = evalValue(rec, args[1]);
+            if (isNullOrMissing(va) || isNullOrMissing(vb)) {
+                return NOTHING;
+            }
             if (isNanValue(va) || isNanValue(vb)) {
                 return False;
             }
@@ -756,18 +772,29 @@ public class DataProviderQueryEvaluator {
             return has_unknown ? NOTHING : False;
         }
 
-        # BETWEEN (3VL): x >= lo && x <= hi; comparison with NaN is False
+        # BETWEEN (3VL): (x >= lo) && (x <= hi), where NULL yields UNKNOWN before NaN -> False
         if (op == DP_SEARCH_OP_BETWEEN) {
             auto x = evalValue(rec, args[0]);
             auto lo = evalValue(rec, args[1]);
             auto hi = evalValue(rec, args[2]);
-            if (isNanValue(x) || isNanValue(lo) || isNanValue(hi)) {
-                return False;
+            *bool ge_lo;
+            if (isNullOrMissing(x) || isNullOrMissing(lo)) {
+                ge_lo = NOTHING;
+            } else if (isNanValue(x) || isNanValue(lo)) {
+                ge_lo = False;
+            } else {
+                *int clo = compareValuesCondition(x, lo);
+                ge_lo = exists clo ? (clo >= 0) : NOTHING;
             }
-            *int clo = compareValuesCondition(x, lo);
-            *int chi = compareValuesCondition(x, hi);
-            *bool ge_lo = exists clo ? (clo >= 0) : NOTHING;
-            *bool le_hi = exists chi ? (chi <= 0) : NOTHING;
+            *bool le_hi;
+            if (isNullOrMissing(x) || isNullOrMissing(hi)) {
+                le_hi = NOTHING;
+            } else if (isNanValue(x) || isNanValue(hi)) {
+                le_hi = False;
+            } else {
+                *int chi = compareValuesCondition(x, hi);
+                le_hi = exists chi ? (chi <= 0) : NOTHING;
+            }
             if (ge_lo === False || le_hi === False) {
                 return False;
             }

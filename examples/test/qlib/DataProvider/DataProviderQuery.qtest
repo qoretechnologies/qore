@@ -1016,5 +1016,30 @@ public class DataProviderQueryTest inherits QUnit::Test {
                 "where_cond": <DataProviderExpression>{"exp": DP_SEARCH_OP_EQ, "args": (<DataProviderFieldReference>{"field": "a"}, 1)},
             }, <DataProviderQueryOptions>{"allow_local": True, "max_scan_records": 0}));
         });
+
+        # R3 fix 1: exactAvgHalfUp on numbers outside double range (1e400n, 1e-400n)
+        InMemoryQueryProvider big_exp_prov(({"v": 1e400n}, {"v": 3e400n}));
+        assertEq(2e400n, collect(big_exp_prov.searchQuery(<DataProviderQuery>{
+            "output": (<DataProviderQueryOutput>{"name": "a", "expression": <DataProviderFieldReference>{"field": "v"}, "aggregate": DataProviderAggregate::Avg},),
+        }, opts))[0].a);
+        InMemoryQueryProvider small_exp_prov(({"v": 1e-400n}, {"v": 3e-400n}));
+        assertEq(2e-400n, collect(small_exp_prov.searchQuery(<DataProviderQuery>{
+            "output": (<DataProviderQueryOutput>{"name": "a", "expression": <DataProviderFieldReference>{"field": "v"}, "aggregate": DataProviderAggregate::Avg},),
+        }, opts))[0].a);
+
+        # R3 fix 2: NULL vs NaN precedence — !(@v == @nan@) and !(@v BETWEEN @nan@ AND 10) must EXCLUDE v=NULL (id=5)
+        list<hash<auto>> r_not_nan_eq = collect(nan_prov.searchQuery(<DataProviderQuery>{
+            "where_cond": <DataProviderExpression>{"exp": DP_SEARCH_OP_NOT, "args": (
+                <DataProviderExpression>{"exp": DP_SEARCH_OP_EQ, "args": (<DataProviderFieldReference>{"field": "v"}, @nan@)},
+            )},
+        }, opts));
+        assertEq((1, 2, 3, 4), (map $1.id, r_not_nan_eq));
+
+        list<hash<auto>> r_not_nan_bet = collect(nan_prov.searchQuery(<DataProviderQuery>{
+            "where_cond": <DataProviderExpression>{"exp": DP_SEARCH_OP_NOT, "args": (
+                <DataProviderExpression>{"exp": DP_SEARCH_OP_BETWEEN, "args": (<DataProviderFieldReference>{"field": "v"}, @nan@, 10)},
+            )},
+        }, opts));
+        assertEq((1, 2, 3, 4), (map $1.id, r_not_nan_bet));
     }
 }
