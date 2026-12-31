@@ -1329,12 +1329,15 @@ public class ProviderOutputStream inherits Qore::OutputStream {
 
     #! The error of an output if the thread ended in it
     private:internal static hash<ExceptionInfo> getInterruptedError() {
-        return <ExceptionInfo>{
-            "err": "STREAM-INTERRUPTED-ERROR",
-            "desc": "the output was interrupted and is not complete",
-        };
+        return StreamInterruptedError;
     }
 }
+
+#! The error of an output if the thread ended in it
+const StreamInterruptedError = <ExceptionInfo>{
+    "err": "STREAM-INTERRUPTED-ERROR",
+    "desc": "the output was interrupted and is not complete",
+};
 
 #! Refuses a local output file that the file-system policy in force for the calling code does not allow
 /** @param path the path that is opened later

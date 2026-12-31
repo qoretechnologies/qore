@@ -375,7 +375,8 @@ class WriteProviderOutputTest inherits QUnit::Test {
             assertThrows("STREAM-INTERRUPTED-ERROR", sub () {
                 mock_out.write(sub (Qore::OutputStream os) {});
             });
-            assertThrows("TEST-LOST", "1 record created", \mock_out.checkLost(), ("TEST-LOST", "wpotest://single-thread-exit"));
+            assertThrows("TEST-LOST", "1 record created", \mock_out.checkLost(),
+                ("TEST-LOST", "wpotest://single-thread-exit"));
             mock_out.setDone();
 
             # Single-use location: thread_exit while the location is opened
@@ -394,7 +395,8 @@ class WriteProviderOutputTest inherits QUnit::Test {
             }();
             assertEq(0, done3.waitForZero(10s));
             assertThrows("STREAM-INTERRUPTED-ERROR", \open_exit_out.checkWritten());
-            assertThrows("TEST-LOST", "1 record created", \open_exit_out.checkLost(), ("TEST-LOST", "wpotest://single-open-exit"));
+            assertThrows("TEST-LOST", "1 record created", \open_exit_out.checkLost(),
+                ("TEST-LOST", "wpotest://single-open-exit"));
             assertThrows("STREAM-INTERRUPTED-ERROR", sub () {
                 open_exit_out.write(sub (Qore::OutputStream os) {
                     fail("second write after open thread_exit must not run callback");
@@ -418,13 +420,60 @@ class WriteProviderOutputTest inherits QUnit::Test {
             }();
             assertEq(0, done4.waitForZero(10s));
             assertThrows("STREAM-INTERRUPTED-ERROR", \stream_exit_out.checkWritten());
-            assertThrows("TEST-LOST", "1 record created", \stream_exit_out.checkLost(), ("TEST-LOST", "single-stream-exit"));
+            assertThrows("TEST-LOST", "1 record created", \stream_exit_out.checkLost(),
+                ("TEST-LOST", "single-stream-exit"));
             assertThrows("STREAM-INTERRUPTED-ERROR", sub () {
                 stream_exit_out.write(sub (Qore::OutputStream os) {
                     fail("second write after stream thread_exit must not run callback");
                 });
             });
             stream_exit_out.setDone();
+
+            # Concurrent single-use write() while another thread is in open() is rejected with
+            # WRITE-PROVIDER-OUTPUT-ERROR without corrupting the first write or clearing new pending records
+            MockSchemeState::reset();
+            Counter in_open(1);
+            Counter release_open(1);
+            Counter bg_done(1);
+            MockSchemeState::on_open = sub () {
+                in_open.dec();
+                release_open.waitForZero(10s);
+            };
+            WriteProviderOutput conc_out("wpotest://single-concurrent");
+            conc_out.recordCreated();
+            *hash<ExceptionInfo> bg_ex;
+            background sub () {
+                on_exit bg_done.dec();
+                try {
+                    conc_out.write(sub (Qore::OutputStream os) {
+                        os.write(binary("winner"));
+                    });
+                } catch (hash<ExceptionInfo> ex) {
+                    bg_ex = ex;
+                }
+            }();
+            on_exit {
+                if (release_open.getCount() > 0) {
+                    release_open.dec();
+                }
+                bg_done.waitForZero(10s);
+            }
+            assertEq(0, in_open.waitForZero(10s));
+            conc_out.recordCreated();
+            assertThrows("WRITE-PROVIDER-OUTPUT-ERROR", "already been written", sub () {
+                conc_out.write(sub (Qore::OutputStream os) {
+                    fail("second concurrent write must not run callback");
+                });
+            });
+            release_open.dec();
+            assertEq(0, bg_done.waitForZero(10s));
+            assertNothing(bg_ex);
+            assertEq(1, MockSchemeState::records.size());
+            assertEq(binary("winner"), MockSchemeState::records[0].inner.data);
+            conc_out.checkWritten();
+            assertThrows("TEST-LOST", "1 record created", \conc_out.checkLost(),
+                ("TEST-LOST", "wpotest://single-concurrent"));
+            conc_out.setDone();
         }
 
         # Single-use cancel_thread() inside write_to removes partial local file AND cancels mock wrapper once
@@ -688,7 +737,8 @@ class WriteProviderOutputTest inherits QUnit::Test {
             out.checkLost("TEST-LOST", "wpotest://rep-open-exit");
         }
 
-        # Repeatable writeData(): thread_exit during write cancels wrapper and keeps STREAM-INTERRUPTED-ERROR and pending
+        # Repeatable writeData(): thread_exit during write cancels wrapper and keeps
+        # STREAM-INTERRUPTED-ERROR and pending records
         {
             MockSchemeState::reset();
             on_exit MockSchemeState::reset();
@@ -796,7 +846,8 @@ class WriteProviderOutputTest inherits QUnit::Test {
             MockOutputStreamWrapper w(rec);
             WriteProviderOutput out(NOTHING, w, True);
             assertThrows("TEST-WRITE-ERROR", \out.writeStream(), (w, binary("fail"), True));
-            assertFalse(rec.cancelled, "writeStream() must not cancel caller-owned OutputStreamWrapper on write() error");
+            assertFalse(rec.cancelled,
+                "writeStream() must not cancel caller-owned OutputStreamWrapper on write() error");
             assertEq(0, rec.cancel_count);
             assertFalse(rec.waited);
             assertThrows("TEST-WRITE-ERROR", \out.checkWritten());
@@ -891,6 +942,78 @@ class WriteProviderOutputTest inherits QUnit::Test {
             out.writeStream(s, binary("after-setdone"), False);
             assertThrows("TEST-LOST", "1 record created.*is lost", \out.checkLost(), ("TEST-LOST", "setdone-ws"));
             out.setDone();
+        }
+
+        # Deleting the helper itself during a successful write (or before throwing) in all four write forms must
+        # return cleanly (or propagate the original error) rather than OBJECT-ALREADY-DELETED
+        {
+            TmpDir tmp("wpo-self-del-");
+            foreach bool with_error in (False, True) {
+                *WriteProviderOutput holder;
+                code drop = sub () {
+                    delete holder;
+                    if (with_error) {
+                        throw "STREAM-DELETE-ERR", "from callback";
+                    }
+                };
+
+                # 1. writeStream()
+                RecordingOutputStream s1();
+                s1.on_write = drop;
+                holder = new WriteProviderOutput(NOTHING, s1, True);
+                holder.recordCreated();
+                if (with_error) {
+                    assertThrows("STREAM-DELETE-ERR", \holder.writeStream(), (s1, binary("a"), False));
+                } else {
+                    holder.writeStream(s1, binary("a"), False);
+                    assertEq(binary("a"), s1.data);
+                }
+
+                # 2. write() to stream
+                RecordingOutputStream s2();
+                s2.on_write = drop;
+                holder = new WriteProviderOutput(NOTHING, s2);
+                holder.recordCreated();
+                if (with_error) {
+                    assertThrows("STREAM-DELETE-ERR", sub () {
+                        holder.write(sub (Qore::OutputStream os) { os.write(binary("b")); });
+                    });
+                } else {
+                    holder.write(sub (Qore::OutputStream os) { os.write(binary("b")); });
+                    assertEq(binary("b"), s2.data);
+                }
+
+                # 3. write() to local file
+                string f3 = tmp.path + (with_error ? "/del-err-3.txt" : "/del-ok-3.txt");
+                holder = new WriteProviderOutput(f3);
+                holder.recordCreated();
+                if (with_error) {
+                    assertThrows("STREAM-DELETE-ERR", sub () {
+                        holder.write(sub (Qore::OutputStream os) {
+                            os.write(binary("c"));
+                            drop();
+                        });
+                    });
+                    assertFalse(is_file(f3));
+                } else {
+                    holder.write(sub (Qore::OutputStream os) {
+                        os.write(binary("c"));
+                        drop();
+                    });
+                    assertEq(binary("c"), ReadOnlyFile::readBinaryFile(f3));
+                }
+
+                # 4. writeData() with completed callback
+                string f4 = tmp.path + (with_error ? "/del-err-4.txt" : "/del-ok-4.txt");
+                holder = new WriteProviderOutput(f4, NOTHING, True);
+                holder.recordCreated();
+                if (with_error) {
+                    assertThrows("STREAM-DELETE-ERR", \holder.writeData(), (binary("d"), f4, drop));
+                } else {
+                    holder.writeData(binary("d"), f4, drop);
+                    assertEq(binary("d"), ReadOnlyFile::readBinaryFile(f4));
+                }
+            }
         }
     }
 

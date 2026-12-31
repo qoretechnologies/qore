@@ -24,6 +24,26 @@
 
 #! Contains all public definitions in the FileLocationHandler module
 public namespace FileLocationHandler {
+#! Mutable write-tracking state held by @ref WriteProviderOutput
+/** Held as a separate object so @ref WriteProviderOutput::runWrite() can keep a local reference if stream or callback
+    code deletes the owning @ref WriteProviderOutput during a write.
+*/
+class WriteProviderOutputState {
+    public {
+        #! Monotonic count of created records (pending count is @ref created_seq - @ref cleared_seq)
+        int created_seq = 0;
+
+        #! High-water mark of @ref created_seq written, reported by exception, or cleared via setDone()
+        int cleared_seq = 0;
+
+        #! Number of in-flight writes (prevents an inner write from clearing @ref error during an outer write)
+        int active_writes = 0;
+
+        #! The error of write(), writeData(), or writeStream(), if it failed or was interrupted
+        *hash<ExceptionInfo> error;
+    }
+}
+
 #! Manages the output destination and pending-record tracking of a write data provider that writes its data as a whole
 /** A write data provider that buffers records in memory and writes the complete document on @c commit() or
     @c finishCreate() can delegate output preparation, sandbox/URL-mode binding, writing, error retention, and
@@ -74,11 +94,8 @@ output.writeData(binary("[]"), path);
 */
 public final class WriteProviderOutput {
     private:internal {
-        #! Error retained when a write terminates without completing (for example via @c thread_exit)
-        const InterruptedError = <ExceptionInfo>{
-            "err": "STREAM-INTERRUPTED-ERROR",
-            "desc": "the output was interrupted and is not complete",
-        };
+        #! Serializes single-use location claim in @ref write()
+        Mutex lck();
 
         #! Single-use deferred output stream for a location (when repeatable is False)
         *ProviderOutputStream location;
@@ -104,17 +121,8 @@ public final class WriteProviderOutput {
         #! Whether there is a location or a stream
         bool has_output = False;
 
-        #! Monotonic count of created records (pending count is @ref created_seq - @ref cleared_seq)
-        int created_seq = 0;
-
-        #! High-water mark of @ref created_seq written, reported by exception, or cleared via @ref setDone()
-        int cleared_seq = 0;
-
-        #! The error of @ref write(), @ref writeData(), or @ref writeStream(), if it failed
-        *hash<ExceptionInfo> error;
-
-        #! Number of in-flight writes (prevents an inner write from clearing @ref error while an outer write is active)
-        int active_writes = 0;
+        #! Mutable write-tracking state (counts, active write depth, and retained error)
+        WriteProviderOutputState state();
 
         #! The number of exceptions that were active when this output was created and still are
         /** They do not lead to its destruction: it is created and destroyed while they unwind, for example in an
@@ -191,10 +199,7 @@ public final class WriteProviderOutput {
         if (old.location || (!old.repeatable && old.has_output && !old.stream)) {
             throw "COPY-ERROR", "cannot copy a WriteProviderOutput bound to a single-use ProviderOutputStream";
         }
-        created_seq = 0;
-        cleared_seq = 0;
-        active_writes = 0;
-        remove error;
+        state = new WriteProviderOutputState();
         exception_count = active_exception_count();
         exception_tid = gettid();
     }
@@ -209,13 +214,13 @@ public final class WriteProviderOutput {
         if (exception_count) {
             updateExceptionCount();
         }
-        ++created_seq;
+        ++state.created_seq;
     }
 
     #! Marks all records created until now as returned or given up and clears any retained write error
     setDone() {
-        cleared_seq = created_seq;
-        remove error;
+        state.cleared_seq = state.created_seq;
+        remove state.error;
     }
 
     #! Re-raises the error of @ref write(), @ref writeData(), or @ref writeStream() if it failed
@@ -223,8 +228,8 @@ public final class WriteProviderOutput {
         data are lost.
     */
     checkWritten() {
-        if (error) {
-            throw error.err, error.desc, error.arg;
+        if (state.error) {
+            throw state.error.err, state.error.desc, state.error.arg;
         }
     }
 
@@ -252,19 +257,30 @@ public final class WriteProviderOutput {
             throw "WRITE-PROVIDER-OUTPUT-ERROR", "write() is for single-use outputs; use writeData() or "
                 "writeStream() for repeatable outputs";
         }
-        if (error) {
+        if (state.error) {
             checkWritten();
         }
-        if (consumed) {
+        *ProviderOutputStream os;
+        *Qore::OutputStream target_stream = stream;
+        bool had_output = has_output;
+        if (had_output && !target_stream) {
+            AutoLock al(lck);
+            if (state.error) {
+                checkWritten();
+            }
+            if (consumed || !location) {
+                throw "WRITE-PROVIDER-OUTPUT-ERROR", "single-use output location has already been written";
+            }
+            consumed = True;
+            os = remove location;
+        } else if (consumed) {
             throw "WRITE-PROVIDER-OUTPUT-ERROR", "single-use output location has already been written";
         }
         runWrite(sub () {
-            if (location) {
-                consumed = True;
-                ProviderOutputStream os = remove location;
+            if (os) {
                 bool done = False;
                 on_exit if (!done) {
-                    os.cancel(InterruptedError);
+                    os.cancel(StreamInterruptedError);
                 }
                 try {
                     # a location that cannot be opened is reported before the data are made
@@ -283,8 +299,10 @@ public final class WriteProviderOutput {
                     }
                     rethrow;
                 }
-            } else if (stream) {
-                write_to(stream);
+            } else if (target_stream) {
+                write_to(target_stream);
+            } else if (had_output) {
+                throw "WRITE-PROVIDER-OUTPUT-ERROR", "single-use output location has already been written";
             }
         });
     }
@@ -337,7 +355,7 @@ public final class WriteProviderOutput {
     */
     writeStream(Qore::OutputStream target, binary data, bool close_stream = False) {
         updateExceptionCount();
-        if (!repeatable && error) {
+        if (!repeatable && state.error) {
             checkWritten();
         }
         runWrite(sub () {
@@ -375,7 +393,7 @@ public final class WriteProviderOutput {
         concurrent calls
     */
     checkLost(string err, string name, *int lost_count) {
-        int lost = exists lost_count ? lost_count : (created_seq - cleared_seq);
+        int lost = exists lost_count ? lost_count : (state.created_seq - state.cleared_seq);
         if (lost <= 0 || !has_output
             || active_exception_count() > (gettid() == exception_tid ? exception_count : 0)) {
             return;
@@ -401,33 +419,35 @@ public final class WriteProviderOutput {
 
     #! Runs a write action under one shared completion/interruption guard; keeps pending records on thread_exit
     private:internal runWrite(code<nothing ()> action) {
-        int snapshot = created_seq;
-        if (!active_writes) {
-            remove error;
+        # keep a local reference: code of the stream or the callback can delete this helper during the write
+        WriteProviderOutputState st = state;
+        int snapshot = st.created_seq;
+        if (!st.active_writes) {
+            remove st.error;
         }
-        ++active_writes;
+        ++st.active_writes;
         bool ended = False;
         on_exit {
-            --active_writes;
+            --st.active_writes;
             if (!ended) {
-                error = InterruptedError;
+                st.error = StreamInterruptedError;
             }
         }
         on_error {
             ended = True;
             # an error of the output is raised here, so that the destructor does not report the records again
-            if (snapshot > cleared_seq) {
-                cleared_seq = snapshot;
+            if (snapshot > st.cleared_seq) {
+                st.cleared_seq = snapshot;
             }
-            error = $1;
+            st.error = $1;
         }
         action();
         ended = True;
-        if (snapshot > cleared_seq) {
-            cleared_seq = snapshot;
+        if (snapshot > st.cleared_seq) {
+            st.cleared_seq = snapshot;
         }
-        if (active_writes == 1) {
-            remove error;
+        if (st.active_writes == 1) {
+            remove st.error;
         }
     }
 
