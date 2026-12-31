@@ -884,8 +884,8 @@
           "message": "フィールド値ごとにレコードをグループ化し、グループごとの集計を計算"
         },
         "app.UW9yZQ.action.Z3JvdXAtYnk.desc": {
-          "source": "Group records by one or more field values and compute aggregate functions per group; emits one output record per group on flush with the group field values and computed aggregates.\n\nSupported aggregate functions: `count()`, `sum(field)`, `avg(field)`, `min(field)`, `max(field)`, `first(field)`, `last(field)`",
-          "message": "1つ以上のフィールド値でレコードをグループ化し、グループごとに集計関数を計算します。フラッシュ時に、グループフィールド値と計算された集計値を含む出力レコードをグループごとに1つ出力します。\n\nサポートされている集計関数: `count()`、`sum(field)`、`avg(field)`、`min(field)`、`max(field)`、`first(field)`、`last(field)`"
+          "source": "Group records by one or more field values and compute aggregate functions per group; emits one output record per group on flush with the group field values and computed aggregates.\n\nSupported aggregate functions: `count()`, `sum(field)`, `avg(field)`, `min(field)`, `max(field)`, `first(field)`, `last(field)`. `first` and `last` require `exact=False`. `count_values(field)` and `count_distinct(field)` require `exact=True`",
+          "message": "1つ以上のフィールド値でレコードをグループ化し、グループごとに集計関数を計算します。フラッシュ時に、グループフィールド値と計算された集計値を含む出力レコードをグループごとに1つ出力します。\n\nサポートされている集計関数: `count()`、`sum(field)`、`avg(field)`、`min(field)`、`max(field)`、`first(field)`、`last(field)`。`first` と `last` には `exact=False` が必要です。`count_values(field)` と `count_distinct(field)` には `exact=True` が必要です"
         },
         "app.UW9yZQ.action.Z3JvdXAtYnk.option.YWdncmVnYXRlcw.display_name": {
           "source": "Aggregate expressions",
@@ -896,8 +896,8 @@
           "message": "グループごとに計算する集計式"
         },
         "app.UW9yZQ.action.Z3JvdXAtYnk.option.YWdncmVnYXRlcw.desc": {
-          "source": "Comma-separated aggregate expressions in the format `name=op(field)` or `op(field)`.\n\nSupported operations: `count()`, `sum(field)`, `avg(field)`, `min(field)`, `max(field)`, `first(field)`, `last(field)`.\n\nOutput field name defaults to `op_field` (or `count` for `count()`). Example: `total=sum(amount),orders=count(),avg_price=avg(price)`",
-          "message": "`name=op(field)` または `op(field)` の形式のカンマ区切り集計式。\n\nサポートされている演算: `count()`、`sum(field)`、`avg(field)`、`min(field)`、`max(field)`、`first(field)`、`last(field)`。\n\n出力フィールド名のデフォルトは `op_field`（`count()` の場合は `count`）です。例: `total=sum(amount),orders=count(),avg_price=avg(price)`"
+          "source": "Comma-separated aggregate expressions in the format `name=op(field)` or `op(field)`.\n\nSupported operations: `count()`, `sum(field)`, `avg(field)`, `min(field)`, `max(field)`, `first(field)`, `last(field)`. `first` and `last` require `exact=False`. `count_values(field)` and `count_distinct(field)` require `exact=True`.\n\nOutput field name defaults to `op_field` (or `count` for `count()`). Example: `total=sum(amount),orders=count(),avg_price=avg(price)`",
+          "message": "`name=op(field)` または `op(field)` の形式のカンマ区切り集計式。\n\nサポートされている演算: `count()`、`sum(field)`、`avg(field)`、`min(field)`、`max(field)`、`first(field)`、`last(field)`。`first` と `last` には `exact=False` が必要です。`count_values(field)` と `count_distinct(field)` には `exact=True` が必要です。\n\n出力フィールド名のデフォルトは `op_field`（`count()` の場合は `count`）です。例: `total=sum(amount),orders=count(),avg_price=avg(price)`"
         },
         "app.UW9yZQ.action.Z3JvdXAtYnk.option.Z3JvdXBfYnk.display_name": {
           "source": "Group by fields",
@@ -910,6 +910,30 @@
         "app.UW9yZQ.action.Z3JvdXAtYnk.option.Z3JvdXBfYnk.desc": {
           "source": "A list of field names to group records by; records with the same values for these fields are grouped together; if not provided, all records are aggregated into a single group; supports dot-notation for nested fields (e.g. `address.city`)",
           "message": "レコードのグループ化に使用するフィールド名のリスト。これらのフィールドの値が同じレコードがグループ化されます。指定しない場合、すべてのレコードが単一のグループに集約されます。ネストされたフィールドのドット記法をサポートします（例: `address.city`）"
+        },
+        "app.UW9yZQ.action.Z3JvdXAtYnk.option.ZXhhY3Q.display_name": {
+          "source": "Exact query semantics",
+          "message": "厳密なクエリ演算"
+        },
+        "app.UW9yZQ.action.Z3JvdXAtYnk.option.ZXhhY3Q.short_desc": {
+          "source": "Use exact decimal query accumulation semantics",
+          "message": "クエリの十進数を厳密に集計します"
+        },
+        "app.UW9yZQ.action.Z3JvdXAtYnk.option.ZXhhY3Q.desc": {
+          "source": "If `True`, uses the shared exact-decimal `DataProviderQueryAccumulator` (exact `number` sums, 20-significant-digit half-up averages, `NULL` for empty `sum`/`avg`/`min`/`max`, single output row on empty ungrouped input, and `count_values`/`count_distinct` aggregates); defaults to `False` (legacy behavior)",
+          "message": "`True` の場合、`DataProviderQueryAccumulator` が `number` の合計を厳密に計算し、平均を有効数字 20 桁に四捨五入します。値がない場合、`sum`/`avg`/`min`/`max` は `NULL` を返します。グループ化しない空の入力でも 1 行を出力します。`count_values` と `count_distinct` も使用できます。既定値は `False`（従来の動作）です。"
+        },
+        "app.UW9yZQ.action.Z3JvdXAtYnk.option.bnVsbF9ncm91cHM.display_name": {
+          "source": "Include null groups",
+          "message": "null グループを含める"
+        },
+        "app.UW9yZQ.action.Z3JvdXAtYnk.option.bnVsbF9ncm91cHM.short_desc": {
+          "source": "Group records with missing or null group-by keys into a single null group",
+          "message": "キーがないレコードとキーが null のレコードをまとめます"
+        },
+        "app.UW9yZQ.action.Z3JvdXAtYnk.option.bnVsbF9ncm91cHM.desc": {
+          "source": "If `True`, records with missing or `NULL` group-by keys are grouped together with `NULL` as the key value instead of being skipped; defaults to `False` (legacy behavior)",
+          "message": "`True` の場合、キーがないレコードとキーが `NULL` のレコードをキー `NULL` のグループにまとめます。既定値（`False`）ではこれらのレコードを無視します。"
         },
         "app.UW9yZQ.expression.c3Vt.display_name": {
           "source": "sum",

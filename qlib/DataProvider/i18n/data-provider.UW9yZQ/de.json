@@ -884,8 +884,8 @@
           "message": "Datensätze nach Feldwerten gruppieren und Aggregate pro Gruppe berechnen"
         },
         "app.UW9yZQ.action.Z3JvdXAtYnk.desc": {
-          "source": "Group records by one or more field values and compute aggregate functions per group; emits one output record per group on flush with the group field values and computed aggregates.\n\nSupported aggregate functions: `count()`, `sum(field)`, `avg(field)`, `min(field)`, `max(field)`, `first(field)`, `last(field)`",
-          "message": "Datensätze nach einem oder mehreren Feldwerten gruppieren und Aggregatfunktionen pro Gruppe berechnen; gibt beim Leeren einen Ausgabedatensatz pro Gruppe mit den Gruppenfeldwerten und berechneten Aggregaten aus.\n\nUnterstützte Aggregatfunktionen: `count()`, `sum(field)`, `avg(field)`, `min(field)`, `max(field)`, `first(field)`, `last(field)`"
+          "source": "Group records by one or more field values and compute aggregate functions per group; emits one output record per group on flush with the group field values and computed aggregates.\n\nSupported aggregate functions: `count()`, `sum(field)`, `avg(field)`, `min(field)`, `max(field)`, `first(field)`, `last(field)`. `first` and `last` require `exact=False`. `count_values(field)` and `count_distinct(field)` require `exact=True`",
+          "message": "Datensätze nach einem oder mehreren Feldwerten gruppieren und Aggregatfunktionen pro Gruppe berechnen; gibt beim Leeren einen Ausgabedatensatz pro Gruppe mit den Gruppenfeldwerten und berechneten Aggregaten aus.\n\nUnterstützte Aggregatfunktionen: `count()`, `sum(field)`, `avg(field)`, `min(field)`, `max(field)`, `first(field)`, `last(field)`. `first` und `last` erfordern `exact=False`. `count_values(field)` und `count_distinct(field)` erfordern `exact=True`"
         },
         "app.UW9yZQ.action.Z3JvdXAtYnk.option.YWdncmVnYXRlcw.display_name": {
           "source": "Aggregate expressions",
@@ -896,8 +896,8 @@
           "message": "Pro Gruppe zu berechnende Aggregatausdrücke"
         },
         "app.UW9yZQ.action.Z3JvdXAtYnk.option.YWdncmVnYXRlcw.desc": {
-          "source": "Comma-separated aggregate expressions in the format `name=op(field)` or `op(field)`.\n\nSupported operations: `count()`, `sum(field)`, `avg(field)`, `min(field)`, `max(field)`, `first(field)`, `last(field)`.\n\nOutput field name defaults to `op_field` (or `count` for `count()`). Example: `total=sum(amount),orders=count(),avg_price=avg(price)`",
-          "message": "Kommagetrennte Aggregatausdrücke im Format `name=op(field)` oder `op(field)`.\n\nUnterstützte Operationen: `count()`, `sum(field)`, `avg(field)`, `min(field)`, `max(field)`, `first(field)`, `last(field)`.\n\nDer Name des Ausgabefelds ist standardmäßig `op_field` (oder `count` für `count()`). Beispiel: `total=sum(amount),orders=count(),avg_price=avg(price)`"
+          "source": "Comma-separated aggregate expressions in the format `name=op(field)` or `op(field)`.\n\nSupported operations: `count()`, `sum(field)`, `avg(field)`, `min(field)`, `max(field)`, `first(field)`, `last(field)`. `first` and `last` require `exact=False`. `count_values(field)` and `count_distinct(field)` require `exact=True`.\n\nOutput field name defaults to `op_field` (or `count` for `count()`). Example: `total=sum(amount),orders=count(),avg_price=avg(price)`",
+          "message": "Kommagetrennte Aggregatausdrücke im Format `name=op(field)` oder `op(field)`.\n\nUnterstützte Operationen: `count()`, `sum(field)`, `avg(field)`, `min(field)`, `max(field)`, `first(field)`, `last(field)`. `first` und `last` erfordern `exact=False`. `count_values(field)` und `count_distinct(field)` erfordern `exact=True`.\n\nDer Name des Ausgabefelds ist standardmäßig `op_field` (oder `count` für `count()`). Beispiel: `total=sum(amount),orders=count(),avg_price=avg(price)`"
         },
         "app.UW9yZQ.action.Z3JvdXAtYnk.option.Z3JvdXBfYnk.display_name": {
           "source": "Group by fields",
@@ -910,6 +910,30 @@
         "app.UW9yZQ.action.Z3JvdXAtYnk.option.Z3JvdXBfYnk.desc": {
           "source": "A list of field names to group records by; records with the same values for these fields are grouped together; if not provided, all records are aggregated into a single group; supports dot-notation for nested fields (e.g. `address.city`)",
           "message": "Eine Liste von Feldnamen, nach denen Datensätze gruppiert werden sollen; Datensätze mit denselben Werten für diese Felder werden zusammen gruppiert; wenn nicht angegeben, werden alle Datensätze in einer einzigen Gruppe aggregiert; unterstützt Punktnotation für verschachtelte Felder (z. B. `address.city`)"
+        },
+        "app.UW9yZQ.action.Z3JvdXAtYnk.option.ZXhhY3Q.display_name": {
+          "source": "Exact query semantics",
+          "message": "Exakte Abfragesemantik"
+        },
+        "app.UW9yZQ.action.Z3JvdXAtYnk.option.ZXhhY3Q.short_desc": {
+          "source": "Use exact decimal query accumulation semantics",
+          "message": "Dezimalwerte bei Abfragen exakt aggregieren"
+        },
+        "app.UW9yZQ.action.Z3JvdXAtYnk.option.ZXhhY3Q.desc": {
+          "source": "If `True`, uses the shared exact-decimal `DataProviderQueryAccumulator` (exact `number` sums, 20-significant-digit half-up averages, `NULL` for empty `sum`/`avg`/`min`/`max`, single output row on empty ungrouped input, and `count_values`/`count_distinct` aggregates); defaults to `False` (legacy behavior)",
+          "message": "Bei `True` verwendet `DataProviderQueryAccumulator` exakte Summen für `number` und rundet Mittelwerte auf 20 signifikante Stellen (halbe Werte aufrunden). Leere `sum`/`avg`/`min`/`max` ergeben `NULL`, eine leere Eingabe ohne Gruppierung ergibt eine Zeile. Auch `count_values` und `count_distinct` sind verfügbar. Standard ist `False` (bisheriges Verhalten)"
+        },
+        "app.UW9yZQ.action.Z3JvdXAtYnk.option.bnVsbF9ncm91cHM.display_name": {
+          "source": "Include null groups",
+          "message": "Nullgruppen einbeziehen"
+        },
+        "app.UW9yZQ.action.Z3JvdXAtYnk.option.bnVsbF9ncm91cHM.short_desc": {
+          "source": "Group records with missing or null group-by keys into a single null group",
+          "message": "Datensätze mit fehlenden oder NULL-Gruppenschlüsseln zusammenfassen"
+        },
+        "app.UW9yZQ.action.Z3JvdXAtYnk.option.bnVsbF9ncm91cHM.desc": {
+          "source": "If `True`, records with missing or `NULL` group-by keys are grouped together with `NULL` as the key value instead of being skipped; defaults to `False` (legacy behavior)",
+          "message": "Bei `True` werden fehlende Schlüssel und `NULL` als `NULL` gruppiert. Standardmäßig (`False`) werden diese Datensätze übersprungen."
         },
         "app.UW9yZQ.expression.c3Vt.display_name": {
           "source": "sum",
