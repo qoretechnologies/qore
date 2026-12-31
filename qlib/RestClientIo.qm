@@ -4620,7 +4620,9 @@ rest.restSseStream("GET", "/events", sub (hash<SseMessageInfo> evt) {
             this client, requests on other clients, and OAuth2 token requests do not inherit them.
 
             @param call_opts per-call options (see @ref restDoRequestWithOptions()); when @ref nothing or empty,
-            \a call runs directly with no extra allocations
+            \a call runs directly with no extra allocations; when nested inside an outer @ref withCallOptions()
+            before a request has started, the inner options are merged with the pending outer options and inner
+            options take precedence
             @param call closure performing the request
 
             @return the value returned by \a call
@@ -4634,7 +4636,9 @@ rest.restSseStream("GET", "/events", sub (hash<SseMessageInfo> evt) {
             if (!call_opts) {
                 return call();
             }
-            pushActiveCallOptions(getCheckedCallOptions(call_opts));
+            hash<auto> checked = getCheckedCallOptions(call_opts);
+            *hash<auto> pending = getPendingCallOptions();
+            pushActiveCallOptions(pending ? (pending + checked) : checked);
             on_exit popActiveCallOptions();
             return call();
         }

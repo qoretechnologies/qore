@@ -142,12 +142,12 @@ public hashdecl HttpClientRequestPollOptions {
     *code<nothing(hash<HttpClientAttemptInfo>)> attempt_callback;
 
     #! Optional initial attempt cause override (e.g. \c "auth_replay")
-    /** @since HttpClientIo 1.53
+    /** @since HttpClientIo 1.54
     */
     *string attempt_cause;
 
     #! Optional sanitized reason token for @ref attempt_cause
-    /** @since HttpClientIo 1.53
+    /** @since HttpClientIo 1.54
     */
     *string attempt_cause_reason;
 }
@@ -174,6 +174,7 @@ hashdecl HttpClientRequestSettlement {
 class HttpClientRequestSettlementHolder {
     private {
         *hash<HttpClientRequestSettlement> settlement;
+        *list<hash<HttpClientAttemptInfo>> pending_attempts;
     }
 
     #! Keeps the settlement made with the operation's lock held
@@ -184,6 +185,16 @@ class HttpClientRequestSettlementHolder {
     #! Returns the settlement, if any, and clears it
     *hash<HttpClientRequestSettlement> take() {
         return remove settlement;
+    }
+
+    #! Queues an attempt record while the operation's lock is held
+    addAttempt(hash<HttpClientAttemptInfo> info) {
+        push pending_attempts, info;
+    }
+
+    #! Returns queued attempt records, if any, and clears them
+    *list<hash<HttpClientAttemptInfo>> takeAttempts() {
+        return remove pending_attempts;
     }
 }
 
@@ -363,8 +374,6 @@ public class HttpClientRequestPollOperation inherits Qore::AbstractPollOperation
         int attempt_start_us = 0;
         #! True once the current physical attempt has been queued for emission
         bool attempt_reported = False;
-        #! Queued attempt records to emit after releasing @ref m
-        *list<hash<HttpClientAttemptInfo>> pending_attempts;
     }
 
     #! Creates the operation; no I/O is performed until @ref continuePoll() or @ref startAsync() is called
@@ -589,9 +598,7 @@ public class HttpClientRequestPollOperation inherits Qore::AbstractPollOperation
         m_pin.lock();
         on_exit m_pin.unlock();
         on_exit {
-            if (pending_attempts) {
-                emit_attempts = remove pending_attempts;
-            }
+            emit_attempts = s_pin.takeAttempts();
             s = s_pin.take();
         }
         while (True) {
@@ -820,7 +827,7 @@ hash<HttpClientResponseInfo> resp = f.get(30s);
         }
         return {
             "stream": stream,
-            "attempts": pending_attempts ? remove pending_attempts : NOTHING,
+            "attempts": settlement.takeAttempts(),
         };
     }
 
@@ -1351,7 +1358,7 @@ hash<HttpClientResponseInfo> resp = f.get(30s);
         attempt_reported = True;
         hash<auto> ep = http_client_extract_attempt_endpoint(rf ? rf.getOrigin() : url);
         int dur_ms = max(0, (clock_get_monotonic_us() - attempt_start_us) / 1000);
-        push pending_attempts, <HttpClientAttemptInfo>{
+        settlement.addAttempt(<HttpClientAttemptInfo>{
             "host": ep.host,
             "port": ep.port,
             "http_status": status_code,
@@ -1359,7 +1366,7 @@ hash<HttpClientResponseInfo> resp = f.get(30s);
             "duration_ms": dur_ms,
             "cause": attempt_cause,
             "cause_reason": attempt_cause_reason,
-        };
+        });
     }
 
     #! Queues a failed attempt record while @ref m is held (emitted after unlock)
@@ -1371,7 +1378,7 @@ hash<HttpClientResponseInfo> resp = f.get(30s);
         hash<auto> ep = http_client_extract_attempt_endpoint(rf ? rf.getOrigin() : url);
         int dur_ms = max(0, (clock_get_monotonic_us() - attempt_start_us) / 1000);
         *int observed_status = (response && response.status_code) ? response.status_code.toInt() : NOTHING;
-        push pending_attempts, <HttpClientAttemptInfo>{
+        settlement.addAttempt(<HttpClientAttemptInfo>{
             "host": ep.host,
             "port": ep.port,
             "http_status": observed_status,
@@ -1382,7 +1389,7 @@ hash<HttpClientResponseInfo> resp = f.get(30s);
             "duration_ms": dur_ms,
             "cause": attempt_cause,
             "cause_reason": attempt_cause_reason,
-        };
+        });
     }
 
     #! Raises \c HTTPCLIENT-TIMEOUT if the deadline has passed, or if no data was received for the request for the

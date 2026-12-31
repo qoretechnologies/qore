@@ -1178,7 +1178,7 @@ public namespace HttpClientIo {
         *string cause_reason;
     }
 
-    #! Safely invokes a per-request attempt callback, ignoring any exception raised by it (qore#9838)
+    #! Safely invokes a per-request attempt callback, ignoring any exception raised by it; for modules of this repository (qore#9838)
     public sub http_client_emit_attempt(*code<nothing(hash<HttpClientAttemptInfo>)> cb,
             hash<HttpClientAttemptInfo> info) {
         if (!cb) {
@@ -1190,7 +1190,7 @@ public namespace HttpClientIo {
         }
     }
 
-    #! Extracts host and effective port from a URL (strips userinfo, path, query, fragment) (qore#9838)
+    #! Extracts host and effective port from a URL (strips userinfo, path, query, fragment); for modules of this repository (qore#9838)
     public hash<auto> sub http_client_extract_attempt_endpoint(string url) {
         try {
             hash<UrlInfo> u = parse_url(url);
@@ -1214,7 +1214,7 @@ public namespace HttpClientIo {
         }
     }
 
-    #! Determines send_state for a failed physical attempt (qore#9838)
+    #! Determines send_state for a failed physical attempt; for modules of this repository (qore#9838)
     public string sub http_client_classify_failed_send_state(*HttpClientStreamHandle stream, hash<ExceptionInfo> ex) {
         if (ex.arg.typeCode() == NT_HASH && ex.arg.hasKey("request_sent")
                 && ex.arg.request_sent === False) {

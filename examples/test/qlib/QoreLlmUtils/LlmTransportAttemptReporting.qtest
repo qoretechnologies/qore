@@ -968,6 +968,23 @@ public class LlmTransportAttemptReportingTest inherits QUnit::Test {
         assertTrue(resp.body.mocked_by_override);
         assertEq("/mock-endpoint", resp.body.path);
         assertEq(0, attempts.size());
+
+        # Nested withCallOptions() merges pending outer options (inner wins; outer error_passthru preserved)
+        RestClientIo rc2({"url": base_url, "data": "json"});
+        on_exit rc2.close();
+        list<hash<HttpClientAttemptInfo>> nested_attempts = ();
+        hash<RestResponseInfo> r404 = rc2.withCallOptions({"error_passthru": True}, hash<RestResponseInfo> sub () {
+            return rc2.withCallOptions({
+                "attempt_callback": sub (hash<HttpClientAttemptInfo> info) {
+                    push nested_attempts, info;
+                },
+            }, hash<RestResponseInfo> sub () {
+                return rc2.restDoRequest("GET", "/does-not-exist", NOTHING, NOTHING);
+            });
+        });
+        assertEq(404, r404.status_code);
+        assertEq(1, nested_attempts.size());
+        assertEq(404, nested_attempts[0].http_status);
     }
 
     testLlmBedrockRedirect() {
