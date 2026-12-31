@@ -1320,6 +1320,22 @@ public class TableMapperTest inherits QUnit::Test {
     #! A mapper inserts rows with a sequence column first, in the middle or last, with and without a column of a
     #! constant value, row by row (a statement prepared with the first row's SQL inserts the others) and in blocks
     #! (each block after the first with the first block's SQL), with the arguments that the table binds
+    #! returns the rows of a block (a hash of lists, or of single values for one row)
+    private static list<hash<auto>> blockRows(hash<auto> block) {
+        int n = 1;
+        foreach auto v in (block.iterator()) {
+            if (v.typeCode() == NT_LIST) {
+                n = v.size();
+                break;
+            }
+        }
+        list<hash<auto>> rows = ();
+        for (int i = 0; i < n; ++i) {
+            rows += map {$1.key: $1.value.typeCode() == NT_LIST ? $1.value[i] : $1.value}, block.pairIterator();
+        }
+        return rows;
+    }
+
     sequencePositionTest(TableMapperContext ctx) {
         useContext(ctx);
         AbstractDatasource ds = table.getDatasource();
@@ -1364,15 +1380,30 @@ public class TableMapperTest inherits QUnit::Test {
                     };
                     # blocks of two rows; with "rows", each row is inserted when it is given (insertRow())
                     InboundTableMapper mapper(t, fmap, {"insert_block": 2});
+                    # the rows that the mapper gives back, with the values of the sequence
+                    list<hash<auto>> out = ();
                     if (bulk) {
                         foreach hash<auto> rec in (input) {
-                            mapper.queueData(rec);
+                            *hash<auto> h = mapper.queueData(rec);
+                            if (h) {
+                                out += blockRows(h);
+                            }
                         }
-                        mapper.flush();
+                        *hash<auto> h = mapper.flush();
+                        if (h) {
+                            out += blockRows(h);
+                        }
                     } else {
-                        map mapper.insertRow($1), input;
+                        out = map mapper.insertRow($1), input;
                     }
                     mapper.commit();
+                    # the first row (or block) and the later ones have the same keys, and the sequence value the same
+                    # type: the later ones are written with the statement of the first
+                    assertEq(input.size(), out.size(), label + ": rows given back");
+                    foreach hash<auto> h in (out) {
+                        assertEq(keys out[0], keys h, sprintf("%s: keys of row %d", label, $#));
+                        assertEq(out[0].id.type(), h.id.type(), sprintf("%s: type of the id of row %d", label, $#));
+                    }
 
                     list<hash<auto>> rows = t.selectRows({"orderby": "a"});
                     assertEq(input.size(), rows.size(), label);

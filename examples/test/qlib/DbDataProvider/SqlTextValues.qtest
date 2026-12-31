@@ -1,0 +1,228 @@
+#!/usr/bin/env qore
+# -*- mode: qore; indent-tabs-mode: nil -*-
+
+/*
+    Copyright (C) 2026 Qore Technologies, s.r.o., all rights reserved
+
+    Permission is hereby granted, free of charge, to any person obtaining a
+    copy of this software and associated documentation files (the "Software"),
+    to deal in the Software without restriction, including without limitation
+    the rights to use, copy, modify, merge, publish, distribute, sublicense,
+    and/or sell copies of the Software, and to permit persons to whom the
+    Software is furnished to do so, subject to the following conditions:
+
+    The above copyright notice and this permission notice shall be included in
+    all copies or substantial portions of the Software.
+
+    THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR
+    IMPLIED, INCLUDING BUT NOT LIMITED TO THE WARRANTIES OF MERCHANTABILITY,
+    FITNESS FOR A PARTICULAR PURPOSE AND NONINFRINGEMENT. IN NO EVENT SHALL THE
+    AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER
+    LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING
+    FROM, OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER
+    DEALINGS IN THE SOFTWARE.
+*/
+
+%enable-all-warnings
+
+%prepend-module-path "${SCRIPT_DIR}/../../../../qlib"
+%requires QUnit
+%requires Util
+%requires FsUtil
+%requires DataProvider
+%requires SqlUtil
+%requires DbDataProvider
+%requires TableMapper
+
+%requires ../SqlUtil/PgsqlTestIsolation.qm
+
+%exec-class SqlTextValuesTest
+
+#! The values given with SQL text are those of its %d and %s markers and of its placeholders, in their order
+/** The SQL of a search (the \c "sql" and \c "args" options) and of a raw SQL mapper (its \c "bind" option) is prepared
+    with its values, as with AbstractDatasource::exec(): the values of the %d and %s markers are written into the text,
+    and the others are bound to the placeholders, at every execution; SQL without values has none.  A value that
+    cannot be bound raises at the first read or description, which leaves no transaction.  The tests run with an SQLite
+    database file, and with PostgreSQL if \c QORE_DB_CONNSTR_PGSQL is set.
+*/
+class SqlTextValuesTest inherits QUnit::Test {
+    private {
+        #! the directory of the SQLite database
+        TmpDir tmp();
+
+        const TableName = "sql_text_values_test";
+
+        #! the datasources, keyed by driver
+        hash<string, Datasource> dsh;
+
+        #! why a driver is skipped
+        hash<string, string> skip_reasons;
+
+        #! the SQL texts and their values, and the ids of the rows they select
+        const Cases = (
+            ("no values", "select id, name from " + TableName + " order by id", NOTHING, (1, 2, 3)),
+            ("placeholder", "select id, name from " + TableName + " where id = %v", (2,), (2,)),
+            ("%d and %s markers", "select id, name from %s where id > %d order by id", (TableName, 1), (2, 3)),
+            ("%s marker and placeholder", "select id, name from %s where id = %v", (TableName, 3), (3,)),
+            ("%d marker and placeholder", "select id, name from " + TableName + " where id > %d and name <> %v "
+                "order by id", (1, "c"), (2,)),
+        );
+    }
+
+    constructor() : Test("SqlTextValues", "1.0") {
+        on_exit {
+            cleanup();
+        }
+        foreach string label in ("sqlite3", "pgsql") {
+            try {
+                connect(label);
+            } catch (hash<ExceptionInfo> ex) {
+                cleanup();
+                rethrow;
+            }
+            addTestCase(label + ": rows of a search", \iteratorTest(), label);
+            addTestCase(label + ": blocks of a search", \bulkTest(), label);
+            addTestCase(label + ": record type of a search", \recordTypeTest(), label);
+            addTestCase(label + ": raw SQL mapper", \mapperTest(), label);
+            addTestCase(label + ": input record of a raw SQL mapper", \mapperRecordTest(), label);
+            addTestCase(label + ": a value that cannot be bound", \badValueTest(), label);
+        }
+        set_return_value(main());
+    }
+
+    private connect(string label) {
+        string connstr;
+        if (label == "sqlite3") {
+            try {
+                load_module("sqlite3");
+            } catch (hash<ExceptionInfo> ex) {
+                skip_reasons{label} = "the sqlite3 driver is not available";
+                return;
+            }
+            connstr = "sqlite3:@" + join_paths(tmp.path, "test.db");
+        } else {
+            # live-provider-optin: the QORE_DB_CONNSTR_ variable of a local database server
+            *string value = ENV.QORE_DB_CONNSTR_PGSQL;
+            if (!value) {
+                skip_reasons{label} = "QORE_DB_CONNSTR_PGSQL is not set";
+                return;
+            }
+            PgsqlRunSchema::setup(value, "SqlTextValues");
+            connstr = value;
+        }
+        Datasource ds(connstr);
+        ds.exec("create table " + TableName + " (id integer not null primary key, name varchar(20))");
+        map ds.exec("insert into " + TableName + " values (%v, %v)", $1[0], $1[1]), ((1, "a"), (2, "b"), (3, "c"));
+        ds.commit();
+        dsh{label} = ds;
+    }
+
+    private cleanup() {
+        map $1.rollback(), dsh.iterator();
+        map $1.close(), dsh.iterator();
+        if (dsh.pgsql) {
+            PgsqlRunSchema::teardown();
+        }
+        remove dsh;
+    }
+
+    private Datasource need(string label) {
+        if (!dsh{label}) {
+            testSkip(skip_reasons{label} ?? "no connection");
+        }
+        return dsh{label};
+    }
+
+    iteratorTest(string label) {
+        Datasource ds = need(label);
+        on_exit ds.rollback();
+        foreach list<auto> c in (Cases) {
+            DbSelectRecordIterator iter(ds, NOTHING, {"sql": c[1], "args": c[2]});
+            list<int> ids = ();
+            while (iter.next()) {
+                ids += iter.getValue().id.toInt();
+            }
+            assertEq(c[3], ids, c[0]);
+        }
+    }
+
+    bulkTest(string label) {
+        Datasource ds = need(label);
+        on_exit ds.rollback();
+        foreach list<auto> c in (Cases) {
+            # blocks of one row: the statement is fetched from again for each block
+            DbSelectBulkRecordInterface bulk(1, ds, NOTHING, {"sql": c[1], "args": c[2]});
+            list<int> ids = ();
+            while (*hash<auto> block = bulk.getValue()) {
+                ids += map $1.toInt(), block.id;
+            }
+            assertEq(c[3], ids, c[0]);
+        }
+    }
+
+    recordTypeTest(string label) {
+        Datasource ds = need(label);
+        on_exit ds.rollback();
+        DbDataProvider prov(ds);
+        foreach list<auto> c in (Cases) {
+            *hash<string, AbstractDataField> rec = prov.getRecordType({"sql": c[1], "args": c[2]});
+            assertEq(("id", "name"), map $1.lwr(), keys rec, c[0]);
+        }
+    }
+
+    mapperTest(string label) {
+        Datasource ds = need(label);
+        on_exit ds.rollback();
+        foreach list<auto> c in (Cases) {
+            RawSqlStatementOutboundMapper mapper(ds, c[1], c[2], {"id": "id", "name": "name"});
+            list<int> ids = map $1.id.toInt(), mapper.getDataRows();
+            assertEq(c[3], ids, c[0]);
+        }
+    }
+
+    #! a value that cannot be bound raises at the first read, which leaves no transaction
+    badValueTest(string label) {
+        Datasource ds = need(label);
+        on_exit ds.rollback();
+        string sql = "select id, name from " + TableName + " where id = %v";
+        list<auto> args = (new Mutex(),);
+        assertFalse(ds.currentThreadInTransaction());
+        code check = sub (string name, code read) {
+            *hash<ExceptionInfo> ex;
+            try {
+                read();
+            } catch (hash<ExceptionInfo> ex1) {
+                ex = ex1;
+            }
+            assertTrue(exists ex, name);
+            assertFalse(ds.currentThreadInTransaction(), name + ": no transaction");
+        };
+        check("rows", sub () {
+            DbSelectRecordIterator iter(ds, NOTHING, {"sql": sql, "args": args});
+            assertFalse(ds.currentThreadInTransaction(), "rows: none after the constructor");
+            iter.next();
+        });
+        check("blocks", sub () {
+            DbSelectBulkRecordInterface bulk(1, ds, NOTHING, {"sql": sql, "args": args});
+            assertFalse(ds.currentThreadInTransaction(), "blocks: none after the constructor");
+            bulk.getValue();
+        });
+        check("mapper", sub () {
+            RawSqlStatementOutboundMapper mapper(ds, sql, args, {"id": "id"});
+            mapper.getDataRows();
+        });
+        check("input record", sub () {
+            RawSqlStatementOutboundMapper::getStaticInputRecord(ds, sql, args);
+        });
+    }
+
+    mapperRecordTest(string label) {
+        Datasource ds = need(label);
+        on_exit ds.rollback();
+        foreach list<auto> c in (Cases) {
+            *hash<string, AbstractDataField> rec = RawSqlStatementOutboundMapper::getStaticInputRecord(ds, c[1],
+                c[2]);
+            assertEq(("id", "name"), map $1.lwr(), keys rec, c[0]);
+        }
+    }
+}

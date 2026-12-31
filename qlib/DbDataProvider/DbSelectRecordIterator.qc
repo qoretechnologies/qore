@@ -69,10 +69,8 @@ public class DbSelectRecordIterator inherits AbstractDbRecordIterator {
         AbstractSQLStatement stmt = ds.getSQLStatement();
         bool in_trans = ds.currentThreadInTransaction();
         try {
-            stmt.prepare(select_options.sql);
-            if (select_options.args) {
-                stmt.bindArgs(select_options.args);
-            }
+            # the values of the %d and %s markers and of the placeholders of the SQL, in their order
+            call_object_method_args(stmt, "prepare", (select_options.sql,) + (select_options.args ?? ()));
         } catch (hash<ExceptionInfo> ex) {
             DbTableReadHelper::releaseImplicitTransaction(ds, in_trans);
             rethrow;
