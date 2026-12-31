@@ -182,7 +182,7 @@ LlmAsyncOperation op = backend.chatCompletionsAsync({"messages": messages}, <Llm
 %modern
 %requires QoreLlmUtils
 
-LlmBackend llm({"mode": "http", "url": "http://localhost:8080", "model": "my-model"});
+LlmBackend llm(<LlmBackendConfig>{"mode": "http", "url": "http://localhost:8080", "model": "my-model"});
 hash<LlmCompletionResult> result = llm.complete(
     "You are a helpful assistant.",
     "Summarize this document: ...",

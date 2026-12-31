@@ -82,8 +82,7 @@ public hashdecl EmbeddingConfig {
 
     @par Example: HTTP mode (SGLang/OpenAI compatible)
     @code{.py}
-hash<auto> tok_config = parse_json(ReadOnlyFile::readTextFile("tokenizer.json"));
-EmbeddingModel emb({"mode": "http", "url": "http://localhost:30000", "model": "bge-m3"});
+EmbeddingModel emb(<EmbeddingConfig>{"mode": "http", "url": "http://localhost:30000", "model": "bge-m3"});
 list<float> vec = emb.embed("Hello world");
 printf("Embedding dimension: %d\n", vec.size());
     @endcode
@@ -237,6 +236,7 @@ public class EmbeddingModel inherits HttpClientIo::AbstractOwnedObjects {
 
         @par Example:
         @code{.q}
+%requires ml
         QoreTokenizerUtils::EmbeddingModel emb(config);
         *ML::Tensor embeddings = emb.embedBatchTensor(("invoice text", "support ticket"));
         if (embeddings) {
@@ -285,6 +285,7 @@ public class EmbeddingModel inherits HttpClientIo::AbstractOwnedObjects {
 
         @par Example:
         @code{.py}
+%requires ml
 *hash<ML::OnnxContentIdentity> identity = emb.getContentIdentity();
 if (identity.complete) {
     printf("embedding producer content: %s\n", identity.digest);
