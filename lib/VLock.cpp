@@ -312,8 +312,14 @@ int VLock::condWait(QoreCondition& cond, AbstractSmartLock* asl, int64 timeout_m
     if (!cancel_op) {
         return timeout_ms ? cond.wait2(&asl->asl_lock, timeout_ms) : cond.wait(&asl->asl_lock);
     }
+    uint64_t gen = cond.getSignalGen();
     int rc = cond.waitWithInterrupt(&asl->asl_lock, timeout_ms ? timeout_ms : -1);
     if (rc == QORE_COND_RESULT_INTERRUPTED) {
+        // a signal can have woken this thread before the request came, and the caller does not act on it: another
+        // waiter gets it.  At worst that is one wake-up too many, which every waiter must expect
+        if (cond.getSignalGen() != gen) {
+            cond.signal();
+        }
         return QORE_VLOCK_WAIT_CANCELLED;
     }
     return rc == QORE_COND_RESULT_TIMEOUT ? ETIMEDOUT : 0;

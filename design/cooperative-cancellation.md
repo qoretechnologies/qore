@@ -614,6 +614,9 @@ lock APIs set on the thread's `VLock` around their single wait.  `VLock::condWai
 `QoreCondition::waitWithInterrupt()` on the lock's internal condition (or, for `Condition::wait()`, on
 the user's condition).  A condition wait reacquires its lock under a `VLockCancellationSuspend` before
 it raises the cancellation, so `Condition::wait()` always returns with the lock held, as before.
+A signal can wake a thread before the request comes, and the thread then raises the cancellation instead
+of acting on the signal; `condWait()` sees that the condition was signaled during the wait and signals it
+once more, so that another waiter is woken (at worst one spurious wake-up).
 
 ### Condition waits
 

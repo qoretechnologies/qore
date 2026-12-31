@@ -327,6 +327,54 @@ const Exit = sub (object o) { cast<Gate>(o).exit(); };
 const Acquire = sub (object o) { cast<Semaphore>(o).acquire(); };
 const Release = sub (object o) { cast<Semaphore>(o).release(); };
 
+#! two threads wait on a condition for one event
+class Event {
+    public {
+        AbstractSmartLock lock;
+        Condition cond();
+        bool ready = False;
+    }
+
+    constructor(AbstractSmartLock lock) {
+        self.lock = lock;
+    }
+}
+
+const NoCall = sub (object o) {};
+const SignalMutex = sub (object o) {
+    Event e = cast<Event>(o);
+    AutoLock al(cast<Mutex>(e.lock));
+    e.ready = True;
+    e.cond.signal();
+};
+const SignalRWLock = sub (object o) {
+    Event e = cast<Event>(o);
+    AutoWriteLock al(cast<RWLock>(e.lock));
+    e.ready = True;
+    e.cond.signal();
+};
+const WaitMutex = sub (object o) {
+    Event e = cast<Event>(o);
+    AutoLock al(cast<Mutex>(e.lock));
+    while (!e.ready) {
+        e.cond.wait(e.lock);
+    }
+};
+const WaitWriteLock = sub (object o) {
+    Event e = cast<Event>(o);
+    AutoWriteLock al(cast<RWLock>(e.lock));
+    while (!e.ready) {
+        e.cond.wait(e.lock);
+    }
+};
+const WaitReadLock = sub (object o) {
+    Event e = cast<Event>(o);
+    AutoReadLock al(cast<RWLock>(e.lock));
+    while (!e.ready) {
+        e.cond.wait(e.lock);
+    }
+};
+
 const Pairs = {
     "Mutex": <PairCase>{
         "make": object sub () { return new Mutex(); },
@@ -352,6 +400,22 @@ const Pairs = {
     "Semaphore": <PairCase>{
         "make": object sub () { return new Semaphore(1); },
         "hold": Acquire, "release": Release, "wait": (Acquire, Acquire), "done": (Release, Release),
+        "lock": False,
+    },
+    # one signal for two threads: the one that is cancelled does not use it up
+    "Condition with a Mutex": <PairCase>{
+        "make": object sub () { return new Event(new Mutex()); },
+        "hold": NoCall, "release": SignalMutex, "wait": (WaitMutex, WaitMutex), "done": (NoCall, NoCall),
+        "lock": False,
+    },
+    "Condition with a write lock": <PairCase>{
+        "make": object sub () { return new Event(new RWLock()); },
+        "hold": NoCall, "release": SignalRWLock, "wait": (WaitWriteLock, WaitWriteLock), "done": (NoCall, NoCall),
+        "lock": False,
+    },
+    "Condition with a read lock": <PairCase>{
+        "make": object sub () { return new Event(new RWLock()); },
+        "hold": NoCall, "release": SignalRWLock, "wait": (WaitReadLock, WaitReadLock), "done": (NoCall, NoCall),
         "lock": False,
     },
 };
