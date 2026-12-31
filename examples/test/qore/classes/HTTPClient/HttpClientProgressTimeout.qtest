@@ -86,6 +86,18 @@ const SilentLimit = Valgrind ? 30s : 3s;
 
 const Part = "0123456789";
 
+#! HTTP/1.1: the client stops reading once this much of a response is unread
+const UnreadLimit = 1024 * 1024;
+
+#! The size of a response that is larger than this limit and the buffers of both sockets
+const SlowReaderSize = 32 * 1024 * 1024;
+
+#! A socket that is reported as writable takes this much at once on all platforms
+const SlowReaderSlice = 2048;
+
+#! The client has stopped reading if the socket takes no more data for this time once more than the limit was sent
+const Stall = 2s;
+
 #! The body of the slow response
 const SlowBody = strmul(Part, Pauses);
 
@@ -350,6 +362,7 @@ public class HttpClientProgressTimeoutTest inherits QUnit::Test {
         addTestCase("a request that is repeated on a new connection has the whole limit", \repeatTest());
         addTestCase("the time of a send callback does not count", \sendCallbackTimeTest());
         addTestCase("the time of a receive callback does not count", \receiveCallbackTimeTest());
+        addTestCase("HTTP/1.1: the time in which the client does not read does not count", \h1SlowReaderTest());
         addTestCase("HTTP/2: data of another request does not count", \h2BusyConnectionTest());
         addTestCase("the thread is cancelled in the middle of the response", \cancelTest());
         set_return_value(main());
@@ -900,6 +913,107 @@ public class HttpClientProgressTimeoutTest inherits QUnit::Test {
             return body;
         });
         map checkSlow($1.key, Part + Part, $1.value), results.pairIterator();
+    }
+
+    #! The client stops reading while its receive callback leaves more than 1 MiB of the response unread
+    /** The callback returns only when the server cannot send any more, and longer than the timeout after that.  Then
+        the server sends the rest, in a body with a length or in chunks, or closes the connection, whose response ends
+        there, or sends nothing more
+    */
+    h1SlowReaderTest() {
+        hash<string, hash<auto>> results = runEach(("rest", "chunked", "close", "silent"), hash<auto> sub (string way) {
+            Queue events();
+            RawServer raw(sub (Socket peer, int number) {
+                HttpClientProgressTimeoutTest::serveSlowReader(peer, way, events);
+            });
+            bool stopped = False;
+            on_exit if (!stopped) {
+                raw.stop();
+            }
+            HTTPClient client({"url": raw.getUrl(), "timeout": Limit, "connect_timeout": Guard});
+            hash<auto> rv = {"received": 0};
+            int last_us;
+            {
+                # the server of the "silent" way ends with the connection
+                on_exit client.disconnect();
+                try {
+                    client.sendWithRecvCallback(sub (hash<auto> h) {
+                        if (!h.data) {
+                            return;
+                        }
+                        if (!rv.received) {
+                            rv.event = events.get(Guard);
+                            usleep(Limit + Pause);
+                        }
+                        rv.received += h.data.size();
+                        last_us = clock_get_monotonic_us();
+                    }, NOTHING, "GET", "/");
+                } catch (hash<ExceptionInfo> ex) {
+                    rv += {"err": ex.err, "desc": ex.desc, "silent_us": clock_get_monotonic_us() - last_us};
+                }
+            }
+            stopped = True;
+            raw.stop();
+            # the bytes that the server has sent in all
+            rv.total = events.get(Guard).sent;
+            return rv;
+        });
+        foreach hash<auto> i in (results.pairIterator()) {
+            hash<auto> rv = checkValue(i.key, i.value);
+            assertTrue(rv.event.paused, i.key + ": the client stops reading");
+            assertGt(UnreadLimit, rv.event.sent, i.key + ": the server has sent more than the limit");
+            assertEq(rv.total, rv.received, i.key + ": all data is received");
+            if (i.key == "silent") {
+                assertEq("SOCKET-TIMEOUT", rv.err, i.key + ": " + (rv.desc ?? "no exception"));
+                assertGe(Limit.durationMicroseconds(), rv.silent_us, i.key + ": the time starts again");
+            } else {
+                assertNothing(rv.err, i.key + ": " + (rv.desc ?? "no exception"));
+            }
+        }
+    }
+
+    #! The server of h1SlowReaderTest()
+    /** It reports the bytes of the body sent when the client stops reading, and then those sent in all
+    */
+    static serveSlowReader(Socket peer, string way, Queue events) {
+        peer.readHTTPHeader(Guard);
+        hash<auto> length = {
+            "rest": sprintf("Content-Length: %d\r\n", SlowReaderSize),
+            "chunked": "Transfer-Encoding: chunked\r\n",
+            "close": "",
+            "silent": sprintf("Content-Length: %d\r\n", SlowReaderSize),
+        };
+        peer.send(sprintf("HTTP/1.1 200 OK\r\nContent-Type: %s\r\nConnection: close\r\n%s\r\n",
+            PartsHdr."Content-Type", length{way}));
+        # the data of a chunk leaves room for its size and the ends of its lines
+        int size = way == "chunked" ? SlowReaderSlice - 7 : SlowReaderSlice;
+        string slice = strmul("x", size);
+        if (way == "chunked") {
+            slice = sprintf("%x\r\n%s\r\n", size, slice);
+        }
+        bool paused = False;
+        int sent = 0;
+        while (sent < SlowReaderSize) {
+            if (!paused && sent > UnreadLimit && !peer.isWriteFinished(Stall)) {
+                paused = True;
+                events.push({"paused": True, "sent": sent});
+                if (way == "close" || way == "silent") {
+                    break;
+                }
+            }
+            peer.send(slice, Guard);
+            sent += size;
+        }
+        if (!paused) {
+            events.push({"paused": False, "sent": sent});
+        }
+        events.push({"sent": sent});
+        if (way == "chunked") {
+            peer.send("0\r\n\r\n", Guard);
+        } else if (way == "silent") {
+            # until the client closes the connection
+            peer.isDataAvailable(Guard);
+        }
     }
 
     h2BusyConnectionTest() {
