@@ -12433,37 +12433,31 @@ public class HttpAsyncSocketIoController {
         bool body_streaming = request.hdr.toBool()
             && !request.headers_end_stream.toBool();
 
-        if (!body_streaming) {
-            # Normal path: resume h2op immediately for multiplexing.
-            # The handler thread sends responses via submitHttp2Response().
-            #
-            # Under the single-owner resume invariant (qore#9399), each REQUEST_READY pause
-            # is resumed at most once by the request that owns it (!request, !body_streaming,
-            # and extended CONNECT resume synchronously before dispatch; body_streaming
-            # resumes at most once via claim_body_resume() / resume_body_once()), and
-            # handleHttp2MultiplexedResult() does not call resumeMultiplexedReading().
-            # The try/catch below is retained defensively in case h2op is already active in
-            # READING state, so dispatch still proceeds without re-registration.
-            try {
-                h2op.continueReading();
-                hash<HttpActiveConnectionInfo> new_cinfo;
-                {
-                    AutoWriteLock al(m_pin);
-                    if (!connections.hasKey(uh)) {
-                        try { cinfo.sock.close(); } catch () {}
-                        return;
-                    }
-                    hash<HttpActiveConnectionInfo> conn_info_upd =
-                        cast<hash<HttpActiveConnectionInfo>>(connections{uh});
-                    conn_info_upd.stream_op = h2op;
-                    conn_info_upd.state = HttpConnectionState::Http2;
-                    new_cinfo = (connections{uh} @= (draining ? withDrainToken(uh, conn_info_upd) : conn_info_upd));
+        # Always resume h2op immediately for multiplexing, including body_streaming requests (qore#9940):
+        # in headers_only_mode, Http2Session::onBeginHeadersCallback() already defers per-stream
+        # flow-control credit (credit_on_consume = true, qore#9967) while crediting the connection
+        # window, so unread DATA on this stream stays bounded by its initial flow-control window
+        # (1 MiB default) without stalling other streams or control frames on the connection.
+        # The try/catch below is retained defensively in case h2op is already active in READING state.
+        try {
+            h2op.continueReading();
+            hash<HttpActiveConnectionInfo> new_cinfo;
+            {
+                AutoWriteLock al(m_pin);
+                if (!connections.hasKey(uh)) {
+                    try { cinfo.sock.close(); } catch () {}
+                    return;
                 }
-                submitConnectionOp(uh, new_cinfo);
-            } catch () {
-                # Defensive guard: if h2op is already in READING state on the controller,
-                # proceed to dispatch the request handler below
+                hash<HttpActiveConnectionInfo> conn_info_upd =
+                    cast<hash<HttpActiveConnectionInfo>>(connections{uh});
+                conn_info_upd.stream_op = h2op;
+                conn_info_upd.state = HttpConnectionState::Http2;
+                new_cinfo = (connections{uh} @= (draining ? withDrainToken(uh, conn_info_upd) : conn_info_upd));
             }
+            submitConnectionOp(uh, new_cinfo);
+        } catch () {
+            # Defensive guard: if h2op is already in READING state on the controller,
+            # proceed to dispatch the request handler below
         }
 
         string dispatch_uh = uh;
@@ -12485,12 +12479,6 @@ public class HttpAsyncSocketIoController {
             "ssl": dispatch_ssl,
         };
 
-        # Ensure a body_streaming request resumes h2op at most once: a second resume after
-        # register_body_queue() or resume_body_streaming() has already resumed h2op would steal
-        # a subsequent body_streaming request's REQUEST_READY pause before it can register its
-        # bounded body queue (qore#5859, qore#9399).
-        *code<bool()> claim_body_resume;
-        *code<nothing()> resume_body_once;
         # Server-owned body Queue created on this trusted dispatch thread (and marked registered when the controller
         # is host-owned) so sandboxed handlers of a registered server can obtain it via open_body_queue() and only
         # read it, without pre-registering it on dispatch_h2op before the handler chooses open_body_queue() vs
@@ -12503,12 +12491,9 @@ public class HttpAsyncSocketIoController {
         bool connection_sandboxed = False;
         if (body_streaming) {
             # Remember whether the connection's own dispatch thread is sandboxed (e.g. a listener added by sandboxed
-            # code): if so, never arm or use the server's authority for resumes or body-queue operations so the
-            # connection stays in its listener's sandbox (qore#9767).
+            # code): if so, never arm or use the server's authority for body-queue operations so the connection stays
+            # in its listener's sandbox (qore#9767).
             connection_sandboxed = SandboxManager::isSandboxed();
-            if (!connection_sandboxed) {
-                ensureServerResumeNotifier();
-            }
             server_body_queue = new Queue(max_body_queue_size);
             body_queue_once = new Counter(1);
             body_queue_m = new Mutex();
@@ -12516,42 +12501,6 @@ public class HttpAsyncSocketIoController {
                 SandboxManager::checkProcessWideRegistrationOf("HttpAsyncSocketIoController::body_queue",
                     server_body_queue);
             }
-            Mutex body_resume_m();
-            Counter body_resume_once(1);
-            claim_body_resume = bool sub () {
-                AutoLock al(body_resume_m);
-                if (body_resume_once.getCount() == 0) {
-                    return False;
-                }
-                body_resume_once.dec();
-                return True;
-            };
-            # also in a canceled thread: nobody else resumes the reading once it has been claimed; runs with the
-            # server's own authority only when the connection itself is host-owned (qore#9767)
-            resume_body_once = sub () {
-                defer_thread_cancel(sub () {
-                    if (claim_body_resume()) {
-                        bool submitted = False;
-                        try {
-                            if (connection_sandboxed) {
-                                resumeMultiplexedReading(dispatch_h2op, dispatch_uh, HttpConnectionState::Http2,
-                                    \submitted);
-                            } else {
-                                resumeMultiplexedReadingWithServerAuthority(dispatch_h2op, dispatch_uh,
-                                    HttpConnectionState::Http2, \submitted);
-                            }
-                        } catch () {
-                            # Failed before submission (e.g. unarmed server resume notifier): release the claim so the
-                            # host dispatch thread's cleanup path can still resume the connection directly.
-                            if (!submitted) {
-                                AutoLock al(body_resume_m);
-                                body_resume_once.inc();
-                            }
-                            rethrow;
-                        }
-                    }
-                });
-            };
         }
 
         # Convert HTTP/2 request to HttpConnectionInfo format
@@ -12609,20 +12558,19 @@ public class HttpAsyncSocketIoController {
                     self.deregisterPersistentQueue(key);
                     dispatch_h2op.deregisterPersistentSessionQueue();
                 },
-                "resume_body_streaming": resume_body_once,
+                # Compatibility no-op: HTTP/2 connections now keep reading immediately on HEADERS
+                # and bound unconsumed stream data via per-stream flow control (qore#9940).
+                "resume_body_streaming": body_streaming ? sub () {} : NOTHING,
                 # Async-body opt-in: handlers that want inbound DATA frames
-                # delivered via a Qore Queue (instead of the handler-thread
-                # sync Socket::readHttp2StreamDataBlock() path) call this
-                # closure with a Queue (a bounded Queue is supported: the I/O
-                # thread never waits for room in it).  The I/O thread
-                # drains previously-buffered frames into the Queue at
-                # registration time and pushes subsequent frames as they
-                # arrive; a NOTHING sentinel marks END_STREAM, and a body that
-                # ends otherwise (too large, or reset / connection closed
-                # before END_STREAM) ends with an error hash with "err" and
-                # "desc" keys.  Used by GrpcServerAsync for client-streaming /
-                # bidi and to drain the unary request body without the sync
-                # helper.
+                # delivered via a Qore Queue call this closure with a Queue (a
+                # bounded Queue is supported: the I/O thread never waits for
+                # room in it).  The I/O thread drains previously-buffered frames
+                # into the Queue at registration time and pushes subsequent
+                # frames as they arrive; a NOTHING sentinel marks END_STREAM,
+                # and a body that ends otherwise (too large, or reset /
+                # connection closed before END_STREAM) ends with an error hash
+                # with "err" and "desc" keys.  Used by GrpcServerAsync for
+                # client-streaming / bidi and to drain the unary request body.
                 "open_body_queue": body_streaming ? Queue sub (*int max_size) {
                     bool need_register = False;
                     *Queue existing;
@@ -12643,7 +12591,6 @@ public class HttpAsyncSocketIoController {
                         }
                     }
                     if (existing) {
-                        resume_body_once();
                         return existing;
                     }
                     if (need_register) {
@@ -12661,7 +12608,6 @@ public class HttpAsyncSocketIoController {
                             rethrow;
                         }
                     }
-                    resume_body_once();
                     return server_body_queue;
                 } : NOTHING,
                 "cancel_body_queue": body_streaming ? sub (string err, string desc) {
@@ -12678,7 +12624,6 @@ public class HttpAsyncSocketIoController {
                 } : NOTHING,
                 "register_body_queue": body_streaming ? sub (Queue q) {
                     dispatch_h2op.registerStreamQueue(dispatch_stream_id, q, NOTHING, True);
-                    resume_body_once();
                 } : NOTHING,
             },
             "listener": dispatch_listener,
@@ -12694,7 +12639,8 @@ public class HttpAsyncSocketIoController {
         # to the dedicated thread instead of the pool
         # asked without the mutex first: see the same question for HTTP/3
         if (persistent_queues{dispatch_uh}
-                && pushMultiplexedRequest(dispatch_uh, conn_info, dispatch_stream_id, resume_body_once)) {
+                && pushMultiplexedRequest(dispatch_uh, conn_info, dispatch_stream_id,
+                    conn_info.header_info.resume_body_streaming)) {
             return;
         }
 
@@ -12710,17 +12656,15 @@ public class HttpAsyncSocketIoController {
         # request reaches the live loop and is recognised generically via
         # AbstractHttpRequestHandler::isPersistentSessionEndRequest().
 
-        # a body that has arrived already, as most small ones have, is read without a wait; the connection is not read
-        # until a thread has read the body, so if the number of threads has a limit, this is not done: the connection's
-        # other requests would wait for the thread too
+        # A small body that has already arrived completely can skip deferred-body allocation when handler threads
+        # are not limited; when handler_threads_limited is set, defer collection on the I/O thread so a slow body
+        # does not occupy a limited handler thread while waiting for DATA.
         if (body_streaming && (handler_threads_limited || !dispatch_h2op.isStreamBodyReceived(dispatch_stream_id))
                 && canDeferRequestBody(dispatch_target, conn_info)) {
-            deferHttp2Request(dispatch_cinfo, conn_info, dispatch_uh, dispatch_stream_id, claim_body_resume,
-                resume_body_once);
+            deferHttp2Request(dispatch_cinfo, conn_info, dispatch_uh, dispatch_stream_id);
             return;
         }
-        dispatchHttp2Request(dispatch_cinfo, conn_info, dispatch_uh, dispatch_stream_id, claim_body_resume,
-            resume_body_once, True);
+        dispatchHttp2Request(dispatch_cinfo, conn_info, dispatch_uh, dispatch_stream_id, True);
     }
 
     #! Returns True if the body of the request can be collected before the request is dispatched
@@ -12750,8 +12694,7 @@ public class HttpAsyncSocketIoController {
 
     #! Dispatches an HTTP/2 request when its body has been collected (see HttpServer::DeferredRequestBody)
     private:internal deferHttp2Request(hash<HttpActiveConnectionInfo> dispatch_cinfo,
-            hash<HttpConnectionInfo> conn_info, string dispatch_uh, int dispatch_stream_id,
-            *code<bool()> claim_body_resume, *code<nothing()> resume_body_once) {
+            hash<HttpConnectionInfo> conn_info, string dispatch_uh, int dispatch_stream_id) {
         Http2PollOperation h2op = cast<Http2PollOperation>(dispatch_cinfo.stream_op);
         # the operations hold this controller until the request has been dispatched
         HttpAsyncSocketIoController ctrl @= self;
@@ -12772,8 +12715,8 @@ public class HttpAsyncSocketIoController {
             # a target that was deleted while the body arrived (no value) refuses the request (qore#8091)
             if (!dispatch_cinfo.target) {
                 b.release();
-                ctrl.refuseHttp2RequestOfDeletedTarget(dispatch_uh, dispatch_cinfo.sock, dispatch_stream_id, False,
-                    h2op, sub () {
+                ctrl.refuseHttp2RequestOfDeletedTarget(dispatch_uh, dispatch_cinfo.sock, dispatch_stream_id,
+                    sub () {
                         try {
                             dispatch_cinfo.sock.cleanupHttp2Stream(dispatch_stream_id);
                         } catch () {}
@@ -12783,13 +12726,11 @@ public class HttpAsyncSocketIoController {
             # a copy: the closure must not hold the body, which holds the closure
             hash<HttpConnectionInfo> info = conn_info;
             info.header_info.deferred_body = b;
-            ctrl.dispatchHttp2Request(dispatch_cinfo, info, dispatch_uh, dispatch_stream_id, claim_body_resume,
-                resume_body_once);
+            ctrl.dispatchHttp2Request(dispatch_cinfo, info, dispatch_uh, dispatch_stream_id);
         });
         body.startTimer();
         h2op.registerStreamListener(dispatch_stream_id, body);
         h2op.registerStreamQueue(dispatch_stream_id, body.getQueue(), NOTHING, True);
-        resume_body_once();
     }
 
     #! Returns the most handler threads of one HTTP/2 or HTTP/3 connection of a listener; 0 = no limit
@@ -12858,17 +12799,13 @@ public class HttpAsyncSocketIoController {
         @param conn_info the request
         @param dispatch_uh the key of the connection
         @param dispatch_stream_id the stream of the request
-        @param claim_body_resume returns True for the first resume of the connection's reads; only for a request with a
-        body
-        @param resume_body_once resumes the connection's reads once; only for a request with a body
         @param to_session True if a request that waits is given to the connection's persistent session when there is
         one; not for a request whose body was collected
         @param place the request's place among the handler threads of its connection, if it has waited for one
     */
     private:internal dispatchHttp2Request(hash<HttpActiveConnectionInfo> dispatch_cinfo,
             hash<HttpConnectionInfo> conn_info, string dispatch_uh, int dispatch_stream_id,
-            *code<bool()> claim_body_resume, *code<nothing()> resume_body_once, bool to_session = False,
-            *Priv::HttpRequestPlace place) {
+            bool to_session = False, *Priv::HttpRequestPlace place) {
         # pinned for the method: see @ref httpasyncio_lock_pin
         RWLock m_pin = m;
         Socket dispatch_sock = dispatch_cinfo.sock;
@@ -12880,22 +12817,19 @@ public class HttpAsyncSocketIoController {
             if (int max = getMaxConnectionHandlerThreads(conn_info.listener)) {
                 place = places.take(dispatch_uh, max, dispatch_sock);
                 if (!place) {
-                    # the connection's other streams go on while the request waits
-                    if (body_streaming) {
-                        resume_body_once();
-                    }
                     # the operation holds this controller while the request waits
                     HttpAsyncSocketIoController ctrl @= self;
                     waitForPlace(dispatch_uh, max, dispatch_sock,
                             new Priv::Http2WaitingStream(dispatch_h2op, dispatch_sock, dispatch_stream_id), deferred,
                             to_session
-                                ? getSessionCode(dispatch_uh, conn_info, dispatch_stream_id, resume_body_once)
+                                ? getSessionCode(dispatch_uh, conn_info, dispatch_stream_id,
+                                    conn_info.header_info.resume_body_streaming)
                                 : NOTHING, sub (Priv::HttpRequestPlace p) {
                         # a target that was deleted while the request waited (no value) refuses it (qore#8091)
                         if (!dispatch_cinfo.target) {
                             p.release();
                             ctrl.refuseHttp2RequestOfDeletedTarget(dispatch_uh, dispatch_sock, dispatch_stream_id,
-                                False, NOTHING, sub () {
+                                sub () {
                                     if (deferred) {
                                         deferred.release();
                                     }
@@ -12911,7 +12845,7 @@ public class HttpAsyncSocketIoController {
                             return;
                         }
                         ctrl.dispatchHttp2Request(dispatch_cinfo, conn_info, dispatch_uh, dispatch_stream_id,
-                            claim_body_resume, resume_body_once, False, p);
+                            False, p);
                     });
                     return;
                 }
@@ -12967,9 +12901,6 @@ public class HttpAsyncSocketIoController {
             }
             if (prepared_result) {
                 on_exit defer_thread_cancel(cleanup_stream);
-                if (body_streaming) {
-                    resume_body_once();
-                }
                 handleHttp2MultiplexedResult(dispatch_uh, dispatch_cinfo,
                     dispatch_stream_id, prepared_result, place);
                 return;
@@ -12979,15 +12910,11 @@ public class HttpAsyncSocketIoController {
             defer_thread_cancel(sub () {
                 # a target that was deleted (no value) refuses the request (qore#8091)
                 if (!dispatch_target) {
-                    refuseHttp2RequestOfDeletedTarget(dispatch_uh, dispatch_sock, dispatch_stream_id,
-                        body_streaming && claim_body_resume(), dispatch_h2op, cleanup_stream);
+                    refuseHttp2RequestOfDeletedTarget(dispatch_uh, dispatch_sock, dispatch_stream_id, cleanup_stream);
                     return;
                 }
                 logIntern(LoggerLevel::ERROR, "Error preparing HTTP/2 request stream=%d on %y: %s",
                     dispatch_stream_id, dispatch_uh, log_get_masked_exception_summary(ex));
-                if (body_streaming) {
-                    resume_body_once();
-                }
                 try {
                     dispatch_sock.submitHttp2Response(dispatch_stream_id, 500,
                         {"content-type": "text/plain"}, "Internal Server Error");
@@ -12999,17 +12926,7 @@ public class HttpAsyncSocketIoController {
             return;
         }
 
-        # Dispatch to handler thread pool
-        # NOTE: for body_streaming requests, HttpServer calls resume_body_streaming (in
-        # header-info) as an *early* resume right after the framework finishes reading the
-        # body.  This keeps the connection alive (PING, SETTINGS, WINDOW_UPDATE) during
-        # long-running handlers.  The resume_body_once() calls below are a *safety
-        # net* that guarantee the h2op is resumed even when the early resume was not called:
-        #   - wantsBodyStreaming() handlers that read the body themselves
-        #   - error paths during framework body reading (timeout, max_body, etc.)
-        # Per-request resume_body_once() guarantees each body_streaming request resumes h2op
-        # at most once, so a completed stream's safety net cannot steal a subsequent
-        # body_streaming stream's REQUEST_READY pause (qore#5859, qore#9399).
+        # Dispatch to handler thread pool (h2op is already active in READING state; qore#9940)
         try {
             if (waiting && deferred) {
                 cast<Priv::HttpDeferredBody>(deferred).setWaiting(waiting);
@@ -13058,9 +12975,6 @@ public class HttpAsyncSocketIoController {
                     if (result.persistent_request_end) {
                         persistentRequestReturned(dispatch_target, conn_info, result.persistent_request_end);
                     }
-                    if (body_streaming) {
-                        resume_body_once();
-                    }
                     # End the server-owned body Queue before submitting the response so unread chunks and the
                     # registration are already released when the client receives the response (qore#9767)
                     if (end_body_queue) {
@@ -13074,17 +12988,13 @@ public class HttpAsyncSocketIoController {
                         # a target that was deleted (no value) refuses the request; the stream is cleaned up when the
                         # task ends (qore#8091)
                         if (!dispatch_target) {
-                            refuseHttp2RequestOfDeletedTarget(dispatch_uh, dispatch_sock, dispatch_stream_id,
-                                body_streaming && claim_body_resume(), dispatch_h2op);
+                            refuseHttp2RequestOfDeletedTarget(dispatch_uh, dispatch_sock, dispatch_stream_id);
                             return;
                         }
                         logIntern(LoggerLevel::ERROR, "Error handling HTTP/2 request stream=%d on %y: %s",
                             dispatch_stream_id, dispatch_uh, log_get_masked_exception_summary(ex));
                         if (end_body_queue) {
                             end_body_queue();
-                        }
-                        if (body_streaming) {
-                            resume_body_once();
                         }
                         try {
                             dispatch_sock.submitHttp2Response(dispatch_stream_id, 500,
@@ -13119,30 +13029,6 @@ public class HttpAsyncSocketIoController {
                             "on %y: %s", dispatch_stream_id, dispatch_uh,
                             log_get_masked_exception_summary(cancel_ex));
                     }
-                }
-                if (body_streaming && claim_body_resume()) {
-                    # Resume h2op if prepareHttpRequest() did not already resume it
-                    try {
-                        dispatch_h2op.continueReading();
-                        hash<HttpActiveConnectionInfo> resumed_cinfo;
-                        {
-                            AutoWriteLock al(m_pin);
-                            if (connections.hasKey(dispatch_uh)) {
-                                hash<HttpActiveConnectionInfo> conn_info_upd =
-                                    cast<hash<HttpActiveConnectionInfo>>(connections{dispatch_uh});
-                                conn_info_upd.stream_op = dispatch_h2op;
-                                conn_info_upd.state = HttpConnectionState::Http2;
-                                resumed_cinfo = (connections{dispatch_uh} @= (draining
-                                    ? withDrainToken(dispatch_uh, conn_info_upd)
-                                    : conn_info_upd));
-                            }
-                        }
-                        if (resumed_cinfo) {
-                            submitConnectionOp(dispatch_uh, resumed_cinfo);
-                            wakeSocketIfPresent(resumed_cinfo.sock, dispatch_uh,
-                                "HTTP/2 multiplexed submit failure resume");
-                        }
-                    } catch () {}
                 }
                 # Send error response for this stream
                 try {
@@ -13375,7 +13261,7 @@ public class HttpAsyncSocketIoController {
                         if (!dispatch_cinfo.target) {
                             p.release();
                             ctrl.refuseHttp2RequestOfDeletedTarget(dispatch_uh, dispatch_sock, dispatch_stream_id,
-                                False, NOTHING, cleanup_stream);
+                                cleanup_stream);
                             return;
                         }
                         ctrl.dispatchHttp2Connect(dispatch_cinfo, conn_info, dispatch_uh, dispatch_stream_id,
@@ -13412,7 +13298,7 @@ public class HttpAsyncSocketIoController {
             defer_thread_cancel(sub () {
                 # a target that was deleted (no value) refuses the request (qore#8091)
                 if (!dispatch_target) {
-                    refuseHttp2RequestOfDeletedTarget(dispatch_uh, dispatch_sock, dispatch_stream_id, False, NOTHING,
+                    refuseHttp2RequestOfDeletedTarget(dispatch_uh, dispatch_sock, dispatch_stream_id,
                         cleanup_stream);
                     return;
                 }
@@ -13538,21 +13424,12 @@ public class HttpAsyncSocketIoController {
         @param uh the connection's key
         @param sock the connection's socket
         @param stream_id the request's stream
-        @param resume @ref True if the connection's reading, which waits for the request's body to be read, is
-        resumed
-        @param h2op the connection's operation, whose reading is resumed if \a resume is @ref True
         @param cleanup_stream the release of the session's record of the stream, if it is released here
     */
-    private:internal refuseHttp2RequestOfDeletedTarget(string uh, Socket sock, int stream_id, bool resume = False,
-            *Http2PollOperation h2op, *code<nothing()> cleanup_stream) {
-        # first, so that the connection's reading can be resumed, and its next requests are refused
+    private:internal refuseHttp2RequestOfDeletedTarget(string uh, Socket sock, int stream_id,
+            *code<nothing()> cleanup_stream) {
+        # first, so that the connection's next requests are refused
         startRefusalOfDeletedTarget(uh, stream_id);
-        if (resume && h2op) {
-            try {
-                resumeMultiplexedReading(h2op, uh, HttpConnectionState::Http2);
-            } catch () {
-            }
-        }
         try {
             sock.submitHttp2Response(stream_id, 503, {"content-type": "text/plain"}, "Service Unavailable");
         } catch () {
