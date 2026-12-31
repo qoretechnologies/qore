@@ -1,0 +1,318 @@
+#!/usr/bin/env qore
+# -*- mode: qore; indent-tabs-mode: nil -*-
+
+/*
+    Copyright (C) 2026 Qore Technologies, s.r.o., all rights reserved
+
+    Permission is hereby granted, free of charge, to any person obtaining a
+    copy of this software and associated documentation files (the "Software"),
+    to deal in the Software without restriction, including without limitation
+    the rights to use, copy, modify, merge, publish, distribute, sublicense,
+    and/or sell copies of the Software, and to permit persons to whom the
+    Software is furnished to do so, subject to the following conditions:
+
+    The above copyright notice and this permission notice shall be included in
+    all copies or substantial portions of the Software.
+
+    THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR
+    IMPLIED, INCLUDING BUT NOT LIMITED TO THE WARRANTIES OF MERCHANTABILITY,
+    FITNESS FOR A PARTICULAR PURPOSE AND NONINFRINGEMENT. IN NO EVENT SHALL THE
+    AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER
+    LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING
+    FROM, OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER
+    DEALINGS IN THE SOFTWARE.
+
+    A server can answer without any header field: with only a status over HTTP/2 or HTTP/3 (RFC 9113 section 8.3.2), and
+    with only a status line over HTTP/1.1.  Every way to make a request then returns an empty hash of headers, as
+    documented, and not a response without the key.
+*/
+
+%modern
+
+%prepend-module-path "${SCRIPT_DIR}/../../../../qlib"
+%requires QUnit
+%requires HttpClientIo
+%requires RestClientIo
+%requires AsyncSocketIo
+%requires ../../TestCertificates.qm
+%requires ../../RawHttp2TestServer.qm
+
+%exec-class HttpClientIoResponseWithoutHeadersTest
+
+public class HttpClientIoResponseWithoutHeadersTest inherits QUnit::Test {
+    private {
+        #! the bound of a wait that only guards against a hang
+        const HangGuard = 30s;
+
+        #! the status alone in HPACK: ":status: 200" and ":status: 204" are entries 8 and 9 of the static table
+        const StatusBlocks = {"200": <88>, "204": <89>};
+    }
+
+    constructor() : Test("HttpClientIoResponseWithoutHeadersTest", "1.0") {
+        foreach string protocol in ("h1", "h2", "h3") {
+            foreach hash<auto> answer in ({"status": 200, "body": ""}, {"status": 200, "body": "ok"},
+                    {"status": 204, "body": ""}) {
+                addTestCase(sprintf("%s: status %d, body %y", protocol, answer.status, answer.body),
+                    \responseTest(), ({"protocol": protocol} + answer,));
+            }
+        }
+        addTestCase("h2: the answer to a CONNECT request", \connectTest(), (False,));
+        addTestCase("h2: the answer to a CONNECT request, reset in the same read", \connectTest(), (True,));
+        addTestCase("h2: the first part of a streamed response, reset in the same read", \resetStreamTest());
+        addTestCase("h2: HTTPClient::sendHttp2Connect()", \httpClientConnectTest());
+        set_return_value(main());
+    }
+
+    #! Makes the request in every way
+    private responseTest(hash<auto> i) {
+        hash<HttpClientConnectionManagerOptions> opts({
+            "protocol": i.protocol,
+            "accept_all_certs": True,
+            "connect_timeout": 10s,
+            "request_timeout": 20s,
+        });
+        hash<string, code> ways = {
+            "request()": hash<auto> sub (HttpClientConnectionManager mgr, string url) {
+                return mgr.request(url, "GET", "/a", {}, NOTHING, HangGuard);
+            },
+            "request() with a limit": hash<auto> sub (HttpClientConnectionManager mgr, string url) {
+                return mgr.request(url, "GET", "/a", {}, NOTHING, HangGuard, True, <HttpClientRequestOptions>{
+                    "max_response_body_size": 100,
+                });
+            },
+            "requestAsync()": hash<auto> sub (HttpClientConnectionManager mgr, string url) {
+                return mgr.requestAsync(url, "GET", "/a", {}, NOTHING).get(HangGuard);
+            },
+            "stream request()": hash<auto> sub (HttpClientConnectionManager mgr, string url) {
+                HttpClientStreamHandle stream = mgr.acquireStream(url);
+                hash<auto> resp = stream.request("GET", "/a", {}, NOTHING, HangGuard);
+                assertEq({}, stream.getResponse().headers, "getResponse() after request()");
+                return resp;
+            },
+            "stream": hash<auto> sub (HttpClientConnectionManager mgr, string url) {
+                HttpClientStreamHandle stream = mgr.acquireStream(url);
+                stream.startStreaming("GET", "/a", {});
+                hash<auto> resp = stream.readData(HangGuard);
+                assertEq({}, stream.getResponse().headers, "getResponse() of a stream");
+                binary body;
+                while (!resp.end_stream) {
+                    auto data = stream.readData(HangGuard);
+                    if (data.typeCode() == NT_HASH) {
+                        resp += data;
+                    } else {
+                        body += data;
+                    }
+                }
+                return resp + {"body": body.toString()};
+            },
+        };
+        foreach hash<auto> way in (ways.pairIterator()) {
+            withServer(i, sub (string url) {
+                HttpClientConnectionManager mgr(opts);
+                on_exit mgr.closeAll();
+                check(way.key, i, way.value(mgr, url));
+            });
+        }
+        withServer(i, sub (string url) {
+            RestClientIo::RestClientIo rest({"url": url, "protocol": i.protocol, "ssl_verify_mode": SSL_VERIFY_NONE});
+            check("REST request", i, rest.restDoRequest("GET", "a"));
+        });
+    }
+
+    #! The server accepts a tunnel, such as a WebSocket, with its status alone
+    /** @param reset the server sends the answer, data and a reset together
+    */
+    private connectTest(bool reset) {
+        withTunnel(True, sub (HttpClientStreamHandle stream, RawHttp2Connection conn) {
+            stream.startStreaming("CONNECT", "/ws", {":protocol": "websocket"}, True);
+            answer(conn, stream, reset);
+        });
+    }
+
+    #! The class HTTPClient gives the header of the answer in its result and in the request information
+    private httpClientConnectTest() {
+        RawHttp2Listener srv();
+        on_exit srv.close();
+        # keeps the connection open until the client has the response
+        Queue connections();
+        serve(sub () {
+            RawHttp2Connection conn = srv.accept(HangGuard, True);
+            connections.push(conn);
+            conn.sendFrame(FrameHeaders, FlagEndHeaders, waitForRequest(conn), StatusBlocks."200");
+        }, sub () {
+            HTTPClient client({"url": srv.getUrl(), "timeout": HangGuard, "connect_timeout": HangGuard});
+            on_exit client.disconnect();
+            client.setHttp2Mode("h2c");
+            client.connect();
+            hash<auto> info;
+            hash<auto> resp = client.sendHttp2Connect("/ws", {}, "websocket", \info);
+            assertEq(200, resp.status_code);
+            assertEq({}, resp.headers);
+            assertEq({}, info."response-headers");
+        });
+    }
+
+    private resetStreamTest() {
+        withTunnel(False, sub (HttpClientStreamHandle stream, RawHttp2Connection conn) {
+            stream.startStreaming("GET", "/a", {});
+            answer(conn, stream, True);
+        });
+    }
+
+    #! Returns the stream ID of the next request header
+    private int waitForRequest(RawHttp2Connection conn) {
+        while (True) {
+            hash<auto> f = conn.readFrame(HangGuard);
+            if (f.type == FrameHeaders) {
+                return f.stream_id;
+            }
+        }
+    }
+
+    #! Answers the request of the stream with a status alone, and checks the first event of the stream
+    private answer(RawHttp2Connection conn, HttpClientStreamHandle stream, bool reset) {
+        int id = waitForRequest(conn);
+        list<binary> frames = (RawHttp2Connection::makeFrame(FrameHeaders, FlagEndHeaders, id, StatusBlocks."200"),);
+        if (reset) {
+            frames += RawHttp2Connection::makeFrame(FrameData, 0, id, binary("x"));
+            frames += RawHttp2Connection::makeFrame(FrameRstStream, 0, id, parse_hex_string("00000008"));
+        }
+        # one write, so that the client receives the frames together; if it reads them in parts, the answer is the same
+        conn.sendFrames(frames);
+        hash<auto> resp = stream.readData(HangGuard);
+        assertEq(200, resp.status_code);
+        assertEq({}, resp.headers);
+        assertEq({}, stream.getResponse().headers);
+    }
+
+    #! Runs the code with a stream and the server's side of its connection
+    private withTunnel(bool connect_protocol, code run) {
+        RawHttp2Listener srv();
+        on_exit srv.close();
+        HttpClientConnectionManager mgr(<HttpClientConnectionManagerOptions>{
+            "protocol": "h2",
+            "connect_timeout": HangGuard,
+            "request_timeout": HangGuard,
+        });
+        on_exit mgr.closeAll();
+        Queue connections();
+        serve(sub () {
+            connections.push(srv.accept(HangGuard, connect_protocol));
+        }, sub () {
+            HttpClientStreamHandle stream = mgr.acquireStream(srv.getUrl());
+            on_exit {
+                try {
+                    stream.cancel();
+                } catch () {
+                }
+            }
+            run(stream, connections.get(HangGuard));
+        });
+    }
+
+    private check(string label, hash<auto> i, hash<auto> resp) {
+        assertEq(i.status, resp.status_code, label + ": status");
+        assertTrue(resp.hasKey("headers"), label + ": has headers");
+        assertEq({}, resp.headers, label + ": headers");
+        assertEq(i.body, (resp.body ?? "").toString(), label + ": body");
+    }
+
+    #! Runs the code with the URL of a server that answers one request with the given status and body and no header
+    private withServer(hash<auto> i, code run) {
+        switch (i.protocol) {
+            case "h1": withH1Server(i, run); break;
+            case "h2": withH2Server(i, run); break;
+            case "h3": withH3Server(i, run); break;
+        }
+    }
+
+    private withH1Server(hash<auto> i, code run) {
+        Socket s();
+        s.bindINET("127.0.0.1", "0");
+        s.listen();
+        serve(sub () {
+            *Socket c = s.accept(HangGuard);
+            if (!c) {
+                throw "TIMEOUT", "no connection";
+            }
+            c.readHTTPHeader(HangGuard);
+            c.send(sprintf("HTTP/1.1 %d OK\r\n\r\n%s", i.status, i.body));
+            c.close();
+        }, sub () { run(sprintf("http://127.0.0.1:%d", s.getSocketInfo().port)); });
+    }
+
+    private withH2Server(hash<auto> i, code run) {
+        RawHttp2Listener srv();
+        on_exit srv.close();
+        # keeps the connection open until the client has the response
+        Queue connections();
+        serve(sub () {
+            RawHttp2Connection conn = srv.accept();
+            connections.push(conn);
+            int id = conn.readRequest(HangGuard);
+            conn.sendFrame(FrameHeaders, FlagEndHeaders | (i.body ? 0 : FlagEndStream), id, StatusBlocks{i.status});
+            if (i.body) {
+                conn.sendFrame(FrameData, FlagEndStream, id, binary(i.body));
+            }
+        }, sub () { run(srv.getUrl()); });
+    }
+
+    private withH3Server(hash<auto> i, code run) {
+        Socket sock();
+        sock.bindINET("127.0.0.1", "0", False, AF_INET, SOCK_DGRAM);
+        sock.setCertificate(new SSLCertificate(TestCertificates::CertPem));
+        sock.setPrivateKey(new SSLPrivateKey(TestCertificates::KeyPem));
+        AsyncSocketIoController ctrl = AsyncSocketIo::getGlobalAsyncIoController();
+        AbstractPollOperation accept_op = sock.startPollQuicAccept({"headers_only": True});
+        hash<SocketPollOperationInfo> info({
+            "sock": sock,
+            "spop": accept_op,
+            "owner": sock.uniqueHash(),
+            "to": HangGuard,
+        });
+        on_exit {
+            ctrl.cancelByOwner(info.owner);
+        }
+        Queue q = ctrl.submit(info);
+        serve(sub () {
+            hash<SocketPollResultInfo> result = q.get(HangGuard);
+            if (result.ex) {
+                throw result.ex.err, result.ex.desc, result.ex.arg;
+            }
+            hash<auto> req = accept_op.getOutput();
+            # the server goes on reading, as the acknowledgements of the client have to be handled
+            ctrl.submit(info, True);
+            sock.submitQuicResponse(req.session_id, req.stream_id, i.status, {}, i.body);
+            ctrl.wakeSocket(sock);
+        }, sub () { run(sprintf("https://127.0.0.1:%d", sock.getSocketInfo().port)); });
+    }
+
+    #! Runs the server in a thread and the client in this one; an error of the server is raised here
+    /** An error of the client that follows from one of the server is given with it
+    */
+    private serve(code server, code client) {
+        Queue result();
+        background sub () {
+            try {
+                server();
+                result.push(True);
+            } catch (hash<ExceptionInfo> ex) {
+                result.push(ex);
+            }
+        }();
+        try {
+            client();
+        } catch (hash<ExceptionInfo> ex) {
+            # the server's error, if there is one already, is the reason
+            auto rv = result.empty() ? NOTHING : result.get();
+            if (rv.typeCode() == NT_HASH) {
+                throw rv.err, sprintf("server: %s; client: %s: %s", rv.desc, ex.err, ex.desc), rv.arg;
+            }
+            rethrow;
+        }
+        auto rv = result.get(HangGuard);
+        if (rv.typeCode() == NT_HASH) {
+            throw rv.err, rv.desc, rv.arg;
+        }
+    }
+}
