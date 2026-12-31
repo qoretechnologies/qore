@@ -596,8 +596,12 @@ OpenApi3Schema doc = OpenApi3Loader::fromFile(path, {
     - <b>behaviour change</b>: a value that no alternative accepts because of a \c not is refused, also if one of them
       takes the single value as a list with one element.  If the alternatives are objects, and only a property has such
       different forms, a \c not in the property is decided for the form of the first alternative that accepts the object
+    - <b>behaviour change</b>: the data type of a discriminator mapping refuses a value with \c TYPE-VALUE-ERROR, as other
+      data types do, and no longer with \c SCHEMA-VALIDATION-ERROR
     - a \c not in one of several alternatives for an object is decided also if the object has properties that this
       alternative does not declare
+    - a discriminator mapping with one schema that has alternatives has a data type; building it ended with
+      \c RUNTIME-CAST-ERROR
 
     @section openapi3_1_24 OpenApi3 v1.24
     - checking a value takes less work if its schema has no \c not
@@ -7620,7 +7624,14 @@ public class OpenApi3HashDataType inherits HashDataType {
                 throw "TYPE-VALUE-ERROR", sprintf("expected a mapped string discriminator %y",
                     schema.discriminator);
             }
-            schema.check(True, for_request, "/", "POST", getName(), \value);
+            try {
+                schema.check(True, for_request, "/", "POST", getName(), \value);
+            } catch (hash<ExceptionInfo> ex) {
+                if (ex.err != "SCHEMA-VALIDATION-ERROR") {
+                    rethrow;
+                }
+                throw "TYPE-VALUE-ERROR", ex.desc, ex.arg;
+            }
         }
         # Check oneOf - value must match exactly one schema
         if (schema.oneOf) {
@@ -9672,18 +9683,24 @@ public class SchemaObject inherits ObjectBase, SchemaBase, RestSchemaValidator::
                 if (alternatives.size() == 1) {
                     # A single mapped object is a hash, not a union. Keep the base schema so
                     # validation still requires the exact discriminator, including after copying.
-                    HashDataType branch = cast<HashDataType>((map $1, alternatives.iterator())[0]);
+                    AbstractDataProviderType first = alternatives.firstValue();
                     OpenApi3HashDataType single(AutoHashType, name, self);
                     if (schema_identity) {
                         single.setSchemaIdentity(schema_identity);
                     }
-                    if (branch.isBuildingFields()) {
-                        branch.registerBuildingFollower(single);
-                    } else {
-                        foreach AbstractDataField field in (branch.getFields().iterator()) {
-                            single.addField(field);
+                    # a mapped schema with alternatives has no fields of its own: the schema checks the whole object
+                    if (first instanceof HashDataType) {
+                        HashDataType branch = cast<HashDataType>(first);
+                        if (branch.isBuildingFields()) {
+                            branch.registerBuildingFollower(single);
+                        } else {
+                            foreach AbstractDataField field in (branch.getFields().iterator()) {
+                                single.addField(field);
+                            }
+                            single.setDefaultOtherFieldType(branch.getDefaultOtherFieldType());
                         }
-                        single.setDefaultOtherFieldType(branch.getDefaultOtherFieldType());
+                    } else {
+                        single.setDefaultOtherFieldType(AbstractDataProviderTypeMap."any");
                     }
                     setCachedDataType(True, single);
                 } else {

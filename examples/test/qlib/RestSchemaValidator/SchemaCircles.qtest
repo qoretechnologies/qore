@@ -329,6 +329,9 @@ public class SchemaCirclesTest inherits QUnit::Test {
                         name == "part" ? {"p": {"k": "c"}} : {"k": "c"}).err, label);
                 }
             }
+            # the data type of the mapped object checks the value with its schema
+            assertThrows("INVALID-REFERENCE", \schemas.a.getDataType().acceptsValue(), value, keyword);
+            assertThrows("TYPE-VALUE-ERROR", \schemas.a.getDataType().acceptsValue(), {"k": "c"}, keyword);
             foreach bool send in (True, False) {
                 hash<auto> result = check(schemas."in", send, value);
                 assertEq("INVALID-REFERENCE", result.err, keyword);
