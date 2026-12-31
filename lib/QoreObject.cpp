@@ -697,6 +697,7 @@ void qore_object_private::cleanupInValidSet(ExceptionSink* xsink, KeyList* pd, Q
 
 #ifdef DEBUG
 std::atomic<qore_object_private::dbg_cleanup_t> qore_object_private::dbg_cleanup_hook{nullptr};
+std::atomic<qore_object_private::dbg_cleanup_t> qore_object_private::dbg_set_private_hook{nullptr};
 #endif
 
 void QoreInternalDataSet::releaseIntern(ExceptionSink* xsink) {
@@ -813,8 +814,8 @@ void KeyList::releaseWithoutDestructor(QoreObject* obj, ExceptionSink* xsink) co
 
 void qore_object_private::cleanup(ExceptionSink* xsink, KeyList* pd, QoreHashNode* td, QoreInternalDataSet* tid) {
     // the private data was detached from the object with its lock held, when the object was marked deleted: a thread
-    // that takes the lock later finds none, also while it is freed here
-    assert(!privateData);
+    // that takes the lock later finds none, also while it is freed here; what a constructor or a copy method gives the
+    // object from now on is released with its last reference (see setPrivate())
     if (pd) {
         printd(5, "qore_object_private::cleanup() this: %p privateData: %p\n", this, pd);
         pd->derefAll(obj, xsink);
@@ -3904,8 +3905,10 @@ int QoreRegisteredStore::checkHandle(const char* what, ExceptionSink* xsink) con
         if (qore_unrestricted_code_makes_call()) {
             return 0;
         }
-        AbstractPrivateData* pd = qore_object_private::get(*self)->privateData->peekPrivateData(CID_PROGRAM);
-        if (pd && qore_program_own_or_host_call(static_cast<QoreProgram*>(pd))) {
+        // with a reference: another thread can delete the object now, which holds no Program then
+        ReferenceHolder<QoreProgram> pgm(static_cast<QoreProgram*>(
+            qore_object_private::get(*self)->getScanPrivateData(CID_PROGRAM)), xsink);
+        if (pgm && qore_program_own_or_host_call(*pgm)) {
             return 0;
         }
     }
@@ -7330,6 +7333,20 @@ void qore_object_private::customDeref(ExceptionSink* xsink, bool real) {
     customDerefSlow(xsink, real, fast);
 }
 
+//! Releases the private data that an object got after it was deleted (see qore_object_private::setPrivate())
+struct LatePrivateData {
+    QoreObject* obj;
+    ExceptionSink* xsink;
+    KeyList* list = nullptr;
+
+    DLLLOCAL ~LatePrivateData() {
+        if (list) [[unlikely]] {
+            list->derefAll(obj, xsink);
+            delete list;
+        }
+    }
+};
+
 void qore_object_private::customDerefSlow(ExceptionSink* xsink, bool real, int fast) {
     if (qore_weak_lock_depth && qore_weak_defer_release(this, false, real, fast)) [[unlikely]] {
         return;
@@ -7349,6 +7366,9 @@ void qore_object_private::customDerefSlow(ExceptionSink* xsink, bool real, int f
     // does not change when the object is deleted or when its destructor runs -- only that the
     // storage this frame is still touching cannot be handed back underneath it.
     RObjectDerefGuard deref_guard(this, xsink);
+
+    // releases its list when this dereference has ended, while the object is still allocated and no lock is held
+    LatePrivateData late_private{obj, xsink};
 
     RSetDerefHelper cycle_cleanup(xsink);
 
@@ -7569,6 +7589,12 @@ void qore_object_private::customDerefSlow(ExceptionSink* xsink, bool real, int f
             if (rrf) {
                 AutoLocker al(rlck);
                 collect_pending.fetch_sub(1, std::memory_order_relaxed);
+            }
+            // the private data that the object got after it was deleted (see setPrivate()); a dereference that decided
+            // a collection (rrf) can find the object deleted while references remain: the last of them releases it
+            if (!ref_copy && status == OS_DELETED && privateData) [[unlikely]] {
+                late_private.list = privateData;
+                privateData = nullptr;
             }
             sl.unlock();
             //printd(5, "qore_object_private::customDeref() this: %p obj: %p %s deleting\n", this, obj,
@@ -7849,7 +7875,8 @@ QoreObject::QoreObject(const QoreClass* oc, QoreProgram* p, AbstractPrivateData*
         : AbstractQoreNode(NT_OBJECT, false, false, false, true),
         priv(new qore_object_private(this, oc, p, new QoreHashNode(autoTypeInfo))) {
     assert(data);
-    priv->setPrivate(oc->getID(), data);
+    // no other code has the object yet
+    priv->setPrivateUnlocked(oc->getID(), data);
 #ifdef QORE_HAVE_ALLOC_TRACKING
     if (qore_alloc_tracking_active()) {
         qore_alloc_tracking_object_created(oc->getName());

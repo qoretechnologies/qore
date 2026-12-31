@@ -317,7 +317,11 @@ public:
     DLLEXPORT QoreHashNode* copyData(ExceptionSink* xsink) const;
 
     //! sets private data for the object against the class ID passed, used in C++ functions implementing Qore constructors
-    /**
+    /** The object takes over the caller's reference to the private data.  The object can be deleted already, as a
+        constructor or copy method of a class inherited before can give it to other code: then the private data is
+        released with the last reference to the object, so that the caller, which holds a reference to the object, can
+        still use it.
+
         @param key the class ID of the class to set the private data for
         @param pd the private data for the given class ID
     */
