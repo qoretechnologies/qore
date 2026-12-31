@@ -111,7 +111,32 @@ aωb\r
         addTestCase("sandboxed code cannot toggle MimeScanCounter", \mimeScanCounterSandboxTest());
 
         # Return for compatibility with test harness that checks return value.
+        addTestCase("YAML aliases and media type boundaries", \mediaTypesTest());
+        addTestCase("binary payloads and header character sets", \decodedBytesTest());
         set_return_value(main());
+    }
+
+    decodedBytesTest() {
+        assertEq(binary("a"), mime_decode_base64("YQ=="));
+        assertEq(binary("ab"), mime_decode_base64(binary("YWI=")));
+        assertEq(binary(""), mime_decode_base64(""));
+        assertThrows("BASE64-PARSE-ERROR", sub () { mime_decode_base64("!AAA"); });
+        assertEq("", mime_get_header_text(binary("")));
+        assertEq("Subject", mime_get_header_text(binary("Subject")));
+        assertEq("café", mime_get_header_text(mime_decode_base64("Y2Fm6Q=="), "ISO-8859-1"));
+        assertEq("café", mime_get_header_text(binary("café"), "ISO-8859-1"));
+    }
+
+    mediaTypesTest() {
+        hash<string, bool> accepted = {"text/yaml": True, "application/json": True};
+        assertTrue(mime_check_equivalent_type("application/yaml", accepted));
+        assertFalse(mime_check_equivalent_type("text/plain", accepted));
+        assertFalse(mime_check_equivalent_type("application/yaml", {"text/yaml": False}));
+        assertFalse(mime_check_equivalent_type("text/yaml", {}));
+        assertEq("text/plain", mime_get_base_type(" text/plain ; charset=UTF-8"));
+        assertEq("image/png", mime_get_base_type("image/png, image/jpeg"));
+        assertEq(NOTHING, mime_get_base_type(""));
+        assertEq(NOTHING, mime_get_base_type(NOTHING));
     }
 
     boundaryParameterTest() {
