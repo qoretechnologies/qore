@@ -2182,7 +2182,9 @@ one `SandboxManager::isSandboxed()` call, with no lock.
 
 Consumers that serve a sandboxed caller on a thread its sandbox does not govern call
 `DataProviderActionCatalog::checkSandboxAccess(app_name, sandboxed)` before using an app for the caller, and
-`AbstractConnection::checkSandboxAccess(sandboxed)` before using a connection for it. They pass the
+`AbstractConnection::requireSandboxAccess(sandboxed)` before using a connection for it (it is final, and also checks the
+connection's own app if its class gave one with `setSandboxAccessApp()`; an override of
+`AbstractConnection::checkSandboxAccess()` can only refuse further callers). They pass the
 app's name, so the registered info decides, never a hash the caller supplied, and decide `sandboxed` from what they
 know about the caller, never from a value the caller supplied. Without an explicit `sandboxed` argument, the caller
 is sandboxed if
@@ -2211,7 +2213,8 @@ Audit findings for apps:
    sandboxed code later (a connection that a server pings on a tenant's behalf, for example). An object of such a
    module that does I/O for its callers and is neither a factory nor a connection uses `DataProviderSandboxCheck`,
    created with the object (in a member initializer, not lazily while serving a caller, as its methods run with the
-   provenance of the code that created it)
+   provenance of the code that created it). A module whose I/O Qore does not control checks the caller where a client
+   is created (`getImpl()` and `getAsyncImpl()` of its connection classes), not only where a connection is asked for one
 6. **Uncontrolled actions in a controlled app**: an action's provider is decided by the declarations of the app it
    belongs to, so a module must not contribute an action whose class does uncontrolled external I/O to the app of
    another module that does not declare `external_io` (or that is `sandbox_aware`); register such an action in an

@@ -29,6 +29,91 @@ public class ConnectionExternalIoTest inherits QUnit::Test {
 
         #! the fixture's connection class
         Class conn_class;
+
+        #! a subclass of the fixture's connection that accepts every caller, and records the calls of its check
+        const AcceptingCode = "
+class AcceptingConnection inherits ExternalIoFixtureConnection {
+    public {
+        list<hash<auto>> calls = ();
+    }
+
+    constructor(*string error) : ExternalIoFixtureConnection(\"accepting\") {
+        self.error = error;
+    }
+
+    private {
+        *string error;
+    }
+
+    checkSandboxAccess(*bool sandboxed) {
+        push calls, {\"sandboxed\": sandboxed};
+        if (error) {
+            throw error, \"refused by the subclass\";
+        }
+    }
+
+    # DATA PROVIDER
+}
+AbstractConnection sub make(*string error) { return new AcceptingConnection(error); }
+auto sub through(code c) { return c(); }
+";
+
+        #! the data provider method of that subclass: sandboxed code cannot call the private method in its own class
+        const AcceptingProviderCode = "
+    DataProvider::AbstractDataProvider getDataProvider(*hash<auto> constructor_options) {
+        getLentDataProviderSource(constructor_options);
+        throw \"TEST-NO-PROVIDER\", \"the check was passed\";
+    }
+";
+
+        #! a connection of a program, whose own check refuses sandboxed callers
+        const RefusingCode = "
+class RefusingClient {
+}
+class RefusingConnection inherits AbstractConnection {
+    public {
+        list<hash<auto>> calls = ();
+    }
+
+    constructor() : AbstractConnection({\"name\": \"refusing\", \"desc\": \"refusing\",
+            \"url\": \"refusing://localhost\"}) {
+    }
+
+    string getType() {
+        return \"refusing\";
+    }
+
+    checkSandboxAccess(*bool sandboxed) {
+        push calls, {\"sandboxed\": sandboxed};
+        AbstractConnection::checkSandboxAccess(sandboxed);
+        if (sandboxed ?? SandboxManager::isRestricted()) {
+            throw \"TEST-REFUSED\", \"refused by the subclass\";
+        }
+    }
+
+    DataProvider::AbstractDataProvider getDataProvider(*hash<auto> constructor_options) {
+        getLentDataProviderSource(constructor_options);
+        throw \"TEST-NO-PROVIDER\", \"the check was passed\";
+    }
+
+    private RefusingClient getImpl(bool connect = True, *hash<auto> rtopts) {
+        return new RefusingClient();
+    }
+
+    private RefusingClient getAsyncImpl(bool connect = True, *hash<auto> rtopts) {
+        return new RefusingClient();
+    }
+
+    private *hash<FileLocationRedirect> getFileLocationRedirectImpl(string path, bool write) {
+        return <FileLocationRedirect>{\"scheme\": \"file\", \"location\": \"file:///\" + path};
+    }
+
+    private object getFileLocationHandlerImpl() {
+        return new RefusingClient();
+    }
+}
+AbstractConnection sub make() { return new RefusingConnection(); }
+";
     }
 
     constructor() : Test("ConnectionProvider external I/O sandbox", "1.0") {
@@ -37,6 +122,9 @@ public class ConnectionExternalIoTest inherits QUnit::Test {
         addTestCase("a caller serving a sandboxed user is refused when it says so", \explicitTest());
         addTestCase("a subclass defined outside the module is refused", \subclassTest());
         addTestCase("a connection of a module without such an app is not refused", \controlledTest());
+        addTestCase("a check that accepts every caller does not replace the connection's", \acceptingTest());
+        addTestCase("a check that refuses callers is made once", \refusingTest());
+        addTestCase("a subclass with a method of the check's name", \sameNameTest());
         set_return_value(main());
     }
 
@@ -45,13 +133,19 @@ public class ConnectionExternalIoTest inherits QUnit::Test {
         conn_class = Class::forName("ExternalIoFixtureConnection");
     }
 
-    #! Returns a Program with a sandbox that calls the code it is given
-    private static Program getSandboxed() {
+    #! Returns a Program with a sandbox, without code
+    private static Program newSandboxed() {
         SandboxManager sm();
         sm.blockPrivateNetworks();
         sm.setNetworkDefaultPolicy(True);
         Program p(PO_NEW_STYLE);
         p.setSandboxManager(sm);
+        return p;
+    }
+
+    #! Returns a Program with a sandbox that calls the code it is given
+    private static Program getSandboxed() {
+        Program p = newSandboxed();
         p.parse("auto sub through(code c) { return c(); }", "connection-external-io-sandbox");
         return p;
     }
@@ -81,6 +175,7 @@ public class ConnectionExternalIoTest inherits QUnit::Test {
         assertRefused(p, sub () { conn.getFileLocationHandler(); }, "getFileLocationHandler()");
         assertRefused(p, sub () { conn.getFileLocationRedirect("x", False); }, "getFileLocationRedirect()");
         assertRefused(p, sub () { conn.checkSandboxAccess(); }, "checkSandboxAccess()");
+        assertRefused(p, sub () { conn.requireSandboxAccess(); }, "requireSandboxAccess()");
 
         # its info is not I/O
         assertEq(AppName, p.callFunction("through", auto sub () { return conn.getAppName(); }), "getAppName()");
@@ -109,11 +204,11 @@ public class ConnectionExternalIoTest inherits QUnit::Test {
         AbstractConnection conn = conn_class.newObject();
         int count = ioCount();
         # a server thread serving a sandboxed user: no sandbox governs the thread
-        assertThrows("APP-SANDBOX-ACCESS-DENIED", AppName, \conn.checkSandboxAccess(), (True,));
+        assertThrows("APP-SANDBOX-ACCESS-DENIED", AppName, \conn.requireSandboxAccess(), (True,));
         assertEq(count, ioCount(), "no I/O");
         # the same thread serving a trusted user
-        conn.checkSandboxAccess(False);
-        conn.checkSandboxAccess();
+        conn.requireSandboxAccess(False);
+        conn.requireSandboxAccess();
         assertEq(count, ioCount(), "no I/O by the check");
     }
 
@@ -155,7 +250,147 @@ public class ConnectionExternalIoTest inherits QUnit::Test {
         assertEq("ControlledClient", p.callFunction("through", auto sub () { return conn.getPollImpl().className(); }),
             "sandboxed getPollImpl()");
         assertTrue(p.callFunction("through", auto sub () { return conn.ping().ok; }), "sandboxed ping()");
-        p.callFunction("through", sub () { conn.checkSandboxAccess(); });
-        conn.checkSandboxAccess(True);
+        p.callFunction("through", sub () { conn.requireSandboxAccess(); });
+        conn.requireSandboxAccess(True);
+    }
+
+    #! Returns a Program with the classes that the subclasses use
+    /** An object of a class of the Program can be used only as long as the Program exists, so the caller keeps it
+    */
+    private Program getSubclassProgram(*string code, *Program p) {
+        Program rv = p ?? new Program(PO_NEW_STYLE);
+        rv.loadModule("DataProvider");
+        rv.loadModule("ConnectionProvider");
+        rv.loadModule(fixture_module);
+        # a Program parses only once
+        if (exists code) {
+            rv.parse(code, "connection-check-subclass");
+        }
+        return rv;
+    }
+
+    #! Returns the calls of each kind of the connection's methods that make the check
+    private static hash<string, code> getUses(AbstractConnection conn) {
+        return {
+            "get()": auto sub () { return conn.get(); },
+            "getAsync()": auto sub () { return conn.getAsync(); },
+            "getPollImpl()": auto sub () { return conn.getPollImpl(); },
+            "ping()": auto sub () { return conn.ping(); },
+            "getFileLocationHandler()": auto sub () { return conn.getFileLocationHandler(); },
+            "getFileLocationRedirect()": auto sub () { return conn.getFileLocationRedirect("x", False); },
+            "getDataProvider()": auto sub () { return conn.getDataProvider(); },
+            "requireSandboxAccess()": auto sub () { conn.requireSandboxAccess(); },
+        };
+    }
+
+    #! Returns the argument "sandboxed" of each call of the check that a subclass of the test recorded
+    private static list<hash<auto>> getCalls(object conn) {
+        return conn.calls;
+    }
+
+    #! Returns the only error of a call that must fail
+    private hash<ExceptionInfo> getOnlyError(code c, string label) {
+        try {
+            c();
+        } catch (hash<ExceptionInfo> ex) {
+            assertNothing(ex.next, label + ": one error");
+            return ex;
+        }
+        throw "TEST-NOT-REFUSED", label;
+    }
+
+    acceptingTest() {
+        string trusted_code = replace(AcceptingCode, "    # DATA PROVIDER\n", AcceptingProviderCode);
+        # the subclass of a trusted program, and that of the sandboxed code itself; without and with its own error
+        foreach string origin in (("trusted", "sandboxed")) {
+            bool trusted = origin == "trusted";
+            Program maker = trusted ? getSubclassProgram(trusted_code)
+                : getSubclassProgram(AcceptingCode, newSandboxed());
+            Program p = trusted ? getSandboxed() : maker;
+            foreach *string error in ((NOTHING, "TEST-OWN-ERROR")) {
+                AbstractConnection conn = maker.callFunction("make", error);
+                foreach hash<auto> i in (getUses(conn).pairIterator()) {
+                    # this subclass has no data provider: see AcceptingProviderCode
+                    if (!trusted && i.key == "getDataProvider()") {
+                        continue;
+                    }
+                    string label = sprintf("%s subclass, error %y: %s", origin, error, i.key);
+                    int count = ioCount();
+                    hash<ExceptionInfo> ex = getOnlyError(sub () { p.callFunction("through", i.value); }, label);
+                    assertEq("APP-SANDBOX-ACCESS-DENIED", ex.err, label);
+                    assertRegex(AppName, ex.desc, label + ": the app");
+                    assertEq(count, ioCount(), label + ": no I/O");
+                }
+                assertEq((), getCalls(conn), origin + ": a refused caller does not reach the check of the subclass");
+            }
+        }
+
+        # trusted code
+        Program maker = getSubclassProgram(trusted_code);
+        AbstractConnection conn = maker.callFunction("make");
+        int count = ioCount();
+        hash<string, code> uses = getUses(conn);
+        map uses{$1}(), ("get()", "getAsync()", "getPollImpl()", "getFileLocationHandler()",
+            "getFileLocationRedirect()");
+        assertTrue(conn.ping().ok, "trusted ping()");
+        assertEq(count + 6, ioCount(), "trusted I/O");
+        assertThrows("TEST-NO-PROVIDER", uses."getDataProvider()");
+        assertEq((), getCalls(conn), "the methods check only a sandboxed caller");
+
+        # code that serves callers on a thread that no sandbox governs: the check of the subclass gets the argument
+        assertThrows("APP-SANDBOX-ACCESS-DENIED", AppName, \conn.requireSandboxAccess(), (True,));
+        assertEq((), getCalls(conn), "a caller that is sandboxed");
+        conn.requireSandboxAccess(False);
+        conn.requireSandboxAccess();
+        assertEq(({"sandboxed": False}, {"sandboxed": NOTHING}), getCalls(conn), "callers that are not sandboxed");
+    }
+
+    refusingTest() {
+        Program maker = getSubclassProgram(RefusingCode);
+        AbstractConnection conn = maker.callFunction("make");
+        Program p = getSandboxed();
+        int calls = 0;
+        foreach hash<auto> i in (getUses(conn).pairIterator()) {
+            hash<ExceptionInfo> ex = getOnlyError(sub () { p.callFunction("through", i.value); }, i.key);
+            assertEq("TEST-REFUSED", ex.err, i.key);
+            assertEq(++calls, getCalls(conn).size(), i.key + ": one call of the check");
+        }
+        # the methods of the connection tell the check that the caller is sandboxed
+        assertEq(calls - 1, (select getCalls(conn), $1.sandboxed === True).size(), "the argument of the methods");
+        assertEq({"sandboxed": NOTHING}, getCalls(conn).last(), "the argument of a direct call");
+
+        # trusted code
+        hash<string, code> uses = getUses(conn);
+        assertEq("RefusingClient", uses."get()"().className(), "trusted get()");
+        assertEq("RefusingClient", uses."getAsync()"().className(), "trusted getAsync()");
+        assertEq("RefusingClient", uses."getPollImpl()"().className(), "trusted getPollImpl()");
+        assertEq("RefusingClient", uses."getFileLocationHandler()"().className(), "trusted getFileLocationHandler()");
+        assertEq("file", uses."getFileLocationRedirect()"().scheme, "trusted getFileLocationRedirect()");
+        assertTrue(uses."ping()"().ok, "trusted ping()");
+        assertThrows("TEST-NO-PROVIDER", uses."getDataProvider()");
+        assertEq(calls, getCalls(conn).size(), "the methods check only a sandboxed caller");
+        assertThrows("TEST-REFUSED", \conn.requireSandboxAccess(), (True,));
+        conn.requireSandboxAccess(False);
+        conn.requireSandboxAccess();
+        assertEq(({"sandboxed": True}, {"sandboxed": False}, {"sandboxed": NOTHING}), getCalls(conn)[calls..],
+            "the argument is passed on");
+    }
+
+    sameNameTest() {
+        # a method that a call of the check could select is a parse error
+        foreach string params in (("*bool sandboxed", "", "auto x", "*bool sandboxed, *string x")) {
+            Program sub_pgm = getSubclassProgram();
+            assertThrows("PARSE-EXCEPTION", "requireSandboxAccess", \sub_pgm.parse(),
+                ("class SameName inherits ExternalIoFixtureConnection {\n    requireSandboxAccess(" + params
+                + ") {}\n}\n", "connection-same-name"), sprintf("(%s)", params));
+        }
+        # another one is a method of its own
+        Program maker = getSubclassProgram("class SameName inherits ExternalIoFixtureConnection {\n"
+            "    string requireSandboxAccess(string a, string b) { return a + b; }\n}\n"
+            "AbstractConnection sub make() { return new SameName(); }\n");
+        AbstractConnection conn = maker.callFunction("make");
+        assertEq("xy", call_object_method(conn, "requireSandboxAccess", "x", "y"));
+        Program p = getSandboxed();
+        map assertRefused(p, $1.value, $1.key), getUses(conn).pairIterator(), $1.key != "getDataProvider()";
     }
 }

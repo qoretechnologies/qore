@@ -1016,7 +1016,8 @@ public class HttpBasedConnection inherits AbstractConnectionWithInfo {
         lent the connection (see AbstractConnection::checkCallerClientDomains(); qore#6954)
         @throw APP-SANDBOX-ACCESS-DENIED the caller is sandboxed, and the connection's module registers an app with
         I/O that the sandbox does not control; see
-        @ref ConnectionProvider::AbstractConnection::checkSandboxAccess() "AbstractConnection::checkSandboxAccess()"
+        @ref ConnectionProvider::AbstractConnection::requireSandboxAccess()
+        "AbstractConnection::requireSandboxAccess()"
 
         @note Before ConnectionProvider 3.1, connections whose client object has no \c startPollConnect() method
         raised an error here
@@ -1024,7 +1025,7 @@ public class HttpBasedConnection inherits AbstractConnectionWithInfo {
     Qore::AbstractPollOperation startPollConnect(*Logger::LoggerInterface logger) {
         # the common path is one call: only a sandboxed caller is checked
         if (SandboxManager::isRestricted()) {
-            checkSandboxAccess(True);
+            requireSandboxAccess(True);
         }
         # the module's code starts the poll operation, also with the client of a subclass, only for code that may use
         # the network (qore#6954)
@@ -1130,7 +1131,8 @@ public class HttpBasedConnection inherits AbstractConnectionWithInfo {
         lent the connection (see AbstractConnection::checkCallerClientDomains(); qore#6954)
         @throw APP-SANDBOX-ACCESS-DENIED the caller is sandboxed, and the connection's module registers an app with
         I/O that the sandbox does not control; see
-        @ref ConnectionProvider::AbstractConnection::checkSandboxAccess() "AbstractConnection::checkSandboxAccess()"
+        @ref ConnectionProvider::AbstractConnection::requireSandboxAccess()
+        "AbstractConnection::requireSandboxAccess()"
 
         @since ConnectionProvider 3.0
     */
@@ -1138,7 +1140,7 @@ public class HttpBasedConnection inherits AbstractConnectionWithInfo {
             *hash<auto> headers, *Logger::LoggerInterface logger) {
         # the common path is one call: only a sandboxed caller is checked
         if (SandboxManager::isRestricted()) {
-            checkSandboxAccess(True);
+            requireSandboxAccess(True);
         }
         # the module's code starts the request only for code that may use the network (qore#6954)
         checkCallerClientDomains(DOM_NETWORK);

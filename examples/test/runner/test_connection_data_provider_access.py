@@ -1,9 +1,10 @@
 #!/usr/bin/env python3
 """Every data provider of a connection class in qlib is made after the access check of the connection.
 
-AbstractConnection::checkSandboxAccess() decides whether a sandboxed caller may use a connection.  get(), getAsync() and
-getLentDataProviderSource() make the check as their first statement, but getDataProvider() is overridden in each
-connection class, so the base class cannot make it for them.  This check reads every getDataProvider() of a connection
+AbstractConnection::requireSandboxAccess() decides whether a sandboxed caller may use a connection; the other methods
+that make this check are listed here, and none calls checkSandboxAccess(), which a subclass can replace.  get(),
+getAsync() and getLentDataProviderSource() make the check as their first statement, but getDataProvider() is overridden
+in each connection class, so the base class cannot make it for them.  This check reads every getDataProvider() of a connection
 class: before it creates an object, calls a method that is not known to be harmless, loads a module for a provider that
 it gives its members, or returns, it must have called one of the three methods in the same block or in one around it.
 It may also give the connection itself to a data provider whose constructor takes its client with get() or getAsync(),
@@ -36,6 +37,25 @@ CHECKED = ("get", "getAsync", "getLentDataProviderSource")
 NOT_IN_QLIB = {
     "NetSuiteDataProvider": "NetSuiteRestClient.qm: the module does not exist yet, so load_module() throws",
 }
+
+# the methods whose first statement is the check
+CHECK_FIRST = {(cls, method) for cls, methods in {
+    BASE: ("get", "getAsync", "getFileLocationHandler", "getFileLocationRedirect", "getLentDataProviderSource",
+        "getPollImpl", "ping"),
+    "AbstractRestConnection": ("getPollImpl", "startPollConnect"),
+    "GoogleCloudStorageRestConnection": ("getAccessToken",),
+    "HttpBasedConnection": ("startPollConnect", "startPollRequest"),
+    "HttpConnection": ("startPollConnect", "startPollRequest"),
+    "ImapConnection": ("startPollConnect",),
+    "Pop3Connection": ("startPollConnect", "startPollFetch"),
+    "ServerSentEventConnection": ("startPollConnect",),
+    "SmtpConnection": ("startPollConnect", "startPollSend"),
+    "UnstructuredRestConnection": ("getPlatformClient",),
+    "VoyageRestConnection": ("startPollConnect",),
+    "WebSocketConnectionObject": ("startPollConnect",),
+}.items() for method in methods}
+# a call of the check that a subclass can replace, not that of the catalog
+REPLACEABLE_RE = re.compile(r"(?<!DataProviderActionCatalog::)(?<!\.)\bcheckSandboxAccess\s*\(")
 
 CLASS_RE = re.compile(r"(?:^|\s)class\s+([A-Za-z_][\w:]*)(?:\s+inherits\s+([^{]*))?$", re.S)
 METHOD_RE = re.compile(r"([A-Za-z_]\w*)\s*\([^{]*$", re.S)
@@ -360,12 +380,39 @@ class ConnectionDataProviderAccessTest(unittest.TestCase):
         self.assertEqual([], self.lib.errors(), "call getLentDataProviderSource(), get() or getAsync() first")
 
     def test_base_methods_check_first(self):
-        expect = "if(SandboxManager::isRestricted()){checkSandboxAccess(True);}"
+        expect = "if(SandboxManager::isRestricted()){requireSandboxAccess(True);}"
         found = {}
         for s, cls, method, start, end in self.lib.methods(None):
             if cls == BASE and method in CHECKED:
                 found[method] = first_statement(s, start, end)
         self.assertEqual({m: expect for m in CHECKED}, found)
+
+    def test_public_methods_check_first(self):
+        expect = "if(SandboxManager::isRestricted()){requireSandboxAccess(True);}"
+        found = {(cls, method) for s, cls, method, start, end in self.lib.methods(None)
+            if first_statement(s, start, end) == expect}
+        self.assertEqual(CHECK_FIRST, found)
+
+    def test_replaceable_check_is_not_called(self):
+        found = []
+        for s, cls, method, start, end in self.lib.methods(None):
+            # the base class calls it here, and an override can call the one of its base class
+            if (cls, method) == (BASE, "requireSandboxAccess") or method == "checkSandboxAccess":
+                continue
+            found += [f"{s.path.name}:{s.line(start + m.start())}: {cls}::{method}()"
+                for m in REPLACEABLE_RE.finditer(s.code[start:end])]
+        # a call on a connection that is made elsewhere
+        for s in self.lib.sources:
+            found += [f"{s.path.name}:{s.line(m.start())}"
+                for m in re.finditer(r"\.checkSandboxAccess\s*\(", s.code)]
+        self.assertEqual([], found, "call requireSandboxAccess()")
+
+    def test_base_check_comes_before_the_replaceable_one(self):
+        body = [re.sub(r"\s+", "", s.code[start:end]) for s, cls, method, start, end in self.lib.methods(None)
+            if (cls, method) == (BASE, "requireSandboxAccess")]
+        self.assertEqual(["if(sandboxed??SandboxManager::isRestricted()){checkModuleAccess();"
+            "if(*stringapp=sandbox_access_app){DataProviderActionCatalog::checkDeferredSandboxAccess(app);}}"
+            "checkSandboxAccess(sandboxed);"], body)
 
     def test_overrides_reach_the_base_method(self):
         found = []

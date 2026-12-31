@@ -96,7 +96,7 @@ public hashdecl PollingConnectionMonitorStopInfo {
     Since ConnectionProvider 3.18, stopping a monitor or removing or replacing a connection cancels only
     that monitor's pings, even when other monitors on the same controller use the same connection name.
 
-    A ping of the monitor whose start is refused (see AbstractConnection::checkSandboxAccess()) counts as a failed ping:
+    A ping of the monitor whose start is refused (see AbstractConnection::requireSandboxAccess()) counts as a failed ping:
     the connection is marked as down until a ping succeeds.  A refused call of AbstractConnection::ping() does not
     change the connection's status.
 

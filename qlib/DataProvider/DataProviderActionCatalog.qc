@@ -7851,6 +7851,68 @@ DataProviderActionCatalog::checkSandboxAccess(app_name, True);
             throw "APP-SANDBOX-ACCESS-DENIED", sprintf("the last start of application %y failed, so sandboxed code "
                 "cannot use it until a later start succeeds", app);
         }
+        DataProviderActionCatalog::refuseUnknownApp(app);
+    }
+
+    #! Refuses the use of an app for a sandboxed caller, after the app's deferred initialization
+    /** For an object that belongs to one app, before it does anything for a sandboxed caller; the caller of this method
+        has found that its own caller is sandboxed.  Makes the check of checkSandboxAccess(string, *bool), but a deferred
+        app that is not registered yet is initialized first, as initLoadedApps() does it, and is refused if it is not
+        registered then, also if the provider index describes it: its declarations are not known.  An app that is
+        registered is decided at once, also while its deferred initialization goes on.  An app that only the provider
+        index describes is decided by the index; no module is loaded for it.
+
+        The error tells sandboxed code no more than checkSandboxAccess(string, *bool) does: an app whose deferred
+        initialization failed gives the same error as one that is registered nowhere.
+
+        @param app the app's name, exactly as it is registered
+
+        @throw APP-SANDBOX-ACCESS-DENIED the app does I/O that the sandbox does not control and is not declared
+        sandbox-aware, or it is not registered, or its last start failed
+
+        @par Example:
+        @code{.py}
+if (SandboxManager::isRestricted()) {
+    DataProviderActionCatalog::checkDeferredSandboxAccess(AppName);
+}
+        @endcode
+
+        @see
+        - checkSandboxAccess(string, *bool)
+        - initLoadedApps()
+
+        @since %DataProvider 3.79
+    */
+    static checkDeferredSandboxAccess(string app) {
+        # an app that is registered does not wait for its start: a listener of the catalog, or the start itself, can wait
+        # for the thread that uses the app's object
+        if (!appcache{app}) {
+            DataProviderActionCatalog::initLoadedApps((app,));
+            if (DataProviderActionCatalog::isStartMissing(app)) {
+                DataProviderActionCatalog::refuseUnknownApp(app);
+            }
+        }
+        DataProviderActionCatalog::checkSandboxAccess(app, True);
+    }
+
+    #! Returns @ref True if a deferred app is not registered: it is still pending, or its initialization failed
+    /** @ref False for an app that is registered, and for one that this process has never registered as pending, as one
+        that only the provider index describes
+    */
+    private:internal static bool isStartMissing(string app) {
+        bool needs_lock = !lck.lockOwner();
+        if (needs_lock) {
+            lck.lock();
+        }
+        on_exit if (needs_lock) {
+            DataProviderActionCatalog::unlockCatalog();
+        }
+        return !appcache{app} && (DataProviderActionCatalog::isInitPending(app, InitPendingApp)
+            || exists initialization_failure_map{app}{""} || exists unregistered_init_map{app});
+    }
+
+    #! Refuses a sandboxed caller an app that is not registered
+    private:internal static refuseUnknownApp(string app) {
         throw "APP-SANDBOX-ACCESS-DENIED", sprintf("application %y is not registered, so whether sandboxed code may "
             "use it cannot be decided", app);
     }

@@ -849,7 +849,7 @@ $env:QORE_DATA_PROVIDERS="MyDataProvider;OtherDataProvider"
     server thread that runs a tenant's request, for example) apply the rule themselves with
     @ref DataProvider::DataProviderActionCatalog::checkSandboxAccess() "DataProviderActionCatalog::checkSandboxAccess()"
     and an explicit \c sandboxed argument, before they use an app on behalf of the caller (run one of its actions,
-    create a provider or a connection for it), or with \c ConnectionProvider::AbstractConnection::checkSandboxAccess()
+    create a provider or a connection for it), or with \c ConnectionProvider::AbstractConnection::requireSandboxAccess()
     before they use a connection for it, and decide with
     @ref DataProvider::DataProviderActionCatalog::isSandboxAllowed() "DataProviderActionCatalog::isSandboxAllowed()"
     which apps to offer to sandboxed callers.  They pass the app's name, so that the decision is made from its
@@ -2678,6 +2678,9 @@ auto v = limit.acceptsValue(NOTHING);  # NOTHING, not 20
       @ref DataProvider::DataProviderActionCatalog::deregisterFailedApp()
       "DataProviderActionCatalog::deregisterFailedApp()" until it is registered again, also if the provider index
       describes it
+    - added @ref DataProvider::DataProviderActionCatalog::checkDeferredSandboxAccess()
+      "DataProviderActionCatalog::checkDeferredSandboxAccess()", which checks an app for a sandboxed caller after the
+      deferred initialization of the app
     - a deferred app of a module stays registered, with its actions, if it is initialized while another module is loaded
       whose load then fails
     - a module can state with the new argument \c sandbox_allowed of

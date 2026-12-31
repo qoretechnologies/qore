@@ -398,6 +398,18 @@ public class AbstractConnection inherits Qore::Serializable, Logger::LoggerWrapp
         */
         transient DataProvider::DataProviderSandboxCheck sandbox_check();
 
+        #! The app that requireSandboxAccess() checks as well; set once by setSandboxAccessApp()
+        /** A copy keeps it.  It has no initializer and is not taken from serialized data: the code of the connection's
+            class sets it again for a deserialized connection, also before deserializeMembers() of this class runs
+        */
+        transient *string sandbox_access_app;
+
+        #! Makes setSandboxAccessApp() check and set the app of a connection as one step
+        /** Of all connections, as a connection that is being deserialized does not have its own locks yet; held for one
+            comparison and one assignment only
+        */
+        static Mutex sandbox_access_app_lock();
+
         #! The options in which environment variables were replaced, as they were written
         *hash<string, string> given_opts;
 
@@ -609,37 +621,123 @@ public class AbstractConnection inherits Qore::Serializable, Logger::LoggerWrapp
         @ref DataProvider::DataProviderAppInfo::sandbox_aware "sandbox_aware" (see the DataProvider module's
         documentation of apps with external I/O) does that I/O for its callers, so a sandboxed caller
         is refused it, also when trusted code created the connection: get(), getAsync(), getPollImpl(), ping(),
-        getFileLocationHandler() and getFileLocationRedirect() call this method first, and so do the methods of the
-        connection classes delivered with %Qore that start a poll operation (ex: \c startPollConnect(),
+        getFileLocationHandler() and getFileLocationRedirect() call requireSandboxAccess() first, and so do the methods
+        of the connection classes delivered with %Qore that start a poll operation (ex: \c startPollConnect(),
         \c startPollRequest()), give out another client or a token, or return a data provider (getDataProvider(), before
         a client is created).  The connection's class hierarchy decides, as DataProvider::DataProviderSandboxCheck
         describes, so a subclass defined elsewhere is refused like the class that it inherits.
 
-        A connection subclass calls this method in any other public method that does I/O; its getDataProvider() makes
-        the check with get(), getAsync() or getLentDataProviderSource().  Code that serves a sandboxed caller on a
-        thread that no sandbox governs (ex: a request of a sandboxed user handled by a server thread) calls it with
-        @p sandboxed set to @ref True.
+        A subclass overrides this method to add refusals: requireSandboxAccess() makes the check described here itself
+        first, and that of the app given with setSandboxAccessApp(), and then calls this method, so an override cannot
+        allow what these checks refuse.  Do not call this method directly, except from an override in a subclass; call
+        requireSandboxAccess().
 
         @param sandboxed whether the caller is sandboxed; if not given, Qore::SandboxManager::isRestricted() decides
 
         @throw APP-SANDBOX-ACCESS-DENIED the caller is sandboxed, and the connection's module registers an app with
         network or filesystem I/O that the sandbox does not control and that is not declared sandbox-aware
 
-        @par Example:
-        @code{.py}
-# a sandboxed user's request, served on a server thread
-conn.checkSandboxAccess(True);
-        @endcode
+        @see requireSandboxAccess()
 
         @since %ConnectionProvider 3.1
     */
     checkSandboxAccess(*bool sandboxed) {
-        if (!(sandboxed ?? SandboxManager::isRestricted())) {
-            return;
+        if (sandboxed ?? SandboxManager::isRestricted()) {
+            checkModuleAccess();
         }
+    }
+
+    #! Refuses a sandboxed caller the connection if its module or its class does not allow the use
+    /** Makes the check that checkSandboxAccess() describes, then that of the connection's own app, if the class of the
+        connection gave one with setSandboxAccessApp(), and then calls checkSandboxAccess(), with which a subclass can
+        refuse further callers.  If one of the first two checks refuses the caller, checkSandboxAccess() is not called.
+        The method is final, so every subclass has all of these checks.
+
+        The check of the connection's own app is that of
+        @ref DataProvider::DataProviderActionCatalog::checkDeferredSandboxAccess()
+        "DataProviderActionCatalog::checkDeferredSandboxAccess()": it completes the deferred initialization of the app if
+        the app is not registered yet, and refuses the caller if this fails, or if the declarations of the app do not
+        let sandboxed code use it.
+
+        The methods of the connection classes that do I/O or give out a client call this method.  A connection subclass
+        calls it in any other public method that does I/O; its getDataProvider() makes the check with get(), getAsync()
+        or getLentDataProviderSource().  A subclass can call its inherited getImpl() and getAsyncImpl(), which make no
+        check: a module whose clients do I/O that the sandbox does not control also refuses sandboxed callers where it
+        creates them.
+
+        Code that serves a sandboxed caller on a thread that no sandbox governs (ex: a request of a sandboxed user
+        handled by a server thread) calls it with @p sandboxed set to @ref True.
+
+        @param sandboxed whether the caller is sandboxed; if not given, Qore::SandboxManager::isRestricted() decides
+
+        @throw APP-SANDBOX-ACCESS-DENIED the caller is sandboxed, and the connection's module registers an app with
+        network or filesystem I/O that the sandbox does not control and that is not declared sandbox-aware, or the
+        connection's own app is such an app, or is not registered, or its start failed
+
+        @par Example:
+        @code{.py}
+# a sandboxed user's request, served on a server thread
+conn.requireSandboxAccess(True);
+        @endcode
+
+        @since %ConnectionProvider 3.41
+    */
+    final requireSandboxAccess(*bool sandboxed) {
+        if (sandboxed ?? SandboxManager::isRestricted()) {
+            checkModuleAccess();
+            if (*string app = sandbox_access_app) {
+                DataProviderActionCatalog::checkDeferredSandboxAccess(app);
+            }
+        }
+        checkSandboxAccess(sandboxed);
+    }
+
+    #! Refuses the connection to a sandboxed caller if its module does uncontrolled I/O; see checkSandboxAccess()
+    private:internal checkModuleAccess() {
         if (sandbox_check.needsCheck(True)) {
             sandbox_check.check("connection", name, (Class::getClass(self),), True);
         }
+    }
+
+    #! Gives the app of the connection that requireSandboxAccess() checks for a sandboxed caller
+    /** For the connection class of a module whose apps are decided each for itself: a module that states with
+        \c sandbox_allowed of
+        @ref DataProvider::DataProviderActionCatalog::registerPendingApp() "DataProviderActionCatalog::registerPendingApp()"
+        or claims with \c refused_by_module of
+        @ref DataProvider::DataProviderActionCatalog::registerApp() "DataProviderActionCatalog::registerApp()" that its
+        connections check their own app.  A class derived from the connection class cannot replace this check.
+
+        Call it in the constructor of the connection class.  The app is set once and cannot be changed.  A copy of the
+        connection keeps it.  It is not serialized: a class whose connections can be deserialized calls the method again
+        for a deserialized one, for example in the initializer of a transient member; until then only the check of the
+        module is made.
+
+        @param app the name of the app, exactly as it is registered in the data provider catalog; giving the same name
+        again has no effect
+
+        @par Example:
+        @code{.py}
+constructor(hash<auto> config) : RestConnection(config) {
+    setSandboxAccessApp(AppName);
+}
+        @endcode
+
+        @throw SANDBOX-ACCESS-APP-ERROR the name is empty, or the connection has another app already
+
+        @see requireSandboxAccess()
+
+        @since %ConnectionProvider 3.41
+    */
+    final private setSandboxAccessApp(string app) {
+        if (!app.val()) {
+            throw "SANDBOX-ACCESS-APP-ERROR", sprintf("connection %y: the name of the app to check is empty", name);
+        }
+        AutoLock al(sandbox_access_app_lock);
+        if (exists sandbox_access_app && sandbox_access_app != app) {
+            throw "SANDBOX-ACCESS-APP-ERROR", sprintf("connection %y: the app to check is %y and cannot be changed "
+                "to %y", name, sandbox_access_app, app);
+        }
+        sandbox_access_app = app;
     }
 
     #! Returns a redirect to an existing file location scheme for the given path, if supported
@@ -670,7 +768,7 @@ conn.checkSandboxAccess(True);
     *hash<FileLocationRedirect> getFileLocationRedirect(string path, bool write) {
         # the common path is one call: only a sandboxed caller is checked
         if (SandboxManager::isRestricted()) {
-            checkSandboxAccess(True);
+            requireSandboxAccess(True);
         }
         # the redirect's location is derived from the connection's members (qore#7327)
         # no client is created here
@@ -713,7 +811,7 @@ conn.checkSandboxAccess(True);
     object getFileLocationHandler() {
         # the common path is one call: only a sandboxed caller is checked
         if (SandboxManager::isRestricted()) {
-            checkSandboxAccess(True);
+            requireSandboxAccess(True);
         }
         # the handler's client is created from the connection's members (qore#7327)
         AbstractConnection src = getLentTargetSourceIntern();
@@ -1006,7 +1104,7 @@ conn.checkSandboxAccess(True);
         # before the ping: a refused caller does not change the status of the connection for its other users
         # the common path is one call: only a sandboxed caller is checked
         if (SandboxManager::isRestricted()) {
-            checkSandboxAccess(True);
+            requireSandboxAccess(True);
         }
         # the client of the ping is created by the module's code only for code that may use its domain (qore#6954);
         # refused before the status of the connection changes
@@ -2048,7 +2146,7 @@ conn.checkSandboxAccess(True);
     object get(bool connect = True, *hash<auto> rtopts) {
         # the common path is one call: only a sandboxed caller is checked
         if (SandboxManager::isRestricted()) {
-            checkSandboxAccess(True);
+            requireSandboxAccess(True);
         }
         # the module's code creates the clients of its own connection classes only for code that may use their
         # domains itself, or that the connection was lent to (qore#6954)
@@ -2151,7 +2249,7 @@ conn.checkSandboxAccess(True);
     object getAsync(bool connect = True, *hash<auto> rtopts) {
         # the common path is one call: only a sandboxed caller is checked
         if (SandboxManager::isRestricted()) {
-            checkSandboxAccess(True);
+            requireSandboxAccess(True);
         }
         # the module's code creates the async clients of its own connection classes only for code that may use their
         # domains itself, or that the connection was lent to, as get() (qore#6954)
@@ -2448,7 +2546,7 @@ conn.checkSandboxAccess(True);
 
         @throw DATA-PROVIDER-ERROR this object does not support the data provider API
         @throw APP-SANDBOX-ACCESS-DENIED the caller is sandboxed, and the connection's module registers an app with
-        I/O that the sandbox does not control; see checkSandboxAccess()
+        I/O that the sandbox does not control; see requireSandboxAccess()
 
         This base class method throws a \c DATA-PROVIDER-ERROR exception by default; to support the data provider
         API, override this method in child classes; the version of a child class creates the data provider's client
@@ -2472,7 +2570,7 @@ conn.checkSandboxAccess(True);
 
         @throw DATA-PROVIDER-ERROR this object does not support the data provider API or the given subtype is not valid
         @throw APP-SANDBOX-ACCESS-DENIED the caller is sandboxed, and the connection's module registers an app with
-        I/O that the sandbox does not control; see checkSandboxAccess()
+        I/O that the sandbox does not control; see requireSandboxAccess()
 
         @see
         - hasDataProvider()
@@ -2546,14 +2644,14 @@ conn.checkSandboxAccess(True);
         @ref FilesystemConnection, and the calling code is restricted from the functional domain of its clients and
         was not lent the connection (see checkCallerClientDomains(); qore#6954)
         @throw APP-SANDBOX-ACCESS-DENIED the caller is sandboxed, and the connection's module registers an app with
-        I/O that the sandbox does not control; see checkSandboxAccess()
+        I/O that the sandbox does not control; see requireSandboxAccess()
 
         @since ConnectionProvider 1.7.1
     */
     object getPollImpl() {
         # the common path is one call: only a sandboxed caller is checked
         if (SandboxManager::isRestricted()) {
-            checkSandboxAccess(True);
+            requireSandboxAccess(True);
         }
         # the client is created by the module's code only for code that may use its domain (qore#6954)
         checkCallerClientDomains(getModuleClientDomains());
@@ -3137,7 +3235,7 @@ conn.checkSandboxAccess(True);
         @return the object to take the members that the data provider is created from
 
         @throw APP-SANDBOX-ACCESS-DENIED the caller is sandboxed, and the connection's module registers an app with
-        I/O that the sandbox does not control; see checkSandboxAccess()
+        I/O that the sandbox does not control; see requireSandboxAccess()
         @throw PERMISSION-DENIED the calling code is restricted from a domain of the connection's clients, and the
         connection's members are not the ones that its creator set, or the constructor options can change the target
 
@@ -3146,7 +3244,7 @@ conn.checkSandboxAccess(True);
     final private AbstractConnection getLentDataProviderSource(*hash<auto> constructor_options) {
         # the common path is one call: only a sandboxed caller is checked
         if (SandboxManager::isRestricted()) {
-            checkSandboxAccess(True);
+            requireSandboxAccess(True);
         }
         AbstractConnection src = SandboxManager::isLentToRestricted(getConnectionDomainsImpl() | DOM_FILESYSTEM)
             ? getLentSource(constructor_options, "data provider option(s)")
@@ -5008,7 +5106,7 @@ scheme://user:pass@hostname:port/path
     const TransientMembers = ("transient_info", "sandbox_check", "state_lock", "creator_restrictions",
         "creator_proof", "creator_program_id", "creator_target", "creator_may_load_classes",
         "creator_lent_restrictions", "own_safe_url", "creator_may_receive", "redaction_cache_lock", "redaction_cache",
-        "credential_redaction_cache", "read_ca_paths", "logger");
+        "credential_redaction_cache", "read_ca_paths", "logger", "sandbox_access_app");
 
     #! The functional domains that a connection's clients can use (see getConnectionDomainsImpl())
     const ConnectionDomains = (DOM_NETWORK, DOM_FILESYSTEM, DOM_DATABASE);
