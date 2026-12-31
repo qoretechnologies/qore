@@ -874,6 +874,20 @@ void qore_sandbox_dbg_fail_next_lookups(int count) {
     dbg_fail_lookups.store(count, std::memory_order_relaxed);
 }
 
+static thread_local int dbg_end_rests = 0;
+
+void qore_sandbox_dbg_end_next_rests(int count) {
+    dbg_end_rests = count;
+}
+
+bool qore_sandbox_dbg_ends_rest() {
+    if (dbg_end_rests <= 0) {
+        return false;
+    }
+    --dbg_end_rests;
+    return true;
+}
+
 void qore_sandbox_dbg_check_lookup() {
     int n = dbg_fail_lookups.load(std::memory_order_relaxed);
     while (n > 0) {
@@ -2461,17 +2475,26 @@ void QoreSandboxRest::start() {
 }
 
 bool QoreSandboxRest::takeCall() {
-    const int64 deadline = deadline_us.load(std::memory_order_acquire);
-    int left = calls.load(std::memory_order_relaxed);
-    while (deadline && left > 0) {
-        if (q_get_monotonic_us() >= deadline) {
+#ifdef DEBUG
+    if (qore_sandbox_dbg_ends_rest()) {
+        reset();
+    }
+#endif
+    while (true) {
+        find();
+        const int64 deadline = getDeadline();
+        if (!deadline) {
+            // another thread has just ended the rest: it is not used up
+            continue;
+        }
+        int left = calls.load(std::memory_order_relaxed);
+        if (left <= 0 || q_get_monotonic_us() >= deadline) {
             return false;
         }
         if (calls.compare_exchange_weak(left, left - 1, std::memory_order_relaxed)) {
             return true;
         }
     }
-    return false;
 }
 
 QoreSandboxRest* QoreSandboxBudgetStack::findMemoryRest(const QoreSandboxMemoryAccount* account) const {

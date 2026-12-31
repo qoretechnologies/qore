@@ -42,6 +42,59 @@ class ReleaseSignal {
 const SpendSrc = " sub spend(int n) { if (n) { int half = (n - 1) / 2; spend(half);"
     " if (n - 1 - half) { spend(n - 2 - half); } } }";
 
+#! waits until a time limit of the calling code has ended, whatever the load of the machine is
+/** A limit ends when the thread that watches the limits marks it, which can be later than its time.  That thread ends
+    the limits in the order of their times, so a limit that is as long and starts later has the calling code's before it
+*/
+class LimitWait {
+    private {
+        Queue start();
+        Queue ended();
+    }
+
+    private constructor(int ms) {
+        # started here, as a thread that the limited code starts has the limits of that code
+        background LimitWait::run(ms, start, ended);
+    }
+
+    destructor() {
+        start.push(False);
+    }
+
+    #! returns code that returns when a limit of \a ms milliseconds that started before its call has ended
+    static code<nothing()> get(int ms) {
+        LimitWait w(ms);
+        return nothing sub () { w.wait(); };
+    }
+
+    private wait() {
+        string err;
+        defer_thread_cancel(sub () {
+            start.push(True);
+            # only a fault of the library lets this wait end with an error
+            err = ended.get(60s);
+        });
+        if (err != "SANDBOX-TIMEOUT") {
+            throw "LIMIT-WAIT-ERROR", sprintf("the limit that is waited for ended with %s", err);
+        }
+    }
+
+    private static run(int ms, Queue start, Queue ended) {
+        SandboxManager sm();
+        sm.setWallTimeLimit(ms);
+        Program p(PO_NEW_STYLE);
+        p.setSandboxManager(sm);
+        p.parse("sub wait(object q) { q.get(); }", "wait");
+        while (start.get()) {
+            try {
+                p.callFunction("wait", new Queue());
+            } catch (hash<ExceptionInfo> ex) {
+                ended.push(ex.err);
+            }
+        }
+    }
+}
+
 class HostLock {
     private {
         RWLock l();
@@ -641,6 +694,7 @@ public class SandboxCallLimitsBase inherits QUnit::Test {
             addPartCase(1, m.key + ": a trusted build after a memory limit", \trustedBuildTest(), (m.value,));
             addPartCase(1, m.key + ": the memory of the calls after a limit", \restMemoryTest(), (m.value,));
             addPartCase(1, m.key + ": a time limit after a memory limit", \twoLimitsTest(), (m.value,));
+            addPartCase(1, m.key + ": a limit that ends while a call is granted", \endedLimitTest(), (m.value,));
             addPartCase(1, m.key + ": the calls after a limit beside a budget for the cleanup", \cleanupBudgetTest(),
                 (m.value,));
             addPartCase(1, m.key + ": the cleanups after the budget for the cleanup", \cleanupBudgetUsedTest(),
@@ -2869,6 +2923,74 @@ public class SandboxCallLimitsBase inherits QUnit::Test {
         host.get(Guard);
         sm.clearInterrupt();
         assertEq(0, q.size(), "started after the interrupt");
+    }
+
+    #! a call that has found a limit is granted if another thread ends the limit before the call is counted
+    endedLimitTest(ExecMode mode) {
+        if (!Option::HAVE_LIBRARY_DEBUGGING) {
+            testSkip("no debug build");
+        }
+        on_exit call_function("dbg_sandbox_end_next_rests", 0);
+        string src = "our auto d; our int n = 0; " + Next + " sub ok() { ++n; }"
+            " sub t(code pass) { d = pass(); ok(); next(); } int sub get() { return n; }"
+            " sub reset() { n = 0; d = NOTHING; }";
+        # runs the code; the next call of the sandboxed code after "pass" is the one that finds the limit ended
+        auto run = *string sub (Program p, code pass) {
+            try {
+                p.callFunction("t", auto sub () {
+                    auto rv = pass();
+                    call_function("dbg_sandbox_end_next_rests", 1);
+                    return rv;
+                });
+            } catch (hash<ExceptionInfo> ex) {
+                return ex.err;
+            }
+        };
+        {
+            SandboxManager sm();
+            Program p = tenant(mode, src, sm);
+            # the limit is exceeded in the callback, also on a slow machine
+            date start = now_us();
+            p.callFunction("t", sub () { });
+            int ms = WallMs + 10 * (now_us() - start).durationMilliseconds();
+            p.callFunction("reset");
+            sm.setWallTimeLimit(ms);
+            *string err = run(p, LimitWait::get(ms));
+            sm.setWallTimeLimit(0);
+            assertEq(("SANDBOX-TIMEOUT", 1), (err, p.callFunction("get")), "time limit");
+        }
+        {
+            SandboxManager sm();
+            sm.setMemoryLimit(16 * 1024 * 1024);
+            Program p = tenant(mode, src, sm);
+            code big = getBig(sm);
+            *string err = run(p, string sub () { return big(16 * 1024 * 1024 + 200000); });
+            sm.setMemoryLimit(0);
+            assertEq(("SANDBOX-MEMORY-LIMIT", 1), (err, p.callFunction("get")), "memory limit");
+            p.callFunction("reset");
+        }
+        # the interrupts of two sandboxes, one in the other: that of one of them is cleared, the other one is pending
+        {
+            SandboxManager sm();
+            Program p = tenant(mode, src, sm);
+            SandboxManager outer();
+            Program op = tenant(mode, "sub t(code c) { c(); }", outer);
+            *string err;
+            try {
+                op.callFunction("t", sub () {
+                    err = run(p, sub () {
+                        sm.requestInterrupt();
+                        outer.requestInterrupt();
+                    });
+                });
+            } catch (hash<ExceptionInfo> ex) {
+                # the code of the outer sandbox can end with its interrupt
+                assertEq("PROGRAM-INTERRUPTED", ex.err);
+            }
+            sm.clearInterrupt();
+            outer.clearInterrupt();
+            assertEq(("PROGRAM-INTERRUPTED", 1), (err, p.callFunction("get")), "interrupt");
+        }
     }
 
     #! a call is refused if there is no memory to look up the sandboxes that govern it

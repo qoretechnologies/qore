@@ -210,7 +210,7 @@ public:
     }
 
     //! Returns the monotonic time in microseconds at which the rest of the current thread ends
-    /** @return INT64_MAX if the interrupt has not been reported to the code of the thread
+    /** @return INT64_MAX if the rest has not started
     */
     DLLLOCAL static int64 getInterruptRestDeadlineImpl(const QoreSandboxManager* b);
     DLLLOCAL int64 getInterruptRestDeadline() {

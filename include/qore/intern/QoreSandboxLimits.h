@@ -206,7 +206,10 @@ public:
         return reported.load(std::memory_order_acquire);
     }
 
-    //! Takes a call of user code from the rest; returns false if it has not started or nothing is left of it
+    //! Takes a call of user code from the rest; returns false if nothing is left of it
+    /** Starts the rest if it has not started: the limit can have ended since the caller looked for limits, and another
+        thread can have ended the rest since then, as the limit is not exceeded any more
+    */
     DLLLOCAL bool takeCall();
 
     //! Ends the rest: the limit is no longer exceeded
@@ -867,8 +870,8 @@ private:
 public:
 
     //! Returns the outermost expired budget, or nullptr if no budget of the thread has expired
-    /** @param superseded if given, set to true if an expired budget was passed over, as the budget for the cleanup after
-        it is on the stack and lasts: the limit stays exceeded for the code that called the cleanup
+    /** @param superseded if given, set to true if an expired budget was passed over, as the budget for the cleanup
+        after it is on the stack and lasts: the limit stays exceeded for the code that called the cleanup
     */
     DLLLOCAL const QoreSandboxCallBudget* findExpired(bool* superseded = nullptr) const;
 
@@ -991,7 +994,9 @@ public:
     */
     DLLLOCAL bool memoryRestsReported(bool no_rest) const;
 
-    //! Returns true if each of the exceeded time limits was reported
+    //! Returns true if each of the exceeded time limits was reported, also if there is none
+    /** @param cleanup as for findTimeRests()
+    */
     DLLLOCAL bool timeRestsReported(bool cleanup) const;
 
     //! Starts the rests of the calls whose time has ended; a call has found the limits
@@ -1200,6 +1205,12 @@ DLLLOCAL void qore_sandbox_dbg_fail_next_budgets(int count);
 DLLLOCAL void qore_sandbox_dbg_fail_next_lookups(int count);
 //! Throws std::bad_alloc if qore_sandbox_dbg_fail_next_lookups() asked for it
 DLLLOCAL void qore_sandbox_dbg_check_lookup();
+//! Makes the next count calls that this thread takes from a rest find that another thread has just ended the rest
+/** A rest of a time or memory limit is reset, and an interrupt is cleared, after the call has found the limit
+*/
+DLLLOCAL void qore_sandbox_dbg_end_next_rests(int count);
+//! Returns true if qore_sandbox_dbg_end_next_rests() asked for it
+DLLLOCAL bool qore_sandbox_dbg_ends_rest();
 
 //! Returns the CPU time in nanoseconds that the threads of a budget have used, as the watchdog measures it
 DLLLOCAL int64 qore_sandbox_dbg_measure_cpu(const QoreSandboxCallBudget* budget);

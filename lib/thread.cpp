@@ -34278,8 +34278,9 @@ uint64_t qore_get_thread_interrupt_serial() {
     return td->limits.started_serial != UINT64_MAX ? td->limits.started_serial : td->interrupt_serial;
 }
 
-//! Raises the exception of an exceeded time limit; its first report starts the rest of the call
-/** A call whose limits cannot be enforced has no rest, and its reports, which cannot be told apart, have no call stack
+//! Raises the exception of an exceeded time limit; it starts the rest of each call whose time has ended anew, once
+/** A call whose limits cannot be enforced has no rest of its own, and its reports, which cannot be told apart, have no
+    call stack
 */
 static void qore_report_time_limit(ThreadData* td, const QoreSandboxCallBudget* budget, ExceptionSink* xsink,
         const char* operation) {

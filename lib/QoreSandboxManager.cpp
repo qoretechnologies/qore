@@ -4657,14 +4657,20 @@ int64 qore_sandbox_manager_ops::getInterruptRestDeadlineImpl(const QoreSandboxMa
 }
 
 bool qore_sandbox_manager_ops::takeInterruptRestCallImpl(const QoreSandboxManager* b) {
-    return withInterruptRest(b, false, [](QoreSandboxInterruptRest* r, uint64_t serial) {
+#ifdef DEBUG
+    if (qore_sandbox_dbg_ends_rest()) {
+        const_cast<QoreSandboxManager*>(b)->clearInterrupt();
+    }
+#endif
+    // creates the rest of a sandbox of a composition whose interrupt was requested since the others were found
+    return withInterruptRest(b, true, [](QoreSandboxInterruptRest* r, uint64_t serial) {
         if (!r) {
-            return false;
+            // the interrupt has been cleared
+            return true;
         }
         if (qore_started_after_interrupt(serial)) {
             return false;
         }
-        r->rest.find();
         return r->rest.takeCall();
     });
 }
