@@ -572,16 +572,33 @@ int sub loop_ref(code r, int n) { int t = 0; for (int i = 0; i < n; ++i) { t += 
         int sub () { return other.callFunction("run_bound", N); });
 }
 
-# the body of the method was parsed with other parse options than its Program has now
+# the parse options of the Program change after the calling code and the method were parsed
 {
     Program other(PO_NEW_STYLE);
     other.parse(OtherSource, "other");
     other.setParseOptions(PO_ALLOW_STATEMENT_NO_EFFECT);
-    run_case("static method, body parse options differ", "static",
+    run_case("static method, parse options of the Program changed", "static",
         int sub () { return other.callFunction("loop_ref", other.callFunction("mk_static"), N); },
         int sub () { return other.callFunction("run_static", N); });
-    run_case("bound method, body parse options differ", "method",
+    run_case("bound method, parse options of the Program changed", "method",
         int sub () { return other.callFunction("loop_ref", other.callFunction("mk_bound"), N); },
+        int sub () { return other.callFunction("run_bound", N); });
+}
+
+# the body of the method was parsed with other parse options than the code that calls it
+{
+    Program other(PO_NEW_STYLE);
+    other.parsePending(OtherSource, "other");
+    other.setParseOptions(PO_ALLOW_STATEMENT_NO_EFFECT);
+    other.parsePending("%modern
+int sub later_loop_ref(code r, int n) { int t = 0; for (int i = 0; i < n; ++i) { t += r(i); } return t; }
+", "later");
+    other.parseCommit();
+    run_case("static method, body parse options differ", "static",
+        int sub () { return other.callFunction("later_loop_ref", other.callFunction("mk_static"), N); },
+        int sub () { return other.callFunction("run_static", N); });
+    run_case("bound method, body parse options differ", "method",
+        int sub () { return other.callFunction("later_loop_ref", other.callFunction("mk_bound"), N); },
         int sub () { return other.callFunction("run_bound", N); });
 }
 

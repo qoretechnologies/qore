@@ -2831,12 +2831,13 @@ static inline QoreValue getIRValue(const IRValueSlots& values, QoreIRValue id) {
 }
 
 //! The IR interpreter's QoreIROpcode::SetCodeParseOptions (qore#6293)
-/** In a function of its own, so that the code of execute() does not grow for an instruction that only top-level code
-    whose statements have different options has
+/** In a function of its own, so that the code of execute() does not grow for an instruction that only code whose
+    statements have different options has
 */
 static __attribute__((noinline, cold)) void qore_ir_set_code_parse_options(const QoreIRInstruction* inst,
         const IRValueSlots& values) {
-    qore_rt_set_code_parse_options(getIRValue(values, inst->operands[0]).getAsBigInt(),
+    auto set_options = inst->operands.size() > 4 ? qore_rt_set_function_parse_options : qore_rt_set_code_parse_options;
+    set_options(getIRValue(values, inst->operands[0]).getAsBigInt(),
         getIRValue(values, inst->operands[1]).getAsBigInt(), getIRValue(values, inst->operands[2]).getAsBigInt(),
         getIRValue(values, inst->operands[3]).getAsBigInt());
 }
@@ -8502,6 +8503,10 @@ static QORE_INTERN_NOINLINE bool qore_ir_try_execute_native_leaf_intern(QoreIRCa
     ensureInterpreterNativeLeafState() returns false for both, as every other check of the probe can only add a refusal;
     the test here spares a call of a function that is not a leaf the frame of the probe (its locals take ~1.4 KB and a
     stack protector), which costs it about 45 Ir per call
+
+    A leaf runs with the parse options of the calling code.  No leaf reads one: arithmetic, comparisons and sizes of
+    arguments and captured values.  A new kind of leaf that reads one, such as an element of a string or a list
+    (PO_NEGATIVE_OFFSETS), must require the options of the body (qore_ir_call_keeps_parse_options())
 */
 QORE_INTERN_NOINLINE bool qore_ir_try_execute_native_leaf(QoreIRCallDirectInstruction* inst,
         uint64_t* args, int nargs, QoreValue& result, const QoreClosureBase* closure) {
@@ -10510,6 +10515,11 @@ static bool tryExecuteInterpreterInlineIRClosure(QoreValue ref_val, QoreProgram*
             *may_invalidate_external_caches = true;
         }
         return true;
+    }
+    // the closure runs with the options of the code that calls it here: a closure with others, or whose options change
+    // inside it, is called through the runtime, which sets and restores them
+    if (const QoreParseOptions* po = uvb->getUniformParseOptions(); !po || !runtime_parse_options_match(*po)) {
+        return false;
     }
     // the closure's call stack frame, from the call site, as an AST call of a closure pushes it
     QoreIRInlineCallStackLocation stack_loc(call_loc ? call_loc : sig->getParseLocation(), uvb,

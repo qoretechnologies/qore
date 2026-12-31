@@ -6516,78 +6516,97 @@ static QoreAOTContext* buildContextFromSlotMap(
                 bool closure_sig_has_varargs = false;
                 bool closure_synced = false;
                 bool closure_reads_implicit_args = false;
+                bool closure_parse_options_vary = false;
+                QoreParseOptions closure_parse_options;
                 int64 closure_code_flags = QCF_NO_FLAGS;
                 const char* closure_deprecation_msg = nullptr;
                 const uint8_t* slot_boundary = entry_end ? entry_end : end;
                 auto slotHave = [&](size_t n) -> bool {
                     return ptr <= slot_boundary && n <= static_cast<size_t>(slot_boundary - ptr);
                 };
-                if ((reader.getHeader().feature_flags & QORE_AOT_FEAT_CLOSURE_VARARGS_FLAGS) != 0) {
-                    if (!slotHave(2)) {
-                        for (QoreValue& v : defaults) {
-                            v.discard(nullptr);
-                        }
-                        setBuildError("closure expression slot " + std::to_string(i) + " truncated closure flags");
-                        delete ctx;
-                        return nullptr;
+                // an older form of the record, without flags, has no parse options
+                if (!(reader.getHeader().feature_flags & QORE_AOT_FEAT_CLOSURE_VARARGS_FLAGS)) {
+                    for (QoreValue& v : defaults) {
+                        v.discard(nullptr);
                     }
-                    uint16_t closure_flags = QoreAOTBinaryReader::readU16(ptr);
-                    if (closure_flags & ~QORE_AOT_CLOSURE_FLAG_VALID_MASK) {
+                    setBuildError("closure expression slot " + std::to_string(i) + " no closure flags");
+                    ctx_owner.reset();
+                    return nullptr;
+                }
+                if (!slotHave(2)) {
+                    for (QoreValue& v : defaults) {
+                        v.discard(nullptr);
+                    }
+                    setBuildError("closure expression slot " + std::to_string(i) + " truncated closure flags");
+                    ctx_owner.reset();
+                    return nullptr;
+                }
+                uint16_t closure_flags = QoreAOTBinaryReader::readU16(ptr);
+                if (closure_flags & ~QORE_AOT_CLOSURE_FLAG_VALID_MASK) {
+                    for (QoreValue& v : defaults) {
+                        v.discard(nullptr);
+                    }
+                    setBuildError("closure expression slot " + std::to_string(i)
+                        + " unknown closure flags");
+                    ctx_owner.reset();
+                    return nullptr;
+                }
+                if ((closure_flags & QORE_AOT_CLOSURE_FLAG_HAS_DEPRECATION_MSG)
+                        && !(closure_flags & QORE_AOT_CLOSURE_FLAG_DEPRECATED)) {
+                    for (QoreValue& v : defaults) {
+                        v.discard(nullptr);
+                    }
+                    setBuildError("closure expression slot " + std::to_string(i)
+                        + " deprecation message on non-deprecated closure");
+                    ctx_owner.reset();
+                    return nullptr;
+                }
+                if (closure_flags & QORE_AOT_CLOSURE_FLAG_USES_EXTRA_ARGS) {
+                    closure_code_flags |= QCF_USES_EXTRA_ARGS;
+                }
+                closure_sig_has_varargs = (closure_flags & QORE_AOT_CLOSURE_FLAG_SIG_VARARGS) != 0;
+                closure_synced = (closure_flags & QORE_AOT_CLOSURE_FLAG_SYNCHRONIZED) != 0;
+                closure_reads_implicit_args = (closure_flags & QORE_AOT_CLOSURE_FLAG_READS_IMPLICIT_ARGS) != 0;
+                if (closure_flags & QORE_AOT_CLOSURE_FLAG_DEPRECATED) {
+                    closure_code_flags |= QCF_DEPRECATED;
+                }
+                if (closure_flags & QORE_AOT_CLOSURE_FLAG_HAS_DEPRECATION_MSG) {
+                    if (!slotHave(4)) {
                         for (QoreValue& v : defaults) {
                             v.discard(nullptr);
                         }
                         setBuildError("closure expression slot " + std::to_string(i)
-                            + " unknown closure flags");
-                        delete ctx;
+                            + " truncated closure deprecation message");
+                        ctx_owner.reset();
                         return nullptr;
                     }
-                    if ((closure_flags & QORE_AOT_CLOSURE_FLAG_HAS_DEPRECATION_MSG)
-                            && !(closure_flags & QORE_AOT_CLOSURE_FLAG_DEPRECATED)) {
+                    closure_deprecation_msg = reader.readStringRef(ptr);
+                    if (!closure_deprecation_msg) {
                         for (QoreValue& v : defaults) {
                             v.discard(nullptr);
                         }
                         setBuildError("closure expression slot " + std::to_string(i)
-                            + " deprecation message on non-deprecated closure");
-                        delete ctx;
+                            + " invalid closure deprecation message string ref");
+                        ctx_owner.reset();
                         return nullptr;
-                    }
-                    if (closure_flags & QORE_AOT_CLOSURE_FLAG_USES_EXTRA_ARGS) {
-                        closure_code_flags |= QCF_USES_EXTRA_ARGS;
-                    }
-                    closure_sig_has_varargs = (closure_flags & QORE_AOT_CLOSURE_FLAG_SIG_VARARGS) != 0;
-                    closure_synced = (closure_flags & QORE_AOT_CLOSURE_FLAG_SYNCHRONIZED) != 0;
-                    closure_reads_implicit_args = (closure_flags & QORE_AOT_CLOSURE_FLAG_READS_IMPLICIT_ARGS) != 0;
-                    if (closure_flags & QORE_AOT_CLOSURE_FLAG_DEPRECATED) {
-                        closure_code_flags |= QCF_DEPRECATED;
-                    }
-                    if (closure_flags & QORE_AOT_CLOSURE_FLAG_HAS_DEPRECATION_MSG) {
-                        if (!slotHave(4)) {
-                            for (QoreValue& v : defaults) {
-                                v.discard(nullptr);
-                            }
-                            setBuildError("closure expression slot " + std::to_string(i)
-                                + " truncated closure deprecation message");
-                            delete ctx;
-                            return nullptr;
-                        }
-                        closure_deprecation_msg = reader.readStringRef(ptr);
-                        if (!closure_deprecation_msg) {
-                            for (QoreValue& v : defaults) {
-                                v.discard(nullptr);
-                            }
-                            setBuildError("closure expression slot " + std::to_string(i)
-                                + " invalid closure deprecation message string ref");
-                            delete ctx;
-                            return nullptr;
-                        }
-                    }
-                } else {
-                    bool old_varargs = QoreAOTBinaryReader::readU8(ptr) != 0;
-                    closure_sig_has_varargs = old_varargs;
-                    if (old_varargs) {
-                        closure_code_flags |= QCF_USES_EXTRA_ARGS;
                     }
                 }
+                const bool closure_has_parse_options = (closure_flags & QORE_AOT_CLOSURE_FLAG_PARSE_OPTIONS) != 0;
+                closure_parse_options_vary = (closure_flags & QORE_AOT_CLOSURE_FLAG_PARSE_OPTIONS_VARY) != 0;
+                // without them, the closure would run with the options of its Program
+                if (!closure_has_parse_options || !slotHave(16)) {
+                    for (QoreValue& v : defaults) {
+                        v.discard(nullptr);
+                    }
+                    setBuildError("closure expression slot " + std::to_string(i)
+                        + (closure_has_parse_options ? " truncated closure parse options"
+                            : " no closure parse options"));
+                    ctx_owner.reset();
+                    return nullptr;
+                }
+                int64_t po_lo = QoreAOTBinaryReader::readI64(ptr);
+                int64_t po_hi = QoreAOTBinaryReader::readI64(ptr);
+                closure_parse_options = QoreParseOptions(po_lo, po_hi);
 
                 // Read captured variable names and parent slot indices
                 uint16_t num_captured = QoreAOTBinaryReader::readU16(ptr);
@@ -6669,6 +6688,7 @@ static QoreAOTContext* buildContextFromSlotMap(
                 if (closure_reads_implicit_args) {
                     closure_variant->setReadsImplicitArgs();
                 }
+                closure_variant->setAOTParseOptions(closure_parse_options, closure_parse_options_vary);
                 UserSignature* closure_sig = closure_variant->getUserSignature();
                 // the closure names the type parameters of the function that creates it (qore#5733)
                 closure_sig->enclosing_signature = closure_type_param_owner;

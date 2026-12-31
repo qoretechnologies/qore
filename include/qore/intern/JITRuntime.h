@@ -1234,6 +1234,12 @@ void qore_rt_handler_return(uint64_t value_bits, ExceptionSink* xsink);
 */
 void qore_rt_set_code_parse_options(int64_t w0, int64_t w1, int64_t w2, int64_t w3);
 
+//! Sets the parse options that the code of a function, method or closure runs with from here on
+//! (QoreIROpcode::SetCodeParseOptions)
+/** The options are given as four 32-bit words, from the lowest; see set_function_parse_options()
+*/
+void qore_rt_set_function_parse_options(int64_t w0, int64_t w1, int64_t w2, int64_t w3);
+
 //! Discard (without firing) on_block_exit handlers registered since saved_count,
 //! truncating the thread-local handler stack back to that mark.  Used by the JIT
 //! deopt path before re-executing via the AST interpreter.

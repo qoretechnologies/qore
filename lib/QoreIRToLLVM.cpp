@@ -170,6 +170,13 @@ std::unordered_map<const AbstractQoreFunctionVariant*,
     if (!variant || found == batch_callees->end()) {
         return found;
     }
+    // every direct native call and every use of the code or the facts of a callee in the calling code comes here: a
+    // callee with other parse options is called through the runtime, which sets them.  The entry of a function of
+    // another module sets them too, and so does the call of JIT code of another Program
+    if (!found->second.cross_module && (aot_mode || !batchCalleeNeedsProgramEntry(found->second))
+            && (!current_ir_func || !qore_ir_call_keeps_parse_options(*current_ir_func, variant))) {
+        return batch_callees->end();
+    }
     if (!found->second.hasBodyContract()) {
         return found;
     }
@@ -2154,6 +2161,11 @@ static bool qore_ir_native_closure_call_eligible(bool call_gives_args,
         int arg_start, int nargs,
         const std::vector<BatchCalleeParamKind>& param_kinds,
         const std::vector<QoreIRValueFacts>* lowered_facts = nullptr) {
+    // the native code of a closure runs with the options of the code that calls it; the callers that call it without
+    // the facts of its body (no captured variables) have not asked for them with findBatchCallee()
+    if (!ir_func || !qore_ir_call_keeps_parse_options(*ir_func, variant)) {
+        return false;
+    }
     // the native code of a closure takes a reference of its own to each argument; whether a parameter of the closure
     // takes its argument over is known only from its IR, which the AOT compiler does not cache for a closure: a call
     // that gives the closure an argument is made by the consume path then (issue #6262)
@@ -2339,7 +2351,8 @@ bool QoreIRToLLVM::isSelfRecursiveVariant(const AbstractQoreFunctionVariant* var
     if (!variant || !current_ir_func || !current_ir_func->source_variant) {
         return false;
     }
-    return variant == current_ir_func->source_variant;
+    return variant == current_ir_func->source_variant
+        && qore_ir_call_keeps_parse_options(*current_ir_func, variant);
 }
 
 thread_local constinit std::unique_ptr<QoreTypeRefSet>* qore_jit_unit_type_refs = nullptr;
@@ -39238,7 +39251,7 @@ bool QoreIRToLLVM::lowerInstruction(const QoreIRInstruction* inst, llvm::Functio
                         call_return_kind = callee_info.return_kind;
                     }
                 }
-            } else if (direct_inst->is_self_recursive && direct_inst->variant != nullptr
+            } else if (direct_inst->is_self_recursive && isSelfRecursiveVariant(direct_inst->variant)
                     && isFastFunctionCallEligible(direct_inst->variant)) {
                 // Lightweight path for self-recursive calls: skip ProgramThreadCountContextHelper,
                 // ArgvContextHelper, and return type coercion overhead
@@ -45775,6 +45788,8 @@ bool QoreIRToLLVM::lowerInstruction(const QoreIRInstruction* inst, llvm::Functio
                         if (aot_direct_closure_fast_entry && aot_debugger_checks != AOTDebuggerChecks::All
                                 && current_ir_func && closure && !closure->isInMethod()
                                 && (!captures || captures->empty()) && variant
+                                // the entry runs the closure with the options of the calling code
+                                && qore_ir_call_keeps_parse_options(*current_ir_func, variant)
                                 && !QORE_ENV_IS_SET("QORE_DISABLE_AOT_DIRECT_CLOSURE_FAST_ENTRY")
                                 && shortcutTakesArguments(immediate_closure_info, variant, closure_call->expr,
                                     inst->operands, 1, nargs, call_gives_args)) {
@@ -51375,7 +51390,7 @@ bool QoreIRToLLVM::lowerInstruction(const QoreIRInstruction* inst, llvm::Functio
             return true;
         }
         case QoreIROpcode::SetCodeParseOptions: {
-            // the top-level code runs its statements with their own options, as the AST interpreter does (qore#6293)
+            // the code runs its statements with their own options, as the AST interpreter does (qore#6293)
             llvm::Value* words[4];
             for (unsigned i = 0; i < 4; ++i) {
                 llvm::Value* val = getVal(inst->operands[i].id, error);
@@ -51384,7 +51399,8 @@ bool QoreIRToLLVM::lowerInstruction(const QoreIRInstruction* inst, llvm::Functio
                 }
                 words[i] = ensureIntTypeInline(val, inst->operands[i].id);
             }
-            auto helper = module.getOrInsertFunction("qore_rt_set_code_parse_options",
+            auto helper = module.getOrInsertFunction(
+                inst->operands.size() > 4 ? "qore_rt_set_function_parse_options" : "qore_rt_set_code_parse_options",
                 llvm::FunctionType::get(void_type, {i64_type, i64_type, i64_type, i64_type}, false));
             builder->CreateCall(helper, {words[0], words[1], words[2], words[3]});
             return true;

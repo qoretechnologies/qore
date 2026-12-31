@@ -2901,6 +2901,17 @@ public:
     }
     DLLLOCAL void setAOTEntryStatementBlock(StatementBlock* b);
 
+    //! Returns the parse options that all of the variant's code runs with, or nullptr if they are not known
+    /** Those of the body's block, also as recorded in an AOT image: never those of the Program, which each parse can
+        change after the code was parsed.  They are not known for a body without a block, except a closure from an AOT
+        image, which has them from its record (UserClosureVariant::setAOTParseOptions()), and for one whose options
+        change inside (StatementBlock::parse_options_vary).
+
+        A direct native call does not set the options of the called code: it can be made only if this gives the
+        options that the calling code runs with; see qore_ir_call_keeps_parse_options()
+    */
+    DLLLOCAL const QoreParseOptions* getUniformParseOptions() const;
+
 protected:
     //! the block of getDebugEntryStatementBlock() for code without a parse tree or an entry block: an AOT closure
     DLLLOCAL StatementBlock* getAOTClosureDebugBlock() const;
@@ -5248,6 +5259,10 @@ class UserClosureVariant : public UserFunctionVariant {
 protected:
     //! the location of the block of a closure read from an AOT image, which has no block; see getAOTBlockLocation()
     const QoreProgramLocation* aot_block_loc = nullptr;
+    //! the options of a closure read from an AOT image, which has no block; see setAOTParseOptions()
+    QoreParseOptions aot_parse_options;
+    bool aot_parse_options_set = false;
+    bool aot_parse_options_vary = false;
 
 public:
     DLLLOCAL UserClosureVariant(StatementBlock* b, int n_sig_first_line, int n_sig_last_line, QoreValue params, RetTypeInfo* rv, bool synced = false, int64 n_flags = QCF_NO_FLAGS) : UserFunctionVariant(b, n_sig_first_line, n_sig_last_line, params, rv, synced, n_flags) {
@@ -5267,6 +5282,23 @@ public:
     */
     DLLLOCAL const QoreProgramLocation* getAOTBlockLocation() const {
         return aot_block_loc;
+    }
+
+    //! Sets the parse options of a closure read from an AOT image, as the entry block of a function has them
+    /** @param po the options of the closure's block in the source; the restrictions that the closure's Program
+        inherited when the image was loaded are added
+        @param vary true if the options change inside the closure (StatementBlock::parse_options_vary)
+    */
+    DLLLOCAL void setAOTParseOptions(const QoreParseOptions& po, bool vary);
+
+    //! Returns the options set with setAOTParseOptions(), or nullptr
+    DLLLOCAL const QoreParseOptions* getAOTParseOptions() const {
+        return aot_parse_options_set ? &aot_parse_options : nullptr;
+    }
+
+    //! Returns true if the options set with setAOTParseOptions() are not the ones of all of the closure's code
+    DLLLOCAL bool aotParseOptionsVary() const {
+        return aot_parse_options_vary;
     }
 
     DLLLOCAL virtual int parseInit(QoreFunction* f);

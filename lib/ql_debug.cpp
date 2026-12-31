@@ -48332,6 +48332,7 @@ static size_t ut_aot_read(AotCraft& a, const std::vector<uint8_t>& payload, std:
 
 static void ut_aot_value_reader_bounds(UnitTestCounters& c) {
     AotCraft a;
+    a.w.feature_flags |= QORE_AOT_FEAT_CLOSURE_VARARGS_FLAGS;
     // valid values of every kind that needs no Program, written by the writer: reading and skipping each consume the
     // same bytes, as a value that fails is skipped
     std::vector<std::vector<uint8_t>> valid;
@@ -48508,8 +48509,8 @@ static void ut_aot_value_reader_bounds(UnitTestCounters& c) {
             } else {
                 e.intv(5);
             }
-            // varargs flag (old form), no captures, IR of 4 bytes
-            e.u8(0).u16(0).u8(1).u32(4).u32(0);
+            // closure flags with the parse options, no captures, IR of 4 bytes
+            e.u16(QORE_AOT_CLOSURE_FLAG_PARSE_OPTIONS).i64(0).i64(0).u16(0).u8(1).u32(4).u32(0);
             return e;
         };
         Bytes full = closure(true);
@@ -48596,6 +48597,8 @@ static void ut_aot_value_reader_bounds(UnitTestCounters& c) {
         UT_ASSERT(c, ir_ok, "AOT closure flags: minimal closure IR serializes");
         const std::vector<uint8_t>& ir_bytes = ir_w.getBuffer();
 
+        // options that this Program does not have, so that a closure cannot get them from it
+        const QoreParseOptions closure_options(static_cast<int64>(1) << 62, static_cast<int64>(1) << 62);
         auto make_v57_closure = [&](uint16_t cflags, uint32_t msg_ref) {
             Bytes e;
             e.u8(static_cast<uint8_t>(AOTExprKind::CLOSURE_CREATE)).u32(flags_ref).u32(empty_ref);
@@ -48609,6 +48612,9 @@ static void ut_aot_value_reader_bounds(UnitTestCounters& c) {
             if (cflags & QORE_AOT_CLOSURE_FLAG_HAS_DEPRECATION_MSG) {
                 e.u32(msg_ref);
             }
+            if (cflags & QORE_AOT_CLOSURE_FLAG_PARSE_OPTIONS) {
+                e.i64(closure_options.getLo()).i64(closure_options.getHi());
+            }
             // 0 captures, has_ir=1, ir_size, ir_bytes
             e.u16(0).u8(1).u32(static_cast<uint32_t>(ir_bytes.size()));
             e.b.insert(e.b.end(), ir_bytes.begin(), ir_bytes.end());
@@ -48620,7 +48626,8 @@ static void ut_aot_value_reader_bounds(UnitTestCounters& c) {
             uint16_t cflags = QORE_AOT_CLOSURE_FLAG_USES_EXTRA_ARGS
                 | QORE_AOT_CLOSURE_FLAG_SYNCHRONIZED
                 | QORE_AOT_CLOSURE_FLAG_DEPRECATED
-                | QORE_AOT_CLOSURE_FLAG_HAS_DEPRECATION_MSG;
+                | QORE_AOT_CLOSURE_FLAG_HAS_DEPRECATION_MSG
+                | QORE_AOT_CLOSURE_FLAG_PARSE_OPTIONS;
             int64 expected_qcf = QCF_USES_EXTRA_ARGS | QCF_DEPRECATED;
             Bytes pos = make_v57_closure(cflags, dep_msg_ref);
 
@@ -48655,13 +48662,17 @@ static void ut_aot_value_reader_bounds(UnitTestCounters& c) {
                 const QoreStringNode* msg = cv->getDeprecationMessage();
                 UT_ASSERT(c, msg && !strcmp(msg->c_str(), "use replacement"),
                     "AOT closure flags: deprecation message preserved");
+                const QoreParseOptions* known = cv->getUniformParseOptions();
+                UT_ASSERT(c, known && *known == closure_options
+                    && cv->UserVariantBase::getParseOptions(QoreParseOptions()) == closure_options,
+                    "AOT closure flags: the closure's parse options are preserved");
             }
             v.discard(nullptr);
         }
 
         // Negative case: plain closure (closure_flags == 0) stays unsynchronized and non-deprecated
         {
-            Bytes neg = make_v57_closure(0, 0);
+            Bytes neg = make_v57_closure(QORE_AOT_CLOSURE_FLAG_PARSE_OPTIONS, 0);
             const uint8_t* p = neg.b.data();
             const uint8_t* end = p + neg.b.size();
             std::string err;
@@ -48685,7 +48696,8 @@ static void ut_aot_value_reader_bounds(UnitTestCounters& c) {
         // The implicit-arguments bit (v58, qore#8613) marks the closure's variant, which keeps it off the call
         // paths that do not set its implicit arguments; a closure without the bit has no mark
         for (bool marked : {true, false}) {
-            Bytes rec = make_v57_closure(marked ? QORE_AOT_CLOSURE_FLAG_READS_IMPLICIT_ARGS : 0, 0);
+            Bytes rec = make_v57_closure(QORE_AOT_CLOSURE_FLAG_PARSE_OPTIONS
+                | (marked ? QORE_AOT_CLOSURE_FLAG_READS_IMPLICIT_ARGS : 0), 0);
             const uint8_t* p = rec.b.data();
             const uint8_t* end = p + rec.b.size();
             std::string err;
@@ -48708,11 +48720,66 @@ static void ut_aot_value_reader_bounds(UnitTestCounters& c) {
             v.discard(nullptr);
         }
 
+        // Options that change inside the closure are the ones of its block, and not known for all of its code
+        {
+            Bytes rec = make_v57_closure(QORE_AOT_CLOSURE_FLAG_PARSE_OPTIONS
+                | QORE_AOT_CLOSURE_FLAG_PARSE_OPTIONS_VARY, 0);
+            const uint8_t* p = rec.b.data();
+            const uint8_t* end = p + rec.b.size();
+            std::string err;
+            QoreValue v = readOneExpr(a_cf.r, p, end, err, getProgram(), nullptr, 0, nullptr, 0);
+            const QoreClosureParseNode* cpn = (v.hasNode() && v.getType() == NT_CLOSURE)
+                ? static_cast<const QoreClosureParseNode*>(v.getInternalNode()) : nullptr;
+            const UserClosureVariant* cv = (cpn && cpn->getFunction())
+                ? static_cast<const UserClosureVariant*>(cpn->getFunction()->first()) : nullptr;
+            UT_ASSERT(c, err.empty() && p == end && cv != nullptr,
+                ("AOT closure flags: parse options closure record decodes cleanly: " + err).c_str());
+            if (cv) {
+                UT_ASSERT(c, !cv->getUniformParseOptions(),
+                    "AOT closure flags: varying parse options are not known for all of the code");
+                UT_ASSERT(c, cv->UserVariantBase::getParseOptions(QoreParseOptions()) == closure_options,
+                    "AOT closure flags: the closure starts with the parse options of its block");
+            }
+            v.discard(nullptr);
+        }
+
+        // An image without closure flags has an older form of the record: a good record of this form is refused there
+        {
+            AotCraft a_old;
+            a_old.w.feature_flags &= ~QORE_AOT_FEAT_CLOSURE_VARARGS_FLAGS;
+            // the same strings in the same order, so that the references of the record are right
+            a_old.ref("");
+            a_old.ref("0,0,0");
+            a_old.ref("use replacement");
+            UT_ASSERT(c, a_old.finish(), "AOT closure flags: the craft image without closure flags opens");
+            Bytes rec = make_v57_closure(QORE_AOT_CLOSURE_FLAG_PARSE_OPTIONS, 0);
+            const uint8_t* p = rec.b.data();
+            const uint8_t* end = p + rec.b.size();
+            std::string err;
+            QoreValue v = readOneExpr(a_old.r, p, end, err, getProgram(), nullptr, 0, nullptr, 0);
+            UT_ASSERT(c, err.find("no closure flags") != std::string::npos && p <= end && !v.hasNode(),
+                ("AOT closure flags: a closure of an image without closure flags is rejected: " + err).c_str());
+            v.discard(nullptr);
+        }
+
+        // Malformed case 0: a record without parse options must fail, for this reason, whatever else it has
+        for (uint16_t cflags : {static_cast<uint16_t>(0), QORE_AOT_CLOSURE_FLAG_PARSE_OPTIONS_VARY,
+                QORE_AOT_CLOSURE_FLAG_SYNCHRONIZED}) {
+            Bytes bad = make_v57_closure(cflags, 0);
+            const uint8_t* p = bad.b.data();
+            const uint8_t* end = p + bad.b.size();
+            std::string err;
+            QoreValue v = readOneExpr(a_cf.r, p, end, err, getProgram(), nullptr, 0, nullptr, 0);
+            v.discard(nullptr);
+            UT_ASSERT(c, err.find("no parse options") != std::string::npos && p <= end,
+                ("AOT closure flags: a record without parse options is rejected: " + err).c_str());
+        }
+
         // Malformed case 1: unknown closure_flags bits (0x0040 and 0x8000) must fail
         static_assert(!(QORE_AOT_CLOSURE_FLAG_VALID_MASK & 0x0040) && !(QORE_AOT_CLOSURE_FLAG_VALID_MASK & 0x8000),
             "the bits of the malformed case are unknown");
         for (uint16_t bad_bit : {static_cast<uint16_t>(0x0040), static_cast<uint16_t>(0x8000)}) {
-            Bytes bad = make_v57_closure(bad_bit, 0);
+            Bytes bad = make_v57_closure(bad_bit | QORE_AOT_CLOSURE_FLAG_PARSE_OPTIONS, 0);
             const uint8_t* p = bad.b.data();
             const uint8_t* end = p + bad.b.size();
             std::string err;
@@ -48724,7 +48791,8 @@ static void ut_aot_value_reader_bounds(UnitTestCounters& c) {
 
         // Malformed case 2: HAS_DEPRECATION_MSG without DEPRECATED must fail
         {
-            Bytes bad = make_v57_closure(QORE_AOT_CLOSURE_FLAG_HAS_DEPRECATION_MSG, dep_msg_ref);
+            Bytes bad = make_v57_closure(QORE_AOT_CLOSURE_FLAG_HAS_DEPRECATION_MSG
+                | QORE_AOT_CLOSURE_FLAG_PARSE_OPTIONS, dep_msg_ref);
             const uint8_t* p = bad.b.data();
             const uint8_t* end = p + bad.b.size();
             std::string err;
@@ -48736,7 +48804,8 @@ static void ut_aot_value_reader_bounds(UnitTestCounters& c) {
 
         // Malformed case 3: out-of-range deprecation message string-table reference must fail
         {
-            uint16_t cflags = QORE_AOT_CLOSURE_FLAG_DEPRECATED | QORE_AOT_CLOSURE_FLAG_HAS_DEPRECATION_MSG;
+            uint16_t cflags = QORE_AOT_CLOSURE_FLAG_DEPRECATED | QORE_AOT_CLOSURE_FLAG_HAS_DEPRECATION_MSG
+                | QORE_AOT_CLOSURE_FLAG_PARSE_OPTIONS;
             Bytes bad = make_v57_closure(cflags, 0xFFFFFFFFu);
             const uint8_t* p = bad.b.data();
             const uint8_t* end = p + bad.b.size();

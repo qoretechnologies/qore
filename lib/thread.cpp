@@ -9216,6 +9216,28 @@ __attribute__((noinline, cold)) void set_toplevel_code_parse_options(const QoreP
     rc_get_tls_ref().setParseOptions(po);
 }
 
+bool runtime_parse_options_match(const QoreParseOptions& po) {
+    ThreadData* td = thread_data.get();
+    return td->runtime_po_state.po == apply_runtime_po_override(td, po);
+}
+
+__attribute__((noinline, cold)) void set_function_parse_options(const QoreParseOptions& po) {
+    ThreadData* td = thread_data.get();
+    // the Program that compiled the code, which is not the current one if the code runs in another Program: the
+    // function's own frame is the innermost one here, as the code of a statement pushes and pops its frames inside it.
+    // The frame of a call that CodeEvaluationHelper makes names the Program that the call entered instead; if that is
+    // not the one that compiled the code, the call has set an override, which has the restrictions for both
+    const QoreInternalStackLocation* frame = dynamic_cast<const QoreInternalStackLocation*>(
+        td->current_stack_location.load(std::memory_order_relaxed));
+    const QoreProgram* code_pgm = frame ? frame->getCodeProgram() : nullptr;
+    if (!code_pgm) {
+        code_pgm = td->current_pgm;
+    }
+    assert(code_pgm);
+    td->runtime_po_state.po = apply_runtime_po_override(td,
+        po | qore_program_private::getAOTInheritedParseOptions(*code_pgm));
+}
+
 __attribute__((noinline, cold)) void restore_toplevel_code_parse_options(const AbstractStatement* stmt,
         const QoreProgramLocation* loc, const QoreParseOptions& po) {
     ThreadData* td = thread_data.get();

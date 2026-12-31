@@ -3729,6 +3729,7 @@ bool QoreIRLowering::lowerDoWhileStatement(const DoWhileStatement* do_stmt, std:
     flow_stack.pop_back();
 
     builder.setBlock(cond_block);
+    emitCodeParseOptions(stmt);
     // Bracket the condition with PushTempMark/DiscardTemps — see the
     // WhileStatement case below for the rationale (per-iteration node
     // temps from weak-ref LoadLocal in the condition must not persist).
@@ -3818,6 +3819,7 @@ bool QoreIRLowering::lowerWhileStatement(const WhileStatement* while_stmt, std::
     };
 
     builder.setBlock(cond_block);
+    emitCodeParseOptions(stmt);
     // Bracket the condition with PushTempMark/DiscardTemps so per-iteration
     // node temps (e.g., LoadLocal of a weak-ref local in the condition) get
     // cleaned up every iteration: the condition is a statement of its own, as
@@ -4015,6 +4017,7 @@ bool QoreIRLowering::lowerForStatement(const ForStatement* for_stmt, std::string
     flow_stack.pop_back();
 
     builder.setBlock(iter_block);
+    emitCodeParseOptions(stmt);
     if (iter_expr && !iter_expr.isNothing()) {
         // the value of the iterator is not used: it and its temps are released before the condition runs again,
         // as in the AST, where the iterator is a statement of its own, as the initializer is
@@ -4141,6 +4144,7 @@ bool QoreIRLowering::lowerForEachStatement(const ForEachStatement* foreach_stmt,
         ref_foreach_entry.ref_foreach_state = state;
         ref_foreach_entry.ref_foreach_exception_target = getCurrentExceptionTarget();
         ref_foreach_entry.loc = stmt->loc;
+        ref_foreach_entry.po_statement = stmt;
         pushBlockCleanup(ref_foreach_entry);
 
         // Set up try scope for exception safety
@@ -4262,6 +4266,7 @@ bool QoreIRLowering::lowerForEachStatement(const ForEachStatement* foreach_stmt,
         record_entry.old_implicit_element = old_element;
         record_entry.var_expr = var_expr;
         record_entry.loc = stmt->loc;
+        record_entry.po_statement = stmt;
         pushBlockCleanup(record_entry);
 
         // Set up flow target: break → break_handler, continue → latch
@@ -4334,6 +4339,7 @@ bool QoreIRLowering::lowerForEachStatement(const ForEachStatement* foreach_stmt,
 
         // Latch: pop $#, read back modified var, record, increment, branch to header
         builder.setBlock(latch_block);
+        emitCodeParseOptions(stmt);
         builder.createPopImplicitElement(old_element, stmt->loc);
         QoreIRValue modified = lowerExpression(var_expr, error);
         if (!modified.isValid()) {
@@ -4361,6 +4367,7 @@ bool QoreIRLowering::lowerForEachStatement(const ForEachStatement* foreach_stmt,
 
         // Break handler: pop $#, record, scope exit, finalize with fill remaining
         builder.setBlock(break_handler_block);
+        emitCodeParseOptions(stmt);
         builder.createPopImplicitElement(old_element, stmt->loc);
         // Reading the last element can raise while the loop scope is still open, as on the latch path.
         QoreIRValue break_modified = lowerExpression(var_expr, error);
@@ -4882,6 +4889,7 @@ bool QoreIRLowering::lowerForEachStatement(const ForEachStatement* foreach_stmt,
 
     // Latch block: increment index, set it as the implicit element of the next element, branch to header
     builder.setBlock(latch_block);
+    emitCodeParseOptions(stmt);
 
     // Increment index for next iteration
     QoreIRValue one = builder.createConstInt(1, stmt->loc)->result;
@@ -5006,10 +5014,10 @@ bool QoreIRLowering::lowerOnBlockExitStatement(const OnBlockExitStatement* on_bl
             static_cast<uint16_t>(debug_nest_depth ? debug_nest_depth - 1 : 0),
             debug_catch_child_depth,
             virtual_implicit,
-            // in top-level code whose statements have different options, the handler runs with the options of
+            // in code whose statements have different options, the handler runs with the options of
             // the statement that declares it, as in the AST interpreter, also when it runs after statements with
             // other options (qore#6293)
-            top_level_code_parse_options ? stmt : nullptr
+            code_parse_options_vary ? stmt : nullptr
         });
         // the handler's own locals are released where the block that declares it releases its locals (qore#6831)
         if (!block_unwind_locs.empty()) {
@@ -5242,6 +5250,7 @@ bool QoreIRLowering::lowerContextStatement(const ContextStatement* context_stmt,
 
     // Latch: increment index, branch back to header.
     builder.setBlock(latch_block);
+    emitCodeParseOptions(stmt);
     QoreIRValue one = builder.createConstInt(1, stmt->loc)->result;
     QoreIRValue next_index = builder.createBinaryOp(QoreIROpcode::AddInt,
         index_val, one, stmt->loc)->result;
@@ -6320,30 +6329,10 @@ static bool qore_ir_block_may_return(const StatementBlock* block) {
     return false;
 }
 
-//! Returns true if two statements have the same options, other than options that only the parser reads
-/** The parse-time semantics of the statements are in their lowered code; their run-time options (the restrictions,
-    the positive options) are those that the code reads at run time (qore#6293)
-*/
-static bool qore_ir_statement_parse_options_equal(const AbstractStatement* a, const AbstractStatement* b) {
-    const QoreParseOptions mask = ~QoreParseOptions::FREE_OPTIONS;
-    return (a->pwo.parse_options & mask) == (b->pwo.parse_options & mask);
-}
-
-//! Returns true if the statements of a block do not all have the same options; see
-//! qore_ir_statement_parse_options_equal()
-static bool qore_ir_statement_parse_options_differ(const StatementBlock::statement_list_t& statements) {
-    const AbstractStatement* first = nullptr;
-    for (const AbstractStatement* stmt : statements) {
-        if (!stmt) {
-            continue;
-        }
-        if (!first) {
-            first = stmt;
-        } else if (!qore_ir_statement_parse_options_equal(first, stmt)) {
-            return true;
-        }
+void QoreIRLowering::emitCodeParseOptions(const AbstractStatement* stmt) {
+    if (code_parse_options_vary && stmt && !blockHasTerminator(builder.getBlock())) {
+        builder.createSetCodeParseOptions(stmt->pwo.parse_options, code_parse_options_function, stmt->loc);
     }
-    return false;
 }
 
 bool QoreIRLowering::lowerStatementBlock(const StatementBlock* block, std::string& error, LocalVar* debug_catch_var) {
@@ -6380,6 +6369,28 @@ bool QoreIRLowering::lowerStatementBlock(const StatementBlock* block, std::strin
     const bool root_top_level = dynamic_cast<const TopLevelStatementBlock*>(block) != nullptr;
     if (root_top_level) {
         lowering_top_level = true;
+    }
+
+    // the options that all of the code runs with: those of the body's block, or of the first statement of top-level
+    // code (TopLevelStatementBlock::toplevelCodeParseOptions()).  Top-level code compiled ahead of time starts with
+    // the options of its Program: they must be the same.  The body of a handler runs in its function
+    if (root_statement_block && !handler_body) {
+        QoreIRFunction* ir_func = builder.getFunction();
+        const AbstractStatement* ref = !root_top_level ? block
+            : block->getStatements().empty() ? nullptr : *block->getStatements().begin();
+        const QoreProgram* code_pgm = getProgram();
+        ir_func->run_parse_options_known = ref && !block->parse_options_vary
+            && (!root_top_level || (code_pgm
+                && ref->pwo.parse_options == qore_program_private::getParseOptions(*code_pgm)));
+        if (ir_func->run_parse_options_known) {
+            ir_func->run_parse_options = ref->pwo.parse_options;
+        }
+        // code whose statements have different options (files with different options parsed into one Program, or a parse
+        // directive between two statements) runs each statement with its own options, as the AST interpreter does
+        // (AbstractStatement::exec()): all option bits count, as options that only select language behavior are read at
+        // run time too, such as PO_NEGATIVE_OFFSETS by an assignment to an element of a list (qore#6293)
+        code_parse_options_vary = block->parse_options_vary;
+        code_parse_options_function = !root_top_level;
     }
 
     // Get the block's local variables for cleanup.
@@ -6630,16 +6641,6 @@ bool QoreIRLowering::lowerStatementBlock(const StatementBlock* block, std::strin
         builder.createDebugBlock(block->loc, block);
     }
 
-    // top-level code whose statements have different options (files with different options parsed into one Program,
-    // or a parse directive between its statements) runs each statement with its own options, as the AST interpreter
-    // does (AbstractStatement::exec()): the options are set at the start of the code and where they change (qore#6293)
-    const bool set_code_parse_options = root_top_level && root_statement_block
-        && qore_ir_statement_parse_options_differ(block->getStatements());
-    if (set_code_parse_options) {
-        top_level_code_parse_options = true;
-    }
-    const AbstractStatement* code_po_statement = nullptr;
-
     bool terminated = false;
     for (auto it = block->getStatements().begin(); it != block->getStatements().end(); ++it) {
         if (!*it) {
@@ -6651,11 +6652,7 @@ bool QoreIRLowering::lowerStatementBlock(const StatementBlock* block, std::strin
         // location (qore#6646)
         QoreIRStatementLocationHelper stmt_loc_helper(builder,
             qore_ir_statement_location(builder.getStatementLocation(), (*it)->loc));
-        if (set_code_parse_options && (!code_po_statement
-                || !qore_ir_statement_parse_options_equal(code_po_statement, *it))) {
-            builder.createSetCodeParseOptions((*it)->pwo.parse_options, (*it)->loc);
-            code_po_statement = *it;
-        }
+        emitCodeParseOptions(*it);
         // Bracket each statement with PushTempMark / DiscardTemps so expression
         // temps created during the statement destruct at end of statement —
         // a temporary lives until the end of the statement that created it, as
@@ -8113,6 +8110,7 @@ bool QoreIRLowering::emitBlockCleanups(size_t target_depth, std::string& error, 
                 }
                 break;
             case BlockCleanupEntry::RefForeachRecord: {
+                emitCodeParseOptions(entry.po_statement);
                 // Pop implicit element ($#) and record modified loop variable value
                 builder.createPopImplicitElement(entry.old_implicit_element, entry.loc);
                 // the element is restored: the load of the variable has the handler outside the element (qore#6643)
@@ -8125,6 +8123,8 @@ bool QoreIRLowering::emitBlockCleanups(size_t target_depth, std::string& error, 
                 break;
             }
             case BlockCleanupEntry::RefForeach: {
+                // a handler of a block in the statement can have run after the variable was recorded
+                emitCodeParseOptions(entry.po_statement);
                 // Finalize ref foreach: write back to reference (with or without fill remaining)
                 QoreIRValue fill = builder.createConstInt(
                     (flags & CF_FILL_REMAINING) ? 1 : 0, entry.loc)->result;
@@ -8425,6 +8425,8 @@ int QoreIRLowering::compileBlockHandlerIRs(const std::vector<InlineHandler>& han
         // the statements of the handler are debugged as those of the function that it belongs to
         handler_func->source_statement_block = parent_func->source_statement_block;
         handler_func->source_dpgm_addr = parent_func->source_dpgm_addr;
+        handler_func->run_parse_options = parent_func->run_parse_options;
+        handler_func->run_parse_options_known = parent_func->run_parse_options_known;
         // a handler belongs to the Program of the function it is part of (see QoreJIT::workReferencesPgm())
         handler_func->pgm = parent_func->pgm;
         handler_func->pgm_id = parent_func->pgm_id;
@@ -8472,10 +8474,10 @@ int QoreIRLowering::compileBlockHandlerIRs(const std::vector<InlineHandler>& han
         handler_lowering.self_local = self_local;
         // the handlers nested in the handler run with the options of the statements that declare them, as the
         // handler does (qore#6293)
-        handler_lowering.top_level_code_parse_options = top_level_code_parse_options;
+        handler_lowering.code_parse_options_vary = code_parse_options_vary;
+        handler_lowering.code_parse_options_function = code_parse_options_function;
         if (handler.code_po_statement) {
-            handler_builder.createSetCodeParseOptions(handler.code_po_statement->pwo.parse_options,
-                handler.code_po_statement->loc);
+            handler_lowering.emitCodeParseOptions(handler.code_po_statement);
         }
         // the handlers nested in the handler share the functions compiled for the function
         handler_lowering.handler_ir_cache = handler_ir_cache;
@@ -8594,6 +8596,8 @@ int QoreIRLowering::compileAllHandlerIRs(std::string& error) {
         // the statements of the handler are debugged as those of the function that it belongs to
         handler_func->source_statement_block = parent_func->source_statement_block;
         handler_func->source_dpgm_addr = parent_func->source_dpgm_addr;
+        handler_func->run_parse_options = parent_func->run_parse_options;
+        handler_func->run_parse_options_known = parent_func->run_parse_options_known;
         // a handler belongs to the Program of the function it is part of (see QoreJIT::workReferencesPgm())
         handler_func->pgm = parent_func->pgm;
         handler_func->pgm_id = parent_func->pgm_id;
@@ -8652,10 +8656,10 @@ int QoreIRLowering::compileAllHandlerIRs(std::string& error) {
         handler_lowering.self_local = self_local;
         // the handlers nested in the handler run with the options of the statements that declare them, as the
         // handler does (qore#6293)
-        handler_lowering.top_level_code_parse_options = top_level_code_parse_options;
+        handler_lowering.code_parse_options_vary = code_parse_options_vary;
+        handler_lowering.code_parse_options_function = code_parse_options_function;
         if (handler.code_po_statement) {
-            handler_builder.createSetCodeParseOptions(handler.code_po_statement->pwo.parse_options,
-                handler.code_po_statement->loc);
+            handler_lowering.emitCodeParseOptions(handler.code_po_statement);
         }
 
         // Lower the handler body into the handler IR function.  Any failure
@@ -9156,8 +9160,7 @@ bool QoreIRLowering::lowerHandlerAtExit(const InlineHandler& handler, size_t kee
         }
         // the handler runs with the options of the statement that declares it (qore#6293)
         if (handler.code_po_statement) {
-            builder.createSetCodeParseOptions(handler.code_po_statement->pwo.parse_options,
-                handler.code_po_statement->loc);
+            emitCodeParseOptions(handler.code_po_statement);
         }
         inline_handler_block = handler.code;
         // its locals are released where the handler's are when it runs as a function of its own (qore#6831); the
@@ -9172,8 +9175,7 @@ bool QoreIRLowering::lowerHandlerAtExit(const InlineHandler& handler, size_t kee
     } else {
         // the handler runs with the options of the statement that declares it (qore#6293)
         if (handler.code_po_statement) {
-            builder.createSetCodeParseOptions(handler.code_po_statement->pwo.parse_options,
-                handler.code_po_statement->loc);
+            emitCodeParseOptions(handler.code_po_statement);
         }
         inline_handler_block = handler.code;
         // its locals are released where the handler's are when it runs as a function of its own (qore#6831); the
@@ -32665,6 +32667,7 @@ bool QoreIRLowering::lowerForeachLazyPipelineFused(const ForEachStatement* forea
     // placeholder latch block; the latch is emitted after them
     builder.getFunction()->moveBlockToEnd(latch_block);
     builder.setBlock(latch_block);
+    emitCodeParseOptions(foreach_stmt);
     QoreIRValue next_foreach_index = builder.createBinaryOp(QoreIROpcode::AddInt, state.foreach_index, one,
         loc)->result;
     // the index of the next element (see the save before the loop)
