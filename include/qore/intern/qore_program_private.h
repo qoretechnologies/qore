@@ -1085,6 +1085,21 @@ public:
     typedef std::set<const QoreProgramLocation*, ltpgm> loc_set_t;
     loc_set_t loc_set;
 
+    //! the most entries that str_set and loc_set each keep after an expression has been parsed (qore#10015)
+    /** Expressions with a label of their own each time would let the sets grow without end otherwise, beside the
+        strings and locations themselves; see limitExpressionIndex()
+    */
+    static constexpr size_t MaxExpressionIndexEntries = 8192;
+
+    //! Empties str_set and loc_set if either is larger than an expression may leave it (qore#10015)
+    /** Called when the parse of an expression has ended, and not while it runs, so that an expression finds its own
+        strings and locations however many there are.  Both sets are emptied, as by a commit of code: later expressions
+        store what they use once more and share it from then on.  A set that kept its oldest entries instead would find
+        nothing for any new label once it is full.  The strings and locations themselves stay, as expressions refer to
+        them.
+    */
+    DLLLOCAL void limitExpressionIndex() noexcept;
+
     // strings and locations that code deserialized from AOT data interns, also while the Program is parsed: they are
     // referred to by code that is not part of a parse and are never rolled back, only deleted with the Program
     // (issue #6354); rt_str_vec/rt_str_set are protected by runtime_metadata_lock, with the stripe lock
@@ -6749,6 +6764,14 @@ public:
         private:
             qore_program_private& pp;
         } epoh(*this);
+
+        // also if the expression is refused or a C++ exception ends the parse
+        struct ExpressionIndexLimitHelper {
+            qore_program_private& pp;
+            ~ExpressionIndexLimitHelper() {
+                pp.limitExpressionIndex();
+            }
+        } eilh{*this};
 
         std::string exp_code("return (");
         exp_code.append(code);

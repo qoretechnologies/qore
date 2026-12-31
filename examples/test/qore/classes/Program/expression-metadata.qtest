@@ -37,6 +37,11 @@ public class ExpressionMetadataTest inherits QUnit::Test {
         addTestCase("same source and label", \sameTest());
         addTestCase("different sources with one label", \differentTest());
         addTestCase("a label of its own", \ownLabelTest());
+        addTestCase("the limit of the index: up to it", \belowLimitTest());
+        addTestCase("the limit of the index: above it", \aboveLimitTest());
+        addTestCase("the limit of the index: one label in steady use", \steadyTest());
+        addTestCase("the limit of the index: one large expression", \largeExpressionTest());
+        addTestCase("the limit of the index: refused expressions", \refusedLimitTest());
         addTestCase("refused expressions", \refusedTest());
         addTestCase("code committed between expressions", \commitTest());
         addTestCase("code rolled back between expressions", \rollbackTest());
@@ -121,6 +126,157 @@ public class ExpressionMetadataTest inherits QUnit::Test {
             ExpressionMetadataTest::evalNew(p, "1 + 2", label);
         }
         assertEq(m2, ExpressionMetadataTest::getData(p));
+    }
+
+    private static hash<auto> getIndex(Program p) {
+        # debug-builtin-guard: the callers skip without library debugging
+        return call_function("dbg_program_metadata_index", p);
+    }
+
+    #! makes expressions with labels of their own while the index has room for \c room more locations; returns their number
+    private static int fillIndex(Program p, string prefix, int room) {
+        int n = 0;
+        while (True) {
+            hash<auto> h = ExpressionMetadataTest::getIndex(p);
+            if (h.locations + room > h.max) {
+                return n;
+            }
+            ExpressionMetadataTest::evalNew(p, "1 + 2", sprintf("%s-%d", prefix, n++));
+        }
+    }
+
+    #! expressions share their data while the index is not larger than its limit
+    belowLimitTest() {
+        skipWithoutDebug();
+        Program p = ExpressionMetadataTest::makeProgram();
+        ExpressionMetadataTest::evalNew(p, "1 + 2", "expr");
+        hash<auto> i0 = ExpressionMetadataTest::getIndex(p);
+        ExpressionMetadataTest::evalNew(p, "1 + 2", "expr-a");
+        # the locations that a label of its own adds
+        int each = ExpressionMetadataTest::getIndex(p).locations - i0.locations;
+        assertGt(0, each);
+
+        assertGt(100, ExpressionMetadataTest::fillIndex(p, "own", each));
+        # as full as it can be with these expressions, and nothing was taken out
+        hash<auto> h = ExpressionMetadataTest::getIndex(p);
+        assertGt(h.max - each, h.locations);
+        assertLe(h.max, h.locations);
+        hash<auto> m = ExpressionMetadataTest::getData(p);
+        foreach string label in ("expr", "expr-a", "own-0", "own-99") {
+            ExpressionMetadataTest::evalNew(p, "1 + 2", label);
+        }
+        assertEq(m, ExpressionMetadataTest::getData(p), "all are found");
+        assertEq(h, ExpressionMetadataTest::getIndex(p));
+    }
+
+    #! the index is emptied when an expression leaves it above its limit, and the sharing starts anew
+    aboveLimitTest() {
+        skipWithoutDebug();
+        Program p = ExpressionMetadataTest::makeProgram(PO_ALLOW_REPARSE);
+        Expression old(p, "1 +\n1 / (g() - 2)", "old");
+        hash<auto> i0 = ExpressionMetadataTest::getIndex(p);
+        ExpressionMetadataTest::evalNew(p, "1 + 2", "expr");
+        int each = ExpressionMetadataTest::getIndex(p).locations - i0.locations;
+
+        # two rounds: the limit holds each time
+        for (int round = 0; round < 2; ++round) {
+            string prefix = "round-" + round;
+            assertGt(100, ExpressionMetadataTest::fillIndex(p, prefix, each));
+            hash<auto> m = ExpressionMetadataTest::getData(p);
+            # the first one that does not fit
+            ExpressionMetadataTest::evalNew(p, "1 + 2", prefix);
+            hash<auto> h = ExpressionMetadataTest::getIndex(p);
+            assertEq(0, h.strings, "no string is left");
+            assertEq(0, h.locations, "no location is left");
+            hash<auto> m1 = ExpressionMetadataTest::getData(p);
+            assertEq(m.strings + 1, m1.strings, "the strings stay in the Program");
+            assertEq(m.locations + each, m1.locations, "the locations stay in the Program");
+
+            # a label used before is stored once more, and shared again from then on
+            ExpressionMetadataTest::evalNew(p, "1 + 2", "expr");
+            hash<auto> m2 = ExpressionMetadataTest::getData(p);
+            assertEq(m1.strings + 1, m2.strings);
+            assertEq(m1.locations + each, m2.locations);
+            for (int n = 0; n < 5; ++n) {
+                ExpressionMetadataTest::evalNew(p, "1 + 2", "expr");
+            }
+            assertEq(m2, ExpressionMetadataTest::getData(p), "the label is shared again");
+            # an expression made before has its label and line
+            assertLocation("old", 2, \old.eval());
+        }
+        # code can be parsed as before
+        p.parsePending("int sub h() { return 3; }", "code");
+        p.parseCommit();
+        assertEq(6, ExpressionMetadataTest::evalNew(p, "h() * 2", "expr"));
+    }
+
+    #! a label in steady use beside many others is stored once more for each time that the index is emptied
+    steadyTest() {
+        skipWithoutDebug();
+        Program p = ExpressionMetadataTest::makeProgram();
+        hash<auto> i0 = ExpressionMetadataTest::getIndex(p);
+        ExpressionMetadataTest::evalNew(p, "1 + 2", "steady");
+        int each = ExpressionMetadataTest::getIndex(p).locations - i0.locations;
+        hash<auto> m0 = ExpressionMetadataTest::getData(p);
+        int others = 0;
+        int emptied = 0;
+        # an index that is never emptied must not keep the loop, and its memory, going
+        int most = i0.max * 3;
+        while (emptied < 2 && others < most) {
+            ExpressionMetadataTest::evalNew(p, "1 + 2", sprintf("other-%d", others++));
+            if (!ExpressionMetadataTest::getIndex(p).locations) {
+                ++emptied;
+            }
+            ExpressionMetadataTest::evalNew(p, "1 + 2", "steady");
+        }
+        assertEq(2, emptied, "the index is emptied at its limit");
+        assertGt(100, others);
+        hash<auto> m1 = ExpressionMetadataTest::getData(p);
+        assertEq(m0.strings + others + emptied, m1.strings);
+        assertEq(m0.locations + (others + emptied) * each, m1.locations);
+    }
+
+    #! one expression that needs more than the limit shares its own data while it is parsed, and is right
+    largeExpressionTest() {
+        skipWithoutDebug();
+        Program p = ExpressionMetadataTest::makeProgram();
+        ExpressionMetadataTest::evalNew(p, "g()", "expr");
+        hash<auto> h = ExpressionMetadataTest::getIndex(p);
+        assertGt(0, h.locations);
+        # each element is on a line of its own, so it has a location of its own
+        int size = h.max + 10;
+        string source = "(" + strmul("g(),\n", size) + "1)";
+        hash<auto> m0 = ExpressionMetadataTest::getData(p);
+        list<auto> l = ExpressionMetadataTest::evalNew(p, source, "expr");
+        assertEq(size + 1, l.size());
+        assertEq(2, l[size - 1]);
+        assertEq(1, l[size]);
+        hash<auto> m1 = ExpressionMetadataTest::getData(p);
+        assertEq(m0.strings, m1.strings, "the label is the one in the index");
+        assertGt(m0.locations + h.max, m1.locations);
+        h = ExpressionMetadataTest::getIndex(p);
+        assertEq(0, h.strings);
+        assertEq(0, h.locations);
+        # the same again: it adds the same number, so it found its own locations while it was parsed
+        ExpressionMetadataTest::evalNew(p, source, "expr");
+        hash<auto> m2 = ExpressionMetadataTest::getData(p);
+        assertEq(m1.strings + 1, m2.strings);
+        assertGe(m1.locations - m0.locations, m2.locations - m1.locations);
+        assertLe(m1.locations - m0.locations + 20, m2.locations - m1.locations);
+    }
+
+    #! refused expressions count as well
+    refusedLimitTest() {
+        skipWithoutDebug();
+        Program p = ExpressionMetadataTest::makeProgram();
+        hash<auto> h = ExpressionMetadataTest::getIndex(p);
+        int size = h.max + 10;
+        string source = "(" + strmul("g(),\n", size) + "no_such_function())";
+        assertThrows("PARSE-EXCEPTION", sub () { Expression e(p, source, "expr"); });
+        h = ExpressionMetadataTest::getIndex(p);
+        assertEq(0, h.strings);
+        assertEq(0, h.locations);
+        assertEq(4, ExpressionMetadataTest::evalNew(p, "g() * 2", "expr"));
     }
 
     #! a refused expression that is tried again adds nothing, and the expressions after it are right

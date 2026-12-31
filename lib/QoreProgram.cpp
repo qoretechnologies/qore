@@ -2312,6 +2312,15 @@ const QoreProgramLocation* qore_program_private_base::getLocationIntern(const Qo
     return *i;
 }
 
+void qore_program_private_base::limitExpressionIndex() noexcept {
+    std::lock_guard<std::recursive_mutex> lock(runtime_metadata_lock);
+    std::lock_guard<std::mutex> rl(threadContainerLock());
+    if (str_set.size() > MaxExpressionIndexEntries || loc_set.size() > MaxExpressionIndexEntries) {
+        str_set.clear();
+        loc_set.clear();
+    }
+}
+
 const QoreProgramLocation* qore_program_private_base::getLocation(int sline, int eline) {
     return getLocationIntern(QoreProgramLocation(sline, eline));
 }
@@ -4909,7 +4918,8 @@ int qore_program_private::internParseCommit(bool standard_parse) {
         // str_set and loc_set are kept: they find the strings and locations that the Program holds, so that the next
         // expression uses those that are there already and does not add its own for the same label and positions
         // (qore#10015).  What they refer to is deleted only by a rollback of code and with the Program, and both clear
-        // them first; the next commit of code clears them as well
+        // them first; the next commit of code clears them as well, and so does the end of an expression that leaves
+        // them too large (see limitExpressionIndex())
         rc = 0;
     }
 
