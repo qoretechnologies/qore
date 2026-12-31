@@ -63,6 +63,10 @@
 #       two listeners is deleted: "tls": the request stops listener B, one of whose requests waits for the stop of the
 #       TLS listener; "quic": the request stops the TLS listener; "quic-reserved": the same when stopListenerIDNoWait()
 #       has reserved the stop of the QUIC listener before
+#   stops-worker.q pair-circle <tls-first|quic-first|quic-deleted>
+#       an HTTP/3 request stops the TLS listener while a request of the TLS listener stops its QUIC listener, in the
+#       given order: both calls return, and both listeners are stopped; "quic-deleted": as "tls-first", and the QUIC
+#       listener is deleted before the second call
 #   stops-worker.q release
 #       the last reference to the server is released while stopListenerIDNoWait() stops a TCP listener that has a QUIC
 #       listener
@@ -359,6 +363,9 @@ class StopsWorker {
                 break;
             case "pair":
                 pairTest(ARGV[1]);
+                break;
+            case "pair-circle":
+                pairCircleTest(ARGV[1]);
                 break;
             case "deleted-pair":
                 deletedPairTest(ARGV[1]);
@@ -1210,6 +1217,77 @@ class StopsWorker {
         printf("listeners: %d\n", server.getListeners().size());
         client.waitForZero(HangGuard);
         remove ql.before_stop;
+    }
+
+    private pairCircleTest(string order) {
+        list<CallHandler> h = map new CallHandler(), xrange(2);
+        HeldServer server(<HttpServerOptionInfo>{"drain_timeout": 100ms});
+        hash<auto> tls = server.listen(True, True);
+        int quic = (select (map $1.toInt(), keys server.getListeners()), $1 > tls.id)[0];
+        # the default handler is read when a request starts: each request has its own
+        server.setDefaultHandler("call", h[0]);
+        list<Counter> clients = (startRequest(h[0], "h3", tls.port, True),);
+        server.setDefaultHandler("call", h[1]);
+        clients += startRequest(h[1], "h1", tls.port, True);
+        printf("protocols: %s %s\n", h[0].http_version, h[1].http_version);
+        h[0].call = sub () { server.stopListenerID(tls.id); };
+        h[1].call = sub () { server.stopListenerID(quic); };
+
+        # the second request makes its call when the stop that the first one made has begun
+        int first = order == "quic-first" ? 1 : 0;
+        int first_id = first ? quic : tls.id;
+        Counter begun(1);
+        # the stop of the deleted listener is held until the second request waits for it: the listener is unknown later
+        bool hold = False;
+        Counter waits(1);
+        call_static_method("HttpServer::HttpServer", "dbgSetListenerStopWaitHook", bool sub (HttpServer s, int lid) {
+            if (hold && lid == quic) {
+                waits.dec();
+            }
+            return False;
+        });
+        on_exit call_static_method("HttpServer::HttpServer", "dbgSetListenerStopWaitHook");
+        call_static_method("HttpServer::HttpListener", "dbgSetStoppingHook", sub (HttpListener x) {
+            if (x.getID() == first_id) {
+                begun.dec();
+                if (hold) {
+                    waits.waitForZero(HangGuard);
+                }
+            }
+        });
+        on_exit call_static_method("HttpServer::HttpListener", "dbgSetStoppingHook");
+        h[first].go.dec();
+        if (begun.waitForZero(HangGuard)) {
+            throw "TEST-ERROR", "the first stop did not begin";
+        }
+        Counter deleted();
+        if (order == "quic-deleted") {
+            HttpListener l = server.held{quic};
+            server.clearHeld();
+            first_id = quic;
+            hold = True;
+            begun.inc();
+            deleted.inc();
+            background sub () {
+                on_exit deleted.dec();
+                delete l;
+            }();
+            if (begun.waitForZero(HangGuard)) {
+                throw "TEST-ERROR", "the stop of the deleted listener did not begin";
+            }
+        }
+        h[1 - first].go.dec();
+        report("HTTP/3 request", h[0].results);
+        report("HTTP/1.1 request", h[1].results);
+        if (deleted.waitForZero(HangGuard)) {
+            throw "TEST-ERROR", "the listener is not deleted";
+        }
+        if (hold && waits.getCount()) {
+            throw "TEST-ERROR", "the second request did not wait for the stop of the deleted listener";
+        }
+        map $1.waitForZero(HangGuard), clients;
+        printf("listeners: %d\n", server.getListeners().size());
+        server.stop();
     }
 
     private deletedPairTest(string deleted) {

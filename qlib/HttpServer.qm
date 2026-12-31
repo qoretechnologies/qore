@@ -4279,7 +4279,14 @@ server.setCompressionLevels({"br": 4, "zstd": 3});
                         makeStopReservationUnlocked(qid);
                         quic_stop_owners{qid} = lid;
                     }
-                    quic_l.setStopReservation(stop_reserved{qid});
+                    try {
+                        quic_l.setStopReservation(stop_reserved{qid});
+                    } catch (hash<ExceptionInfo> ex) {
+                        # the QUIC listener was deleted in another thread while its stop is in progress, which ends the
+                        # reservation; the stop of this listener goes on
+                        logErrorIntern("could not give listener %s the reservation of its stop: %s: %s", qid,
+                            get_ex_pos(ex), log_get_masked_exception_summary(ex));
+                    }
                 }
                 # clients are no longer told to use the QUIC listener of this listener
                 remove quic_port_map{lid};
@@ -5976,7 +5983,10 @@ server.setCompressionLevels({"br": 4, "zstd": 3});
                 throw "HTTP-SERVER-ERROR", "cannot stop last listener";
             }
         }
-        l.setStopReservation(makeStopReservationUnlocked(id));
+        Counter reservation = makeStopReservationUnlocked(id);
+        # as in reserveHandlerlessStopUnlocked()
+        on_error endListenerStopReservation(id, reservation);
+        l.setStopReservation(reservation);
         return l;
     }
 
@@ -6216,8 +6226,26 @@ server.setCompressionLevels({"br": 4, "zstd": 3});
             return;
         }
         Counter reservation = makeStopReservationUnlocked(id);
+        # the listener can be deleted in another thread: no reservation remains without a stop
+        on_error endListenerStopReservation(id, reservation);
         l.setStopReservation(reservation);
         return reservation;
+    }
+
+    #! As reserveHandlerlessStopUnlocked(), for the QUIC listener of a listener whose stop can be reserved already
+    /** No exception is raised, also not for an interruption, which is honored later: the reservation of the TLS
+        listener would remain without a stop
+
+        @param l set to @ref nothing if the listener was deleted in another thread while its stop is in progress
+    */
+    private:internal *Counter reserveHandlerlessQuicStopUnlocked(softint id, reference<*HttpListener> l) {
+        try {
+            return reserveHandlerlessStopUnlocked(id, l);
+        } catch (hash<ExceptionInfo> ex) {
+            if (!Priv::is_interrupt_exception(ex)) {
+                l = NOTHING;
+            }
+        }
     }
 
     #! Stops a listener if it has no handler left (see removeHandlerFromListenerID()); lm must not be held
@@ -6327,7 +6355,8 @@ server.setCompressionLevels({"br": 4, "zstd": 3});
             return True;
         }
         # a request of a QUIC listener is one of its TCP listener as well, whose stop can wait for it:
-        # isRequestOfListener() does not tell so if one of the two listeners was deleted
+        # isRequestOfListener() does not tell so if one of the two listeners was deleted; read without lm, which the
+        # stop of the server can hold
         foreach string lid in (keys quic_listener_map) {
             *int qid = quic_listener_map{lid};
             if (exists qid && inlist(string(qid), own) && !inlist(lid, own)) {
@@ -6364,7 +6393,10 @@ server.setCompressionLevels({"br": 4, "zstd": 3});
     #! @cond nodoc
     #! Records that a request stops the given listener in its own thread; only called from the listeners
     /** Such a stop cannot return before it has ended: if it would wait without end (see beginListenerStopWait()), the
-        stops of listeners no longer wait for the request, as if the request stopped its own listener
+        stops of listeners no longer wait for the request, as if the request stopped its own listener.  The same for a
+        request of the QUIC listener that stops the TLS listener: the stop of the QUIC listener, which another call can
+        run or which can start at any time, would wait for the request, and this stop waits for the requests of the TLS
+        listener, which can wait for that one
 
         @return a call that ends the record, if there is one
     */
@@ -6374,7 +6406,9 @@ server.setCompressionLevels({"br": 4, "zstd": 3});
         }
         string id = own_listener_ids{get_object_unique_hash(l)};
         *list<string> waiting;
-        if (!beginListenerStopWait(id, \waiting)) {
+        # a request of the listener itself: its stop waits for it no more, or ends its dispatch itself
+        *code<bool(bool)> check = request_releases{id};
+        if (!beginListenerStopWait(id, \waiting) || (!waiting && check && !check(False))) {
             releaseRequestForListenerStops();
         }
         if (!waiting) {
@@ -6787,7 +6821,7 @@ server.setCompressionLevels({"br": 4, "zstd": 3});
             # the stop of a listener left without handlers is reserved, as for stopListenerID()
             reserved = reserveHandlerlessStopUnlocked(id, l);
             if (quic_l) {
-                quic_reserved = reserveHandlerlessStopUnlocked(quic_lid, quic_l);
+                quic_reserved = reserveHandlerlessQuicStopUnlocked(quic_lid, \quic_l);
             }
         }
 
@@ -6838,7 +6872,7 @@ server.setCompressionLevels({"br": 4, "zstd": 3});
             # the stop of a listener left without handlers is reserved, as for stopListenerID()
             reserved = reserveHandlerlessStopUnlocked(id, l);
             if (quic_l) {
-                quic_reserved = reserveHandlerlessStopUnlocked(quic_lid, quic_l);
+                quic_reserved = reserveHandlerlessQuicStopUnlocked(quic_lid, \quic_l);
             }
         }
 
@@ -15423,8 +15457,18 @@ public class HttpListener inherits Qore::Socket, HttpServer::HttpListenerInterfa
         *HttpListener partner = drain_partner;
         # a request that the server's handler code runs
         *Priv::RequestHelper r = Priv::current_request;
-        if (r && (r.isRequestOf(cThreads) || (partner && r.isRequestOf(partner.cThreads)))) {
-            return True;
+        if (r) {
+            if (r.isRequestOf(cThreads)) {
+                return True;
+            }
+            try {
+                if (partner && r.isRequestOf(partner.cThreads)) {
+                    return True;
+                }
+            } catch (hash<ExceptionInfo> ex) {
+                # the QUIC listener was deleted in another thread.  Any exception is taken here, also an interruption,
+                # which is honored later: it would leave the reservation of a stop that the caller made without the stop
+            }
         }
         # a request that the async I/O controller runs: also an inline request or the preparation of a request (on a
         # callback dispatcher worker), and the code that runs when a handler has returned

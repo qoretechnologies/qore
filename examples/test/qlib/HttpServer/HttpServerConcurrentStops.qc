@@ -130,6 +130,13 @@ class HttpServerConcurrentStopsBase inherits QUnit::Test {
             addPartCase(3, "jit: " + label, \pairTest(), ("jit", stop));
             addPartCase(4, "tiered: " + label, \pairTest(), ("tiered", stop));
         }
+        foreach string order in (("tls-first", "quic-first", "quic-deleted")) {
+            string label = "requests of a TLS listener and of its QUIC listener stop each other's listener: " + order;
+            addPartCase(1, "ast: " + label, \pairCircleTest(), ("ast", order));
+            addPartCase(2, "ir: " + label, \pairCircleTest(), ("ir", order));
+            addPartCase(3, "jit: " + label, \pairCircleTest(), ("jit", order));
+            addPartCase(4, "tiered: " + label, \pairCircleTest(), ("tiered", order));
+        }
         foreach string deleted in (("tls", "quic", "quic-reserved")) {
             string label = "an HTTP/3 request stops a listener when one of its TLS/QUIC pair was deleted: " + deleted;
             addPartCase(1, "ast: " + label, \deletedPairTest(), ("ast", deleted));
@@ -283,6 +290,14 @@ class HttpServerConcurrentStopsBase inherits QUnit::Test {
         }
         check(runWorker(mode, "pair", stop), sprintf("protocol: h1\nQUIC listener: %s\nrequest: returned\n"
             "stop: returned\nlisteners: 1\n", stop == "own" ? "stopped" : "not stopped"));
+    }
+
+    private pairCircleTest(string mode, string order) {
+        if (!Option::HAVE_LIBRARY_DEBUGGING) {
+            testSkip("needs a debug build of the library to see that a stop has begun");
+        }
+        check(runWorker(mode, "pair-circle", order), "protocols: h3 h1\nHTTP/3 request: returned\n"
+            "HTTP/1.1 request: returned\nlisteners: 0\n");
     }
 
     private deletedPairTest(string mode, string deleted) {
