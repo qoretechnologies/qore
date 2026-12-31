@@ -61,6 +61,7 @@ public class Main inherits QUnit::Test {
         addTestCase("PUT tests", \methodPutTest());
         addTestCase("neg tests", \negTest());
         addTestCase("header option values", \headerOptionTest());
+        addTestCase("options without headers", \noHeadersTest());
         addTestCase("connection tests", \connectionTest());
         addTestCase("OAuth2 feature tests", \oauth2FeatureTest());
 
@@ -128,8 +129,11 @@ public class Main inherits QUnit::Test {
             "client_secret": "secret",
             "headers": {"X-Count": 1},
         }).headers);
-        # no header is made without an API key
-        assertNothing(Sap4HanaRestClientBase::getOptions({
+    }
+
+    noHeadersTest() {
+        # without an API key and without headers of the caller, the headers are empty
+        assertEq({}, Sap4HanaRestClientBase::getOptions({
             "client_id": "id",
             "client_secret": "secret",
         }).headers);
