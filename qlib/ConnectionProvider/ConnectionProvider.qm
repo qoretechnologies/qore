@@ -1664,7 +1664,7 @@ public string sub get_connection_url(string str) {
 #! returns an AbstractConnection object if the identifier is known to a registered connection provider
 /** @par Example:
     @code{.py}
-string connstr = get_connection(str);
+AbstractConnection conn = get_connection("my-connection");
     @endcode
 
     @param conn the connection identifier

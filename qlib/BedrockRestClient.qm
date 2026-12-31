@@ -136,6 +136,7 @@ module BedrockRestClient {
     @par Example
 
     @code{.py}
+%requires QoreLlmTypes
 %requires BedrockRestClient
 
 BedrockLlmProvider p(<LlmBackendConfig>{
