@@ -471,12 +471,15 @@ public:
         @param streaming if true, the request body will be sent in streaming mode
         @param whole_response if true, the response to a request with \a streaming set is returned whole, as that of
         a request without it, and not delivered in parts as it arrives (qore#9779)
+        @param http_progress the record of the data of the request, if any; the stream has it before any of its data
+        can be sent
         @return stream ID on success, -1 on error
     */
     DLLLOCAL int32_t submitRequest(const char* method, const char* path,
         const strcase_str_map_t& headers,
         const void* body, size_t body_len, ExceptionSink* xsink,
-        bool streaming = false, bool whole_response = false);
+        bool streaming = false, bool whole_response = false,
+        std::shared_ptr<HttpClientProgress> http_progress = nullptr);
 
     //! Submit a request with support for duplicate header names (client-side)
     /** Uses a vector of pairs to allow multiple entries with the same header name,
@@ -490,12 +493,15 @@ public:
         @param streaming If true, keep the stream open for subsequent sendStreamData() calls
         @param whole_response if true, the response to a request with \a streaming set is returned whole, as that of
         a request without it, and not delivered in parts as it arrives (qore#9779)
+        @param http_progress the record of the data of the request, if any; the stream has it before any of its data
+        can be sent
         @return stream ID on success, -1 on error
     */
     DLLLOCAL int32_t submitRequest(const char* method, const char* path,
         const std::vector<std::pair<std::string, std::string>>& headers,
         const void* body, size_t body_len, ExceptionSink* xsink,
-        bool streaming = false, bool whole_response = false);
+        bool streaming = false, bool whole_response = false,
+        std::shared_ptr<HttpClientProgress> http_progress = nullptr);
 
     //! Submit a response (server-side)
     /** @param stream_id Stream ID for the response
@@ -1230,9 +1236,6 @@ public:
     */
     DLLLOCAL void setStreamStreaming(int32_t stream_id);
 
-    //! Sets the record of the data of a client's request, if its stream is still open
-    DLLLOCAL void setStreamHttpProgress(int32_t stream_id, std::shared_ptr<HttpClientProgress> progress);
-
     //! Atomically finds a CONNECT stream whose headers are ready and not yet dispatched, copies it, and marks it
     //! dispatched
     /** As takeHeadersReadyStreamCopy(), but only for a CONNECT stream (an RFC 8441 tunnel of a client): another
@@ -1648,7 +1651,8 @@ private:
     template<typename HeaderRange>
     DLLLOCAL int32_t submitRequestImpl(const char* method, const char* path,
         const HeaderRange& headers, const void* body, size_t body_len,
-        ExceptionSink* xsink, bool streaming, bool whole_response);
+        ExceptionSink* xsink, bool streaming, bool whole_response,
+        std::shared_ptr<HttpClientProgress> http_progress);
     //! Answers a request with a fast route of the socket, if one qualifies (see design/http-server-fast-routes.md)
     /** Called from onFrameRecvCallback() for a server session when the HEADERS frame of a request without a body has
         been received, on the thread that is reading the connection, with the session lock held.  Nothing here runs

@@ -235,12 +235,13 @@ public:
     /** The caller must wake the owning poll operation after registering the
         stream action that will receive the response.
 
-        See Http2Session::submitRequest() for \a streaming and \a whole_response.
+        See Http2Session::submitRequest() for \a streaming, \a whole_response and \a http_progress.
 
         @since %Qore 3.0
     */
     DLLLOCAL int32_t submitHttp2RequestNoWake(const QoreHashNode* headers, const void* body,
-        size_t body_len, ExceptionSink* xsink, bool streaming, bool whole_response);
+        size_t body_len, ExceptionSink* xsink, bool streaming, bool whole_response,
+        std::shared_ptr<HttpClientProgress> http_progress);
 
     //! Mark an HTTP/2 stream for incremental response body delivery
     /** Internal direct variant for callers that already serialized request submission on the
@@ -248,9 +249,6 @@ public:
         so it is safe to call from any thread.
     */
     DLLLOCAL void setHttp2StreamStreamingDirect(int32_t stream_id);
-
-    //! Sets the record of the data of an HTTP/2 client request; can be called from any thread
-    DLLLOCAL void setHttp2StreamHttpProgress(int32_t stream_id, std::shared_ptr<HttpClientProgress> progress);
 
     //! Records the response headers of the HTTP/2 client session for event reporting
     /** @see Http2Session::setRecordResponseHeaderEvents()

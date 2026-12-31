@@ -773,22 +773,25 @@ static void buildRegularHeaders(std::vector<nghttp2_nv>& nva,
 int32_t Http2Session::submitRequest(const char* method, const char* path,
         const strcase_str_map_t& headers,
         const void* body, size_t body_len, ExceptionSink* xsink,
-        bool streaming, bool whole_response) {
-    return submitRequestImpl(method, path, headers, body, body_len, xsink, streaming, whole_response);
+        bool streaming, bool whole_response, std::shared_ptr<HttpClientProgress> http_progress) {
+    return submitRequestImpl(method, path, headers, body, body_len, xsink, streaming, whole_response,
+        std::move(http_progress));
 }
 
 int32_t Http2Session::submitRequest(const char* method, const char* path,
         const std::vector<std::pair<std::string, std::string>>& headers,
         const void* body, size_t body_len, ExceptionSink* xsink,
-        bool streaming, bool whole_response) {
-    return submitRequestImpl(method, path, headers, body, body_len, xsink, streaming, whole_response);
+        bool streaming, bool whole_response, std::shared_ptr<HttpClientProgress> http_progress) {
+    return submitRequestImpl(method, path, headers, body, body_len, xsink, streaming, whole_response,
+        std::move(http_progress));
 }
 
 template<typename HeaderRange>
 int32_t Http2Session::submitRequestImpl(const char* method, const char* path,
         const HeaderRange& headers,
         const void* body, size_t body_len, ExceptionSink* xsink,
-        bool streaming, bool whole_response) {
+        bool streaming, bool whole_response,
+        std::shared_ptr<HttpClientProgress> http_progress) {
     // Build headers outside the lock - no session state access needed here
     // a CR or LF in a field would end it and start another one where an intermediary writes the message to HTTP/1.1
     if (q_check_http_fields(headers, true, xsink)) {
@@ -976,6 +979,9 @@ int32_t Http2Session::submitRequestImpl(const char* method, const char* path,
         if (!protocol.empty()) {
             stream->connect_protocol = protocol;
         }
+        // set with the lock of the submission: any later call can serialize the frames of the stream, also one that
+        // sends data of another stream
+        stream->http_progress = std::move(http_progress);
     }
     if (is_extended_connect && stream) {
         stream->stream_type = Http2StreamType::WebSocket;
@@ -3276,14 +3282,6 @@ void Http2Session::setStreamStreaming(int32_t stream_id) {
     auto it = streams.find(stream_id);
     if (it != streams.end()) {
         it->second->streaming = true;
-    }
-}
-
-void Http2Session::setStreamHttpProgress(int32_t stream_id, std::shared_ptr<HttpClientProgress> progress) {
-    std::lock_guard<std::recursive_mutex> lg(m);
-    auto it = streams.find(stream_id);
-    if (it != streams.end()) {
-        it->second->http_progress = std::move(progress);
     }
 }
 
