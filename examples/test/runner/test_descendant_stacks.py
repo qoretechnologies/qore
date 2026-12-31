@@ -175,7 +175,10 @@ def stack_runner(tree, latches, **variables):
         for path in latches:
             writers.callback(os.close, os.open(path, os.O_RDWR))
         # A descendant can outlive the runner and keep an output pipe open. Wait on the runner itself.
-        with (tree.root / "runner-output").open("w+") as output:
+        # The runner's stdout and stderr tee processes share this file. On Linux, two splice()
+        # calls can start at the same offset, so "Aborted" can overwrite the watchdog's line.
+        # With O_APPEND, uutils tee falls back to write(), which appends each chunk atomically.
+        with (tree.root / "runner-output").open("a+") as output:
             with start_in_session(["sh", str(RUN_TESTS)], cwd=tree.root, env=tree.env(**variables),
                                   stdout=output, stderr=subprocess.STDOUT) as runner:
                 try:

@@ -486,8 +486,9 @@ class InterruptedRunnerTest(unittest.TestCase):
                     env["QORE_TEST_RUNNER_TRAP_REPORT"] = str(report_path)
                 # the output goes to a file, so that a process left holding it cannot keep the harness waiting: the
                 # alive pipe reports it
+                # Append for the two tee writers, as in test_descendant_stacks.stack_runner().
                 output_path = tree.root / "runner.out"
-                with open(output_path, "wb") as output_file:
+                with open(output_path, "ab") as output_file:
                     runner = start_in_session(["sh", str(RUN_TESTS)], cwd=tree.root, env=env, stdout=output_file,
                                               stderr=subprocess.STDOUT, pass_fds=tuple(write_ends))
                 for fd in write_ends:
@@ -687,7 +688,7 @@ class KilledRunnerTest(unittest.TestCase):
                     os.write({ready_fd}, b"running\\n")
                     open({str(hold)!r}).read()
                     """)
-                with open(tree.root / "runner.out", "wb") as output_file:
+                with open(tree.root / "runner.out", "ab") as output_file:
                     runner = start_in_session(["sh", str(RUN_TESTS)], cwd=tree.root, env=tree.env(),
                                               stdout=output_file, stderr=subprocess.STDOUT,
                                               pass_fds=tuple(write_ends))
@@ -804,7 +805,7 @@ def run():
         os.close(fd)
     # only the test opens the test-alive FIFO for writing: it is at its end once the test has ended
     test_alive = os.open(os.path.join(tree, "test-alive"), os.O_RDONLY | os.O_NONBLOCK)
-    with open(os.path.join(tree, "runner.out"), "wb") as out:
+    with open(os.path.join(tree, "runner.out"), "ab") as out:
         runner = subprocess.Popen(["sh", runner_sh], cwd=tree, stdout=out, stderr=subprocess.STDOUT,
                                   pass_fds=tuple(write_ends))
     for fd in write_ends:
