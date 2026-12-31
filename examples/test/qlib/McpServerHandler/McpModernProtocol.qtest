@@ -334,9 +334,9 @@ public class McpModernProtocolTest inherits QUnit::Test {
         HttpServer server(<HttpServerOptionInfo>{"logger": l});
         server.setHandler("mcp", "", MimeTypeJson, handler);
         server.setDefaultHandler("mcp", handler);
-        int port = server.addListener(<HttpListenerOptionInfo>{"node": "127.0.0.1", "service": 0}).port;
+        int port = server.addListener(<HttpListenerOptionInfo>{"node": "localhost", "service": 0}).port;
         on_exit server.stop();
-        HTTPClient hc({"url": sprintf("http://127.0.0.1:%d", port)});
+        HTTPClient hc({"url": sprintf("http://localhost:%d", port)});
         on_exit hc.disconnect();
 
         code init = hash<auto> sub (string version) {
