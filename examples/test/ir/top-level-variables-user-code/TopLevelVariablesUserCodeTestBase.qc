@@ -1,17 +1,5 @@
-#!/usr/bin/env qore
 # -*- mode: qore; indent-tabs-mode: nil -*-
 # Copyright (C) 2026 Qore Technologies, s.r.o.
-# test-exec-mode: children - every check runs a script in a child process that sets its own --exec-mode, or AOT
-
-%modern
-
-%prepend-module-path "${SCRIPT_DIR}/../../../../qlib"
-%requires QUnit
-%requires ../../TestInterpreter.qm
-%requires FsUtil
-%requires ../../ExecModeHarness.qm
-
-%exec-class TopLevelVariablesUserCodeTest
 
 #! User code that an operation runs without a call changes local variables of the top-level code
 /** A destructor that a store or the end of a temporary runs, a member gate, an iterator and an initializer can change
@@ -21,7 +9,7 @@
     Every operation of the cases changes the variables exactly once, so each of them must give the same results; there
     is no call between the reads and the operation, as code reads the variables again after a call.
 */
-class TopLevelVariablesUserCodeTest inherits QUnit::Test {
+class TopLevelVariablesUserCodeTestBase inherits QUnit::Test {
     public {
         #! the variables, one of each type that is copied, and the code that changes them
         const Declarations = "
@@ -232,28 +220,35 @@ string sub members(hash<auto> h) { return args(h.a, h.b, h.c, h.d, h.e, h.f, h.g
         string env;
     }
 
-    constructor() : QUnit::Test("top-level variables changed by user code", "1.0", \ARGV) {
+    constructor(int part) : QUnit::Test("top-level variables changed by user code", "1.0", \ARGV) {
         qore_bin = TestInterpreter::qore_interpreter();
         qcc_bin = TestInterpreter::require_qcc_compiler();
         string libqore_dir = ENV.QORE_LIBDIR ?? dirname(qore_bin);
         env = sprintf("LD_LIBRARY_PATH=%s DYLD_LIBRARY_PATH=%s QORE_LIBDIR=%s", libqore_dir, libqore_dir, libqore_dir);
 
-        foreach hash<auto> i in (Groups.pairIterator()) {
-            addTestCase(i.key + ": in functions", \groupTest(), (i.value, False));
-            addTestCase(i.key + ": in top-level code", \groupTest(), (i.value, True));
+        # Keep each group intact so every operation still runs in all execution modes.
+        if (part == 1 || part == 2) {
+            foreach hash<auto> i in (Groups.pairIterator()) {
+                if (part == 1) {
+                    addTestCase(i.key + ": in functions", \groupTest(), (i.value, False));
+                } else {
+                    addTestCase(i.key + ": in top-level code", \groupTest(), (i.value, True));
+                }
+            }
+        } else {
+            addTestCase("a loop with stores that release no object", \typedStoreTest());
+            addTestCase("the sizes of variables in loops: in functions", \loopSizeTest(), False);
+            addTestCase("the sizes of variables in loops: in top-level code", \loopSizeTest(), True);
+            addTestCase("the target of an addition", \addTargetTest());
+            addTestCase("the destructor of a value added: in functions", \addDestructorTest(), False);
+            addTestCase("the destructor of a value added: in top-level code", \addDestructorTest(), True);
+            # a function without debugging steps can have no instruction that may run user code
+            addTestCase("without debugging: gates", \groupTest(), (Groups.gates, False, "%no-debugging\n"));
+            addTestCase("without debugging: loops", \loopSizeTest(), (False, "%no-debugging\n"));
+            addTestCase("without debugging: functions without calls", \noDebuggingTest());
+            addTestCase("several reads in one expression: in functions", \chainTest(), False);
+            addTestCase("several reads in one expression: in top-level code", \chainTest(), True);
         }
-        addTestCase("a loop with stores that release no object", \typedStoreTest());
-        addTestCase("the sizes of variables in loops: in functions", \loopSizeTest(), False);
-        addTestCase("the sizes of variables in loops: in top-level code", \loopSizeTest(), True);
-        addTestCase("the target of an addition", \addTargetTest());
-        addTestCase("the destructor of a value added: in functions", \addDestructorTest(), False);
-        addTestCase("the destructor of a value added: in top-level code", \addDestructorTest(), True);
-        # a function without debugging steps can have no instruction that may run user code
-        addTestCase("without debugging: gates", \groupTest(), (Groups.gates, False, "%no-debugging\n"));
-        addTestCase("without debugging: loops", \loopSizeTest(), (False, "%no-debugging\n"));
-        addTestCase("without debugging: functions without calls", \noDebuggingTest());
-        addTestCase("several reads in one expression: in functions", \chainTest(), False);
-        addTestCase("several reads in one expression: in top-level code", \chainTest(), True);
         set_return_value(main());
     }
 
