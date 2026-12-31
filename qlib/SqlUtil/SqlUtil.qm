@@ -45,7 +45,7 @@
 # enable all warnings
 
 module SqlUtil {
-    version = "3.42";
+    version = "3.43";
     desc = "user module for working with SQL data";
     author = "David Nichols <david@qore.org>";
     url = "http://qore.org";
@@ -814,6 +814,13 @@ SandboxManager::transferObjectToProgram(ds, tenant_pgm);
     @ref TableMapper::RawSqlStatementOutboundMapper "RawSqlStatementOutboundMapper" (qore#9135).
 */
 /** @page sqlutil_relnotes Release Notes for the SqlUtil Module
+
+    @section sqlutilv3_43 SqlUtil v3.43
+    - added @ref SqlUtil::AbstractTable::getReturningBindArgs() "AbstractTable::getReturningBindArgs()",
+      @ref SqlUtil::AbstractTable::normalizeReturningOutput() "AbstractTable::normalizeReturningOutput()", and
+      @ref SqlUtil::AbstractTable::isRowByRowInsert() "AbstractTable::isRowByRowInsert()" (forwarded on
+      @ref SqlUtil::Table "Table") so bulk insert operations bind the right returning placeholder types and handle
+      row-by-row insert shapes consistently across blocks
 
     @section sqlutilv3_42 SqlUtil v3.42
     - added @ref SqlUtil::AbstractTable::describeForeignConstraints() "AbstractTable::describeForeignConstraints()"

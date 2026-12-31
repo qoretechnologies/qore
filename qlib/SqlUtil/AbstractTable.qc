@@ -19533,6 +19533,49 @@ on_exit printf("SQL> %s\n", sql);
         return execData(opt, sql, args);
     }
 
+    #! Returns trailing output placeholder bind arguments for a \c "returning" option
+    /** Drivers whose \c "returning" clause binds explicit output placeholders (such as Oracle \c RETURNING ... INTO)
+        override this method to return the placeholder type arguments in clause order so subsequent bulk blocks bind
+        the same output types as the first block.  Drivers that return a result set instead of output placeholders
+        return an empty list.
+
+        @param opt the insert options hash (containing \c "returning")
+        @return a list of output placeholder bind arguments, or an empty list
+
+        @since SqlUtil 3.43
+    */
+    list<auto> getReturningBindArgs(*hash<auto> opt) {
+        return ();
+    }
+
+    #! Normalizes a \c "returning" output hash from a prepared statement to column names
+    /** Drivers that rename non-identifier output placeholder names override this method to map them back to the
+        original column names.
+
+        @param rv the raw output hash from the statement
+        @param opt the insert options hash (containing \c "returning")
+        @return the normalized output hash
+
+        @since SqlUtil 3.43
+    */
+    *hash<auto> normalizeReturningOutput(*hash<auto> rv, *hash<auto> opt) {
+        return rv;
+    }
+
+    #! Returns @ref True "True" if inserting the given row requires row-by-row execution
+    /** Some drivers execute bulk inserts containing certain column value shapes (such as PostgreSQL array columns)
+        one row at a time rather than with array binds; callers reusing a prepared statement across blocks can check
+        this method to delegate each block to insert().
+
+        @param row the row or hash-of-lists block to inspect
+        @return @ref True "True" if inserting \a row requires row-by-row execution, @ref False "False" otherwise
+
+        @since SqlUtil 3.43
+    */
+    bool isRowByRowInsert(hash<auto> row) {
+        return boolean(getInsertSqlAndArgs(row).row_by_row);
+    }
+
     private abstract bool emptyImpl();
 
     #! returns a string for use in SQL queries representing the DB-specific value of the argument; returns NOTHING if the type cannot be converted to an SQL string

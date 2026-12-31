@@ -33,7 +33,7 @@
 %modern
 
 # use SqlUtil
-%requires(reexport) SqlUtil >= 3.35
+%requires(reexport) SqlUtil >= 3.43
 
 # requires the DataProvider module, for the description of a value that is not valid in its encoding
 %requires DataProvider >= 3.14
@@ -124,6 +124,10 @@ module BulkSqlUtil {
 
     @subsection bulksqlutil_v1_12 BulkSqlUtil v1.12
     - the time to queue rows grows with the number of rows and no longer with its square in large blocks
+    - fixed @ref BulkSqlUtil::BulkInsertOperation "BulkInsertOperation" from the second block onward to bind the
+      prepared SQL's actual insert arguments (omitting immediate insert operators such as \c iop_seq()) and
+      driver-specific \c "returning" placeholder types, to return output values on drivers without array binds, and to
+      handle row-by-row insert shapes such as PostgreSQL array columns across blocks
 
     @subsection bulksqlutil_v1_11 BulkSqlUtil v1.11
     - bulk inserts bind values as the table of the driver gives them
