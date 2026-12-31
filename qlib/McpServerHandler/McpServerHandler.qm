@@ -424,6 +424,11 @@ hash<auto> sub myTool(*hash<auto> args) {
 
     @section McpServerHandler_relnotes McpServerHandler Release Notes
 
+    @subsection McpServerHandler_1_11 McpServerHandler v1.11
+    - the instructions of the server (see
+      @ref McpServerHandler::McpServerHandler::setInstructions() "McpServerHandler::setInstructions()") are also returned
+      to clients that open the connection with \c initialize
+
     @subsection McpServerHandler_1_10 McpServerHandler v1.10
     - publishing tool input schemas for nested lists describes each element type once per list level
 
