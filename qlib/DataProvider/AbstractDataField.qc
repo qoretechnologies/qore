@@ -656,13 +656,14 @@ public class AbstractDataField inherits Qore::Serializable {
             resolved = map cast<hash<AllowedValueInfo>>($1), allowed_values;
         } else {
             resolved = map <AllowedValueInfo>{
-                "display_name": $1.typeCode() == NT_FLOAT
+                "display_name": ($1.typeCode() == NT_FLOAT || $1.typeCode() == NT_NUMBER)
                     ? (AbstractDataProviderType::getNumericEnumKey($1) ?? $1.toString())
                     : $1.toString(),
                 "value": $1,
             }, allowed_values;
         }
-        on_error rethrow $1.err, sprintf("%s (allowed_values: %y)", $1.desc, allowed_values);
+        on_error rethrow $1.err, sprintf("%s (allowed_values: %s)", $1.desc,
+            AbstractDataProviderType::formatConstraintValue(allowed_values));
         # check that the value can be assigned to the type
         map resolved[$#].value = DataProviderAllowedValueKeys::acceptChoiceValue(type, $1.value), resolved.iterator();
         if (!allowed_values_creatable) {
@@ -706,13 +707,14 @@ public class AbstractDataField inherits Qore::Serializable {
             resolved = map cast<hash<AllowedValueInfo>>($1), element_allowed_values;
         } else {
             resolved = map <AllowedValueInfo>{
-                "display_name": $1.typeCode() == NT_FLOAT
+                "display_name": ($1.typeCode() == NT_FLOAT || $1.typeCode() == NT_NUMBER)
                     ? (AbstractDataProviderType::getNumericEnumKey($1) ?? $1.toString())
                     : $1.toString(),
                 "value": $1,
             }, element_allowed_values;
         }
-        on_error rethrow $1.err, sprintf("%s (element_allowed_values: %y)", $1.desc, element_allowed_values);
+        on_error rethrow $1.err, sprintf("%s (element_allowed_values: %s)", $1.desc,
+            AbstractDataProviderType::formatConstraintValue(element_allowed_values));
         if (et) {
             # check that the value can be assigned to the type
             map resolved[$#].value = DataProviderAllowedValueKeys::acceptChoiceValue(et, $1.value), resolved.iterator();
@@ -852,31 +854,50 @@ public class AbstractDataField inherits Qore::Serializable {
         try {
             auto orig = value;
             # first do any value / type filtering / conversions
-            value = getType().acceptsValue(value);
-            auto check_value = DataProviderAllowedValueKeys::getCheckValue(orig, value);
+            AbstractDataProviderType ftype = getType();
+            value = ftype.acceptsValue(value);
+            int vtc = Qore::type(value) == Type::Object ? NT_OBJECT : value.typeCode();
             # no value, or null, which the type of an optional field accepts, is not one of its choices
-            if (allowed_values && !allowed_values_creatable && exists value && value.typeCode() != NT_NULL) {
+            if (allowed_values && !allowed_values_creatable && exists value
+                    && !(vtc == NT_NULL && (ftype.isOrNothingType() || ftype.getAcceptTypeHash()."null"))) {
+                *string num_fmt = ftype.getOptionValue("number.format");
+                auto check_value = DataProviderAllowedValueKeys::getCheckValue(orig, value, num_fmt);
                 if (!DataProviderAllowedValueKeys::contains(allowed_values_map, check_value)) {
-                    throw "FIELD-VALUE-ERROR", sprintf("field %y does not accept value %y; allowed values: %y",
-                        getName(), value, (map $1.value, allowed_values));
+                    throw "FIELD-VALUE-ERROR", sprintf("field %y does not accept value %s; allowed values: %s",
+                        getName(),
+                        AbstractDataProviderType::formatConstraintValue(check_value != value ? orig : value),
+                        AbstractDataProviderType::formatConstraintValue(map $1.value, allowed_values));
                 }
             }
             if (element_allowed_values_map) {
-                bool pair_orig = orig.typeCode() == NT_LIST && value.typeCode() == NT_LIST
+                *AbstractDataProviderType etype = ftype.getElementType();
+                *string elem_fmt = etype ? etype.getOptionValue("number.format") : NOTHING;
+                int otc = Qore::type(orig) == Type::Object ? NT_OBJECT : orig.typeCode();
+                bool pair_list = otc == NT_LIST && vtc == NT_LIST
                     && orig.size() == value.size();
+                bool pair_scalar = otc != NT_LIST && vtc == NT_LIST && value.size() == 1;
                 foreach auto v in (value) {
-                    auto check_elem = pair_orig ? DataProviderAllowedValueKeys::getCheckValue(orig[$#], v) : v;
+                    bool paired = pair_list || pair_scalar;
+                    auto orig_elem = pair_list ? orig[$#] : (pair_scalar ? orig : v);
+                    auto check_elem = paired
+                        ? DataProviderAllowedValueKeys::getCheckValue(orig_elem, v, elem_fmt)
+                        : v;
                     if (!DataProviderAllowedValueKeys::contains(element_allowed_values_map, check_elem)) {
-                        throw "FIELD-VALUE-ERROR", sprintf("field %y does not accept value %y; allowed "
-                            "values for elements: %y", getName(), v, (map $1.value, element_allowed_values));
+                        throw "FIELD-VALUE-ERROR", sprintf("field %y does not accept value %s; allowed "
+                            "values for elements: %s", getName(),
+                            AbstractDataProviderType::formatConstraintValue(
+                                (paired && check_elem != v) ? orig_elem : v),
+                            AbstractDataProviderType::formatConstraintValue(map $1.value, element_allowed_values));
                     }
                 }
             } else if (element_allowed_values && !element_allowed_values_creatable) {
                 list<auto> choices = map $1.value, element_allowed_values;
                 foreach auto v in (value) {
                     if (!inlist(v, choices)) {
-                        throw "FIELD-VALUE-ERROR", sprintf("field %y does not accept value %y; allowed "
-                            "values for elements: %y", getName(), v, (map $1.value, element_allowed_values));
+                        throw "FIELD-VALUE-ERROR", sprintf("field %y does not accept value %s; allowed "
+                            "values for elements: %s", getName(),
+                            AbstractDataProviderType::formatConstraintValue(v),
+                            AbstractDataProviderType::formatConstraintValue(choices));
                     }
                 }
             }
@@ -1716,40 +1737,96 @@ class DataProviderAllowedValueKeys {
         return rv;
     }
 
-    # returns the value to check against enum/allowed-value/numeric constraints without loss from float->number widening
-    # or int64 overflow saturation
-    static auto getCheckValue(auto orig, auto value) {
-        int otc = orig.typeCode();
-        int vtc = value.typeCode();
+    private {
+        const PosInf = number("@inf@");
+        const NegInf = number("-@inf@");
+        const NotANumber = number("@nan@");
+    }
+
+    # Single canonical check for float->number widening and outside-int64 inputs (plain/formatted strings,
+    # floats, numbers, NaN, and +/-Inf) across all enum, allowed-value, and numeric-bound constraints
+    static auto getCheckValue(auto orig, auto value, *string number_format) {
+        int otc = Qore::type(orig) == Type::Object ? NT_OBJECT : orig.typeCode();
+        int vtc = Qore::type(value) == Type::Object ? NT_OBJECT : value.typeCode();
         if (otc == NT_FLOAT && vtc == NT_NUMBER) {
             return orig;
         }
         if (vtc == NT_INT) {
-            # NaN, INF, and signed int64 overflow preserve sign for numeric bounds while never matching enums
-            if (otc == NT_FLOAT || otc == NT_NUMBER) {
+            # NaN, INF, and signed int64 overflow map to non-finite numbers preserving sign so every
+            # constraint (enum, allowed_values, minimum/maximum/exclusive_*, multiple_of) rejects them
+            if (otc == NT_FLOAT) {
                 if (orig.nanp()) {
-                    return @nan@n;
+                    return NotANumber;
                 }
                 if (orig.infp()) {
-                    return orig < 0 ? -@inf@n : @inf@n;
+                    return orig < 0 ? NegInf : PosInf;
                 }
-            }
-            if (otc == NT_NUMBER && (orig > 9223372036854775807n || orig < -9223372036854775808n)) {
-                return orig < 0n ? -@inf@n : @inf@n;
-            }
-            if (otc == NT_FLOAT) {
-                number n = number(orig.toStringRoundTrip());
-                if (n > 9223372036854775807n || n < -9223372036854775808n) {
-                    return n < 0n ? -@inf@n : @inf@n;
+                # Exact IEEE-754 double bounds: -2^63 (-9223372036854775808.0) is exact and INSIDE int64;
+                # +2^63 (9223372036854775808.0) is exact and strictly above MAXINT (2^63 - 1).
+                if (orig < -9223372036854775808.0) {
+                    return NegInf;
                 }
-            }
-            if (otc == NT_STRING && orig =~ /^[+-]?[0-9]+\z/) {
-                if (orig =~ /^[+-]?0*[1-9][0-9]{19,}\z/) {
-                    return orig[0] == "-" ? -@inf@n : @inf@n;
+                if (orig >= 9223372036854775808.0) {
+                    return PosInf;
                 }
-                number n = number(orig);
-                if (n > 9223372036854775807n || n < -9223372036854775808n) {
-                    return n < 0n ? -@inf@n : @inf@n;
+            } else if (otc == NT_NUMBER) {
+                if (orig.nanp()) {
+                    return NotANumber;
+                }
+                if (orig.infp()) {
+                    return orig < 0n ? NegInf : PosInf;
+                }
+                if (orig < -9223372036854775808n) {
+                    return NegInf;
+                }
+                if (orig > 9223372036854775807n) {
+                    return PosInf;
+                }
+            } else if (otc == NT_STRING) {
+                if (number_format.val()) {
+                    try {
+                        number n = parse_number(orig, number_format);
+                        if (n.nanp()) {
+                            return NotANumber;
+                        }
+                        if (n.infp()) {
+                            return n < 0n ? NegInf : PosInf;
+                        }
+                        if (n < -9223372036854775808n) {
+                            return NegInf;
+                        }
+                        if (n > 9223372036854775807n) {
+                            return PosInf;
+                        }
+                    } catch () {
+                        return orig =~ /^\s*-/ ? NegInf : PosInf;
+                    }
+                } else {
+                    string trimmed = trim(orig);
+                    if (trimmed.val()) {
+                        if (trimmed =~ /^[+-]?0*[1-9][0-9]{19,}\z/) {
+                            return trimmed[0] == "-" ? NegInf : PosInf;
+                        }
+                        if (trimmed =~ /^[+-]?(?:[0-9]+(?:\.[0-9]*)?|\.[0-9]+)(?:[eE][+-]?[0-9]+)?\z/) {
+                            try {
+                                number n = number(trimmed);
+                                if (n.nanp()) {
+                                    return NotANumber;
+                                }
+                                if (n.infp()) {
+                                    return n < 0n ? NegInf : PosInf;
+                                }
+                                if (n < -9223372036854775808n) {
+                                    return NegInf;
+                                }
+                                if (n > 9223372036854775807n) {
+                                    return PosInf;
+                                }
+                            } catch () {
+                                return trimmed[0] == "-" ? NegInf : PosInf;
+                            }
+                        }
+                    }
                 }
             }
         }

@@ -40,7 +40,7 @@
 %requires(reexport) Mime >= 1.9
 
 # supports using the DataProvider module to describe input and output records
-%requires(reexport) DataProvider >= 3.74
+%requires(reexport) DataProvider >= 3.77
 
 # supports loading files from URLs
 %requires(reexport) FileLocationHandler >= 3.13
@@ -1428,7 +1428,7 @@ public namespace RestSchemaValidator {
     */
     public string sub schema_value_sha256(auto value) {
         try {
-            return (new UniqueValueKey(value)).key.toSHA256();
+            return (new UniqueValueKey(value, True)).key.toSHA256();
         } catch () {
             return sprintf("%y", value).toSHA256();
         }
@@ -1450,8 +1450,8 @@ public namespace RestSchemaValidator {
         if (depth > 128) {
             throw "SCHEMA-VALIDATION-ERROR", "value exceeds the supported nesting depth";
         }
-        int lt = left.typeCode();
-        int rt = right.typeCode();
+        int lt = Qore::type(left) == Type::Object ? NT_OBJECT : left.typeCode();
+        int rt = Qore::type(right) == Type::Object ? NT_OBJECT : right.typeCode();
         if ((lt == NT_INT || lt == NT_FLOAT || lt == NT_NUMBER)
                 && (rt == NT_INT || rt == NT_FLOAT || rt == NT_NUMBER)) {
             *string lk = DataProvider::AbstractDataProviderType::getNumericEnumKey(left);
@@ -1513,7 +1513,12 @@ public namespace RestSchemaValidator {
             const MaxNumberSize = 128;
         }
 
-        constructor(auto value) {
+        private {
+            bool exact_enum = False;
+        }
+
+        constructor(auto value, bool exact_enum = False) {
+            self.exact_enum = exact_enum;
             add(value, 0);
         }
 
@@ -1521,7 +1526,8 @@ public namespace RestSchemaValidator {
             if (depth > MaxDepth) {
                 throw "SCHEMA-VALIDATION-ERROR", "array element exceeds the supported nesting depth";
             }
-            switch (value.typeCode()) {
+            int tc = Qore::type(value) == Type::Object ? NT_OBJECT : value.typeCode();
+            switch (tc) {
                 # equal numbers have the same key whatever their types
                 case NT_INT: {
                     key += "number:" + value;
@@ -1529,7 +1535,18 @@ public namespace RestSchemaValidator {
                 }
                 case NT_FLOAT:
                 case NT_NUMBER: {
-                    string str = DataProvider::AbstractDataProviderType::getNumericEnumKey(value) ?? "NaN";
+                    string str;
+                    if (exact_enum) {
+                        str = DataProvider::AbstractDataProviderType::getNumericEnumKey(value)
+                            ?? (value.nanp() ? "NaN" : (value < 0 ? "-Inf" : "Inf"));
+                    } else {
+                        number n = number(value);
+                        number a = abs(n);
+                        # the scientific format without rounding: with it, different numbers could have the same text
+                        str = (a >= HugeNumber || (a && a < TinyNumber))
+                            ? n.toString(NF_Scientific | NF_Raw)
+                            : n.toString();
+                    }
                     # a few characters can give a number with thousands of digits
                     key += "number:" + (str.size() > MaxNumberSize ? "sha256:" + SHA256(str) : str);
                     return;
@@ -1558,9 +1575,14 @@ public namespace RestSchemaValidator {
                     key += "}";
                     return;
                 }
+                case NT_OBJECT: {
+                    other = True;
+                    key += "object:" + sprintf("%y", value);
+                    return;
+                }
             }
-            other = other || (value.typeCode() != NT_STRING && value.typeCode() != NT_BOOLEAN);
-            key += value.type() + ":" + make_json(value);
+            other = other || (tc != NT_STRING && tc != NT_BOOLEAN);
+            key += Qore::type(value) + ":" + make_json(value);
         }
     }
 
@@ -1811,8 +1833,9 @@ public namespace RestSchemaValidator {
                 && (enumValueList ? !enumValueListAccepts(value) : !enumValues{value})
                 && (unsent_result || !(select enumDates, NotSchemaCheck::isSentDate(value, $1))))
                 throw "SCHEMA-VALIDATION-ERROR",
-                    sprintf("Parameter %y for %s %y and %s %y does not fit the enumerated values (enum: %y)",
-                        name, pl, path, ml, method, enumValueList ?? keys enumValues);
+                    sprintf("Parameter %y for %s %y and %s %y does not fit the enumerated values (enum: %s)",
+                        name, pl, path, ml, method,
+                        DataProvider::AbstractDataProviderType::formatConstraintValue(enumValueList ?? keys enumValues));
         }
 
         private checkIntern(bool serialize, bool request, string type, *string format, string path, string method,
@@ -1843,9 +1866,9 @@ public namespace RestSchemaValidator {
             if (!enumValueList) {
                 return True;
             }
-            string key = AbstractSchemaBaseValidator::uniqueValueKey(value);
+            string key = (new UniqueValueKey(value, True)).key;
             foreach auto v in (enumValueList) {
-                if (AbstractSchemaBaseValidator::uniqueValueKey(v) == key) {
+                if ((new UniqueValueKey(v, True)).key == key) {
                     return True;
                 }
             }
@@ -1858,8 +1881,8 @@ public namespace RestSchemaValidator {
         private checkEnumValueList(string path, string method, string name, auto value) {
             if (!enumValueListAccepts(value)) {
                 throw "SCHEMA-VALIDATION-ERROR", sprintf("Parameter %y for %s %y and %s %y does not fit the "
-                    "enumerated values (enum: %y)", name, getPathLabel(), path, getMethodLabel(), method,
-                    enumValueList);
+                    "enumerated values (enum: %s)", name, getPathLabel(), path, getMethodLabel(), method,
+                    DataProvider::AbstractDataProviderType::formatConstraintValue(enumValueList));
             }
         }
 
@@ -1933,8 +1956,9 @@ public namespace RestSchemaValidator {
             if ((enumValues || enumValueList)
                 && (enumValueList ? !enumValueListAccepts(v) : !enumValues{v.toString()}))
                 throw "SCHEMA-VALIDATION-ERROR",
-                    sprintf("Parameter %y for %s %y and %s %y does not fit the enumerated values (enum: %y)",
-                        name, pl, path, ml, method, enumValueList ?? keys enumValues);
+                    sprintf("Parameter %y for %s %y and %s %y does not fit the enumerated values (enum: %s)",
+                        name, pl, path, ml, method,
+                        DataProvider::AbstractDataProviderType::formatConstraintValue(enumValueList ?? keys enumValues));
         }
 
         private checkIntern(bool serialize, bool request, string type, *string format, string path, string method,
@@ -2012,8 +2036,9 @@ public namespace RestSchemaValidator {
                 }
                 if (!ok) {
                     throw "SCHEMA-VALIDATION-ERROR",
-                        sprintf("Parameter %y for %s %y and %s %y does not fit the enumerated values (enum: %y)",
-                            name, pl, path, ml, method, enumValueList ?? keys enumValues);
+                        sprintf("Parameter %y for %s %y and %s %y does not fit the enumerated values (enum: %s)",
+                            name, pl, path, ml, method,
+                            DataProvider::AbstractDataProviderType::formatConstraintValue(enumValueList ?? keys enumValues));
                 }
             }
 
@@ -2152,8 +2177,9 @@ public namespace RestSchemaValidator {
             if ((enumValues || enumValueList)
                 && (enumValueList ? !enumValueListAccepts(value) : !enumValues{value.toString()})) {
                 throw "SCHEMA-VALIDATION-ERROR", sprintf("Parameter %y for %s %y and %s %y does not fit the "
-                    "enumerated values (enum: %y)", name, getPathLabel(), path, getMethodLabel(),
-                    method, enumValueList ?? keys enumValues);
+                    "enumerated values (enum: %s)", name, getPathLabel(), path, getMethodLabel(),
+                    method,
+                    DataProvider::AbstractDataProviderType::formatConstraintValue(enumValueList ?? keys enumValues));
             }
         }
 

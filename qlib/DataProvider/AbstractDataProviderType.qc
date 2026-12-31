@@ -754,8 +754,10 @@ public class AbstractDataProviderType inherits Qore::Serializable {
         if (!constraints) {
             return;
         }
-        if (constraints.enum_values && exists value && value.typeCode() != NT_NULL
-                && value.typeCode() != NT_LIST && value.typeCode() != NT_HASH) {
+        int tc = Qore::type(value) == Type::Object ? NT_OBJECT : value.typeCode();
+        if (constraints.enum_values && exists value
+                && !(tc == NT_NULL && (isOrNothingType() || getAcceptTypeHash()."null"))
+                && tc != NT_LIST && tc != NT_HASH) {
             checkEnumConstraint(value);
         }
         switch (value.typeCode()) {
@@ -795,8 +797,8 @@ public class AbstractDataProviderType inherits Qore::Serializable {
                             ? "num:" + (getNumericEnumKey(element) ?? sprintf("%y", element))
                             : sprintf("%s:%y", element.type(), element);
                         if (seen{key}) {
-                            throw "TYPE-VALUE-ERROR", sprintf("type %y requires unique elements; %y is repeated",
-                                getName(), element);
+                            throw "TYPE-VALUE-ERROR", sprintf("type %y requires unique elements; %s is repeated",
+                                getName(), formatConstraintValue(element));
                         }
                         seen{key} = True;
                     }
@@ -837,10 +839,10 @@ public class AbstractDataProviderType inherits Qore::Serializable {
 
         @return the canonical decimal string, or @ref nothing for @c NaN or non-numeric values
 
-        @since DataProvider 3.74
+        @since DataProvider 3.77
     */
     static *string getNumericEnumKey(auto value) {
-        switch (value.typeCode()) {
+        switch (Qore::type(value) == Type::Object ? NT_OBJECT : value.typeCode()) {
             case NT_INT:
                 return value.toString();
             case NT_FLOAT:
@@ -868,10 +870,10 @@ public class AbstractDataProviderType inherits Qore::Serializable {
 
         @return the canonical key string, or @ref nothing for @ref nothing, @c NaN, or non-stringifiable values
 
-        @since DataProvider 3.74
+        @since DataProvider 3.77
     */
     static *string getEnumValueKey(auto value) {
-        if (!exists value) {
+        if (!exists value || Qore::type(value) == Type::Object) {
             return NOTHING;
         }
         switch (value.typeCode()) {
@@ -883,6 +885,31 @@ public class AbstractDataProviderType inherits Qore::Serializable {
                 return getNumericEnumKey(value);
         }
         return value.strp() ? value.toString() : NOTHING;
+    }
+
+    #! Formats a value for constraint error messages without truncating high-precision floats or numbers
+    /** @param value the value to format
+
+        @return a string representation preserving full precision for finite floats and numbers
+
+        @since DataProvider 3.77
+    */
+    static string formatConstraintValue(auto value) {
+        int tc = Qore::type(value) == Type::Object ? NT_OBJECT : value.typeCode();
+        if (tc == NT_FLOAT || tc == NT_NUMBER) {
+            return getNumericEnumKey(value) ?? sprintf("%y", value);
+        }
+        if (tc == NT_INT) {
+            return value.toString();
+        }
+        if (tc == NT_LIST) {
+            return "[" + (map formatConstraintValue($1), value).join(", ") + "]";
+        }
+        if (tc == NT_HASH) {
+            return "{" + (map sprintf("%y: %s", $1.key, formatConstraintValue($1.value)),
+                value.pairIterator()).join(", ") + "}";
+        }
+        return sprintf("%y", value);
     }
 
     private static hash<auto> makeEnumCache(*hash<DataTypeConstraintInfo> data) {
@@ -922,12 +949,17 @@ public class AbstractDataProviderType inherits Qore::Serializable {
     }
 
     #! Checks type constraints using the pre-widening numeric or wire-string input when applicable
-    private checkConstraintsForInput(auto orig, auto value) {
-        if (orig.typeCode() == NT_STRING && (value.typeCode() == NT_DATE || value.typeCode() == NT_BINARY)) {
+    private checkConstraintsForInput(auto orig, auto value, *string number_format) {
+        if (!constraints) {
+            return;
+        }
+        int otc = Qore::type(orig) == Type::Object ? NT_OBJECT : orig.typeCode();
+        int vtc = Qore::type(value) == Type::Object ? NT_OBJECT : value.typeCode();
+        if (otc == NT_STRING && (vtc == NT_DATE || vtc == NT_BINARY)) {
             checkConstraints(orig);
             return;
         }
-        checkConstraints(DataProviderAllowedValueKeys::getCheckValue(orig, value));
+        checkConstraints(DataProviderAllowedValueKeys::getCheckValue(orig, value, number_format));
     }
 
     private:internal checkEnumConstraint(auto value) {
@@ -941,11 +973,15 @@ public class AbstractDataProviderType inherits Qore::Serializable {
             }
         }
         int tc = value.typeCode();
+        if (tc == NT_NULL) {
+            throw "TYPE-VALUE-ERROR", sprintf("type %y does not accept value %y; accepted values: %s", getName(),
+                value, formatConstraintValue(constraints.enum_values));
+        }
         if (tc == NT_INT || tc == NT_FLOAT || tc == NT_NUMBER) {
             *string num_key = getNumericEnumKey(value);
             if (!exists num_key || !cache.numbers{num_key}) {
-                throw "TYPE-VALUE-ERROR", sprintf("type %y does not accept value %y; accepted values: %y", getName(),
-                    value, constraints.enum_values);
+                throw "TYPE-VALUE-ERROR", sprintf("type %y does not accept value %s; accepted values: %s", getName(),
+                    formatConstraintValue(value), formatConstraintValue(constraints.enum_values));
             }
             return;
         }
@@ -954,8 +990,8 @@ public class AbstractDataProviderType inherits Qore::Serializable {
             ? inlist(str, constraints.enum_values)
             : (cache.strings{str} ?? False);
         if (!ok) {
-            throw "TYPE-VALUE-ERROR", sprintf("type %y does not accept value %y; accepted values: %y", getName(),
-                value, constraints.enum_values);
+            throw "TYPE-VALUE-ERROR", sprintf("type %y does not accept value %s; accepted values: %s", getName(),
+                formatConstraintValue(value), formatConstraintValue(constraints.enum_values));
         }
     }
 
@@ -984,30 +1020,30 @@ public class AbstractDataProviderType inherits Qore::Serializable {
         }
         if (limits) {
             number n = decimalOperand(value);
-            if (n.nanp()) {
-                throw "TYPE-VALUE-ERROR", sprintf("type %y requires a finite numeric value; got %y", getName(),
-                    value);
+            if (n.nanp() || n.infp()) {
+                throw "TYPE-VALUE-ERROR", sprintf("type %y requires a finite numeric value; got %s", getName(),
+                    formatConstraintValue(value));
             }
             if (exists limits.minimum && n < limits.minimum) {
                 throw "TYPE-VALUE-ERROR", sprintf("type %y requires a value of at least %s; got %s", getName(),
-                    constraints.minimum.toString(), n.toString());
+                    formatConstraintValue(constraints.minimum), formatConstraintValue(n));
             }
             if (exists limits.maximum && n > limits.maximum) {
                 throw "TYPE-VALUE-ERROR", sprintf("type %y requires a value of at most %s; got %s", getName(),
-                    constraints.maximum.toString(), n.toString());
+                    formatConstraintValue(constraints.maximum), formatConstraintValue(n));
             }
             if (exists limits.exclusive_minimum && n <= limits.exclusive_minimum) {
                 throw "TYPE-VALUE-ERROR", sprintf("type %y requires a value greater than %s; got %s", getName(),
-                    constraints.exclusive_minimum.toString(), n.toString());
+                    formatConstraintValue(constraints.exclusive_minimum), formatConstraintValue(n));
             }
             if (exists limits.exclusive_maximum && n >= limits.exclusive_maximum) {
                 throw "TYPE-VALUE-ERROR", sprintf("type %y requires a value less than %s; got %s", getName(),
-                    constraints.exclusive_maximum.toString(), n.toString());
+                    formatConstraintValue(constraints.exclusive_maximum), formatConstraintValue(n));
             }
         }
         if (constraints.multiple_of && !isMultipleOf(value, constraints.multiple_of, True)) {
             throw "TYPE-VALUE-ERROR", sprintf("type %y requires a multiple of %s; got %s", getName(),
-                constraints.multiple_of.toString(), decimalOperand(value).toString());
+                formatConstraintValue(constraints.multiple_of), formatConstraintValue(decimalOperand(value)));
         }
     }
 

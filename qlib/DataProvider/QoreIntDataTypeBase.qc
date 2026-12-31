@@ -86,6 +86,8 @@ public class QoreIntDataTypeBase inherits QoreDataType {
         @throw TYPE-VALUE-ERROR value cannot be assigned to type
     */
     auto acceptsValue(auto value) {
+        auto orig = value;
+        *string number_format;
         # try to convert from a string
         if (value.typeCode() == NT_STRING) {
             # issue #4836: "" -> NOTHING
@@ -93,30 +95,24 @@ public class QoreIntDataTypeBase inherits QoreDataType {
                 remove value;
             } else if (soft_type) {
                 if (options."number.format") {
-                    DataProviderSoftText::checkFormattedNumber(value, options."number.format", getName());
+                    number_format = options."number.format";
+                    DataProviderSoftText::checkFormattedNumber(value, number_format, getName());
                     # parse_int() would ignore the exponent
                     value = value =~ /e/i
-                        ? int(parse_number(value, options."number.format"))
-                        : parse_int(value, options."number.format");
+                        ? int(parse_number(value, number_format))
+                        : parse_int(value, number_format);
                 } else {
                     # check for valid integer values
                     if (value !~ /^([-+])?[0-9]+\z/) {
                         throw "TYPE-VALUE-ERROR", sprintf("value %y cannot by parsed by type %y; the input data contains "
                             "non-integer text", value, getName());
                     }
-                    int iv = int(value);
-                    bool overflow = (value =~ /^[+-]?0*[1-9][0-9]{19,}\z/)
-                        || (number(value) != iv);
-                    if (overflow && (constraints.enum_values || allowed_values_map)) {
-                        throw "TYPE-VALUE-ERROR", sprintf("type %y does not accept out-of-range integer value %y",
-                            getName(), value);
-                    }
-                    value = iv;
+                    value = int(value);
                 }
             }
         }
 
-        *int rv = QoreDataType::acceptsValue(value);
+        *int rv = QoreDataType::acceptsValueCheck(value, orig, number_format);
         if (exists rv) {
             if (exists options."number.min" && rv < options."number.min") {
                 rv = options."number.min";

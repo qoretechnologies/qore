@@ -36,7 +36,7 @@
 %requires(reexport) Util >= 3.13
 %requires(reexport) RestSchemaValidator >= 2.25
 %requires(reexport) FileLocationHandler
-%requires(reexport) DataProvider >= 3.74
+%requires(reexport) DataProvider >= 3.77
 %requires(reexport) Logger
 
 %allow-weak-references
@@ -2059,7 +2059,8 @@ public class SchemaObject inherits ObjectBase, SchemaBase, RestSchemaValidator::
 
         # Handle const
         if (exists constValue && !RestSchemaValidator::equal_json_value(value, constValue)) {
-            throw "SCHEMA-VALIDATION-ERROR", sprintf("Parameter %y must equal %y", pname, constValue);
+            throw "SCHEMA-VALIDATION-ERROR", sprintf("Parameter %y must equal %s", pname,
+                DataProvider::AbstractDataProviderType::formatConstraintValue(constValue));
         }
 
         *ValueCheckAccess budget;

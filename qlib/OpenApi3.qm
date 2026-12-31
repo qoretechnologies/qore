@@ -41,7 +41,7 @@
 %requires(reexport) HttpServerUtil >= 0.3.12
 %requires(reexport) RestSchemaValidator >= 2.25
 %requires(reexport) FileLocationHandler
-%requires(reexport) DataProvider >= 3.74
+%requires(reexport) DataProvider >= 3.77
 
 %allow-weak-references
 # a schema object holds the type it caches as a union alternative through an opaque reference while its document
@@ -7818,7 +7818,9 @@ public class OpenApi3DiscriminatorDataType inherits QoreUnionDataType {
             throw "TYPE-VALUE-ERROR", sprintf("unknown value for discriminator %y; expected one of %y",
                 discriminator, keys alternatives);
         }
-        return branch.acceptsValue(value);
+        auto rv = branch.acceptsValue(value);
+        checkConstraintsForInput(value, rv, branch.getOptionValue("number.format"));
+        return rv;
     }
 
     #! Retains branch identities when presentation replaces the types
@@ -7837,7 +7839,18 @@ public class OpenApi3DiscriminatorDataType inherits QoreUnionDataType {
         foreach string key in (keys alternatives) {
             replaced{key} = types[i++];
         }
-        return new OpenApi3DiscriminatorDataType(discriminator, replaced);
+        return retainConstraints(new OpenApi3DiscriminatorDataType(discriminator, replaced));
+    }
+
+    private OpenApi3DiscriminatorDataType retainConstraints(OpenApi3DiscriminatorDataType result) {
+        if (constraints) {
+            result.setTypeConstraints(constraints);
+        }
+        return result;
+    }
+
+    private QoreUnionDataType copyUnion(list<AbstractDataProviderType> types) {
+        return copyWithUnionTypes(types);
     }
 
     #! Returns a "soft" type equivalent to the current type
@@ -7847,8 +7860,8 @@ public class OpenApi3DiscriminatorDataType inherits QoreUnionDataType {
         # converted once; see AbstractDataProviderType::getSoftTypeShared()
         AbstractDataProviderType::softTypeScopeEnter();
         on_exit AbstractDataProviderType::softTypeScopeExit();
-        return new OpenApi3DiscriminatorDataType(discriminator,
-            map {$1.key: AbstractDataProviderType::getSoftTypeShared($1.value)}, alternatives.pairIterator());
+        return retainConstraints(new OpenApi3DiscriminatorDataType(discriminator,
+            map {$1.key: AbstractDataProviderType::getSoftTypeShared($1.value)}, alternatives.pairIterator()));
     }
 
     #! Returns an "or nothing" type equivalent to the current type
@@ -7861,8 +7874,8 @@ public class OpenApi3DiscriminatorDataType inherits QoreUnionDataType {
         if (isOrNothingType()) {
             return self;
         }
-        return new OpenApi3DiscriminatorDataType(discriminator,
-            map {$1.key: $1.value.getOrNothingType()}, alternatives.pairIterator());
+        return retainConstraints(new OpenApi3DiscriminatorDataType(discriminator,
+            map {$1.key: $1.value.getOrNothingType()}, alternatives.pairIterator()));
     }
 
     #! Returns a mandatory (i.e. not "or nothing") type equivalent to the current type
@@ -7871,8 +7884,8 @@ public class OpenApi3DiscriminatorDataType inherits QoreUnionDataType {
         if (!isOrNothingType()) {
             return self;
         }
-        return new OpenApi3DiscriminatorDataType(discriminator,
-            map {$1.key: $1.value.getMandatoryType()}, alternatives.pairIterator());
+        return retainConstraints(new OpenApi3DiscriminatorDataType(discriminator,
+            map {$1.key: $1.value.getMandatoryType()}, alternatives.pairIterator()));
     }
 }
 
@@ -7985,6 +7998,10 @@ public class OpenApi3UnionDataType inherits QoreUnionDataType {
         return retainSnapshotOwners(new OpenApi3UnionDataType(types, composition_keyword, schemas, multipart_wire_types));
     }
 
+    private QoreUnionDataType copyUnion(list<AbstractDataProviderType> types) {
+        return copyWithUnionTypes(types);
+    }
+
     #! Copies the union for named multipart inputs without changing its wire contract
     /** @param types alternatives accepting upload metadata at their binary positions
         @return the multipart union with the same composition matching rule
@@ -8046,6 +8063,7 @@ public class OpenApi3UnionDataType inherits QoreUnionDataType {
 
         int matches = 0;
         auto first_value;
+        *string first_fmt;
         bool have_first = False;
         *hash<ExceptionInfo> last_exception;
         # the last alternative if it certainly refuses the value
@@ -8075,6 +8093,7 @@ public class OpenApi3UnionDataType inherits QoreUnionDataType {
                 ++matches;
                 if (!have_first) {
                     first_value = accepted;
+                    first_fmt = types[i].getOptionValue("number.format");
                     have_first = True;
                 }
             } catch (hash<ExceptionInfo> ex) {
@@ -8101,7 +8120,7 @@ public class OpenApi3UnionDataType inherits QoreUnionDataType {
         string value_type = exists value ? value.type() : "nothing";
         if (composition_keyword == "oneOf") {
             if (matches == 1) {
-                checkConstraintsForInput(value, first_value);
+                checkConstraintsForInput(value, first_value, first_fmt);
                 return first_value;
             }
             if (!matches) {
@@ -8113,7 +8132,7 @@ public class OpenApi3UnionDataType inherits QoreUnionDataType {
         }
 
         if (matches) {
-            checkConstraintsForInput(value, first_value);
+            checkConstraintsForInput(value, first_value, first_fmt);
             return first_value;
         }
         throw "TYPE-VALUE-ERROR", sprintf("value of type %y does not match any anyOf schema%s", value_type,

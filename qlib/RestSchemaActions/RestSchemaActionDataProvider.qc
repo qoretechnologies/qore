@@ -544,9 +544,12 @@ public class RestSchemaActionDataProvider inherits AbstractDataProvider {
             auto display = rd.display_field.val()
                 ? RestSchemaActionDataProvider::getRecordValue(record, rd.display_field)
                 : NOTHING;
+            auto dv = display.val() ? display : value;
             rv += <AllowedValueInfo>{
                 "value": value,
-                "display_name": (display.val() ? display : value).toString(),
+                "display_name": (dv.typeCode() == NT_FLOAT || dv.typeCode() == NT_NUMBER)
+                    ? (DataProvider::AbstractDataProviderType::getNumericEnumKey(dv) ?? dv.toString())
+                    : dv.toString(),
                 "desc": rd.desc ?? "",
             };
         }

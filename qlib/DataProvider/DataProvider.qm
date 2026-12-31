@@ -61,7 +61,7 @@ module DataProvider {
     # of lazy registrations and the restore of a pending one, the second copy of a failure that a stop ended, and the
     # removal of a thread's frame of a lazy value or an app
     domains = "DATABASE,PROCESS_CONTROL,THREAD_CONTROL,EMBEDDED_LOGIC";
-    version = "3.74";
+    version = "3.77";
     desc = "user module for data integration patterns and data and API introspection";
     author = "David Nichols <david@qore.org>";
     url = "http://qore.org";
@@ -2611,13 +2611,17 @@ auto v = limit.acceptsValue(NOTHING);  # NOTHING, not 20
 /** @page dataprovider_relnotes Release Notes
 
 
-    @section dataprovider_v3_74 DataProvider v3.74
-    - numeric enumeration constraints and allowed-value maps compare values by exact decimal representation instead of
-      truncated string formatting, preserving full precision for numbers with more than 9 digits and integers outside
-      64-bit signed range; added
-      @ref DataProvider::AbstractDataProviderType::getNumericEnumKey() "AbstractDataProviderType::getNumericEnumKey()"
-      and @ref DataProvider::AbstractDataProviderType::getEnumValueKey() "AbstractDataProviderType::getEnumValueKey()"
+    @section dataprovider_v3_77 DataProvider v3.77
+    - numeric enumeration constraints, numeric bounds, display names, error messages, and allowed-value maps compare
+      and format values by exact decimal representation instead of truncated string formatting, preserving full
+      precision for numbers with more than 9 digits and rejecting integers outside 64-bit signed range and non-finite
+      values across all constraints; added
+      @ref DataProvider::AbstractDataProviderType::getNumericEnumKey() "AbstractDataProviderType::getNumericEnumKey()",
+      @ref DataProvider::AbstractDataProviderType::getEnumValueKey() "AbstractDataProviderType::getEnumValueKey()", and
+      @ref DataProvider::AbstractDataProviderType::formatConstraintValue() "AbstractDataProviderType::formatConstraintValue()"
       (<a href="https://github.com/qoretechnologies/qore/issues/10431">issue 10431</a>)
+
+    @section dataprovider_v3_74 DataProvider v3.74
     - @ref DataProvider::SensitiveOptionEntries "SensitiveOptionEntries" takes a value of more than
       @ref DataProvider::SensitiveOptionEntries::MaximumParts "MaximumParts" parts for sensitive as a whole; a list or
       hash counts in each place where it is used

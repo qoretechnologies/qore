@@ -497,7 +497,7 @@ public class QoreUnionDataType inherits AbstractDataProviderType {
         foreach AbstractDataProviderType type in (types) {
             try {
                 auto rv = type.acceptsValue(value);
-                checkConstraintsForInput(value, rv);
+                checkConstraintsForInput(value, rv, type.getOptionValue("number.format"));
                 return rv;
             } catch (hash<ExceptionInfo> ex) {
                 if (AbstractDataProviderType::isAlternativeCheckFailure(ex.err)) {
@@ -570,9 +570,9 @@ public class QoreUnionDataType inherits AbstractDataProviderType {
                     "one of %y", getName(), constraints.discriminator, value{constraints.discriminator},
                     keys constraints.discriminator_mapping);
             }
-            value = types[index].acceptsValue(value);
-            checkConstraints(value);
-            return value;
+            auto rv = types[index].acceptsValue(value);
+            checkConstraintsForInput(value, rv, types[index].getOptionValue("number.format"));
+            return rv;
         }
         if (constraints.exclusive_union) {
             return acceptsValueExclusive(value);
@@ -606,7 +606,7 @@ public class QoreUnionDataType inherits AbstractDataProviderType {
             }
             try {
                 auto rv = type.acceptsValue(value);
-                checkConstraintsForInput(value, rv);
+                checkConstraintsForInput(value, rv, type.getOptionValue("number.format"));
                 return rv;
             } catch (hash<ExceptionInfo> ex) {
                 if (Priv::next_stop < 0 || AbstractDataProviderType::isAlternativeCheckFailure(ex.err)) {
@@ -661,6 +661,7 @@ public class QoreUnionDataType inherits AbstractDataProviderType {
         *hash<ExceptionInfo> last_exception;
         list<string> matched = ();
         auto rv;
+        *string matched_fmt;
         # each alternative is counted here and not by the budget, see ValueCheckAccess::getMode() and useAlternative():
         # the calls would cost more than the check of a small value
         Priv::ValueCheckBudget budget = Priv::check_budget
@@ -691,6 +692,7 @@ public class QoreUnionDataType inherits AbstractDataProviderType {
                 auto accepted = type.acceptsValue(value);
                 if (!matched) {
                     rv = accepted;
+                    matched_fmt = type.getOptionValue("number.format");
                 }
                 push matched, type.getName();
             } catch (hash<ExceptionInfo> ex) {
@@ -701,7 +703,7 @@ public class QoreUnionDataType inherits AbstractDataProviderType {
             }
         }
         if (matched.size() == 1) {
-            checkConstraintsForInput(value, rv);
+            checkConstraintsForInput(value, rv, matched_fmt);
             return rv;
         }
         string value_type = exists value ? value.type() : "nothing";

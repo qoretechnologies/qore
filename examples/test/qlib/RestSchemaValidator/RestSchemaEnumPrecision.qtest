@@ -1209,5 +1209,351 @@ public class RestSchemaEnumPrecisionTest inherits QUnit::Test {
             assertThrows("TYPE-VALUE-ERROR", \imp_t.acceptsValue(), ("1.23456789012",));
             assertThrows("TYPE-VALUE-ERROR", \imp_t.acceptsValue(), (1.23456789099,));
         }
+
+        # Round-3 regression tests (umbrella/qorus-agy-1 review + cuttah/qore-batches 6 rules):
+        # 1 & 2. Exact float(MININT) = -2^63 inside int64; ONE canonical outside-int64 check for plain strings,
+        #        formatted strings (number.format), floats, numbers, +/-Inf across enum, allowed_values,
+        #        minimum, maximum, exclusive_minimum, exclusive_maximum, multiple_of
+        {
+            # Exact -2^63 as IEEE-754 double is inside signed int64 range
+            float min_f = float(MININT);
+            assertEq(-9223372036854775808.0, min_f);
+            AbstractDataProviderType sint_min_ok = AbstractDataProviderType::get("softint").copyWithConstraints(
+                <DataTypeConstraintInfo>{"minimum": MININT, "maximum": MAXINT});
+            assertEq(MININT, sint_min_ok.acceptsValue(min_f));
+            AbstractDataProviderType sint_min_enum = AbstractDataProviderType::get("softint").copyWithConstraints(
+                <DataTypeConstraintInfo>{"enum_values": (MININT.toString(),)});
+            assertEq(MININT, sint_min_enum.acceptsValue(min_f));
+            # +2^63 (9223372036854775808.0) is strictly above MAXINT -> rejected
+            assertThrows("TYPE-VALUE-ERROR", \sint_min_ok.acceptsValue(), (9223372036854775808.0,));
+            assertThrows("TYPE-VALUE-ERROR", \sint_min_ok.acceptsValue(), (-9223372036854777856.0,));
+
+            # Out-of-range plain string rejected by maximum=MAXINT, minimum=MININT, exclusive_*, multiple_of
+            AbstractDataProviderType sint_max_only = AbstractDataProviderType::get("softint").copyWithConstraints(
+                <DataTypeConstraintInfo>{"maximum": MAXINT});
+            assertEq(MAXINT, sint_max_only.acceptsValue("9223372036854775807"));
+            assertThrows("TYPE-VALUE-ERROR", \sint_max_only.acceptsValue(), ("9223372036854775808",));
+            assertThrows("TYPE-VALUE-ERROR", \sint_max_only.acceptsValue(), ("-9223372036854775809",));
+            assertThrows("TYPE-VALUE-ERROR", \sint_max_only.acceptsValue(), (-1e30,));
+            assertThrows("TYPE-VALUE-ERROR", \sint_max_only.acceptsValue(), (-1e30n,));
+            assertThrows("TYPE-VALUE-ERROR", \sint_max_only.acceptsValue(), (-@inf@,));
+            assertThrows("TYPE-VALUE-ERROR", \sint_max_only.acceptsValue(), (@inf@,));
+
+            AbstractDataProviderType sint_min_only = AbstractDataProviderType::get("softint").copyWithConstraints(
+                <DataTypeConstraintInfo>{"minimum": 0});
+            assertEq(0, sint_min_only.acceptsValue(0));
+            foreach auto bad in ((1e30, 1e30n, @inf@, -@inf@, "9223372036854775808", "-9223372036854775809")) {
+                assertThrows("TYPE-VALUE-ERROR", \sint_min_only.acceptsValue(), (bad,),
+                    "minimum=0 softint refuses " + sprintf("%y", bad));
+            }
+
+            AbstractDataProviderType sint_excl = AbstractDataProviderType::get("softint").copyWithConstraints(
+                <DataTypeConstraintInfo>{"exclusive_minimum": -10, "exclusive_maximum": MAXINT});
+            assertThrows("TYPE-VALUE-ERROR", \sint_excl.acceptsValue(), ("9223372036854775808",));
+            assertThrows("TYPE-VALUE-ERROR", \sint_excl.acceptsValue(), ("-9223372036854775809",));
+
+            AbstractDataProviderType sint_mult = AbstractDataProviderType::get("softint").copyWithConstraints(
+                <DataTypeConstraintInfo>{"multiple_of": 1});
+            assertEq(42, sint_mult.acceptsValue("42"));
+            assertThrows("TYPE-VALUE-ERROR", \sint_mult.acceptsValue(), ("9223372036854775808",));
+            assertThrows("TYPE-VALUE-ERROR", \sint_mult.acceptsValue(), (1e30,));
+
+            # Formatted strings (options."number.format") overflow check across enum, allowed_values, and bounds
+            AbstractDataProviderType fmt_enum = new QoreSoftIntDataType({"number.format": ".,"}).copyWithConstraints(
+                <DataTypeConstraintInfo>{"enum_values": (MAXINT.toString(), MININT.toString(), "1234")});
+            assertEq(1234, fmt_enum.acceptsValue("1.234"));
+            assertEq(MAXINT, fmt_enum.acceptsValue("9.223.372.036.854.775.807"));
+            assertEq(MININT, fmt_enum.acceptsValue("-9.223.372.036.854.775.808"));
+            assertThrows("TYPE-VALUE-ERROR", \fmt_enum.acceptsValue(), ("9.223.372.036.854.775.808",));
+            assertThrows("TYPE-VALUE-ERROR", \fmt_enum.acceptsValue(), ("-9.223.372.036.854.775.809",));
+            assertThrows("TYPE-VALUE-ERROR", \fmt_enum.acceptsValue(), ("1e30",));
+
+            AbstractDataProviderType fmt_max = new QoreSoftIntDataType({"number.format": ".,"}).copyWithConstraints(
+                <DataTypeConstraintInfo>{"maximum": MAXINT});
+            assertThrows("TYPE-VALUE-ERROR", \fmt_max.acceptsValue(), ("9.223.372.036.854.775.808",));
+            assertThrows("TYPE-VALUE-ERROR", \fmt_max.acceptsValue(), ("-9.223.372.036.854.775.809",));
+            assertThrows("TYPE-VALUE-ERROR", \fmt_max.acceptsValue(), ("1e30",));
+
+            QoreDataField fmt_field({
+                "name": "fmt_id",
+                "type": new QoreSoftIntDataType({"number.format": ".,"}),
+                "allowed_values": (MAXINT,),
+            });
+            assertEq(MAXINT, fmt_field.acceptsValue("9.223.372.036.854.775.807"));
+            assertThrows("FIELD-VALUE-ERROR", \fmt_field.acceptsValue(), ("9.223.372.036.854.775.808",));
+
+            # Whitespace-padded, decimal, and scientific-notation overflow strings on QoreDataType(SoftIntType)
+            foreach string bad_s in ((" 9223372036854775808 ", "9223372036854775808.0",
+                    "-9223372036854775809.0", "9223372036854775807.5", "1e30")) {
+                assertThrows("TYPE-VALUE-ERROR", \sint_max_only.acceptsValue(), (bad_s,),
+                    "softint maximum refuses " + sprintf("%y", bad_s));
+                assertThrows("TYPE-VALUE-ERROR", \sint_min_enum.acceptsValue(), (bad_s,),
+                    "softint enum refuses " + sprintf("%y", bad_s));
+            }
+            AbstractDataProviderType sint_enum_1 = AbstractDataProviderType::get("softint").copyWithConstraints(
+                <DataTypeConstraintInfo>{"enum_values": ("1", MAXINT.toString())});
+            assertThrows("TYPE-VALUE-ERROR", \sint_enum_1.acceptsValue(), (" 9223372036854775808 ",));
+            assertThrows("TYPE-VALUE-ERROR", \sint_enum_1.acceptsValue(), ("1e30",));
+
+            # Union containing a formatted softint with union-level maximum rejects overflow
+            AbstractDataProviderType fmt_union = new QoreUnionDataType(
+                (new QoreSoftIntDataType({"number.format": ".,"}), AbstractDataProviderTypeMap.bool)
+            ).copyWithConstraints(<DataTypeConstraintInfo>{"maximum": MAXINT});
+            assertEq(MAXINT, fmt_union.acceptsValue("9.223.372.036.854.775.807"));
+            assertThrows("TYPE-VALUE-ERROR", \fmt_union.acceptsValue(), ("9.223.372.036.854.775.808",));
+
+            # SoftListDataType element_allowed_values with scalar inputs (overflow and float->number widening)
+            QoreDataField soft_list_int({
+                "name": "ids",
+                "type": new SoftListDataType(SoftIntType),
+                "element_allowed_values": (MAXINT,),
+            });
+            assertEq((MAXINT,), soft_list_int.acceptsValue(MAXINT));
+            assertThrows("FIELD-VALUE-ERROR", \soft_list_int.acceptsValue(), ("9223372036854775808",));
+            assertThrows("FIELD-VALUE-ERROR", \soft_list_int.acceptsValue(), (1e30,));
+
+            QoreDataField soft_list_num({
+                "name": "vals",
+                "type": new SoftListDataType(SoftNumberType),
+                "element_allowed_values": (1.23456789012,),
+            });
+            assertEq(1, soft_list_num.acceptsValue(1.23456789012).size());
+            assertThrows("FIELD-VALUE-ERROR", \soft_list_num.acceptsValue(), (1.23456789099,));
+
+            # Regression: QoreIntDataTypeBase still honors qore.no_null (blacklist_type_hash) and default_value
+            AbstractDataProviderType no_null_opt = new QoreSoftIntDataType({"qore.no_null": True}).getOrNothingType();
+            assertEq(NOTHING, no_null_opt.acceptsValue(NOTHING));
+            assertThrows("TYPE-VALUE-ERROR", \no_null_opt.acceptsValue(), (NULL,));
+        }
+
+        # 3. OpenApi3UnionDataType and OpenApi3DiscriminatorDataType preserve subclass & constraints in
+        #    soft, or-nothing, and mandatory forms
+        {
+            OpenApi3::OpenApi3Schema union_doc = OpenApi3::OpenApi3Loader::fromString(make_json({
+                "openapi": "3.0.3",
+                "info": {"title": "UnionVariants", "version": "1.0.0"},
+                "paths": {},
+                "components": {
+                    "schemas": {
+                        "OneOfEnum": {
+                            "oneOf": (
+                                {"type": "number"},
+                                {"type": "string"},
+                            ),
+                            "enum": (1.23456789012, "alpha"),
+                        },
+                        "Cat": {
+                            "type": "object",
+                            "required": ("kind",),
+                            "properties": {
+                                "kind": {"type": "string"},
+                                "lives": {"type": "integer"},
+                            },
+                        },
+                        "Dog": {
+                            "type": "object",
+                            "required": ("kind",),
+                            "properties": {
+                                "kind": {"type": "string"},
+                                "bark": {"type": "boolean"},
+                            },
+                        },
+                        "Pet": {
+                            "type": "object",
+                            "required": ("kind",),
+                            "properties": {
+                                "kind": {"type": "string"},
+                            },
+                            "discriminator": {
+                                "propertyName": "kind",
+                                "mapping": {
+                                    "cat": "#/components/schemas/Cat",
+                                    "dog": "#/components/schemas/Dog",
+                                },
+                            },
+                        },
+                    },
+                },
+            }));
+
+            AbstractDataProviderType u_base = union_doc.components.schemas.OneOfEnum.getDataType(True);
+            assertEq("OpenApi3UnionDataType", u_base.className());
+            assertTrue(exists u_base.getConstraints().enum_values);
+
+            AbstractDataProviderType u_soft = u_base.getSoftType();
+            assertEq("OpenApi3UnionDataType", u_soft.className());
+            assertEq(u_base.getConstraints(), u_soft.getConstraints());
+            assertThrows("TYPE-VALUE-ERROR", \u_soft.acceptsValue(), (1.23456789099,));
+
+            AbstractDataProviderType u_opt = u_base.getOrNothingType();
+            assertEq("OpenApi3UnionDataType", u_opt.className());
+            assertTrue(u_opt.isOrNothingType());
+            assertEq(u_base.getConstraints(), u_opt.getConstraints());
+            assertEq(NOTHING, u_opt.acceptsValue(NOTHING));
+            assertThrows("TYPE-VALUE-ERROR", \u_opt.acceptsValue(), (1.23456789099,));
+
+            AbstractDataProviderType u_mand = u_opt.getMandatoryType();
+            assertEq("OpenApi3UnionDataType", u_mand.className());
+            assertFalse(u_mand.isOrNothingType());
+            assertEq(u_base.getConstraints(), u_mand.getConstraints());
+            assertThrows("TYPE-VALUE-ERROR", \u_mand.acceptsValue(), (NOTHING,));
+            assertThrows("TYPE-VALUE-ERROR", \u_mand.acceptsValue(), (1.23456789099,));
+
+            AbstractDataProviderType u_copy = cast<QoreUnionDataType>(u_base).copyWithUnionTypes(
+                cast<QoreUnionDataType>(u_base).getUnionTypes());
+            assertEq("OpenApi3UnionDataType", u_copy.className());
+            assertEq(u_base.getConstraints(), u_copy.getConstraints());
+            assertThrows("TYPE-VALUE-ERROR", \u_copy.acceptsValue(), (1.23456789099,));
+
+            AbstractDataProviderType d_raw = union_doc.components.schemas.Pet.getDataType(True);
+            assertEq("OpenApi3DiscriminatorDataType", d_raw.className());
+            AbstractDataProviderType d_base = d_raw.copyWithConstraints(
+                cast<hash<DataTypeConstraintInfo>>((d_raw.getConstraints() ?? {}) + {"min_properties": 2}));
+            assertEq("OpenApi3DiscriminatorDataType", d_base.className());
+            assertEq("kind", d_base.getConstraints().discriminator);
+            assertEq(2, d_base.getConstraints().min_properties);
+            assertEq({"kind": "cat", "lives": 9}, d_base.acceptsValue({"kind": "cat", "lives": 9}));
+            assertThrows("TYPE-VALUE-ERROR", \d_base.acceptsValue(), ({"kind": "cat"},));
+
+            AbstractDataProviderType d_soft = d_base.getSoftType();
+            assertEq("OpenApi3DiscriminatorDataType", d_soft.className());
+            assertEq("kind", d_soft.getConstraints().discriminator);
+            assertEq(2, d_soft.getConstraints().min_properties);
+            assertEq({"kind": "cat", "lives": 9}, d_soft.acceptsValue({"kind": "cat", "lives": "9"}));
+            assertThrows("TYPE-VALUE-ERROR", \d_soft.acceptsValue(), ({"kind": "cat"},));
+
+            AbstractDataProviderType d_opt = d_base.getOrNothingType();
+            assertEq("OpenApi3DiscriminatorDataType", d_opt.className());
+            assertTrue(d_opt.isOrNothingType());
+            assertEq("kind", d_opt.getConstraints().discriminator);
+            assertEq(2, d_opt.getConstraints().min_properties);
+            assertEq(NOTHING, d_opt.acceptsValue(NOTHING));
+            assertThrows("TYPE-VALUE-ERROR", \d_opt.acceptsValue(), ({"kind": "cat"},));
+
+            AbstractDataProviderType d_mand = d_opt.getMandatoryType();
+            assertEq("OpenApi3DiscriminatorDataType", d_mand.className());
+            assertFalse(d_mand.isOrNothingType());
+            assertEq("kind", d_mand.getConstraints().discriminator);
+            assertEq(2, d_mand.getConstraints().min_properties);
+            assertThrows("TYPE-VALUE-ERROR", \d_mand.acceptsValue(), (NOTHING,));
+            assertThrows("TYPE-VALUE-ERROR", \d_mand.acceptsValue(), ({"kind": "cat"},));
+
+            AbstractDataProviderType d_copy = cast<QoreUnionDataType>(d_base).copyWithUnionTypes(
+                cast<QoreUnionDataType>(d_base).getUnionTypes());
+            assertEq("OpenApi3DiscriminatorDataType", d_copy.className());
+            assertEq(2, d_copy.getConstraints().min_properties);
+            assertThrows("TYPE-VALUE-ERROR", \d_copy.acceptsValue(), ({"kind": "cat"},));
+        }
+
+        # 4. >9-digit display_name (both float and number) and error text preserve all digits
+        {
+            number hi_n = 1.00000000000000000001n;
+            number hi_n2 = 1.00000000000000000002n;
+            QoreDataField f_num({
+                "name": "hi_num",
+                "type": AbstractDataProviderTypeMap.number,
+                "allowed_values": (hi_n,),
+            });
+            assertEq("1.00000000000000000001", f_num.getAllowedValues()[0].display_name);
+            assertThrows("FIELD-VALUE-ERROR", "1\.00000000000000000002.*1\.00000000000000000001",
+                \f_num.acceptsValue(), (hi_n2,));
+
+            QoreDataField f_flt({
+                "name": "hi_flt",
+                "type": AbstractDataProviderTypeMap.float,
+                "allowed_values": (1.23456789012,),
+            });
+            assertEq("1.23456789012", f_flt.getAllowedValues()[0].display_name);
+            assertThrows("FIELD-VALUE-ERROR", "1\.23456789099.*1\.23456789012",
+                \f_flt.acceptsValue(), (1.23456789099,));
+
+            AbstractDataProviderType t_enum = AbstractDataProviderTypeMap.float.copyWithConstraints(
+                <DataTypeConstraintInfo>{"enum_values": ("1.23456789012",)});
+            assertThrows("TYPE-VALUE-ERROR", "1\.23456789099.*1\.23456789012",
+                \t_enum.acceptsValue(), (1.23456789099,));
+
+            AbstractDataProviderType t_bound = AbstractDataProviderTypeMap.number.copyWithConstraints(
+                <DataTypeConstraintInfo>{"minimum": hi_n2});
+            assertThrows("TYPE-VALUE-ERROR", "1\.00000000000000000002.*1\.00000000000000000001",
+                \t_bound.acceptsValue(), (hi_n,));
+
+            # RestSchemaValidator enumValueList error keeps >9 digits
+            OpenApi3::OpenApi3Schema err_doc = OpenApi3::OpenApi3Loader::fromString(make_json({
+                "openapi": "3.0.3",
+                "info": {"title": "ErrDigits", "version": "1.0.0"},
+                "paths": {},
+                "components": {
+                    "schemas": {
+                        "MixedListEnum": {
+                            "enum": (1.23456789012, ("nested", 1.23456789012)),
+                        },
+                    },
+                },
+            }));
+            OpenApi3::SchemaObject err_so = err_doc.components.schemas.MixedListEnum;
+            assertThrows("SCHEMA-VALIDATION-ERROR", "1\.23456789012", sub () {
+                auto v = 1.23456789099;
+                err_so.check(True, True, "/test", "GET", "v", \v);
+            });
+
+            # AsyncAPI const error keeps >9 digits
+            AsyncApi::AsyncApi3Schema aerr_doc = AsyncApi::AsyncApi3Loader::fromString(make_json({
+                "asyncapi": "3.0.0",
+                "info": {"title": "AsyncConstErr", "version": "1.0.0"},
+                "components": {
+                    "schemas": {
+                        "PreciseConst": {
+                            "type": "number",
+                            "const": 1.23456789012,
+                        },
+                    },
+                },
+            }));
+            AsyncApi::SchemaObject aerr_so = aerr_doc.components.schemas.PreciseConst;
+            assertThrows("SCHEMA-VALIDATION-ERROR", "1\.23456789012", sub () {
+                auto v = 1.23456789099;
+                aerr_so.check(True, True, "ch", "send", "v", \v);
+            });
+        }
+
+        # 5. NULL on a type with enum values: accepted ONLY where the type allows no value; mandatory enum refuses NULL
+        {
+            foreach string tname in (("int", "softint", "float", "softfloat", "number", "softnumber", "string",
+                    "softstring", "bool", "softbool")) {
+                AbstractDataProviderType mand = AbstractDataProviderTypeMap{tname}.copyWithConstraints(
+                    <DataTypeConstraintInfo>{"enum_values": ("0", "1", "a")});
+                assertFalse(mand.isOrNothingType());
+                assertThrows("TYPE-VALUE-ERROR", \mand.acceptsValue(), (NULL,),
+                    "mandatory enum " + tname + " refuses NULL");
+
+                AbstractDataProviderType opt_enum = mand.getOrNothingType();
+                assertTrue(opt_enum.isOrNothingType());
+                assertEq(NOTHING, opt_enum.acceptsValue(NULL),
+                    "optional enum *" + tname + " accepts NULL");
+            }
+            AbstractDataProviderType mand_u = new QoreUnionDataType(
+                (AbstractDataProviderTypeMap.int, AbstractDataProviderTypeMap.string)).copyWithConstraints(
+                <DataTypeConstraintInfo>{"enum_values": ("1", "a")});
+            assertThrows("TYPE-VALUE-ERROR", \mand_u.acceptsValue(), (NULL,));
+            AbstractDataProviderType opt_u = mand_u.getOrNothingType();
+            assertEq(NOTHING, opt_u.acceptsValue(NULL));
+
+            # QoreDataField allowed_values mandatory vs optional NULL
+            QoreDataField f_mand({
+                "name": "f_mand",
+                "type": AbstractDataProviderTypeMap.int,
+                "allowed_values": (1,),
+            });
+            assertThrows("TYPE-VALUE-ERROR", \f_mand.acceptsValue(), (NULL,));
+            QoreDataField f_opt({
+                "name": "f_opt",
+                "type": AbstractDataProviderTypeMap."*int",
+                "allowed_values": (1,),
+            });
+            assertEq(NOTHING, f_opt.acceptsValue(NULL));
+            AbstractDataProviderType any_enum = AbstractDataProviderTypeMap.any.copyWithConstraints(
+                <DataTypeConstraintInfo>{"enum_values": ("a",)});
+            assertEq(NULL, any_enum.acceptsValue(NULL));
+        }
     }
 }
