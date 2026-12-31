@@ -3624,8 +3624,9 @@ public namespace RestHandler {
                 # address/header field put back by getWholeRequest()); the listener's log option is for bodies, not for
                 # addresses and headers, so only the error code and the names of these fields are logged
                 auto ct = http_get_field(hdr, "content-type");
-                logDebug("REST DBG: %s (content type %y, %d bytes, with-held fields: %s) at %s:%d", ex.err,
-                    http_mask_value(ct), body.size(), withheld_names.join(", "), ex.file, ex.line);
+                logDebug("REST DBG: %s (content type %y, %d bytes, with-held fields: %s) at %s:%d",
+                    log_get_masked_exception_code(ex), http_mask_value(ct), body.size(),
+                    withheld_names.join(", "), ex.file, ex.line);
             } else if (mayLogRecvBodyText()) {
                 logDebug("REST DBG: %s", maskData(get_exception_string(ex)));
             } else {
@@ -3633,8 +3634,8 @@ public namespace RestHandler {
                 # http_mask_value() takes any value, so "auto" here avoids a throw in the log code that would
                 # lose the 400 response when debug logging is enabled
                 auto ct = http_get_field(hdr, "content-type");
-                logDebug("REST DBG: %s (content type %y, %d bytes) at %s:%d", ex.err, http_mask_value(ct),
-                    body.size(), ex.file, ex.line);
+                logDebug("REST DBG: %s (content type %y, %d bytes) at %s:%d", log_get_masked_exception_code(ex),
+                    http_mask_value(ct), body.size(), ex.file, ex.line);
             }
         }
 
@@ -3657,7 +3658,8 @@ public namespace RestHandler {
                 logDebug("%s: %s", tag, maskData(get_exception_string(ex)));
             } else {
                 auto ct = http_get_field(hdr, "content-type");
-                logDebug("%s: %s (content type %y) at %s:%d", tag, ex.err, http_mask_value(ct), ex.file, ex.line);
+                logDebug("%s: %s (content type %y) at %s:%d", tag, log_get_masked_exception_code(ex),
+                    http_mask_value(ct), ex.file, ex.line);
             }
         }
 
