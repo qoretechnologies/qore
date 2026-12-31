@@ -845,12 +845,14 @@ class HttpServerHandlerPoolOutlivesControllerTest inherits QUnit::Test {
         assertEq("submitted", ctl.submitted.get(HangTimeout), "the task of request B is queued");
         assertEq(1, bl.getDispatchCounter().getCount(), "request B is counted by its listener");
 
-        # the stop of the listener waits for request B (if it reads the listener's count before the stop of the
-        # controller below, which ends the listener's registration)
+        # the stop of the listener starts when the controller has been stopped in the task of request A, and a pool that
+        # is deleted there is gone: the thread of the stop finds no pool
+        Counter stop_go(1);
         if (listener_stop) {
             Counter done(1);
             background sub () {
                 on_exit done.dec();
+                stop_go.waitForZero(HangTimeout);
                 try {
                     srv.stopListenerID(li.id);
                 } catch (hash<ExceptionInfo> ex) {
@@ -877,6 +879,7 @@ class HttpServerHandlerPoolOutlivesControllerTest inherits QUnit::Test {
             if (after_stop) {
                 after_stop(pool, ctl);
             }
+            stop_go.dec();
         };
         h.release.dec();
         assertEq("done", h.done.get(HangTimeout), "the handler of request A has stopped the controller");
