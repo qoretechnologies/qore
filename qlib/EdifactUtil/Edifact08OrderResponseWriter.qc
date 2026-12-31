@@ -179,6 +179,22 @@ public namespace EdifactUtil {
             return val;
         }
 
+        #! Validates a GS1 Modulo-10 check digit on an all-digit identifier (SSCC-18, GTIN, GLN)
+        static checkGs1Mod10(string digits, string label, string ctx) {
+            binary b = binary(digits);
+            int n = b.size();
+            int sum = 0;
+            # GS1 Mod-10 weights from right to left before the check digit: 3, 1, 3, 1, ...
+            for (int i = n - 2, bool w3 = True; i >= 0; --i, w3 = !w3) {
+                int d = b[i] - 0x30;
+                sum += w3 ? (d * 3) : d;
+            }
+            int expected = (10 - (sum % 10)) % 10;
+            if ((b[n - 1] - 0x30) != expected) {
+                throw "EDIFACT-VALIDATION-ERROR", sprintf("%s: invalid %s check digit", ctx, label);
+            }
+        }
+
         #! Escapes EDIFACT delimiter characters using the active release character
         static string escapeComponent(string val, hash<EdifactDelimiterInfo> delim) {
             string res = "";
@@ -582,6 +598,11 @@ public namespace EdifactUtil {
             return staged_msgs.size();
         }
 
+        #! Returns the total staged wire bytes (header + message bodies)
+        int getStagedBytes() {
+            return header_bytes.size() + staged_body_bytes;
+        }
+
         #! Returns the assembled wire bytes for all staged responses
         binary renderBinary() {
             if (staged_msgs.empty()) {
@@ -681,9 +702,14 @@ public namespace EdifactUtil {
                 if (exists line.unit_price && line.unit_price < 0n) {
                     throw "EDIFACT-VALIDATION-ERROR", sprintf("%s, field unit_price: must be non-negative", lctx);
                 }
-                if (exists line.price_basis && line.price_basis.val()
-                        && !EdifactWriterSupport::PriceBasisToWireMap{line.price_basis}) {
-                    throw "EDIFACT-VALIDATION-ERROR", sprintf("%s, field price_basis: must be 'net' or 'gross'", lctx);
+                if (exists line.price_basis && line.price_basis.val()) {
+                    if (!exists line.unit_price) {
+                        throw "EDIFACT-VALIDATION-ERROR", sprintf("%s, field price_basis: requires unit_price", lctx);
+                    }
+                    if (!EdifactWriterSupport::PriceBasisToWireMap{line.price_basis}) {
+                        throw "EDIFACT-VALIDATION-ERROR", sprintf("%s, field price_basis: must be 'net' or 'gross'",
+                            lctx);
+                    }
                 }
                 if (exists line.line_amount && line.line_amount < 0n) {
                     throw "EDIFACT-VALIDATION-ERROR", sprintf("%s, field line_amount: must be non-negative", lctx);
@@ -700,6 +726,9 @@ public namespace EdifactUtil {
                 EdifactWriterSupport::resolveWireUnit(line.unit_of_measure, line.raw_unit_of_measure, syntax_id,
                     lctx + ", field unit_of_measure");
                 if (exists line.price_unit && line.price_unit.val()) {
+                    if (!exists line.unit_price) {
+                        throw "EDIFACT-VALIDATION-ERROR", sprintf("%s, field price_unit: requires unit_price", lctx);
+                    }
                     EdifactWriterSupport::resolveWireUnit(line.price_unit, NOTHING, syntax_id,
                         lctx + ", field price_unit");
                 }
@@ -996,6 +1025,10 @@ public namespace EdifactUtil {
             EdifactOrderResponseWriter writer;
         }
 
+        private:internal {
+            transient *object kept;
+        }
+
         #! Creates the data provider for a destination path
         constructor(string path, *hash<auto> opts) {
             target_path = path;
@@ -1026,10 +1059,18 @@ public namespace EdifactUtil {
             return EdiOrderResponseRecordType.getFields();
         }
 
-        #! Validates and stages one EdiOrderResponse record in memory
+        #! Validates and stages one EdiOrderResponse record in memory, charging KeptData incrementally
         private *hash<auto> createRecordImpl(hash<auto> rec, *hash<auto> create_options) {
+            int before_bytes = writer.getStagedBytes();
             hash<EdiOrderResponse> typed = cast<hash<EdiOrderResponse>>(rec);
             writer.addResponse(typed);
+            int delta = writer.getStagedBytes() - before_bytes;
+            if (keep_limited && delta > 0) {
+                if (!kept) {
+                    kept = countKeptData("edifact-ordrsp-write");
+                }
+                kept.add(delta);
+            }
             return rec;
         }
 
@@ -1037,9 +1078,11 @@ public namespace EdifactUtil {
         private *hash<GeneratedDataInfo> finishCreateImpl() {
             int count = writer.getCount();
             binary wire = writer.renderBinary();
-            if (keep_limited && wire.size() > 0) {
-                object kept = countKeptData("edifact-ordrsp-write");
-                kept.add(wire.size());
+            if (keep_limited && wire.size() > writer.getStagedBytes()) {
+                if (!kept) {
+                    kept = countKeptData("edifact-ordrsp-write");
+                }
+                kept.add(wire.size() - writer.getStagedBytes());
             }
             if (exists target_path) {
                 if (wire.size() > 0) {

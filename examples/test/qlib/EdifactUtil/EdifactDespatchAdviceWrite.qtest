@@ -237,11 +237,88 @@ class EdifactDespatchAdviceWriteTest inherits QUnit::Test {
             w.addDespatchAdvice(three_cyc);
         });
 
-        # Invalid SSCC-18 (must be 18 digits)
+        # Invalid SSCC-18 (wrong length AND wrong GS1 Mod-10 check digit)
         hash<EdiDespatchAdvice> bad_sscc = makeNestedShipment();
         bad_sscc.packages[0].sscc = "12345";
         assertThrows("EDIFACT-VALIDATION-ERROR", "18 digits", sub () {
             w.addDespatchAdvice(bad_sscc);
+        });
+        bad_sscc.packages[0].sscc = "354123450000000018"; # check digit should be 4, not 8
+        assertThrows("EDIFACT-VALIDATION-ERROR", "check digit", sub () {
+            w.addDespatchAdvice(bad_sscc);
+        });
+
+        # Disconnected cycle alongside a valid root must be refused
+        hash<EdiDespatchAdvice> disc_cyc = makeNestedShipment();
+        disc_cyc.packages = (
+            <EdiPackage>{"package_id": "ROOT"},
+            <EdiPackage>{"package_id": "X", "parent_package_id": "Y"},
+            <EdiPackage>{"package_id": "Y", "parent_package_id": "X"},
+        );
+        disc_cyc.lines[0].package_id = "ROOT";
+        assertThrows("EDIFACT-VALIDATION-ERROR", "cycle", sub () {
+            w.addDespatchAdvice(disc_cyc);
+        });
+
+        # Sibling order stability: grandchild of B before A, B sharing ROOT must emit ROOT -> A -> B -> grandchild
+        hash<EdiDespatchAdvice> sib = makeNestedShipment("DES-SIB");
+        sib.packages = (
+            <EdiPackage>{"package_id": "GC-B", "parent_package_id": "B", "package_type": "GC"},
+            <EdiPackage>{"package_id": "A", "parent_package_id": "ROOT", "package_type": "TA"},
+            <EdiPackage>{"package_id": "B", "parent_package_id": "ROOT", "package_type": "TB"},
+            <EdiPackage>{"package_id": "ROOT", "package_type": "TR"},
+        );
+        sib.lines[0].package_id = "GC-B";
+        EdifactDespatchAdviceWriter w_sib();
+        w_sib.addDespatchAdvice(sib);
+        string sib_txt = binary_to_string(w_sib.renderBinary(), "ISO-8859-1");
+        int pos_tr = sib_txt.find("PAC+1++TR'");
+        int pos_ta = sib_txt.find("PAC+1++TA'");
+        int pos_tb = sib_txt.find("PAC+1++TB'");
+        int pos_gc = sib_txt.find("PAC+1++GC'");
+        assertTrue(pos_tr > 0 && pos_tr < pos_ta && pos_ta < pos_tb && pos_tb < pos_gc,
+            sprintf("expected ROOT < A < B < GC-B, got %d < %d < %d < %d", pos_tr, pos_ta, pos_tb, pos_gc));
+
+        # Deep reverse chain (500 packages P500 -> P499 -> ... -> P1) handled iteratively without recursion overflow
+        hash<EdiDespatchAdvice> deep = makeNestedShipment("DES-DEEP");
+        list<hash<EdiPackage>> chain = ();
+        for (int i = 500; i >= 1; --i) {
+            push chain, <EdiPackage>{
+                "package_id": sprintf("P%d", i),
+                "parent_package_id": i > 1 ? sprintf("P%d", i - 1) : NOTHING,
+            };
+        }
+        deep.packages = chain;
+        deep.lines[0].package_id = "P500";
+        EdifactDespatchAdviceWriter w_deep();
+        w_deep.addDespatchAdvice(deep);
+        string deep_txt = binary_to_string(w_deep.renderBinary(), "ISO-8859-1");
+        assertTrue(deep_txt.find("CPS+1'") > 0);
+        assertTrue(deep_txt.find("CPS+500+499'") > 0);
+
+        # Line order_line_number falls back to header order_number (RFF+ON:PO1:7), and refuses orphan without either
+        hash<EdiDespatchAdvice> fb = makeNestedShipment("DES-FB");
+        fb.order_number = "PO1";
+        fb.lines[0].order_number = NOTHING;
+        fb.lines[0].order_line_number = "7";
+        EdifactDespatchAdviceWriter w_fb();
+        w_fb.addDespatchAdvice(fb);
+        assertTrue(binary_to_string(w_fb.renderBinary(), "ISO-8859-1").find("RFF+ON:PO1:7'") > 0);
+
+        hash<EdiDespatchAdvice> orphan = makeNestedShipment("DES-ORPH");
+        orphan.order_number = NOTHING;
+        orphan.lines[0].order_number = NOTHING;
+        orphan.lines[0].order_line_number = "7";
+        assertThrows("EDIFACT-VALIDATION-ERROR", "message 1, line 1, field order_line_number", sub () {
+            w.addDespatchAdvice(orphan);
+        });
+
+        # Package weight_unit without gross_weight is refused (never silently dropped)
+        hash<EdiDespatchAdvice> orphan_wu = makeNestedShipment("DES-WU");
+        orphan_wu.packages[0].gross_weight = NOTHING;
+        orphan_wu.packages[0].weight_unit = EdiUnitOfMeasure::Kilogram;
+        assertThrows("EDIFACT-VALIDATION-ERROR", "weight_unit.*gross_weight", sub () {
+            w.addDespatchAdvice(orphan_wu);
         });
 
         # Non-positive quantity_despatched

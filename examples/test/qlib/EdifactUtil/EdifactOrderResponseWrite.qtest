@@ -447,6 +447,21 @@ class EdifactOrderResponseWriteTest inherits QUnit::Test {
             w.addResponse(inc2);
         });
 
+        # price_basis / price_unit without unit_price refused (never silently dropped)
+        hash<EdiOrderResponse> orphan_pb = makeAcceptedResponse();
+        orphan_pb.lines[0].unit_price = NOTHING;
+        orphan_pb.lines[0].price_basis = EdiPriceBasis::Net;
+        assertThrows("EDIFACT-VALIDATION-ERROR", "price_basis.*unit_price", sub () {
+            w.addResponse(orphan_pb);
+        });
+        hash<EdiOrderResponse> orphan_pu = makeAcceptedResponse();
+        orphan_pu.lines[0].unit_price = NOTHING;
+        orphan_pu.lines[0].price_basis = NOTHING;
+        orphan_pu.lines[0].price_unit = EdiUnitOfMeasure::Piece;
+        assertThrows("EDIFACT-VALIDATION-ERROR", "price_unit.*unit_price", sub () {
+            w.addResponse(orphan_pu);
+        });
+
         # Unsupported interchange.standard refused with EDIFACT-PROFILE-ERROR
         hash<EdiOrderResponse> bad_std = makeAcceptedResponse();
         bad_std.interchange = <EdiInterchangeMeta>{

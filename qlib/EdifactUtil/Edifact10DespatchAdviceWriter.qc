@@ -143,7 +143,7 @@ public namespace EdifactUtil {
                     limits.max_messages);
             }
             int msg_idx = staged_msgs.size() + 1;
-            validateDespatchAdvice(adv, msg_idx);
+            list<hash<EdiPackage>> ordered_pkgs = validateDespatchAdvice(adv, msg_idx);
 
             hash<auto> env = EdifactWriterSupport::resolveAndCheckEnvelope(locked_env, adv.interchange,
                 adv.supplier.id, adv.buyer.id, sender_id, sender_qualifier, recipient_id, recipient_qualifier,
@@ -167,7 +167,7 @@ public namespace EdifactUtil {
                 throw "EDIFACT-LIMIT-ERROR", sprintf("output exceeds max_output_bytes limit (%d bytes)",
                     limits.max_output_bytes);
             }
-            binary msg_wire = renderMessageBytes(adv, mref, msg_idx, remaining);
+            binary msg_wire = renderMessageBytes(adv, ordered_pkgs, mref, msg_idx, remaining);
 
             if (!exists locked_env) {
                 locked_env = env;
@@ -181,6 +181,11 @@ public namespace EdifactUtil {
         #! Returns the number of staged despatch advices
         int getCount() {
             return staged_msgs.size();
+        }
+
+        #! Returns the total staged wire bytes (header + message bodies)
+        int getStagedBytes() {
+            return header_bytes.size() + staged_body_bytes;
         }
 
         #! Returns the assembled wire bytes for all staged despatch advices
@@ -202,8 +207,16 @@ public namespace EdifactUtil {
             return out;
         }
 
-        #! Validates a single EdiDespatchAdvice including package references and cycle detection
-        private validateDespatchAdvice(hash<EdiDespatchAdvice> adv, int msg_idx) {
+        #! Validates an 18-digit GS1 SSCC-18 including its Modulo-10 check digit
+        private static validateSscc18(string sscc, string ctx) {
+            if (sscc !~ /^[0-9]{18}$/) {
+                throw "EDIFACT-VALIDATION-ERROR", sprintf("%s: SSCC-18 must be exactly 18 digits", ctx);
+            }
+            EdifactWriterSupport::checkGs1Mod10(sscc, "GS1 SSCC-18", ctx);
+        }
+
+        #! Validates a single EdiDespatchAdvice and returns topologically ordered packages via O(V) iterative DFS
+        private list<hash<EdiPackage>> validateDespatchAdvice(hash<EdiDespatchAdvice> adv, int msg_idx) {
             string pfx = sprintf("message %d", msg_idx);
             if (adv.interchange && adv.interchange.standard.val()
                     && adv.interchange.standard != Eancom2002S3D01BProfile) {
@@ -233,9 +246,15 @@ public namespace EdifactUtil {
                 EdifactWriterSupport::checkElement(adv.tracking_number, 35, syntax_id, pfx + ", field tracking_number");
             }
 
-            # Validate packages: unique IDs, valid parent links, cycle-free hierarchy, valid SSCC-18
-            hash<string, *string> pkg_parent;
-            if (adv.packages) {
+            # Single O(V) iterative pass: validate packages, check parent refs & cycles, and order topologically
+            list<hash<EdiPackage>> ordered_pkgs = ();
+            hash<string, hash<EdiPackage>> by_id;
+            if (adv.packages && !adv.packages.empty()) {
+                if (adv.packages.size() > limits.max_lines_per_message) {
+                    throw "EDIFACT-LIMIT-ERROR", sprintf("%s: package count exceeds max_lines_per_message limit (%d)",
+                        pfx, limits.max_lines_per_message);
+                }
+                list<string> pkg_ids = ();
                 for (int i = 0; i < adv.packages.size(); ++i) {
                     hash<EdiPackage> pkg = adv.packages[i];
                     string pkctx = sprintf("%s, package %d", pfx, i + 1);
@@ -243,14 +262,11 @@ public namespace EdifactUtil {
                         throw "EDIFACT-VALIDATION-ERROR", sprintf("%s, field package_id: required", pkctx);
                     }
                     EdifactWriterSupport::checkElement(pkg.package_id, 35, syntax_id, pkctx + ", field package_id");
-                    if (pkg_parent.hasKey(pkg.package_id)) {
+                    if (by_id.hasKey(pkg.package_id)) {
                         throw "EDIFACT-VALIDATION-ERROR", sprintf("%s, field package_id: duplicate package_id", pkctx);
                     }
                     if (exists pkg.sscc && pkg.sscc.val()) {
-                        if (pkg.sscc !~ /^[0-9]{18}$/) {
-                            throw "EDIFACT-VALIDATION-ERROR", sprintf("%s, field sscc: SSCC-18 must be exactly 18 "
-                                "digits", pkctx);
-                        }
+                        validateSscc18(pkg.sscc, pkctx + ", field sscc");
                     }
                     if (exists pkg.package_type && pkg.package_type.val()) {
                         EdifactWriterSupport::checkElement(pkg.package_type, 17, syntax_id,
@@ -261,28 +277,50 @@ public namespace EdifactUtil {
                             pkctx);
                     }
                     if (exists pkg.weight_unit && pkg.weight_unit.val()) {
+                        if (!exists pkg.gross_weight) {
+                            throw "EDIFACT-VALIDATION-ERROR", sprintf("%s, field weight_unit: requires gross_weight",
+                                pkctx);
+                        }
                         EdifactWriterSupport::resolveWireUnit(pkg.weight_unit, NOTHING, syntax_id,
                             pkctx + ", field weight_unit");
                     }
-                    pkg_parent{pkg.package_id} = (exists pkg.parent_package_id && pkg.parent_package_id.val())
-                        ? pkg.parent_package_id : NOTHING;
+                    by_id{pkg.package_id} = pkg;
+                    push pkg_ids, pkg.package_id;
                 }
-                # Check all parent_package_id references exist and contain no cycles
-                foreach string pid in (keys pkg_parent) {
-                    *string cur = pkg_parent{pid};
-                    if (exists cur && !pkg_parent.hasKey(cur)) {
-                        throw "EDIFACT-VALIDATION-ERROR", sprintf("%s, field parent_package_id: references unknown "
-                            "package", pfx);
-                    }
-                    hash<string, bool> visited = {pid: True};
-                    while (exists cur) {
-                        if (visited{cur}) {
-                            throw "EDIFACT-VALIDATION-ERROR", sprintf("%s, field parent_package_id: package hierarchy "
-                                "contains a cycle", pfx);
+                list<string> roots = ();
+                hash<string, list<string>> children;
+                foreach string pid in (pkg_ids) {
+                    *string par = by_id{pid}.parent_package_id;
+                    if (exists par && par.val()) {
+                        if (!by_id.hasKey(par)) {
+                            throw "EDIFACT-VALIDATION-ERROR", sprintf("%s, field parent_package_id: references unknown "
+                                "package", pfx);
                         }
-                        visited{cur} = True;
-                        cur = pkg_parent{cur};
+                        if (!children.hasKey(par)) {
+                            children{par} = ();
+                        }
+                        push children{par}, pid;
+                    } else {
+                        push roots, pid;
                     }
+                }
+                list<string> stack = ();
+                for (int i = roots.size() - 1; i >= 0; --i) {
+                    push stack, roots[i];
+                }
+                while (!stack.empty()) {
+                    string cur = pop stack;
+                    push ordered_pkgs, by_id{cur};
+                    if (children.hasKey(cur)) {
+                        list<string> kids = children{cur};
+                        for (int i = kids.size() - 1; i >= 0; --i) {
+                            push stack, kids[i];
+                        }
+                    }
+                }
+                if (ordered_pkgs.size() != adv.packages.size()) {
+                    throw "EDIFACT-VALIDATION-ERROR", sprintf("%s, field parent_package_id: package hierarchy "
+                        "contains a cycle", pfx);
                 }
             }
 
@@ -294,6 +332,7 @@ public namespace EdifactUtil {
                     pfx, limits.max_lines_per_message);
             }
 
+            bool has_header_order = exists adv.order_number && adv.order_number.val();
             hash<string, bool> seen_lines;
             for (int i = 0; i < adv.lines.size(); ++i) {
                 hash<EdiDespatchLine> line = adv.lines[i];
@@ -309,7 +348,7 @@ public namespace EdifactUtil {
                 if (line.quantity_despatched <= 0n) {
                     throw "EDIFACT-VALIDATION-ERROR", sprintf("%s, field quantity_despatched: must be positive", lctx);
                 }
-                if (exists line.package_id && line.package_id.val() && !pkg_parent.hasKey(line.package_id)) {
+                if (exists line.package_id && line.package_id.val() && !by_id.hasKey(line.package_id)) {
                     throw "EDIFACT-VALIDATION-ERROR", sprintf("%s, field package_id: references unknown package", lctx);
                 }
                 if (exists line.gtin && line.gtin.val()) {
@@ -327,6 +366,10 @@ public namespace EdifactUtil {
                 if (exists line.order_line_number && line.order_line_number.val()) {
                     EdifactWriterSupport::checkElement(line.order_line_number, 6, syntax_id,
                         lctx + ", field order_line_number");
+                    if (!(exists line.order_number && line.order_number.val()) && !has_header_order) {
+                        throw "EDIFACT-VALIDATION-ERROR", sprintf("%s, field order_line_number: requires line or "
+                            "header order_number", lctx);
+                    }
                 }
                 if (exists line.batch_number && line.batch_number.val()) {
                     EdifactWriterSupport::checkElement(line.batch_number, 35, syntax_id, lctx + ", field batch_number");
@@ -334,35 +377,12 @@ public namespace EdifactUtil {
                 EdifactWriterSupport::resolveWireUnit(line.unit_of_measure, line.raw_unit_of_measure, syntax_id,
                     lctx + ", field unit_of_measure");
             }
-        }
-
-        #! Orders packages topologically (parents before children) preserving wire order among siblings
-        private static list<hash<EdiPackage>> orderPackages(list<hash<EdiPackage>> pkgs) {
-            hash<string, hash<EdiPackage>> by_id;
-            foreach hash<EdiPackage> p in (pkgs) {
-                by_id{p.package_id} = p;
-            }
-            list<hash<EdiPackage>> ordered = ();
-            hash<string, bool> emitted;
-            code emit = sub (string pid) {
-                if (emitted{pid}) {
-                    return;
-                }
-                hash<EdiPackage> p = by_id{pid};
-                if (exists p.parent_package_id && p.parent_package_id.val()) {
-                    emit(p.parent_package_id);
-                }
-                emitted{pid} = True;
-                push ordered, p;
-            };
-            foreach hash<EdiPackage> p in (pkgs) {
-                emit(p.package_id);
-            }
-            return ordered;
+            return ordered_pkgs;
         }
 
         #! Renders one validated DESADV message (UNH..UNT) to wire bytes while enforcing remaining byte budget
-        private binary renderMessageBytes(hash<EdiDespatchAdvice> adv, string mref, int msg_idx, int max_bytes) {
+        private binary renderMessageBytes(hash<EdiDespatchAdvice> adv, list<hash<EdiPackage>> ordered_pkgs,
+                string mref, int msg_idx, int max_bytes) {
             binary buf = binary();
             int seg_count = 0;
             string dec = delim.decimal_notation;
@@ -431,10 +451,10 @@ public namespace EdifactUtil {
             }
 
             int next_cps = 1;
-            if (adv.packages && adv.packages.size() > 0) {
-                list<hash<EdiPackage>> ordered = orderPackages(adv.packages);
+            *string hdr_order = (exists adv.order_number && adv.order_number.val()) ? adv.order_number : NOTHING;
+            if (!ordered_pkgs.empty()) {
                 hash<string, int> cps_num;
-                foreach hash<EdiPackage> pkg in (ordered) {
+                foreach hash<EdiPackage> pkg in (ordered_pkgs) {
                     int hnum = next_cps++;
                     cps_num{pkg.package_id} = hnum;
                     list<auto!> cps_elems = (string(hnum),);
@@ -468,7 +488,7 @@ public namespace EdifactUtil {
 
                     if (lines_by_pkg.hasKey(pkg.package_id)) {
                         foreach hash<EdiDespatchLine> line in (lines_by_pkg{pkg.package_id}) {
-                            emitDespatchLine(emit, line, dec, pfx);
+                            emitDespatchLine(emit, line, hdr_order, dec, pfx);
                         }
                     }
                 }
@@ -478,7 +498,7 @@ public namespace EdifactUtil {
                 int hnum = next_cps++;
                 emit(EdifactWriterSupport::formatSegment("CPS", (string(hnum),), delim, line_break));
                 foreach hash<EdiDespatchLine> line in (unpackaged) {
-                    emitDespatchLine(emit, line, dec, pfx);
+                    emitDespatchLine(emit, line, hdr_order, dec, pfx);
                 }
             }
 
@@ -488,7 +508,7 @@ public namespace EdifactUtil {
             return buf;
         }
 
-        private emitDespatchLine(code emit, hash<EdiDespatchLine> line, string dec, string pfx) {
+        private emitDespatchLine(code emit, hash<EdiDespatchLine> line, *string hdr_order, string dec, string pfx) {
             string wire_unit = EdifactWriterSupport::resolveWireUnit(line.unit_of_measure, line.raw_unit_of_measure,
                 syntax_id, pfx + ", field unit_of_measure");
             list<auto!> lin_elems = (line.line_number, "");
@@ -513,10 +533,16 @@ public namespace EdifactUtil {
                 (("12", EdifactWriterSupport::formatDecimal(line.quantity_despatched, dec, 15,
                     pfx + ", field quantity_despatched"), wire_unit),), delim, line_break));
 
-            # Line-level RFF+ON:<order_number>:<order_line_number>
-            if (exists line.order_number && line.order_number.val()) {
-                list<string> c506 = ("ON", line.order_number);
-                if (exists line.order_line_number && line.order_line_number.val()) {
+            # Line-level RFF+ON:<order_number>[:<order_line_number>] (falls back to header order_number when line
+            # order_line_number is set without line order_number)
+            *string eff_order = (exists line.order_number && line.order_number.val()) ? line.order_number : NOTHING;
+            bool has_line_ord = exists line.order_line_number && line.order_line_number.val();
+            if (!exists eff_order && has_line_ord) {
+                eff_order = hdr_order;
+            }
+            if (exists eff_order) {
+                list<string> c506 = ("ON", eff_order);
+                if (has_line_ord) {
                     push c506, line.order_line_number;
                 }
                 emit(EdifactWriterSupport::formatSegment("RFF", (c506,), delim, line_break));
@@ -588,6 +614,10 @@ public namespace EdifactUtil {
             EdifactDespatchAdviceWriter writer;
         }
 
+        private:internal {
+            transient *object kept;
+        }
+
         constructor(string path, *hash<auto> opts) {
             target_path = path;
             creator_url_mode = get_url_parse_mode();
@@ -616,18 +646,29 @@ public namespace EdifactUtil {
             return EdiDespatchAdviceRecordType.getFields();
         }
 
+        #! Validates and stages one EdiDespatchAdvice record in memory, charging KeptData incrementally
         private *hash<auto> createRecordImpl(hash<auto> rec, *hash<auto> create_options) {
+            int before_bytes = writer.getStagedBytes();
             hash<EdiDespatchAdvice> typed = cast<hash<EdiDespatchAdvice>>(rec);
             writer.addDespatchAdvice(typed);
+            int delta = writer.getStagedBytes() - before_bytes;
+            if (keep_limited && delta > 0) {
+                if (!kept) {
+                    kept = countKeptData("edifact-desadv-write");
+                }
+                kept.add(delta);
+            }
             return rec;
         }
 
         private *hash<GeneratedDataInfo> finishCreateImpl() {
             int count = writer.getCount();
             binary wire = writer.renderBinary();
-            if (keep_limited && wire.size() > 0) {
-                object kept = countKeptData("edifact-desadv-write");
-                kept.add(wire.size());
+            if (keep_limited && wire.size() > writer.getStagedBytes()) {
+                if (!kept) {
+                    kept = countKeptData("edifact-desadv-write");
+                }
+                kept.add(wire.size() - writer.getStagedBytes());
             }
             if (exists target_path) {
                 if (wire.size() > 0) {
