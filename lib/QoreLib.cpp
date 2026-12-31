@@ -69,6 +69,7 @@
 #include "qore/intern/QoreNeverDestroyed.h"
 #include "qore/intern/QoreDiagnosticOutput.h"
 #include "qore/intern/QoreTeardownIteration.h"
+#include "qore/intern/QoreTextWork.h"
 
 #include <algorithm>
 #include <atomic>
@@ -1252,6 +1253,8 @@ static QoreStringNode* qore_sprintf_intern(ExceptionSink* xsink, const QoreStrin
         ? (arg_list ? arg_list->size() : 0)
         : QORE_MIN(static_cast<size_t>(last_arg), arg_list ? arg_list->size() : 0);
 
+    // the bytes that the arguments add to the text
+    QoreTextWork work(**buf);
     //printd(5, "qore_sprintf_intern() bs: %d arg_offset: %zd arg_size: %zd last_arg: %d arg_list: %p (%zd) fmt: '%s'\n", broken_sprintf, arg_offset, arg_size, last_arg, arg_list, arg_list ? arg_list->size() : 0, fmt->c_str());
     for (size_t i = 0; i < l; ++i) {
         if (pstr[i] == '%' && (!broken_sprintf || arg_offset < arg_size)) {
@@ -1265,7 +1268,7 @@ static QoreStringNode* qore_sprintf_intern(ExceptionSink* xsink, const QoreStrin
                 use_arg = false;
             }
             i += process_opt(*buf, (char*)&pstr[i], param_value, field, arg_used, xsink);
-            if (*xsink) {
+            if (*xsink || work.check(xsink)) {
                 return nullptr;
             }
             if (use_arg && !arg_used) {

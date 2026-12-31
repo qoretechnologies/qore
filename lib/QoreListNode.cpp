@@ -46,6 +46,7 @@
 #include "qore/intern/SelfVarrefNode.h"
 #include "qore/intern/StaticClassVarRefNode.h"
 #include "qore/intern/ql_debug.h"
+#include "qore/intern/QoreTextWork.h"
 
 #include <limits>
 #include <algorithm>
@@ -1812,12 +1813,13 @@ QoreListNode* QoreListNode::reverse() const {
     @param str the string to add the text to
     @param foff the format of the list
     @param fbh the bounds of the list
+    @param work the work for the text of the list
     @param xsink for exceptions
 
     @return 0 for OK, 1 if the bounds of the list end it here, -1 for an exception
 */
 static QORE_INTERN_ALWAYS_INLINE int format_yaml_list_hash(const QoreHashNode* hash, const QoreHashNode* h,
-        QoreString& str, int foff, QoreFormatBoundsHelper& fbh, ExceptionSink* xsink) {
+        QoreString& str, int foff, QoreFormatBoundsHelper& fbh, QoreTextWork& work, ExceptionSink* xsink) {
     const int indent = FMT_YAML_LONG - foff;
     // Check if this is a simple single-key hash with non-complex value; an empty hash is a simple value
     // ("- {}"), formatted below (qore#7936)
@@ -1850,6 +1852,9 @@ static QORE_INTERN_ALWAYS_INLINE int format_yaml_list_hash(const QoreHashNode* h
         ConstHashIterator hhi(h);
         size_t hcount = 0;
         while (hhi.next()) {
+            if (work.check(xsink)) {
+                return -1;
+            }
             if (hcount) {
                 str.concat('\n');
                 str.addch(' ', indent + 2);
@@ -1873,21 +1878,26 @@ static QORE_INTERN_ALWAYS_INLINE int format_yaml_list_hash(const QoreHashNode* h
 
 //! format_yaml_list_hash() if weak references designate the hash (see qore_hash_private::isDesignated())
 static QORE_INTERN_NOINLINE __attribute__((cold)) int format_yaml_list_hash_designated(const QoreHashNode* hash,
-        QoreString& str, int foff, QoreFormatBoundsHelper& fbh, ExceptionSink* xsink) {
+        QoreString& str, int foff, QoreFormatBoundsHelper& fbh, QoreTextWork& work, ExceptionSink* xsink) {
     QoreWeakReadSnapshot<QoreHashNode, qore_hash_private> snapshot(hash, xsink);
-    return format_yaml_list_hash(hash, *snapshot, str, foff, fbh, xsink);
+    return format_yaml_list_hash(hash, *snapshot, str, foff, fbh, work, xsink);
 }
 
 //! formats the elements of \a list: a list that does not change meanwhile (see QoreListNode::getAsString())
 static QORE_INTERN_ALWAYS_INLINE int format_list(const QoreListNode* list, QoreString& str, int foff,
         QoreFormatBoundsHelper& fbh, ExceptionSink* xsink) {
     const size_t elements = list->size();
+    // the bytes that the elements add to the text
+    QoreTextWork work(str);
 
     if (foff == FMT_YAML_SHORT) {
         str.concat('[');
         ConstListIterator li(list);
         size_t count = 0;
         while (li.next()) {
+            if (work.check(xsink)) {
+                return -1;
+            }
             if (fbh.elideElements(str, count, elements)) {
                 break;
             }
@@ -1915,6 +1925,9 @@ static QORE_INTERN_ALWAYS_INLINE int format_list(const QoreListNode* list, QoreS
         ConstListIterator li(list);
         size_t count = 0;
         while (li.next()) {
+            if (work.check(xsink)) {
+                return -1;
+            }
             if (fbh.elideElements(str, count, elements)) {
                 break;
             }
@@ -1933,8 +1946,8 @@ static QORE_INTERN_ALWAYS_INLINE int format_list(const QoreListNode* list, QoreS
             } else if (vtype == NT_HASH && !v.get<const QoreHashNode>()->empty()) {
                 const QoreHashNode* h = v.get<const QoreHashNode>();
                 int rc = qore_hash_private::get(*h)->isDesignated()
-                    ? format_yaml_list_hash_designated(h, str, foff, fbh, xsink)
-                    : format_yaml_list_hash(h, h, str, foff, fbh, xsink);
+                    ? format_yaml_list_hash_designated(h, str, foff, fbh, work, xsink)
+                    : format_yaml_list_hash(h, h, str, foff, fbh, work, xsink);
                 if (rc < 0) {
                     return -1;
                 }
@@ -1964,6 +1977,9 @@ static QORE_INTERN_ALWAYS_INLINE int format_list(const QoreListNode* list, QoreS
     }
 
     for (size_t i = 0; i < elements; ++i) {
+        if (work.check(xsink)) {
+            return -1;
+        }
         if (fbh.elideElements(str, i, elements)) {
             break;
         }

@@ -988,6 +988,14 @@ A text or a binary value that is split at a separator (`split_intern()`, `split_
 after every 4096 fields, and in a quoted field after every 4096 quotes (`SplitLimit`). A caller without an exception
 sink gets all fields without a check.
 
+**The text of a value** (`getAsString()` of a list, hash or object, and the arguments of `sprintf()` and the like) can
+be much larger than the value, as the same long string can be in it many times.  `QoreTextWork` makes the check by the
+bytes that were added before each element.  The text is charged to the sandbox as it grows, so the check finds the
+memory limit as well as the time limit.  `make_cbor()` does the same: it writes into the binary value that it returns.
+A check that the bytes cause counts as 4096 parts, however large the element was, so host code that goes on past a limit
+is stopped after about 25 more such checks.  No check follows the last element: the text can be over the limit by one
+string that exists already.
+
 A search for a sequence in a text (`qore_string_private::memmem_aligned()`) looks for the first byte
 with `memchr(3)`, compares the first two places that have it, as the setup of `memmem(3)` costs more than the pieces of
 a text that is split, and calls `memmem(3)` after them.

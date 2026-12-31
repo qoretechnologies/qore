@@ -68,6 +68,7 @@
 #include "qore/intern/QoreHashKeyHelper.h"
 #include "qore/intern/QoreProgramObjectLockOps.h"
 #include "qore/intern/QoreSerializable.h"
+#include "qore/intern/QoreTextWork.h"
 
 #include <algorithm>
 #include <atomic>
@@ -8888,6 +8889,8 @@ int QoreObject::getAsString(QoreString& str, int foff, ExceptionSink* xsink) con
     if (fbh.elided()) {
         return 0;
     }
+    // the bytes that the elements add to the text
+    QoreTextWork work(str);
 
     QoreContainerHelper cch(this);
     if (!cch) {
@@ -8942,6 +8945,9 @@ int QoreObject::getAsString(QoreString& str, int foff, ExceptionSink* xsink) con
 
         size_t count = 0;
         while (hi.next()) {
+            if (work.check(xsink)) {
+                return -1;
+            }
             if (fbh.elideElements(str, count, h->size()) || fbh.elideKey(str, hi.getKey(), true)) {
                 break;
             }
@@ -8974,6 +8980,9 @@ int QoreObject::getAsString(QoreString& str, int foff, ExceptionSink* xsink) con
         ConstHashIterator hi(*h);
         size_t count = 0;
         while (hi.next()) {
+            if (work.check(xsink)) {
+                return -1;
+            }
             if (fbh.elideElements(str, count, h->size()) || fbh.elideKey(str, hi.getKey(), true)) {
                 break;
             }
@@ -9021,6 +9030,9 @@ int QoreObject::getAsString(QoreString& str, int foff, ExceptionSink* xsink) con
             //if (!class_ctx && priv->checkMemberAccessIntern(hi.getKey(), false, false) == QOA_PRIV_ERROR)
             //   continue;
 
+            if (work.check(xsink)) {
+                return -1;
+            }
             if (fbh.elideElements(str, count, h->size()) || fbh.elideKey(str, hi.getKey(), false)) {
                 break;
             }

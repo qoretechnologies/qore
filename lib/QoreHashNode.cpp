@@ -54,6 +54,7 @@
 #include "qore/intern/qore_siphash.h"
 #include "qore/intern/qore_keyed_hash.h"
 #include "qore/intern/QoreForkHandlers.h"
+#include "qore/intern/QoreTextWork.h"
 
 #include <cassert>
 #include <cerrno>
@@ -2230,12 +2231,17 @@ bool QoreHashNode::existsKeyValue(const char* key) const {
 static QORE_INTERN_ALWAYS_INLINE int format_hash(const QoreHashNode* h, QoreString& str, int foff,
         QoreFormatBoundsHelper& fbh, ExceptionSink* xsink) {
     const size_t elements = h->size();
+    // the bytes that the elements add to the text
+    QoreTextWork work(str);
 
     if (foff == FMT_YAML_SHORT) {
         str.concat('{');
         ConstHashIterator hi(h);
         size_t count = 0;
         while (hi.next()) {
+            if (work.check(xsink)) {
+                return -1;
+            }
             if (fbh.elideElements(str, count, elements) || fbh.elideKey(str, hi.getKey(), true)) {
                 break;
             }
@@ -2263,6 +2269,9 @@ static QORE_INTERN_ALWAYS_INLINE int format_hash(const QoreHashNode* h, QoreStri
         ConstHashIterator hi(h);
         size_t count = 0;
         while (hi.next()) {
+            if (work.check(xsink)) {
+                return -1;
+            }
             if (fbh.elideElements(str, count, elements) || fbh.elideKey(str, hi.getKey(), true)) {
                 break;
             }
@@ -2293,6 +2302,9 @@ static QORE_INTERN_ALWAYS_INLINE int format_hash(const QoreHashNode* h, QoreStri
     ConstHashIterator hi(h);
     size_t count = 0;
     while (hi.next()) {
+        if (work.check(xsink)) {
+            return -1;
+        }
         if (fbh.elideElements(str, count, elements) || fbh.elideKey(str, hi.getKey(), false)) {
             break;
         }
