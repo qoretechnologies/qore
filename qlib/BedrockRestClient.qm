@@ -29,7 +29,7 @@
 %requires(reexport) RestClient >= 2.12
 %requires(reexport) RestClientIo >= 1.44
 %requires(reexport) ConnectionProvider >= 3.1
-%requires(reexport) AwsRestClient >= 1.5
+%requires(reexport) AwsRestClient >= 1.21
 %requires AwsEventStream >= 1.1
 %requires QoreLlmTypes >= 1.7
 %requires QoreRagTypes
@@ -42,7 +42,7 @@
 %requires json
 
 module BedrockRestClient {
-    version = "1.10.0";
+    version = "1.11.0";
     desc = "REST client and LLM provider for AWS Bedrock — speaks the unified "
         "Converse API across Anthropic, Llama, Mistral, "
         "Cohere, AI21, Titan, and DeepSeek-on-Bedrock model families";
@@ -184,6 +184,10 @@ hash<ChatResponse> r = p.chat((
     without the opt-out, which keeps its other settings and its trust options (or else takes those of the client).
 
     @section bedrockrestclientrelnotes Release Notes
+
+    @subsection bedrockrestclient_v1_11_0 BedrockRestClient v1.11.0
+    - each physical attempt of a request is reported to the attempt callback of the request options, also a redirect or
+      a transport retry (<a href="https://github.com/qoretechnologies/qore/issues/9838">issue 9838</a>)
 
     @subsection bedrockrestclient_v1_10_0 BedrockRestClient v1.10.0
     - a tool choice in the OpenAI form is sent in the form of the Converse API together with the tools; models that

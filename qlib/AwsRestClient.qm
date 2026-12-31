@@ -45,7 +45,7 @@
 %requires HttpUtil >= 1.3
 
 module AwsRestClient {
-    version = "1.20";
+    version = "1.21";
     desc = "user module for calling AWS REST services";
     author = "David Nichols <david@qore.org>";
     url = "http://qore.org";
@@ -160,6 +160,10 @@ printf("%Y\n", ans.body);
     credentials' session token are never moved to another server or to plain HTTP.
 
     @section Awsrestclientrelnotes Release Notes
+
+    @subsection awsrestclientv1_21 AwsRestClient v1.21
+    - the call option \c attempt_callback is given on for each request, so each physical attempt is reported
+      (<a href="https://github.com/qoretechnologies/qore/issues/9838">issue 9838</a>)
 
     @subsection awsrestclientv1_20 AwsRestClient v1.20
     - the STS \c AssumeRole request uses the proxy of the client (its \c proxy option or a shared connection manager);

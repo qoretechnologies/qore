@@ -41,7 +41,7 @@
 %requires QoreLlmTypes >= 1.7
 
 module AnthropicRestClient {
-    version = "1.8";
+    version = "1.9";
     desc = "user module for calling Anthropic Claude REST API services";
     author = "David Nichols <david@qore.org>";
     url = "https://qore.org";
@@ -127,6 +127,10 @@ stream.close();
     certificates and a pinned certificate, or else the same TLS options from \c provider_options.
 
     @section AnthropicRestClientRelnotes Release Notes
+
+    @subsection AnthropicRestClientv1_9 AnthropicRestClient v1.9
+    - each physical attempt of a request is reported to the attempt callback of the request options, also a redirect or
+      a transport retry (<a href="https://github.com/qoretechnologies/qore/issues/9838">issue 9838</a>)
 
     @subsection AnthropicRestClientv1_8 AnthropicRestClient v1.8
     - JSON documents of the service are read with at most 224 nesting levels, as \c json_peer_parse_options() of the

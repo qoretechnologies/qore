@@ -33,7 +33,7 @@
 %requires QoreRagTypes >= 1.4
 
 module CohereRestClient {
-    version = "1.8";
+    version = "1.9";
     desc = "user module for calling Cohere REST services (chat + embed + rerank)";
     author = "Qore Technologies <info@qoretechnologies.com>";
     url = "https://qore.org";
@@ -104,6 +104,10 @@ module CohereRestClient {
     certificates and a pinned certificate.
 
     @section CohereRestClientRelnotes Release Notes
+
+    @subsection CohereRestClientv1_9 CohereRestClient v1.9
+    - each physical attempt of a request is reported to the attempt callback of the request options, also a redirect or
+      a transport retry (<a href="https://github.com/qoretechnologies/qore/issues/9838">issue 9838</a>)
 
     @subsection CohereRestClientv1_8 CohereRestClient v1.8
     - a tool choice in the OpenAI form is sent in Cohere's form: a named choice restricts the tools to that function

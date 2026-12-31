@@ -32,7 +32,7 @@
 %requires json
 
 module GeminiBodyShape {
-    version = "1.7";
+    version = "1.8";
     desc = "Shared Gemini generateContent wire format: request/response shapers "
         "plus the common AbstractGeminiModelProvider base — shared between the "
         "native GeminiRestClient provider and the Vertex AI Gemini-on-Vertex "
@@ -249,6 +249,10 @@ try {
     See @subpage geminibodyshaperelnotes "Release Notes" for the changes in each version.
 */
 /** @page geminibodyshaperelnotes Release Notes
+
+    @section geminibodyshape_1_8 GeminiBodyShape v1.8
+    - each physical attempt of a request is reported to the attempt callback of the request options, also a redirect or
+      a transport retry (<a href="https://github.com/qoretechnologies/qore/issues/9838">issue 9838</a>)
 
     @section geminibodyshape_1_7 GeminiBodyShape v1.7
     - Vertex AI can share nested response definitions. Gemini reports a configuration error before sending a
