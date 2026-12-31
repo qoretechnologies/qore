@@ -150,6 +150,7 @@ class CancelledConnection inherits WebSocketConnection {
 
     private {
         CancelledHandler test_handler;
+        bool waited = False;
         bool cancel_at_end = False;
         bool cancelled = False;
     }
@@ -184,6 +185,7 @@ class CancelledConnection inherits WebSocketConnection {
 
     #! the test cancels this thread
     private waitForCancel() {
+        waited = True;
         test_handler.waiting.push(gettid());
         test_handler.never.get(HangGuard);
     }
@@ -201,6 +203,11 @@ class CancelledConnection inherits WebSocketConnection {
 
     connectionClosed() {
         ended.push(getCloseCode());
+    }
+
+    #! returns True if a thread of the connection waits or waited to be cancelled
+    bool hasWaited() {
+        return waited;
     }
 
     #! cancels the thread that processes the end of the stream
@@ -464,11 +471,19 @@ class WebSocketHandlerCancelledTest inherits QUnit::Test {
 
     #! opens two streams on one connection; the thread of the first one waits; returns the client, both connections and
     #! the ID of the thread
+    /** The client gets the answer for a stream before the stream's connection is registered, so the connections can be
+        registered in either order: the one that waits is that of stream 1.
+    */
     private list<auto> startTwoStreams(string msg) {
         RawH2Client client(h2c_port);
         list<CancelledConnection> conns = map handler.registered.get(HangGuard), (1, 3);
         client.sendText(1, msg);
-        return (client, conns, handler.waiting.get(HangGuard));
+        int tid = handler.waiting.get(HangGuard);
+        if (!conns[0].hasWaited()) {
+            conns = reverse(conns);
+        }
+        assertEq((True, False), (map $1.hasWaited(), conns), "one stream waits");
+        return (client, conns, tid);
     }
 
     testCloseCode(string msg) {
