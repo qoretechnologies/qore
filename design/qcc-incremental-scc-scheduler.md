@@ -1457,6 +1457,15 @@ The aggregate uses the same include stripping and source order as the compiler.
 Only affected objects and their usual sidecars are published. The planner
 checks the graph again against the resulting contracts.
 
+When bootstrap runs alongside the edit it leaves every member of each
+stale cycle older than the ordering token. The refresh rewrites only the
+edited members. Before publishing, the helper compares live sources,
+component generations and external input identities with the plan. It
+then verifies the published set against the original success stamps,
+ignoring only the ordering token. Only after the entire set passes can
+older peers advance to the token itself. A missing stamp requires a
+normal build. The next plan can accept the cycle without parsing it.
+
 If the proof fails, exit 79 from the private refresh request returns control
 to the existing planner. A missing member depfile can make a cycle appear to
 be independent files, so the planner selects a shared parse in that case.

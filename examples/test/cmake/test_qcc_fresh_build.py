@@ -265,6 +265,98 @@ exec "$HELPER" "$@"
                 self.assertEqual(published, [p.read_bytes() for p in objects])
                 self.assertTrue(all(Path(str(p) + ".stamp").is_file() for p in objects))
 
+    def test_refresh_handoff(self):
+        """Re-running bootstrap leaves the entire edited cycle behind its ordering token."""
+        source, build, rebuild = self.group_project()
+        paths = [source / f"part{i}.qc" for i in range(5)]
+        for i, peer in enumerate((1, 0, 0, 2, 3)):
+            paths[i].write_text(f"class Part{i} {{ int use(Part{peer} x) {{ return x.result(); }} "
+                                f"int result() {{ return {i}; }} }}\n")
+        stub = source / "external.stub"
+        stub.write_text("class External {}\n")
+        project = source / "CMakeLists.txt"
+        project.write_text(project.read_text().replace(
+            "GROUP Probe", 'GROUP Probe STUBS "${CMAKE_SOURCE_DIR}/external.stub"'))
+        rebuild()
+        scc = build / "qo" / ".qcc-scc"
+        bootstrap = scc / ".qcc-batch-bootstrap.stamp"
+        plan = scc / ".qcc-incremental-plan.stamp"
+        script = build / "scripts" / "qcc-batch.sh"
+        batch = script.read_text()
+        peer = build / "qo" / (source_id(str(paths[1].resolve())) + ".qo")
+        stamp = Path(str(peer) + ".stamp")
+        original = peer.stat().st_mtime_ns
+
+        def edit():
+            paths[0].write_text(paths[0].read_text() + "# trailing comment\n")
+            # A build dependency can rerun bootstrap alongside a source edit.
+            script.touch()
+
+        def run():
+            return subprocess.run([CMAKE, "--build", str(build)], env=dict(self.env, QORE_QCC_SUBSET_PARSE="0"),
+                                  text=True, timeout=90, stdout=subprocess.PIPE, stderr=subprocess.STDOUT)
+
+        edit()
+        old = bootstrap.stat().st_mtime_ns
+        log = rebuild()
+        self.assertGreater(bootstrap.stat().st_mtime_ns, old, log)
+        self.assertIn("refreshed source metadata for 1 of 5", log)
+        self.assertNotIn("compiling the group in one shared parse", log)
+        self.assertEqual(stamp.stat().st_mtime_ns, bootstrap.stat().st_mtime_ns)
+        self.assertEqual(original, peer.stat().st_mtime_ns)
+        plan.unlink()
+        again = run()
+        self.assertEqual(0, again.returncode, again.stdout)
+        self.assertIn("Planning Probe incremental qcc build", again.stdout)
+        self.assertNotIn("refreshed source metadata", again.stdout)
+        self.assertNotIn("compiling the group", again.stdout)
+        self.assertEqual(original, peer.stat().st_mtime_ns)
+
+        # A previous failure can leave an intact object without a success stamp.
+        edit()
+        stamp.unlink()
+        recovery = rebuild()
+        self.assertNotIn("refreshed source metadata", recovery)
+        self.assertIn("compiling the group in one shared parse", recovery)
+        self.assertTrue(stamp.is_file())
+
+        # Intervene after qcc succeeds, before the helper publishes the cycle.
+        self.env["PEER_SOURCE"] = str(paths[1])
+        self.env["STUB_FILE"] = str(stub)
+        for action in ("exit 98", 'echo "class Added {}" >> "$PEER_SOURCE"',
+                       'cp -p "$STUB_FILE" "$STUB_FILE.new" && mv "$STUB_FILE.new" "$STUB_FILE"'):
+            edit()
+            before = stamp.stat().st_mtime_ns
+            script.write_text(batch.replace(" exec ", " ") +
+                              'if [ "${QORE_QCC_REFRESH_BATCH:-}" = 1 ]; then\n' + action + '\nfi\n')
+            result = run()
+            self.assertIn("refreshed source metadata for 1 of 5", result.stdout)
+            self.assertNotEqual(0, result.returncode, result.stdout)
+            if action != "exit 98":
+                self.assertIn("changed during metadata refresh, build again", result.stdout)
+            self.assertEqual(before, stamp.stat().st_mtime_ns)
+            self.assertLess(before, bootstrap.stat().st_mtime_ns)
+            self.assertIn("compiling the group in one shared parse", rebuild())
+
+        # A stamp reset after planning still exists and leaves every input
+        # unchanged, but cannot prove success for the current context. Exercise
+        # publication directly so the automatic replan cannot hide exit 76.
+        helper = [self.qore, ROOT / "tools/qore-qo-source-order"]
+        args = ["--batch-stamp", bootstrap, build / "scripts" / ".qcc-context"]
+        stale = self.root / "stale"
+        keys = self.root / "keys"
+        bootstrap.touch()
+        rows = subprocess.check_output([*helper, "--scc-source-stale", "--all-members", *args],
+                                       env=dict(self.env, QORE_QCC_REFRESH_STATE=str(stale) + ".refresh"),
+                                       text=True, timeout=30)
+        stale.write_text(rows)
+        keys.write_text("".join(sorted({row.split("\t")[1] + "\n" for row in rows.splitlines()})))
+        os.utime(stamp, (1, 1))
+        result = subprocess.run([*helper, "--scc-publish-set", *args, keys],
+                                env=dict(self.env, QORE_QCC_REFRESH_PLAN=str(stale)),
+                                text=True, timeout=30, stdout=subprocess.PIPE, stderr=subprocess.STDOUT)
+        self.assertEqual(76, result.returncode, result.stdout)
+
     def test_group_edits(self):
         """Four of the first twenty edits are in one cycle. The rest are separate components."""
         source, build, rebuild = self.group_project()
