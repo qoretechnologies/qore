@@ -201,6 +201,11 @@ class Holder {
 
 public class ConnectionHeaderRedactionTest inherits QUnit::Test {
     private {
+        #! Levels of nested values that every build of the library can compare
+        const NestedLevels = 10000;
+        #! Levels of nested values that no build can compare with a stack of 8 MiB
+        const TooManyLevels = 100000;
+
         HttpServer server;
         CaptureHeadersHandler handler;
         int port;
@@ -1984,9 +1989,9 @@ public class ConnectionHeaderRedactionTest inherits QUnit::Test {
                 # raw 4-byte overlong forms as the only lead bytes, binary and ISO-8859-1
                 "X-M": <4b7837f08080a0> + binary("q/w@e!r(t)*'~z"),
                 "X-N": binary_to_string(<4b7837f08080a0> + binary("q/w@e!r(t)*'~z"), "ISO-8859-1"),
-                # nested 20000 levels deep
-                "X-O": nestedList(20000, a),
-                "X-P": nestedHash(20000, a),
+                # nested deep, but not deeper than the stack of a debug build can compare
+                "X-O": nestedList(NestedLevels, a),
+                "X-P": nestedHash(NestedLevels, a),
                 # a backslash escape
                 "X-Q": "Kx7\\x20q/w@e!r(t)*'~z",
                 # the hexadecimal form, in lower and mixed case
@@ -2023,14 +2028,31 @@ public class ConnectionHeaderRedactionTest inherits QUnit::Test {
 
         # nested too deeply for a comparison with the options that were redacted last: only this header is redacted,
         # also when the same options are redacted again
-        RestConnection rc_deep("hidden-deep", "test", baseRestUrl(), {}, {
+        RestConnection rc_nested("hidden-nested", "test", baseRestUrl(), {}, {
             "token": l,
             "headers": {
                 "X-A": nestedHash(40000, l),
                 "X-Z": "visible",
             },
         });
-        checkHeaders(rc_deep, {"X-A": "<redacted>", "X-Z": "visible"}, "nested deeply");
+        checkHeaders(rc_nested, {"X-A": "<redacted>", "X-Z": "visible"}, "nested deeply");
+
+        # values that are nested too deep to be compared: the header or the whole option is redacted
+        foreach auto v in ((nestedList(TooManyLevels, a), nestedHash(TooManyLevels, a))) {
+            RestConnection rc_deep("hidden-deep", "test", baseRestUrl(), {}, {
+                "token": a,
+                "headers": {"X-A": v, "X-Z": "visible"},
+            });
+            # twice: the second time, the values are compared with those of the first time
+            for (int i = 0; i < 2; ++i) {
+                foreach hash<auto> info in ((rc_deep.getInfo(), rc_deep.getInfoAsData(), rc_deep.getExtendedInfo(),
+                    rc_deep.getExtendedInfoAsData())) {
+                    auto headers = info.opts.headers;
+                    assertTrue(headers === "<redacted>" || headers === {"X-A": "<redacted>", "X-Z": "visible"},
+                        sprintf("too many levels: %s %d (info path %d)", v.type(), i, $#));
+                }
+            }
+        }
 
         # a header name that holds a secret, or that is not plain text: the option is redacted as a whole
         CustomSecretRestConnection rc_name("hidden-name", "test", baseRestUrl(), {}, {
