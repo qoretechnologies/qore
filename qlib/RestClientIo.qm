@@ -321,7 +321,8 @@ resp = rc.restGet("/api/data");
       more
     - @ref RestClientIo::RestClientIo::setToken() "RestClientIo::setToken()" without a refresh token and
       @ref RestClientIo::RestClientIo::setOAuth2Options() "RestClientIo::setOAuth2Options()" remove the refresh token of
-      a client that shares its login, which the other clients go on with
+      a client that shares its login, which the other clients go on with; a refresh token in the options is not used:
+      give it to @ref RestClientIo::RestClientIo::setToken() "RestClientIo::setToken()"
     - @ref RestClientIo::RestClientIo::startOAuth2PollRefreshToken() "RestClientIo::startOAuth2PollRefreshToken()"
       returns only the \c "poll" key for a client that shares its login
 
@@ -9894,8 +9895,18 @@ rest.addSensitiveHeaders("Qorus-Token");
             nothing is changed if it is refused.  The other options are data, which a borrower may change (see
             @ref sandbox_lending_policy).
 
+            The options decide how the client gets a new token; they are not a login: \c token, \c token_type and
+            \c oauth2_refresh_token in \a new_opts are not used.  @ref setToken() gives the client a token and a
+            refresh token.
+
             A client that shares its login with others (see @ref restclient_shared_login) does not share it any more,
-            and has no refresh token then; the others keep their login.
+            and has no refresh token then; the others keep their login.  To give it a login of its own that it can
+            renew, call @ref setToken() with a refresh token.
+
+            Each option can be given alone; the others are kept.  If an option that the grant type in \a new_opts
+            requires is missing there, and the client has it already, the client's one is used.  If the client does not
+            have it either, but has a token or \a new_opts has one, no exception is raised: the options given are set,
+            and the client has no grant type any more, so it goes on with its token and cannot request a new one.
 
             @param new_opts a hash of OAuth2 options to set
 

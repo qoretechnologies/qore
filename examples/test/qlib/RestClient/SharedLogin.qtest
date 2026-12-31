@@ -322,6 +322,7 @@ auto sub act(object client, string action, string url) {
             addTestCase(name + "a refusal is the answer for all that waited", \refusalTest(), io);
             addTestCase(name + "the first login is shared", \firstLoginTest(), io);
             addTestCase(name + "a client that gets a login of its own leaves", \ownLoginTest(), io);
+            addTestCase(name + "a token in the options of setOAuth2Options() is not used", \tokenOptionsTest(), io);
             addTestCase(name + "a copy for another origin gets no refresh token", \otherOriginTest(), io);
             addTestCase(name + "a client that gets another token without a method leaves", \memberTokenTest(), io);
             foreach string action in ((select ("setOAuth2Options", "setURL"), !io || $1 != "setURL")) {
@@ -497,11 +498,11 @@ auto sub act(object client, string action, string url) {
         }
     }
 
-    private static setToken(AbstractRestClient client, string token) {
+    private static setToken(AbstractRestClient client, string token, *string refresh_token) {
         if (client instanceof RestClientIo::RestClientIo) {
-            cast<RestClientIo::RestClientIo>(client).setToken("Bearer", token);
+            cast<RestClientIo::RestClientIo>(client).setToken("Bearer", token, refresh_token);
         } else {
-            cast<RestClient::RestClient>(client).setToken("Bearer", token);
+            cast<RestClient::RestClient>(client).setToken("Bearer", token, refresh_token);
         }
     }
 
@@ -2484,6 +2485,47 @@ string sub set(object client) {
         assertNothing(getLogin(a).oauth2_refresh_token);
         assertEq({"ok": True}, request(b));
         check(1);
+    }
+
+    #! setOAuth2Options() sets no login; setToken() gives a client one of its own
+    tokenOptionsTest(bool io) {
+        foreach bool shared in (True, False) {
+            start();
+            AbstractRestClient a = getClient(io);
+            *AbstractRestClient b = shared ? copyClient(a) : NOTHING;
+            setOptions(a, getOptions() - ("url", "data", "update_options") + {
+                "oauth2_client_id": "id2",
+                "oauth2_redirect_url": "http://127.0.0.1/redirect",
+                "token": "mine",
+                "token_type": "Mine",
+                "oauth2_refresh_token": "refresh-mine",
+                "refresh_token": "refresh-mine",
+            });
+            # the options for the login are used, the tokens are not; a shared refresh token stays with the others
+            hash<auto> login = getLogin(a);
+            assertEq("id2", login.oauth2_client_id);
+            assertEq("token-old", login.token);
+            assertEq("Bearer", login.token_type);
+            assertEq(shared ? NOTHING : "refresh-0", login.oauth2_refresh_token);
+            if (shared) {
+                assertThrows(io ? "OAUTH2-ERROR" : "REST-TOKEN-ERROR", \renew(), a);
+                assertEq((), h.tokens);
+            }
+            # a login of its own, which the client can renew
+            h.refresh = "refresh-mine";
+            setToken(a, "mine", "refresh-mine");
+            login = getLogin(a);
+            assertEq("mine", login.token);
+            assertEq("refresh-mine", login.oauth2_refresh_token);
+            renew(a);
+            check(1);
+            assertRegex("client_id=id2", h.tokens[0]);
+            assertEq(h.valid, getLogin(a).token);
+            if (b) {
+                assertEq("token-old", getLogin(b).token);
+                assertEq("refresh-0", getLogin(b).oauth2_refresh_token);
+            }
+        }
     }
 
     otherOriginTest(bool io) {
