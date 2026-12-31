@@ -397,8 +397,10 @@ public:
     //! @param variant resolved call variant providing the declared return type
     //! @param method the method of a method call, whose declared return type does not bind an override that the call
     //! can run: the value then has no type (qore#8037)
-    void setCallResultOwnership(QoreIRValue value,
-        const AbstractQoreFunctionVariant* variant, const QoreMethod* method = nullptr);
+    //! @param expr the expression of the call; the value has no type either if it can run another variant (see
+    //! FunctionCallBase::variantMayChange())
+    void setCallResultOwnership(QoreIRValue value, const AbstractQoreFunctionVariant* variant,
+        const QoreValue& expr, const QoreMethod* method = nullptr);
     //! Gives the value of a member of self the facts of the member's declared type (qore#7856)
     /** The value is boxed and owned; \c exact_lvalue_type is set if the type is one that an assignment leaves a value
         of the type unchanged with (qore_ir_store_type_is_exact())

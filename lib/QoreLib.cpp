@@ -733,6 +733,23 @@ bool qore_has_thread_stack_error(const ExceptionSink& xsink) {
 thread_local constinit const AbstractQoreNode* qore_parse_init_entry = nullptr;
 #endif
 
+thread_local constinit ParseNarrowedTypeScope* ParseNarrowedTypeScope::current = nullptr;
+thread_local constinit bool ParseImplicitArgTypeHelper::narrowed = false;
+
+void ParseNode::markNarrowedType(QoreValue val) {
+    // a value has a type of its own, and only a parse node is evaluated
+    if (val.hasNode()) {
+        if (auto* node = dynamic_cast<ParseNode*>(val.getInternalNode())) {
+            node->parse_analysis.setFlag(QoreParseAnalysis::NarrowedType);
+        }
+    }
+}
+
+bool ParseNode::valueHasNarrowedType(const QoreValue& val) {
+    const auto* node = val.hasNode() ? dynamic_cast<const ParseNode*>(val.getInternalNode()) : nullptr;
+    return node && node->hasNarrowedType();
+}
+
 namespace {
 //! The nesting depth of the expressions being parse-initialized in this thread; see QORE_EVAL_STACK_CHECK_INTERVAL
 thread_local unsigned parse_init_depth = 0;

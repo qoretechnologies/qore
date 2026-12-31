@@ -8382,8 +8382,8 @@ DataProviderActionCatalog::checkSandboxAccess(app_name, True);
         @param defaults option values of the connection for options that have no value in the data context
 
         @return the values for the constructor of the event's data provider, each one converted to the type that is
-        declared for its option; a value that this type does not accept is given as it is; the value of an excluded
-        option in the data context is not among them
+        declared for its option; a value that this type does not accept is given as it is; an empty text for an option
+        of another type than text is no value; the value of an excluded option in the data context is not among them
 
         @see @ref dataprovider_event_action_options
 
@@ -8392,14 +8392,17 @@ DataProviderActionCatalog::checkSandboxAccess(app_name, True);
     static *hash<auto> getEventOptionValues(Class cls, softlist<string> excluded = (), *hash<auto> defaults) {
         hash<auto> fields = DataProviderActionCatalog::getEventOptionFields(cls, excluded);
         *hash<auto> ctx = DataProviderDataContextHelper::getHash(){keys fields};
-        # merged into a new hash: the defaults can have a value type that does not accept the values of the action
-        return defaults + (map {$1.key: DataProviderActionCatalog::getEventOptionValue(fields{$1.key}, $1.value)},
-            ctx.pairIterator(), exists $1.value);
+        *hash<auto> values = map {$1.key: DataProviderActionCatalog::getEventOptionValue(fields{$1.key}, $1.value)},
+            ctx.pairIterator(), exists $1.value;
+        # merged into a new hash: the defaults can have a value type that does not accept the values of the action.  An
+        # empty text is a value only as text: a soft type makes 0 of it, or 1970 for a date
+        return defaults + (map {$1.key: $1.value}, values.pairIterator(),
+            exists $1.value && (ctx{$1.key} !== "" || $1.value === ""));
     }
 
     #! Returns the value of an option as the first of its declared types that accepts it gives it
     /** The constructors of the events read the values without a conversion; a value that no type accepts is returned as
-        it is, for the constructor to refuse
+        it is, for the constructor to refuse, except an empty text, which is no value then
     */
     private static auto getEventOptionValue(hash<auto> field, auto value) {
         foreach AbstractDataProviderType type in (field.type) {
@@ -8411,7 +8414,7 @@ DataProviderActionCatalog::checkSandboxAccess(app_name, True);
                 }
             }
         }
-        return value;
+        return value === "" ? NOTHING : value;
     }
 
     #! Returns the declared constructor options of the given event provider class without the excluded ones

@@ -262,11 +262,13 @@ public:
     /** called after the case value has been parse-initialized
 
         @param switch_type_info the type of the switch expression
+        @param narrowed_switch_type true if this type depends on a narrowed type (see ParseNode::hasNarrowedType())
         @param parse_context the parse context of the switch statement
 
         @return 0 for OK, -1 if a parse exception was raised
     */
-    DLLLOCAL int parseInitComparison(const QoreTypeInfo* switch_type_info, QoreParseContext& parse_context);
+    DLLLOCAL int parseInitComparison(const QoreTypeInfo* switch_type_info, bool narrowed_switch_type,
+        QoreParseContext& parse_context);
 
     DLLLOCAL QoreSwitchCaseOperator getOperator() const {
         return op;

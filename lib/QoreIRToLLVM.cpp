@@ -947,22 +947,22 @@ static const type_vec_t* qore_ir_get_call_parsed_arg_types(const QoreValue& expr
     if (const auto* call = qore_get_function_call_node(node)) {
         parse_args = call->getParseArgs();
         args = call->getArgs();
-        return &call->getParsedArgTypeInfo();
+        return &call->parseGetArgTypeInfo();
     }
     if (const auto* call = qore_get_static_method_call_node(node)) {
         parse_args = call->getParseArgs();
         args = call->getArgs();
-        return &call->getParsedArgTypeInfo();
+        return &call->parseGetArgTypeInfo();
     }
     if (const auto* call = qore_get_self_function_call_node(node)) {
         parse_args = call->getParseArgs();
         args = call->getArgs();
-        return &call->getParsedArgTypeInfo();
+        return &call->parseGetArgTypeInfo();
     }
     if (const auto* call = dynamic_cast<const MethodCallNode*>(node)) {
         parse_args = call->getParseArgs();
         args = call->getArgs();
-        return &call->getParsedArgTypeInfo();
+        return &call->parseGetArgTypeInfo();
     }
     if (const auto* call = dynamic_cast<const CallReferenceCallNode*>(node)) {
         parse_args = call->getParseArgs();
@@ -979,6 +979,9 @@ static const QoreTypeInfo* qore_ir_get_call_receiver_type_info(
     }
     const AbstractQoreNode* node = expr.getInternalNode();
     if (const auto* dot = dynamic_cast<const QoreDotEvalOperatorNode*>(node)) {
+        if (qore_call_receiver_has_narrowed_type(expr)) {
+            return nullptr;
+        }
         node = dot->getMethodCall();
     }
     if (const auto* call = qore_get_static_method_call_node(node)) {
@@ -1000,6 +1003,9 @@ qore_ir_get_call_type_instantiation(const QoreValue& expr) {
     }
     const AbstractQoreNode* node = expr.getInternalNode();
     if (const auto* dot = dynamic_cast<const QoreDotEvalOperatorNode*>(node)) {
+        if (qore_call_receiver_has_narrowed_type(expr)) {
+            return nullptr;
+        }
         node = dot->getMethodCall();
     }
     if (const auto* call = qore_get_function_call_node(node)) {
@@ -1044,6 +1050,17 @@ static BatchCalleeReturnKind qore_ir_get_concrete_native_return_kind(
     }
     return BatchCalleeReturnKind::Boxed;
 }
+
+#ifdef DEBUG
+//! Returns true for the type of a list or a hash with a declared element type, which is known when the code is compiled
+static bool qore_ir_param_has_element_type(const QoreTypeInfo* ti) {
+    const QoreTypeInfo* element = QoreTypeInfo::getReturnComplexListOrNothing(ti);
+    if (!element) {
+        element = QoreTypeInfo::getReturnComplexHashOrNothing(ti);
+    }
+    return QoreTypeInfo::hasType(element) && element != autoTypeInfo && !qore_type_contains_type_parameter(ti);
+}
+#endif
 
 static const QoreTypeInfo* qore_ir_value_input_type(
         const QoreIRFunction& func, QoreIRValue value,
@@ -1791,7 +1808,7 @@ static bool qore_ir_fast_entry_args_need_no_binding_impl(bool call_gives_args,
                         (*lowered_facts)[static_cast<size_t>(i)].type_info)) {
                 continue;
             }
-            const QoreTypeInfo* arg_ti = (*arg_types)[arg_start + i];
+            const QoreTypeInfo* arg_ti = qore_get_call_arg_value_type(*arg_types, parse_args, args, arg_start + i);
             if (!arg_ti) {
                 return false;
             }
@@ -1941,7 +1958,7 @@ static bool qore_ir_fast_entry_args_allow_optional_scalar_guard(bool call_gives_
             return false;
         }
         const QoreTypeInfo* param_ti = sig->lv[static_cast<unsigned>(i)]->getTypeInfo();
-        const QoreTypeInfo* arg_ti = (*arg_types)[arg_start + i];
+        const QoreTypeInfo* arg_ti = qore_get_call_arg_value_type(*arg_types, parse_args, args, arg_start + i);
         if (QoreTypeInfo::hasType(param_ti) && param_ti != autoTypeInfo
                 && qore_ir_fast_entry_arg_must_bind(parse_args, args, arg_start + i)) {
             return false;
@@ -5340,6 +5357,16 @@ void QoreIRToLLVM::preCreateLocalAllocas(llvm::Module& module, llvm::Function* l
                 // facts of the body hold for the value that it reads, whatever the call-site type of the argument
                 // (qore#8015); the entry then owns the value, as for a parameter that strips
                 const bool strip_plain = q_type_binds_plain_container(var->getTypeInfo());
+#ifdef DEBUG
+                // the call checked nothing, because the type of the argument proves the type of the parameter; the
+                // type is not named by its address in code that is written to a file, which has no check
+                if (!aot_mode && qore_ir_param_has_element_type(var->getTypeInfo())) {
+                    auto check_fn = module.getOrInsertFunction("qore_rt_dbg_check_fast_entry_param",
+                            llvm::FunctionType::get(void_type, {ptr_type, i64_type}, false));
+                    init.CreateCall(check_fn, {init.CreateIntToPtr(llvm::ConstantInt::get(i64_type,
+                        reinterpret_cast<uint64_t>(var->getTypeInfo())), ptr_type), arg_val});
+                }
+#endif
                 // a parameter that can be given a list or a hash binds a weakly designated container as a copy of its
                 // own, as LocalVar::instantiateIntern() does (qore#7342)
                 const QoreTypeInfo* param_ti = var->getTypeInfo();
@@ -15735,15 +15762,21 @@ bool QoreIRToLLVM::callGivesArgs(const QoreIRInstruction* inst) const {
 */
 static bool qore_ir_call_takes_no_arg_over(const QoreIRInstruction* inst) {
     const AbstractQoreFunctionVariant* variant = nullptr;
+    bool variant_may_change = false;
     switch (inst->opcode) {
         case QoreIROpcode::CallDirect:
             variant = static_cast<const QoreIRCallDirectInstruction*>(inst)->variant;
+            variant_may_change = qore_call_variant_may_change(
+                static_cast<const QoreIRCallDirectInstruction*>(inst)->expr);
             break;
         case QoreIROpcode::CallStaticDirect:
             variant = static_cast<const QoreIRCallStaticDirectInstruction*>(inst)->variant;
+            variant_may_change = qore_call_variant_may_change(
+                static_cast<const QoreIRCallStaticDirectInstruction*>(inst)->expr);
             break;
         case QoreIROpcode::Invoke: {
             const auto* inv = static_cast<const QoreIRInvokeInstruction*>(inst);
+            variant_may_change = qore_call_variant_may_change(inv->expr);
             const AbstractQoreNode* node = inv->expr.hasNode() ? inv->expr.getInternalNode() : nullptr;
             if (inv->invoke_opcode == QoreIROpcode::CallDirect) {
                 const auto* call = node ? qore_get_function_call_node(node) : nullptr;
@@ -15757,7 +15790,7 @@ static bool qore_ir_call_takes_no_arg_over(const QoreIRInstruction* inst) {
         default:
             break;
     }
-    if (!variant) {
+    if (!variant || variant_may_change) {
         return false;
     }
     const UserVariantBase* uvb = variant->getUserVariantBase();
@@ -41170,7 +41203,8 @@ bool QoreIRToLLVM::lowerInstruction(const QoreIRInstruction* inst, llvm::Functio
                     // the declared return type of a method does not bind an override that the call can run: the result
                     // is boxed (qore#8037)
                     const bool object_box_result = qore_ir_method_call_may_run_override(direct_inst->method,
-                        direct_inst->variant);
+                        direct_inst->variant) || qore_call_receiver_has_narrowed_type(direct_inst->expr)
+                        || qore_object_call_variant_may_change(direct_inst->expr, direct_inst->method, false);
                     call_result = emitAotBatchFastEntryOrFallback(module, llvm_func,
                         inst, slot, aot_object_batch_fn, *aot_object_batch_callee,
                         object_raw_args, object_raw_arg_ids, object_boxed_args,
@@ -42092,7 +42126,8 @@ bool QoreIRToLLVM::lowerInstruction(const QoreIRInstruction* inst, llvm::Functio
                     // the declared return type of a method does not bind an override that the call can run: the result
                     // is boxed (qore#8037)
                     const bool object_box_result = qore_ir_method_call_may_run_override(invoke_inst->method,
-                        invoke_inst->variant);
+                        invoke_inst->variant) || qore_call_receiver_has_narrowed_type(invoke_inst->expr)
+                        || qore_object_call_variant_may_change(invoke_inst->expr, invoke_inst->method, false);
                     call_result = emitAotBatchFastEntryOrFallback(module, llvm_func,
                         inst, slot, aot_object_batch_fn, *aot_object_batch_callee,
                         object_raw_args, object_raw_arg_ids, object_boxed_args,
@@ -53398,7 +53433,8 @@ bool QoreIRToLLVM::tryEmitHashKeyAccess(const QoreIRInstruction* inst, llvm::Mod
             // that would be incorrectly optimized as a hash key access
             if (m && !m->getClass() && !m->getMethod() && m->getRawName()
                     && (!m->getArgs() || m->getArgs()->empty())
-                    && QoreTypeInfo::isHashType(m->getSourceType())) {
+                    && QoreTypeInfo::isHashType(m->getSourceType())
+                    && !ParseNode::valueHasNarrowedType(dot_eval->getExpression())) {
                 // For optional types (*hash<auto>), pseudo-methods may not be resolved at
                 // parse time. Check if the name matches a hash pseudo-method to avoid
                 // incorrectly treating e.g. h.keys() as hash key access "keys".

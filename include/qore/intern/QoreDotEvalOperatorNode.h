@@ -234,6 +234,11 @@ protected:
         return returnTypeInfo;
     }
 
+    //! The method that is called, and so its return type, depends on the receiver
+    DLLLOCAL virtual bool parseTypeDependsOnOperands(const QoreTypeInfo* ti) const {
+        return valueHasNarrowedType(left) || !m->parseTypeIsDeclaredReturnType(ti);
+    }
+
 public:
     DLLLOCAL QoreDotEvalOperatorNode(const QoreProgramLocation* loc, QoreValue n_left, MethodCallNode* n_m)
             : QoreOperatorNode(loc), left(n_left), m(n_m), returnTypeInfo(nullptr) {
@@ -364,5 +369,37 @@ DLLLOCAL inline const QoreDotEvalOperatorNode* qore_get_dot_eval_operator_node(c
     assert(rv == dynamic_cast<const QoreDotEvalOperatorNode*>(n));
     return rv;
 }
+
+//! Returns true if the expression is a method call whose receiver has a type that depends on a narrowed type
+/** The parser found the method by that type (see ParseNode::hasNarrowedType()), but the receiver can be a value of
+    another type or an object of another class when the call is made, for which another method is called: neither the
+    type arguments that the receiver's type gives nor the return type of the method are facts about the call
+*/
+static inline bool qore_call_receiver_has_narrowed_type(const QoreValue& expr) {
+    const auto* dot = expr.hasNode() ? dynamic_cast<const QoreDotEvalOperatorNode*>(expr.getInternalNode()) : nullptr;
+    return dot && ParseNode::valueHasNarrowedType(dot->getExpression());
+}
+
+//! Returns true if the expression is a call that can run another variant than the parser found
+/** see FunctionCallBase::variantMayChange()
+*/
+static inline bool qore_call_variant_may_change(const QoreValue& expr) {
+    const AbstractQoreNode* node = expr.hasNode() ? expr.getInternalNode() : nullptr;
+    if (const auto* dot = dynamic_cast<const QoreDotEvalOperatorNode*>(node)) {
+        node = dot->getMethodCall();
+    }
+    const auto* call = dynamic_cast<const FunctionCallBase*>(node);
+    return call && call->variantMayChange();
+}
+
+//! Returns true if a call of a method of an object can run another variant than the one that its instruction holds
+/** The instruction in a compiled program has no expression, and so nothing that says what the types of the arguments
+    were found by: such a call can run another variant if the method has one, own or inherited.
+
+    @param expr the expression of the call; empty in a compiled program
+    @param method the method of the instruction, if it has one
+    @param pseudo true if the method is a pseudo-method, whose variant is taken as it is
+*/
+DLLLOCAL bool qore_object_call_variant_may_change(const QoreValue& expr, const QoreMethod* method, bool pseudo);
 
 #endif

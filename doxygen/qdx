@@ -11,6 +11,9 @@
 %exec-class qdx
 
 const Opts = {
+    "check":      "c,check",
+    "rules":      "R,check-rules=s",
+    "json":       "j,json",
     "dox":        "d,dox",
     "define":     "D,define=s@",
     "dot_batch":  "B,dot-batch-size=s",
@@ -48,6 +51,9 @@ class qdx {
         # Doxygen 1.17+ DOT_BATCH_SIZE accepts 1..1000 (config.xml minval="1", maxval="1000", default 50)
         const MinDotBatchSize = 1;
         const MaxDotBatchSize = 1000;
+
+        # the exit code of --check if something is missing in the documentation; errors have 1
+        const CheckFailed = 2;
     }
 
     public {
@@ -77,6 +83,14 @@ class qdx {
                 exit(1);
             }
             o.dot_batch = val;
+        }
+
+        if (o.check) {
+            exit(checkDocumentation());
+        }
+        if (o.rules || o.json) {
+            stderr.printf("OPTION-ERROR: --check-rules and --json can only be used with --check\n");
+            exit(1);
         }
 
         if (o.post) {
@@ -115,6 +129,15 @@ class qdx {
 
     static usage() {
       printf("usage: %s [options] <infile> <outfile>
+       %s --check [options] <file or module directory>...
+  -c,--check          list public declarations in Qore source files without
+                      documentation comments and incomplete comments; exits
+                      with 2 if there are any, and with 1 for errors
+  -R,--check-rules=ARG
+                      with -c: comma-separated rules to check (default:
+                      comment,param,param-name,return,throw; more: override,
+                      constructor,throw-name; \"default\" and \"all\" are allowed)
+  -j,--json           with -c: write the result as JSON
   -d,--dox            process doxygen files
   -B,--dot-batch-size=N
                       with -M: replace the {dot_batch_size} template line with
@@ -144,7 +167,7 @@ class qdx {
   -h,--help           this help text
   Env: QORE_DOC_DEFINES=NAME[,NAME...] for conditional parsing symbols
        QORE_DOC_NO_CODE_HIGHLIGHT=1 is the same as --no-highlight
-", get_script_name());
+", get_script_name(), get_script_name());
       exit(1);
     }
 
@@ -395,6 +418,90 @@ class qdx {
         return html !~ /was generated from the following files?:.*?\.(java|py)<\/li>/s;
     }
 
+    #! Lists what is missing in the documentation of the public declarations in the given files
+    /** @return the exit code
+    */
+    private int checkDocumentation() {
+        # QoreApiMetadata is only loaded here, as documentation builds do not need it and the modules that it requires
+        Program p();
+        p.parse("%requires json
+%requires QoreApiMetadata >= 1.1
+list<string> sub get_rules(*string arg) {
+    if (!exists arg) {
+        return DefaultDocumentationRules;
+    }
+    list<string> rv = ();
+    foreach string rule in (map trim($1), arg.split(',')) {
+        rv += rule == 'all' ? DocumentationRules : (rule == 'default' ? DefaultDocumentationRules : rule);
+    }
+    return rv;
+}
+DocumentationChecker sub get_checker(*string rules, list<string> defines) {
+    return new DocumentationChecker(get_rules(rules), defines);
+}
+", "check");
+        object checker;
+        try {
+            checker = p.callFunction("get_checker", o.rules, getDefines());
+        } catch (hash<ExceptionInfo> ex) {
+            if (ex.err != "DOCUMENTATION-RULE-ERROR") {
+                rethrow;
+            }
+            stderr.printf("OPTION-ERROR: --check-rules: %s\n", ex.desc);
+            return 1;
+        }
+
+        list<hash<auto>> errors = ();
+        # a file can be given by itself and with its directory
+        hash<string, bool> files = {};
+        foreach string arg in (ARGV) {
+            list<string> sources = is_dir(arg) ? getSourceFiles(arg) : (arg,);
+            if (!sources) {
+                errors += {"file": arg, "err": "NO-SOURCE-FILES", "desc": "the directory has no Qore source files"};
+            }
+            map files{$1} = True, sources;
+        }
+        foreach string file in (keys files) {
+            try {
+                checker.addFile(file);
+            } catch (hash<ExceptionInfo> ex) {
+                errors += {"file": file, "err": ex.err, "desc": ex.desc};
+            }
+        }
+        map stderr.printf("ERROR: %s: %s: %s\n", $1.file, $1.err, $1.desc), errors;
+
+        hash<auto> report = checker.getReport();
+        if (o.json) {
+            printf("%s\n", p.callFunction("make_json", report + {"errors": errors}));
+        } else {
+            map printf("%s:%d: %s %s %s [%s]\n", $1.file, $1.line, $1.kind, $1.name, $1.message, $1.rule),
+                report.findings;
+        }
+        stderr.printf("%d public declaration%s in %d file%s checked: %d finding%s\n", report.checked,
+            report.checked == 1 ? "" : "s", report.files, report.files == 1 ? "" : "s", report.findings.size(),
+            report.findings.size() == 1 ? "" : "s");
+        if (report.unknown_overrides) {
+            stderr.printf("%d method%s without a comment may override a method of a class in another file "
+                "(rule \"override\")\n", report.unknown_overrides, report.unknown_overrides == 1 ? "" : "s");
+        }
+        if (errors) {
+            return 1;
+        }
+        return report.findings ? CheckFailed : 0;
+    }
+
+    #! Returns the source files of a module directory
+    private list<string> getSourceFiles(string dir) {
+        return (select glob(dir + DirSep + "*"), $1 =~ /\.(qm|qc|ql)$/) ?? ();
+    }
+
+    #! Returns the symbols for conditional parsing from the command line and the environment
+    private list<string> getDefines() {
+        list<string> defines = parseDefines(getenv("QORE_DOC_DEFINES"));
+        map defines += parseDefines($1), o.define;
+        return defines;
+    }
+
     fixParam(reference line) {
         if (line =~ /@param/) {
             line =~ s/([^\/\*])\*/1__7_ /g;
@@ -414,11 +521,9 @@ class qdx {
         # issue #2966: process module directories
         if (is_dir(fn)) {
             string targ_dir = dirname(nn);
-            foreach string file in (glob(fn + DirSep + "*")) {
-                if (file =~ /\.qm$/ || file =~ /\.qc$/ || file =~ /\.ql$/) {
-                    string file_nn = sprintf("%s/%s.dox.h", targ_dir, basename(file));
-                    processQoreFile(file, file_nn);
-                }
+            foreach string file in (getSourceFiles(fn)) {
+                string file_nn = sprintf("%s/%s.dox.h", targ_dir, basename(file));
+                processQoreFile(file, file_nn);
             }
         } else {
             processQoreFile(fn, nn);
@@ -435,16 +540,7 @@ class qdx {
         # Parse with astparser
         AstParser parser();
         parser.setConditionalParsing(True);
-        list<string> defines = ();
-        *string env_defines = getenv("QORE_DOC_DEFINES");
-        if (exists env_defines) {
-            defines += parseDefines(env_defines);
-        }
-        if (exists o.define) {
-            foreach string d in (o.define) {
-                defines += parseDefines(d);
-            }
-        }
+        list<string> defines = getDefines();
         if (!defines.empty()) {
             parser.setDefines(defines);
         }

@@ -709,6 +709,7 @@ gate - qlib/HttpClientIo/HttpClientResponseStream.qc HttpClientResponseStream::c
 entry never-handed-out+code qlib/HttpClientIo/HttpClientStreamHandle.qc HttpClientStreamHandle::dbgSetBeforeReadyCheckHook
 entry never-handed-out+code qlib/HttpClientIo/HttpClientStreamHandle.qc HttpClientStreamHandle::dbgSetBeforeSubmitHook
 entry never-handed-out+code qlib/HttpClientIo/HttpClientStreamHandle.qc HttpClientStreamHandle::dbgSetReadWaitHook
+gate - qlib/HttpServer.qm HandlerSocketState::getSendGate  # decides only which response filter state bounds a send of the calling code
 gate - qlib/HttpServer.qm Http1HandlerSocket::abortConnection
 gate - qlib/HttpServer.qm Http1HandlerSocket::applyChunkedLimit
 gate - qlib/HttpServer.qm Http1HandlerSocket::setMaxChunkedBodySize
@@ -724,6 +725,7 @@ entry never-handed-out+code qlib/HttpServer.qm HttpServer::dbgSetListenerStopWai
 entry never-handed-out+code qlib/HttpServer.qm HttpServer::dbgSetRunStopEndHook
 entry never-handed-out+code qlib/HttpServer.qm HttpServer::dbgSetStopClaimedHook
 entry never-handed-out+code qlib/HttpServer.qm HttpServer::dbgSetStopInProgressWaitHook
+entry never-handed-out+code qlib/HttpServer.qm HttpServer::dbgSetStopThreadHook
 gate - qlib/HttpServer.qm HttpServer::handleRoutedRequest
 gate - qlib/HttpServer.qm HttpServer::init
 gate - qlib/HttpServer.qm HttpServer::isOwnProgramPart
