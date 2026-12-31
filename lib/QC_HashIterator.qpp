@@ -282,12 +282,16 @@ while (i.next()) {
     @throw INVALID-ITERATOR the iterator is not pointing at a valid element
     @throw ITERATOR-THREAD-ERROR this exception is thrown if this method is called from any thread other than the thread that created the object
 
+    @note @ref HashKeyIterator, @ref HashPairIterator and their reverse iterators inherit this method from
+        \c HashIterator<auto>: it returns a \c hash<KeyValueInfo<auto>> there; use HashPairIterator::getValue() for a
+        pair that has the type of the value
+
     @since %Qore 0.8.6
  */
 hash<KeyValueInfo<V>> HashIterator::getValuePair() [flags=RET_VALUE_ONLY] {
    if (i->check(xsink))
       return QoreValue();
-   return i->getReferencedValuePair(xsink);
+   return i->getReferencedInheritedValuePair(xsink);
 }
 
 //! returns the current key value or throws an \c INVALID-ITERATOR exception if the iterator is invalid

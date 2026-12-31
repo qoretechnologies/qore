@@ -269,6 +269,30 @@ class BuiltinGenericBaseTypesTest inherits QUnit::Test {
         }
         assertEq((1, 2), values, "foreach");
 
+        list<auto> got = ();
+        foreach auto e in (iterate new IntPairs(h)) {
+            check(pair, e, "iterate");
+            got += e.value;
+        }
+        assertEq((1, 2), got, "iterate");
+
+        # a copy goes on at the same element and gives pairs too
+        IntPairs ci(h);
+        assertTrue(ci.next());
+        IntPairs copy = ci.copy();
+        check(pair, copy.getValue(), "copy");
+        int kv = copy.getKeyValue();
+        assertEq(1, kv, "copy: getKeyValue()");
+        assertTrue(copy.next());
+        assertEq((1, 2), (ci.getKeyValue(), copy.getKeyValue()), "the copy moves alone");
+        SecondPairs<string, int> sk(h);
+        assertThrows("ITERATOR-ERROR", \sk.getKeyValue());
+        assertTrue(sk.next());
+        assertEq(1, sk.getKeyValue(), "generic class: getKeyValue()");
+        RawPairs rk(h);
+        assertTrue(rk.next());
+        assertEq(1, rk.getKeyValue(), "no type arguments: getKeyValue()");
+
         # without type arguments, and without elements
         assertEq((1, 2), (map $1.value, new RawPairs(h)), "no type arguments");
         assertEq((), (map $1.value, new EmptyPairs()), "no elements");
@@ -276,6 +300,12 @@ class BuiltinGenericBaseTypesTest inherits QUnit::Test {
         # a list with a declared type takes the pairs, and not the values
         list<hash<KeyValueInfo<int>>> pairs = new IntPairs(h);
         assertEq((1, 2), (map $1.value, pairs), "list of pairs");
+        list<hash<KeyValueInfo<int>>> reverse = new IntPairsReverse(h);
+        assertEq((2, 1), (map $1.value, reverse), "list of pairs, in reverse order");
+        list<hash<KeyValueInfo<int>>> generic = new SecondPairs<string, int>(h);
+        assertEq((1, 2), (map $1.value, generic), "list of pairs, generic class");
+        list<hash<KeyValueInfo<int>>> deep = new DeepPairs(h);
+        assertEq((1, 2), (map $1.value, deep), "list of pairs, two levels");
         Program p(PO_NEW_STYLE | PO_REQUIRE_TYPES);
         assertThrows("PARSE-TYPE-ERROR", \p.parse(), ("class IntPairs inherits HashPairIterator<int> {
     constructor(hash<string, int> h) : HashPairIterator(h) {}

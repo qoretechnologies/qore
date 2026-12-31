@@ -2963,85 +2963,85 @@ auto sub object_source_handler(Declared d, list<int> l) {
     }
 }
 
-# an iterator that is declared to give int values: the object can be of a derived class with values of another type,
-# such as HashPairIterator<int>, whose values are hashes of a key and an int value
-auto sub pair_hash_take(HashIterator<int> it) {
+# an iterator that is declared to give any values: the list has the type of its values, int for the values of the hash
+# and a hash for its pairs
+auto sub pair_hash_take(HashIterator<auto> it) {
     return take 3, it;
 }
 
-auto sub pair_hash_drop(HashIterator<int> it) {
+auto sub pair_hash_drop(HashIterator<auto> it) {
     return drop 1, it;
 }
 
-auto sub pair_hash_takewhile(HashIterator<int> it) {
+auto sub pair_hash_takewhile(HashIterator<auto> it) {
     return takewhile True, it;
 }
 
-auto sub pair_hash_takeuntil(HashIterator<int> it) {
+auto sub pair_hash_takeuntil(HashIterator<auto> it) {
     return takeuntil False, it;
 }
 
-auto sub pair_hash_take_select(HashIterator<int> it) {
+auto sub pair_hash_take_select(HashIterator<auto> it) {
     return take 2, (select it, True);
 }
 
-auto sub pair_hash_select_take(HashIterator<int> it) {
+auto sub pair_hash_select_take(HashIterator<auto> it) {
     return select (take 3, it), $# != 1;
 }
 
-auto sub pair_hash_takewhile_drop(HashIterator<int> it) {
+auto sub pair_hash_takewhile_drop(HashIterator<auto> it) {
     return takewhile True, (drop 1, it);
 }
 
-auto sub pair_hash_none(HashIterator<int> it) {
+auto sub pair_hash_none(HashIterator<auto> it) {
     return take 0, it;
 }
 
-auto sub pair_hash_foldr_select(HashIterator<int> it) {
+auto sub pair_hash_foldr_select(HashIterator<auto> it) {
     return foldr $2, (select it, True);
 }
 
-auto sub pair_hash_foldr_take(HashIterator<int> it) {
+auto sub pair_hash_foldr_take(HashIterator<auto> it) {
     return foldr $2, (take 2, it);
 }
 
-auto sub pair_base_take(AbstractIterator<int> it) {
+auto sub pair_base_take(AbstractIterator<auto> it) {
     return take 3, it;
 }
 
-auto sub pair_base_drop(AbstractIterator<int> it) {
+auto sub pair_base_drop(AbstractIterator<auto> it) {
     return drop 1, it;
 }
 
-auto sub pair_base_takewhile(AbstractIterator<int> it) {
+auto sub pair_base_takewhile(AbstractIterator<auto> it) {
     return takewhile True, it;
 }
 
-auto sub pair_base_takeuntil(AbstractIterator<int> it) {
+auto sub pair_base_takeuntil(AbstractIterator<auto> it) {
     return takeuntil False, it;
 }
 
-auto sub pair_base_take_select(AbstractIterator<int> it) {
+auto sub pair_base_take_select(AbstractIterator<auto> it) {
     return take 2, (select it, True);
 }
 
-auto sub pair_base_select_take(AbstractIterator<int> it) {
+auto sub pair_base_select_take(AbstractIterator<auto> it) {
     return select (take 3, it), $# != 1;
 }
 
-auto sub pair_base_takewhile_drop(AbstractIterator<int> it) {
+auto sub pair_base_takewhile_drop(AbstractIterator<auto> it) {
     return takewhile True, (drop 1, it);
 }
 
-auto sub pair_base_none(AbstractIterator<int> it) {
+auto sub pair_base_none(AbstractIterator<auto> it) {
     return take 0, it;
 }
 
-auto sub pair_base_foldr_select(AbstractIterator<int> it) {
+auto sub pair_base_foldr_select(AbstractIterator<auto> it) {
     return foldr $2, (select it, True);
 }
 
-auto sub pair_base_foldr_take(AbstractIterator<int> it) {
+auto sub pair_base_foldr_take(AbstractIterator<auto> it) {
     return foldr $2, (take 2, it);
 }
 
@@ -4144,133 +4144,133 @@ auto sub part_bool_iter_foldr_select(Declared d, ListIterator l) {
     return part_folded(rv, n);
 }
 
-auto sub part_pair_take(HashIterator<int> it) {
+auto sub part_pair_take(HashIterator<auto> it) {
     return take 2, it;
 }
 
-auto sub part_pair_drop(HashIterator<int> it) {
+auto sub part_pair_drop(HashIterator<auto> it) {
     return drop 1, it;
 }
 
-auto sub part_pair_takewhile(HashIterator<int> it) {
+auto sub part_pair_takewhile(HashIterator<auto> it) {
     return takewhile $# < 2, it;
 }
 
-auto sub part_pair_takeuntil(HashIterator<int> it) {
+auto sub part_pair_takeuntil(HashIterator<auto> it) {
     return takeuntil $# == 2, it;
 }
 
-auto sub part_pair_select(HashIterator<int> it) {
+auto sub part_pair_select(HashIterator<auto> it) {
     return select it, $# != 1;
 }
 
-auto sub part_pair_take_select(HashIterator<int> it) {
+auto sub part_pair_take_select(HashIterator<auto> it) {
     return take 2, (select it, $# >= 0);
 }
 
-auto sub part_pair_select_take(HashIterator<int> it) {
+auto sub part_pair_select_take(HashIterator<auto> it) {
     return select (take 2, it), $# >= 0;
 }
 
-auto sub part_pair_takewhile_drop(HashIterator<int> it) {
+auto sub part_pair_takewhile_drop(HashIterator<auto> it) {
     return takewhile $# < 2, (drop 0, it);
 }
 
-auto sub part_pair_takeuntil_select(HashIterator<int> it) {
+auto sub part_pair_takeuntil_select(HashIterator<auto> it) {
     return takeuntil $# == 2, (select it, $# >= 0);
 }
 
-auto sub part_pair_foldr_take(HashIterator<int> it) {
+auto sub part_pair_foldr_take(HashIterator<auto> it) {
     int n = 0;
     auto rv = foldr (++n ? $1 : $2), (take 2, it);
     return part_folded(rv, n);
 }
 
-auto sub part_pair_foldr_drop(HashIterator<int> it) {
+auto sub part_pair_foldr_drop(HashIterator<auto> it) {
     int n = 0;
     auto rv = foldr (++n ? $1 : $2), (drop 1, it);
     return part_folded(rv, n);
 }
 
-auto sub part_pair_foldr_takewhile(HashIterator<int> it) {
+auto sub part_pair_foldr_takewhile(HashIterator<auto> it) {
     int n = 0;
     auto rv = foldr (++n ? $1 : $2), (takewhile $# < 2, it);
     return part_folded(rv, n);
 }
 
-auto sub part_pair_foldr_takeuntil(HashIterator<int> it) {
+auto sub part_pair_foldr_takeuntil(HashIterator<auto> it) {
     int n = 0;
     auto rv = foldr (++n ? $1 : $2), (takeuntil $# == 2, it);
     return part_folded(rv, n);
 }
 
-auto sub part_pair_foldr_select(HashIterator<int> it) {
+auto sub part_pair_foldr_select(HashIterator<auto> it) {
     int n = 0;
     auto rv = foldr (++n ? $1 : $2), (select it, $# != 1);
     return part_folded(rv, n);
 }
 
-auto sub part_base_take(AbstractIterator<int> it) {
+auto sub part_base_take(AbstractIterator<auto> it) {
     return take 2, it;
 }
 
-auto sub part_base_drop(AbstractIterator<int> it) {
+auto sub part_base_drop(AbstractIterator<auto> it) {
     return drop 1, it;
 }
 
-auto sub part_base_takewhile(AbstractIterator<int> it) {
+auto sub part_base_takewhile(AbstractIterator<auto> it) {
     return takewhile $# < 2, it;
 }
 
-auto sub part_base_takeuntil(AbstractIterator<int> it) {
+auto sub part_base_takeuntil(AbstractIterator<auto> it) {
     return takeuntil $# == 2, it;
 }
 
-auto sub part_base_select(AbstractIterator<int> it) {
+auto sub part_base_select(AbstractIterator<auto> it) {
     return select it, $# != 1;
 }
 
-auto sub part_base_take_select(AbstractIterator<int> it) {
+auto sub part_base_take_select(AbstractIterator<auto> it) {
     return take 2, (select it, $# >= 0);
 }
 
-auto sub part_base_select_take(AbstractIterator<int> it) {
+auto sub part_base_select_take(AbstractIterator<auto> it) {
     return select (take 2, it), $# >= 0;
 }
 
-auto sub part_base_takewhile_drop(AbstractIterator<int> it) {
+auto sub part_base_takewhile_drop(AbstractIterator<auto> it) {
     return takewhile $# < 2, (drop 0, it);
 }
 
-auto sub part_base_takeuntil_select(AbstractIterator<int> it) {
+auto sub part_base_takeuntil_select(AbstractIterator<auto> it) {
     return takeuntil $# == 2, (select it, $# >= 0);
 }
 
-auto sub part_base_foldr_take(AbstractIterator<int> it) {
+auto sub part_base_foldr_take(AbstractIterator<auto> it) {
     int n = 0;
     auto rv = foldr (++n ? $1 : $2), (take 2, it);
     return part_folded(rv, n);
 }
 
-auto sub part_base_foldr_drop(AbstractIterator<int> it) {
+auto sub part_base_foldr_drop(AbstractIterator<auto> it) {
     int n = 0;
     auto rv = foldr (++n ? $1 : $2), (drop 1, it);
     return part_folded(rv, n);
 }
 
-auto sub part_base_foldr_takewhile(AbstractIterator<int> it) {
+auto sub part_base_foldr_takewhile(AbstractIterator<auto> it) {
     int n = 0;
     auto rv = foldr (++n ? $1 : $2), (takewhile $# < 2, it);
     return part_folded(rv, n);
 }
 
-auto sub part_base_foldr_takeuntil(AbstractIterator<int> it) {
+auto sub part_base_foldr_takeuntil(AbstractIterator<auto> it) {
     int n = 0;
     auto rv = foldr (++n ? $1 : $2), (takeuntil $# == 2, it);
     return part_folded(rv, n);
 }
 
-auto sub part_base_foldr_select(AbstractIterator<int> it) {
+auto sub part_base_foldr_select(AbstractIterator<auto> it) {
     int n = 0;
     auto rv = foldr (++n ? $1 : $2), (select it, $# != 1);
     return part_folded(rv, n);
@@ -5201,7 +5201,7 @@ sub main() {
     hash<string, code> iterators = {
         "right": auto sub () { return new HashPairIterator<int>(pairs); },
         "reverse": auto sub () { return new HashPairReverseIterator<int>(pairs); },
-        "plain": auto sub () { return new HashIterator<int>(pairs); },
+        "plain": auto sub () { return new HashIterator(pairs); },
     };
     hash<string, code> declared_cases = {
         "pair_hash_take": \pair_hash_take(),

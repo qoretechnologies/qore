@@ -165,6 +165,27 @@ public:
         return pairHash->hashRefSelf();
     }
 
+    //! Returns the pair for HashIterator::getValuePair()
+    /** The key and pair iterators inherit the method from HashIterator<auto>, so that it returns a pair whose value has
+        no declared type for them; getReferencedValuePair() gives the pair of the iterator's own value type
+    */
+    DLLLOCAL QoreHashNode* getReferencedInheritedValuePair(ExceptionSink* xsink) const {
+        if (view == VIEW_VALUE) {
+            return getReferencedValuePair(xsink);
+        }
+        if (checkPtr(xsink)) {
+            return nullptr;
+        }
+        ReferenceHolder<QoreHashNode> rv(new QoreHashNode(qore_get_key_value_info_hashdecl(autoTypeInfo), xsink),
+            xsink);
+        if (*xsink) {
+            return nullptr;
+        }
+        rv->setKeyValue("key", new QoreStringNode(ConstHashIterator::getKey()), xsink);
+        rv->setKeyValue("value", ConstHashIterator::getReferenced(), xsink);
+        return *xsink ? nullptr : rv.release();
+    }
+
     DLLLOCAL QoreStringNode* getKey(ExceptionSink* xsink) const {
         if (checkPtr(xsink))
             return nullptr;

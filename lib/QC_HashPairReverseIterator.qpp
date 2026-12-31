@@ -68,7 +68,7 @@ extern QoreClass* QC_HASHREVERSEITERATOR;
     @see HashPairIterator
  */
 qclass HashPairReverseIterator<V> [arg=QoreHashReverseIterator* i; ns=Qore;
-    vparent=HashReverseIterator<V>; legacy_raw; values_visitor=qore_hash_iterator_check_values];
+    vparent=HashReverseIterator<auto>; legacy_raw; values_visitor=qore_hash_iterator_check_values];
 
 //! Creates the hash iterator object
 /** @param hash_value the hash to iterate
@@ -130,4 +130,27 @@ hash<KeyValueInfo<V>> HashPairReverseIterator::getValue() [flags=RET_VALUE_ONLY]
     if (i->check(xsink))
         return QoreValue();
     return i->getReferencedValuePair(xsink);
+}
+
+//! returns the value of the current key or throws an \c INVALID-ITERATOR exception if the iterator is invalid
+/** @return the current value of the current hash key being iterated or throws an \c INVALID-ITERATOR exception if the
+        iterator is invalid
+
+    @par Example:
+    @code{.py}
+while (i.next()) {
+    printf("+ %y\n", i.getKeyValue());
+}
+    @endcode
+
+    @throw INVALID-ITERATOR the iterator is not pointing at a valid element
+    @throw ITERATOR-THREAD-ERROR this exception is thrown if this method is called from any thread other than the
+        thread that created the object
+
+    @since %Qore 3.0 as a method of this class; inherited from HashReverseIterator before
+ */
+V HashPairReverseIterator::getKeyValue() [flags=RET_VALUE_ONLY] {
+    if (i->check(xsink))
+        return QoreValue();
+    return i->getReferencedKeyValue(xsink);
 }

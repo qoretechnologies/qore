@@ -16618,7 +16618,7 @@ static const QoreTypeInfo* get_known_iterator_element_type(const QoreClass* qc, 
 }
 
 //! Returns the element type of a class derived from HashPairIterator or HashPairReverseIterator, otherwise nullptr
-/** HashPairIterator<V> is an AbstractIterator<V>, but its elements are hashes with a key and a value
+/** HashPairIterator<V> is an AbstractIterator<auto>; its elements are hashes with a key and a value
 
     @param qc the class of the iterator; the check of its base classes is cheap, the lookup of a type is not
     @param get_base returns the type of a base class as the iterator's class inherits it, or nullptr
