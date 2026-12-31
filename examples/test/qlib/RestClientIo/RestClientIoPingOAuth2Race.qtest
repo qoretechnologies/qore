@@ -377,6 +377,7 @@ public class RestClientIoPingOAuth2RaceTest inherits QUnit::Test {
             \losingH3TokenCandidateTest());
         addTestCase("the ping does not join the race of the token endpoint again on the poll timeout ticks",
             \tokenRaceTicksTest());
+        addTestCase("the ping keeps a token that its client gets during the token request", \newerTokenTest());
         set_return_value(main());
     }
 
@@ -504,6 +505,35 @@ public class RestClientIoPingOAuth2RaceTest inherits QUnit::Test {
         assertEq(2, op.getOAuth2Acquisitions(), "the ping acquires the pooled winner once the race has ended");
         assertEq(("/oauth/token",), token_server.getRequests(), "the token was requested once");
         assertEq(("Bearer " + TokenServer::AccessToken,), ping_handler.authorizations);
+    }
+
+    #! The ping does not replace a token that its client gets while the ping renews the login
+    newerTokenTest() {
+        HttpServer ping_server(<HttpServerOptionInfo>{
+            "logger": new Logger("server", LoggerLevel::getLevelError()),
+        });
+        on_exit ping_server.stop();
+        int ping_port = ping_server.addListener(<HttpListenerOptionInfo>{"node": "127.0.0.1", "service": 0}).port;
+        PingHandler ping_handler();
+        ping_server.setHandler("ping", "", NOTHING, ping_handler);
+        ping_server.setDefaultHandler("ping", ping_handler);
+
+        TokenServer token_server();
+        on_exit token_server.stop();
+        # the token request is not sent before the client has the newer token
+        token_server.hold(1);
+
+        TestPingOp op(newConnection(token_server, ping_port), {"ping_method": "GET", "ping_path": "/ping"});
+        on_exit op.abort();
+        assertTrue(exists op.getOAuth2Client(), "the token request was started");
+        op.getClient().setToken("Bearer", "newer", "refresh-newer");
+        token_server.release(1);
+        *hash<ExceptionInfo> ex = driveToEnd(op);
+        assertNothing(ex, "the ping succeeds");
+        assertTrue(op.goalReached(), "the ping succeeds");
+        assertEq(("/oauth/token",), token_server.getRequests());
+        assertEq("newer", op.getClient().getToken());
+        assertEq(("Bearer newer",), ping_handler.authorizations);
     }
 
     #! Returns a REST connection to the ping target whose token has expired, so that the ping refreshes it first

@@ -28,7 +28,7 @@
 
 %requires Logger >= 1.12
 %requires DataProvider >= 3.14
-%requires(reexport) RestClient >= 2.57
+%requires(reexport) RestClient >= 2.58
 %requires HttpServerUtil >= 1.6
 %requires(reexport) HttpClientIo >= 1.53
 %requires(reexport) HttpClientStreamingIo >= 1.3
@@ -48,7 +48,7 @@
 %requires json
 
 module RestClientIo {
-    version = "1.43";
+    version = "1.44";
     desc = "REST client over HTTP/1.1, HTTP/2, and HTTP/3 connections";
     author = "Qore Technologies, s.r.o.";
     url = "https://qore.org";
@@ -288,6 +288,19 @@ resp = rc.restGet("/api/data");
     it is in the I/O threads for the messages of every asynchronous request.
 
     @section restclientio_relnotes Release Notes
+
+    @subsection restclientio_v1_44 Version 1.44
+    - no lock is held while the \c oauth2_client_assertion_provider callback runs for a non-blocking token request: it
+      can use and change the client; the request has the settings that the client had when it was started
+      (<a href="https://github.com/qoretechnologies/qore/issues/10243">issue 10243</a>)
+    - @ref RestClientIo::RestClientIo::startOAuth2PollRefreshToken() "RestClientIo::startOAuth2PollRefreshToken()"
+      returns the key \c "token_state", with which
+      @ref RestClientIo::RestClientIo::updateOAuth2Token() "RestClientIo::updateOAuth2Token()" keeps a token that the
+      client got after the request was started; a ping calls this method with this value as a second argument, so a
+      class that reimplements the method must have this parameter
+    - an operation that renews a shared login checks the settings of its request before the request is made: if the
+      client is changed meanwhile, no request is sent, and the refresh token is not used; if the client is changed
+      after that, the operation ends with \c REST-LOGIN-ERROR, and the other clients have the new login
 
     @subsection restclientio_v1_43 Version 1.43
     - an asynchronous request with cookies that sandboxed code starts for a target that this code may use returns its
@@ -786,10 +799,18 @@ thread_local *hash<string, code> rest_io_answer_receivers;
 #! when it started, and whether this one goes to another one of code that the client was lent to (see runTokenRequest())
 thread_local *hash<string, hash<auto>> rest_io_token_places;
 
+#! The settings of a non-blocking token request that the current thread makes up: object hash -> the settings, which
+#! the method that makes the form of the request takes (see RestClientIo::takeTokenRequestSettings())
+thread_local *hash<string, hash<auto>> rest_io_token_settings;
+
 #! The answers of token servers that the current thread processes: client -> the options that the login has changed so
 #! far (opts), the number of tokens given to the client when it started (given), and the kept answer (kept), if it is
 #! one
 thread_local *hash<string, hash<auto>> rest_io_login_answers;
+
+# clients that get the answer of a non-blocking token request: "token" and "refresh_token" are the numbers of the tokens
+# that the client had got when the request was started; "replace_header" as in rest_io_login_answers
+thread_local *hash<string, hash<auto>> rest_io_answer_states;
 
 #! The clients that process an answer of the token server in the current thread: object hash -> number of calls
 /** Also with an answer that other code gives the client: it is one for the client's own login (qore#9811)
@@ -1878,6 +1899,14 @@ RestClientIo rest2({"url": "https://api.example.com", "data": "xml"}, shared_mgr
 
             #! The number of refresh tokens given in the same way
             transient int refresh_tokens_given = 0;
+
+            #! The number of tokens that the client got from any code or answer, with an answer that is kept
+            /** The \c "token_state" of a token request has it; see @ref startOAuth2PollRefreshToken()
+            */
+            transient int token_versions = 0;
+
+            #! The number of refresh tokens that the client got in the same way
+            transient int refresh_token_versions = 0;
             #! True while a thread reports options
             transient bool login_reporting = False;
             #! Guards \c kept_login, \c tokens_given and the members for the report; never held while other code runs
@@ -6282,6 +6311,7 @@ hash<RestClient::RestResponseInfo> resp = client.restDoRequestWithResponseLimit(
                     kept_login = current.kept + {"opts": current.opts};
                 } else {
                     kept_login = {"answer": answer, "time": now_us(), "opts": current.opts};
+                    ++token_versions;
                 }
             }
             if (refresh_tokens_given != current.given_refresh) {
@@ -6295,8 +6325,12 @@ hash<RestClient::RestResponseInfo> resp = client.restDoRequestWithResponseLimit(
             }
             # the server can have invalidated the refresh token that the client had
             if (answer.refresh_token.typeCode() == NT_STRING && answer.refresh_token.val()) {
+                AutoLock kept_lock(login_report_lock);
                 AutoWriteLock al(config_lock);
-                refresh_token = answer.refresh_token;
+                if (refresh_token !== answer.refresh_token) {
+                    refresh_token = answer.refresh_token;
+                    ++refresh_token_versions;
+                }
             }
         }
 
@@ -6458,6 +6492,14 @@ hash<RestClient::RestResponseInfo> resp = client.restDoRequestWithResponseLimit(
                     - RestClient::RestClient::LoginRefreshTokenOptions;
             }
             if (!isProcessingLogin()) {
+                if (*hash<auto> state = rest_io_answer_states{get_object_unique_hash(self)}) {
+                    if (token_versions != state.token) {
+                        new_opts -= RestClient::RestClient::LoginTokenOptions;
+                    }
+                    if (refresh_token_versions != state.refresh_token) {
+                        new_opts -= RestClient::RestClient::LoginRefreshTokenOptions;
+                    }
+                }
                 return new_opts;
             }
             hash<auto> answer = rest_io_login_answers{get_object_unique_hash(self)};
@@ -7497,17 +7539,22 @@ hash<RestClient::RestResponseInfo> resp = client.restDoRequestWithResponseLimit(
         #! Starts an async OAuth2 token refresh poll operation
         /** Returns an AbstractPollOperation that drives an HTTP POST to the token endpoint
             using socket-level polling (no background threads, no blocking I/O on the I/O thread).
-            When the poll operation completes, call updateOAuth2Token() with the parsed response.
+            When the poll operation completes, call updateOAuth2Token() with the parsed response and the value of the
+            \c "token_state" key of the returned hash: a token that the client gets meanwhile, from other code or with a
+            login of its own, is newer than the one of the answer, and is kept.  The hash has this key (since
+            %RestClientIo 1.44) unless the client shares its login; no lock is held while code of the user is called
+            for the request.
 
             @return an AbstractPollOperation for the token refresh HTTP request; with sealed OAuth2 credentials
-            (\c oauth2_sealed_credentials), a hash with only the key \c "poll": the poll operation of the token
+            (\c oauth2_sealed_credentials), a hash with the key \c "poll" instead: the poll operation of the token
             request, which the credentials make themselves, as its request holds the secret; its output has the
             \c "code", \c "response-body" and \c "info" keys of the response (qoretechnologies/qore#7248); a client
-            with a token signer (see @ref setAltTokenSigner()) also returns only the \c "poll" key for a request to the
+            with a token signer (see @ref setAltTokenSigner()) also returns the \c "poll" key for a request to the
             \c oauth2_alt_token_url, as the request holds the signature (since %RestClientIo 1.12); so does a client
             that shares its login with other clients, such as one that a connection returned: the operation renews the
             login for all of them, or waits for the renewal that another one started, and updateOAuth2Token() need
-            not be called (qoretechnologies/qore#9811, since %RestClientIo 1.39)
+            not be called (qoretechnologies/qore#9811, since %RestClientIo 1.39); it ends with the error
+            \c REST-LOGIN-ERROR if this client gets other settings or another login meanwhile
 
             @throw OAUTH2-SIGNER-SETTINGS-ERROR the token URL is on another server than when the token signer was set
 
@@ -7526,54 +7573,75 @@ hash<RestClient::RestResponseInfo> resp = client.restDoRequestWithResponseLimit(
         }
 
         #! Starts a token request, or returns what the caller needs for it; see startOAuth2PollRefreshToken()
-        /** @param shared_refresh_token the refresh token of the shared login that the request is for, if any
-            @param used gets the settings that the request has got, with the keys of getSharedLoginSettings()
+        /** Code of the user is called while the form and the signature of the request are made up
+            (\c oauth2_client_assertion_provider, the token signer), and other code can use the client: the settings are
+            read once, no lock is held while they are used, and the request that is sent has these settings (qore#10243)
+
+            @param shared_refresh_token the refresh token of the shared login that the request is for, if any
+            @param check called for a shared login with the settings that the request has got, with the keys of
+            getSharedLoginSettings(), before a request is made here; the caller calls it for a request that is returned
+            @param used gets these settings
         */
         private:internal hash<auto> startOAuth2PollIntern(*string shared_refresh_token,
-                *reference<hash<auto>> used) {
-            # Read OAuth2 config under lock — mirrors doOAuth2TokenRequest() setup
-            string token_url_str;
-            hash<auto> login;
-            bool use_basic_auth;
-            bool auth_secret_only;
-            bool has_alt_token_url;
+                *code<nothing (hash<auto>, *AbstractRestClient)> check, *reference<hash<auto>> used) {
+            hash<auto> settings;
+            # the tokens that the client has got until now: the answer does not replace a newer one
+            hash<auto> token_state;
             {
+                AutoLock kept_lock(login_report_lock);
                 AutoReadLock al(config_lock);
-                # a token endpoint URL is mandatory; without it there is nothing to POST
-                # to.  Guard the nullable-to-string assignment so a mis-routed refresh
-                # (e.g. a non-OAuth connection that reached here) raises a clear OAuth2
-                # configuration error instead of an opaque RUNTIME-TYPE-ERROR.
-                *string token_url = oauth2_alt_token_url ?? oauth2_token_url;
-                # sealed credentials have a token endpoint of their own (qoretechnologies/qore#7248)
-                if (sealed_creds) {
-                    token_url = sealed_creds.getTokenUrl();
-                }
-                if (!token_url.val()) {
-                    throw "OAUTH2-ERROR", "cannot perform an OAuth2 token refresh: no token "
-                        "endpoint URL is configured (\"oauth2_token_url\" or "
-                        "\"oauth2_alt_token_url\"); this connection is not configured for "
-                        "OAuth2 authentication";
-                }
-                token_url_str = token_url;
-                has_alt_token_url = oauth2_alt_token_url.val();
-                use_basic_auth = oauth2_token_use_basic_auth;
-                auth_secret_only = oauth2_token_auth_secret_only;
-                login = (shared_refresh_token ?? refresh_token).val()
-                    ? getOAuth2RefreshInfo()
-                    : getOAuth2LoginInfo(oauth2_grant_type);
-                if (shared_refresh_token && !oauth2_token_args.hasKey("refresh_token")) {
-                    login.refresh_token = shared_refresh_token;
-                }
-                checkOwnTokenRequest(login);
-                used = {} + (sealed_creds
-                    ? {"oauth2_sealed_credentials": sealed_creds}
-                    : {"oauth2_token_url": RestClient::RestClient::getTokenRequestUrl(url, token_url_str)});
+                settings = getTokenRequestSettingsIntern();
+                token_state = {} + {"token": token_versions, "refresh_token": refresh_token_versions};
             }
+            # sealed credentials have a token endpoint of their own (qoretechnologies/qore#7248)
+            *RestClient::SealedOAuth2Credentials creds = settings.sealed_creds;
+            *string token_url = creds ? creds.getTokenUrl() : settings.alt_token_url ?? settings.token_url;
+            # a token endpoint URL is mandatory; without it there is nothing to POST
+            # to.  Guard the nullable-to-string assignment so a mis-routed refresh
+            # (e.g. a non-OAuth connection that reached here) raises a clear OAuth2
+            # configuration error instead of an opaque RUNTIME-TYPE-ERROR.
+            if (!token_url.val()) {
+                throw "OAUTH2-ERROR", "cannot perform an OAuth2 token refresh: no token "
+                    "endpoint URL is configured (\"oauth2_token_url\" or "
+                    "\"oauth2_alt_token_url\"); this connection is not configured for "
+                    "OAuth2 authentication";
+            }
+            string client_url = settings.url;
+            string token_url_str = token_url;
+            bool has_alt_token_url = settings.alt_token_url.val();
+            bool use_basic_auth = settings.use_basic_auth;
+            bool auth_secret_only = settings.auth_secret_only;
+            hash<auto> login;
+            {
+                string id = get_object_unique_hash(self);
+                rest_io_token_settings{id} = settings;
+                on_exit if (rest_io_token_settings) {
+                    remove rest_io_token_settings{id};
+                }
+                login = (shared_refresh_token ?? settings.refresh_token).val()
+                    ? getOAuth2RefreshInfo()
+                    : getOAuth2LoginInfo(settings.grant_type);
+            }
+            if (shared_refresh_token && !settings.token_args.hasKey("refresh_token")) {
+                login.refresh_token = shared_refresh_token;
+            }
+            if (!creds) {
+                checkOwnTokenRequest(login, settings);
+            }
+            used = {} + (creds
+                ? {"oauth2_sealed_credentials": creds}
+                : {"oauth2_token_url": RestClient::RestClient::getTokenRequestUrl(client_url, token_url_str)});
 
             # a request with sealed credentials is made by them: the request, which holds the secret, is not given
             # out; the caller polls the returned operation instead (qoretechnologies/qore#7248)
-            if (*RestClient::SealedOAuth2Credentials creds = sealed_creds) {
-                return {"poll": creds.startPollRequestToken(login, saved_opts.proxy)};
+            if (creds) {
+                if (check) {
+                    check(used);
+                }
+                return {
+                    "poll": creds.startPollRequestToken(login, saved_opts.proxy),
+                    "token_state": token_state,
+                };
             }
 
             # Determine base URL and request path (same logic as doOAuth2TokenRequest)
@@ -7583,7 +7651,7 @@ hash<RestClient::RestResponseInfo> resp = client.restDoRequestWithResponseLimit(
                 base_url_str = HttpRedirectFollower::getOriginUrl(HttpRedirectFollower::parseOrigin(token_url_str));
                 req_path = get_http_request_target(token_url_str);
             } else {
-                base_url_str = url;
+                base_url_str = client_url;
                 req_path = token_url_str;
             }
             # Token endpoints are complete origin-relative targets, independent of the API namespace.
@@ -7612,7 +7680,11 @@ hash<RestClient::RestResponseInfo> resp = client.restDoRequestWithResponseLimit(
             if (has_alt_token_url) {
                 hash<auto> as = getTokenSigner();
                 if (as.alt_token_signer) {
-                    return {"poll": startSignedTokenPoll(as, base_url_str, token_url_str, login, auth_hdr)};
+                    return {
+                        "poll": startSignedTokenPoll(as, client_url, base_url_str, token_url_str, login, auth_hdr,
+                            check ? sub () { check(used); } : NOTHING),
+                        "token_state": token_state,
+                    };
                 }
             }
 
@@ -7622,34 +7694,40 @@ hash<RestClient::RestResponseInfo> resp = client.restDoRequestWithResponseLimit(
             # Return a RestClientIo pointing at the token endpoint plus the request
             # parameters. The caller starts the connection async and submits the
             # request once the connection is ready — fully event-driven.
-            RestClientIo token_client = getOAuth2TokenClient(base_url_str);
+            RestClientIo token_client = getOAuth2TokenClient(base_url_str, client_url);
             return {
                 "rcio": token_client,
                 "path": req_path,
                 "headers": auth_hdr,
                 "body": body_str,
+                "token_state": token_state,
             };
         }
 
         #! Starts a signed token request in a non-blocking I/O operation (qore#9741)
         /** @param as the token signer, its header and the origin that it was set for
+            @param client_url the URL of this client
             @param base_url the origin of the token endpoint, or the URL of this client for a token path
             @param token_url the token URL as configured
             @param login the form of the request
             @param hdr the headers of the request without the signature
+            @param check called right before the request is made, which can send it, if given
 
             @return the operation, whose output and exceptions do not have the secrets of the request
 
             @throw OAUTH2-SIGNER-SETTINGS-ERROR see getSignedTokenClient()
         */
-        private:internal AbstractPollOperation startSignedTokenPoll(hash<auto> as, string base_url, string token_url,
-                hash<auto> login, hash<auto> hdr) {
+        private:internal AbstractPollOperation startSignedTokenPoll(hash<auto> as, string client_url,
+                string base_url, string token_url, hash<auto> login, hash<auto> hdr, *code<nothing ()> check) {
             string target = RestClient::RestClient::getTokenRequestUrl(base_url, token_url);
             RestClient::RestClient sender = getSignedTokenClient(target, as,
-                HttpRedirectFollower::isSameOrigin(url, target) || mgr.hasBoundTlsCredentials());
+                HttpRedirectFollower::isSameOrigin(client_url, target) || mgr.hasBoundTlsCredentials());
             string body = mime_get_form_urlencoded_string(login);
             string signed_header = as.alt_token_signer_header;
             addTokenSignature(as, target, body, \hdr);
+            if (check) {
+                check();
+            }
             return new RestClient::OAuth2TokenPollOperation(sender.startPollSendRecv("POST", "", body, hdr),
                 auto sub (auto value) {
                     return redactTokenResponse(value, hdr, signed_header, login);
@@ -7840,22 +7918,24 @@ hash<RestClient::RestResponseInfo> resp = client.restDoRequestWithResponseLimit(
         }
 
         #! Starts the token request for the renewal of the shared login (qore#9811)
-        private hash<auto> startSharedLoginRequest(object access, *string refresh_token) {
+        private hash<auto> startSharedLoginRequest(object access, *string refresh_token,
+                code<nothing (hash<auto>, *AbstractRestClient)> check) {
             AbstractRestClient::getSharedLoginSettings(access);
             hash<auto> used = {};
-            hash<auto> req = startOAuth2PollIntern(refresh_token, \used);
+            # before a request is made, which a canceled thread must not lose
+            hash<auto> rv = {} + {"timeout": getTimeout()};
+            hash<auto> req = startOAuth2PollIntern(refresh_token, check, \used);
             if (req.poll) {
-                return {} + {"poll": req.poll, "timeout": getTimeout(), "used": used};
+                rv.poll = req.poll;
+                return rv;
             }
             RestClientIo sender = req.rcio;
-            return {} + {
-                # the answer is parsed by the client that uses it
-                "poll": sender.startPollRawRequestWithOptions("POST", req.path, req.body, req.headers,
-                    {"raw_response": True}),
-                "convert": RestClientIo::getPollOutput(sender),
-                "timeout": getTimeout(),
-                "used": used,
-            };
+            rv.convert = RestClientIo::getPollOutput(sender);
+            check(used);
+            # the answer is parsed by the client that uses it
+            rv.poll = sender.startPollRawRequestWithOptions("POST", req.path, req.body, req.headers,
+                {"raw_response": True});
+            return rv;
         }
 
         # static, as a closure that is created in a method does not keep its object
@@ -8233,7 +8313,7 @@ hash<RestClient::RestResponseInfo> resp = client.restDoRequestWithResponseLimit(
             the origin of this client only and cannot be copied by the calling code, and the token endpoint is on
             another origin than this client
         */
-        private:internal RestClientIo getOAuth2TokenClient(string base_url_str) {
+        private:internal RestClientIo getOAuth2TokenClient(string base_url_str, string client_url) {
             *HttpClientIo::HttpClientConnectionManager token_mgr;
             # the owner of a copy of the manager, which closes it
             *RestClientIoConnectionManagerOwner token_mgr_owner;
@@ -8244,10 +8324,10 @@ hash<RestClient::RestResponseInfo> resp = client.restDoRequestWithResponseLimit(
                 # TLS options of this client for that origin, which verifies its server and keeps the credentials
                 # bound to their origins, so that the client secret is not sent to a server that is not verified
                 # (qore#9124)
-                if (mgr.hasOriginBoundTlsOptions() && !HttpRedirectFollower::isSameOrigin(url, base_url_str)) {
+                if (mgr.hasOriginBoundTlsOptions() && !HttpRedirectFollower::isSameOrigin(client_url, base_url_str)) {
                     try {
                         token_mgr = mgr.copyForOtherOrigin(
-                            RestClient::rest_tls_options_for_url(getEffectiveTlsOptions(), url, base_url_str));
+                            RestClient::rest_tls_options_for_url(getEffectiveTlsOptions(), client_url, base_url_str));
                     } catch (hash<ExceptionInfo> ex) {
                         if (ex.err != "PERMISSION-DENIED") {
                             rethrow;
@@ -8274,7 +8354,7 @@ hash<RestClient::RestResponseInfo> resp = client.restDoRequestWithResponseLimit(
                 # verification opt-out of the client, which apply only to its origin, but the trust options; it is
                 # verified, also whatever the process-wide mode when the client has a pin or a verification setting
                 # (qore#8723, qore#9124)
-                token_opts += RestClient::rest_tls_options_for_url(getEffectiveTlsOptions(), url, base_url_str);
+                token_opts += RestClient::rest_tls_options_for_url(getEffectiveTlsOptions(), client_url, base_url_str);
                 # the proxy and the timeouts of this client (qore#9124)
                 foreach string opt in (("proxy", "connect_timeout", "timeout")) {
                     if (exists saved_opts{opt}) {
@@ -8302,8 +8382,19 @@ hash<RestClient::RestResponseInfo> resp = client.restDoRequestWithResponseLimit(
         /** Called after startOAuth2PollRefreshToken() completes to store the new token.
 
             @param h the parsed OAuth2 token response hash
+            @param token_state the value of the \c "token_state" key that startOAuth2PollRefreshToken() returned: if
+            the client has got another token since then, from other code or with a login of its own, the older one of
+            the answer does not replace it (since %RestClientIo 1.44); without it, the token of the answer is always
+            set
         */
-        updateOAuth2Token(hash<auto> h) {
+        updateOAuth2Token(hash<auto> h, *hash<auto> token_state) {
+            if (token_state) {
+                string id = get_object_unique_hash(self);
+                rest_io_answer_states{id} = {} + token_state{"token", "refresh_token"};
+                on_exit remove rest_io_answer_states{id};
+                gotOAuth2LoginInfo(h);
+                return;
+            }
             gotOAuth2LoginInfo(h);
         }
 
@@ -10083,9 +10174,15 @@ rest.addSensitiveHeaders("Qorus-Token");
             AutoLock kept_lock(login_report_lock);
             AutoWriteLock al(config_lock);
             bool use_token = True;
+            # the answer was counted when it was kept (see keepLogin()): a token request that was started since then has
+            # a newer one
+            bool counted = False;
+            # the state of the client when the non-blocking token request started whose answer is set now
+            bool polled = False;
             if (isProcessingLogin()) {
                 # other code can have given the client a token since the login was requested
                 hash<auto> answer = rest_io_login_answers{id};
+                counted = exists answer.kept;
                 use_token = tokens_given == answer.given;
                 if (use_token && answer.replace_header) {
                     custom_auth_header = False;
@@ -10113,21 +10210,48 @@ rest.addSensitiveHeaders("Qorus-Token");
                         removeLentUpdateOptionsIntern();
                     }
                 }
+                # the answer of a non-blocking token request, after which the client can have got other tokens;
+                # once the answer is set, a call has a token of its own, such as one of the callback for the login
+                *hash<auto> state = rest_io_answer_states{id};
+                if (state && !state.used) {
+                    polled = True;
+                    use_token = token_versions == state.token;
+                    if (use_token && state.replace_header) {
+                        custom_auth_header = False;
+                    }
+                    if (refresh_token_versions != state.refresh_token) {
+                        remove new_refresh_token;
+                    }
+                }
                 # an answer that was not processed, or is being processed by another thread, is older
-                ++tokens_given;
                 if (new_refresh_token) {
                     ++refresh_tokens_given;
                 }
-                *hash<auto> kept = remove kept_login;
-                keepFoundOptions(kept.opts);
-                removeReportedLogin(new_refresh_token.val());
-                given = True;
+                if (use_token) {
+                    ++tokens_given;
+                    *hash<auto> kept = remove kept_login;
+                    keepFoundOptions(kept.opts);
+                    removeReportedLogin(new_refresh_token.val());
+                    given = True;
+                }
             }
             if (new_refresh_token) {
-                self.refresh_token = new_refresh_token;
+                if (refresh_token !== new_refresh_token) {
+                    self.refresh_token = new_refresh_token;
+                    ++refresh_token_versions;
+                }
+                if (polled) {
+                    rest_io_answer_states{id}.refresh_token = refresh_token_versions;
+                }
             }
             if (!use_token) {
                 return False;
+            }
+            if (!counted) {
+                ++token_versions;
+            }
+            if (polled) {
+                rest_io_answer_states{id}.token = token_versions;
             }
             ++token_changes;
             if (updating) {
@@ -10877,22 +11001,19 @@ rest.addSensitiveHeaders("Qorus-Token");
             @throw OAUTH2-TOKEN-URL-NOT-ENCRYPTED see
             @ref RestClient::RestClient::checkTokenRequestEncryption() "RestClient::checkTokenRequestEncryption()"
         */
-        private:internal checkOwnTokenRequest(hash<auto> login) {
-            if (sealed_creds) {
-                return;
-            }
+        private:internal checkOwnTokenRequest(hash<auto> login, hash<auto> settings) {
             # a shared connection manager can have another proxy than the options of this client
             bool remote_proxy = HttpRedirectFollower::isRemoteProxy(saved_opts.proxy) || mgr.hasRemoteProxy();
-            if (oauth2_alt_token_url) {
-                RestClient::RestClient::checkTokenRequestEncryption(url, oauth2_alt_token_url, "oauth2_alt_token_url",
-                    remote_proxy);
+            if (settings.alt_token_url) {
+                RestClient::RestClient::checkTokenRequestEncryption(settings.url, settings.alt_token_url,
+                    "oauth2_alt_token_url", remote_proxy);
                 foreach string target in (RestClient::RestClient::getAlternateTokenTargets(login)) {
-                    RestClient::RestClient::checkTokenRequestEncryption(url, target, "oauth2_token_url");
+                    RestClient::RestClient::checkTokenRequestEncryption(settings.url, target, "oauth2_token_url");
                 }
                 return;
             }
-            RestClient::RestClient::checkTokenRequestEncryption(url, oauth2_token_url, "oauth2_token_url",
-                remote_proxy);
+            RestClient::RestClient::checkTokenRequestEncryption(settings.url, settings.token_url,
+                "oauth2_token_url", remote_proxy);
         }
 
         #! Checks the settings of a token request that is made for all clients that share the login (qore#9811)
@@ -11031,7 +11152,9 @@ rest.addSensitiveHeaders("Qorus-Token");
             {
                 AutoReadLock al(config_lock);
                 noteTokenPlaceIntern();
-                checkOwnTokenRequest(login);
+                if (!sealed_creds) {
+                    checkOwnTokenRequest(login, getTokenRequestSettingsIntern());
+                }
                 # Use alt token URL if set (routes through a proxy that holds the real client secret)
                 token_url = oauth2_alt_token_url ?? oauth2_token_url;
                 has_alt_token_url = oauth2_alt_token_url.val();
@@ -11101,7 +11224,7 @@ rest.addSensitiveHeaders("Qorus-Token");
                 # a token endpoint on another origin is reached as by the non-blocking token request, with a client
                 # whose TLS options are those of this client for that origin: the verification opt-out of this client
                 # does not apply to it, and the client secret is not sent to an unverified server (qore#9124)
-                RestClientIo token_client = getOAuth2TokenClient(base_url);
+                RestClientIo token_client = getOAuth2TokenClient(base_url, url);
                 # a client with a manager of its own closes its connections; one on the shared manager does nothing
                 on_exit token_client.close();
                 raw = token_client.getConnectionManager().request(base_url, "POST", req_path, hdr, body, NOTHING,
@@ -11195,6 +11318,42 @@ rest.addSensitiveHeaders("Qorus-Token");
                 RestClient::RestDiagnostics::getSecretFieldValues(login));
         }
 
+        #! Returns the settings for a token request; called with \c config_lock held
+        private:internal hash<auto> getTokenRequestSettingsIntern() {
+            return {} + {
+                "url": url,
+                "client_id": oauth2_client_id,
+                "client_secret": oauth2_client_secret,
+                "client_assertion_type": oauth2_client_assertion_type,
+                "client_assertion": oauth2_client_assertion,
+                "client_assertion_provider": oauth2_client_assertion_provider,
+                "refresh_token": refresh_token,
+                "token_args": oauth2_token_args,
+                "grant_type": oauth2_grant_type,
+                "scopes": oauth2_scopes,
+                "scope_sep": oauth2_scope_separator_char,
+                "username": username,
+                "password": password,
+                "alt_token_url": oauth2_alt_token_url,
+                "token_url": oauth2_token_url,
+                "use_basic_auth": oauth2_token_use_basic_auth,
+                "auth_secret_only": oauth2_token_auth_secret_only,
+                "sealed_creds": sealed_creds,
+            };
+        }
+
+        #! Returns the settings for the form of a token request: those of the request that this thread makes up, if any
+        /** They are taken once: a request that the user's code makes meanwhile has the settings of the client
+        */
+        private:internal hash<auto> takeTokenRequestSettings() {
+            if (rest_io_token_settings
+                    && (*hash<auto> settings = remove rest_io_token_settings{get_object_unique_hash(self)})) {
+                return settings;
+            }
+            AutoReadLock al(config_lock);
+            return getTokenRequestSettingsIntern();
+        }
+
         #! Builds login parameters for an OAuth2 token request
         /** @param grant_type the OAuth2 grant type
 
@@ -11207,59 +11366,31 @@ rest.addSensitiveHeaders("Qorus-Token");
                 throw "OAUTH2-ERROR", sprintf("This connection is using the '%s' grant type and must "
                     "be manually authorized before it can be used", grant_type);
             }
-            string client_id;
-            *string client_secret;
-            *string client_assertion_type;
-            *string client_assertion;
-            *code<string()> client_assertion_provider;
-            *hash<auto> token_args;
-            *softlist<string> scopes;
-            string scope_sep;
-            *string uname;
-            *string pwd;
-            *string alt_token_url;
-            *string token_url;
-            bool use_basic_auth;
-            bool auth_secret_only;
-            {
-                AutoReadLock al(config_lock);
-                client_id = oauth2_client_id;
-                client_secret = oauth2_client_secret;
-                client_assertion_type = oauth2_client_assertion_type;
-                client_assertion = oauth2_client_assertion;
-                client_assertion_provider = oauth2_client_assertion_provider;
-                token_args = oauth2_token_args;
-                scopes = oauth2_scopes;
-                scope_sep = oauth2_scope_separator_char;
-                uname = username;
-                pwd = password;
-                alt_token_url = oauth2_alt_token_url;
-                token_url = oauth2_token_url;
-                use_basic_auth = oauth2_token_use_basic_auth;
-                auth_secret_only = oauth2_token_auth_secret_only;
-            }
+            hash<auto> settings = takeTokenRequestSettings();
+            string client_id = settings.client_id;
             hash<auto!> login = {
                 "client_id": client_id,
                 "grant_type": grant_type,
-            } + token_args;
-            addOAuth2ClientAuthentication(\login, client_secret, client_assertion_type,
-                client_assertion, client_assertion_provider);
+            } + settings.token_args;
+            addOAuth2ClientAuthentication(\login, settings.client_secret,
+                settings.client_assertion_type, settings.client_assertion, settings.client_assertion_provider);
             # When using alt token URL, pass the real token URL and auth flags as body args for the proxy
-            if (alt_token_url) {
-                login.oauth2_token_url = token_url;
-                if (use_basic_auth) {
+            if (settings.alt_token_url) {
+                login.oauth2_token_url = settings.token_url;
+                if (settings.use_basic_auth) {
                     login.oauth2_token_use_basic_auth = True;
-                } else if (auth_secret_only) {
+                } else if (settings.auth_secret_only) {
                     login.oauth2_token_auth_secret_only = True;
                 }
             }
-            if (scopes) {
-                login.scope = (foldl $1 + scope_sep + $2, scopes);
+            if (settings.scopes) {
+                string scope_sep = settings.scope_sep;
+                login.scope = (foldl $1 + scope_sep + $2, settings.scopes);
             }
             if (grant_type == "password") {
                 login += {
-                    "username": uname,
-                    "password": pwd ?? "",
+                    "username": settings.username,
+                    "password": settings.password ?? "",
                 };
             }
             noteLoginRequest(login);
@@ -11270,44 +11401,21 @@ rest.addSensitiveHeaders("Qorus-Token");
         /** @return the refresh parameters hash
         */
         private hash<auto> getOAuth2RefreshInfo() {
-            string client_id;
-            *string client_secret;
-            *string client_assertion_type;
-            *string client_assertion;
-            *code<string()> client_assertion_provider;
-            *string ref_token;
-            *hash<auto> token_args;
-            *string alt_token_url;
-            *string token_url;
-            bool use_basic_auth;
-            bool auth_secret_only;
-            {
-                AutoReadLock al(config_lock);
-                client_id = oauth2_client_id;
-                client_secret = oauth2_client_secret;
-                client_assertion_type = oauth2_client_assertion_type;
-                client_assertion = oauth2_client_assertion;
-                client_assertion_provider = oauth2_client_assertion_provider;
-                ref_token = refresh_token;
-                token_args = oauth2_token_args;
-                alt_token_url = oauth2_alt_token_url;
-                token_url = oauth2_token_url;
-                use_basic_auth = oauth2_token_use_basic_auth;
-                auth_secret_only = oauth2_token_auth_secret_only;
-            }
+            hash<auto> settings = takeTokenRequestSettings();
+            string client_id = settings.client_id;
             hash<auto!> rv = {
                 "client_id": client_id,
                 "grant_type": "refresh_token",
-                "refresh_token": ref_token,
-            } + token_args;
-            addOAuth2ClientAuthentication(\rv, client_secret, client_assertion_type,
-                client_assertion, client_assertion_provider);
+                "refresh_token": settings.refresh_token,
+            } + settings.token_args;
+            addOAuth2ClientAuthentication(\rv, settings.client_secret,
+                settings.client_assertion_type, settings.client_assertion, settings.client_assertion_provider);
             # When using alt token URL, pass the real token URL and auth flags as body args for the proxy
-            if (alt_token_url) {
-                rv.oauth2_token_url = token_url;
-                if (use_basic_auth) {
+            if (settings.alt_token_url) {
+                rv.oauth2_token_url = settings.token_url;
+                if (settings.use_basic_auth) {
                     rv.oauth2_token_use_basic_auth = True;
-                } else if (auth_secret_only) {
+                } else if (settings.auth_secret_only) {
                     rv.oauth2_token_auth_secret_only = True;
                 }
             }
@@ -11627,6 +11735,9 @@ rest.addSensitiveHeaders("Qorus-Token");
                     remove rest_io_login_infos{id};
                 }
                 setOAuth2LoginInfo(h);
+                if (rest_io_answer_states{id}) {
+                    rest_io_answer_states{id}.used = True;
+                }
             }
             # with those of an earlier attempt to process the answer
             new_opts = rest_io_login_answers{get_object_unique_hash(self)}.opts ?? new_opts;
@@ -11682,6 +11793,11 @@ rest.addSensitiveHeaders("Qorus-Token");
         private replaceCustomAuthHeader() {
             if (isProcessingLogin()) {
                 rest_io_login_answers{get_object_unique_hash(self)}.replace_header = True;
+                return;
+            }
+            string id = get_object_unique_hash(self);
+            if (rest_io_answer_states{id}) {
+                rest_io_answer_states{id}.replace_header = True;
                 return;
             }
             AutoWriteLock al(config_lock);
@@ -15012,6 +15128,9 @@ public class RestClientIoPingPollOperation inherits Qore::AbstractPollOperation<
         #! The token request made with sealed credentials, if any (qoretechnologies/qore#7248)
         *AbstractPollOperation oauth2_sealed_poller;
 
+        #! The tokens that the client had when the token request was started; see RestClientIo::updateOAuth2Token()
+        *hash<auto> oauth2_token_state;
+
         #! OAuth2 refresh operation, kept for cancellation
         *RestClientIoAsyncRequestOperation oauth2_operation;
 
@@ -15499,6 +15618,8 @@ public class RestClientIoPingPollOperation inherits Qore::AbstractPollOperation<
             token_src = ping_url_parent;
         }
         hash<auto> refresh_info = token_src.startOAuth2PollRefreshToken();
+        # the client that stores the token counts its own tokens
+        oauth2_token_state = token_src == rcio ? refresh_info.token_state : NOTHING;
         # sealed credentials make the request themselves (qoretechnologies/qore#7248)
         if (refresh_info.poll) {
             oauth2_sealed_poller = refresh_info.poll;
@@ -15565,7 +15686,7 @@ public class RestClientIoPingPollOperation inherits Qore::AbstractPollOperation<
             auto parsed_body = RestClient::RestDiagnostics::parseTokenResponse(resp.headers."content-type",
                 resp.body ? resp.body.toString() : "", "REST-PING-ERROR",
                 sprintf("cannot parse OAuth2 token response with Content-Type: %y", shown_type));
-            rcio.updateOAuth2Token(parsed_body);
+            rcio.updateOAuth2Token(parsed_body, oauth2_token_state);
         } else {
             conn.authFailure();
             throw "REST-PING-ERROR", sprintf("OAuth2 token refresh failed: HTTP %d",
@@ -15593,7 +15714,7 @@ public class RestClientIoPingPollOperation inherits Qore::AbstractPollOperation<
             signed
                 ? NOTHING
                 : sprintf("cannot parse OAuth2 token response with Content-Type: %y", content_type));
-        rcio.updateOAuth2Token(parsed_body);
+        rcio.updateOAuth2Token(parsed_body, oauth2_token_state);
     }
 
     #! Checks connection readiness and either submits the ping or enters SPS_CONNECTING

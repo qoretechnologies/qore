@@ -57,7 +57,7 @@
 %requires json
 
 module RestClient {
-    version = "2.57";
+    version = "2.58";
     desc = "user module for calling REST services";
     author = "David Nichols <david@qore.org>";
     url = "http://qore.org";
@@ -379,7 +379,9 @@ OpenAiRestClientIo rest({"url": "https://llm.internal.example:8443", "token": ap
     only, without the refresh token, and the others keep the login that they have.  If the request had the shared
     refresh token, only \c Host of the header fields of the client is compared for this: the server has already
     replaced the refresh token of the others, so the answer is theirs also if another header field that decides who
-    serves a request, such as \c X-Tenant, was changed meanwhile.
+    serves a request, such as \c X-Tenant, was changed meanwhile.  A poll operation always renews the login for all of
+    them: if the settings or the login of its client change after the request was sent, the others get the answer, and
+    the operation ends with the error \c REST-LOGIN-ERROR.
 
     A client without a time limit waits without one, also in @ref RestClient::RestClient::setURL() "setURL()" and
     @ref RestClient::RestClient::setUserPassword() "setUserPassword()".  If a thread of the asynchronous I/O controller
@@ -515,6 +517,11 @@ auto status = rest.get("/status", NOTHING, \info, {"Authorization": NOTHING}).bo
     See @subpage restclientrelnotes "Release Notes" for the changes in each version.
 */
 /** @page restclientrelnotes Release Notes
+
+    @section restclientv2_58 RestClient v2.58
+    - an operation that renews a shared login checks the settings of its request before the request is made: if the
+      client is changed meanwhile, no request is sent, and the refresh token is not used; if the client is changed
+      after that, the operation ends with \c REST-LOGIN-ERROR, and the other clients have the new login
 
     @section restclientv2_57 RestClient v2.57
     - @ref RestClient::RestClient::setLogger() "RestClient::setLogger()" releases the old logger, and
@@ -5528,6 +5535,9 @@ class SharedLoginPollOperation inherits Qore::AbstractPollOperation<auto> {
         #! called when the operation ends
         code<nothing (EventNotifier)> end;
 
+        #! raises an exception if the client may not have the result of the renewal that this operation started
+        code<nothing ()> check;
+
         EventNotifier notifier();
         *SharedLoginResult result;
         auto output;
@@ -5539,10 +5549,11 @@ class SharedLoginPollOperation inherits Qore::AbstractPollOperation<auto> {
     }
 
     constructor(code<hash<auto> (EventNotifier)> start, code<bool (EventNotifier)> waiting,
-            code<nothing (EventNotifier)> end) {
+            code<nothing (EventNotifier)> end, code<nothing ()> check) {
         self.start = start;
         self.waiting = waiting;
         self.end = end;
+        self.check = check;
         startIntern();
     }
 
@@ -5594,7 +5605,9 @@ class SharedLoginPollOperation inherits Qore::AbstractPollOperation<auto> {
             on_error {
                 aborted = True;
             }
-            output = result.get();
+            auto answer = result.get();
+            check();
+            output = answer;
             goal_reached = True;
         }
     }
@@ -6666,9 +6679,14 @@ public class AbstractRestClient inherits Serializable, Qore::Thread::AbstractPoo
             return;
         }
         *string token = getSharedLoginState(access).token;
-        # while an answer waits to be processed, the client has the token that it had before
-        if ((token !== shared_login_token && token !== shared_login_old_token)
-                || getSharedLoginSettings(access) !== shared.settings) {
+        bool same;
+        {
+            # another thread can note a newer login now (see noteSharedLogin())
+            AutoLock al(shared_login_lock);
+            # while an answer waits to be processed, the client has the token that it had before
+            same = token === shared_login_token || token === shared_login_old_token;
+        }
+        if (!same || getSharedLoginSettings(access) !== shared.settings) {
             leaveSharedLoginIntern(access);
             return;
         }
@@ -7111,6 +7129,13 @@ public class AbstractRestClient inherits Serializable, Qore::Thread::AbstractPoo
             return shared.isWaiting(notifier);
         }, nothing sub (EventNotifier notifier) {
             shared.removeWaiting(notifier);
+        }, nothing sub () {
+            # the caller gives the answer to the client: not if the client goes to another place by now, or has got
+            # another login
+            if (client.checkSharedLogin(access) != shared) {
+                throw "REST-LOGIN-ERROR", "the settings or the login of the client were changed while it renewed the "
+                    "login that it shared with others; the client does not use the new login";
+            }
         });
     }
 
@@ -7168,17 +7193,33 @@ public class AbstractRestClient inherits Serializable, Qore::Thread::AbstractPoo
         # canceled while the request is made, the answer is lost, as that of any request at the end of the process
         op.checkWaiting();
         # the refresh token of the shared login, as another thread of the client can be about to give it to the client
-        hash<auto> req = client.startSharedLoginRequest(access, shared.getLogin().refresh_token);
-        # no other call between the two: the thread could be canceled there, and the answer to the request would be lost
+        hash<auto> req = client.startSharedLoginRequest(access, shared.getLogin().refresh_token,
+            sub (hash<auto> used, *AbstractRestClient sender) {
+                # right before the request is made, which can send it: a request that is refused uses no refresh token
+                AbstractRestClient::checkSharedRequest(access, client, shared, used);
+                # other code can use the client itself, and set another URL after this check; a copy can have been made
+                # while the client was changed.  The user and the password are in the form of the client: a copy can
+                # have none, as its URL has none
+                if (sender && (sender == client || (sender.getSharedLoginSettings(access) - ("username", "password"))
+                    !== (shared.settings - ("username", "password")))) {
+                    AbstractRestClient::throwLoginNotShared();
+                }
+            });
+        # the request was made with the settings that were checked, and can have been sent: its answer is for the others
+        # also if the client was changed since then.  The thread is not canceled here, or the answer would be lost
         defer_thread_cancel(sub () {
-            # other code can have changed the client meanwhile: the answer to its request is not for the others then
-            if (client.checkSharedLogin(access) != shared) {
-                AbstractRestClient::throwLoginNotShared();
-            }
-            AbstractRestClient::checkUsedSettings(shared, req.used);
             result.signed = req.poll instanceof OAuth2TokenPollOperation;
             op.setRequest(req);
         });
+    }
+
+    #! Raises an exception if a client does not have the shared login any more, or a request has other settings
+    private:internal static checkSharedRequest(object access, AbstractRestClient client, OAuth2SharedLogin shared,
+            *hash<auto> used) {
+        if (client.checkSharedLogin(access) != shared) {
+            AbstractRestClient::throwLoginNotShared();
+        }
+        AbstractRestClient::checkUsedSettings(shared, used);
     }
 
     #! Raises an exception if a thread of the asynchronous I/O controller may not call the callback
@@ -7292,11 +7333,18 @@ public class AbstractRestClient inherits Serializable, Qore::Thread::AbstractPoo
     }
 
     #! Starts the token request for the renewal of the shared login with a client of its own
-    /** @return \c poll: the operation; \c convert: optional code that returns its output in the form of that of
-        @ref RestClient::RestClient::startOAuth2PollRefreshToken(); \c timeout: the time limit in milliseconds;
-        \c used: the settings that the request has got, as for confirmSharedRenewal()
+    /** @param access the object of the module that permits the call (see SharedLoginAccess)
+        @param refresh_token the refresh token of the shared login, if any
+        @param check called with the settings that the request has got, as for confirmSharedRenewal(), when everything
+        that is sent has been made up, and right before the request is made, which can send it, and with the client that
+        makes the request, unless it was made for this request alone; it raises an exception if the request must not be
+        made
+
+        @return \c poll: the operation; \c convert: optional code that returns its output in the form of that of
+        @ref RestClient::RestClient::startOAuth2PollRefreshToken(); \c timeout: the time limit in milliseconds
     */
-    private hash<auto> startSharedLoginRequest(object access, *string refresh_token) {
+    private hash<auto> startSharedLoginRequest(object access, *string refresh_token,
+            code<nothing (hash<auto>, *AbstractRestClient)> check) {
         throw "REST-LOGIN-ERROR", "this client class shares no login";
     }
 
@@ -12759,7 +12807,8 @@ date refresh = RestClient::RestClient::getTokenRefreshTime(now_us(), now_us() + 
 
     #! Starts an OAuth2 refresh token request in a non-blocking I/O operation
     /** If the client shares its login with others (see @ref restclient_shared_login), the operation renews the login
-        for all of them, or waits for the renewal that another client has started; its output has no refresh token.
+        for all of them, or waits for the renewal that another client has started; its output has no refresh token.  It
+        ends with the error \c REST-LOGIN-ERROR if this client gets other settings or another login meanwhile.
 
         @since %RestClient 2.0
 
@@ -13837,7 +13886,8 @@ hash<auto> ans = rest.doSignedRequest("X-Signature", signer, "DELETE", "/orders/
     }
 
     #! Starts the token request for the renewal of the shared login (qore#9811)
-    private hash<auto> startSharedLoginRequest(object access, *string refresh_token) {
+    private hash<auto> startSharedLoginRequest(object access, *string refresh_token,
+            code<nothing (hash<auto>, *AbstractRestClient)> check) {
         SharedLoginAccess::check(access);
         hash<auto> login;
         if (refresh_token) {
@@ -13858,14 +13908,10 @@ hash<auto> ans = rest.doSignedRequest("X-Signature", signer, "DELETE", "/orders/
         # that must not lose it.  A client that gets other options meanwhile does not share the login any more
         hash<auto> req = {} + {
             "timeout": getTimeout(),
-            "used": sealed_creds ? NOTHING : {} + {
-                "oauth2_token_url": RestClient::getTokenRequestUrl(sender.getURL(),
-                    oauth2_alt_token_url ?? oauth2_token_url),
-            },
             # the operation does not keep it
             "sender": sender,
         };
-        req.poll = sender.startOAuth2AuthPoll(login);
+        req.poll = sender.startOAuth2AuthPollIntern(login, check);
         return req;
     }
 
@@ -15403,10 +15449,27 @@ hash<auto> ans = rest.doSignedRequest("X-Signature", signer, "DELETE", "/orders/
     /** @since %RestClient 2.0
     */
     private AbstractPollOperation startOAuth2AuthPoll(hash<auto> login) {
+        return startOAuth2AuthPollIntern(login);
+    }
+
+    #! Starts the operation of startOAuth2AuthPoll()
+    /** @param login the form of the request
+        @param check called when the request has been made up and right before it is made, for the renewal of a shared
+        login, with the settings that it has got (see AbstractRestClient::confirmSharedRenewal()), and with this client
+        if it makes the request itself; it raises an exception if the request must not be made
+    */
+    private:internal AbstractPollOperation startOAuth2AuthPollIntern(hash<auto> login,
+            *code<nothing (hash<auto>, *RestClient)> check) {
         # a request with sealed credentials is made by them, with a client of their own (qoretechnologies/qore#7248)
-        if (sealed_creds) {
-            return sealed_creds.startPollRequestToken(login, getProxyURL());
+        if (*SealedOAuth2Credentials creds = sealed_creds) {
+            *string proxy = getProxyURL();
+            if (check) {
+                check({} + {"oauth2_sealed_credentials": creds});
+            }
+            return creds.startPollRequestToken(login, proxy);
         }
+        # what is sent is what is checked: other code can change the URL of the client at any time
+        string client_url = getURL();
         # the request does not follow redirects, and the changes of the client's state below are serialized with the
         # other token requests (see @ref restclient_token_redirects); the limit is taken when the operation starts;
         # the non-blocking request does not wait for another thread's token request
@@ -15446,17 +15509,20 @@ hash<auto> ans = rest.doSignedRequest("X-Signature", signer, "DELETE", "/orders/
         string request_body = mime_get_form_urlencoded_string(login);
         string path = oauth2_alt_token_url ?? oauth2_token_url;
         string token_url = path;
+        *hash<auto> used = check
+            ? {} + {"oauth2_token_url": RestClient::getTokenRequestUrl(client_url, path)}
+            : NOTHING;
         # a token endpoint on another origin is reached with a client of its own: the TLS settings of this client
         # that apply only to its own origin (an opt-out, a pin or a client certificate, as options or set with the
         # methods of HTTPClient) are not used for it (qore#9124)
         *RestClient token_client;
         if (as.alt_token_signer) {
             # a signed request is made by a client of its own, which no other code can use (qore#9741)
-            token_url = RestClient::getTokenRequestUrl(getURL(), token_url);
+            token_url = RestClient::getTokenRequestUrl(client_url, token_url);
             token_client = getSignedTokenClient(token_url, as);
             path = "";
         } else if (path =~ /^https?:\/\//i) {
-            token_client = getOtherOriginTokenClient(getURL(), path);
+            token_client = getOtherOriginTokenClient(client_url, path);
             if (!token_client) {
                 restore_path = True;
                 setURL(path);
@@ -15479,6 +15545,9 @@ hash<auto> ans = rest.doSignedRequest("X-Signature", signer, "DELETE", "/orders/
         }
         # before the request is made, as a thread that is canceled after that must not lose it
         list<auto> form_secrets = as.alt_token_signer ? RestDiagnostics::getSecretFieldValues(login) : ();
+        if (check) {
+            check(used, token_client ? NOTHING : self);
+        }
         AbstractPollOperation op = token_client
             ? token_client.startPollSendRecv("POST", path, request_body, auth_hdr)
             : startPollSendRecv("POST", path, request_body, auth_hdr);

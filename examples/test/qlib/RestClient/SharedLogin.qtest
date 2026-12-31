@@ -242,7 +242,8 @@ class AskingClient inherits RestClient::RestClient {
             case "shareLogin":
                 return other.shareLogin(access, self);
             case "startSharedLoginRequest":
-                return other.startSharedLoginRequest(access);
+                return other.startSharedLoginRequest(access, NOTHING,
+                    sub (hash<auto> used, *AbstractRestClient sender) {});
         }
         throw "TEST-ERROR", method;
     }
@@ -1243,7 +1244,8 @@ object sub derive(object lent) {
             "getSharedLoginOptions": "",
             "getSharedLoginSettings": "",
             "getSharedLoginState": "",
-            "startSharedLoginRequest": "*string refresh_token",
+            "startSharedLoginRequest": "*string refresh_token, "
+                "code<nothing (hash<auto>, *RestClient::AbstractRestClient)> check",
             "takeNewSharedLogin": "",
             "takeSharedLogin": "hash<auto> login, *string token",
         };
