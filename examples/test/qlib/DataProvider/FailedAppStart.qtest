@@ -84,6 +84,12 @@ class FailedAppStartTest inherits QUnit::Test {
         addTestCase("the claim for an app goes with a module whose load fails", \claimRollbackTest(), False);
         addTestCase("a module whose load failed does not own the next app of the name", \claimRollbackOwnerTest());
         addTestCase("who can make the claim", \claimCallerTest());
+        foreach string how in (("direct", "by name", "thread")) {
+            addTestCase("the module claims after its load: " + how, \claimModuleCodeTest(), how);
+        }
+        addTestCase("other code cannot make the claim for a module", \claimOtherCodeTest());
+        addTestCase("another module that registers the app has a claim of its own", \claimOtherModuleTest());
+        addTestCase("another file of a module whose load fails keeps the app refused", \sameModuleNameTest());
         addTestCase("a started app that its module refuses itself closes only itself", \selfRefusedTest());
         addTestCase("the claim for a started app belongs to one registration", \selfRefusedEndTest());
         addTestCase("the claim for a started app goes with a module whose load fails", \selfRefusedRollbackTest());
@@ -796,6 +802,142 @@ class FailedAppStartTest inherits QUnit::Test {
         assertEq((Denied, Denied), (map moduleAccess($1), mods));
     }
 
+    #! the module's own code makes both claims while no module is being loaded
+    /** @param how the way of the call: a direct one, one by the name of the method, or one in a thread of the module
+    */
+    claimModuleCodeTest(string how) {
+        string app = newApp();
+        string mod = loadClaimModule(app, app);
+        assertEq(Denied, moduleAccess(mod), "premise: the module is closed");
+        CatalogOwnerRollbackFixture::runHook(mod + "/remove/" + how);
+        assertNothing(moduleAccess(mod), "a removal with a claim");
+        assertEq(Denied, appAccess(app));
+        # the second time the app is registered when it is removed
+        foreach string start in (("first start", "next start")) {
+            CatalogOwnerRollbackFixture::runHook(mod + "/register/" + how);
+            assertEq(app, DataProviderActionCatalog::getAppEx(app).name, start);
+            assertNothing(moduleAccess(mod), "a start with a claim: " + start);
+            assertEq(Denied, appAccess(app), start);
+            CatalogOwnerRollbackFixture::runHook(mod + "/remove/" + how);
+            assertNothing(DataProviderActionCatalog::getApp(app), start);
+            assertNothing(moduleAccess(mod), "a removal with a claim: " + start);
+        }
+        # a further start fails before the app is registered
+        CatalogOwnerRollbackFixture::runHook(mod + "/remove/" + how);
+        assertNothing(moduleAccess(mod), "a further removal with a claim");
+        assertEq(Denied, appAccess(app));
+    }
+
+    claimOtherCodeTest() {
+        # the code of the test is trusted, but it did not register the app; the same for the code of another module
+        string app = newApp();
+        string mod = loadClaimModule(app, app);
+        string other = loadClaimModule(newApp(), app);
+        hash<string, code> remove_calls = {
+            "test": sub () { removeFailed(app, Own, True); },
+            "test, by name": sub () {
+                call_static_method("DataProviderActionCatalog", "deregisterFailedApp", app, Own, True);
+            },
+            "module": sub () { CatalogOwnerRollbackFixture::runHook(other + "/remove/direct"); },
+        };
+        foreach hash<auto> i in (remove_calls.pairIterator()) {
+            assertThrows("APP-REFUSAL-NOT-ACCEPTED", app, i.value, NOTHING, i.key);
+            assertEq(1, failures(app).size(), "nothing is changed: " + i.key);
+            assertEq(Denied, moduleAccess(mod), i.key);
+        }
+        # the module's own code for a sandboxed caller
+        assertEq("DATA-PROVIDER-REGISTRATION-DENIED", sandboxed(sub () {
+            CatalogOwnerRollbackFixture::runHook(mod + "/remove/direct");
+        }));
+        assertEq(1, failures(app).size());
+
+        # each of them can remove the app without the claim, and cannot start it with one
+        removeFailed(app, Own);
+        hash<string, code> register_calls = {
+            "test": sub () { regApp(app, Uncontrolled, True); },
+            "test, by name": sub () {
+                call_static_method("DataProviderActionCatalog", "registerApp", getApp(app, Uncontrolled), True);
+            },
+            "module": sub () { CatalogOwnerRollbackFixture::runHook(other + "/register/direct"); },
+        };
+        foreach hash<auto> i in (register_calls.pairIterator()) {
+            assertThrows("APP-REFUSAL-NOT-ACCEPTED", app, i.value, NOTHING, i.key);
+            assertNothing(DataProviderActionCatalog::getApp(app), "nothing is registered: " + i.key);
+            assertEq(Denied, moduleAccess(mod), i.key);
+        }
+        # the refused calls took nothing from the module
+        CatalogOwnerRollbackFixture::runHook(mod + "/register/direct");
+        assertNothing(moduleAccess(mod));
+
+        # the same if other code removes the app while it is registered
+        assertEq(app, removeFailed(app, Own).name);
+        assertEq(Denied, moduleAccess(mod));
+        assertEq("DATA-PROVIDER-REGISTRATION-DENIED", sandboxed(sub () {
+            CatalogOwnerRollbackFixture::runHook(mod + "/register/direct");
+        }));
+        assertNothing(DataProviderActionCatalog::getApp(app));
+        CatalogOwnerRollbackFixture::runHook(mod + "/register/direct");
+        assertNothing(moduleAccess(mod));
+
+        # an app of no module
+        string own = newApp();
+        startApp(own);
+        assertThrows("APP-REFUSAL-NOT-ACCEPTED", own, \removeFailed(), (own, Own, True));
+        assertEq(Own, actionsOf(own));
+    }
+
+    #! another module registers the app after the failed start, and after an ordinary removal
+    claimOtherModuleTest() {
+        string app = newApp();
+        string mod = loadClaimModule(app, app);
+        code module_claim = sub () { CatalogOwnerRollbackFixture::runHook(mod + "/remove/direct"); };
+        module_claim();
+        assertNothing(moduleAccess(mod), "premise: the claim counts");
+
+        # the code of the test registers the app for the other module; the first one still has it
+        string second = loadOther(app, sub () { regApp(app, Uncontrolled); });
+        hash<string, code> claims = {
+            "module": module_claim,
+            "test": sub () { removeFailed(app, Own, True); },
+        };
+        foreach hash<auto> i in (claims.pairIterator()) {
+            assertThrows("APP-REFUSAL-NOT-ACCEPTED", app, i.value, NOTHING, i.key);
+            assertEq(app, DataProviderActionCatalog::getApp(app).name, "nothing is changed: " + i.key);
+        }
+        assertEq((Denied, Denied), (moduleAccess(mod), moduleAccess(second)));
+
+        # an ordinary removal ends what both of them had
+        DataProviderActionCatalog::deregisterDynamicApp(app);
+        string third = loadOther(app, sub () { regApp(app, Uncontrolled); });
+        assertThrows("APP-REFUSAL-NOT-ACCEPTED", app, module_claim);
+        assertEq(app, DataProviderActionCatalog::getApp(app).name);
+        assertEq(Denied, moduleAccess(third));
+        removeFailed(app, Own, True);
+        assertNothing(moduleAccess(third), "the code that registered the app for the third module");
+    }
+
+    #! two files of a module with one name have the app, and the load of one of them fails
+    sameModuleNameTest() {
+        string app = newApp();
+        *object module_object;
+        string mod = makeModule(sub (object obj) {
+            module_object = obj;
+            regApp(app, Uncontrolled);
+            removeFailed(app, Own);
+            throw "INIT-FAILED", "after the removal";
+        }, True);
+        # the other file: it is not loaded, and trusted code registers the app for it
+        string path = dir.path + DirSep + "other" + DirSep + mod + ".qm";
+        DataProviderActionCatalog::registerPendingApp(app, sub () { regApp(app); }, path);
+        assertEq("INIT-FAILED", loadModule(mod));
+        Class cls = Class::getClass(module_object);
+        assertEq(mod, cls.getModuleName(), "premise: the class belongs to a module with this name");
+        assertEq(Denied, objectAccess(cls));
+        # the declarations of the next start decide
+        startApp(app);
+        assertNothing(objectAccess(cls));
+    }
+
     selfRefusedTest() {
         foreach bool claim in ((True, False)) {
             string label = sprintf("claim: %y", claim);
@@ -917,6 +1059,9 @@ class FailedAppStartTest inherits QUnit::Test {
             assertEq(app, DataProviderActionCatalog::getAppEx(app).name, label);
             assertEq(Denied, factoryAccess(mod), label);
             assertEq(Denied, appAccess(app), label);
+            # no claim is accepted for the failed module later
+            assertThrows("APP-REFUSAL-NOT-ACCEPTED", app, \removeFailed(), (app, Own, True), label);
+            assertEq(app, DataProviderActionCatalog::getAppEx(app).name, label);
         }
 
         # an app that is not dynamic goes with the module
@@ -996,7 +1141,7 @@ class FailedAppStartTest inherits QUnit::Test {
         assertEq(Denied, moduleAccess(mod), "the module stays closed");
         assertEq("DATA-PROVIDER-REGISTRATION-DENIED", sandboxed(sub () { regApp(app, Uncontrolled, True); }));
         regApp(app, Uncontrolled, True);
-        assertNothing(moduleAccess(mod), "trusted code can make the claim");
+        assertNothing(moduleAccess(mod), "the code that registered the app can make the claim");
 
         # an app of two modules: another module has it as a pending one
         string shared = newApp();
@@ -1327,6 +1472,92 @@ class FailedAppStartTest inherits QUnit::Test {
             "}\n"
             "public class " + name + "Object {\n"
             "}\n");
+        return name;
+    }
+
+    #! loads a module that registers a deferred app itself and starts it, which fails; returns the name of the module
+    /** The module gives the fixture its own code that makes the claims, with the names \c \<module\>/remove/\<how\> and
+        \c \<module\>/register/\<how\>
+
+        @param app the app that the module registers
+        @param claimed_app the app that its code makes the claims for
+    */
+    private string loadClaimModule(string app, string claimed_app) {
+        string name = sprintf("FailedAppStartModule%d", ++seq);
+        File f();
+        f.open2(dir.path + DirSep + name + ".qm", O_CREAT | O_WRONLY | O_TRUNC);
+        f.write(replace(replace(replace("%requires Mime
+%requires DataProvider
+%requires CatalogOwnerRollbackFixture
+module @NAME@ {
+    version = \"1.0\"; desc = \"test\"; author = \"test\"; url = \"http://qore.org\"; license = \"MIT\";
+    init = sub () { @NAME@Object::init(); };
+}
+public class @NAME@Object {
+    static init() {
+        DataProviderActionCatalog::registerPendingApp(\"@APP@\", sub () {
+            throw \"START-FAILED\", \"the start fails\";
+        });
+        hash<string, code> calls = {
+            \"remove\": \\@NAME@Object::removeApp(),
+            \"register\": \\@NAME@Object::registerApp(),
+        };
+        foreach hash<auto> i in (calls.pairIterator()) {
+            code call = i.value;
+            CatalogOwnerRollbackFixture::setHook(\"@NAME@/\" + i.key + \"/direct\", sub () { call(False); });
+            CatalogOwnerRollbackFixture::setHook(\"@NAME@/\" + i.key + \"/by name\", sub () { call(True); });
+            CatalogOwnerRollbackFixture::setHook(\"@NAME@/\" + i.key + \"/thread\", sub () {
+                @NAME@Object::runInThread(call);
+            });
+        }
+    }
+    static removeApp(bool by_name) {
+        if (by_name) {
+            call_static_method(\"DataProviderActionCatalog\", \"deregisterFailedApp\", \"@CLAIMED@\", (), True);
+        } else {
+            DataProviderActionCatalog::deregisterFailedApp(\"@CLAIMED@\", NOTHING, True);
+        }
+    }
+    static registerApp(bool by_name) {
+        hash<DataProviderAppInfo> app = <DataProviderAppInfo>{
+            \"name\": \"@CLAIMED@\",
+            \"display_name\": \"@CLAIMED@\",
+            \"short_desc\": \"Test app\",
+            \"desc\": \"Test app\",
+            \"groups\": (AppGroup::DataTransformation,),
+            \"logo\": \"data\",
+            \"logo_mime_type\": MimeTypeSvg,
+            \"logo_file_name\": \"test.svg\",
+            \"dynamic\": True,
+            \"external_io\": True,
+        };
+        if (by_name) {
+            call_static_method(\"DataProviderActionCatalog\", \"registerApp\", app, True);
+        } else {
+            DataProviderActionCatalog::registerApp(app, True);
+        }
+    }
+    static runInThread(code call) {
+        Counter ended(1);
+        *hash<ExceptionInfo> error;
+        background sub () {
+            on_exit ended.dec();
+            try {
+                call(False);
+            } catch (hash<ExceptionInfo> ex) {
+                error = ex;
+            }
+        }();
+        ended.waitForZero();
+        if (error) {
+            throw error.err, error.desc;
+        }
+    }
+}
+", "@NAME@", name), "@APP@", app), "@CLAIMED@", claimed_app));
+        f.close();
+        assertNothing(loadModule(name), app);
+        assertNothing(DataProviderActionCatalog::getApp(app), "premise: the start fails");
         return name;
     }
 

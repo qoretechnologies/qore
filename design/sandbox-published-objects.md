@@ -751,7 +751,11 @@ busy).
   uncontrolled external I/O that module is marked as uncontrolled.  The exception is an app that is registered with
   the claim that its module refuses it itself (`refused_by_module` of `registerApp()`): it does not mark the module, and
   the catalog refuses only the app and its actions, by name.  The claim is accepted from code whose statement counts in
-  `registerPendingApp()`, for an app of one module, and ends with the registration.
+  `registerPendingApp()`, for an app of one module, and ends with the registration.  It is compared with the Program
+  that registered the app for this module (`app_programs`), not with the module of the caller: the catalog knows that
+  module only during a load or a deferred initialization, and the module also makes the claim later.  The record is a
+  Program ID, which is never used again; it stays when a failed start removes the app, and ends with an ordinary removal
+  and with a failed load of the module.  Another module that registers the app has a record of its own.
 
 - **Modules that are not library code.** Such a module takes the restrictions of the code that loads it first, so
   if restricted code loads it first, its classes are declared by restricted code: a sandboxed loader's module

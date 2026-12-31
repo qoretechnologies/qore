@@ -2367,6 +2367,15 @@ public class DataProviderActionCatalog {
         */
         static hash<string, hash<string, string>> self_refused_apps = {};
 
+        #! The Programs whose code registered the apps of modules: app -> module path -> Program ID
+        /** The claim that the module of an app refuses it itself is compared with it (see checkClaimant()): the module
+            of a caller is known only while it is loaded or its deferred initialization runs, and the claim is also made
+            later.  It stays while the app waits for its next start, whoever removed the app after the failed start; it
+            ends with an ordinary removal of the app, and with the load of the module if that fails.  A Program ID is
+            never used again, and it keeps no Program.  Maintained under the catalog lock
+        */
+        static hash<string, hash<string, int>> app_programs = {};
+
         #! Whether sandboxed callers may use each registered app: app -> isSandboxAllowed()
         /** @ref False for an app that declares @ref DataProvider::DataProviderAppInfo::external_io "external_io" and
             not @ref DataProvider::DataProviderAppInfo::sandbox_aware "sandbox_aware", @ref True for every other
@@ -2547,6 +2556,7 @@ public class DataProviderActionCatalog {
         DataProviderSandboxState::checkDeferredInitOf("application", app, init);
         # the module that the app is attributed to: the caller's own, unless trusted code names another (qore#8245)
         *hash<string, string> owner = DataProviderActionCatalog::checkModuleContext(app, module_context);
+        int pgm_id = DataProviderActionCatalog::getDirectCallerProgramId();
         # without a catalog worker (see initLazyWorker()), and for code that a sandbox governs, the registration runs
         # now, on this thread, so that no code registered under a sandbox runs later on another thread, where it could
         # block other tenants or trusted code; for code that a sandbox governs, detached from it (see runInitNow());
@@ -2595,6 +2605,7 @@ public class DataProviderActionCatalog {
         # claim of an earlier removal ends first, also for the module that made it
         DataProviderActionCatalog::endRefusalClaim(app);
         if (owner.firstKey().val()) {
+            DataProviderActionCatalog::setAppProgram(app, owner.firstKey(), pgm_id);
             DataProviderSandboxState::setAppPending(owner.firstValue(), app, owner.firstKey(),
                 registration.sandbox_allowed);
         }
@@ -4971,8 +4982,9 @@ map log("unavailable: %s: %s", $1.identity, $1.error), qualification.getReport()
         @throw APP-ERROR missing or invalid attributes, app already registered
         @throw APP-REFUSAL-NOT-ACCEPTED \a refused_by_module is @ref True, and the caller is code whose statement in
         registerPendingApp() would not count either (a sandbox governs it or it has restrictions), or the application
-        does not belong to exactly one module, or the initialization of this module failed, or the application is
-        registered already (since %DataProvider 3.79)
+        does not belong to exactly one module, or the application belongs to a module only from an earlier registration
+        and the caller is other code than that of the %Program that made it, or the initialization of this module
+        failed, or the application is registered already (since %DataProvider 3.79)
         @throw DATA-PROVIDER-REGISTRATION-DENIED the calling code is restricted or acts for restricted code, also
         through a policy barrier or a system-policy capability, or a sandbox governs it and the registered value records
         the provenance of a sandbox or runs the code of a sandboxed Program (create it in
@@ -4981,6 +4993,7 @@ map log("unavailable: %s: %s", $1.identity, $1.error), qualification.getReport()
     static registerApp(hash<DataProviderAppInfo> app, bool refused_by_module = False) [dom=PROCESS_CONTROL] {
         # an app name taken by restricted code would be denied to the module that owns it
         DataProviderSandboxState::checkRegistrationAdmission("application", app.name ?? "", app, NOTHING, True);
+        int pgm_id = DataProviderActionCatalog::getDirectCallerProgramId();
         # as for the statement in registerPendingApp(); before the registration is detached from a sandbox, as the
         # caller would not be known then
         if (refused_by_module && !DataProviderActionCatalog::mayPublishBuiltValue()) {
@@ -5060,6 +5073,9 @@ map log("unavailable: %s: %s", $1.identity, $1.error), qualification.getReport()
                         # first, as below
                         DataProviderActionCatalog::addExternalIoModuleApp(existing_app, owner.firstValue());
                         appmodmap{app.name}{owner.firstKey()} = owner.firstValue();
+                        if (!exists app_programs{app.name}{owner.firstKey()}) {
+                            DataProviderActionCatalog::setAppProgram(app.name, owner.firstKey(), pgm_id);
+                        }
                         string mac_name = AbstractDataProvider::GenericApiCallActionName;
                         if (app_actionmap{app.name}{mac_name}) {
                             actionmodmap{app.name}{mac_name}{owner.firstKey()} = owner.firstValue();
@@ -5110,6 +5126,15 @@ map log("unavailable: %s: %s", $1.identity, $1.error), qualification.getReport()
             }
             if (refused_by_module) {
                 DataProviderActionCatalog::checkSelfRefusal(app.name, app_owners);
+                # a registration that the module makes itself is its own; another one can only be made for a module that
+                # has the app already
+                if (!owner.firstKey().val()) {
+                    DataProviderActionCatalog::checkClaimant(app.name, app_owners.firstKey(), pgm_id,
+                        "is not registered");
+                }
+            }
+            if (owner.firstKey().val()) {
+                DataProviderActionCatalog::setAppProgram(app.name, owner.firstKey(), pgm_id);
             }
             # before the claim is stored, so that no claim stays without its rollback
             DataProviderActionCatalog::addClaimRollback(app, app_owners);
@@ -5780,9 +5805,9 @@ connectToServer();
         @throw PERMISSION-DENIED if the app is not dynamic or the caller is restricted with
             @ref Qore::PO_NO_PROCESS_CONTROL
         @throw APP-REFUSAL-NOT-ACCEPTED \a refused_by_module is @ref True, and the caller is code whose statement in
-        registerPendingApp() would not count either (a sandbox governs it or it has restrictions), or more than one
-        module registered the app, so that the claim of one would decide for the objects of another; the app is not
-        removed
+        registerPendingApp() would not count either (a sandbox governs it or it has restrictions), or other code than
+        that of the %Program that registered the app for its module, or the app belongs to no module, or more than one
+        module registered it, so that the claim of one would decide for the objects of another; the app is not removed
 
         @since %DataProvider 3.79
     */
@@ -5795,6 +5820,7 @@ connectToServer();
             throw "PERMISSION-DENIED", sprintf("Cannot remove app %y from a context with restricted process control",
                 name);
         }
+        int pgm_id = DataProviderActionCatalog::getDirectCallerProgramId();
 
         bool needs_lock = !lck.lockOwner();
         if (needs_lock) {
@@ -5805,7 +5831,7 @@ connectToServer();
         }
 
         DataProviderActionCatalog::checkDynamicAppRemoval(name, needs_lock);
-        return DataProviderActionCatalog::removeFailedApp(name, (map {$1: True}, actions), refused_by_module);
+        return DataProviderActionCatalog::removeFailedApp(name, (map {$1: True}, actions), refused_by_module, pgm_id);
     }
 
     #! Waits for a publication of an app that is to be removed, and refuses one that is not dynamic; lck is held
@@ -5866,9 +5892,10 @@ connectToServer();
     /** @param name the name of the app
         @param own_actions the actions that the caller registers again
         @param refused_by_module the claim of the caller; see deregisterFailedApp()
+        @param pgm_id the Program of the caller's code
     */
     private:internal static *hash<DataProviderAppInfo> removeFailedApp(string name,
-            *hash<string, bool> own_actions, bool refused_by_module) {
+            *hash<string, bool> own_actions, bool refused_by_module, int pgm_id) {
         hash<string, string> app_modules = DataProviderActionCatalog::getPendingOwners(name) + appmodmap{name};
         # as for the statement in registerPendingApp()
         if (refused_by_module && !DataProviderActionCatalog::mayPublishBuiltValue()) {
@@ -5879,6 +5906,9 @@ connectToServer();
             throw "APP-REFUSAL-NOT-ACCEPTED", sprintf("app %y is not removed: modules %y registered it, and one of "
                 "them cannot claim for the others that the app is refused to sandboxed code", name,
                 sort(app_modules.values()));
+        }
+        if (refused_by_module) {
+            DataProviderActionCatalog::checkClaimant(name, app_modules.firstKey(), pgm_id, "is not removed");
         }
         hash<string, hash<auto>> pending = {};
         foreach hash<auto> i in (initactionmap{name}.pairIterator()) {
@@ -6113,6 +6143,7 @@ connectToServer();
         if (!awaited) {
             DataProviderSandboxState::clearAppPending(name);
             remove awaited_apps{name};
+            remove app_programs{name};
         }
         DataProviderActionCatalog::keepUntilUnlocked(remove initialization_failure_map{name});
         remove output_type_retry{name};
@@ -8079,6 +8110,42 @@ if (SandboxManager::isRestricted()) {
         }
     }
 
+    #! Raises an exception if other code than that of the app's module claims that the module refuses the app itself
+    /** The catalog lock is held
+
+        @param app the app
+        @param module_path the path of its only module; nothing if it belongs to no module
+        @param pgm_id the Program of the caller's code; 0 if it is not known
+        @param result what does not happen to the app, for the error text
+
+        @throw APP-REFUSAL-NOT-ACCEPTED the code is not the code that registered the app for this module
+    */
+    private:internal static checkClaimant(string app, *string module_path, int pgm_id, string result) {
+        if (!pgm_id || !module_path.val() || app_programs{app}{module_path} !== pgm_id) {
+            throw "APP-REFUSAL-NOT-ACCEPTED", sprintf("app %y %s: only the code that registered the app for its module "
+                "can claim that the module refuses the app to sandboxed code", app, result);
+        }
+    }
+
+    #! Records the Program whose code registers an app for a module; see @ref app_programs; the catalog lock is held
+    private:internal static setAppProgram(string app, string module_path, int pgm_id) {
+        # the catalog itself makes a registration that is detached from a sandbox (see registerApp()): the code that
+        # registers the app is not known here, so it is not recorded; what is recorded for the module already stays
+        if (pgm_id && pgm_id != get_caller_program_id(0)) {
+            app_programs{app}{module_path} = pgm_id;
+        }
+    }
+
+    #! Forgets which code registered an app for a module; the catalog lock is held
+    private:internal static removeAppProgram(string app, string module_path) {
+        if (exists app_programs{app}{module_path}) {
+            remove app_programs{app}{module_path};
+            if (!app_programs{app}) {
+                remove app_programs{app};
+            }
+        }
+    }
+
     #! Adds the rollback of a claim for a dynamic app and a module that is being loaded; the catalog lock is held
     /** A dynamic app stays registered if the load of its module fails, but a claim that the module refuses the app
         itself ends then: that of registerApp() and that of deregisterFailedApp().  Every registration of the app needs
@@ -8096,6 +8163,7 @@ if (SandboxManager::isRestricted()) {
             ImplicitModuleTransaction::add(sub () {
                 DataProviderCatalogLock al(lck, \DataProviderActionCatalog::deliverCatalogChanges());
                 DataProviderActionCatalog::endSelfRefusal(name, path);
+                DataProviderActionCatalog::removeAppProgram(name, path);
                 # the claim of deregisterFailedApp(), if the app waits for its next start: it still waits
                 if (awaited_apps{name}.modules{path}) {
                     DataProviderActionCatalog::endRefusalClaim(name);
@@ -11001,6 +11069,8 @@ if (SandboxManager::isRestricted()) {
         remove app_contributors{name}{path};
         if (!app_contributors{name}) {
             DataProviderActionCatalog::deregisterAppIntern(name);
+            # not in deregisterAppIntern(): it stays if the app waits for its next start (see removeDynamicAppIntern())
+            remove app_programs{name};
             return;
         }
 
@@ -11031,6 +11101,7 @@ if (SandboxManager::isRestricted()) {
                 remove actionmodmap{name};
             }
             DataProviderActionCatalog::endSelfRefusal(name, path);
+            DataProviderActionCatalog::removeAppProgram(name, path);
             if (*string module_name = remove appmodmap{name}{path}) {
                 if (!appmodmap{name}) {
                     remove appmodmap{name};
@@ -14068,6 +14139,7 @@ if (SandboxManager::isRestricted()) {
             DataProviderActionCatalog::removePendingActionsOf(app, path);
             DataProviderActionCatalog::removeAwaitedModule(app, path);
             DataProviderActionCatalog::endSelfRefusal(app, path);
+            DataProviderActionCatalog::removeAppProgram(app, path);
         }
         if (exists (*int serial = app_serials{app})) {
             DataProviderActionCatalog::rollbackContributor(app, serial, path);
@@ -14082,6 +14154,20 @@ if (SandboxManager::isRestricted()) {
         if (*string module_name = awaited_apps{app}.modules{path}) {
             remove awaited_apps{app}.modules{path};
             remove awaited_apps{app}.statement;
+            DataProviderActionCatalog::clearAwaitedPending(app, module_name);
+        }
+    }
+
+    #! An app that waits for its next start is no longer pending in a module; lck is held
+    /** @param app the app
+        @param module_name the name of the module; another file of a module with this name can still have the app
+    */
+    private:internal static clearAwaitedPending(string app, string module_name) {
+        hash<string, string> modules = awaited_apps{app}.modules;
+        if (*string path = (select keys modules, modules{$1} == module_name)[0]) {
+            # a module of the app with the same name: the declarations are not known, whatever the other one stated
+            DataProviderSandboxState::setAppPending(module_name, app, path, False);
+        } else {
             DataProviderSandboxState::clearAppPendingFor(module_name, app);
         }
     }
@@ -14157,15 +14243,8 @@ if (SandboxManager::isRestricted()) {
             DataProviderSandboxState::clearAppPending(app);
             return;
         }
-        if (!module_name.val()) {
-            return;
-        }
-        hash<string, string> modules = awaited_apps{app}.modules;
-        if (*string path = (select keys modules, modules{$1} == module_name)[0]) {
-            # a module of the app with the same name: the declarations are not known, whatever the other one stated
-            DataProviderSandboxState::setAppPending(module_name, app, path, False);
-        } else {
-            DataProviderSandboxState::clearAppPendingFor(module_name, app);
+        if (module_name.val()) {
+            DataProviderActionCatalog::clearAwaitedPending(app, module_name);
         }
     }
 
