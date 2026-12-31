@@ -3813,9 +3813,9 @@ void q_strerror(QoreString &str, int err) {
 #else
    // global static lock for strerror() access
    // never destroyed: code run at exit can still format errors (qore#8450)
-   static QoreNeverDestroyed<QoreThreadLock> strerror_m;
+   static QoreNeverDestroyedLocal<QoreThreadLock> strerror_m;
 
-   AutoLocker al(strerror_m.value);
+   AutoLocker al(strerror_m.get());
    str.concat(strerror(err));
 #endif
 }

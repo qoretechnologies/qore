@@ -124,9 +124,9 @@ private:
     template <typename T>
     DLLLOCAL static uint32_t getOffset(T QoreCallTargetCheckCache::* field) {
         // never destroyed: code run at exit can still compile code (qore#8450)
-        static const QoreNeverDestroyed<QoreCallTargetCheckCache> probe;
-        return static_cast<uint32_t>(reinterpret_cast<const char*>(&(probe.value.*field))
-            - reinterpret_cast<const char*>(&probe.value));
+        static const QoreNeverDestroyedLocal<QoreCallTargetCheckCache> probe;
+        return static_cast<uint32_t>(reinterpret_cast<const char*>(&(probe.get().*field))
+            - reinterpret_cast<const char*>(&probe.get()));
     }
 
     mutable std::atomic<uint32_t> seq{0};

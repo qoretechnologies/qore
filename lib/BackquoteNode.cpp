@@ -423,8 +423,8 @@ struct QoreDbgBackquoteHold {
 
 QoreDbgBackquoteHold& qore_dbg_backquote_hold() {
     // never destroyed: code run at exit can still reach it
-    static QoreNeverDestroyed<QoreDbgBackquoteHold> h;
-    return h.value;
+    static QoreNeverDestroyedLocal<QoreDbgBackquoteHold> h;
+    return h.get();
 }
 
 #if defined(QORE_BACKQUOTE_POSIX_SPAWN) || (defined(HAVE_FORK) && defined(HAVE_SIGNAL_HANDLING) && defined(HAVE_POLL))

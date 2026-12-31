@@ -50,6 +50,10 @@ string sub read_markers(ReadOnlyFile r, int pid) {
     while (True) {
         if (!r.isDataAvailable(HangGuard)) {
             markers += "hang-guard";
+            # the stacks of the child say what it waits for; another process writes them, as a thread of this one can
+            # hold the lock of a stream; without the values of arguments, which can be texts
+            system(sprintf("command -v gdb >/dev/null && timeout -k 5 60 gdb -nx -p %d -batch "
+                "-iex 'set print frame-arguments none' -ex 'thread apply all bt' 1>&2 < /dev/null", pid));
             kill(pid, SIGKILL);
             break;
         }

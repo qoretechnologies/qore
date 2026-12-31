@@ -4614,6 +4614,7 @@ static void ut_fork_waits_for_lock_holders(UnitTestCounters& c) {
         "thread_counters", "exit_admission", "thread_list", "cond_waker", "stack_lck", "external_thread_reaper",
         "u_tld_seq",
         "program_registry", "program_cleanup", "breakpoints", "constant_value_locks", "opaque_target_shards",
+        "url_parse_warnings",
         "encodings", "utc_offset_zones", "module_options", "app_registry", "complex_types", "external_types",
         "aot_deferred_types", "builtin_locations", "class_ids", "scan_waits", "scan_done_wait", "hazard_wait",
         "node_watches", "async_io_logger", "cipher_cache", "digest_cache", "jit_cache", "jit_bg_queue",
@@ -4682,10 +4683,10 @@ static void ut_fork_signal_block_waiter(UnitTestCounters& c) {
         // signal handling is disabled: there is no signal thread and no block
         return;
     }
-    static QoreNeverDestroyed<std::mutex> m_storage;
-    static std::mutex& m = m_storage.value;
-    static QoreNeverDestroyed<std::condition_variable> cv_storage;
-    static std::condition_variable& cv = cv_storage.value;
+    static QoreNeverDestroyedLocal<std::mutex> m_storage;
+    static std::mutex& m = m_storage.get();
+    static QoreNeverDestroyedLocal<std::condition_variable> cv_storage;
+    static std::condition_variable& cv = cv_storage.get();
     static bool waiting;
     waiting = false;
     struct HookHelper {
@@ -4735,10 +4736,10 @@ static void ut_fork_signal_block_no_thread(UnitTestCounters& c) {
     QoreUtForkPipe fpipe;
     pid_t pid = fork();
     if (!pid) {
-        static QoreNeverDestroyed<std::mutex> m_storage;
-        static std::mutex& m = m_storage.value;
-        static QoreNeverDestroyed<std::condition_variable> cv_storage;
-        static std::condition_variable& cv = cv_storage.value;
+        static QoreNeverDestroyedLocal<std::mutex> m_storage;
+        static std::mutex& m = m_storage.get();
+        static QoreNeverDestroyedLocal<std::condition_variable> cv_storage;
+        static std::condition_variable& cv = cv_storage.get();
         static bool waiting;
         int rc = QSM.running() ? 1 : 0;
         qore_qsm_block_wait_hook = []() {
@@ -4994,10 +4995,10 @@ static void ut_fork_smart_lock_sites(UnitTestCounters& c) {
     use QoreLazyValue and QoreEnvFlag instead, which have no guard.
 */
 static void ut_fork_lazy_value_in_first_use(UnitTestCounters& c) {
-    static QoreNeverDestroyed<std::mutex> m_storage;
-    static std::mutex& m = m_storage.value;
-    static QoreNeverDestroyed<std::condition_variable> cv_storage;
-    static std::condition_variable& cv = cv_storage.value;
+    static QoreNeverDestroyedLocal<std::mutex> m_storage;
+    static std::mutex& m = m_storage.get();
+    static QoreNeverDestroyedLocal<std::condition_variable> cv_storage;
+    static std::condition_variable& cv = cv_storage.get();
     static bool computing = false;
     static bool release = false;
     static pid_t parent_pid = 0;
@@ -11793,13 +11794,13 @@ private:
         // the queries of an earlier case that were sent but not read, such as those of a lookup destroyed before
         // the server read them, are not counted for this one
         dns.drain();
-        static const QoreNeverDestroyed<std::string> v4_storage("\x7f\x00\x00\x01", 4);
-        static const std::string& v4 = v4_storage.value;
+        static const QoreNeverDestroyedLocal<std::string> v4_storage("\x7f\x00\x00\x01", 4);
+        static const std::string& v4 = v4_storage.get();
         // a unique local address (fd00::/8), which RFC 6724 orders by the routes of the host: after or before the
         // IPv4 address, as c-ares sorts the answer of a lookup
-        static const QoreNeverDestroyed<std::string> v6_storage(
+        static const QoreNeverDestroyedLocal<std::string> v6_storage(
             "\xfd\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x01", 16);
-        static const std::string& v6 = v6_storage.value;
+        static const std::string& v6 = v6_storage.get();
         // the addresses that a lookup that is answered at once gives
         std::string expected;
         ExceptionSink xsink;
@@ -11832,11 +11833,11 @@ private:
 
     //! The answers of the flip case: A fails and AAAA is not found at first, then both have an address
     static answer_t flipAnswers() {
-        static const QoreNeverDestroyed<std::string> v4_storage("\x7f\x00\x00\x01", 4);
-        static const std::string& v4 = v4_storage.value;
-        static const QoreNeverDestroyed<std::string> v6_storage(
+        static const QoreNeverDestroyedLocal<std::string> v4_storage("\x7f\x00\x00\x01", 4);
+        static const std::string& v4 = v4_storage.get();
+        static const QoreNeverDestroyedLocal<std::string> v6_storage(
             "\xfd\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x01", 16);
-        static const std::string& v6 = v6_storage.value;
+        static const std::string& v6 = v6_storage.get();
         auto first_a = std::make_shared<bool>(true);
         auto first_aaaa = std::make_shared<bool>(true);
         return [first_a, first_aaaa] (const Query& q) {
@@ -11873,9 +11874,9 @@ private:
         // the queries of an earlier case that were sent but not read, such as those of a lookup destroyed before
         // the server read them, are not counted for this one
         dns.drain();
-        static const QoreNeverDestroyed<std::string> v6_storage(
+        static const QoreNeverDestroyedLocal<std::string> v6_storage(
             "\xfd\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x01", 16);
-        static const std::string& v6 = v6_storage.value;
+        static const std::string& v6 = v6_storage.get();
         // without a query cache, which would answer the lookup started again with the address of the check
         QoreDbgCaresQueryOptions opts;
         opts.tries = 1;
@@ -11923,8 +11924,8 @@ private:
         // the queries of an earlier case that were sent but not read, such as those of a lookup destroyed before
         // the server read them, are not counted for this one
         dns.drain();
-        static const QoreNeverDestroyed<std::string> v4_storage("\x7f\x00\x00\x01", 4);
-        static const std::string& v4 = v4_storage.value;
+        static const QoreNeverDestroyedLocal<std::string> v4_storage("\x7f\x00\x00\x01", 4);
+        static const std::string& v4 = v4_storage.get();
         QoreDbgCaresQueryOptions opts;
         opts.tries = 1;
         opts.timeout_ms = 30000;
@@ -11976,8 +11977,8 @@ private:
         // the queries of an earlier case that were sent but not read, such as those of a lookup destroyed before
         // the server read them, are not counted for this one
         dns.drain();
-        static const QoreNeverDestroyed<std::string> v4_storage("\x7f\x00\x00\x01", 4);
-        static const std::string& v4 = v4_storage.value;
+        static const QoreNeverDestroyedLocal<std::string> v4_storage("\x7f\x00\x00\x01", 4);
+        static const std::string& v4 = v4_storage.get();
         QoreDbgCaresQueryOptions opts;
         opts.tries = 1;
         opts.timeout_ms = 30000;
@@ -12072,8 +12073,8 @@ private:
         // an IPv6 lookup with AI_V4MAPPED asks for AAAA records only: the name itself is asked for the record type
         // that the lookup asked for, so an A record of the name does not hide the failure for AAAA
         {
-            static const QoreNeverDestroyed<std::string> v4_storage("\x0a\x01\x02\x03", 4);
-            static const std::string& v4 = v4_storage.value;
+            static const QoreNeverDestroyedLocal<std::string> v4_storage("\x0a\x01\x02\x03", 4);
+            static const std::string& v4 = v4_storage.get();
             dns.queries.clear();
             ExceptionSink xsink;
             {
@@ -12249,8 +12250,8 @@ private:
     */
     static void synchronousTransport(UnitTestCounters& c, DnsServer& dns) {
         dns.drain();
-        static const QoreNeverDestroyed<std::string> v4_storage("\x0a\x01\x02\x05", 4);
-        static const std::string& v4 = v4_storage.value;
+        static const QoreNeverDestroyedLocal<std::string> v4_storage("\x0a\x01\x02\x05", 4);
+        static const std::string& v4 = v4_storage.get();
         QoreDbgCaresQueryOptions opts;
         opts.tries = 1;
         opts.timeout_ms = 30000;
@@ -12317,8 +12318,8 @@ private:
     */
     static void lateAnswer(UnitTestCounters& c, DnsServer& dns) {
         dns.drain();
-        static const QoreNeverDestroyed<std::string> v4_storage("\x0a\x01\x02\x06", 4);
-        static const std::string& v4 = v4_storage.value;
+        static const QoreNeverDestroyedLocal<std::string> v4_storage("\x0a\x01\x02\x06", 4);
+        static const std::string& v4 = v4_storage.get();
         QoreDbgCaresQueryOptions opts;
         opts.tries = 1;
         opts.timeout_ms = 30000;
@@ -12354,8 +12355,8 @@ private:
 
     //! A lookup over TCP writes its query once its connection is made, and gets its answer
     static void tcpLookup(UnitTestCounters& c) {
-        static const QoreNeverDestroyed<std::string> v4_storage("\x0a\x01\x02\x08", 4);
-        static const std::string& v4 = v4_storage.value;
+        static const QoreNeverDestroyedLocal<std::string> v4_storage("\x0a\x01\x02\x08", 4);
+        static const std::string& v4 = v4_storage.get();
         int lfd = ::socket(AF_INET, SOCK_STREAM, 0);
         UT_ASSERT(c, lfd >= 0, "c-ares TCP lookup: the listener is made");
         if (lfd < 0) {
@@ -12538,11 +12539,11 @@ private:
     */
     static void answersInLaterSocket(UnitTestCounters& c, DnsServer& dns) {
         dns.drain();
-        static const QoreNeverDestroyed<std::string> v4_storage("\x0a\x01\x02\x07", 4);
-        static const std::string& v4 = v4_storage.value;
-        static const QoreNeverDestroyed<std::string> v6_storage(
+        static const QoreNeverDestroyedLocal<std::string> v4_storage("\x0a\x01\x02\x07", 4);
+        static const std::string& v4 = v4_storage.get();
+        static const QoreNeverDestroyedLocal<std::string> v6_storage(
             "\x20\x01\x0d\xb8\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x07", 16);
-        static const std::string& v6 = v6_storage.value;
+        static const std::string& v6 = v6_storage.get();
         QoreDbgCaresQueryOptions opts;
         opts.tries = 1;
         opts.timeout_ms = 300;
@@ -36189,8 +36190,8 @@ static void dbg_negotiate_batch_step_hook(SocketPollOperationBase* op) {
 static QoreValue f_dbg_negotiate_handover_in_step_batch(const QoreListNode* params, RuntimeConfig&,
         ExceptionSink* xsink) {
     // one at a time: the hook and its state are process-wide
-    static QoreNeverDestroyed<std::mutex> call_lock;
-    std::lock_guard<std::mutex> cl(call_lock.value);
+    static QoreNeverDestroyedLocal<std::mutex> call_lock;
+    std::lock_guard<std::mutex> cl(call_lock.get());
     {
         DbgNegotiateBatchHandover& st = dbg_negotiate_batch_handover;
         std::lock_guard<std::mutex> l(st.m);
@@ -38277,13 +38278,13 @@ static QoreValue f_dbg_qoresocket_call_and_destroy(const QoreListNode* params, R
         }
     };
     // never freed: a late use of the socket must not read the memory of something else
-    static QoreNeverDestroyed<std::mutex> memory_lock;
-    static QoreNeverDestroyed<std::vector<std::unique_ptr<SocketMemory>>> memory;
+    static QoreNeverDestroyedLocal<std::mutex> memory_lock;
+    static QoreNeverDestroyedLocal<std::vector<std::unique_ptr<SocketMemory>>> memory;
     SocketMemory* m;
     {
-        std::lock_guard<std::mutex> l(memory_lock.value);
-        memory.value.push_back(std::make_unique<SocketMemory>());
-        m = memory.value.back().get();
+        std::lock_guard<std::mutex> l(memory_lock.get());
+        memory.get().push_back(std::make_unique<SocketMemory>());
+        m = memory.get().back().get();
     }
     m->sock = new (m->mem) QoreSocket;
     struct Destroyer {
@@ -49215,10 +49216,10 @@ static bool ut_rc_assign_failing(RuntimeConfig& dst, const RuntimeConfig& src) {
 //! thread's canonical RuntimeConfig (rc_get_tls_ref()) stays a view of its thread-local storage, which the thread's
 //! data (rc_get_tls_impl()) and rc_tls_swap_element() use, when it is assigned or moved from
 static void ut_runtime_config_assignment(UnitTestCounters& c) {
-    static const QoreNeverDestroyed<QoreProgramLocation> loc_a_storage("ut_runtime_config_assignment", 1, 1);
-    static const QoreProgramLocation& loc_a = loc_a_storage.value;
-    static const QoreNeverDestroyed<QoreProgramLocation> loc_b_storage("ut_runtime_config_assignment", 2, 2);
-    static const QoreProgramLocation& loc_b = loc_b_storage.value;
+    static const QoreNeverDestroyedLocal<QoreProgramLocation> loc_a_storage("ut_runtime_config_assignment", 1, 1);
+    static const QoreProgramLocation& loc_a = loc_a_storage.get();
+    static const QoreNeverDestroyedLocal<QoreProgramLocation> loc_b_storage("ut_runtime_config_assignment", 2, 2);
+    static const QoreProgramLocation& loc_b = loc_b_storage.get();
 
     // an owned target keeps its state, or has the source's, if the allocation of a copy fails
     {
@@ -53935,8 +53936,8 @@ struct DbgGenericInstanceHold {
 
 DbgGenericInstanceHold& dbg_generic_instance_hold() {
     // not destroyed: code run at exit can use it (qore#8450)
-    static QoreNeverDestroyed<DbgGenericInstanceHold> h;
-    return h.value;
+    static QoreNeverDestroyedLocal<DbgGenericInstanceHold> h;
+    return h.get();
 }
 
 //! releases what dbg_generic_instance_hold() holds; the caller holds the lock
@@ -53991,8 +53992,8 @@ struct DbgLateInstanceLatch {
 
 DbgLateInstanceLatch& dbg_late_instance_latch() {
     // not destroyed: code run at exit can use it (qore#8450)
-    static QoreNeverDestroyed<DbgLateInstanceLatch> l;
-    return l.value;
+    static QoreNeverDestroyedLocal<DbgLateInstanceLatch> l;
+    return l.get();
 }
 
 //! the hook of qore_dbg_set_hashdecl_instance_hook() of dbg_generic_instance_late()
@@ -54170,8 +54171,8 @@ static QoreValue f_dbg_generic_instance_late(const QoreListNode* params, Runtime
             static_cast<long long>(fault));
     }
     // not destroyed: code run at exit can use it (qore#8450)
-    static QoreNeverDestroyed<std::mutex> call_lock;
-    std::lock_guard<std::mutex> call_lk(call_lock.value);
+    static QoreNeverDestroyedLocal<std::mutex> call_lock;
+    std::lock_guard<std::mutex> call_lk(call_lock.get());
     try {
         return dbg_generic_instance_late_intern(pgm, name->c_str(), fault, xsink);
     } catch (std::exception& e) {
@@ -61769,15 +61770,15 @@ static int dbg_pin_flags(const QoreListNode* l, const std::map<std::string, int>
 
 // the name tables are never destroyed: code run at exit can use them (qore#8450)
 static const std::map<std::string, int>& dbg_pin_qsec_names() {
-    static const QoreNeverDestroyed<const std::map<std::string, int>> names(std::map<std::string, int> {
+    static const QoreNeverDestroyedLocal<const std::map<std::string, int>> names(std::map<std::string, int> {
         {"read", QSEC_READ}, {"write", QSEC_WRITE}, {"create", QSEC_CREATE}, {"delete", QSEC_DELETE},
         {"execute", QSEC_EXECUTE}, {"pin-query", 1 << 30},
     });
-    return names.value;
+    return names.get();
 }
 
 static const std::map<std::string, int>& dbg_pin_open_names() {
-    static const QoreNeverDestroyed<const std::map<std::string, int>> names(std::map<std::string, int> {
+    static const QoreNeverDestroyedLocal<const std::map<std::string, int>> names(std::map<std::string, int> {
         {"O_RDONLY", O_RDONLY}, {"O_WRONLY", O_WRONLY}, {"O_RDWR", O_RDWR}, {"O_CREAT", O_CREAT},
         {"O_EXCL", O_EXCL}, {"O_TRUNC", O_TRUNC}, {"O_APPEND", O_APPEND},
 #ifndef _Q_WINDOWS
@@ -61798,7 +61799,7 @@ static const std::map<std::string, int>& dbg_pin_open_names() {
         {"O_ASYNC", O_ASYNC},
 #endif
     });
-    return names.value;
+    return names.get();
 }
 
 //! Debug-only: checks a path with the filesystem policy of the calling code and pins it with qore_pin_path()
@@ -66671,8 +66672,8 @@ class DbgForeignStackLocation : public QoreExternalRuntimeStackLocationHelper {
 public:
     const std::string& getCallName() const override {
         // never destroyed: code that runs at exit can still read it (qore#8450)
-        static const QoreNeverDestroyed<std::string> name("dbg-foreign-frame");
-        return name.value;
+        static const QoreNeverDestroyedLocal<std::string> name("dbg-foreign-frame");
+        return name.get();
     }
     qore_call_t getCallType() const override {
         return CT_BUILTIN;

@@ -19629,8 +19629,8 @@ struct QoreDbgPollStepHolds {
 
 QoreDbgPollStepHolds& qore_dbg_poll_step_holds() {
     // never destroyed: code run at exit can still poll (qore#8450)
-    static QoreNeverDestroyed<QoreDbgPollStepHolds> holds;
-    return holds.value;
+    static QoreNeverDestroyedLocal<QoreDbgPollStepHolds> holds;
+    return holds.get();
 }
 }
 
@@ -24544,8 +24544,8 @@ struct QoreDbgHttpIdleEntries {
 
     static QoreDbgHttpIdleEntries& get() {
         // never destroyed: code run at exit can still use an HTTP connection (qore#8450)
-        static QoreNeverDestroyed<QoreDbgHttpIdleEntries> state;
-        return state.value;
+        static QoreNeverDestroyedLocal<QoreDbgHttpIdleEntries> state;
+        return state.get();
     }
 };
 }

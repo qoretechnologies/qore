@@ -1385,8 +1385,8 @@ void qore_file_ops::makeSpecialImpl(QoreFile* b, int sfd) {
     b->priv->special_file = true;
     b->priv->fd = sfd;
     if (sfd == STDIN_FILENO) {
-        static QoreNeverDestroyed<QoreFileLookahead> stdin_lookahead;
-        b->priv->lookahead = &stdin_lookahead.value;
+        static QoreNeverDestroyedLocal<QoreFileLookahead> stdin_lookahead;
+        b->priv->lookahead = &stdin_lookahead.get();
     }
     b->priv->resetReadWait();
 }

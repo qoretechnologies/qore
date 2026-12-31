@@ -225,8 +225,8 @@ private:
     //! The holder of the null value, shared by all the objects of the type
     DLLLOCAL static Holder* nullHolder() noexcept {
         // never destroyed: code run at exit can still read a published value (qore#8450)
-        static QoreNeverDestroyed<Holder> null_holder;
-        return &null_holder.value;
+        static QoreNeverDestroyedLocal<Holder> null_holder;
+        return &null_holder.get();
     }
 
     DLLLOCAL void publishLocked(std::unique_ptr<Holder> holder) {

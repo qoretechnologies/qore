@@ -31258,8 +31258,8 @@ struct DbgCallStackFilterHold {
 };
 
 static DbgCallStackFilterHold& dbg_call_stack_filter_hold_state() {
-    static QoreNeverDestroyed<DbgCallStackFilterHold> state;
-    return state.value;
+    static QoreNeverDestroyedLocal<DbgCallStackFilterHold> state;
+    return state.get();
 }
 } // namespace
 
