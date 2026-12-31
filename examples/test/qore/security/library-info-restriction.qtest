@@ -112,7 +112,7 @@ public namespace %s {
 
     private {
         #! the directory of the modules of the test
-        TmpDir tmp("qore-library-info-restriction-");
+        TmpDir tmp("qore-library-info+restriction-");
 
         #! the paths of the host that restricted code must not see
         list<string> host_dirs;
@@ -305,7 +305,7 @@ result.dynamic = call_function(\"Qore::get_qore_library_info\");
             string label = "unrestricted " + m.key;
             hash<auto> result = runTopLevel(0, m.value, sprintf(ModuleCode, tmp.path, ctx, NoSuchModule, ctx, ctx));
 
-            assertRegex("could be found in the module path: .*" + tmp.path, result.not_found.desc,
+            assertRegex("could be found in the module path: .*" + regex_escape(tmp.path), result.not_found.desc,
                 label + ": not found lists the module path");
             string path = tmp.path + DirSep + ctx + ".qm";
             assertEq(path, result.ctx, label + ": get_module_context_path()");
