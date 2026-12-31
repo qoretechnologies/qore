@@ -156,8 +156,13 @@ nothing history_save(string filename) [dom=FILESYSTEM] {
     LinenoiseLockHelper al;
 
     if (linenoiseHistorySave(filename->c_str())) {
+        int err = errno;
+        // a cancellation, a program interrupt or a sandbox limit has ended the open of a named pipe
+        if (err == ECANCELED && qore_check_cancel(xsink, "history_save()")) {
+            return QoreValue();
+        }
         xsink->raiseException("LINENOISE-HISTORY-SAVE-ERROR",
-                              "error: %d; description: %s", errno, strerror(errno));
+                              "error: %d; description: %s", err, strerror(err));
     }
 }
 
@@ -194,8 +199,13 @@ nothing history_load(string filename) [dom=FILESYSTEM] {
     LinenoiseLockHelper al;
 
     if (linenoiseHistoryLoad(filename->c_str())) {
+        int err = errno;
+        // a cancellation, a program interrupt or a sandbox limit has ended the open of a named pipe
+        if (err == ECANCELED && qore_check_cancel(xsink, "history_load()")) {
+            return QoreValue();
+        }
         xsink->raiseException("LINENOISE-HISTORY-LOAD-ERROR",
-                              "error: %d; description: %s", errno, strerror(errno));
+                              "error: %d; description: %s", err, strerror(err));
     }
 }
 

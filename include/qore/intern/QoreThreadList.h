@@ -434,6 +434,16 @@ DLLLOCAL int qore_thread_creator(QoreThreadCreator& creator, ExceptionSink* xsin
 DLLLOCAL int qore_get_thread_visibility(QoreThreadVisibility& vis, ExceptionSink* xsink);
 
 // this structure holds all thread data that can be addressed with the qore tid
+//! values of ThreadEntry::in_open
+enum qore_in_open_e : unsigned char {
+    //! the thread is in no open() that can be ended
+    QIO_NONE = 0,
+    //! every request ends the open()
+    QIO_ANY = 1,
+    //! only a sandbox limit ends the open() (see ThreadEntry::waiting_limits_only)
+    QIO_LIMITS_ONLY = 2,
+};
+
 class ThreadEntry {
 public:
     pthread_t ptid;
@@ -536,6 +546,16 @@ public:
         after it has loaded waiting_fd
     */
     std::atomic<bool> waiting_fd_limits_only{false};
+
+    //! how the thread's current open() of a file can be ended: one of the QIO_* values
+    /** Set by the thread itself before the open() and cleared under thread_list.lck after it; a canceller reads it
+        under the lock, after it has set the request flag, and sends the thread the signal that ends the open() (see
+        qore_cancellable_openat()).  The same seq_cst pairing with the request flag as for waiting_fd defeats the race
+        with a request that is made just before the open().
+    */
+    std::atomic<unsigned char> in_open{0};
+    //! true if a canceller has sent the signal for the current open(); written under thread_list.lck
+    bool open_signalled = false;
 
     //! the thread's cancellation wakeup channel, or -1 if it has not been created
     /** Created on the thread's first qore_cancellable_poll() and closed when its TID is released or the thread
@@ -1152,6 +1172,25 @@ public:
         @param limit true for a sandbox limit, which also wakes a wait registered with \a limits_only
     */
     DLLLOCAL void signalWaitingFd(int tid, bool limit = false);
+
+    //! Records that the current thread is about to open a file with qore_cancellable_openat()
+    /** seq_cst as in setCurrentWaitingFd(): the thread checks for a request after this store and before the open()
+
+        @param limits_only true if only a sandbox limit is to end the open()
+    */
+    DLLLOCAL void setCurrentOpen(int tid, bool limits_only) {
+        assert(tid >= 0 && tid < MAX_QORE_THREADS);
+        assert(!entry[tid].open_signalled);
+        entry[tid].in_open.store(limits_only ? QIO_LIMITS_ONLY : QIO_ANY, std::memory_order_seq_cst);
+#ifdef DEBUG
+        dbgNoteWait(tid, true);
+#endif
+    }
+
+    //! Ends the record made with setCurrentOpen(); no canceller signals the thread for it after this has returned
+    /** @return true if a canceller has sent the signal; it can still be on its way to the thread
+    */
+    DLLLOCAL bool clearCurrentOpen(int tid);
 
     //! Registers the current thread's wakeup channel before it blocks in a poll
     /** seq_cst pairs with the seq_cst store of the cancellation flag on the cancel side; the waiter must check

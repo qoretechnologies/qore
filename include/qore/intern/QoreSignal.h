@@ -79,6 +79,25 @@ DLLLOCAL int qore_get_status_signal();
 #define QORE_STATUS_SIGNAL_DESC "QORE (SIGSYS for internal use)"
 #endif
 
+//! Determines the signal that ends a blocked open() (see qore_cancellable_openat()) and sets its handler
+/** Linux: the first real-time signal from SIGRTMIN + 2 on with the default disposition; other platforms: SIGURG, if it
+    has the default disposition, which ignores it.  Without such a signal, a blocked open() cannot be ended.
+
+    @return the signal, or 0 if there is none
+*/
+DLLLOCAL int qore_open_signal_init();
+
+//! Restores the default disposition of the signal that ends a blocked open()
+DLLLOCAL void qore_open_signal_del();
+
+//! Returns the signal that ends a blocked open(), or 0 if there is none
+DLLLOCAL int qore_get_open_signal();
+
+//! The copy of the file name that the current thread's open() reads, or nullptr; the signal handler empties it
+/** Set to nullptr before the copy ends; only the thread itself and the signal handler running in it use it
+*/
+DLLLOCAL void qore_set_open_name(volatile char* name);
+
 class CodePgm {
 public:
    ResolvedCallReferenceNode* funcref;

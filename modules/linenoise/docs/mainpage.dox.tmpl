@@ -64,7 +64,8 @@ while (True) {
 
     History is not persistent across processes (the memory is cleared when the process terminates).
     To store and load history content use @ref Qore::Linenoise::history_save()
-    and @ref Qore::Linenoise::history_load()
+    and @ref Qore::Linenoise::history_load(); if the file is a named pipe, a cancellation ends the wait for the process
+    at its other end
 
     @section line_completion Line Completion
 

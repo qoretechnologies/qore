@@ -740,8 +740,9 @@ bool readWholeFile(const char* path, const char* what, const std::string& displa
             return false;
         }
     }
-    // never on a standard descriptor number (qore#8540)
-    ScopedFd fd(q_move_from_standard_descriptor(::open(path, O_RDONLY | O_CLOEXEC)));
+    // never on a standard descriptor number (qore#8540); O_NONBLOCK: the open of a named pipe, which is refused below,
+    // would wait for a writer; it changes nothing for a regular file
+    ScopedFd fd(q_move_from_standard_descriptor(::open(path, O_RDONLY | O_CLOEXEC | O_NONBLOCK)));
     if (!fd.valid()) {
         xsink->raiseErrnoException(ML_ONNX_CONTENT_IDENTITY_ERROR, errno,
             "failed to open %s '%s' while capturing ONNX model content identity", what,

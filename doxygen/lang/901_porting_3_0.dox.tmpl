@@ -1024,6 +1024,11 @@
     a %Qore-language handler; valgrind no longer kills or hangs the process at the wake-up (see
     @ref signal_handling; <a href="https://github.com/qoretechnologies/qore/issues/5787">issue 5787</a>).
 
+    @par The Open of a Named Pipe Can Be Cancelled, and a Signal Is Reserved for It
+    A cancellation, a program interrupt or a sandbox limit now ends the open of a named pipe that waits for its other
+    end.  The signal used for it cannot have a %Qore-language handler: \c SIGRTMIN+2 on Linux and
+    @ref Qore::SIGURG "SIGURG" on other platforms (see @ref signal_open_reserved "signal handling").
+
     @par FtpPoller Writes Only Files With Plain Names to local_dir, and Transfers Files of Size 0
     With the \c "local_dir" option, an @ref ftppollerentries "FtpPoller" skips a file whose name is not a plain file
     name as an error of the entry, and transfers a file that the server gives a size of 0 for instead of making an

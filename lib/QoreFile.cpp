@@ -1684,10 +1684,8 @@ int qore_qf_private::openPinned(QoreSandboxManager& sm, const char* fn, int ofla
     }
     int nfd;
     if (pin.alias) {
-        do {
-            nfd = ::open(fn, oflags | O_CLOEXEC, mode);
-        } while (nfd < 0 && errno == EINTR);
-        return nfd;
+        nfd = qore_cancellable_openat(AT_FDCWD, fn, oflags, mode, xsink, "file open");
+        return nfd == QORE_OPEN_CANCELLED ? -2 : nfd;
     }
     // a name that requires a directory, pinned as the object, is opened as a directory: an object replaced by another
     // file after it was checked is not opened
@@ -1697,9 +1695,11 @@ int qore_qf_private::openPinned(QoreSandboxManager& sm, const char* fn, int ofla
         dflags = O_DIRECTORY;
     }
 #endif
-    do {
-        nfd = openat(pin.dirfd, pin.leaf.c_str(), oflags | dflags | O_NOFOLLOW | O_CLOEXEC, mode);
-    } while (nfd < 0 && errno == EINTR);
+    nfd = qore_cancellable_openat(pin.dirfd, pin.leaf.c_str(), oflags | dflags | O_NOFOLLOW, mode, xsink,
+        "file open");
+    if (nfd == QORE_OPEN_CANCELLED) {
+        return -2;
+    }
     if (nfd < 0 && errno == ELOOP && nofollow) {
         // the error of an open with O_NOFOLLOW of a link, as without a policy
         return -1;
@@ -2223,11 +2223,7 @@ int qore_pipe_cloexec(int (&fds)[2], bool nonblock) {
 
 #ifndef _Q_WINDOWS
 int qore_open_internal(const char* path, int flags, int mode) {
-    int fd;
-    do {
-        fd = ::open(path, flags | O_CLOEXEC, mode);
-    } while (fd < 0 && errno == EINTR);
-    return qore_move_internal_descriptor(fd);
+    return qore_move_internal_descriptor(qore_cancellable_openat(AT_FDCWD, path, flags, mode, nullptr));
 }
 #endif
 
@@ -2618,8 +2614,11 @@ int qore_qf_private::openFdIntern(const char* fn, int flags, int mode, Exception
 #endif
     // a file opened by the library is never inherited by a program the process starts (with system(),
     // backquote(), fork() and exec(), or a module)
-#ifdef O_CLOEXEC
-    nfd = ::open(fn, oflags | O_CLOEXEC, mode);
+#ifndef _Q_WINDOWS
+    nfd = qore_cancellable_openat(AT_FDCWD, fn, oflags, mode, xsink, "file open");
+    if (nfd == QORE_OPEN_CANCELLED) {
+        return -1;
+    }
 #else
     nfd = ::open(fn, oflags, mode);
 #endif

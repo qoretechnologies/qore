@@ -529,6 +529,7 @@ void qore_cleanup() {
 #ifdef HAVE_SIGNAL_HANDLING
     // stop signal manager
     QSM.del();
+    qore_open_signal_del();
 #endif
 
     // no other thread of the library runs Qore code any more (the signal thread has stopped as well); a thread

@@ -131,8 +131,19 @@ FILE* qore_mongo_open_structured_log_stream() {
     if (!strcmp(path, "stdout")) {
         return stdout;
     }
-    // not inherited by child processes
-    int fd = open(path, O_WRONLY | O_APPEND | O_CREAT | O_CLOEXEC, 0666);
+    // not inherited by child processes; a named pipe without a reader fails (ENXIO): waiting for one would block every
+    // thread that logs, as the stream is opened once for the process
+    int fd = open(path, O_WRONLY | O_APPEND | O_CREAT | O_CLOEXEC | O_NONBLOCK, 0666);
+    if (fd >= 0) {
+        // only the open must not wait: an entry is written whole, as before
+        int flags = fcntl(fd, F_GETFL);
+        if (flags < 0 || fcntl(fd, F_SETFL, flags & ~O_NONBLOCK) < 0) {
+            int err = errno;
+            close(fd);
+            fd = -1;
+            errno = err;
+        }
+    }
     FILE* stream = fd >= 0 ? fdopen(fd, "a") : nullptr;
     if (!stream) {
         if (fd >= 0) {

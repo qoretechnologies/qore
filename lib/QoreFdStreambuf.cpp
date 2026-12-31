@@ -125,13 +125,15 @@ bool QoreFdStreambuf::open(const char* path, int flags, mode_t mode) {
 #endif
 
     int new_fd;
-    do {
 #ifdef _WIN32
+    do {
         new_fd = ::_open(path, flags, static_cast<int>(mode));
-#else
-        new_fd = ::open(path, flags, mode);
-#endif
     } while (new_fd < 0 && errno == EINTR);
+#else
+    // a request that ends the wait for the partner of a named pipe is reported as ECANCELED here; the exception is
+    // raised by the caller's next cancellation point
+    new_fd = qore_cancellable_openat(AT_FDCWD, path, flags, static_cast<int>(mode), nullptr);
+#endif
 
     if (new_fd < 0) {
         priv->last_errno = errno;

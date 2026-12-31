@@ -525,6 +525,7 @@ below):
 |---|---|---|
 | condition variable (`QoreCondition`, or a `std::condition_variable` with its `std::mutex`) | broadcast the condition after holding its mutex | `ThreadEntry::waiting_on` / `waiting_broadcast` / `waiting_mutex` |
 | descriptor (`poll()`) | signal the thread's wakeup channel, which is polled with the caller's descriptors | `ThreadEntry::waiting_fd` |
+| `open()` of a named pipe | send the thread the reserved signal | `ThreadEntry::in_open` |
 
 Converted waits:
 
@@ -533,6 +534,7 @@ Converted waits:
 | backquote / `backquote()` output read | `qore_cancellable_poll()` |
 | `File` reads and `File::isDataAvailable()` on pipes, FIFOs and terminals | `qore_cancellable_poll()` |
 | blocked writes to stdout / stderr streams | `qore_cancellable_poll()` |
+| the open of a file (`File`, `ReadOnlyFile`, `QoreFdStreambuf`, `qore_open_internal()`, database files) | `qore_cancellable_openat()` |
 | `sleep()`, `usleep()`, `File` read backoff, `File::lock()` retry interval | `qore_cancellable_sleep()` |
 | `StreamPipe` reads, writes and close | `QoreCondition::waitWithInterrupt()` |
 | `Datasource` transaction lock wait | `QoreCondition::waitWithInterrupt()` |
@@ -569,6 +571,33 @@ the leader: its unreaped PID keeps the group ID from being reused, so no signal 
 
 `system.qtest` and `backquote.qtest` interrupt commands whose shell, or whose subshells after the shell has ended,
 are starting processes, and read a FIFO that every process of the command holds open to end-of-file.
+
+#### Open of a named pipe
+
+`open(2)` of a FIFO waits for the other end inside the system call, where no descriptor can be polled.  Opening it with
+`O_NONBLOCK` first is no substitute: a writer gets `ENXIO` without a reader, and a reader that polls cannot tell "no
+writer yet" from "the writer has closed".  `qore_cancellable_openat()` therefore ends the call with a signal:
+
+- **The signal** is reserved when the library is initialized (`qore_open_signal_init()`): the first real-time signal
+  from `SIGRTMIN + 2` on with the default disposition on Linux, `SIGURG` elsewhere.  It is sent with `pthread_kill()`
+  only to a thread whose `ThreadEntry::in_open` is set, under the lock of the thread list, which the thread takes to
+  clear the mark, so it is never sent to a thread that has left the function.
+- **No lost request.**  The call reads the path from a copy in the frame, and the handler, which runs in the same
+  thread, empties the copy.  A signal just before the system call makes it fail with `ENOENT` and create nothing; a
+  signal in the call ends it with `EINTR`, or, with `SA_RESTART`, starts it again with the empty name.  The thread
+  sets `in_open` and then checks for a request; the canceller sets the request and then reads `in_open` (seq_cst on
+  both sides).
+- **No request to deliver** (a request withdrawn meanwhile, or the signal sent by another process): the open is tried
+  again with a fresh copy.
+- **What it ends:** in the destructor of a trusted class only a sandbox limit (`QIO_LIMITS_ONLY`); nothing while
+  cancellation is deferred.  A request made before the open ends only the open of a FIFO (checked with `fstatat()`
+  when a request is pending), so a cancelled thread can open other files in its cleanup.  A request made
+  during the open of another file ends it only for a caller with an exception sink; for one without, which would take
+  `ECANCELED` for an error of the file, the open is tried again.
+- **Signal masks:** the library's threads leave the signal unblocked.  A foreign thread that blocks it gets it
+  unblocked for the time of the open only.
+- **Other waits** of the thread see at most one `EINTR` for a signal delivered late, which they retry; the handler is
+  installed with `SA_RESTART | SA_ONSTACK` and does nothing outside an open.
 
 #### Wakeup descriptor
 
