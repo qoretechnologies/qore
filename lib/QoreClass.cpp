@@ -20300,11 +20300,11 @@ bool UserCopyVariant::evalCopyImpl(const QoreClass& thisclass, QoreObject* self,
     try {
         args = new QoreListNode(autoTypeInfo);
         if (qore_list_private::pushCanonicalRaising(**args, old->refSelf(), xsink)) {
-            return;
+            return false;
         }
     } catch (const std::bad_alloc&) {
         qore_raise_allocation_failure(xsink, "the argument of a copy method");
-        return;
+        return false;
     }
     ceh.setArgs(args.release());
 
