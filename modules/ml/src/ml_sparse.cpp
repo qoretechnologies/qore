@@ -127,7 +127,12 @@ SparseMatrixXd qoreTripletListToSparse(int rows, int cols,
         }
     }
 
-    // the dimensions are given by the caller, so the index arrays of the matrix are not bounded by the data
+    // the dimensions are given by the caller, so the index arrays of the matrix are not bounded by the data: the
+    // matrix has one index for each of its rows or columns, and as many again while it is filled
+    if (mlCheckMemory(mlBytes(static_cast<size_t>(rows) + static_cast<size_t>(cols),
+            2 * sizeof(SparseMatrixXd::StorageIndex)), "SparseMatrix", xsink)) {
+        return SparseMatrixXd(0, 0);
+    }
     try {
         SparseMatrixXd sparse(rows, cols);
         sparse.setFromTriplets(eigen_triplets.begin(), eigen_triplets.end());

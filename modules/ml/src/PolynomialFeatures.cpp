@@ -192,6 +192,12 @@ int QorePolynomialFeatures::fitLocked(const MatrixXd& X, std::vector<Term>& prev
         return -1;
     }
 
+    // each term is a list of up to degree feature indices
+    if (mlCheckMemory(mlBytes(n_terms, sizeof(Term) + mlBytes(degree, sizeof(int))), "PolynomialFeatures terms",
+            xsink)) {
+        return -1;
+    }
+
     // the new terms replace the previous ones, which are kept in prev_terms to be restored if the fit fails
     prev_terms.clear();
     prev_terms.swap(terms);
@@ -237,6 +243,9 @@ MatrixXd QorePolynomialFeatures::transformLocked(const MatrixXd& X, ExceptionSin
     }
 
     MatrixXd result;
+    if (mlCheckMemory(mlMatrixBytes(X.rows(), n_output_cols), "PolynomialFeatures output", xsink)) {
+        return result;
+    }
     try {
         result.resize(X.rows(), n_output_cols);
     } catch (const std::bad_alloc&) {

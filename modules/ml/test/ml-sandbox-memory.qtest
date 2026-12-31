@@ -1,0 +1,136 @@
+#!/usr/bin/env qore
+# -*- mode: qore; indent-tabs-mode: nil -*-
+# Copyright (C) 2026 Qore Technologies, s.r.o.
+# SPDX-License-Identifier: MIT
+
+%modern
+%no-child-restrictions
+%prepend-module-path "${SCRIPT_DIR}/../../../qlib"
+
+%requires QUnit
+%requires ml
+
+%exec-class MlSandboxMemoryTest
+
+#! what the models allocate counts toward the memory limit of the sandbox (qore#10369)
+/** Each calculation here needs between 8 and 32 MB for data of at most a few hundred kilobytes, so its memory follows
+    from a product of its arguments.  It is refused before the memory is allocated when the limit is 8 MB, and runs when
+    the limit is 256 MB.
+*/
+class MlSandboxMemoryTest inherits QUnit::Test {
+    private {
+        const Low = 8 * 1024 * 1024;
+        const High = 256 * 1024 * 1024;
+
+        #! operation -> what the error names, the calculation, and the model that it uses, if any
+        const Operations = {
+            "DBSCAN": ("DBSCAN distance matrix", "new DBSCAN({'epsilon': 0.1}).clusterMatrix(d.wide1)"),
+            "DBSCAN neighbors": ("DBSCAN neighbor lists",
+                "new DBSCAN({'epsilon': 100000.0}).clusterMatrix(d.rows900)"),
+            "GMM": ("GaussianMixture fit", "m.fitMatrix(d.wide1)", "new GMM({'n_components': 1100, "
+                "'max_iterations': 1, 'seed': 1, 'covariance_type': 'diagonal'})"),
+            "GMM covariances": ("GaussianMixture fit", "m.fitMatrix(d.cols500)", "new GMM({'n_components': 5, "
+                "'max_iterations': 1, 'seed': 1})"),
+            "GMM update": ("GaussianMixture update", "m.fitMatrix(d.rows100); m.updateMatrix(d.rows11000)",
+                "new GMM({'n_components': 100, 'max_iterations': 1, 'seed': 1, 'covariance_type': 'diagonal'})"),
+            "LOF": ("LOF fit", "m.fitMatrix(d.rows1500)", "new LOF({'k': 1499})"),
+            "OneHotEncoder": ("OneHotEncoder output", "m.fitMatrix(d.wide1); m.transformMatrix(d.wide1)",
+                "new OneHotEncoder()"),
+            "PolynomialFeatures terms": ("PolynomialFeatures terms", "m.fitMatrix(d.cols50)",
+                "new PolynomialFeatures({'degree': 4})"),
+            "PolynomialFeatures output": ("PolynomialFeatures output",
+                "m.fitMatrix(d.rows40); m.transformMatrix(d.rows40)",
+                "new PolynomialFeatures({'degree': 3})"),
+            "SparseMatrix": ("SparseMatrix", "new SparseMatrix(1500000, 1, (d.triplet,))"),
+            "SparseMatrix columns": ("SparseMatrix", "new SparseMatrix(1, 1500000, (d.triplet,))"),
+            "SparseMatrix::toDense()": ("SparseMatrix toDense", "new SparseMatrix(1100, 1100, (d.triplet,)).toDense()"),
+            "SVM": ("SVM kernel matrix", "m.fitMatrix(d.wide1, d.two)", "new SVM({'max_iter': 1, 'seed': 1})"),
+            "SVM classes": ("SVM fit", "m.fitMatrix(d.short, d.shortids)", "new SVM({'max_iter': 1, 'seed': 1})"),
+            "PCA": ("PCA fit", "m.fitMatrix(d.cols600)", "new PCA()"),
+            "IsolationForest": ("IsolationForest fit", "m.fitMatrix(d.rows100)",
+                "new IsolationForest({'n_trees': 2000, 'sample_size': 100, 'seed': 1})"),
+            "RandomForest": ("RandomForest fit", "m.fitMatrix(d.rows100, d.t100)",
+                "new RandomForest({'n_trees': 700, 'task': 'regression', 'seed': 1})"),
+            "RandomForest classes": ("RandomForest fit", "m.fitMatrix(d.wide1, d.ids)",
+                "new RandomForest({'n_trees': 1, 'task': 'classification', 'seed': 1})"),
+            "DecisionTree": ("DecisionTree fit", "m.fitMatrix(d.wide1, d.ids)",
+                "new DecisionTree({'task': 'classification', 'seed': 1})"),
+            "GradientBoostedTrees": ("GradientBoostedTrees fit", "m.fitMatrix(d.rows100, d.t100)",
+                "new GradientBoostedTrees({'n_estimators': 700, 'task': 'regression', 'seed': 1})"),
+            "GradientBoostedTrees classes": ("GradientBoostedTrees fit", "m.fitMatrix(d.medium, d.mediumids)",
+                "new GradientBoostedTrees({'n_estimators': 1, 'task': 'classification', 'seed': 1, 'max_depth': 1})"),
+            "ml_correlation_matrix()": ("ml_correlation_matrix()", "ml_correlation_matrix(d.cols800)"),
+            "ml_covariance_matrix()": ("ml_covariance_matrix()", "ml_covariance_matrix(d.cols1100)"),
+        };
+
+        # the data is made by the host, so that it is not charged to the sandbox
+        hash<auto> data;
+    }
+
+    constructor() : QUnit::Test("ml memory limits", "1.0", \ARGV) {
+        data = {
+            "wide1": MlSandboxMemoryTest::rows(1100, 1),
+            "short": MlSandboxMemoryTest::rows(450, 5),
+            "medium": MlSandboxMemoryTest::rows(800, 1),
+            "rows40": MlSandboxMemoryTest::rows(40, 60),
+            "rows100": MlSandboxMemoryTest::rows(100, 2),
+            "rows900": MlSandboxMemoryTest::rows(900, 1),
+            "rows1500": MlSandboxMemoryTest::rows(1500, 1),
+            "rows11000": MlSandboxMemoryTest::rows(11000, 2),
+            "cols50": MlSandboxMemoryTest::rows(2, 50),
+            "cols500": MlSandboxMemoryTest::rows(6, 500),
+            "cols600": MlSandboxMemoryTest::rows(3, 600),
+            "cols800": MlSandboxMemoryTest::rows(3, 800),
+            "cols1100": MlSandboxMemoryTest::rows(3, 1100),
+            "two": (map ($1 % 2).toFloat(), xrange(1100)),
+            "ids": (map $1.toFloat(), xrange(1100)),
+            "shortids": (map $1.toFloat(), xrange(450)),
+            "mediumids": (map $1.toFloat(), xrange(800)),
+            "t100": (map ($1 * 7 % 101).toFloat(), xrange(100)),
+            "triplet": {"row": 0, "col": 0, "value": 1.0},
+        };
+        foreach string name in (keys Operations) {
+            addTestCase(name, \operationTest(), name);
+        }
+        set_return_value(main());
+    }
+
+    # different whole numbers in each column
+    private static list<list<float>> rows(int count, int cols) {
+        list<list<float>> rv;
+        for (int i = 0; i < count; ++i) {
+            push rv, (map ((i * 7919 + $1 * 104729) % 10007).toFloat(), xrange(cols));
+        }
+        return rv;
+    }
+
+    private operationTest(string name) {
+        list<string> op = Operations{name};
+        foreach int limit in (Low, High) {
+            Program p(PO_NEW_STYLE | PO_NO_CHILD_PO_RESTRICTIONS);
+            p.loadModule("ml");
+            SandboxManager sm();
+            sm.setMemoryLimit(limit);
+            p.setSandboxManager(sm);
+            p.parse(sprintf("%%modern
+our auto m;
+sub make() { %s; }
+sub run(hash<auto> d) { %s; }", op[2] ? "m = " + op[2] : "return", op[2] ? op[1] : "m = " + op[1]), "sandboxed");
+            p.callFunction("make");
+            *hash<ExceptionInfo> error;
+            try {
+                p.callFunction("run", data);
+            } catch (hash<ExceptionInfo> ex) {
+                error = ex;
+            }
+            if (limit == High) {
+                assertNothing(error, sprintf("%s: %s", error.err, error.desc));
+                continue;
+            }
+            assertEq("SANDBOX-MEMORY-LIMIT", error.err, error.desc);
+            assertTrue(error.desc.find(op[0]) >= 0, error.desc);
+            # nothing was allocated and kept
+            assertLt(Low, sm.getMemoryUsage());
+        }
+    }
+}

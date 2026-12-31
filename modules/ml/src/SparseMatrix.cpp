@@ -54,6 +54,9 @@ QoreSparseMatrix::QoreSparseMatrix(SparseMatrixXd&& mat) : matrix(std::move(mat)
 QoreListNode* QoreSparseMatrix::toDense(ExceptionSink* xsink) const {
     // the dense form has a value for each cell
     MatrixXd dense;
+    if (mlCheckMemory(mlMatrixBytes(getRows(), getCols()), "SparseMatrix toDense", xsink)) {
+        return nullptr;
+    }
     try {
         dense = sparseToDense(matrix);
     } catch (const std::bad_alloc&) {

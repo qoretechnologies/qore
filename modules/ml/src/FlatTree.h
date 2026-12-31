@@ -63,6 +63,16 @@ struct FlatTree {
         const std::vector<int>* sample_indices = nullptr,
         int data_has_nan = -1);
 
+    //! the bytes that fit() can need for the tree itself, or SIZE_MAX if there is no such size
+    /** @param rows the number of samples
+        @param max_depth maximum tree depth (0 = unlimited)
+        @param n_classes the number of classes; 0 for regression
+    */
+    static size_t getFitBytes(size_t rows, int max_depth, size_t n_classes);
+
+    //! the bytes that the tree has
+    size_t getBytes() const;
+
     //! Predict the value for a single row (class label or regression value)
     double predict(const Eigen::RowVectorXd& x) const;
 

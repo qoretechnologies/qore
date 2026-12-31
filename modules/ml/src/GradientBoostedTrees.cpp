@@ -121,6 +121,9 @@ void QoreGradientBoostedTrees::fit(const MatrixXd& X, const VectorXd& y,
         int n_samples = (int)X.rows();
         trees.clear();
         actual_n_estimators = 0;
+        // the bytes of the trees fitted so far, and what the next one can need
+        size_t held = 0;
+        const size_t next = FlatTree::getFitBytes(n_samples, max_depth, 0);
 
         // Split train/validation if early stopping enabled
         int n_train = n_samples;
@@ -196,11 +199,16 @@ void QoreGradientBoostedTrees::fit(const MatrixXd& X, const VectorXd& y,
                     }
 
                     // Fit tree to residuals
+                    if (mlCheckMemory(mlAddBytes(held, next), "GradientBoostedTrees fit", xsink)) {
+                        restoreModel();
+                        return;
+                    }
                     FlatTree tree;
                     tree.fit(X, residuals, max_depth, min_samples_split,
                         min_samples_leaf, "mse", "regression", rng,
                         nullptr, &sample_idx, x_has_nan);
                     trees.push_back(std::move(tree));
+                    held = mlAddBytes(held, trees.back().getBytes());
                     ++actual_n_estimators;
 
                     // Update F
@@ -243,6 +251,12 @@ void QoreGradientBoostedTrees::fit(const MatrixXd& X, const VectorXd& y,
                     }
                     double p = std::max(1e-7, (double)count / n_train);
                     initial_predictions[k] = std::log(p);
+                }
+
+                // the scores and the probabilities of each sample for each class
+                if (mlCheckMemory(mlMatrixBytes(n_samples, n_classes, 2), "GradientBoostedTrees fit", xsink)) {
+                    restoreModel();
+                    return;
                 }
 
                 // F[i][k] = raw score for sample i, class k
@@ -299,11 +313,16 @@ void QoreGradientBoostedTrees::fit(const MatrixXd& X, const VectorXd& y,
                             residuals(i) = y_k - probs(i, k);
                         }
 
+                        if (mlCheckMemory(mlAddBytes(held, next), "GradientBoostedTrees fit", xsink)) {
+                            restoreModel();
+                            return;
+                        }
                         FlatTree tree;
                         tree.fit(X, residuals, max_depth, min_samples_split,
                             min_samples_leaf, "mse", "regression", rng,
                             nullptr, &sample_idx, x_has_nan);
                         trees.push_back(std::move(tree));
+                        held = mlAddBytes(held, trees.back().getBytes());
                     }
                     ++actual_n_estimators;
 
@@ -386,11 +405,16 @@ void QoreGradientBoostedTrees::fit(const MatrixXd& X, const VectorXd& y,
                     sample_idx = train_idx;
                 }
 
+                if (mlCheckMemory(mlAddBytes(held, next), "GradientBoostedTrees fit", xsink)) {
+                    restoreModel();
+                    return;
+                }
                 FlatTree tree;
                 tree.fit(X, residuals, max_depth, min_samples_split,
                     min_samples_leaf, "mse", "regression", rng,
                     nullptr, &sample_idx, x_has_nan);
                 trees.push_back(std::move(tree));
+                held = mlAddBytes(held, trees.back().getBytes());
                 ++actual_n_estimators;
 
                 // Update F

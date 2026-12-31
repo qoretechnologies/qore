@@ -296,6 +296,25 @@ void FlatTree::fit(const Eigen::MatrixXd& X, const Eigen::VectorXd& y,
         criterion, task, rng, feature_subset);
 }
 
+size_t FlatTree::getFitBytes(size_t rows, int max_depth, size_t n_classes) {
+    // fit() reserves two nodes for each sample
+    size_t bytes = mlBytes(mlBytes(rows, 2), sizeof(CARTNode));
+    // each leaf has the probabilities of the classes, and at least one sample
+    size_t leaves = rows;
+    if (max_depth > 0 && max_depth < 62) {
+        leaves = std::min(leaves, static_cast<size_t>(1) << max_depth);
+    }
+    return mlAddBytes(bytes, mlBytes(mlBytes(leaves, n_classes), sizeof(double)));
+}
+
+size_t FlatTree::getBytes() const {
+    size_t bytes = mlBytes(nodes.capacity(), sizeof(CARTNode));
+    for (const CARTNode& node : nodes) {
+        bytes = mlAddBytes(bytes, mlBytes(node.class_probs.capacity(), sizeof(double)));
+    }
+    return bytes;
+}
+
 // --- Predict ---
 
 double FlatTree::predict(const Eigen::RowVectorXd& x) const {

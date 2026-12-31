@@ -1542,6 +1542,9 @@ list<list<float>> ml_correlation_matrix(list<list<float>> data) [dom=DEFAULT] {
     MatrixXd mat = qoreListOfListsToMatrix(data, xsink);
     if (*xsink) { return QoreValue(); }
     // the result has the square of the number of columns of the data (qore#7852)
+    if (mlCheckMemory(mlMatrixBytes(mat.cols(), mat.cols(), 2), "ml_correlation_matrix()", xsink)) {
+        return QoreValue();
+    }
     try {
         MatrixXd corr = ::ml_correlation_matrix(mat);
         ReferenceHolder<QoreListNode> result(new QoreListNode(autoTypeInfo), xsink);
@@ -1571,6 +1574,9 @@ list<list<float>> ml_covariance_matrix(list<list<float>> data) [dom=DEFAULT] {
     MatrixXd mat = qoreListOfListsToMatrix(data, xsink);
     if (*xsink) { return QoreValue(); }
     // the result has the square of the number of columns of the data (qore#7852)
+    if (mlCheckMemory(mlMatrixBytes(mat.cols(), mat.cols()), "ml_covariance_matrix()", xsink)) {
+        return QoreValue();
+    }
     try {
         MatrixXd cov = ::ml_covariance_matrix(mat);
         ReferenceHolder<QoreListNode> result(new QoreListNode(autoTypeInfo), xsink);

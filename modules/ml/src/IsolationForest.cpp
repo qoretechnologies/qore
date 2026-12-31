@@ -125,8 +125,12 @@ void QoreIsolationForest::fitLocked(const StateLock& lk,
         std::vector<int> all_indices(data.rows());
         std::iota(all_indices.begin(), all_indices.end(), 0);
 
+        // each tree is built in memory for twice the number of its samples, which it keeps
+        const size_t tree_bytes = mlBytes(2 * static_cast<size_t>(actual_sample_size), sizeof(ITreeNode));
+
         for (int t = 0; t < n_trees; ++t) {
-            if (qore_check_cancel(xsink, "IsolationForest fit")) {
+            if (qore_check_cancel(xsink, "IsolationForest fit")
+                || mlCheckMemory(mlBytes(static_cast<size_t>(t) + 1, tree_bytes), "IsolationForest fit", xsink)) {
                 restoreModel();
                 return;
             }
