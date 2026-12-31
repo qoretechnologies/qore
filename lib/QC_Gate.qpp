@@ -63,8 +63,8 @@
     In a child process created with @ref Qore::fork() "fork()", a lock that a thread of the parent process held at that
     moment is never released, as that thread does not exist in the child: a thread there that would wait
     for it gets a \c LOCK-ERROR exception at once, with or without a timeout.
-    The one exception is a lock that a thread of the parent was just taking or releasing at that moment: a thread of
-    the child can wait for it for ever.
+    A lock that a thread of the parent was just taking or releasing at that moment is free in the child if no other
+    thread held it.
     The locks that the thread that called @ref Qore::fork() "fork()" holds are held by it in the child as well, and it
     can release them there.
 

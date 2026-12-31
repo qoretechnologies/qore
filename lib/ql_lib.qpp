@@ -1248,13 +1248,15 @@ if (pid = fork()) {
       that another thread was using at that moment cannot be used in the child
     - a @ref Qore::Thread::Mutex "Mutex", an @ref Qore::Thread::RWLock "RWLock", a @ref Qore::Thread::Gate "Gate" or the
       lock of a @ref synchronized "synchronized" method that another thread held at that moment is never released in the
-      child: a thread of the child that would wait for it gets a \c LOCK-ERROR exception at once, unless another thread
-      was just taking or releasing the lock at that moment, when the child can wait for it for ever.  The locks that the
-      thread that called fork() holds are held by it in the child as well
-    - a @ref Qore::Thread::Queue "Queue" can be used in the child, unless another thread was inside one of its methods
-      other than in a wait at that moment; the threads of the parent that waited for it do not exist in the child, and a
-      thread of the child that waits for a value that only a thread of the parent would have pushed waits for ever, or
-      until its timeout
+      child: a thread of the child that would wait for it gets a \c LOCK-ERROR exception at once.  A lock that
+      another thread was just taking or releasing at that moment is free in the child, or raises \c LOCK-ERROR on each
+      use there if it is an @ref Qore::Thread::RWLock "RWLock" with readers.  The locks that the thread that called
+      fork() holds are held by it in the child as well
+    - a @ref Qore::Thread::Queue "Queue" can be used in the child.  If another thread was inside one of its methods at
+      that moment, other than in a wait, it has lost its values there, and reads and writes raise \c QUEUE-ERROR until
+      @ref Qore::Thread::Queue::clearError() "Queue::clearError()" is called.  The threads of the parent that
+      waited for it do not exist in the child, and a thread of the child that waits for a value that only a thread of
+      the parent would have pushed waits for ever, or until its timeout
     - in a child process created while another thread was compiling code to native code, code is not compiled to
       native code and runs in the IR tier
     - the database connections of the parent (of @ref Qore::SQL::Datasource "Datasource",

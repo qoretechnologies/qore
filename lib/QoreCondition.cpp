@@ -82,11 +82,11 @@ static inline bool qore_cond_is_stale(uint64_t signal_gen) {
     return (signal_gen ^ qore_cond_generation()) >> QORE_COND_GENERATION_SHIFT;
 }
 
-// serializes the first uses of conditions in a child process; it is not acquired before fork(): a child of a thread that
-// finds it held creates it again, and a condition whose initialization was not complete is still marked as an old one
+// serializes the first uses of conditions, smart locks and queues in a child process; acquired before fork(), as a smart
+// lock or a queue that is half renewed could not be told from one that a thread was using at the moment of fork()
 static QoreNeverDestroyed<std::mutex> qore_cond_renew_lock;
-static QoreNeverDestroyed<QoreForkStdMutex> qore_cond_renew_fork_handler(qore_cond_renew_lock.value, QFLR_LEAF,
-    "condition_renew", QFLM_RESET);
+static QoreNeverDestroyed<QoreForkStdMutex> qore_cond_renew_fork_handler(qore_cond_renew_lock.value,
+    QFLR_CONDITION_RENEW, "condition_renew", QFLM_ACQUIRE);
 
 QoreCondition::QoreCondition() {
     qore_cond_init(c);
@@ -95,6 +95,10 @@ QoreCondition::QoreCondition() {
 
 bool qore_condition_ops::isStaleImpl(const QoreCondition* b) {
     return qore_cond_is_stale(b->signal_gen.load(std::memory_order_acquire));
+}
+
+std::mutex& qore_condition_ops::getRenewLock() {
+    return qore_cond_renew_lock.value;
 }
 
 void qore_condition_ops::renewImpl(QoreCondition* b) {

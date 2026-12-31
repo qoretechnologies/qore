@@ -88,11 +88,13 @@ public:
 
     //! the node type of these nodes, which no other node has
     DLLLOCAL static qore_type_t getNodeType() {
-        static const qore_type_t type = get_next_type_id();
-        return type;
+        return node_type;
     }
 
 protected:
+    //! assigned when the library is loaded (see "One-time initialization" in design/fork-handlers.md)
+    DLLLOCAL inline static const qore_type_t node_type = get_next_type_id();
+
     //! the value that the thread took
     QoreValue value;
     //! the declared type of the variable or member

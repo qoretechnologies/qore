@@ -399,7 +399,7 @@ static QoreParseOptions qore_callable_restrictions_po(const QoreValue v, bool re
     // only the restricting options are domains: not the positive options (PO_ALLOW_*) or PO_IN_MODULE
     static_assert(std::is_trivially_destructible_v<QoreParseOptions>,
         "code run at exit can use the object: it must have no destructor (qore#8448)");
-    static const QoreParseOptions restricting = QoreParseOptions(QDOM_ALL) & ~QoreParseOptions::POSITIVE_OPTIONS
+    const QoreParseOptions restricting = QoreParseOptions(QDOM_ALL) & ~QoreParseOptions::POSITIVE_OPTIONS
         & ~QoreParseOptions(PO_IN_MODULE);
     QoreParseOptions rv;
     switch (v.getType()) {
