@@ -91,6 +91,10 @@ public class DbTableDataProviderQueryTest inherits QUnit::Test {
             \testHybridAndDifferentialReference());
         addTestCase("negative cases: allow_local=False refusals and conflicting options",
             \testNegativeRefusals());
+        addTestCase("SQL review R2: output-name column shadowing, offset gating, Min(text) capabilities",
+            \testSqlReviewR2Cases());
+        addTestCase("randomized differential SQLite vs ReferenceMemoryProvider (200 fixed-seed queries)",
+            \testRandomizedDifferentialSqlite());
         set_return_value(main());
     }
 
@@ -295,5 +299,271 @@ public class DbTableDataProviderQueryTest inherits QUnit::Test {
         hash<DataProviderQueryPlan> p_conf = prov.planQuery(<DataProviderQuery>{}, NOTHING, {"limit": 5});
         assertFalse(p_conf.executable);
         assertTrue((select p_conf.problems, $1.code == "CONFLICTING-SEARCH-OPTION").size() > 0);
+    }
+
+    testSqlReviewR2Cases() {
+%ifdef NoSqlite3
+        testSkip("sqlite3 module not available");
+%endif
+        ReferenceMemoryProvider ref_prov(seed_rows);
+        hash<DataProviderQueryOptions> local_opts = <DataProviderQueryOptions>{"allow_local": True, "max_scan_records": 100};
+
+        # MUST 1a: Output id := grp, grp := id (swapped column names!)
+        hash<DataProviderQuery> q1 = <DataProviderQuery>{
+            "output": (
+                <DataProviderQueryOutput>{"name": "id", "expression": <DataProviderFieldReference>{"field": "grp"}},
+                <DataProviderQueryOutput>{"name": "grp", "expression": <DataProviderFieldReference>{"field": "id"}},
+            ),
+            "order_by": (<DataProviderQueryOrder>{"name": "grp", "desc": False},),
+        };
+        assertEq(collect(ref_prov.searchQuery(q1, local_opts)), collect(prov.searchQuery(q1)));
+
+        # MUST 1b: Output qty := id, x := qty (later column references column shadowed by earlier output alias!)
+        hash<DataProviderQuery> q2 = <DataProviderQuery>{
+            "output": (
+                <DataProviderQueryOutput>{"name": "qty", "expression": <DataProviderFieldReference>{"field": "id"}},
+                <DataProviderQueryOutput>{"name": "x", "expression": <DataProviderFieldReference>{"field": "qty"}},
+            ),
+            "order_by": (<DataProviderQueryOrder>{"name": "qty", "desc": False},),
+        };
+        assertEq(collect(ref_prov.searchQuery(q2, local_opts)), collect(prov.searchQuery(q2)));
+
+        # MUST 1c: Output g := grp, qty := Count, m := Max(qty) (aggregate output shadows column used by later Max!)
+        hash<DataProviderQuery> q3 = <DataProviderQuery>{
+            "group_by": (<DataProviderFieldReference>{"field": "grp"},),
+            "output": (
+                <DataProviderQueryOutput>{"name": "g", "expression": <DataProviderFieldReference>{"field": "grp"}},
+                <DataProviderQueryOutput>{"name": "qty", "aggregate": DataProviderAggregate::Count},
+                <DataProviderQueryOutput>{"name": "m", "expression": <DataProviderFieldReference>{"field": "qty"}, "aggregate": DataProviderAggregate::Max},
+            ),
+            "order_by": (<DataProviderQueryOrder>{"name": "g", "desc": False},),
+        };
+        assertEq(collect(ref_prov.searchQuery(q3, local_opts)), collect(prov.searchQuery(q3)));
+
+        # MUST 1d: Output grp := Count, g := grp, grouped by grp (aggregate alias shadows GROUP BY column!)
+        hash<DataProviderQuery> q4 = <DataProviderQuery>{
+            "group_by": (<DataProviderFieldReference>{"field": "grp"},),
+            "output": (
+                <DataProviderQueryOutput>{"name": "grp", "aggregate": DataProviderAggregate::Count},
+                <DataProviderQueryOutput>{"name": "g", "expression": <DataProviderFieldReference>{"field": "grp"}},
+            ),
+            "order_by": (<DataProviderQueryOrder>{"name": "g", "desc": False},),
+        };
+        assertEq(collect(ref_prov.searchQuery(q4, local_opts)), collect(prov.searchQuery(q4)));
+
+        # MUST 2a: offset alone (without limit) must NOT be pushed (SqlUtil refuses offset without limit)
+        hash<DataProviderQuery> q_off_only = <DataProviderQuery>{
+            "output": (<DataProviderQueryOutput>{"name": "id", "expression": <DataProviderFieldReference>{"field": "id"}},),
+            "order_by": (<DataProviderQueryOrder>{"name": "id", "desc": False},),
+            "offset": 2,
+        };
+        assertFalse(prov.getQueryCapabilities(q_off_only).supports_offset);
+        assertFalse(prov.planQuery(q_off_only).executable);
+        assertEq((3, 4, 5, 6), (map $1.id, collect(prov.searchQuery(q_off_only, local_opts))));
+
+        # MUST 2b: limit + offset without order_by on a table with NO primary key must NOT push offset
+        ds.exec("create table no_pk_tbl (a integer, b integer)");
+        ds.exec("insert into no_pk_tbl values (1, 10), (2, 20), (3, 30)");
+        ds.commit();
+        Table no_pk_t(ds, "no_pk_tbl");
+        DbTableDataProvider no_pk_prov(no_pk_t.getTable());
+        hash<DataProviderQuery> q_nopk = <DataProviderQuery>{"limit": 1, "offset": 1};
+        assertFalse(no_pk_prov.getQueryCapabilities(q_nopk).supports_offset);
+        assertFalse(no_pk_prov.planQuery(q_nopk).executable);
+        assertEq(1, collect(no_pk_prov.searchQuery(q_nopk, local_opts)).size());
+
+        # MUST 3: Min(label) over a text column without order_by and source_text=False -> supports_exact_text == False
+        hash<DataProviderQuery> q_min_txt = <DataProviderQuery>{
+            "output": (<DataProviderQueryOutput>{"name": "m", "expression": <DataProviderFieldReference>{"field": "label"}, "aggregate": DataProviderAggregate::Min},),
+        };
+        assertFalse(prov.getQueryCapabilities(q_min_txt).supports_exact_text);
+        assertFalse(prov.planQuery(q_min_txt).executable);
+        assertEq("'", collect(prov.searchQuery(q_min_txt, local_opts))[0].m.substr(0, 1));
+
+        # Reserved word output name ("order") + user output named "__dpq_0" alongside "Group.Key"
+        hash<DataProviderQuery> q_res = <DataProviderQuery>{
+            "output": (
+                <DataProviderQueryOutput>{"name": "Group.Key", "expression": <DataProviderFieldReference>{"field": "grp"}},
+                <DataProviderQueryOutput>{"name": "__dpq_0", "expression": <DataProviderFieldReference>{"field": "id"}},
+                <DataProviderQueryOutput>{"name": "order", "expression": <DataProviderFieldReference>{"field": "qty"}},
+            ),
+            "order_by": (<DataProviderQueryOrder>{"name": "__dpq_0", "desc": False},),
+        };
+        assertEq(collect(ref_prov.searchQuery(q_res, local_opts)), collect(prov.searchQuery(q_res)));
+
+        # Grouped limit without order_by on a table WITH primary key -> must NOT push limit (would inject ORDER BY pk)
+        hash<DataProviderQuery> q_grp_lim = <DataProviderQuery>{
+            "group_by": (<DataProviderFieldReference>{"field": "grp"},),
+            "output": (
+                <DataProviderQueryOutput>{"name": "grp", "expression": <DataProviderFieldReference>{"field": "grp"}},
+                <DataProviderQueryOutput>{"name": "cnt", "aggregate": DataProviderAggregate::Count},
+            ),
+            "limit": 2,
+        };
+        assertFalse(prov.getQueryCapabilities(q_grp_lim).supports_limit);
+        assertFalse(prov.planQuery(q_grp_lim).executable);
+        assertEq(2, collect(prov.searchQuery(q_grp_lim, local_opts)).size());
+
+        # PK-less table limit without order_by -> must NOT push limit
+        hash<DataProviderQuery> q_nopk_lim = <DataProviderQuery>{"limit": 1};
+        assertFalse(no_pk_prov.getQueryCapabilities(q_nopk_lim).supports_limit);
+        assertFalse(no_pk_prov.planQuery(q_nopk_lim).executable);
+        assertEq(1, collect(no_pk_prov.searchQuery(q_nopk_lim, local_opts)).size());
+
+        # NaN literal in where_cond must NOT be pushed to SQLite (SQLite binds NaN as NULL -> diverges from 3VL)
+        hash<DataProviderQuery> q_nan = <DataProviderQuery>{
+            "where_cond": <DataProviderExpression>{"exp": DP_SEARCH_OP_NOT, "args": (
+                <DataProviderExpression>{"exp": DP_SEARCH_OP_EQ, "args": (<DataProviderFieldReference>{"field": "qty"}, @nan@)},
+            )},
+            "output": (<DataProviderQueryOutput>{"name": "id", "expression": <DataProviderFieldReference>{"field": "id"}},),
+            "order_by": (<DataProviderQueryOrder>{"name": "id", "desc": False},),
+        };
+        assertFalse(prov.getQueryCapabilities(q_nan).supports_where);
+        assertEq(collect(ref_prov.searchQuery(q_nan, local_opts)), collect(prov.searchQuery(q_nan, local_opts)));
+    }
+
+    testRandomizedDifferentialSqlite() {
+%ifdef NoSqlite3
+        testSkip("sqlite3 module not available");
+%endif
+        ReferenceMemoryProvider ref_prov(seed_rows);
+        hash<DataProviderQueryOptions> local_opts = <DataProviderQueryOptions>{"allow_local": True, "max_scan_records": 100};
+
+        # Deterministic LCG PRNG (fixed seed 10458) generating 200 small queries comparing SQLite vs ReferenceMemoryProvider
+        int rng = 10458;
+        code<int(int)> next_rand = int sub (int mod) {
+            rng = (rng * 1103515245 + 12345) & 0x7fffffff;
+            return rng % mod;
+        };
+
+        list<string> cols = ("id", "grp", "qty", "label");
+        list<string> num_cols = ("id", "grp", "qty");
+        list<string> alias_pool = ("id", "grp", "qty", "label", "order", "__DPQ_0", "__dpq_0", "Group.Key", "out_a", "out_b");
+        list<auto> num_vals = (1, 5, 10, 15, 20, 25, 30, NULL);
+        list<string> cmp_ops = (DP_SEARCH_OP_EQ, DP_SEARCH_OP_NE, DP_SEARCH_OP_LT, DP_SEARCH_OP_LE, DP_SEARCH_OP_GT, DP_SEARCH_OP_GE);
+
+        for (int iter = 0; iter < 200; ++iter) {
+            hash<DataProviderQuery> q = <DataProviderQuery>{};
+
+            # 1. Random where_cond (0..2 conjuncts)
+            int nconds = next_rand(3);
+            if (nconds > 0) {
+                list<hash<DataProviderExpression>> c_list = ();
+                for (int ci = 0; ci < nconds; ++ci) {
+                    int ckind = next_rand(5);
+                    string col = num_cols[next_rand(num_cols.size())];
+                    if (ckind == 0) {
+                        # col ==/!= NULL
+                        push c_list, <DataProviderExpression>{
+                            "exp": next_rand(2) == 0 ? DP_SEARCH_OP_EQ : DP_SEARCH_OP_NE,
+                            "args": (<DataProviderFieldReference>{"field": col}, NULL),
+                        };
+                    } else if (ckind == 1) {
+                        # col <op> num_val
+                        push c_list, <DataProviderExpression>{
+                            "exp": cmp_ops[next_rand(cmp_ops.size())],
+                            "args": (<DataProviderFieldReference>{"field": col}, num_vals[next_rand(num_vals.size())]),
+                        };
+                    } else if (ckind == 2) {
+                        # col IN (v1, v2)
+                        push c_list, <DataProviderExpression>{
+                            "exp": DP_SEARCH_OP_IN,
+                            "args": (<DataProviderFieldReference>{"field": col},
+                                (num_vals[next_rand(num_vals.size())], num_vals[next_rand(num_vals.size())])),
+                        };
+                    } else if (ckind == 3) {
+                        # label == "Alpha" or "alpha" (tests exact local vs source)
+                        push c_list, <DataProviderExpression>{
+                            "exp": DP_SEARCH_OP_EQ,
+                            "args": (<DataProviderFieldReference>{"field": "label"}, next_rand(2) == 0 ? "Alpha" : "alpha"),
+                        };
+                    } else {
+                        # !(col == val)
+                        push c_list, <DataProviderExpression>{
+                            "exp": DP_SEARCH_OP_NOT,
+                            "args": (<DataProviderExpression>{
+                                "exp": DP_SEARCH_OP_EQ,
+                                "args": (<DataProviderFieldReference>{"field": col}, num_vals[next_rand(num_vals.size())]),
+                            },),
+                        };
+                    }
+                }
+                q.where_cond = c_list.size() == 1
+                    ? c_list[0]
+                    : <DataProviderExpression>{"exp": DP_OP_AND, "args": c_list};
+            }
+
+            bool grouped = next_rand(2) == 0;
+            if (grouped) {
+                # Group by grp (unique group keys -> deterministic order by group output name)
+                string g_alias = alias_pool[next_rand(alias_pool.size())];
+                string a1_alias = alias_pool[next_rand(alias_pool.size())];
+                if (a1_alias == g_alias) {
+                    a1_alias = "agg_1";
+                }
+                string a2_alias = alias_pool[next_rand(alias_pool.size())];
+                if (a2_alias == g_alias || a2_alias == a1_alias) {
+                    a2_alias = "agg_2";
+                }
+                q.group_by = (<DataProviderFieldReference>{"field": "grp"},);
+                list<enum<DataProviderAggregate>> aggs = (
+                    DataProviderAggregate::Count,
+                    DataProviderAggregate::CountValues,
+                    DataProviderAggregate::Min,
+                    DataProviderAggregate::Max,
+                    DataProviderAggregate::Sum,
+                );
+                enum<DataProviderAggregate> ag1 = aggs[next_rand(aggs.size())];
+                enum<DataProviderAggregate> ag2 = aggs[next_rand(aggs.size())];
+                q.output = (
+                    <DataProviderQueryOutput>{"name": g_alias, "expression": <DataProviderFieldReference>{"field": "grp"}},
+                    <DataProviderQueryOutput>{
+                        "name": a1_alias,
+                        "expression": ag1 == DataProviderAggregate::Count ? NOTHING : <DataProviderFieldReference>{"field": "qty"},
+                        "aggregate": ag1,
+                    },
+                    <DataProviderQueryOutput>{
+                        "name": a2_alias,
+                        "expression": ag2 == DataProviderAggregate::Count ? NOTHING : <DataProviderFieldReference>{"field": "id"},
+                        "aggregate": ag2,
+                    },
+                );
+                q.order_by = (
+                    <DataProviderQueryOrder>{"name": a1_alias, "desc": next_rand(2) == 1},
+                    <DataProviderQueryOrder>{"name": g_alias, "desc": next_rand(2) == 1},
+                );
+            } else {
+                # Non-grouped: 2..3 projected columns with possible shadowing/reserved aliases + id tie-breaker
+                string id_alias = alias_pool[next_rand(alias_pool.size())];
+                string c1 = cols[next_rand(cols.size())];
+                string c1_alias = alias_pool[next_rand(alias_pool.size())];
+                if (c1_alias == id_alias) {
+                    c1_alias = "col_1";
+                }
+                q.output = (
+                    <DataProviderQueryOutput>{"name": c1_alias, "expression": <DataProviderFieldReference>{"field": c1}},
+                    <DataProviderQueryOutput>{"name": id_alias, "expression": <DataProviderFieldReference>{"field": "id"}},
+                );
+                q.order_by = (
+                    <DataProviderQueryOrder>{"name": c1_alias, "desc": next_rand(2) == 1},
+                    <DataProviderQueryOrder>{"name": id_alias, "desc": False},
+                );
+            }
+
+            # Optional limit & offset
+            int slice_mode = next_rand(4);
+            if (slice_mode == 1) {
+                q.limit = next_rand(5);
+            } else if (slice_mode == 2) {
+                q.limit = next_rand(4) + 1;
+                q.offset = next_rand(3);
+            } else if (slice_mode == 3) {
+                q.offset = next_rand(3);
+            }
+
+            list<hash<auto>> expected = collect(ref_prov.searchQuery(q, local_opts));
+            list<hash<auto>> actual = collect(prov.searchQuery(q, local_opts));
+            assertEq(expected, actual, sprintf("random differential query #%d failed: %y", iter, q));
+        }
     }
 }

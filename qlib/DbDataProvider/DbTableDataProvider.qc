@@ -970,11 +970,16 @@ public class DbTableDataProvider inherits DbDataProviderBase {
 
         # Verify that referenced columns exist in table metadata before allowing native pushdown of clauses
         Columns cols = table.describe();
-        bool where_cols_ok = !query || !query.where_cond || allQueryColsExist(query.where_cond, cols);
+        bool where_cols_ok = !query || !query.where_cond
+            || (allQueryColsExist(query.where_cond, cols)
+                && !exprHasNanLiteral(query.where_cond)
+                && (drv != "oracle" || !exprHasEmptyStringLiteral(query.where_cond)));
         bool output_cols_ok = True;
         bool group_cols_ok = True;
+        bool is_grouped = False;
         if (query) {
             if (query.group_by) {
+                is_grouped = True;
                 foreach hash<DataProviderFieldReference> gf in (query.group_by) {
                     *hash<DataProviderFieldReference> cref = DbTableDataProvider::getColumnReference(gf);
                     if (!cref || !cols.hasKey(cref.field)) {
@@ -986,6 +991,7 @@ public class DbTableDataProvider inherits DbDataProviderBase {
             if (query.output) {
                 foreach hash<DataProviderQueryOutput> o in (query.output) {
                     if (exists o.aggregate) {
+                        is_grouped = True;
                         if (o.aggregate != DataProviderAggregate::Count) {
                             if (!(o.expression instanceof hash<DataProviderFieldReference>)) {
                                 group_cols_ok = False;
@@ -994,6 +1000,12 @@ public class DbTableDataProvider inherits DbDataProviderBase {
                             *hash<DataProviderFieldReference> cref = DbTableDataProvider::getColumnReference(
                                 cast<hash<DataProviderFieldReference>>(o.expression));
                             if (!cref || !cols.hasKey(cref.field)) {
+                                group_cols_ok = False;
+                                break;
+                            }
+                            # Oracle treats empty string "" as NULL, which alters CountValues on text columns
+                            if (drv == "oracle" && o.aggregate == DataProviderAggregate::CountValues
+                                    && !isExactOrderableNonTextColumn(cols{cref.field})) {
                                 group_cols_ok = False;
                                 break;
                             }
@@ -1019,8 +1031,20 @@ public class DbTableDataProvider inherits DbDataProviderBase {
             }
         }
 
-        # Check if any text column is referenced in where_cond, group_by, or order_by
-        bool uses_text_col = query ? queryUsesTextColumn(query, cols) : True;
+        # Check if any text or non-allowlisted column is referenced in where_cond, group_by, output Min/Max, or order_by
+        bool uses_non_exact_col = query ? queryUsesNonExactColumn(query, cols) : True;
+
+        # SqlUtil refuses:
+        # - offset without limit > 0 (every driver) or on Sybase (UNIMPLEMENTED)
+        # - limit/offset without orderby on a PK-less table
+        # - limit/offset without orderby on a grouped query (SqlUtil would inject ORDER BY <pk> with GROUP BY)
+        bool has_pk = boolean(table.getPrimaryKey().size());
+        bool order_pushable = boolean(query.order_by) && nulls_last
+            && (!uses_non_exact_col || (query_opts && query_opts.source_text));
+        bool slice_order_ok = order_pushable || (!is_grouped && has_pk);
+        bool limit_ok = !query || !exists query.limit || query.limit == 0 || slice_order_ok;
+        bool offset_ok = !query || !exists query.offset || query.offset == 0
+            || (drv != "sybase" && exists query.limit && query.limit > 0 && slice_order_ok);
 
         return <DataProviderQueryCapabilities>{
             "complete_results": True,
@@ -1031,11 +1055,11 @@ public class DbTableDataProvider inherits DbDataProviderBase {
             "supports_order_by": nulls_last,
             "supports_mixed_order_direction": nulls_last,
             "supports_nulls_last": nulls_last,
-            "supports_limit": True,
-            "supports_offset": True,
-            # Conservative: exact code-point text comparison is only pushed when no text column is involved
-            # (or when the caller opts into source_text = True)
-            "supports_exact_text": !uses_text_col,
+            "supports_limit": limit_ok,
+            "supports_offset": offset_ok,
+            # Conservative: exact code-point / non-allowlisted types are only pushed when all referenced columns
+            # are in the exact-orderable non-text allowlist (or when the caller opts into source_text = True)
+            "supports_exact_text": !uses_non_exact_col,
             # Conservative: exact arbitrary-precision decimal sums run in the local decimal accumulator
             "supports_exact_decimal_sum": False,
             "supports_count_requests": False,
@@ -1046,12 +1070,18 @@ public class DbTableDataProvider inherits DbDataProviderBase {
                 "min": True,
                 "max": True,
             },
+            "max_in_list": drv == "oracle" ? 1000 : NOTHING,
         };
     }
 
     #! Executes pushed @ref DataProvider::DataProviderQuery "DataProviderQuery" clauses natively via SqlUtil
-    /** All values are passed as bind parameters via SqlUtil; output names that are not safe lowercase SQL
-        identifiers are mapped through safe generated aliases and renamed back locally.
+    /** All values are passed as bind parameters via SqlUtil; every output whose name is not exactly its own unmodified
+        table column receives a generated lowercase alias (\c __dpq_N) that collides with neither table columns nor any
+        user output name (compared case-insensitively), and is mapped back locally.
+
+        @note When pushing \c order_by together with \c limit or \c offset on a driver that requires unique ordering,
+        \c orderby_no_unique is passed so non-unique orders can execute natively; the relative order of equal rows
+        (ties) is unspecified.
 
         @since DbDataProvider 2.27
     */
@@ -1061,17 +1091,27 @@ public class DbTableDataProvider inherits DbDataProviderBase {
         hash<auto> sql_opts = spec.search_options ?? {};
         hash<string, string> alias_map;
         hash<string, string> out_to_sql;
+        # Pre-seed used_aliases (lowercased) with all table columns and all user output names so generated __dpq_N
+        # aliases never collide with any column or caller-supplied name (compared without regard to case)
+        Columns cols = table.describe();
+        hash<string, bool> used_aliases;
+        foreach string cname in (keys cols) {
+            used_aliases{cname.lwr()} = True;
+        }
+        if (query.output) {
+            foreach hash<DataProviderQueryOutput> o in (query.output) {
+                used_aliases{o.name.lwr()} = True;
+            }
+        }
         int gen_idx = 0;
 
         if (spec.push_group) {
             list<auto> sql_cols = ();
             foreach hash<DataProviderQueryOutput> o in (query.output) {
-                string sql_alias = makeSafeSqlAlias(o.name, \gen_idx);
-                if (sql_alias != o.name) {
-                    alias_map{sql_alias} = o.name;
-                }
-                out_to_sql{o.name} = sql_alias;
                 if (exists o.aggregate) {
+                    string sql_alias = allocUniqueSqlAlias(cols, \used_aliases, \gen_idx);
+                    alias_map{sql_alias} = o.name;
+                    out_to_sql{o.name} = sql_alias;
                     switch (o.aggregate) {
                         case DataProviderAggregate::Count:
                             push sql_cols, cop_as(cop_count(), sql_alias);
@@ -1096,7 +1136,15 @@ public class DbTableDataProvider inherits DbDataProviderBase {
                     }
                 } else {
                     string col = cast<hash<DataProviderFieldReference>>(o.expression).field;
-                    push sql_cols, cop_as(col, sql_alias);
+                    if (o.name == col && !o.name.lwr().startsWith("__dpq_")) {
+                        out_to_sql{o.name} = col;
+                        push sql_cols, col;
+                    } else {
+                        string sql_alias = allocUniqueSqlAlias(cols, \used_aliases, \gen_idx);
+                        alias_map{sql_alias} = o.name;
+                        out_to_sql{o.name} = sql_alias;
+                        push sql_cols, cop_as(col, sql_alias);
+                    }
                 }
             }
             sql_opts.columns = sql_cols;
@@ -1107,14 +1155,13 @@ public class DbTableDataProvider inherits DbDataProviderBase {
             list<auto> sql_cols = ();
             foreach hash<DataProviderQueryOutput> o in (query.output) {
                 string col = cast<hash<DataProviderFieldReference>>(o.expression).field;
-                string sql_alias = makeSafeSqlAlias(o.name, \gen_idx);
-                if (sql_alias != o.name) {
-                    alias_map{sql_alias} = o.name;
-                }
-                out_to_sql{o.name} = sql_alias;
-                if (sql_alias == col) {
+                if (o.name == col && !o.name.lwr().startsWith("__dpq_")) {
+                    out_to_sql{o.name} = col;
                     push sql_cols, col;
                 } else {
+                    string sql_alias = allocUniqueSqlAlias(cols, \used_aliases, \gen_idx);
+                    alias_map{sql_alias} = o.name;
+                    out_to_sql{o.name} = sql_alias;
                     push sql_cols, cop_as(col, sql_alias);
                 }
             }
@@ -1132,6 +1179,9 @@ public class DbTableDataProvider inherits DbDataProviderBase {
                 };
             }
             sql_opts.orderby = ob;
+            if ((spec.push_limit || spec.push_offset) && table.requireUniqueOrderByWithOffsetLimit()) {
+                sql_opts.orderby_no_unique = True;
+            }
         }
 
         if (spec.push_offset && exists query.offset) {
@@ -1166,22 +1216,84 @@ public class DbTableDataProvider inherits DbDataProviderBase {
         return True;
     }
 
-    #! Returns @ref True if a column's native type is a text/character type
-    private static bool isTextColumn(AbstractColumn col) {
-        string nt = col.native_type.lwr();
-        return nt =~ /char|text|clob|string|citext/;
+    #! Returns @ref True if \a exp contains any NaN literal (float or number)
+    private static bool exprHasNanLiteral(hash<DataProviderExpression> exp) {
+        foreach auto arg in (exp.args) {
+            if (DataProviderQueryEvaluator::isNanValue(arg)) {
+                return True;
+            }
+            if (arg.typeCode() == NT_LIST) {
+                foreach auto elem in (arg) {
+                    if (DataProviderQueryEvaluator::isNanValue(elem)) {
+                        return True;
+                    }
+                }
+            } else if (arg instanceof hash<DataProviderExpression>) {
+                if (exprHasNanLiteral(cast<hash<DataProviderExpression>>(arg))) {
+                    return True;
+                }
+            }
+        }
+        return False;
     }
 
-    #! Returns @ref True if \a query compares, groups, or orders by any text column
-    private static bool queryUsesTextColumn(hash<DataProviderQuery> query, Columns cols) {
-        if (query.where_cond && exprUsesTextColumn(query.where_cond, cols)) {
+    #! Returns @ref True if \a exp contains an empty string literal (Oracle treats "" as NULL)
+    private static bool exprHasEmptyStringLiteral(hash<DataProviderExpression> exp) {
+        foreach auto arg in (exp.args) {
+            if (arg.typeCode() == NT_STRING && arg == "") {
+                return True;
+            }
+            if (arg.typeCode() == NT_LIST) {
+                foreach auto elem in (arg) {
+                    if (elem.typeCode() == NT_STRING && elem == "") {
+                        return True;
+                    }
+                }
+            } else if (arg instanceof hash<DataProviderExpression>) {
+                if (exprHasEmptyStringLiteral(cast<hash<DataProviderExpression>>(arg))) {
+                    return True;
+                }
+            }
+        }
+        return False;
+    }
+
+    #! Allowlist of non-text column types with exact database comparison/ordering (integer, decimal/numeric, date/time)
+    /** Floats are excluded (databases disagree on NaN ordering/equality); everything outside this allowlist
+        (float/real/double, text, char, name, enum, set, long, clob, blob, json, boolean, unknown/empty types, etc.)
+        is treated conservatively as requiring local evaluation unless \c source_text is enabled.
+    */
+    private static bool isExactOrderableNonTextColumn(AbstractColumn col) {
+        string nt = col.native_type.lwr();
+        return nt =~ /^(tinyint|smallint|mediumint|int|integer|bigint|int2|int4|int8|serial|smallserial|bigserial|numeric|decimal|number|date|time|timestamp)/;
+    }
+
+    #! Returns @ref True if \a query compares, groups, aggregates (Min/Max/CountDistinct), or orders by any
+    #! column outside @ref isExactOrderableNonTextColumn()
+    private static bool queryUsesNonExactColumn(hash<DataProviderQuery> query, Columns cols) {
+        if (query.where_cond && exprUsesNonExactColumn(query.where_cond, cols)) {
             return True;
         }
         if (query.group_by) {
             foreach hash<DataProviderFieldReference> gf in (query.group_by) {
                 *hash<DataProviderFieldReference> cref = DbTableDataProvider::getColumnReference(gf);
-                if (!cref || !cols.hasKey(cref.field) || isTextColumn(cols{cref.field})) {
+                if (!cref || !cols.hasKey(cref.field) || !isExactOrderableNonTextColumn(cols{cref.field})) {
                     return True;
+                }
+            }
+        }
+        if (query.output) {
+            foreach hash<DataProviderQueryOutput> o in (query.output) {
+                if (o.aggregate == DataProviderAggregate::Min || o.aggregate == DataProviderAggregate::Max
+                        || o.aggregate == DataProviderAggregate::CountDistinct) {
+                    if (!(o.expression instanceof hash<DataProviderFieldReference>)) {
+                        return True;
+                    }
+                    *hash<DataProviderFieldReference> cref = DbTableDataProvider::getColumnReference(
+                        cast<hash<DataProviderFieldReference>>(o.expression));
+                    if (!cref || !cols.hasKey(cref.field) || !isExactOrderableNonTextColumn(cols{cref.field})) {
+                        return True;
+                    }
                 }
             }
         }
@@ -1195,24 +1307,14 @@ public class DbTableDataProvider inherits DbDataProviderBase {
             foreach hash<DataProviderQueryOrder> ord in (query.order_by) {
                 if (out_map.hasKey(ord.name)) {
                     hash<DataProviderQueryOutput> o = out_map{ord.name};
-                    if (exists o.aggregate) {
-                        if (o.aggregate == DataProviderAggregate::Min || o.aggregate == DataProviderAggregate::Max) {
-                            if (o.expression instanceof hash<DataProviderFieldReference>) {
-                                *hash<DataProviderFieldReference> cref = DbTableDataProvider::getColumnReference(
-                                    cast<hash<DataProviderFieldReference>>(o.expression));
-                                if (!cref || !cols.hasKey(cref.field) || isTextColumn(cols{cref.field})) {
-                                    return True;
-                                }
-                            }
-                        }
-                    } else if (o.expression instanceof hash<DataProviderFieldReference>) {
+                    if (!exists o.aggregate && o.expression instanceof hash<DataProviderFieldReference>) {
                         *hash<DataProviderFieldReference> cref = DbTableDataProvider::getColumnReference(
                             cast<hash<DataProviderFieldReference>>(o.expression));
-                        if (!cref || !cols.hasKey(cref.field) || isTextColumn(cols{cref.field})) {
+                        if (!cref || !cols.hasKey(cref.field) || !isExactOrderableNonTextColumn(cols{cref.field})) {
                             return True;
                         }
                     }
-                } else if (!cols.hasKey(ord.name) || isTextColumn(cols{ord.name})) {
+                } else if (!cols.hasKey(ord.name) || !isExactOrderableNonTextColumn(cols{ord.name})) {
                     return True;
                 }
             }
@@ -1220,7 +1322,7 @@ public class DbTableDataProvider inherits DbDataProviderBase {
         return False;
     }
 
-    private static bool exprUsesTextColumn(hash<DataProviderExpression> exp, Columns cols) {
+    private static bool exprUsesNonExactColumn(hash<DataProviderExpression> exp, Columns cols) {
         foreach auto arg in (exp.args) {
             if (arg.typeCode() == NT_STRING) {
                 return True;
@@ -1228,11 +1330,11 @@ public class DbTableDataProvider inherits DbDataProviderBase {
             if (arg instanceof hash<DataProviderFieldReference>) {
                 *hash<DataProviderFieldReference> cref = DbTableDataProvider::getColumnReference(
                     cast<hash<DataProviderFieldReference>>(arg));
-                if (!cref || !cols.hasKey(cref.field) || isTextColumn(cols{cref.field})) {
+                if (!cref || !cols.hasKey(cref.field) || !isExactOrderableNonTextColumn(cols{cref.field})) {
                     return True;
                 }
             } else if (arg instanceof hash<DataProviderExpression>) {
-                if (exprUsesTextColumn(cast<hash<DataProviderExpression>>(arg), cols)) {
+                if (exprUsesNonExactColumn(cast<hash<DataProviderExpression>>(arg), cols)) {
                     return True;
                 }
             }
@@ -1240,12 +1342,17 @@ public class DbTableDataProvider inherits DbDataProviderBase {
         return False;
     }
 
-    #! Returns a safe lowercase SQL alias, generating one when \a name is not a plain lowercase identifier
-    private static string makeSafeSqlAlias(string name, reference<int> gen_idx) {
-        if (name =~ /^[a-z_][a-z0-9_]*$/) {
-            return name;
+    #! Allocates a short, unique generated SQL alias that collides with neither table columns nor earlier aliases
+    #! (compared without regard to case)
+    private static string allocUniqueSqlAlias(Columns cols, reference<hash<string, bool>> used_aliases,
+            reference<int> gen_idx) {
+        while (True) {
+            string cand = sprintf("__dpq_%d", gen_idx++);
+            if (!used_aliases{cand.lwr()}) {
+                used_aliases{cand.lwr()} = True;
+                return cand;
+            }
         }
-        return sprintf("__dpq_%d", gen_idx++);
     }
 
     #! Returns the field reference to the column of a field reference of an expression, or @ref nothing
