@@ -1139,7 +1139,7 @@ DataProvider::setModuleHostHooks("TypeScriptActionInterface", {
 
         @par Example:
         @code{.py}
-DbDataProvider db = DataProvider::getFactoryObjectFromString("db{datasource=oracle:user/password@db}/my_table");
+AbstractDataProvider db = DataProvider::getFactoryObjectFromString("db{datasource=oracle:user/password@db}/my_table");
         @endcode
 
         @throw PROVIDER-ERROR the given provider factory or child provider is unknown; the option string cannot be
@@ -1171,7 +1171,7 @@ DbDataProvider db = DataProvider::getFactoryObjectFromString("db{datasource=orac
 
         @par Example:
         @code{.py}
-DbDataProvider db = DataProvider::getFactoryObjectFromStringUseEnv("db{datasource=oracle:user/password@db}/my_table");
+AbstractDataProvider db = DataProvider::getFactoryObjectFromStringUseEnv("db{datasource=oracle:user/password@db}/my_table");
         @endcode
 
         @throw PROVIDER-ERROR the given provider factory or child provider is unknown; the option string cannot be
