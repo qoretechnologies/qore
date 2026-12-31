@@ -68,7 +68,8 @@ public class FileCopyDataProvider inherits FileDataProviderBase {
 
         @return the response to the request
 
-        @throws SAME-DIR-ERROR If both paths point to the same file
+        @throws SAME-DIR-ERROR If both paths point to the same directory, if the target is in the source, or if the
+        source is in the target that it would replace (see @ref FsUtil::copy_path() "copy_path()")
         @throws DIR-STAT-ERROR If stat call for the source path fails
         @throws PATH-EXISTS-ERROR If destination path exists and overwrite flag is not set.
     */

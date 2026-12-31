@@ -121,6 +121,8 @@ list<auto> sub errors(string root, list<auto> texts) {
         addTestCase("parents of the root directory in errors", \parentTest());
         addTestCase("texts of the caller in errors", \guessTest());
         addTestCase("the host", \hostTest());
+        addTestCase("a directory is not copied into itself, and what exists is named by its error number",
+            \copyIntoItselfTest());
 
         set_return_value(main());
     }
@@ -305,6 +307,44 @@ list<auto> sub errors(string root, list<auto> texts) {
                     }
                 }
             }
+        }
+    }
+
+    copyIntoItselfTest() {
+        # a small directory of its own; a copy into itself would go on until the path is too long
+        string name = "self-" + get_random_string();
+        mkdir(root + "/" + name);
+        mkdir(root + "/" + name + "/a");
+        on_exit {
+            remove_tree(root + "/" + name);
+        }
+        FileDataProvider fdp = provider(True);
+        foreach hash<auto> b in (borrowers.pairIterator()) {
+            foreach string target in (name + "/new", name + "/a", name + "/a/new") {
+                foreach bool overwrite in ((True, False)) {
+                    string label = sprintf("%s %s %y", b.key, target, overwrite);
+                    hash<auto> h = b.value.callFunction("lent", fdp, "copy",
+                        {"source": name, "target": target, "overwrite": overwrite});
+                    checkHidden(h, label);
+                    assertEq(("SAME-DIR-ERROR", sprintf("%y, %y: the request failed: %s", name, target,
+                        strerror(Err::EINVAL)), Err::EINVAL), map $1.value, h.ex[0].pairIterator(), label);
+                    # nothing was made or removed
+                    Dir d();
+                    d.chdir(root + "/" + name);
+                    assertEq(("a",), d.list(), label);
+                    d.chdir("a");
+                    assertEq((), d.list(), label);
+                }
+            }
+            hash<auto> h = b.value.callFunction("lent", fdp, "copy", {"source": "in.txt", "target": name + "/f"});
+            assertEq(name + "/f", h.rv.target, b.key);
+            h = b.value.callFunction("lent", fdp, "copy", {"source": "in.txt", "target": name + "/f"});
+            assertEq(("PATH-EXISTS-ERROR", sprintf("%y, %y: the request failed: %s", "in.txt", name + "/f",
+                strerror(Err::EEXIST)), Err::EEXIST), map $1.value, h.ex[0].pairIterator(), b.key);
+            h = b.value.callFunction("lent", fdp, "mkdir", {"path": name + "/a", "exclusive": True});
+            assertEq(("PATH-EXISTS-ERROR", sprintf("%y: the request failed: %s", name + "/a", strerror(Err::EEXIST)),
+                Err::EEXIST), map $1.value, h.ex[0].pairIterator(), b.key);
+            unlink(root + "/" + name + "/f");
         }
     }
 
