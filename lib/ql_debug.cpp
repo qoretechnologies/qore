@@ -26934,6 +26934,20 @@ static void ut_datasource_pending_params_locked(UnitTestCounters& c) {
     xsink.clear();
 }
 
+#ifndef _Q_WINDOWS
+//! Restores the default action of a signal in a child of fork()
+/** Not with signal(): where libjsig of a JVM is preloaded, its signal() holds its lock while it calls the next one, and
+    that of ThreadSanitizer calls sigaction(), which is libjsig's again and waits for the same lock.
+*/
+static void ut_default_signal(int sig) {
+    struct sigaction sa;
+    memset(&sa, 0, sizeof sa);
+    sa.sa_handler = SIG_DFL;
+    sigemptyset(&sa.sa_mask);
+    sigaction(sig, &sa, nullptr);
+}
+#endif
+
 //! qore#6142: the debug checks of the locks of the connection values pass on every path that uses them (X4)
 /** Each path runs with the checks active and without a helper thread: the leaf sections on the pending values assert
     that the thread holds no qore_ds_private::m, and the copy of the pending values to the values in use asserts that
@@ -26968,7 +26982,7 @@ static void ut_datasource_pending_params_checks(UnitTestCounters& c) {
         // no core file, and the default action of SIGABRT
         struct rlimit rl = {0, 0};
         setrlimit(RLIMIT_CORE, &rl);
-        signal(SIGABRT, SIG_DFL);
+        ut_default_signal(SIGABRT);
         // the message of the expected assertion is not output
         int null_fd = ::open("/dev/null", O_WRONLY);
         if (null_fd >= 0) {
@@ -42560,7 +42574,7 @@ static QoreValue f_dbg_fork_while_once_running(const QoreListNode* params, Runti
     h.start([&run, &first](const std::function<void()>& hook) { run(first, hook); });
     pid_t pid = fork();
     if (!pid) {
-        signal(SIGALRM, SIG_DFL);
+        ut_default_signal(SIGALRM);
         sigset_t set;
         sigemptyset(&set);
         sigaddset(&set, SIGALRM);
@@ -42704,7 +42718,7 @@ static QoreValue f_dbg_fork_while_prepare_held(const QoreListNode* params, Runti
         qore_fork_contended_hook = nullptr;
         qore_fork_prepare_hook = nullptr;
         new (&prepare_hold) PrepareHold;
-        signal(SIGALRM, SIG_DFL);
+        ut_default_signal(SIGALRM);
         sigset_t set;
         sigemptyset(&set);
         sigaddset(&set, SIGALRM);
@@ -43019,7 +43033,7 @@ void dbg_bound_child(unsigned seconds) {
     sigemptyset(&set);
     sigaddset(&set, SIGALRM);
     pthread_sigmask(SIG_UNBLOCK, &set, nullptr);
-    signal(SIGALRM, SIG_DFL);
+    ut_default_signal(SIGALRM);
     alarm(seconds);
 }
 #endif
@@ -43432,7 +43446,7 @@ static QoreValue f_dbg_fork_while_runtime_ns_lock_held(const QoreListNode* param
         sigemptyset(&set);
         sigaddset(&set, SIGALRM);
         pthread_sigmask(SIG_UNBLOCK, &set, nullptr);
-        signal(SIGALRM, SIG_DFL);
+        ut_default_signal(SIGALRM);
         alarm(120);
         int status = 0;
         if (child_code) {
@@ -43727,7 +43741,7 @@ static QoreValue f_dbg_fork_while_thread_container_held(const QoreListNode* para
         sigemptyset(&set);
         sigaddset(&set, SIGALRM);
         pthread_sigmask(SIG_UNBLOCK, &set, nullptr);
-        signal(SIGALRM, SIG_DFL);
+        ut_default_signal(SIGALRM);
         alarm(120);
         int status = 0;
         if (child_code) {
@@ -43862,7 +43876,7 @@ void program_record_hold_disarm(ProgramRecordHold& h) {
     sigemptyset(&set);
     sigaddset(&set, SIGALRM);
     pthread_sigmask(SIG_UNBLOCK, &set, nullptr);
-    signal(SIGALRM, SIG_DFL);
+    ut_default_signal(SIGALRM);
     alarm(120);
     int status = 0;
     if (child_code) {
