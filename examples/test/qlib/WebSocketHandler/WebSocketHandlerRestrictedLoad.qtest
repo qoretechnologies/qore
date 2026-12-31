@@ -1,0 +1,162 @@
+#!/usr/bin/env qore
+# -*- mode: qore; indent-tabs-mode: nil -*-
+# Copyright 2026 Qore Technologies, s.r.o.
+# test-exec-mode: children - its checks run in child processes of its own binary started without an execution mode
+
+%modern
+%no-child-restrictions
+
+%prepend-module-path "${SCRIPT_DIR}/../../../../qlib"
+%requires FsUtil
+%requires QUnit
+%requires ../../TestInterpreter.qm
+
+%exec-class WebSocketHandlerRestrictedLoadTest
+
+#! WebSocketHandler and DpqlWebSocket load without process control, from source and compiled
+/** A module that is not library code inherits the restrictions of the Program that loads it: its source is refused if
+    its code uses a restricted domain, and so is the compiled module, which records the domains that its code uses.
+    The compiled module of a debug build has the code of the \c \@debug blocks as well, so the modules are compiled
+    with \c enable-debug here in every build.
+
+    The modules are copies with names of their own, in a directory that only the restricted Program adds to its module
+    path: the modules of the process's module path are library code, which does not inherit the restrictions.  A module
+    is loaded once in a process, so each check runs in a child process of its own.
+*/
+class WebSocketHandlerRestrictedLoadTest inherits QUnit::Test {
+    public {
+        #! the modules, in the order in which they are compiled
+        const Modules = ("RlWebSocketHandler", "RlDpqlWebSocket", "RlSleep");
+
+        #! the control: a module that uses process control
+        const SleepSource = "%modern
+module RlSleep {
+    version = \"1.0\";
+    desc = \"a module that uses process control\";
+    author = \"Qore Technologies, s.r.o.\";
+    url = \"https://qore.org\";
+    license = \"MIT\";
+}
+public namespace RlSleep {
+    public sub pause() {
+        usleep(1);
+    }
+}
+";
+
+        #! the child: loads a module of a directory in a Program without process control
+        /** arguments: the directory, the module
+        */
+        const Child = "%new-style
+%no-child-restrictions
+%requires Util
+Program p(PO_NEW_STYLE | PO_NO_PROCESS_CONTROL);
+try {
+    p.parse(sprintf(\"%%append-module-path \\\"%s\\\"\\n%%requires %s\\n\", ARGV[0], ARGV[1]), \"restricted\");
+    printf(\"loaded %s\\n\", basename(get_module_hash(){ARGV[1]}.filename));
+} catch (hash<ExceptionInfo> ex) {
+    printf(\"%s: %s\\n\", ex.err, ex.desc);
+}
+";
+    }
+
+    private {
+        string qore_bin = TestInterpreter::qore_interpreter();
+        string libqore_dir = ENV.QORE_LIBDIR ?? dirname(TestInterpreter::qore_interpreter());
+        string qlib_dir = realpath(get_script_dir() + "/../../../../qlib");
+
+        TmpDir tmp("qore-websockethandler-restricted-load-");
+        #! the directory with the sources
+        string src_dir;
+        #! the directory with the compiled modules only
+        string mod_dir;
+        #! the child script
+        string child;
+    }
+
+    constructor() : QUnit::Test("WebSocketHandlerRestrictedLoad", "1.0", \ARGV) {
+        src_dir = tmp.path + "/src";
+        mod_dir = tmp.path + "/mod";
+        child = tmp.path + "/child.q";
+        mkdir(src_dir);
+        mkdir(mod_dir);
+        mkdir(src_dir + "/RlDpqlWebSocket");
+
+        writeFile(child, Child);
+        writeFile(src_dir + "/RlSleep.qm", SleepSource);
+        writeFile(src_dir + "/RlWebSocketHandler.qm", replaceOnce(
+            ReadOnlyFile::readTextFile(qlib_dir + "/WebSocketHandler.qm"),
+            "\nmodule WebSocketHandler {", "\nmodule RlWebSocketHandler {"));
+        writeFile(src_dir + "/RlDpqlWebSocket/RlDpqlWebSocket.qm", replaceOnce(replaceOnce(
+            ReadOnlyFile::readTextFile(qlib_dir + "/DpqlWebSocket/DpqlWebSocket.qm"),
+            "\nmodule DpqlWebSocket {", "\nmodule RlDpqlWebSocket {"),
+            "\n%requires WebSocketHandler >= 2.0\n", "\n%requires RlWebSocketHandler\n"));
+        foreach string name in ("DpqlWebSocketConnection.qc", "DpqlWebSocketHandler.qc", "DpqlApi.asyncapi.yaml") {
+            copy_file(qlib_dir + "/DpqlWebSocket/" + name, src_dir + "/RlDpqlWebSocket/" + name);
+        }
+
+        addTestCase("source modules", \testSource());
+        addTestCase("compiled modules", \testCompiled());
+        set_return_value(main());
+    }
+
+    testSource() {
+        checkModules(src_dir, ".qm");
+    }
+
+    testCompiled() {
+        *string qcc_bin = TestInterpreter::qcc_compiler();
+        if (!qcc_bin) {
+            testSkip("qcc not found");
+        }
+        foreach string mod in (Modules) {
+            string src = src_dir + "/" + (is_dir(src_dir + "/" + mod) ? mod + "/" : "") + mod + ".qm";
+            int rc;
+            string output = backquote(sprintf("%s %s --module --strip-source --parse-option=enable-debug -O0 -o %s %s "
+                "2>&1", env(mod_dir + ":"), shellQuote(qcc_bin), shellQuote(mod_dir + "/" + mod + ".qmod"),
+                shellQuote(src)), \rc);
+            assertEq(0, rc, mod + ": " + output);
+        }
+        checkModules(mod_dir, ".qmod");
+    }
+
+    #! checks which modules of a directory load in a Program without process control
+    private checkModules(string dir, string ext) {
+        foreach string mod in ("RlWebSocketHandler", "RlDpqlWebSocket") {
+            assertEq("loaded " + mod + ext + "\n", load(dir, mod), mod + ext);
+        }
+        # the control: the modules of the directory inherit the restriction
+        assertRegex("^[A-Z-]+: .*functional domain: PROCESS", load(dir, "RlSleep"), "RlSleep" + ext);
+    }
+
+    private string load(string dir, string mod) {
+        return backquote(sprintf("%s %s -b %s %s %s 2>/dev/null", env(""), shellQuote(qore_bin), shellQuote(child),
+            shellQuote(dir), mod));
+    }
+
+    #! the environment of a child with the given start of the module path
+    private string env(string first) {
+        string libdir = shellQuote(libqore_dir);
+        return sprintf("LD_LIBRARY_PATH=%s DYLD_LIBRARY_PATH=%s QORE_LIBDIR=%s QORE_MODULE_DIR=%s", libdir, libdir,
+            libdir, shellQuote(first + qlib_dir + (ENV.QORE_MODULE_DIR ? ":" + ENV.QORE_MODULE_DIR : "")));
+    }
+
+    #! replaces text that must be there once, so that a changed module header fails here
+    private static string replaceOnce(string text, string from, string to) {
+        if (text.find(from) < 0 || text.find(from) != text.rfind(from)) {
+            throw "TEST-ERROR", sprintf("%y is not in the text once", from);
+        }
+        return replace(text, from, to);
+    }
+
+    private static writeFile(string path, string text) {
+        File f();
+        f.open2(path, O_CREAT | O_WRONLY | O_TRUNC);
+        f.write(text);
+        f.close();
+    }
+
+    private static string shellQuote(string value) {
+        return "'" + replace(value, "'", "'\\''") + "'";
+    }
+}

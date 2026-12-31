@@ -361,6 +361,42 @@ class OverflowWsHandler inherits MyWsHandler {
     }
 }
 
+#! a handler that sends a message to its connection while the server sets the connection up
+/** The setup reads the settings with the handler's methods, which run after the connection is in the handler and before
+    it has its poll operation, so a drop by the message is a drop in the setup in every run.  That the poll operation is
+    not set yet cannot be read here (the member is internal): it depends on the order in setupPollOp()
+*/
+class SetupDropWsHandler inherits OverflowWsHandler {
+    public {
+        #! gets whether the connection was closing before and after the message sent in the setup
+        Queue setup_sends();
+    }
+
+    private {
+        #! the connection being set up
+        *OverflowWsConnection setup_connection;
+    }
+
+    constructor(*hash<auto> opts) : OverflowWsHandler(opts) {
+    }
+
+    WebSocketConnection getConnectionImpl(hash<auto> cx, hash<auto> hdr, string cid) {
+        OverflowWsConnection rv(self, cid, events);
+        setup_connection = rv;
+        return rv;
+    }
+
+    int getHeartbeat() {
+        *OverflowWsConnection wsc = remove setup_connection;
+        if (wsc) {
+            bool closing_before = wsc.isClosing();
+            sendAll("x");
+            setup_sends.push({"before": closing_before, "after": wsc.isClosing()});
+        }
+        return OverflowWsHandler::getHeartbeat();
+    }
+}
+
 #! a fake H2/H3 stream context to exercise the outbound-backpressure drop without a live HTTP/2 or HTTP/3 connection
 class FakeBackpressureStreamContext inherits AsyncSocketIo::AbstractStreamContext {
     public {
@@ -1351,19 +1387,31 @@ class WebSocketHandlerTest inherits QUnit::Test {
     #! but before the poll op is wired) must still tear the connection down, not lose the close
     /** Regression for the tiered-CI flake where stop() found async_ws_poll_op still null and
         silently skipped the close; the handler's startImpl() now replays the transport close once
-        the poll op is wired.  The QORE_WS_SETUP_DELAY_MS hook in WebSocketHandler::startImpl() (only
-        present in debug builds) widens the window so the race is hit deterministically; when the test
-        is run without --enable-debug the hook is compiled out and this degenerates to the normal drop
-        path, which still passes.
+        the poll op is wired.  The handler sends the message that drops the connection in the setup
+        itself (see SetupDropWsHandler), so no other event decides when the drop comes.
     */
     maxQueueSizeDropsDuringSetupWindowTest() {
-        # widen the server-side setup window so sendAll()/stop() reliably lands before the poll op is
-        # wired; setenv() (not ENV{}) is used because the module hook reads the value with getenv()
-        setenv("QORE_WS_SETUP_DELAY_MS", "2000");
+        SetupDropWsHandler h({"heartbeat": 20, "logger": logger, "max_queue_size": 5});
+        HttpServer hs(<HttpServerOptionInfo>{"logger": logger, "debug": True});
+        on_exit hs.stop();
+
+        hs.setHandler("ws-handler", route, NOTHING, h);
+        int p = hs.addListener(<HttpListenerOptionInfo>{"node": "127.0.0.1", "service": 0}).port;
+
+        WebSocketClient wsc(sub (*data msg) {}, {"url": "ws://127.0.0.1:" + p + route});
+        wsc.connect();
         on_exit {
-            unsetenv("QORE_WS_SETUP_DELAY_MS");
+            try {
+                wsc.disconnect();
+            } catch (hash<ExceptionInfo> ex) {
+            }
         }
-        assertTrue(runWsMaxQueueScenario(5),
+
+        # the timeout is only a hang guard
+        assertEq({"before": False, "after": True}, h.setup_sends.get(60s),
+            "the message sent in the setup drops the connection");
+        # no other message is sent, so only the drop in the setup can close the connection
+        assertTrue(h.events.waitDeregistered(h.events.waitRegistered()),
             "a drop during the setup window still closes and deregisters the connection");
     }
 

@@ -6122,19 +6122,6 @@ handler.setCloseTimeout(2s);
     #! Gives the poll operation of an HTTP/1.1 connection the handler's settings and the connection, for startImpl()
     private:internal setupPollOp(HttpServer::HttpWebSocketPollOperationHandle ws_poll_op, *WebSocketConnection wsc,
             string cid, bool server_started) {
-        # test hook: deterministically widen the setup window (between connection registration
-        # and poll-op wiring) so a regression test can force a stop()/drop into it; compiled out
-        # of release builds
-        @debug {
-            # a live test hook: read only for code that may read external information, as the environment is
-            # (qore#9153)
-            *string delay_ms = SandboxManager::callerMayReadExternalInfo()
-                ? getenv("QORE_WS_SETUP_DELAY_MS")
-                : NOTHING;
-            if (delay_ms) {
-                usleep(delay_ms.toInt() * 1000);
-            }
-        }
         # the settings are read with the handler's methods, which a subclass can override
         ws_poll_op.setHeartbeat(getHeartbeat() * 1000);
         ws_poll_op.setIdleTimeout(getIdleTimeout() * 1000);
