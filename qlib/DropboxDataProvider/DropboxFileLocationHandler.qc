@@ -115,19 +115,26 @@ public class DropboxFileLocationHandler inherits FileLocationHandler::AbstractFi
     }
 
     #! Returns a stream reader for the file's data at the given location
-    /** @note the response body arrives whole, so the file is held in memory; it is not base64-inflated on the
-        way, as it is when the same file is read through the application's \c download-file action
+    /** The response headers and status are checked before returning; the body is read incrementally as the stream
+        is read, so files larger than memory can be read without holding them in memory.
     */
     private Qore::StreamReader getStreamReaderImpl(string scheme, string location, *hash<auto> opts) {
         return new StreamReader(getBinaryStreamImpl(scheme, location, opts), opts.encoding, opts.encoding_errors);
     }
 
-    #! Returns an input stream for the file's data at the given location
-    /** @note the read is performed before the stream is returned, so that an error reaches the caller directly
-        rather than silently terminating the stream
+    #! Returns an input stream that reads the file's data incrementally as it is received
+    /** The response headers and status are checked before the stream is returned, so an error response is raised
+        here rather than on the first read.  The body is read from the Dropbox content host as the stream is read.
+
+        @note
+        - a network or transfer error occurring after the headers are received is raised while reading the stream
+        - an open stream holds a connection or stream slot in the client's connection pool until it is read to
+          EOF or destroyed (which cancels the transfer)
     */
     private Qore::InputStream getBinaryStreamImpl(string scheme, string location, *hash<auto> opts) {
-        return new BinaryInputStream(download(location));
+        string path = DropboxDataProviderBase::normalizePath(location);
+        checkPath(path);
+        return rest.contentRequestStream("/2/files/download", {"path": path}).stream;
     }
 
     #! Writes data to a file at the given location

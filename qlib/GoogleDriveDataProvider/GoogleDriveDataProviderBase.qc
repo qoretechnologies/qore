@@ -387,6 +387,39 @@ public class GoogleDriveDataProviderBase inherits DataProvider::AbstractDataProv
         return binary(resp.body ?? "");
     }
 
+    #! Retrieves raw content from the given path as an input stream
+    /** The response headers and status are checked before returning (so error responses still raise
+        \c GOOGLE-DRIVE-ERROR with the unpacked Drive error reason and message); the body is read incrementally
+        from the network as the stream is read.
+
+        @param path the URI path
+
+        @return an input stream of the response content
+
+        @throw GOOGLE-DRIVE-ERROR the request failed
+    */
+    private Qore::InputStream getRawContentStream(string path) {
+        path = GoogleDriveDataProviderBase::addSharedDriveSupport(path);
+        int retries = 0;
+        while (True) {
+            try {
+                if (isDebugEnabled()) {
+                    debug("Google Drive stream GET %y", http_mask_url(path));
+                }
+                return rest.restDoRawRequestInputStream("GET", path, NOTHING, {"Accept": "*/*"}).stream;
+            } catch (hash<ExceptionInfo> ex) {
+                if (DataProviderRetryUtil::isRetriableTransportError(ex, RetrySet)
+                        && RestClientIo::RestClientIo::canRepeatRequest("GET", ex) && retries < MaxIoRetries) {
+                    ++retries;
+                    debug("Google Drive stream I/O error %s; retrying (%d/%d)",
+                        log_get_masked_exception_code(ex), retries, MaxIoRetries);
+                    continue;
+                }
+                throwDriveError(ex, "GET", path);
+            }
+        }
+    }
+
     #! Sends a Drive multipart upload carrying metadata and content in one request
     /** Drive's multipart upload format is a \c multipart/related body whose first part is the file metadata as
         JSON and whose second is the content.  It is assembled here rather than with a generic multipart helper
