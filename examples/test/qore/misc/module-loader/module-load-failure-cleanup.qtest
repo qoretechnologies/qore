@@ -69,6 +69,8 @@ good: 1
         addTestCase("a new version whose initialization fails does not replace a module", \testFailedReplacement());
         addTestCase("a new version whose initialization fails does not replace an AOT module",
             \testFailedAotReplacement());
+        addTestCase("a private module whose initialization fails does not take the name of the module",
+            \testFailedPrivate());
         addTestCase("a directory module that fails after loading a module leaves no registration (#5953)",
             \testDirectoryModule());
         addTestCase("compiling a directory module that fails to parse leaves no registration (#5953)",
@@ -352,6 +354,112 @@ print(\"end\\n\");
             # the order in which the versions are ended is not fixed
             assertEq(("del 1.0", "del 2.0", "del 2.0", "del 3.0", "del user of 1.0"), sort(dels),
                 label + "del closures");
+        }
+    }
+
+    #! a library module whose init closure raises an exception if the define PRIVATE_FAIL is set in its Program
+    private static string privateCode() {
+        return "module PrivateF {
+    version = \"1.0\";
+    desc = \"private module test module\";
+    author = \"Qore\";
+    license = \"MIT\";
+    init = sub () { PrivateF::start(); };
+    del = sub () { PrivateF::stop(); };
+}
+
+public namespace PrivateF {
+%ifdef PRIVATE_FAIL
+    public const Kind = \"failed\";
+%else
+    public const Kind = \"good\";
+%endif
+    public string sub get() { return Kind; }
+    sub start() {
+        if (Kind == \"failed\") {
+            throw \"PRIVATE-INIT\", \"no start\";
+        }
+    }
+    sub stop() { printf(\"del %s\\n\", Kind); }
+}
+";
+    }
+
+    #! the script that loads PrivateF privately, first with a failing initialization, and then by its name
+    private static string privateScript() {
+        return "%no-child-restrictions
+
+# the code that makes the private loads, in a sandbox or not
+Program loader(PO_NEW_STYLE);
+if (ARGV[0] == \"sandboxed\") {
+    SandboxManager sm();
+    sm.setFilesystemDefaultPolicy(False);
+    loader.setSandboxManager(sm);
+}
+loader.parse(\"string sub private_load(bool fail) {
+    Program c(PO_NEW_STYLE);
+    if (fail) {
+        c.define('PRIVATE_FAIL', True);
+    }
+    try {
+        c.loadApplyToPrivateUserModule('PrivateF');
+        return 'loaded';
+    } catch (hash<ExceptionInfo> ex) {
+        return ex.err + ': ' + ex.desc;
+    }
+}\", \"loader\");
+printf(\"private: %s\\n\", loader.callFunction(\"private_load\", True));
+printf(\"registered: %y\\n\", exists get_module_hash().PrivateF);
+printf(\"private: %s\\n\", loader.callFunction(\"private_load\", False));
+
+# the host loads the library module by its name
+Program user(PO_NEW_STYLE);
+user.loadModule(\"PrivateF\");
+user.parse(\"string sub t() { return PrivateF::get(); }\", \"user\");
+printf(\"in use: %s\\n\", user.callFunction(\"t\"));
+printf(\"file: %s\\n\", basename(get_module_hash().PrivateF.filename));
+foreach string name in (\"!!private-PrivateF-1\", \"!!private-PrivateF-2\") {
+    try {
+        load_module(name);
+        printf(\"loaded: %s\\n\", name);
+    } catch (hash<ExceptionInfo> ex) {
+        printf(\"%s: %s\\n\", ex.err, ex.desc =~ /not the name of a module that can be loaded/ ? name : ex.desc);
+    }
+}
+print(\"end\\n\");
+";
+    }
+
+    #! a private module whose init closure raises an exception is kept under a name of its own
+    /** The caller gets the exception, and the name of the module stays free: a second private load works, the host gets
+        the library module by its name, and the del closure of each version runs once
+    */
+    testFailedPrivate() {
+        map checkFailedPrivate($1), ("host", "sandboxed");
+    }
+
+    private checkFailedPrivate(string how) {
+        foreach string mode in (ExecModeHarness::ExecModes) {
+            string dir = sprintf("%s/private-%s-%s", tmp.path, how, mode);
+            mkdir(dir);
+            writeFile(dir + "/PrivateF.qm", privateCode());
+            string private_script = writeFile(dir + "/private.qr", privateScript());
+
+            hash<ExecModeHarness::ModeRunResult> r = ExecModeHarness::run_command(sprintf("LD_LIBRARY_PATH=%s "
+                "DYLD_LIBRARY_PATH=%s QORE_LIBDIR=%s QORE_MODULE_DIR_ONLY=1 QORE_MODULE_DIR=%s %s -b "
+                "--enable-debug --exec-mode=%s %s %s", libqore_dir, libqore_dir, libqore_dir, dir, qore_bin, mode,
+                private_script, how), True);
+            string label = sprintf("private, %s, %s: ", how, mode);
+            assertEq(0, r.rc, label + "exit status; output: " + r.out);
+
+            string expected = "private: PRIVATE-INIT: no start\nregistered: False\nprivate: loaded\nin use: good\n"
+                "file: PrivateF.qm\nLOAD-MODULE-ERROR: !!private-PrivateF-1\nLOAD-MODULE-ERROR: !!private-PrivateF-2\n"
+                "end\n";
+            int end = r.stdout.find("end\n");
+            assertEq(expected, end == -1 ? r.stdout : r.stdout.substr(0, end + 4), label + "output");
+            list<string> dels = map $1, r.stdout.substr(end + 4).split("\n"), $1 != "";
+            # the order in which the versions are ended is not fixed
+            assertEq(("del failed", "del good", "del good"), sort(dels), label + "del closures");
         }
     }
 

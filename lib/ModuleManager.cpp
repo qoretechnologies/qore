@@ -4547,6 +4547,15 @@ void QoreModuleManager::getUniqueName(QoreString& nname, const char* name, const
     }
 }
 
+void QoreModuleManager::renamePrivateModule(QoreAbstractModule& mi) {
+    assert(mi.isPrivate());
+    QoreString orig_name(mi.getName());
+    QoreString nname;
+    getUniqueName(nname, mi.getName(), "private");
+    mi.rename(nname);
+    mi.setOrigName(orig_name.c_str());
+}
+
 void QoreModuleManager::reinjectModule(QoreAbstractModule* mi) {
     // handle reinjections here
     QoreString nname;
@@ -5198,7 +5207,9 @@ QoreAbstractModule* QoreModuleManager::loadModuleInternBody(ExceptionSink& xsink
             mi->getOrigName(), pgm, reexport, pholder.release(), load_opt & QMLO_REINJECT ? mpgm : nullptr, load_opt,
             warning_mask);
         if (xsink) {
-            // the new version is registered if its initialization failed
+            // the new version is registered if its initialization failed, or if a limit of the caller was raised after
+            // it was initialized; if it cannot be parsed, a module that another thread loaded under the name in the
+            // meantime can be registered: it is kept in the same way
             QoreAbstractModule* failed = nullptr;
             mmi = map.find(orig_name.c_str());
             if (mmi != map.end()) {
@@ -8364,9 +8375,13 @@ QoreAbstractModule* QoreModuleManager::setupUserModule(ExceptionSink& xsink, std
                 assert(load_opt & QMLO_REINJECT);
                 addFailedReplacement(mi.release(), omi);
             } else {
+                // a private module does not take the name of the module: other code can still load it
+                if (mi->isPrivate()) {
+                    renamePrivateModule(*mi);
+                }
                 omi = mi.release();
                 addModule(omi);
-                trySetUserModule(name);
+                trySetUserModule(omi->getName());
             }
             // the module stays registered, so it keeps the records of its dependencies: the binary modules that it
             // requires are not deleted before it in delUser()
@@ -8387,12 +8402,8 @@ QoreAbstractModule* QoreModuleManager::setupUserModule(ExceptionSink& xsink, std
         assert(umset.find(omi->getName()) == umset.end());
         mi->setLink(omi);
     } else if (mi->isPrivate()) {
-        QoreString orig_name(mi->getName());
         // rename to unique name
-        QoreString nname;
-        getUniqueName(nname, mi->getName(), "private");
-        mi->rename(nname);
-        mi->setOrigName(orig_name.c_str());
+        renamePrivateModule(*mi);
         name = mi->getName();
     }
 

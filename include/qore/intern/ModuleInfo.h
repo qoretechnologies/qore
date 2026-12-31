@@ -2046,7 +2046,10 @@ protected:
     DLLLOCAL void reinjectModule(QoreAbstractModule* mi);
 
     //! Registers a new version of a module whose load failed after its initialization had started
-    /** Other modules can refer to declarations of the new version, so it is not deleted: it is registered as a private
+    /** The version can also be a good one: a limit of the caller that is raised after the registration fails the load of
+        an initialized module (qore#10144).
+
+        Other modules can refer to declarations of the new version, so it is not deleted: it is registered as a private
         module under a unique name and linked to the version that stays in use, which deletes it (see delOrig()); the
         \c del closure of each version runs once at the end of the process.  The mutex must be held.
 
@@ -2064,6 +2067,12 @@ protected:
 
     DLLLOCAL void delOrig(QoreAbstractModule* mi);
     DLLLOCAL void getUniqueName(QoreString& nname, const char* name, const char* prefix);
+
+    //! Gives a private module that is not registered yet the unique name that it is registered under
+    /** Every private module is renamed before it is registered, also one whose initialization failed, so that it does
+        not take the name of the module, which other code can load; the original name is kept (getOrigName())
+    */
+    DLLLOCAL void renamePrivateModule(QoreAbstractModule& mi);
 
     DLLLOCAL int checkBlacklist(ExceptionSink& xsink, const char* name);
 

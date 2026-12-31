@@ -1873,7 +1873,9 @@ xcrun notarytool submit MyModule.zip --keychain-profile my-notary-profile --wait
 
     @note
     - Any unhandled exceptions in the \c init closure will cause the module to fail to load, and it cannot be loaded
-      again in the process; its \c del closure still runs once when the process ends
+      again in the process; its \c del closure still runs once when the process ends.  A private module (see
+      @ref Qore::Program::loadApplyToPrivateUserModule() "Program::loadApplyToPrivateUserModule()") does not take the
+      module's name, so the module can still be loaded, privately or not
     - If the \c init closure of a new version of a loaded module raises an exception (see reload_module() and
       @ref Qore::Program::loadApplyToUserModule() "Program::loadApplyToUserModule()" with \a reinject), the version that
       was loaded before stays in use, and the exception is raised in the calling code
