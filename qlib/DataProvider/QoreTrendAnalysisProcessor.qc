@@ -58,6 +58,8 @@ public class QoreTrendAnalysisProcessor inherits AbstractAnalyticsProcessor {
     private {
         #! Direction threshold for slope classification
         float direction_threshold = 0.001;
+        #! The independent variable of every full window is the same sequence, starting at zero
+        transient auto dense_indices;
     }
 
     #! Creates the object with no options (for data provider navigation)
@@ -104,14 +106,12 @@ public class QoreTrendAnalysisProcessor inherits AbstractAnalyticsProcessor {
         float slope;
         float intercept;
         float r_squared;
-        string direction;
 
         if (n < 2) {
             # Single value: trivial case
             slope = 0.0;
             intercept = values[0];
             r_squared = 1.0;
-            direction = "flat";
         } else {
             # Linear regression: x = 0..N-1, y = values
             float sum_x = 0.0;
@@ -148,16 +148,42 @@ public class QoreTrendAnalysisProcessor inherits AbstractAnalyticsProcessor {
                 r_squared = 1.0 - ss_res / ss_tot;
             }
 
-            # Direction
-            if (slope > direction_threshold) {
-                direction = "rising";
-            } else if (slope < -direction_threshold) {
-                direction = "falling";
-            } else {
-                direction = "flat";
-            }
         }
+        return trendEvent(field, slope, intercept, r_squared, n);
+    }
 
+    private hash<auto> analyzeDenseWindow(string field, buffer<float64> values) {
+        int n = values.lsize();
+        if (!exists dense_indices) {
+            buffer<float64> indices = buffer<float64>::sized(n);
+            for (int i = 0; i < n; ++i) {
+                indices[i] = float(i);
+            }
+            dense_indices = indices;
+        }
+        buffer<float64> x = dense_indices;
+        float sum_x = x.sum();
+        float sum_y = values.sum();
+        float sum_xy = (x * values).sum();
+        float sum_x2 = (x * x).sum();
+        float fn = float(n);
+        float denom = fn * sum_x2 - sum_x * sum_x;
+        float slope = (fn * sum_xy - sum_x * sum_y) / denom;
+        float intercept = (sum_y - slope * sum_x) / fn;
+        buffer<float64> centered = values - (sum_y / fn);
+        buffer<float64> residual = values - (intercept + slope * x);
+        float ss_tot = (centered * centered).sum();
+        float ss_res = (residual * residual).sum();
+        return trendEvent(field, slope, intercept, ss_tot == 0.0 ? 1.0 : 1.0 - ss_res / ss_tot, n);
+    }
+
+    private:internal hash<auto> trendEvent(string field, float slope, float intercept, float r_squared, int n) {
+        string direction = "flat";
+        if (n > 1 && slope > direction_threshold) {
+            direction = "rising";
+        } else if (n > 1 && slope < -direction_threshold) {
+            direction = "falling";
+        }
         return <TrendEventInfo>{
             "event_type": "trend",
             "field": field,
