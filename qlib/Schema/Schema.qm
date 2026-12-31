@@ -117,7 +117,7 @@ module Schema {
     @endcode
 
     @par Example: Using the qschema CLI tool
-    @code
+    @code{.sh}
     # Create or upgrade a database schema
     qschema align mydb schema.ysm
 
@@ -553,6 +553,7 @@ module Schema {
 
     @par Example: Reporting every problem of a definition
     @code{.py}
+%requires yaml
 %requires Schema
 
 hash<DataSchemaCheckInfo> info = DataSchemaLoader::loadHashChecked(parse_yaml(ReadOnlyFile::readTextFile(path)));
@@ -913,7 +914,7 @@ error: UNKNOWN-KEY at tables.customers.sequence_columns: table "customers": unkn
 
     @section schema_qschema_syntax Syntax
 
-    @code
+    @code{.unparsed}
     qschema <command> <connection> <schema-file> [options]   # DB commands
     qschema <command> <schema-file> [options]                # file-only commands
     @endcode
@@ -927,7 +928,7 @@ error: UNKNOWN-KEY at tables.customers.sequence_columns: table "customers": unkn
     @par align — Create or upgrade a database schema
     The number of changes made excludes objects left unchanged and reference data only verified, and a creation is
     distinguished from an upgrade (qore#9427).
-    @code
+    @code{.unparsed}
     # Create schema from scratch
     $ qschema align mydb schema.ysm
     Aligning MyApp v2.0.0 to pgsql...
@@ -950,7 +951,7 @@ error: UNKNOWN-KEY at tables.customers.sequence_columns: table "customers": unkn
     @endcode
 
     @par align --dry-run — Preview changes without executing
-    @code
+    @code{.unparsed}
     $ qschema align --dry-run mydb schema.ysm
     Dry run: MyApp v2.0.0 against pgsql
 
@@ -968,7 +969,7 @@ error: UNKNOWN-KEY at tables.customers.sequence_columns: table "customers": unkn
 
     @par diff — Compare schema definition to database
     The DDL changes are listed, and, before an upgrade, the migrations that the upgrade would run (qore#9427).
-    @code
+    @code{.unparsed}
     $ qschema diff mydb schema.ysm
     Comparing MyApp v2.0.0 vs pgsql
 
@@ -991,7 +992,7 @@ error: UNKNOWN-KEY at tables.customers.sequence_columns: table "customers": unkn
     @endcode
 
     @par drop — Remove schema from database
-    @code
+    @code{.unparsed}
     # Preview what would be dropped
     $ qschema drop --dry-run mydb schema.ysm
 
@@ -1000,7 +1001,7 @@ error: UNKNOWN-KEY at tables.customers.sequence_columns: table "customers": unkn
     @endcode
 
     @par validate — Validate a schema file against the meta-schema
-    @code
+    @code{.unparsed}
     $ qschema validate schema.ysm
     Schema MyApp v2.0.0: validation PASSED
 
@@ -1013,7 +1014,7 @@ error: UNKNOWN-KEY at tables.customers.sequence_columns: table "customers": unkn
     @endcode
 
     @par info — Display schema metadata
-    @code
+    @code{.unparsed}
     $ qschema info schema.ysm
     Schema: MyApp
     Version: 2.0.0
@@ -1028,7 +1029,7 @@ error: UNKNOWN-KEY at tables.customers.sequence_columns: table "customers": unkn
     @endcode
 
     @par export — Reverse-engineer database to .ysm/.jsm
-    @code
+    @code{.unparsed}
     # Export to YAML (default)
     $ qschema export mydb -o exported.ysm
 
@@ -1077,7 +1078,7 @@ error: UNKNOWN-KEY at tables.customers.sequence_columns: table "customers": unkn
 
     @section schema_qschema_workflow Typical Workflow
 
-    @code
+    @code{.sh}
     # 1. Write your schema definition
     vim my_schema.ysm
 
@@ -1126,14 +1127,14 @@ error: UNKNOWN-KEY at tables.customers.sequence_columns: table "customers": unkn
     hash<auto> data = Schema::DataSchemaLoader::loadFile("my_schema.ysm");
 
     # Load without validation (faster, for trusted files)
-    hash<auto> data = Schema::DataSchemaLoader::loadFile("my_schema.ysm", False);
+    hash<auto> unchecked = Schema::DataSchemaLoader::loadFile("my_schema.ysm", False);
 
     # Validate a hash directly
-    Schema::DataSchemaLoader::validate(my_schema_hash);
+    Schema::DataSchemaLoader::validate(unchecked);
     @endcode
 
     @par Validating from the command line
-    @code
+    @code{.sh}
     qschema validate schema.ysm
     qschema validate schema.ysm -v   # verbose: show table/column counts
     @endcode

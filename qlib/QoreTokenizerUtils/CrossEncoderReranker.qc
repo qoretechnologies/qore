@@ -101,7 +101,7 @@ public hashdecl RerankerConfig {
 
     @par Example: Re-rank retrieval candidates
     @code{.py}
-CrossEncoderReranker reranker({"mode": "http", "url": "http://localhost:8080/rerank"});
+CrossEncoderReranker reranker(<RerankerConfig>{"mode": "http", "url": "http://localhost:8080/rerank"});
 
 string query = "What is machine learning?";
 list<string> passages = (

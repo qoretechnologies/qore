@@ -203,6 +203,8 @@ module Sqlite3SqlUtil {
 
     @par Example:
     @code{.py}
+%requires Schema
+%requires SqlUtil
 hash<auto> desc = {
     "columns": {
         "id": c_int(True),

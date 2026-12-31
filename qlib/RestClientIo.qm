@@ -4725,7 +4725,7 @@ while (*hash<SseMessageInfo> evt = reader.readEvent(30s)) {
             @par Example
             @code{.py}
 RestClientIo rest({"url": "https://api.example.com"});
-rest.restSseStream("GET", "/events", sub (hash<SseMessageInfo> evt) {
+rest.restSseStream("GET", "/events", bool sub (hash<SseMessageInfo> evt) {
     printf("event=%s data=%s\n", evt.event, evt.data);
     return True;  # return False to stop
 });
@@ -12371,14 +12371,19 @@ RestClientIo client(opts, mgr);
 
             @par Example
             @code{.py}
+%requires DataProvider
+class EventPrinter inherits DataProvider::Observer {
+    update(string event_type, hash<auto> payload) {
+        if (event_type == HttpClientStreamingIo::EVENT_SSE_DATA) {
+            printf("SSE event: %y\n", payload);
+        }
+    }
+}
+
 RestClientIo rest({"url": "https://api.example.com"});
 HttpClientStreamingIo::SseObservable obs = rest.restObserveSse("POST", "/v1/stream",
     {"prompt": "Hello"}, NOTHING, {"serialization": "json"});
-obs.registerObserver(sub (string event_type, auto data) {
-    if (event_type == HttpClientStreamingIo::EVENT_SSE_DATA) {
-        printf("Event: %y\n", data);
-    }
-});
+obs.registerObserver(new EventPrinter());
 obs.observersReady();
             @endcode
         */

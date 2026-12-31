@@ -33,14 +33,19 @@ public namespace ServerSentEventClient {
 
     @par Example:
     @code{.py}
+%requires DataProvider
+class EventPrinter inherits DataProvider::Observer {
+    update(string event_type, hash<auto> payload) {
+        if (event_type == EVENT_SSE_DATA) {
+            printf("SSE event: %y\n", payload);
+        }
+    }
+}
+
 ServerSentEventClientIo sse({
     "url": "https://example.com/events",
 });
-sse.registerObserver(sub (string event_type, auto data) {
-    if (event_type == EVENT_SSE_DATA) {
-        printf("SSE event: %y\n", data);
-    }
-});
+sse.registerObserver(new EventPrinter());
 sse.connect();
 # ... wait for events ...
 sse.disconnect();

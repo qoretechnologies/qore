@@ -3168,6 +3168,7 @@ public hashdecl LlmAsyncSubmission {
 
     @par Example
     @code{.py}
+%requires QoreLlmUtils
 LlmThreadPoolExecutor executor(4);
 LlmCancellation stop();
 LlmAsyncOperation op = backend.chatCompletionsAsync(body, <LlmAsyncCallOptions>{

@@ -618,9 +618,9 @@ module OpenAiDataProvider {
 %requires OpenAiDataProvider
 
 OpenAiRestConnection rc = get_connection("openai");
-OpenAiDataProvider::OpenAiDataProvider prov(rc.get());
+OpenAiDataProvider::OpenAiDataProvider prov(cast<RestClientIo::RestClientIo>(rc.getAsync()));
 
-AbstractDataProvider resp = prov.getChildProvider("responses").getChildProvider("create");
+AbstractDataProvider resp = prov.getChildProviderEx("responses").getChildProviderEx("create");
 hash<auto> result = resp.doRequest({
     "model": "gpt-6-luna",
     "input": (
@@ -705,10 +705,10 @@ class MyContextStore inherits OpenAiConversationContextStore {
 }
 
 OpenAiRestConnection rc = get_connection("openai");
-OpenAiDataProvider::OpenAiDataProvider prov(rc.get());
+OpenAiDataProvider::OpenAiDataProvider prov(cast<RestClientIo::RestClientIo>(rc.getAsync()));
 prov.setConversationContextStore(new MyContextStore());
 
-AbstractDataProvider resp = prov.getChildProvider("responses").getChildProvider("create");
+AbstractDataProvider resp = prov.getChildProviderEx("responses").getChildProviderEx("create");
 hash<auto> result = resp.doRequest({
     "model": "gpt-6-luna",
     "input": (
@@ -732,12 +732,12 @@ hash<auto> result = resp.doRequest({
 
     @code{.py}
 OpenAiConversationContextStoreCallbacks store(
-    sub (string key) { return get_from_store(key); },
+    *hash<auto> sub (string key) { return get_from_store(key); },
     nothing sub (string key, hash<auto> ctxt) { save_to_store(key, ctxt); }
 );
 
 OpenAiRestConnection rc = get_connection("openai");
-OpenAiDataProvider::OpenAiDataProvider prov(rc.get());
+OpenAiDataProvider::OpenAiDataProvider prov(cast<RestClientIo::RestClientIo>(rc.getAsync()));
 prov.setConversationContextStore(store);
     @endcode
 
@@ -747,9 +747,9 @@ prov.setConversationContextStore(store);
 %requires OpenAiDataProvider
 
 OpenAiRestConnection rc = get_connection("openai");
-OpenAiDataProvider::OpenAiDataProvider prov(rc.get());
+OpenAiDataProvider::OpenAiDataProvider prov(cast<RestClientIo::RestClientIo>(rc.getAsync()));
 
-AbstractDataProvider stream = prov.getChildProvider("responses").getChildProvider("stream");
+AbstractDataProvider stream = prov.getChildProviderEx("responses").getChildProviderEx("stream");
 stream.registerObserver(myObserver);
 stream.observersReady();
 stream.doRequest({
@@ -797,17 +797,17 @@ stream.doRequest({
 %requires OpenAiDataProvider
 
 OpenAiRestConnection rc = get_connection("openai");
-OpenAiDataProvider::OpenAiDataProvider prov(rc.get());
+OpenAiDataProvider::OpenAiDataProvider prov(cast<RestClientIo::RestClientIo>(rc.getAsync()));
 
-AbstractDataProvider conversations = prov.getChildProvider("conversations");
+AbstractDataProvider conversations = prov.getChildProviderEx("conversations");
 
 # create a conversation
-hash<auto> conv = conversations.getChildProvider("create").doRequest({
+hash<auto> conv = conversations.getChildProviderEx("create").doRequest({
     "metadata": {"topic": "support"},
 });
 
 # run a response bound to the conversation; no previous_response_id bookkeeping is needed
-AbstractDataProvider create = prov.getChildProvider("responses").getChildProvider("create");
+AbstractDataProvider create = prov.getChildProviderEx("responses").getChildProviderEx("create");
 hash<auto> first = create.doRequest({
     "model": "gpt-6-luna",
     "conversation": conv.id,
@@ -820,7 +820,7 @@ hash<auto> second = create.doRequest({
 });
 
 # list everything recorded against the conversation
-hash<auto> items = conversations.getChildProvider("items").getChildProvider("list").doRequest({
+hash<auto> items = conversations.getChildProviderEx("items").getChildProviderEx("list").doRequest({
     "conversation_id": conv.id,
     "order": "asc",
 });

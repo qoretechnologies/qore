@@ -84,7 +84,8 @@ module MewsRestClient {
 %requires MewsRestClient
 %requires ConnectionProvider
 
-MewsRestClient rest = get_connection("my-mews-connection");
+MewsRestConnection conn = get_connection("my-mews-connection");
+MewsRestClient rest = cast<MewsRestClient>(conn.get());
 hash<auto> ans = rest.get("/some/uri/path");
 printf("%Y\n", ans.body);
     @endcode

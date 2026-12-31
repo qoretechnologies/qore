@@ -2941,6 +2941,7 @@ msg.addBCC(untrusted_name, "j@x.com");
 
         @par Example:
         @code{.py}
+%requires Mime
 Message msg("sender@example.com", "HTML Email with Image");
 msg.addTO("recipient@example.com");
 msg.setBody("<html><body><img src=\"cid:logo123\"></body></html>", ContentEncoding::QuotedPrintable, MimeTypeHtml);
@@ -3483,6 +3484,7 @@ public class Part {
 
     @par Example:
     @code{.py}
+%requires Mime
 File f();
 f.open2("file.jpg");
 Attachment att("file.jpg", MimeTypeJpeg, f.readBinary(-1));
@@ -3492,6 +3494,7 @@ msg.attach(att);
 
     @par Example: Inline attachment with Content-ID:
     @code{.py}
+%requires Mime
 File f();
 f.open2("logo.png");
 Attachment att("logo.png", MimeTypePng, f.readBinary(-1), ContentEncoding::Base64, NOTHING, "logo123");

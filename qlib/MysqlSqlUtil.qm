@@ -191,6 +191,7 @@ hash<auto> desc = {
     quote doubled if it has no backslash, as before, and otherwise as a hex literal with a character set introducer
     (ex: <tt>_utf8mb4 X'615c62'</tt> for <tt>a\\b</tt>), which every \c sql_mode reads as the same string:
     @code{.py}
+%requires SqlUtil
 # select concat(_utf8mb4 X'433a5c',path) from mydb.files
 *list<auto> rows = table.selectRows({"columns": cop_prepend("path", "C:\\")});
     @endcode

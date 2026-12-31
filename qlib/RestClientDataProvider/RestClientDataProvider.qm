@@ -292,14 +292,14 @@ module RestClientDataProvider {
 %requires RestClientDataProvider
 
 # Create a REST data provider
-RestClientDataProvider provider("https://api.example.com");
+RestClientDataProvider provider({"url": "https://api.example.com"});
 
 # Enable debug collection
 BufferedDebugInfoCollector collector();
 provider.setDebugCollector(collector);
 
 # Make REST calls
-auto result = provider.getChildProvider("users").doRequest({"method": "GET"});
+auto result = provider.getChildProviderEx("users").doRequest({"method": "GET"});
 
 # Analyze debug info
 list<hash<DataProviderDebugInfo>> info = collector.getAll();
