@@ -1171,8 +1171,8 @@ llm.chatStream(
         try {
             if (opts.cancellation && opts.cancellation.isCancelled()) {
                 *string reason = opts.cancellation.getReason();
-                throw "LLM-CANCELLED", reason.val() ? sprintf("LLM request cancelled: %s", reason)
-                    : "LLM request cancelled", {"reason": reason, "request_sent": False};
+                throw "LLM-CANCELLED", sprintf("the LLM request was cancelled%s", reason.val() ? ": " + reason : ""),
+                    {"reason": reason, "request_sent": False};
             }
             provider.chatStream(messages, sub (hash<ChatStreamEvent> event) {
                 notifyStreamDelta(\telemetry, event);
@@ -1853,7 +1853,7 @@ LlmAsyncOperation op = backend.chatCompletionsAsync(body, <LlmAsyncCallOptions>{
         if (opts.cancellation && opts.cancellation.isCancelled()) {
             *string reason = opts.cancellation.getReason();
             hash<ExceptionInfo> cancel_ex = AbstractLlmProvider::makeException("LLM-CANCELLED",
-                reason.val() ? sprintf("LLM request cancelled: %s", reason) : "LLM request cancelled",
+                sprintf("the LLM request was cancelled%s", reason.val() ? ": " + reason : ""),
                 {"reason": reason, "request_sent": False});
             notifyStreamError(telemetry, cancel_ex);
             op.fail(cancel_ex);

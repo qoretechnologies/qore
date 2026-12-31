@@ -2147,7 +2147,7 @@ deliverStreamEvent(callback, <ChatStreamEvent>{"done": True}, opts);
         # a cancelled call does not start the step: mark request_sent = False since nothing was written
         if (opts.cancellation && opts.cancellation.isCancelled()) {
             *string reason = opts.cancellation.getReason();
-            throw "LLM-CANCELLED", reason.val() ? sprintf("LLM request cancelled: %s", reason) : "LLM request cancelled",
+            throw "LLM-CANCELLED", sprintf("the LLM request was cancelled%s", reason.val() ? ": " + reason : ""),
                 {"reason": reason, "request_sent": False};
         }
         auto rv;
@@ -2259,7 +2259,7 @@ deliverStreamEvent(callback, <ChatStreamEvent>{"done": True}, opts);
                         retry_info = state.record;
                         *string reason = opts.cancellation.getReason();
                         throw "LLM-CANCELLED",
-                            reason.val() ? sprintf("LLM request cancelled: %s", reason) : "LLM request cancelled",
+                            sprintf("the LLM request was cancelled%s", reason.val() ? ": " + reason : ""),
                             {"reason": reason, "request_sent": False};
                     }
                 } else {
