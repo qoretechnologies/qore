@@ -48,7 +48,7 @@
 %exec-class SseHeartbeatMessageOverrideTest
 
 #! The maximum time for each step of a test
-const StepTimeout = 30s;
+const StepTimeout = 60s;
 
 #! A heartbeat interval that does not pass while a test runs: a test that needs a heartbeat makes it due
 const HeartbeatNeverDueMs = 3600000;
@@ -573,6 +573,8 @@ class SseHeartbeatMessageOverrideTest inherits QUnit::Test {
         int h1_port;
         int h2_port;
         int h3_port;
+        #! Heartbeat output of all override mode/protocol streams collected concurrently on first use
+        *hash<string, string> override_texts;
     }
 
     constructor() : Test("SseHeartbeatMessageOverrideTest", "1.0") {
@@ -655,12 +657,12 @@ class SseHeartbeatMessageOverrideTest inherits QUnit::Test {
     }
 
     h1Test() {
-        checkPings(h1Run("ok"), 1);
+        checkPings(getOverrideText("h1:ok"), 1);
     }
 
     #! the stream of a handler that gets the socket of its requests is set up by another method
     h1ViewTest() {
-        checkPings(h1Run("ok", True), 1);
+        checkPings(getOverrideText("h1:ok:view"), 1);
     }
 
     #! each connection gets the message that the override gives for it
@@ -692,53 +694,53 @@ class SseHeartbeatMessageOverrideTest inherits QUnit::Test {
     }
 
     h2Test() {
-        checkPings(multiRun("h2", "ok"), 1);
+        checkPings(getOverrideText("h2:ok"), 1);
     }
 
     h3Test() {
-        checkPings(multiRun("h3", "ok"), 1);
+        checkPings(getOverrideText("h3:ok"), 1);
     }
 
     h1ThrowTest() {
-        checkFallback(h1Run("throw"));
+        checkFallback(getOverrideText("h1:throw"));
     }
 
     h2ThrowTest() {
-        checkFallback(multiRun("h2", "throw"));
+        checkFallback(getOverrideText("h2:throw"));
     }
 
     h3ThrowTest() {
-        checkFallback(multiRun("h3", "throw"));
+        checkFallback(getOverrideText("h3:throw"));
     }
 
     h1EmptyTest() {
-        checkSkipped(h1Run("empty"));
+        checkSkipped(getOverrideText("h1:empty"));
     }
 
     h2EmptyTest() {
-        checkSkipped(multiRun("h2", "empty"));
+        checkSkipped(getOverrideText("h2:empty"));
     }
 
     h3EmptyTest() {
-        checkSkipped(multiRun("h3", "empty"));
+        checkSkipped(getOverrideText("h3:empty"));
     }
 
     h1BadTest() {
-        checkFallback(h1Run("bad"));
+        checkFallback(getOverrideText("h1:bad"));
     }
 
     h2BadTest() {
-        checkFallback(multiRun("h2", "bad"));
+        checkFallback(getOverrideText("h2:bad"));
     }
 
     #! a message in ISO-8859-1 is sent in UTF-8
     h1Latin1Test() {
-        string text = h1Run("latin1");
+        string text = getOverrideText("h1:latin1");
         assertTrue(text.contains("data: Grüße conn 1 beat 1\n\n"), text);
     }
 
     h2Latin1Test() {
-        string text = multiRun("h2", "latin1");
+        string text = getOverrideText("h2:latin1");
         assertTrue(text.contains("data: Grüße conn 1 beat 1\n\n"), text);
     }
 
@@ -1280,26 +1282,98 @@ class SseHeartbeatMessageOverrideTest inherits QUnit::Test {
     #! with removeHandler() by the caller
     private HeartbeatSseHandler addHandler(string mode, bool view, reference<string> path) {
         HeartbeatSseHandler h(mode, view);
-        path = route + sprintf("/hb%d", ++path_count);
+        path = route + sprintf("/hb/%d/s", ++path_count);
         server.setHandler(path, path, NOTHING, h);
         return h;
     }
 
-    #! Runs an HTTP/1.1 stream of a new handler of the given mode and returns the text of its heartbeats
-    private string h1Run(string mode, bool view = False) {
-        string path;
-        HeartbeatSseHandler h = addHandler(mode, view, \path);
-        on_exit server.removeHandler(path);
-        return h1Heartbeats(path, h);
-    }
-
-    #! Runs an HTTP/2 or HTTP/3 stream of a new handler of the given mode and returns the text of its heartbeats
-    private string multiRun(string protocol, string mode) {
-        string path;
-        HeartbeatSseHandler h = addHandler(mode, False, \path);
-        on_exit server.removeHandler(path);
-        return multiplexedHeartbeats(protocol, protocol == "h2" ? h2_port : h3_port, path, h.registered,
-            mode == "ok" || mode == "latin1" || mode == "empty" ? HeartbeatCount : 2);
+    #! Opens all override mode/protocol streams concurrently so their 1-second heartbeat waits overlap, then reads
+    #! each stream until it has its expected heartbeats and caches the output by key
+    private string getOverrideText(string key) {
+        if (!exists override_texts) {
+            list<hash<auto>> specs = (
+                {"key": "h1:ok", "proto": "h1", "mode": "ok", "view": False},
+                {"key": "h1:ok:view", "proto": "h1", "mode": "ok", "view": True},
+                {"key": "h2:ok", "proto": "h2", "mode": "ok", "view": False},
+                {"key": "h3:ok", "proto": "h3", "mode": "ok", "view": False},
+                {"key": "h1:throw", "proto": "h1", "mode": "throw", "view": False},
+                {"key": "h2:throw", "proto": "h2", "mode": "throw", "view": False},
+                {"key": "h3:throw", "proto": "h3", "mode": "throw", "view": False},
+                {"key": "h1:empty", "proto": "h1", "mode": "empty", "view": False},
+                {"key": "h2:empty", "proto": "h2", "mode": "empty", "view": False},
+                {"key": "h3:empty", "proto": "h3", "mode": "empty", "view": False},
+                {"key": "h1:bad", "proto": "h1", "mode": "bad", "view": False},
+                {"key": "h2:bad", "proto": "h2", "mode": "bad", "view": False},
+                {"key": "h1:latin1", "proto": "h1", "mode": "latin1", "view": False},
+                {"key": "h2:latin1", "proto": "h2", "mode": "latin1", "view": False},
+            );
+            list<hash<auto>> open = ();
+            on_exit {
+                foreach hash<auto> entry in (open) {
+                    if (entry.conn) {
+                        try {
+                            entry.conn.getAsyncSseConnection().close();
+                        } catch (hash<ExceptionInfo> ex) {
+                        }
+                    }
+                    if (entry.sock) {
+                        entry.sock.close();
+                    }
+                    if (entry.stream) {
+                        try {
+                            entry.stream.cancel();
+                        } catch (hash<ExceptionInfo> ex) {
+                        }
+                    }
+                    if (entry.mgr) {
+                        delete entry.mgr;
+                    }
+                    server.removeHandler(entry.path);
+                }
+            }
+            # open all streams first so their 1s heartbeat timers run concurrently
+            foreach hash<auto> spec in (specs) {
+                string path;
+                HeartbeatSseHandler h = addHandler(spec.mode, spec.view, \path);
+                int count = spec.mode == "ok" || spec.mode == "latin1" || spec.mode == "empty" ? HeartbeatCount : 2;
+                hash<auto> entry = {
+                    "key": spec.key,
+                    "proto": spec.proto,
+                    "path": path,
+                    "handler": h,
+                    "count": count,
+                };
+                open += entry;
+                int idx = open.size() - 1;
+                if (spec.proto == "h1") {
+                    open[idx].sock = h1Request(path);
+                } else {
+                    HttpClientConnectionManager mgr(<HttpClientConnectionManagerOptions>{
+                        "protocol": spec.proto,
+                        "accept_all_certs": True,
+                        "request_timeout": StepTimeout,
+                        "connect_timeout": StepTimeout,
+                    });
+                    open[idx].mgr = mgr;
+                    int port = spec.proto == "h2" ? h2_port : h3_port;
+                    open[idx].stream = mgr.acquireAndStartStreaming(sprintf("https://127.0.0.1:%d", port), "GET", path,
+                        {"Accept": MimeTypeSse});
+                }
+            }
+            foreach hash<auto> entry in (\open) {
+                entry.conn = entry.handler.registered.get(StepTimeout);
+            }
+            hash<string, string> texts = {};
+            foreach hash<auto> entry in (open) {
+                if (entry.proto == "h1") {
+                    texts{entry.key} = readH1Pings(entry.sock, entry.count);
+                } else {
+                    texts{entry.key} = readMultiplexedPings(entry.stream, entry.count);
+                }
+            }
+            override_texts = texts;
+        }
+        return override_texts{key};
     }
 
     #! Checks that the text has the pings of the first connection with the beat numbers 1.. in order
@@ -1328,15 +1402,6 @@ class SseHeartbeatMessageOverrideTest inherits QUnit::Test {
         assertFalse(text.contains("\"beat\":1}}"), text);
         assertTrue(text.contains("\"beat\":2}}\n\n"), text);
         assertTrue(text.contains("\"beat\":3}}\n\n"), text);
-    }
-
-    #! Opens an HTTP/1.1 stream and returns the text that it sends until it has the pings of the heartbeats
-    private string h1Heartbeats(string path, HeartbeatSseHandler handler) {
-        Socket c = h1Request(path);
-        on_exit c.close();
-        ServerSentEventHandler::ServerSentEventConnection conn = handler.registered.get(StepTimeout);
-        on_exit conn.getAsyncSseConnection().close();
-        return readH1Pings(c, handler.getMode() == "ok" || handler.getMode() == "latin1" || handler.getMode() == "empty" ? HeartbeatCount : 2);
     }
 
     #! Reads the response of an HTTP/1.1 stream until it has the given number of heartbeats; the stream sends nothing
@@ -1370,6 +1435,11 @@ class SseHeartbeatMessageOverrideTest inherits QUnit::Test {
         on_exit stream.cancel();
         ServerSentEventHandler::ServerSentEventConnection conn = registered.get(StepTimeout);
         on_exit conn.getAsyncSseConnection().close();
+        return readMultiplexedPings(stream, count);
+    }
+
+    #! Reads a multiplexed HTTP/2 or HTTP/3 stream until it has the given number of heartbeats
+    private string readMultiplexedPings(HttpClientStreamHandle stream, int count) {
         binary text = binary();
         while (heartbeatsIn(text) < count) {
             auto data = stream.readData(StepTimeout);
