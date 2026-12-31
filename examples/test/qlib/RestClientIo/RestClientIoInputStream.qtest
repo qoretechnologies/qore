@@ -47,6 +47,9 @@ public class RestClientIoInputStreamTest inherits QUnit::Test {
         addTestCase("destructor on another thread does not wait or raise", \crossThreadDropTest());
         addTestCase("optional max_body_size counted after decompression", \maxBodySizeTest());
         addTestCase("broken or truncated compressed body raises error", \brokenCompressedTest());
+        addTestCase("empty body with Content-Encoding returns clean EOF", \emptyEncodedBodyTest());
+        addTestCase("multi-frame zstd response decodes and enforces max_body_size", \multiFrameZstdTest());
+        addTestCase("cancel() records error for subsequent reads", \cancelReadErrorTest());
         set_return_value(main());
     }
 
@@ -617,5 +620,102 @@ public class RestClientIoInputStreamTest inherits QUnit::Test {
             assertNeq("HTTPCLIENT-TIMEOUT", ex.err);
         }
         assertTrue(raised);
+    }
+
+    emptyEncodedBodyTest() {
+        RestClientIo rest = client();
+        # Every supported Content-Encoding: 0-byte body (sized & chunked) -> clean EOF, cut body -> error
+        hash<string, binary> cut_samples = {
+            "gzip": gzip(binary(strmul("gzip-sample-", 20))).substr(0, 12),
+            "deflate": compress(binary(strmul("deflate-sample-", 20))).substr(0, 8),
+            "bzip2": bzip2(binary(strmul("bzip2-sample-", 20))).substr(0, 12),
+            "br": brotli(binary(strmul("brotli-sample-", 20))).substr(0, 8),
+            "zstd": zstd(binary(strmul("zstd-sample-", 20))).substr(0, 10),
+        };
+        foreach string coding in (keys cut_samples) {
+            # 1. Content-Length: 0 -> clean 0-byte EOF
+            string p_empty = "/empty-" + coding;
+            server.answers{p_empty} = <StagedAnswer>{
+                "headers": {"Content-Encoding": coding},
+                "parts": (),
+            };
+            InputStream s_empty = rest.restDoRawRequestInputStream("GET", p_empty).stream;
+            assertEq(-1, s_empty.peek(), coding + " empty sized peek");
+            assertEq(binary(), all(s_empty), coding + " empty sized read");
+
+            # 2. Chunked 0-byte body -> clean 0-byte EOF
+            string p_chunked = "/empty-chunked-" + coding;
+            server.answers{p_chunked} = <StagedAnswer>{
+                "headers": {"Content-Encoding": coding},
+                "parts": (),
+                "chunked": True,
+            };
+            InputStream s_chunked = rest.restDoRawRequestInputStream("GET", p_chunked).stream;
+            assertEq(binary(), all(s_chunked), coding + " empty chunked read");
+
+            # 3. Cut/truncated compressed body still raises an error
+            string p_cut = "/cut-" + coding;
+            server.answers{p_cut} = <StagedAnswer>{
+                "headers": {"Content-Encoding": coding},
+                "parts": (cut_samples{coding},),
+            };
+            InputStream s_cut = rest.restDoRawRequestInputStream("GET", p_cut).stream;
+            bool raised = False;
+            try {
+                all(s_cut);
+            } catch (hash<ExceptionInfo> ex) {
+                raised = True;
+                assertNeq("HTTPCLIENT-TIMEOUT", ex.err, coding + " cut error is not timeout");
+            }
+            assertTrue(raised, coding + " cut compressed body still raises");
+        }
+    }
+
+    multiFrameZstdTest() {
+        binary p1 = binary(strmul("frame-1-content-", 3500));
+        binary p2 = binary(strmul("frame-2-content-", 3200));
+        binary expected = p1 + p2;
+        binary wire = zstd(p1) + zstd(p2);
+
+        RestClientIo rest = client();
+        server.answers."/zstd-multi" = <StagedAnswer>{
+            "headers": {"Content-Encoding": "zstd"},
+            "parts": (wire,),
+        };
+
+        assertEq(expected, all(rest.restDoRawRequestInputStream("GET", "/zstd-multi").stream));
+
+        # max_body_size counts over ALL frames
+        InputStream limited = rest.restDoRawRequestInputStream("GET", "/zstd-multi", NOTHING, NOTHING,
+            {"max_body_size": p1.size() + 100}).stream;
+        assertThrows("HTTP-CLIENT-RESPONSE-BODY-TOO-LARGE", sub () {
+            all(limited);
+        });
+        assertEq(expected, all(rest.restDoRawRequestInputStream("GET", "/zstd-multi", NOTHING, NOTHING,
+            {"max_body_size": expected.size()}).stream));
+    }
+
+    cancelReadErrorTest() {
+        RestClientIo rest = client();
+        server.answers."/cancel-me" = <StagedAnswer>{"parts": (Part1, Part2), "wait_close": True};
+        auto s = rest.restDoRawRequestInputStream("GET", "/cancel-me").stream;
+        assertEq(Part1, take(s, Part1.size()));
+        s.cancel();
+        # Repeated read() and peek() after cancel() MUST raise HTTPCLIENT-STREAM-CANCELLED (never quiet EOF)
+        assertThrows("HTTPCLIENT-STREAM-CANCELLED", \s.read(), 16);
+        assertThrows("HTTPCLIENT-STREAM-CANCELLED", \s.read(), 16);
+        assertThrows("HTTPCLIENT-STREAM-CANCELLED", \s.peek());
+        # Idempotent cancel() and destructor do not throw
+        s.cancel();
+        delete s;
+        assertEq(0, server.dropped.waitForZero(10s));
+
+        # cancel() after clean EOF keeps returning clean EOF
+        server.answers."/cancel-after-eof" = <StagedAnswer>{"parts": (Part1,)};
+        auto s2 = rest.restDoRawRequestInputStream("GET", "/cancel-after-eof").stream;
+        assertEq(Part1, all(s2));
+        s2.cancel();
+        assertNothing(s2.read(16));
+        assertEq(-1, s2.peek());
     }
 }

@@ -618,6 +618,12 @@ module AwsS3DataProvider {
     @section awss3dataprovider_relnotes Release Notes
 
     @subsection awss3dataprovider_v1_7 AwsS3DataProvider v1.7
+    - @ref AwsS3DataProvider::AwsS3FileLocationHandler "AwsS3FileLocationHandler" streams object downloads
+      incrementally through @ref RestClientIo::RestClientIo::restDoRawRequestInputStream()
+      "restDoRawRequestInputStream()"; a transfer cut after the response headers are received is raised to the reader
+      and is not automatically retried, \c max_response_body_size does not apply to streamed downloads, and an open
+      stream holds a pool slot on the connection until EOF or destruction (concurrent operations on a single-slot
+      connection, such as copying between S3 objects on the same client, may raise \c HTTPCLIENT-CAPACITY-ERROR)
     - the triggers use the poll interval and the start date of their form; before, they always used the default
       interval and started at the current time.  A trigger that has delivered events goes on where it is.  One that
       was saved with a start date and has not delivered anything yet delivers the events since that date once

@@ -697,6 +697,11 @@ module GoogleDriveDataProvider {
     @section googledrivedataprovider_relnotes Release Notes
 
     @subsection googledrivedataprovider_v1_9 GoogleDriveDataProvider v1.9
+    - @ref GoogleDriveDataProvider::GoogleDriveFileLocationHandler "GoogleDriveFileLocationHandler" streams file
+      downloads incrementally through @ref RestClientIo::RestClientIo::restDoRawRequestInputStream()
+      "restDoRawRequestInputStream()"; a transfer cut after the response headers are received is raised to the reader
+      and is not automatically retried, \c max_response_body_size does not apply to streamed downloads, and an open
+      stream holds a pool slot until EOF or destruction (\c HTTPCLIENT-CAPACITY-ERROR when exhausted)
     - an upload that is stopped by a cancelled thread, or by a limit of a sandbox, raises that error as it is
 
     @subsection googledrivedataprovider_v1_8 GoogleDriveDataProvider v1.8

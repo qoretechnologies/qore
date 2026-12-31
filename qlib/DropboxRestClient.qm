@@ -114,6 +114,10 @@ printf("%Y\n", ans.body);
     @section dropboxrestclientrelnotes Release Notes
 
     @subsection dropboxrestclientv1_4 DropboxRestClient v1.4
+    - added @ref DropboxRestClient::DropboxRestClientIo::contentPostStream() "contentPostStream()" for incremental
+      streaming downloads from the Dropbox content endpoint; a transfer cut after the response headers are received is
+      raised to the reader rather than retried, \c max_response_body_size does not apply to streamed downloads, and an
+      open stream holds a pool slot until EOF or destruction (\c HTTPCLIENT-CAPACITY-ERROR when exhausted)
     - JSON documents of the service are read with at most 224 nesting levels, as \c json_peer_parse_options() of the
       json module returns; a deeper document is handled like other invalid JSON
 

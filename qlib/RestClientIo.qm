@@ -290,6 +290,14 @@ resp = rc.restGet("/api/data");
     @section restclientio_relnotes Release Notes
 
     @subsection restclientio_v1_42 Version 1.42
+    - @ref RestClientIo::RestClientIo::restDoRawRequestInputStream() "restDoRawRequestInputStream()" supports an
+      optional \c max_body_size per-call option limiting the post-decompression response body size
+      (\c HTTP-CLIENT-RESPONSE-BODY-TOO-LARGE), treats an empty response body (0 bytes on the wire) with a
+      \c Content-Encoding as an empty stream rather than a truncated compressed stream, and records an error on
+      @ref RestClientIo::RestClientIoBodyInputStream::cancel() "cancel()" so subsequent reads raise
+      \c HTTPCLIENT-STREAM-CANCELLED instead of returning clean EOF; an open response stream holds a connection or
+      stream slot in the client's pool until EOF or destruction (exhausting the pool raises
+      \c HTTPCLIENT-CAPACITY-ERROR)
     - a connect error after a redirected write, or after a write that the server answered and that is sent again
       with another login, carries \c request_sent set to @ref True in its argument.  A non-hash argument such as an
       error number is available under \c original_arg (qore#10441).
@@ -5587,11 +5595,16 @@ hash<RestClient::RestResponseInfo> resp = client.restDoRequestWithResponseLimit(
             }
             list<string> codings = HttpClientIo::HttpClientStreamHandle::getContentCodings(
                 headers."content-encoding");
-            # RFC 9110 section 8.4: the codings are decoded in reverse order
-            for (int i = codings.size() - 1; i >= 0; --i) {
-                stream = new TransformInputStream(stream, get_decompressor(ContentCodingAlgorithms{codings[i]}));
+            if (!codings) {
+                return stream;
             }
-            return stream;
+            # RFC 9110 section 8.4: the codings are decoded in reverse order; resolve lazily on first read/peek so an
+            # empty body (0 bytes on the wire) with Content-Encoding returns clean EOF rather than a decompression error
+            list<string> algs = ();
+            for (int i = codings.size() - 1; i >= 0; --i) {
+                algs += ContentCodingAlgorithms{codings[i]};
+            }
+            return new RestClientIoEmptyAwareDecodedInputStream(stream, algs);
         }
 
         #! Returns the information about a response and gives the stream of its body, or raises its error
@@ -12559,9 +12572,19 @@ final class RestClientIoBodyInputStream inherits Qore::InputStream {
     }
 
     #! Cancels the underlying stream if it has not ended yet; idempotent and never throws
+    /** Any subsequent @ref read() or @ref peek() raises \c HTTPCLIENT-STREAM-CANCELLED so a cancelled transfer is
+        never mistaken for a clean end of body.
+    */
     cancel() {
         if (!done) {
             done = True;
+            pending = ();
+            if (!error && !stream_error) {
+                stream_error = {
+                    "err": "HTTPCLIENT-STREAM-CANCELLED",
+                    "desc": "the response body stream was cancelled before the end of the body",
+                };
+            }
             try {
                 stream.cancel();
             } catch (hash<ExceptionInfo> ex) {
@@ -12694,6 +12717,63 @@ final class RestClientIoBodyInputStream inherits Qore::InputStream {
         }
         pending += binary(data);
         return data.size();
+    }
+}
+
+#! Decodes one or more Content-Encoding transforms lazily, treating a 0-byte wire body as clean EOF
+/** Not exported.  If the underlying wire stream ends immediately with 0 bytes (e.g. \c Content-Length: 0 with
+    \c Content-Encoding: gzip), this stream returns clean EOF without constructing the decompressor.  If at least one
+    byte arrives, the decompression transform chain is constructed and any truncated or malformed compressed stream
+    raises its normal decompression error.
+*/
+final class RestClientIoEmptyAwareDecodedInputStream inherits Qore::InputStream {
+    private:internal {
+        Qore::InputStream raw_stream;
+        list<string> algorithms;
+        *Qore::InputStream decoded;
+        bool empty_eof = False;
+    }
+
+    constructor(Qore::InputStream raw_stream, list<string> algorithms) {
+        self.raw_stream = raw_stream;
+        self.algorithms = algorithms;
+    }
+
+    copy() {
+        throw "COPY-ERROR", "the stream of a response cannot be copied";
+    }
+
+    *binary read(int limit) {
+        if (!ensureDecoded()) {
+            return;
+        }
+        return decoded.read(limit);
+    }
+
+    int peek() {
+        if (!ensureDecoded()) {
+            return -1;
+        }
+        return decoded.peek();
+    }
+
+    private:internal bool ensureDecoded() {
+        if (empty_eof) {
+            return False;
+        }
+        if (decoded) {
+            return True;
+        }
+        if (raw_stream.peek() < 0) {
+            empty_eof = True;
+            return False;
+        }
+        Qore::InputStream s = raw_stream;
+        foreach string alg in (algorithms) {
+            s = new TransformInputStream(s, get_decompressor(alg));
+        }
+        decoded = s;
+        return True;
     }
 }
 

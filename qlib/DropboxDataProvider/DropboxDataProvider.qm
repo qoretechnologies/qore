@@ -868,6 +868,11 @@ module DropboxDataProvider {
     @section dropboxdataprovider_relnotes Release Notes
 
     @subsection dropboxdataprovider_v1_7 DropboxDataProvider v1.7
+    - @ref DropboxDataProvider::DropboxFileLocationHandler "DropboxFileLocationHandler" streams file downloads
+      incrementally through @ref DropboxRestClient::DropboxRestClientIo::contentPostStream() "contentPostStream()"; a
+      transfer cut after the response headers are received is raised to the reader rather than retried,
+      \c max_response_body_size does not apply to streamed downloads, and an open stream holds a pool slot until EOF or
+      destruction (\c HTTPCLIENT-CAPACITY-ERROR when exhausted)
     - the triggers use the poll interval of their form; before, they always used the default interval
     - the triggers watch the folder of their form, with or without its subfolders as the form says; before, they
       always watched the whole account.  Each folder has a position of its own in Dropbox, so a trigger with a folder in

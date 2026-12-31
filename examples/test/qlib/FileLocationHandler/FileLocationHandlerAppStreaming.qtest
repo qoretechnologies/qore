@@ -176,10 +176,11 @@ class FileLocationHandlerAppStreamingTest inherits QUnit::Test {
 
     constructor() : Test("FileLocationHandlerAppStreaming", "1.0") {
         addTestCase("S3: streams first bytes before last bytes, SigV4 signed, StreamReader", \s3StreamingTest());
+        addTestCase("S3: signed redirect with session token strips auth on cross-origin", \s3CrossOriginRedirectTest());
         addTestCase("S3: large 16 MiB stream keeps peak RSS well below file size", \s3LargeMemoryTest());
         addTestCase("S3: error on open, mid-transfer cut, and abandoned stream", \s3ErrorsAndCancelTest());
-        addTestCase("Dropbox: streams first bytes before last bytes, error on open, cut, cancel", \dropboxStreamingTest());
-        addTestCase("Google Drive: streams first bytes before last bytes, native doc, error, cut, cancel", \googleDriveStreamingTest());
+        addTestCase("Dropbox: streams first bytes before last bytes, error, cut, cancel", \dropboxStreamingTest());
+        addTestCase("Google Drive: streams first bytes, native doc, error, cut, cancel", \googleDriveStreamingTest());
         set_return_value(main());
     }
 
@@ -213,7 +214,7 @@ class FileLocationHandlerAppStreamingTest inherits QUnit::Test {
         return rv;
     }
 
-    private AwsRestClient::AwsRestClientIo makeS3Client() {
+    private AwsRestClient::AwsRestClientIo makeS3Client(*hash<auto> extra) {
         return new AwsRestClient::AwsRestClientIo({
             "url": srv.url,
             "aws_keyid": "AKIAIOSFODNN7EXAMPLE",
@@ -221,7 +222,45 @@ class FileLocationHandlerAppStreamingTest inherits QUnit::Test {
             "aws_region": "us-east-1",
             "aws_service": "s3",
             "timeout": 10000,
+        } + extra);
+    }
+
+    s3CrossOriginRedirectTest() {
+        # Separate origin server that MUST NOT receive Authorization or X-Amz-Security-Token
+        StagedAppServer other();
+        on_exit other.stop();
+
+        binary target_body = binary("redirected-s3-object-payload");
+        other.setRoute("/redirected-object", bool sub (Socket sock, hash<auto> req) {
+            sock.send(sprintf("HTTP/1.1 200 OK\r\nContent-Type: application/octet-stream\r\n"
+                "Content-Length: %d\r\nConnection: close\r\n\r\n", target_body.size()), 5s);
+            sock.send(target_body, 5s);
+            return False;
         });
+
+        srv.setRoute("/my-bucket/redir-key", bool sub (Socket sock, hash<auto> req) {
+            sock.send(sprintf("HTTP/1.1 302 Found\r\nLocation: %s/redirected-object\r\n"
+                "Content-Length: 0\r\nConnection: close\r\n\r\n", other.url), 5s);
+            return False;
+        });
+
+        AwsS3FileLocationHandler handler(makeS3Client({"aws_token": "session-secret-token-xyz"}), True);
+        Qore::InputStream is = handler.getBinaryStream("s3", "my-bucket/redir-key");
+        assertEq(target_body, readAll(is));
+
+        list<hash<auto>> orig_reqs = srv.takeRequests();
+        assertEq(1, orig_reqs.size());
+        assertRegex("^AWS4-HMAC-SHA256 ", orig_reqs[0].headers.authorization,
+            "original S3 request has SigV4 Authorization");
+        assertEq("session-secret-token-xyz", orig_reqs[0].headers."x-amz-security-token",
+            "original S3 request has X-Amz-Security-Token");
+
+        list<hash<auto>> other_reqs = other.takeRequests();
+        assertEq(1, other_reqs.size());
+        assertNothing(other_reqs[0].headers.authorization,
+            "cross-origin redirect strips Authorization");
+        assertNothing(other_reqs[0].headers."x-amz-security-token",
+            "cross-origin redirect strips X-Amz-Security-Token");
     }
 
     s3StreamingTest() {
@@ -488,7 +527,11 @@ class FileLocationHandlerAppStreamingTest inherits QUnit::Test {
 
         # 2. Google-native doc without export_mime_type raises GOOGLE-DRIVE-ERROR on open
         srv.setRoute("/drive/v3/files/doc123", bool sub (Socket sock, hash<auto> req) {
-            string meta = make_json({"id": "doc123", "name": "Spec", "mimeType": "application/vnd.google-apps.document"});
+            string meta = make_json({
+                "id": "doc123",
+                "name": "Spec",
+                "mimeType": "application/vnd.google-apps.document",
+            });
             sock.send(sprintf("HTTP/1.1 200 OK\r\nContent-Type: application/json\r\n"
                 "Content-Length: %d\r\nConnection: close\r\n\r\n%s", meta.size(), meta), 5s);
             return False;
