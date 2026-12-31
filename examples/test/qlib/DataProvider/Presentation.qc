@@ -154,7 +154,7 @@ class PresentationBase inherits QUnit::Test {
         addPartCase(1, "catalog checks reject stale translations without rejecting cognates",
             \sourceCatalogTranslationCheckTest());
         addPartCase(2, "all provider catalogs validate recursively", \catalogTreeTest());
-        addPartCase(3, "all source owners have complete standard locales", \sourceCatalogTreeTest());
+        addPartCase(3, "source catalogs require every standard locale and every message", \sourceCatalogTreeTest());
         set_return_value(main());
     }
 
@@ -2730,10 +2730,41 @@ class PresentationBase inherits QUnit::Test {
 
     sourceCatalogTreeTest() {
         string root = sourceRoot();
-        assertEq(0, runSourceCatalogTreeCheck(root, qoreUnderTest(),
-                root, (), True, True),
-            "repository source-tree validation infers and verifies every "
-                "production Qore provider owner module with complete standard locales");
+        string qore_bin = qoreUnderTest();
+        # Early CI checks the entire source tree once. Exercise both strict flags in each interpreter
+        # with a connection and a provider, changing only temporary copies of their catalogs.
+        string tree = make_tmp_dir("presentation-source-");
+        on_exit remove_tree(tree);
+        string qlib = join_paths(tree, "qlib");
+        mkdir(qlib);
+        foreach string owner in (("A2aClient", "A2aClientDataProvider")) {
+            string src = join_paths(root, "qlib", owner);
+            string dst = join_paths(qlib, owner);
+            mkdir(dst);
+            copy_file(join_paths(src, owner + ".qm"), join_paths(dst, owner + ".qm"));
+            mkdir(join_paths(dst, "i18n"));
+            foreach string domain in (glob(join_paths(src, "i18n", "*", "root.json"))) {
+                string target = join_paths(dst, "i18n", basename(dirname(domain)));
+                mkdir(target);
+                foreach string file in (glob(join_paths(dirname(domain), "*.json"))) {
+                    copy_file(file, join_paths(target, basename(file)));
+                }
+            }
+        }
+        assertEq(0, runSourceCatalogTreeCheck(root, qore_bin, tree, (), True, True),
+            "complete source catalogs pass both strict checks");
+
+        string path = glob(join_paths(qlib, "A2aClientDataProvider", "i18n", "*", "de.json")).first();
+        hash<auto> catalog = parse_json(ReadOnlyFile::readTextFile(path));
+        unlink(path);
+        assertEq(2, runSourceCatalogTreeCheck(root, qore_bin, tree, (), True, True),
+            "a missing standard locale is rejected");
+
+        string id = catalog.locales.de.messages.firstKey();
+        remove catalog.locales.de.messages{id};
+        writeJson(path, catalog);
+        assertEq(2, runSourceCatalogTreeCheck(root, qore_bin, tree, (), True, True),
+            "a present locale missing one message is rejected");
     }
 
     sourceCatalogTranslationCheckTest() {

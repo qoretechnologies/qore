@@ -1815,7 +1815,7 @@ examples/test/qlib/DataProvider/PipelineSubmitterSandbox.qtest	8.0	8.0	-	10.0	10
 examples/test/qlib/DataProvider/PipelineThreadCancelled.qtest	2.0	0.0	-	1.0	1.0	-	-	1.0	-	2.0	0.0
 examples/test/qlib/DataProvider/Presentation-1.qtest	152.0	47.0	-	71.0	159.0	-	-	65.0	-	105.0	61.0
 examples/test/qlib/DataProvider/Presentation-2.qtest	58.0	39.0	-	53.0	63.0	-	-	129.0	-	169.0	28.0
-examples/test/qlib/DataProvider/Presentation-3.qtest	506.0	94.0	-	399.0	212.0	-	-	441.0	-	375.0	82.0
+examples/test/qlib/DataProvider/Presentation-3.qtest	-	-	-	-	-	-	-	-	-	-	-
 examples/test/qlib/DataProvider/PresentationTextsNoDocMarkup.qtest	28.0	12.0	-	31.0	43.0	-	-	48.0	-	44.0	14.0
 examples/test/qlib/DataProvider/PresentationTypeIdentity.qtest	1.0	1.0	-	1.0	1.0	-	-	1.0	-	0.0	0.0
 examples/test/qlib/DataProvider/ProcessWideCallbackRegistries.qtest	6.0	2.0	-	3.0	6.0	-	-	6.0	-	6.0	2.0
