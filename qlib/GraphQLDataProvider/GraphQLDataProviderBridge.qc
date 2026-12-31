@@ -146,14 +146,20 @@ public class DataProviderGraphQLSchema {
           affected records (instead of an affected-row count); the records are read via a
           non-atomic follow-up search (default @ref False)
         - \c max_type_depth (int): the maximum nesting depth of generated types; deeper values have the \c JSON
-          custom scalar (default 8)
+          custom scalar (default 8, at least 1)
         - \c max_generated_types (int): the maximum number of object types generated for the types of the fields of a
           record, and of input types as well (default 10000); a type that several fields refer to is generated for each
           path to it.  Types are generated level by level, as long as all the types of a level are within the limit;
-          objects in deeper levels have the \c JSON custom scalar.  The types of the record's own fields are always
-          generated.  The limit applies to the provider and to each child provider
+          objects in deeper levels have the \c JSON custom scalar.  The object types of the record's own fields are
+          always generated.  The limit applies to the provider and to each child provider on its own; there is no
+          limit for all of them together.  At least 1
 
-        @throw GRAPHQL-SCHEMA-ERROR the provider does not expose a record type
+        @note An object with the \c JSON custom scalar can be given with the GraphQL names of its fields or with the
+        provider's own names.  As for an object with a generated type, a name that no field has is an error, and so are
+        two names for one field; an object whose type accepts other fields keeps them as they are given.
+
+        @throw GRAPHQL-SCHEMA-ERROR the provider does not expose a record type, or \c max_type_depth or
+        \c max_generated_types is not an integer greater than 0
     */
     constructor(DataProvider::AbstractDataProvider n_provider, *hash<auto> opts) {
         provider = n_provider;
@@ -170,16 +176,25 @@ public class DataProviderGraphQLSchema {
         if (exists opts.return_records) {
             return_records = opts.return_records;
         }
-        if (exists opts.max_type_depth) {
-            max_type_depth = opts.max_type_depth;
-        }
-        if (exists opts.max_generated_types) {
-            max_generated_types = opts.max_generated_types;
-        }
+        max_type_depth = getLimit(opts, "max_type_depth", max_type_depth);
+        max_generated_types = getLimit(opts, "max_generated_types", max_generated_types);
         if (exists opts.max_provider_depth) {
             max_provider_depth = opts.max_provider_depth;
         }
         generate();
+    }
+
+    #! returns the value of an option that is a limit
+    private static int getLimit(*hash<auto> opts, string name, int default_value) {
+        auto value = opts{name};
+        if (!exists value) {
+            return default_value;
+        }
+        if (value.typeCode() != NT_INT || value < 1) {
+            throw GRAPHQL_SCHEMA_ERROR, sprintf("the option %y must be an integer greater than 0; got %y (type %y)",
+                name, value, value.type());
+        }
+        return value;
     }
 
     #! returns the generated SDL schema
@@ -298,6 +313,7 @@ public class DataProviderGraphQLSchema {
                 hash<DataProviderInfo> cinfo = cp.getInfo();
                 string childField = sanitizeName(cn);
                 string childTypeName = record_type_name + "Child" + capitalize(childField);
+                int record_depth = object_type_depth;
                 int child_depth = getObjectTypeDepth(crt);
                 # the object type of the child's record is level 0 here, and the types of its fields are level 1
                 object_type_depth = child_depth + 1;
@@ -316,6 +332,7 @@ public class DataProviderGraphQLSchema {
                 # keeping the per-provider filter-operator gating unambiguous.
                 hash<auto> cm = generateChildMutations(cn, childField, childTypeName, crt, cinfo,
                     parentP, allow_templates, return_records);
+                object_type_depth = record_depth;
                 child_mutation_fields += cm.fields;
                 child_mut_resolvers += cm.resolvers;
                 defs += cm.defs;
@@ -567,10 +584,14 @@ public class DataProviderGraphQLSchema {
 
     #! performs a single update (no transaction handling); returns the affected count or, when
     #! \c return_records is set, the affected records (re-read after the update)
-    static auto updateRecordsCore(hash<auto> spec, hash<auto> args) {
+    /** @param spec the resolver spec
+        @param args the arguments of the update
+        @param prefix the place of the arguments in those of the mutation, for errors
+    */
+    static auto updateRecordsCore(hash<auto> spec, hash<auto> args, string prefix = "") {
         string dpql = DataProviderGraphQLSchema::requireSelector(spec, args, "update");
         AbstractDataProvider p = spec.provider;
-        hash<auto> set = DataProviderGraphQLSchema::toProviderRec(spec, args.set);
+        hash<auto> set = DataProviderGraphQLSchema::toProviderRec(spec, args.set, prefix + "set");
         if (!spec.return_records) {
             return p.updateRecords(set, dpql, {});
         }
@@ -625,7 +646,8 @@ public class DataProviderGraphQLSchema {
             AbstractDataProvider p = spec.provider;
             p.beginTransaction();
             try {
-                list<auto> rv = map DataProviderGraphQLSchema::updateRecordsCore(spec, $1), ops;
+                list<auto> rv = map DataProviderGraphQLSchema::updateRecordsCore(spec, $1,
+                    sprintf("ops[%d].", $#)), ops;
                 p.commit();
                 return rv;
             } catch (hash<ExceptionInfo> ex) {
@@ -633,7 +655,7 @@ public class DataProviderGraphQLSchema {
                 rethrow;
             }
         }
-        return map DataProviderGraphQLSchema::updateRecordsCore(spec, $1), ops;
+        return map DataProviderGraphQLSchema::updateRecordsCore(spec, $1, sprintf("ops[%d].", $#)), ops;
     }
 
     #! applies a batch of delete operations, each with its own selector; returns a list of
@@ -676,7 +698,8 @@ public class DataProviderGraphQLSchema {
     #! creates a batch of records, returning the number created
     static int execCreateMany(hash<auto> spec, hash<auto> args) {
         AbstractDataProvider p = spec.provider;
-        list<auto> rows = map DataProviderGraphQLSchema::toProviderRec(spec, $1), args.records;
+        list<auto> rows = map DataProviderGraphQLSchema::toProviderRec(spec, $1, "records", $#),
+            args.records;
         p.createRecordsBulk(rows);
         return rows.size();
     }
@@ -684,7 +707,8 @@ public class DataProviderGraphQLSchema {
     #! upserts a batch of records, returning the list of record ids
     static list<auto> execUpsertMany(hash<auto> spec, hash<auto> args) {
         AbstractDataProvider p = spec.provider;
-        list<auto> rows = map DataProviderGraphQLSchema::toProviderRec(spec, $1), args.records;
+        list<auto> rows = map DataProviderGraphQLSchema::toProviderRec(spec, $1, "records", $#),
+            args.records;
         return p.upsertRecordsBulk(rows) ?? ();
     }
 
@@ -1076,8 +1100,27 @@ public class DataProviderGraphQLSchema {
     #! converts a hash of GraphQL argument values to a provider record, recursively round-tripping
     #! sanitized GraphQL field names back to the provider's native names (including nested objects
     #! and lists of objects)
-    static hash<auto> toProviderRec(hash<auto> spec, hash<auto> gqlArgs) {
-        return DataProviderGraphQLSchema::toProviderRecFields(spec.record_type, gqlArgs);
+    /** @param spec the resolver spec (record type)
+        @param gqlArgs the GraphQL argument values of the record
+        @param path the place of the record in the arguments, or that of the list with the record, for errors
+        @param index the index of the record, if it is in a list
+
+        @return the record with the provider's native field names
+
+        @throw GRAPHQL-EXECUTION-ERROR a name in an object is not the name of a field, or it does not stand for one
+        field only
+    */
+    static hash<auto> toProviderRec(hash<auto> spec, hash<auto> gqlArgs, string path = "", *int index) {
+        try {
+            return DataProviderGraphQLSchema::toProviderRecFields(spec.record_type, gqlArgs);
+        } catch (hash<ExceptionInfo> ex) {
+            if (ex.err != GRAPHQL_EXECUTION_ERROR) {
+                rethrow;
+            }
+        }
+        # the places of the values are only made for an error: the same error is raised again, with its place
+        return DataProviderGraphQLSchema::toProviderRecFields(spec.record_type, gqlArgs,
+            exists index ? sprintf("%s[%d]", path, index) : path);
     }
 
     #! recursively maps GraphQL input values to provider field names, driven by the provider's field
@@ -1086,44 +1129,114 @@ public class DataProviderGraphQLSchema {
         @ref sanitizeName()); if @ref NOTHING the input is passed through unchanged
         @param gqlArgs the coerced GraphQL input hash (keyed by sanitized GraphQL names); an object that is a \c JSON
         value in the schema can also have the provider's own field names, as in the \c JSON values that are returned
+        @param path the place of the object in the arguments, for errors; empty for the arguments themselves, and not
+        given if an error needs no place
+        @param other_fields if the object can have fields that are not in \a fields; they are returned as they are
 
         @return a hash keyed by the provider's native field names
+
+        @throw GRAPHQL-EXECUTION-ERROR a name is not the name of a field, or it does not stand for one field only
     */
-    static hash<auto> toProviderRecFields(*hash<string, AbstractDataField> fields, hash<auto> gqlArgs) {
+    static hash<auto> toProviderRecFields(*hash<string, AbstractDataField> fields, hash<auto> gqlArgs,
+            *string path, bool other_fields = False) {
         if (!fields) {
             return gqlArgs;
         }
+        # the names in the arguments by field; a JSON value can have the provider's own names
+        hash<string, string> names();
+        foreach string fname in (keys fields) {
+            if (gqlArgs.hasKey(fname)) {
+                names{fname} = fname;
+            }
+        }
+        # the names that are not the provider's own name of a field
+        hash<auto> others = gqlArgs - (keys fields);
+        if (others) {
+            hash<string, string> gql_names();
+            # the GraphQL names that several fields have
+            hash<string, bool> ambiguous();
+            foreach string fname in (keys fields) {
+                string name = DataProviderGraphQLSchema::sanitizeName(fname);
+                if (gql_names.hasKey(name)) {
+                    ambiguous{name} = True;
+                } else {
+                    gql_names{name} = fname;
+                }
+            }
+            foreach string name in (keys others) {
+                *string fname = gql_names{name};
+                if (exists fname && !ambiguous{name} && !gqlArgs.hasKey(fname)) {
+                    names{fname} = name;
+                    remove others{name};
+                    continue;
+                }
+                if (other_fields) {
+                    continue;
+                }
+                string error_name = AbstractDataProvider::getErrorName(name);
+                string place = path.val() ? AbstractDataProvider::getErrorName(path) : "the arguments";
+                if (!exists fname) {
+                    throw GRAPHQL_EXECUTION_ERROR, sprintf("unknown field %s in %s", error_name, place);
+                }
+                if (ambiguous{name}) {
+                    throw GRAPHQL_EXECUTION_ERROR, sprintf("the name %s in %s stands for more than one field: %s",
+                        error_name, place, AbstractDataProvider::getErrorNames((select keys fields,
+                            DataProviderGraphQLSchema::sanitizeName($1) == name)));
+                }
+                throw GRAPHQL_EXECUTION_ERROR, sprintf("the names %s and %s in %s stand for the same field",
+                    AbstractDataProvider::getErrorName(fname), error_name, place);
+            }
+        }
         hash<auto> out();
         foreach string fname in (keys fields) {
-            string name = DataProviderGraphQLSchema::sanitizeName(fname);
-            # a JSON value can have the provider's own name, and a GraphQL name can be the name of another field
-            if (gqlArgs.hasKey(fname) || fields.hasKey(name)) {
-                name = fname;
+            *string name = names{fname};
+            if (exists name) {
+                out{fname} = DataProviderGraphQLSchema::convertInputValue(fields{fname}.getType(), gqlArgs{name},
+                    exists path ? (path.val() ? path + "." + name : name) : NOTHING);
             }
-            if (!gqlArgs.hasKey(name)) {
-                continue;
-            }
-            out{fname} = DataProviderGraphQLSchema::convertInputValue(fields{fname}.getType(), gqlArgs{name});
         }
-        return out;
+        return out + others;
     }
 
     #! recursively converts a single GraphQL input value to its provider representation, descending
     #! into nested object types and lists of objects to round-trip field names
-    static auto convertInputValue(AbstractDataProviderType t, auto v) {
+    /** @param t the type of the value
+        @param v the value
+        @param path the place of the value in the arguments, for errors; not given if an error needs no place
+
+        @return the value with the provider's native field names
+
+        @throw GRAPHQL-EXECUTION-ERROR a name in an object is not the name of a field, or it does not stand for one
+        field only
+    */
+    static auto convertInputValue(AbstractDataProviderType t, auto v, *string path) {
         if (!exists v) {
             return v;
         }
         # a real list type has an element type; recurse into each element
         *AbstractDataProviderType et = DataProviderGraphQLSchema::getListElementType(t);
         if (et && v.typeCode() == NT_LIST) {
-            return map DataProviderGraphQLSchema::convertInputValue(et, $1), v;
+            return exists path
+                ? (map DataProviderGraphQLSchema::convertInputValue(et, $1, sprintf("%s[%d]", path, $#)), v)
+                : (map DataProviderGraphQLSchema::convertInputValue(et, $1), v);
         }
         *hash<string, AbstractDataField> fields = t.getFields();
         if (fields && v.typeCode() == NT_HASH) {
-            return DataProviderGraphQLSchema::toProviderRecFields(fields, v);
+            return DataProviderGraphQLSchema::toProviderRecFields(fields, v, path,
+                DataProviderGraphQLSchema::hasOtherFields(t));
         }
         return v;
+    }
+
+    #! returns @ref True if a value of a type with fields can have other fields as well
+    /** The type of a record or a hashdecl tells it; the values of any other type with fields, such as a file, are
+        checked by the type itself, so the provider gets their other fields
+    */
+    private static bool hasOtherFields(AbstractDataProviderType t) {
+        if (t instanceof HashDataType) {
+            return exists cast<HashDataType>(t).getDefaultOtherFieldType();
+        }
+        return !(t instanceof HashDeclDataType);
     }
 
     #! recursively determines whether a parsed DPQL expression contains a template reference
@@ -1199,32 +1312,56 @@ public class DataProviderGraphQLSchema {
         the level of the types of the record's own fields, if there is no other
     */
     private int getObjectTypeDepth(hash<string, AbstractDataField> record) {
-        list<AbstractDataProviderType> level = map $1.getType(), record.iterator();
+        int max_depth = max_type_depth;
+        # the number of the object types in the levels before the current one
         int count = 0;
-        for (int depth = 0; depth <= max_type_depth; ++depth) {
-            list<AbstractDataProviderType> next_level = ();
-            foreach AbstractDataProviderType t in (level) {
-                # as in mapType(): a list's element type and an object's fields are one level deeper
-                *AbstractDataProviderType et = DataProviderGraphQLSchema::getListElementType(t);
-                if (et) {
-                    push next_level, et;
-                    continue;
-                }
-                *hash<string, AbstractDataField> fields = t.getFields();
-                if (!fields) {
-                    continue;
-                }
-                if (++count > max_generated_types && depth) {
-                    return depth - 1;
-                }
-                next_level += map $1.getType(), fields.iterator();
+        # the number of the object types found in each level
+        hash<string, int> counts = {};
+        # the fields to read in each level; a type is counted before its fields are added
+        hash<auto> levels = {};
+        push levels."0", record;
+        for (int depth = 0; depth <= max_depth && levels; ++depth) {
+            string key = depth.toString();
+            # an object type in nested lists is found some levels before its own
+            if (depth && count + (counts{key} ?? 0) > max_generated_types) {
+                return depth - 1;
             }
-            if (!next_level) {
-                break;
+            foreach hash<auto> fields in (remove levels{key}) {
+                foreach AbstractDataField field in (fields.iterator()) {
+                    AbstractDataProviderType t = field.getType();
+                    # as in mapType(): a list's element type is one level deeper, and so are an object's fields
+                    int level = depth;
+                    while (level <= max_depth) {
+                        *AbstractDataProviderType et = DataProviderGraphQLSchema::getListElementType(t);
+                        if (!et) {
+                            break;
+                        }
+                        t = et;
+                        ++level;
+                    }
+                    if (level > max_depth) {
+                        continue;
+                    }
+                    *hash<string, AbstractDataField> type_fields = t.getFields();
+                    if (!type_fields) {
+                        continue;
+                    }
+                    string level_key = level.toString();
+                    int level_count = (counts{level_key} ?? 0) + 1;
+                    if (level && count + level_count > max_generated_types) {
+                        if (level == depth) {
+                            return depth - 1;
+                        }
+                        max_depth = level - 1;
+                        continue;
+                    }
+                    counts{level_key} = level_count;
+                    push levels{(level + 1).toString()}, type_fields;
+                }
             }
-            level = next_level;
+            count += counts{key} ?? 0;
         }
-        return max_type_depth;
+        return max_depth;
     }
 
     #! recursively maps a data provider type to a GraphQL type reference, generating nested object

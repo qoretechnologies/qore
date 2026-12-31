@@ -194,8 +194,9 @@ it to a `GraphQLHandler`), which is why the bridge has no HTTP/WebSocket depende
 **Type mapping** recurses the DataProvider type tree: scalar base types map to GraphQL scalars;
 dates to a `DateTime` custom scalar (ISO-8601 via the executor coercer hook), binary to `Base64`,
 free-form hashes to `JSON`; list types to GraphQL lists; object/hash types with declared fields to
-generated nested GraphQL object types. Recursion is bounded (`max_type_depth`) with a `JSON`
-fallback for unbounded/recursive types. (Note: "soft" Qore types report `isList()` true but have no
+generated nested GraphQL object types. Recursion is bounded by the depth (`max_type_depth`)
+and by the number of generated types (`max_generated_types`, counted level by level for each provider) with a
+`JSON` fallback for unbounded/recursive types. (Note: "soft" Qore types report `isList()` true but have no
 element type, so a real list is detected by the presence of an element type.)
 
 GraphQL forbids using an output object type in input position, so a non-scalar field appearing in a
@@ -204,6 +205,12 @@ type generated alongside its output `type` (recursively, including lists of obje
 sanitized nested field names round-trip back to the provider's native names structurally — driven by
 the provider record type, not a precomputed map — so arbitrarily deep nested objects and
 lists-of-objects map back correctly.
+
+An object below the generated types is a `JSON` value, which the GraphQL validation does not check, so
+the bridge checks its names while it maps them. They can be the GraphQL names or the provider's own
+names; a name that no field has, two names for one field, and a GraphQL name that several fields have
+are errors that name the field and its place (ex: `unknown field "x" in "outer.list[1]"`). An object
+whose type accepts other fields keeps them as they are given.
 
 **Capabilities → operations**, gated on `DataProviderInfo` flags:
 - `supports_read` → a `search` query field;

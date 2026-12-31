@@ -63,7 +63,7 @@ class NamesProvider inherits DataProvider::AbstractDataProvider {
 class GraphQLJsonNamesTest inherits QUnit::Test {
     private {
         # the inner object is a JSON value with this option
-        const Options = {"max_type_depth": 0};
+        const Options = {"max_generated_types": 1};
     }
 
     constructor() : Test("GraphQLJsonNames", "1.0") {
@@ -104,7 +104,7 @@ class GraphQLJsonNamesTest inherits QUnit::Test {
     private auto create(hash<auto> inner) {
         NamesProvider provider();
         GraphQLExecutor ex = DataProviderGraphQLSchema::createExecutor(provider, Options);
-        hash<auto> r = ex.execute("mutation ($v: JSON!, $l: JSON!) "
+        hash<auto> r = ex.execute("mutation ($v: JSON!, $l: [JSON!]!) "
             "{ create(id: 1, outer: {inner: $v, list: $l}) { id } }", {"v": inner, "l": (inner,)});
         assertNothing(r.errors);
         auto rv = provider.data[0].outer;

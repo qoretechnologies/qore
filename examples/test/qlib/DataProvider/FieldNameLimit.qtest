@@ -18,6 +18,9 @@ class FieldNameLimitTest inherits QUnit::Test {
     private {
         # the greatest number of fields in the list, as documented
         const Limit = 10000;
+
+        # the greatest number of levels, as documented
+        const Levels = 64;
     }
 
     constructor() : Test("FieldNameLimit", "1.0") {
@@ -25,6 +28,7 @@ class FieldNameLimitTest inherits QUnit::Test {
         addTestCase("a type that refers to itself is listed completely", \ringTest());
         addTestCase("exactly the limit is listed", \atLimitTest());
         addTestCase("a level over the limit is not listed", \overLimitTest());
+        addTestCase("64 levels are listed", \levelsTest());
         addTestCase("the levels start at the type given", \prefixTest());
         addTestCase("the fields of the type itself are always listed", \ownFieldsTest());
         set_return_value(main());
@@ -99,6 +103,20 @@ class FieldNameLimitTest inherits QUnit::Test {
         assertEq(1110, l.size());
         assertEq(getAll(level, "", "", 3), l);
         assertEq(("w0", "w0.w0", "w0.w0.w0", "w0.w0.w1"), (map $1.value, l[0..3]));
+    }
+
+    private levelsTest() {
+        foreach int size in ((Levels - 1, Levels, Levels + 1, Levels + 6)) {
+            HashDataType t("last");
+            addFields(t, "w", 1);
+            for (int i = 1; i < size; ++i) {
+                t = getWide(t, 1);
+            }
+            list<string> l = getValues(t);
+            int expected = min(size, Levels);
+            assertEq(expected, l.size(), "levels: " + size);
+            assertEq(expected, l.last().split(".").size(), "levels: " + size);
+        }
     }
 
     private prefixTest() {

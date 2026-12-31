@@ -63,6 +63,21 @@ class LimitProvider inherits DataProvider::AbstractDataProvider {
     }
 }
 
+#! a field that counts how often its type is read
+class CountedField inherits QoreDataField {
+    public {
+        static int calls = 0;
+    }
+
+    constructor(string name, AbstractDataProviderType type) : QoreDataField(name, name, type) {
+    }
+
+    AbstractDataProviderType getType() {
+        ++calls;
+        return QoreDataField::getType();
+    }
+}
+
 class GraphQLTypeLimitTest inherits QUnit::Test {
     constructor() : Test("GraphQLTypeLimit", "1.0") {
         addTestCase("a record below the limit has all its types", \belowTest());
@@ -70,6 +85,9 @@ class GraphQLTypeLimitTest inherits QUnit::Test {
         addTestCase("the order of the fields does not matter", \orderTest());
         addTestCase("the types of the record's own fields are always generated", \ownFieldsTest());
         addTestCase("a type that refers to itself", \ringTest());
+        addTestCase("lists in lists", \nestedListTest());
+        addTestCase("the types of a level are read up to the limit", \readTest());
+        addTestCase("values of the options", \optionTest());
         addTestCase("a child provider", \childTest());
         addTestCase("values of types that are not generated", \valueTest());
         set_return_value(main());
@@ -98,9 +116,10 @@ class GraphQLTypeLimitTest inherits QUnit::Test {
         assertEq(3, count("input", sdl));
         assertRegex("type thingRecordA \\{\n  name: String!?\n  b: JSON!?\n  b2: JSON!?\n\\}", sdl);
 
-        # the limit of the depth stays
-        sdl = getSdl(getRecord(), {"max_type_depth": 0, "max_generated_types": 100});
-        assertEq(3, count("type", sdl));
+        # the limit of the depth stays; every value in a deeper level is JSON
+        sdl = getSdl(getRecord(), {"max_type_depth": 1, "max_generated_types": 100});
+        assertEq(9, count("type", sdl));
+        assertRegex("type thingRecordAB \\{\n  name: JSON!?\n  c: JSON!?\n\\}", sdl);
     }
 
     private orderTest() {
@@ -126,7 +145,7 @@ class GraphQLTypeLimitTest inherits QUnit::Test {
     }
 
     private ownFieldsTest() {
-        foreach int limit in ((0, 1, 2)) {
+        foreach int limit in ((1, 2)) {
             string sdl = getSdl(getRecord(), {"max_generated_types": limit});
             assertEq(3, count("type", sdl), "limit " + limit);
             assertEq(3, count("input", sdl), "limit " + limit);
@@ -146,6 +165,57 @@ class GraphQLTypeLimitTest inherits QUnit::Test {
         assertEq(15, count("input", sdl));
         # all 9 levels
         assertEq(511, count("type", getSdl(record)));
+    }
+
+    private nestedListTest() {
+        # the object type in the lists is two levels below that of the record's own field
+        hash<string, AbstractDataField> record = {};
+        AbstractDataProviderType leaf = getObject("leaf", {});
+        record.lists = new QoreDataField("lists", "lists", new ListDataType(new ListDataType(leaf)));
+        record.a = new QoreDataField("a", "a", getObject("a", {"b": getObject("b", {"c": leaf})}));
+        foreach int limit in ((1, 2, 3, 4)) {
+            string sdl = getSdl(record, {"max_generated_types": limit});
+            # one type in each of the first two levels, and two in the third one
+            assertEq(limit == 3 ? 2 : limit, count("type", sdl), "limit " + limit);
+            assertEq(limit == 3 ? 2 : limit, count("input", sdl), "limit " + limit);
+        }
+        assertEq(2, count("type", getSdl(record, {"max_type_depth": 1})));
+        assertEq(4, count("type", getSdl(record, {"max_type_depth": 2})));
+    }
+
+    private readTest() {
+        # an object with 20 objects in the first level below it
+        HashDataType wide("wide");
+        AbstractDataProviderType leaf = getObject("leaf", {});
+        for (int i = 0; i < 20; ++i) {
+            wide.addField(new CountedField("w" + i, leaf));
+        }
+        hash<string, AbstractDataField> record = {};
+        record.top = new QoreDataField("top", "top", getObject("top", {"wide": wide}));
+        # the same types are generated with either limit
+        CountedField::calls = 0;
+        string sdl = getSdl(record, {"max_type_depth": 1});
+        int calls = CountedField::calls;
+        assertEq(2, count("type", sdl));
+        CountedField::calls = 0;
+        assertEq(sdl, getSdl(record, {"max_generated_types": 5}));
+        # 3 more types are within the limit, and the next one is over it
+        assertEq(4, CountedField::calls - calls);
+    }
+
+    private optionTest() {
+        foreach string name in (("max_type_depth", "max_generated_types")) {
+            foreach auto value in ((0, -1, "10", 1.5, True, (1,))) {
+                hash<auto> opts = {};
+                opts{name} = value;
+                assertThrows("GRAPHQL-SCHEMA-ERROR", name, \getSdl(), (getRecord(), opts),
+                    sprintf("%s: %y", name, value));
+            }
+            # no value is the default
+            hash<auto> opts = {};
+            opts{name} = NOTHING;
+            assertEq(getSdl(getRecord()), getSdl(getRecord(), opts));
+        }
     }
 
     private childTest() {

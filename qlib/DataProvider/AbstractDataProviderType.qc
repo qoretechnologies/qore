@@ -3167,8 +3167,8 @@ AbstractDataProviderType restored = AbstractDataProviderType::getFromGraph(graph
 
         A type that more than one field refers to is listed again below each of them.  At most 10,000 fields are
         listed: the fields of \a type are always listed, and the fields of the types below it are listed level by
-        level, as long as all the fields of a level are within the limit.  The fields of the levels after that are not
-        in the list, which does not say that there are any.
+        level, as long as all the fields of a level are within the limit, and at most 64 levels with that of the fields
+        of \a type.  The fields of the levels after that are not in the list, which does not say that there are any.
 
         @param type the data provider type to enumerate fields from
         @param prefix the field path of the type in the record (empty for top-level)
@@ -3206,7 +3206,7 @@ AbstractDataProviderType restored = AbstractDataProviderType::getFromGraph(graph
         },);
         list<list<hash<Priv::FieldNameEntry>>> groups = ();
         int count = fields.size();
-        while (level) {
+        for (int levels = 0; level && levels < Priv::MaxFieldNameLevels; ++levels) {
             list<hash<Priv::FieldNameGroup>> next_level = ();
             # the index of the first group of the next level
             int first = groups.size() + level.size();
@@ -3229,8 +3229,15 @@ AbstractDataProviderType restored = AbstractDataProviderType::getFromGraph(graph
 }
 
 namespace Priv {
-#! The greatest number of fields that getFieldNamesAsAllowedValues() lists, except the fields of the type itself
+#! The greatest number of fields that getFieldNamesAsAllowedValues() lists
+/** The fields of the type itself are counted, and they are listed also if there are more of them
+*/
 const int MaxFieldNames = 10000;
+
+#! The greatest number of levels of fields that getFieldNamesAsAllowedValues() lists, with the fields of the type itself
+/** It limits the length of the paths and the number of the types on a path, which are kept for each type
+*/
+const int MaxFieldNameLevels = 64;
 
 #! The fields of a type on one path to it, for getFieldNamesAsAllowedValues()
 hashdecl FieldNameGroup {
