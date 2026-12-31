@@ -2371,6 +2371,12 @@
     @ref ConnectionProvider::AbstractConnection::allowEnvReferences() "AbstractConnection::allowEnvReferences()" or
     creates the object under a grant (see @ref util_env_subst_grants "EnvReferenceProof").
 
+    @par Environment Variables in the Path of a File URL
+    The references in the path of a \c file URL given to @ref Util::get_file_from_url() "get_file_from_url()" changed
+    for all code: <tt>\${NAME}</tt> and <tt>\$(NAME)</tt> are references as well as \c $NAME, and a dollar sign
+    before an underscore or a digit is not (\c $_NAME, \c $5); write <tt>\${_NAME}</tt> for such a name (see
+    @ref util_3_18 "Util 3.18").
+
     @par Name Resolution Requires the NETWORK Functional Domain
     @ref Qore::gethostbyname() "gethostbyname()", @ref Qore::getaddrinfo() "getaddrinfo()" and the other name-resolution
     functions are in the \c NETWORK as well as the \c EXTERNAL_INFO @ref function_domains "functional domain", so
@@ -2487,6 +2493,12 @@
     gives the paths of its responses relative to its root directory, and those of its errors as given, and a
     @ref ConnectionProvider::FilesystemConnection "FilesystemConnection" shows its directory as the root directory
     (see @ref filedataprovider_root_lock "Root Directory and Lock"; <a href="https://github.com/qoretechnologies/qore/issues/7954">issue 7954</a>).
+
+    @par Locked File Data Providers Take Only Relative Paths From Code That Does Not See Their Root Directory
+    Code that the root directory of a locked @ref FileDataProvider::FileDataProvider "FileDataProvider" is not shown to
+    gets \c SANDBOX-ERROR for an absolute path, and for one that leaves the root directory by its text and comes back,
+    such as \c "../root/file"; a host gives such code relative paths (see
+    @ref filedataprovider_v2_6 "FileDataProvider v2.6").
 
     @par Sandboxed Code Serializes and Deserializes Only the Public State of Trusted Classes
     Code with sandboxed callers, or restricted from a domain that a lent object is lent for, cannot serialize

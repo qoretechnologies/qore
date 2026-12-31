@@ -112,7 +112,7 @@ public class FileMkdirDataProvider inherits FileDataProviderBase {
         # confined request may not reach); a directory created after this check is found by mkdir_ex() below
         if (is_dir(path)) {
             if (exclusive) {
-                throw "PATH-EXISTS-ERROR", sprintf("directory %y already exists", path);
+                throw "PATH-EXISTS-ERROR", sprintf("directory %y already exists", path), Err::EEXIST;
             }
             return False;
         }
@@ -127,7 +127,7 @@ public class FileMkdirDataProvider inherits FileDataProviderBase {
                 rethrow;
             }
             if (exclusive) {
-                throw "PATH-EXISTS-ERROR", sprintf("directory %y already exists", path);
+                throw "PATH-EXISTS-ERROR", sprintf("directory %y already exists", path), Err::EEXIST;
             }
             if (!is_dir(path)) {
                 rethrow;

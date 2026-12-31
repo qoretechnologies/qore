@@ -89,7 +89,7 @@ public class FileMoveDataProvider inherits FileDataProviderBase {
         # relative to the root directory for code restricted from external information (qore#7954)
         return {
             "target": getResponseTarget(runFsUtilConfined("move_path", (req.source, req.target, req.overwrite),
-                (given_source, given_target)), req.target, given_target, given_source),
+                (given_source, given_target)), req.target, given_target, req.source),
         };
     }
 

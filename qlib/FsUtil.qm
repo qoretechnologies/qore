@@ -83,7 +83,7 @@ module FsUtil {
     @section fsutil_relnotes Release Notes
 
     @subsection fsutil_v1_6 Version 1.6
-    - an exception for an error of the system has the error number as its argument
+    - an exception for an error of the system, or for a target that exists, has the error number as its argument
 
     @subsection fsutil_v1_5 Version 1.5
     - added @ref FsUtil::walk() to visit directory trees in top-down or bottom-up order (issue #3000)
@@ -1087,7 +1087,7 @@ FsUtil::walk(".", sub (string path, list<string> dirs, list<string> files) {
             } else {
                 if (!merge) {
                     throw "PATH-EXISTS-ERROR", sprintf("Destination already %y exists (file type %y)", destination,
-                        hstat(destination).type);
+                        hstat(destination).type), Err::EEXIST;
                 }
             }
         } else {
@@ -1100,7 +1100,7 @@ FsUtil::walk(".", sub (string path, list<string> dirs, list<string> files) {
                     rethrow;
                 }
                 if (!overwrite && !merge) {
-                    throw "PATH-EXISTS-ERROR", sprintf("Destination %y already exists", destination);
+                    throw "PATH-EXISTS-ERROR", sprintf("Destination %y already exists", destination), Err::EEXIST;
                 }
             }
         }
@@ -1247,7 +1247,7 @@ FsUtil::walk(".", sub (string path, list<string> dirs, list<string> files) {
         *hash<StatInfo> dst_stat = hstat(destination);
         if (!overwrite && exists dst_stat) {
             throw "PATH-EXISTS-ERROR", sprintf("Destination path %y already exists and overwriting is forbidden",
-                destination);
+                destination), Err::EEXIST;
         }
 
         foreach *hash<StatInfo> stat in (src_stat, dst_stat) {
@@ -1268,7 +1268,7 @@ FsUtil::walk(".", sub (string path, list<string> dirs, list<string> files) {
                 # the link is created atomically: a target created concurrently is not replaced (qore#8069)
                 if (!overwrite && ex.err == "SYMLINK-ERROR" && ex.arg == Err::EEXIST) {
                     throw "PATH-EXISTS-ERROR", sprintf("Destination path %y already exists and overwriting is "
-                        "forbidden", destination);
+                        "forbidden", destination), Err::EEXIST;
                 }
                 rethrow;
             }
@@ -1319,7 +1319,7 @@ FsUtil::walk(".", sub (string path, list<string> dirs, list<string> files) {
         } catch (hash<ExceptionInfo> ex) {
             if (ex.err == "PATH-EXISTS-ERROR") {
                 throw "PATH-EXISTS-ERROR", sprintf("Destination path %y already exists and overwriting is forbidden",
-                    destination);
+                    destination), Err::EEXIST;
             }
             rethrow;
         }
@@ -1403,7 +1403,7 @@ create_file_no_replace("/var/spool/out/invoice.pdf", sub (File f) { f.write(pdf)
         # caller allows reading the path; the rename or the link checks it again atomically, also where the policy
         # allows creating but not reading files there (qore#8259)
         if (SandboxManager::isFilesystemAccessAllowed(path, QSEC_READ) && exists hlstat(path)) {
-            throw "PATH-EXISTS-ERROR", sprintf("%y already exists", path);
+            throw "PATH-EXISTS-ERROR", sprintf("%y already exists", path), Err::EEXIST;
         }
         string dir = dirname(path);
         # the temporary file is removed by its rename, and by the cleanup if it cannot be published, which needs delete
@@ -1464,7 +1464,14 @@ create_file_no_replace("/var/spool/out/invoice.pdf", sub (File f) { f.write(pdf)
         if (exact_mode) {
             chmod(tmp_path, mode);
         }
-        rename_no_replace(tmp_path, path);
+        try {
+            rename_no_replace(tmp_path, path);
+        } catch (hash<ExceptionInfo> ex) {
+            if (ex.err == "PATH-EXISTS-ERROR") {
+                rethrow ex.err, ex.desc, Err::EEXIST;
+            }
+            rethrow;
+        }
         published = True;
     }
 
@@ -1512,7 +1519,14 @@ create_file_no_replace("/var/spool/out/invoice.pdf", sub (File f) { f.write(pdf)
         if (exact_mode) {
             f.chmod(mode);
         }
-        f.linkUnnamed(path);
+        try {
+            f.linkUnnamed(path);
+        } catch (hash<ExceptionInfo> ex) {
+            if (ex.err == "PATH-EXISTS-ERROR") {
+                rethrow ex.err, ex.desc, Err::EEXIST;
+            }
+            rethrow;
+        }
         linked = True;
         # the file has its name now: an error closing it is reported, as an error of the write that it would be
         if (f.close()) {
@@ -1740,7 +1754,7 @@ create_file_no_replace("/var/spool/out/invoice.pdf", sub (File f) { f.write(pdf)
         *hash<StatInfo> dst_stat = hstat(destination);
         if (!overwrite && exists dst_stat) {
             throw "PATH-EXISTS-ERROR", sprintf("Destination path %y already exists and overwriting is forbidden",
-                destination);
+                destination), Err::EEXIST;
         }
 
         if (!overwrite) {
@@ -1751,7 +1765,7 @@ create_file_no_replace("/var/spool/out/invoice.pdf", sub (File f) { f.write(pdf)
             } catch (hash<ExceptionInfo> ex) {
                 if (ex.err == "PATH-EXISTS-ERROR") {
                     throw "PATH-EXISTS-ERROR", sprintf("Destination path %y already exists and overwriting is "
-                        "forbidden", destination);
+                        "forbidden", destination), Err::EEXIST;
                 }
                 rethrow;
             }
@@ -1847,7 +1861,7 @@ create_file_no_replace("/var/spool/out/invoice.pdf", sub (File f) { f.write(pdf)
 
         # create destination directory
         if (path_exists_intern(destination)) {
-            throw "PATH-EXISTS-ERROR", sprintf("Destination path %y already exists", destination);
+            throw "PATH-EXISTS-ERROR", sprintf("Destination path %y already exists", destination), Err::EEXIST;
         }
         mkdir(destination, 0700);
 

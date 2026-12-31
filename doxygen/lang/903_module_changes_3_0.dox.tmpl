@@ -1131,6 +1131,8 @@
       - the new @ref FsUtil::create_file_no_replace() "FsUtil::create_file_no_replace()" writes a file that appears at
         its path only complete and never replaces a file there (<a
         href="https://github.com/qoretechnologies/qore/issues/8069">issue 8069</a>)
+      - an exception for an error of the system, or for a target that exists, has the error number as its argument (see
+        @ref fsutil_v1_6 "FsUtil 1.6")
       - see @ref fsutil_v1_4 "FsUtil 1.4" for all changes
     - @ref mailmessageintro "MailMessage" module
       - the \c From header of a message created to be sent keeps the sender's display name, which was dropped

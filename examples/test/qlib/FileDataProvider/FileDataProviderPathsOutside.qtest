@@ -53,17 +53,30 @@ hash<auto> sub lent(AbstractDataProvider dp, string child, hash<auto> req) {
 class ParentProvider inherits FileDataProviderBase {
     constructor(string root) : FileDataProviderBase(root, True) {}
     string getName() { return 'parent'; }
-    auto run(code op) { return runConfined(op); }
+    auto run(code op, *string given) { return runConfined(op, given); }
     private hash<DataProviderInfo> getStaticInfoImpl() {
         return <DataProviderInfo>{'type': 'ParentProvider'};
     }
+}
+code sub thrower(auto text) {
+    return sub () { throw 'TEST-ERROR', 'text', text; };
+}
+# returns the error code and the argument of an error of a request with the given path
+list<auto> sub code_error(string root, string err, string path) {
+    ParentProvider p(root);
+    try {
+        p.run(sub () { throw err, 'text', 2; }, path);
+    } catch (hash<ExceptionInfo> ex) {
+        return (ex.err, ex.arg);
+    }
+    return ();
 }
 list<auto> sub errors(string root, list<auto> texts) {
     ParentProvider p(root);
     list<auto> rv = ();
     foreach auto text in (texts) {
         try {
-            p.run(sub () { throw 'TEST-ERROR', 'text', text; });
+            p.run(thrower(text));
         } catch (hash<ExceptionInfo> ex) {
             push rv, ex.arg;
         }
@@ -142,11 +155,18 @@ list<auto> sub errors(string root, list<auto> texts) {
             s.parse(Source, "sandboxed-" + i.key);
             borrowers{i.key + " sandbox"} = s;
         }
-        # a policy that refuses the parents of the root directory: its errors name the path
+        # both restrictions
         SandboxManager sm();
+        sm.setFilesystemDefaultPolicy(True);
+        Program s(PO_NEW_STYLE | PO_NO_EXTERNAL_INFO);
+        s.setSandboxManager(sm);
+        s.parse(Source, "sandboxed-restricted");
+        borrowers."both restrictions" = s;
+        # a policy that refuses the parents of the root directory: its errors name the path
+        sm = new SandboxManager();
         sm.setFilesystemDefaultPolicy(False);
         sm.addFilesystemAllowedPath(root, QSEC_ALL);
-        Program s(PO_NEW_STYLE);
+        s = new Program(PO_NEW_STYLE);
         s.setSandboxManager(sm);
         s.parse(Source, "sandboxed-root");
         borrowers."only the root" = s;
@@ -249,6 +269,10 @@ list<auto> sub errors(string root, list<auto> texts) {
                 if (lock || inlist(action, ("get", "list", "stat"))) {
                     outsides += ("..", "../..", "../sub/in.txt", "sub/../../x", root, root + "/in.txt");
                 }
+                if (lock) {
+                    # the system reads a path only up to a NUL character
+                    outsides += ("..\x00", "in.txt\x00", "sub/..\x00/../x");
+                }
                 foreach string outside in (outsides) {
                     foreach string field in (paths) {
                         hash<auto> req = {(field): outside};
@@ -264,7 +288,9 @@ list<auto> sub errors(string root, list<auto> texts) {
                         }
                         if (h.ex && outside !~ /^\//) {
                             # the paths of the request as given, and no other
-                            assertNeq(-1, h.ex[0].desc.find(outside), label);
+                            # (a NUL character is written as an escape sequence)
+                            assertNeq(-1, h.ex[0].desc.find(outside =~ /\x00/ ? sprintf("%y", outside) : outside),
+                                label);
                             assertEq(-1, h.ex[0].desc.find(dir), label);
                         }
                         if (lock) {
@@ -348,6 +374,31 @@ list<auto> sub errors(string root, list<auto> texts) {
             assertEq({"target": "moved.txt"}, h.rv, b.key);
             map assertEq({"path": $1}, b.value.callFunction("lent", fdp, "delete", {"path": $1}).rv, b.key),
                 ("moved.txt", "new.txt");
+            # the target has the name of the source, also if the path of the source does not end with it
+            mkdir_ex(root + "/a/b/x", 0700, True);
+            foreach string action in ("copy", "move") {
+                h = b.value.callFunction("lent", fdp, action, {"source": "a/b/x/..", "target": "."});
+                assertEq({"target": "b"}, h.rv, b.key + " " + action);
+                assertTrue(is_dir(root + "/b/x"), b.key + " " + action);
+                assertEq(action == "copy", is_dir(root + "/a/b"), b.key + " " + action);
+                remove_tree(root + "/b");
+            }
+            remove_tree(root + "/a");
+            # the description says what is wrong
+            foreach hash<auto> i in ({
+                "create": {"path": "in.txt", "data": "x", "exclusive": True},
+                "mkdir": {"path": "sub", "exclusive": True},
+                "copy": {"source": "in.txt", "target": "links/../in-copy.txt"},
+            }.pairIterator()) {
+                if (i.key == "copy") {
+                    h = b.value.callFunction("lent", fdp, "copy", i.value);
+                    assertEq({"target": "in-copy.txt"}, h.rv, b.key);
+                }
+                h = b.value.callFunction("lent", fdp, i.key, i.value);
+                assertEq(("PATH-EXISTS-ERROR", Err::EEXIST), (h.ex[0].err, h.ex[0].arg), b.key + " " + i.key);
+                assertRegex(strerror(Err::EEXIST) + "\\z", h.ex[0].desc, b.key + " " + i.key);
+            }
+            unlink(root + "/in-copy.txt");
         }
     }
 
@@ -476,6 +527,12 @@ list<auto> sub errors(string root, list<auto> texts) {
             p.setExecMode(i.value);
             p.parse(ParentSource, "parent-" + i.key);
             assertEq(want, p.callFunction("errors", root, texts), i.key);
+            # an error code, for a path in the root directory and for one that leaves it
+            foreach string path in ("in.txt", "../x") {
+                assertEq((hidden, 2), p.callFunction("code_error", root, value + "-ERROR", path), i.key + " " + path);
+                assertEq(("TEST-ERROR", 2), p.callFunction("code_error", root, "TEST-ERROR", path),
+                    i.key + " " + path);
+            }
             # code that may read the host's paths gets them
             Program p2(PO_NEW_STYLE);
             p2.setExecMode(i.value);

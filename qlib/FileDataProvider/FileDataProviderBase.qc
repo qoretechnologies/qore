@@ -490,7 +490,7 @@ public class FileDataProviderBase inherits DataProvider::AbstractDataProvider {
     /** Decided from the text of the path alone, so the answer says nothing about the root directory
     */
     final private static bool leavesRoot(string path) {
-        if (absolute_path(path)) {
+        if (absolute_path(path) || FileDataProviderBase::hasNul(path)) {
             return True;
         }
         int depth = 0;
@@ -509,6 +509,18 @@ public class FileDataProviderBase inherits DataProvider::AbstractDataProvider {
             }
         }
         return False;
+    }
+
+    #! Returns @ref True if a path has a NUL character
+    /** The system reads a path only up to it, so such a path does not name what its text says
+    */
+    final private:internal static bool hasNul(string path) {
+        try {
+            return path =~ /\x00/;
+        } catch (hash<ExceptionInfo> ex) {
+            # the bytes of the path are not valid in its encoding: refused by checkEncoding()
+            return False;
+        }
     }
 
     #! Removes the given path, as @ref FsUtil::remove_path() "remove_path()" does, confined to the root directory
@@ -678,7 +690,7 @@ public class FileDataProviderBase inherits DataProvider::AbstractDataProvider {
         } catch (hash<ExceptionInfo> ex) {
             bool cancelled = FileDataProviderBase::isCancelled(ex);
             if (!cancelled && (map True, given, FileDataProviderBase::leavesRoot($1))[0]) {
-                throw ex.err, FileDataProviderBase::getErrorText(ex.arg, given),
+                throw FileDataProviderBase::hideValue(ex.err), FileDataProviderBase::getErrorText(ex.arg, given),
                     FileDataProviderBase::getErrorNumber(ex.arg);
             }
             hash<auto> e = FileDataProviderBase::hideError(ex, given);
@@ -866,11 +878,12 @@ public class FileDataProviderBase inherits DataProvider::AbstractDataProvider {
         @param result the path of the target that the operation returned
         @param target the path of the target that was used
         @param given_target the path of the target as the caller gave it
-        @param given_source the path of the source as the caller gave it
+        @param source the path of the source that was used: the last component of the path that the caller gave can be
+        \c "..", which is not the name of the source
     */
-    final private string getResponseTarget(string result, string target, string given_target, string given_source) {
+    final private string getResponseTarget(string result, string target, string given_target, string source) {
         return getResponsePath(result, result == target ? given_target
-            : join_paths(given_target, basename(given_source)));
+            : join_paths(given_target, basename(source)));
     }
 
     #! Returns the target of a symbolic link in a directory under the root directory for a listing (qore#7954)

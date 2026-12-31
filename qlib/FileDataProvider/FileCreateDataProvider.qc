@@ -113,7 +113,7 @@ public class FileCreateDataProvider inherits FileDataProviderBase {
             create_file_no_replace(path, sub (File nf) { nf.write(data); }, mode);
         } catch (hash<ExceptionInfo> ex) {
             if (ex.err == "PATH-EXISTS-ERROR") {
-                throw "PATH-EXISTS-ERROR", sprintf("file %y already exists", path);
+                throw "PATH-EXISTS-ERROR", sprintf("file %y already exists", path), Err::EEXIST;
             }
             rethrow;
         }

@@ -89,7 +89,7 @@ public class FileCopyDataProvider inherits FileDataProviderBase {
         return {
             "target": getResponseTarget(runFsUtilConfined("copy_path",
                 (req.source, req.target, req.follow_symlinks, req.overwrite), (given_source, given_target)),
-                req.target, given_target, given_source),
+                req.target, given_target, req.source),
         };
     }
 
