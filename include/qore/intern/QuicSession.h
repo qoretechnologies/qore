@@ -4243,6 +4243,9 @@ DLLLOCAL int64_t qore_quic_test_undelivered_to(const struct sockaddr* addr);
 //! Debug-only, for tests: forgets a socket recorded with qore_quic_test_note_receive_fd() before it is closed
 DLLLOCAL void qore_quic_test_forget_receive_fd(int fd);
 
+//! Debug-only, for tests: describes the addresses with undelivered datagrams, including each socket's drop count
+DLLLOCAL std::string qore_quic_test_describe_undelivered();
+
 //! Debug-only, for tests: waits, as the QUIC test clock does, until every datagram sent to a socket of the process
 //! has been read from it
 /** @param timeout_ms the maximum time to wait

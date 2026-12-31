@@ -51060,6 +51060,161 @@ static void ut_quic_send_batch_take_back(UnitTestCounters& c) {
     UT_ASSERT_EQ(c, 0LL, static_cast<long long>(qore_quic_test_undelivered_to(to)),
         "QUIC send take-back: no datagram is waited for after the wait");
 }
+
+//! Debug-only: verifies recvQuicPacket() counts truncated/0-byte datagrams and error text reports socket drops
+static void ut_quic_clock_drop_diagnostics(UnitTestCounters& c) {
+    int rfd = socket(AF_INET, SOCK_DGRAM, 0);
+    int sfd = socket(AF_INET, SOCK_DGRAM, 0);
+    bool counting = qore_quic_test_set_counting(true);
+    ON_BLOCK_EXIT([rfd, sfd, counting] () {
+        if (rfd >= 0) {
+            qore_quic_test_forget_receive_fd(rfd);
+            // sweep the forgotten address entry from quic_test_addr_counts before closing rfd
+            (void)qore_quic_test_describe_undelivered();
+            ::close(rfd);
+        }
+        if (sfd >= 0) {
+            ::close(sfd);
+        }
+        qore_quic_test_set_counting(counting);
+    });
+
+    struct sockaddr_in raddr{};
+    raddr.sin_family = AF_INET;
+    raddr.sin_addr.s_addr = htonl(INADDR_LOOPBACK);
+    raddr.sin_port = 0;
+    socklen_t rlen = sizeof(raddr);
+    struct timeval tv = {5, 0};
+    if (rfd < 0 || sfd < 0 || ::bind(rfd, reinterpret_cast<struct sockaddr*>(&raddr), sizeof(raddr))
+            || getsockname(rfd, reinterpret_cast<struct sockaddr*>(&raddr), &rlen)
+            || setsockopt(rfd, SOL_SOCKET, SO_RCVTIMEO, &tv, sizeof(tv))) {
+        UT_ASSERT(c, false, "QUIC drop diagnostics: loopback UDP sockets created");
+        return;
+    }
+    qore_quic_test_note_receive_fd(rfd);
+    const struct sockaddr* to = reinterpret_cast<const struct sockaddr*>(&raddr);
+
+    // 1. Truncated (MSG_TRUNC -> EMSGSIZE) datagram read via recvQuicPacket() is counted as received
+    {
+        QuicPacketBatch b;
+        static const uint8_t payload[16] = {1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15, 16};
+        b.addPacket(payload, sizeof(payload));
+        UT_ASSERT_EQ(c, 1, sendQuicPacketsBatch(sfd, b, to, rlen),
+            "QUIC drop diagnostics: 16-byte datagram sent for truncation check");
+        uint8_t small_buf[4];
+        struct sockaddr_storage src{};
+        socklen_t srclen = sizeof(src);
+        alignas(alignof(struct cmsghdr)) uint8_t cmsg[QUIC_CMSG_BUF_SIZE];
+        size_t cmsg_len = sizeof(cmsg);
+        errno = 0;
+        ssize_t rc = recvQuicPacket(rfd, small_buf, sizeof(small_buf), 0,
+            reinterpret_cast<struct sockaddr*>(&src), &srclen, cmsg, &cmsg_len);
+        UT_ASSERT(c, rc == -1 && errno == EMSGSIZE,
+            "QUIC drop diagnostics: truncated datagram returns -1 with EMSGSIZE");
+        UT_ASSERT_EQ(c, 0LL, static_cast<long long>(qore_quic_test_undelivered_to(to)),
+            "QUIC drop diagnostics: truncated datagram is counted as received");
+    }
+
+    // 2. 0-byte datagram read via recvQuicPacket() is counted as received
+    {
+        UT_ASSERT(c, qore_quic_test_note_sent(sfd, to, rlen, 1),
+            "QUIC drop diagnostics: 0-byte datagram counted as sent");
+        ssize_t sent = ::sendto(sfd, "", 0, 0, to, rlen);
+        if (sent < 0) {
+            qore_quic_test_take_back_sent(sfd, to, rlen, 1);
+        }
+        UT_ASSERT_EQ(c, static_cast<ssize_t>(0), sent,
+            "QUIC drop diagnostics: 0-byte datagram sent");
+        uint8_t buf[16];
+        struct sockaddr_storage src{};
+        socklen_t srclen = sizeof(src);
+        alignas(alignof(struct cmsghdr)) uint8_t cmsg[QUIC_CMSG_BUF_SIZE];
+        size_t cmsg_len = sizeof(cmsg);
+        ssize_t rc = recvQuicPacket(rfd, buf, sizeof(buf), 0,
+            reinterpret_cast<struct sockaddr*>(&src), &srclen, cmsg, &cmsg_len);
+        UT_ASSERT_EQ(c, static_cast<ssize_t>(0), rc,
+            "QUIC drop diagnostics: 0-byte datagram read");
+        UT_ASSERT_EQ(c, 0LL, static_cast<long long>(qore_quic_test_undelivered_to(to)),
+            "QUIC drop diagnostics: 0-byte datagram is counted as received");
+    }
+
+    // 3. Socket's own kernel drop counter appears in qore_quic_test_describe_undelivered()
+    {
+        int drop_rfd = socket(AF_INET, SOCK_DGRAM, 0);
+        ON_BLOCK_EXIT([drop_rfd] () {
+            if (drop_rfd >= 0) {
+                qore_quic_test_forget_receive_fd(drop_rfd);
+                (void)qore_quic_test_describe_undelivered();
+                ::close(drop_rfd);
+            }
+        });
+        struct sockaddr_in daddr{};
+        daddr.sin_family = AF_INET;
+        daddr.sin_addr.s_addr = htonl(INADDR_LOOPBACK);
+        daddr.sin_port = 0;
+        socklen_t dlen = sizeof(daddr);
+        int small_rcvbuf = 4096;
+        if (drop_rfd < 0
+                || setsockopt(drop_rfd, SOL_SOCKET, SO_RCVBUF, &small_rcvbuf, sizeof(small_rcvbuf))
+                || ::bind(drop_rfd, reinterpret_cast<struct sockaddr*>(&daddr), sizeof(daddr))
+                || getsockname(drop_rfd, reinterpret_cast<struct sockaddr*>(&daddr), &dlen)) {
+            UT_ASSERT(c, false, "QUIC drop diagnostics: small-SO_RCVBUF socket created");
+            return;
+        }
+        qore_quic_test_note_receive_fd(drop_rfd);
+        const struct sockaddr* dto = reinterpret_cast<const struct sockaddr*>(&daddr);
+
+        std::vector<uint8_t> pkt(1200, 0x5a);
+        int total_sent = 0;
+        for (int round = 0; round < 8; ++round) {
+            QuicPacketBatch batch;
+            for (int k = 0; k < 16; ++k) {
+                batch.addPacket(pkt.data(), pkt.size());
+            }
+            int n = sendQuicPacketsBatch(sfd, batch, dto, dlen);
+            if (n > 0) {
+                total_sent += n;
+            }
+            if (n < 16) {
+                break;
+            }
+        }
+        UT_ASSERT(c, total_sent > 0, "QUIC drop diagnostics: burst sent to small-buffer loopback socket");
+
+#if defined(__linux__) && defined(SO_MEMINFO)
+        // Drain every datagram that fit in SO_RCVBUF; any kernel-dropped datagrams remain undelivered
+        int total_read = 0;
+        while (true) {
+            uint8_t buf[2048];
+            struct sockaddr_storage src{};
+            socklen_t srclen = sizeof(src);
+            alignas(alignof(struct cmsghdr)) uint8_t cmsg[QUIC_CMSG_BUF_SIZE];
+            size_t cmsg_len = sizeof(cmsg);
+            ssize_t rc = recvQuicPacket(drop_rfd, buf, sizeof(buf), MSG_DONTWAIT,
+                reinterpret_cast<struct sockaddr*>(&src), &srclen, cmsg, &cmsg_len);
+            if (rc < 0) {
+                if (errno == EAGAIN || errno == EWOULDBLOCK) {
+                    break;
+                }
+                break;
+            }
+            ++total_read;
+        }
+        int64_t undelivered = qore_quic_test_undelivered_to(dto);
+        UT_ASSERT(c, undelivered > 0 && undelivered == static_cast<int64_t>(total_sent - total_read),
+            "QUIC drop diagnostics: small SO_RCVBUF burst forced at least one real kernel drop");
+        std::string desc = qore_quic_test_describe_undelivered();
+        std::string expected_drops = ", drops " + std::to_string(undelivered);
+        UT_ASSERT(c, desc.find("nothing to read") != std::string::npos
+                && desc.find(expected_drops) != std::string::npos,
+            "QUIC drop diagnostics: error text includes exact per-socket SO_MEMINFO drop count");
+#else
+        std::string desc = qore_quic_test_describe_undelivered();
+        UT_ASSERT(c, desc.find("drops unavailable") != std::string::npos,
+            "QUIC drop diagnostics: non-Linux error text reports drops unavailable");
+#endif
+    }
+}
 #endif
 
 #ifdef DEBUG
@@ -52117,6 +52272,7 @@ static QoreValue f_run_unit_tests(const QoreListNode* params, RuntimeConfig& rc,
     QuicStatelessResetTest::run(c);
     ut_quic_send_batch_paths(c);
     ut_quic_send_batch_take_back(c);
+    ut_quic_clock_drop_diagnostics(c);
     ut_quic_send_keeping_unsent(c);
 #ifndef _Q_WINDOWS
     HappyEyeballsLayeredConnectTest::run(c);

@@ -75,6 +75,9 @@
 #include <memory>
 #include <poll.h>
 #include <arpa/inet.h>
+#if defined(DEBUG) && defined(__linux__)
+#include <linux/sock_diag.h>
+#endif
 
 #include <algorithm>
 #include <cassert>
@@ -567,7 +570,6 @@ static bool quic_test_pending_input();
 static bool quic_test_undelivered(std::vector<int>& fds);
 static bool quic_test_undelivered_locked(std::vector<int>& fds);
 static bool quic_test_wait_delivered(int timeout_ms);
-static std::string quic_test_describe_undelivered();
 
 //! Set by the first advance of the QUIC test clock: datagrams are counted from then on (see quic_test_undelivered())
 static std::atomic<bool> quic_test_clock_used{false};
@@ -744,7 +746,7 @@ int64_t qore_quic_test_advance_clock(int64_t ms, ExceptionSink* xsink) {
             if (!quic_test_wait_delivered(30000)) {
                 xsink->raiseException("DBG-QUIC-CLOCK-ERROR", "datagrams sent to sockets of the process were not "
                     "read within 30 seconds (%s); the QUIC test clock was not advanced",
-                    quic_test_describe_undelivered().c_str());
+                    qore_quic_test_describe_undelivered().c_str());
                 return -1;
             }
         }
@@ -1125,8 +1127,26 @@ static bool quic_test_undelivered(std::vector<int>& fds) {
     return quic_test_undelivered_locked(fds);
 }
 
-//! Describes the addresses that datagrams were sent to and not read from: "address:port (fd N): sent S, read R"
-static std::string quic_test_describe_undelivered() {
+//! Reads the kernel drop counter of a UDP socket via SO_MEMINFO (Linux); returns false when unavailable
+static bool quic_test_socket_drops(int fd, uint32_t& drops) {
+#if defined(__linux__) && defined(SO_MEMINFO)
+    uint32_t meminfo[SK_MEMINFO_VARS] = {};
+    socklen_t mlen = sizeof(meminfo);
+    if (!getsockopt(fd, SOL_SOCKET, SO_MEMINFO, meminfo, &mlen)
+            && mlen >= static_cast<socklen_t>((SK_MEMINFO_DROPS + 1) * sizeof(uint32_t))) {
+        drops = meminfo[SK_MEMINFO_DROPS];
+        return true;
+    }
+    return false;
+#else
+    (void)fd;
+    (void)drops;
+    return false;
+#endif
+}
+
+//! Describes the addresses that datagrams were sent to and not read from, including each socket's drop count
+std::string qore_quic_test_describe_undelivered() {
     std::lock_guard<std::mutex> g(quic_test_fds_m);
     std::string desc;
     std::vector<int> fds;
@@ -1162,10 +1182,18 @@ static std::string quic_test_describe_undelivered() {
         bool connected = !getpeername(fd, reinterpret_cast<struct sockaddr*>(&peer), &peer_len);
         struct pollfd pfd = {fd, POLLIN, 0};
         bool pending = ::poll(&pfd, 1, 0) > 0 && (pfd.revents & POLLIN);
-        QoreStringMaker item("%s:%d (fd %d, %s, %s): sent %lld, read %lld", addr, port, fd,
-            connected ? "connected" : "not connected", pending ? "a datagram waits to be read" : "nothing to read",
-            static_cast<long long>(i->second.sent), static_cast<long long>(i->second.received));
-        desc += item.c_str();
+        uint32_t drops = 0;
+        if (quic_test_socket_drops(fd, drops)) {
+            QoreStringMaker item("%s:%d (fd %d, %s, %s): sent %lld, read %lld, drops %u", addr, port, fd,
+                connected ? "connected" : "not connected", pending ? "a datagram waits to be read" : "nothing to read",
+                static_cast<long long>(i->second.sent), static_cast<long long>(i->second.received), drops);
+            desc += item.c_str();
+        } else {
+            QoreStringMaker item("%s:%d (fd %d, %s, %s): sent %lld, read %lld, drops unavailable", addr, port, fd,
+                connected ? "connected" : "not connected", pending ? "a datagram waits to be read" : "nothing to read",
+                static_cast<long long>(i->second.sent), static_cast<long long>(i->second.received));
+            desc += item.c_str();
+        }
     }
     return desc.empty() ? std::string("no address") : desc;
 }
