@@ -196,7 +196,7 @@ qore_validate_plugin_types_v1(&sample_registration, &ctx, true, &xsink);
     The source tree includes a build-tree reference module and an advisory
     linter for module authors:
 
-    @code
+    @code{.sh}
 cmake --build build --target sample-buffer-plugin
 QORE_MODULE_DIR=build/modules/reflection:build/examples/plugins/sample-buffer \
     ./build/qore examples/plugins/qore-plugin-lint sample-buffer
@@ -207,7 +207,7 @@ QORE_MODULE_DIR=build/modules/reflection:build/examples/plugins/sample-buffer \
     can execute a module workload in AST, IR, JIT, and tiered modes with
     \c QORE_PLUGIN_VERIFY=1:
 
-    @code
+    @code{.sh}
 tools/plugin-type-verify.sh --module dataframe \
     --qtest modules/dataframe/test/dataframe.qtest
 
@@ -632,7 +632,7 @@ registry.clearFallbackSites();
       recording, invalid values fall back to 1024, and values above 65536 are
       capped.
 
-    @code
+    @code{.sh}
 QORE_PLUGIN_CROSS_TYPE_TRACE=1 qore my-script.q
     @endcode
 
