@@ -1,0 +1,204 @@
+#!/usr/bin/env qore
+# -*- mode: qore; indent-tabs-mode: nil -*-
+
+# Copyright (C) 2026 Qore Technologies, s.r.o.
+
+%no-child-restrictions
+# for Program::loadApplyToUserModule()
+%allow-injection
+
+%prepend-module-path "${SCRIPT_DIR}/../../../../qlib"
+%requires QUnit
+%requires FileLocationHandler
+%requires ConnectionProvider
+%requires FsUtil
+
+%exec-class FileLocationCallerExemptionStopTest
+
+#! The bound on every blocking wait in this test: a hang guard only, never a timing assertion
+const HangGuard = 60s;
+
+#! The connection provider of the test: the locations of its connection are those of the test's handler
+const ProviderModule = "
+%modern
+%requires ConnectionProvider
+module StopTestConnectionProvider {
+    version = '1.0'; desc = 'test'; author = 'test'; url = 'http://qore.org'; license = 'MIT';
+}
+public class StopTestConnection inherits ConnectionProvider::AbstractConnection {
+    public { static StopTestConnection conn(); }
+    constructor() : AbstractConnection({'name': 'stoptest', 'desc': 'test', 'url': 'stoptest://x'}) {
+    }
+    string getType() { return 'stoptest'; }
+    private *hash<FileLocationRedirect> getFileLocationRedirectImpl(string path, bool write) {
+        return <FileLocationRedirect>{'scheme': 'stoptest', 'location': '/' + path};
+    }
+    private object getImpl(bool connect = True, *hash<auto> rtopts) {
+        throw 'TEST-CONNECTION-ERROR', 'this test connection cannot be acquired';
+    }
+}
+# the connections are given also to code that a sandbox governs
+public bool sub get_mod_caller_scoped() {
+    return True;
+}
+public ConnectionProvider::AbstractConnection sub get_mod_connection(string name) {
+    return StopTestConnection::conn;
+}
+public *hash<string, ConnectionProvider::AbstractConnection> sub get_mod_connections() {
+    hash<string, ConnectionProvider::AbstractConnection> rv = {'stoptest': StopTestConnection::conn};
+    return rv;
+}
+";
+
+#! The exemption of a handler call is removed also when its thread was stopped from outside
+class FileLocationCallerExemptionStopTest inherits QUnit::Test {
+    private {
+        #! the handler of the locations that the connection gives
+        WaitingHandler target();
+
+        #! holds the connection provider
+        TmpDir tmp();
+
+        #! keeps the ConnectionProvider module that has the test's connections
+        Program conn_pgm(PO_NO_CHILD_PO_RESTRICTIONS | PO_NEW_STYLE);
+    }
+
+    constructor() : Test("FileLocationCallerExemptionStopTest", "1.0") {
+        string provider = tmp.path + "/StopTestConnectionProvider.qm";
+        {
+            File f();
+            f.open2(provider, O_CREAT | O_WRONLY | O_TRUNC);
+            f.write(ProviderModule);
+        }
+        # the connection provider is read from the ENV of the ConnectionProvider module's Program
+        conn_pgm.setGlobalVarValue("ENV", ENV + {
+            "QORE_CONNECTION_PROVIDERS": provider,
+        });
+        conn_pgm.loadApplyToUserModule(normalize_dir(get_script_dir() + "../../../../qlib/ConnectionProvider"), True);
+        FileLocationHandler::registerHandler("stoptest", target);
+
+        # after a passed limit, the cleanups of the call have a short time (this row is a guard) unless it was used up
+        addTestCase("the time limit of the calling code passes", \released(), False);
+        addTestCase("the time limit passes, and a cleanup uses up the time of the cleanups", \released(), True);
+
+        set_return_value(main());
+    }
+
+    #! Tests a call that is stopped by its limit before its exemption is taken
+    /** @param no_cleanup_time @ref True if a cleanup of the call uses up the time that its cleanups have
+    */
+    private released(bool no_cleanup_time) {
+        # the provider is loaded and its connection is created by the code of the host
+        assertEq("text of /x", FileLocationHandler::getTextFileFromLocation("conn://stoptest/x"));
+        # code that may not use databases may use the location that a connection gives, and only that one
+        assertEq("text of /x", restrictedCall("conn"), "the connection allows its location");
+        assertEq("PERMISSION-DENIED", restrictedCall("direct"), "the location itself is refused");
+
+        SandboxManager manager();
+        manager.setNetworkDefaultPolicy(True);
+        manager.setWallTimeLimit(1000);
+        Program p(PO_NEW_STYLE);
+        p.setSandboxManager(manager);
+        p.parse("sub run(code c) { c(); }", "limited");
+        # nothing is pushed to it: the wait ends when the limit passes
+        Queue never();
+        *string cleanup_err;
+        target.wait = sub () {
+            on_exit if (no_cleanup_time) {
+                try {
+                    never.get(HangGuard);
+                } catch (hash<ExceptionInfo> ex) {
+                    cleanup_err = ex.err;
+                    rethrow;
+                }
+            }
+            never.get(HangGuard);
+        };
+        on_exit remove target.wait;
+        string err = "not stopped";
+        try {
+            p.callFunction("run", sub () { FileLocationHandler::getBinaryFileFromLocation("conn://stoptest/x"); });
+        } catch (hash<ExceptionInfo> ex) {
+            err = ex.err == "SANDBOX-TIMEOUT" ? ex.err : ex.err + ": " + ex.desc;
+        }
+        assertEq("SANDBOX-TIMEOUT", err);
+        if (no_cleanup_time) {
+            assertEq("SANDBOX-TIMEOUT", cleanup_err, "the time of the cleanups was used up");
+        }
+
+        # the stopped call did not take its exemption: it is not left for the next call of this thread
+        assertEq("PERMISSION-DENIED", restrictedCall("direct"), "the location itself is still refused");
+    }
+
+    #! Reads the location in code that may not use databases; returns the text that was read or the error
+    /** @param how "conn" to read it through the connection, "direct" to read it with the handler
+    */
+    private string restrictedCall(string how) {
+        Program p(PO_NEW_STYLE | PO_NO_DATABASE);
+        p.parse("
+%requires FileLocationHandler
+string sub conn(object handler) { return FileLocationHandler::getTextFileFromLocation('conn://stoptest/x'); }
+string sub direct(object handler) { return handler.getTextFile('stoptest', '/x'); }
+", "restricted");
+        try {
+            return p.callFunction(how, target);
+        } catch (hash<ExceptionInfo> ex) {
+            return ex.err == "PERMISSION-DENIED" ? ex.err : ex.err + ": " + ex.desc;
+        }
+    }
+}
+
+#! A handler of the domain of databases: with \c wait, the call of getBinaryFile() is stopped before it is checked
+class WaitingHandler inherits FileLocationHandler::AbstractFileLocationHandler {
+    public {
+        *code<nothing()> wait;
+    }
+
+    binary getBinaryFile(string scheme, string location, *hash<auto> opts) {
+        if (wait) {
+            wait();
+        }
+        return AbstractFileLocationHandler::getBinaryFile(scheme, location, opts);
+    }
+
+    private int getCallerDomainsImpl(string scheme, *hash<auto> opts) {
+        return DOM_DATABASE;
+    }
+
+    private string getTextFileImpl(string scheme, string location, *hash<auto> opts) {
+        return "text of " + location;
+    }
+
+    private binary getBinaryFileImpl(string scheme, string location, *hash<auto> opts) {
+        return binary(getTextFileImpl(scheme, location, opts));
+    }
+
+    private Qore::AbstractPollOperation getIoPollerForLocationImpl(string scheme, string location,
+            *hash<auto> opts) {
+        throw "NOT-IMPLEMENTED";
+    }
+
+    private Qore::StreamReader getStreamReaderImpl(string scheme, string location, *hash<auto> opts) {
+        throw "NOT-IMPLEMENTED";
+    }
+
+    private Qore::InputStream getBinaryStreamImpl(string scheme, string location, *hash<auto> opts) {
+        throw "NOT-IMPLEMENTED";
+    }
+
+    private writeFileImpl(string scheme, string location, data contents, *hash<auto> opts) {
+        throw "NOT-IMPLEMENTED";
+    }
+
+    private OutputStreamWrapper getOutputStreamImpl(string scheme, string location, *hash<auto> opts) {
+        throw "NOT-IMPLEMENTED";
+    }
+
+    private hash<string, hash<FileHandlerOptionInfo>> getReadOptionsImpl() {
+        return {};
+    }
+
+    private hash<string, hash<FileHandlerOptionInfo>> getWriteOptionsImpl() {
+        return {};
+    }
+}
