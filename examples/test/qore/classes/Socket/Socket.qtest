@@ -3060,7 +3060,7 @@ class SocketTest inherits QUnit::Test {
             }
 
             # with no port given, the system assigned one; the client connects to the port the server got
-            server_port = s.getSocketInfo().port;
+            server_port = s.getSocketInfo(False).port;
             client_port = server_port;
             if (m_options.servonly) {
                 SocketTest::printf("server: listening on port %d\n", server_port);
@@ -3960,7 +3960,7 @@ class SocketTest inherits QUnit::Test {
                 assertEq(0, server.bind(0, True));  # all-interfaces: tests the bind on all interfaces
             }
             server.listen();
-            hash<auto> info = server.getSocketInfo();
+            hash<auto> info = server.getSocketInfo(False);
             assertEq(AF_INET6, info.family, api + ": all interfaces are bound with one dual-stack socket");
             assertEq("::", info.address, api);
 
@@ -4008,7 +4008,7 @@ class SocketTest inherits QUnit::Test {
         server.bindINET(NOTHING, 0, True);  # all-interfaces: tests the bind on all interfaces
         server.listen();
         on_exit server.close();
-        int port = server.getSocketInfo().port;
+        int port = server.getSocketInfo(False).port;
 
         # the probes do not reuse the address: with SO_REUSEADDR, whether an overlapping bind is refused depends
         # on the system (BSD allows more than Linux does)
@@ -4060,7 +4060,7 @@ class SocketTest inherits QUnit::Test {
         Socket v4();
         v4.bindINET(NOTHING, 0, True, AF_INET);  # all-interfaces: tests the bind on all interfaces
         on_exit v4.close();
-        hash<auto> info = v4.getSocketInfo();
+        hash<auto> info = v4.getSocketInfo(False);
         assertEq(AF_INET, info.family);
         assertEq("0.0.0.0", info.address);
 
@@ -4069,7 +4069,7 @@ class SocketTest inherits QUnit::Test {
         Socket udp();
         udp.bindINET(NOTHING, 0, True, AF_UNSPEC, SOCK_DGRAM);  # all-interfaces: tests the bind on all interfaces
         on_exit udp.close();
-        info = udp.getSocketInfo();
+        info = udp.getSocketInfo(False);
         assertEq(AF_INET, info.family);
         assertEq("0.0.0.0", info.address);
 
@@ -4119,7 +4119,7 @@ class SocketTest inherits QUnit::Test {
         server.bindINET("::", 0, True, AF_INET6);  # all-interfaces: tests the bind on all interfaces
         server.listen();
         on_exit server.close();
-        int port = server.getSocketInfo().port;
+        int port = server.getSocketInfo(False).port;
 
         Socket client();
         try {
