@@ -200,7 +200,8 @@ public class SoftListDataType inherits ListDataType {
 
     #! Returns the underlying %Qore type for this type
     private Type getQoreType(Type element_type, bool or_nothing) {
-        return new Type(sprintf("%ssoftlist<%s>", or_nothing ? "*" : "", element_type.getName()));
+        return Priv::get_list_type(sprintf("%ssoftlist<%s>", or_nothing ? "*" : "", element_type.getName()),
+            element_type, or_nothing ? SoftAutoListOrNothingType : SoftAutoListType);
     }
 
     #! Returns the underlying %Qore type for this type
