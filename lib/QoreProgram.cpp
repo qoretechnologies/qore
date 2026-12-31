@@ -6094,7 +6094,7 @@ const QoreClass* qore_program_private::runtimeFindClassImpl(const char* class_na
     if constexpr (Native) {
         return qore_root_ns_private::runtimeFindClass(*RootNS, class_name, ns);
     } else {
-        return qore_root_ns_private::runtimeFindClass(*RootNS, class_name, ns, LexicalSemanticPolicy{});
+        return qore_root_ns_private::runtimeFindClassByPath(*RootNS, class_name, ns);
     }
 }
 
@@ -10673,7 +10673,7 @@ const TypedHashDecl* qore_program_private::findHashDeclImpl(const char* path, co
     if constexpr (Native) {
         th = qore_root_ns_private::runtimeFindHashDecl(*RootNS, path, pns_priv);
     } else {
-        th = qore_root_ns_private::runtimeFindHashDecl(*RootNS, path, pns_priv, LexicalSemanticPolicy{});
+        th = qore_root_ns_private::runtimeFindHashDeclByPath(*RootNS, path, pns_priv);
     }
     if (th) {
         pns = pns_priv->ns;
@@ -10706,7 +10706,7 @@ const QoreEnumDecl* qore_program_private::findEnumImpl(const char* path, const Q
     if constexpr (Native) {
         e = qore_root_ns_private::runtimeFindEnum(*RootNS, path, pns_priv);
     } else {
-        e = qore_root_ns_private::runtimeFindEnum(*RootNS, path, pns_priv, LexicalSemanticPolicy{});
+        e = qore_root_ns_private::runtimeFindEnumByPath(*RootNS, path, pns_priv);
     }
     if (e) {
         pns = pns_priv->ns;

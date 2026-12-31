@@ -78,7 +78,7 @@ restricted caller, cancellation scope:
 restricted caller, thread_exit: \"ended\", 2, 2
 restricted call reference: [\"CONSTANT-INITIALIZER-FAILED\", True]
 call reference of a restricted Program, fails once: [\"CONSTANT-INITIALIZER-FAILED\", 2], 2
-nested in a restricted child: [\"CONSTANT-NOT-INITIALIZED\", True, [True, True]]
+nested in a restricted child: [\"CONSTANT-NOT-INITIALIZED\", \"CONSTANT-NOT-INITIALIZED\", True, [True, True]]
 child, declaring Program is parsed: [1, \"PROGRAM-ERROR, later\", 2], 2
 later parse, rounds: 200
 ";

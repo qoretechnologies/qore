@@ -16,6 +16,8 @@ class InnerParseTarget {
         static *Program target;
         #! what parse_inner() does
         static string action = "";
+        #! the number of nested parses that parse_inner() has made
+        static int depth = 0;
         #! the code that it parses
         const Code = "our int I = 6; int sub inner() { return 7; }";
     }
@@ -43,6 +45,14 @@ int sub parse_inner() {
             break;
         case "pending":
             p.parsePending(InnerParseTarget::Code, "inner");
+            break;
+        case "nested":
+            # the commit of this code calls parse_inner() again
+            if (InnerParseTarget::depth < 2) {
+                int i = ++InnerParseTarget::depth;
+                p.parse(sprintf("our int I%d = %d; const C%d = parse_inner(); int sub f%d() { return C%d + I%d; }", i,
+                    i, i, i, i, i), "inner-" + i);
+            }
             break;
         case "exception":
             p.parse(InnerParseTarget::Code, "inner");
@@ -80,6 +90,7 @@ int sub c() { return C; }
         addTestCase("a committed parse", \committedTest());
         addTestCase("a parse left pending", \pendingTest());
         addTestCase("a parse left pending and rolled back later", \pendingRollbackTest());
+        addTestCase("a commit in a commit in a commit", \nestedTest());
         addTestCase("a committed parse and an exception", \exceptionTest());
         set_return_value(main());
     }
@@ -163,6 +174,18 @@ int sub c() { return C; }
             p.parseRollback();
             checkRun(p, label);
             checkWithoutInner(p, label);
+        }
+    }
+
+    nestedTest() {
+        foreach bool modern in (False, True) {
+            string label = modern ? "modern" : "new-style";
+            InnerParseTarget::depth = 0;
+            Program p = getProgram("nested", modern);
+            assertEq(2, InnerParseTarget::depth, label);
+            checkRun(p, label);
+            assertEq(4, p.callFunction("f1"), label);
+            assertEq(5, p.callFunction("f2"), label);
         }
     }
 

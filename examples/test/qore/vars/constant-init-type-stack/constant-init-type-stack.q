@@ -54,14 +54,21 @@ auto sub read(Program p) {
     }
 }
 
-# prints what three reads of constant A give, which a later parse adds, and how often its initializer ran
+# prints what the parse that adds constant A gives, whose commit runs the initializer, what two reads after it give, and
+# how often the initializer ran
 nothing sub check(string label, string source) {
     Calls = 0;
     Program p(PO_NEW_STYLE | PO_ALLOW_REPARSE);
     map p.importFunction($1), ("next_call", "refuse");
     p.parse("int sub first() { return 1; }", "first");
-    p.parse(Source + source + "auto sub get() { return A; }\n", "later");
-    list<auto> l = map read(p), xrange(3);
+    list<auto!> l = ();
+    try {
+        p.parse(Source + source + "auto sub get() { return A; }\n", "later");
+        l += "parsed";
+    } catch (hash<ExceptionInfo> ex) {
+        l += ex.err;
+    }
+    l += map read(p), xrange(2);
     printf("%s: %y, %d\n", label, l, Calls);
 }
 

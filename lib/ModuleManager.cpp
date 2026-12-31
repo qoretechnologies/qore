@@ -4188,6 +4188,23 @@ void QoreAbstractModule::reportInitFailure(ExceptionSink& xsink, const char* nam
     }
 }
 
+//! Refuses a module that was compiled into the executable that this process runs
+/** The declarations of such a module are in the executable's Program, not in a module: a module loaded from its file,
+    or linked into the process, would be a second copy, with static variables and classes of its own
+
+    @return 0 if the module can be loaded, -1 if not (an exception was raised)
+*/
+static int check_contained_module(ExceptionSink& xsink, const char* name) {
+    if (!qore_aot_module_contained(name)) {
+        return 0;
+    }
+    xsink.raiseExceptionArg("LOAD-MODULE-ERROR", new QoreStringNode(name), "module '%s' cannot be loaded: it was "
+        "compiled into the executable, and the process would have two copies of it; replace or remove the module that "
+        "requires it, or have the executable compiled again with module '%s' in a module directory and required by its "
+        "name", name, name);
+    return -1;
+}
+
 int QoreModuleManager::registerAOTStaticModuleIntern(ExceptionSink& xsink, QoreProgram* tpgm,
         qore_binary_module_desc_t desc_fn, const char* path, const QoreAOTModuleFileInfo& aot_info) {
     // the messages of the registration are built for the code that it is made for (qore#7507)
@@ -4283,6 +4300,10 @@ int QoreModuleManager::registerAOTStaticModuleIntern(ExceptionSink& xsink, QoreP
         }
         if (mi) {
             break;
+        }
+
+        if (check_contained_module(xsink, feature)) {
+            return -1;
         }
 
         // a statically linked module is not library code: its code is linked into the program, not loaded from the
@@ -5229,6 +5250,11 @@ QoreAbstractModule* QoreModuleManager::loadModuleInternBody(ExceptionSink& xsink
     // a blacklisted module is refused before any of its forms is looked for: none of them is loaded, and a binary
     // module that is refused does not fall back to its source
     if (checkBlacklist(xsink, name)) {
+        return nullptr;
+    }
+
+    // refused before anything of the module is looked for or registered
+    if (check_contained_module(xsink, name)) {
         return nullptr;
     }
 
@@ -7475,6 +7501,9 @@ int QoreModuleManager::parseLoadModule(ExceptionSink& xsink, ExceptionSink& wsin
             QoreAbstractModule* reqmi = get_reexport_module();
             if (reqmi && reqmi != mod && reqmi->getModuleProgram() == pgm) {
                 reqmi->addModuleRequirement(mod->getName());
+                if (requires_directive) {
+                    reqmi->mandatory_reqmod.insert(mod->getName());
+                }
             }
             // If reexport directive is present, register module for reexport (module context is correct here)
             if (reexport) {
@@ -10012,6 +10041,16 @@ QoreAbstractModule* QoreModuleManager::loadBinaryModuleFromDesc(ExceptionSink& x
         for (const std::string& dep : mod_info.dependencies) {
             bmi->addModuleRequirement(dep.c_str());
         }
+    }
+    for (const std::string& dep : mod_info.dependencies) {
+        // a dependency is a name or the path of a module file, with or without a version requirement
+        std::string dep_name = dep.substr(0, dep.find_first_of("<>= "));
+        size_t pos = dep_name.rfind('/');
+        if (pos != std::string::npos) {
+            dep_name.erase(0, pos + 1);
+            dep_name.erase(std::min(dep_name.find('.'), dep_name.size()));
+        }
+        bmi->mandatory_reqmod.insert(std::move(dep_name));
     }
     mi = bmi.get();
     QMM.addModule(bmi.release());

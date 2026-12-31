@@ -2183,6 +2183,39 @@ public:
 };
 #endif
 
+//! Resolves a class or a function as the compiled code of an executable does for a module compiled into it
+/** The Program stands for that of the executable: the module's name is added to the names of the modules compiled into
+    it.
+
+    @return the path of the class, or, with \a function, "function" if the class path is that of a namespace with this
+    function; NOTHING if there is no such declaration
+*/
+static QoreValue f_dbg_aot_contained_module_lookup(const QoreListNode* params, RuntimeConfig& rc,
+        ExceptionSink* xsink) {
+#ifdef DEBUG
+    HARD_QORE_VALUE_OBJ_DATA(pgm, QoreProgram, params, 0, CID_PROGRAM, "Program", "dbg_aot_contained_module_lookup",
+        xsink);
+    if (*xsink) {
+        return QoreValue();
+    }
+    // the string values can be inline short strings (issue #7038)
+    QoreStringDataHelper module(get_param_value(params, 1));
+    QoreStringDataHelper path(get_param_value(params, 2));
+    QoreStringDataHelper function(get_param_value(params, 3));
+    qore_program_private::get(**pgm)->contained_aot_modules.insert(module.c_str());
+    // the form that qore_aot_encode_class_ref() writes
+    std::string ref = std::string("@qore-module:") + module.c_str() + "\n" + path.c_str();
+    if (function) {
+        return qore_aot_resolve_function_entry_for_static_call_fallback(*pgm, nullptr, ref.c_str(), function.c_str())
+            ? QoreValue(new QoreStringNode("function")) : QoreValue();
+    }
+    const QoreClass* qc = qore_aot_resolve_class_ref(*pgm, ref.c_str());
+    return qc ? QoreValue(new QoreStringNode(qc->getPath())) : QoreValue();
+#else
+    return QoreValue();
+#endif
+}
+
 //! Applies qore_aot_select_module_class() to the class of a module's Program and a class of the consumer (qore#7858)
 /** The consumer's class is a new wrapper of the module's class that shares its private data (as the jni module gives
     each Program a wrapper of a class that it creates once), or, with \a other_path, another class of the module's
@@ -70396,6 +70429,10 @@ void init_debug_functions(QoreNamespace& qns) {
         QDOM_DEBUG_HOOK, hashTypeInfo);
     qns.addBuiltinVariant("dbg_constant_inherited_assimilate_test", f_dbg_constant_inherited_assimilate_test,
         QCF_NO_FLAGS, QDOM_DEBUG_HOOK, hashTypeInfo);
+    qns.addBuiltinVariant("dbg_aot_contained_module_lookup", f_dbg_aot_contained_module_lookup, QCF_NO_FLAGS,
+        QDOM_DEBUG_HOOK, stringOrNothingTypeInfo, 4, QC_PROGRAM->getTypeInfo(), QORE_PARAM_NO_ARG, "pgm",
+        stringTypeInfo, QORE_PARAM_NO_ARG, "module", stringTypeInfo, QORE_PARAM_NO_ARG, "path",
+        stringOrNothingTypeInfo, QORE_PARAM_NO_ARG, "function");
     qns.addBuiltinVariant("dbg_aot_select_module_class", f_dbg_aot_select_module_class, QCF_NO_FLAGS,
         QDOM_DEBUG_HOOK, stringOrNothingTypeInfo, 3, stringTypeInfo, QORE_PARAM_NO_ARG, "module", stringTypeInfo,
         QORE_PARAM_NO_ARG, "path", stringOrNothingTypeInfo, QORE_PARAM_NO_ARG, "other_path");

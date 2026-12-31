@@ -312,8 +312,12 @@ QoreValue DeferredStaticClassMemberRefNode::evalValue(bool& needs_deref, Excepti
     QoreProgram* pgm = getProgram();
     if (pgm) {
         qore_program_private* pp = qore_program_private::get(*pgm);
-        const qore_ns_private* found_ns = nullptr;
-        if (Var* var = qore_root_ns_private::runtimeFindGlobalVar(*pp->RootNS, full_path.c_str(), found_ns)) {
+        const ConstantEntry* exact_ce = nullptr;
+        Var* var = qore_root_ns_private::runtimeFindGlobalVarOrConstant(*pp->RootNS, full_path.c_str(), exact_ce);
+        if (exact_ce) {
+            return exact_ce->getReferencedValue(xsink);
+        }
+        if (var) {
             QoreValue v = var->eval();
             AbstractQoreNode* n = v.getInternalNode();
             if (n && n->getType() == NT_REFERENCE) {
@@ -329,7 +333,7 @@ QoreValue DeferredStaticClassMemberRefNode::evalValue(bool& needs_deref, Excepti
             return v;
         }
 
-        found_ns = nullptr;
+        const qore_ns_private* found_ns = nullptr;
         if (const ConstantEntry* ce = qore_root_ns_private::runtimeFindNamespaceConstant(*pp->RootNS,
                 full_path.c_str(), found_ns)) {
             return ce->getReferencedValue(xsink);
@@ -337,7 +341,7 @@ QoreValue DeferredStaticClassMemberRefNode::evalValue(bool& needs_deref, Excepti
 
         if (!class_path.empty()) {
             found_ns = nullptr;
-            if (const QoreEnumDecl* ed = qore_root_ns_private::runtimeFindEnum(*pp->RootNS, class_path.c_str(),
+            if (const QoreEnumDecl* ed = qore_root_ns_private::runtimeFindEnumByPath(*pp->RootNS, class_path.c_str(),
                     found_ns)) {
                 if (const QoreEnumMember* member = ed->findMember(member_name.c_str())) {
                     return QoreValue::makeEnum(member);
@@ -393,8 +397,13 @@ int DeferredStaticClassMemberRefNode::getLValue(LValueHelper& lvh) const {
     QoreProgram* pgm = getProgram();
     if (pgm) {
         qore_program_private* pp = qore_program_private::get(*pgm);
-        const qore_ns_private* found_ns = nullptr;
-        if (Var* var = qore_root_ns_private::runtimeFindGlobalVar(*pp->RootNS, full_path.c_str(), found_ns)) {
+        const ConstantEntry* ce = nullptr;
+        Var* var = qore_root_ns_private::runtimeFindGlobalVarOrConstant(*pp->RootNS, full_path.c_str(), ce);
+        if (ce) {
+            lvh.vl.xsink->raiseException("CONSTANT-ERROR", "cannot assign to constant '%s'", full_path.c_str());
+            return -1;
+        }
+        if (var) {
             return var->getLValue(lvh, false);
         }
     }
@@ -433,8 +442,13 @@ void DeferredStaticClassMemberRefNode::remove(LValueRemoveHelper& lvrh) {
     QoreProgram* pgm = getProgram();
     if (pgm) {
         qore_program_private* pp = qore_program_private::get(*pgm);
-        const qore_ns_private* found_ns = nullptr;
-        if (Var* var = qore_root_ns_private::runtimeFindGlobalVar(*pp->RootNS, full_path.c_str(), found_ns)) {
+        const ConstantEntry* ce = nullptr;
+        Var* var = qore_root_ns_private::runtimeFindGlobalVarOrConstant(*pp->RootNS, full_path.c_str(), ce);
+        if (ce) {
+            lvrh.getExceptionSink()->raiseException("CONSTANT-ERROR", "cannot remove constant '%s'", full_path.c_str());
+            return;
+        }
+        if (var) {
             var->remove(lvrh);
             return;
         }

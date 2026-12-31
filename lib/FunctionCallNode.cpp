@@ -3133,10 +3133,11 @@ int StaticMethodCallNode::parseInitImpl(QoreValue& val, QoreParseContext& parse_
                             "arguments", scope->ostr);
                         return -1;
                     }
-                    const char* function_path = deferred_source_function_path.empty()
-                        ? scope->ostr : deferred_source_function_path.c_str();
+                    const std::string function_name = qore_aot_get_deferred_source_function_name(scope->ostr,
+                        deferred_source_function_path);
                     if (QoreProgram* pgm = parse_context.pgm ? parse_context.pgm : getProgram()) {
-                        qore_aot_record_source_parse_call_import(pgm, loc, function_path, false);
+                        qore_aot_record_source_parse_call_import(pgm, loc, deferred_source_function_path.c_str(),
+                            false);
                     }
 
                     const FunctionEntry* call_function_fe = qore_root_ns_private::parseResolveFunctionEntry(loc,
@@ -3146,7 +3147,7 @@ int StaticMethodCallNode::parseInitImpl(QoreValue& val, QoreParseContext& parse_
                     }
 
                     QoreParseListNode* dynamic_args = new QoreParseListNode(loc);
-                    dynamic_args->add(new QoreStringNode(function_path), loc);
+                    dynamic_args->add(new QoreStringNode(function_name), loc);
                     QoreParseListNode* old_args = takeParseArgs();
                     if (old_args) {
                         dynamic_args->appendFrom(old_args);
@@ -3154,7 +3155,7 @@ int StaticMethodCallNode::parseInitImpl(QoreValue& val, QoreParseContext& parse_
                     }
 
                     FunctionCallNode* dynamic_call = qore_make_function_call(getSemanticPolicy(), loc, call_function_fe, dynamic_args);
-                    dynamic_call->setAOTDeferredSourceFunction(function_path);
+                    dynamic_call->setAOTDeferredSourceFunction(function_name.c_str());
                     val = dynamic_call;
                     delete scope;
                     scope = nullptr;

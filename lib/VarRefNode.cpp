@@ -868,7 +868,7 @@ QoreValue VarRefNewObjectNode::constructValue(ExceptionSink* xsink) const {
             }
             qore_program_private* pp = qore_program_private::get(*pgm);
             const qore_ns_private* found_ns = nullptr;
-            const TypedHashDecl* hd = qore_root_ns_private::runtimeFindHashDecl(*pp->RootNS,
+            const TypedHashDecl* hd = qore_root_ns_private::runtimeFindHashDeclByPath(*pp->RootNS,
                 dynamic_hashdecl_name.c_str(), found_ns);
             if (!hd) {
                 xsink->raiseException("HASHDECL-ERROR", "cannot resolve hashdecl '%s' for instantiation",
@@ -1023,7 +1023,7 @@ QORE_INTERN_ALWAYS_INLINE QoreValue VarRefNewObjectNode::evalImplInternal(Runtim
             }
             qore_program_private* pp = qore_program_private::get(*pgm);
             const qore_ns_private* found_ns = nullptr;
-            const TypedHashDecl* hd = qore_root_ns_private::runtimeFindHashDecl(*pp->RootNS,
+            const TypedHashDecl* hd = qore_root_ns_private::runtimeFindHashDeclByPath(*pp->RootNS,
                 dynamic_hashdecl_name.c_str(), found_ns);
             if (!hd) {
                 xsink->raiseException("HASHDECL-ERROR", "cannot resolve hashdecl '%s' for instantiation",

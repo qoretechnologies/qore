@@ -110,7 +110,7 @@ QoreVarInfo* qore_find_static_var_by_path(QoreProgram& pgm, const std::string& f
 
     qore_program_private* pp = qore_program_private::get(pgm);
     const qore_ns_private* found_ns = nullptr;
-    const QoreClass* qc = qore_root_ns_private::runtimeFindClass(*pp->RootNS, class_path.c_str(), found_ns);
+    const QoreClass* qc = qore_root_ns_private::runtimeFindClassByPath(*pp->RootNS, class_path.c_str(), found_ns);
     if (!qc) {
         return nullptr;
     }
@@ -147,22 +147,27 @@ static int resolve_runtime_static_lvalue_path(LValueHelper& lvh, const std::stri
     }
 
     qore_program_private* pp = qore_program_private::get(*pgm);
-    const qore_ns_private* found_ns = nullptr;
-    if (Var* var = qore_root_ns_private::runtimeFindGlobalVar(*pp->RootNS, full_name.c_str(), found_ns)) {
-        if (const_cast<Var*>(var)->getLValue(lvh, false)) {
+    const ConstantEntry* ce = nullptr;
+    Var* var = qore_root_ns_private::runtimeFindGlobalVarOrConstant(*pp->RootNS, full_name.c_str(), ce);
+    if (ce) {
+        lvh.vl.xsink->raiseException("CONSTANT-ERROR", "cannot assign to constant '%s'", full_name.c_str());
+        return -1;
+    }
+    if (var) {
+        if (var->getLValue(lvh, false)) {
             lvh.clearPtr();
             return -1;
         }
         return 0;
     }
 
-    found_ns = nullptr;
+    const qore_ns_private* found_ns = nullptr;
     if (qore_root_ns_private::runtimeFindNamespaceConstant(*pp->RootNS, full_name.c_str(), found_ns)) {
         lvh.vl.xsink->raiseException("CONSTANT-ERROR", "cannot assign to constant '%s'", full_name.c_str());
         return -1;
     }
 
-    const QoreClass* qc = qore_root_ns_private::runtimeFindClass(*pp->RootNS, class_path.c_str(), found_ns);
+    const QoreClass* qc = qore_root_ns_private::runtimeFindClassByPath(*pp->RootNS, class_path.c_str(), found_ns);
     if (!qc) {
         // a class that is private to its module is not present in the namespace of the program running the
         // module's code, so it can only be reached through the static resolved when the module's AOT image was

@@ -47,6 +47,7 @@
 #include <memory>
 #include <mutex>
 #include <optional>
+#include <set>
 #include <unordered_map>
 #include <unordered_set>
 #include <utility>
@@ -404,9 +405,10 @@ const TypedHashDecl* qore_aot_resolve_hashdecl_path(QoreProgram* pgm, const char
 
 //! Returns the path written for the hashdecl of a construction or a cast in an expression tree, an expression slot or
 //! a default value
-/** The namespace path of the hashdecl, or for a hashdecl with type parameters (HD<U> in generic code), whose
-    namespace path names no hashdecl that can be found, its serializable type path (hash<NS::HD<typeparam<, 0, U>>>),
-    whose type parameters the reader resolves with the signature or the receiver that owns them (qore#6173)
+/** The namespace path of the hashdecl, or for a hashdecl with type arguments, whose name has only the names of its
+    arguments, its serializable type path with the paths of all arguments (hash<::NS::HD<hash<::NS::Arg>>>, qore#10145).
+    So is one with type parameters (HD<U> in generic code: hash<NS::HD<typeparam<, 0, U>>>), whose type parameters the
+    reader resolves with the signature or the receiver that owns them (qore#6173)
 */
 DLLLOCAL std::string qore_aot_encode_expr_hashdecl_path(const TypedHashDecl* hd);
 
@@ -1641,6 +1643,8 @@ enum class QoreAOTSectionType : uint16_t {
                                 //!< directive follows the header of a module, 2 if it applies only to a load of the
                                 //!< module as library code); absent if none (qore#6270, qore#6352)
     MODULE_VERSIONS      = 35,  //!< Versioned provider requirements. Older files have no constraints (qore#9750).
+    CONTAINED_MODULES    = 36,  //!< The names of the modules that were compiled into an executable, sorted (u32 count,
+                                //!< then a StringRef for each); always present, empty if there are none
 };
 
 //! Symbol kinds written to the optional SYMBOL_INDEX section.
@@ -2206,6 +2210,10 @@ public:
     //! needs one sets its bit here; finalize() writes them with those of the header it is given (qore#8615)
     uint64_t feature_flags2 = 0;
 
+    //! The names of the modules that are compiled into an executable; finalize() writes the CONTAINED_MODULES section of
+    //! every image from them
+    std::set<std::string> contained_modules;
+
     //! Writes the byte of the operation of an lvalue path (QoreIRLValuePathInstruction::getTernaryByte())
     void writeLVPathTernaryByte(uint8_t code);
 
@@ -2681,7 +2689,15 @@ class QoreAOTBinaryReader {
     // Physical section sizes of QORE_AOT_COMPRESSION_SECTIONED_ZSTD metadata.
     std::vector<uint32_t> section_stored_sizes;
 
+    //! The names in the CONTAINED_MODULES section
+    std::vector<std::string> contained_modules;
+
 public:
+    //! Returns the names of the modules that were compiled into the executable, sorted; empty for other artifacts
+    DLLLOCAL const std::vector<std::string>& getContainedModules() const {
+        return contained_modules;
+    }
+
     //! Releases this reader's reference to the decompressed metadata pool and invalidates the reader
     /** Whole-body compressed metadata is inflated into @ref decoded at
         open() time. Sectioned metadata uses the string pool and the
@@ -6705,6 +6721,14 @@ bool classifyAndWriteExpr(QoreAOTBinaryWriter& writer, const QoreValue& expr,
         const std::vector<AOTLocalSlotId>& parent_locals,
         const std::vector<AOTGlobalSlotId>& parent_globals,
         const AOTConstantReverseMap* const_reverse_map = nullptr);
+
+//! Returns the path of a global or thread-local variable from the root namespace of the Program that declares it
+/** A variable of the root namespace has only its name, and the variable of a namespace has the namespaces in it, so
+    that the loader finds the variable at exactly the path (qore#10145)
+    @param pgm the Program that has the variable, or nullptr for the current Program
+    @return the path, or the name of the variable if the Program does not have it
+*/
+std::string qore_aot_get_global_var_path(const Var* var, QoreProgram* pgm = nullptr);
 
 //! Write a GLOBAL_VARREF expression for \a global_var, matching parent_globals by exact Var* pointer identity first,
 //! then falling back to a name-only slot entry or a "name:<name>" reference (qore#8291)
