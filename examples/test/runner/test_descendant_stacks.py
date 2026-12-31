@@ -503,6 +503,72 @@ class DescendantStacksTest(StacksCase):
         self.assertNotIn("native call stacks", output)
         self.assertNotIn("reporting-tool was run", output)
 
+    def test_zombies_are_skipped_and_deepest_child_is_captured_before_parent(self):
+        # Zombies (state Z/X) are omitted from the capture list with a single count line, so they do not delay or
+        # starve living descendants; living descendants are captured deepest child before its parent.
+        with tempfile.TemporaryDirectory(prefix="qore-runner-stacks-") as directory:
+            tree = RunnerTree(directory)
+            latch = tree.root / "latch"
+            os.mkfifo(latch)
+            calls = tree.root / "calls"
+            (tree.tests / "tests").mkdir(parents=True, exist_ok=True)
+            grandchild_py = tree.tests / "tests" / "grandchild_wait.py"
+            grandchild_py.write_text(
+                "import os, sys\n"
+                "print('grandchild %d' % os.getpid(), flush=True)\n"
+                "os.read(os.open(sys.argv[1], os.O_RDWR), 1)\n"
+            )
+            parent_py = tree.tests / "tests" / "parent_wait.py"
+            parent_py.write_text(
+                "import os, subprocess, sys\n"
+                "print('parent %d' % os.getpid(), flush=True)\n"
+                "gc = subprocess.Popen([sys.executable, '-I', '-S', sys.argv[1], sys.argv[2]])\n"
+                "gc.wait()\n"
+            )
+            tree.add_test("zombies-depth.qtest", f"""\
+                # test-timeout: {LIMIT}
+                import os
+                import subprocess
+                import sys
+
+                zombies = []
+                for _ in range(5):
+                    z = subprocess.Popen(["true"])
+                    os.waitid(os.P_PID, z.pid, os.WEXITED | os.WNOWAIT)
+                    zombies.append(z)
+                    print("zombie %d" % z.pid, flush=True)
+
+                parent = subprocess.Popen([sys.executable, "-I", "-S", {str(parent_py)!r}, {str(grandchild_py)!r},
+                                           {str(latch)!r}])
+                parent.wait()
+                """)
+            tree.write_script("recording-tool", f"""\
+                #!/bin/sh
+                echo "$1" >> "{calls}"
+                echo "stacks of $1"
+                """)
+            result = tree.run(QORE_TEST_STACK_TOOLS="recording-tool")
+            output = RunnerTree.sections(result.output)["zombies-depth.qtest"]
+            zombie_pids = [int(m) for m in re.findall(r"^zombie (\d+)$", output, re.M)]
+            self.assertEqual(5, len(zombie_pids), output)
+            parent_match = re.search(r"^parent (\d+)$", output, re.M)
+            grandchild_match = re.search(r"^grandchild (\d+)$", output, re.M)
+            self.assertIsNotNone(parent_match, output)
+            self.assertIsNotNone(grandchild_match, output)
+            parent_pid = int(parent_match.group(1))
+            grandchild_pid = int(grandchild_match.group(1))
+            self.assertRegex(output, r"\*\*\* skipped 5 zombie/dead processes of test \d+ \(state Z/X\) \*\*\*")
+            for zpid in zombie_pids:
+                self.assertNotIn("native call stacks of process %d " % zpid, output)
+            recorded = [int(line) for line in calls.read_text().splitlines()]
+            self.assertEqual([grandchild_pid, parent_pid], recorded, output)
+            self.assertLess(
+                output.index("native call stacks of process %d " % grandchild_pid),
+                output.index("native call stacks of process %d " % parent_pid),
+                output,
+            )
+            self.assert_before_signals(output)
+
 
 @unittest.skipUnless(HAVE_TIMEOUT and LINUX, "the scan of /proc and the CI helper are Linux's")
 class LinuxScanAndHelperTest(StacksCase):
@@ -914,8 +980,10 @@ class LinuxScanAndHelperTest(StacksCase):
             output = RunnerTree.sections(result.output)["zombie.qtest"]
             zombie = int(re.search(r"^zombie (\d+)$", output, re.M).group(1))
             child = int(re.search(r"^child (\d+)$", output, re.M).group(1))
-            # the zombie is found before any attach; the process that ended during the attach after it
-            self.assertIn("*** process %d has ended ***" % zombie, output)
+            # the zombie is skipped during the process scan (reported in one count line); the living child that ended
+            # during the attach is reported as ended, not as a refused attach
+            self.assertRegex(output, r"\*\*\* skipped 1 zombie/dead process of test \d+ \(state Z/X\) \*\*\*")
+            self.assertNotIn("native call stacks of process %d " % zombie, output)
             self.assertIn("*** process %d has ended ***" % child, output)
             self.assertNotIn("ptrace restricted", output)
             self.assertEqual(["attached to %d" % child], (tree.root / "calls").read_text().splitlines())
