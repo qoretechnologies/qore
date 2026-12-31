@@ -8559,9 +8559,15 @@ qore_program_id_t AsyncIoControllerPriv::callerAppId(int sandboxed) {
     }
     // the code of a callback of an operation runs for the application of the operation, unless it is the code of a
     // sandboxed application Program, which runs for its own application: the callback of an operation that other
-    // code submitted with an object of sandboxed code does not act for the submitter
-    // (code compiled in a sandboxed Program that runs in another Program is that Program's code, qore#7202)
-    if (aio_callback_app_set && !(pgm && !qore_program_is_module(pgm) && qore_program_is_sandboxed(pgm))
+    // code submitted with an object of sandboxed code does not act for the submitter (qore#7202).
+    // Where only the callback's application is recorded (aio_callback_app_set), elevated code acts for the host,
+    // whoever raised the elevation: its work belongs to the host, and it cleans up what it submits, while un-elevated
+    // host helpers keep the callback's application; where the module call itself recorded the workspace
+    // (runtime_get_sandboxed_module_call_app_id() above, e.g. a timer added by a module called by the workspace),
+    // module-initiated elevation keeps the workspace as owner (which may cancel), while host-initiated elevation acts
+    // for the host (qore#9225).
+    if (aio_callback_app_set && !qore_sandbox_policy_elevated()
+            && !(pgm && !qore_program_is_module(pgm) && qore_program_is_sandboxed(pgm))
             && !qore_program_is_sandboxed(qore_foreign_calling_code_program())) {
         return aio_callback_app_id;
     }

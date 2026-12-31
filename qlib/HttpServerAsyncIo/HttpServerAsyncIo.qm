@@ -297,6 +297,11 @@ module HttpServerAsyncIo {
     @section httpserverasyncio_relnotes Release Notes
 
     @subsection httpserverasyncio_v1_26 Version 1.26
+    - HTTP/1.1 WebSocket frame processing now enters the handler's per-frame thread-local context
+      (\c saveThreadLocalData() / \c restoreThreadLocalData()) before all overridable per-frame connection methods
+      (\c validateRsvBits(), \c gotRawMessage() for data and control frames, \c applyIncomingExtensions(),
+      \c validateIncomingMessage(), \c messageReceived(), and \c gotMessage()), including for frames that are
+      subsequently dropped (<a href="https://github.com/qoretechnologies/qore/issues/9072">issue 9072</a>)
     - the \c after_send callback of a response over HTTP/2 or HTTP/3 is no longer called with @ref False "False" for a
       response that was completely sent if the client closed the connection or the server stopped right afterwards; the
       same holds over HTTP/1.1 if the listener or the controller stopped right afterwards

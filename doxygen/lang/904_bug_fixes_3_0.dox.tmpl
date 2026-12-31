@@ -2647,6 +2647,10 @@
       and the object-creating methods of @ref reflectionintro "reflection" checking a class of a domain that a Program
       must allow explicitly (such as a @ref Qore::DebugProgram "DebugProgram" subclass) the wrong way round, bypassing
       sandboxing, and running a refused class's constructor; new C++ API \c QoreClass::runtimeCheckDomain() checks it
+    - @ref ConnectionProvider::PollingConnectionMonitor::stop() "PollingConnectionMonitor::stop()" of a sandboxed or
+      tenant monitor no longer waits for the ping interval: a @ref Qore::Thread::ThreadPool "ThreadPool" task submitted
+      from an async I/O callback continues for that callback's application (including its cancel callbacks and any
+      timers or operations it adds) (<a href="https://github.com/qoretechnologies/qore/issues/9225">issue 9225</a>)
 
     @section bug_fixes_3_0_tools Tools and Debugging
 

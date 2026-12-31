@@ -1325,11 +1325,34 @@ public class HttpWebSocketPollOperation inherits HttpWebSocketPollOperationBase,
         const WSC_Break = 2;
     }
 
-    #! Calls wsc.gotRawMessage() for a control frame (ping, pong, or close), ignoring its return value and logging an
-    #! exception that does not end the connection; see @ref dropMessage()
+    #! Calls wsc.gotRawMessage() for a control frame (ping, pong, or close) inside the handler's per-frame thread-local
+    #! context, ignoring its return value and logging an exception that does not end the connection; see
+    #! @ref dropMessage() (qore#9072)
     private callGotRawMessageControl(hash<WsMsgInfo> h) {
+        *hash<auto> target = frame_target;
+        if (isDeletedObject(target.handler)) {
+            return;
+        }
+        auto frame_wsc = exists target.wsc ? target.wsc : wsc;
+        auto frame_handler = target.handler;
+        *hash<auto> tld_save;
+        *ServerFrameMarker tld_marker;
+        bool tld_other;
+        if (frame_handler instanceof AbstractHttpRequestHandler) {
+            if (target.frame) {
+                tld_marker = ServerFrameMarker::enter(frame_handler, \tld_save, target.server);
+            }
+        } else if (exists frame_handler) {
+            tld_save = call_object_method(frame_handler, "saveThreadLocalData");
+            tld_other = True;
+        }
+        on_exit if (tld_marker) {
+            cast<AbstractHttpRequestHandler>(frame_handler).restoreThreadLocalData(tld_marker, tld_save);
+        } else if (tld_other) {
+            call_object_method(frame_handler, "restoreThreadLocalData", tld_save);
+        }
         try {
-            wsc.gotRawMessage(h);
+            frame_wsc.gotRawMessage(h);
         } catch (hash<ExceptionInfo> ex) {
             if (!dropMessage("gotRawMessage", ex)) {
                 rethrow;
@@ -1386,14 +1409,46 @@ public class HttpWebSocketPollOperation inherits HttpWebSocketPollOperationBase,
             if (connection_failed) {
                 return;
             }
+            # the frame uses one connection and one handler, read with its flags, for the save, all per-frame
+            # connection methods (validateRsvBits, gotRawMessage, applyIncomingExtensions, validateIncomingMessage,
+            # messageReceived, gotMessage) and the restore, also when setConnection() runs meanwhile (qore#9072)
+            *hash<auto> target = frame_target;
             # the handler was deleted: its messages are lost; the client's close frame is still answered
-            if (isDeletedObject(frame_target.handler)) {
+            if (isDeletedObject(target.handler)) {
                 return;
             }
-            # no more messages are exchanged on the connection (qore#9874); objects of other classes have no such state
-            if (frame_target.can_refuse && wsc.refusesMessages()) {
+            auto frame_wsc = exists target.wsc ? target.wsc : wsc;
+            auto frame_handler = target.handler;
+            # no more messages are exchanged on the connection (qore#9874); objects of other classes have no such state;
+            # refusesMessages() only reads connection state and runs before the per-frame thread-local context
+            if (target.can_refuse && frame_wsc.refusesMessages()) {
                 return;
             }
+
+            # Wrap all per-frame user-code dispatch in the handler's thread-local save/restore
+            # so any framework context (e.g. Qorus service-context tld) is initialized on this
+            # worker-pool thread before any overridable per-frame connection method runs (qore#9072).
+            # Mirrors WebSocketHandler::WebSocketStreamProcessor::processFrames (H2/H3 path).
+            # The handler's code runs in a server frame, whose marker only the server's code creates (qore#9079), if
+            # its class declares the methods of the frame (qore#9323).
+            *hash<auto> tld_save;
+            *ServerFrameMarker tld_marker;
+            # a handler of another class (one that only implements the methods) is called as before, without a marker
+            bool tld_other;
+            if (frame_handler instanceof AbstractHttpRequestHandler) {
+                if (target.frame) {
+                    tld_marker = ServerFrameMarker::enter(frame_handler, \tld_save, target.server);
+                }
+            } else if (exists frame_handler) {
+                tld_save = call_object_method(frame_handler, "saveThreadLocalData");
+                tld_other = True;
+            }
+            on_exit if (tld_marker) {
+                cast<AbstractHttpRequestHandler>(frame_handler).restoreThreadLocalData(tld_marker, tld_save);
+            } else if (tld_other) {
+                call_object_method(frame_handler, "restoreThreadLocalData", tld_save);
+            }
+
             int op = frame_type == "text" ? WSOP_Text : WSOP_Binary;
 
             # Build WsMsgInfo for gotRawMessage / extension processing
@@ -1408,9 +1463,9 @@ public class HttpWebSocketPollOperation inherits HttpWebSocketPollOperationBase,
             });
 
             # Validate RSV bits against active extensions
-            if (!wsc.validateRsvBits(h.rsv1, h.rsv2, h.rsv3)) {
-                if (handler) {
-                    handler.logError("invalid RSV bits: rsv1=%y rsv2=%y rsv3=%y",
+            if (!frame_wsc.validateRsvBits(h.rsv1, h.rsv2, h.rsv3)) {
+                if (frame_handler) {
+                    frame_handler.logError("invalid RSV bits: rsv1=%y rsv2=%y rsv3=%y",
                         h.rsv1, h.rsv2, h.rsv3);
                 }
                 sendClose(WSCC_ProtocolError);
@@ -1420,7 +1475,7 @@ public class HttpWebSocketPollOperation inherits HttpWebSocketPollOperationBase,
             # gotRawMessage callback — allows subclasses to inspect/filter raw frames
             int state;
             try {
-                state = wsc.gotRawMessage(h);
+                state = frame_wsc.gotRawMessage(h);
             } catch (hash<ExceptionInfo> ex) {
                 if (!dropMessage("gotRawMessage", ex)) {
                     rethrow;
@@ -1444,14 +1499,14 @@ public class HttpWebSocketPollOperation inherits HttpWebSocketPollOperationBase,
                 "rsv3": h.rsv3,
                 "fin": True,
                 # the limit applies to a decompressed message too
-                "max_message_size": exists handler ? call_object_method(handler, "getMaxMessageSize") : 0,
+                "max_message_size": exists frame_handler ? call_object_method(frame_handler, "getMaxMessageSize") : 0,
             };
             try {
-                call_object_method(wsc, "applyIncomingExtensions", \msg, ext_ctx);
+                call_object_method(frame_wsc, "applyIncomingExtensions", \msg, ext_ctx);
             } catch (hash<ExceptionInfo> ex) {
                 # the connection object was deleted while the transform ran: this is no failure of the message;
                 # an object of an extension that was deleted is one, and fails the connection with 1011
-                if (ex.err == "OBJECT-ALREADY-DELETED" && !wsc) {
+                if (ex.err == "OBJECT-ALREADY-DELETED" && !frame_wsc) {
                     rethrow;
                 }
                 # a text message that is not valid UTF-8 (qore#6554): RFC 6455 section 8.1
@@ -1475,45 +1530,12 @@ public class HttpWebSocketPollOperation inherits HttpWebSocketPollOperationBase,
             }
             # a message that is not valid is dropped, and the connection stays open (qore#10429)
             try {
-                call_object_method(wsc, "validateIncomingMessage", \msg);
+                call_object_method(frame_wsc, "validateIncomingMessage", \msg);
             } catch (hash<ExceptionInfo> ex) {
                 if (!dropMessage("validateIncomingMessage", ex)) {
                     rethrow;
                 }
                 return;
-            }
-            # Wrap user-code dispatch in the handler's thread-local save/restore
-            # so any framework context (e.g. Qorus service-context tld) is
-            # initialized on this worker-pool thread before gotMessage() runs.
-            # Mirrors WebSocketHandler::WebSocketStreamProcessor::notifyIo (H2/H3 path).
-            # The handler-pool worker starts with cleared tld (ThreadPool calls
-            # clear_all_program_thread_local_data() between tasks); without this
-            # wrap, gotMessage() runs with no service context and code paths
-            # that need it (e.g. UserApi::getConfigItemValue() returning NOTHING)
-            # fail silently.
-            # the handler's code runs in a server frame, whose marker only the server's code creates (qore#9079), if
-            # its class declares the methods of the frame (qore#9323)
-            # the frame uses one connection and one handler, read with its flags, for the save, the message and the
-            # restore, also when setConnection() runs meanwhile
-            *hash<auto> target = frame_target;
-            auto frame_wsc = target.wsc;
-            auto frame_handler = target.handler;
-            *hash<auto> tld_save;
-            *ServerFrameMarker tld_marker;
-            # a handler of another class (one that only implements the methods) is called as before, without a marker
-            bool tld_other;
-            if (frame_handler instanceof AbstractHttpRequestHandler) {
-                if (target.frame) {
-                    tld_marker = ServerFrameMarker::enter(frame_handler, \tld_save, target.server);
-                }
-            } else if (exists frame_handler) {
-                tld_save = call_object_method(frame_handler, "saveThreadLocalData");
-                tld_other = True;
-            }
-            on_exit if (tld_marker) {
-                cast<AbstractHttpRequestHandler>(frame_handler).restoreThreadLocalData(tld_marker, tld_save);
-            } else if (tld_other) {
-                call_object_method(frame_handler, "restoreThreadLocalData", tld_save);
             }
             # the per-message hook runs first; an exception from it is logged, and the message is dropped without
             # closing the connection
