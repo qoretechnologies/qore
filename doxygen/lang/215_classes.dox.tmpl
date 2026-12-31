@@ -718,8 +718,8 @@ create_object("J4");   # ABSTRACT-CLASS-ERROR
     Until all \c copy() methods have ended, the members of the copy are those of the source object.  If a \c copy()
     method of the class or of a base class raises an exception, or cannot start, the copy is released like an object
     whose constructor fails: its members and private data are released, and no destructor of its classes is called,
-    also if the \c copy() method gave the copy to other code before, unless that code deletes it while a \c copy()
-    method still runs.  What a \c copy() method acquires itself and only a
+    also if the \c copy() method gave the copy to other code before.  The same holds for a copy that is deleted while a
+    \c copy() method still runs.  What a \c copy() method acquires itself and only a
     destructor would give back, such as a count or a registration, must therefore be acquired last, or be given back
     with @ref on_error "on_error":
     @code{.qore}

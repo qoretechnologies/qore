@@ -233,6 +233,63 @@ class TwoBases inherits ArgCleanup, Other {
     }
 }
 
+nothing sub delete_it(object o) {
+    delete o;
+}
+
+# deletes the copy before its copy() has ended
+class DeletedCopy inherits Resource {
+    constructor(string tag) : Resource(tag) {
+    }
+
+    copy(DeletedCopy old) {
+        delete_it(self);
+    }
+
+    destructor() {
+        Log::runs += "~DeletedCopy " + tag;
+    }
+}
+
+# another thread deletes the copy while its copy() waits
+class DeletedByThread inherits Resource {
+    constructor(string tag) : Resource(tag) {
+    }
+
+    copy(DeletedByThread old) {
+        Counter deleted(1);
+        DeletedByThread me = self;
+        background sub () {
+            on_exit deleted.dec();
+            delete_it(me);
+        }();
+        deleted.waitForZero();
+    }
+
+    destructor() {
+        Log::runs += "~DeletedByThread " + tag;
+    }
+}
+
+# the copy is deleted before the copy() of the builtin base class
+class DeletedBeforeBuiltin inherits DeletedCopy, Queue {
+    constructor(string tag) : DeletedCopy(tag) {
+    }
+
+    destructor() {
+        Log::runs += "~DeletedBeforeBuiltin " + tag;
+    }
+}
+
+string sub copy_only(object o) {
+    try {
+        o.copy();
+        return "returned";
+    } catch (hash<ExceptionInfo> ex) {
+        return ex.err;
+    }
+}
+
 string sub try_copy(object o) {
     try {
         object c = o.copy();
@@ -325,6 +382,23 @@ list<string> sub probes() {
     {
         TwoBases o("h");
         l += "before the copy() of the second base class: " + try_copy(o) + " " + state(o) + " " + Log::take();
+    }
+    l += "the original: " + Log::take();
+    {
+        DeletedCopy o("i");
+        l += "deleted in copy(): " + copy_only(o) + " " + state(o) + " " + Log::take();
+    }
+    l += "the original: " + Log::take();
+    {
+        DeletedByThread o("j");
+        l += "deleted by another thread in copy(): " + copy_only(o) + " " + state(o) + " " + Log::take();
+    }
+    l += "the original: " + Log::take();
+    {
+        DeletedBeforeBuiltin o("k");
+        o.push(1);
+        l += sprintf("deleted before the builtin copy(): %s %s size %d %s", copy_only(o), state(o), o.size(),
+            Log::take());
     }
     l += "the original: " + Log::take();
     return l;
