@@ -12704,8 +12704,13 @@ QoreIRValue QoreIRLowering::lowerPlusEquals(const QoreValue& expr, std::string& 
         QoreIRValue nothing_val = builder.createConstNothing(op->loc)->result;
         QoreIRValue is_nothing = builder.createBinaryOp(QoreIROpcode::EqHard,
             left_value, nothing_val, op->loc)->result;
-        // merge the default via a Phi instead of pre-storing it into left_var so a failing += leaves an unassigned
-        // typed local at NOTHING (qore#10035)
+        // string locals keep the reload after default-init so qore_ir_mark_in_place_string_appends() sees a LoadLocal
+        // and appends in place instead of copying quadratically (qore#5665, qore#5710); other typed locals merge the
+        // default via a Phi so a failing += leaves an unassigned local at NOTHING (qore#10035)
+        bool reload_default_store = (lvar_ti == stringTypeInfo);
+        if (reload_default_store) {
+            builder.createReleaseOwnedTemp(left_value, op->loc);
+        }
         builder.createBranchIf(is_nothing, nothing_bb, has_value_bb);
 
         // Nothing path: supply the type's default value and branch to merge
@@ -12716,6 +12721,11 @@ QoreIRValue QoreIRLowering::lowerPlusEquals(const QoreValue& expr, std::string& 
             default_val.discard(nullptr);
             return QoreIRValue();
         }
+        if (reload_default_store) {
+            if (!storeVarRef(left_var, default_ir, error, "pe.default-init", nullptr)) {
+                return QoreIRValue();
+            }
+        }
         QoreIRBasicBlock* nothing_end = builder.getBlock();
         builder.createBranch(merge_bb);
 
@@ -12725,11 +12735,18 @@ QoreIRValue QoreIRLowering::lowerPlusEquals(const QoreValue& expr, std::string& 
 
         // Merge
         builder.setBlock(merge_bb);
-        std::vector<QoreIRPhiIncoming> incoming = {
-            {left_value, has_value_bb},
-            {default_ir, nothing_end},
-        };
-        left_value = builder.createPhi(incoming)->result;
+        if (reload_default_store) {
+            left_value = loadVarRef(left_var, error, "pe.reload", op->getLeft());
+            if (!left_value.isValid()) {
+                return QoreIRValue();
+            }
+        } else {
+            std::vector<QoreIRPhiIncoming> incoming = {
+                {left_value, has_value_bb},
+                {default_ir, nothing_end},
+            };
+            left_value = builder.createPhi(incoming)->result;
+        }
     }
     QoreIROpcode opcode = QoreIROpcode::AddAssignAny;
     QoreParseAnalysis left_analysis;

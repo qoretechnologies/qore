@@ -30748,10 +30748,7 @@ QORE_INTERN_ALWAYS_INLINE QoreValue doPlusEqualsOnLValueImpl(LValueHelper& v, Va
                 return QoreValue();
             }
         } else if (!right.isNullOrNothing()) {
-            QoreStringValueHelper str(right, v.getValue().get<QoreStringNode>()->getEncoding(), xsink);
-            if (*xsink) {
-                return QoreValue();
-            }
+            QoreStringValueHelper str(right);
             // a string enum lvalue refuses the plain string that the operation leaves (qore#6195)
             if (v.ensureUnique("<+= operator>")) {
                 return QoreValue();

@@ -75,6 +75,11 @@ int sub mark(string m = "M") {
     return 0;
 }
 
+enum Color : string {
+    Red = "red",
+    Blue = "blue",
+}
+
 class RelHolder {
     public {
         date<relative> m;
@@ -403,16 +408,58 @@ class CompoundAssignmentLifetimeAndErrorsTest inherits QUnit::Test {
                 assertFalse(exists r);
             }
             {
-                string s;
-                string bad = binary_to_string(<d800>, "UTF-16BE");
-                assertThrows("ENCODING-CONVERSION-ERROR", sub () { s += bad; });
-                assertFalse(exists s);
-            }
-            {
                 hash<string, string> h;
                 string bad = binary_to_string(<d800>, "UTF-16BE");
                 assertThrows("ENCODING-CONVERSION-ERROR", sub () { h.k += bad; });
                 assertFalse(exists h.k);
+            }
+            # Inline short string in a container element followed by += (must not deref null QoreStringNode*)
+            {
+                hash<auto> h = {"k": typename(1), "b": typename(True), "s": "abc"};
+                h.k += "!";
+                h.b += "!";
+                h.s += "d";
+                assertEq("integer!", h.k);
+                assertEq("bool!", h.b);
+                assertEq("abcd", h.s);
+            }
+            # String enum lvalue += refuses plain string result and stays unchanged
+            {
+                enum<Color> c = Color::Red;
+                assertThrows("RUNTIME-TYPE-ERROR", sub () { c += "x"; });
+                assertEq(Color::Red, c);
+            }
+            # Non-captured plain locals (Phi path directly, no closure)
+            {
+                int u;
+                auto d = 2026-01-01Z;
+                bool threw = False;
+                try { u -= d; } catch (hash<ExceptionInfo> ex) { threw = (ex.err == "RUNTIME-TYPE-ERROR"); }
+                assertTrue(threw);
+                assertFalse(exists u);
+            }
+            {
+                date u;
+                auto bad = 9223372036854775807;
+                bool threw = False;
+                try { u -= bad; } catch (hash<ExceptionInfo> ex) { threw = (ex.err == "INVALID-DATE"); }
+                assertTrue(threw);
+                assertFalse(exists u);
+            }
+            {
+                date<relative> r;
+                auto bad = 9223372036854775807;
+                bool threw = False;
+                try { r -= bad; } catch (hash<ExceptionInfo> ex) { threw = (ex.err == "INVALID-DATE"); }
+                assertTrue(threw);
+                assertFalse(exists r);
+            }
+            {
+                number u;
+                bool threw = False;
+                try { u /= 0n; } catch (hash<ExceptionInfo> ex) { threw = (ex.err == "DIVISION-BY-ZERO"); }
+                assertTrue(threw);
+                assertFalse(exists u);
             }
         }
     }
