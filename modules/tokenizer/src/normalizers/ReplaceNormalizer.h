@@ -24,8 +24,12 @@ public:
     //! Constructor: reads config from a parsed tokenizer.json "normalizer" hash
     /** @param config the Qore hash containing "pattern" and "content" (replacement)
         @param xsink exception sink
+        @param path the location of the configuration in tokenizer.json, for error messages
+        @param error the code of the exceptions for a configuration that is not valid
+
+        @throw SANDBOX-ACCESS-ERROR if "pattern" is a regular expression and a sandbox governs the caller
     */
-    ReplaceNormalizer(const QoreHashNode* config, ExceptionSink* xsink,
+    ReplaceNormalizer(const QoreHashNode* config, ExceptionSink* xsink, const std::string& path,
         const char* error = "TOKENIZER-NORMALIZER-ERROR");
 
     std::string normalize(const std::string& input) const override;

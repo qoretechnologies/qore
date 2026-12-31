@@ -13,6 +13,7 @@
 
 #include "qore/Qore.h"
 #include "qore/qore_thread.h"
+#include "qore/QoreSandboxManager.h"
 
 #include <algorithm>
 #include <cstring>
@@ -27,6 +28,27 @@ inline const QoreHashNode* safeGetHash(QoreValue v) {
         return nullptr;
     }
     return v.get<const QoreHashNode>();
+}
+
+//! Refuses a regular expression that a configuration has itself, if a sandbox governs the caller
+/** The code of a module that restricted code calls counts as restricted, too; a host that makes a tokenizer from a
+    configuration of its own does it under its own policy (\c SandboxManager::callWithSystemPolicy()).
+
+    @param component the component with the expression (ex: \c "Split")
+    @param path the place of the expression in tokenizer.json (ex: \c "pre_tokenizer.pattern.Regex")
+    @param xsink for the \c SANDBOX-ACCESS-ERROR exception
+
+    @return 0 for OK, -1 if an exception was raised
+*/
+inline int checkOwnExpression(const char* component, const std::string& path, ExceptionSink* xsink) {
+    if (qore_sandbox_allows_uncontrolled_apis(QoreSandboxManagerHelper::Policy)) {
+        return 0;
+    }
+    xsink->raiseException("SANDBOX-ACCESS-ERROR", "HFTokenizer::constructor(): a sandbox does not allow a "
+        "configuration with a regular expression of its own; the \"%s\" component has one in \"%s\"; use "
+        "{\"String\": ...} there for a literal text, a component that needs no expression (ex: \"ByteLevel\"), or a "
+        "tokenizer that the host has made", component, path.c_str());
+    return -1;
 }
 
 //! Safely gets a list value from a QoreValue
@@ -238,7 +260,24 @@ public:
         @param what the kind of the component, for the exception (ex: \c "normalizer")
     */
     SequenceScope(SequenceScope* parent, const char* err, const char* what)
-            : root(parent ? parent->root : this), depth(parent ? parent->depth + 1 : 1), err(err), what(what) {
+            : root(parent ? parent->root : this), parent(parent), depth(parent ? parent->depth + 1 : 1), err(err),
+            what(what) {
+    }
+
+    //! Returns the place in tokenizer.json of the component that is being created, for messages
+    /** @param scope the \c Sequence component around it or nullptr
+        @param key the key of the outermost component (ex: \c "normalizer")
+        @param list the key of the list of a \c Sequence component (ex: \c "normalizers")
+
+        @return the place (ex: \c "normalizer.normalizers[1]")
+    */
+    static std::string getPath(const SequenceScope* scope, const char* key, const char* list) {
+        std::string path;
+        for (; scope; scope = scope->parent) {
+            assert(scope->count);
+            path = std::string(".") + list + "[" + std::to_string(scope->count - 1) + "]" + path;
+        }
+        return key + path;
     }
 
     // the scopes of inner components refer to this one
@@ -261,6 +300,7 @@ public:
         @return 0 for OK, -1 if an exception was raised
     */
     int addComponent(const QoreHashNode* config, ExceptionSink* xsink) {
+        ++count;
         if (++root->components > MaxSequenceComponents) {
             xsink->raiseException(err, "Sequence %s components have more than %u components", what,
                 MaxSequenceComponents);
@@ -331,7 +371,11 @@ private:
 
     //! the outermost scope, which has the number of components and the size of their configurations
     SequenceScope* root;
+    //! the scope of the \c Sequence component around this one or nullptr
+    const SequenceScope* parent;
     unsigned depth;
+    //! the number of components of this one that were added
+    size_t count = 0;
     unsigned components = 0;
     size_t size = 0;
     const char* err;

@@ -54,8 +54,9 @@ public:
     //! Constructor: reads config
     /** @param config the Qore hash with pattern and content settings
         @param xsink exception sink
+        @param path the location of the configuration in tokenizer.json, for error messages
     */
-    ReplaceDecoder(const QoreHashNode* config, ExceptionSink* xsink);
+    ReplaceDecoder(const QoreHashNode* config, ExceptionSink* xsink, const std::string& path);
 
     std::vector<std::string> decodeChain(std::vector<std::string> tokens) const override;
 

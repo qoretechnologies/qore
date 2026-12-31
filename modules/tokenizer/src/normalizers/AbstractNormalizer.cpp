@@ -112,7 +112,8 @@ std::unique_ptr<AbstractNormalizer> AbstractNormalizer::fromConfig(const QoreHas
     } else if (type == "Sequence") {
         return std::make_unique<SequenceNormalizer>(config, xsink, parent);
     } else if (type == "Replace") {
-        return std::make_unique<ReplaceNormalizer>(config, xsink);
+        return std::make_unique<ReplaceNormalizer>(config, xsink,
+            SequenceScope::getPath(parent, "normalizer", "normalizers"));
     } else if (type == "Prepend") {
         return std::make_unique<PrependNormalizer>(config, xsink);
     } else if (type == "Precompiled") {

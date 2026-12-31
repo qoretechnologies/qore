@@ -1,0 +1,217 @@
+#!/usr/bin/env qore
+# -*- mode: qore; indent-tabs-mode: nil -*-
+
+/*  own-expression-sandbox.qtest Copyright (C) 2026 Qore Technologies, s.r.o.
+    MIT License
+*/
+
+%modern
+
+%prepend-module-path "${SCRIPT_DIR}/../../../qlib"
+%requires Util
+%requires QUnit
+
+%requires tokenizer
+%requires QoreTokenizerUtils
+
+%exec-class OwnExpressionSandboxTest
+
+#! Sandboxed code cannot make a tokenizer from a configuration with a regular expression of its own
+class OwnExpressionSandboxTest inherits QUnit::Test {
+    private {
+        const Error = "SANDBOX-ACCESS-ERROR";
+
+        #! Expressions of the configuration: key of the configuration -> its value
+        const Expressions = {
+            "Split, regex": {"pre_tokenizer": {"type": "Split", "pattern": {"Regex": " "}}},
+            "Split, plain string": {"pre_tokenizer": {"type": "Split", "pattern": " "}},
+            "Split, both forms": {"pre_tokenizer": {"type": "Split", "pattern": {"String": " ", "Regex": " "}}},
+            "Split, in nested sequences": {"pre_tokenizer": {"type": "Sequence", "pretokenizers": (
+                {"type": "Whitespace"},
+                {"type": "Sequence", "pretokenizers": ({"type": "Split", "pattern": {"Regex": " "}},)},
+            )}},
+            "Replace, normalizer": {"normalizer": {"type": "Replace", "pattern": {"Regex": "x"}, "content": "a"}},
+            "Replace, normalizer in a sequence": {"normalizer": {"type": "Sequence", "normalizers": (
+                {"type": "NFC"}, {"type": "Replace", "pattern": {"Regex": "x"}, "content": "a"},
+            )}},
+            "Replace, decoder": {"decoder": {"type": "Replace", "pattern": {"Regex": "x"}, "content": "a"}},
+            "Replace, decoder in a sequence": {"decoder": {"type": "Sequence", "decoders": (
+                {"type": "Fuse"}, {"type": "Replace", "pattern": {"Regex": "x"}, "content": "a"},
+            )}},
+            "Replace, in nested sequences": {"decoder": {"type": "Sequence", "decoders": (
+                {"type": "Sequence", "decoders": ({"type": "Fuse"},)}, {"type": "Fuse"},
+                {"type": "Sequence", "decoders": (
+                    {"type": "Fuse"}, {"type": "Replace", "pattern": {"Regex": "x"}, "content": "a"},
+                )},
+            )}},
+            "Replace, of a BPEDecoder": {"decoder": {"type": "BPEDecoder", "pattern": {"Regex": "x"}, "content": "a"}},
+        };
+
+        #! The place of each expression that the message names
+        const Places = {
+            "Split, regex": "pre_tokenizer.pattern.Regex",
+            "Split, plain string": "pre_tokenizer.pattern",
+            "Split, both forms": "pre_tokenizer.pattern.Regex",
+            "Split, in nested sequences": "pre_tokenizer.pretokenizers[1].pretokenizers[0].pattern.Regex",
+            "Replace, normalizer": "normalizer.pattern.Regex",
+            "Replace, normalizer in a sequence": "normalizer.normalizers[1].pattern.Regex",
+            "Replace, decoder": "decoder.pattern.Regex",
+            "Replace, decoder in a sequence": "decoder.decoders[1].pattern.Regex",
+            "Replace, in nested sequences": "decoder.decoders[2].decoders[1].pattern.Regex",
+            "Replace, of a BPEDecoder": "decoder.pattern.Regex",
+        };
+
+        #! Configurations without an expression of their own
+        const Others = {
+            "Split, literal": {"pre_tokenizer": {"type": "Split", "pattern": {"String": " "}}},
+            "Split, literal with the characters of an expression":
+                {"pre_tokenizer": {"type": "Split", "pattern": {"String": "(.*)+"}}},
+            "Replace, literal": {"normalizer": {"type": "Replace", "pattern": {"String": "x"}, "content": "a"}},
+            "Replace, plain string": {"normalizer": {"type": "Replace", "pattern": "x", "content": "a"}},
+            "Replace, empty literal": {"decoder": {"type": "Replace", "pattern": {"String": ""}, "content": ""}},
+            "ByteLevel": {"pre_tokenizer": {"type": "ByteLevel", "add_prefix_space": False}},
+            "Whitespace": {"pre_tokenizer": {"type": "Whitespace"}},
+        };
+
+        #! The ways to a tokenizer: the class and the library's classes that make one; each counts the tokens of a text
+        const Makers = {
+            "HFTokenizer": "(new Tokenizer::HFTokenizer(config)).encode('a').tokens.size()",
+            "TokenCounter": "(new QoreTokenizerUtils::TokenCounter(config)).countTokens('a')",
+            "DocumentChunker": "(new QoreTokenizerUtils::DocumentChunker(config,\n"
+                "        {'chunk_size': 8, 'chunk_overlap': 1})).chunkText('a').size()",
+        };
+    }
+
+    constructor() : Test("OwnExpressionSandboxTest", "1.0") {
+        addTestCase("a configuration with an expression is refused", \refusedTest());
+        addTestCase("other configurations can be used", \othersTest());
+        addTestCase("a sandbox that allows uncontrolled APIs", \trustedTest());
+        addTestCase("the host's own configuration for sandboxed code", \hostTest());
+        addTestCase("without a sandbox", \unrestrictedTest());
+        addTestCase("the text features of the ml module", \textFeaturesTest());
+        set_return_value(main());
+    }
+
+    #! Returns a configuration with a small vocabulary and the parts given
+    private static hash<auto> config(*hash<auto> parts) {
+        return {
+            "model": {
+                "type": "WordPiece",
+                "unk_token": "[UNK]",
+                "vocab": {"[UNK]": 0, "a": 1, "b": 2},
+                "continuing_subword_prefix": "##",
+            },
+        } + parts;
+    }
+
+    #! Returns a Program with a sandbox that makes tokenizers from the configurations that it is given
+    /** @param trusted if the sandbox has the policy for uncontrolled APIs
+        @param mod a module to load as well
+        @param source code to parse as well
+    */
+    private static Program sandboxed(bool trusted = False, *string mod, string source = "") {
+        Program p(PO_NEW_STYLE | PO_NO_FILESYSTEM | PO_NO_NETWORK | PO_NO_PROCESS_CONTROL);
+        p.loadModule("tokenizer");
+        p.loadModule("QoreTokenizerUtils");
+        if (mod) {
+            p.loadModule(mod);
+        }
+        SandboxManager sm();
+        if (trusted) {
+            sm.setUncontrolledApiPolicy(True);
+        }
+        p.setSandboxManager(sm);
+        p.parse((foldl $1 + $2, (map sprintf("int sub make%s(hash<auto> config) { return %s; }\n", $1.key, $1.value),
+            Makers.pairIterator()))
+            + "list<string> sub encode(object tokenizer, string text) { return tokenizer.encode(text).tokens; }\n"
+            + "auto sub call(code c) { return c(); }\n" + source, "sandboxed");
+        return p;
+    }
+
+    refusedTest() {
+        Program p = sandboxed();
+        foreach hash<auto> i in (Expressions.pairIterator()) {
+            string component = (i.key =~ x/^(\w+)/)[0];
+            foreach string maker in (keys Makers) {
+                assertThrows(Error, "\"" + component + "\" component has one in \"\\Q"
+                        + Places{i.key} + "\\E\"", \p.callFunction(),
+                    ("make" + maker, config(i.value)), i.key + ": " + maker);
+            }
+        }
+        # an expression that is not valid is refused in the same way: it is not compiled
+        foreach hash<auto> i in ({
+            "Split": {"pre_tokenizer": {"type": "Split", "pattern": {"Regex": "("}}},
+            "Replace": {"normalizer": {"type": "Replace", "pattern": {"Regex": "("}, "content": ""}},
+        }.pairIterator()) {
+            assertThrows(Error, \p.callFunction(), ("makeHFTokenizer", config(i.value)), i.key + ": not valid");
+        }
+    }
+
+    othersTest() {
+        Program p = sandboxed();
+        foreach hash<auto> i in (Others.pairIterator()) {
+            foreach string maker in (keys Makers) {
+                assertEq(1, p.callFunction("make" + maker, config(i.value)), i.key + ": " + maker);
+            }
+        }
+        # other errors of the configuration stay
+        assertThrows("PRETOKENIZER-CONFIG-ERROR", "requires 'pattern'", \p.callFunction(),
+            ("makeHFTokenizer", config({"pre_tokenizer": {"type": "Split"}})));
+        assertThrows("PRETOKENIZER-CONFIG-ERROR", "must be a string or a hash", \p.callFunction(),
+            ("makeHFTokenizer", config({"pre_tokenizer": {"type": "Split", "pattern": 1}})));
+        foreach auto pattern in ({}, {"regex": " "}, {"Regex": 1}, {"String": 1}) {
+            assertThrows("PRETOKENIZER-CONFIG-ERROR", "^pre_tokenizer\\.pattern must have a string in ",
+                \p.callFunction(), ("makeHFTokenizer",
+                config({"pre_tokenizer": {"type": "Split", "pattern": pattern}})), sprintf("%y", pattern));
+        }
+        assertThrows("TOKENIZER-NORMALIZER-ERROR", \p.callFunction(),
+            ("makeHFTokenizer", config({"normalizer": {"type": "Replace", "content": ""}})));
+    }
+
+    trustedTest() {
+        Program p = sandboxed(True);
+        foreach hash<auto> i in (Expressions.pairIterator()) {
+            assertEq(1, p.callFunction("makeHFTokenizer", config(i.value)), i.key);
+        }
+    }
+
+    hostTest() {
+        Program p = sandboxed();
+        hash<auto> own = config(Expressions."Split, regex");
+        # a tokenizer that the host made is used by sandboxed code
+        Tokenizer::HFTokenizer tokenizer(own);
+        assertEq(("a", "b"), p.callFunction("encode", tokenizer, "a b"));
+        # the host makes one when sandboxed code calls it: only with its own policy
+        code make = string sub () { return (new Tokenizer::HFTokenizer(own)).encode("a b").tokens.join(","); };
+        assertThrows(Error, \p.callFunction(), ("call", make));
+        assertEq("a,b", p.callFunction("call",
+            string sub () { return SandboxManager::callWithSystemPolicy(make); }));
+    }
+
+    #! The ml module makes its own error of the refusal; it is not built on every system
+    textFeaturesTest() {
+        Program p;
+        try {
+            p = sandboxed(False, "ml", "int sub features(hash<auto> config) {\n"
+                "    ML::TextFeatures tf({'tokenizer_mode': 'subword', 'tokenizer_config': config});\n"
+                "    return 1;\n}\n");
+        } catch (hash<ExceptionInfo> ex) {
+            if (ex.err == "LOAD-MODULE-ERROR") {
+                testSkip("the ml module is not available: " + ex.err);
+            }
+            rethrow;
+        }
+        foreach string key in (("Split, regex", "Replace, decoder")) {
+            assertThrows("ML-TEXT-FEATURES-ERROR", "regular expression.*\\Q" + Places{key} + "\\E",
+                \p.callFunction(), ("features", config(Expressions{key})), key);
+        }
+        assertEq(1, p.callFunction("features", config(Others.ByteLevel)));
+    }
+
+    unrestrictedTest() {
+        foreach hash<auto> i in ((Expressions + Others).pairIterator()) {
+            Tokenizer::HFTokenizer tokenizer(config(i.value));
+            assertEq(3, tokenizer.getVocabSize(), i.key);
+        }
+    }
+}
