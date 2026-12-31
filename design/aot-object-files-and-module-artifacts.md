@@ -1322,8 +1322,9 @@ resolves the parent pointers of hashdecls that the match reads.
 
 Both halves of the binary format belong in the fingerprint, not just the
 writer. The reader checks that a `.qo` is within its supported version
-range. The current format is v66 (adds opcode `ReleaseIndexReceiver`, qore#9234; v65 images
-read cleanly so the minimum stays v65). Each incompatible format bump sets the minimum to the
+range. The current format is v67 (native code reads the size and the elements of a list at the
+offsets that `qore_rt_value_layout` gives; v66 added opcode `ReleaseIndexReceiver`, qore#9234; v65 and v66
+images read cleanly so the minimum stays v65). Each incompatible format bump sets the minimum to the
 version that it writes: v65
 (the parse options of a closure's own code in its record, and the marks of closures and
 variants whose parse options change inside the body; v64 had native code that gives the

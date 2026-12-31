@@ -2567,8 +2567,13 @@ static_assert(std::is_same<decltype(qore_list_private::weak_holders), std::atomi
 static_assert(std::is_same<decltype(qore_list_private::valid), bool>::value
     && std::is_same<decltype(qore_hash_private::valid), bool>::value && sizeof(bool) == 1,
     "the inline live-value check reads valid as a byte");
-static_assert(std::is_standard_layout<QoreValueLayout>::value && sizeof(QoreValueLayout) == 12 * sizeof(uint32_t),
+static_assert(std::is_standard_layout<QoreValueLayout>::value && sizeof(QoreValueLayout) == 14 * sizeof(uint32_t),
     "AOT code reads QoreValueLayout's fields by their offsets");
+static_assert(std::is_same<decltype(qore_list_private::length), size_t>::value && sizeof(size_t) == sizeof(uint64_t),
+    "the inline size of a list reads qore_list_private::length as a 64-bit word");
+static_assert(std::is_same<decltype(qore_list_private::entry), QoreValue*>::value
+    && sizeof(QoreValue) == sizeof(uint64_t) && sizeof(QoreValue*) == sizeof(uint64_t),
+    "the inline element read of a list reads qore_list_private::entry as a pointer to 64-bit values");
 
 // documented in JITRuntime.h
 QoreValueLayout qore_rt_value_layout = {};
@@ -2600,6 +2605,8 @@ void qore_init_value_layout() {
     l.object_priv_offset = obj->priv_offset;
     l.object_status_offset = obj->status_offset;
     l.deleted_status = obj->deleted_status;
+    l.list_length_offset = static_cast<uint32_t>(qore_list_private::lengthOffset());
+    l.list_entry_offset = static_cast<uint32_t>(qore_list_private::entryOffset());
     l.known = 1;
     qore_rt_value_layout = l;
 }

@@ -1964,6 +1964,24 @@ public:
         return off;
     }
 
+    //! the byte offset of length in the private data of a list, which the inline size of a list in compiled code reads
+    //! (QoreValueLayout::list_length_offset)
+    DLLLOCAL static size_t lengthOffset() {
+        QoreListNode* c = new QoreListNode;
+        size_t off = reinterpret_cast<const char*>(&c->priv->length) - reinterpret_cast<const char*>(c->priv);
+        c->deref(nullptr);
+        return off;
+    }
+
+    //! the byte offset of entry (the address of the values) in the private data of a list, which the inline element
+    //! read of compiled code reads (QoreValueLayout::list_entry_offset)
+    DLLLOCAL static size_t entryOffset() {
+        QoreListNode* c = new QoreListNode;
+        size_t off = reinterpret_cast<const char*>(&c->priv->entry) - reinterpret_cast<const char*>(c->priv);
+        c->deref(nullptr);
+        return off;
+    }
+
     //! the offsets of the private data in the node and of weak_holders in it, for the inline weak share test of JIT and
     //! AOT code (QoreValueLayout, qore#7342)
     DLLLOCAL static void weakSharedOffsets(size_t& priv_off, size_t& holders_off) {
