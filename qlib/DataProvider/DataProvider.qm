@@ -603,7 +603,9 @@ module DataProvider {
                 "functions per group; emits one output record per group on flush with the "
                 "group field values and computed aggregates.\n\n"
                 "Supported aggregate functions: `count()`, `sum(field)`, `avg(field)`, "
-                "`min(field)`, `max(field)`, `first(field)`, `last(field)`",
+                "`min(field)`, `max(field)`, `first(field)`, `last(field)`. "
+                "`first` and `last` require `exact=False`. "
+                "`count_values(field)` and `count_distinct(field)` require `exact=True`",
             "action_code": DPAT_PIPELINE_PROCESSOR,
             "processor_capabilities": DPC_AGGREGATE,
             "cls": "DataProvider::QoreGroupByProcessor",
@@ -617,6 +619,11 @@ module DataProvider {
             ) + DataProviderActionCatalog::getActionOptionFromFields(
                 QoreGroupByProcessor::ConstructorOptions{"group_by",}, {
                     "preselected": True,
+                    "loc": "constructor",
+                }
+            ) + DataProviderActionCatalog::getActionOptionFromFields(
+                QoreGroupByProcessor::ConstructorOptions{"exact", "null_groups"}, {
+                    "preselected": False,
                     "loc": "constructor",
                 }
             ),

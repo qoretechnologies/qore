@@ -884,8 +884,8 @@
           "message": "按欄位值對記錄進行分組並計算每個分組的聚合值"
         },
         "app.UW9yZQ.action.Z3JvdXAtYnk.desc": {
-          "source": "Group records by one or more field values and compute aggregate functions per group; emits one output record per group on flush with the group field values and computed aggregates.\n\nSupported aggregate functions: `count()`, `sum(field)`, `avg(field)`, `min(field)`, `max(field)`, `first(field)`, `last(field)`",
-          "message": "依一個或多個欄位值對記錄進行分組，並計算每個群組的彙總函數；排清時每個群組會發出一筆輸出記錄，其中包含群組欄位值和計算出的彙總結果。\n\n支援的彙總函數：`count()`、`sum(field)`、`avg(field)`、`min(field)`、`max(field)`、`first(field)`、`last(field)`"
+          "source": "Group records by one or more field values and compute aggregate functions per group; emits one output record per group on flush with the group field values and computed aggregates.\n\nSupported aggregate functions: `count()`, `sum(field)`, `avg(field)`, `min(field)`, `max(field)`, `first(field)`, `last(field)`. `first` and `last` require `exact=False`. `count_values(field)` and `count_distinct(field)` require `exact=True`",
+          "message": "依一個或多個欄位值對記錄進行分組，並計算每個群組的彙總函數；排清時每個群組會發出一筆輸出記錄，其中包含群組欄位值和計算出的彙總結果。\n\n支援的彙總函數：`count()`、`sum(field)`、`avg(field)`、`min(field)`、`max(field)`、`first(field)`、`last(field)`。`first` 和 `last` 需要 `exact=False`。`count_values(field)` 和 `count_distinct(field)` 需要 `exact=True`"
         },
         "app.UW9yZQ.action.Z3JvdXAtYnk.option.YWdncmVnYXRlcw.display_name": {
           "source": "Aggregate expressions",
@@ -896,8 +896,8 @@
           "message": "每個分組要計算的聚合運算式"
         },
         "app.UW9yZQ.action.Z3JvdXAtYnk.option.YWdncmVnYXRlcw.desc": {
-          "source": "Comma-separated aggregate expressions in the format `name=op(field)` or `op(field)`.\n\nSupported operations: `count()`, `sum(field)`, `avg(field)`, `min(field)`, `max(field)`, `first(field)`, `last(field)`.\n\nOutput field name defaults to `op_field` (or `count` for `count()`). Example: `total=sum(amount),orders=count(),avg_price=avg(price)`",
-          "message": "以逗號分隔的彙總運算式，格式為 `name=op(field)` 或 `op(field)`。\n\n支援的運算：`count()`、`sum(field)`、`avg(field)`、`min(field)`、`max(field)`、`first(field)`、`last(field)`。\n\n輸出欄位名稱預設為 `op_field`（或針對 `count()` 為 `count`）。範例：`total=sum(amount),orders=count(),avg_price=avg(price)`"
+          "source": "Comma-separated aggregate expressions in the format `name=op(field)` or `op(field)`.\n\nSupported operations: `count()`, `sum(field)`, `avg(field)`, `min(field)`, `max(field)`, `first(field)`, `last(field)`. `first` and `last` require `exact=False`. `count_values(field)` and `count_distinct(field)` require `exact=True`.\n\nOutput field name defaults to `op_field` (or `count` for `count()`). Example: `total=sum(amount),orders=count(),avg_price=avg(price)`",
+          "message": "以逗號分隔的彙總運算式，格式為 `name=op(field)` 或 `op(field)`。\n\n支援的運算：`count()`、`sum(field)`、`avg(field)`、`min(field)`、`max(field)`、`first(field)`、`last(field)`。`first` 和 `last` 需要 `exact=False`。`count_values(field)` 和 `count_distinct(field)` 需要 `exact=True`。\n\n輸出欄位名稱預設為 `op_field`（或針對 `count()` 為 `count`）。範例：`total=sum(amount),orders=count(),avg_price=avg(price)`"
         },
         "app.UW9yZQ.action.Z3JvdXAtYnk.option.Z3JvdXBfYnk.display_name": {
           "source": "Group by fields",
@@ -910,6 +910,30 @@
         "app.UW9yZQ.action.Z3JvdXAtYnk.option.Z3JvdXBfYnk.desc": {
           "source": "A list of field names to group records by; records with the same values for these fields are grouped together; if not provided, all records are aggregated into a single group; supports dot-notation for nested fields (e.g. `address.city`)",
           "message": "用於對記錄進行分組的欄位名稱列表；這些欄位具有相同值的記錄將會分在同一組；若未提供，則所有記錄將聚合為單一分組；支援巢狀欄位的點標記法（例如 `address.city`）"
+        },
+        "app.UW9yZQ.action.Z3JvdXAtYnk.option.ZXhhY3Q.display_name": {
+          "source": "Exact query semantics",
+          "message": "精確查詢運算"
+        },
+        "app.UW9yZQ.action.Z3JvdXAtYnk.option.ZXhhY3Q.short_desc": {
+          "source": "Use exact decimal query accumulation semantics",
+          "message": "精確彙總查詢中的十進位數值"
+        },
+        "app.UW9yZQ.action.Z3JvdXAtYnk.option.ZXhhY3Q.desc": {
+          "source": "If `True`, uses the shared exact-decimal `DataProviderQueryAccumulator` (exact `number` sums, 20-significant-digit half-up averages, `NULL` for empty `sum`/`avg`/`min`/`max`, single output row on empty ungrouped input, and `count_values`/`count_distinct` aggregates); defaults to `False` (legacy behavior)",
+          "message": "設為 `True` 時，`DataProviderQueryAccumulator` 會精確計算 `number` 的總和，並將平均值四捨五入至 20 位有效數字。沒有值時，`sum`/`avg`/`min`/`max` 會傳回 `NULL`。未分組的空白輸入也會輸出一列。另可使用 `count_values` 和 `count_distinct`。預設為 `False`（原有行為）。"
+        },
+        "app.UW9yZQ.action.Z3JvdXAtYnk.option.bnVsbF9ncm91cHM.display_name": {
+          "source": "Include null groups",
+          "message": "包含空值群組"
+        },
+        "app.UW9yZQ.action.Z3JvdXAtYnk.option.bnVsbF9ncm91cHM.short_desc": {
+          "source": "Group records with missing or null group-by keys into a single null group",
+          "message": "將缺少索引鍵或索引鍵為空值的記錄歸為一組"
+        },
+        "app.UW9yZQ.action.Z3JvdXAtYnk.option.bnVsbF9ncm91cHM.desc": {
+          "source": "If `True`, records with missing or `NULL` group-by keys are grouped together with `NULL` as the key value instead of being skipped; defaults to `False` (legacy behavior)",
+          "message": "設為 `True` 時，缺少索引鍵或索引鍵為 `NULL` 的記錄會歸入索引鍵為 `NULL` 的群組。預設會略過這些記錄（`False`）。"
         },
         "app.UW9yZQ.expression.c3Vt.display_name": {
           "source": "sum",
