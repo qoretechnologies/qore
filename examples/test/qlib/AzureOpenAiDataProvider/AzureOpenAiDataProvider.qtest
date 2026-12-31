@@ -300,6 +300,20 @@ public class AzureOpenAiDataProviderTest inherits QUnit::Test {
         assertEq("user", handler.last_body.messages[0].role);
         # max_tokens forwarded
         assertEq(50, handler.last_body.max_tokens);
+
+        # AzureOpenAiChatCompletionResponseDataType accepts optional system_fingerprint, service_tier, and missing usage
+        AbstractDataProviderType rtype = p.getResponseType();
+        assertTrue(rtype.getFields().hasKey("system_fingerprint"));
+        assertTrue(rtype.getFields().hasKey("service_tier"));
+        hash<auto> with_extra = rtype.acceptsValue(resp + {
+            "system_fingerprint": "fp_azure_123",
+            "service_tier": "default",
+        });
+        assertEq("fp_azure_123", with_extra.system_fingerprint);
+        assertEq("default", with_extra.service_tier);
+        assertEq(12, with_extra.usage.total_tokens);
+        hash<auto> no_usage = rtype.acceptsValue(resp - "usage");
+        assertFalse(no_usage.hasKey("usage"));
     }
 
     private embeddingTest() {

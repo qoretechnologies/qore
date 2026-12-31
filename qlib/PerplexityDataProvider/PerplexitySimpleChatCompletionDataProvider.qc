@@ -68,8 +68,10 @@ public class PerplexitySimpleChatCompletionDataProvider inherits PerplexityDataP
             "content": remove req.content,
         },);
         hash<auto> rv = doRestCommand("POST", "chat/completions", req).body;
-        rv.choice = rv.choices[0];
-        delete rv.choices;
+        *list<auto> choices = remove rv.choices;
+        if (choices) {
+            rv.choice = choices[0];
+        }
         return rv;
     }
 
@@ -119,7 +121,7 @@ public class PerplexitySimpleChatCompletionResponseType inherits HashDataType {
                 "display_name": "Choice",
                 "short_desc": "The single chat completion choice returned by the server",
                 "desc": "The single chat completion choice returned by the server",
-                "type": PerplexityChoiceDataType,
+                "type": PerplexityChoiceDataType.getOrNothingType(),
             },
         };
     }

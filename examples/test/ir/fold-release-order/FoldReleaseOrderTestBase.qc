@@ -1,17 +1,5 @@
-#!/usr/bin/env qore
 # -*- mode: qore; indent-tabs-mode: nil -*-
 # Copyright (C) 2026 Qore Technologies, s.r.o.
-# test-exec-mode: children - every check runs the script in a child process that sets its own --exec-mode, or AOT
-
-%modern
-
-%prepend-module-path "${SCRIPT_DIR}/../../../../qlib"
-%requires QUnit
-%requires ../../TestInterpreter.qm
-%requires FsUtil
-%requires ../../ExecModeHarness.qm
-
-%exec-class FoldReleaseOrderTest
 
 #! issue #7930: a foldl over an iterator whose expression raises releases its accumulator before its element
 /** The AST interpreter's foldl releases its argument list (the accumulator, then the element) before its functional
@@ -131,7 +119,7 @@
     exception of one fold's statement), as AOT executables compiled with -O0 and -O3, and with a debugger attached
     to such an executable, whose functions then run their serialized debug IR.
 */
-class FoldReleaseOrderTest inherits QUnit::Test {
+class FoldReleaseOrderTestBase inherits QUnit::Test {
     public {
         #! the output of the AST interpreter
         const AstLines = (
@@ -505,21 +493,27 @@ class FoldReleaseOrderTest inherits QUnit::Test {
         string script;
     }
 
-    constructor() : QUnit::Test("fold release order", "1.0", \ARGV) {
+    constructor(int part) : QUnit::Test("fold release order", "1.0", \ARGV) {
         qore_bin = TestInterpreter::qore_interpreter();
         string libqore_dir = ENV.QORE_LIBDIR ?? dirname(qore_bin);
         env = sprintf("LD_LIBRARY_PATH=%s DYLD_LIBRARY_PATH=%s QORE_LIBDIR=%s", libqore_dir, libqore_dir, libqore_dir);
         script = get_script_dir() + "/fold-release-order.q";
 
-        addTestCase("AST interpreter", \astTest());
-        addTestCase("execution modes", \modesTest());
-        addTestCase("execution modes with a debugger", \modesTest(), "debug");
-        addTestCase("AOT executable -O0", \aotTest(), "-O0");
-        addTestCase("AOT executable -O3", \aotTest(), "-O3");
-        addTestCase("AOT debug IR", \aotTest(), ("-g -O0", True));
-        addTestCase("AOT -O3 debug IR", \aotTest(), ("-g -O3", True));
-        addTestCase("AOT executable -O0 with C++ unwinding", \aotTest(), ("-O0", False, True));
-        addTestCase("AOT executable -O3 with C++ unwinding", \aotTest(), ("-O3", False, True));
+        if (part == 1) {
+            addTestCase("AST interpreter", \astTest());
+            addTestCase("execution modes", \modesTest());
+            addTestCase("execution modes with a debugger", \modesTest(), "debug");
+        }
+        if (part == 2) {
+            addTestCase("AOT executable -O0", \aotTest(), "-O0");
+            addTestCase("AOT debug IR", \aotTest(), ("-g -O0", True));
+            addTestCase("AOT executable -O0 with C++ unwinding", \aotTest(), ("-O0", False, True));
+        }
+        if (part == 3) {
+            addTestCase("AOT executable -O3", \aotTest(), "-O3");
+            addTestCase("AOT -O3 debug IR", \aotTest(), ("-g -O3", True));
+            addTestCase("AOT executable -O3 with C++ unwinding", \aotTest(), ("-O3", False, True));
+        }
         set_return_value(main());
     }
 

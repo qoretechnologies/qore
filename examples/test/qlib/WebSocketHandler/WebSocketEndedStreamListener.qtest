@@ -233,7 +233,7 @@ class WebSocketEndedStreamListenerTest inherits QUnit::Test {
             "cert": new SSLCertificate(TestCertificates::CertPem),
             "key": new SSLPrivateKey(TestCertificates::KeyPem),
             "http_version": "auto",
-            "enable_h3": True,
+            "enable_h3": protocol == "h3",
         }).port;
         server.waitForAsyncIo();
         mgr = new HttpClientIo::HttpClientConnectionManager(<HttpClientIo::HttpClientConnectionManagerOptions>{

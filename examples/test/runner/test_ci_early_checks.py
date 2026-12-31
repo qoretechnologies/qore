@@ -393,9 +393,9 @@ print("python-end")
 echo "FAIL prior-test"
 echo "starting stuck-test" >&2
 echo $$ > runner.pid
-exec sleep 5
+exec sleep 600
 """)
-            res = self._run_script(root, QORE_CI_MAX_TEST_JOBS="1", QORE_EARLY_CHECKS_TIMEOUT="1")
+            res = self._run_script(root, QORE_CI_MAX_TEST_JOBS="1", QORE_EARLY_CHECKS_TIMEOUT="10")
             self.assertNotEqual(0, res.returncode)
             self.assertIn("FAIL prior-test\nstarting stuck-test\n", res.stdout)
             self.assertIn("whole-tree Qore checks (run_tests.sh) FAILED (deadline reached while running)", res.stdout)
@@ -411,12 +411,13 @@ exec sleep 5
             root, log = self._make_fixture(tmpdir, checks_text="examples/test/a.qtest\nexamples/test/b.py\n",
                                            rn_rc=3)
             make_executable(root / "run_tests.sh", "#!/bin/sh\nkill -TERM $$\n")
-            (root / "test/b.py").write_text("import time\ntime.sleep(10)\n")
-            res = self._run_script(root, TEST_TIMEOUT="1", QORE_CI_MAX_TEST_JOBS="1")
+            (root / "test/b.py").write_text("import time\ntime.sleep(600)\n")
+            # the limit applies to the checks that end by themselves too, which take more than a second on a loaded host
+            res = self._run_script(root, TEST_TIMEOUT="10", QORE_CI_MAX_TEST_JOBS="1")
             self.assertNotEqual(0, res.returncode)
             self.assertIn("1 slots, 1 for Qore", res.stdout)
             self.assertIn("signal 15", res.stdout)
-            self.assertIn("TIMEOUT after 1s", res.stdout)
+            self.assertIn("TIMEOUT after 10s", res.stdout)
             self.assertIn("5 suites, 3 failed", res.stdout)
             self.assertIn("module_api_headers", log.read_text())
 
@@ -443,35 +444,43 @@ while [ $i -lt 300 ]; do
 done
 exit 9
 """)
-            proc = subprocess.Popen(
-                ["sh", str(root / "examples" / "test" / "docker_test" / "test-early-checks.sh")],
-                stdout=subprocess.PIPE,
-                stderr=subprocess.PIPE,
-                **self._script_popen_kwargs(root),
-            )
-            sibling = None
-            try:
-                self.assertTrue(_wait_for_path(root / "in-script"), "script did not reach run_tests.sh")
-                sibling = subprocess.Popen(
-                    [sys.executable, "-I", "-S", "-c", "import time; time.sleep(600)"],
-                    stdin=subprocess.DEVNULL,
-                    stdout=subprocess.DEVNULL,
-                    stderr=subprocess.DEVNULL,
-                    start_new_session=True,
+            out_path = root / "script.out"
+            err_path = root / "script.err"
+            with open(out_path, "w+", encoding="utf-8") as out_f, open(err_path, "w+", encoding="utf-8") as err_f:
+                proc = subprocess.Popen(
+                    ["sh", str(root / "examples" / "test" / "docker_test" / "test-early-checks.sh")],
+                    stdout=out_f,
+                    stderr=err_f,
+                    **self._script_popen_kwargs(root),
                 )
-                (root / "sibling-ready").touch()
-                out, err = proc.communicate(timeout=30)
-                self.assertEqual(0, proc.returncode, out + err)
-                self.assertIsNone(sibling.poll(), "foreign sibling process was killed by test-early-checks.sh")
-                os.kill(sibling.pid, 0)
-            finally:
-                if proc.poll() is None:
-                    proc.kill()
-                    proc.wait(timeout=5)
-                if sibling is not None:
-                    if sibling.poll() is None:
-                        sibling.kill()
-                    sibling.wait(timeout=5)
+                sibling = None
+                try:
+                    self.assertTrue(_wait_for_path(root / "in-script"), "script did not reach run_tests.sh")
+                    sibling = subprocess.Popen(
+                        [sys.executable, "-I", "-S", "-c", "import time; time.sleep(600)"],
+                        stdin=subprocess.DEVNULL,
+                        stdout=subprocess.DEVNULL,
+                        stderr=subprocess.DEVNULL,
+                        start_new_session=True,
+                    )
+                    (root / "sibling-ready").touch()
+                    proc.wait(timeout=30)
+                    out_f.flush()
+                    err_f.flush()
+                    combined = out_path.read_text(encoding="utf-8", errors="replace") + err_path.read_text(
+                        encoding="utf-8", errors="replace"
+                    )
+                    self.assertEqual(0, proc.returncode, combined)
+                    self.assertIsNone(sibling.poll(), "foreign sibling process was killed by test-early-checks.sh")
+                    os.kill(sibling.pid, 0)
+                finally:
+                    if proc.poll() is None:
+                        proc.kill()
+                        proc.wait(timeout=5)
+                    if sibling is not None:
+                        if sibling.poll() is None:
+                            sibling.kill()
+                        sibling.wait(timeout=5)
 
     def test_escaped_child_of_script_is_ended(self):
         # An escaped double-forked child spawned by test-early-checks.sh (calling setsid() on Linux, adopted via
@@ -510,48 +519,55 @@ while [ $i -lt 300 ]; do
 done
 exit 9
 """)
-            proc = subprocess.Popen(
-                ["sh", str(root / "examples" / "test" / "docker_test" / "test-early-checks.sh")],
-                stdout=subprocess.PIPE,
-                stderr=subprocess.PIPE,
-                **self._script_popen_kwargs(root),
-            )
-            sibling = None
-            escaped_pid = None
-            try:
-                self.assertTrue(_wait_for_path(root / "in-script"), "script did not reach run_tests.sh")
-                escaped_pid = int((root / "escaped.pid").read_text().strip())
-                sibling = subprocess.Popen(
-                    [sys.executable, "-I", "-S", "-c", "import time; time.sleep(600)"],
-                    stdin=subprocess.DEVNULL,
-                    stdout=subprocess.DEVNULL,
-                    stderr=subprocess.DEVNULL,
-                    start_new_session=True,
+            out_path = root / "script.out"
+            err_path = root / "script.err"
+            with open(out_path, "w+", encoding="utf-8") as out_f, open(err_path, "w+", encoding="utf-8") as err_f:
+                proc = subprocess.Popen(
+                    ["sh", str(root / "examples" / "test" / "docker_test" / "test-early-checks.sh")],
+                    stdout=out_f,
+                    stderr=err_f,
+                    **self._script_popen_kwargs(root),
                 )
-                (root / "sibling-ready").touch()
-                out, err = proc.communicate(timeout=30)
-                combined = out + err
-                self.assertNotEqual(0, proc.returncode, combined)
-                self.assertIn("*** ERROR: processes the job started are still running; they are killed: ***",
-                              combined)
-                self.assertIn(f"pid {escaped_pid}:", combined)
-                self.assertTrue(_wait_for_pid_gone(escaped_pid),
-                                f"escaped child pid {escaped_pid} survived test-early-checks.sh")
-                self.assertIsNone(sibling.poll(), "foreign sibling process was killed by test-early-checks.sh")
-                os.kill(sibling.pid, 0)
-            finally:
-                if proc.poll() is None:
-                    proc.kill()
-                    proc.wait(timeout=5)
-                if escaped_pid is not None:
-                    try:
-                        os.kill(escaped_pid, signal.SIGKILL)
-                    except ProcessLookupError:
-                        pass
-                if sibling is not None:
-                    if sibling.poll() is None:
-                        sibling.kill()
-                    sibling.wait(timeout=5)
+                sibling = None
+                escaped_pid = None
+                try:
+                    self.assertTrue(_wait_for_path(root / "in-script"), "script did not reach run_tests.sh")
+                    escaped_pid = int((root / "escaped.pid").read_text().strip())
+                    sibling = subprocess.Popen(
+                        [sys.executable, "-I", "-S", "-c", "import time; time.sleep(600)"],
+                        stdin=subprocess.DEVNULL,
+                        stdout=subprocess.DEVNULL,
+                        stderr=subprocess.DEVNULL,
+                        start_new_session=True,
+                    )
+                    (root / "sibling-ready").touch()
+                    proc.wait(timeout=30)
+                    out_f.flush()
+                    err_f.flush()
+                    combined = out_path.read_text(encoding="utf-8", errors="replace") + err_path.read_text(
+                        encoding="utf-8", errors="replace"
+                    )
+                    self.assertNotEqual(0, proc.returncode, combined)
+                    self.assertIn("*** ERROR: processes the job started are still running; they are killed: ***",
+                                  combined)
+                    self.assertIn(f"pid {escaped_pid}:", combined)
+                    self.assertTrue(_wait_for_pid_gone(escaped_pid),
+                                    f"escaped child pid {escaped_pid} survived test-early-checks.sh")
+                    self.assertIsNone(sibling.poll(), "foreign sibling process was killed by test-early-checks.sh")
+                    os.kill(sibling.pid, 0)
+                finally:
+                    if proc.poll() is None:
+                        proc.kill()
+                        proc.wait(timeout=5)
+                    if escaped_pid is not None:
+                        try:
+                            os.kill(escaped_pid, signal.SIGKILL)
+                        except ProcessLookupError:
+                            pass
+                    if sibling is not None:
+                        if sibling.poll() is None:
+                            sibling.kill()
+                        sibling.wait(timeout=5)
 
     @unittest.skipUnless(_has_user_pid_ns(),
                          "unshare -U --map-current-user -p -f --mount-proc not permitted here")

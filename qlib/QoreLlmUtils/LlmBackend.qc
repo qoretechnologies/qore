@@ -990,8 +990,8 @@ try {
                     "request": request,
                     "response": LlmTelemetry::completionResponseSummary(response),
                     "stop_reason": response.stop_reason,
-                    "usage": LlmTelemetry::normalizeUsage(response.usage),
-                    "raw_usage": response.usage,
+                    "usage": response.usage ? LlmTelemetry::normalizeUsage(response.usage) : NOTHING,
+                    "raw_usage": response.usage ?: NOTHING,
                     "status": "ok",
                     "latency_ms": elapsedMs(started),
                 });
@@ -1089,8 +1089,8 @@ try {
         notifyTelemetry(observer, "end", "chat", opts, {
             "request": request,
             "response": LlmTelemetry::chatResponseSummary(response),
-            "usage": LlmTelemetry::normalizeUsage(response.usage),
-            "raw_usage": response.usage,
+            "usage": response.usage ? LlmTelemetry::normalizeUsage(response.usage) : NOTHING,
+            "raw_usage": response.usage ?: NOTHING,
             "status": "ok",
             "stop_reason": response.stop_reason,
             "response_id": response.id,

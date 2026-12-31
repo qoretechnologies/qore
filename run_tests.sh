@@ -3350,6 +3350,25 @@ def qore_script_basename(pid):
             first = base
     return first
 
+def read_proc_stat(pid):
+    try:
+        with open("/proc/%d/stat" % pid, "rb") as f:
+            raw = f.read()
+    except OSError:
+        return None
+    lpar = raw.find(b"(")
+    rpar = raw.rfind(b")")
+    if lpar < 0 or rpar <= lpar:
+        return None
+    comm = raw[lpar + 1:rpar].decode("utf-8", "replace")
+    fields = raw[rpar + 2:].decode("ascii", "replace").split()
+    if len(fields) < 20:
+        return None
+    try:
+        return (comm, fields[0], int(fields[1]), int(fields[2]), int(fields[6]), int(fields[19]))
+    except ValueError:
+        return None
+
 def scan_owned():
     to_kill = {}
     watchers = []
@@ -3366,29 +3385,11 @@ def scan_owned():
             if not entry.isdigit():
                 continue
             pid = int(entry)
-            try:
-                with open("/proc/%d/stat" % pid, "rb") as f:
-                    raw = f.read()
-            except OSError:
+            info = read_proc_stat(pid)
+            if not info:
                 continue
-            lpar = raw.find(b"(")
-            rpar = raw.rfind(b")")
-            if lpar < 0 or rpar <= lpar:
-                continue
-            comm = raw[lpar + 1:rpar].decode("utf-8", "replace")
-            fields = raw[rpar + 2:].decode("ascii", "replace").split()
-            if len(fields) < 20:
-                continue
-            try:
-                state = fields[0]
-                ppid = int(fields[1])
-                pgid = int(fields[2])
-                flags = int(fields[6])
-                starttime = int(fields[19])
-            except ValueError:
-                continue
-            stats[pid] = (comm, state, ppid, pgid, flags, starttime)
-            children.setdefault(ppid, []).append(pid)
+            stats[pid] = info
+            children.setdefault(info[2], []).append(pid)
         owned = set()
         queue = [helper_pid]
         while queue:
@@ -3457,6 +3458,23 @@ def scan_owned():
                 exe = os.readlink("/proc/%d/exe" % pid)
             except OSError:
                 exe = ""
+            if not exe and comm == "timeout":
+                # A BusyBox timeout watcher can begin exiting between the initial /proc scan and
+                # readlink(/proc/<pid>/exe), making exe unreadable while the earlier stat snapshot still
+                # showed it alive; look at exe and stat once more before counting it.
+                try:
+                    exe = os.readlink("/proc/%d/exe" % pid)
+                except OSError:
+                    exe = ""
+                re_info = read_proc_stat(pid)
+                if not re_info or re_info[5] != starttime:
+                    continue
+                re_comm, re_state, re_ppid, _, re_flags, _ = re_info
+                if re_state in ("Z", "X", "x") or (re_flags & 4):
+                    if re_ppid == helper_pid and re_state in ("Z", "X", "x"):
+                        other_zombies.append(pid)
+                    continue
+                comm = re_comm
             if exe.endswith("/busybox"):
                 is_watcher = (comm == "timeout")
                 if not is_watcher:
@@ -4043,97 +4061,194 @@ else
     TEST_STACK_TOOLS="gdb eu-stack"
 fi
 
-# Prints the IDs of the processes of the given test process ($1), in ascending order, without the test's own or its
-# helper ($2, when running under the per-test subreaper helper): those that descend from the helper or test, and those
-# in the test's process group (it leads one).  NEVER reads /proc/*/environ or foreign processes.
+# Prints the IDs of the living processes of the given test process ($1), deepest child before its parent (ties broken by
+# PID ascending), without the test's own or its helper ($2, when running under the per-test subreaper helper): those
+# that descend from the helper or test, and those in the test's process group (it leads one).  Processes in state Z
+# (with at most one thread on Linux, matching process_ended()) or X/x are left out, with one notice line on stderr
+# reporting their count.  NEVER reads /proc/*/environ or foreign processes.
 test_stack_processes() {
     stack_root_pid=$1
     stack_helper_pid=${2:-}
     if [ -r /proc/self/stat ]; then
-        {
-            $TIMEOUT_CMD -s KILL $TEST_STACK_SCAN_WAIT awk -v stack_root=$stack_root_pid \
-                    -v helper_root="$stack_helper_pid" 'BEGIN {
-                for (i = 1; i < ARGC; ++i) {
-                    f = ARGV[i]
-                    if ((getline line < f) > 0) {
-                        last = 0
-                        while ((j = index(substr(line, last + 1), ")")) > 0) {
-                            last += j
-                        }
-                        split(substr(line, last + 2), field, " ")
-                        pid = f
-                        sub(/^\/proc\//, "", pid)
-                        sub(/\/stat$/, "", pid)
-                        parent[pid] = field[2]
-                        group[pid] = field[3]
+        $TIMEOUT_CMD -s KILL $TEST_STACK_SCAN_WAIT awk -v stack_root=$stack_root_pid \
+                -v helper_root="$stack_helper_pid" 'BEGIN {
+            for (i = 1; i < ARGC; ++i) {
+                f = ARGV[i]
+                if ((getline line < f) > 0) {
+                    last = 0
+                    while ((j = index(substr(line, last + 1), ")")) > 0) {
+                        last += j
                     }
-                    close(f)
+                    split(substr(line, last + 2), field, " ")
+                    pid = f
+                    sub(/^\/proc\//, "", pid)
+                    sub(/\/stat$/, "", pid)
+                    state[pid] = field[1]
+                    parent[pid] = field[2]
+                    group[pid] = field[3]
+                    threads[pid] = field[18] + 0
                 }
-                found[stack_root] = 1
-                if (helper_root != "") {
-                    found[helper_root] = 1
-                }
-                do {
-                    added = 0
-                    for (p in parent) {
-                        if (!(p in found) && (parent[p] in found)) {
-                            found[p] = 1
-                            added = 1
-                        }
-                    }
-                } while (added)
-                for (p in found) {
-                    print p
-                }
-                for (p in group) {
-                    if (group[p] == stack_root) {
-                        print p
+                close(f)
+            }
+            found[stack_root] = 1
+            depth[stack_root] = 0
+            if (helper_root != "") {
+                found[helper_root] = 1
+                depth[helper_root] = 0
+            }
+            do {
+                added = 0
+                for (p in parent) {
+                    if (!(p in found) && (parent[p] in found)) {
+                        found[p] = 1
+                        depth[p] = depth[parent[p]] + 1
+                        added = 1
                     }
                 }
-                exit
-            }' /proc/[0-9]*/stat 2>/dev/null
-            case $? in
-                124|137)
-                    echo "*** the scan of the processes of test $stack_root_pid (/proc/*/stat) did not end within" \
-                        "${TEST_STACK_SCAN_WAIT}s ***" >&2
-                    ;;
-            esac
-        }
+            } while (added)
+            for (p in group) {
+                if (group[p] == stack_root && !(p in found)) {
+                    found[p] = 1
+                    depth[p] = 1
+                }
+            }
+            for (round = 0; round < 1000; ++round) {
+                changed = 0
+                for (p in parent) {
+                    if (!(p in found) && (parent[p] in found)) {
+                        found[p] = 1
+                        depth[p] = depth[parent[p]] + 1
+                        changed = 1
+                    } else if ((p in found) && (parent[p] in found) && p != stack_root && p != helper_root \
+                            && depth[p] <= depth[parent[p]]) {
+                        depth[p] = depth[parent[p]] + 1
+                        changed = 1
+                    }
+                }
+                if (!changed) {
+                    break
+                }
+            }
+            skipped = 0
+            n = 0
+            for (p in found) {
+                if (p == stack_root || (helper_root != "" && p == helper_root) || p !~ /^[0-9]+$/) {
+                    continue
+                }
+                if (state[p] == "X" || state[p] == "x" || (state[p] == "Z" && threads[p] <= 1)) {
+                    ++skipped
+                    continue
+                }
+                out[++n] = p
+            }
+            if (skipped > 0) {
+                printf "*** skipped %d zombie/dead %s of test %s (state Z/X) ***\n",
+                    skipped, (skipped == 1 ? "process" : "processes"), stack_root > "/dev/stderr"
+            }
+            for (i = 2; i <= n; ++i) {
+                key = out[i]
+                kd = depth[key]
+                kp = key + 0
+                j = i - 1
+                while (j >= 1 && (depth[out[j]] < kd || (depth[out[j]] == kd && (out[j] + 0) > kp))) {
+                    out[j + 1] = out[j]
+                    --j
+                }
+                out[j + 1] = key
+            }
+            for (i = 1; i <= n; ++i) {
+                print out[i]
+            }
+            exit
+        }' /proc/[0-9]*/stat
+        case $? in
+            124|137)
+                echo "*** the scan of the processes of test $stack_root_pid (/proc/*/stat) did not end within" \
+                    "${TEST_STACK_SCAN_WAIT}s ***" >&2
+                ;;
+        esac
     else
-        $TIMEOUT_CMD -s KILL $TEST_STACK_SCAN_WAIT ps -A -o pid= -o ppid= -o pgid= 2>/dev/null \
+        $TIMEOUT_CMD -s KILL $TEST_STACK_SCAN_WAIT ps -A -o pid= -o ppid= -o pgid= -o stat= 2>/dev/null \
                 | awk -v root=$stack_root_pid -v helper_root="$stack_helper_pid" '
-            { parent[$1] = $2; group[$1] = $3 }
+            { parent[$1] = $2; group[$1] = $3; state[$1] = $4 }
             END {
                 found[root] = 1
+                depth[root] = 0
                 if (helper_root != "") {
                     found[helper_root] = 1
+                    depth[helper_root] = 0
                 }
                 do {
                     added = 0
                     for (p in parent) {
                         if (!(p in found) && (parent[p] in found)) {
                             found[p] = 1
+                            depth[p] = depth[parent[p]] + 1
                             added = 1
                         }
                     }
                 } while (added)
-                for (p in found) {
-                    print p
-                }
                 # the test leads its group: the group is the test
                 if (group[root] == root) {
                     for (p in group) {
-                        if (group[p] == root) {
-                            print p
+                        if (group[p] == root && !(p in found)) {
+                            found[p] = 1
+                            depth[p] = 1
                         }
                     }
                 } else if (root in group) {
                     printf "*** test %s does not lead a process group: the processes it started that another process" \
                         " adopted are not found ***\n", root > "/dev/stderr"
                 }
+                for (round = 0; round < 1000; ++round) {
+                    changed = 0
+                    for (p in parent) {
+                        if (!(p in found) && (parent[p] in found)) {
+                            found[p] = 1
+                            depth[p] = depth[parent[p]] + 1
+                            changed = 1
+                        } else if ((p in found) && (parent[p] in found) && p != root && p != helper_root \
+                                && depth[p] <= depth[parent[p]]) {
+                            depth[p] = depth[parent[p]] + 1
+                            changed = 1
+                        }
+                    }
+                    if (!changed) {
+                        break
+                    }
+                }
+                skipped = 0
+                n = 0
+                for (p in found) {
+                    if (p == root || (helper_root != "" && p == helper_root) || p !~ /^[0-9]+$/) {
+                        continue
+                    }
+                    if (state[p] ~ /^[ZXx]/) {
+                        ++skipped
+                        continue
+                    }
+                    out[++n] = p
+                }
+                if (skipped > 0) {
+                    printf "*** skipped %d zombie/dead %s of test %s (state Z/X) ***\n",
+                        skipped, (skipped == 1 ? "process" : "processes"), root > "/dev/stderr"
+                }
+                for (i = 2; i <= n; ++i) {
+                    key = out[i]
+                    kd = depth[key]
+                    kp = key + 0
+                    j = i - 1
+                    while (j >= 1 && (depth[out[j]] < kd || (depth[out[j]] == kd && (out[j] + 0) > kp))) {
+                        out[j + 1] = out[j]
+                        --j
+                    }
+                    out[j + 1] = key
+                }
+                for (i = 1; i <= n; ++i) {
+                    print out[i]
+                }
             }'
-    fi | awk -v root=$stack_root_pid -v helper_root="$stack_helper_pid" \
-        '$1 != root && (helper_root == "" || $1 != helper_root) && $1 ~ /^[0-9]+$/' | sort -un
+    fi
 }
 
 # Returns 0 if the given process ($2) is still a process of the given test process ($1, or helper $3): checks parent

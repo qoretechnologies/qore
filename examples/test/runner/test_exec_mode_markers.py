@@ -307,6 +307,7 @@ class ExecModeMarkerTest(unittest.TestCase):
         #   an execution mode, whose output, standard error and exit it reads, as the report is on the standard error
         # - small-main-stack-startup (#7663): its checks run in child interpreters and a qcc executable without an
         #   execution mode, under a small stack rlimit, as the checks are of the start of the process
+        # - ConcurrentModuleProgramMerge-2: a fresh default-mode child runs the entire import race
         # - module-hash-deps and module-deps-hash (#7796): their checks load modules from source and compiled with qcc
         #   in child processes that set their own execution modes, as a module is loaded once in a process
         # - qcc-require-cycles (#7808): its checks compile modules with qcc and load them from source and AOT in child
@@ -356,6 +357,7 @@ class ExecModeMarkerTest(unittest.TestCase):
                                  "examples/test/qore/classes/ThreadPool/worker-start-failure.qtest",
                                  "examples/test/qore/functions/openssl-missing-provider.qtest",
                                  "examples/test/qore/misc/module-loader/qcc-require-cycles.qtest",
+                                 "examples/test/qore/misc/module-loader/ConcurrentModuleProgramMerge-2.qtest",
                                  "examples/test/qore/misc/module-loader/module-hash-deps.qtest",
                                  "examples/test/module-cpp-api/module-deps/module-deps-hash.qtest",
                                  "examples/test/module-cpp-api/module-isolation/module-isolation.qtest",
@@ -528,6 +530,7 @@ class ExecModeMarkerTest(unittest.TestCase):
                                  "examples/test/qlib/HttpServer/HttpServerRestrictedListenerAddress.qtest",
                                  "examples/test/qlib/RestClient/SealedOAuth2RestrictedTrustStore.qtest",
                                  "examples/test/qlib/ProviderIndexUtil/ProviderIndexUtilRestrictedReadNotKept.qtest",
+                                 "examples/test/qore/debug/QdbgClientOptions.qtest",
                                  "examples/test/qore/misc/dgc-deleted-member-orphans.qtest"]),
                          sorted(non_harness_children))
 

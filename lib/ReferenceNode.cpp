@@ -54,6 +54,16 @@ static QoreValue make_path_node(const QoreProgramLocation* loc, QoreValue left, 
     }
 }
 
+//! makes the node of an element step of a reference's path, which names the element that \a op names
+/** the caller gives the operands up; a negative index is counted from the end of the list if \a op counts it so
+*/
+static QoreValue make_index_path_node(const QoreProgramLocation* loc, const QoreSquareBracketsOperatorNode& op,
+        QoreValue left, QoreValue right, ExceptionSink* xsink) {
+    QoreValue rv = make_path_node<QoreSquareBracketsOperatorNode>(loc, left, right, xsink);
+    rv.get<QoreSquareBracketsOperatorNode>()->setPathOptions(op);
+    return rv;
+}
+
 //! makes the reference to the lvalue expression \a nv, which it takes over; a std::bad_alloc releases it (qore#8958)
 static ReferenceNode* make_reference(QoreValue nv, const QoreTypeInfo* ref_target_type, QoreObject* self,
         const void* lvalue_id, const qore_class_private* qc, ExceptionSink* xsink) {
@@ -158,8 +168,7 @@ QoreValue ParseReferenceNode::doPartialEval(QoreValue n, QoreObject*& self, cons
                 }
                 if (*xsink)
                     return QoreValue();
-                return make_path_node<QoreSquareBracketsOperatorNode>(loc, nl_holder.release(),
-                    rh.takeReferencedValue(), xsink);
+                return make_index_path_node(loc, *op, nl_holder.release(), rh.takeReferencedValue(), xsink);
             }
         }
         {
@@ -256,8 +265,7 @@ QoreValue ParseReferenceNode::doPartialEval(QoreValue n, RuntimeConfig& rc, Qore
                 }
                 if (*xsink)
                     return QoreValue();
-                return make_path_node<QoreSquareBracketsOperatorNode>(loc, nl_holder.release(),
-                    rh.takeReferencedValue(), xsink);
+                return make_index_path_node(loc, *op, nl_holder.release(), rh.takeReferencedValue(), xsink);
             }
         }
         {
@@ -416,7 +424,7 @@ ReferenceNode* ParseReferenceNode::evalToRefWithResolvedSelector(QoreValue selec
             return nullptr;
         }
 
-        QoreValue nv = make_path_node<QoreSquareBracketsOperatorNode>(loc, left, selector.refSelf(), xsink);
+        QoreValue nv = make_index_path_node(loc, *sb, left, selector.refSelf(), xsink);
         return make_reference(nv, ref_target_type, self, lvalue_id, qc, xsink);
     }
 
@@ -471,7 +479,7 @@ ReferenceNode* ParseReferenceNode::evalToRefWithResolvedSelector(RuntimeConfig& 
             return nullptr;
         }
 
-        QoreValue nv = make_path_node<QoreSquareBracketsOperatorNode>(loc, left, selector.refSelf(), xsink);
+        QoreValue nv = make_index_path_node(loc, *sb, left, selector.refSelf(), xsink);
         return make_reference(nv, ref_target_type, self, lvalue_id, qc, xsink);
     }
 

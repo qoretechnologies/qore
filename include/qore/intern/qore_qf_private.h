@@ -2940,6 +2940,25 @@ struct qore_qf_private {
         return stat_to_hash(sbuf);
     }
 
+    DLLLOCAL bool hasAcl(ExceptionSink* xsink) const {
+        AutoLocker al(m);
+        if (checkNonBlock(xsink)) {
+            return false;
+        }
+
+        if (checkReadOpen(xsink)) {
+            return false;
+        }
+
+        bool has_acl = false;
+        if (q_fd_has_acl(fd, has_acl)) {
+            xsink->raiseErrnoException("FILE-ACL-ERROR", errno, "failed to check access control list");
+            return false;
+        }
+
+        return has_acl;
+    }
+
 #ifdef Q_HAVE_STATVFS
     DLLLOCAL QoreHashNode* statvfs(ExceptionSink* xsink) const {
         AutoLocker al(m);

@@ -497,6 +497,11 @@
     controlling terminal and the process is in its foreground, so that it can read keys and set the terminal's
     attributes (<a href="https://github.com/qoretechnologies/qore/issues/7387">issue 7387</a>).
 
+    @par Access Control List Detection
+    @ref Qore::has_acl() "has_acl()" and @ref Qore::ReadOnlyFile::hasAcl() "ReadOnlyFile::hasAcl()" report whether a
+    path or an open file has a non-trivial access control list inspected on the current platform
+    (<a href="https://github.com/qoretechnologies/qore/issues/10326">issue 10326</a>).
+
     @par Standard Descriptors at Startup
     \c qore, \c qcc and library initialization open a missing standard file descriptor on the null device before
     opening any other file, so a script or data file can never receive output meant for standard output or error;

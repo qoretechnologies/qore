@@ -229,7 +229,7 @@ public class OllamaChatCompletionResponseDataType inherits HashDataType {
             "usage": {
                 "display_name": "Usage",
                 "desc": "Token usage information for this request.",
-                "type": new OllamaUsageDataType(),
+                "type": (new OllamaUsageDataType()).getOrNothingType(),
             },
         };
     }
