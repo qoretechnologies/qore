@@ -71,10 +71,10 @@ class LocalSearchProvider inherits DefaultCapabilitiesProvider {
     }
 
     private hash<DataProviderInfo> getStaticInfoImpl() {
-        return DefaultCapabilitiesProvider::getStaticInfoImpl() + {
+        return cast<hash<DataProviderInfo>>(DefaultCapabilitiesProvider::getStaticInfoImpl() + {
             "supports_search_expressions": True,
             "expressions": DataProviderGenericExpressions,
-        };
+        });
     }
 }
 
