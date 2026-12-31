@@ -2889,8 +2889,8 @@
     @par AbstractDataProvider::updateConnectionObjects() Refuses Event Sources by Default
     @ref DataProvider::AbstractDataProvider::updateConnectionObjects() "AbstractDataProvider::updateConnectionObjects()"
     now verifies caller ownership and raises \c UPDATE-CONNECTION-UNSUPPORTED for event sources that do not opt in,
-    instead of silently doing nothing as in %Qore 2.2; for same-sign-in token renewals, use
-    @ref DataProvider::AbstractDataProvider::updateConnectionToken() "AbstractDataProvider::updateConnectionToken()".
+    instead of silently doing nothing as in %Qore 2.2; a subclass implements \c updateConnectionObjectsImpl() instead
+    of overriding it, and \c updateConnectionToken() renews a token (see @ref dataprovider_v3_76 "DataProvider v3.76").
 
     @par RestClient::setToken() Preserves an Explicit Constructor Authorization Header
     @ref RestClient::RestClient::setToken() "RestClient::setToken()" now preserves an explicit \c Authorization

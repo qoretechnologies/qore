@@ -534,7 +534,7 @@ public class SendCloudDataProviderBase inherits DataProvider::AbstractDataProvid
                 }
             }
         });
-        return rest.updateToken(info.token_type, info.token, info.refresh_token, info.token_expiry);
+        return rest.updateToken(info.token_type, info.token, info.refresh_token, info.token_expiry, True);
     }
 
     #! Fetches raw bytes from an endpoint (for PDF/binary downloads)

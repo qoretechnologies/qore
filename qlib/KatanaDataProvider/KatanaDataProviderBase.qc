@@ -598,7 +598,7 @@ public class KatanaDataProviderBase inherits DataProvider::AbstractDataProvider 
         if (!r) {
             return False;
         }
-        return r.updateToken(info.token_type, info.token, info.refresh_token, info.token_expiry);
+        return r.updateToken(info.token_type, info.token, info.refresh_token, info.token_expiry, True);
     }
 }
 

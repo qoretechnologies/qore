@@ -2619,6 +2619,9 @@ auto v = limit.acceptsValue(NOTHING);  # NOTHING, not 20
       ownership, and support same-sign-in credential renewal via
       @ref DataProvider::AbstractDataProvider::updateConnectionToken() "AbstractDataProvider::updateConnectionToken()"
       and @ref DataProvider::ConnectionTokenInfo "ConnectionTokenInfo"
+    - a renewed token is taken over, and a client replaced, only for the sign-in that the provider was made for, which
+      @ref DataProvider::AbstractDataProvider::setConnectionSignIn() "AbstractDataProvider::setConnectionSignIn()"
+      marks; both methods compare the marks before they change anything
     - added @ref DataProvider::DP_HAS_WATCH_ACCOUNT_CHECKPOINT "DP_HAS_WATCH_ACCOUNT_CHECKPOINT",
       @ref DataProvider::WatchRestartReason "WatchRestartReason",
       @ref DataProvider::WatchRestartInfo "WatchRestartInfo", and
