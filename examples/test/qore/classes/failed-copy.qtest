@@ -1,0 +1,112 @@
+#!/usr/bin/env qore
+# -*- mode: qore; indent-tabs-mode: nil -*-
+# Copyright (C) 2026 Qore Technologies, s.r.o.
+# test-exec-mode: children - its checks run in child processes that set their own execution modes
+
+%modern
+
+%prepend-module-path "${SCRIPT_DIR}/../../../../qlib"
+%requires FsUtil
+%requires QUnit
+%requires ../../TestInterpreter.qm
+%requires ../../ExecModeHarness.qm
+
+%exec-class FailedCopyTest
+
+#! The destructor of a copy whose copy() failed or did not start is not called
+/** Until copy() has ended, the members of the copy are those of the original, so that its destructor released what
+    belongs to the original.  The probes (failed-copy/probes.q) copy objects whose copy() raises in the class, in a base
+    class or in a derived class, or cannot start for lack of stack, and note the destructors that run: none for the copy,
+    also when other code got the copy before the exception; the original can still be used.  A copy() that succeeds, and
+    one whose parameter raises an exception when it is released, have the destructor called as before.  They run in each
+    execution mode, twice in each process, and as qcc-compiled executables (-O0, -O3).
+*/
+class FailedCopyTest inherits QUnit::Test {
+    public {
+        const Expected = (
+            "copy() raises: COPY-ERROR open -",
+            "copy() succeeds: copied Resource open ~Resource a',close a'",
+            "the original: ~Resource a,close a",
+            "base copy() raises: COPY-ERROR open -",
+            "base copy() succeeds: copied Plain open ~Plain b',~Resource b',close b'",
+            "the original: ~Plain b,~Resource b,close b",
+            "derived copy() raises: COPY-ERROR open -",
+            "both would raise: COPY-ERROR open -",
+            "both succeed: copied Late open ~Late c',~Resource c',close c'",
+            "the original: ~Late c,~Resource c,close c",
+            "published copy: COPY-ERROR open - d'",
+            "released later: open -",
+            "deleted later: open -",
+            "the original: ~Published d,~Resource d,close d",
+            "copy() does not start: STACK-LIMIT-EXCEEDED open -",
+            "the original: ~Deep e,~Resource e,close e",
+            "builtin base class: COPY-ERROR size 1 -",
+            "values of private data: COPY-ERROR size 0 ~Noted",
+            "values of a kept copy: COPY-ERROR size 1 -",
+            "values released later: ~Noted",
+            "values deleted later: ~Noted",
+            "held lock: COPY-ERROR lock 0 -",
+            "the originals: ~WithMutex,~KeptEvents,~WithEvents,~WithQueue",
+            "after the end of copy(): RAISER-ERROR open ~ArgCleanup f',~Resource f',close f'",
+            "the original: ~ArgCleanup f,~Resource f,close f",
+            "after the end of the inherited copy(): RAISER-ERROR open " +
+                "~PlainCleanup g',~ArgCleanup g',~Resource g',close g'",
+            "the original: ~PlainCleanup g,~ArgCleanup g,~Resource g,close g",
+            "before the copy() of the second base class: RAISER-ERROR open -",
+            "the original: ~Other,~ArgCleanup h,~Resource h,close h",
+        );
+    }
+
+    private {
+        string qore_bin;
+        string libqore_dir;
+        TmpDir tmp("qore-failed-copy-");
+        string file;
+    }
+
+    constructor() : QUnit::Test("FailedCopy", "1.0", \ARGV) {
+        qore_bin = TestInterpreter::qore_interpreter();
+        libqore_dir = ENV.QORE_LIBDIR ?? dirname(qore_bin);
+        file = tmp.path + DirSep + "prog.q";
+        File f();
+        f.open2(file, O_CREAT | O_WRONLY | O_TRUNC);
+        f.write(ReadOnlyFile::readTextFile(get_script_dir() + DirSep + "failed-copy" + DirSep + "probes.q")
+            + "\nfor (int i = 0; i < 2; ++i) {\n    map printf(\"%s\\n\", $1), probes();\n}\n");
+        f.close();
+
+        addTestCase("execution modes", \modesTest());
+        addTestCase("compiled programs", \compiledTest());
+        set_return_value(main());
+    }
+
+    private check(string output, string label) {
+        list<string> l = output.split("\n");
+        assertEq(Expected.size() * 2, l.size(), label + ": lines");
+        for (int i = 0; i < Expected.size() * 2; ++i) {
+            string expected = Expected[i % Expected.size()];
+            assertEq(expected, l[i], sprintf("%s: %s", label, expected.split(":")[0]));
+        }
+    }
+
+    modesTest() {
+        string env = sprintf("LD_LIBRARY_PATH=%s DYLD_LIBRARY_PATH=%s", libqore_dir, libqore_dir);
+        foreach string mode in (ExecModeHarness::ExecModes) {
+            check(trim(ExecModeHarness::run(sprintf("%s %s --exec-mode=%s %s", env, qore_bin, mode, file))), mode);
+        }
+        check(trim(ExecModeHarness::run_ir_tier(sprintf("%s %s --exec-mode=tiered %s", env, qore_bin, file))),
+            "tiered, IR tier");
+    }
+
+    compiledTest() {
+        string qcc = TestInterpreter::require_qcc_compiler();
+        foreach string opt in ("-O0", "-O3") {
+            string exe = file + opt;
+            string out = backquote(sprintf("QORE_LIBDIR=%s %s %s -o %s %s 2>&1", libqore_dir, qcc, opt, exe, file));
+            assertTrue(is_file(exe), sprintf("qcc %s: %s", opt, out));
+            hash<ExecModeHarness::ModeRunResult> res = ExecModeHarness::run_command(sprintf("LD_LIBRARY_PATH=%s "
+                "DYLD_LIBRARY_PATH=%s %s", libqore_dir, libqore_dir, exe));
+            assertEq(0, res.rc, sprintf("qcc %s: exit status (output: %y)", opt, res.out));
+            check(trim(res.out), "qcc " + opt);
+        }
+    }
+}

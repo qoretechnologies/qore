@@ -3699,7 +3699,7 @@ SandboxManager::checkPublishedObjects({"entry": h});
       client with the closure that the code that opened the stream took, else if the calling code may close it, and
       otherwise leaves it open to be closed when it is released
       (<a href="https://github.com/qoretechnologies/qore/issues/9612">issue 9612</a>).  Only the object that took a
-      closure uses it: the destructor of a copy, which also runs for a copy that failed, closes nothing; the same holds
+      closure uses it: the destructor of a copy closes nothing; the same holds
       for \c ServerSentEventClient, \c HttpClientResponseStream and
       \c ServerSentEventClientWaitForMessageDataProvider, whose destructors also act on state that a copy shares.  Code
       that a sandbox restricts cannot copy these objects, and neither can the host copy one that such code created

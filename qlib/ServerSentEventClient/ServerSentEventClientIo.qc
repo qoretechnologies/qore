@@ -189,8 +189,8 @@ public class ServerSentEventClientIo inherits Logger::LoggerWrapper, ConnectionP
 
         #! The identity of the object that the constructor created (qore#9608)
         /** The destructor disconnects the client and closes its REST client only for this object: a copy has the
-            members of the original, also this one, but another identity, whichever class's \c copy() method fails, so
-            the destructor of a copy, also of one that failed, never disconnects the original or closes its REST
+            members of the original, also this one, but another identity, so
+            the destructor of a copy never disconnects the original or closes its REST
             client
         */
         *string holder_id;
@@ -524,7 +524,7 @@ public class ServerSentEventClientIo inherits Logger::LoggerWrapper, ConnectionP
         restrict copies a client.  The copy has its own locks and run state, and no run: its connect() and
         disconnect() neither stop nor wait for a run of the original, and the original's neither stop nor wait for
         one of the copy; the copy registers its runs with the host that the original registers its runs with.  The
-        destructor of a copy, which also runs for a copy that failed, neither disconnects the original nor closes its
+        destructor of a copy neither disconnects the original nor closes its
         REST client; it stops only a run that the copy's own connect() started.  The release of the original closes
         the REST client that it shares with its copies: the event stream of a copy's run ends, and a copy that
         reconnects fails to reconnect until it is disconnected or released (qoretechnologies/qore#9608)

@@ -13201,30 +13201,39 @@ void BCSMList::execSystemDestructors(QoreObject* o, RuntimeConfig& rc, Exception
     }
 }
 
-void BCSMList::execCopyMethods(QoreObject* self, QoreObject* old, RuntimeConfig& rc, ExceptionSink* xsink) const {
-    execCopyMethodsImpl<false>({}, self, old, rc, xsink);
+bool BCSMList::execCopyMethods(QoreObject* self, QoreObject* old, RuntimeConfig& rc, ExceptionSink* xsink) const {
+    return execCopyMethodsImpl<false>({}, self, old, rc, xsink);
 }
 
-void BCSMList::execCopyMethods(LexicalSemanticPolicy policy, QoreObject* self, QoreObject* old,
+bool BCSMList::execCopyMethods(LexicalSemanticPolicy policy, QoreObject* self, QoreObject* old,
         RuntimeConfig& rc, ExceptionSink* xsink) const {
-    execCopyMethodsImpl<true>(policy, self, old, rc, xsink);
+    return execCopyMethodsImpl<true>(policy, self, old, rc, xsink);
 }
 
 template <bool Lexical>
-void BCSMList::execCopyMethodsImpl(LexicalSemanticPolicy policy, QoreObject* self, QoreObject* old,
+bool BCSMList::execCopyMethodsImpl(LexicalSemanticPolicy policy, QoreObject* self, QoreObject* old,
         RuntimeConfig& rc, ExceptionSink* xsink) const {
     View v = view();
     for (const_iterator i = v.begin(), e = v.end(); i != e; ++i) {
-        if (!i->second) {
-            if constexpr (Lexical) {
-                i->first->priv->execBaseClassCopy(policy, self, old, rc, xsink);
-            } else {
-                i->first->priv->execBaseClassCopy(self, old, rc, xsink);
+        const qore_class_private* cls = i->first->priv;
+        if (i->second || !cls->copyMethod) {
+            continue;
+        }
+        // the copy method before this one ended, and the release of its parameter raised an exception
+        if (xsink->isEvent()) {
+            return false;
+        }
+        if constexpr (Lexical) {
+            if (!cls->execBaseClassCopy(policy, self, old, rc, xsink)) {
+                return false;
             }
-            if (xsink->isEvent())
-                break;
+        } else {
+            if (!cls->execBaseClassCopy(self, old, rc, xsink)) {
+                return false;
+            }
         }
     }
+    return true;
 }
 
 const QoreClass* BCSMList::getClass(qore_classid_t cid) const {
@@ -15836,20 +15845,18 @@ void qore_class_private::execBaseClassSystemDestructor(QoreObject* self, Runtime
     }
 }
 
-void qore_class_private::execBaseClassCopy(QoreObject* self, QoreObject* old, RuntimeConfig& rc,
+bool qore_class_private::execBaseClassCopy(QoreObject* self, QoreObject* old, RuntimeConfig& rc,
         ExceptionSink* xsink) const {
-    if (copyMethod) {
-        copyMethod->priv->evalBaseClassCopy(self, old, rc, xsink);
-    }
+    return copyMethod ? copyMethod->priv->evalBaseClassCopy(self, old, rc, xsink) : true;
 }
 
 QoreObject* QoreClass::execCopy(QoreObject* old, ExceptionSink* xsink) const {
     return priv->execCopy(old, xsink);
 }
 
-void qore_class_private::execBaseClassCopy(LexicalSemanticPolicy policy, QoreObject* self, QoreObject* old,
+bool qore_class_private::execBaseClassCopy(LexicalSemanticPolicy policy, QoreObject* self, QoreObject* old,
         RuntimeConfig& rc, ExceptionSink* xsink) const {
-    if (copyMethod) copyMethod->priv->evalBaseClassCopy(policy, self, old, rc, xsink);
+    return copyMethod ? copyMethod->priv->evalBaseClassCopy(policy, self, old, rc, xsink) : true;
 }
 
 #ifdef DEBUG
@@ -15961,21 +15968,44 @@ QoreObject* qore_class_private::execCopyImpl(LexicalSemanticPolicy policy, QoreO
         return nullptr;
     }
 
+    // true once the copy methods have ended: only then does the copy have what its destructor releases.  Until then its
+    // members are those of the source, so that a destructor would release what belongs to the source
+    bool copy_completed = false;
     try {
         if (copyMethod) {
-            if constexpr (Lexical) copyMethod->priv->evalCopy(policy, *self, old, rc, xsink);
-            else copyMethod->priv->evalCopy(*self, old, rc, xsink);
+            if constexpr (Lexical) copy_completed = copyMethod->priv->evalCopy(policy, *self, old, rc, xsink);
+            else copy_completed = copyMethod->priv->evalCopy(*self, old, rc, xsink);
         } else if (scl) { // execute superclass copy methods
-            if constexpr (Lexical) scl->sml.execCopyMethods(policy, *self, old, rc, xsink);
-            else scl->sml.execCopyMethods(*self, old, rc, xsink);
+            if constexpr (Lexical) copy_completed = scl->sml.execCopyMethods(policy, *self, old, rc, xsink);
+            else copy_completed = scl->sml.execCopyMethods(*self, old, rc, xsink);
+        } else {
+            copy_completed = true;
         }
-        // also after an exception: the copy method can have given the copy to other code before
-        self_priv->finishMemberRules(xsink);
+        // also after an exception in the release of the arguments: the copy method can have given the copy to other
+        // code before
+        if (copy_completed) {
+            self_priv->finishMemberRules(xsink);
+        }
     } catch (...) {
         // a copy method can have given the copy to other code before a C++ exception (std::bad_alloc) left it: the
         // rules are in force for it then too
-        self_priv->finishMemberRulesAfterFailure(xsink);
+        if (copy_completed) {
+            self_priv->finishMemberRulesAfterFailure(xsink);
+        } else {
+            // the holder gives up the reference first, as above
+            self.release();
+            self_priv->obliterate(xsink);
+        }
         throw;
+    }
+
+    if (!copy_completed) {
+        // the copy methods did not end, or did not start: the copy is released without the destructors of its classes,
+        // as an object whose constructor fails is; other code that a copy method gave it to can use it until it
+        // releases or deletes it, and no destructor is called then either
+        self.release();
+        self_priv->obliterate(xsink);
+        return nullptr;
     }
 
     return *xsink ? nullptr : self.release();
@@ -20188,13 +20218,13 @@ void BuiltinExternalDestructorVariant::evalDestructor(const QoreClass &thisclass
     destructor(thisclass, ptr, self, private_data, rc, xsink);
 }
 
-void UserCopyVariant::evalCopy(const QoreClass& thisclass, QoreObject* self, QoreObject* old,
+bool UserCopyVariant::evalCopy(const QoreClass& thisclass, QoreObject* self, QoreObject* old,
         CodeEvaluationHelper& ceh, BCList* scl, ExceptionSink* xsink) const {
-    evalCopyImpl<false>(thisclass, self, old, ceh, scl, xsink);
+    return evalCopyImpl<false>(thisclass, self, old, ceh, scl, xsink);
 }
 
 template <bool Lexical>
-void UserCopyVariant::evalCopyImpl(const QoreClass& thisclass, QoreObject* self, QoreObject* old,
+bool UserCopyVariant::evalCopyImpl(const QoreClass& thisclass, QoreObject* self, QoreObject* old,
         CodeEvaluationHelper& ceh, BCList* scl, ExceptionSink* xsink) const {
     // there can only be max 1 param
     assert(signature.numParams() <= 1);
@@ -20205,7 +20235,7 @@ void UserCopyVariant::evalCopyImpl(const QoreClass& thisclass, QoreObject* self,
 
     UserVariantExecHelper uveh(this, &ceh, xsink);
     if (!uveh) {
-        return;
+        return false;
     }
 
     CodeContextHelper cch(xsink, CT_USER, "copy", self, qore_class_private::get(thisclass));
@@ -20217,18 +20247,20 @@ void UserCopyVariant::evalCopyImpl(const QoreClass& thisclass, QoreObject* self,
             scl->sml.execCopyMethods(self, old, ceh.getRuntimeConfig(), xsink);
         }
         if (*xsink) {
-            return;
+            return false;
         }
     }
 
     evalIntern("copy", uveh.getArgv(), self, xsink).discard(xsink);
+    // before the parameter is released, which can raise an exception after the copy method has ended
+    return !*xsink;
 }
 
 // the variant of a lexical copy method is instantiated from the header (LexicalUserVariant::evalCopy()), and the
 // file is compiled on its own without the single compilation unit
-template void UserCopyVariant::evalCopyImpl<true>(const QoreClass& thisclass, QoreObject* self, QoreObject* old,
+template bool UserCopyVariant::evalCopyImpl<true>(const QoreClass& thisclass, QoreObject* self, QoreObject* old,
         CodeEvaluationHelper& ceh, BCList* scl, ExceptionSink* xsink) const;
-template void UserCopyVariant::evalCopyImpl<false>(const QoreClass& thisclass, QoreObject* self, QoreObject* old,
+template bool UserCopyVariant::evalCopyImpl<false>(const QoreClass& thisclass, QoreObject* self, QoreObject* old,
         CodeEvaluationHelper& ceh, BCList* scl, ExceptionSink* xsink) const;
 
 int UserCopyVariant::parseInit(QoreFunction* f) {
@@ -20289,18 +20321,18 @@ int UserCopyVariant::parseInit(QoreFunction* f) {
     return err;
 }
 
-void BuiltinCopyVariantBase::evalCopy(const QoreClass& thisclass, QoreObject* self, QoreObject* old,
+bool BuiltinCopyVariantBase::evalCopy(const QoreClass& thisclass, QoreObject* self, QoreObject* old,
         CodeEvaluationHelper& ceh, BCList* scl, ExceptionSink* xsink) const {
-    evalCopyImpl<false>({}, thisclass, self, old, ceh, scl, xsink);
+    return evalCopyImpl<false>({}, thisclass, self, old, ceh, scl, xsink);
 }
 
-void BuiltinCopyVariantBase::evalLexicalCopy(LexicalSemanticPolicy policy, const QoreClass& thisclass,
+bool BuiltinCopyVariantBase::evalLexicalCopy(LexicalSemanticPolicy policy, const QoreClass& thisclass,
         QoreObject* self, QoreObject* old, CodeEvaluationHelper& ceh, BCList* scl, ExceptionSink* xsink) const {
-    evalCopyImpl<true>(policy, thisclass, self, old, ceh, scl, xsink);
+    return evalCopyImpl<true>(policy, thisclass, self, old, ceh, scl, xsink);
 }
 
 template <bool Lexical>
-void BuiltinCopyVariantBase::evalCopyImpl(LexicalSemanticPolicy policy, const QoreClass& thisclass,
+bool BuiltinCopyVariantBase::evalCopyImpl(LexicalSemanticPolicy policy, const QoreClass& thisclass,
         QoreObject* self, QoreObject* old, CodeEvaluationHelper& ceh, BCList* scl, ExceptionSink* xsink) const {
     CodeContextHelper cch(xsink, CT_BUILTIN, "copy", self, qore_class_private::get(thisclass));
 
@@ -20308,11 +20340,12 @@ void BuiltinCopyVariantBase::evalCopyImpl(LexicalSemanticPolicy policy, const Qo
         if constexpr (Lexical) scl->sml.execCopyMethods(policy, self, old, ceh.getRuntimeConfig(), xsink);
         else scl->sml.execCopyMethods(self, old, ceh.getRuntimeConfig(), xsink);
         if (*xsink) {
-            return;
+            return false;
         }
     }
 
     qore_object_ops(old).evalCopyMethodWithPrivateData(thisclass, this, self, ceh.getRuntimeConfig(), xsink);
+    return !*xsink;
 }
 
 namespace {
@@ -20894,18 +20927,18 @@ bool ConstructorMethodFunction::evalConstructor(
     return evalConstructorImpl<true>(policy, variant, thisclass, self, args, bcl, bceal, rc, xsink, tmp_args);
 }
 
-void CopyMethodFunction::evalCopy(const QoreClass& thisclass, QoreObject* self, QoreObject* old, BCList* scl,
+bool CopyMethodFunction::evalCopy(const QoreClass& thisclass, QoreObject* self, QoreObject* old, BCList* scl,
         RuntimeConfig& rc, ExceptionSink* xsink) const {
-    evalCopyImpl<false>({}, thisclass, self, old, scl, rc, xsink);
+    return evalCopyImpl<false>({}, thisclass, self, old, scl, rc, xsink);
 }
 
-void CopyMethodFunction::evalCopy(LexicalSemanticPolicy policy, const QoreClass& thisclass, QoreObject* self,
+bool CopyMethodFunction::evalCopy(LexicalSemanticPolicy policy, const QoreClass& thisclass, QoreObject* self,
         QoreObject* old, BCList* scl, RuntimeConfig& rc, ExceptionSink* xsink) const {
-    evalCopyImpl<true>(policy, thisclass, self, old, scl, rc, xsink);
+    return evalCopyImpl<true>(policy, thisclass, self, old, scl, rc, xsink);
 }
 
 template <bool Lexical>
-void CopyMethodFunction::evalCopyImpl(LexicalSemanticPolicy policy, const QoreClass& thisclass, QoreObject* self,
+bool CopyMethodFunction::evalCopyImpl(LexicalSemanticPolicy policy, const QoreClass& thisclass, QoreObject* self,
         QoreObject* old, BCList* scl, RuntimeConfig& rc, ExceptionSink* xsink) const {
     assert(vlist.singular());
 
@@ -20916,10 +20949,12 @@ void CopyMethodFunction::evalCopyImpl(LexicalSemanticPolicy policy, const QoreCl
     QoreSourceProgramHolder spgm_holder(xsink);
     CodeEvaluationHelper ceh(std::bool_constant<Lexical>{}, policy, xsink, rc, this, variant, "copy", (QoreListNode*)nullptr, self,
         qore_class_private::get(thisclass), ct, true, nullptr, qore_get_method_pgm_context(thisclass, spgm_holder));
-    if (*xsink) return;
+    if (*xsink) {
+        return false;
+    }
 
-    if constexpr (Lexical) COPYMV_const(variant)->evalLexicalCopy(policy, thisclass, self, old, ceh, scl, xsink);
-    else COPYMV_const(variant)->evalCopy(thisclass, self, old, ceh, scl, xsink);
+    if constexpr (Lexical) return COPYMV_const(variant)->evalLexicalCopy(policy, thisclass, self, old, ceh, scl, xsink);
+    else return COPYMV_const(variant)->evalCopy(thisclass, self, old, ceh, scl, xsink);
 }
 
 #ifdef DEBUG

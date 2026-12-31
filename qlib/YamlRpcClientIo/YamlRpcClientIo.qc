@@ -272,8 +272,6 @@ YamlRpcClientIo client({"url": "http://localhost:8080/YAML", "timeout": 30000});
 
         @throw COPY-ERROR always
 
-        @note The destructor of a subclass also runs for the refused copy, which has the members of the original
-
         @since YamlRpcClientIo 1.6
     */
     copy() {
@@ -283,7 +281,7 @@ YamlRpcClientIo client({"url": "http://localhost:8080/YAML", "timeout": 30000});
 
     #! Destroys the client and cleans up resources
     destructor() {
-        # not for a copy that was refused
+        # only for the object that the constructor created
         if (holder_id != get_object_unique_hash(self)) {
             return;
         }

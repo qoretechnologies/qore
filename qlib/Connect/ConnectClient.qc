@@ -563,8 +563,6 @@ if (exists reply) {
 
         @throw COPY-ERROR always
 
-        @note The destructor of a subclass also runs for the refused copy, which has the members of the original
-
         @since Connect 1.22
     */
     copy() {
@@ -574,7 +572,7 @@ if (exists reply) {
 
     #! Destructor — ensures resources are released
     destructor() {
-        # not for a copy that was refused
+        # only for the object that the constructor created
         if (holder_id != get_object_unique_hash(self)) {
             return;
         }

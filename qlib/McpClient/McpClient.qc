@@ -743,8 +743,6 @@ public class McpClient {
 
         @throw COPY-ERROR always
 
-        @note The destructor of a subclass also runs for the refused copy, which has the members of the original
-
         @since McpClient 1.10
     */
     copy() {
@@ -754,7 +752,7 @@ public class McpClient {
 
     #! Destructor - closes the connection
     destructor() {
-        # not for a copy that was refused
+        # only for the object that the constructor created
         if (holder_id != get_object_unique_hash(self)) {
             return;
         }
