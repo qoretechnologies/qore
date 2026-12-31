@@ -1,0 +1,547 @@
+#!/usr/bin/env qore
+# -*- mode: qore; indent-tabs-mode: nil -*-
+
+# Copyright (C) 2026 Qore Technologies, s.r.o.
+
+%modern
+
+%prepend-module-path "${SCRIPT_DIR}/../../../../../qlib"
+%requires QUnit
+
+%exec-class StmtFailedBindTest
+
+#! A statement whose bind failed is not executed until it is bound again
+/** The mock dbitest driver keeps the text of what is bound to each marker, so that the rows show what an execution
+    ran with, and needs no external database.  An object cannot be bound.
+*/
+public class StmtFailedBindTest inherits QUnit::Test {
+    public {
+        const ConnStr = "dbitest:u/p@db";
+        const Sql = "insert into t values (%v, %v, %v)";
+        const Err = "SQLSTATEMENT-BIND-ERROR";
+    }
+
+    private {
+        #! a value that no driver can bind
+        Mutex bad();
+    }
+
+    constructor() : Test("StmtFailedBindTest", "1.0", \ARGV) {
+        addTestCase("a failed bind", \failedBindTest());
+        addTestCase("every action that executes the statement", \actionsTest());
+        addTestCase("a statement that was executed before", \executedTest());
+        addTestCase("the output of an execution", \outputTest());
+        addTestCase("the output after a lost connection", \lostOutputTest());
+        addTestCase("values and placeholders", \kindsTest());
+        addTestCase("what clears a failed bind", \clearTest());
+        addTestCase("the end of the transaction", \transactionTest());
+        addTestCase("a lost connection", \lostConnectionTest());
+        addTestCase("a driver that returns no error", \returnValueTest());
+        addTestCase("a cancelled bind", \cancelTest());
+        addTestCase("a statement of a pool", \poolTest());
+        addTestCase("fewer values", \fewerTest());
+        addTestCase("fewer values than in a failed bind", \fewerAfterFailedTest());
+        addTestCase("fewer placeholders", \fewerPlaceholdersTest());
+        addTestCase("fewer values in a transaction with an open result", \fewerInTransactionTest());
+        addTestCase("the values are used again", \executeAgainTest());
+        set_return_value(main());
+    }
+
+    #! returns an open datasource with the given faults
+    private Datasource getDatasource(string fault = "") {
+        Datasource ds(ConnStr);
+        ds.open();
+        ds.setOption("fault", fault);
+        return ds;
+    }
+
+    private hash<auto> stats(Datasource ds) {
+        return ds.getOption("bound-stats");
+    }
+
+    #! executes the statement and checks what it ran with
+    private checkExec(Datasource ds, SQLStatement stmt, list<string> values, string label) {
+        int execs = stats(ds).execs;
+        stmt.exec();
+        hash<auto> h = stats(ds);
+        assertEq(execs + 1, h.execs, label + ": executed once");
+        assertEq(values, h.values, label + ": the values");
+    }
+
+    #! checks that the statement is not executed
+    private checkRefused(Datasource ds, code action, string label) {
+        int execs = stats(ds).execs;
+        assertThrows(Err, action, NOTHING, label);
+        assertEq(execs, stats(ds).execs, label + ": not executed");
+    }
+
+    #! returns the values with one that cannot be bound at the given position
+    private list<auto> getValues(list<auto> values, int pos) {
+        return map $# == pos ? bad : $1, values;
+    }
+
+    private hash<string, code> getBinds() {
+        return cast<hash<string, code>>({
+            "bind()": sub (SQLStatement s, list<auto> l) { s.bind(l[0], l[1], l[2]); },
+            "bindArgs()": sub (SQLStatement s, list<auto> l) { s.bindArgs(l); },
+            "exec()": sub (SQLStatement s, list<auto> l) { s.exec(l[0], l[1], l[2]); },
+            "execArgs()": sub (SQLStatement s, list<auto> l) { s.execArgs(l); },
+        });
+    }
+
+    failedBindTest() {
+        foreach hash<auto> i in (getBinds().pairIterator()) {
+            code bind = i.value;
+            foreach int pos in (xrange(0, 3)) {
+                Datasource ds = getDatasource();
+                SQLStatement stmt(ds);
+                on_exit ds.rollback();
+                stmt.prepare(Sql);
+                string label = sprintf("%s, position %d", i.key, pos);
+                # the first bind of the statement
+                list<auto> l = getValues((1, 2, 3), pos);
+                assertThrows("DBI-TEST-BIND-ERROR", bind, (stmt, l), label);
+                checkRefused(ds, sub () { stmt.exec(); }, label + ": first");
+                # refused again, also with no values given in a list
+                checkRefused(ds, sub () { stmt.execArgs(()); }, label + ": again");
+                stmt.bind("a", "b", "c");
+                checkExec(ds, stmt, ("a", "b", "c"), label + ": bound again");
+                # a bind that replaces a whole one
+                l = getValues((4, 5, 6), pos);
+                assertThrows("DBI-TEST-BIND-ERROR", bind, (stmt, l), label);
+                checkRefused(ds, sub () { stmt.exec(); }, label + ": second");
+                # values given to exec() are a bind of every position
+                stmt.exec("d", "e", "f");
+                assertEq(("d", "e", "f"), stats(ds).values, label);
+                checkExec(ds, stmt, ("d", "e", "f"), label + ": after exec() with values");
+            }
+        }
+    }
+
+    #! the actions that execute a prepared statement or read its result
+    private hash<string, code> getActions(SQLStatement stmt) {
+        return cast<hash<string, code>>({
+            "exec": sub () { stmt.exec(); },
+            "define": sub () { stmt.define(); },
+            "describe": sub () { stmt.describe(); },
+            "next": sub () { stmt.next(); },
+            "fetchRow": sub () { stmt.fetchRow(); },
+            "fetchRows": sub () { stmt.fetchRows(-1); },
+            "fetchColumns": sub () { stmt.fetchColumns(-1); },
+            "fetchColumnar": sub () { stmt.fetchColumnar(-1); },
+            "getOutput": sub () { stmt.getOutput(); },
+            "getOutputRows": sub () { stmt.getOutputRows(); },
+        });
+    }
+
+    actionsTest() {
+        Datasource ds = getDatasource();
+        on_exit ds.rollback();
+        SQLStatement stmt(ds);
+        stmt.prepare(Sql);
+        assertThrows("DBI-TEST-BIND-ERROR", \stmt.bind(), (1, bad, 3));
+        map checkRefused(ds, $1.value, $1.key), getActions(stmt).pairIterator();
+        checkRefused(ds, sub () { stmt.affectedRows(); }, "affectedRows");
+        # each of them works after a whole bind
+        stmt.bind(1, 2, 3);
+        assertEq(2, stmt.fetchRows(-1).size());
+        assertEq(("1", "2", "3"), stats(ds).values);
+    }
+
+    executedTest() {
+        Datasource ds = getDatasource();
+        on_exit ds.rollback();
+        SQLStatement stmt(ds);
+        stmt.prepare(Sql);
+        stmt.exec(1, 2, 3);
+        int rows = stmt.affectedRows();
+        assertThrows("DBI-TEST-BIND-ERROR", \stmt.bind(), (4, bad, 6));
+        map checkRefused(ds, $1.value, $1.key), getActions(stmt).pairIterator();
+        # the execution before has ended
+        int execs = stats(ds).execs;
+        assertEq(rows, stmt.affectedRows());
+        assertEq(execs, stats(ds).execs);
+        stmt.bind(7, 8, 9);
+        checkExec(ds, stmt, ("7", "8", "9"), "bound again");
+    }
+
+    #! The output is that of the last execution
+    outputTest() {
+        foreach hash<auto> i in ({
+            "getOutput": sub (SQLStatement s) { s.getOutput(); },
+            "getOutputRows": sub (SQLStatement s) { s.getOutputRows(); },
+        }.pairIterator()) {
+            code get = i.value;
+            foreach hash<auto> b in ({
+                "bind()": sub (SQLStatement s) { s.bind(4, 5, 6); },
+                "bindValues()": sub (SQLStatement s) { s.bindValues(4, 5, 6); },
+                "bindPlaceholders()": sub (SQLStatement s) { s.bindPlaceholders("x"); },
+            }.pairIterator()) {
+                string label = i.key + "() after " + b.key;
+                Datasource ds = getDatasource();
+                on_exit ds.rollback();
+                SQLStatement stmt(ds);
+                stmt.prepare(Sql);
+                # a statement that was not executed yet is executed
+                code bind = b.value;
+                bind(stmt);
+                get(stmt);
+                assertEq(1, stats(ds).execs, label + ": executed");
+                get(stmt);
+                assertEq(1, stats(ds).execs, label + ": read again");
+                # no execution of the values bound last
+                bind(stmt);
+                assertThrows("SQLSTATEMENT-ERROR", "not executed successfully since its last bind", get, stmt, label);
+                assertEq(1, stats(ds).execs, label + ": not executed again");
+                stmt.exec();
+                get(stmt);
+                assertEq(2, stats(ds).execs, label + ": after an execution");
+                # a failed execution
+                ds.setOption("fault", "stmt-exec");
+                assertThrows("DBI-TEST-STMT-EXEC-ERROR", \stmt.exec());
+                ds.setOption("fault", "");
+                assertThrows("SQLSTATEMENT-ERROR", get, stmt, label + ": after a failed execution");
+            }
+        }
+    }
+
+    #! A lost connection ends the output of the other statements, which stay executed
+    lostOutputTest() {
+        # a server that commits each statement itself: an executed statement is no work in a transaction
+        Datasource ds("dbitesttx:u/p@db");
+        ds.open();
+        ds.setAutoCommit(True);
+        SQLStatement stmt(ds);
+        stmt.prepare(Sql);
+        stmt.exec(1, 2, 3);
+        stmt.getOutput();
+        int execs = stats(ds).execs;
+        # without work in a transaction the driver connects again, and the application is not told
+        ds.setOption("fault", "idle-drop");
+        ds.exec("update t set a = 1");
+        assertThrows("SQLSTATEMENT-ERROR", "its connection was lost", \stmt.getOutput());
+        assertThrows("SQLSTATEMENT-ERROR", "its connection was lost", \stmt.getOutputRows());
+        assertEq(execs, stats(ds).execs, "the statement is not executed again");
+        stmt.exec();
+        stmt.getOutput();
+        assertEq(("1", "2", "3"), stats(ds).values, "executed again");
+    }
+
+    kindsTest() {
+        Datasource ds = getDatasource();
+        on_exit ds.rollback();
+        # each kind is repaired by a bind of its own kind, in either order, or by a bind of every position
+        foreach bool values_first in ((True, False)) {
+            SQLStatement stmt(ds);
+            stmt.prepare(Sql);
+            assertThrows("DBI-TEST-BIND-ERROR", \stmt.bindValues(), (1, bad, 3));
+            assertThrows(Err, "statement's values failed", \stmt.exec());
+            assertThrows("DBI-TEST-BIND-ERROR", \stmt.bindPlaceholders(), ("x", bad));
+            assertThrows(Err, "statement's values and placeholders failed", \stmt.exec());
+            string label = values_first ? "values first" : "placeholders first";
+            if (values_first) {
+                stmt.bindValues(1, 2, 3);
+            } else {
+                stmt.bindPlaceholders("x", "y");
+            }
+            assertThrows(Err, values_first ? "statement's placeholders failed" : "statement's values failed",
+                \stmt.exec(), NOTHING, label);
+            if (values_first) {
+                stmt.bindPlaceholders("x", "y");
+            } else {
+                stmt.bindValues(1, 2, 3);
+            }
+            checkExec(ds, stmt, ("1", "2", "3"), label);
+            assertEq(("x", "y"), stats(ds).placeholders, label);
+            # a failed bind of one kind leaves the other as it is
+            assertThrows("DBI-TEST-BIND-ERROR", \stmt.bindValues(), bad);
+            assertThrows(Err, \stmt.exec());
+            stmt.bindValues(4, 5, 6);
+            checkExec(ds, stmt, ("4", "5", "6"), label);
+            assertEq(("x", "y"), stats(ds).placeholders, label);
+            # a bind of every position
+            assertThrows("DBI-TEST-BIND-ERROR", \stmt.bindPlaceholders(), bad);
+            assertThrows(Err, \stmt.exec());
+            stmt.bind(7, 8, 9);
+            checkExec(ds, stmt, ("7", "8", "9"), label + ": bind()");
+        }
+    }
+
+    clearTest() {
+        Datasource ds = getDatasource();
+        on_exit ds.rollback();
+        SQLStatement stmt(ds);
+        stmt.prepare(Sql);
+        assertThrows("DBI-TEST-BIND-ERROR", \stmt.bind(), (1, bad, 3));
+        # another statement
+        stmt.prepare("insert into u values (%v)", 5);
+        checkExec(ds, stmt, list("5"), "prepare()");
+        assertThrows("DBI-TEST-BIND-ERROR", \stmt.bind(), bad);
+        stmt.prepareRaw("select 1");
+        checkExec(ds, stmt, cast<list<string>>(()), "prepareRaw()");
+        # a closed statement is prepared again without the values
+        stmt.prepare(Sql);
+        stmt.exec(1, 2, 3);
+        assertThrows("DBI-TEST-BIND-ERROR", \stmt.bind(), (4, bad, 6));
+        stmt.close();
+        checkExec(ds, stmt, ("null", "null", "null"), "close()");
+        # also if the statement holds no connection when it is closed
+        DatasourcePool pool(ConnStr);
+        SQLStatement ps(pool);
+        ps.prepare(Sql);
+        assertThrows("DBI-TEST-BIND-ERROR", \ps.bind(), (4, bad, 6));
+        assertFalse(pool.currentThreadInTransaction());
+        assertThrows(Err, \ps.exec());
+        ps.close();
+        ps.exec();
+        ps.rollback();
+    }
+
+    transactionTest() {
+        foreach hash<auto> i in ({
+            "SQLStatement::commit()": sub (Datasource ds, SQLStatement s) { s.commit(); },
+            "SQLStatement::rollback()": sub (Datasource ds, SQLStatement s) { s.rollback(); },
+            "Datasource::commit()": sub (Datasource ds, SQLStatement s) { ds.commit(); },
+            "Datasource::rollback()": sub (Datasource ds, SQLStatement s) { ds.rollback(); },
+        }.pairIterator()) {
+            Datasource ds = getDatasource();
+            on_exit ds.rollback();
+            SQLStatement stmt(ds);
+            stmt.prepare(Sql);
+            stmt.exec(1, 2, 3);
+            assertThrows("DBI-TEST-BIND-ERROR", \stmt.bind(), (4, bad, 6));
+            code end = i.value;
+            end(ds, stmt);
+            checkRefused(ds, sub () { stmt.exec(); }, i.key);
+            stmt.bind(7, 8, 9);
+            checkExec(ds, stmt, ("7", "8", "9"), i.key);
+        }
+    }
+
+    lostConnectionTest() {
+        Datasource ds = getDatasource();
+        on_exit ds.rollback();
+        SQLStatement stmt(ds);
+        stmt.prepare(Sql);
+        assertThrows("DBI-TEST-BIND-ERROR", \stmt.bind(), (1, bad, 3));
+        ds.setOption("fault", "abort-on-exec");
+        assertThrows("DBI-TEST-CONNECTION-ERROR", \ds.exec(), "update t set a = 1");
+        ds.setOption("fault", "");
+        assertThrows(Err, \stmt.exec());
+        stmt.exec(4, 5, 6);
+        assertEq(("4", "5", "6"), stats(ds).values);
+    }
+
+    returnValueTest() {
+        Datasource ds = getDatasource("bind-rc0");
+        on_exit ds.rollback();
+        SQLStatement stmt(ds);
+        stmt.prepare(Sql);
+        assertThrows("DBI-TEST-BIND-ERROR", \stmt.bind(), (1, bad, 3));
+        checkRefused(ds, sub () { stmt.exec(); }, "bind()");
+        assertThrows("DBI-TEST-BIND-ERROR", \stmt.bindValues(), (1, bad, 3));
+        checkRefused(ds, sub () { stmt.exec(); }, "bindValues()");
+        int execs = stats(ds).execs;
+        assertThrows("DBI-TEST-BIND-ERROR", \stmt.exec(), (1, bad, 3));
+        assertEq(execs, stats(ds).execs, "exec() with values executes nothing");
+        stmt.exec(4, 5, 6);
+        assertEq(("4", "5", "6"), stats(ds).values);
+    }
+
+    #! binds values in a cancelled scope and returns the error
+    private string cancelledBind(SQLStatement stmt) {
+        CancellationScope scope();
+        scope.cancel("test");
+        try {
+            stmt.bind(4, 5, 6);
+        } catch (hash<ExceptionInfo> ex) {
+            return ex.err;
+        }
+        return "no error";
+    }
+
+    cancelTest() {
+        Datasource ds = getDatasource("stop-bind");
+        on_exit ds.rollback();
+        SQLStatement stmt(ds);
+        stmt.prepare(Sql);
+        stmt.bind(1, 2, 3);
+        assertNeq("no error", cancelledBind(stmt), "the bind is refused");
+        checkRefused(ds, sub () { stmt.exec(); }, "after a cancelled bind");
+        stmt.bind(7, 8, 9);
+        checkExec(ds, stmt, ("7", "8", "9"), "bound again");
+    }
+
+    poolTest() {
+        DatasourcePool pool(ConnStr);
+        SQLStatement stmt(pool);
+        stmt.prepare(Sql);
+        # the connection is released, as nothing was started with it
+        assertThrows("DBI-TEST-BIND-ERROR", \stmt.exec(), (1, bad, 3));
+        assertFalse(pool.currentThreadInTransaction());
+        assertThrows(Err, \stmt.exec());
+        assertThrows(Err, \stmt.next());
+        assertFalse(pool.currentThreadInTransaction(), "a refused execution keeps no connection");
+        # also in another thread
+        Queue q();
+        background sub () {
+            try {
+                stmt.exec();
+                q.push("executed");
+            } catch (hash<ExceptionInfo> ex) {
+                q.push(ex.err);
+            }
+        }();
+        assertEq(Err, q.get(30s));
+        stmt.exec(1, 2, 3);
+        assertTrue(pool.currentThreadInTransaction());
+        stmt.rollback();
+    }
+
+    fewerTest() {
+        # a driver that binds only the values that it is given, when it executes the statement or at once
+        foreach string fault in (("bind-on-exec", "bind-given")) {
+            Datasource ds = getDatasource(fault);
+            on_exit ds.rollback();
+            SQLStatement stmt(ds);
+            stmt.prepare(Sql);
+            stmt.exec(1, 2, 3);
+            assertEq(("1", "2", "3"), stats(ds).values, fault);
+            int prepares = stats(ds).prepares;
+            stmt.exec("a");
+            assertEq(("a", "unset", "unset"), stats(ds).values, fault + ": one value");
+            assertEq(++prepares, stats(ds).prepares, fault);
+            # prepared again only when there are fewer values
+            stmt.exec("b");
+            assertEq(("b", "unset", "unset"), stats(ds).values, fault);
+            stmt.exec("c", "d");
+            assertEq(("c", "d", "unset"), stats(ds).values, fault);
+            assertEq(prepares, stats(ds).prepares, fault);
+            # both kinds are bound after exec() with values
+            stmt.bindPlaceholders("x");
+            stmt.bindValues("e");
+            checkExec(ds, stmt, ("e", "unset", "unset"), fault + ": bindValues()");
+            assertEq(++prepares, stats(ds).prepares, fault);
+            # no values at all
+            stmt.bind();
+            checkExec(ds, stmt, ("unset", "unset", "unset"), fault + ": bind() without values");
+            # fewer than the values given to prepare(); no driver that binds at once binds only what it is given
+            if (fault == "bind-given") {
+                continue;
+            }
+            SQLStatement stmt1(ds);
+            stmt1.prepare(Sql, 1, 2, 3);
+            stmt1.exec();
+            assertEq(("1", "2", "3"), stats(ds).values, fault);
+            stmt1.bind(4);
+            checkExec(ds, stmt1, ("4", "unset", "unset"), fault + ": prepare() with values");
+        }
+        # a driver that binds NULL then
+        Datasource ds = getDatasource();
+        on_exit ds.rollback();
+        SQLStatement stmt(ds);
+        stmt.prepare(Sql);
+        stmt.exec(1, 2, 3);
+        stmt.exec(4);
+        assertEq(("4", "null", "null"), stats(ds).values);
+    }
+
+    fewerAfterFailedTest() {
+        Datasource ds = getDatasource("bind-given");
+        on_exit ds.rollback();
+        SQLStatement stmt(ds);
+        stmt.prepare(Sql);
+        assertThrows("DBI-TEST-BIND-ERROR", \stmt.bind(), (1, 2, bad));
+        stmt.bind("a");
+        checkExec(ds, stmt, ("a", "unset", "unset"), "the first bind fails");
+        assertThrows("DBI-TEST-BIND-ERROR", \stmt.bind(), (1, 2, bad));
+        stmt.bind("b");
+        checkExec(ds, stmt, ("b", "unset", "unset"), "a later bind fails");
+        assertThrows("DBI-TEST-BIND-ERROR", \stmt.bindValues(), (1, 2, bad));
+        stmt.bindValues("c");
+        checkExec(ds, stmt, ("c", "unset", "unset"), "bindValues()");
+        assertThrows("DBI-TEST-BIND-ERROR", \stmt.exec(), (1, 2, bad));
+        stmt.exec("d");
+        assertEq(("d", "unset", "unset"), stats(ds).values, "exec() with values");
+        # a driver that binds when it executes: the execution fails, and the next one has fewer values
+        Datasource ds1 = getDatasource("bind-on-exec");
+        on_exit ds1.rollback();
+        SQLStatement stmt1(ds1);
+        stmt1.prepare(Sql);
+        assertThrows("DBI-TEST-BIND-ERROR", \stmt1.exec(), (1, 2, bad));
+        assertThrows("DBI-TEST-BIND-ERROR", \stmt1.exec());
+        stmt1.exec("e");
+        assertEq(("e", "unset", "unset"), stats(ds1).values);
+    }
+
+    fewerPlaceholdersTest() {
+        Datasource ds = getDatasource();
+        on_exit ds.rollback();
+        SQLStatement stmt(ds);
+        stmt.prepare(Sql);
+        stmt.bindPlaceholders("x", "y");
+        stmt.bindValues(1, 2, 3);
+        checkExec(ds, stmt, ("1", "2", "3"), "all");
+        assertEq(("x", "y"), stats(ds).placeholders);
+        # fewer values: the placeholders are bound again
+        stmt.bindValues(4);
+        checkExec(ds, stmt, ("4", "null", "null"), "fewer values");
+        assertEq(("x", "y"), stats(ds).placeholders);
+        # fewer placeholders: the values are bound again
+        stmt.bindPlaceholders("z");
+        checkExec(ds, stmt, ("4", "null", "null"), "fewer placeholders");
+        assertEq(list("z"), stats(ds).placeholders);
+        # also after more in a bind that failed
+        assertThrows("DBI-TEST-BIND-ERROR", \stmt.bindPlaceholders(), ("p", "q", bad));
+        stmt.bindPlaceholders("r");
+        checkExec(ds, stmt, ("4", "null", "null"), "after a failed bind");
+        assertEq(list("r"), stats(ds).placeholders);
+    }
+
+    fewerInTransactionTest() {
+        Datasource ds = getDatasource("bind-on-exec");
+        on_exit ds.rollback();
+        SQLStatement stmt(ds);
+        stmt.prepare(Sql);
+        stmt.bindPlaceholders("x");
+        # with an open result, and after define()
+        foreach string state in (("executed", "defined", "a row read", "all rows read")) {
+            stmt.bindValues(1, 2, 3);
+            stmt.exec();
+            int commits = ds.getOption("bulk-load-stats").commits;
+            switch (state) {
+                case "defined": stmt.define(); break;
+                case "a row read": assertTrue(stmt.next()); break;
+                case "all rows read": assertEq(2, stmt.fetchRows(-1).size()); break;
+            }
+            stmt.bindValues("a");
+            assertTrue(ds.inTransaction(), state);
+            stmt.exec();
+            hash<auto> h = stats(ds);
+            assertEq(("a", "unset", "unset"), h.values, state);
+            assertEq(list("x"), h.placeholders, state + ": the placeholders stay");
+            assertTrue(ds.inTransaction(), state + ": the transaction goes on");
+            assertEq(commits, ds.getOption("bulk-load-stats").commits, state);
+            assertEq(2, stmt.fetchRows(-1).size(), state + ": the new result is read");
+        }
+    }
+
+    executeAgainTest() {
+        foreach string fault in (("", "bind-on-exec")) {
+            Datasource ds = getDatasource(fault);
+            on_exit ds.rollback();
+            SQLStatement stmt(ds);
+            stmt.prepare(Sql);
+            stmt.bind(1, 2, 3);
+            stmt.exec();
+            checkExec(ds, stmt, ("1", "2", "3"), "executed again");
+            assertEq(2, stmt.fetchRows(-1).size());
+            # the values stay bound after the result was read
+            checkExec(ds, stmt, ("1", "2", "3"), "after the rows were read");
+            assertEq(2, stmt.fetchRows(-1).size());
+            stmt.bindPlaceholders("x");
+            checkExec(ds, stmt, ("1", "2", "3"), "after bindPlaceholders()");
+            assertEq(list("x"), stats(ds).placeholders);
+        }
+    }
+}

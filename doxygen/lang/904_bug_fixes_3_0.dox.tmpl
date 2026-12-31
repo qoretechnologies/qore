@@ -2154,6 +2154,8 @@
       statement with a driver that describes it without executing it (ex: oracle), which lost the values given to
       @ref Qore::SQL::SQLStatement::bind() "SQLStatement::bind()": the next fetch returned \c NULL for them (<a
       href="https://github.com/qoretechnologies/qore/issues/6690">issue 6690</a>)
+    - @ref Qore::SQL::SQLStatement::exec() "SQLStatement::exec()" without arguments uses the bound values again also
+      after rows of the last execution were read; the driver was given no values then
     - SqlUtil driver modules: the names of types, their attributes, functions, procedures, packages and materialized
       views in the DDL of the PostgreSQL, Oracle, MySQL and SQL Server drivers are quoted as identifiers, as the names
       of tables and columns are, and a PostgreSQL function argument list must be one list of types (issue #6579)

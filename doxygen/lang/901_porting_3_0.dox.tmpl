@@ -1716,6 +1716,11 @@
     @ref Qore::SQL::SQLStatement::describe() "SQLStatement::describe()" reads metadata without executing prepared SQL
     and raises \c SQLSTATEMENT-DESCRIBE-ERROR when the driver can only describe executed results.
 
+    @par A Statement Whose Bind Failed Is Not Executed
+    After an error of a bind, also of placeholder specifications alone, an
+    @ref Qore::SQL::SQLStatement "SQLStatement" raises \c SQLSTATEMENT-BIND-ERROR until it is bound again; see
+    @ref sqlstatement_failed_bind "A Bind That Fails".
+
     @par SQLStatement Executions Start a Server Transaction
     @parblock
     An @ref Qore::SQL::SQLStatement "SQLStatement" executed outside a transaction without autocommit now starts the
