@@ -2041,6 +2041,23 @@ public class OpenAiDataProviderTest inherits QUnit::Test {
         assertFalse(rv.hasKey("choices"), "choices key must be absent when omitted by server");
         assertFalse(rv.hasKey("choice"), "choice must not be set when choices is omitted");
         assertEq("chatcmpl-4", rv.id);
+
+        # Declared ResponseType must allow absent "choice" (for empty/missing choices) and accept present "choice"
+        assertFalse(OpenAiSimpleChatCompletionDataProvider::ResponseType.getField("choice").isMandatory(),
+            "simple-chat ResponseType choice field must be optional");
+        hash<auto> base_typed = {
+            "id": "chatcmpl-5",
+            "object": "chat.completion",
+            "created": 2026-01-01T00:00:00Z,
+            "model": "gpt-test",
+            "system_fingerprint": "fp_test",
+            "usage": {"prompt_tokens": 1, "completion_tokens": 0, "total_tokens": 1},
+        };
+        assertEq(base_typed, OpenAiSimpleChatCompletionDataProvider::ResponseType.acceptsValue(base_typed),
+            "simple-chat ResponseType must accept a response without choice");
+        hash<auto> with_choice = base_typed + {"choice": first_choice};
+        assertEq(with_choice, OpenAiSimpleChatCompletionDataProvider::ResponseType.acceptsValue(with_choice),
+            "simple-chat ResponseType must accept a response with choice");
     }
 
     allActionOutputTypesTest() {

@@ -122,7 +122,7 @@ public class OpenAiSimpleChatCompletionResponseType inherits HashDataType {
                 "display_name": "Choice",
                 "short_desc": "The single chat completion choice returned by the server",
                 "desc": "The single chat completion choice returned by the server",
-                "type": OpenAiChoiceDataType,
+                "type": OpenAiChoiceDataType.getOrNothingType(),
             },
         };
     }
