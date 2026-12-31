@@ -13310,8 +13310,12 @@ public class RestClientIoAsyncRequestOperation inherits Qore::AbstractPollOperat
                 if (!RestClient::RestClient::LoginStopErrors{ex.err} && isClientDeleted()) {
                     # the client was deleted while the request used it: this is the reason of any error then, and
                     # nothing can mask the description of the one that was raised
+                    # only the name of its error code is given
+                    string first = ex.err != "OBJECT-ALREADY-DELETED" && MaskingLoggerWrapper::isErrorCodeName(ex.err)
+                        ? sprintf(" (first error: %s)", ex.err)
+                        : "";
                     ex.err = "OBJECT-ALREADY-DELETED";
-                    ex.desc = "the REST client was deleted before the request was completed";
+                    ex.desc = "the REST client was deleted before the request was completed" + first;
                     remove ex.arg;
                     remove ex.next;
                     reject(ex, True);

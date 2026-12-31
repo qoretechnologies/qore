@@ -523,6 +523,11 @@ auto status = rest.get("/status", NOTHING, \info, {"Authorization": NOTHING}).bo
     - a client that is created with a token and with an \c Authorization header with the scheme \c Bearer sends the
       token, as RestClientIo does; so does a copy of a client that got a token after it was created
     - a subclass whose server takes tokens in another form overrides \c getTokenHeaderValue()
+    - the \c update_options callback of a shared login that an operation renews always runs in a thread of the
+      asynchronous I/O controller, also if the token server answers at once
+    - if a trusted build renews a login through an object of sandboxed code, as a data provider, the \c update_options
+      callback of the client is removed: the owner of the login gets no report of this or a later renewal, so a login
+      that the owner has stored is out of date then without an error
 
     @section restclientv2_55 RestClient v2.55
     - a request whose caller gives its authentication header is sent as written, and a 401 response to it is returned to
@@ -5443,6 +5448,27 @@ class SharedLoginPollOperation inherits Qore::AbstractPollOperation<auto> {
     }
 }
 
+#! The operation for a token request that ended in its first step: it has nothing left to do
+class EndedRequestPollOperation inherits Qore::AbstractPollOperation<auto> {
+    string getGoal() {
+        return "renew-login";
+    }
+
+    string getState() {
+        return "complete";
+    }
+
+    bool goalReached() {
+        return True;
+    }
+
+    *hash<SocketPollInfo> continuePoll() {
+    }
+
+    auto getOutput() {
+    }
+}
+
 #! The login that the clients made from one client, or by one connection, share (qore#9811)
 /** The server can accept a refresh token only once, so the clients that have the same one must renew it together: one
     of them makes the token request, and the others take its result over.
@@ -6979,7 +7005,21 @@ public class AbstractRestClient inherits Serializable, Qore::Thread::AbstractPoo
         result.signed = poller instanceof OAuth2TokenPollOperation;
         *hash<SocketPollInfo> info = poller.continuePoll();
         if (!info) {
-            AbstractRestClient::endSharedRenewal(access, client, shared, ticket, req, result);
+            # also a request that has ended already is processed in a thread of the controller, as any other one: the
+            # caller can hold a lock, and the "update_options" callback always runs in such a thread.  A task of the
+            # controller must not do it, as all threads for tasks can be waiting for the renewal
+            EventNotifier ready();
+            ready.notify();
+            AsyncSocketIo::getGlobalAsyncIoController().submit(<SocketPollOperationInfo>{
+                "sock": ready,
+                "spop": new DelegatingPollOperation(new EndedRequestPollOperation(),
+                    sub (hash<SocketPollResultInfo> r) {
+                        AbstractRestClient::endSharedRenewal(access, client, shared, ticket, req, result);
+                    }),
+                "poll_info": <SocketPollInfo>{"events": SOCK_POLLIN, "socket": ready},
+                "to": -1,
+                "owner": "shared-login:" + get_object_unique_hash(shared),
+            });
             return;
         }
         AsyncSocketIo::getGlobalAsyncIoController().submit(<SocketPollOperationInfo>{

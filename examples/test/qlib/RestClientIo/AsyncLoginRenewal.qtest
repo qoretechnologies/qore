@@ -284,6 +284,59 @@ class ThenOperation inherits AbstractPollOperation {
     }
 }
 
+#! An operation that ends in its first step, as one can whose answer arrives at once
+class FirstStepOperation inherits AbstractPollOperation {
+    private {
+        AbstractPollOperation op;
+    }
+
+    constructor(AbstractPollOperation op) {
+        self.op = op;
+    }
+
+    string getGoal() {
+        return op.getGoal();
+    }
+
+    string getState() {
+        return op.getState();
+    }
+
+    bool goalReached() {
+        return op.goalReached();
+    }
+
+    *hash<SocketPollInfo> continuePoll() {
+        while (*hash<SocketPollInfo> info = op.continuePoll()) {
+            Socket::poll((info,), 30s);
+        }
+    }
+
+    auto getOutput() {
+        return op.getOutput();
+    }
+}
+
+#! A client whose token requests end in their first step
+class FirstStepClient inherits RestClient::RestClient {
+    public {
+        static int started = 0;
+    }
+
+    constructor(hash<auto> opts) : RestClient(opts, True) {
+    }
+
+    AbstractPollOperation startPollSendRecv(string method, *string path, *data body, *hash<auto> hdr,
+            *softbool stream) {
+        ++started;
+        return new FirstStepOperation(RestClient::RestClient::startPollSendRecv(method, path, body, hdr));
+    }
+
+    private RestClient::AbstractRestClient copySelf(hash<auto> opts) {
+        return new FirstStepClient(opts);
+    }
+}
+
 #! A client that takes every refused response as one that a new login can answer
 class EagerClient inherits RestClientIo::RestClientIo {
     public {
@@ -493,6 +546,7 @@ class AsyncLoginRenewalTest inherits QUnit::Test {
         addTestCase("a subclass signs the request for the target of a redirect", \signedRedirectTest());
         addTestCase("the renewal of a shared login is reported to code that may not control threads",
             \sharedThreadRightsTest());
+        addTestCase("the renewal of a shared login ends in its first step", \firstStepTest());
         addTestCase("a callback that may not control threads is set while a poll operation renews the login",
             \lateCallbackTest());
         addTestCase("a new callback gets the logins that come while the old one runs", \replacedCallbackTest());
@@ -512,9 +566,8 @@ class AsyncLoginRenewalTest inherits QUnit::Test {
         set_return_value(main());
     }
 
-    private static RestClientIo::RestClientIo getClient(string url, *hash<auto> opts,
-            string cls = "RestClientIo::RestClientIo") {
-        hash<auto> all = {
+    private static hash<auto> getOptions(string url) {
+        return {} + {
             "url": url,
             "data": "json",
             "oauth2_client_id": "client",
@@ -527,7 +580,11 @@ class AsyncLoginRenewalTest inherits QUnit::Test {
             "oauth2_redirect_url": url + "/redirect",
             "skip_login": True,
         };
-        return create_object(cls, all + opts);
+    }
+
+    private static RestClientIo::RestClientIo getClient(string url, *hash<auto> opts,
+            string cls = "RestClientIo::RestClientIo") {
+        return create_object(cls, getOptions(url) + opts);
     }
 
     private run(TokenServer server, code test, string node = "127.0.0.1") {
@@ -966,7 +1023,9 @@ class AsyncLoginRenewalTest inherits QUnit::Test {
                 ex = e;
             }
             assertEq("OBJECT-ALREADY-DELETED", ex.err);
-            assertRegex("REST client was deleted", ex.desc);
+            # with the name of the error code of the first error, and nothing else of it
+            assertRegex("REST client was deleted before the request was completed \\(first error: [A-Z][A-Z0-9-]+\\)$",
+                ex.desc);
         });
         assertEq(0, server.getTokenRequests().size());
     }
@@ -1336,6 +1395,41 @@ hash<auto> sub request(hash<auto> opts, bool async, string code) {
                         assertEq({"rc": "ok", "ran": async ? "elsewhere" : "here"}, result, info);
                         assertEq(1, server.getTokenRequests().size(), info);
                     }
+                }
+            }
+        });
+    }
+
+    #! The callback runs in a thread of the controller also if the request ends in its first step
+    /** It is no thread for tasks: a task that waits for the renewal could keep the last one of them busy
+    */
+    firstStepTest() {
+        TokenServer server();
+        run(server, sub (string url) {
+            foreach bool fail in ((False, True)) {
+                server.reset();
+                server.on_token = bool sub (int n) { return fail; };
+                list<hash<auto>> calls = ();
+                AbstractRestClient a = new FirstStepClient(getOptions(url) + {
+                    "update_options": sub (hash<auto> opts) {
+                        calls += {} + {"tid": gettid(), "task": AsyncIoController::onTaskWorker()};
+                    },
+                });
+                # the two share the login
+                AbstractRestClient other = a.copyWithUrl(url);
+                on_exit delete other;
+                FirstStepClient::started = 0;
+                AbstractPollOperation op = a.startOAuth2PollRefreshToken();
+                while (*hash<SocketPollInfo> info = op.continuePoll()) {
+                    Socket::poll((info,), 30s);
+                }
+                assertEq(fail ? 400 : 200, op.getOutput().code);
+                assertEq(1, FirstStepClient::started);
+                assertEq(("refresh-0",), server.getTokenRequests());
+                assertEq(fail ? 0 : 1, calls.size());
+                if (!fail) {
+                    assertNeq(gettid(), calls[0].tid);
+                    assertFalse(calls[0].task);
                 }
             }
         });
