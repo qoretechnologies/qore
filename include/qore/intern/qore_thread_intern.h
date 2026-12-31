@@ -4008,6 +4008,11 @@ private:
     bool active = false;
 };
 
+//! Frees what OpenSSL keeps for the calling thread at the end of a thread of the library; fork() waits for it
+/** To be called last, with no lock held; see "The end of a thread in OpenSSL" in design/fork-handlers.md
+*/
+DLLLOCAL void q_end_openssl_thread();
+
 #ifdef DEBUG
 //! The steps of an entry into another Program at which dbg_fail_next_program_entry() makes an allocation fail
 enum qore_dbg_program_entry_site_e : int {
@@ -4051,6 +4056,12 @@ DLLLOCAL void qore_dbg_hold_thread_tid_released(int ms);
 DLLLOCAL void qore_dbg_hold_next_thread_tls_exit(int ms);
 //! Waits until a finishing background thread is held; returns false on timeout
 DLLLOCAL bool qore_dbg_wait_thread_finish_held(int timeout_ms);
+//! Holds the calling thread, which ends in OpenSSL, until a thread calls fork(), for up to \a timeout_ms milliseconds
+DLLLOCAL void qore_dbg_openssl_thread_end_hold(int timeout_ms);
+//! Waits until the hold has ended; returns true if fork() ended it and the held thread had the lock that fork() takes
+DLLLOCAL bool qore_dbg_openssl_thread_end_guarded(int timeout_ms);
+//! Waits until a thread is held by qore_dbg_openssl_thread_end_hold(); returns false on timeout
+DLLLOCAL bool qore_dbg_openssl_thread_end_wait_held(int timeout_ms);
 //! Releases a thread that qore_dbg_hold_next_thread_tls_exit() holds, if it is held (qore#6433)
 DLLLOCAL void qore_dbg_release_thread_finish_hold();
 //! Holds the thread reaper for up to \a ms milliseconds where it is about to release the OS-thread count of the next

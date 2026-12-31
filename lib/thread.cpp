@@ -28804,6 +28804,107 @@ bool qore_dbg_wait_thread_reapers_named(int timeout_ms) {
 }
 #endif
 
+namespace {
+//! held by an ending thread while OpenSSL frees what it keeps for the thread (see q_end_openssl_thread())
+QoreNeverDestroyed<std::mutex> openssl_thread_end_lock_storage;
+std::mutex& openssl_thread_end_lock = openssl_thread_end_lock_storage.value;
+
+#ifdef DEBUG
+//! the hold of a thread that ends in OpenSSL (see qore_dbg_openssl_thread_end_hold()); never freed
+/** Its mutex ranks directly after the lock of the ending threads: the held thread takes it with that lock held, and the
+    fork handler of that lock takes it before it waits
+*/
+struct QoreDbgOpenSslEndHold {
+    std::mutex m;
+    std::condition_variable cv;
+    //! a thread is held
+    bool held = false;
+    //! a thread that calls fork() has reached the handler of the lock
+    bool fork_waits = false;
+    //! the last hold has ended
+    bool ended = false;
+    //! the last hold was ended by fork(), and the held thread had the library's lock, so that fork() waited for it
+    bool guarded = false;
+};
+//! true while the thread has openssl_thread_end_lock
+constinit thread_local bool dbg_has_openssl_thread_end_lock = false;
+QoreDbgOpenSslEndHold* dbg_openssl_end_hold = new QoreDbgOpenSslEndHold;
+QoreNeverDestroyed<QoreForkStdMutex> dbg_openssl_end_hold_fork_handler(dbg_openssl_end_hold->m,
+    QFLR_OPENSSL_THREAD_END + 1, "dbg_openssl_end_hold", QFLM_ACQUIRE,
+    std::initializer_list<std::condition_variable*>{&dbg_openssl_end_hold->cv});
+#endif
+
+//! the fork handler of the lock: fork() waits until no thread of the library ends in OpenSSL
+class QoreOpenSslThreadEndForkHandler : public QoreForkStdMutex {
+public:
+    QoreOpenSslThreadEndForkHandler() : QoreForkStdMutex(openssl_thread_end_lock, QFLR_OPENSSL_THREAD_END,
+            "openssl_thread_end") {
+    }
+
+#ifdef DEBUG
+    void prepare() noexcept override {
+        {
+            std::lock_guard<std::mutex> l(dbg_openssl_end_hold->m);
+            if (dbg_openssl_end_hold->held) {
+                dbg_openssl_end_hold->fork_waits = true;
+                dbg_openssl_end_hold->cv.notify_all();
+            }
+        }
+        QoreForkStdMutex::prepare();
+    }
+#endif
+};
+QoreNeverDestroyed<QoreOpenSslThreadEndForkHandler> openssl_thread_end_fork_handler;
+}
+
+//! Frees what OpenSSL keeps for the calling thread, at the end of the thread
+/** OpenSSL does this in a thread-local destructor otherwise, with the lock of its register of threads held, which every
+    thread takes when it uses OpenSSL for the first time.  In a child process that was copied then, the lock stayed
+    held: the first use of OpenSSL in each new thread of the child waited forever.  Here fork() waits for the ending
+    thread (see "The end of a thread in OpenSSL" in design/fork-handlers.md).
+
+    For a thread that used OpenSSL this takes OpenSSL's lock as often as the destructor did, only earlier.  A thread
+    that did not use it takes the lock now for a look at the register, which the destructor did not do.
+*/
+void q_end_openssl_thread() {
+    std::lock_guard<std::mutex> l(openssl_thread_end_lock);
+#ifdef DEBUG
+    dbg_has_openssl_thread_end_lock = true;
+#endif
+    OPENSSL_thread_stop();
+#ifdef DEBUG
+    dbg_has_openssl_thread_end_lock = false;
+#endif
+}
+
+#ifdef DEBUG
+void qore_dbg_openssl_thread_end_hold(int timeout_ms) {
+    std::unique_lock<std::mutex> l(dbg_openssl_end_hold->m);
+    dbg_openssl_end_hold->fork_waits = false;
+    dbg_openssl_end_hold->ended = false;
+    dbg_openssl_end_hold->held = true;
+    dbg_openssl_end_hold->cv.notify_all();
+    bool forked = dbg_openssl_end_hold->cv.wait_for(l, std::chrono::milliseconds(timeout_ms),
+        [] () { return dbg_openssl_end_hold->fork_waits; });
+    dbg_openssl_end_hold->held = false;
+    dbg_openssl_end_hold->guarded = forked && dbg_has_openssl_thread_end_lock;
+    dbg_openssl_end_hold->ended = true;
+    dbg_openssl_end_hold->cv.notify_all();
+}
+
+bool qore_dbg_openssl_thread_end_guarded(int timeout_ms) {
+    std::unique_lock<std::mutex> l(dbg_openssl_end_hold->m);
+    return dbg_openssl_end_hold->cv.wait_for(l, std::chrono::milliseconds(timeout_ms),
+        [] () { return dbg_openssl_end_hold->ended; }) && dbg_openssl_end_hold->guarded;
+}
+
+bool qore_dbg_openssl_thread_end_wait_held(int timeout_ms) {
+    std::unique_lock<std::mutex> l(dbg_openssl_end_hold->m);
+    return dbg_openssl_end_hold->cv.wait_for(l, std::chrono::milliseconds(timeout_ms),
+        [] () { return dbg_openssl_end_hold->held; });
+}
+#endif
+
 //! Leaves thread_counter for a thread that has released its TID, once its thread-local destructors have run
 /** The thread was marked as joined before it released its TID, so it was not detached: the reaper joins it and then
     decrements thread_counter, so that exit() and qore_cleanup(), which wait for thread_counter, also wait for the
@@ -28997,12 +29098,7 @@ namespace {
         }
 
         thread_cleanup.run();
-        // NOTE: do not call OPENSSL_thread_stop() here — returning from the
-        // thread function (instead of calling pthread_exit()) already triggers
-        // TLS destructors registered by OpenSSL via pthread_key_create(),
-        // which handles per-thread state cleanup automatically.  Explicit
-        // OPENSSL_thread_stop() acquires OpenSSL's global lock and can cause
-        // contention with concurrent TLS handshakes (e.g. QUIC/ngtcp2).
+        q_end_openssl_thread();
 #ifdef DEBUG
         // a pool thread is held before its join like a background thread, to test that its OS-thread count stays
         // until the join
@@ -29300,8 +29396,7 @@ namespace {
         // a hold in a thread-local destructor, which runs after this function returns (issue #6412)
         qore_dbg_arm_thread_tls_hold();
 #endif
-        // NOTE: do not call OPENSSL_thread_stop() here — returning from the
-        // thread function triggers TLS destructors automatically (see above).
+        q_end_openssl_thread();
         q_finish_counted_thread(os_charge);
         return nullptr;
     }

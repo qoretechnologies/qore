@@ -236,6 +236,11 @@ enum QoreForkLockRank : int {
     //! a site.  Not acquired before fork() (QFLM_RESET), as it is taken with the smart lock's own lock held: the child
     //! keeps the table if the lock is free, else creates the lock again and abandons the table
     QFLR_SMART_LOCK_SITES = 1620,
+    //! the end of the threads of the library in OpenSSL (openssl_thread_end_lock in lib/thread.cpp): held while OpenSSL
+    //! frees what it keeps for the ending thread, which it does with a process-wide lock of its own held; its holder
+    //! takes no other registered lock but the allocation tracking locks (and that of a debug hook, which ranks
+    //! directly after it)
+    QFLR_OPENSSL_THREAD_END = 1640,
     //! the debug output lock (printd())
     QFLR_DEBUG_OUTPUT = 1900,
     //! the locks of stdout and stderr (see QoreStdStreamLocker), which belong to the C library and are held while text

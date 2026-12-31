@@ -82,8 +82,10 @@
 #include "qore/intern/QoreTimeZoneManager.h"
 #include <qore/QoreSSLPrivateKey.h>
 #include "qore/intern/QC_SSLCertificate.h"
+#include <openssl/core_dispatch.h>
 #include <openssl/err.h>
 #include <openssl/evp.h>
+#include <openssl/provider.h>
 #include <openssl/rand.h>
 #include "qore/intern/qore_list_private.h"
 #include "qore/intern/WeakListReferenceNode.h"
@@ -4623,7 +4625,7 @@ static void ut_fork_waits_for_lock_holders(UnitTestCounters& c) {
         "dbg_start_hold", "dbg_finish_hold", "dbg_fast_release_hold", "type_wait_entry", "type_epoch_holds",
         "type_tombstones", "generic_cache_registry", "type_owner_registry", "type_info_registry", "cache_stripes",
         "function_call_names", "ir_inline_sites", "native_call_names", "class_member_add",
-        "fast_program_entries", "pending_classes", "class_data_registry",
+        "fast_program_entries", "pending_classes", "class_data_registry", "openssl_thread_end",
         nullptr,
     };
     for (const char** name = names; *name; ++name) {
@@ -66295,6 +66297,77 @@ static QoreValue f_dbg_hold_thread_tid_released(const QoreListNode* params, Runt
     return QoreValue();
 }
 
+namespace {
+//! an OpenSSL provider without algorithms, in a library context of its own: a provider can have a function called when
+//! a thread ends, which OpenSSL does with the lock of its register of threads held
+class QoreDbgOpenSslProvider {
+public:
+    //! has the calling thread held at its end in OpenSSL; returns false if OpenSSL refused it
+    static bool holdAtEnd(int ms) {
+        static const bool loaded = load();
+        if (!loaded || !thread_start) {
+            return false;
+        }
+        timeout_ms = ms;
+        return thread_start(handle, end, nullptr) == 1;
+    }
+
+private:
+    static const OSSL_CORE_HANDLE* handle;
+    static OSSL_FUNC_core_thread_start_fn* thread_start;
+    static std::atomic<int> timeout_ms;
+
+    //! the context and the provider exist for the life of the process
+    static bool load() {
+        OSSL_LIB_CTX* ctx = OSSL_LIB_CTX_new();
+        return ctx && OSSL_PROVIDER_add_builtin(ctx, "qore-dbg-thread-end", init) == 1
+            && OSSL_PROVIDER_load(ctx, "qore-dbg-thread-end");
+    }
+
+    static int init(const OSSL_CORE_HANDLE* h, const OSSL_DISPATCH* in, const OSSL_DISPATCH** out, void** provctx) {
+        static constexpr OSSL_DISPATCH functions[] = {{0, nullptr}};
+        for (; in->function_id; ++in) {
+            if (in->function_id == OSSL_FUNC_CORE_THREAD_START) {
+                thread_start = OSSL_FUNC_core_thread_start(in);
+            }
+        }
+        handle = h;
+        *out = functions;
+        *provctx = nullptr;
+        return 1;
+    }
+
+    static void end(void*) {
+        qore_dbg_openssl_thread_end_hold(timeout_ms);
+    }
+};
+const OSSL_CORE_HANDLE* QoreDbgOpenSslProvider::handle = nullptr;
+OSSL_FUNC_core_thread_start_fn* QoreDbgOpenSslProvider::thread_start = nullptr;
+std::atomic<int> QoreDbgOpenSslProvider::timeout_ms{0};
+}
+
+//! Holds the calling background thread at its end while OpenSSL frees what it keeps for the thread, with OpenSSL's lock
+//! held, until another thread's fork() waits for it, for up to the given milliseconds
+static QoreValue f_dbg_hold_openssl_thread_end(const QoreListNode* params, RuntimeConfig& rc, ExceptionSink* xsink) {
+    if (!QoreDbgOpenSslProvider::holdAtEnd(static_cast<int>(get_param_value(params, 0).getAsBigInt()))) {
+        xsink->raiseException("DBG-ERROR", "OpenSSL did not register the function for the end of the thread");
+    }
+    return QoreValue();
+}
+
+//! Waits until a thread is held by dbg_hold_openssl_thread_end(); returns False on timeout
+static QoreValue f_dbg_wait_openssl_thread_end_held(const QoreListNode* params, RuntimeConfig& rc,
+        ExceptionSink* xsink) {
+    return qore_dbg_openssl_thread_end_wait_held(static_cast<int>(get_param_value(params, 0).getAsBigInt()));
+}
+
+//! Waits until the hold of dbg_hold_openssl_thread_end() has ended; returns True if fork() ended it and the held thread
+//! had the library's lock, for which fork() waits; False otherwise, or on timeout
+static QoreValue f_dbg_openssl_thread_end_guarded(const QoreListNode* params, RuntimeConfig& rc,
+        ExceptionSink* xsink) {
+    return qore_dbg_openssl_thread_end_guarded(static_cast<int>(get_param_value(params, 0).getAsBigInt()));
+}
+
 //! Holds the next background thread that ends for up to the given milliseconds in a thread-local destructor, after its
 //! thread function has returned (issue #6412)
 static QoreValue f_dbg_hold_next_thread_tls_exit(const QoreListNode* params, RuntimeConfig& rc,
@@ -70047,6 +70120,12 @@ void init_debug_functions(QoreNamespace& qns) {
         QDOM_DEBUG_HOOK, hashTypeInfo);
     qns.addBuiltinVariant("dbg_hold_thread_data_end", f_dbg_hold_thread_data_end, QCF_NO_FLAGS,
         QDOM_DEBUG_HOOK, nothingTypeInfo, 1, bigIntTypeInfo, QORE_PARAM_NO_ARG, "ms");
+    qns.addBuiltinVariant("dbg_hold_openssl_thread_end", f_dbg_hold_openssl_thread_end, QCF_NO_FLAGS,
+        QDOM_DEBUG_HOOK, nothingTypeInfo, 1, bigIntTypeInfo, QORE_PARAM_NO_ARG, "ms");
+    qns.addBuiltinVariant("dbg_wait_openssl_thread_end_held", f_dbg_wait_openssl_thread_end_held, QCF_NO_FLAGS,
+        QDOM_DEBUG_HOOK, boolTypeInfo, 1, bigIntTypeInfo, QORE_PARAM_NO_ARG, "timeout_ms");
+    qns.addBuiltinVariant("dbg_openssl_thread_end_guarded", f_dbg_openssl_thread_end_guarded, QCF_NO_FLAGS,
+        QDOM_DEBUG_HOOK, boolTypeInfo, 1, bigIntTypeInfo, QORE_PARAM_NO_ARG, "timeout_ms");
     qns.addBuiltinVariant("dbg_hold_thread_tid_released", f_dbg_hold_thread_tid_released, QCF_NO_FLAGS,
         QDOM_DEBUG_HOOK, nothingTypeInfo, 1, bigIntTypeInfo, QORE_PARAM_NO_ARG, "ms");
     qns.addBuiltinVariant("dbg_hold_next_thread_tls_exit", f_dbg_hold_next_thread_tls_exit, QCF_NO_FLAGS,
