@@ -125,7 +125,7 @@ class SqlUtilArgumentListGuardTest inherits QUnit::Test {
             },
             "a string or a type and no value": {
                 "PgsqlSqlUtilBase.qm readObjects: args += key{$1}, cols;": 1,
-                "OracleSqlUtilBase.qm doReturningImpl: args += rh.type ?* c.qore_type ?* Type::String;": 1,
+                "OracleSqlUtilBase.qm doReturningImpl: args += info.bind_types;": 1,
                 "PgsqlSqlUtilBase.qm getInsertSqlAndArgs: unnest_args += \"%v\";": 1,
                 "PgsqlSqlUtilBase.qm doReturningImpl: args += rh.type ?* c.qore_type ?* Type::String;": 1,
                 "BulkInsertOperation.qc setupStaticRowValues: ret_args += h.key;": 1,
