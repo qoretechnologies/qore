@@ -408,7 +408,13 @@ class ReplEventDelivery {
         self.dispatcher = dispatcher;
         self.pgm = pgm;
         subscribeIntern();
-        tid = background run();
+        {
+            on_error {
+                unsubscribeIntern();
+                remove sub_id;
+            }
+            tid = background run();
+        }
         registry_id = ReplDeliveryRegistry::register(self);
         if (!exists registry_id) {
             # the process is ending
