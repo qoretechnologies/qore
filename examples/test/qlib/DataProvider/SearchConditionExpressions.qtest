@@ -1,0 +1,93 @@
+#!/usr/bin/env qore
+# -*- mode: qore; indent-tabs-mode: nil -*-
+# Copyright (C) 2026 Qore Technologies, s.r.o.
+
+# An expression in DataProviderSearchCondition: the values that are compared with a field are read as the type of that
+# field, as DataProviderCondition reads them for an update or a delete
+
+%modern
+
+%prepend-module-path "${SCRIPT_DIR}/../../../../qlib"
+%requires QUnit
+%requires DataProvider
+
+%exec-class SearchConditionExpressionsTest
+
+public class SearchConditionExpressionsTest inherits QUnit::Test {
+    private {
+        hash<string, AbstractDataField> fields;
+
+        #! The numbers and the date are text, as a service can send them
+        const Record = {
+            "Count": "0.30",
+            "Person": "0.30",
+            "DueDate": "2026-01-15T10:00:00Z",
+        };
+
+        const Count = <DataProviderFieldReference>{"field": "Count"};
+        const Person = <DataProviderFieldReference>{"field": "Person"};
+        const Due = <DataProviderFieldReference>{"field": "DueDate"};
+    }
+
+    constructor() : Test("SearchConditionExpressions", "1.0", \ARGV) {
+        addTestCase("the values are read as the type of the field", \expressionTest());
+        addTestCase("a comparison without the types of the fields", \plainTest());
+        set_return_value(main());
+    }
+
+    globalSetUp() {
+        fields = {
+            "Count": new QoreDataField("Count", "a number", AbstractDataProviderTypeMap."*number"),
+            "Person": new QoreDataField("Person", "text that accepts numbers",
+                AbstractDataProviderTypeMap."*softstring"),
+            "DueDate": new QoreDataField("DueDate", "a date", DateOrNothingType),
+        };
+    }
+
+    private static hash<DataProviderExpression> makeExpression(string op, list<auto> args) {
+        return <DataProviderExpression>{"exp": op, "args": args};
+    }
+
+    #! Each row is compared with the condition of a search and with that of an update or a delete
+    expressionTest() {
+        code expr = \SearchConditionExpressionsTest::makeExpression();
+        list<hash<auto>> rows = (
+            {"label": "==", "c": expr("==", (Count, "0.3")), "fits": True},
+            {"label": "== another number", "c": expr("==", (Count, "0.4")), "fits": False},
+            {"label": "== with a text field", "c": expr("==", (Person, "0.3")), "fits": False},
+            {"label": "== the same text with a text field", "c": expr("==", (Person, "0.30")), "fits": True},
+            # the same text beside a number field and beside a text field
+            {"label": "both fields", "c": expr("&&", (expr("==", (Count, "0.3")), expr("==", (Person, "0.3")))),
+                "fits": False},
+            {"label": "one of both", "c": expr("||", (expr("==", (Person, "0.3")), expr("==", (Count, "0.3")))),
+                "fits": True},
+            {"label": "not", "c": expr("!", (expr("==", (Count, "0.3")),)), "fits": False},
+            {"label": "in", "c": expr("in", (Count, ("7", "0.3"))), "fits": True},
+            {"label": "notIn", "c": expr("notIn", (Count, ("7", "0.3"))), "fits": False},
+            {"label": "between", "c": expr("between", (Count, "0.2", "0.4")), "fits": True},
+            {"label": "== the same time as other text",
+                "c": expr("==", (Due, "2026-01-15T11:00:00+01:00")), "fits": True},
+            {"label": "a date in two comparisons",
+                "c": expr("&&", (expr(">=", (Due, 2026-01-15T00:00:00Z)), expr("<", (Due, 2026-01-16T00:00:00Z)))),
+                "fits": True},
+        );
+        foreach hash<auto> row in (rows) {
+            DataProviderSearchCondition search(row.c, fields);
+            assertEq(row.fits, search.fits(Record), "search: " + row.label);
+            *DataProviderCondition update = DataProviderCondition::prepare(row.c, fields);
+            assertEq(row.fits, update.fits(Record), "update or delete: " + row.label);
+        }
+    }
+
+    #! Without the types of the fields, text is compared with text, so the rows above depend on reading the values
+    plainTest() {
+        code expr = \SearchConditionExpressionsTest::makeExpression();
+        hash<DataProviderExpression> equal = expr("==", (Count, "0.3"));
+        hash<DataProviderExpression> within = expr("in", (Count, ("7", "0.3")));
+        foreach hash<DataProviderExpression> cond in ((equal, within)) {
+            assertFalse(AbstractDataProviderRecordIterator::matchGeneric(Record, cond), cond.exp);
+            DataProviderSearchCondition search(cond);
+            assertFalse(search.fits(Record), cond.exp + " in a search condition without the fields");
+        }
+    }
+}

@@ -83,6 +83,13 @@ class StandInHandler inherits AbstractHttpRequestHandler {
                     "cells": map ("columnId": $1.key.toInt(), "value": $1.value), cells.pairIterator(),
                 } + row,),
             };
+        } else if (path =~ /form\/form1\/questions$/) {
+            # an update reads the questions of the form before it sends the fields
+            rv = {
+                "responseCode": 200,
+                "message": "success",
+                "content": {"1": {"name": "status", "type": "control_textbox"}},
+            };
         } else if (path =~ /submission\/sub1$/) {
             rv = {
                 "responseCode": 200,
@@ -114,7 +121,7 @@ public class LocalSearchConditionsTest inherits QUnit::Test {
         addTestCase("SharePoint: date columns", \sharePointDateTest());
         addTestCase("SharePoint: boolean columns", \sharePointBoolTest());
         addTestCase("SharePoint: a text column that accepts numbers", \sharePointTextTest());
-        addTestCase("SharePoint: expressions", \sharePointExpressionTest());
+        addTestCase("SharePoint: an expression is refused", \sharePointExpressionTest());
         addTestCase("SharePoint: limit and offset", \sharePointLimitTest());
         addTestCase("Smartsheet: number and date fields", \smartSheetTest());
         addTestCase("Smartsheet: a text column that accepts numbers", \smartSheetTextTest());
@@ -256,37 +263,18 @@ public class LocalSearchConditionsTest inherits QUnit::Test {
         });
     }
 
-    #! The parts of an expression are read by the type of the field that each of them has
+    #! The provider does not support search expressions
     sharePointExpressionTest() {
 %ifdef NoJson
         testSkip("no json module");
 %endif
         SharePointRecordTableDataProvider p = getSharePoint();
-        code expr = hash<DataProviderExpression> sub (string op, list<auto> args) {
-            return <DataProviderExpression>{"exp": op, "args": args};
-        };
-        hash<DataProviderFieldReference> count = <DataProviderFieldReference>{"field": "Count"};
-        hash<DataProviderFieldReference> person = <DataProviderFieldReference>{"field": "Person"};
-        hash<DataProviderFieldReference> due = <DataProviderFieldReference>{"field": "DueDate"};
-        checkRows((
-            {"label": "==", "c": expr("==", (count, "0.3")), "counts": "1/1/1"},
-            {"label": "== with a text column", "c": expr("==", (person, "0.3")), "counts": "0/0/0"},
-            # the same text beside a number column and beside a text column
-            {"label": "both columns", "c": expr("&&", (expr("==", (count, "0.3")), expr("==", (person, "0.3")))),
-                "counts": "0/0/0"},
-            {"label": "one of both", "c": expr("||", (expr("==", (person, "0.3")), expr("==", (count, "0.3")))),
-                "counts": "1/1/1"},
-            {"label": "not", "c": expr("!", (expr("==", (count, "0.3")),)), "counts": "0/0/0"},
-            {"label": "in", "c": expr("in", (count, ("7", "0.3"))), "counts": "1/1/1"},
-            {"label": "notIn", "c": expr("notIn", (count, ("7", "0.3"))), "counts": "0/0/0"},
-            {"label": "between", "c": expr("between", (count, "0.2", "0.4")), "counts": "1/1/1"},
-            {"label": "a date in two comparisons",
-                "c": expr("&&", (expr(">=", (due, 2026-01-15T00:00:00Z)), expr("<", (due, 2026-01-16T00:00:00Z)))),
-                "counts": "1/1/1"},
-        ), string sub (hash<auto> i) {
-            handler.item = {"Count": "0.30", "Person": "0.30", "DueDate": "2026-01-15T10:00:00Z"};
-            return getCounts(p, {"Title": "x"}, i.c);
-        });
+        handler.item = {"Count": "0.30"};
+        const string Refused = "INVALID-OPERATION";
+        assertEq(Refused + "/" + Refused + "/" + Refused, getCounts(p, {"Title": "x"}, <DataProviderExpression>{
+            "exp": DP_SEARCH_OP_EQ,
+            "args": (<DataProviderFieldReference>{"field": "Count"}, "0.3"),
+        }));
     }
 
     #! The limit and the offset of a search count the items that fit
