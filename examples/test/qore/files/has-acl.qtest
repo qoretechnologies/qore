@@ -29,6 +29,7 @@ class HasAclTest inherits QUnit::Test {
         addTestCase("error handling: missing, NUL, ENOTDIR, non-UTF8, parse option", \errorTest());
         addTestCase("sandbox policy matches hstat() and protects pinned paths", \sandboxTest());
         addTestCase("sandbox TOCTOU symlink swap is rejected", \sandboxSwapTest());
+        addTestCase("sandbox descriptor alias (/dev/fd/<n>)", \sandboxDescriptorAliasTest());
         addTestCase("named arguments", \namedArgsTest());
 
         set_return_value(main());
@@ -560,6 +561,100 @@ bool sub check_acl(string p, bool follow = True) {
             assertEq(ELOOP, ex.arg, "TOCTOU swap to outside symlink is rejected with ELOOP");
         }
         assertEq("SYMBOLIC-LINK", hlstat(race).type, "swap hook replaced target with symlink");
+
+        # Second row with follow_symlinks = False: swapped symlink must NOT read outside/secret.txt's ACL
+        string race_nofollow = allowed + DirSep + "race-nofollow.txt";
+        {
+            File f();
+            f.open2(race_nofollow, O_CREAT | O_WRONLY | O_TRUNC, 0600);
+            f.write("inside-nofollow");
+        }
+        call_function("dbg_fs_swap_on_open", race_nofollow, secret);
+        assertFalse(prog.callFunction("check_acl", race_nofollow, False),
+            "TOCTOU swap with follow_symlinks=False returns False, never reading outside target ACL");
+        assertEq("SYMBOLIC-LINK", hlstat(race_nofollow).type, "second swap hook replaced target with symlink");
+    }
+
+    private *string findDescriptor(string file) {
+        if (!is_dir("/dev/fd")) {
+            return NOTHING;
+        }
+        int inode = hstat(file).inode;
+        Dir fds();
+        fds.chdir("/dev/fd");
+        foreach string name in (fds.list()) {
+            try {
+                hash<StatInfo> h = hstat("/dev/fd/" + name);
+                if (h.inode == inode && h.type == "REGULAR") {
+                    return name;
+                }
+            } catch (hash<ExceptionInfo> ex) {
+                # descriptor of directory listing itself or closed concurrently
+            }
+        }
+    }
+
+    sandboxDescriptorAliasTest() {
+        if (PlatformOS == "Windows" || !is_dir("/dev/fd")) {
+            testSkip("/dev/fd descriptor aliases are not available on this platform");
+        }
+        string allowed = dir + DirSep + "fd-allowed";
+        string denied = dir + DirSep + "fd-denied";
+        mkdir_ex(allowed, 0700);
+        mkdir_ex(denied, 0700);
+
+        string allowed_plain = allowed + DirSep + "plain.txt";
+        string allowed_acl = allowed + DirSep + "acl.txt";
+        string denied_acl = denied + DirSep + "secret.txt";
+        foreach string p in ((allowed_plain, allowed_acl, denied_acl)) {
+            File f();
+            f.open2(p, O_CREAT | O_WRONLY | O_TRUNC, 0600);
+            f.write("fd-alias");
+        }
+        if (acl_tool_ok) {
+            assertTrue(addAccessAcl(allowed_acl));
+            assertTrue(addAccessAcl(denied_acl));
+        }
+
+        ReadOnlyFile f_plain(allowed_plain);
+        ReadOnlyFile f_acl(allowed_acl);
+        ReadOnlyFile f_denied(denied_acl);
+        *string fd_plain = findDescriptor(allowed_plain);
+        *string fd_acl = findDescriptor(allowed_acl);
+        *string fd_denied = findDescriptor(denied_acl);
+        if (!fd_plain || !fd_acl || !fd_denied) {
+            testSkip("open file descriptors were not found in /dev/fd");
+        }
+
+        SandboxManager sm();
+        sm.setFilesystemDefaultPolicy(False);
+        sm.addFilesystemAllowedPath(allowed, QSEC_READ);
+        Program prog(PO_MODERN);
+        prog.setSandboxManager(sm);
+        prog.parse("
+bool sub check_acl(string p, bool follow = True) { return has_acl(p, follow); }
+*hash<StatInfo> sub check_hstat(string p) { return hstat(p); }
+", "sandbox-fd-alias");
+
+        assertFalse(prog.callFunction("check_acl", "/dev/fd/" + fd_plain, True),
+            "descriptor alias for allowed plain file returns False");
+        if (acl_tool_ok) {
+            assertTrue(prog.callFunction("check_acl", "/dev/fd/" + fd_acl, True),
+                "descriptor alias for allowed file with ACL returns True");
+        } else {
+            assertFalse(prog.callFunction("check_acl", "/dev/fd/" + fd_acl, True));
+        }
+
+        string hstat_err = "";
+        try {
+            prog.callFunction("check_hstat", "/dev/fd/" + fd_denied);
+            fail("expected sandbox refusal from hstat() on denied /dev/fd alias");
+        } catch (hash<ExceptionInfo> ex) {
+            hstat_err = ex.err;
+        }
+        assertEq("FILESYSTEM-ACCESS-DENIED", hstat_err);
+        assertThrows(hstat_err, sub () { prog.callFunction("check_acl", "/dev/fd/" + fd_denied, True); },
+            NOTHING, "descriptor alias for denied file matches hstat() refusal");
     }
 
     namedArgsTest() {
