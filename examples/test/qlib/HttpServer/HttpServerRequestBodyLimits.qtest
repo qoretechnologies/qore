@@ -302,10 +302,19 @@ class HttpServerRequestBodyLimitsTest inherits QUnit::Test {
     }
 
     #! sends parts at an interval until a response arrives, the connection is closed or \a max parts are sent
-    /** @return a hash with the response, if there is one, and the time in milliseconds
+    /** The server's time starts when it has read the header, which can be before this call.  A test that checks that the
+        response does not come too early therefore gives the time before it sent the request.
+
+        @param s the socket
+        @param part the part to send
+        @param interval the time between two parts
+        @param max the highest number of parts
+        @param start the time from which the result is measured; if not given, the time of this call
+
+        @return a hash with the response, if there is one, and the time in milliseconds
     */
-    private hash<auto> sendParts(Socket s, string part, timeout interval, int max) {
-        int start = HttpServerRequestBodyLimitsTest::now();
+    private hash<auto> sendParts(Socket s, string part, timeout interval, int max,
+            int start = HttpServerRequestBodyLimitsTest::now()) {
         *hash<auto> resp;
         try {
             for (int i = 0; i < max; ++i) {
@@ -648,7 +657,7 @@ class HttpServerRequestBodyLimitsTest inherits QUnit::Test {
                     }
                 }();
             }
-            foreach string protocol in (Protocols) {
+            for (int i = 0; i < Protocols.size(); ++i) {
                 assertEq("body/login", handler.logins.get(Guard));
             }
             # the time is what is tested here
@@ -656,7 +665,7 @@ class HttpServerRequestBodyLimitsTest inherits QUnit::Test {
             assertTrue(done.empty(), "the logins have not ended");
         }
         assertEq((map $1 + ": 200: size 3000000", Protocols), sort((done.get(Guard), done.get(Guard))));
-        foreach string protocol in (Protocols) {
+        for (int i = 0; i < Protocols.size(); ++i) {
             assertEq("body/login", handler.calls.get(Guard));
         }
     }
@@ -715,14 +724,16 @@ class HttpServerRequestBodyLimitsTest inherits QUnit::Test {
             foreach hash<auto> i in (({"length": Small}, {"length": Large}, {}, {"length": Small, "first": "abc"},
                     {"length": Large, "first": "abc"}, {"first": "5\r\nabcde\r\n"})) {
                 string label = sprintf("%y: %y", i, limits);
+                # taken before the data are sent with which the time of the server starts
+                int start = HttpServerRequestBodyLimitsTest::now();
                 Socket s = post(port, "body", i.length);
                 on_exit s.close();
                 if (i.first) {
                     # apart from the header, so that the body does not arrive with it
                     usleep(50ms);
+                    start = HttpServerRequestBodyLimitsTest::now();
                     s.send(i.first);
                 }
-                int start = HttpServerRequestBodyLimitsTest::now();
                 hash<auto> resp = response(s, label);
                 int ms = HttpServerRequestBodyLimitsTest::now() - start;
                 assertEq((408, True), (resp.code, resp."close"), label);
@@ -736,9 +747,10 @@ class HttpServerRequestBodyLimitsTest inherits QUnit::Test {
     h1TrickleTest() {
         int port = listen(Limits);
         foreach *int length in ((Small, Large, NOTHING)) {
+            int start = HttpServerRequestBodyLimitsTest::now();
             Socket s = post(port, "body", length);
             on_exit s.close();
-            hash<auto> r = sendParts(s, exists length ? "x" : "1\r\nx\r\n", 100ms, 100);
+            hash<auto> r = sendParts(s, exists length ? "x" : "1\r\nx\r\n", 100ms, 100, start);
             assertEq((408, True), (r.resp.code, r.resp."close"), sprintf("%y", length));
             assertTrue(r.ms >= 400 && r.ms < 5000, sprintf("%y: %d ms", length, r.ms));
         }
@@ -748,11 +760,12 @@ class HttpServerRequestBodyLimitsTest inherits QUnit::Test {
     h1TotalTest() {
         int port = listen(Limits + {"request_body_timeout": 1500ms});
         foreach *int length in ((Small * 5, Large, NOTHING)) {
+            int start = HttpServerRequestBodyLimitsTest::now();
             Socket s = post(port, "body", length);
             on_exit s.close();
             # enough for the rate
             string data = strmul("x", 1000);
-            hash<auto> r = sendParts(s, exists length ? data : "3e8\r\n" + data + "\r\n", 100ms, 100);
+            hash<auto> r = sendParts(s, exists length ? data : "3e8\r\n" + data + "\r\n", 100ms, 100, start);
             assertEq((408, True), (r.resp.code, r.resp."close"), sprintf("%y", length));
             assertTrue(r.ms >= 1300 && r.ms < 6000, sprintf("%y: %d ms", length, r.ms));
         }
