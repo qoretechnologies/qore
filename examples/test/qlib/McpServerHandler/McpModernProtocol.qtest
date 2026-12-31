@@ -233,6 +233,7 @@ public class McpModernProtocolTest inherits QUnit::Test {
 
     constructor() : Test("McpModernProtocolTest", "1.0") {
         addTestCase("server/discover test", \discoverTest());
+        addTestCase("instructions in initialize test", \initializeInstructionsTest());
         addTestCase("statelessness test", \statelessnessTest());
         addTestCase("result envelope test", \resultEnvelopeTest());
         addTestCase("cacheable result test", \cacheableResultTest());
@@ -324,6 +325,43 @@ public class McpModernProtocolTest inherits QUnit::Test {
             "status": resp.status_code,
             "body": body.typeCode() == NT_STRING && body.val() ? parse_json(body) : body,
         };
+    }
+
+    #! clients of every handshake-based version get the instructions of the server with \c initialize
+    initializeInstructionsTest() {
+        Logger l("instructions", LoggerLevel::getLevelError());
+        TestHandler handler(l);
+        HttpServer server(<HttpServerOptionInfo>{"logger": l});
+        server.setHandler("mcp", "", MimeTypeJson, handler);
+        server.setDefaultHandler("mcp", handler);
+        int port = server.addListener(<HttpListenerOptionInfo>{"node": "127.0.0.1", "service": 0}).port;
+        on_exit server.stop();
+        HTTPClient hc({"url": sprintf("http://127.0.0.1:%d", port)});
+        on_exit hc.disconnect();
+
+        code init = hash<auto> sub (string version) {
+            return unpackResponse(hc.send(make_json({
+                "jsonrpc": "2.0", "id": 1, "method": "initialize",
+                "params": {
+                    "protocolVersion": version,
+                    "capabilities": {},
+                    "clientInfo": {"name": "t", "version": "1"},
+                },
+            }), "POST", "/", {
+                "Content-Type": "application/json",
+                "Accept": "application/json",
+            }));
+        };
+        foreach string version in (keys McpLegacyVersions) {
+            hash<auto> r = init(version);
+            assertEq(200, r.status, version);
+            assertEq(version, r.body.result.protocolVersion);
+            assertEq("modern protocol test server", r.body.result.instructions, version);
+        }
+
+        # a server without instructions does not send the key
+        handler.setInstructions();
+        assertFalse(init(McpClient::MCP_Version_Latest_Legacy).body.result.hasKey("instructions"));
     }
 
     discoverTest() {

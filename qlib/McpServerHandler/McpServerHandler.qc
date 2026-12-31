@@ -1115,7 +1115,7 @@ handler.registerUiResource("ui://weather/dashboard", "weather_dashboard",
         return legacy_enabled;
     }
 
-    #! Sets the natural-language guidance returned to modern clients by \c server/discover
+    #! Sets the natural-language guidance returned to clients by \c initialize and \c server/discover
     /** @param instructions guidance for LLMs on how to use this server effectively
     */
     setInstructions(*string instructions) {
@@ -2650,6 +2650,9 @@ hash<ExceptionInfo> formatToolError(hash<ExceptionInfo> ex) {
         # mode or switch to per-request metadata.
         if (McpLegacyVersions{params.protocolVersion}) {
             rv.protocolVersion = params.protocolVersion;
+        }
+        if (instructions.val()) {
+            rv.instructions = instructions;
         }
         # Create a session for streamable HTTP clients that don't have one yet;
         # stored for the request in this thread so handleRequest() can include it in response headers
