@@ -1,0 +1,595 @@
+#!/usr/bin/env qore
+# -*- mode: qore; indent-tabs-mode: nil -*-
+# Copyright (C) 2026 Qore Technologies, s.r.o.
+
+%modern
+
+%prepend-module-path "${SCRIPT_DIR}/../../../../qlib"
+%requires QUnit
+%requires FsUtil
+%requires DataProvider
+%requires EdifactUtil
+
+%exec-class EdifactOrderResponseWriteTest
+
+#! Comprehensive tests for GS1 EANCOM 2002 S3 (D.01B, EAN009) ORDRSP writer and DataProvider actions
+class EdifactOrderResponseWriteTest inherits QUnit::Test {
+    private {
+        TmpDir tmp();
+    }
+
+    constructor() : QUnit::Test("EdifactOrderResponseWriteTest", "1.0", \ARGV) {
+        addTestCase("exact wire output and envelope validation for accepted response", \testExactWireAccepted());
+        addTestCase("mixed line outcomes (accepted, changed, rejected) and full rejection", \testMixedAndRejected());
+        addTestCase("multi-response interchange, custom delimiters, decimal comma, ISO-8859-1", \testMultiAndCharset());
+        addTestCase("DataProvider write-order-response and write-order-response-data actions", \testDataProviderActions());
+        addTestCase("atomic 0-byte write on invalid final record and max_output_bytes on both sinks",
+            \testAtomicityAndLimits());
+        addTestCase("unrepresentable characters and GS1 max lengths refused, never replaced or truncated",
+            \testCharsetsAndLengths());
+        addTestCase("business validation refusals, coherence, profile refusal, and error privacy",
+            \testValidationAndPrivacy());
+        set_return_value(main());
+    }
+
+    private static hash<EdiOrderResponse> makeAcceptedResponse(string resp_num = "ORSP-2026-001",
+            string order_num = "PO-2026-001") {
+        return <EdiOrderResponse>{
+            "response_number": resp_num,
+            "order_number": order_num,
+            "response_status": EdiOrderResponseStatus::Accepted,
+            "response_date": 2026-05-02Z,
+            "confirmed_delivery_date": 2026-05-10Z,
+            "currency": "EUR",
+            "buyer": <EdiParty>{
+                "id": "5412345000013",
+                "id_qualifier": "9",
+                "name": "Acme Retail",
+            },
+            "supplier": <EdiParty>{
+                "id": "5412345000020",
+                "id_qualifier": "9",
+                "name": "Alpine Foods",
+            },
+            "lines": (
+                <EdiOrderResponseLine>{
+                    "line_number": "1",
+                    "gtin": "4000862141404",
+                    "supplier_sku": "SUP-100",
+                    "line_status": EdiOrderResponseLineStatus::Accepted,
+                    "quantity_ordered": 24n,
+                    "quantity_confirmed": 24n,
+                    "unit_of_measure": EdiUnitOfMeasure::Piece,
+                    "unit_price": 12.50n,
+                    "price_basis": EdiPriceBasis::Net,
+                    "line_amount": 300.00n,
+                },
+            ),
+        };
+    }
+
+    testExactWireAccepted() {
+        EdifactOrderResponseWriter w({
+            "sender_id": "5412345000020",
+            "sender_qualifier": "14",
+            "recipient_id": "5412345000013",
+            "recipient_qualifier": "14",
+            "control_reference": "IC-ORSP-1",
+            "prepared_at": 2026-05-02T10:15:00Z,
+        });
+        w.addResponse(makeAcceptedResponse());
+        binary wire = w.renderBinary();
+        string text = binary_to_string(wire, "ISO-8859-1");
+
+        # Independently verify exact wire bytes (response_number separate from order_number, pinned EAN009, UNT=16)
+        string expected = "UNA:+.? '"
+            + "UNB+UNOC:3+5412345000020:14+5412345000013:14+260502:1015+IC-ORSP-1'"
+            + "UNH+1+ORDRSP:D:01B:UN:EAN009'"
+            + "BGM+231+ORSP-2026-001+29'"
+            + "DTM+137:20260502:102'"
+            + "DTM+69:20260510:102'"
+            + "RFF+ON:PO-2026-001'"
+            + "NAD+BY+5412345000013::9++Acme Retail'"
+            + "NAD+SU+5412345000020::9++Alpine Foods'"
+            + "CUX+2:EUR:9'"
+            + "LIN+1+5+4000862141404:SRV'"
+            + "PIA+1+SUP-100:SA'"
+            + "QTY+21:24:PCE'"
+            + "QTY+113:24:PCE'"
+            + "MOA+203:300'"
+            + "PRI+AAA:12.5'"
+            + "UNS+S'"
+            + "CNT+2:1'"
+            + "UNT+17+1'"
+            + "UNZ+1+IC-ORSP-1'";
+        assertEq(expected, text);
+
+        # Round-trip validate generated envelope through EdifactEnvelopeValidator
+        EdifactEnvelopeValidator v();
+        hash<EdifactValidatedInterchange> ic = v.validateBinary(wire);
+        assertEq(1, ic.messages.size());
+        assertEq("ORDRSP", ic.messages[0].message_type);
+        assertEq("EAN009", ic.messages[0].association_code);
+        assertEq("IC-ORSP-1", ic.control_reference);
+    }
+
+    testMixedAndRejected() {
+        hash<EdiOrderResponse> mixed = <EdiOrderResponse>{
+            "response_number": "ORSP-MIX-1",
+            "order_number": "PO-MIX-1",
+            "response_status": EdiOrderResponseStatus::AcceptedWithChanges,
+            "response_date": 2026-05-02Z,
+            "buyer": <EdiParty>{"id": "5412345000013", "id_qualifier": "9"},
+            "supplier": <EdiParty>{"id": "5412345000020", "id_qualifier": "9"},
+            "notes": ("Partial shipment approved",),
+            "lines": (
+                <EdiOrderResponseLine>{
+                    "line_number": "1",
+                    "gtin": "4000862141404",
+                    "line_status": EdiOrderResponseLineStatus::Accepted,
+                    "quantity_ordered": 10n,
+                    "quantity_confirmed": 10n,
+                    "unit_of_measure": EdiUnitOfMeasure::Case,
+                    "unit_price": 15.00n,
+                    "price_basis": EdiPriceBasis::Net,
+                    "price_unit": EdiUnitOfMeasure::Case,
+                },
+                <EdiOrderResponseLine>{
+                    "line_number": "2",
+                    "gtin": "4000862141411",
+                    "line_status": EdiOrderResponseLineStatus::Changed,
+                    "quantity_ordered": 20n,
+                    "quantity_confirmed": 12n,
+                    "quantity_backordered": 8n,
+                    "unit_of_measure": EdiUnitOfMeasure::Piece,
+                    "confirmed_delivery_date": 2026-05-18Z,
+                    "reason": "8 units backordered",
+                },
+                <EdiOrderResponseLine>{
+                    "line_number": "3",
+                    "gtin": "4000862141428",
+                    "line_status": EdiOrderResponseLineStatus::Rejected,
+                    "quantity_ordered": 5n,
+                    "quantity_confirmed": 0n,
+                    "unit_of_measure": EdiUnitOfMeasure::Piece,
+                    "reason": "Discontinued item",
+                },
+            ),
+        };
+        EdifactOrderResponseWriter w();
+        w.addResponse(mixed);
+        binary wire = w.renderBinary();
+        string text = binary_to_string(wire, "ISO-8859-1");
+        assertTrue(text.find("BGM+231+ORSP-MIX-1+4'") >= 0);
+        assertTrue(text.find("LIN+1+5+4000862141404:SRV'") >= 0);
+        assertTrue(text.find("LIN+2+3+4000862141411:SRV'") >= 0);
+        assertTrue(text.find("QTY+83:8:PCE'") >= 0);
+        assertTrue(text.find("LIN+3+7+4000862141428:SRV'") >= 0);
+        assertTrue(text.find("FTX+AAI+++Discontinued item'") >= 0);
+        assertTrue(text.find("CNT+2:3'") >= 0);
+
+        # Envelope validates cleanly
+        EdifactEnvelopeValidator v();
+        assertEq(1, v.validateBinary(wire).messages.size());
+
+        # Full rejection
+        hash<EdiOrderResponse> rej = <EdiOrderResponse>{
+            "response_number": "ORSP-REJ-1",
+            "order_number": "PO-REJ-1",
+            "response_status": EdiOrderResponseStatus::Rejected,
+            "buyer": <EdiParty>{"id": "5412345000013"},
+            "supplier": <EdiParty>{"id": "5412345000020"},
+            "lines": (
+                <EdiOrderResponseLine>{
+                    "line_number": "1",
+                    "line_status": EdiOrderResponseLineStatus::Rejected,
+                    "quantity_confirmed": 0n,
+                },
+            ),
+        };
+        EdifactOrderResponseWriter w2();
+        w2.addResponse(rej);
+        string rej_txt = binary_to_string(w2.renderBinary(), "ISO-8859-1");
+        assertTrue(rej_txt.find("BGM+231+ORSP-REJ-1+27'") >= 0);
+    }
+
+    testMultiAndCharset() {
+        # Custom delimiters, decimal comma, ISO-8859-1 umlaut, escaping, and 2 responses in one interchange
+        hash<EdiOrderResponse> r1 = makeAcceptedResponse("ORSP+1", "PO:1");
+        r1.buyer.name = "Müller & Co";
+        hash<EdiOrderResponse> r2 = makeAcceptedResponse("ORSP-2", "PO-2");
+        EdifactOrderResponseWriter w({
+            "delimiters": <EdifactDelimiterInfo>{
+                "component_separator": ":",
+                "element_separator": "+",
+                "decimal_notation": ",",
+                "release_character": "?",
+                "segment_terminator": "'",
+            },
+            "test_indicator": True,
+        });
+        w.addResponse(r1);
+        w.addResponse(r2);
+        binary wire = w.renderBinary();
+        # Raw wire must contain single Latin-1 byte 0xFC for 'ü' (not UTF-8 0xC3 0xBC)
+        assertTrue(wire.find(<fc>) >= 0);
+        assertEq(-1, wire.find(<c3bc>));
+
+        string text = binary_to_string(wire, "ISO-8859-1");
+        assertTrue(text.find("UNA:+,? '") == 0);
+        assertTrue(text.find("BGM+231+ORSP?+1+29'") >= 0);
+        assertTrue(text.find("RFF+ON:PO?:1'") >= 0);
+        assertTrue(text.find("PRI+AAA:12,5'") >= 0);
+        assertTrue(text.find("UNZ+2+1'") >= 0);
+
+        # Round-trip validates with accept_test: True (and refused without accept_test!)
+        EdifactEnvelopeValidator v_strict();
+        assertThrows("EDIFACT-ENVELOPE-ERROR", "accept_test", sub () {
+            v_strict.validateBinary(wire);
+        });
+        EdifactEnvelopeValidator v_test({"accept_test": True});
+        hash<EdifactValidatedInterchange> ic = v_test.validateBinary(wire);
+        assertEq(2, ic.messages.size());
+        assertTrue(ic.test_indicator);
+    }
+
+    testDataProviderActions() {
+        *hash<DataProviderActionInfo> act_file = DataProviderActionCatalog::getAppAction(
+            EdifactUtil::AppName, "write-order-response");
+        *hash<DataProviderActionInfo> act_data = DataProviderActionCatalog::getAppAction(
+            EdifactUtil::AppName, "write-order-response-data");
+        assertNeq(NOTHING, act_file);
+        assertNeq(NOTHING, act_data);
+        assertEq(DPAT_CREATE, act_file.action_code);
+        assertEq(DPAT_CREATE, act_data.action_code);
+        assertEq(False, act_data.mutates_state);
+        assertEq(DPAD_CREATE_OUTPUT, act_data.output_data_type);
+
+        # write-order-response-data returns GeneratedDataInfo without writing a file
+        EdifactOrderResponseWriteDataProvider dp_data();
+        assertTrue(dp_data.getRecordType().hasKey("response_number"));
+        assertTrue(dp_data.getRecordType().hasKey("order_number"));
+        dp_data.createRecord(makeAcceptedResponse("ORSP-DP-1", "PO-DP-1"));
+        *hash<GeneratedDataInfo> out = dp_data.finishCreate();
+        assertNeq(NOTHING, out);
+        assertEq(1, out.record_count);
+        assertTrue(out.data.size() > 0);
+        assertTrue(binary_to_string(out.data, "ISO-8859-1").find("ORDRSP:D:01B:UN:EAN009") >= 0);
+
+        # write-order-response writes to file path in finishCreate()
+        string fpath = tmp.path + "/ordrsp.edi";
+        EdifactOrderResponseWriteDataProvider dp_file({"path": fpath});
+        dp_file.createRecord(makeAcceptedResponse("ORSP-DP-2", "PO-DP-2"));
+        assertFalse(is_file(fpath), "file must not be created before finishCreate()");
+        assertNothing(dp_file.finishCreate());
+        assertTrue(is_file(fpath));
+        binary written = File::readBinaryFile(fpath);
+        assertTrue(binary_to_string(written, "ISO-8859-1").find("BGM+231+ORSP-DP-2+29'") >= 0);
+    }
+
+    testAtomicityAndLimits() {
+        # Invalid 2nd record writes 0 bytes on path, stream, AND write-order-response-data
+        string fpath = tmp.path + "/atomic-fail.edi";
+        EdifactOrderResponseWriteDataProvider dp_file({"path": fpath});
+        dp_file.createRecord(makeAcceptedResponse("ORSP-OK-1", "PO-OK-1"));
+        hash<EdiOrderResponse> bad = makeAcceptedResponse("ORSP-BAD-2", "PO-BAD-2");
+        bad.lines[0].line_status = EdiOrderResponseLineStatus::Rejected;
+        bad.lines[0].quantity_confirmed = 5n;
+        assertThrows("CREATE-RECORD-ERROR", "EDIFACT-VALIDATION-ERROR", sub () {
+            dp_file.createRecord(bad);
+        });
+        assertFalse(is_file(fpath), "invalid final record must write 0 bytes and not create file");
+
+        BinaryOutputStream bos();
+        EdifactOrderResponseWriteDataProvider dp_stream({"stream": bos});
+        dp_stream.createRecord(makeAcceptedResponse("ORSP-OK-1", "PO-OK-1"));
+        assertThrows("CREATE-RECORD-ERROR", "EDIFACT-VALIDATION-ERROR", sub () {
+            dp_stream.createRecord(bad);
+        });
+        assertEq(0, bos.getData().size(), "invalid 2nd record must write 0 bytes to stream");
+
+        EdifactOrderResponseWriteDataProvider dp_data_fail();
+        dp_data_fail.createRecord(makeAcceptedResponse("ORSP-OK-1", "PO-OK-1"));
+        assertThrows("CREATE-RECORD-ERROR", "EDIFACT-VALIDATION-ERROR", sub () {
+            dp_data_fail.createRecord(bad);
+        });
+
+        # max_output_bytes enforced incrementally during addResponse/createRecord on BOTH path and data sinks
+        string lim_path = tmp.path + "/limit-fail.edi";
+        EdifactOrderResponseWriteDataProvider dp_lim_file({"path": lim_path, "limits": {"max_output_bytes": 50}});
+        assertThrows("CREATE-RECORD-ERROR", "max_output_bytes", sub () {
+            dp_lim_file.createRecord(makeAcceptedResponse());
+        });
+        assertFalse(is_file(lim_path), "max_output_bytes breach must write 0 bytes");
+
+        EdifactOrderResponseWriteDataProvider dp_lim_data({"limits": {"max_output_bytes": 50}});
+        assertThrows("CREATE-RECORD-ERROR", "max_output_bytes", sub () {
+            dp_lim_data.createRecord(makeAcceptedResponse());
+        });
+
+        # Exact ISO-8859-1 byte boundary with repeated umlauts (UTF-8 is 2x larger than wire ISO-8859-1)
+        hash<EdiOrderResponse> uml = makeAcceptedResponse("ORSP-UML", "PO-UML");
+        uml.buyer.name = strmul("ü", 30);
+        EdifactOrderResponseWriter w_probe({"prepared_at": 2026-05-02T10:15:00Z});
+        w_probe.addResponse(uml);
+        int exact_wire = w_probe.renderBinary().size();
+        # Succeeds at exact wire length
+        EdifactOrderResponseWriter w_exact({"prepared_at": 2026-05-02T10:15:00Z,
+            "limits": {"max_output_bytes": exact_wire}});
+        w_exact.addResponse(uml);
+        assertEq(exact_wire, w_exact.renderBinary().size());
+        # Fails at exact wire length - 1
+        assertThrows("EDIFACT-LIMIT-ERROR", "max_output_bytes", sub () {
+            EdifactOrderResponseWriter w_short({"prepared_at": 2026-05-02T10:15:00Z,
+                "limits": {"max_output_bytes": exact_wire - 1}});
+            w_short.addResponse(uml);
+        });
+
+        # Many notes with tiny cap fails immediately during addResponse()
+        hash<EdiOrderResponse> many_notes = makeAcceptedResponse("ORSP-NOTES", "PO-NOTES");
+        many_notes.notes = map sprintf("Note line %d with padding text", $1), range(0, 50);
+        assertThrows("EDIFACT-LIMIT-ERROR", "max_output_bytes", sub () {
+            EdifactOrderResponseWriter w_small({"limits": {"max_output_bytes": 400}});
+            w_small.addResponse(many_notes);
+        });
+
+        # keep_limit below max_output_bytes refuses at the record that exceeds it (during createRecord, before finishCreate)
+        EdifactOrderResponseWriteDataProvider dp_kl({"limits": {"max_output_bytes": 100000}});
+        dp_kl.setKeepLimit(new OrdrspTestKeepLimit(500));
+        dp_kl.createRecord(makeAcceptedResponse("ORSP-KL-1", "PO-KL-1"));
+        assertThrows("CREATE-RECORD-ERROR", "KEEP-LIMIT-ERROR", sub () {
+            dp_kl.createRecord(makeAcceptedResponse("ORSP-KL-2", "PO-KL-2"));
+        });
+
+        # Hard cap cannot be raised
+        assertThrows("EDIFACT-LIMIT-ERROR", "hard cap", sub () {
+            new EdifactOrderResponseWriter({"limits": {"max_output_bytes": HardMaxOutputBytes + 1}});
+        });
+        # max_messages
+        assertThrows("EDIFACT-LIMIT-ERROR", "max_messages", sub () {
+            EdifactOrderResponseWriter w({"limits": {"max_messages": 1}});
+            w.addResponse(makeAcceptedResponse("R1", "P1"));
+            w.addResponse(makeAcceptedResponse("R2", "P2"));
+        });
+    }
+
+    testCharsetsAndLengths() {
+        # Unrepresentable characters (€, Czech ř, Polish ł) in UNOC refused, never replaced with '?'
+        foreach string bad_txt in (("Price 10 €", "Dvořák", "Łódź")) {
+            hash<EdiOrderResponse> r = makeAcceptedResponse();
+            r.buyer.name = bad_txt;
+            assertThrows("EDIFACT-VALIDATION-ERROR", "not representable", sub () {
+                EdifactOrderResponseWriter w();
+                w.addResponse(r);
+                w.renderBinary();
+            });
+        }
+        # UNOA refuses lowercase
+        assertThrows("EDIFACT-VALIDATION-ERROR", "UNOA", sub () {
+            EdifactOrderResponseWriter w({"syntax_identifier": "UNOA"});
+            w.addResponse(makeAcceptedResponse());
+            w.renderBinary();
+        });
+        # GS1 max element length exceeded refused, never truncated
+        hash<EdiOrderResponse> too_long = makeAcceptedResponse();
+        too_long.response_number = strmul("A", 36);
+        assertThrows("EDIFACT-VALIDATION-ERROR", "maximum length of 35", sub () {
+            EdifactOrderResponseWriter w();
+            w.addResponse(too_long);
+        });
+        hash<EdiOrderResponse> long_line = makeAcceptedResponse();
+        long_line.lines[0].line_number = "1234567";
+        assertThrows("EDIFACT-VALIDATION-ERROR", "maximum length of 6", sub () {
+            EdifactOrderResponseWriter w();
+            w.addResponse(long_line);
+        });
+        # Numeric wire lengths follow ISO 9735 digit count (sign and decimal mark do not count):
+        # QTY n..15 (15 digits with decimal allowed; 16 digits refused), PRI n..15, MOA n..18
+        hash<EdiOrderResponse> ok_num = makeAcceptedResponse();
+        ok_num.lines[0].quantity_confirmed = 123456789012.345n; # 15 digits + decimal mark -> OK
+        ok_num.lines[0].line_amount = 123456789012345.678n; # 18 digits + decimal mark -> OK
+        EdifactOrderResponseWriter w_num();
+        w_num.addResponse(ok_num);
+        assertTrue(w_num.renderBinary().size() > 0);
+
+        hash<EdiOrderResponse> big_qty = makeAcceptedResponse();
+        big_qty.lines[0].quantity_confirmed = 1000000000000000n; # 16 digits > n..15
+        assertThrows("EDIFACT-VALIDATION-ERROR", "maximum numeric length", sub () {
+            EdifactOrderResponseWriter w();
+            w.addResponse(big_qty);
+        });
+        hash<EdiOrderResponse> big_price = makeAcceptedResponse();
+        big_price.lines[0].unit_price = 1000000000000000n; # 16 digits > n..15
+        assertThrows("EDIFACT-VALIDATION-ERROR", "maximum numeric length", sub () {
+            EdifactOrderResponseWriter w();
+            w.addResponse(big_price);
+        });
+        hash<EdiOrderResponse> big_amt = makeAcceptedResponse();
+        big_amt.lines[0].line_amount = 1000000000000000000n; # 19 digits > n..18
+        assertThrows("EDIFACT-VALIDATION-ERROR", "maximum numeric length", sub () {
+            EdifactOrderResponseWriter w();
+            w.addResponse(big_amt);
+        });
+        # Option and record-inherited sender_qualifier / recipient_qualifier validated (1-3 ASCII letters/digits)
+        assertThrows("EDIFACT-VALIDATION-ERROR", "1 to 3 ASCII letters or digits", sub () {
+            new EdifactOrderResponseWriter({"sender_qualifier": "12345"});
+        });
+        assertThrows("EDIFACT-VALIDATION-ERROR", "1 to 3 ASCII letters or digits", sub () {
+            new EdifactOrderResponseWriter({"recipient_qualifier": "1\x07"});
+        });
+        hash<EdiOrderResponse> bad_qual = makeAcceptedResponse();
+        bad_qual.interchange = <EdiInterchangeMeta>{
+            "sender_id": "S", "sender_qualifier": "12345", "recipient_id": "R",
+            "control_reference": "1", "message_reference": "1",
+        };
+        assertThrows("EDIFACT-VALIDATION-ERROR", "1 to 3 ASCII letters or digits", sub () {
+            EdifactOrderResponseWriter w();
+            w.addResponse(bad_qual);
+        });
+        bad_qual.interchange.sender_qualifier = "1\x07";
+        assertThrows("EDIFACT-VALIDATION-ERROR", "1 to 3 ASCII letters or digits", sub () {
+            EdifactOrderResponseWriter w();
+            w.addResponse(bad_qual);
+        });
+    }
+
+    testValidationAndPrivacy() {
+        EdifactOrderResponseWriter w();
+
+        # Duplicate line_number refused
+        hash<EdiOrderResponse> dup = makeAcceptedResponse();
+        dup.lines += dup.lines[0];
+        assertThrows("EDIFACT-VALIDATION-ERROR", "duplicate line number", sub () {
+            w.addResponse(dup);
+        });
+
+        # Incoherent response_status ("accepted" with changed line; "rejected" with accepted line)
+        hash<EdiOrderResponse> inc1 = makeAcceptedResponse();
+        inc1.lines[0].line_status = EdiOrderResponseLineStatus::Changed;
+        assertThrows("EDIFACT-VALIDATION-ERROR", "inconsistent", sub () {
+            w.addResponse(inc1);
+        });
+        hash<EdiOrderResponse> inc2 = makeAcceptedResponse();
+        inc2.response_status = EdiOrderResponseStatus::Rejected;
+        assertThrows("EDIFACT-VALIDATION-ERROR", "inconsistent", sub () {
+            w.addResponse(inc2);
+        });
+
+        # price_basis / price_unit without unit_price refused (never silently dropped)
+        hash<EdiOrderResponse> orphan_pb = makeAcceptedResponse();
+        orphan_pb.lines[0].unit_price = NOTHING;
+        orphan_pb.lines[0].price_basis = EdiPriceBasis::Net;
+        assertThrows("EDIFACT-VALIDATION-ERROR", "price_basis.*unit_price", sub () {
+            w.addResponse(orphan_pb);
+        });
+        hash<EdiOrderResponse> orphan_pu = makeAcceptedResponse();
+        orphan_pu.lines[0].unit_price = NOTHING;
+        orphan_pu.lines[0].price_basis = NOTHING;
+        orphan_pu.lines[0].price_unit = EdiUnitOfMeasure::Piece;
+        assertThrows("EDIFACT-VALIDATION-ERROR", "price_unit.*unit_price", sub () {
+            w.addResponse(orphan_pu);
+        });
+
+        # Unsupported interchange.standard refused with EDIFACT-PROFILE-ERROR
+        hash<EdiOrderResponse> bad_std = makeAcceptedResponse();
+        bad_std.interchange = <EdiInterchangeMeta>{
+            "sender_id": "S",
+            "recipient_id": "R",
+            "control_reference": "1",
+            "message_reference": "1",
+            "standard": "X12-004010",
+        };
+        assertThrows("EDIFACT-PROFILE-ERROR", sub () {
+            w.addResponse(bad_std);
+        });
+
+        # Conflicting UNB envelope metadata across records refused for ALL 6 fields (naming record 2 and field)
+        hash<EdiOrderResponse> rec1 = makeAcceptedResponse("R-1", "P-1");
+        rec1.interchange = <EdiInterchangeMeta>{
+            "sender_id": "SUP1", "sender_qualifier": "14",
+            "recipient_id": "BUY1", "recipient_qualifier": "14",
+            "control_reference": "C1", "message_reference": "M1", "test_indicator": False,
+        };
+        list<hash<auto>> conflicts = (
+            {"field": "sender_id", "override": {"sender_id": "SUP-OTHER"}},
+            {"field": "sender_qualifier", "override": {"sender_qualifier": "ZZ"}},
+            {"field": "recipient_id", "override": {"recipient_id": "BUY-OTHER"}},
+            {"field": "recipient_qualifier", "override": {"recipient_qualifier": "ZZ"}},
+            {"field": "control_reference", "override": {"control_reference": "C-OTHER"}},
+            {"field": "test_indicator", "override": {"test_indicator": True}},
+        );
+        foreach hash<auto> c in (conflicts) {
+            hash<EdiOrderResponse> rec2 = makeAcceptedResponse("R-2", "P-2");
+            rec2.interchange = cast<hash<EdiInterchangeMeta>>(rec1.interchange + c.override
+                + {"message_reference": "M2"});
+            assertThrows("EDIFACT-VALIDATION-ERROR", sprintf("message 2.*%s", c.field), sub () {
+                EdifactOrderResponseWriter w_env();
+                w_env.addResponse(rec1);
+                w_env.addResponse(rec2);
+            });
+        }
+        # Explicit writer constructor options take precedence over differing record metadata (no conflict)
+        hash<EdiOrderResponse> rec2_diff = makeAcceptedResponse("R-2", "P-2");
+        rec2_diff.interchange = <EdiInterchangeMeta>{
+            "sender_id": "SUP-DIFF", "sender_qualifier": "ZZ",
+            "recipient_id": "BUY-DIFF", "recipient_qualifier": "ZZ",
+            "control_reference": "C-DIFF", "message_reference": "M2", "test_indicator": True,
+        };
+        EdifactOrderResponseWriter w_opt_override({
+            "sender_id": "PIN-SUP", "sender_qualifier": "14",
+            "recipient_id": "PIN-BUY", "recipient_qualifier": "14",
+            "control_reference": "PIN-CTRL", "test_indicator": False,
+        });
+        w_opt_override.addResponse(rec1);
+        w_opt_override.addResponse(rec2_diff);
+        binary pin_wire = w_opt_override.renderBinary();
+        EdifactEnvelopeValidator v_pin();
+        hash<EdifactValidatedInterchange> pin_ic = v_pin.validateBinary(pin_wire);
+        assertEq("PIN-SUP", pin_ic.sender_id);
+        assertEq("PIN-BUY", pin_ic.recipient_id);
+        assertEq("PIN-CTRL", pin_ic.control_reference);
+        assertFalse(pin_ic.test_indicator);
+        assertEq(2, pin_ic.messages.size());
+
+        # GS1 Mod-10 check digit enforced on GLN (qualifier 9) and GTIN (SRV/EN); non-GS1 party qualifier allowed
+        hash<EdiOrderResponse> bad_gln = makeAcceptedResponse();
+        bad_gln.buyer.id = "5412345000019"; # check digit should be 3, not 9
+        assertThrows("EDIFACT-VALIDATION-ERROR", "GS1 GLN check digit", sub () {
+            EdifactOrderResponseWriter w_gln();
+            w_gln.addResponse(bad_gln);
+        });
+        hash<EdiOrderResponse> non_gs1_party = makeAcceptedResponse();
+        non_gs1_party.buyer.id = "CUST-42";
+        non_gs1_party.buyer.id_qualifier = "92";
+        EdifactOrderResponseWriter w_non_gs1();
+        w_non_gs1.addResponse(non_gs1_party);
+        assertTrue(w_non_gs1.renderBinary().size() > 0);
+
+        hash<EdiOrderResponse> bad_gtin = makeAcceptedResponse();
+        bad_gtin.lines[0].gtin = "4000862141409"; # check digit should be 4, not 9
+        assertThrows("EDIFACT-VALIDATION-ERROR", "GS1 GTIN check digit", sub () {
+            EdifactOrderResponseWriter w_gtin();
+            w_gtin.addResponse(bad_gtin);
+        });
+
+        # Error privacy: raw sentinel value never leaked in error message
+        string secret = "SECRET-SENTINEL-888-€";
+        hash<EdiOrderResponse> priv = makeAcceptedResponse();
+        priv.response_number = secret;
+        bool threw = False;
+        try {
+            w.addResponse(priv);
+        } catch (hash<ExceptionInfo> ex) {
+            threw = True;
+            assertEq(-1, ex.desc.find("SECRET-SENTINEL"), sprintf("leaked raw value: %s", ex.desc));
+        }
+        assertTrue(threw);
+    }
+}
+
+class OrdrspTestKeepLimit inherits DataProvider::AbstractDataKeepLimit {
+    private {
+        int max_bytes;
+        int cur_bytes = 0;
+    }
+
+    constructor(int max_bytes) {
+        self.max_bytes = max_bytes;
+    }
+
+    int keep(string what, auto value) {
+        return 0;
+    }
+
+    int keepSize(string what, int size) {
+        if (cur_bytes + size > max_bytes) {
+            throw "KEEP-LIMIT-ERROR", sprintf("keep_limit exceeded (%d + %d > %d)", cur_bytes, size, max_bytes);
+        }
+        cur_bytes += size;
+        return size;
+    }
+
+    release(string what, int count, int size) {
+        cur_bytes -= size;
+    }
+}
