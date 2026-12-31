@@ -2078,10 +2078,33 @@ public class OpenAiDataProviderTest inherits QUnit::Test {
         assertEq("The service tier that processed the request",
             resp_type.getField("service_tier").getShortDescription(),
             "service_tier response description must describe the tier that processed the request");
+        assertEq("OpenAiChoice", OpenAiChoiceDataType.getName(),
+            "OpenAiChoiceDataType must keep its own type name");
         assertEq("OpenAiChatCompletionUsage", OpenAiChatCompletionUsageDataType.getName(),
             "OpenAiChatCompletionUsageDataType must use its own type name");
         assertEq("*OpenAiChatCompletionUsage", resp_type.getField("usage").getType().getName(),
             "usage field must use optional OpenAiChatCompletionUsage type");
+        list<AbstractDataProviderType> chat_types = (
+            new OpenAiMessageDataType(),
+            OpenAiChatResponseFormatType,
+            OpenAiStreamOptionsType,
+            OpenAiFunctionDataType,
+            OpenAiToolDataType,
+            OpenAiChatCompletionRequestType,
+            OpenAiToolCallDataType,
+            OpenAiCompletionMessageDataType,
+            OpenAiChoiceDataType,
+            OpenAiChatCompletionUsageDataType,
+            OpenAiChatCompletionResponseType,
+        );
+        hash<string, bool> seen_type_names = {};
+        foreach AbstractDataProviderType t in (chat_types) {
+            string tname = t.getName();
+            assertFalse(seen_type_names.hasKey(tname), sprintf("duplicate chat completion data type name %y", tname));
+            seen_type_names{tname} = True;
+        }
+        assertEq(chat_types.size(), seen_type_names.size(),
+            "all data types in OpenAiChatCompletionDataProvider.qc must have distinct names");
 
         # Verify OpenAiModelDataType created uses epoch (Unix timestamp seconds)
         assertEq("epoch", OpenAiModelDataType.getField("created").getType().getName(),

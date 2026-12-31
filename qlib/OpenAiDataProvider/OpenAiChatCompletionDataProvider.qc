@@ -589,7 +589,7 @@ public class OpenAiChoiceDataType inherits HashDataType {
     }
 
     #! Creates the type
-    constructor() : HashDataType("OpenAiChatCompletionUsage") {
+    constructor() : HashDataType("OpenAiChoice") {
         addQoreFields(Fields);
     }
 }
