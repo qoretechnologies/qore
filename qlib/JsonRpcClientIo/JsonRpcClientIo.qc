@@ -47,8 +47,8 @@ public class JsonRpcClientIo {
 
     private:internal {
         #! the identity of the object that the connections belong to
-        /** A copy has the members of the original, also this one, but another identity, whichever class's \c copy()
-            method refuses it or fails: its destructor leaves the connections of the original open (qore#10009)
+        /** A copy that was refused has the members of the original, also this one, but another identity.  It can be
+            deleted later if other code kept it, and then leaves the connections of the original open (qore#10009)
         */
         *string holder_id;
 
@@ -277,8 +277,6 @@ JsonRpcClientIo client({"url": "http://localhost:8080/JSON", "timeout": 30000});
 
         @throw COPY-ERROR always
 
-        @note The destructor of a subclass also runs for the refused copy, which has the members of the original
-
         @since JsonRpcClientIo 1.6
     */
     copy() {
@@ -288,7 +286,7 @@ JsonRpcClientIo client({"url": "http://localhost:8080/JSON", "timeout": 30000});
 
     #! Destroys the client and cleans up resources
     destructor() {
-        # not for a copy that was refused
+        # only for the object that the constructor created
         if (holder_id != get_object_unique_hash(self)) {
             return;
         }

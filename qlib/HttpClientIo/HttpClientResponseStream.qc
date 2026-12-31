@@ -138,8 +138,8 @@ public class HttpClientResponseStream {
     private:internal {
         #! The identity of the object that the constructor created (qore#9608)
         /** The destructor cancels the stream only for this object: a copy has the members of the original, also this
-            one, but another identity, whichever class's \c copy() method fails, so the destructor of a copy, also of
-            one that failed, never cancels the original's stream
+            one, but another identity, so the destructor of a copy
+            never cancels the original's stream
         */
         *string holder_id;
     }
@@ -176,7 +176,7 @@ public class HttpClientResponseStream {
 
     #! Code that a sandbox restricts cannot copy a stream
     /** A copy shares the original's stream handle and could outlive the original; code that a sandbox does not
-        restrict copies a stream as before.  The destructor of a copy, which also runs for a copy that failed, does
+        restrict copies a stream as before.  The destructor of a copy does
         nothing (qoretechnologies/qore#9608)
 
         @throw COPY-ERROR the running code is restricted by a sandbox (see

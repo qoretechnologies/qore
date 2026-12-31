@@ -428,13 +428,14 @@ public class OutputStreamWrapper inherits Qore::OutputStream {
         @ref close() of a copy succeeds
     */
     copy(OutputStreamWrapper old) {
-        state.addWrapper();
         counted = self.uniqueHash();
         # an error or a cancellation of one object counts for all of them, and so does a write that is running
         old.takeWriters();
         direct = False;
         copied = True;
         writers = -OutputStreamState::Taken;
+        # last: a copy that fails has no destructor call that would take it out of the count again
+        state.addWrapper();
     }
 
     #! Releases the stream if there is no other copy of the object

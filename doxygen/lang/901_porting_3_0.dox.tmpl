@@ -251,6 +251,11 @@
     the new object normally, running its destructor when no other reference remains; AST execution previously skipped
     the destructor in this case.
 
+    @par No Destructor Call After a Failed copy()
+    The destructor of an object whose \c copy() failed is no longer called; its members are released.  Give back what the
+    \c copy() method, or that of a base class, acquired before the exception in the method (see
+    @ref copy_failure "Exceptions in copy() Methods").
+
     @par A Return in a try Statement in a Handler Replaces the Return Value
     A @ref return "return" in a @ref try "try statement" in the code of an @ref on_exit "on_exit",
     @ref on_success "on_success" or @ref on_error "on_error" statement replaces the value of the return that left the

@@ -87,7 +87,7 @@ class WatchdogClient inherits DiscordWebSocketClient {
 #! A subclass with a destructor of its own
 class SubClient inherits WebSocketClient {
     public {
-        #! one entry for each destructor that ran: True for a refused copy
+        #! one entry for each destructor that ran: False for the original
         Queue ended;
     }
 
@@ -224,13 +224,13 @@ class ClientCopyRefusedTest inherits QUnit::Test {
             SubClient client(sub (*data msg) { messages.push(msg); }, {"url": url}, ended);
             client.connect();
             assertRefused(client);
-            assertEq(1, ended.size(), "the destructor ran for the copy");
-            assertTrue(ended.get(), "the destructor knows the refused copy");
+            assertEq(0, ended.size(), "no destructor runs for the refused copy");
             client.send("one");
             assertEq("echo one", messages.get(30s));
             client.disconnect();
             delete client;
-            assertFalse(ended.get(30s), "and the original");
+            assertEq(1, ended.size(), "the destructor ran for the original");
+            assertFalse(ended.get(), "the original is not a refused copy");
         });
     }
 

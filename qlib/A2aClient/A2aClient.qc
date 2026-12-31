@@ -1363,7 +1363,7 @@ client.sendMessageStream(msg, sub (string kind, hash<auto> data) {});
         @since A2aClient 1.4
     */
     copy() {
-        # first: the destructor also runs if the rest fails, and must not close the original's connections
+        # the copy uses the original's connections and must not close them
         shared_mgr = True;
         lck = new Mutex();
         detect_lck = new Mutex();

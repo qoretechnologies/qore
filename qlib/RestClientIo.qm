@@ -845,7 +845,7 @@ public namespace RestClientIo {
 
             #! The identity of the object that the constructor created (qore#9608)
             /** The destructor closes the manager only for this object: a copy has the members of the original, also
-                this one, but another identity, so the destructor of a copy, also of one that failed, closes nothing
+                this one, but another identity, so the destructor of a copy closes nothing
             */
             *string holder_id;
 
@@ -912,7 +912,7 @@ public namespace RestClientIo {
         }
 
         #! Code that a sandbox restricts cannot copy an owner
-        /** Other code copies it as before: the destructor of a copy, which also runs for a copy that failed, does not
+        /** Other code copies it as before: the destructor of a copy does not
             close the original's manager, as it is not the object that took the closure (qore#9608)
 
             @throw COPY-ERROR the running code is restricted by a sandbox (see
@@ -16041,8 +16041,8 @@ public class RestPersistentSession {
 
         #! the identity of the object that took the closure (qore#9608)
         /** The destructor ends the session only for this object: a copy has the members of the original, also this
-            one, but another identity, whichever class's \c copy() method fails, so the destructor of a copy, also of
-            one that failed, never ends the original's session
+            one, but another identity, so the destructor of a copy
+            never ends the original's session
         */
         *string holder_id;
     }
@@ -16065,7 +16065,7 @@ public class RestPersistentSession {
 
     #! Code that a sandbox restricts cannot copy a session
     /** A copy shares the original's connection and could outlive the original; code that a sandbox does not restrict
-        copies a session as before.  The destructor of a copy, which also runs for a copy that failed, does not end the
+        copies a session as before.  The destructor of a copy does not end the
         original's session, as it is not the object that took the closure (qoretechnologies/qore#9608)
 
         @throw COPY-ERROR the running code is restricted by a sandbox (see
@@ -16200,8 +16200,8 @@ public class RestClientSyncSseStream {
 
         #! The identity of the object that took the closure (qore#9608)
         /** The destructor closes the client and cancels the reader only for this object: a copy has the members of the
-            original, also this one, but another identity, whichever class's \c copy() method fails, so the
-            destructor of a copy, also of one that failed, never closes the original's client or cancels its reader
+            original, also this one, but another identity, so the
+            destructor of a copy never closes the original's client or cancels its reader
         */
         *string holder_id;
 
@@ -16295,7 +16295,7 @@ public class RestClientSyncSseStream {
 
     #! Code that a sandbox restricts cannot copy a stream
     /** A copy shares the original's client and reader and could outlive the original; code that a sandbox does not
-        restrict copies a stream as before.  The destructor of a copy, which also runs for a copy that failed, neither
+        restrict copies a stream as before.  The destructor of a copy neither
         closes the original's client nor cancels its reader, as it is not the object that took the closure
         (qoretechnologies/qore#9608)
 
