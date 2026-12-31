@@ -1019,8 +1019,9 @@ public class HttpAsyncSocketIoController {
     */
     static dbgSetDrainSnapshotHook(*code<nothing(HttpAsyncSocketIoController)> hook) [dom=PROCESS_CONTROL] {
         SandboxManager::checkProcessWideRegistrationOf("set the drain snapshot hook of HTTP servers", hook);
-        if ((Program::getCallerCapabilityMask() & PO_NO_PROCESS_CONTROL)
-                || SandboxManager::isCallerRestricted(DOM_PROCESS_CONTROL)) {
+        # the functional domain of these methods refuses a caller restricted from process control; restricted Programs
+        # load this module, so they do not call Program::getCallerCapabilityMask(), which is of that domain itself
+        if (SandboxManager::isCallerRestricted(DOM_PROCESS_CONTROL)) {
             throw "PERMISSION-DENIED", "cannot set the drain snapshot hook of HTTP servers from a context with "
                 "restricted process control";
         }
@@ -1062,8 +1063,7 @@ public class HttpAsyncSocketIoController {
     */
     static dbgSetRequestPlaceHook(*code<nothing(string, string, int, int)> hook) [dom=PROCESS_CONTROL] {
         SandboxManager::checkProcessWideRegistrationOf("set the request place hook of HTTP servers", hook);
-        if ((Program::getCallerCapabilityMask() & PO_NO_PROCESS_CONTROL)
-                || SandboxManager::isCallerRestricted(DOM_PROCESS_CONTROL)) {
+        if (SandboxManager::isCallerRestricted(DOM_PROCESS_CONTROL)) {
             throw "PERMISSION-DENIED", "cannot set the request place hook of HTTP servers from a context with "
                 "restricted process control";
         }
@@ -1086,8 +1086,7 @@ public class HttpAsyncSocketIoController {
     static dbgSetLingeringCloseHook(*code<nothing(HttpAsyncSocketIoController, string)> hook)
             [dom=PROCESS_CONTROL] {
         SandboxManager::checkProcessWideRegistrationOf("set the lingering close hook of HTTP connections", hook);
-        if ((Program::getCallerCapabilityMask() & PO_NO_PROCESS_CONTROL)
-                || SandboxManager::isCallerRestricted(DOM_PROCESS_CONTROL)) {
+        if (SandboxManager::isCallerRestricted(DOM_PROCESS_CONTROL)) {
             throw "PERMISSION-DENIED", "cannot set the lingering close hook of HTTP connections from a context with "
                 "restricted process control";
         }
@@ -1108,8 +1107,7 @@ public class HttpAsyncSocketIoController {
     */
     static dbgSetDestructorHook(*code<nothing(HttpAsyncSocketIoController)> hook) [dom=PROCESS_CONTROL] {
         SandboxManager::checkProcessWideRegistrationOf("set the destructor hook of HTTP I/O controllers", hook);
-        if ((Program::getCallerCapabilityMask() & PO_NO_PROCESS_CONTROL)
-                || SandboxManager::isCallerRestricted(DOM_PROCESS_CONTROL)) {
+        if (SandboxManager::isCallerRestricted(DOM_PROCESS_CONTROL)) {
             throw "PERMISSION-DENIED", "cannot set the destructor hook of HTTP I/O controllers from a context with "
                 "restricted process control";
         }
@@ -1133,8 +1131,7 @@ public class HttpAsyncSocketIoController {
     */
     static dbgSetAcceptHook(*code<nothing(HttpAsyncSocketIoController, string)> hook) [dom=PROCESS_CONTROL] {
         SandboxManager::checkProcessWideRegistrationOf("set the accept hook of HTTP servers", hook);
-        if ((Program::getCallerCapabilityMask() & PO_NO_PROCESS_CONTROL)
-                || SandboxManager::isCallerRestricted(DOM_PROCESS_CONTROL)) {
+        if (SandboxManager::isCallerRestricted(DOM_PROCESS_CONTROL)) {
             throw "PERMISSION-DENIED", "cannot set the accept hook of HTTP servers from a context with restricted "
                 "process control";
         }
@@ -1158,8 +1155,7 @@ public class HttpAsyncSocketIoController {
     */
     static dbgSetDispatchResultHook(*code<nothing(HttpAsyncSocketIoController, string)> hook) [dom=PROCESS_CONTROL] {
         SandboxManager::checkProcessWideRegistrationOf("set the dispatch result hook of HTTP servers", hook);
-        if ((Program::getCallerCapabilityMask() & PO_NO_PROCESS_CONTROL)
-                || SandboxManager::isCallerRestricted(DOM_PROCESS_CONTROL)) {
+        if (SandboxManager::isCallerRestricted(DOM_PROCESS_CONTROL)) {
             throw "PERMISSION-DENIED", "cannot set the dispatch result hook of HTTP servers from a context with "
                 "restricted process control";
         }
@@ -1185,8 +1181,7 @@ public class HttpAsyncSocketIoController {
     static dbgSetRunningDispatchEndHook(*code<nothing(HttpAsyncSocketIoController, string)> hook)
             [dom=PROCESS_CONTROL] {
         SandboxManager::checkProcessWideRegistrationOf("set the dispatch end hook of HTTP servers", hook);
-        if ((Program::getCallerCapabilityMask() & PO_NO_PROCESS_CONTROL)
-                || SandboxManager::isCallerRestricted(DOM_PROCESS_CONTROL)) {
+        if (SandboxManager::isCallerRestricted(DOM_PROCESS_CONTROL)) {
             throw "PERMISSION-DENIED", "cannot set the dispatch end hook of HTTP servers from a context with "
                 "restricted process control";
         }
@@ -1212,8 +1207,7 @@ public class HttpAsyncSocketIoController {
     static dbgSetServerResumeDrainHook(*code<nothing(HttpAsyncSocketIoController)> hook)
             [dom=PROCESS_CONTROL] {
         SandboxManager::checkProcessWideRegistrationOf("set the server resume drain hook of HTTP servers", hook);
-        if ((Program::getCallerCapabilityMask() & PO_NO_PROCESS_CONTROL)
-                || SandboxManager::isCallerRestricted(DOM_PROCESS_CONTROL)) {
+        if (SandboxManager::isCallerRestricted(DOM_PROCESS_CONTROL)) {
             throw "PERMISSION-DENIED", "cannot set the server resume drain hook of HTTP servers from a context with "
                 "restricted process control";
         }
@@ -1236,8 +1230,7 @@ public class HttpAsyncSocketIoController {
     */
     static dbgSetHandlerTaskErrorHook(*code<nothing(string)> hook) [dom=PROCESS_CONTROL] {
         SandboxManager::checkProcessWideRegistration("set the handler task error hook of HTTP servers");
-        if ((Program::getCallerCapabilityMask() & PO_NO_PROCESS_CONTROL)
-                || SandboxManager::isCallerRestricted(DOM_PROCESS_CONTROL)) {
+        if (SandboxManager::isCallerRestricted(DOM_PROCESS_CONTROL)) {
             throw "PERMISSION-DENIED", "cannot set the handler task error hook of HTTP servers from a context with "
                 "restricted process control";
         }
@@ -1265,8 +1258,7 @@ public class HttpAsyncSocketIoController {
     static dbgSetH3TargetHook(*code<nothing(HttpAsyncSocketIoController, string, string)> hook)
             [dom=PROCESS_CONTROL] {
         SandboxManager::checkProcessWideRegistrationOf("set the HTTP/3 target hook of HTTP servers", hook);
-        if ((Program::getCallerCapabilityMask() & PO_NO_PROCESS_CONTROL)
-                || SandboxManager::isCallerRestricted(DOM_PROCESS_CONTROL)) {
+        if (SandboxManager::isCallerRestricted(DOM_PROCESS_CONTROL)) {
             throw "PERMISSION-DENIED", "cannot set the HTTP/3 target hook of HTTP servers from a context with "
                 "restricted process control";
         }
@@ -1301,8 +1293,7 @@ public class HttpAsyncSocketIoController {
     static dbgSetConnectionUpdateHook(*code<nothing(HttpAsyncSocketIoController, string, string)> hook)
             [dom=PROCESS_CONTROL] {
         SandboxManager::checkProcessWideRegistrationOf("set the connection update hook of HTTP servers", hook);
-        if ((Program::getCallerCapabilityMask() & PO_NO_PROCESS_CONTROL)
-                || SandboxManager::isCallerRestricted(DOM_PROCESS_CONTROL)) {
+        if (SandboxManager::isCallerRestricted(DOM_PROCESS_CONTROL)) {
             throw "PERMISSION-DENIED", "cannot set the connection update hook of HTTP servers from a context with "
                 "restricted process control";
         }
@@ -1329,8 +1320,7 @@ public class HttpAsyncSocketIoController {
     static dbgSetDeletedStopHook(*code<nothing(HttpAsyncSocketIoController, string, int)> hook)
             [dom=PROCESS_CONTROL] {
         SandboxManager::checkProcessWideRegistrationOf("set the deleted-object stop hook of HTTP servers", hook);
-        if ((Program::getCallerCapabilityMask() & PO_NO_PROCESS_CONTROL)
-                || SandboxManager::isCallerRestricted(DOM_PROCESS_CONTROL)) {
+        if (SandboxManager::isCallerRestricted(DOM_PROCESS_CONTROL)) {
             throw "PERMISSION-DENIED", "cannot set the deleted-object stop hook of HTTP servers from a context with "
                 "restricted process control";
         }
@@ -1370,8 +1360,7 @@ public class HttpAsyncSocketIoController {
     */
     static dbgSetStopPhaseHook(*code<nothing(HttpAsyncSocketIoController, string)> hook) [dom=PROCESS_CONTROL] {
         SandboxManager::checkProcessWideRegistrationOf("set the stop phase hook of HTTP I/O controllers", hook);
-        if ((Program::getCallerCapabilityMask() & PO_NO_PROCESS_CONTROL)
-                || SandboxManager::isCallerRestricted(DOM_PROCESS_CONTROL)) {
+        if (SandboxManager::isCallerRestricted(DOM_PROCESS_CONTROL)) {
             throw "PERMISSION-DENIED", "cannot set the stop phase hook of HTTP I/O controllers from a context with "
                 "restricted process control";
         }
@@ -1385,8 +1374,7 @@ public class HttpAsyncSocketIoController {
     */
     static dbgSetPoolStopDoneHook(*code<nothing()> hook) [dom=PROCESS_CONTROL] {
         SandboxManager::checkProcessWideRegistrationOf("set the pool stop done hook of HTTP I/O controllers", hook);
-        if ((Program::getCallerCapabilityMask() & PO_NO_PROCESS_CONTROL)
-                || SandboxManager::isCallerRestricted(DOM_PROCESS_CONTROL)) {
+        if (SandboxManager::isCallerRestricted(DOM_PROCESS_CONTROL)) {
             throw "PERMISSION-DENIED", "cannot set the pool stop done hook of HTTP I/O controllers from a context "
                 "with restricted process control";
         }
@@ -1399,8 +1387,7 @@ public class HttpAsyncSocketIoController {
     */
     static dbgSetStreamsClosedHook(*code<nothing()> hook) [dom=PROCESS_CONTROL] {
         SandboxManager::checkProcessWideRegistrationOf("set the streams closed hook of HTTP I/O controllers", hook);
-        if ((Program::getCallerCapabilityMask() & PO_NO_PROCESS_CONTROL)
-                || SandboxManager::isCallerRestricted(DOM_PROCESS_CONTROL)) {
+        if (SandboxManager::isCallerRestricted(DOM_PROCESS_CONTROL)) {
             throw "PERMISSION-DENIED", "cannot set the streams closed hook of HTTP I/O controllers from a context "
                 "with restricted process control";
         }
@@ -1422,8 +1409,7 @@ public class HttpAsyncSocketIoController {
     */
     static dbgSetFailPoolStopThread(bool fail) [dom=PROCESS_CONTROL] {
         SandboxManager::checkProcessWideRegistration("make the stops of HTTP I/O controllers fail to start a thread");
-        if ((Program::getCallerCapabilityMask() & PO_NO_PROCESS_CONTROL)
-                || SandboxManager::isCallerRestricted(DOM_PROCESS_CONTROL)) {
+        if (SandboxManager::isCallerRestricted(DOM_PROCESS_CONTROL)) {
             throw "PERMISSION-DENIED", "cannot make the stops of HTTP I/O controllers fail to start a thread from a "
                 "context with restricted process control";
         }
@@ -1448,8 +1434,7 @@ public class HttpAsyncSocketIoController {
     static dbgSetConnectionSubmitHook(*code<nothing(HttpAsyncSocketIoController, string)> hook)
             [dom=PROCESS_CONTROL] {
         SandboxManager::checkProcessWideRegistrationOf("set the connection submission hook of HTTP servers", hook);
-        if ((Program::getCallerCapabilityMask() & PO_NO_PROCESS_CONTROL)
-                || SandboxManager::isCallerRestricted(DOM_PROCESS_CONTROL)) {
+        if (SandboxManager::isCallerRestricted(DOM_PROCESS_CONTROL)) {
             throw "PERMISSION-DENIED", "cannot set the connection submission hook of HTTP servers from a context "
                 "with restricted process control";
         }
@@ -1473,8 +1458,7 @@ public class HttpAsyncSocketIoController {
     */
     static dbgSetStopSubmitWaitHook(*code<nothing(HttpAsyncSocketIoController)> hook) [dom=PROCESS_CONTROL] {
         SandboxManager::checkProcessWideRegistrationOf("set the stop submission wait hook of HTTP servers", hook);
-        if ((Program::getCallerCapabilityMask() & PO_NO_PROCESS_CONTROL)
-                || SandboxManager::isCallerRestricted(DOM_PROCESS_CONTROL)) {
+        if (SandboxManager::isCallerRestricted(DOM_PROCESS_CONTROL)) {
             throw "PERMISSION-DENIED", "cannot set the stop submission wait hook of HTTP servers from a context with "
                 "restricted process control";
         }
@@ -1498,8 +1482,7 @@ public class HttpAsyncSocketIoController {
     */
     static dbgSetSubmissionRefusedHook(*code<nothing(string, bool)> hook) [dom=PROCESS_CONTROL] {
         SandboxManager::checkProcessWideRegistrationOf("set the submission refusal hook of HTTP servers", hook);
-        if ((Program::getCallerCapabilityMask() & PO_NO_PROCESS_CONTROL)
-                || SandboxManager::isCallerRestricted(DOM_PROCESS_CONTROL)) {
+        if (SandboxManager::isCallerRestricted(DOM_PROCESS_CONTROL)) {
             throw "PERMISSION-DENIED", "cannot set the submission refusal hook of HTTP servers from a context with "
                 "restricted process control";
         }
@@ -8030,18 +8013,6 @@ public class HttpAsyncSocketIoController {
             } else {
                 listener.registerQuicConnectStreamQueue(session_id, stream_id,
                     stream_data_queue);
-            }
-            # test hook: widens the window between the read of the request and the registration of its Queue, in
-            # which the client can close the stream's session (qore#7836); compiled out without --enable-debug
-            @debug {
-                # a live test hook: read only for code that may read external information, as the environment is
-                # (qore#9153)
-                *string delay_ms = SandboxManager::callerMayReadExternalInfo()
-                    ? getenv("QORE_H3_CONNECT_QUEUE_DELAY_MS")
-                    : NOTHING;
-                if (delay_ms) {
-                    usleep(delay_ms.toInt() * 1000);
-                }
             }
             # Register the Queue with the H3 poll operation for dispatch tracking; a Queue of a stream whose session
             # has closed meanwhile is not registered, and gets the end of the stream (qore#7836)
