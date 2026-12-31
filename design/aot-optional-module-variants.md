@@ -54,9 +54,29 @@ that requests two optional modules has a variant for each non-empty set of them.
 error of the module itself is raised.
 
 A failed initialization leads to the variant only if the module is loaded without restrictions (neither its Program
-inherits any nor does restricted code load it).  Otherwise the initialization can have failed because of the
-restrictions, and the error of the module stands.  A module that is refused for its own code (`AOT-MODULE-RESTRICTED`)
-is not loaded from a variant either.
+inherits any nor does restricted code load it), and if the optional module was initialized without them, too.
+Otherwise the initialization can have failed because of the restrictions, and the error of the module stands.  A failed
+module stays registered for the process, so the second condition is about the load that initialized it, which can be an
+earlier one: `QoreAbstractModule::setInitFailed()` records whether the module's Program had restrictions or restricted
+code loaded it (`qore_load_has_restrictions()`), and `isInitFailureRestricted()` is also true for a module that code
+that is not trusted chose (`isTenantChosen()`), as the limits of that code's sandbox can have ended the initialization.
+Other code is refused such a module: this refusal is raised as it is, whether or not the initialization failed
+(`aotRequiredDepFailure()`), and no variant is loaded, as the module that was requested can exist.  The record fails
+closed: restrictions that the optional module sets itself count, and so does restricted code that loads a
+library module, although the module has its own options then.
+
+The first condition is checked where the module's initialization loads the optional module
+(`qore_aot_module_init_v3()`).  Where the loader loads the optional module itself, before the initialization
+(`loadAOTBinaryModuleDependencies()`), only the record is checked: when the optional module's initialization has
+failed earlier without restrictions, restricted code that loads such a module gets its variant, as the failure does
+not come from the restrictions.
+
+Only an initialization that failed for good counts: an exception of the module's `init` closure.  When a constant or a
+static variable of a compiled optional module cannot be initialized, or its initialization is interrupted, the module
+is not marked as failed, as its initialization can be tried again; the error is raised with its own code (qore#9747),
+and no variant is loaded.
+
+A module that is refused for its own code (`AOT-MODULE-RESTRICTED`) is not loaded from a variant either.
 
 An optional module that a restriction refuses before it is registered (its own code uses what the restriction forbids)
 could not be loaded: the variant without it is loaded, with restrictions too.  The module's source does the same:

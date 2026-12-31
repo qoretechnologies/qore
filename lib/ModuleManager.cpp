@@ -4158,6 +4158,13 @@ static std::string module_init_text(QoreValue value, size_t limit) {
     return std::string(prefix->c_str()) + "...";
 }
 
+bool qore_load_has_restrictions(const QoreParseOptions& po) {
+    // the in-module domain only marks the Programs of modules
+    const QoreParseOptions restricting = QoreParseOptions(QDOM_ALL) & ~QoreParseOptions::POSITIVE_OPTIONS
+        & ~QoreParseOptions(QDOM_IN_MODULE);
+    return !!(po & restricting) || qore_caller_is_restricted_or_untrusted();
+}
+
 void QoreAbstractModule::setInitFailed(ExceptionSink& xsink) {
     // Called before registration for a source module and under the module manager mutex for an AOT module.
     if (isInitFailed()) {
@@ -4175,6 +4182,11 @@ void QoreAbstractModule::setInitFailed(ExceptionSink& xsink) {
         }
         init_failure_host_origin = qore_exception_host_origin(xsink);
     }
+    // the options that the initialization ran with are those of the module's Program: they include those that the
+    // module took from the code that loaded it and from a mask
+    const QoreProgram* pgm = getModuleProgram();
+    init_failure_restricted = qore_load_has_restrictions(pgm ? qore_program_private::getSharedParseOptions(*pgm)
+        : QoreParseOptions());
     init_failed = true;
 }
 
@@ -8776,9 +8788,15 @@ int QoreModuleManager::loadAOTBinaryModuleDependencies(ExceptionSink& xsink, con
             MOD_OP_NONE, nullptr, nullptr, nullptr, QMLO_NONE, QP_WARN_MODULES,
             nullptr, path_pgm);
         if (xsink) {
-            // the module that cannot be loaded, for a load of an optional-module variant (qore#7005)
+            // the module that cannot be loaded, for a load of an optional-module variant (qore#7005); not one that is
+            // refused to this load, nor one whose initialization failed with restrictions, as in
+            // qore_aot_module_init_v3()
             if (failed_dep) {
-                *failed_dep = dep_feature.c_str();
+                const QoreAbstractModule* dmi = findModuleUnlocked(dep_feature.c_str());
+                if (!dmi || (!isModuleRefused(*dmi, nullptr)
+                        && !(dmi->isInitFailed() && dmi->isInitFailureRestricted()))) {
+                    *failed_dep = dep_feature.c_str();
+                }
             }
             return -1;
         }
@@ -9503,6 +9521,8 @@ QoreAbstractModule* QoreModuleManager::loadBinaryModuleFromPathIntern(ExceptionS
         }
         // the search releases the lock while it loads a module; it stays held from here until the name of this module
         // is reserved below, or by the load of the source module
+        // a load that replaces a registered module does not get here (see isNameTaken())
+        assert(!(load_opt & QMLO_REINJECT));
         if (isNameTaken(feature)) {
             name_taken = true;
             return nullptr;

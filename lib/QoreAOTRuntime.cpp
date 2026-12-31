@@ -10995,7 +10995,8 @@ static bool aotCheckModuleVersions(const QoreAOTBinaryReader& reader, ExceptionS
 
 //! why a required dependency failed to load
 enum class AOTDepLoadFailure {
-    //! a circular or in-progress dependency, registered in the module map and resolved later
+    //! a circular or in-progress dependency, registered in the module map and resolved later, or, with an exception, a
+    //! registered module whose error is raised as it is (also one that the load is refused)
     TOLERATED,
     //! not registered: the module could not be loaded
     UNAVAILABLE,
@@ -11005,10 +11006,17 @@ enum class AOTDepLoadFailure {
 };
 
 //! Returns why a required dependency whose load failed is not available, or TOLERATED (see aotRequiredDepUnavailable())
-static AOTDepLoadFailure aotRequiredDepFailure(const char* dep) {
+/** \a pgm is the Program that the dependency was loaded into, if any.  A module that the load was refused, as code that
+    is not trusted chose it, is not the module that was requested: whether its initialization failed does not count, and
+    the refusal is the error
+*/
+static AOTDepLoadFailure aotRequiredDepFailure(const char* dep, const QoreProgram* pgm) {
     QoreAbstractModule* mi = QMM.findModule(dep);
     if (!mi) {
         return AOTDepLoadFailure::UNAVAILABLE;
+    }
+    if (QoreModuleManager::isModuleRefused(*mi, pgm)) {
+        return AOTDepLoadFailure::TOLERATED;
     }
     return mi->isInitFailed() ? AOTDepLoadFailure::INIT_FAILED : AOTDepLoadFailure::TOLERATED;
 }
@@ -11056,6 +11064,8 @@ struct AOTDependencyLoadResult {
     bool cancelled = false;
     //! the exception of the initialization of \a dependency, if it failed (qore#6217)
     std::string init_error;
+    //! if so, restrictions can be the reason (see QoreAbstractModule::isInitFailureRestricted())
+    bool init_restricted = false;
     //! the real exception code and description when a dependency's initializer failed (qore#9747)
     std::string dep_err_code;
     std::string dep_err_desc;
@@ -11105,7 +11115,7 @@ static AOTDependencyLoadResult aotLoadModuleDependencies(ExceptionSink& xsink,
                 result.dependency = dep;
                 return false;
             }
-            AOTDepLoadFailure failure = aotRequiredDepFailure(dep.c_str());
+            AOTDepLoadFailure failure = aotRequiredDepFailure(dep.c_str(), import ? local_pgm : nullptr);
             // A same-thread circular/in-progress dependency returns with no exception in xsink and
             // is already handled by (rc >= 0 && !xsink) above. If xsink has an exception while the
             // dependency is registered and not permanently init_failed (e.g. a constant/var
@@ -11128,7 +11138,9 @@ static AOTDependencyLoadResult aotLoadModuleDependencies(ExceptionSink& xsink,
             // a module requires (qore#6217)
             if (failure != AOTDepLoadFailure::TOLERATED && result.dependency.empty()) {
                 if (failure == AOTDepLoadFailure::INIT_FAILED) {
-                    // a module whose initialization failed cannot be used
+                    // a module whose initialization failed cannot be used; it stays registered
+                    const QoreAbstractModule* mi = QMM.findModule(dep.c_str());
+                    result.init_restricted = !mi || mi->isInitFailureRestricted();
                     result.init_error = aotDepLoadExceptionText(xsink);
                     if (result.init_error.empty()) {
                         result.init_error = "its initialization failed";
@@ -11315,7 +11327,8 @@ static thread_local QoreProgram* aot_module_init_loader_pgm = nullptr;
     for a module that the module requires and that cannot be loaded records the name of that module, which
     qore_aot_raise_init_error() raises as the argument of the exception, so that the module loader can name the
     missing module when it loads the source module instead (qore#7004).  A module whose initialization failed is named,
-    too, unless code with restrictions loads the requiring module: the loader looks for the variant without it.
+    too, unless code with restrictions loads the requiring module or loaded the module that failed: the loader looks
+    for the variant without it.
 
     The codes:
     - \c LOAD-MODULE-ERROR: a loaded dependency fails a version requirement (qore#9750)
@@ -13011,7 +13024,7 @@ static int qore_aot_run_program(
                     if (dep_rc < 0 || xsink.isException()) {
                         printd(2, "AOT v3: dependency '%s' load error (rc=%d)\n",
                             dep.c_str(), dep_rc);
-                        if (aotRequiredDepFailure(dep.c_str()) == AOTDepLoadFailure::INIT_FAILED) {
+                        if (aotRequiredDepFailure(dep.c_str(), *qpgm) == AOTDepLoadFailure::INIT_FAILED) {
                             // the initialization of the module failed: its exception is reported and the
                             // program fails, as in the interpreter (qore#6217)
                             if (!xsink.isException()) {
@@ -13537,7 +13550,7 @@ extern "C" DLLEXPORT QoreStringNode* qore_aot_module_init(
                 local_pgm->waitForTerminationAndDeref(nullptr);
                 return err;
             }
-            AOTDepLoadFailure failure = aotRequiredDepFailure(dep.c_str());
+            AOTDepLoadFailure failure = aotRequiredDepFailure(dep.c_str(), local_pgm);
             if (failure == AOTDepLoadFailure::INIT_FAILED) {
                 // a module whose initialization failed cannot be used (qore#6217)
                 std::string init_error = aotDepLoadExceptionText(xsink);
@@ -17145,11 +17158,10 @@ extern "C" DLLEXPORT QoreStringNode* qore_aot_module_init_v3(
                 "failed (%s)", mod_name ? mod_name : "<unknown>", module_context_desc.c_str(),
                 load_result.dependency.c_str(), load_result.init_error.c_str());
             // the module is loaded from its variant without the dependency, if it has one, as from its source; not when
-            // code with restrictions loads it: the initialization can have failed because of them, and the module
-            // must not be another one for this reason
-            const QoreParseOptions restricting = QoreParseOptions(QDOM_ALL)
-                & ~QoreParseOptions::POSITIVE_OPTIONS & ~QoreParseOptions(QDOM_IN_MODULE);
-            if (!(inherited_po & restricting) && !qore_caller_is_restricted_or_untrusted()) {
+            // code with restrictions loads it, nor when the dependency was initialized with restrictions, also in an
+            // earlier load: the initialization can have failed because of them, and the module must not be another
+            // one for this reason
+            if (!load_result.init_restricted && !qore_load_has_restrictions(inherited_po)) {
                 aotMissingDependencyInitError(err, load_result.dependency);
             }
         } else {
@@ -17790,7 +17802,7 @@ static int qore_aot_script_register_intern(QoreProgram* tpgm,
                 if (dep_rc < 0 || xsink.isException()) {
                     printd(2, "qore_aot_script_register(%s): dependency '%s' load error "
                         "(rc=%d)\n", label ? label : "<script>", dep.c_str(), dep_rc);
-                    if (aotRequiredDepFailure(dep.c_str()) == AOTDepLoadFailure::INIT_FAILED) {
+                    if (aotRequiredDepFailure(dep.c_str(), tpgm) == AOTDepLoadFailure::INIT_FAILED) {
                         // the initialization of the module failed: its exception is reported and the script
                         // fails, as in the interpreter (qore#6217)
                         if (!xsink.isException()) {
@@ -18251,7 +18263,7 @@ extern "C" DLLEXPORT int qore_aot_script_end_batch(QoreProgram* tpgm) {
                     if (dep_rc < 0 || xsink.isException()) {
                         printd(2, "qore_aot_script_end_batch(%s): dependency '%s' load "
                             "error (rc=%d)\n", d.label.c_str(), dep.c_str(), dep_rc);
-                        if (aotRequiredDepFailure(dep.c_str()) == AOTDepLoadFailure::INIT_FAILED) {
+                        if (aotRequiredDepFailure(dep.c_str(), tpgm) == AOTDepLoadFailure::INIT_FAILED) {
                             // the initialization of the module failed: its exception is reported and the
                             // script fails, as in the interpreter (qore#6217)
                             if (!xsink.isException()) {

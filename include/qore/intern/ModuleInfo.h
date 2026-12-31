@@ -304,6 +304,19 @@ public:
     }
 
     DLLLOCAL void setInitFailed(ExceptionSink& xsink);
+
+    //! returns true if restrictions can be the reason for the module's failed initialization
+    /** Such a failure says nothing about the module as other code would get it: no variant of another module is loaded
+        because of it.  True if the initialization ran with restrictions, or if code that is not trusted chose the
+        module (see isTenantChosen()): the initialization then ran in the sandbox of that code, if any, whose limits
+        can have ended it, also if the sandbox does not restrict the code otherwise
+
+        Only to be called when isInitFailed() returned true, for a registered module
+    */
+    DLLLOCAL bool isInitFailureRestricted() const {
+        return init_failure_restricted || tenant_chosen;
+    }
+
     DLLLOCAL void reportInitFailure(ExceptionSink& xsink, const char* name) const;
 
     //! returns true if the module is library code: it was loaded from a directory of library code
@@ -527,6 +540,8 @@ protected:
     // Published with init_failed and immutable thereafter. Never retain the exception or its Program.
     std::string init_failure_detail;
     bool init_failure_host_origin = false;
+    // published with init_failed: the initialization ran with restrictions; see isInitFailureRestricted()
+    bool init_failure_restricted = false;
 
     // guards po_mask, which a privileged Program can change while other threads import the module
     mutable std::mutex po_mask_lock;
@@ -928,6 +943,13 @@ public:
         AutoLocker al(mutex);
         const QoreAbstractModule* mi = findModuleUnlocked(name);
         return mi && mi->isTenantChosen();
+    }
+
+    //! Returns true if a load for \a pgm is refused a registered module, as code that is not trusted chose it
+    /** \a pgm is the target of the load, if any; see mayUseTenantModule()
+    */
+    DLLLOCAL static bool isModuleRefused(const QoreAbstractModule& mi, const QoreProgram* pgm) {
+        return mi.isTenantChosen() && !mayUseTenantModule(mi, pgm);
     }
 
     //! Marks a registered module whose initialization failed (an AOT module, registered before it is initialized)
@@ -1840,6 +1862,10 @@ protected:
     /** For a load that found the module neither registered nor in progress, and that has released the mutex since,
         before it reserves the name; the mutex must be held and must stay held until the name is reserved.  The load
         starts again then.  A module that this thread registered in between (a circular request) does not count.
+
+        Never called for a load that replaces a registered module (QMLO_REINJECT), which would find the name taken by
+        that module each time and start again for ever: such a load brings its Program, and compiled modules, whose
+        optional modules are looked for, are refused for it before
     */
     DLLLOCAL bool isNameTaken(const char* name);
 

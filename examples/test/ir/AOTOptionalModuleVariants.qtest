@@ -127,6 +127,9 @@ public namespace Top {
         addTestCase("the variant is loaded when the optional module cannot be initialized", \initFailureTest());
         addTestCase("the module's error is raised when its variants cannot be loaded either", \variantFailureTest());
         addTestCase("no variant is loaded because of a restriction", \restrictionTest());
+        addTestCase("no variant is loaded for an initialization that can be tried again", \constantFailureTest());
+        addTestCase("no variant is loaded because of a restriction in an earlier load", \earlierRestrictionTest());
+        addTestCase("no variant is loaded because of a module that restricted code chose", \chosenModuleTest());
         addTestCase("a module whose optional module is refused works without it, compiled as from its source",
             \refusedOptionalTest());
         addTestCase("a variant compiled without other modules is not used", \mismatchTest());
@@ -143,8 +146,9 @@ public namespace Top {
         return "'" + replace(value, "'", "'\\''") + "'";
     }
 
-    private string run(string cmd) {
-        return backquote(cmd + " 2>&1");
+    # returns the output of a command, by default with its standard error
+    private string run(string cmd, string stderr_to = "&1") {
+        return backquote(cmd + " 2>" + stderr_to);
     }
 
     private write(string path, string body) {
@@ -199,10 +203,13 @@ public namespace Top {
     }
 
     # runs a script in every execution mode with the given module directories and checks its output
-    private runModes(string label, string dirs, string script, string expected) {
+    /** @param stderr_to where the standard error goes, if it is not part of the output checked: a debug build traces a
+        constant of an AOT module that cannot be initialized
+    */
+    private runModes(string label, string dirs, string script, string expected, string stderr_to = "&1") {
         foreach string mode in ("ast", "ir", "jit", "tiered") {
             string out = trim(run(sprintf("%s QORE_MODULE_DIR=%s %s --exec-mode=%s -ne %s", env, dirs, qore_bin,
-                mode, shellQuote(script))));
+                mode, shellQuote(script)), stderr_to));
             assertEq(expected, out, sprintf("%s, %s", label, mode));
         }
     }
@@ -474,6 +481,133 @@ public namespace Top {
             "AOT-MODULE-RESTRICTED|False|not loaded");
         # a missing module leads to the variant with the restriction, too
         runModes("missing module", lib_dir, mask + load_uses, "Uses.without-Opt.qmod");
+    }
+
+    #! the script that loads a module and prints the error, if any, and the file that it was loaded from
+    private static string loadScript(string name, string pattern = "module 'Opt'.* initialization failed") {
+        return sprintf("try { load_module(\"%s\"); } catch (hash<ExceptionInfo> ex) { printf(\"%%s|%%y|\", ex.err, "
+            "ex.desc =~ /%s/); }\n"
+            "print(basename(get_module_hash().%s.filename ?? \"not loaded\"));", name, pattern, name);
+    }
+
+    #! the script that loads the optional module in a Program with a restriction and prints if its initialization failed
+    private static string restrictedScript(string what) {
+        return sprintf("Program p(PO_NEW_STYLE | PO_NO_THREAD_CONTROL);\n"
+            "p.parse(\"sub f() { load_module(\\\"%s\\\"); }\", \"f\");\n"
+            "try { p.callFunction(\"f\"); } catch (hash<ExceptionInfo> ex) {}\n%s", what, FailedScript);
+    }
+
+    # prints if the optional module is loaded, or if its initialization failed
+    const FailedScript = "print(!get_module_hash().Opt ? \"no Opt|\" : get_module_hash().Opt.init_failed "
+        "? \"failed|\" : \"loaded|\");\n";
+
+    #! a constant of a compiled optional module that cannot be initialized raises its own error: no variant is loaded
+    constantFailureTest() {
+        TmpDir tmp = initDirs();
+        string lib_dir = tmp_dir + "/lib";
+        string qmod_dir = tmp_dir + "/qmod";
+        map mkdir($1), (lib_dir, qmod_dir);
+        installOpt("Opt");
+        compileInstalled("Uses", UsesSource, lib_dir + "/Uses.qmod");
+        compileInstalled("Uses", UsesSource, lib_dir + "/Uses.without-Opt.qmod", "--without-module=Opt");
+        compileInstalled("Opt", "%modern\nmodule Opt { version = \"2.0\"; desc = \"optional\"; author = \"Qore\"; "
+            "license = \"MIT\"; }\npublic namespace Opt {\n    public const Value = string sub () {\n"
+            "        if (ENV.OPT_CONSTANT_FAILS) {\n            throw \"CONSTANT-ERROR\", \"no value\";\n        }\n"
+            "        return \"2.0\";\n    }();\n    public string sub version() { return Value; }\n}\n",
+            qmod_dir + "/Opt.qmod");
+        string dirs = lib_dir + ":" + qmod_dir;
+        runModes("constant", dirs, loadScript("Uses"), "Uses.qmod");
+        env += " OPT_CONSTANT_FAILS=1";
+        runModes("constant fails", dirs, loadScript("Uses"), "CONSTANT-ERROR|False|not loaded", "/dev/null");
+    }
+
+    #! an optional module that was initialized with restrictions first does not lead to a variant later without them
+    earlierRestrictionTest() {
+        TmpDir tmp = initDirs();
+        installOpt("Opt");
+        string lib_dir = tmp_dir + "/lib";
+        string fail_dir = tmp_dir + "/fail";
+        string control_dir = tmp_dir + "/control";
+        string control_qmod_dir = tmp_dir + "/control-qmod";
+        map mkdir($1), (lib_dir, fail_dir, control_dir, control_qmod_dir);
+        # Dom declares a functional domain and requests the optional module before its header: the module loader loads
+        # the optional module itself before it initializes Dom
+        string dom = replace(replace(UsesSource, "module Uses {", "module Dom { domains = \"FILESYSTEM\";"),
+            "namespace Uses", "namespace Dom");
+        foreach hash<auto> i in (("Uses": UsesSource, "Dom": dom).pairIterator()) {
+            compileInstalled(i.key, i.value, sprintf("%s/%s.qmod", lib_dir, i.key));
+            compileInstalled(i.key, i.value, sprintf("%s/%s.without-Opt.qmod", lib_dir, i.key), "--without-module=Opt");
+        }
+        write(fail_dir + "/Opt.qm", optWithInit("Opt", "throw \"INIT-ERROR\", \"no initialization\";"));
+        # the initialization uses thread control: it fails only with the restriction
+        string control = optWithInit("Opt", "call_function(\"remove_thread_resource\", sub () {});");
+        write(control_dir + "/Opt.qm", control);
+        compileInstalled("Opt", control, control_qmod_dir + "/Opt.qmod");
+
+        string mask = "set_module_parse_option_mask(0, PO_NO_THREAD_CONTROL);\n";
+        string no_mask = "set_module_parse_option_mask(0, 0);\n";
+        string load_opt = "try { load_module(\"%s\"); } catch (hash<ExceptionInfo> ex) {}\n" + FailedScript;
+        foreach string name in ("Uses", "Dom") {
+            string load = loadScript(name);
+            string error = (name == "Uses" ? "MODULE-LOAD-ERROR" : "LOAD-MODULE-ERROR") + "|True|not loaded";
+            string dirs = lib_dir + ":" + control_dir;
+            # restricted code names the file of the optional module: the module takes the restriction, and fails
+            runModes(name + ", restricted by path", dirs, restrictedScript(control_dir + "/Opt.qm") + load,
+                "failed|" + error);
+            # by its name, the same code gets the module initialized with its own options
+            runModes(name + ", restricted by name", dirs, restrictedScript("Opt") + load, "loaded|" + name + ".qmod");
+            # without restrictions, the path makes no difference
+            runModes(name + ", by path", dirs, sprintf(load_opt, control_dir + "/Opt.qm") + load,
+                "loaded|" + name + ".qmod");
+            # a mask restricted the initialization, and is not set any more
+            runModes(name + ", mask", dirs, mask + sprintf(load_opt, "Opt") + no_mask + load, "failed|" + error);
+            runModes(name + ", mask, compiled", lib_dir + ":" + control_qmod_dir,
+                mask + sprintf(load_opt, "Opt") + no_mask + load, "failed|" + error);
+
+            # an initialization that fails without restrictions leads to the variant, by name and by path
+            dirs = lib_dir + ":" + fail_dir;
+            foreach string what in ("Opt", fail_dir + "/Opt.qm") {
+                runModes(sprintf("%s, failed without restrictions, %s", name, basename(what)), dirs,
+                    sprintf(load_opt, what) + load, "failed|" + name + ".without-Opt.qmod");
+            }
+            # restricted code loaded the module that fails in any case: the reason is not told apart
+            runModes(name + ", failed for restricted code", dirs, restrictedScript("Opt") + load, "failed|" + error);
+        }
+    }
+
+    #! a module that restricted code chose by its path does not lead to a variant for other code
+    chosenModuleTest() {
+        TmpDir tmp = initDirs();
+        installOpt("Opt");
+        string lib_dir = tmp_dir + "/lib";
+        string other_dir = tmp_dir + "/other";
+        string good_dir = tmp_dir + "/good";
+        map mkdir($1), (lib_dir, other_dir, good_dir);
+        compileInstalled("Uses", UsesSource, lib_dir + "/Uses.qmod");
+        compileInstalled("Uses", UsesSource, lib_dir + "/Uses.without-Opt.qmod", "--without-module=Opt");
+        write(other_dir + "/Opt.qm", optWithInit("Opt", "throw \"INIT-ERROR\", \"no initialization\";"));
+        write(good_dir + "/Opt.qm", optWithInit("Opt", ""));
+
+        # the optional module is only in a directory that the Program adds
+        string append = sprintf("%%append-module-path \"%s\"\n", opt_dir);
+        string load = loadScript("Uses", "cannot use module 'Opt' ");
+        runModes("missing", lib_dir, load, "Uses.without-Opt.qmod");
+        runModes("in the Program's directory", lib_dir, append + load, "Uses.qmod");
+        # restricted code loads another module of this name first: the refusal of that module is raised, whether or not
+        # its initialization failed
+        string refused = "LOAD-MODULE-ERROR|True|not loaded";
+        runModes("other module fails first", lib_dir, append + restrictedScript(other_dir + "/Opt.qm") + load,
+            "failed|" + refused);
+        runModes("other module first", lib_dir, append + restrictedScript(good_dir + "/Opt.qm") + load,
+            "loaded|" + refused);
+        # also code in a sandbox that does not restrict it, but whose limits govern the initialization
+        string governed = sprintf("SandboxManager sm();\nsm.setUncontrolledApiPolicy(True);\n"
+            "sm.setFilesystemDefaultPolicy(True);\nsm.setMaxThreads(4);\n"
+            "Program p(PO_NEW_STYLE);\np.setSandboxManager(sm);\n"
+            "p.parse(\"sub f() { load_module(\\\"%s\\\"); }\", \"f\");\n"
+            "try { p.callFunction(\"f\"); } catch (hash<ExceptionInfo> ex) {}\n%s", other_dir + "/Opt.qm",
+            FailedScript);
+        runModes("governed code first", lib_dir, append + governed + load, "failed|" + refused);
     }
 
     #! an optional module that a restriction refuses is not loaded, and the module is the same one as from its source

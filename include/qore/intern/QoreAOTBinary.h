@@ -3510,6 +3510,12 @@ private:
 DLLLOCAL QoreParseOptions qore_get_masked_module_parse_options(QoreProgram* p, const QoreParseOptions& exclude,
         const QoreModuleParseOptionMask& mask, const char* feature);
 
+//! Returns true if \a po, the options of a module's Program, or the code that loads the module restrict anything
+/** The one test for whether a failed initialization can have restrictions as its reason
+    (design/aot-optional-module-variants.md); the restrictions that the module sets itself count, too (fails closed)
+*/
+DLLLOCAL bool qore_load_has_restrictions(const QoreParseOptions& po);
+
 //! Returns true if the innermost module load of the thread is the load of compiled module \a feature as library code
 /** The one test of the initialization of a compiled module for whether it is library code (qore#6874): its inherited
     options (qore_get_masked_module_parse_options()), the restrictions of the calling code that a module that is not

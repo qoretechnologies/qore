@@ -25,6 +25,7 @@ entry data-only lib/ModuleManager.cpp QoreModuleManager::mayChangeModulePath
 gate - lib/ModuleManager.cpp inherit_module_sandbox_manager
 gate - lib/ModuleManager.cpp module_msg_hides_other_loads  # decides only which text the messages of a module load have (qore#9004)
 gate - lib/ModuleManager.cpp qore_command_issuer_is_sandboxed
+gate - lib/ModuleManager.cpp qore_load_has_restrictions  # decides only whether a failed initialization can lead to the variant of a module
 gate - lib/ModuleManager.cpp qore_module_load_gets_own_options
 getter frozen-on-publish+code lib/QC_AsyncIoController.qpp AsyncIoController::getLogger async-io-controller-logger
 entry data-only lib/QC_AsyncIoController.qpp AsyncIoController::setAutostop async-io-controller-settings
@@ -46,7 +47,6 @@ gate - lib/QC_Socket.qpp Socket::getServerSocket
 gate - lib/QC_Socket.qpp Socket::setServerOwned
 getter frozen-on-publish+code lib/QoreAsyncIoLogger.cpp qore_get_async_io_logger_object async-io-logger
 helper - lib/QoreAsyncIoLogger.cpp qore_publish_async_io_logger
-gate - lib/QoreAOTRuntime.cpp qore_aot_module_init_v3  # decides only whether a failed initialization can lead to the variant of a module
 gate - lib/QoreFile.cpp qore_qf_private::callerRestrictedForStandardStreams
 gate - lib/QoreLazyShared.cpp QoreLazySharedBase::QoreLazySharedBase
 getter handed-out-live:f lib/QoreLazyShared.cpp QoreLazySharedBase::getIntern lazy-shared
