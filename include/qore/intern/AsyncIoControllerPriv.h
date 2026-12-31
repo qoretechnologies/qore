@@ -364,8 +364,19 @@ struct AsyncIoDeferredRelease {
     DLLLOCAL void dbgSetPending();
 #endif
 
-    //! Sets the module cleanup flags of the references from the context of the work that they belong to
-    DLLLOCAL void setModuleCleanup(const std::shared_ptr<const QoreSandboxContext>& ctx);
+    //! the sandbox context of the code that caused the work whose references these are, if it has a sandbox
+    /** release() applies it, wherever it runs, and it decides the lane of a release item (isGoverned())
+    */
+    std::shared_ptr<const QoreSandboxContext> sandbox_ctx;
+
+    //! Sets the module cleanup flags and the submitter from the context of the work that the references belong to
+    DLLLOCAL void setContext(const std::shared_ptr<const QoreSandboxContext>& ctx);
+
+    //! Sets the restrictions and the sandbox context that the references are released with
+    DLLLOCAL void setSubmitter(const std::shared_ptr<const QoreSandboxContext>& ctx);
+
+    //! Returns true if a sandbox governed the code that caused the work
+    DLLLOCAL bool isGoverned() const;
 
     //! Returns True if no references are held
     DLLLOCAL bool empty() const {
@@ -424,6 +435,8 @@ public:
             return false;
         }
         refs.push_back(r);
+        // the caller submitted the operation: it releases them in the context that it runs in
+        refs.back().sandbox_ctx.reset();
         r = AsyncIoDeferredRelease();
         return true;
     }
@@ -1239,8 +1252,9 @@ public:
     /** The item is not owner-tracked.  When it cannot be queued, the task is discarded instead of run.
 
         @param task the task to run (ownership transferred)
+        @param sandbox_ctx the sandbox context of the code that caused the task: the task runs in it, in its lane
     */
-    DLLLOCAL void dispatchNativeTaskAsync(AsyncIoNativeTask* task);
+    DLLLOCAL void dispatchNativeTaskAsync(AsyncIoNativeTask* task, AsyncIoSandboxContext sandbox_ctx);
 
     //! Releases references on a callback worker (fire-and-forget)
     /** Used by the async I/O thread for references whose release can run Qore destructors.  The item is not
@@ -1472,7 +1486,8 @@ private:
         (qore#9806), or of host code confined with SandboxManager::callWithFilesystemRoot()
     */
     DLLLOCAL QoreCallDispatchLane& laneOf(const AsyncWorkItem& item) {
-        return item.sandbox_ctx && item.sandbox_ctx->manager ? governed : host;
+        return (item.sandbox_ctx && item.sandbox_ctx->manager) || (item.release && item.release->isGoverned())
+            ? governed : host;
     }
 
     //! Queues the item in its lane
@@ -2286,10 +2301,12 @@ public:
 
     //! Runs a native task on a callback worker, off the async I/O execution path
     /** @param task the task (ownership transferred); discarded instead of run if it cannot be dispatched
+        @param sandbox_ctx the sandbox context of the code that caused the task, which the task runs in and which
+        decides its lane; the calling thread, which can be an async I/O thread, is not in it
 
         @since %Qore 3.0
     */
-    DLLLOCAL void dispatchNativeTask(AsyncIoNativeTask* task);
+    DLLLOCAL void dispatchNativeTask(AsyncIoNativeTask* task, AsyncIoSandboxContext sandbox_ctx);
 
 private:
     //! the fork generation of the process that created the controller (see forked())

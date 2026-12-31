@@ -2314,14 +2314,25 @@ same path as an owner's, from a check of `shutting_down_programs` beside that of
 lock (`m`) and lock for the Qore-level `continuePoll()` calls (`qore_continue_poll_lock`):
 
 - `governed`: the items whose submitter was governed by a `SandboxManager` (`AsyncIoSandboxContext::manager`);
-- `host`: all others, and the items without a context: releases (`DT_RELEASE`) and native tasks.  A context with a
-  policy manager alone is one of host code that runs with the policy of a caller
-  (`SandboxManager::createTrustedBuildCall()`), such as the connections, timers and watches of a host's connection
-  manager that a request of a sandbox starts and that all users of the manager share.
+- `host`: all others, and the items without a context.  A context with a policy manager alone is one of host code that
+  runs with the policy of a caller (`SandboxManager::createTrustedBuildCall()`), such as the connections, timers and
+  watches of a host's connection manager that a request of a sandbox starts and that all users of the manager share.
 
 A callback or a step of sandboxed code that takes long, or that queues much work, thus takes no worker, queue lock or
 step lock that the work of the host needs.  The steps of each lane run one at a time, as before; a step of the host and
 one of governed code can run at the same time.  `setMaxCallbackWorkers(n)` sets the limit of each lane.
+
+Two kinds of items are not submitted by any code, and take the context of the code that caused them:
+
+- **Releases** (`DT_RELEASE`): the references that the controller drops for an operation or a timer, whose destructors
+  can be those of sandboxed code, keep the context of its submitter (`AsyncIoDeferredRelease::setContext()`).
+  `release()` applies it wherever it runs: on a worker, on the thread of other code that cancels the operation, or at
+  the stop of the dispatcher.  The caller of a synchronous `exec()` releases them in the context that it runs in.  The
+  last reference of an operation that is dropped without the controller (`releaseOpOnWorker()`) takes the context of
+  the code that drops it.
+- **Native tasks** (`dispatchNativeTask()`): the context that the operation keeps of its submitter, given with the task,
+  as a C++ step on the I/O thread does not run in it: the acquisition of the connection for a redirect of the HTTP
+  client.
 
 What covers the work of the whole controller covers both lanes:
 

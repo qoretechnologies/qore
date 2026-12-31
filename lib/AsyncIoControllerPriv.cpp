@@ -1000,6 +1000,8 @@ static void async_io_release_on_worker(T* op, T* AsyncIoDeferredRelease::* membe
             // the release runs in the Program of the operation's object; see AsyncIoDeferredRelease::getProgram()
             std::unique_ptr<AsyncIoDeferredRelease> refs(new AsyncIoDeferredRelease);
             refs.get()->*member = op;
+            // no context of the operation is at hand here: that of the code that drops the last reference
+            refs->setSubmitter(capture_async_io_sandbox_context());
             ctrl->dispatchDeferredRelease(refs.release());
             op = nullptr;
         }
@@ -1289,9 +1291,7 @@ void AsyncIoControllerPriv::PollInfo::cleanup(ExceptionSink* xsink) {
     refs.state_queue_obj = state_queue_obj;
     refs.spop_base = spop_base;
     // taken before the context is released below
-    refs.setModuleCleanup(sandbox_ctx);
-    refs.caller_restrictions = async_io_caller_restrictions(sandbox_ctx);
-    refs.lent_to_restrictions = async_io_lent_to_restrictions(sandbox_ctx);
+    refs.setContext(sandbox_ctx);
     sock_obj = nullptr;
     sock = nullptr;
     spop_obj = nullptr;
@@ -1354,9 +1354,22 @@ QoreProgram* AsyncIoDeferredRelease::getUdataProgram() const {
     }
 }
 
-void AsyncIoDeferredRelease::setModuleCleanup(const std::shared_ptr<const QoreSandboxContext>& ctx) {
+void AsyncIoDeferredRelease::setContext(const std::shared_ptr<const QoreSandboxContext>& ctx) {
     module_cleanup_delegate = async_io_module_cleanup_delegate(ctx);
     module_cleanup_canceled = async_io_module_cleanup_canceled(ctx);
+    setSubmitter(ctx);
+}
+
+void AsyncIoDeferredRelease::setSubmitter(const std::shared_ptr<const QoreSandboxContext>& ctx) {
+    caller_restrictions = async_io_caller_restrictions(ctx);
+    lent_to_restrictions = async_io_lent_to_restrictions(ctx);
+    if (ctx && (ctx->manager || ctx->policy_manager || ctx->isolation)) {
+        sandbox_ctx = ctx;
+    }
+}
+
+bool AsyncIoDeferredRelease::isGoverned() const {
+    return sandbox_ctx && sandbox_ctx->manager;
 }
 
 void AsyncIoDeferredRelease::release(ExceptionSink* xsink) {
@@ -1371,6 +1384,16 @@ void AsyncIoDeferredRelease::release(ExceptionSink* xsink) {
     // of other code that drains or cancels it, the stop of the dispatcher, a release without a controller): its
     // restrictions, and those that a lent object's method does not lend, are added to the thread's (qore#6844)
     QoreSubmitterRestrictionsHelper submitter_restrictions(caller_restrictions, lent_to_restrictions);
+    // and in its sandbox, as the arguments of a timer are released (aio_release_item_args()): the destructors count
+    // against its limits, and what they start belongs to it.  Declared before the guards, which use it
+    const AsyncIoSandboxContext ctx = std::move(sandbox_ctx);
+    sandbox_ctx.reset();
+    std::optional<QoreSandboxContextHelper> sandbox_guard;
+    std::optional<QoreWorkGenerationHelper> work_gen_guard;
+    if (ctx) {
+        sandbox_guard.emplace(*ctx);
+        work_gen_guard.emplace(ctx->work_gen);
+    }
     if (sock_obj) {
         sock_obj->deref(xsink);
         sock_obj = nullptr;
@@ -2663,9 +2686,7 @@ void AsyncIoControllerPriv::releaseObject(QoreObject* obj, const AsyncIoSandboxC
     }
     AsyncIoDeferredRelease refs;
     refs.sock_obj = obj;
-    refs.setModuleCleanup(ctx);
-    refs.caller_restrictions = async_io_caller_restrictions(ctx);
-    refs.lent_to_restrictions = async_io_lent_to_restrictions(ctx);
+    refs.setContext(ctx);
     try {
         releaseOffIoThread(refs, xsink);
     } catch (const std::bad_alloc&) {
@@ -2721,6 +2742,8 @@ void AsyncIoControllerPriv::releasePrivateData(AsyncIoDeferredRelease& refs, Exc
     AsyncIoControllerPriv* ctrl = const_cast<AsyncIoControllerPriv*>(current_io_controller);
     assert(ctrl);
     try {
+        // the code whose step drops the last reference governs the release
+        refs.setSubmitter(capture_async_io_sandbox_context());
         ctrl->releaseOffIoThread(refs, xsink);
     } catch (const std::bad_alloc&) {
         // as in releaseObject()
@@ -2737,10 +2760,10 @@ void AsyncIoControllerPriv::releaseStepResult(QoreHashNode*& poll_info, QoreHash
     refs.other = ex_hash;
     poll_info = nullptr;
     ex_hash = nullptr;
-    refs.module_cleanup_delegate = module_cleanup_delegate || async_io_module_cleanup_delegate(ctx);
-    refs.module_cleanup_canceled = async_io_module_cleanup_canceled(ctx);
-    refs.caller_restrictions = async_io_caller_restrictions(ctx);
-    refs.lent_to_restrictions = async_io_lent_to_restrictions(ctx);
+    refs.setContext(ctx);
+    if (module_cleanup_delegate) {
+        refs.module_cleanup_delegate = true;
+    }
     try {
         releaseOffIoThread(refs, xsink);
     } catch (const std::bad_alloc&) {
@@ -2768,8 +2791,7 @@ void AsyncIoControllerPriv::releaseOpPollInfo(PollInfo& pinfo, ExceptionSink* xs
         pinfo.spop_obj->ref();
         refs.spop_obj = pinfo.spop_obj;
     }
-    refs.setModuleCleanup(pinfo.sandbox_ctx);
-    refs.caller_restrictions = async_io_caller_restrictions(pinfo.sandbox_ctx);
+    refs.setContext(pinfo.sandbox_ctx);
     releaseOffIoThread(refs, xsink, pinfo.sync_release.get());
 }
 
@@ -2783,10 +2805,10 @@ void AsyncIoControllerPriv::releaseHeldException(AsyncIoExceptionRef& op_ex, con
     const AsyncIoSandboxContext& rel_ctx = ctx ? ctx : op_ex->getSandboxContext();
     AsyncIoDeferredRelease refs;
     refs.op_ex = std::move(op_ex);
-    refs.module_cleanup_delegate = module_cleanup_delegate || async_io_module_cleanup_delegate(rel_ctx);
-    refs.module_cleanup_canceled = async_io_module_cleanup_canceled(rel_ctx);
-    refs.caller_restrictions = async_io_caller_restrictions(rel_ctx);
-    refs.lent_to_restrictions = async_io_lent_to_restrictions(rel_ctx);
+    refs.setContext(rel_ctx);
+    if (module_cleanup_delegate) {
+        refs.module_cleanup_delegate = true;
+    }
     try {
         releaseOffIoThread(refs, xsink);
     } catch (const std::bad_alloc&) {
@@ -2799,9 +2821,11 @@ void AsyncIoControllerPriv::releaseHeldException(AsyncIoExceptionRef& op_ex, con
     }
 }
 
-void AsyncIoControllerPriv::dispatchNativeTask(AsyncIoNativeTask* task) {
+void AsyncIoControllerPriv::dispatchNativeTask(AsyncIoNativeTask* task, AsyncIoSandboxContext sandbox_ctx) {
+    std::unique_ptr<AsyncIoNativeTask> holder(task);
     ensureCallDispatcher();
-    call_dispatcher.load(std::memory_order_acquire)->dispatchNativeTaskAsync(task);
+    call_dispatcher.load(std::memory_order_acquire)->dispatchNativeTaskAsync(holder.release(),
+        std::move(sandbox_ctx));
 }
 
 void AsyncIoControllerPriv::snapshotSocketWaitGeneration(PollInfo& pinfo, QoreHashNode* poll_info) {
@@ -3187,9 +3211,7 @@ void AsyncIoControllerPriv::cleanupAbandonedCommand(Command& cmd, ExceptionSink*
                 refs.state_queue = cmd.submit_state_queue;
                 refs.state_queue_obj = cmd.submit_state_queue_obj;
                 refs.spop_base = cmd.submit_spop_base;
-                refs.setModuleCleanup(cmd.submit_sandbox_ctx);
-                refs.caller_restrictions = async_io_caller_restrictions(cmd.submit_sandbox_ctx);
-                refs.lent_to_restrictions = async_io_lent_to_restrictions(cmd.submit_sandbox_ctx);
+                refs.setContext(cmd.submit_sandbox_ctx);
                 cmd.submit_sock_obj = nullptr;
                 cmd.submit_sock = nullptr;
                 cmd.submit_spop_obj = nullptr;
@@ -3794,9 +3816,10 @@ void QoreCallDispatcher::dispatchReleaseAsync(AsyncIoDeferredRelease* release) {
     enqueue(std::move(item));
 }
 
-void QoreCallDispatcher::dispatchNativeTaskAsync(AsyncIoNativeTask* task) {
+void QoreCallDispatcher::dispatchNativeTaskAsync(AsyncIoNativeTask* task, AsyncIoSandboxContext sandbox_ctx) {
     AsyncWorkItem item{nullptr, nullptr, nullptr, nullptr, DT_NATIVE_TASK, nullptr, std::string()};
     item.native_task = task;
+    item.sandbox_ctx = std::move(sandbox_ctx);
     enqueue(std::move(item));
 }
 
@@ -12159,9 +12182,7 @@ void AsyncIoControllerPriv::ioThread(IoThreadContext& t, ExceptionSink* xsink) {
                     if (node) {
                         node->second.spop_base->ref();
                         refs.spop_base = node->second.spop_base;
-                        refs.setModuleCleanup(node->second.sandbox_ctx);
-                        refs.caller_restrictions = async_io_caller_restrictions(node->second.sandbox_ctx);
-                        refs.lent_to_restrictions = async_io_lent_to_restrictions(node->second.sandbox_ctx);
+                        refs.setContext(node->second.sandbox_ctx);
                     }
                     releaseOffIoThread(refs, xsink);
                 };
@@ -12952,9 +12973,7 @@ void AsyncIoControllerPriv::ioThread(IoThreadContext& t, ExceptionSink* xsink) {
                                 // is released off the I/O thread below
                                 AsyncIoDeferredRelease cancel_refs;
                                 cancel_refs.udata = it->second.cancel_cb;
-                                cancel_refs.setModuleCleanup(it->second.sandbox_ctx);
-                                cancel_refs.caller_restrictions = async_io_caller_restrictions(it->second.sandbox_ctx);
-                                cancel_refs.lent_to_restrictions = async_io_lent_to_restrictions(it->second.sandbox_ctx);
+                                cancel_refs.setContext(it->second.sandbox_ctx);
                                 it->second.cancel_cb = QoreValue();
                                 fired_cancel_refs.push_back(cancel_refs);
                             }
@@ -12986,9 +13005,6 @@ void AsyncIoControllerPriv::ioThread(IoThreadContext& t, ExceptionSink* xsink) {
             }
         }
         for (auto& te : timer_events) {
-            // taken before the context is moved to the dispatched callback
-            const bool te_delegate = async_io_module_cleanup_delegate(te.sandbox_ctx);
-            const bool te_canceled = async_io_module_cleanup_canceled(te.sandbox_ctx);
             // the references of the callback to dispatch, taken before the controller's reference is handed over
             ReferenceHolder<ResolvedCallReferenceNode> code_ref(xsink);
             ReferenceHolder<QoreListNode> args(xsink);
@@ -13022,8 +13038,7 @@ void AsyncIoControllerPriv::ioThread(IoThreadContext& t, ExceptionSink* xsink) {
             {
                 AsyncIoDeferredRelease refs;
                 refs.udata = te.udata;
-                refs.module_cleanup_delegate = te_delegate;
-                refs.module_cleanup_canceled = te_canceled;
+                refs.setContext(te.sandbox_ctx);
                 te.udata = QoreValue();
                 releaseOffIoThread(refs, xsink);
             }
@@ -13245,18 +13260,14 @@ void AsyncIoControllerPriv::ioThread(IoThreadContext& t, ExceptionSink* xsink) {
             t.loop->cancelTimer(id);
             AsyncIoDeferredRelease refs;
             refs.udata = tinfo.udata;
-            refs.setModuleCleanup(tinfo.sandbox_ctx);
-            refs.caller_restrictions = async_io_caller_restrictions(tinfo.sandbox_ctx);
-            refs.lent_to_restrictions = async_io_lent_to_restrictions(tinfo.sandbox_ctx);
+            refs.setContext(tinfo.sandbox_ctx);
             tinfo.udata = QoreValue();
             exit_timer_refs.push_back(refs);
             if (tinfo.cancel_cb.hasNode()) {
                 // the controller stops: the cancel callback is not run (see TimerInfo::cancel_cb)
                 AsyncIoDeferredRelease cancel_refs;
                 cancel_refs.udata = tinfo.cancel_cb;
-                cancel_refs.setModuleCleanup(tinfo.sandbox_ctx);
-                cancel_refs.caller_restrictions = async_io_caller_restrictions(tinfo.sandbox_ctx);
-                cancel_refs.lent_to_restrictions = async_io_lent_to_restrictions(tinfo.sandbox_ctx);
+                cancel_refs.setContext(tinfo.sandbox_ctx);
                 tinfo.cancel_cb = QoreValue();
                 exit_timer_refs.push_back(cancel_refs);
             }
@@ -14040,9 +14051,7 @@ bool AsyncIoControllerPriv::processCommands(IoThreadContext& t, ExceptionSink* x
                     AsyncIoDeferredRelease refs;
                     refs.spop_base = spop_base;
                     if (found) {
-                        refs.setModuleCleanup(pinfo_copy.sandbox_ctx);
-                        refs.caller_restrictions = async_io_caller_restrictions(pinfo_copy.sandbox_ctx);
-                        refs.lent_to_restrictions = async_io_lent_to_restrictions(pinfo_copy.sandbox_ctx);
+                        refs.setContext(pinfo_copy.sandbox_ctx);
                         if (pinfo_copy.continue_poll_in_flight) {
                             // a step runs on a worker: the cancellation waits for its result, as for a Cancel
                             uint64_t op_id = pinfo_copy.op_id;
@@ -14079,9 +14088,7 @@ bool AsyncIoControllerPriv::processCommands(IoThreadContext& t, ExceptionSink* x
                     AsyncIoDeferredRelease refs;
                     refs.spop_obj = obj;
                     if (found) {
-                        refs.setModuleCleanup(pinfo_copy.sandbox_ctx);
-                        refs.caller_restrictions = async_io_caller_restrictions(pinfo_copy.sandbox_ctx);
-                        refs.lent_to_restrictions = async_io_lent_to_restrictions(pinfo_copy.sandbox_ctx);
+                        refs.setContext(pinfo_copy.sandbox_ctx);
                         if (pinfo_copy.continue_poll_in_flight) {
                             // a step runs on a worker: the cancellation waits for its result, as for a Cancel
                             uint64_t op_id = pinfo_copy.op_id;
@@ -15015,8 +15022,7 @@ bool AsyncIoControllerPriv::processCommands(IoThreadContext& t, ExceptionSink* x
                     // Deliver result outside lock
                     if (finished && deliver_finished) {
                         // taken before the context is moved
-                        const bool dd_delegate = async_io_module_cleanup_delegate(dd.sandbox_ctx);
-                        const bool dd_canceled = async_io_module_cleanup_canceled(dd.sandbox_ctx);
+                        const AsyncIoSandboxContext dd_ctx = dd.queue_obj ? dd.sandbox_ctx : AsyncIoSandboxContext();
                         deliverResult(dd.queue, dd.queue_obj, dd.spop_obj, dd.has_on_complete,
                             dd.result, xsink, dd.owner, std::move(dd.sandbox_ctx), dd.sync_release.get(),
                             dd.app_pgm_id, std::move(dd.op_ex));
@@ -15029,8 +15035,7 @@ bool AsyncIoControllerPriv::processCommands(IoThreadContext& t, ExceptionSink* x
                             // the last reference to the Queue's object can be this one; see releaseOffIoThread()
                             AsyncIoDeferredRelease refs;
                             refs.queue_obj = dd.queue_obj;
-                            refs.module_cleanup_delegate = dd_delegate;
-                            refs.module_cleanup_canceled = dd_canceled;
+                            refs.setContext(dd_ctx);
                             dd.queue_obj = nullptr;
                             releaseOffIoThread(refs, xsink, dd.sync_release.get());
                         }
@@ -15688,8 +15693,7 @@ void AsyncIoControllerPriv::deliverDeferred(DeferredDelivery& dd, ExceptionSink*
     ASYNC_IO_TRACE("deliverResult key='%s' onComplete=%d\n",
         dd.key.c_str(), (int)dd.has_on_complete);
     // taken before the context is moved
-    const bool dd_delegate = async_io_module_cleanup_delegate(dd.sandbox_ctx);
-    const bool dd_canceled = async_io_module_cleanup_canceled(dd.sandbox_ctx);
+    const AsyncIoSandboxContext dd_ctx = dd.queue_obj ? dd.sandbox_ctx : AsyncIoSandboxContext();
     deliverResult(dd.queue, dd.queue_obj, dd.spop_obj, dd.has_on_complete, dd.result, xsink, dd.owner,
         std::move(dd.sandbox_ctx), dd.sync_release.get(), dd.app_pgm_id, std::move(dd.op_ex));
     dd.spop_obj = nullptr;
@@ -15702,8 +15706,7 @@ void AsyncIoControllerPriv::deliverDeferred(DeferredDelivery& dd, ExceptionSink*
         // the last reference to the Queue's object can be this one; see releaseOffIoThread()
         AsyncIoDeferredRelease refs;
         refs.queue_obj = dd.queue_obj;
-        refs.module_cleanup_delegate = dd_delegate;
-        refs.module_cleanup_canceled = dd_canceled;
+        refs.setContext(dd_ctx);
         dd.queue_obj = nullptr;
         releaseOffIoThread(refs, xsink, dd.sync_release.get());
     }
@@ -15777,9 +15780,7 @@ void AsyncIoControllerPriv::AbortThenDeliverTask::deliver(bool call_on_complete,
     refs.queue_obj = dd.queue_obj;
     // the exception kept for onComplete(), used or not (qore#9181)
     refs.op_ex = std::move(dd.op_ex);
-    refs.setModuleCleanup(dd.sandbox_ctx);
-    refs.caller_restrictions = async_io_caller_restrictions(dd.sandbox_ctx);
-    refs.lent_to_restrictions = async_io_lent_to_restrictions(dd.sandbox_ctx);
+    refs.setContext(dd.sandbox_ctx);
     dd.spop_obj = nullptr;
     dd.result = nullptr;
     dd.queue = nullptr;
@@ -17451,8 +17452,7 @@ void AsyncIoControllerPriv::deliverResult(Queue* queue, QoreObject* queue_obj, Q
     // Drop onComplete() dispatch quietly if the poll operation's object is being destroyed or deleted (qore#9112)
     bool call_on_complete = dispatch_on_complete && spop_obj->isCurrent();
     // taken before the context is moved to a dispatched onComplete()
-    const bool delegate = async_io_module_cleanup_delegate(sandbox_ctx);
-    const bool canceled = async_io_module_cleanup_canceled(sandbox_ctx);
+    const AsyncIoSandboxContext refs_ctx = sandbox_ctx;
     // the exception kept for onComplete() goes with a dispatched onComplete(); otherwise it is released off the I/O
     // thread, as its values can have destructors (see AsyncIoHeldException; qore#9181)
     if (!call_on_complete || !result) {
@@ -17463,8 +17463,7 @@ void AsyncIoControllerPriv::deliverResult(Queue* queue, QoreObject* queue_obj, Q
         AsyncIoDeferredRelease refs;
         refs.spop_obj = obj;
         refs.other = hash;
-        refs.module_cleanup_delegate = delegate;
-        refs.module_cleanup_canceled = canceled;
+        refs.setContext(refs_ctx);
         releaseOffIoThread(refs, xsink);
     };
     if (dispatch_on_complete && !result) {
@@ -17491,8 +17490,7 @@ void AsyncIoControllerPriv::deliverResult(Queue* queue, QoreObject* queue_obj, Q
         if (!call_on_complete && spop_obj) {
             AsyncIoDeferredRelease refs;
             refs.spop_obj = spop_obj;
-            refs.module_cleanup_delegate = delegate;
-            refs.module_cleanup_canceled = canceled;
+            refs.setContext(refs_ctx);
             releaseOffIoThread(refs, xsink, sync_release);
             spop_obj = nullptr;
         }
