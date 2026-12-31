@@ -1,0 +1,117 @@
+#!/usr/bin/env qore
+# -*- mode: qore; indent-tabs-mode: nil -*-
+# Copyright (C) 2026 Qore Technologies, s.r.o.
+# test-timeout: 120
+
+/** A child process can use OpenSSL in its own threads also when a thread of the parent was ending at the time of the
+    fork (see "The end of a thread in OpenSSL" in design/fork-handlers.md)
+*/
+
+%modern
+%no-child-restrictions
+
+%prepend-module-path "${SCRIPT_DIR}/../../../../qlib"
+%requires QUnit
+
+%exec-class ForkEndingOpenSslThreadTest
+
+class ForkEndingOpenSslThreadTest inherits QUnit::Test {
+    public {
+        #! only a guard against a hang
+        const Deadline = 60s;
+
+        #! the child's own guard: it reports a hang before the parent gives up
+        const ChildDeadline = 30s;
+    }
+
+    constructor() : QUnit::Test("ForkEndingOpenSslThreadTest", "1.0", \ARGV) {
+        addTestCase("fork() while a thread ends in OpenSSL", \endingThreadTest());
+        addTestCase("threads that used OpenSSL and ended", \endedThreadsTest());
+        set_return_value(main());
+    }
+
+    #! Returns the hash made by a new thread, or the error of the wait for it
+    private static string hashInThread() {
+        Queue q();
+        background sub () {
+            try {
+                q.push(SHA256("qore"));
+            } catch (hash<ExceptionInfo> ex) {
+                q.push(ex.err);
+            }
+        }();
+        try {
+            return q.get(ChildDeadline);
+        } catch (hash<ExceptionInfo> ex) {
+            return ex.err;
+        }
+    }
+
+    #! Returns what a new thread of a child process reports
+    private string runChild() {
+        Socket control();
+        control.bind("127.0.0.1:0");
+        control.listen();
+        int port = control.getSocketInfo().port;
+        int pid = fork();
+        if (!pid) {
+            string report = ForkEndingOpenSslThreadTest::hashInThread();
+            try {
+                Socket s();
+                s.connect("127.0.0.1:" + port, ChildDeadline);
+                s.send(report + "\n");
+            } catch (hash<ExceptionInfo> ex) {
+            }
+            exit(0);
+        }
+        assertGt(0, pid, "fork() succeeded");
+        *Socket s = control.accept(Deadline);
+        assertTrue(exists s, "the child reported");
+        string report = "";
+        while (!report.val() || report[report.size() - 1] != "\n") {
+            report += s.recv(1, Deadline);
+        }
+        return trim(report);
+    }
+
+    endingThreadTest() {
+        if (!Option::HAVE_FORK) {
+            testSkip("fork() is not available");
+        }
+        if (!Option::HAVE_LIBRARY_DEBUGGING) {
+            testSkip("dbg_hold_openssl_thread_end() is only registered in a library-debug build");
+        }
+        string expected = SHA256("qore");
+        for (int i = 0; i < 3; ++i) {
+            Queue q();
+            background sub () {
+                try {
+                    call_function("dbg_hold_openssl_thread_end", Deadline.durationMilliseconds());
+                    q.push("held at its end");
+                } catch (hash<ExceptionInfo> ex) {
+                    q.push(ex.err + ": " + ex.desc);
+                }
+            }();
+            assertEq("held at its end", q.get(Deadline));
+            assertTrue(call_function("dbg_wait_openssl_thread_end_held", Deadline.durationMilliseconds()),
+                "the thread is held in OpenSSL");
+            assertEq(expected, runChild(), "round " + i);
+            assertTrue(call_function("dbg_openssl_thread_end_guarded", Deadline.durationMilliseconds()),
+                "the thread was held with the lock that fork() waits for, and fork() ended the hold");
+            # the lock is free again in the parent
+            assertEq(expected, ForkEndingOpenSslThreadTest::hashInThread());
+        }
+    }
+
+    endedThreadsTest() {
+        if (!Option::HAVE_FORK) {
+            testSkip("fork() is not available");
+        }
+        string expected = SHA256("qore");
+        for (int i = 0; i < 20; ++i) {
+            # the thread that made the hash can still be ending while the process is copied
+            assertEq(expected, ForkEndingOpenSslThreadTest::hashInThread());
+            assertEq(expected, runChild(), "round " + i);
+        }
+    }
+}

@@ -34,7 +34,12 @@ class ConnectionHandler inherits AbstractHttpRequestHandler {
 class ForkInheritedSocketsTest inherits QUnit::Test {
     public {
         #! only a guard against a hang: the first request to an HTTP server can take 12 s under valgrind
-        const Deadline = 120s;
+        /** Less than the time limit of the test, so that a hang normally fails the case that has it, with its label
+        */
+        const Deadline = 60s;
+
+        #! the same in a child process, which reports the wait that hangs before the parent gives up
+        const ChildDeadline = 40s;
 
         #! the ways to give up a socket
         const Closes = ("close", "delete");
@@ -105,7 +110,8 @@ class ForkInheritedSocketsTest inherits QUnit::Test {
             assertTrue(call_function("dbg_async_io_pause_wait_registration"), "the I/O thread was held");
         }
         assertGt(0, pid, "fork() succeeded");
-        Socket s = control.accept(Deadline);
+        *Socket s = control.accept(Deadline);
+        assertTrue(exists s, "the child reported");
         string report = "";
         while (!report.val() || report[report.size() - 1] != "\n") {
             report += s.recv(1, Deadline);
@@ -358,19 +364,19 @@ class ForkInheritedSocketsTest inherits QUnit::Test {
                     Queue q();
                     background sub () {
                         try {
-                            q.push(server.recv(4, Deadline));
-                            q.push("received " + server.recv(4, Deadline));
+                            q.push(server.recv(4, ChildDeadline));
+                            q.push("received " + server.recv(4, ChildDeadline));
                         } catch (hash<ExceptionInfo> ex) {
                             q.push(ex.err);
                         }
                     }();
                     # the first message shows that the thread runs
-                    conn.client.send("1234");
-                    q.get(Deadline);
+                    conn.client.send("1234", ChildDeadline);
+                    q.get(ChildDeadline);
                     date start = now_us();
                     server.close();
-                    string rv = q.get(Deadline);
-                    return now_us() - start < Deadline / 2 ? rv : "late " + rv;
+                    string rv = q.get(ChildDeadline);
+                    return now_us() - start < ChildDeadline / 2 ? rv : "late " + rv;
                 });
                 assertRegex("^SOCKET-", child.report, label);
                 if (!ssl) {

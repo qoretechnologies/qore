@@ -115,6 +115,7 @@ cannot deadlock with a thread that keeps to the order.
 | 1610 | the registry of the keyed hash sites of debug builds (`dbg_keyed_hash_sites`, qore#7750): taken when a container with a keyed hash is constructed | ACQUIRE | allocation tracking |
 | 1615 | the first use of a condition, a smart lock or a queue in a child (`qore_condition_ops::getRenewLock()`): taken under any lock above when such an object has the generation of another process; its holder initializes the object again and waits for nothing: it only tries the object's own mutex, calls no Qore code and allocates nothing | ACQUIRE | — |
 | 1620 | the table of the sites of the smart locks held exclusively, of debug builds (`dbg_smart_lock_sites`, qore#8166): taken at each exclusive grab and release of a smart lock (`Mutex`, an `RWLock`'s write lock, the gates of synchronized code), which the error of a lock deleted while another thread holds it names; it is taken with the smart lock's own lock held, so a prepare handler that waited for it would leave that lock held in the child: the child tries it, keeps the table if it is free (no thread was changing it at the fork), and otherwise creates it again and abandons the table, which stays reachable | RESET | allocation tracking |
+| 1640 | the end of the threads of the library in OpenSSL (`openssl_thread_end_lock` in `lib/thread.cpp`); see "The end of a thread in OpenSSL" | ACQUIRE | allocation tracking |
 | 1900 | debug output (`printd()`) | ACQUIRE | allocation tracking |
 | 1925 | the locks of `stdout` and `stderr` (`std_streams`, `QoreStdStreamLocker`), which belong to the C library, and the locks that take their place in a child that lost a stream; see "The standard streams" | none before `fork()`; a handler of its own in the child | a holder can wait for room in a pipe, and then checks for cancellation (thread list, condition waker): `fork()` never waits for it |
 | 1950 | allocation tracking (only with `ENABLE_ALLOC_TRACKING`) | ACQUIRE | — |
@@ -176,6 +177,29 @@ builds.
 - A recursive lock must not be created during static initialization: the recursive mutex attributes are only
   initialized by `qore_init()`, and a `QoreRecursiveThreadLock` created before is not recursive. Locks that a handler
   needs before their first use are created in `qore_init()` (`qore_aot_runtime_init_once()`).
+
+### The end of a thread in OpenSSL
+
+OpenSSL keeps data for each thread that uses it (its error queue, its random generators), and a register of these
+threads with one process-wide lock. A thread takes the lock when it uses OpenSSL for the first time, and when it ends:
+the lock is held while the data are freed, by a thread-local destructor if the thread did not do it itself. A child
+copied at that moment has the lock held by a thread that does not exist in it, and every thread that the child starts
+waits forever at its first use of OpenSSL, also for a hash (`Object::uniqueHash()`) or a plain socket.
+
+A thread of the library therefore calls `OPENSSL_thread_stop()` itself at its end (`q_end_openssl_thread()`), after its
+Qore data have been released, with the lock of rank 1640 held, which `fork()` acquires. It holds the lock only while
+OpenSSL frees the data; OpenSSL's own lock serializes the ending threads in any case. The signal thread makes the call
+too: Qore's `fork()` waits for its end before the process is copied, but the `fork()` of native code does not.
+
+The native threads in which the library runs none of the code that can use OpenSSL do not make the call: the reapers of
+threads, the condition waker, the watchdog of the sandbox limits, the thread that compiles with LLVM, and the thread
+that waits for a child process. A thread that did not use OpenSSL has no data there to free.
+
+`examples/test/qore/threads/fork-ending-openssl-thread.qtest` holds an ending thread with OpenSSL's lock held (a debug
+hook registers an OpenSSL provider without algorithms, whose function for the end of a thread OpenSSL calls there) until
+`fork()` waits for it, and uses OpenSSL in a new thread of the child.
+
+What remains is named under "What is not covered".
 
 ### The close-on-exec window of pipes
 
@@ -830,6 +854,8 @@ a `ThreadPool`, a callback worker and the main thread fork.
   own.  Qore's `fork()` is refused in a signal handler.
 - The number of the running threads that a sandbox counts against its thread limit (`SandboxManager::setMaxThreads()`)
   keeps the threads of the parent: a child can reach the limit sooner, with the usual error.
+- An OpenSSL provider that is loaded from outside and whose own function for the end of a thread calls `fork()`: it runs
+  with the lock of `q_end_openssl_thread()` held, for which that `fork()` would wait.  No such provider is known.
 - A wait for something that only a thread of the parent would have done (`Condition::wait()`, `Queue::get()`,
   `Counter::waitForZero()`): it cannot be told apart from a wait for something that is still to come, and lasts for ever
   or until its timeout.
@@ -847,8 +873,11 @@ a `ThreadPool`, a callback worker and the main thread fork.
   about invalid settings at startup, and those of the AOT compiler and of the loading of AOT modules. In a child on
   musl and macOS such a call waits forever for a lost stream. On glibc it never waits, but if it was such code that
   used the stream in the parent, the child can write the text in its buffer again.
-- Locks of third-party libraries (OpenSSL, LLVM, PCRE2, c-ares) and of the C++ runtime (the guard of a function-local
-  static that another thread was initializing, for the statics that do not read the environment).
+- OpenSSL's lock of its register of threads, when a thread uses OpenSSL for the first time at the moment of the fork
+  (it is held for a few instructions), and when a thread ends that the library did not start or that uses OpenSSL again
+  in a thread-local destructor (see "The end of a thread in OpenSSL" for the others).
+- Other locks of third-party libraries (OpenSSL, LLVM, PCRE2, c-ares) and of the C++ runtime (the guard of a
+  function-local static that another thread was initializing, for the statics that do not read the environment).
 - Process-wide locks of modules that do not register fork handlers (the in-tree modules do; see "Module locks").
 - On systems without `pipe2()` (macOS before 27), a program that other code starts with `posix_spawn()`, `vfork()` or
   the C library's `system()` while a pipe of the library is in its close-on-exec window: these run no fork handler
