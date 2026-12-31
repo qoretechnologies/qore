@@ -27,7 +27,7 @@
 
 %requires Util
 %requires(reexport) DataProvider >= 3.74
-%requires(reexport) FileLocationHandler >= 3.27
+%requires(reexport) FileLocationHandler >= 3.28
 
 %modern
 

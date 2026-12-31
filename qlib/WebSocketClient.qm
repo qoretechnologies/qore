@@ -33,13 +33,13 @@
 %modern
 
 %requires(reexport) WebSocketUtil >= 1.6
-%requires Util >= 1.0
-%requires(reexport) ConnectionProvider >= 3.26
+%requires Util >= 3.19
+%requires(reexport) ConnectionProvider >= 3.41
 %requires(reexport) DataProvider >= 3.76
 %requires(reexport) Logger >= 1.12
 %requires AsyncSocketIo >= 3.11
 %requires ProducerClose >= 1.3
-%requires HttpClientIo >= 1.50
+%requires HttpClientIo >= 1.55
 %requires HttpUtil
 %requires AsyncApi >= 1.9
 
@@ -50,7 +50,7 @@
 module WebSocketClient {
     # the module registers process-wide functionality (data provider factories, types, apps or callbacks)
     domains = "PROCESS_CONTROL,THREAD_CONTROL";
-    version = "2.30";
+    version = "2.31";
     desc = "user module for providing client support for the WebSocket protocol";
     author = "David Nichols <david@qore.org>";
     url = "http://qore.org";
@@ -534,6 +534,10 @@ foreach hash<DataProviderDebugInfo> debug in (info) {
 */
 /** @page websocketclient_relnotes WebSocketClient Module Release History
 
+
+    @section wsc_v2_31 v2.31
+    - the environment variables in a CA certificate location that the host permitted are also used for the clients of
+      polling operations and pings that sandboxed code starts (see @ref util_env_subst_grants "the permission")
 
     @section wsc_v2_30 v2.30
     - @ref WebSocketClient::WebSocketClientDataProviderBase::updateConnectionObjects() "updateConnectionObjects()"
@@ -5553,7 +5557,7 @@ ws.setEventQueue();
         http_opts += opts;
         # the CA certificate data (and a CA file location that no client reads) is given to the manager as a trust
         # store (qore#8969)
-        http_opts = HttpClientIo::http_client_ca_trust_options(http_opts, "WEBSOCKET-ERROR");
+        http_opts = HttpClientIo::http_client_ca_trust_options(http_opts, "WEBSOCKET-ERROR", True);
         url = getString(opts, "url", True);
 
         # the client certificate and key are read now, by the code that creates the client, as HTTPClient reads them
@@ -10873,7 +10877,8 @@ public class WebSocketConnectionObject inherits ConnectionProvider::AbstractConn
         # the ping is made from the connection's members, which restricted code that was lent the connection can
         # change: for such code, from a private copy with its creator's target (qore#7327)
         WebSocketConnectionObject src = cast<WebSocketConnectionObject>(getLentTargetSource());
-        hash<auto> http_opts = src.opts{keys HttpConnection::ConnectionScheme.options};
+        *EnvReferenceGrant env_grant = has_env_permission ? grantEnvReferences() : NOTHING;
+        hash<auto> http_opts = bindEnvReferences(src.opts){keys HttpConnection::ConnectionScheme.options};
         string url = getPollConnectUrl(src);
         http_opts.url = url;
         hash<auto> headers;
@@ -10991,7 +10996,7 @@ public class WebSocketConnectionObject inherits ConnectionProvider::AbstractConn
             rtopts = {} + rtopts;
         }
         hash<auto> opts = {"url": url} + rtopts{"logger", "reconnect", "yield", "start_thread", "connect_timeout",
-            "async_io"} + self.opts;
+            "async_io"} + bindEnvReferences(self.opts);
         if (!opts.logger && logger) {
             opts.logger = logger;
         }
@@ -11046,6 +11051,7 @@ public class WebSocketConnectionObject inherits ConnectionProvider::AbstractConn
         AbstractConnection src = getLentDataProviderSource(constructor_options);
         # the provider's client is the connection's client, with every option of the connection, also its TLS client
         # options, which a selection of its options dropped (qore#9124)
+        *EnvReferenceGrant env_grant = has_env_permission ? grantEnvReferences() : NOTHING;
         # tls-options: none - the provider takes the connection's client, which has every option of the connection
         return new WebSocketClientDelayedDataProvider({
             "wsclient": cast<WebSocketClientWithSerialization>(cast<WebSocketConnectionObject>(src).getImpl(False)),
@@ -11070,6 +11076,11 @@ public class WebSocketConnectionObject inherits ConnectionProvider::AbstractConn
     #! Returns the ConnectionSchemeInfo hash for this object
     private hash<ConnectionSchemeInfo> getConnectionSchemeInfoImpl() {
         return ConnectionScheme;
+    }
+
+    #! Returns @ref True "True": the clients replace the environment variable references in the file locations
+    private bool keepsEnvReferences() {
+        return True;
     }
 }
 

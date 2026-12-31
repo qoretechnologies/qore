@@ -34,8 +34,8 @@
 # need MailMessage classes
 %requires MailMessage >= 1.5.1
 
-%requires Util >= 3.13
-%requires(reexport) ConnectionProvider >= 3.10
+%requires Util >= 3.19
+%requires(reexport) ConnectionProvider >= 3.41
 %requires(reexport) DataProvider >= 3.3
 
 # assume local var scope, do not use "$" for vars, members, and method calls
@@ -44,7 +44,7 @@
 module SmtpClient {
     # the module registers process-wide functionality (data provider factories, types, apps or callbacks)
     domains = "PROCESS_CONTROL";
-    version = "2.10";
+    version = "2.11";
     desc = "SMTP client support module";
     author = "Wolfgang Ritzinger <aargon@rat.at>, Marian Bonda <marian_bonda@users.sourceforge.net>, "
         "Pavol Potoncok <ppotancok@gmail.com>";
@@ -186,6 +186,10 @@ smtp.sendMessage(msg);@endcode
     - http://tools.ietf.org/html/rfc2822: message structure, headers, body, etc
 
     @section smtpclient_relnotes SmtpClient Release Notes
+
+    @subsection smtpclient_v2_11 SmtpClient 2.11
+    - the environment variables in a CA certificate location that the host permitted are also used for the clients of
+      polling operations and pings that sandboxed code starts (see @ref util_env_subst_grants "the permission")
 
     @subsection smtpclient_v2_10 SmtpClient 2.10
     - the polling methods of a connection make the same checks as \c get()
@@ -2531,6 +2535,7 @@ public class SmtpConnection inherits ConnectionProvider::AbstractConnectionWithI
         }
         # the client is created from the connection's members, which restricted code that was lent the connection can
         # change: for such code, from a private copy with its creator's target (qore#7327)
+        *EnvReferenceGrant env_grant = has_env_permission ? grantEnvReferences() : NOTHING;
         return new SmtpPingPollOperation(cast<SmtpConnection>(getLentTargetSource()).getImpl(False));
     }
 
@@ -2554,6 +2559,7 @@ public class SmtpConnection inherits ConnectionProvider::AbstractConnectionWithI
         }
         # the client is created from the connection's members, which restricted code that was lent the connection can
         # change: for such code, from a private copy with its creator's target (qore#7327)
+        *EnvReferenceGrant env_grant = has_env_permission ? grantEnvReferences() : NOTHING;
         return new SmtpSendPollOperation(cast<SmtpConnection>(getLentTargetSource()).getImpl(False), message);
     }
 
@@ -2594,7 +2600,8 @@ public class SmtpConnection inherits ConnectionProvider::AbstractConnectionWithI
         hash<auto> copts = {
             "log": rtopts.log,
             "dbglog": rtopts.dbglog,
-        } + opts.("auth_mechanism", "connect_timeout", "token", "ssl_verify_cert", "ssl_ca_file", "ssl_ca_cert_data");
+        } + bindEnvReferences(opts).("auth_mechanism", "connect_timeout", "token", "ssl_verify_cert", "ssl_ca_file",
+            "ssl_ca_cert_data");
         if (exists opts.timeout) {
             copts.read_timeout = opts.timeout;
         }
@@ -2654,6 +2661,11 @@ public class SmtpConnection inherits ConnectionProvider::AbstractConnectionWithI
     #! Returns the ConnectionSchemeInfo hash for this object
     private hash<ConnectionSchemeInfo> getConnectionSchemeInfoImpl() {
         return ConnectionScheme;
+    }
+
+    #! Returns @ref True "True": the clients replace the environment variable references in the file locations
+    private bool keepsEnvReferences() {
+        return True;
     }
 }
 

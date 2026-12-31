@@ -72,6 +72,14 @@ public class RemoveFileTest inherits QUnit::Test {
 
         # this call should throw an exception
         assertThrows("REMOVE-FILE-ERROR", \remove_file(), (path));
+        # with the error number as its argument
+        *int errnum;
+        try {
+            remove_file(path);
+        } catch (hash<ExceptionInfo> ex) {
+            errnum = ex.arg;
+        }
+        assertEq(Err::ENOENT, errnum);
 
         # now let's create a directory (not a file)...
         string dir_path = make_tmp_dir();

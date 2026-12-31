@@ -31,7 +31,7 @@
 %modern
 
 module FsUtil {
-    version = "1.5";
+    version = "1.6";
     desc = "user module providing file system related functionality";
     author = "Tomas Heger";
     url = "http://qore.org";
@@ -81,6 +81,36 @@ module FsUtil {
     @ref FsUtil::WinPathHandler
 
     @section fsutil_relnotes Release Notes
+
+    @subsection fsutil_v1_6 Version 1.6
+    - an exception for an error of the system, or for a target that exists, has the error number as its argument
+    - @ref FsUtil::copy_tree() "copy_tree()", @ref FsUtil::copy_path() "copy_path()",
+      @ref FsUtil::merge_tree() "merge_tree()", @ref FsUtil::merge_path() "merge_path()" and
+      @ref FsUtil::copy_dir_structure() "copy_dir_structure()" refuse a destination in the source directory with
+      \c SAME-DIR-ERROR, as they refuse a symbolic link in the source that leads back to a directory that is being
+      copied if the depth of the copy is not limited; a copy that follows symbolic links resolves a link with a
+      relative target from the directory of the link
+    - with \a overwrite, a directory or a symbolic link that the path of the source leads through is not replaced
+      (@ref FsUtil::copy_tree() "copy_tree()": \c SAME-DIR-ERROR, @ref FsUtil::move_path() "move_path()":
+      \c SAME-PATH-ERROR), and @ref FsUtil::copy_file() "copy_file()" then refuses to copy a file onto itself also if
+      the destination is its directory or a symbolic link to it (\c SAME-FILE-ERROR)
+    - without \a follow_symlinks, a symbolic link to a directory is copied as a link, as one to a file is:
+      @ref FsUtil::copy_tree() "copy_tree()", @ref FsUtil::copy_path() "copy_path()",
+      @ref FsUtil::merge_tree() "merge_tree()" and @ref FsUtil::merge_path() "merge_path()" copied the directory
+      before; \c copy_tree() and \c merge_tree() refuse such a link as the source (\c NOT-DIRECTORY-ERROR), and
+      \c merge_path() copies it into the destination and does not merge the directory
+    - a symbolic link that replaces a file or a link (\a overwrite) is created before what it replaces is removed, which
+      stays if the link cannot be created
+    - @ref FsUtil::merge_tree() "merge_tree()" and @ref FsUtil::merge_path() "merge_path()" raise
+      \c PATH-EXISTS-ERROR for a file whose name is that of a directory in the destination (\a overwrite); the file
+      was written into that directory before
+    - @ref FsUtil::copy_dir_structure() "copy_dir_structure()" raises \c DIR-CREATE-FAILURE for a directory that cannot
+      be made, which it left out before
+    - @ref FsUtil::join_paths() "join_paths()", and so the functions that copy directories, take names with bytes that
+      are invalid in the character encoding
+    - @ref FsUtil::remove_path() "remove_path()" of a symbolic link to a directory removes the link and nothing in the
+      directory, also if the path ends with a separator, as do the functions that replace such a link with
+      \a overwrite, and @ref FsUtil::remove_tree() "remove_tree()" refuses such a link
 
     @subsection fsutil_v1_5 Version 1.5
     - added @ref FsUtil::walk() to visit directory trees in top-down or bottom-up order (issue #3000)
@@ -281,13 +311,27 @@ public namespace FsUtil {
                     continue;
                 }
 
-                if (result != "" && result[-1] != self.delimiters[0]) {
+                if (result != "" && !endsWithDelimiter(result)) {
                     result += self.delimiters[0];
                 }
                 result = result + path2;
             }
 
             return result;
+        }
+
+        #! Returns True if the path ends with the delimiter
+        private bool endsWithDelimiter(string path) {
+            try {
+                return path[-1] == self.delimiters[0];
+            } catch (hash<ExceptionInfo> ex) {
+                if (ex.err != "INVALID-ENCODING") {
+                    rethrow;
+                }
+                # a name can have bytes that are invalid in the encoding, where the delimiter is a single byte
+                binary b = binary(path);
+                return b[b.size() - 1] == Slash;
+            }
         }
     }
 
@@ -395,7 +439,12 @@ bool b = path_exists("/tmp/broken_link", True);  # False (target doesn't exist)
 
     const TMP_MAX_ATTEMPTS = 10000;
 
-    #! The maximum number of dangling symbolic links followed at the target of a copy without overwrite
+    #! The separator of a path as a byte
+    const Slash = 47;
+    #! "." as a byte
+    const Dot = 46;
+
+    #! The maximum number of symbolic links followed at the target of a copy without overwrite, or on the way to a path
     const MaxSymlinkDepth = 40;
 
     #! Creates a unique temporary directory and returns its absolute path
@@ -426,6 +475,49 @@ bool b = path_exists("/tmp/broken_link", True);  # False (target doesn't exist)
     string sub normalize_fs_path(string path) {
         string def_enc = get_default_encoding();
         return path.encoding() == def_enc ? path : convert_encoding(path, def_enc);
+    }
+
+    #! Returns True if a copy takes the path as a directory: a symbolic link to one only if links are followed
+    bool sub is_copied_dir_intern(string path, bool follow_symlinks) {
+        return is_dir(path) && (follow_symlinks || !is_link(path));
+    }
+
+    #! Returns the path to which the symbolic links at the given path lead; the path itself if it is no link
+    string sub get_link_target_intern(string path) {
+        string target = path;
+        for (int i = 0; i < MaxSymlinkDepth; ++i) {
+            if (!is_link(target)) {
+                return target;
+            }
+            string link = readlink(target);
+            target = absolute_path(link) ? link : join_paths(dirname(target), link);
+        }
+        # the links lead to each other: the system reports it for the path
+        return path;
+    }
+
+    #! Returns a path without the separators at its end, and without "." as its last names
+    /** With one of them, the system follows a symbolic link at the end of the path, and dirname() gives the path itself
+        and not its parent directory.
+    */
+    string sub strip_path_end(string path) {
+        # by bytes: a name can have bytes that are invalid in the encoding (qore#6862)
+        binary b = binary(path);
+        int size = b.size();
+        while (size > 1) {
+            if (b[size - 1] == Slash) {
+                --size;
+            } else if (b[size - 1] == Dot && b[size - 2] == Slash) {
+                # "/." is the root directory
+                size -= size > 2 ? 2 : 1;
+            } else {
+                break;
+            }
+        }
+        if (size < b.size()) {
+            path = binary_to_string(b.substr(0, size), path.encoding());
+        }
+        return path;
     }
 
     #! The implementation of make_tmp_dir() for the code of the module, without the caller check
@@ -464,7 +556,8 @@ bool b = path_exists("/tmp/broken_link", True);  # False (target doesn't exist)
                     continue;
                 } else {
                     # another (unexpected) error
-                    throw "DIR-WRITE-ERROR", sprintf("Directory %y couldn't be created: %s", tmp_path, strerror(err));
+                    throw "DIR-WRITE-ERROR", sprintf("Directory %y couldn't be created: %s", tmp_path,
+                        strerror(err)), err;
                 }
             }
         }
@@ -543,7 +636,7 @@ bool b = path_exists("/tmp/broken_link", True);  # False (target doesn't exist)
                 } else {
                     # another (unexpected) error
                     throw "FILE-WRITE-ERROR", sprintf("File %y couldn't be created: %s",
-                                                      tmp_file.path, strerror(err));
+                                                      tmp_file.path, strerror(err)), err;
                 }
             }
         }
@@ -666,7 +759,8 @@ bool b = path_exists("/tmp/broken_link", True);  # False (target doesn't exist)
     #! The implementation of remove_file() for the code of the module, without the caller check
     sub remove_file_intern(string path) {
         if (unlink(path) != 0) {
-            throw "REMOVE-FILE-ERROR", sprintf("Unable to remove %s: %s", path, strerror());
+            int errnum = errno();
+            throw "REMOVE-FILE-ERROR", sprintf("Unable to remove %s: %s", path, strerror(errnum)), errnum;
         }
     }
 
@@ -698,7 +792,12 @@ bool b = path_exists("/tmp/broken_link", True);  # False (target doesn't exist)
         # Keep the default (filesystem) encoding so filesystem bytes (including non-UTF-8 entries)
         # are passed unchanged to filesystem APIs without re-encoding (qore#6862, qore#9474).
         string def_enc = get_default_encoding();
-        string parent = normalize_fs_path(path);
+        string parent = strip_path_end(normalize_fs_path(path));
+        # a symbolic link cannot be removed as a directory: nothing in the directory behind it is removed then
+        if (is_link(parent)) {
+            throw "REMOVE-TREE-ERROR", sprintf("failed to remove directory %y: it is a symbolic link", parent),
+                Err::ENOTDIR;
+        }
         Dir dir(def_enc);
         dir.chdir(parent);
 
@@ -739,7 +838,8 @@ bool b = path_exists("/tmp/broken_link", True);  # False (target doesn't exist)
 
         # directory specified by path should be empty now
         if (rmdir(parent)) {
-            throw "REMOVE-TREE-ERROR", sprintf("failed to remove directory %y: %s", parent, strerror());
+            int errnum = errno();
+            throw "REMOVE-TREE-ERROR", sprintf("failed to remove directory %y: %s", parent, strerror(errnum)), errnum;
         }
     }
 
@@ -759,7 +859,12 @@ bool b = path_exists("/tmp/broken_link", True);  # False (target doesn't exist)
 
     #! The implementation of remove_path() for the code of the module, without the caller check
     sub remove_path_intern(string path) {
+        # with a separator at the end, the path of a symbolic link would be that of the directory behind it
         if (is_dir(path)) {
+            path = strip_path_end(path);
+        }
+        # is_dir() follows a symbolic link: the link itself is removed, and not what the directory behind it holds
+        if (is_dir(path) && !is_link(path)) {
             remove_tree_intern(path);
         } else {
             remove_file_intern(path);
@@ -1001,7 +1106,7 @@ FsUtil::walk(".", sub (string path, list<string> dirs, list<string> files) {
                 return False;
             }
 
-            throw "FILE-STAT-ERROR", sprintf("Couldn't stat path: %s", strerror());
+            throw "FILE-STAT-ERROR", sprintf("Couldn't stat path: %s", ex.desc), ex.arg;
         }
 
         if (!exists stat1 || !exists stat2) {
@@ -1009,25 +1114,139 @@ FsUtil::walk(".", sub (string path, list<string> dirs, list<string> files) {
                 return False;
             }
 
-            throw "FILE-STAT-ERROR", sprintf("Couldn't stat path: %s", strerror());
+            int errnum = errno();
+            throw "FILE-STAT-ERROR", sprintf("Couldn't stat path: %s", strerror(errnum)), errnum;
         }
 
         return (stat1.inode == stat2.inode &&
                 stat1.dev == stat2.dev);
     }
 
+    #! Returns the status of a path itself, also if it is a symbolic link, or no value if it cannot be read
+    *hash<StatInfo> sub get_link_stat_intern(string path) {
+        try {
+            return hlstat(path);
+        } catch (hash<ExceptionInfo> ex) {
+            # a file-system policy can refuse the path
+            return NOTHING;
+        }
+    }
+
+    #! Returns True if the system passes an entry on the way to a path, or if the path itself is this entry
+    /** Each name of the path is examined, and so is each name of the symbolic links on the way: if the entry is
+        removed, the path leads nowhere.
+
+        @param path the path
+        @param entry the status of a directory or of a symbolic link itself
+    */
+    bool sub leads_through_intern(string path, hash<StatInfo> entry) {
+        if (!entry.inode) {
+            return False;
+        }
+        # the directory that is examined; without a value the current one, whose path is not needed
+        string current = "";
+        if (absolute_path(path)) {
+            current = "/";
+        } else if (is_in_dir_intern(".", entry)) {
+            # the directories above the current one belong to a relative path, too
+            return True;
+        }
+        list<string> names = path.split("/");
+        int links = 0;
+        while (names) {
+            string name = shift names;
+            if (name == "" || name == ".") {
+                continue;
+            }
+            string next = current + (current == "" || current == "/" ? "" : "/") + name;
+            *hash<StatInfo> stat;
+            try {
+                stat = hlstat(next);
+            } catch (hash<ExceptionInfo> ex) {
+                # a file-system policy can refuse the directories above the ones that the caller may use: they are not
+                # the entry, which was examined
+                current = next;
+                continue;
+            }
+            if (!stat) {
+                return False;
+            }
+            if (stat.inode == entry.inode && stat.dev == entry.dev) {
+                return True;
+            }
+            if (stat.type != "SYMBOLIC-LINK") {
+                current = next;
+                continue;
+            }
+            if (++links > MaxSymlinkDepth) {
+                return False;
+            }
+            string target = readlink(next);
+            if (absolute_path(target)) {
+                current = "/";
+            }
+            names = target.split("/") + names;
+        }
+        return False;
+    }
+
+    #! Returns True if a path is a directory or lies in it, at any depth
+    /** The parent directories of the path are compared as the system finds them, so also through symbolic links.
+
+        @param path an existing path
+        @param dir the status of the directory
+
+        @return True if the path is the directory or lies in it; False if not, or if the parent directories of the path
+        cannot be examined
+    */
+    bool sub is_in_dir_intern(string path, hash<StatInfo> dir) {
+        *hash<StatInfo> last;
+        while (True) {
+            *hash<StatInfo> stat;
+            try {
+                stat = hstat(path);
+            } catch (hash<ExceptionInfo> ex) {
+                # a file-system policy can refuse the directories above the ones that the caller may use
+                return False;
+            }
+            # without inode numbers the directories cannot be compared
+            if (!stat || !stat.inode) {
+                return False;
+            }
+            if (stat.inode == dir.inode && stat.dev == dir.dev) {
+                return True;
+            }
+            # the root directory is its own parent
+            if (last && stat.inode == last.inode && stat.dev == last.dev) {
+                return False;
+            }
+            last = stat;
+            path += DirSep + "..";
+        }
+    }
+
     #! Private internal copy tree function implementation
     /** @param source path to be copied (must be a directory or a symlink pointing to one if follow_symlinks is set)
         @param destination path where the copy should be created (must not exist, except with overwrite)
-        @param follow_symlinks flag indicating whether symlink should be followed in source (False by default)
+        @param follow_symlinks if @ref True, a symbolic link is copied as the file or the directory that it leads to; if
+        @ref False (the default), a symbolic link in the source, also one to a directory, is copied as a link with the
+        same target
         @param overwrite flag indicating whether destination should be overwritten if exists (False by default)
         @param merge flag indicating whether source should be merged into destination if the latter exists
         (False by default)
         @param fail_immediately flag indicating whether the function is supposed to fail with an exception immediately
         on the first error instead of accumulating all exceptions (True by default)
         @param depth determines how many levels of subdirectories and files should be copied
+        @param active the directories that are being copied, from the first one to the parent of this one
+        @param check True for the first directory and if a symbolic link leads to the source or to the destination: the
+        destination could be in the source
+        @param made the directories that the copy has made: they are never copied themselves
 
-        @throws SAME-DIR-ERROR If both paths point to the same file.
+        @throws SAME-DIR-ERROR If both paths point to the same file, if the destination is in the source directory, if
+        the path of the source leads through the destination that is to be replaced, or if a symbolic link in the source
+        leads back to a directory that is being copied and the depth is not limited.
+        @throws NOT-DIRECTORY-ERROR If the source is a symbolic link and follow_symlinks is not set; a path of a link to
+        a directory with a separator at its end is that of the directory
         @throws DIR-STAT-ERROR If stat call for the source path fails.
         @throws PATH-EXISTS-ERROR If destination path exists and overwrite flag is not set.
         @throws COPY-TREE-ERROR If something goes wrong in the recursive calls. In such case the rest of the tree is
@@ -1050,12 +1269,18 @@ FsUtil::walk(".", sub (string path, list<string> dirs, list<string> files) {
         returns the path to the new copy.
     */
     string sub copy_tree_internal(string source, string destination, bool follow_symlinks = False,
-            bool overwrite = False, bool merge = False, bool fail_immediately = True, *int depth) {
+            bool overwrite = False, bool merge = False, bool fail_immediately = True, *int depth,
+            *hash<string, bool> active, bool check, reference<hash<string, bool>> made) {
         source = normalize_fs_path(source);
-        destination = normalize_fs_path(destination);
+        destination = strip_path_end(normalize_fs_path(destination));
+
+        if (!follow_symlinks && is_link(source)) {
+            throw "NOT-DIRECTORY-ERROR", sprintf("Source path %y is not a directory but a link", source), Err::ENOTDIR;
+        }
 
         if (same_file_intern(source, destination, follow_symlinks, True)) {
-            throw "SAME-DIR-ERROR", sprintf("%y and %y point to the same directory", source, destination);
+            throw "SAME-DIR-ERROR", sprintf("%y and %y point to the same directory", source, destination),
+                Err::EINVAL;
         }
 
         list<auto> errors = ();
@@ -1065,24 +1290,68 @@ FsUtil::walk(".", sub (string path, list<string> dirs, list<string> files) {
         src_dir.chdir(source);
         *hash<StatInfo> src_stat = follow_symlinks ? hstat(source) : hlstat(source);
         if (!exists src_stat) {
-            throw "DIR-STAT-ERROR", sprintf("Couldn't stat source path %y: %s", source, strerror());
+            int errnum = errno();
+            throw "DIR-STAT-ERROR", sprintf("Couldn't stat source path %y: %s", source, strerror(errnum)), errnum;
         }
 
         # check and prepare the destination directory
         if (is_dir(destination) && (src_stat.type != "DIRECTORY" || !overwrite) && !merge) {  # works even for symlinks pointing to directories
             destination = join_paths(destination, basename(source));
+            if (same_file_intern(source, destination, False, True)) {
+                throw "SAME-DIR-ERROR", sprintf("%y and %y point to the same directory", source, destination),
+                    Err::EINVAL;
+            }
         }
-        if (path_exists_intern(destination)) {
-            if (overwrite && !merge) {
-                remove_path_intern(destination);
-                mkdir(destination, 0700);
-            } else {
-                if (!merge) {
-                    throw "PATH-EXISTS-ERROR", sprintf("Destination already %y exists (file type %y)", destination,
-                        hstat(destination).type);
+
+        # a copy into the source itself would copy what it has just made, without an end
+        if (*hash<StatInfo> dir_stat = follow_symlinks ? src_stat : hstat(source)) {
+            if (check) {
+                if (is_in_dir_intern(merge && is_dir(destination) ? destination : dirname(destination), dir_stat)) {
+                    throw "SAME-DIR-ERROR", sprintf("destination %y is in the source directory %y", destination,
+                        source), Err::EINVAL;
+                }
+                # the directory or the symbolic link at the destination is removed: the source must not need it
+                if (overwrite && !merge) {
+                    *hash<StatInfo> dst_stat = get_link_stat_intern(destination);
+                    if (dst_stat && (leads_through_intern(source, dst_stat)
+                        || (dst_stat.type == "DIRECTORY" && is_in_dir_intern(source, dst_stat)))) {
+                        throw "SAME-DIR-ERROR", sprintf("source %y leads through the path %y that it would replace",
+                            source, destination), Err::EINVAL;
+                    }
                 }
             }
-        } else {
+            # a symbolic link in the source can lead to a directory that holds the link
+            if (dir_stat.inode) {
+                string id = sprintf("%d:%d", dir_stat.dev, dir_stat.inode);
+                # a merge can make directories in the source and still end: when it copies the source out of its place
+                if (made{id} && !merge) {
+                    throw "SAME-DIR-ERROR", sprintf("source directory %y was made by the copy", source), Err::EINVAL;
+                }
+                # a copy with a limited depth ends in any case
+                if (active{id} && !exists depth) {
+                    throw "SAME-DIR-ERROR", sprintf("source directory %y is being copied already", source),
+                        Err::EINVAL;
+                }
+                active{id} = True;
+            }
+        }
+
+        *list<string> names;
+        bool existed = path_exists_intern(destination);
+        if (existed) {
+            if (overwrite && !merge) {
+                # a source that can't be read is found before the destination is removed
+                if (!exists depth || depth > 0) {
+                    names = src_dir.listNames();
+                }
+                remove_path_intern(destination);
+                existed = False;
+            } else if (!merge) {
+                throw "PATH-EXISTS-ERROR", sprintf("Destination already %y exists (file type %y)", destination,
+                    hstat(destination).type), Err::EEXIST;
+            }
+        }
+        if (!existed) {
             # the directory is created exclusively: without overwrite or merge, a directory created concurrently is
             # never copied into (qore#8069)
             try {
@@ -1092,34 +1361,38 @@ FsUtil::walk(".", sub (string path, list<string> dirs, list<string> files) {
                     rethrow;
                 }
                 if (!overwrite && !merge) {
-                    throw "PATH-EXISTS-ERROR", sprintf("Destination %y already exists", destination);
+                    throw "PATH-EXISTS-ERROR", sprintf("Destination %y already exists", destination), Err::EEXIST;
                 }
+                existed = True;
             }
+        }
+        if (!existed) {
+            note_made_dir_intern(destination, \made);
         }
 
         if (!exists depth || depth > 0) {
             *int next_depth = exists depth ? depth - 1 : NOTHING;
-            foreach string name in (src_dir.listNames()) {
+            foreach string name in (names ?? src_dir.listNames()) {
                 string src_path = join_paths(source, name);
                 string dst_path = join_paths(destination, name);
 
-                # dereference symlinks in source if needed
-                while (follow_symlinks && is_link(src_path)) {
-                    src_path = readlink(src_path);
-                }
-
                 try {
-                    if (is_dir(src_path)) {
+                    if (is_copied_dir_intern(src_path, follow_symlinks)) {
                         copy_tree_internal(src_path, dst_path, follow_symlinks, overwrite, merge, fail_immediately,
-                                           next_depth);
+                                           next_depth, active, is_link(src_path) || (merge && is_link(dst_path)),
+                                           \made);
                     } else {
+                        # an error names the file and not the link
+                        if (follow_symlinks) {
+                            src_path = get_link_target_intern(src_path);
+                        }
 
                         if (merge && !overwrite && path_exists_intern(dst_path)) {
                             # do nothing - we're merging without overwrite and the file already exists
                         } else if (merge && !overwrite) {
                             # a file created concurrently is kept as well (qore#8069)
                             try {
-                                copy_file_intern(src_path, dst_path, follow_symlinks, overwrite);
+                                copy_file_intern(src_path, dst_path, follow_symlinks, overwrite, True);
                             } catch (hash<ExceptionInfo> ex) {
                                 if (ex.err != "PATH-EXISTS-ERROR") {
                                     rethrow;
@@ -1128,7 +1401,7 @@ FsUtil::walk(".", sub (string path, list<string> dirs, list<string> files) {
                         } else {
                             # this will throw an exception for unsupported file types
                             # (only file and symlink are supported)
-                            copy_file_intern(src_path, dst_path, follow_symlinks, overwrite);
+                            copy_file_intern(src_path, dst_path, follow_symlinks, overwrite, True);
                         }
                     }
                 } catch (hash<ExceptionInfo> err) {
@@ -1152,6 +1425,20 @@ FsUtil::walk(".", sub (string path, list<string> dirs, list<string> files) {
         }
 
         return destination;
+    }
+
+    #! Notes a directory that a copy has made
+    /** Without its status, the copy could not find out later that it copies the directory: this is an error
+    */
+    sub note_made_dir_intern(string path, reference<hash<string, bool>> made) {
+        *hash<StatInfo> stat = hlstat(path);
+        if (!stat) {
+            int errnum = errno();
+            throw "DIR-STAT-ERROR", sprintf("Couldn't stat destination path %y: %s", path, strerror(errnum)), errnum;
+        }
+        if (stat.inode) {
+            made{sprintf("%d:%d", stat.dev, stat.inode)} = True;
+        }
     }
 
     #! Copies a file object data from source to destination.
@@ -1185,14 +1472,20 @@ FsUtil::walk(".", sub (string path, list<string> dirs, list<string> files) {
         @param follow_symlinks flag indicating whether symlink should be followed in source (False by default)
         @param overwrite flag indicating whether destination should be overwritten if exists (False by default)
 
-        @throws SAME-FILE-ERROR If both paths point to the same file.
+        @throws SAME-FILE-ERROR If both paths point to the same file; with \a overwrite also if the destination is the
+        directory of the file or a symbolic link to it, or if a symbolic link that is copied leads through the
+        destination
         @throws FILE-STAT-ERROR If stat call for the source path fails.
         @throws PATH-EXISTS-ERROR If destination path exists and overwrite flag is False
         @throws UNSUPPORTED-TYPE-ERROR If a given file is not a regular path or a symbolic link.
 
         Destination can be a directory. If that's the case, this function will attempt to create a copy of source using
-        the same filename in the destination directory. Symlinks in destination are always followed (even dangling
-        links). Mode (permissions) bits are preserved but UID/GID, access time and modification time are not.
+        the same filename in the destination directory. For a regular file, symlinks in destination are always followed
+        (even dangling links). A symbolic link that is copied as a link replaces a file or a link at the destination
+        with \a overwrite, and not what the link there leads to; the new link is created with a temporary name in the
+        same directory and renamed, so that the destination is unchanged if the link cannot be created; a
+        @ref Qore::SandboxManager "sandbox" filesystem policy must allow creating and deleting there.
+        Mode (permissions) bits are preserved but UID/GID, access time and modification time are not.
         If the file is copied correctly, the function returns the path to the new copy.
 
         Without \a overwrite, an existing target is never replaced, also one created concurrently: a file is copied
@@ -1215,30 +1508,96 @@ FsUtil::walk(".", sub (string path, list<string> dirs, list<string> files) {
         return copy_file_intern(source, destination, follow_symlinks, overwrite);
     }
 
+    #! Replaces a file or a symbolic link with a new symbolic link
+    /** The link is created with a temporary name in the same directory and renamed, so that what is at the path stays
+        there if the link cannot be created
+    */
+    sub replace_with_link_intern(string target, string path) {
+        string tmp_path;
+        for (int i = 0; ; ++i) {
+            tmp_path = join_paths(dirname(path), "." + get_random_string(16) + ".tmp");
+            # the temporary name is removed by the rename or after an error: nothing is created where it would stay
+            if (!i && !SandboxManager::isFilesystemAccessAllowed(tmp_path, QSEC_CREATE | QSEC_DELETE)) {
+                throw "FILESYSTEM-ACCESS-DENIED", sprintf("cannot replace %y with a symbolic link: the file-system "
+                    "policy does not allow creating and deleting a temporary link in its directory", path);
+            }
+            try {
+                symlink(target, tmp_path);
+                break;
+            } catch (hash<ExceptionInfo> ex) {
+                if (ex.err == "SYMLINK-ERROR" && ex.arg == Err::EEXIST && i < TMP_MAX_ATTEMPTS - 1) {
+                    continue;
+                }
+                rethrow ex.err, sprintf("cannot replace %y with a symbolic link: %s", path, ex.desc), ex.arg;
+            }
+        }
+        try {
+            rename(tmp_path, path);
+        } catch (hash<ExceptionInfo> ex) {
+            try {
+                unlink(tmp_path);
+            } catch (hash<ExceptionInfo> ex0) {
+                # the error of the rename is reported
+            }
+            rethrow ex.err, sprintf("cannot replace %y with a symbolic link: %s", path, ex.desc), ex.arg;
+        }
+    }
+
     #! The implementation of copy_file() for the code of the module, without the caller check
+    /** @param source path to the file to be copied
+        @param destination path where the copy should be created
+        @param follow_symlinks see copy_file()
+        @param overwrite see copy_file()
+        @param in_tree True for an entry of a directory that is copied: a symbolic link that is copied itself takes the
+        place of a symbolic link at the destination, also of one to a directory, and is never created in a directory
+        there
+    */
     string sub copy_file_intern(string source, string destination, bool follow_symlinks = False,
-            bool overwrite = False) {
+            bool overwrite = False, bool in_tree = False) {
         source = normalize_fs_path(source);
         destination = normalize_fs_path(destination);
+        # a link is created at the path without the separator at its end, so that is the path to check; with it, the
+        # system finds a file there no more than nothing.  The path of a directory keeps it
+        if (!follow_symlinks && is_link(source) && !is_dir(destination)) {
+            destination = strip_path_end(destination);
+        }
 
         if (same_file_intern(source, destination, follow_symlinks, True)) {
-            throw "SAME-FILE-ERROR", sprintf("%y and %y point to the same file", source, destination);
+            throw "SAME-FILE-ERROR", sprintf("%y and %y point to the same file", source, destination), Err::EINVAL;
         }
 
         # prepare the source
         *hash<StatInfo> src_stat = follow_symlinks ? hstat(source) : hlstat(source);
         if (!exists src_stat) {
-            throw "FILE-STAT-ERROR", sprintf("Couldn't stat source path %y: %s", source, strerror());
+            int errnum = errno();
+            throw "FILE-STAT-ERROR", sprintf("Couldn't stat source path %y: %s", source, strerror(errnum)), errnum;
         }
 
         # prepare the destination
-        if (is_dir(destination)) {  # works even for symlinks pointing to directories
+        if (!in_tree && is_dir(destination)) {  # works even for symlinks pointing to directories
             destination = join_paths(destination, basename(source));
         }
-        *hash<StatInfo> dst_stat = hstat(destination);
+        # a link that is copied itself replaces what is at the destination, not what a link there leads to
+        *hash<StatInfo> dst_stat = !follow_symlinks && src_stat.type == "SYMBOLIC-LINK"
+            ? hlstat(destination)
+            : hstat(destination);
+        if (in_tree && dst_stat.type == "DIRECTORY") {
+            throw "PATH-EXISTS-ERROR", sprintf("Destination path %y is a directory, which %y does not replace",
+                destination, source), Err::EEXIST;
+        }
         if (!overwrite && exists dst_stat) {
             throw "PATH-EXISTS-ERROR", sprintf("Destination path %y already exists and overwriting is forbidden",
-                destination);
+                destination), Err::EEXIST;
+        }
+        # the file at the destination can be the source: a file is written where the symbolic links at both paths lead,
+        # while a symbolic link that is copied itself replaces what is at the destination: nothing that it leads through
+        bool same = same_file_stat(src_stat, dst_stat);
+        if (!same && overwrite && src_stat.type == "SYMBOLIC-LINK") {
+            *hash<StatInfo> dst_link = hlstat(destination);
+            same = dst_link && leads_through_intern(source, dst_link);
+        }
+        if (same) {
+            throw "SAME-FILE-ERROR", sprintf("%y and %y point to the same file", source, destination), Err::EINVAL;
         }
 
         foreach *hash<StatInfo> stat in (src_stat, dst_stat) {
@@ -1249,9 +1608,8 @@ FsUtil::walk(".", sub (string path, list<string> dirs, list<string> files) {
 
         if (src_stat.type == "SYMBOLIC-LINK" && !follow_symlinks) {
             if (overwrite && path_exists_intern(destination)) {
-                # creating symlink at an existing path is not allowed but we want to overwrite whatever there is
-                # -> clean the destination first
-                unlink(destination);
+                replace_with_link_intern(readlink(source), destination);
+                return destination;
             }
             try {
                 symlink(readlink(source), destination);
@@ -1259,7 +1617,7 @@ FsUtil::walk(".", sub (string path, list<string> dirs, list<string> files) {
                 # the link is created atomically: a target created concurrently is not replaced (qore#8069)
                 if (!overwrite && ex.err == "SYMLINK-ERROR" && ex.arg == Err::EEXIST) {
                     throw "PATH-EXISTS-ERROR", sprintf("Destination path %y already exists and overwriting is "
-                        "forbidden", destination);
+                        "forbidden", destination), Err::EEXIST;
                 }
                 rethrow;
             }
@@ -1310,7 +1668,7 @@ FsUtil::walk(".", sub (string path, list<string> dirs, list<string> files) {
         } catch (hash<ExceptionInfo> ex) {
             if (ex.err == "PATH-EXISTS-ERROR") {
                 throw "PATH-EXISTS-ERROR", sprintf("Destination path %y already exists and overwriting is forbidden",
-                    destination);
+                    destination), Err::EEXIST;
             }
             rethrow;
         }
@@ -1394,7 +1752,7 @@ create_file_no_replace("/var/spool/out/invoice.pdf", sub (File f) { f.write(pdf)
         # caller allows reading the path; the rename or the link checks it again atomically, also where the policy
         # allows creating but not reading files there (qore#8259)
         if (SandboxManager::isFilesystemAccessAllowed(path, QSEC_READ) && exists hlstat(path)) {
-            throw "PATH-EXISTS-ERROR", sprintf("%y already exists", path);
+            throw "PATH-EXISTS-ERROR", sprintf("%y already exists", path), Err::EEXIST;
         }
         string dir = dirname(path);
         # the temporary file is removed by its rename, and by the cleanup if it cannot be published, which needs delete
@@ -1448,12 +1806,21 @@ create_file_no_replace("/var/spool/out/invoice.pdf", sub (File f) { f.write(pdf)
 %endif
         write(f);
         if (f.close()) {
-            throw "FILE-WRITE-ERROR", sprintf("cannot close %y after writing it: %s", tmp_path, strerror());
+            int errnum = errno();
+            throw "FILE-WRITE-ERROR", sprintf("cannot close %y after writing it: %s", tmp_path,
+                strerror(errnum)), errnum;
         }
         if (exact_mode) {
             chmod(tmp_path, mode);
         }
-        rename_no_replace(tmp_path, path);
+        try {
+            rename_no_replace(tmp_path, path);
+        } catch (hash<ExceptionInfo> ex) {
+            if (ex.err == "PATH-EXISTS-ERROR") {
+                rethrow ex.err, ex.desc, Err::EEXIST;
+            }
+            rethrow;
+        }
         published = True;
     }
 
@@ -1501,12 +1868,20 @@ create_file_no_replace("/var/spool/out/invoice.pdf", sub (File f) { f.write(pdf)
         if (exact_mode) {
             f.chmod(mode);
         }
-        f.linkUnnamed(path);
+        try {
+            f.linkUnnamed(path);
+        } catch (hash<ExceptionInfo> ex) {
+            if (ex.err == "PATH-EXISTS-ERROR") {
+                rethrow ex.err, ex.desc, Err::EEXIST;
+            }
+            rethrow;
+        }
         linked = True;
         # the file has its name now: an error closing it is reported, as an error of the write that it would be
         if (f.close()) {
+            int errnum = errno();
             throw "FILE-WRITE-ERROR", sprintf("%y was created, but closing it after writing it failed: %s", path,
-                strerror());
+                strerror(errnum)), errnum;
         }
     }
 
@@ -1549,16 +1924,26 @@ create_file_no_replace("/var/spool/out/invoice.pdf", sub (File f) { f.write(pdf)
     #! Copies a directory tree from source to destination.
     /** @param source path to be copied (must be a directory or a symlink pointing to one if follow_symlinks is set)
         @param destination path where the copy should be created (must not exist, except with overwrite)
-        @param follow_symlinks flag indicating whether symlink should be followed in source (False by default)
+        @param follow_symlinks if @ref True, a symbolic link is copied as the file or the directory that it leads to; if
+        @ref False (the default), a symbolic link in the source, also one to a directory, is copied as a link with the
+        same target
         @param overwrite flag indicating whether destination should be overwritten if exists (False by default)
         @param fail_immediately flag indicating whether the function is supposed to fail with an exception immediately
         on the first error instead of accumulating all exceptions (True by default)
         @param depth determines how many levels of subdirectories and files should be copied; if not given (NOTHING),
         all levels are copied
 
-        @throws SAME-DIR-ERROR If both paths point to the same file
-        @throws DIR-STAT-ERROR If stat call for the source path fails
-        @throws PATH-EXISTS-ERROR If destination path exists and overwrite flag is not set
+        @throws SAME-DIR-ERROR If both paths point to the same file, if the destination is in the source directory, if
+        the path of the source leads through the directory or the symbolic link that it would replace (with
+        \a overwrite), or if a symbolic link in the source leads back to a directory that is being copied and \a depth
+        is not given
+        @throws NOT-DIRECTORY-ERROR If the source is a symbolic link and follow_symlinks is not set; a path of a link to
+        a directory with a separator at its end is that of the directory
+        @throws DIR-CREATE-FAILURE If a directory of the copy cannot be created
+        @throws DIR-STAT-ERROR If stat call for the source path or for a new directory of the copy fails
+        @throws PATH-EXISTS-ERROR If the path of the copy exists and overwrite flag is not set (an existing directory
+        given as \a destination takes the copy under the name of the source then, if the path of the source has no
+        separator at its end)
         @throws COPY-TREE-ERROR If something goes wrong in the recursive calls. In such case the rest of the tree is
         copied anyway and this exception's description contains a list of exceptions thrown
         in the recursive calls unless fail_immediately flag is True
@@ -1569,6 +1954,10 @@ create_file_no_replace("/var/spool/out/invoice.pdf", sub (File f) { f.write(pdf)
         only some parts of the tree can't be copied (e.g. due to permissions) and if fail_immediately is False, the tree
         is partially copied anyway and COPY-TREE-ERROR is thrown and describes what exactly went wrong for each error.
         If the whole tree is copied correctly, the function returns the path to the new copy.
+
+        With \a overwrite, the destination is removed before the files of the source are read. Only the path of the
+        source is examined before that: with \a follow_symlinks, what a symbolic link in the source finds in the old
+        destination is not copied, and the copy fails with the error of this link.
 
         Without \a overwrite, the destination directory is created exclusively: a directory created concurrently is
         not copied into (\c PATH-EXISTS-ERROR), and the files are copied as by copy_file()
@@ -1586,21 +1975,35 @@ create_file_no_replace("/var/spool/out/invoice.pdf", sub (File f) { f.write(pdf)
     #! The implementation of copy_tree() for the code of the module, without the caller check
     string sub copy_tree_intern(string source, string destination, bool follow_symlinks = False,
             bool overwrite = False, bool fail_immediately = True, *int depth) {
-        return copy_tree_internal(source, destination, follow_symlinks, overwrite, False, fail_immediately, depth);
+        hash<string, bool> made = {};
+        return copy_tree_internal(source, destination, follow_symlinks, overwrite, False, fail_immediately, depth,
+            NOTHING, True, \made);
     }
 
     #! Universal copy function
     /** @param source path to be copied
         @param destination path where the copy should be created
-        @param follow_symlinks flag indicating whether symlink should be followed in source (False by default)
+        @param follow_symlinks if @ref True, a symbolic link is copied as the file or the directory that it leads to; if
+        @ref False (the default), a symbolic link, also one to a directory, is copied as a link with the same target; a
+        path of a link to a directory with a separator at its end is that of the directory
         @param overwrite flag indicating whether destination should be overwritten if exists (False by default)
         @param fail_immediately flag indicates if the function is supposed to fail with an exception immediately
         on the first error instead of accumulating all exceptions (True by default)
         @param depth determines how many levels of subdirectories and files should be copied
 
-        @throws SAME-DIR-ERROR If both paths point to the same file
-        @throws DIR-STAT-ERROR If stat call for the source path fails
-        @throws PATH-EXISTS-ERROR If destination path exists and overwrite flag is not set
+        @throws SAME-DIR-ERROR If both paths point to the same file, if the destination is in the source directory, if
+        the path of the source leads through the directory or the symbolic link that it would replace (with
+        \a overwrite), or if a symbolic link in the source leads back to a directory that is being copied and \a depth
+        is not given
+        @throws SAME-FILE-ERROR If a file would be copied onto itself (see copy_file())
+        @throws DIR-CREATE-FAILURE If a directory of the copy cannot be created
+        @throws DIR-STAT-ERROR If stat call for the source path of a directory or for a new directory of the copy fails
+        @throws FILE-STAT-ERROR If stat call for the source path of a file or symlink fails, or if nothing is there
+        @throws PATH-EXISTS-ERROR If the path of the copy exists and overwrite flag is not set (an existing directory
+        given as \a destination takes the copy under the name of the source then, if the path of the source has no
+        separator at its end)
+        @throws UNSUPPORTED-TYPE-ERROR If the source or what it would replace is not a file or a symbolic link (see
+        copy_file()), such as a directory with the name of a symbolic link that is copied into its parent directory
         @throws COPY-TREE-ERROR If something goes wrong in the recursive calls. In such case the rest of the tree is
         copied anyway and this exception's description contains a list of exceptions thrown
         in the recursive calls unless fail_immediately flag is True
@@ -1611,6 +2014,8 @@ create_file_no_replace("/var/spool/out/invoice.pdf", sub (File f) { f.write(pdf)
         an existing path if overwrite flag is set (and then the original contents will be replaced by a copy of
         source).  Without \a overwrite, an existing target is never replaced, also one created concurrently (see
         copy_file() and copy_tree()).
+        A symbolic link given as \a source is copied as by copy_file(): into the destination if that is a directory.
+
         Mode (permissions) bits are preserved but UID/GID, access time and modification time are not. If the source is
         copied correctly, the function returns the path to the new copy.
         @note The function is in the @ref Qore::DOM_FILESYSTEM "FILESYSTEM" functional domain: code restricted from it
@@ -1626,7 +2031,7 @@ create_file_no_replace("/var/spool/out/invoice.pdf", sub (File f) { f.write(pdf)
     #! The implementation of copy_path() for the code of the module, without the caller check
     string sub copy_path_intern(string source, string destination, bool follow_symlinks = False,
             bool overwrite = False, bool fail_immediately = True, *int depth) {
-        if (is_dir(source)) {
+        if (is_copied_dir_intern(source, follow_symlinks)) {
             return copy_tree_intern(source, destination, follow_symlinks, overwrite, fail_immediately, depth);
         } else {
             return copy_file_intern(source, destination, follow_symlinks, overwrite);
@@ -1636,14 +2041,26 @@ create_file_no_replace("/var/spool/out/invoice.pdf", sub (File f) { f.write(pdf)
     #! Merges a copy of the source directory tree to the destination directory tree.
     /** @param source path to be copied (must be a directory or a symlink pointing to one if follow_symlinks is set)
         @param destination path the copy should be merged into (must be a directory or must not exist)
-        @param follow_symlinks flag indicating whether symlink should be followed in source (False by default)
+        @param follow_symlinks if @ref True, a symbolic link is copied as the file or the directory that it leads to; if
+        @ref False (the default), a symbolic link in the source, also one to a directory, is copied as a link with the
+        same target
         @param overwrite flag indicating whether destination should be overwritten if exists (False by default)
         @param fail_immediately flag indicating whether the function is supposed to fail with an exception immediately
         on the first error instead of accumulating all exceptions (True by default)
         @param depth determines how many levels of subdirectories and files should be copied
 
-        @throws SAME-DIR-ERROR If both paths point to the same file.
-        @throws DIR-STAT-ERROR If stat call for the source path fails.
+        @throws SAME-DIR-ERROR If both paths point to the same file, if the destination is in the source directory, or
+        if a symbolic link in the source leads back to a directory that is being copied and \a depth is not given
+        @throws SAME-FILE-ERROR If a file would be copied onto itself, or if a symbolic link that is copied leads
+        through the file or the link that it would replace
+        @throws NOT-DIRECTORY-ERROR If the source is a symbolic link and follow_symlinks is not set; a path of a link to
+        a directory with a separator at its end is that of the directory
+        @throws PATH-EXISTS-ERROR If a file or a symbolic link would replace a directory, or a regular file a link to
+        one (with \a overwrite)
+        @throws UNSUPPORTED-TYPE-ERROR If something in the source directory, or what it would replace, is not a
+        directory, a file or a symbolic link
+        @throws DIR-CREATE-FAILURE If a directory of the copy cannot be created
+        @throws DIR-STAT-ERROR If stat call for the source path or for a new directory of the copy fails.
         @throws COPY-TREE-ERROR If something goes wrong in the recursive calls. In such case the rest of the tree is
                                 copied anyway and this exception's description contains a list of exceptions thrown
                                 in the recursive calls unless fail_immediately flag is True.
@@ -1654,6 +2071,13 @@ create_file_no_replace("/var/spool/out/invoice.pdf", sub (File f) { f.write(pdf)
         the tree can't be copied and merged (e.g. due to permissions) and if fail_immediately is False, the tree
         is partially copied anyway and COPY-TREE-ERROR is thrown and describes what exactly went wrong for each error.
         If the whole tree is copied correctly, the function returns the path to the new copy.
+
+        A symbolic link in the destination to a directory is followed for a directory of the source with the same name,
+        as is one to a file that is overwritten by a regular file: they are copied to where the link leads.
+        A symbolic link in the source directory that is copied as a link is not: with \a overwrite, it replaces a file
+        or a link with the same name.  A directory, or a link to one that a regular file meets, is not replaced
+        (\c PATH-EXISTS-ERROR with \a overwrite; it is kept without).
+        The source and the destination must not be changed by others during the merge.
         @note The function is in the @ref Qore::DOM_FILESYSTEM "FILESYSTEM" functional domain: code restricted from it
         cannot call it, when its code is parsed or at run time (\c INVALID-FUNCTION-ACCESS), also through a call
         reference, @ref Qore::call_function() "call_function()" or the code of another module that calls it for that
@@ -1667,7 +2091,9 @@ create_file_no_replace("/var/spool/out/invoice.pdf", sub (File f) { f.write(pdf)
     #! The implementation of merge_tree() for the code of the module, without the caller check
     string sub merge_tree_intern(string source, string destination, bool follow_symlinks = False,
             bool overwrite = False, bool fail_immediately = True, *int depth) {
-        return copy_tree_internal(source, destination, follow_symlinks, overwrite, True, fail_immediately, depth);
+        hash<string, bool> made = {};
+        return copy_tree_internal(source, destination, follow_symlinks, overwrite, True, fail_immediately, depth,
+            NOTHING, True, \made);
     }
 
     #! Moves a path from source to destination.
@@ -1675,7 +2101,8 @@ create_file_no_replace("/var/spool/out/invoice.pdf", sub (File f) { f.write(pdf)
         @param destination path where the copy should be created
         @param overwrite flag indicating whether destination should be overwritten if exists (False by default)
 
-        @throws SAME-PATH-ERROR If both paths point to the same location
+        @throws SAME-PATH-ERROR If both paths point to the same location, or, if a directory at the destination would be
+        replaced, if one of the paths is in the other one; nothing is removed then
         @throws FILE-STAT-ERROR If stat call for the source path fails
         @throws PATH-EXISTS-ERROR If destination path exists and overwrite flag is False
         @throws RENAME-ERROR If the path cannot be moved (see @ref Qore::rename() "rename()")
@@ -1708,16 +2135,17 @@ create_file_no_replace("/var/spool/out/invoice.pdf", sub (File f) { f.write(pdf)
     #! The implementation of move_path() for the code of the module, without the caller check
     string sub move_path_intern(string source, string destination, bool overwrite = False) {
         source = normalize_fs_path(source);
-        destination = normalize_fs_path(destination);
+        destination = strip_path_end(normalize_fs_path(destination));
 
         if (same_file_intern(source, destination, True, True)) {
-            throw "SAME-PATH-ERROR", sprintf("%y and %y point to the same file", source, destination);
+            throw "SAME-PATH-ERROR", sprintf("%y and %y point to the same file", source, destination), Err::EINVAL;
         }
 
         # prepare the source
         *hash<StatInfo> src_stat = hlstat(source);
         if (!exists src_stat) {
-            throw "FILE-STAT-ERROR", sprintf("Couldn't stat source path %y: %s", source, strerror());
+            int errnum = errno();
+            throw "FILE-STAT-ERROR", sprintf("Couldn't stat source path %y: %s", source, strerror(errnum)), errnum;
         }
 
         # prepare the destination
@@ -1727,7 +2155,7 @@ create_file_no_replace("/var/spool/out/invoice.pdf", sub (File f) { f.write(pdf)
         *hash<StatInfo> dst_stat = hstat(destination);
         if (!overwrite && exists dst_stat) {
             throw "PATH-EXISTS-ERROR", sprintf("Destination path %y already exists and overwriting is forbidden",
-                destination);
+                destination), Err::EEXIST;
         }
 
         if (!overwrite) {
@@ -1738,7 +2166,7 @@ create_file_no_replace("/var/spool/out/invoice.pdf", sub (File f) { f.write(pdf)
             } catch (hash<ExceptionInfo> ex) {
                 if (ex.err == "PATH-EXISTS-ERROR") {
                     throw "PATH-EXISTS-ERROR", sprintf("Destination path %y already exists and overwriting is "
-                        "forbidden", destination);
+                        "forbidden", destination), Err::EEXIST;
                 }
                 rethrow;
             }
@@ -1746,6 +2174,14 @@ create_file_no_replace("/var/spool/out/invoice.pdf", sub (File f) { f.write(pdf)
         }
 
         if (exists dst_stat && dst_stat.type == "DIRECTORY") {
+            # nothing is removed if one of the paths leads through the other one, as the source could not be moved then
+            *hash<StatInfo> dst_link = get_link_stat_intern(destination);
+            if ((src_stat.type == "DIRECTORY" && is_in_dir_intern(dirname(destination), src_stat))
+                || (dst_link && (leads_through_intern(source, dst_link)
+                    || (dst_link.type == "DIRECTORY" && is_in_dir_intern(dirname(source), dst_link))))) {
+                throw "SAME-PATH-ERROR", sprintf("one of the paths %y and %y is in the other one", source,
+                    destination), Err::EINVAL;
+            }
             remove_path_intern(destination);
         }
 
@@ -1757,11 +2193,26 @@ create_file_no_replace("/var/spool/out/invoice.pdf", sub (File f) { f.write(pdf)
     #! Universal merge function
     /** @param source path to be copied
         @param destination path the copy should be merged into
-        @param follow_symlinks flag indicating whether symlink should be followed in source (False by default)
+        @param follow_symlinks if @ref True, a symbolic link is copied as the file or the directory that it leads to; if
+        @ref False (the default), a symbolic link, also one to a directory, is copied as a link with the same target; a
+        path of a link to a directory with a separator at its end is that of the directory
         @param overwrite flag indicating whether destination should be overwritten if exists (False by default)
         @param fail_immediately flag indicating whether the function is supposed to fail with an exception immediately
         on the first error instead of accumulating all exceptions (True by default)
         @param depth determines how many levels of subdirectories and files should be copied
+
+        @throws SAME-DIR-ERROR If a directory would be copied into itself (see merge_tree())
+        @throws SAME-FILE-ERROR If a file would be copied onto itself (see copy_file())
+        @throws DIR-CREATE-FAILURE If a directory of the copy cannot be created
+        @throws DIR-STAT-ERROR If stat call for the source path of a directory or for a new directory of the copy fails
+        @throws FILE-STAT-ERROR If stat call for the source path of a file or symlink fails (see copy_file())
+        @throws PATH-EXISTS-ERROR If the source is a file or symlink, the destination exists, and \a overwrite is not
+        set (see copy_file()), or if a file or symlink in a source directory would replace a directory (see
+        merge_tree())
+        @throws UNSUPPORTED-TYPE-ERROR If the source or what it would replace is not a file or a symbolic link (see
+        copy_file()), such as a directory with the name of a symbolic link that is copied into its parent directory
+        @throws COPY-TREE-ERROR If something goes wrong in the recursive calls and \a fail_immediately is False (see
+        merge_tree())
 
         This wrapper function exists for convenience. Source can be a regular file, symlink or a directory,
         the respective functions for merging files/links or directories will be called. Destination can either be a path
@@ -1769,6 +2220,10 @@ create_file_no_replace("/var/spool/out/invoice.pdf", sub (File f) { f.write(pdf)
         an existing path (and then a copy of the source will be merged into the original contents). If overwrite flag is
         set, then common parts of the subtree will be replaced by the parts from source, otherwise the original contents
         will be kept there.
+        A symbolic link given as \a source is copied as by copy_file(): into the destination if that is a directory; for
+        the links in a source directory, see merge_tree().
+        The source and the destination must not be changed by others during the merge.
+
         Mode (permissions) bits are preserved but UID/GID, access time and modification time are not. If the source is
         copied correctly, the function returns the path to the new copy.
         @note The function is in the @ref Qore::DOM_FILESYSTEM "FILESYSTEM" functional domain: code restricted from it
@@ -1784,7 +2239,7 @@ create_file_no_replace("/var/spool/out/invoice.pdf", sub (File f) { f.write(pdf)
     #! The implementation of merge_path() for the code of the module, without the caller check
     string sub merge_path_intern(string source, string destination, bool follow_symlinks = False,
             bool overwrite = False, bool fail_immediately = True, *int depth) {
-        if (is_dir(source)) {
+        if (is_copied_dir_intern(source, follow_symlinks)) {
             return merge_tree_intern(source, destination, follow_symlinks, overwrite, fail_immediately, depth);
         } else {
             # merge doesn't make sense with files and there is no merge_file() function, copy_file() is what we want
@@ -1792,13 +2247,15 @@ create_file_no_replace("/var/spool/out/invoice.pdf", sub (File f) { f.write(pdf)
         }
     }
 
-    #! Copies a structure of directories, files are ignored
-    /** @param source path to be copied (must be a directory or a symlink pointing to one if follow_symlinks is set)
-        @param destination path where the copy should be created (must be a directory or must not exist)
+    #! Copies a structure of directories; files and symbolic links, also those to directories, are ignored
+    /** @param source path to be copied (must be a directory)
+        @param destination path where the copy should be created (must not exist)
         @param depth determines how many levels of subdirectories should be copied
 
-        @throws DIR-STAT-ERROR If stat call for the source path fails.
+        @throws DIR-CREATE-FAILURE If a directory of the copy cannot be created
+        @throws DIR-STAT-ERROR If stat call for the source path or for a new directory of the copy fails.
         @throws PATH-EXISTS-ERROR If destination path exists
+        @throws SAME-DIR-ERROR If the destination is in the source directory
         @throws NOT-DIRECTORY-ERROR If source is not a directory
 
         Source must be a directory, destination must not exist.
@@ -1811,13 +2268,21 @@ create_file_no_replace("/var/spool/out/invoice.pdf", sub (File f) { f.write(pdf)
         code (see @ref sandbox_caller_domains)
     */
     public string sub copy_dir_structure(string source, string destination, *int depth) [dom=FILESYSTEM] {
-        return copy_dir_structure_intern(source, destination, depth);
+        # the directories just made would be copied as well, without an end
+        *hash<StatInfo> src_stat = hstat(normalize_fs_path(source));
+        if (src_stat && is_in_dir_intern(dirname(strip_path_end(normalize_fs_path(destination))), src_stat)) {
+            throw "SAME-DIR-ERROR", sprintf("destination %y is in the source directory %y", destination, source),
+                Err::EINVAL;
+        }
+        hash<string, bool> made = {};
+        return copy_dir_structure_intern(source, destination, depth, \made);
     }
 
     #! The implementation of copy_dir_structure() for the code of the module, without the caller check
-    string sub copy_dir_structure_intern(string source, string destination, *int depth) {
+    string sub copy_dir_structure_intern(string source, string destination, *int depth,
+            reference<hash<string, bool>> made) {
         source = normalize_fs_path(source);
-        destination = normalize_fs_path(destination);
+        destination = strip_path_end(normalize_fs_path(destination));
 
         # prepare the source
         Dir src_dir();
@@ -1828,14 +2293,26 @@ create_file_no_replace("/var/spool/out/invoice.pdf", sub (File f) { f.write(pdf)
         }
         *hash<StatInfo> src_stat = hlstat(source);
         if (!exists src_stat) {
-            throw "DIR-STAT-ERROR", sprintf("Couldn't stat source path %y: %s", source, strerror());
+            int errnum = errno();
+            throw "DIR-STAT-ERROR", sprintf("Couldn't stat source path %y: %s", source, strerror(errnum)), errnum;
         }
 
         # create destination directory
         if (path_exists_intern(destination)) {
-            throw "PATH-EXISTS-ERROR", sprintf("Destination path %y already exists", destination);
+            throw "PATH-EXISTS-ERROR", sprintf("Destination path %y already exists", destination), Err::EEXIST;
         }
-        mkdir(destination, 0700);
+        if (src_stat.inode && made{sprintf("%d:%d", src_stat.dev, src_stat.inode)}) {
+            throw "SAME-DIR-ERROR", sprintf("source directory %y was made by the copy", source), Err::EINVAL;
+        }
+        try {
+            mkdir_ex(destination, 0700);
+        } catch (hash<ExceptionInfo> ex) {
+            if (ex.err != "DIR-CREATE-FAILURE" || ex.arg != Err::EEXIST) {
+                rethrow;
+            }
+            throw "PATH-EXISTS-ERROR", sprintf("Destination path %y already exists", destination), Err::EEXIST;
+        }
+        note_made_dir_intern(destination, \made);
 
         if (!exists depth || depth > 0) {
             *int next_depth = exists depth ? depth - 1 : NOTHING;
@@ -1846,7 +2323,7 @@ create_file_no_replace("/var/spool/out/invoice.pdf", sub (File f) { f.write(pdf)
                     continue;
                 }
 
-                copy_dir_structure_intern(src_path, join_paths(destination, name), next_depth);
+                copy_dir_structure_intern(src_path, join_paths(destination, name), next_depth, \made);
             }
         }
 

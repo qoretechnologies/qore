@@ -710,6 +710,7 @@ gate - qlib/HttpClientIo/HttpClientCreatorProof.qc HttpClientOwnerIdentity::getS
 gate - qlib/HttpClientIo/HttpClientCreatorProof.qc HttpClientOwnerIdentity::hasCallersId  # if the running code has only the ID of the code that called it (qore#9992)
 gate - qlib/HttpClientIo/HttpClientCreatorProof.qc HttpClientOwnerIdentity::restricted  # if the creator was restricted code (qore#9992)
 gate - qlib/HttpClientIo/HttpClientCreatorProof.qc HttpClientOwnerScope::constructor  # only library code in a trusted build says for whom it makes a client (qore#9899)
+gate - qlib/HttpClientIo/HttpClientIo.qm ca_trust_options  # whether the caller can be code without file access
 gate - qlib/HttpClientIo/HttpClientPollOperation.qc HttpClientStreamListeners::submitRest  # follow-up listener tasks run in the kept notification's call context without inheriting the caller's expired time budget (qore#10114)
 gate - qlib/HttpClientIo/HttpClientPollOperation.qc HttpClientStreamListeners::makeCalls  # decides only which worker calls a listener of sandboxed code
 gate - qlib/HttpClientIo/HttpClientPollOperation.qc HttpClientStreamListeners::handOver  # decides only which worker makes the call that is left when a listener of the other side was registered
@@ -1042,6 +1043,7 @@ gate - qlib/UnstructuredRestClient.qm UnstructuredRestConnection::getPlatformCli
 gate - qlib/Util.qm check_caller_domain_access  # the domain that its caller passes
 gate - qlib/Util.qm check_creator_domain_access  # the domain that its caller passes
 gate - qlib/Util.qm util_restricted_domain_names  # the domains of a mask, for a message
+gate - qlib/Util.qm env_vars_refused
 gate - qlib/VertexAiRestClient.qm VertexAiEmbedder::encodeBatch  # gets the access token with the rights of the owner of the embedder (qore#10148)
 gate - qlib/VertexAiRestClient.qm VertexAiLlmProvider::getRequestHeaders  # gets the access token with the rights of the owner of the provider (qore#10148)
 gate - qlib/VertexAiRestClient.qm VertexCredential::constructor  # keeps the credential that its creator chose (qore#10148)

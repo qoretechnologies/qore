@@ -318,7 +318,12 @@ public class FtpConnection inherits AbstractConnectionWithInfo {
         hash<auto> opts = getSubtypeOptions(subtype_info{subtype},
             constructor_options - SubtypeTargetOptions - ("ssl_verify_cert", "max_response_body_size")
                 - HttpConnection::ProtocolTrustOptionNames) + {"url": url};
-        if (*SSLTrustStore store = getCaTrustStore(opts)) {
+        # only the connection gives the file, so the host's permission for a reference in its location holds here
+        *EnvReferenceGrant env_grant = has_env_permission
+            ? grantEnvReferencesInModule(new ConnectionModuleKey())
+            : NOTHING;
+        if (*SSLTrustStore store
+                = getCaTrustStore(bindEnvReferences(opts{HttpConnection::ProtocolTrustOptionNames}))) {
             opts.ssl_trust_store = store;
         }
         return create_object(conf."class", opts - HttpConnection::ProtocolTrustOptionNames);
@@ -518,7 +523,7 @@ public class FtpConnection inherits AbstractConnectionWithInfo {
         FtpClient fc(url);
         # only when set: without it, the process-wide TLS verification mode applies (qore#8744)
         # the CA certificates turn the verification on unless ssl_verify_cert is False (qore#10227)
-        *SSLTrustStore store = AbstractConnection::getCaTrustStore(opts);
+        *SSLTrustStore store = AbstractConnection::getCaTrustStore(bindEnvReferences(opts));
         if (store) {
             fc.setSslTrustStore(store);
         }
@@ -576,7 +581,7 @@ public class FtpConnection inherits AbstractConnectionWithInfo {
         bool secure = urlh.protocol == "ftps";
         # without ssl_verify_cert, the process-wide TLS verification mode applies (qore#8744)
         # the CA certificates turn the verification on unless ssl_verify_cert is False (qore#10227)
-        *SSLTrustStore store = AbstractConnection::getCaTrustStore(opts);
+        *SSLTrustStore store = AbstractConnection::getCaTrustStore(bindEnvReferences(opts));
         return new FtpClientIo::FtpClientPollOperation(urlh.host, urlh.port ?? 21, secure, secure,
             username, password, rtpath, opts.ssl_verify_cert ?? (store ? True : NOTHING), store,
             opts.max_response_body_size);
@@ -631,11 +636,12 @@ public class FtpConnection inherits AbstractConnectionWithInfo {
         # without them, the process-wide TLS verification mode and CA certificates apply (qore#8744, qore#10227), and
         # there is no limit; a location option cannot set other ones, as for the ftppoller data provider; only a read
         # has the limit (qore#10295)
+        *hash<auto> given = bindEnvReferences(opts);
         return <FileLocationRedirect>{
             "scheme": urlh.protocol.val() ? urlh.protocol : "ftp",
             "location": authority + file_path,
-            "opts": (map {$1: opts{$1}}, FileLocationOptions,
-                exists opts{$1} && !(write && $1 == "max_response_body_size")) ?* NOTHING,
+            "opts": (map {$1: given{$1}}, FileLocationOptions,
+                exists given{$1} && !(write && $1 == "max_response_body_size")) ?* NOTHING,
             "fixed_opts": FileLocationOptions,
             "secret_opts": FileLocationSecretOptions,
         };
@@ -651,6 +657,11 @@ public class FtpConnection inherits AbstractConnectionWithInfo {
     #! Returns the ConnectionSchemeInfo hash for this object
     private hash<ConnectionSchemeInfo> getConnectionSchemeInfoImpl() {
         return ConnectionScheme;
+    }
+
+    #! Returns @ref True "True": the clients replace the environment variable references in the file locations
+    private bool keepsEnvReferences() {
+        return True;
     }
 }
 } # ConnectionProvider namespace
