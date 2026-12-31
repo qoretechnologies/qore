@@ -601,6 +601,16 @@ OpenApi3Schema doc = OpenApi3Loader::fromFile(path, {
       date
 
     @section openapi3_1_24 OpenApi3 v1.24
+    - added @ref OpenApi3::ParameterObject::serializePathValue() "ParameterObject::serializePathValue()" and
+      @ref OpenApi3::ParameterObject::getSchemaFormat() "ParameterObject::getSchemaFormat()" for shared OpenAPI 3
+      path parameter serialization across data providers
+    - objects in query parameters with the styles \c spaceDelimited and \c pipeDelimited are sent and read with the
+      delimiters of these styles; a text without the delimiter of the style is read in the form with commas
+    - a property with the format \c date of an object in a query is sent as a date
+    - a client request with an object or a list in a property of such an object is refused with \c INVALID-REQUEST, as
+      is a property with the delimiter of its style; not every object that can be sent can be read by a server with this
+      module (see @ref OpenApi3::ParameterObject::writeQueryObject() "ParameterObject::writeQueryObject()")
+    - the error for a query argument that is a property of two objects names their parameters
     - checking a value takes less work if its schema has no \c not
 
     @section openapi3_1_23 OpenApi3 v1.23
@@ -5286,7 +5296,56 @@ public class OperationObject inherits ObjectBase, ParameterGroup, RestSchemaVali
         return value.toString();
     }
 
+    #! Checks that no key of an object in a query is sent with a name that stands for another value
+    /** @param schema the schema of the operation, for the names of API keys in the query
+        @param pio the PathItemObject corresponding to the URI path
+        @param query the values of the request by the names of their parameters
+        @param parts the serialized text of each parameter, with \c "&" between its arguments
+
+        @throw INVALID-REQUEST two parameters are sent with the same name, or a key of an object would be sent with the
+        name of another query parameter of the operation, also if the request does not have it, or of an API key in the
+        query
+
+        @since OpenApi3 1.24
+    */
+    checkQueryNames(OpenApi3Schema schema, PathItemObject pio, hash<auto> query, hash<string, string> parts) {
+        # only the keys of objects are sent with other names than those of their parameters
+        hash<string, bool> objects = map {$1.key: True}, query.pairIterator(), $1.value.typeCode() == NT_HASH
+            && !(parameters{$1.key} ?? pio.parameters{$1.key}).content;
+        if (!objects) {
+            return;
+        }
+        hash<string, bool> api_keys = map {$1.name: True}, schema.components.securitySchemes.iterator(),
+            $1.type == "apiKey" && $1.inLoc == "query";
+        hash<string, string> sent = {};
+        foreach hash<auto> i in (parts.pairIterator()) {
+            hash<string, bool> names = map {decode_url($1.split("=")[0]): True}, i.value.split("&");
+            foreach string name in (keys names) {
+                if (exists sent{name}) {
+                    throw "INVALID-REQUEST", sprintf("query parameters %y and %y would both be sent with the name %y",
+                        sent{name}, i.key, name);
+                }
+                if (objects{i.key} && api_keys{name}) {
+                    throw "INVALID-REQUEST", sprintf("a key of query parameter %y would be sent with the name of the "
+                        "API key %y", i.key, name);
+                }
+                if (objects{i.key} && name != i.key
+                    && (parameters{name} ?? pio.parameters{name}).inLoc == "query") {
+                    throw "INVALID-REQUEST", sprintf("a key of query parameter %y would be sent with the name of query "
+                        "parameter %y", i.key, name);
+                }
+                sent{name} = i.key;
+            }
+        }
+    }
+
     #! Group object properties before validation. Collect exploded fields separately as one can have its object's name.
+    /** Reads fewer forms than can be sent; see
+        @ref OpenApi3::ParameterObject::writeQueryObject() "ParameterObject::writeQueryObject()"
+
+        @throw SCHEMA-VALIDATION-ERROR an argument belongs to the properties of two objects, also if the request has a
+        value for only one of them; or an object cannot be read from its text
+    */
     readQueryObjects(string uri, PathItemObject pio, reference<hash<UriQueryInfo>> h) {
         if ((!query_objs && !pio.query_objs) || !h.params) {
             return;
@@ -5333,7 +5392,8 @@ public class OperationObject inherits ObjectBase, ParameterGroup, RestSchemaVali
                     continue;
                 }
                 if (exists owner) {
-                    error("SCHEMA-VALIDATION-ERROR", "ambiguous query property %y", key);
+                    error("SCHEMA-VALIDATION-ERROR", "ambiguous query argument %y: the object query parameters %y "
+                        "and %y both have a property that is sent with this name", key, owner, item.key);
                 }
                 owner = item.key;
             }
@@ -7030,17 +7090,30 @@ public class ParameterObject inherits ParameterBase {
 
     #! Read a form object given by name, decoding each property after splitting.
     hash<auto> readQueryPairs(string path, string method, string raw) {
-        list<string> parts = raw == "" ? () : raw.split(",", False, True);
+        string delimiter = getQueryDelimiter();
+        list<string> parts = ();
+        if (raw != "") {
+            if (delimiter != ",") {
+                # these delimiters are percent-encoded themselves
+                parts = decode_url(raw).split(delimiter, False, True);
+            }
+            if (parts.size() < 2) {
+                # An object has a delimiter after each key.  A text without the delimiter of the style is read in the
+                # form with commas, which some clients send for every style.  An encoded comma belongs to a key or to a
+                # value.
+                parts = map decode_url($1), raw.split(",", False, True);
+            }
+        }
         if (parts.size() % 2) {
             throw "SCHEMA-VALIDATION-ERROR", sprintf("Unpaired query property in parameter %y", name);
         }
         hash<auto> rv = {};
         for (int i = 0; i < parts.size(); i += 2) {
-            string key = decode_url(parts[i]);
+            string key = parts[i];
             if (key.contains(chr(0)) || rv.hasKey(key)) {
                 throw "SCHEMA-VALIDATION-ERROR", sprintf("Invalid query property in parameter %y", name);
             }
-            rv{key} = readQueryProperty(path, method, key, decode_url(parts[i + 1]));
+            rv{key} = readQueryProperty(path, method, key, parts[i + 1]);
         }
         return rv;
     }
@@ -7056,19 +7129,215 @@ public class ParameterObject inherits ParameterBase {
                 path, method, key, value, False, True, True);
     }
 
+    #! Returns the delimiter of the keys and values of a query object without \c explode, before its encoding
+    private string getQueryDelimiter() {
+        return style == "spaceDelimited" ? " " : style == "pipeDelimited" ? "|" : ",";
+    }
+
+    #! Returns the schema of a property of a query object, if it is declared
+    /** A schema that is made only of alternatives has no properties of its own; the first alternative that declares the
+        property gives its schema.
+    */
+    private *SchemaObject getQueryPropertySchema(string key) {
+        foreach SchemaObject s in ((schema,) + schema.oneOf + schema.anyOf) {
+            if (s.properties{key}) {
+                return cast<SchemaObject>(s.properties{key});
+            }
+        }
+        return schema.additionalProperties instanceof SchemaObject
+            ? cast<SchemaObject>(schema.additionalProperties)
+            : NOTHING;
+    }
+
+    #! Checks that a list as the value of a query parameter has no object
+    /** @param value the list
+
+        @throw INVALID-REQUEST the list has an object, also in a list in it; the OpenAPI Specification has no form for
+        this
+
+        @since OpenApi3 1.24
+    */
+    checkQueryList(list<auto> value) {
+        foreach auto v in (value) {
+            if (v.typeCode() == NT_HASH) {
+                throw "INVALID-REQUEST", sprintf("query parameter %y has a list with an object, for which the OpenAPI "
+                    "Specification has no form", name);
+            }
+            if (v.typeCode() == NT_LIST) {
+                checkQueryList(v);
+            }
+        }
+    }
+
     #! Serialize a query object with delimiters outside the encoded property names and values.
-    string writeQueryObject(hash<auto> value, string separator = "&") {
+    /** @note More objects can be sent than a server that uses this module can read.  It does not read an object:
+        - whose schema does not have the type \c "object" itself, such as a schema with only \c oneOf
+        - with the style \c spaceDelimited or \c pipeDelimited and \c explode
+        - with the style \c form and \c explode, if a key is not declared in \c properties and the operation has
+          another object in its query parameters, or if two objects declare the key, also when only one of them is sent
+
+        With the style \c form and \c explode, a key that is not declared in \c properties and has the name of another
+        query parameter of the operation is read as that parameter.
+
+        @param value the object; its properties must have single values
+        @param separator the separator of the arguments of the query
+        @param get_text returns the percent-encoded text of a property for its key, its value and its schema, if it is
+        declared; with this argument, \a value has the values of a request and not values read from a query: a property
+        without a value or with the value @ref null is left out, as an empty text is another value, and a required
+        parameter must not be left out
+
+        @return the serialized object
+
+        @throw INVALID-REQUEST a property has an object or a list, which have no form in the OpenAPI Specification; a
+        key or a value has the delimiter of the style \c spaceDelimited or \c pipeDelimited, so that a server would read
+        other properties; or an object without a value would leave out a required parameter
+    */
+    string writeQueryObject(hash<auto> value, string separator = "&",
+            *code<string(string, auto, *SchemaObject)> get_text) {
+        string delimiter = encode_url(getQueryDelimiter(), True);
+        if (delimiter == "%2C") {
+            delimiter = ",";
+        }
         list<string> parts = ();
         foreach hash<auto> item in (value.pairIterator()) {
+            int tc = item.value.typeCode();
+            if (get_text && (tc == NT_NOTHING || tc == NT_NULL)) {
+                continue;
+            }
+            if (tc == NT_HASH || tc == NT_LIST) {
+                throw "INVALID-REQUEST", sprintf("query parameter %y has an object value with %s in property %y; the "
+                    "OpenAPI Specification has a form only for objects with single values", name,
+                    tc == NT_HASH ? "an object" : "a list", item.key);
+            }
+            *SchemaObject prop = getQueryPropertySchema(item.key);
             string key = encode_url(style == "deepObject" ? name + "[" + item.key + "]" : item.key, True);
-            string text = encode_url(OperationObject::formScalar(item.value), True);
+            string text;
+            if (get_text) {
+                text = get_text(item.key, item.value, prop);
+            } else if (tc == NT_DATE && prop.format == "date") {
+                text = item.value.format("YYYY-MM-DD");
+            } else {
+                text = encode_url(OperationObject::formScalar(item.value), True);
+            }
             if (explode || style == "deepObject") {
                 parts += key + "=" + text;
             } else {
+                if (delimiter != "," && (key.find(delimiter) >= 0 || text.find(delimiter) >= 0)) {
+                    throw "INVALID-REQUEST", sprintf("query parameter %y has an object value with the delimiter %y of "
+                        "its style %y in the name or value of property %y", name, getQueryDelimiter(), style, item.key);
+                }
                 parts += (key, text);
             }
         }
-        return explode || style == "deepObject" ? join(separator, parts) : encode_url(name, True) + "=" + join(",", parts);
+        if (get_text && required && !parts && (explode || style == "deepObject")) {
+            throw "INVALID-REQUEST", sprintf("required query parameter %y would not be sent: the object has no value",
+                name);
+        }
+        return explode || style == "deepObject" ? join(separator, parts) : encode_url(name, True) + "="
+            + join(delimiter, parts);
+    }
+
+    #! Returns the declared wire format for an OpenAPI 3 schema object
+    /** @since OpenApi3 1.24
+    */
+    static *string getSchemaFormat(*SchemaObject s) {
+        if (!s) {
+            return NOTHING;
+        }
+        if (s.format.val()) {
+            return s.format;
+        }
+        list<SchemaObject> branches = s.oneOf + s.anyOf;
+        if (branches) {
+            *string rv;
+            foreach SchemaObject branch in (branches) {
+                if (branch.nullType) {
+                    continue;
+                }
+                *string bf = getSchemaFormat(branch);
+                if (!bf.val()) {
+                    return NOTHING;
+                }
+                if (exists rv && rv != bf) {
+                    return NOTHING;
+                }
+                rv = bf;
+            }
+            return rv;
+        }
+        return NOTHING;
+    }
+
+    #! Serializes a path parameter value in the parameter's declared style or media type
+    /** A parameter with \c content is serialized in its media type. For \c simple, \c label and \c matrix, each value
+        and property name is percent-encoded before the style's delimiters are inserted.
+
+        @param value the value to serialize
+        @param raw_value any raw string value(s) captured before DataProvider type coercion
+        @param utc_dates if @ref True, convert real date values to UTC before formatting
+
+        @return the serialized URI path segment
+
+        @throw INVALID-REQUEST an object property is not a non-null scalar, or the value would produce an empty path
+        segment
+
+        @since OpenApi3 1.24
+    */
+    string serializePathValue(auto value, auto raw_value, bool utc_dates = False) {
+        if (content) {
+            string rv = encode_url(serializeContent(value), True);
+            if (!rv.val()) {
+                throw "INVALID-REQUEST", sprintf("Path parameter %y would produce an empty path segment", name);
+            }
+            return rv;
+        }
+        bool label = style == "label";
+        bool matrix = style == "matrix";
+        bool obj = value.typeCode() == NT_HASH;
+        string prefix = label ? "." : matrix ? ";" : "";
+        if (matrix && !(obj && explode)) {
+            prefix += encode_url(name, True) + "=";
+        }
+        string sep = explode ? (label ? "." : matrix ? (obj ? ";" : prefix) : ",") : ",";
+        list<string> parts = ();
+        if (obj) {
+            foreach hash<auto> i in (value.pairIterator()) {
+                if (!exists i.value || i.value.typeCode() == NT_LIST || i.value.typeCode() == NT_HASH) {
+                    throw "INVALID-REQUEST", sprintf("Path parameter %y requires a non-null scalar for property %y",
+                        name, i.key);
+                }
+                string key = RestSchemaValidator::RestSchemaPathParams::encodePathScalar(i.key, NOTHING, utc_dates,
+                    label);
+                *string fmt = getSchemaFormat(schema.properties{i.key});
+                auto pv = (fmt == "date" || fmt == "date-time")
+                    ? RestSchemaValidator::RestSchemaPathParams::preserveRawParamValue(i.value, raw_value{i.key})
+                    : i.value;
+                string part = RestSchemaValidator::RestSchemaPathParams::encodePathScalar(pv, fmt, utc_dates, label);
+                parts += key + (explode ? "=" : ",") + part;
+            }
+        } else if (value.typeCode() == NT_LIST) {
+            *string fmt = getSchemaFormat(schema.items);
+            for (int idx = 0; idx < value.size(); ++idx) {
+                auto iv = (fmt == "date" || fmt == "date-time")
+                    ? RestSchemaValidator::RestSchemaPathParams::preserveRawParamValue(value[idx], raw_value[idx])
+                    : value[idx];
+                parts += RestSchemaValidator::RestSchemaPathParams::encodePathScalar(iv, fmt, utc_dates, label);
+            }
+        } else {
+            *string fmt = getSchemaFormat(schema);
+            auto sv = (fmt == "date" || fmt == "date-time")
+                ? RestSchemaValidator::RestSchemaPathParams::preserveRawParamValue(value, raw_value)
+                : value;
+            string rv = prefix + RestSchemaValidator::RestSchemaPathParams::encodePathScalar(sv, fmt, utc_dates, False);
+            if (!rv.val()) {
+                throw "INVALID-REQUEST", sprintf("Path parameter %y would produce an empty path segment", name);
+            }
+            return rv;
+        }
+        if (!prefix && !parts) {
+            throw "INVALID-REQUEST", sprintf("Path parameter %y would produce an empty path segment", name);
+        }
+        return prefix + parts.join(sep);
     }
 
     #! Converts the parts of the text of an object to the types of its properties

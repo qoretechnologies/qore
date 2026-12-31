@@ -2441,6 +2441,12 @@
     An integer array with \c pipeDelimited rejects \c 1,2. Use \c 1%7C2. For Swagger \c collectionFormat
     \c multi, use <tt>?m=1&amp;m=2</tt> for integers. The form <tt>?m=1,2</tt> is refused (issue #10355).
 
+    @par Objects in Query Parameters
+    Data providers of OpenAPI 3 schemas leave out a property of an object with the value @ref null and raise
+    \c INVALID-REQUEST for a value without a clear form. Objects with \c spaceDelimited or \c pipeDelimited are sent
+    with the delimiter of the style, as in <tt>p=x%7C1%7Cy%7C2</tt>. See
+    @ref OpenApi3::ParameterObject::writeQueryObject() "ParameterObject::writeQueryObject()".
+
     @par Data Provider Path Parameters
     OpenApi3DataProvider now sends object values and \c label and \c matrix parameters in the \c path field where it
     previously raised \c INVALID-REQUEST. Object properties must be non-null scalars. Empty arrays and objects in

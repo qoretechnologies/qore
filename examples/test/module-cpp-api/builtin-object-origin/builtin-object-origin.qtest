@@ -232,13 +232,24 @@ object sub copy_of(object o) {
                     ++failed;
                 }
             }
-            call_function("dbg_fail_allocation", 0, 0);
+            # if the method needed fewer than n allocations (their number depends on the entries of the directory), then
+            # this call can be the one that has the failure, which happens only once
+            try {
+                noAllocationFailure();
+            } catch (hash<ExceptionInfo> ex) {
+                assertEq("MEMORY-ALLOCATION-ERROR", ex.err);
+            }
             assertFalse(host_fn(), sprintf("the host after allocation %d failed", n));
         }
         assertGt(0, failed, "an allocation failed");
 %else
         testSkip("needs a debug build of the library");
 %endif
+    }
+
+    #! ends the armed failure of an allocation; a method of its own for the reason given in allocFailureTest()
+    private static noAllocationFailure() {
+        call_function("dbg_fail_allocation", 0, 0);
     }
 
     #! calls the inherited builtin method of \a d with named arguments, with allocation \a n failing from here (see

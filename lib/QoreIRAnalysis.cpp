@@ -14853,7 +14853,7 @@ private:
             }
             return 1;
         }
-        if (isElementOpcode(opcode) || isValueOperatorOpcode(opcode)) {
+        if (isElementOpcode(opcode) || isValueOperatorOpcode(opcode) || isLoopListCapture(inst)) {
             return -1;
         }
         switch (opcode) {
@@ -14892,6 +14892,13 @@ private:
             default:
                 return false;
         }
+    }
+
+    //! true for the capture of the list of a loop (a CopyCallArg with the source as its second operand), which gives
+    //! the source or a copy of it, so it holds what the source holds; the capture of a call argument (one operand) goes
+    //! to a call that can change it in place
+    static bool isLoopListCapture(const QoreIRInstruction* inst) {
+        return inst->opcode == QoreIROpcode::CopyCallArg && inst->operands.size() == 2;
     }
 
     //! true for an operator whose result is made of its operands' values (+, -, etc. of any type), which holds what
@@ -15078,7 +15085,7 @@ private:
                     break;
                 }
                 default:
-                    if (isElementOpcode(opcode)) {
+                    if (isElementOpcode(opcode) || isLoopListCapture(inst)) {
                         rv = inst->operands.empty() || !inst->operands[0].isValid()
                             || valueMayHoldObject(inst->operands[0]);
                     } else if (isValueOperatorOpcode(opcode)) {
