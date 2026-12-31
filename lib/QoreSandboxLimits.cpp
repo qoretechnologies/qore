@@ -2134,6 +2134,24 @@ bool QoreSandboxBudgetStack::hasEndingCleanupFor(const QoreSandboxManager* own,
     return false;
 }
 
+bool QoreSandboxBudgetStack::hasEndingCleanupForAll(const QoreSandboxManager* own,
+        const QoreSandboxManager* creator, const QoreProgramDeletionBudgetScope* del_scope) const {
+    bool rv = false;
+    const QoreSandboxManager* mgrs[2] = {own, creator};
+    for (const QoreSandboxManager* sm : mgrs) {
+        if (!sm) {
+            continue;
+        }
+        // first: a thread that the cleanup started has this budget, but not the one that ended before
+        if (hasEndingCleanupFor(sm, nullptr)) {
+            rv = true;
+        } else if (findExpiredFor(sm, nullptr, del_scope)) {
+            return false;
+        }
+    }
+    return rv;
+}
+
 bool QoreSandboxBudgetStack::attachCleanupOrCheckRefuse(int tid, const QoreSandboxManager* own,
         const QoreSandboxManager* creator, const void* owner, const QoreProgramDeletionBudgetScope* del_scope,
         ExceptionSink* xsink, bool refuse_on_cleanup_over, const char* operation) {

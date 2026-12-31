@@ -34076,8 +34076,9 @@ static bool qore_program_is_governed_by(const QoreProgram* pgm, const QoreSandbo
 
 //! Returns true if a time limit of a sandbox of \a pgm has ended and the end of its cleanup is certain
 /** Either its code can create no more objects with destructors (the rule of
-    qore_class_private::checkPostExpiryConstruction()), or the budget for its cleanup is on the frames and ends by
-    itself.  Not where a destructor in a trusted build got no such budget, and the code can still create objects
+    qore_class_private::checkPostExpiryConstruction()), or each of its sandboxes whose time has ended has the budget for
+    its cleanup on the frames, which ends by itself.  Not where a destructor in a trusted build got no such budget, and
+    the code can still create objects
 */
 static bool qore_program_cleanup_ends(const ThreadData* td, const QoreProgram* pgm) {
     if (!pgm) {
@@ -34093,7 +34094,7 @@ static bool qore_program_cleanup_ends(const ThreadData* td, const QoreProgram* p
     ReferenceHolder<QoreSandboxManager> own(own_ptr, nullptr);
     ReferenceHolder<QoreSandboxManager> creator(creator_ptr, nullptr);
     // in this order: a budget that ends between the two questions is found by the second one
-    return td->sandbox_budgets.hasEndingCleanupFor(*own, *creator)
+    return td->sandbox_budgets.hasEndingCleanupForAll(*own, *creator, td->deletion_budget)
         || td->sandbox_budgets.checkPostExpiryFor(*own, *creator, td->deletion_budget, nullptr, "call");
 }
 

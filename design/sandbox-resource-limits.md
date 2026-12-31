@@ -745,17 +745,18 @@ asks every expired budget of the thread for its time (`QoreSandboxCallBudget::cl
   budget and ends at once. The call of a destructor itself takes none of them (`QoreDestructorEntryHelper`), and it
   enters the Program of its class where other calls are refused (`QoreDestructorProgramHelper`), so that no existing
   object of the sandbox goes without its destructor when its time is over (qore#9788); its code can create no new object
-  of its classes with a destructor once the second budget is used up, so their number is bounded. This holds whichever
-  sandbox's limit around the call ended first, so such a call can last longer by the second budget of each of them. The
-  call of a destructor is counted like all others where this end is not certain: in a trusted build, where a destructor
-  in the current Program gets no second budget, and with a second budget that has only a CPU time limit for each period,
-  which starts again with each period (`QoreSandboxBudgetStack::hasEndingCleanupFor()`); for an object that code of
-  another sandbox created, if the Program of its class is the current one already, as only the budget of that other
-  sandbox is attached then; and where the limits of the call could not be recorded. If a memory limit is exceeded or an
-  interrupt is requested as well, the calls of destructors are counted like all others, and so are those of all other
-  code (the host's, or another sandbox's whose own time has not ended), once the time that cleanups have after a limit
-  is used up. The second for the calls of sandboxed code is normally over then as well, so they are refused; the code of
-  the host has its calls after the report (see above).
+  of its classes with a destructor once the second budget is used up, so their number is bounded from then on, and
+  until then by the time of that budget. This holds whichever sandbox's limit around the call ended first, so such a
+  call can last longer by the second budget of each of them. The call of a destructor is counted like all others where
+  this end is not certain: in a trusted build, where a destructor in the current Program gets no second budget, and
+  with a second budget that has only a CPU time limit for each period, which starts again with each period
+  (`QoreSandboxBudgetStack::hasEndingCleanupForAll()`, which asks for each of the two sandboxes of the Program whose
+  time has ended); for an object that code of another sandbox created, if the Program of its class is the current one
+  already, as only the budget of that other sandbox is attached then; and where the limits of the call could not be
+  recorded. If a memory limit is exceeded or an interrupt is requested as well, the calls of destructors are counted
+  like all others, and so are those of all other code (the host's, or another sandbox's whose own time has not ended),
+  once the time that cleanups have after a limit is used up. The second for the calls of sandboxed code is normally
+  over then as well, so they are refused; the code of the host has its calls after the report (see above).
 - With several expired budgets, the first time that ends counts.  A budget that could not be recorded has no time, and
   if the event cannot be scheduled there is none either.
 - The longest way: under an open sandbox, whose call gets a second budget (qore#9788), the host's cleanups have the time

@@ -766,6 +766,13 @@ public:
     */
     DLLLOCAL bool hasEndingCleanupFor(const QoreSandboxManager* own, const QoreSandboxManager* creator) const;
 
+    //! Returns true if each of \a own and \a creator whose budget has expired has such a budget, and one of them has it
+    /** One alone is not enough: the budget of the other sandbox can be much longer, and code whose own time has ended
+        could create objects until then
+    */
+    DLLLOCAL bool hasEndingCleanupForAll(const QoreSandboxManager* own, const QoreSandboxManager* creator,
+            const QoreProgramDeletionBudgetScope* del_scope) const;
+
     //! Attaches the one-time cleanup budget if an uncontrolled sandbox's first budget expired, or refuses if the
     //! cleanup budget is also over (or failed to allocate) and \a refuse_on_cleanup_over is true (qore#9788)
     /** @return true if the operation was refused (SANDBOX-TIMEOUT raised in \a xsink)

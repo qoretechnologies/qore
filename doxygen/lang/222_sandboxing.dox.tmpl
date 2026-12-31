@@ -6167,12 +6167,16 @@ try {
     @ref sandbox_program_deletion_limit), its cleanups have as many calls again: once for all of them together, not for
     each destructor or exit block, and a loop or a wait in such a call raises the exception at once.
     After an exceeded time limit of the sandbox, the call of a destructor of an existing object of the sandbox is not
-    counted, only the calls that the destructor makes are, so that no destructor is skipped. It can be counted like
-    each other call if a memory limit is exceeded or an interrupt is requested as well, in a trusted build, if the
-    only time limit is a CPU time limit for each period, and for an object that another sandbox created. After an
-    exceeded memory limit, code that frees enough memory goes on normally, and has as many calls again if it exceeds
-    the limit another time; it can make no calls while it uses more than 1/8 of the limit, and more than 1 MiB, above
-    the limit.
+    counted, only the calls that the destructor makes are, so that no destructor is skipped. If the sandbox has
+    uncontrolled APIs, its code can create further objects of its classes with destructors until its second budget
+    is used up, also when the time limit of another sandbox around the call has ended, and their destructors run as
+    well; with several such sandboxes in each other, the second budget of each of them can count. After that, only
+    the destructors of the objects that exist then run, and a loop or a wait in them raises the exception at once.
+    The call of a destructor can be counted like each other call if a memory limit is exceeded or an interrupt is
+    requested as well, in a trusted build, if the only time limit is a CPU time limit for each period, and for an
+    object that another sandbox created. After an exceeded memory limit, code that frees enough memory goes on
+    normally, and has as many calls again if it exceeds the limit another time; it can make no calls while it uses
+    more than 1/8 of the limit, and more than 1 MiB, above the limit.
     After @ref Qore::SandboxManager::requestInterrupt() "requestInterrupt()", each thread that was running code of the
     sandbox can make as many; a thread that is started afterwards can make none.  Only the first exception for
     a limit or an interrupt has a call stack; the exceptions that follow it have none.  Calls of builtin functions and

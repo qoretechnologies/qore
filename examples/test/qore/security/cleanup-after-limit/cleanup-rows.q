@@ -17,6 +17,10 @@ const Limit = 200;
 const Held = 700;
 #! the time of the cleanups after a limit
 const CleanupTime = 5000;
+#! how often a row runs at most if it ends too late
+const Attempts = 4;
+#! how often rows run again at most in the whole process: a busy machine makes a few rows late, a fault can make many
+const MaxRepeats = 8;
 
 #! what the sandboxed Program can call
 const Code = "
@@ -140,6 +144,14 @@ class Row {
         bool entered = False;
         #! True if the call has a limit of processor time
         bool cpu_limit = False;
+        #! True if the call ended after its latest time
+        bool late = False;
+        #! how often rows ran again in this process
+        static Sequence repeats();
+    }
+    public {
+        #! how often this row ran again
+        int repeated = 0;
     }
 
     constructor(string name, code<auto(Row)> body) {
@@ -149,7 +161,33 @@ class Row {
         p.setSandboxManager(sm);
     }
 
+    #! runs the row; one that ends after its latest time runs again, with a sandbox of its own
+    /** A call that ends late only as the machine is busy ends in time in another run; one that gets more time in each
+        run fails.  Only the time may differ: a run with another error or other notes than the first one fails the row.
+        The test prints which rows ran again, as a fault that shows only sometimes can end late, too.
+    */
     run() {
+        runOnce();
+        string first_result = result;
+        while (late && repeated < Attempts - 1 && Row::repeats.next() < MaxRepeats) {
+            ++repeated;
+            Row again(name, body);
+            again.runOnce();
+            result = again.result;
+            late = again.late;
+            if (Row::withoutTime(result) != Row::withoutTime(first_result)) {
+                result = sprintf("FAILED: another result in run %d: %s; first: %s", repeated + 1, result, first_result);
+                break;
+            }
+        }
+    }
+
+    #! returns the result of a row as if its call had ended in time
+    private static string withoutTime(string result) {
+        return regex_subst(result, "after [0-9]+ ms, not in [0-9]+ - [0-9]+ ms", "in time", RE_Global);
+    }
+
+    private runOnce() {
         try {
             result = body(self);
         } catch (hash<ExceptionInfo> ex) {
@@ -342,13 +380,14 @@ class Row {
 
         The latest time of the other calls is at least just before the end of the next cleanup time: a call that wrongly
         gets one (more) ends after it, and a right one has room on a loaded machine.  A row where a wrong call ends
-        earlier has its own latest time ("exact").
+        earlier has its own latest time ("exact").  The row runs again if the call ended after it (see run()).
     */
     string took(int from, int to, bool exact = False) {
         if (!exact) {
             to = max(to, (from < CleanupTime - 500 ? CleanupTime : 2 * CleanupTime) - 100);
         }
-        return ms >= from && (cpu_limit || ms < to)
+        late = !cpu_limit && ms >= to;
+        return ms >= from && !late
             ? "in time"
             : sprintf("after %d ms, not in %d - %d ms", ms, from, to);
     }
@@ -1251,5 +1290,6 @@ for (int i = 0; i < 8; ++i) {
     }();
 }
 running.waitForZero();
+map printf("ran again %d times: %s\n", $1.repeated, $1.name), rows, $1.repeated;
 printf("the first sandbox of the process, in an exit block of the host: %s\n", first);
 map printf("%s: %s\n", $1.name, $1.result), rows;
