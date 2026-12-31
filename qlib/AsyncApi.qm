@@ -103,6 +103,11 @@ module AsyncApi {
       - for \c {oneOf: [list, integer]} the value is accepted if the list accepts it; it was refused, as the \c not was
         "not decided"
       - a value that no alternative accepts because of a \c not is refused
+    - <b>behaviour change</b>: a single value that is sent for an array is refused with \c INVALID-REFERENCE if the
+      elements have a \c not and their schema leads back to itself for the same value, as with \c a and \c b that are
+      each an alternative of the other one; it was made a list with one element, although a list with that element was
+      refused.  Such a schema has no meaning for the value: correct it, so that no schema leads back to itself without
+      an object or an array in between
 
     @section asyncapi_1_12 AsyncApi v1.12
     - checking a value takes less work if its schema has no \c not, and so does loading a document
