@@ -141,6 +141,8 @@ class ColumnarMissingValues {
     of a column with constant values, and \c and, \c or and \c not over them, use masks; other conditions are
     evaluated for each row.  A field that is not a column of the block is an error.
 
+    A column of numbers is much cheaper to filter by a number than a column of texts, as each text has to be converted.
+
     @since DataProvider 3.5
 */
 public class ColumnarExpressionFilter {
