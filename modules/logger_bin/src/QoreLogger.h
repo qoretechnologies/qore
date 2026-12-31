@@ -138,7 +138,7 @@ public:
         each of them, in the order of such calls: the levels from the logger to its parents, then the appenders from
         the last parent released back to the logger
     */
-    DLLLOCAL virtual void deref(ExceptionSink* xsink) {
+    DLLLOCAL virtual void deref(ExceptionSink* xsink) override {
         if (!ROdereference()) {
             return;
         }

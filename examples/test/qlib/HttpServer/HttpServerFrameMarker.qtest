@@ -253,6 +253,13 @@ class VictimWsHandler inherits WebSocketHandler {
         bool valid = ServerFrameMarker::isServerFrame(marker, self);
         string site = "unknown";
         foreach hash<auto> f in (get_thread_call_stack()) {
+            # the frame of a control frame is entered in the processing of the connection's frames, so it is looked for
+            # first
+            if (f.function == "HttpWebSocketPollOperation::callGotRawMessageControl"
+                || f.function == "WebSocketStreamProcessor::callGotRawMessageControl") {
+                site = "control";
+                break;
+            }
             if (f.function == "HttpWebSocketPollOperation::processServerFrame"
                 || f.function == "WebSocketStreamProcessor::processFrames") {
                 site = "message";
@@ -1584,6 +1591,9 @@ printf(\"%s %d %d %s %d %d\\n\", body, h.results.size(), (select h.results, $1).
             {"name": "poll operation frame", "error": "'processServerFrame\\(\\)' cannot be found",
              "refused": op_head + " run() { processServerFrame({\"type\": \"text\", \"data\": \"x\"}); } }",
              "allowed": op_head + " run() { signalDone(); } }"},
+            {"name": "poll operation control frame", "error": "'callGotRawMessageControl\\(\\)' cannot be found",
+             "refused": op_head + " run() { callGotRawMessageControl({}); } }",
+             "allowed": op_head + " run() { signalDone(); } }"},
             {"name": "connection stream processor", "error": "bareword 'stream_processor'",
              "refused": conn_head + " bool run() { return exists stream_processor; } }",
              "allowed": conn_head + " bool run() { return io_pending; } }"},
@@ -1685,10 +1695,12 @@ printf(\"%s %d %d %s %d %d\\n\", body, h.results.size(), (select h.results, $1).
         }
         WebSocketClient wsc(sub (*data msg) { msgs.push(msg); }, copts);
         wsc.connect();
+        # the server processes the ping before the message
+        wsc.ping("ping");
         wsc.send("hello");
         assertEq("hello", msgs.get(Timeout), what + ": the message is echoed");
         wsc.disconnect();
-        hash<string, list<bool>> sites = {"message": (), "end": ()};
+        hash<string, list<bool>> sites = {"control": (), "message": (), "end": ()};
         # the end runs after the client disconnects
         while (!sites.end) {
             hash<auto> r = victim.results.get(Timeout);
@@ -1701,6 +1713,10 @@ printf(\"%s %d %d %s %d %d\\n\", body, h.results.size(), (select h.results, $1).
             sites{r.site} += r.valid;
         }
         hs.stop();
+        # the frames of control frames (the ping, and the close frame if it is processed before the end) pass only if
+        # those of the connection's messages do (qore#9072)
+        assertGt(0, sites.control.size(), what + ": the ping has a frame");
+        map assertEq(sites.message[0], $1, what + ": the frame of a control frame is that of a message"), sites.control;
         return sites;
     }
 

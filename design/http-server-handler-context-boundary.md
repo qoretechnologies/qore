@@ -27,13 +27,15 @@ returns; when the save throws, the exception is passed on and no restore is due.
 
 | Source | Method | Frame |
 |---|---|---|
-| `HttpServer.qm` | `HttpServer::handleRequest()` | the handler's `handleRequest()` |
-| `HttpServer.qm` | `HttpServer::handleRequest()` | `sendReply()`, which runs WebSocket `registered()`/`startImpl()` and SSE setup |
+| `HttpServer.qm` | `HttpServer::dispatchHandlerRequest()` | the handler's `handleRequest()` |
+| `HttpServer.qm` | `HttpServer::handleRoutedRequest()` | `sendReply()`, which runs WebSocket `registered()`/`startImpl()` and SSE setup |
 | `HttpServer.qm` | `ResponseAfterSendNotifier::call()` | the `after_send` callback |
 | `HttpServer.qm` | `UpgradeHandoffGuard::fire()` | `upgradeAbandoned()`, when it is not called in the request's frame |
 | `WebSocketHandler.qm` | `WebSocketStreamProcessor::processFrames()` | HTTP/2 and HTTP/3 WebSocket messages |
+| `WebSocketHandler.qm` | `WebSocketStreamProcessor::callGotRawMessageControl()` | HTTP/2 and HTTP/3 WebSocket control frames |
 | `WebSocketHandler.qm` | `WebSocketHandler::endAsyncConnection()` | the end of a WebSocket connection |
 | `HttpServerAsyncIo/HttpWebSocketPollOperation.qc` | `HttpWebSocketPollOperation::processServerFrame()` | HTTP/1.1 WebSocket messages on the handler pool |
+| `HttpServerAsyncIo/HttpWebSocketPollOperation.qc` | `HttpWebSocketPollOperation::callGotRawMessageControl()` | HTTP/1.1 WebSocket control frames on the handler pool |
 
 A handler's code also runs without a frame in a few places: `canHandleInline()` and `handleInlineRequest()` (inline
 requests, answered on the callback dispatcher), `handleExpectHeader()` and the start of a socket handler, which run
@@ -211,7 +213,7 @@ A closure of a server module is server code wherever it runs, and its frame woul
 modules therefore never call `enter()` in a closure, and `test_server_frame_marker_sites.py` enforces it over the Qore
 source in qlib:
 
-- the calls of `enter()` are pinned to the 7 calls in the 6 frame methods above, with their number of calls; a call
+- the calls of `enter()` are pinned to the 9 calls in the 9 frame methods above, with their number of calls; a call
   anywhere else, in a closure, or a call reference to `enter()` fails
 - the handler's bracket is pinned too, so that no server code runs a handler's code around a save without a marker: in
   the server modules' sources and `qlib/HttpServerUtil.qm`, `saveThreadLocalData()` is called only by `enter()` and by
@@ -219,8 +221,9 @@ source in qlib:
   (`tld_marker`) in a frame method, once for each of its calls of `enter()`, and by the default
   `restoreThreadLocalData(ServerFrameMarker, *hash<auto>)`; a call reference to either, or a call in a closure, fails;
   a call by name (the method's name as a string literal, as `call_object_method()` takes) is allowed only in
-  `HttpWebSocketPollOperation::processServerFrame()`, once for each method, for a handler of another class (one that
-  only implements the methods), which is called without a marker as before
+  `HttpWebSocketPollOperation::processServerFrame()` and `HttpWebSocketPollOperation::callGotRawMessageControl()`,
+  once in each for each method, for a handler of another class (one that only implements the methods), which is called
+  without a marker as before
 - the WebSocket frame methods are `private:internal` and `HttpServer::handleRequest()` is private (a subclass of
   `HttpServer` is a server that other code creates), so other code reaches them only through a closure that calls one
   or a call reference to one; those in the server modules' sources are pinned (`ALLOWED_REFERENCES`: the listener's private request

@@ -587,6 +587,8 @@ log("started listener on %s", lh.desc);
     @section http1_44 HttpServer 1.44
     - an HTTP/2 connection goes on for its other streams while a handler that reads the body of its request itself waits
       before it reads (<a href="https://github.com/qoretechnologies/qore/issues/9940">issue 9940</a>)
+    - an HTTP/1.1 request that stops the server while another call stops its listener no longer waits for that stop
+      without end if the server does not drain its connections or the drain timeout has passed
 
     @section http1_43 HttpServer 1.43
     - @ref HttpServer::HttpServer::stop() "stop()", @ref HttpServer::HttpServer::stopImmediate() "stopImmediate()",
@@ -5089,9 +5091,6 @@ server.setCompressionLevels({"br": 4, "zstd": 3});
         ended no longer waits for its requests
     */
     private:internal releaseRequestForListenerStops() {
-        if (!Priv::current_request) {
-            return;
-        }
         foreach auto v in (listeners.values().iterator()) {
             try {
                 if (*HttpListener l = v) {
@@ -5147,6 +5146,10 @@ server.setCompressionLevels({"br": 4, "zstd": 3});
         });
         # the global controller logs through this server's logger until the server has stopped
         on_exit restoreControllerLogger();
+
+        # a request that stops the server is not waited for by the stops of listeners that other calls run, which the
+        # server waits for below
+        defer_thread_cancel(sub () { releaseRequestForListenerStops(); });
 
         *hash<ExceptionInfo> interrupted_ex;
         # Phase 1: wait for controller stop threads + optional drain (interruptible; on interruption, skip what is
@@ -14873,14 +14876,26 @@ public class HttpListener inherits Qore::Socket, HttpServer::HttpListenerInterfa
     }
 
     #! @cond nodoc
-    #! Ends the count of the request of this listener that the calling thread runs, if any, for a wait for a stop of
-    #! the server in another thread (see HttpServer::waitForStopInProgress(), qore#8109); internal
-    /** The stop waits for the requests of the listener, and the request ends only when that stop has ended; the
-        request does not count from here on, as for a stop of the listener in the request's thread (see stop())
+    #! Ends the counts of the request of this listener that the calling thread runs, if any, for a stop of the server or
+    #! of the listener (see HttpServer::releaseRequestForListenerStops(), qore#8109); internal
+    /** A stop in another thread waits for the requests of the listener, and the request ends only when the stop that it
+        runs or waits for has ended; the request does not count from here on, as for a stop of the listener in the
+        request's thread (see stop())
     */
     releaseCurrentRequestForStop() {
         if (*Priv::RequestHelper own_request = Priv::current_request) {
             own_request.releaseForStop(cThreads);
+        }
+        # the stop waits for the HTTP/1.1 dispatch of the request as well (see drainWaitDispatches()); an inline
+        # request has only the dispatch
+        *Counter dispatches;
+        try {
+            dispatches = getDispatchCounter();
+        } catch (hash<ExceptionInfo> ex) {
+            # a Counter that was deleted has no count to end
+        }
+        if (dispatches) {
+            HttpServerAsyncIo::HttpAsyncSocketIoController::endCallerDispatch(dispatches);
         }
     }
     #! @endcond
@@ -15051,6 +15066,9 @@ public class HttpListener inherits Qore::Socket, HttpServer::HttpListenerInterfa
             }
 
             if (exit) {
+                # the stop in progress waits for the dispatch of the calling thread's request as well, whose code can
+                # go on with a wait for that stop
+                releaseCurrentRequestForStop();
                 return;
             }
 

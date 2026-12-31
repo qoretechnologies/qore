@@ -100,8 +100,11 @@ class HttpServerFrameMarkerSkipTest inherits QUnit::Test {
 %requires WebSocketUtil
 %requires WebSocketHandler
 
-# the frames, by a function on the stack of the handler's save and restore
+# the frames, by a function on the stack of the handler's save and restore; the frame of a control frame is entered in
+# the processing of the connection's frames, below which it is found first
 const Sites = {
+    \"WebSocketStreamProcessor::callGotRawMessageControl\": \"ws-control\",
+    \"HttpWebSocketPollOperation::callGotRawMessageControl\": \"ws-control\",
     \"ResponseAfterSendNotifier::call\": \"after-send\",
     \"WebSocketStreamProcessor::processFrames\": \"ws-h2-frame\",
     \"WebSocketHandler::endAsyncConnection\": \"ws-close\",
@@ -327,7 +330,7 @@ object sub make_handler(string name, Queue events) {
         };
 
         #! the frames that the server enters only for a handler that declares the methods (qore#9323)
-        const HotSites = ("request", "ws-pool-frame", "ws-h2-frame");
+        const HotSites = ("request", "ws-pool-frame", "ws-h2-frame", "ws-control");
 
         #! a class of the same name in two Programs, which declares the method in one of them only
         const SameNamePlain = "%modern
@@ -362,6 +365,8 @@ object sub make() {
         const Modes = {"ast": EM_AST, "ir": EM_IR, "jit": EM_JIT, "tiered": EM_TIERED};
 
         const Sites = {
+            "WebSocketStreamProcessor::callGotRawMessageControl": "ws-control",
+            "HttpWebSocketPollOperation::callGotRawMessageControl": "ws-control",
             "ResponseAfterSendNotifier::call": "after-send",
             "WebSocketStreamProcessor::processFrames": "ws-h2-frame",
             "WebSocketHandler::endAsyncConnection": "ws-close",
@@ -506,13 +511,16 @@ object sub make() {
         }
         WebSocketClient wsc(sub (*data msg) { if (exists msg) { msgs.push(msg); } }, copts);
         wsc.connect();
+        # the server processes the ping before the message
+        wsc.ping("ping");
         wsc.send("hello");
         # the message's frame is entered (or not) before the connection's code echoes it
         assertEq("hello", msgs.get(Timeout), what + ": the message is echoed");
         wsc.disconnect();
         hs.stop();
-        # the handshake's request and reply, and the message
-        checkFrames(h, events, kind, {"request": 2, (h2 ? "ws-h2-frame" : "ws-pool-frame"): 1}, what);
+        # the handshake's request and reply, the message, and the ping
+        checkFrames(h, events, kind, {"request": 2, (h2 ? "ws-h2-frame" : "ws-pool-frame"): 1, "ws-control": 1},
+            what);
     }
 
     #! checks the frames that the server entered for the handler at the hot sites, and the handler's own events
@@ -530,6 +538,7 @@ object sub make() {
         if (kind == "none") {
             assertEq({}, entered, what + ": no frame is entered for a handler that declares neither method");
         } else {
+            checkControlFrames(\entered, what);
             assertEq(expected, entered, what + ": the frames are entered for a handler that declares a method");
         }
 %endif
@@ -563,9 +572,21 @@ object sub make() {
             }
         }
         if (kind != "restore") {
+            assertEq(saves."ws-control", restores."ws-control", what + ": each control frame has a save and a restore");
+            checkControlFrames(\saves, what);
             assertEq(expected, saves, what + ": the handler's save runs in each frame");
         }
+        checkControlFrames(\restores, what);
         assertEq(expected, restores, what + ": the handler's restore runs in each frame");
+    }
+
+    #! the client's close frame is a control frame after the ping, unless the connection ends before it is processed
+    private checkControlFrames(reference<hash<string, int>> sites, string what) {
+        if (exists sites."ws-control") {
+            assertTrue(sites."ws-control" == 1 || sites."ws-control" == 2,
+                sprintf("%s: %d control frames", what, sites."ws-control"));
+            sites."ws-control" = 1;
+        }
     }
 
     private string frameSite() {

@@ -295,6 +295,9 @@ class StopsWorker {
             case "server":
                 h.call = sub () { called.stop(); };
                 break;
+            case "server-now":
+                h.call = sub () { called.stopImmediate(); };
+                break;
             default:
                 throw "ARG-ERROR", sprintf("unknown call: %y", call);
         }
@@ -320,7 +323,11 @@ class StopsWorker {
             }));
         }();
         stopping.waitForZero();
-        # the server's stop has most likely begun when the request makes its call; the results are the same if not
+        # stopListenerID() raises an exception if the request's stop of the server has removed the listener before
+        if (stop == "listener" && al.begun.waitForZero(HangGuard)) {
+            throw "TEST-ERROR", "the stop of the listener does not begin";
+        }
+        # the stop has most likely reached its waits when the request makes its call; the results are the same if not
         usleep(200ms);
         h.go.dec();
         report("request", h.results);

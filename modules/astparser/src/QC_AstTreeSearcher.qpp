@@ -26,6 +26,7 @@
 
 #include <memory>
 #include <string>
+#include <unordered_set>
 #include <vector>
 
 #include "qore/Qore.h"
@@ -34,6 +35,18 @@
 #include "CSTSearcher.h"
 #include "QC_AstTree.h"
 #include "QC_AstTreeSearcher.h"
+
+// adds the non-empty strings of a list to a set of names; elements that are not strings are ignored
+static void add_names(const QoreListNode* l, std::unordered_set<std::string>& names) {
+    ConstListIterator li(l);
+    while (li.next()) {
+        // a short string has no node of its own
+        const QoreStringDataHelper str(li.getValue());
+        if (!str.empty()) {
+            names.emplace(str.c_str(), str.size());
+        }
+    }
+}
 
 //! A link in the receiver chain of an expression, as returned by @ref astparser::AstTreeSearcher::getExpressionChain()
 /** The chain of \c "f.stat().size" has the variable \c f, the called method \c stat and the member \c size.
@@ -1200,6 +1213,8 @@ if (info.docComment) {
     @param searchStatus optional reference receiving status hash with \c skipped_ambiguous, \c origin_ambiguous,
         and \c origin_untyped
 
+    @note elements of \c known_decls and \c known_types that are not strings are ignored
+
     @return list of location hashes {uri, range}, or NOTHING if none found
 
     @throw THREAD-CANCELLED the current thread was cancelled
@@ -1270,13 +1285,7 @@ if (info.docComment) {
     bool originAmbig = false;
     bool originUntyped = false;
     if (relatedTypes && relatedTypes->size()) {
-        ConstListIterator li(relatedTypes);
-        while (li.next()) {
-            const QoreStringNode* s = li.getValue().get<const QoreStringNode>();
-            if (s && s->size()) {
-                memberCtx.relatedTypes.insert(s->c_str());
-            }
-        }
+        add_names(relatedTypes, memberCtx.relatedTypes);
     }
     if (memberOwner && memberOwner->size()) {
         memberCtx.resolvedMemberOwner = memberOwner->c_str();
@@ -1287,29 +1296,11 @@ if (info.docComment) {
     if (searchOpts) {
         QoreValue kd = searchOpts->getKeyValue("known_decls");
         if (kd.getType() == NT_LIST) {
-            ConstListIterator li(kd.get<const QoreListNode>());
-            while (li.next()) {
-                QoreValue elem = li.getValue();
-                if (elem.getType() == NT_STRING) {
-                    const QoreStringNode* s = elem.get<const QoreStringNode>();
-                    if (s && s->size()) {
-                        memberCtx.knownDecls.insert(s->c_str());
-                    }
-                }
-            }
+            add_names(kd.get<const QoreListNode>(), memberCtx.knownDecls);
         }
         QoreValue kt = searchOpts->getKeyValue("known_types");
         if (kt.getType() == NT_LIST) {
-            ConstListIterator li(kt.get<const QoreListNode>());
-            while (li.next()) {
-                QoreValue elem = li.getValue();
-                if (elem.getType() == NT_STRING) {
-                    const QoreStringNode* s = elem.get<const QoreStringNode>();
-                    if (s && s->size()) {
-                        memberCtx.knownTypes.insert(s->c_str());
-                    }
-                }
-            }
+            add_names(kt.get<const QoreListNode>(), memberCtx.knownTypes);
         }
         QoreValue sr = searchOpts->getKeyValue("strict_rename");
         if (sr.getAsBool()) {

@@ -1328,7 +1328,9 @@ public class HttpWebSocketPollOperation inherits HttpWebSocketPollOperationBase,
     #! Calls wsc.gotRawMessage() for a control frame (ping, pong, or close) inside the handler's per-frame thread-local
     #! context, ignoring its return value and logging an exception that does not end the connection; see
     #! @ref dropMessage() (qore#9072)
-    private callGotRawMessageControl(hash<WsMsgInfo> h) {
+    /** A frame method (see @ref processServerFrame()): only the code of this class calls it
+    */
+    private:internal callGotRawMessageControl(hash<WsMsgInfo> h) {
         *hash<auto> target = frame_target;
         if (isDeletedObject(target.handler)) {
             return;

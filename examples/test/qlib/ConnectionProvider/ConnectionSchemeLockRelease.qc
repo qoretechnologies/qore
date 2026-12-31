@@ -1,7 +1,6 @@
-#!/usr/bin/env qore
 # -*- mode: qore; indent-tabs-mode: nil -*-
 
-/*  ConnectionSchemeLockRelease.qtest Copyright 2026 Qore Technologies, s.r.o.
+/*  ConnectionSchemeLockRelease.qc Copyright 2026 Qore Technologies, s.r.o.
 
     Permission is hereby granted, free of charge, to any person obtaining a
     copy of this software and associated documentation files (the "Software"),
@@ -22,19 +21,12 @@
     DEALINGS IN THE SOFTWARE.
 */
 
-# the lock of the scheme registry is released in every case
+# the lock of the connection scheme registry is released in every case
 
-%modern
+# The cases of the ConnectionSchemeLockRelease-<n>.qtest tests: each runs one part of them (see addPartCase()), and
+# together they run every case.  A case at the end of the stack makes 1,000 to 2,000 calls.
 
-%prepend-module-path "${SCRIPT_DIR}/../../../../qlib"
-
-%requires QUnit
-%requires DataProvider
-%requires ConnectionProvider
-
-%exec-class ConnectionSchemeLockReleaseTest
-
-class ConnectionSchemeLockReleaseTest inherits QUnit::Test {
+class ConnectionSchemeLockReleaseBase inherits QUnit::Test {
     private {
         #! the stack of the threads that call the registry at different depths
         const StackSize = 1024 * 1024;
@@ -54,6 +46,9 @@ class ConnectionSchemeLockReleaseTest inherits QUnit::Test {
 
         #! True when the current try reached the call
         bool reached;
+
+        #! the part of the cases that this test runs
+        int part;
 
         #! the call at the end of the recursion
         code<nothing()> leaf;
@@ -75,7 +70,8 @@ class ConnectionSchemeLockReleaseTest inherits QUnit::Test {
         FtpConnection ftp_conn("ftp", "ftp", "ftp://localhost", {}, {});
     }
 
-    constructor() : Test("ConnectionSchemeLockReleaseTest", "1.0", \ARGV) {
+    constructor(string name, int part) : QUnit::Test(name, "1.0", \ARGV) {
+        self.part = part;
         hash<string, code<nothing()>> calls = {
             "registered scheme": sub () { ConnectionSchemeCache::getScheme("http"); },
             "pending scheme": sub () { ConnectionSchemeCache::getScheme(scheme); },
@@ -91,6 +87,11 @@ class ConnectionSchemeLockReleaseTest inherits QUnit::Test {
                 ConnectionSchemeCache::publishStableRegistrySnapshot(ConnectionSchemeCache::getRegistryRevision(),
                     auto sub () { return ConnectionSchemeCache::getScheme("http"); });
             },
+        };
+        foreach hash<auto> i in (calls.pairIterator()) {
+            addPartCase(1, "end of the stack: " + i.key, \endOfStackTest(), (i.key, i.value));
+        }
+        calls = {
             "sandboxed snapshot": sub () { sandboxed.callFunction("snapshot", revision); },
             "get": sub () { ConnectionSchemeCache::get(); },
             "size": sub () { ConnectionSchemeCache::size(); },
@@ -114,13 +115,20 @@ auto sub snapshot(int revision) {
         load_module("FilePoller");
         load_module("FtpPoller");
         foreach hash<auto> i in (calls.pairIterator()) {
-            addTestCase("end of the stack: " + i.key, \endOfStackTest(), (i.key, i.value));
+            addPartCase(2, "end of the stack: " + i.key, \endOfStackTest(), (i.key, i.value));
         }
-        addTestCase("cancelled thread", \cancelTest());
-        addTestCase("exception while the lock is held", \exceptionTest());
-        addTestCase("nested lookup", \nestedTest());
+        addPartCase(2, "cancelled thread", \cancelTest());
+        addPartCase(2, "exception while the lock is held", \exceptionTest());
+        addPartCase(2, "nested lookup", \nestedTest());
 
         set_return_value(main());
+    }
+
+    #! Adds a case of the part that this test runs
+    private addPartCase(int case_part, string name, code call, *softlist<auto> args) {
+        if (case_part == part) {
+            addTestCase(name, call, args);
+        }
     }
 
     #! Calls the registry at the end of the stack, with the stack ending at many places of the call
@@ -214,8 +222,13 @@ auto sub snapshot(int revision) {
     }
 
     #! One try: a new pending scheme, then the call below \a depth levels of data and \a pad small frames
+    /** The schemes of the last try are removed, as some calls go through every scheme of the registry.
+    */
     private *hash<ExceptionInfo> tryDepth(int depth, int pad) {
         reached = False;
+        if (scheme) {
+            map ConnectionSchemeCache::deregisterScheme($1), (scheme, scheme + "-new");
+        }
         string name = scheme = sprintf("lock-release-%d", ++seq);
         ConnectionSchemeCache::registerPendingScheme(name, sub () {
             ConnectionSchemeCache::registerScheme(name, HttpConnection::ConnectionScheme);
@@ -274,11 +287,12 @@ auto sub snapshot(int revision) {
         };
         # a pending scheme too: its initialization takes the locks that a registered scheme does not need
         string pending = sprintf("lock-release-check-%d", ++seq);
-        ConnectionSchemeCache::registerPendingScheme(pending, sub () {
-            ConnectionSchemeCache::registerScheme(pending, HttpConnection::ConnectionScheme);
-        });
         code<nothing()> ask_pending = sub () {
             try {
+                # here and not in the calling thread, which would wait without a limit for a lock that is kept
+                ConnectionSchemeCache::registerPendingScheme(pending, sub () {
+                    ConnectionSchemeCache::registerScheme(pending, HttpConnection::ConnectionScheme);
+                });
                 answer.push(exists ConnectionSchemeCache::getScheme(pending) ? "ok" : "no scheme");
             } catch (hash<ExceptionInfo> ex) {
                 answer.push(ex.err + ": " + ex.desc);
@@ -297,6 +311,8 @@ auto sub snapshot(int revision) {
                 return str;
             }
         }
+        # no lock is kept, so that this call does not wait
+        ConnectionSchemeCache::deregisterScheme(pending);
     }
 
     #! Cancels the current thread from another one; returns when the request is there
@@ -322,13 +338,13 @@ auto sub snapshot(int revision) {
     private cancelTest() {
         hash<string, code<nothing()>> calls = {
             "before the lookup": sub () {
-                ConnectionSchemeLockReleaseTest::cancelThisThread();
+                ConnectionSchemeLockReleaseBase::cancelThisThread();
                 ConnectionSchemeCache::getScheme("http");
             },
             "in the initialization": sub () {
                 string name = sprintf("lock-release-cancel-%d", ++seq);
                 ConnectionSchemeCache::registerPendingScheme(name, sub () {
-                    ConnectionSchemeLockReleaseTest::cancelThisThread();
+                    ConnectionSchemeLockReleaseBase::cancelThisThread();
                     ConnectionSchemeCache::registerScheme(name, HttpConnection::ConnectionScheme);
                 });
                 ConnectionSchemeCache::getScheme(name);
@@ -336,7 +352,7 @@ auto sub snapshot(int revision) {
             "with the lock held": sub () {
                 ConnectionSchemeCache::publishStableRegistrySnapshot(ConnectionSchemeCache::getRegistryRevision(),
                     auto sub () {
-                        ConnectionSchemeLockReleaseTest::cancelThisThread();
+                        ConnectionSchemeLockReleaseBase::cancelThisThread();
                         return ConnectionSchemeCache::getScheme("http");
                     });
             },

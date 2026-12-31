@@ -5385,6 +5385,7 @@ ResolvedCallReferenceNode* qore_create_system_thread_call(const ResolvedCallRefe
 // (QCRK_UNKNOWN), as is every class of a module of another repository; the lines below record why a class is left out.
 // call-reference-kind refused: ModuleCleanupWorkReferenceNode - code of the module cleanup's work, run once
 // call-reference-kind refused: QoreDbgUnclassifiedCallReference - a test kind of a debug build, which is refused
+// call-reference-kind refused: UtCallbackAppProbe - a test kind of the C++ unit tests of a debug build
 // call-reference-kind not-a-value: AbstractCallReferenceNode - the abstract base of every call reference
 // call-reference-kind not-a-value: ResolvedCallReferenceNode - the abstract base of the call reference values
 // call-reference-kind not-a-value: AbstractCallReferenceNodeIntern - an abstract base of the parse tree's references

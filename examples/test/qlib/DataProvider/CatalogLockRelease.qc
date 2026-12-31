@@ -1,7 +1,6 @@
-#!/usr/bin/env qore
 # -*- mode: qore; indent-tabs-mode: nil -*-
 
-/*  CatalogLockRelease.qtest Copyright 2026 Qore Technologies, s.r.o.
+/*  CatalogLockRelease.qc Copyright 2026 Qore Technologies, s.r.o.
 
     Permission is hereby granted, free of charge, to any person obtaining a
     copy of this software and associated documentation files (the "Software"),
@@ -24,15 +23,8 @@
 
 # the lock of the application and action catalog is released in every case
 
-%modern
-
-%prepend-module-path "${SCRIPT_DIR}/../../../../qlib"
-
-%requires reflection
-%requires QUnit
-%requires DataProvider
-
-%exec-class CatalogLockReleaseTest
+# The cases of the CatalogLockRelease-<n>.qtest tests: each runs one part of them (see addPartCase()), and together they
+# run every case.  A case with depths makes about 2,000 calls, each with new applications.
 
 #! Ends a publication when another thread waits for it
 class EndPublication inherits Counter {
@@ -51,7 +43,7 @@ class EndPublication inherits Counter {
 
     waitForZero() {
         ++waits;
-        CatalogLockReleaseTest::endPublication(app);
+        CatalogLockReleaseBase::endPublication(app);
     }
 }
 
@@ -61,9 +53,9 @@ class CancelledWait inherits Counter {
     }
 
     waitForZero() {
-        CatalogLockReleaseTest::cancelThisThread();
+        CatalogLockReleaseBase::cancelThisThread();
         # raises the error of the cancellation
-        Counter::waitForZero(CatalogLockReleaseTest::AnswerLimit);
+        Counter::waitForZero(CatalogLockReleaseBase::AnswerLimit);
         throw "TEST-ERROR", "the wait was not ended";
     }
 }
@@ -91,7 +83,7 @@ class CatalogUser {
     }
 }
 
-class CatalogLockReleaseTest inherits QUnit::Test {
+class CatalogLockReleaseBase inherits QUnit::Test {
     public {
         const Catalog = "DataProvider::DataProviderActionCatalog";
 
@@ -122,6 +114,9 @@ class CatalogLockReleaseTest inherits QUnit::Test {
         #! True when the current try reached the call
         bool reached;
 
+        #! the part of the cases that this test runs
+        int part;
+
         #! the call at the end of the recursion
         code<nothing()> leaf;
 
@@ -135,12 +130,18 @@ class CatalogLockReleaseTest inherits QUnit::Test {
         string new_app;
     }
 
-    constructor() : Test("CatalogLockReleaseTest", "1.0", \ARGV) {
+    constructor(string name, int part) : QUnit::Test(name, "1.0", \ARGV) {
+        self.part = part;
         hash<string, code<nothing()>> calls = {
             "revision": sub () { DataProviderActionCatalog::getCatalogRevision(); },
             "app": sub () { DataProviderActionCatalog::getApp(app); },
             "pending app": sub () { DataProviderActionCatalog::getApp(new_app); },
             "app names": sub () { DataProviderActionCatalog::getAppNamesNoInit(); },
+        };
+        foreach hash<auto> i in (calls.pairIterator()) {
+            addPartCase(1, "depths: " + i.key, \depthTest(), (i.key, i.value));
+        }
+        calls = {
             "register app": sub () { DataProviderActionCatalog::registerApp(getAppInfo(new_app + "-new")); },
             "register app again": sub () { DataProviderActionCatalog::registerApp(getAppInfo(app)); },
             "register action": sub () { DataProviderActionCatalog::registerAction(getAction(app, "new")); },
@@ -150,6 +151,11 @@ class CatalogLockReleaseTest inherits QUnit::Test {
             "register pending app": sub () {
                 DataProviderActionCatalog::registerPendingApp(new_app + "-new", sub () {});
             },
+        };
+        foreach hash<auto> i in (calls.pairIterator()) {
+            addPartCase(2, "depths: " + i.key, \depthTest(), (i.key, i.value));
+        }
+        calls = {
             "register pending action": sub () {
                 DataProviderActionCatalog::registerPendingAppAction(app, "new", sub () {});
             },
@@ -164,6 +170,11 @@ class CatalogLockReleaseTest inherits QUnit::Test {
             "scheme callback": sub () {
                 DataProviderActionCatalog::setSchemeLookupCallback(*hash<auto> sub (string scheme) {});
             },
+        };
+        foreach hash<auto> i in (calls.pairIterator()) {
+            addPartCase(3, "depths: " + i.key, \depthTest(), (i.key, i.value));
+        }
+        calls = {
             "register file API": sub () { DataProviderActionCatalog::registerAppFileApi(app, getFileApi()); },
             "file API": sub () { DataProviderActionCatalog::getAppFileApi(app); },
             "file API names": sub () { DataProviderActionCatalog::getAppFileApiNames(); },
@@ -171,20 +182,27 @@ class CatalogLockReleaseTest inherits QUnit::Test {
             "deregister app": sub () { DataProviderActionCatalog::deregisterDynamicApp(app); },
             # the lock is released during the wait and taken again after it
             "wait for a publication": sub () {
-                CatalogLockReleaseTest::registerDuringPublication(app, new EndPublication(app));
+                CatalogLockReleaseBase::registerDuringPublication(app, new EndPublication(app));
             },
         };
         foreach hash<auto> i in (calls.pairIterator()) {
-            addTestCase("depths: " + i.key, \depthTest(), (i.key, i.value));
+            addPartCase(4, "depths: " + i.key, \depthTest(), (i.key, i.value));
         }
-        addTestCase("wait for a publication", \waitTest());
-        addTestCase("application with many actions", \manyActionsTest());
-        addTestCase("cancelled thread", \cancelTest());
-        addTestCase("exception while the lock is held", \exceptionTest());
-        addTestCase("nested call", \nestedTest());
-        addTestCase("order of release", \orderTest());
+        addPartCase(2, "wait for a publication", \waitTest());
+        addPartCase(3, "application with many actions", \manyActionsTest());
+        addPartCase(2, "cancelled thread", \cancelTest());
+        addPartCase(2, "exception while the lock is held", \exceptionTest());
+        addPartCase(2, "nested call", \nestedTest());
+        addPartCase(2, "order of release", \orderTest());
 
         set_return_value(main());
+    }
+
+    #! Adds a case of the part that this test runs
+    private addPartCase(int case_part, string name, code call, *softlist<auto> args) {
+        if (case_part == part) {
+            addTestCase(name, call, args);
+        }
     }
 
     #! Reserves an application as a publication in another thread does
@@ -200,9 +218,9 @@ class CatalogLockReleaseTest inherits QUnit::Test {
 
     #! Registers an action during a publication of its application, which waits; an action for later would not wait
     static registerDuringPublication(string app, Counter done) {
-        CatalogLockReleaseTest::startPublication(app, done);
-        on_exit CatalogLockReleaseTest::endPublication(app);
-        DataProviderActionCatalog::registerAction(CatalogLockReleaseTest::getAction(app, "new"));
+        CatalogLockReleaseBase::startPublication(app, done);
+        on_exit CatalogLockReleaseBase::endPublication(app);
+        DataProviderActionCatalog::registerAction(CatalogLockReleaseBase::getAction(app, "new"));
     }
 
     private static hash<DataProviderAppInfo> getAppInfo(string name) {
@@ -348,10 +366,10 @@ class CatalogLockReleaseTest inherits QUnit::Test {
         }
         app = sprintf("CatalogLock%d", ++seq);
         string name = new_app = app + "-pending";
-        DataProviderActionCatalog::registerApp(CatalogLockReleaseTest::getAppInfo(app));
-        DataProviderActionCatalog::registerAction(CatalogLockReleaseTest::getAction(app, "act"));
+        DataProviderActionCatalog::registerApp(CatalogLockReleaseBase::getAppInfo(app));
+        DataProviderActionCatalog::registerAction(CatalogLockReleaseBase::getAction(app, "act"));
         DataProviderActionCatalog::registerPendingApp(name, sub () {
-            DataProviderActionCatalog::registerApp(CatalogLockReleaseTest::getAppInfo(name));
+            DataProviderActionCatalog::registerApp(CatalogLockReleaseBase::getAppInfo(name));
         });
     }
 
@@ -424,11 +442,11 @@ class CatalogLockReleaseTest inherits QUnit::Test {
     private waitTest() {
         makeApps();
         int waits = EndPublication::waits;
-        CatalogLockReleaseTest::registerDuringPublication(app, new EndPublication(app));
+        CatalogLockReleaseBase::registerDuringPublication(app, new EndPublication(app));
         assertEq(waits + 1, EndPublication::waits);
         {
-            CatalogLockReleaseTest::startPublication(app, new EndPublication(app));
-            on_exit CatalogLockReleaseTest::endPublication(app);
+            CatalogLockReleaseBase::startPublication(app, new EndPublication(app));
+            on_exit CatalogLockReleaseBase::endPublication(app);
             DataProviderActionCatalog::registerPendingAppAction(app, "later", sub () {});
         }
         assertEq(waits + 1, EndPublication::waits);
@@ -440,13 +458,13 @@ class CatalogLockReleaseTest inherits QUnit::Test {
         for (int page = 0; page < Pages; ++page) {
             string name = sprintf("CatalogLockMany%d", page);
             DataProviderActionCatalog::registerPendingApp(name, sub () {
-                DataProviderActionCatalog::registerApp(CatalogLockReleaseTest::getAppInfo(name));
+                DataProviderActionCatalog::registerApp(CatalogLockReleaseBase::getAppInfo(name));
             });
             for (int i = 0; i < Actions; ++i) {
                 string action = sprintf("act-%d", i);
                 DataProviderActionCatalog::registerPendingAppAction(name, action, sub () {
                     DataProviderActionCatalog::getAppEx(name);
-                    DataProviderActionCatalog::registerAction(CatalogLockReleaseTest::getAction(name, action));
+                    DataProviderActionCatalog::registerAction(CatalogLockReleaseBase::getAction(name, action));
                 });
             }
             Queue result();
@@ -505,18 +523,18 @@ class CatalogLockReleaseTest inherits QUnit::Test {
         makeApps();
         hash<string, code<nothing()>> calls = {
             "before the call": sub () {
-                CatalogLockReleaseTest::cancelThisThread();
+                CatalogLockReleaseBase::cancelThisThread();
                 DataProviderActionCatalog::getApp(app);
             },
             "with the lock held": sub () {
                 DataProviderActionCatalog::commitDiscoveryCatalogMutation(bool sub () {
-                    CatalogLockReleaseTest::cancelThisThread();
+                    CatalogLockReleaseBase::cancelThisThread();
                     DataProviderActionCatalog::getAppFileApi(app);
                     return False;
                 });
             },
             "in a wait": sub () {
-                CatalogLockReleaseTest::registerDuringPublication(app, new CancelledWait());
+                CatalogLockReleaseBase::registerDuringPublication(app, new CancelledWait());
             },
         };
         foreach hash<auto> i in (calls.pairIterator()) {

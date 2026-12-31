@@ -223,14 +223,17 @@ gets `<builtin>:-1` as well.  Trusted code that must know where an exception was
 - **Exceptions made from a hash** (`QoreExceptionBase::from_info`, set by `makeFromInfo()`, kept by copies and by
   the note for those that `QoreException::copyBounded()` leaves out) have no location in this view, as theirs is only
   what the hash says.
-- **Limits and copies when an exception chain is set**: `qore_set_exception_chain()` holds each level with a reference
-  of its own and reads the exception and the next level from that one hash; `makeFromInfo()` holds the list of the call
-  stack and each entry in the same way (`q_exception_info_hold()`).  A hash or a list that a weak reference designates,
-  or did before, is copied once instead (`qore_stable_view_needs_copy()`, `qore_weak_designated_snapshot()`); the copy
-  is flat, as the values in it are held in turn.  Any other costs one reference.  At most `QORE_MAX_EXCEPTIONS` levels
-  are read, and a level above the limit is not held.  Each level is read as it is at one time; a chain that other code
-  changes between two levels can have an earlier state of one and a later state of the next.  `err`, `desc` and `arg`
-  only get a reference, as with `throw`: a list or a hash in `arg` that a weak reference designates can still change.
+- **Limits and copies when an exception chain is set**: as for every builtin function, the call copies each hash and
+  list of the value that a weak reference designates, or did before, and the way down to it, before the function runs
+  (`QoreBuiltinArgs`, `qore_weak_read_args()`, qore#9670).  The copies are made in one hold of the lock of the changes
+  through such references, so the function reads the whole chain as it was at one time.  They include the levels above
+  the limit, which the function refuses only then, and the lists and hashes in `arg`, which do not change after the
+  call.  `qore_set_exception_chain()` holds each level with a reference of its own and reads the exception and the next
+  level from that one hash; `makeFromInfo()` holds the list of the call stack and each entry in the same way
+  (`q_exception_info_hold()`).  That function would make a flat copy of one that a weak reference can still change
+  (`qore_stable_view_needs_copy()`); it finds none after the copies of the call, so each costs one reference.  At most
+  `QORE_MAX_EXCEPTIONS` levels are read, and the function does not hold a level above the limit.  `err`, `desc` and
+  `arg` only get a reference, as with `throw`.
 - **The error that a constant keeps** (`ConstantInitFailure`) has the location of the constant if the error has none.
   That location is a real one, also if the error was made from a hash.  This view shows it only if the Program that
   declares the constant is seen as well (`entered_pid`), and never if the error was raised in code of another Program

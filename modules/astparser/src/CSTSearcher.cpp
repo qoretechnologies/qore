@@ -988,14 +988,14 @@ static bool parse_type_ref(const std::string& raw, bool& outLeadingColons, std::
         }
     }
     if (cleaned.empty()) return false;
-    static const std::unordered_set<std::string> builtins = {
+    static const QoreNeverDestroyedLocal<std::unordered_set<std::string>> builtins(std::initializer_list<std::string>{
         "auto", "any", "void", "nothing", "null", "int", "float", "number", "bool", "string",
         "date", "binary", "list", "hash", "object", "code", "closure", "callref", "reference",
         "data", "timeout", "softint", "softfloat", "softnumber", "softbool", "softstring",
         "softdate", "softlist", "softbinary", "int8", "int16", "int32", "int64",
         "union", "enum", "char", "softchar",
-    };
-    if (!outLeadingColons && cleaned.find("::") == std::string::npos && builtins.count(cleaned)) {
+    });
+    if (!outLeadingColons && cleaned.find("::") == std::string::npos && builtins.get().count(cleaned)) {
         return false;
     }
     outRelPath = std::move(cleaned);

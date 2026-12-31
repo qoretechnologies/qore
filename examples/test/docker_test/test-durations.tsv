@@ -1338,6 +1338,8 @@ examples/test/qlib/ConnectionProvider/ConnectionProviderModule.qtest	1.0	0.0	-	1
 examples/test/qlib/ConnectionProvider/ConnectionProviderRestrictedCaller.qtest	15.0	10.0	-	-	-	-	-	-	-	29.0	10.0
 examples/test/qlib/ConnectionProvider/ConnectionSchemeInitDeadlock.qtest	23.0	10.0	-	32.0	20.0	-	-	22.0	-	39.0	12.0
 examples/test/qlib/ConnectionProvider/ConnectionSchemeLoadAllReset.qtest	27.0	14.0	-	65.0	26.0	-	-	33.0	-	41.0	16.0
+examples/test/qlib/ConnectionProvider/ConnectionSchemeLockRelease-1.qtest	95.0	50.0	-	60.0	84.0	-	-	168.0	-	104.0	65.0
+examples/test/qlib/ConnectionProvider/ConnectionSchemeLockRelease-2.qtest	95.0	50.0	-	60.0	84.0	-	-	168.0	-	104.0	65.0
 examples/test/qlib/ConnectionProvider/ConnectionSchemePendingSandbox-1.qtest	30.0	12.0	-	37.0	23.0	-	-	39.0	-	27.0	13.0
 examples/test/qlib/ConnectionProvider/ConnectionSchemePendingSandbox-2.qtest	25.0	17.0	-	32.0	25.0	-	-	31.0	-	50.0	19.0
 examples/test/qlib/ConnectionProvider/ConnectionSchemeProcessWideRegistrations.qtest	0.0	0.0	-	1.0	0.0	-	-	1.0	-	0.0	0.0
@@ -1421,6 +1423,10 @@ examples/test/qlib/DataProvider/BusinessServicesBilling.qtest	2.0	1.0	-	3.0	2.0	
 examples/test/qlib/DataProvider/CatalogCallbackErrors.qtest	15.0	8.0	-	58.0	17.0	-	-	21.0	-	42.0	13.0
 examples/test/qlib/DataProvider/CatalogChangeListener.qtest	0.0	1.0	-	0.0	0.0	-	-	1.0	-	0.0	0.0
 examples/test/qlib/DataProvider/CatalogExternalInfoRestricted.qtest	0.0	0.0	-	1.0	1.0	-	-	0.0	-	1.0	0.0
+examples/test/qlib/DataProvider/CatalogLockRelease-1.qtest	51.0	21.0	-	37.0	44.0	-	-	93.0	-	54.0	27.0
+examples/test/qlib/DataProvider/CatalogLockRelease-2.qtest	86.0	35.0	-	62.0	73.0	-	-	155.0	-	90.0	44.0
+examples/test/qlib/DataProvider/CatalogLockRelease-3.qtest	69.0	28.0	-	50.0	58.0	-	-	124.0	-	72.0	36.0
+examples/test/qlib/DataProvider/CatalogLockRelease-4.qtest	80.0	33.0	-	58.0	68.0	-	-	144.0	-	84.0	41.0
 examples/test/qlib/DataProvider/CatalogWorkerStop.qtest	1.0	0.0	-	1.0	1.0	0.0	-	1.0	-	1.0	0.0
 examples/test/qlib/DataProvider/ColumnarExpressionFilter.qtest	0.0	1.0	-	1.0	1.0	-	-	1.0	-	1.0	0.0
 examples/test/qlib/DataProvider/ColumnarProcessorSchemas.qtest	0.0	1.0	-	0.0	1.0	-	-	0.0	-	1.0	0.0
@@ -5356,6 +5362,12 @@ examples/test/qore/stack/primary-stack-environment/primary-stack-environment.qte
 examples/test/qore/stack/recursion-frame-budget.qtest	1.0	1.0	0.0	0.0	0.0	-	0.0	1.0	-	0.0	0.0
 examples/test/qore/stack/small-stack-parse/small-stack-parse.qtest	11.0	7.0	-	-	-	6.0	-	-	-	11.0	6.0
 examples/test/qore/stack/typed-reference-stack-guard.qtest	8.0	5.0	-	-	-	-	-	-	-	11.0	5.0
+examples/test/qore/statements/ExitBlockStack-1.qtest	93.0	33.0	-	-	-	34.0	-	-	-	63.0	36.0
+examples/test/qore/statements/ExitBlockStack-2.qtest	108.0	52.0	-	-	-	89.0	-	-	-	205.0	78.0
+examples/test/qore/statements/ExitBlockStack-3.qtest	216.0	122.0	-	-	-	182.0	-	-	-	264.0	147.0
+examples/test/qore/statements/ExitBlockStack-4.qtest	167.0	61.0	-	-	-	98.0	-	-	-	189.0	122.0
+examples/test/qore/statements/ExitBlockStack-5.qtest	204.0	92.0	-	-	-	133.0	-	-	-	201.0	95.0
+examples/test/qore/statements/ExitBlockStack-6.qtest	148.0	54.0	-	-	-	87.0	-	-	-	167.0	108.0
 examples/test/qore/statements/arg-release-raises-return-value/arg-release-raises-return-value.qtest	2.0	1.0	-	-	-	-	-	-	-	2.0	0.0
 examples/test/qore/statements/assert-message-exception/assert-message-exception.qtest	1.0	1.0	-	-	-	-	-	-	-	3.0	1.0
 examples/test/qore/statements/assert.qtest	1.0	1.0	1.0	1.0	1.0	-	-	0.0	-	0.0	0.0

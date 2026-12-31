@@ -807,18 +807,6 @@
           "source": "Convenience field merged into `sampling_params.max_new_tokens`.  Maximum number of tokens to generate.  Increase for long-form output; decrease to cap cost.",
           "message": "`sampling_params.max_new_tokens` にマージされる便利なフィールド。生成するトークンの最大数。長文出力の場合は増やし、コストを抑える場合は減らします。"
         },
-        "app.U0dMYW5n.action.Z2VuZXJhdGU.option.aW5wdXRfaWRz.display_name": {
-          "source": "Input token IDs",
-          "message": "入力トークンID"
-        },
-        "app.U0dMYW5n.action.Z2VuZXJhdGU.option.aW5wdXRfaWRz.short_desc": {
-          "source": "Pre-tokenized input as a list of integer token IDs",
-          "message": "整数トークンIDのリストとしての事前トークン化された入力"
-        },
-        "app.U0dMYW5n.action.Z2VuZXJhdGU.option.aW5wdXRfaWRz.desc": {
-          "source": "Alternative to `text` — pass a pre-tokenized list of integer token IDs directly.  Useful when you've already run the tokenizer yourself and want to skip re-tokenization.  Provide exactly one of `text` or `input_ids`.",
-          "message": "`text` の代替手段 — 事前にトークン化された整数トークンIDのリストを直接渡します。すでに自身でトークナイザーを実行済みで、再トークン化をスキップしたい場合に便利です。`text` または `input_ids` のいずれか1つを正確に指定してください。"
-        },
         "app.U0dMYW5n.action.Z2VuZXJhdGU.option.c2FtcGxpbmdfcGFyYW1z.display_name": {
           "source": "Sampling parameters",
           "message": "サンプリングパラメータ"

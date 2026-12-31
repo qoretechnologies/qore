@@ -29,6 +29,7 @@
 */
 
 #include "qore_logger.h"
+#include <qore/QoreSandboxManager.h>
 
 #include "QC_LoggerAppenderFile.h"
 
