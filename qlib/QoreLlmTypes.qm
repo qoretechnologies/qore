@@ -4291,11 +4291,23 @@ class LlmThreadPoolState {
     }
 
     shutdown() {
+        # an interrupt or a cancellation of the calling thread, or a passed limit of its sandbox, ends only the wait:
+        # the workers would never end otherwise
+        if (defer_thread_cancel(\stopWorkers())) {
+            running.waitForZero();
+        }
+    }
+
+    #! Tells the workers to end once the tasks already handed over have run; called with interrupts deferred
+    /** @return @ref True if the caller is to wait for the workers; a worker cannot wait for itself: it ends when its
+        task returns
+    */
+    private:internal bool stopWorkers() {
         bool own_worker;
         {
             AutoLock al(m);
             if (stopped) {
-                return;
+                return False;
             }
             stopped = True;
             own_worker = worker_tids{gettid()} ?? False;
@@ -4303,11 +4315,7 @@ class LlmThreadPoolState {
         for (int i = 0; i < size; ++i) {
             tasks.push(NOTHING);
         }
-        if (own_worker) {
-            # a worker cannot wait for itself; it ends when its task returns
-            return;
-        }
-        running.waitForZero();
+        return !own_worker;
     }
 
     private:internal setWorker(bool active) {

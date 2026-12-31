@@ -1,0 +1,112 @@
+#!/usr/bin/env qore
+# -*- mode: qore; indent-tabs-mode: nil -*-
+
+# Copyright (C) 2026 Qore Technologies, s.r.o.
+
+%no-child-restrictions
+
+%prepend-module-path "${SCRIPT_DIR}/../../../../qlib"
+%requires QUnit
+%requires QoreLlmTypes
+
+%exec-class LlmThreadPoolExecutorStopTest
+
+#! The bound on every blocking wait in this test: a hang guard only, never a timing assertion
+const HangGuard = 60s;
+
+#! Reports the end of the thread that it is saved in
+class ThreadEnd {
+    private {
+        Queue q;
+    }
+
+    constructor(Queue q) {
+        self.q = q;
+    }
+
+    destructor() {
+        q.push(True);
+    }
+}
+
+#! creates an executor; called by sandboxed code through an import
+LlmThreadPoolExecutor sub make_executor(int threads) {
+    return new LlmThreadPoolExecutor(threads);
+}
+
+#! The shutdown of an executor does not wait for a worker that was stopped from outside, and stops the workers always
+class LlmThreadPoolExecutorStopTest inherits QUnit::Test {
+    constructor() : Test("LlmThreadPoolExecutorStopTest", "1.0") {
+        # a worker records its end in any case: these two rows are guards
+        addTestCase("a worker is cancelled", \cancelledWorker());
+        addTestCase("the sandbox that governs the workers is interrupted", \interruptedWorkers());
+        addTestCase("the code that shuts the executor down is interrupted", \interruptedShutdown());
+
+        set_return_value(main());
+    }
+
+    private Program getProgram(SandboxManager manager) {
+        manager.setIsolationDomain("executor");
+        Program p(PO_NEW_STYLE);
+        p.setSandboxManager(manager);
+        p.importFunction("make_executor");
+        p.parse("object sub make(int threads) { return make_executor(threads); } sub run(code c) { c(); }",
+            "executor");
+        return p;
+    }
+
+    #! Shuts the executor down in another thread; the outcome is "ok" or the error code
+    private string shutdownExecutor(LlmThreadPoolExecutor executor) {
+        Queue result();
+        background sub () {
+            try {
+                executor.shutdown();
+                result.push("ok");
+            } catch (hash<ExceptionInfo> ex) {
+                result.push(ex.err);
+            }
+        }();
+        return result.get(HangGuard);
+    }
+
+    cancelledWorker() {
+        LlmThreadPoolExecutor executor(1);
+        Queue started();
+        executor.execute(sub () { started.push(gettid()); });
+        # the worker ends in its next wait for a task
+        cancel_thread(started.get(HangGuard), "test");
+        assertEq("ok", shutdownExecutor(executor));
+    }
+
+    interruptedWorkers() {
+        SandboxManager manager();
+        LlmThreadPoolExecutor executor = getProgram(manager).callFunction("make", 1);
+        Queue ended();
+        Queue started();
+        executor.execute(sub () {
+            save_thread_data("end", new ThreadEnd(ended));
+            started.push(True);
+        });
+        started.get(HangGuard);
+        manager.requestInterrupt();
+        # the worker has ended: the interrupt can be cleared
+        assertTrue(ended.get(HangGuard));
+        manager.clearInterrupt();
+        assertEq("ok", shutdownExecutor(executor));
+    }
+
+    interruptedShutdown() {
+        SandboxManager manager();
+        LlmThreadPoolExecutor executor(1);
+        Queue ended();
+        executor.execute(sub () { save_thread_data("end", new ThreadEnd(ended)); });
+        Program p = getProgram(manager);
+        assertThrows("PROGRAM-INTERRUPTED", \p.callFunction(), ("run", sub () {
+            manager.requestInterrupt();
+            executor.shutdown();
+        }));
+        # the executor was shut down all the same: it takes no more tasks, and its worker ends
+        assertThrows("LLM-ASYNC-EXECUTOR-ERROR", \executor.execute(), sub () {});
+        assertTrue(ended.get(HangGuard));
+    }
+}
