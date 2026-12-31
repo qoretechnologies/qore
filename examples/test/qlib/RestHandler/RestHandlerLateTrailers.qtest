@@ -1,0 +1,340 @@
+#!/usr/bin/env qore
+# -*- mode: qore; indent-tabs-mode: nil -*-
+
+/*  Copyright 2026 Qore Technologies, s.r.o.
+
+    Permission is hereby granted, free of charge, to any person obtaining a
+    copy of this software and associated documentation files (the "Software"),
+    to deal in the Software without restriction, including without limitation
+    the rights to use, copy, modify, merge, publish, distribute, sublicense,
+    and/or sell copies of the Software, and to permit persons to whom the
+    Software is furnished to do so, subject to the following conditions:
+
+    The above copyright notice and this permission notice shall be included in
+    all copies or substantial portions of the Software.
+
+    THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR
+    IMPLIED, INCLUDING BUT NOT LIMITED TO THE WARRANTIES OF MERCHANTABILITY,
+    FITNESS FOR A PARTICULAR PURPOSE AND NONINFRINGEMENT. IN NO EVENT SHALL THE
+    AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER
+    LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING
+    FROM, OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER
+    DEALINGS IN THE SOFTWARE.
+
+
+    The trailer fields of a body that is read after the request was dispatched to a REST class are filtered as those of
+    a body that is read before: for a class of a restricted Program, for every class of a handler that filters its
+    requests, and for a class below one that got the request filtered; the other classes get them as received
+*/
+
+%modern
+
+%prepend-module-path "${SCRIPT_DIR}/../../../../qlib"
+%requires QUnit
+%requires Mime
+%requires Logger
+%requires HttpServerUtil
+%requires HttpServer
+%requires HttpClientIo
+%requires RestHandler
+%requires ../../TestCertificates.qm
+%requires json
+
+%exec-class RestHandlerLateTrailersTest
+
+#! the code of the tenant: a restricted Program
+const Tenant = "%requires RestHandler
+%requires json
+
+class TenantClass inherits AbstractRestClass {
+    string name() {
+        return 'tenant';
+    }
+
+    hash<auto> post(hash<auto> cx, *hash<auto> ah) {
+        return RestHandler::makeResponse(200, {'trailers': cx.trailers, 'body': cx.body});
+    }
+}
+
+class TenantParent inherits AbstractRestClass {
+    constructor(AbstractRestClass child) {
+        addClass(child);
+    }
+
+    string name() {
+        return 'parent';
+    }
+}
+
+AbstractRestClass sub tenant_class() {
+    return new TenantClass();
+}
+
+AbstractRestClass sub tenant_parent(AbstractRestClass child) {
+    return new TenantParent(child);
+}
+";
+
+#! a handler that records if its last request was dispatched before its body was read
+class ProbeRestHandler inherits RestHandler {
+    public {
+        bool late = False;
+    }
+
+    constructor(*AbstractAuthenticator auth) : RestHandler(auth) {
+    }
+
+    hash<HttpResponseInfo> handleRequest(HttpListenerInterface listener, Socket s, hash<auto> cx, hash<auto> hdr,
+            *data body) {
+        late = !exists body;
+        return RestHandler::handleRequest(listener, s, cx, hdr, body);
+    }
+}
+
+#! a REST class of trusted code
+class TrustedClass inherits AbstractRestClass {
+    string name() {
+        return "trusted";
+    }
+
+    hash<auto> post(hash<auto> cx, *hash<auto> ah) {
+        return RestHandler::makeResponse(200, {"trailers": cx.trailers, "body": cx.body});
+    }
+}
+
+#! a trusted authenticator that declares the credentials of the platform and accepts every request
+class DeclaringAuthenticator inherits AbstractAuthenticator {
+    *list<string> getPlatformCredentialHeaders() {
+        return ("X-Api-Key",);
+    }
+
+    *list<string> getPlatformCredentialQueryParams() {
+        return ("Token",);
+    }
+
+    bool requiresAuthentication() {
+        return False;
+    }
+}
+
+class RestHandlerLateTrailersTest inherits QUnit::Test {
+    private {
+        #! the bound of each blocking step of the test, which only a hang reaches
+        const HangGuard = 120s;
+
+        const Protocols = ("h1", "h2", "h3");
+
+        #! the trailer fields of the requests; all values are invented
+        const Fields = {
+            "X-Api-Key": "SECRETK",
+            "Referer": "https://user:SECRETU@host/page?token=SECRETQ&keep=1",
+            "X-Checksum": "1",
+        };
+
+        #! as received
+        const Received = {
+            "x-api-key": "SECRETK",
+            "referer": "https://user:SECRETU@host/page?token=SECRETQ&keep=1",
+            "x-checksum": "1",
+        };
+
+        #! without the credentials of the request
+        const Filtered = {
+            "referer": "https://host/page?keep=1",
+            "x-checksum": "1",
+        };
+    }
+
+    constructor() : Test("RestHandlerLateTrailersTest", "1.0") {
+        addTestCase("a class of restricted code", \tenantTest());
+        addTestCase("a class of trusted code", \trustedTest());
+        addTestCase("a handler that filters its requests", \filteringHandlerTest());
+        addTestCase("a class below a class of restricted code", \belowTenantTest());
+        addTestCase("the credential fields that the handler keeps", \keptTest());
+        addTestCase("no trailer fields", \noTrailersTest());
+        set_return_value(main());
+    }
+
+    #! returns the tenant's Program: restricted by a sandbox that does not trust its code
+    static Program tenantProgram() {
+        Program p(PO_NEW_STYLE | PO_STRICT_ARGS | PO_REQUIRE_TYPES);
+        p.setSandboxManager(new SandboxManager());
+        p.parse(Tenant, "tenant");
+        return p;
+    }
+
+    #! starts a server for the handler; the code gets its port
+    private withServer(RestHandler rest, string proto, code<nothing(int)> c) {
+        HttpServer server(<HttpServerOptionInfo>{"logger": new Logger("server", LoggerLevel::getLevelError())});
+        on_exit server.stop();
+        server.setHandler("rest", "^", NOTHING, rest);
+        hash<HttpListenerOptionInfo> opts = <HttpListenerOptionInfo>{
+            "node": "127.0.0.1",
+            "service": 0,
+        };
+        if (proto != "h1") {
+            opts.cert = new SSLCertificate(TestCertificates::CertPem);
+            opts.key = new SSLPrivateKey(TestCertificates::KeyPem);
+        }
+        int port;
+        if (proto == "h3") {
+            port = server.addQuicListener(opts).port;
+        } else {
+            if (proto == "h2") {
+                opts.enable_h3 = False;
+            }
+            port = server.addListener(opts).port;
+        }
+        server.waitForAsyncIo();
+        c(port);
+    }
+
+    #! sends a POST request with a body and trailer fields; returns what the REST class got
+    /** @param late if the body is read after the dispatch: a chunked HTTP/1.1 body always is, an HTTP/2 or HTTP/3 body
+        if the handler reads bodies of its type in parts, for a class without a stream method
+    */
+    private hash<auto> call(ProbeRestHandler rest, string proto, string path, *hash<string, string> trailers,
+            bool late = True) {
+        hash<auto> rv;
+        withServer(rest, proto, nothing sub (int port) {
+            HttpClientConnectionManager mgr(<HttpClientConnectionManagerOptions>{
+                "ssl_verify_mode": SSL_VERIFY_NONE,
+                "protocol": proto,
+                "accept_encoding": "",
+            });
+            on_exit mgr.closeAll();
+            HttpClientStreamHandle sh = mgr.acquireStream(sprintf("%s://127.0.0.1:%d",
+                proto == "h1" ? "http" : "https", port));
+            hash<auto> headers = {"Content-Type": MimeTypeJson, "Accept": MimeTypeJson};
+            if (late && proto != "h1") {
+                headers."DataStream-Content-Type" = MimeTypeJson;
+            }
+            sh.startStreaming("POST", path, headers, True);
+            if (trailers) {
+                sh.setTrailers(trailers);
+            }
+            sh.sendData("{\"a\": ", False);
+            sh.sendData("1}", True);
+            string body = "";
+            int deadline = clock_get_monotonic_us() + get_duration_microseconds(HangGuard);
+            while (True) {
+                if (clock_get_monotonic_us() > deadline) {
+                    throw "TEST-TIMEOUT", proto + ": no response";
+                }
+                auto chunk = sh.readData(5s);
+                if (chunk.typeCode() == NT_HASH) {
+                    if (chunk.error) {
+                        throw "TEST-STREAM-ERROR", sprintf("%s: %y", proto, chunk);
+                    }
+                    if (chunk.end_stream) {
+                        break;
+                    }
+                } else if (exists chunk) {
+                    body += chunk.typeCode() == NT_BINARY ? chunk.toString() : chunk;
+                }
+            }
+            assertEq(200, sh.getResponse().status_code, proto + ": " + body);
+            rv = parse_json(body);
+            assertEq({"a": 1}, rv.body, proto + ": the body");
+            assertEq(late, rest.late, proto + ": the body is read after the dispatch");
+        });
+        return rv;
+    }
+
+    #! checks the trailer fields that a class gets, also those of a body that is read before the dispatch
+    private check(code<ProbeRestHandler()> make, string path, hash<auto> expected) {
+        foreach string proto in (Protocols) {
+            assertEq(expected, call(make(), proto, path, Fields).trailers, proto + ": read late");
+            if (proto != "h1") {
+                assertEq(expected, call(make(), proto, path, Fields, False).trailers, proto + ": read early");
+            }
+        }
+    }
+
+    tenantTest() {
+        Program t = tenantProgram();
+        check(ProbeRestHandler sub () {
+            ProbeRestHandler rest(new DeclaringAuthenticator());
+            rest.addClass(t.callFunction("tenant_class"));
+            return rest;
+        }, "/tenant", Filtered);
+        # without a declaration, the user information is removed
+        check(ProbeRestHandler sub () {
+            ProbeRestHandler rest();
+            rest.addClass(t.callFunction("tenant_class"));
+            return rest;
+        }, "/tenant", Received + {"referer": "https://host/page?token=SECRETQ&keep=1"});
+    }
+
+    trustedTest() {
+        check(ProbeRestHandler sub () {
+            ProbeRestHandler rest(new DeclaringAuthenticator());
+            rest.addClass(new TrustedClass());
+            return rest;
+        }, "/trusted", Received);
+    }
+
+    filteringHandlerTest() {
+        check(ProbeRestHandler sub () {
+            ProbeRestHandler rest(new DeclaringAuthenticator());
+            rest.setFilterRequests(True);
+            rest.addClass(new TrustedClass());
+            return rest;
+        }, "/trusted", Filtered);
+    }
+
+    belowTenantTest() {
+        Program t = tenantProgram();
+        check(ProbeRestHandler sub () {
+            ProbeRestHandler rest(new DeclaringAuthenticator());
+            rest.addClass(t.callFunction("tenant_parent", new TrustedClass()));
+            return rest;
+        }, "/parent/trusted", Filtered);
+    }
+
+    #! sends a chunked request with trailer fields that an HTTP client does not send
+    private hash<auto> rawCall(RestHandler rest) {
+        hash<auto> rv;
+        withServer(rest, "h1", nothing sub (int port) {
+            Socket s();
+            s.connect("127.0.0.1:" + port, HangGuard);
+            on_exit s.close();
+            s.send("POST /tenant HTTP/1.1\r\nHost: 127.0.0.1\r\nContent-Type: application/json\r\n"
+                "Connection: close\r\nTransfer-Encoding: chunked\r\n\r\n8\r\n{\"a\": 1}\r\n0\r\n"
+                "Authorization: Bearer SECRETA\r\nCookie: c=SECRETC\r\nX-Checksum: 1\r\n\r\n");
+            hash<auto> resp = s.readHTTPHeader(HangGuard);
+            string body = resp."transfer-encoding" == "chunked"
+                ? s.readHTTPChunkedBody(HangGuard).body
+                : s.recv(resp."content-length".toInt(), HangGuard);
+            assertEq(200, resp.status_code, body);
+            rv = parse_json(body);
+        });
+        return rv;
+    }
+
+    keptTest() {
+        Program t = tenantProgram();
+        RestHandler rest();
+        rest.addClass(t.callFunction("tenant_class"));
+        assertEq({"x-checksum": "1"}, rawCall(rest).trailers, "no field is kept");
+        rest = new RestHandler();
+        rest.setRequestCredentialHeaders("Authorization");
+        rest.addClass(t.callFunction("tenant_class"));
+        assertEq({"authorization": "Bearer SECRETA", "x-checksum": "1"}, rawCall(rest).trailers,
+            "the handler authenticates the requests of its own endpoint");
+        # not if the platform authenticates the requests of the handler
+        rest = new RestHandler(new DeclaringAuthenticator());
+        rest.setRequestCredentialHeaders("Authorization");
+        rest.addClass(t.callFunction("tenant_class"));
+        assertEq({"x-checksum": "1"}, rawCall(rest).trailers, "the platform's authenticator");
+    }
+
+    noTrailersTest() {
+        Program t = tenantProgram();
+        foreach string proto in (Protocols) {
+            ProbeRestHandler rest(new DeclaringAuthenticator());
+            rest.addClass(t.callFunction("tenant_class"));
+            assertNothing(call(rest, proto, "/tenant").trailers, proto);
+        }
+    }
+}
