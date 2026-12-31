@@ -786,6 +786,8 @@ void QoreDataWatchRegistry::unrefAnchorWatch() {
 //! a watch
 struct QoreDataWatchRegistry::Watch {
     unsigned id = 0;
+    //! the number of the attachment of the debugger that added the watch (qore_program_private::dbg_attachment)
+    uint64_t owner = 0;
     //! the kind of the anchor
     DataWatchKind kind = DW_GLOBAL;
     //! the target (a Qore::DataBreakpointTarget hash), referenced
@@ -1029,7 +1031,7 @@ void QoreDataWatchRegistry::release(std::unique_ptr<Watch> w) {
 }
 
 unsigned QoreDataWatchRegistry::add(QoreProgram* pgm, const QoreHashNode* target, ExceptionSink* xsink,
-        QoreHashNode** check) {
+        uint64_t owner, QoreHashNode** check) {
     // the target
     QoreValue v = target->getKeyValue("var");
     QoreStringDataHelper var(v);
@@ -1074,6 +1076,7 @@ unsigned QoreDataWatchRegistry::add(QoreProgram* pgm, const QoreHashNode* target
 
     std::unique_ptr<Watch> w(new Watch);
     w->reg = this;
+    w->owner = owner;
     // releases the watch if it is not added
     struct WatchGuard {
         std::unique_ptr<Watch>& w;
@@ -1707,20 +1710,26 @@ void QoreDataWatchRegistry::fixupAfterFork() {
     new (&m) std::mutex();
 }
 
-void QoreDataWatchRegistry::clear() {
+void QoreDataWatchRegistry::clear(uint64_t owner) {
     std::map<unsigned, std::unique_ptr<Watch>> old;
     {
         std::lock_guard<std::mutex> lg(m);
-        for (auto& i : watches) {
-            unlink(*i.second);
-            if (i.second->isThreadLocal()) {
+        for (auto i = watches.begin(); i != watches.end();) {
+            Watch& w = *i->second;
+            if (owner && w.owner != owner) {
+                ++i;
+                continue;
+            }
+            unlink(w);
+            if (w.isThreadLocal()) {
                 tl_count.fetch_sub(1, std::memory_order_relaxed);
             }
+            // moved without an allocation
+            old.insert(watches.extract(i++));
         }
-        old.swap(watches);
-        assert(!count.load(std::memory_order_relaxed));
-        assert(!shared_count.load(std::memory_order_relaxed));
-        assert(!tl_count.load(std::memory_order_relaxed));
+        assert(!watches.empty() || !count.load(std::memory_order_relaxed));
+        assert(!watches.empty() || !shared_count.load(std::memory_order_relaxed));
+        assert(!watches.empty() || !tl_count.load(std::memory_order_relaxed));
     }
     for (auto& i : old) {
         release(std::move(i.second));

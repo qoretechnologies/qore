@@ -2665,6 +2665,9 @@
       process, and a copy of a @ref Qore::Breakpoint "Breakpoint" shared the original's ID and Program (see
       @ref programcontrol_object_identity "the identity of ProgramControl objects" and
       @ref Qore::Breakpoint::copy() "Breakpoint::copy()")
+    - removing a %Program from a debugger that another one replaced, or deleting that debugger, no longer detaches the
+      other one, and adding the %Program to it again takes effect (see
+      @ref Qore::DebugProgram::addProgram() "DebugProgram::addProgram()")
     - a breakpoint set with a file name other than the one the file was parsed with, such as an absolute path, found
       no statement (see @ref debugging_breakpoints;
       <a href="https://github.com/qoretechnologies/qore/issues/5558">issue 5558</a>)

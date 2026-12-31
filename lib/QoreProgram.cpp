@@ -6527,29 +6527,29 @@ void qore_dbg_debug_call_gap_fixup_after_fork() {
 #endif
 
 void qore_program_private::detachFromDebugProgram(ExceptionSink* xsink) {
-    if (!dpgm.load(std::memory_order_acquire)) {
-        return;
-    }
-    // If the Program is being destroyed while this thread is attached, send a sync detach event first
-    // (without holding dpgm_ad across dbgDetach, which acquires its own count via getDebugProgram()).
-    ThreadLocalProgramData* tlpd = get_thread_local_program_data();
-    if (tlpd) {
-        tlpd->dbgDetach(xsink);
-    }
-    // Hold the debugger's call count under pgm->tlock before releasing tlock so a concurrent
-    // DebugProgram::destructor() -> waitForTerminationAndClear() cannot free dp before
-    // dp->removeProgram(pgm) runs (qore#9831).
-    AutoQoreCounterDec dpgm_ad;
-    qore_debug_program_private* dp;
-    {
-        AutoLocker al(tlock);
-        dp = dpgm.load(std::memory_order_relaxed);
-        if (dp) {
-            dp->incCallCount(dpgm_ad);
+    // again if another debugger replaced this one meanwhile, which stays attached when this one is detached
+    while (dpgm.load(std::memory_order_acquire)) {
+        // If the Program is being destroyed while this thread is attached, send a sync detach event first
+        // (without holding dpgm_ad across dbgDetach, which acquires its own count via getDebugProgram()).
+        ThreadLocalProgramData* tlpd = get_thread_local_program_data();
+        if (tlpd) {
+            tlpd->dbgDetach(xsink);
         }
-    }
-    if (dp) {
-        dp->removeProgram(pgm);
+        // Hold the debugger's call count under pgm->tlock before releasing tlock so a concurrent
+        // DebugProgram::destructor() -> waitForTerminationAndClear() cannot free dp before
+        // dp->removeProgram(pgm) runs (qore#9831).
+        AutoQoreCounterDec dpgm_ad;
+        qore_debug_program_private* dp;
+        {
+            AutoLocker al(tlock);
+            dp = dpgm.load(std::memory_order_relaxed);
+            if (dp) {
+                dp->incCallCount(dpgm_ad);
+            }
+        }
+        if (dp) {
+            dp->removeProgram(pgm);
+        }
     }
 }
 
