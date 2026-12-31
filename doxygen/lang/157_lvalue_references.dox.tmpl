@@ -29,6 +29,10 @@ lastorder.numberofitems = lastorder.items.size();
 
     A @ref cast "cast" cannot be used in the lvalue of a reference; refer to the lvalue inside the cast instead.
 
+    The indexes and keys of the lvalue are evaluated when the reference is made.  With
+    @ref negative-offsets "%negative-offsets", a negative list index is counted from the end of the list each time the
+    reference is used, therefore <tt>\\l[-1]</tt> refers to the element that is the last one at that time.
+
     @note Local variables that are referenced are automatically converted to a special type of local variable that is
     protected by a mutual-exclusion thread lock so that the reference can be safely used in background threads.  The
     lvalue represented by the local variable will exist beyond its local scope; as long as the reference to the lvalue
