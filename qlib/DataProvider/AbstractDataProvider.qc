@@ -3531,7 +3531,11 @@ hash<GeneratedDataInfo> output = prov.finishCreate();
     }
 
     #! Returns an iterator for zero or more records matching the search options
-    /** @param where_cond the search criteria; will be processed by processSearchParameters(); if there is no condition
+    /** Text that is a number is compared with a number as that number, so a record with the text \c "5" in \c n is
+        found by <tt>\@n == 5</tt> and by <tt>\@n == "5"</tt>, while searchQuery() finds it only by the second one; a
+        condition that a database evaluates follows the rules of the database.
+
+        @param where_cond the search criteria; will be processed by processSearchParameters(); if there is no condition
         after this, getSearchExpression() is called without one, as a provider that overrides it can limit the records
         @param search_options the search options; will be processed by validateSearchOptions()
 
@@ -3607,6 +3611,10 @@ hash<GeneratedDataInfo> output = prov.finishCreate();
 
     #! Executes a @ref DataProviderQuery using the exact plan produced by @ref planQuery()
     /** If the plan is not executable, throws \c QUERY-NOT-EXECUTABLE before reading any records from the source.
+
+        A comparison of text with a number is unknown, also with \c \<, \c \>, \c in and \c between and also if the
+        source evaluates it, so a record with the text \c "5" in \c n is found by <tt>\@n == "5"</tt> and not by
+        <tt>\@n == 5</tt>, while searchRecords() finds it by both.
 
         @param query the typed query specification
         @param query_opts optional execution options (local work is off by default)
