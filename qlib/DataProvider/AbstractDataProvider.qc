@@ -8602,6 +8602,12 @@ AbstractDataProvider::checkFieldPathOption("CONSTRUCTOR-ERROR", "fields", fields
                 }
                 arg_desc = sprintf("expression %y", nested.exp);
             } else {
+                if (arg_fields && exp.exp != DP_OP_EXISTS && arg instanceof hash<DataProviderFieldReference>) {
+                    if (*string err = AbstractDataProvider::getFieldReferencePathProblem(
+                            cast<hash<DataProviderFieldReference>>(arg), arg_fields)) {
+                        throw "DATA-PROVIDER-EXPRESSION-ERROR", err;
+                    }
+                }
                 arg_desc = AbstractDataProvider::describeExpressionArg(arg);
             }
             # the type of the argument by the expression type rules, the same as in DPQL validation
@@ -8709,6 +8715,75 @@ AbstractDataProvider::checkFieldPathOption("CONSTRUCTOR-ERROR", "fields", fields
             type = field_type;
         }
         return type;
+    }
+
+    #! Validates nested segments of a field reference path against the known fields of a record
+    /** If the first segment is present in \a fields and the path has further segments, walks each nested segment as
+        long as the type of the current level is known and closed (a @ref hashdecl or a @ref HashDataType that declares
+        fields and has no @ref HashDataType::getDefaultOtherFieldType() "default other field type").  List types on the
+        way (including nested lists, soft lists, and or-nothing lists) are unwrapped through their element type.  If
+        the first segment is not in \a fields, or as soon as a level allows unlisted fields, is \c auto or \c any, or
+        has no known fields, validation stops and nothing is refused.
+
+        @param ref the field reference (uses \c field_path if present, otherwise splits \c field with
+        @ref getFieldPath(), which handles escaped dots such as <tt>outer.a\\.b</tt>)
+        @param fields the top-level fields of the record; if @ref nothing or empty, nothing is refused
+
+        @return an error description naming the path and level if a nested segment is unknown at a known closed level,
+        or @ref nothing if the path is valid, the first segment is not listed, or it reaches an open or untyped level
+
+        @since DataProvider 3.77
+    */
+    static *string getFieldReferencePathProblem(hash<DataProviderFieldReference> ref,
+            *hash<string, AbstractDataField> fields) {
+        if (!fields) {
+            return;
+        }
+        list<string> path = ref.field_path ?? AbstractDataProvider::getFieldPath(ref.field);
+        if (path.size() < 2) {
+            return;
+        }
+        string first = path[0];
+        *AbstractDataField field = fields{first};
+        if (!field) {
+            return;
+        }
+        AbstractDataProviderType type = field.getType();
+        string level = replace(first, ".", "\\.");
+        for (int i = 1; i < path.size(); ++i) {
+            # unwrap list types (list<T>, *list<T>, softlist<T>, nested lists); note isList() can return True for
+            # non-list or-nothing types (e.g. *hash<T>) because NOTHING is compatible with *list<auto>, so check the
+            # base type code directly
+            while (type.getBaseTypeCode() == NT_LIST) {
+                *AbstractDataProviderType elem = type.getElementType();
+                if (!elem || elem == type) {
+                    return;
+                }
+                type = elem;
+            }
+            if (!AbstractDataProvider::isClosedStructuredType(type)) {
+                return;
+            }
+            string seg = path[i];
+            *AbstractDataField next_field = type.getField(seg);
+            if (!next_field) {
+                return sprintf("Unknown field '%s' in '%s' (at level '%s')", seg, ref.field, level);
+            }
+            type = next_field.getType();
+            level += "." + replace(seg, ".", "\\.");
+        }
+    }
+
+    #! Returns @ref True if \a type has a known, closed set of fields
+    private static bool isClosedStructuredType(AbstractDataProviderType type) {
+        if (!type.hasType()) {
+            return False;
+        }
+        if (type instanceof HashDataType && cast<HashDataType>(type).getDefaultOtherFieldType()) {
+            return False;
+        }
+        *hash<string, AbstractDataField> fields = type.getFields();
+        return boolean(fields);
     }
 
     #! Verifies the type of a value given for an argument of an expression
@@ -8820,6 +8895,12 @@ AbstractDataProvider::checkFieldPathOption("CONSTRUCTOR-ERROR", "fields", fields
                 }
                 arg_desc = sprintf("expression %y", arg.exp);
             } else {
+                if (arg_fields && exp.exp != DP_OP_EXISTS && arg instanceof hash<DataProviderFieldReference>) {
+                    if (*string err = AbstractDataProvider::getFieldReferencePathProblem(
+                            cast<hash<DataProviderFieldReference>>(arg), arg_fields)) {
+                        throw "DATA-PROVIDER-EXPRESSION-ERROR", err;
+                    }
+                }
                 arg_desc = AbstractDataProvider::describeExpressionArg(arg);
             }
             # the type of the argument by the expression type rules, the same as in DPQL validation

@@ -1200,6 +1200,11 @@ public class DataProviderQueryPlanner {
 
         # 1. Validate query structure, limits, and conflicting search options
         validateQuery(query, opts, search_options, \problems);
+        if (!problems && hasNestedFieldPath(query)) {
+            if (*hash<string, AbstractDataField> fields = provider.getRecordType(search_options)) {
+                validateQueryFieldPaths(query, fields, \problems);
+            }
+        }
         if (problems) {
             return <DataProviderQueryPlan>{
                 "executable": False,
@@ -1486,7 +1491,8 @@ public class DataProviderQueryPlanner {
 
     #! Validates query structure, expression depth/size limits, and options
     static validateQuery(hash<DataProviderQuery> query, hash<DataProviderQueryOptions> opts,
-            *hash<auto> search_options, reference<list<hash<DataProviderQueryProblem>>> problems) {
+            *hash<auto> search_options, reference<list<hash<DataProviderQueryProblem>>> problems,
+            *hash<string, AbstractDataField> fields) {
         # Check conflicting search_options
         if (search_options) {
             foreach string k in (keys search_options) {
@@ -1716,6 +1722,140 @@ public class DataProviderQueryPlanner {
                         "desc": sprintf("order_by references %y which is not an output field name", ord.name),
                     };
                 }
+            }
+        }
+
+        # Validate field paths against known closed record types when supplied
+        if (fields && !problems) {
+            validateQueryFieldPaths(query, fields, \problems);
+        }
+    }
+
+    #! Returns @ref True if any field path in the query has more than one segment
+    private static bool hasNestedFieldPath(hash<DataProviderQuery> query) {
+        if (query.where_cond && exprHasNestedFieldPath(query.where_cond)) {
+            return True;
+        }
+        if (query.group_by) {
+            foreach hash<DataProviderFieldReference> gf in (query.group_by) {
+                if (gf.field.val() && (gf.field_path ?? AbstractDataProvider::getFieldPath(gf.field)).size() > 1) {
+                    return True;
+                }
+            }
+        }
+        if (query.output) {
+            foreach hash<DataProviderQueryOutput> o in (query.output) {
+                if (o.expression instanceof hash<DataProviderFieldReference>) {
+                    hash<DataProviderFieldReference> ref = cast<hash<DataProviderFieldReference>>(o.expression);
+                    if (ref.field.val()
+                            && (ref.field_path ?? AbstractDataProvider::getFieldPath(ref.field)).size() > 1) {
+                        return True;
+                    }
+                } else if (o.expression instanceof hash<DataProviderExpression>
+                        && exprHasNestedFieldPath(cast<hash<DataProviderExpression>>(o.expression))) {
+                    return True;
+                }
+            }
+        } else if (query.order_by) {
+            foreach hash<DataProviderQueryOrder> ord in (query.order_by) {
+                if (ord.name.val() && AbstractDataProvider::getFieldPath(ord.name).size() > 1) {
+                    return True;
+                }
+            }
+        }
+        return False;
+    }
+
+    #! Returns @ref True if an expression contains any non-item-scoped field path with more than one segment
+    private static bool exprHasNestedFieldPath(hash<DataProviderExpression> exp) {
+        if (exp.exp == DP_OP_EXISTS) {
+            return False;
+        }
+        foreach auto arg in (exp.args) {
+            if (DpqlParser::isItemScopedArg(exp, $#)) {
+                continue;
+            }
+            if (arg instanceof hash<DataProviderFieldReference>) {
+                hash<DataProviderFieldReference> ref = cast<hash<DataProviderFieldReference>>(arg);
+                if (ref.field.val()
+                        && (ref.field_path ?? AbstractDataProvider::getFieldPath(ref.field)).size() > 1) {
+                    return True;
+                }
+            } else if (arg instanceof hash<DataProviderExpression>
+                    && exprHasNestedFieldPath(cast<hash<DataProviderExpression>>(arg))) {
+                return True;
+            }
+        }
+        return False;
+    }
+
+    #! Validates field reference paths in a query against the provider's record type
+    private static validateQueryFieldPaths(hash<DataProviderQuery> query, hash<string, AbstractDataField> fields,
+            reference<list<hash<DataProviderQueryProblem>>> problems) {
+        if (query.where_cond) {
+            validateExprFieldPaths(query.where_cond, fields, \problems);
+        }
+        if (query.group_by) {
+            foreach hash<DataProviderFieldReference> gf in (query.group_by) {
+                if (gf.field.val()) {
+                    if (*string err = AbstractDataProvider::getFieldReferencePathProblem(gf, fields)) {
+                        push problems, <DataProviderQueryProblem>{
+                            "code": "INVALID-QUERY",
+                            "desc": err,
+                        };
+                    }
+                }
+            }
+        }
+        if (query.output) {
+            foreach hash<DataProviderQueryOutput> o in (query.output) {
+                if (o.expression instanceof hash<DataProviderFieldReference>) {
+                    if (*string err = AbstractDataProvider::getFieldReferencePathProblem(
+                            cast<hash<DataProviderFieldReference>>(o.expression), fields)) {
+                        push problems, <DataProviderQueryProblem>{
+                            "code": "INVALID-QUERY",
+                            "desc": err,
+                        };
+                    }
+                } else if (o.expression instanceof hash<DataProviderExpression>) {
+                    validateExprFieldPaths(cast<hash<DataProviderExpression>>(o.expression), fields, \problems);
+                }
+            }
+        } else if (query.order_by) {
+            foreach hash<DataProviderQueryOrder> ord in (query.order_by) {
+                if (ord.name.val()) {
+                    if (*string err = AbstractDataProvider::getFieldReferencePathProblem(
+                            <DataProviderFieldReference>{"field": ord.name}, fields)) {
+                        push problems, <DataProviderQueryProblem>{
+                            "code": "INVALID-QUERY",
+                            "desc": err,
+                        };
+                    }
+                }
+            }
+        }
+    }
+
+    #! Recursively validates field reference paths inside an expression against known record fields
+    private static validateExprFieldPaths(hash<DataProviderExpression> exp, hash<string, AbstractDataField> fields,
+            reference<list<hash<DataProviderQueryProblem>>> problems) {
+        if (exp.exp == DP_OP_EXISTS) {
+            return;
+        }
+        foreach auto arg in (exp.args) {
+            if (DpqlParser::isItemScopedArg(exp, $#)) {
+                continue;
+            }
+            if (arg instanceof hash<DataProviderFieldReference>) {
+                if (*string err = AbstractDataProvider::getFieldReferencePathProblem(
+                        cast<hash<DataProviderFieldReference>>(arg), fields)) {
+                    push problems, <DataProviderQueryProblem>{
+                        "code": "INVALID-QUERY",
+                        "desc": err,
+                    };
+                }
+            } else if (arg instanceof hash<DataProviderExpression>) {
+                validateExprFieldPaths(cast<hash<DataProviderExpression>>(arg), fields, \problems);
             }
         }
     }

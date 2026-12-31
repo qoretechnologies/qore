@@ -2651,6 +2651,11 @@ auto v = limit.acceptsValue(NOTHING);  # NOTHING, not 20
       and
       @ref DataProvider::AbstractWatchDataProviderBase::getServiceTime()
       "AbstractWatchDataProviderBase::getServiceTime()"
+    - nested field-path segments in DPQL (\c DPQL-E010, which also checks the first segment),
+      @ref DataProvider::AbstractDataProvider::verifyExpression() "verifyExpression()", and
+      @ref DataProvider::DataProviderQueryPlanner::validateQuery() "DataProviderQueryPlanner" are checked via
+      @ref DataProvider::AbstractDataProvider::getFieldReferencePathProblem() "getFieldReferencePathProblem()" on closed
+      levels
 
     @section dataprovider_v3_76 DataProvider v3.76
     - code that a sandbox governs gets what it needs from the catalog also when a catalog worker waits for its thread: a

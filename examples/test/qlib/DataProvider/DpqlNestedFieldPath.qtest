@@ -1,0 +1,513 @@
+#!/usr/bin/env qore
+# -*- mode: qore; indent-tabs-mode: nil -*-
+
+/*  DpqlNestedFieldPath.qtest Copyright 2026 Qore Technologies, s.r.o.
+
+    Permission is hereby granted, free of charge, to any person obtaining a
+    copy of this software and associated documentation files (the "Software"),
+    to deal in the Software without restriction, including without limitation
+    the rights to use, copy, modify, merge, publish, distribute, sublicense,
+    and/or sell copies of the Software, and to permit persons to whom the
+    Software is furnished to do so, subject to the following conditions:
+
+    The above copyright notice and this permission notice shall be included in
+    all copies or substantial portions of the Software.
+
+    THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR
+    IMPLIED, INCLUDING BUT NOT LIMITED TO THE WARRANTIES OF MERCHANTABILITY,
+    FITNESS FOR A PARTICULAR PURPOSE AND NONINFRINGEMENT. IN NO EVENT SHALL THE
+    AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER
+    LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING
+    FROM, OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER
+    DEALINGS IN THE SOFTWARE.
+*/
+
+%modern
+
+%prepend-module-path "${SCRIPT_DIR}/../../../../qlib"
+
+%requires QUnit
+%requires DataProvider
+%requires SqlUtil
+%requires DbDataProvider
+%requires ElasticSearchDataProvider
+
+%try-module sqlite3
+%define NoSqlite3
+%endtry
+
+%exec-class DpqlNestedFieldPathTest
+
+hash<DataProviderFieldReference> sub dp_field(string name) {
+    return <DataProviderFieldReference>{"field": name};
+}
+
+hash<DataProviderExpression> sub eq_expr(string field, auto val) {
+    return <DataProviderExpression>{"exp": DP_SEARCH_OP_EQ, "args": (dp_field(field), val)};
+}
+
+public hashdecl LeafDecl {
+    int code;
+    string label;
+}
+
+public hashdecl OuterDecl {
+    string title;
+    hash<LeafDecl> leaf;
+    *hash<LeafDecl> opt_leaf;
+    list<hash<LeafDecl>> leaves;
+    *list<hash<LeafDecl>> opt_leaves;
+    softlist<hash<LeafDecl>> soft_leaves;
+    *softlist<hash<LeafDecl>> opt_soft_leaves;
+    hash<auto> free_map;
+    auto anything;
+}
+
+class SchemalessQueryProvider inherits AbstractDataProvider {
+    string getName() {
+        return "schemaless";
+    }
+
+    private hash<DataProviderInfo> getStaticInfoImpl() {
+        return <DataProviderInfo>{
+            "name": "schemaless",
+            "supports_read": True,
+            "has_record": False,
+            "expressions": DataProviderGenericExpressions,
+            "search_logic_capabilities": LC_All,
+        };
+    }
+
+    private *hash<string, AbstractDataField> getRecordTypeImpl(*hash<auto> search_options) {
+        return NOTHING;
+    }
+
+    private hash<DataProviderQueryCapabilities> getQueryCapabilitiesImpl(*hash<DataProviderQuery> query,
+            *hash<DataProviderQueryOptions> query_opts) {
+        return <DataProviderQueryCapabilities>{
+            "complete_results": True,
+        };
+    }
+}
+
+class TypedMemoryQueryProvider inherits AbstractDataProvider {
+    public {
+        int record_type_calls = 0;
+    }
+
+    private {
+        hash<string, AbstractDataField> rec_fields;
+        list<hash<auto>> rows;
+    }
+
+    constructor(hash<string, AbstractDataField> rec_fields, list<hash<auto>> rows) {
+        self.rec_fields = rec_fields;
+        self.rows = rows;
+    }
+
+    string getName() {
+        return "typed-memory";
+    }
+
+    private hash<DataProviderInfo> getStaticInfoImpl() {
+        return <DataProviderInfo>{
+            "name": "typed-memory",
+            "supports_read": True,
+            "has_record": True,
+            "expressions": DataProviderGenericExpressions,
+            "search_logic_capabilities": LC_All,
+        };
+    }
+
+    private *hash<string, AbstractDataField> getRecordTypeImpl(*hash<auto> search_options) {
+        ++record_type_calls;
+        return rec_fields;
+    }
+
+    private AbstractDataProviderRecordIterator searchRecordsImpl(*hash<auto> where_cond,
+            *hash<auto> search_options) {
+        return new DefaultRecordIterator(new ListHashIterator(rows), where_cond, search_options, rec_fields);
+    }
+
+    private hash<DataProviderQueryCapabilities> getQueryCapabilitiesImpl(*hash<DataProviderQuery> query,
+            *hash<DataProviderQueryOptions> query_opts) {
+        return <DataProviderQueryCapabilities>{
+            "complete_results": True,
+        };
+    }
+}
+
+public class DpqlNestedFieldPathTest inherits QUnit::Test {
+    private {
+        hash<string, AbstractDataField> fields;
+    }
+
+    constructor() : Test("DpqlNestedFieldPathTest", "1.0") {
+        fields = buildFields();
+        addTestCase("hashdecl nested paths, or-nothing, soft, and lists", \testHashdeclAndLists());
+        addTestCase("closed vs open HashDataType, auto, and union levels", \testClosedAndOpenLevels());
+        addTestCase("escaped dots in field names", \testEscapedDots());
+        addTestCase("exists and item-scoped arguments", \testExistsAndItemScoped());
+        addTestCase("verifyExpression and verifyGenericExpression", \testVerifyExpression());
+        addTestCase("DataProviderQueryPlanner and searchQuery (where, order_by, output, group_by)",
+            \testQueryPlanner());
+        addTestCase("omitted top-level fields, record-type call cost, and ElasticSearch objects",
+            \testOmittedTopLevelAndElasticSearch());
+        addTestCase("schemaless provider and DbTableDataProvider", \testProviders());
+        set_return_value(main());
+    }
+
+    private hash<string, AbstractDataField> buildFields() {
+        HashDataType leaf_hdt("ClosedLeaf");
+        leaf_hdt.addField(new QoreDataField("x", "x", IntType));
+        leaf_hdt.addField(new QoreDataField("y", "y", StringType));
+
+        HashDataType dotted_inner("DottedInner");
+        dotted_inner.addField(new QoreDataField("val", "val", IntType));
+
+        HashDataType closed_hdt("ClosedOuter");
+        closed_hdt.addField(new QoreDataField("k", "k", IntType));
+        closed_hdt.addField(new QoreDataField("a.b", "dotted scalar", IntType));
+        closed_hdt.addField(new QoreDataField("c.d", "dotted struct", dotted_inner));
+        closed_hdt.addField(new QoreDataField("sub", "sub", leaf_hdt));
+
+        HashDataType open_hdt("OpenWithDefault");
+        open_hdt.addField(new QoreDataField("known", "known", IntType));
+        open_hdt.setDefaultOtherFieldType(AbstractDataProviderTypeMap."auto");
+
+        HashDataType open_str_hdt("OpenWithStringDefault");
+        open_str_hdt.addField(new QoreDataField("known", "known", IntType));
+        open_str_hdt.setDefaultOtherFieldType(AbstractDataProviderTypeMap."string");
+
+        HashDataType empty_hdt("EmptyHash");
+
+        HashDeclDataType outer_decl_type(TypedHash::forName("OuterDecl"));
+        HashDeclDataType leaf_decl_type(TypedHash::forName("LeafDecl"));
+
+        HashDataType closed_with_open("ClosedWithOpen");
+        closed_with_open.addField(new QoreDataField("open_sub", "open sub", open_hdt));
+
+        return {
+            "id": new QoreDataField("id", "id", IntType),
+            "outer": new QoreDataField("outer", "outer hashdecl", outer_decl_type),
+            "opt_outer": new QoreDataField("opt_outer", "optional outer hashdecl", outer_decl_type.getOrNothingType()),
+            "soft_outer": new QoreDataField("soft_outer", "soft outer hashdecl", outer_decl_type.getSoftType()),
+            "closed": new QoreDataField("closed", "closed HashDataType", closed_hdt),
+            "opt_closed": new QoreDataField("opt_closed", "optional closed HashDataType",
+                closed_hdt.getOrNothingType()),
+            "soft_closed": new QoreDataField("soft_closed", "soft closed HashDataType", closed_hdt.getSoftType()),
+            "open_auto": new QoreDataField("open_auto", "open HashDataType (auto)", open_hdt),
+            "open_str": new QoreDataField("open_str", "open HashDataType (string)", open_str_hdt),
+            "empty_hash": new QoreDataField("empty_hash", "empty HashDataType", empty_hdt),
+            "closed_with_open": new QoreDataField("closed_with_open", "closed with open child", closed_with_open),
+            "free_auto": new QoreDataField("free_auto", "auto", AutoType),
+            "free_hash": new QoreDataField("free_hash", "hash<auto>", AutoHashType),
+            "matrix": new QoreDataField("matrix", "nested list of hashdecl",
+                new ListDataType(new ListDataType(leaf_decl_type))),
+            "open_list": new QoreDataField("open_list", "list<auto>", AutoListType),
+            "union_field": new QoreDataField("union_field", "union",
+                new QoreUnionDataType(cast<list<AbstractDataProviderType>>(
+                    (leaf_decl_type, AbstractDataProviderTypeMap."string")))),
+        };
+    }
+
+    private list<hash<DpqlDiagnostic>> dpqlErrors(string text) {
+        return select DataProvider::validateDpqlExpression(text, fields), $1.severity == "error";
+    }
+
+    testHashdeclAndLists() {
+        # Valid paths through hashdecl, or-nothing, soft, and list/softlist/nested-list wrappers
+        foreach string expr in (
+            '@outer.title == "a"',
+            '@outer.leaf.code == 1',
+            '@outer.opt_leaf.label == "b"',
+            '@outer.leaves.code == 1',
+            '@outer.opt_leaves.label == "b"',
+            '@outer.soft_leaves.code == 1',
+            '@outer.opt_soft_leaves.label == "b"',
+            '@opt_outer.leaf.code == 1',
+            '@soft_outer.leaf.label == "b"',
+            '@matrix.code == 1',
+        ) {
+            assertEq((), dpqlErrors(expr), expr + " should be valid");
+        }
+
+        # Invalid nested segments name both the path and the level
+        foreach hash<auto> tc in ((
+            {"expr": '@nope.sub == 1', "msg": "Unknown field 'nope' in 'nope.sub' (at top level)"},
+            {"expr": '@outer.nope == 1', "msg": "Unknown field 'nope' in 'outer.nope' (at level 'outer')"},
+            {"expr": '@outer.leaf.nope == 1',
+                "msg": "Unknown field 'nope' in 'outer.leaf.nope' (at level 'outer.leaf')"},
+            {"expr": '@outer.opt_leaf.nope == 1',
+                "msg": "Unknown field 'nope' in 'outer.opt_leaf.nope' (at level 'outer.opt_leaf')"},
+            {"expr": '@outer.leaves.nope == 1',
+                "msg": "Unknown field 'nope' in 'outer.leaves.nope' (at level 'outer.leaves')"},
+            {"expr": '@outer.opt_leaves.nope == 1',
+                "msg": "Unknown field 'nope' in 'outer.opt_leaves.nope' (at level 'outer.opt_leaves')"},
+            {"expr": '@outer.soft_leaves.nope == 1',
+                "msg": "Unknown field 'nope' in 'outer.soft_leaves.nope' (at level 'outer.soft_leaves')"},
+            {"expr": '@outer.opt_soft_leaves.nope == 1',
+                "msg": "Unknown field 'nope' in 'outer.opt_soft_leaves.nope' (at level 'outer.opt_soft_leaves')"},
+            {"expr": '@opt_outer.nope == 1', "msg": "Unknown field 'nope' in 'opt_outer.nope' (at level 'opt_outer')"},
+            {"expr": '@soft_outer.leaf.nope == 1',
+                "msg": "Unknown field 'nope' in 'soft_outer.leaf.nope' (at level 'soft_outer.leaf')"},
+            {"expr": '@matrix.nope == 1', "msg": "Unknown field 'nope' in 'matrix.nope' (at level 'matrix')"},
+        )) {
+            list<hash<DpqlDiagnostic>> errs = dpqlErrors(tc.expr);
+            assertEq(1, errs.size(), tc.expr + ": expected 1 error");
+            assertEq("DPQL-E010", errs[0].code, tc.expr + ": code");
+            assertEq(tc.msg, errs[0].message, tc.expr + ": message");
+        }
+    }
+
+    testClosedAndOpenLevels() {
+        # Closed HashDataType (plain, or-nothing, soft)
+        foreach string expr in (
+            '@closed.k == 1',
+            '@closed.sub.x == 1',
+            '@opt_closed.sub.y == "z"',
+            '@soft_closed.sub.x == 1',
+        ) {
+            assertEq((), dpqlErrors(expr), expr + " should be valid");
+        }
+        foreach hash<auto> tc in ((
+            {"expr": '@closed.nope == 1', "msg": "Unknown field 'nope' in 'closed.nope' (at level 'closed')"},
+            {"expr": '@closed.sub.nope == 1',
+                "msg": "Unknown field 'nope' in 'closed.sub.nope' (at level 'closed.sub')"},
+            {"expr": '@opt_closed.nope == 1',
+                "msg": "Unknown field 'nope' in 'opt_closed.nope' (at level 'opt_closed')"},
+            {"expr": '@soft_closed.sub.nope == 1',
+                "msg": "Unknown field 'nope' in 'soft_closed.sub.nope' (at level 'soft_closed.sub')"},
+            {"expr": '@closed_with_open.nope == 1',
+                "msg": "Unknown field 'nope' in 'closed_with_open.nope' (at level 'closed_with_open')"},
+        )) {
+            list<hash<DpqlDiagnostic>> errs = dpqlErrors(tc.expr);
+            assertEq(1, errs.size(), tc.expr + ": expected 1 error");
+            assertEq("DPQL-E010", errs[0].code, tc.expr + ": code");
+            assertEq(tc.msg, errs[0].message, tc.expr + ": message");
+        }
+
+        # Open / untyped levels refuse nothing below them
+        foreach string expr in (
+            '@open_auto.known == 1',
+            '@open_auto.anything.deep == 1',
+            '@open_str.anything.deep == "x"',
+            '@empty_hash.anything.deep == 1',
+            '@free_auto.anything.deep == 1',
+            '@free_hash.anything.deep == 1',
+            '@outer.free_map.anything.deep == 1',
+            '@outer.anything.deep == 1',
+            '@closed_with_open.open_sub.anything.deep == 1',
+            '@open_list.anything.deep == 1',
+            '@union_field.anything.deep == 1',
+        ) {
+            assertEq((), dpqlErrors(expr), expr + " should be accepted at open/untyped level");
+        }
+    }
+
+    testEscapedDots() {
+        # Valid escaped dot field names (both scalar and nested closed struct)
+        assertEq(NOTHING, AbstractDataProvider::getFieldReferencePathProblem(
+            <DataProviderFieldReference>{"field": "closed.a\\.b"}, fields));
+        assertEq(NOTHING, AbstractDataProvider::getFieldReferencePathProblem(
+            <DataProviderFieldReference>{"field": "closed.c\\.d.val"}, fields));
+
+        # Unknown escaped dot field names report path and level
+        assertEq("Unknown field 'a.x' in 'closed.a\\.x' (at level 'closed')",
+            AbstractDataProvider::getFieldReferencePathProblem(
+                <DataProviderFieldReference>{"field": "closed.a\\.x"}, fields));
+        assertEq("Unknown field 'nope' in 'closed.c\\.d.nope' (at level 'closed.c\\.d')",
+            AbstractDataProvider::getFieldReferencePathProblem(
+                <DataProviderFieldReference>{"field": "closed.c\\.d.nope"}, fields));
+
+        # Also through DPQL parser (quoted field ref with escaped dot)
+        assertEq((), dpqlErrors('@"closed.a\\.b" == 1'));
+        list<hash<DpqlDiagnostic>> errs = dpqlErrors('@"closed.c\\.d.nope" == 1');
+        assertEq(1, errs.size());
+        assertEq("DPQL-E010", errs[0].code);
+        assertEq("Unknown field 'nope' in 'closed.c\\.d.nope' (at level 'closed.c\\.d')", errs[0].message);
+    }
+
+    testExistsAndItemScoped() {
+        # exists checks whether a field exists and does not refuse unknown paths
+        assertEq((), dpqlErrors('exists @outer.nope'));
+        assertEq((), dpqlErrors('exists @nope.sub'));
+        AbstractDataProvider::verifyGenericExpression(
+            <DataProviderExpression>{"exp": DP_OP_EXISTS, "args": (dp_field("outer.nope"),)}, fields);
+
+        # item-scoped argument of list operators refers to item fields, not outer record fields
+        assertEq((), dpqlErrors('any @code == 1, @outer.leaves'));
+        assertEq((), dpqlErrors('select @outer.leaves, @code == 1'));
+    }
+
+    testVerifyExpression() {
+        # Valid nested path passes both verifyExpression and verifyGenericExpression
+        hash<DataProviderExpression> ok_exp = eq_expr("outer.leaf.code", 1);
+        AbstractDataProvider::verifyExpression(ER_Search, DataProviderGenericExpressions, LC_All,
+            AbstractDataProviderTypeMap."bool", ok_exp, fields);
+        AbstractDataProvider::verifyGenericExpression(ok_exp, fields);
+
+        # Invalid nested path throws DATA-PROVIDER-EXPRESSION-ERROR naming path and level
+        hash<DataProviderExpression> bad_exp = eq_expr("outer.leaf.nope", 1);
+        assertThrows("DATA-PROVIDER-EXPRESSION-ERROR",
+            "Unknown field 'nope' in 'outer\\.leaf\\.nope' \\(at level 'outer\\.leaf'\\)",
+            sub () {
+                AbstractDataProvider::verifyExpression(ER_Search, DataProviderGenericExpressions, LC_All,
+                    AbstractDataProviderTypeMap."bool", bad_exp, fields);
+            });
+        assertThrows("DATA-PROVIDER-EXPRESSION-ERROR",
+            "Unknown field 'nope' in 'outer\\.leaf\\.nope' \\(at level 'outer\\.leaf'\\)",
+            sub () {
+                AbstractDataProvider::verifyGenericExpression(bad_exp, fields);
+            });
+
+        # Without fields (schemaless), nothing is refused
+        AbstractDataProvider::verifyExpression(ER_Search, DataProviderGenericExpressions, LC_All,
+            AbstractDataProviderTypeMap."bool", bad_exp);
+        AbstractDataProvider::verifyGenericExpression(bad_exp);
+    }
+
+    testQueryPlanner() {
+        TypedMemoryQueryProvider prov(fields, ());
+        hash<DataProviderQueryOptions> opts = <DataProviderQueryOptions>{
+            "allow_local": True,
+            "max_scan_records": 100,
+        };
+
+        # Valid where, order_by, output, group_by
+        hash<DataProviderQueryPlan> ok_plan = prov.planQuery(<DataProviderQuery>{
+            "where_cond": eq_expr("outer.leaf.code", 1),
+            "order_by": (<DataProviderQueryOrder>{"name": "outer.leaf.label"},),
+        }, opts);
+        assertTrue(ok_plan.executable, "valid nested where and order_by should be executable");
+
+        # Invalid where_cond
+        hash<DataProviderQueryPlan> bad_where = prov.planQuery(<DataProviderQuery>{
+            "where_cond": eq_expr("outer.nope", 1),
+        }, opts);
+        assertFalse(bad_where.executable);
+        assertEq("INVALID-QUERY", bad_where.problems[0].code);
+        assertEq("Unknown field 'nope' in 'outer.nope' (at level 'outer')", bad_where.problems[0].desc);
+
+        # Invalid order_by (no output)
+        hash<DataProviderQueryPlan> bad_order = prov.planQuery(<DataProviderQuery>{
+            "order_by": (<DataProviderQueryOrder>{"name": "outer.leaf.nope"},),
+        }, opts);
+        assertFalse(bad_order.executable);
+        assertEq("INVALID-QUERY", bad_order.problems[0].code);
+        assertEq("Unknown field 'nope' in 'outer.leaf.nope' (at level 'outer.leaf')", bad_order.problems[0].desc);
+
+        # Invalid output field reference
+        hash<DataProviderQueryPlan> bad_out = prov.planQuery(<DataProviderQuery>{
+            "output": (<DataProviderQueryOutput>{"name": "x", "expression": dp_field("closed.sub.nope")},),
+        }, opts);
+        assertFalse(bad_out.executable);
+        assertEq("INVALID-QUERY", bad_out.problems[0].code);
+        assertEq("Unknown field 'nope' in 'closed.sub.nope' (at level 'closed.sub')", bad_out.problems[0].desc);
+
+        # Invalid group_by
+        hash<DataProviderQueryPlan> bad_grp = prov.planQuery(<DataProviderQuery>{
+            "group_by": (dp_field("outer.nope"),),
+            "output": (<DataProviderQueryOutput>{"name": "g", "expression": dp_field("outer.nope")},),
+        }, opts);
+        assertFalse(bad_grp.executable);
+        assertEq("INVALID-QUERY", bad_grp.problems[0].code);
+        assertEq("Unknown field 'nope' in 'outer.nope' (at level 'outer')", bad_grp.problems[0].desc);
+
+        # Open level in searchQuery is allowed
+        hash<DataProviderQueryPlan> open_plan = prov.planQuery(<DataProviderQuery>{
+            "where_cond": eq_expr("open_auto.anything.deep", 1),
+            "order_by": (<DataProviderQueryOrder>{"name": "open_auto.other.key"},),
+        }, opts);
+        assertTrue(open_plan.executable, "open level should be executable in planQuery");
+
+        # exists in where_cond is allowed
+        hash<DataProviderQueryPlan> exists_plan = prov.planQuery(<DataProviderQuery>{
+            "where_cond": <DataProviderExpression>{"exp": DP_OP_EXISTS, "args": (dp_field("outer.nope"),)},
+        }, opts);
+        assertTrue(exists_plan.executable, "exists should not be refused in planQuery");
+    }
+
+    testOmittedTopLevelAndElasticSearch() {
+        TypedMemoryQueryProvider prov(fields, ());
+        hash<DataProviderQueryOptions> opts = <DataProviderQueryOptions>{
+            "allow_local": True,
+            "max_scan_records": 100,
+        };
+
+        # A provider whose getRecordType() omits a top-level field (e.g. _id or an ElasticSearch alias):
+        # where_cond, order_by, group_by, and output referencing that omitted top-level field stay executable,
+        # and getRecordType() is NOT called when no path in the query has more than one segment
+        assertEq(0, prov.record_type_calls);
+        assertTrue(prov.planQuery(<DataProviderQuery>{
+            "where_cond": eq_expr("_id", 1),
+        }, opts).executable, "omitted top-level field in where_cond stays executable");
+        assertTrue(prov.planQuery(<DataProviderQuery>{
+            "order_by": (<DataProviderQueryOrder>{"name": "_id"},),
+        }, opts).executable, "omitted top-level field in order_by stays executable");
+        assertTrue(prov.planQuery(<DataProviderQuery>{
+            "group_by": (dp_field("_id"),),
+            "output": (<DataProviderQueryOutput>{"name": "g", "expression": dp_field("_id")},),
+        }, opts).executable, "omitted top-level field in group_by and output stays executable");
+        assertTrue(prov.planQuery(<DataProviderQuery>{
+            "output": (<DataProviderQueryOutput>{"name": "a", "expression": dp_field("alias_field")},),
+        }, opts).executable, "omitted top-level field in output stays executable");
+        assertEq(0, prov.record_type_calls, "getRecordType() not called when query has no nested field paths");
+
+        # Top-level unknown field is also not refused by verifyExpression / verifyGenericExpression
+        AbstractDataProvider::verifyExpression(ER_Search, DataProviderGenericExpressions, LC_All,
+            AbstractDataProviderTypeMap."bool", eq_expr("_id", 1), fields);
+        AbstractDataProvider::verifyGenericExpression(eq_expr("_id", 1), fields);
+
+        # ElasticSearchIndexTableDataProvider::getTypeForProperty() (offline, no server):
+        # default dynamic object is open so unlisted nested fields are allowed; dynamic: "strict" is closed
+        AbstractDataProviderType es_open = ElasticSearchIndexTableDataProvider::getTypeForProperty("meta", {
+            "properties": {"tag": {"type": "keyword"}},
+        });
+        AbstractDataProviderType es_strict = ElasticSearchIndexTableDataProvider::getTypeForProperty("strict_meta", {
+            "dynamic": "strict",
+            "properties": {"tag": {"type": "keyword"}},
+        });
+        hash<string, AbstractDataField> es_fields = {
+            "meta": new QoreDataField("meta", "dynamic ES object", es_open),
+            "strict_meta": new QoreDataField("strict_meta", "strict ES object", es_strict),
+        };
+        assertEq(NOTHING, AbstractDataProvider::getFieldReferencePathProblem(dp_field("meta.nope"), es_fields),
+            "ElasticSearch dynamic object allows unlisted nested fields");
+        assertEq(NOTHING, AbstractDataProvider::getFieldReferencePathProblem(dp_field("strict_meta.tag"), es_fields),
+            "ElasticSearch strict object allows declared nested field");
+        assertEq("Unknown field 'nope' in 'strict_meta.nope' (at level 'strict_meta')",
+            AbstractDataProvider::getFieldReferencePathProblem(dp_field("strict_meta.nope"), es_fields),
+            "ElasticSearch strict object refuses unlisted nested field");
+    }
+
+    testProviders() {
+        # Schemaless provider (like MongoDbCollectionDataProvider where getRecordType() == NOTHING) refuses nothing
+        SchemalessQueryProvider sm_prov();
+        hash<DataProviderQueryOptions> opts = <DataProviderQueryOptions>{
+            "allow_local": True,
+            "max_scan_records": 100,
+        };
+        hash<DataProviderQueryPlan> sm_plan = sm_prov.planQuery(<DataProviderQuery>{
+            "where_cond": eq_expr("anything.nested.path", 1),
+            "order_by": (<DataProviderQueryOrder>{"name": "other.nested.field"},),
+        }, opts);
+        assertTrue(sm_plan.executable, "schemaless provider refuses nothing");
+
+%ifndef NoSqlite3
+        # DbTableDataProvider: accepts known columns cleanly
+        Datasource ds("sqlite3:@:memory:");
+        ds.exec("create table t_nested_check (id integer primary key, name text)");
+        ds.commit();
+        on_exit {
+            ds.close();
+        }
+        DbTableDataProvider table_prov(new Table(ds, "t_nested_check").getTable());
+        hash<DataProviderQueryPlan> db_ok = table_prov.planQuery(<DataProviderQuery>{
+            "where_cond": eq_expr("id", 1),
+            "order_by": (<DataProviderQueryOrder>{"name": "id"},),
+        });
+        assertTrue(db_ok.executable, "DbTableDataProvider accepts known columns");
+%endif
+    }
+}
