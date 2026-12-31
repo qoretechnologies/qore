@@ -50,6 +50,82 @@ class BlockedResponseSync inherits ResponseSync {
     }
 }
 
+#! Takes captured output with its methods
+class OutputReceiver {
+    public {
+        #! the output that was taken
+        list<string> taken = ();
+        #! a deleted object
+        Counter deleted();
+        #! the first output is taken with an error for the deleted object
+        bool fail = False;
+    }
+
+    private {
+        Mutex m();
+    }
+
+    take(string category, string output) {
+        {
+            AutoLock al(m);
+            taken += category + ": " + output;
+        }
+        if (fail) {
+            fail = False;
+            deleted.inc();
+        }
+    }
+
+    flushed(string category) {
+        AutoLock al(m);
+        taken += category + ": flushed\n";
+    }
+}
+
+#! A capture whose wait for the output before a mark is done by the test
+class HookedOutputCapture inherits DebugOutputCapture {
+    public {
+        *code hook;
+    }
+
+    constructor(code<nothing(string, string)> output, code<nothing(string)> flushed)
+            : DebugOutputCapture(output, flushed) {
+    }
+
+    private waitForOutput(Counter waiting) {
+        call_function(hook, waiting);
+    }
+}
+
+#! Stops the capture of the output that it takes when it is destroyed
+class StoppingReceiver {
+    public {
+        *DebugOutputCapture capture;
+        #! reaches zero when output is taken
+        Counter taken(1);
+        #! output is held until this reaches zero
+        Counter gate(1);
+        #! reaches zero when the capture has been stopped by the destructor
+        Counter stopped(1);
+        #! has the ID of the thread that destroyed the object
+        Queue tid();
+    }
+
+    destructor() {
+        capture.stop();
+        tid.push(gettid());
+        stopped.dec();
+    }
+
+    take(string category, string output) {
+        if (category == "stdout") {
+            tid.push(gettid());
+            taken.dec();
+            gate.waitForZero();
+        }
+    }
+}
+
 public class DebugUtilTest inherits QUnit::Test {
     private {
         #! the time limit of a wait that something else than the time is to end: a test fails at the latest then
@@ -74,6 +150,15 @@ public class DebugUtilTest inherits QUnit::Test {
         addTestCase("marks in the output of programs", \outputMarkTest());
         addTestCase("UTF-8 characters in the output of programs", \utf8SizeTest());
         addTestCase("capture of the output of the process", \outputCaptureTest());
+        addTestCase("output whose receiver no longer exists", \outputReceiverGoneTest());
+        addTestCase("output whose receiver raises an error", \outputReceiverErrorTest());
+        addTestCase("output with a closed original", \outputOriginalClosedTest());
+        addTestCase("a wait for output after one that ended early", \outputWaitEndedTest());
+        addTestCase("a receiver that stops the capture in the thread of a pipe", \outputStoppedByReceiverTest());
+        addTestCase("a callback that waits for output", \outputWaitInCallbackTest());
+        addTestCase("a capture that starts before a thread of the last one has ended", \outputRestartTest());
+        addTestCase("flushes while another thread stops the capture", \outputFlushWhileStoppingTest());
+        addTestCase("output while another thread stops the capture", \outputWhileStoppingTest());
         set_return_value(main());
     }
 
@@ -702,6 +787,429 @@ public class DebugUtilTest inherits QUnit::Test {
         assertEq("err-1\n", err1.join(""));
         assertEq("out-1\nout-2 é\nout-3\n", out.join(""));
         assertEq(("stderr", "stdout"), sort(flushed_categories));
+    }
+
+    # the output goes to the original stdout when the object that takes it no longer exists
+    outputReceiverGoneTest() {
+        if (PlatformOS == "Windows") {
+            testSkip("the output is not captured on Windows");
+        }
+        foreach bool tee in ((False, True)) {
+            hash<auto> h = captureOutput(NOTHING, tee);
+            assertEq({"stdout": ("first\n", "second\n"), "stderr": ()}, h, sprintf("tee: %y", tee));
+        }
+    }
+
+    # an error for another deleted object in a receiver that exists: the output does not go to the original stdout
+    outputReceiverErrorTest() {
+        if (PlatformOS == "Windows") {
+            testSkip("the output is not captured on Windows");
+        }
+        OutputReceiver receiver();
+        Counter deleted = receiver.deleted;
+        delete deleted;
+        receiver.fail = True;
+        hash<auto> h = captureOutput(receiver);
+        assertEq((), h.stdout);
+        assertRegex("OBJECT-ALREADY-DELETED", h.stderr.join(""));
+        # the callbacks are called again after the error
+        assertEq(("stdout: first\n", "stdout: flushed\n", "stdout: second\n"),
+            (select receiver.taken, $1 =~ /^stdout/));
+    }
+
+    # the original stdout and stderr have no reader any more: the output is taken, and the capture can be stopped
+    outputOriginalClosedTest() {
+        if (PlatformOS == "Windows") {
+            testSkip("the output is not captured on Windows");
+        }
+        OutputReceiver receiver();
+        assertEq({}, captureOutput(receiver, True, True));
+        assertEq(("stdout: first\n", "stdout: flushed\n", "stdout: second\n"),
+            (select receiver.taken, $1 =~ /^stdout/));
+        # nobody can take the output
+        foreach bool tee in ((False, True)) {
+            assertEq({}, captureOutput(NOTHING, tee, True), sprintf("tee: %y", tee));
+        }
+    }
+
+    # the marks of a call of flushAndWait() that ended early, as in a cancelled thread, do not end the wait of the next
+    outputWaitEndedTest() {
+        if (PlatformOS == "Windows") {
+            testSkip("the output is not captured on Windows");
+        }
+        # the thread of stdout is held at each of the two outputs
+        Counter first(1);
+        Counter first_gate(1);
+        Counter second(1);
+        Counter second_gate(1);
+        bool second_taken = False;
+        Counter flushed(1);
+        HookedOutputCapture capture(
+            sub (string category, string output) {
+                if (output == "first\n") {
+                    first.dec();
+                    first_gate.waitForZero();
+                } else if (output == "second\n") {
+                    second.dec();
+                    second_gate.waitForZero();
+                    second_taken = True;
+                }
+            },
+            sub (string category) {
+                if (category == "stderr") {
+                    flushed.dec();
+                }
+            });
+        capture.hook = sub (Counter waiting) {
+            throw "WAIT-ENDED";
+        };
+        capture.start();
+        on_exit {
+            capture.stop();
+            remove capture.hook;
+        }
+        on_exit map $1.dec(), (first_gate, second_gate), $1.getCount();
+
+        # checked before the thread of stdout is held, where a wait would not end
+        assertThrows("WAIT-ENDED", \capture.flushAndWait());
+
+        stdout.print("first\n");
+        first.waitForZero();
+        # a call that is cancelled after its marks were written, which are read after the next call has begun
+        Counter marked(1);
+        Counter ended(1);
+        string err;
+        capture.hook = sub (Counter waiting) {
+            marked.dec();
+            waiting.waitForZero();
+        };
+        int tid = background sub () {
+            on_exit ended.dec();
+            try {
+                capture.flushAndWait();
+            } catch (hash<ExceptionInfo> ex) {
+                err = ex.err;
+            }
+        }();
+        marked.waitForZero();
+        cancel_thread(tid);
+        ended.waitForZero();
+        assertEq("THREAD-CANCELLED", err);
+        stdout.print("second\n");
+        int count;
+        capture.hook = sub (Counter waiting) {
+            first_gate.dec();
+            second.waitForZero();
+            # the mark of this call in stderr has been read when the flush mark after it is read
+            capture.flush();
+            flushed.waitForZero();
+            count = waiting.getCount();
+            second_gate.dec();
+            waiting.waitForZero();
+        };
+        capture.flushAndWait();
+        # only the mark in stdout after the second output had not been read
+        assertEq(1, count);
+        assertTrue(second_taken);
+    }
+
+    # the thread of a pipe has the last reference to the receiver, whose destructor stops the capture
+    outputStoppedByReceiverTest() {
+        if (PlatformOS == "Windows") {
+            testSkip("the output is not captured on Windows");
+        }
+        *StoppingReceiver r = new StoppingReceiver();
+        DebugOutputCapture capture(\r.take(), NOTHING, False, r);
+        r.capture = capture;
+        capture.start();
+        Counter gate = r.gate;
+        Counter stopped = r.stopped;
+        Counter taken = r.taken;
+        Queue tid = r.tid;
+        stdout.print("first\n");
+        taken.waitForZero();
+        r = NOTHING;
+        gate.dec();
+        stopped.waitForZero();
+        assertFalse(capture.isCapturing());
+        assertEq(tid.get(), tid.get(), "destroyed in the thread of the pipe");
+        # stdout and stderr can be captured again
+        assertTrue(capture.start());
+        capture.stop();
+    }
+
+    # a callback runs in the thread that passes the output: a wait there is refused, and the thread goes on
+    outputWaitInCallbackTest() {
+        if (PlatformOS == "Windows") {
+            testSkip("the output is not captured on Windows");
+        }
+        foreach string category in (("stdout", "stderr")) {
+            list<string> taken = ();
+            list<string> errors = ();
+            *HookedOutputCapture running;
+            HookedOutputCapture capture(
+                sub (string c, string output) {
+                    if (c != category) {
+                        return;
+                    }
+                    taken += output;
+                    try {
+                        running.flushAndWait();
+                        errors += "none";
+                    } catch (hash<ExceptionInfo> ex) {
+                        errors += ex.err;
+                    }
+                },
+                sub (string c) {
+                });
+            # a wait that is not refused ends here with another error instead of not ending
+            capture.hook = sub (Counter waiting) {
+                throw "WAIT-REACHED";
+            };
+            running = capture;
+            capture.start();
+            {
+                on_exit capture.stop();
+                File f = category == "stdout" ? stdout : stderr;
+                f.print("first\n");
+                capture.flush();
+                f.print("second\n");
+            }
+            running = NOTHING;
+            remove capture.hook;
+            assertEq(("first\n", "second\n"), taken, category);
+            assertEq(("OUTPUT-CAPTURE-ERROR", "OUTPUT-CAPTURE-ERROR"), errors, category);
+        }
+    }
+
+    # a callback stops the capture; its thread ends after the threads of the next capture have begun
+    outputRestartTest() {
+        if (PlatformOS == "Windows") {
+            testSkip("the output is not captured on Windows");
+        }
+        Counter stopped(1);
+        Counter first_gate(1);
+        Counter second(1);
+        Counter second_gate(1);
+        int tid;
+        string err;
+        *HookedOutputCapture running;
+        HookedOutputCapture capture(
+            sub (string category, string output) {
+                if (output == "first\n") {
+                    tid = gettid();
+                    running.stop();
+                    stopped.dec();
+                    first_gate.waitForZero();
+                } else if (output == "second\n") {
+                    second.dec();
+                    second_gate.waitForZero();
+                    try {
+                        running.flushAndWait();
+                    } catch (hash<ExceptionInfo> ex) {
+                        err = ex.err;
+                    }
+                }
+            },
+            sub (string category) {
+            });
+        # a wait that is not refused ends here with another error instead of not ending
+        capture.hook = sub (Counter waiting) {
+            throw "WAIT-REACHED";
+        };
+        running = capture;
+        capture.start();
+        stdout.print("first\n");
+        stopped.waitForZero();
+        capture.start();
+        stdout.print("second\n");
+        second.waitForZero();
+        first_gate.dec();
+        thread_join(tid);
+        second_gate.dec();
+        capture.stop();
+        running = NOTHING;
+        remove capture.hook;
+        assertEq("OUTPUT-CAPTURE-ERROR", err);
+    }
+
+    # another thread stops the capture and waits for the thread of stdout, which is held: no more marks are written
+    outputFlushWhileStoppingTest() {
+        if (PlatformOS == "Windows") {
+            testSkip("the output is not captured on Windows");
+        }
+        Counter first(2);
+        Counter gate(1);
+        int tid;
+        bool taken = False;
+        HookedOutputCapture capture(
+            sub (string category, string output) {
+                if (category == "stderr") {
+                    tid = gettid();
+                    first.dec();
+                } else {
+                    first.dec();
+                    gate.waitForZero();
+                    taken = True;
+                }
+            },
+            sub (string category) {
+            });
+        # a wait for marks that nobody reads ends here instead of not ending
+        capture.hook = sub (Counter waiting) {
+            throw "WAIT-REACHED";
+        };
+        capture.start();
+        stdout.print("first\n");
+        stderr.print("first\n");
+        first.waitForZero();
+        Counter stopped(1);
+        background sub () {
+            on_exit stopped.dec();
+            capture.stop();
+        }();
+        # the thread of stderr has read its mark
+        thread_join(tid);
+        bool flushed = capture.flush();
+        Counter flush_ended(1);
+        *string err;
+        bool taken_before;
+        background sub () {
+            on_exit flush_ended.dec();
+            try {
+                capture.flushAndWait();
+                taken_before = taken;
+            } catch (hash<ExceptionInfo> ex) {
+                err = ex.err;
+            }
+        }();
+        gate.dec();
+        flush_ended.waitForZero();
+        stopped.waitForZero();
+        remove capture.hook;
+        assertFalse(flushed);
+        assertNothing(err);
+        assertTrue(taken_before);
+        assertFalse(capture.isCapturing());
+    }
+
+    # output is written to stderr after its thread has ended, while the end of the capture waits for that of stdout
+    outputWhileStoppingTest() {
+        if (PlatformOS == "Windows") {
+            testSkip("the output is not captured on Windows");
+        }
+        # stderr is a pipe during the test
+        hash<PipeInfo> saved = File::getPipe();
+        saved.write.redirect(stderr);
+        hash<PipeInfo> original = File::getPipe();
+        stderr.redirect(original.write);
+        on_exit stderr.redirect(saved.write);
+
+        Counter first(2);
+        Counter gate(1);
+        int tid;
+        list<string> taken = ();
+        DebugOutputCapture capture(
+            sub (string category, string output) {
+                if (category == "stderr") {
+                    taken += output;
+                    if (output == "first\n") {
+                        tid = gettid();
+                        first.dec();
+                    }
+                } else if (output == "first\n") {
+                    first.dec();
+                    gate.waitForZero();
+                }
+            });
+        capture.start();
+        stdout.print("first\n");
+        stderr.print("first\n");
+        first.waitForZero();
+        Counter stopped(1);
+        background sub () {
+            on_exit stopped.dec();
+            capture.stop();
+        }();
+        # the thread of stderr has read the stop mark
+        thread_join(tid);
+        *string err;
+        try {
+            stderr.print("late\n");
+        } catch (hash<ExceptionInfo> ex) {
+            err = ex.err;
+        }
+        gate.dec();
+        stopped.waitForZero();
+        assertNothing(err);
+        # a callback or the original stderr has it
+        original.write.write("end\n");
+        assertEq(("first\n", "late\n"), taken + readToEnd(original.read));
+    }
+
+    # writes output while it is captured for the given object, or for one that was deleted; returns the lines that the
+    # original stdout and stderr got, if they are not closed, and an error of the capture in "err"
+    private hash<auto> captureOutput(*OutputReceiver receiver, bool tee = False, bool closed = False) {
+        hash<PipeInfo> out = File::getPipe();
+        hash<PipeInfo> err = File::getPipe();
+        if (closed) {
+            out.read.close();
+            err.read.close();
+        }
+        hash<auto> rv = writeCaptured(receiver, tee, out.write, err.write);
+        if (closed) {
+            return rv;
+        }
+        # all output has been written when the capture is stopped
+        out.write.write("end\n");
+        err.write.write("end\n");
+        return rv + {
+            "stdout": readToEnd(out.read),
+            "stderr": readToEnd(err.read),
+        };
+    }
+
+    private list<string> readToEnd(ReadOnlyFile f) {
+        list<string> lines = ();
+        while (True) {
+            string line = f.readLine();
+            if (line == "end\n") {
+                return lines;
+            }
+            lines += line;
+        }
+        return lines;
+    }
+
+    # returns the error of the capture in "err", if any
+    private hash<auto> writeCaptured(*OutputReceiver receiver, bool tee, File original_out, File original_err) {
+        # stdout and stderr of the test; also ends the threads if the capture cannot be stopped, as the pipes have no
+        # writer then
+        hash<PipeInfo> out = File::getPipe();
+        out.write.redirect(stdout);
+        hash<PipeInfo> err = File::getPipe();
+        err.write.redirect(stderr);
+        on_exit {
+            stdout.redirect(out.write);
+            stderr.redirect(err.write);
+        }
+        stdout.redirect(original_out);
+        stderr.redirect(original_err);
+
+        *OutputReceiver r = receiver ?? new OutputReceiver();
+        DebugOutputCapture capture(\r.take(), \r.flushed(), tee, r);
+        capture.start();
+        # deleted here if the caller has no reference
+        r = NOTHING;
+        try {
+            stdout.print("first\n");
+            capture.flush();
+            stdout.print("second\n");
+            capture.stop();
+        } catch (hash<ExceptionInfo> ex) {
+            return {"err": ex.err + ": " + ex.desc};
+        }
+        return {};
     }
 
     # NOTHING and NULL are written as in Qore at every level; other values as with "%y" and "%Y"
