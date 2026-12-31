@@ -187,7 +187,7 @@ DLLLOCAL bool qore_condition_is_stale(const QoreCondition* cond);
 //! dbg_call_while_internal_lock_held())
 /** Every byte is overwritten, so that a process that reads the state instead of giving it up ends with a crash
 */
-class QoreDbgHalfChanged {
+class DLLLOCAL QoreDbgHalfChanged {
 public:
     //! saves the bytes and overwrites them; the overwritten numbers are positive
     DLLLOCAL void add(void* p, size_t size) {
@@ -205,7 +205,7 @@ public:
     }
 
 private:
-    struct Part {
+    struct DLLLOCAL Part {
         void* p;
         std::vector<unsigned char> old;
     };
