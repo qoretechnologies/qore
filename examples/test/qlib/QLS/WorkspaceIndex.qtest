@@ -1138,8 +1138,9 @@ class WorkspaceIndexTest inherits QUnit::Test {
         assertEq(0, info.openDocuments);
         assertEq(0, info.cachedTrees, "the closed document's tree is released");
         names = map $1.name, request(server, "workspace/symbol", {"query": ""}).result;
-        assertTrue(names.contains("Renamed"), "index of the closed document");
-        assertEq(1, (select names, $1 == "Renamed").size(), "symbols are not duplicated");
+        assertTrue(names.contains("Leaf"), "on-disk index restored after closing without saving");
+        assertFalse(names.contains("Renamed"), "unsaved edit discarded after closing");
+        assertEq(1, (select names, $1 == "Leaf").size(), "symbols are not duplicated");
     }
 
     testServerWatchedFiles() {

@@ -53,6 +53,8 @@ public class FindReferencesScopeTest inherits QUnit::Test {
         addTestCase("root-qualified ::Ns::fn() and cross-file ::fn() resolution", \testRootQualifiedCalls());
         addTestCase("cross-file ambiguous prepareRename refusal and ClassGraph stale edge clearing", \testCrossFileAmbiguousPrepareRenameAndClassGraphStaleEdges());
         addTestCase("cross-module inherited method shadows top-level sub of same name", \testCrossModuleInheritedMethodOverTopLevelSub());
+        addTestCase("open file replaces workspace ClassGraph, delete/rename/close/symlink/escape",
+            \testOpenFileReplacesWorkspaceClassGraph());
 
         set_return_value(main());
     }
@@ -1480,5 +1482,72 @@ public class FindReferencesScopeTest inherits QUnit::Test {
             sprintf("inherited Base::helper() must win over top-level sub helper(); got %y", refs));
         assertEq((3,), (map $1.range.start.line, refs, $1.uri == appUri),
             "must not include top-level sub helper() on line 2");
+    }
+
+    testOpenFileReplacesWorkspaceClassGraph() {
+        TmpDir tmp("qls-9443-open-replace");
+        TmpDir linkDir("qls-9443-open-link");
+        string basePath = tmp.path + "/base.ql";
+        string childPath = tmp.path + "/my child.ql";
+        string linkPath = linkDir.path + "/child_link.ql";
+        string baseSrc = "%modern\n"
+            + "namespace N {\n"
+            + "    public class OldBase { public { int v; } }\n"
+            + "    public class NewBase { public { int v; } }\n"
+            + "}\n";
+        string childDiskSrc = "%modern\n"
+            + "namespace N {\n"
+            + "    public class Child inherits OldBase { int get() { return v; } }\n"
+            + "}\n";
+        writeFile(basePath, baseSrc);
+        writeFile(childPath, childDiskSrc);
+        symlink(childPath, linkPath);
+
+        QLS::QLSServer server = startServer(tmp.path);
+        string baseUri = openDoc(server, basePath, baseSrc);
+        string childUri = QLS::Document::getFileUri(childPath);
+
+        # Disk state: OldBase::v (line 2 col 40) has refs in base.ql and my%20child.ql
+        list<auto> refs0 = getRefs(server, baseUri, 2, 40, True);
+        assertEq(sort((baseUri, childUri)), sort(map $1.uri, refs0),
+            "disk state: Child inherits OldBase");
+
+        # Open via symlink URI and edit superclass from OldBase -> NewBase
+        string linkUri = QLS::Document::getFileUri(linkPath);
+        string childNewBaseSrc = "%modern\n"
+            + "namespace N {\n"
+            + "    public class Child inherits NewBase { int get() { return v; } }\n"
+            + "}\n";
+        notify(server, "textDocument/didOpen", {
+            "textDocument": {"uri": linkUri, "languageId": "qore", "version": 1, "text": childNewBaseSrc},
+        });
+        list<auto> refsOld1 = getRefs(server, baseUri, 2, 40, True);
+        assertEq((baseUri,), sort(map $1.uri, refsOld1),
+            "after editing superclass via symlink URI, OldBase::v no longer includes Child");
+        list<auto> refsNew1 = getRefs(server, baseUri, 3, 40, True);
+        assertEq(sort((baseUri, linkUri)), sort(map $1.uri, refsNew1),
+            "after editing superclass via symlink URI, NewBase::v includes Child");
+
+        # Rename class in editor (Child -> RenamedChild)
+        string childRenamedSrc = "%modern\n"
+            + "namespace N {\n"
+            + "    public class RenamedChild inherits NewBase { int get() { return v; } }\n"
+            + "}\n";
+        changeDoc(server, linkUri, childRenamedSrc, 2);
+        list<auto> refsNew2 = getRefs(server, baseUri, 3, 40, True);
+        assertEq(sort((baseUri, linkUri)), sort(map $1.uri, refsNew2),
+            "after renaming class in editor, NewBase::v includes RenamedChild");
+
+        # Delete class in editor completely
+        changeDoc(server, linkUri, "%modern\n", 3);
+        list<auto> refsNew3 = getRefs(server, baseUri, 3, 40, True);
+        assertEq((baseUri,), sort(map $1.uri, refsNew3),
+            "after deleting class in editor, NewBase::v has no subclass refs");
+
+        # Close without saving: disk state (Child inherits OldBase) is restored!
+        notify(server, "textDocument/didClose", {"textDocument": {"uri": linkUri}});
+        list<auto> refsOldRestored = getRefs(server, baseUri, 2, 40, True);
+        assertEq(sort((baseUri, childUri)), sort(map $1.uri, refsOldRestored),
+            "after didClose without saving, disk state (OldBase::v -> Child) is restored");
     }
 }

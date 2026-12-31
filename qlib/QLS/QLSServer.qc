@@ -422,6 +422,9 @@ public class QLSServer {
         #! Cached combined load-graph (indexed + open documents) with stdModuleIndex
         *hash<auto> cachedUniverseLoadGraphWithStd;
 
+        #! Cached map from open document URI to shadowed workspace URI(s) removed on didOpen (symlink/escaped alias)
+        hash<string, list<string>> openShadowedWorkspaceUris = {};
+
         #! Cached combined ClassGraph (indexed + open documents) without stdModuleIndex
         *hash<ClassGraph> cachedCombinedClassGraph;
 
@@ -2338,8 +2341,21 @@ public class QLSServer {
             *Document doc;
             # ignore non-local files
             if (textDoc.uri =~ /^file:\//) {
-                # the open document replaces the index of the file; the editor text may differ from the file on disk
+                # the open document replaces the index of the file (matching by exact URI or canonical path for
+                # escaped characters / symlinks); the editor text may differ from the file on disk
+                string openKey = QLSServer::canonicalUriKey(textDoc.uri);
+                list<string> removedUris = ();
                 if (remove workspaceIndex{textDoc.uri}) {
+                    push removedUris, textDoc.uri;
+                }
+                foreach string wsUri in (keys workspaceIndex) {
+                    if (QLSServer::canonicalUriKey(wsUri) == openKey) {
+                        remove workspaceIndex{wsUri};
+                        push removedUris, wsUri;
+                    }
+                }
+                if (removedUris) {
+                    openShadowedWorkspaceUris{textDoc.uri} = removedUris;
                     invalidateIndexCaches();
                 }
                 treeCache.invalidate(textDoc.uri);
@@ -2661,8 +2677,23 @@ public class QLSServer {
         }
 
         string uri = request.params.textDocument.uri;
-        # keep the symbols of the closed document and release its syntax tree
-        workspaceIndex{uri} = (remove documents{uri}).getIndex();
+        Document closedDoc = remove documents{uri};
+        *list<string> shadowedUris = remove openShadowedWorkspaceUris{uri};
+        # Restore the on-disk symbols if the file exists on disk (discarding any unsaved editor changes);
+        # otherwise keep the closed document's index (e.g. an unsaved/virtual file).
+        *string closedPath;
+        try {
+            closedPath = Document::getFilePath(uri);
+        } catch () {
+        }
+        if (closedPath && is_file(closedPath)) {
+            list<string> restoreUris = shadowedUris ? shadowedUris : (uri,);
+            foreach string rUri in (restoreUris) {
+                workspaceIndex{rUri} = FileIndex::fromFile(rUri);
+            }
+        } else {
+            workspaceIndex{uri} = closedDoc.getIndex();
+        }
         invalidateIndexCaches();
         remove qoreDiagnostics{uri};
         remove semanticTokensResults{uri};
@@ -6742,6 +6773,19 @@ bool modern = QLSServer::isParsedModernByName("file:///home/user/legacy.q");
         return workspaceClassGraph;
     }
 
+    #! Returns the canonical file identity key for a URI (decoding URL escapes and resolving symlinks on disk)
+    private:internal static string canonicalUriKey(string uri) {
+        try {
+            string path = Document::getFilePath(uri);
+            if (is_file(path) || is_dir(path)) {
+                return realpath(path);
+            }
+            return path;
+        } catch () {
+            return uri;
+        }
+    }
+
     #! Builds the combined directed class graph from cached indexes and live open documents
     private:internal hash<ClassGraph> getCombinedClassGraph(bool includeStd) {
         bool wantStd = includeStd && stdModuleIndexLoaded;
@@ -6751,26 +6795,42 @@ bool modern = QLSServer::isParsedModernByName("file:///home/user/legacy.q");
         if (!wantStd && cachedCombinedClassGraph) {
             return cachedCombinedClassGraph;
         }
-        bool hasOpenStdOverlap = False;
-        if (includeStd && stdModuleIndexLoaded) {
-            foreach string openUri in (keys documents) {
-                if (exists stdModuleIndex{openUri}) {
-                    hasOpenStdOverlap = True;
+        hash<string, bool> openKeys = {};
+        foreach string openUri in (keys documents) {
+            openKeys{QLSServer::canonicalUriKey(openUri)} = True;
+        }
+        bool hasOpenOverlap = False;
+        if (openKeys) {
+            foreach string wsUri in (keys workspaceIndex) {
+                if (exists documents{wsUri} || openKeys{QLSServer::canonicalUriKey(wsUri)}) {
+                    hasOpenOverlap = True;
                     break;
                 }
             }
-        }
-        if (hasOpenStdOverlap) {
-            # An open document shadows a stdModuleIndex entry: build fresh excluding shadowed std URIs
-            hash<ClassGraph> graph();
-            foreach FileIndex idx in (workspaceIndex.iterator()) {
-                checkCancelled();
-                idx.addToClassGraph(\graph);
+            if (!hasOpenOverlap && wantStd) {
+                foreach string stdUri in (keys stdModuleIndex) {
+                    if (exists documents{stdUri} || openKeys{QLSServer::canonicalUriKey(stdUri)}) {
+                        hasOpenOverlap = True;
+                        break;
+                    }
+                }
             }
-            foreach hash<auto> i in (stdModuleIndex.pairIterator()) {
+        }
+        if (hasOpenOverlap) {
+            # An open document shadows a workspace or stdModuleIndex entry: build fresh excluding shadowed URIs
+            hash<ClassGraph> graph();
+            foreach hash<auto> i in (workspaceIndex.pairIterator()) {
                 checkCancelled();
-                if (!exists documents{i.key}) {
+                if (!exists documents{i.key} && !openKeys{QLSServer::canonicalUriKey(i.key)}) {
                     i.value.addToClassGraph(\graph);
+                }
+            }
+            if (wantStd) {
+                foreach hash<auto> i in (stdModuleIndex.pairIterator()) {
+                    checkCancelled();
+                    if (!exists documents{i.key} && !openKeys{QLSServer::canonicalUriKey(i.key)}) {
+                        i.value.addToClassGraph(\graph);
+                    }
                 }
             }
             foreach FileIndex idx in (getOpenDocumentIndexes()) {
@@ -6778,7 +6838,11 @@ bool modern = QLSServer::isParsedModernByName("file:///home/user/legacy.q");
                 idx.addToClassGraph(\graph);
             }
             FileIndex::finalizeQualifiedClassGraph(\graph, NOTHING, \checkCancelled());
-            cachedCombinedClassGraphWithStd = graph;
+            if (wantStd) {
+                cachedCombinedClassGraphWithStd = graph;
+            } else {
+                cachedCombinedClassGraph = graph;
+            }
             return graph;
         }
         hash<ClassGraph> graph = (includeStd && stdModuleIndexLoaded)
