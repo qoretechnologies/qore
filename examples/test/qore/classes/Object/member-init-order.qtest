@@ -1,0 +1,291 @@
+#!/usr/bin/env qore
+# -*- mode: qore; indent-tabs-mode: nil -*-
+# Copyright (C) 2026 Qore Technologies, s.r.o.
+
+%prepend-module-path "${SCRIPT_DIR}/../../../../../qlib"
+%requires QUnit
+
+%exec-class MemberInitOrderTest
+
+# the order in which the parts of an object are created: see "Member Initialization" in the language reference
+
+#! The steps that have run
+class Steps {
+    public {
+        static list<string> order = ();
+    }
+}
+
+string sub note(string step) {
+    Steps::order += step;
+    return step;
+}
+
+class Base {
+    public {
+        string base = note("Base init");
+        hash<auto> opts;
+    }
+
+    constructor() {
+        note("Base body");
+    }
+
+    constructor(hash<auto> opts) {
+        self.opts = opts;
+        note("Base body");
+    }
+}
+
+class Child inherits Base {
+    public {
+        string child = note("Child init");
+        # the base class's initializers have run, its constructor has not
+        *string base_value = self.base;
+        *string opts_value = self.opts.path;
+    }
+
+    constructor() {
+        note("Child body");
+    }
+
+    constructor(string path) : Base({"path": note(path)}) {
+        note("Child body");
+    }
+
+    copy(Child other) {
+        note("Child copy");
+    }
+}
+
+#! It has no constructor
+class Grandchild inherits Child {
+    public {
+        string grandchild = note("Grandchild init");
+    }
+}
+
+class Second {
+    public {
+        string second = note("Second init");
+    }
+
+    constructor(int i) {
+        note("Second body");
+    }
+}
+
+class TwoBases inherits Base, Second {
+    public {
+        string two = note("TwoBases init");
+    }
+
+    constructor() : Second(1) {
+        note("TwoBases body");
+    }
+}
+
+#! Both base classes get arguments, which are given in another order than the inheritance list
+class TwoArguments inherits Child, Second {
+    constructor() : Second(TwoArguments::getInt()), Child(note("Child argument")) {
+        note("TwoArguments body");
+    }
+
+    static int getInt() {
+        note("Second argument");
+        return 1;
+    }
+}
+
+class Caller {
+    constructor() {
+        overridden();
+    }
+
+    overridden() {
+        note("Caller::overridden()");
+    }
+}
+
+class Overrider inherits Caller {
+    public {
+        string initialized = "initializer";
+        *string plain;
+        string seen;
+    }
+
+    constructor() {
+        note("Overrider body");
+    }
+
+    overridden() {
+        seen = initialized;
+        initialized = "overridden";
+        plain = "overridden";
+    }
+}
+
+class QueueChild inherits Queue {
+    public {
+        int count = size();
+    }
+
+    constructor() {
+    }
+}
+
+class FailingBase {
+    public {
+        string base = note("FailingBase init");
+    }
+
+    constructor() {
+        note("FailingBase body");
+    }
+
+    destructor() {
+        note("FailingBase destructor");
+    }
+}
+
+class Failing inherits FailingBase {
+    public {
+        string value = Failing::fail();
+    }
+
+    constructor() {
+        note("Failing body");
+    }
+
+    destructor() {
+        note("Failing destructor");
+    }
+
+    static string fail() {
+        note("Failing init");
+        throw "INIT-ERROR", "the initializer failed";
+    }
+}
+
+class SerializableBase inherits Serializable {
+    public {
+        *string path;
+    }
+
+    constructor(string path) {
+        self.path = path;
+    }
+}
+
+class SerializableChild inherits SerializableBase {
+    public {
+        transient *string transient_path = self.path;
+    }
+
+    constructor(string path) : SerializableBase(path) {
+    }
+}
+
+class RestoringChild inherits SerializableBase {
+    public {
+        transient string transient_value = note("RestoringChild init");
+        *string restored;
+    }
+
+    constructor(string path) : SerializableBase(path) {
+    }
+
+    deserializeMembers(hash<auto> members) {
+        restored = "restored";
+    }
+}
+
+class MemberInitOrderTest inherits QUnit::Test {
+    constructor() : QUnit::Test("MemberInitOrderTest", "1.0", \ARGV) {
+        addTestCase("all initializers run before the first constructor", \testOrder());
+        addTestCase("an initializer does not see what a base constructor sets", \testValues());
+        addTestCase("an overridden method called by a base constructor", \testOverridden());
+        addTestCase("an initializer cannot use a builtin base class", \testBuiltinBase());
+        addTestCase("a failed initializer runs no constructor and no destructor", \testFailure());
+        addTestCase("copy and deserialization", \testCopy());
+        set_return_value(main());
+    }
+
+    setUp() {
+        Steps::order = ();
+    }
+
+    testOrder() {
+        Child child();
+        assertEq(("Base init", "Child init", "Base body", "Child body"), Steps::order, "no arguments");
+
+        Steps::order = ();
+        child = new Child("argument");
+        assertEq(("Base init", "Child init", "argument", "Base body", "Child body"), Steps::order,
+            "base class arguments");
+
+        Steps::order = ();
+        Grandchild grandchild();
+        assertEq(("Base init", "Child init", "Grandchild init", "Base body", "Child body"), Steps::order,
+            "no constructor");
+        assertEq("Grandchild init", grandchild.grandchild);
+
+        Steps::order = ();
+        TwoBases two();
+        assertEq(("Base init", "Second init", "TwoBases init", "Base body", "Second body", "TwoBases body"),
+            Steps::order, "two base classes");
+        assertEq("TwoBases init", two.two);
+
+        # each base class: its arguments, its own base classes, its constructor
+        Steps::order = ();
+        new TwoArguments();
+        assertEq(("Base init", "Child init", "Second init", "Child argument", "Child argument", "Base body",
+            "Child body", "Second argument", "Second body", "TwoArguments body"), Steps::order,
+            "two base classes with arguments");
+    }
+
+    testValues() {
+        Child child("/path");
+        assertEq("Base init", child.base_value, "initializer of the base class");
+        assertNothing(child.opts_value, "constructor of the base class");
+        assertEq("/path", child.opts.path);
+    }
+
+    testOverridden() {
+        Overrider o();
+        assertEq(("Overrider body",), Steps::order);
+        assertEq("initializer", o.seen, "the member has its initial value");
+        assertEq("overridden", o.initialized, "the initializer does not run again");
+        assertEq("overridden", o.plain, "a member without an initializer keeps the value");
+    }
+
+    testBuiltinBase() {
+        assertThrows("OBJECT-INCOMPATIBLE", sub () { new QueueChild(); });
+    }
+
+    testFailure() {
+        assertThrows("INIT-ERROR", sub () { new Failing(); });
+        assertEq(("FailingBase init", "Failing init"), Steps::order);
+    }
+
+    testCopy() {
+        Child child("/path");
+        Steps::order = ();
+        Child copied = child.copy();
+        assertEq(("Child copy",), Steps::order);
+        assertEq("Child init", copied.child);
+
+        SerializableChild s("/path");
+        assertNothing(s.transient_path, "constructed");
+        SerializableChild restored = Serializable::deserialize(s.serialize());
+        assertEq("/path", restored.transient_path, "deserialized");
+
+        RestoringChild r("/path");
+        assertEq("RestoringChild init", r.transient_value);
+        Steps::order = ();
+        RestoringChild own = Serializable::deserialize(r.serialize());
+        assertEq("restored", own.restored);
+        assertEq("/path", own.path);
+        assertEq((), Steps::order, "deserializeMembers(): no initializer");
+    }
+}
