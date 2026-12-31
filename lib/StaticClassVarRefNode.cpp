@@ -139,6 +139,11 @@ int StaticClassVarRefNode::parseInitImpl(QoreValue& val, QoreParseContext& parse
     // a static variable used in its own initialization expression has no value yet (qore#526)
     QoreParseInitializerTarget::parseUse(&vi, nullptr, loc);
     parse_context.typeInfo = vi.getTypeInfo();
+    // a variable declared as a reference is read as the value that the reference names, of whatever type it is (see
+    // VarRefNode::parseNoteNarrowedType())
+    if (QoreTypeInfo::isReference(parse_context.typeInfo)) {
+        ParseNarrowedTypeScope::note(false);
+    }
     return 0;
 }
 

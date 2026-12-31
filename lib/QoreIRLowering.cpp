@@ -9623,8 +9623,8 @@ QoreIROpcode QoreIRLowering::selectComparisonOpcode(const QoreValue& left, const
 }
 
 //! Returns true if \a operand is read through a reference, or its type depends on the target type of one
-/** A variable of a reference type and an expression over it are marked (ParseNode::hasNarrowedType()); a class member
-    has the reference type itself.
+/** A variable or a member of a reference type and an expression over it are marked (ParseNode::hasNarrowedType()); any
+    other expression of a reference type, such as the call of a function that returns one, has the type itself.
 
     An expression with an inferred type (ParseNode::valueHasInferredType()) is marked too, so the callers exclude it
 */
@@ -15187,10 +15187,11 @@ QoreIRValue QoreIRLowering::lowerMinus(const QoreValue& expr, std::string& error
     return lowerBinaryOpOrInvoke(op, expr, left, right, minus->loc, error);
 }
 
-//! Returns true if == or != compares the operands as bools because a class member is declared as a reference<bool>
+//! Returns true if == or != compares the operands as bools because an unmarked expression has the type reference<bool>
 /** The type of the comparison is bool then, so each operand is converted to a bool first and the two bools are compared
     by the comparison of ints; compiled code always has the default boolean conversion.  A comparison through a variable
-    of a reference type has an opcode of its own (QoreIROpcode::EqReferenceBool; see comparisonOpcode()).
+    or a member of a reference type is marked (ParseNode::hasNarrowedType()) and has an opcode of its own
+    (QoreIROpcode::EqReferenceBool; see comparisonOpcode()).
 */
 static bool qore_ir_compares_reference_bools(const QoreLogicalEqualsOperatorNode* op) {
     return !op->hasNarrowedType() && op->hasBoolSpecialization()

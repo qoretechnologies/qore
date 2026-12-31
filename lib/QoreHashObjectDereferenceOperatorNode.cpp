@@ -312,6 +312,11 @@ int QoreHashObjectDereferenceOperatorNode::parseInitImpl(QoreValue& val, QorePar
         parse_context.typeInfo = serializedTypeInfo;
     }
     typeInfo = parse_context.typeInfo;
+    // a member declared as a reference is read as the value that the reference names, of whatever type it is (see
+    // VarRefNode::parseNoteNarrowedType())
+    if (QoreTypeInfo::isReference(typeInfo)) {
+        ParseNarrowedTypeScope::note(false);
+    }
     parse_context.analysis.clear();
     if (typeInfo) {
         parse_context.analysis.setFlag(QoreParseAnalysis::KnownTypeInfo);

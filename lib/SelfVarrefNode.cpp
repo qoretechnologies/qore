@@ -122,6 +122,11 @@ int SelfVarrefNode::parseInitImpl(QoreValue& val, QoreParseContext& parse_contex
             err = -1;
         }
         returnTypeInfo = parse_context.typeInfo;
+        // a member declared as a reference is read as the value that the reference names, of whatever type it is (see
+        // VarRefNode::parseNoteNarrowedType())
+        if (QoreTypeInfo::isReference(returnTypeInfo)) {
+            ParseNarrowedTypeScope::note(false);
+        }
         // a member reference needs an object (qore#8987)
         QoreParseObjectUseRecorder::parseUse();
         // a member used in its own initialization expression has no value yet (qore#526)
