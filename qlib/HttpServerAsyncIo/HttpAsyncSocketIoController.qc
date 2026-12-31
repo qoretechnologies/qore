@@ -17290,7 +17290,9 @@ class StreamListenerSlot {
         if (active_token) {
             if (replaceable && active_kind == KindRaw && !releasing) {
                 active_token = ++next_token;
-                registered = False;
+                # Keep registered unchanged: the previous raw listener is still installed in the poll
+                # operation, so a concurrent deregister_stream_listener() arriving before register()
+                # still removes it.
                 return active_token;
             }
             throw "HTTP-STREAM-LISTENER-ERROR",

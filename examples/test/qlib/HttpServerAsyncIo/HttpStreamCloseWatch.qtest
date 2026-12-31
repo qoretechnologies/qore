@@ -201,8 +201,19 @@ class DeferredWatchHandler inherits AbstractHttpRequestHandler {
 }
 
 class DummyH3Listener {
-    public { int calls = 0; }
-    nothing notifyIo() { ++calls; }
+    public {
+        int calls = 0;
+        *code<nothing()> on_notify;
+    }
+    constructor(*code<nothing()> on_notify) {
+        self.on_notify = on_notify;
+    }
+    nothing notifyIo() {
+        ++calls;
+        if (on_notify) {
+            on_notify();
+        }
+    }
 }
 
 #! HttpServer handler for HTTP/3 stream-close watch tests
@@ -216,6 +227,38 @@ class H3WatchHandler inherits AbstractHttpRequestHandler {
             *data body) {
         code<bool()> is_closed = cx."header-info".is_stream_peer_closed;
         code<code<nothing()>(code<nothing()>)> watch = cx."header-info".watch_stream_close;
+        if (hdr.path =~ /raw-replace-deliver/) {
+            code<nothing(object)> reg = cx."header-info".register_stream_listener;
+            code<nothing()> dereg = cx."header-info".deregister_stream_listener;
+            Queue delivered();
+            int l1_closed_calls = 0;
+            int l2_closed_calls = 0;
+            DummyH3Listener l1(sub () {
+                if (is_closed()) {
+                    ++l1_closed_calls;
+                    delivered.push("l1");
+                }
+            });
+            DummyH3Listener l2(sub () {
+                if (is_closed()) {
+                    ++l2_closed_calls;
+                    delivered.push("l2");
+                }
+            });
+            on_exit dereg();
+            # Second raw registration replaces l1 with l2; subsequent close must reach l2 and not l1
+            reg(l1);
+            reg(l2);
+            events.push("raw-deliver-ready");
+            string who = delivered.get(HangGuard);
+            events.push({
+                "who": who,
+                "l1_closed": l1_closed_calls,
+                "l2_closed": l2_closed_calls,
+                "extra": delivered.size(),
+            });
+            return makeResponse(200, "done");
+        }
         if (hdr.path =~ /raw-replace/) {
             code<nothing(object)> reg = cx."header-info".register_stream_listener;
             code<nothing()> dereg = cx."header-info".deregister_stream_listener;
@@ -918,6 +961,27 @@ object sub make_handler() { return new RestrictedHandler(); }
         resp = mgr.request("https://127.0.0.1:" + port, "GET", "/raw-replace");
         assertEq(200, resp.status_code);
         assertEq("HTTP-STREAM-LISTENER-ERROR:HTTP-STREAM-LISTENER-ERROR", resp.body);
+
+        # 2c. Close/reset after second raw registration reaches l2 and not l1
+        HttpClientIo::HttpClientConnectionManager mgr3(<HttpClientIo::HttpClientConnectionManagerOptions>{
+            "protocol": "h3",
+            "ssl_verify_mode": SSL_VERIFY_NONE,
+        });
+        Queue req3_done();
+        background sub () {
+            try {
+                mgr3.request("https://127.0.0.1:" + port, "GET", "/raw-replace-deliver");
+            } catch () {}
+            req3_done.push(True);
+        }();
+        assertEq("raw-deliver-ready", handler.events.get(HangGuard));
+        mgr3.closeAll();
+        hash<auto> deliv = handler.events.get(HangGuard);
+        assertEq("l2", deliv.who, "close after raw replacement must reach l2");
+        assertEq(0, deliv.l1_closed, "replaced listener l1 must not receive close notification");
+        assertEq(1, deliv.l2_closed, "replacement listener l2 must receive close notification once");
+        assertEq(0, deliv.extra);
+        req3_done.get(HangGuard);
 
         # 3. Peer cancel / connection close on HTTP/3
         HttpClientIo::HttpClientConnectionManager mgr2(<HttpClientIo::HttpClientConnectionManagerOptions>{
