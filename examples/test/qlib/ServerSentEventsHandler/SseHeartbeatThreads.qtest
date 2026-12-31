@@ -464,22 +464,24 @@ class SseHeartbeatThreadsTest inherits QUnit::Test {
         set_return_value(main());
     }
 
-    private static HttpServer makeServer(hash<auto> opts, reference<hash<string, int>> ports, bool failing = False,
-            bool submits = False) {
+    private static HttpServer makeServer(hash<auto> opts, reference<hash<string, int>> ports, *string proto,
+            bool failing = False, bool submits = False) {
         hash<HttpServerOptionInfo> o = cast<hash<HttpServerOptionInfo>>(opts + {"debug": True});
         HttpServer rv = failing ? new FailServer(o) : (submits ? new SubmitServer(o) : new HttpServer(o));
         ports.h1 = rv.addListener(<HttpListenerOptionInfo>{"node": "127.0.0.1", "service": 0, "name": "h1"}).port;
-        hash<HttpListenerOptionInfo> tls = <HttpListenerOptionInfo>{
-            "node": "127.0.0.1",
-            "service": 0,
-            "name": "h2",
-            "cert": new SSLCertificate(TestCertificates::CertPem),
-            "key": new SSLPrivateKey(TestCertificates::KeyPem),
-        };
-        ports.h2 = rv.addListener(tls).port;
-        tls.name = "h3";
-        tls.enable_h3 = True;
-        ports.h3 = rv.addListener(tls).port;
+        # A dedicated server needs only the tested transport and the HTTP/1 probe.
+        if (proto != "h1") {
+            int port = rv.addListener(<HttpListenerOptionInfo>{
+                "node": "127.0.0.1",
+                "service": 0,
+                "name": "tls",
+                "cert": new SSLCertificate(TestCertificates::CertPem),
+                "key": new SSLPrivateKey(TestCertificates::KeyPem),
+                "enable_h3": proto != "h2",
+            }).port;
+            ports.h2 = port;
+            ports.h3 = port;
+        }
         rv.setHandler("probe", "/probe", NOTHING, new ProbeHandler());
         rv.waitForAsyncIo();
         return rv;
@@ -545,7 +547,7 @@ class SseHeartbeatThreadsTest inherits QUnit::Test {
     */
     noThreadTest(string proto, hash<auto> opts, bool same) {
         hash<string, int> p;
-        HttpServer s = makeServer(opts, \p);
+        HttpServer s = makeServer(opts, \p, proto);
         on_exit {
             s.stop();
             delete s;
@@ -569,8 +571,8 @@ class SseHeartbeatThreadsTest inherits QUnit::Test {
     }
 
     #! Returns a server whose only handler thread is taken by a request until the handler is released
-    private HttpServer makeBusyServer(HoldHandler hold, reference<hash<string, int>> p) {
-        HttpServer s = makeServer({"max_handler_threads": 1}, \p, False, True);
+    private HttpServer makeBusyServer(HoldHandler hold, reference<hash<string, int>> p, string proto) {
+        HttpServer s = makeServer({"max_handler_threads": 1}, \p, proto, False, True);
         s.setHandler("hold", "/hold", NOTHING, hold);
         return s;
     }
@@ -594,7 +596,7 @@ class SseHeartbeatThreadsTest inherits QUnit::Test {
     busyPoolTest(string proto) {
         hash<string, int> p;
         HoldHandler hold();
-        HttpServer s = makeBusyServer(hold, \p);
+        HttpServer s = makeBusyServer(hold, \p, proto);
         on_exit {
             s.stop();
             delete s;
@@ -638,7 +640,7 @@ class SseHeartbeatThreadsTest inherits QUnit::Test {
     goneTest(string proto, bool replaced) {
         hash<string, int> p;
         HoldHandler hold();
-        HttpServer s = makeBusyServer(hold, \p);
+        HttpServer s = makeBusyServer(hold, \p, proto);
         on_exit {
             s.stop();
             delete s;
@@ -687,7 +689,7 @@ class SseHeartbeatThreadsTest inherits QUnit::Test {
 
     failTest(string proto) {
         hash<string, int> p;
-        HttpServer s = makeServer({"max_connection_handler_threads": 1}, \p);
+        HttpServer s = makeServer({"max_connection_handler_threads": 1}, \p, proto);
         on_exit {
             s.stop();
             delete s;
@@ -726,7 +728,7 @@ class SseHeartbeatThreadsTest inherits QUnit::Test {
     #! The thread cannot start the call: the fixed message is sent for each heartbeat
     abortTest(string proto) {
         hash<string, int> p;
-        HttpServer s = makeServer({}, \p, True);
+        HttpServer s = makeServer({}, \p, proto, True);
         on_exit {
             s.stop();
             delete s;
