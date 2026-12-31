@@ -34,7 +34,9 @@ switch (protocol) {
         port = server.addListener(<HttpListenerOptionInfo>{"node": "127.0.0.1", "service": 0}).port;
         break;
     case "h2":
-        port = server.addListener(listener + <HttpListenerOptionInfo>{"http_version": "2.0", "enable_h3": False}).port;
+        listener.http_version = "2.0";
+        listener.enable_h3 = False;
+        port = server.addListener(listener).port;
         break;
     case "h3":
         port = server.addQuicListener(listener).port;
