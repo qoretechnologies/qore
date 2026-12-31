@@ -18817,60 +18817,12 @@ bool QoreTypeInfo::acceptsUnionUnchecked(const QoreTypeInfo* target, const QoreT
     return target_accepts_member(source);
 }
 
-//! Returns true if \a target contains all values of \a source, taking date subtypes, union members, and nested
-//! container value types into account (qore#10115): superSetOf() compares signatures, which do not distinguish
-//! date<absolute>, date<relative>, and plain date
-static bool qore_common_type_contains(const QoreTypeInfo* target, const QoreTypeInfo* source) {
-    if (target == source) {
-        return true;
-    }
-    if (!QoreTypeInfo::hasType(target)) {
-        return QoreTypeInfo::hasType(source);
-    }
-    if (!QoreTypeInfo::hasType(source)) {
-        return false;
-    }
-    if (QoreTypeInfo::parseAcceptsReturns(source, NT_NOTHING)
-            && !QoreTypeInfo::parseAcceptsReturns(target, NT_NOTHING)) {
-        return false;
-    }
-    if (source->isUnion()) {
-        const auto* su = static_cast<const QoreUnionTypeInfo*>(source);
-        for (const QoreTypeInfo* sm : orphanable_type_vec_view_t(su->getOrphanableMemberTypes())) {
-            if (!qore_common_type_contains(target, sm)) {
-                return false;
-            }
-        }
-        return true;
-    }
-    if (target->isUnion()) {
-        const auto* tu = static_cast<const QoreUnionTypeInfo*>(target);
-        const orphanable_type_vec_view_t tmembers(tu->getOrphanableMemberTypes());
-        // Fast path: exact pointer match avoids O(N^2) superSetOf calls on distinct same-base-type members
-        for (const QoreTypeInfo* tm : tmembers) {
-            if (tm == source) {
-                return true;
-            }
-        }
-        const bool sm_or_nothing = tu->isOrNothing() && QoreTypeInfo::parseAcceptsReturns(source, NT_NOTHING);
-        const qore_type_t sm_base = source->return_vec.size() == 1 ? source->return_vec[0].spec.getType() : NT_ALL;
-        for (const QoreTypeInfo* tm : tmembers) {
-            if (sm_base != NT_ALL && tm->getAcceptSpecs().size() == 1) {
-                qore_type_t tm_acc = tm->getAcceptSpecs()[0].spec.getType();
-                if (tm_acc != NT_ALL && tm_acc != sm_base) {
-                    continue;
-                }
-            }
-            const QoreTypeInfo* check_tm = sm_or_nothing ? get_or_nothing_type_check(tm) : tm;
-            if (qore_common_type_contains(check_tm, source)) {
-                return true;
-            }
-        }
-        return false;
-    }
-    if (!QoreTypeInfo::superSetOf(target, source)) {
-        return false;
-    }
+static bool qore_common_type_contains(const QoreTypeInfo* target, const QoreTypeInfo* source);
+
+//! Extra containment checks for non-union types after target->superSetOf(source) succeeds (qore#10115):
+//! superSetOf() compares signatures, which do not distinguish date<absolute>, date<relative>, and plain date,
+//! or nested container value types
+static bool qore_common_type_contains_non_union_extra(const QoreTypeInfo* target, const QoreTypeInfo* source) {
     if (int target_sub = QoreTypeInfo::getDateSubtype(target)) {
         if (target_sub != QoreTypeInfo::getDateSubtype(source)) {
             return false;
@@ -18889,6 +18841,62 @@ static bool qore_common_type_contains(const QoreTypeInfo* target, const QoreType
         return !sv || tv == autoTypeInfo || tv == autoNoNarrowTypeInfo || qore_common_type_contains(tv, sv);
     }
     return true;
+}
+
+//! Returns true if \a target contains all values of \a source, taking date subtypes, union members, and nested
+//! container value types into account (qore#10115): superSetOf() compares signatures, which do not distinguish
+//! date<absolute>, date<relative>, and plain date
+static bool qore_common_type_contains(const QoreTypeInfo* target, const QoreTypeInfo* source) {
+    if (target == source) {
+        return true;
+    }
+    if (!QoreTypeInfo::hasType(target)) {
+        return QoreTypeInfo::hasType(source);
+    }
+    if (!QoreTypeInfo::hasType(source)) {
+        return false;
+    }
+    // Fast path for non-union types (Refs #10115): superSetOf() already enforces NT_NOTHING
+    // containment and rejects mismatched base types directly without calling parseAcceptsReturns().
+    if (!source->isUnion() && !target->isUnion()) {
+        return QoreTypeInfo::superSetOf(target, source) && qore_common_type_contains_non_union_extra(target, source);
+    }
+    if (QoreTypeInfo::parseAcceptsReturns(source, NT_NOTHING)
+            && !QoreTypeInfo::parseAcceptsReturns(target, NT_NOTHING)) {
+        return false;
+    }
+    if (source->isUnion()) {
+        const auto* su = static_cast<const QoreUnionTypeInfo*>(source);
+        for (const QoreTypeInfo* sm : orphanable_type_vec_view_t(su->getOrphanableMemberTypes())) {
+            if (!qore_common_type_contains(target, sm)) {
+                return false;
+            }
+        }
+        return true;
+    }
+    const auto* tu = static_cast<const QoreUnionTypeInfo*>(target);
+    const orphanable_type_vec_view_t tmembers(tu->getOrphanableMemberTypes());
+    // Fast path: exact pointer match avoids O(N^2) superSetOf calls on distinct same-base-type members
+    for (const QoreTypeInfo* tm : tmembers) {
+        if (tm == source) {
+            return true;
+        }
+    }
+    const bool sm_or_nothing = tu->isOrNothing() && QoreTypeInfo::parseAcceptsReturns(source, NT_NOTHING);
+    const qore_type_t sm_base = source->return_vec.size() == 1 ? source->return_vec[0].spec.getType() : NT_ALL;
+    for (const QoreTypeInfo* tm : tmembers) {
+        if (sm_base != NT_ALL && tm->getAcceptSpecs().size() == 1) {
+            qore_type_t tm_acc = tm->getAcceptSpecs()[0].spec.getType();
+            if (tm_acc != NT_ALL && tm_acc != sm_base) {
+                continue;
+            }
+        }
+        const QoreTypeInfo* check_tm = sm_or_nothing ? get_or_nothing_type_check(tm) : tm;
+        if (qore_common_type_contains(check_tm, source)) {
+            return true;
+        }
+    }
+    return false;
 }
 
 bool QoreTypeInfo::matchCommonType(const QoreTypeInfo*& ctype, const QoreTypeInfo* ntype) {
@@ -18924,15 +18932,28 @@ bool QoreTypeInfo::matchCommonType(const QoreTypeInfo*& ctype, const QoreTypeInf
     // ctype |* *ctype -> *ctype
     // if the new type is a true superset of the existing common type (respecting date subtypes and nested container
     // value types), then use the new type
-    if (qore_common_type_contains(ntype, ctype)) {
-        ctype = ntype;
+    if (!QoreTypeInfo::hasType(ctype)) {
         return true;
     }
-    // The existing common type can already contain the new type, for example
-    // *hash<Info> followed by hash<Info>. Preserve it before rejecting types
-    // with multiple return alternatives; folding must work in either order.
-    if (qore_common_type_contains(ctype, ntype)) {
-        return true;
+    if (!ctype->isUnion() && !ntype->isUnion()) {
+        if (ntype->superSetOf(ctype) && qore_common_type_contains_non_union_extra(ntype, ctype)) {
+            ctype = ntype;
+            return true;
+        }
+        // The existing common type can already contain the new type, for example
+        // *hash<Info> followed by hash<Info>. Preserve it before rejecting types
+        // with multiple return alternatives; folding must work in either order.
+        if (ctype->superSetOf(ntype) && qore_common_type_contains_non_union_extra(ctype, ntype)) {
+            return true;
+        }
+    } else {
+        if (qore_common_type_contains(ntype, ctype)) {
+            ctype = ntype;
+            return true;
+        }
+        if (qore_common_type_contains(ctype, ntype)) {
+            return true;
+        }
     }
 
     // two typed callables of different signatures have the type code in common (qore#6660)
