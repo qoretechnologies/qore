@@ -334,6 +334,8 @@ class EventLoopThreadsTest inherits QUnit::Test {
         EventLoop loop();
         list<Socket> pair = getPair();
         pair[1].send("x");
+        # the socket can be written to at once, but read from only when the data have arrived
+        assertTrue(pair[0].isDataAvailable(60s), "the data have arrived");
         loop.add(pair[0], SOCK_POLLIN);
         loop.add(pair[0], SOCK_POLLIN | SOCK_POLLOUT);
         assertEq(1, loop.size(), "an object registered again has one registration");

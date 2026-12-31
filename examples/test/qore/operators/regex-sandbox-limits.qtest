@@ -18,7 +18,9 @@
 class RegexSandboxLimitsTest inherits QUnit::Test {
     private {
         #! the time limits in milliseconds: one that is reached, and one that is not
-        const ShortMs = 100;
+        # shorter than PCRE2 needs for its own limit of 10000000 steps, which ends a match with REGEX-ERROR: with
+        # 100 ms a fast machine could reach that one first
+        const ShortMs = 25;
         const LongMs = 1800000;
 
         #! everything that Qore does with a pattern
@@ -312,10 +314,12 @@ class RegexSandboxLimitsTest inherits QUnit::Test {
     }
 
     pipelineTest() {
-        Program sandbox = getProgram(ShortMs);
+        # these have a result, which must not depend on the speed of the machine
+        Program sandbox = getProgram(LongMs);
         string text = strmul("a", 1000) + "b";
         assertEq((True, True), call(sandbox, "pipeline", "(a+)b$", text));
         assertEq((False, False), call(sandbox, "pipeline", "(a+)c$", text));
+        sandbox = getProgram(ShortMs);
         assertRegex("^SANDBOX-TIMEOUT: ", call(sandbox, "pipeline", "a(?=a*c)", strmul("a", 1000000)));
         assertRegex("^SANDBOX-TIMEOUT: ",
             call(sandbox, "pipeline", "^a*[ab]*a*[ab]*a*[bc]", strmul("a", 30000)));

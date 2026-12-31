@@ -180,8 +180,9 @@ string sub store(code f, object o) {
                 if (i.key == "key") {
                     v = v.k;
                 }
-                # without the rule, the object holds the hash of the borrower
-                assertEq(!restrict, v.sub.y.callp(), i.key + ": rule " + restrict);
+                # without the rule, the object holds the hash of the borrower, except where the code of a module stored
+                # it: builtin code is given a copy of a hash that a weak reference refers to (qore#9670)
+                assertEq(!restrict && i.key != "C++ API", v.sub.y.callp(), i.key + ": rule " + restrict);
             }
         }
         # stored in an object without the rule that a member of a lent object holds
