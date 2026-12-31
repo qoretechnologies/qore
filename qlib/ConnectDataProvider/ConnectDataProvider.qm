@@ -182,8 +182,8 @@ auto events = provider.getChildProvider("Numbers").getChildProvider("Generate")
 events.setObserverRequest({"count": 5});
 
 # Register an observer
-events.registerObserver(new class {
-    update(string event_id, auto data) {
+class StreamObserver inherits DataProvider::Observer {
+    update(string event_id, hash<auto> data) {
         if (event_id == "connect-stream-message") {
             printf("Message: %y\n", data);
         } else if (event_id == "connect-stream-complete") {
@@ -192,7 +192,8 @@ events.registerObserver(new class {
             printf("Error: %s: %s\n", data.err, data.desc);
         }
     }
-}());
+}
+events.registerObserver(new StreamObserver());
 
 # Start the stream
 events.observersReady();
@@ -204,8 +205,9 @@ events.waitForInactive(30s);
     @subsection connectdataproviderconnection Using Connections
 
     @code{.py}
-# Register a connection
-auto conn = ConnectionSchemeCache::getConnection("connect://localhost:8080");
+%requires ConnectionProvider
+# Use a registered Connect connection
+auto conn = get_connection("myconn");
 auto provider = conn.getDataProvider();
 auto result = provider.getChildProvider("Greeter/SayHello").doRequest({"name": "World"});
     @endcode

@@ -857,7 +857,7 @@ class HttpClientInFlightCalls {
     #! Waits for the count to reach zero
     /** @param timeout_ms the most to wait; zero or negative: no limit
 
-        @return 0 when the count is zero, or @ref Qore::ETIMEDOUT "ETIMEDOUT" if the timeout expired first
+        @return 0 when the count is zero, or @ref Qore::Err::ETIMEDOUT "ETIMEDOUT" if the timeout expired first
     */
     int waitForZero(timeout timeout_ms = 0) {
         return waitForCountAtMost(0, timeout_ms);
@@ -868,7 +868,7 @@ class HttpClientInFlightCalls {
 
         @param timeout_ms the most to wait; zero or negative: no limit
 
-        @return 0 when they have ended, or @ref Qore::ETIMEDOUT "ETIMEDOUT" if the timeout expired first
+        @return 0 when they have ended, or @ref Qore::Err::ETIMEDOUT "ETIMEDOUT" if the timeout expired first
     */
     int waitForOthers(timeout timeout_ms = 0) {
         return waitForCountAtMost(http_client_manager_thread_calls{key} ?? 0, timeout_ms);
@@ -1024,7 +1024,7 @@ class HttpClientInFlightCalls {
 %requires HttpClientIo
 
 HttpClientConnectionManager manager();
-hash<HttpClientResponseInfo> resp = manager.request(
+hash<auto> resp = manager.request(
     "https://example.com", "GET", "/api/resource");
 printf("Status: %d, Protocol: %s\n", resp.status_code, resp.protocol);
     @endcode
@@ -1866,7 +1866,7 @@ public class HttpClientConnectionManager inherits HttpClientConnectionManagerBas
         return race_call ? race_call(self, step, args) : ownerStep(step, args);
     }
 
-    #! The callback of @ref owner_call: runs a step of a manager; see @ref runStep()
+    #! The callback of @ref owner_call "owner_call": runs a step of a manager; see @ref runStep()
     private:internal static auto runOwnerStep(HttpClientConnectionManager mgr, string step, *list<auto> args) {
         return mgr.runStep(step, args);
     }
@@ -8310,7 +8310,7 @@ printf("%d connection(s) migrated\n", migrated);
         the operation's timeout.  Each watch has a sequence number, so that a race is stepped once per watch, by
         whichever of the completion and the timer comes first.
 
-        The watch is counted in @ref in_flight: the count belongs to the step of the watch, or is dropped with it
+        The watch is counted in @ref in_flight "in_flight": the count belongs to the step of the watch, or is dropped with it
         (dropRaceWatches()).  The caller has a count of its own, as it uses the manager also when the next step has
         begun or the watch was dropped.  An exception means that there is no watch, and the caller ends the race.
 

@@ -39,9 +39,9 @@
 %requires(reexport) Mime >= 1.8
 %requires(reexport) Util >= 3.13
 %requires(reexport) HttpServerUtil >= 0.3.12
-%requires(reexport) RestSchemaValidator >= 2.26
+%requires(reexport) RestSchemaValidator >= 2.28
 %requires(reexport) FileLocationHandler
-%requires(reexport) DataProvider >= 3.68
+%requires(reexport) DataProvider >= 3.78
 
 %allow-weak-references
 # a schema object holds the type it caches as a union alternative through an opaque reference while its document
@@ -52,7 +52,7 @@ module OpenApi3 {
     # OpenApi3Schema::setTimeZoneLocaleImpl() and getTimeZoneLocaleImpl() call set_thread_tz() and get_thread_tz();
     # the public entry points on AbstractRestSchemaValidator declare [dom=LOCALE_CONTROL]
     domains = "LOCALE_CONTROL";
-    version = "1.24";
+    version = "1.25";
     desc = "OpenApi3 module providing functionality for OpenApi 3 schema definitions";
     author = "David Nichols <david@qore.org>";
     url = "http://qore.org";
@@ -140,6 +140,8 @@ hash<RestResponseInfo> h = rc.restGet("/some_api");
 
     @par Override Base Path Client Example
     @code{.py}
+%requires RestClientIo
+%requires RestSchemaValidator
 # create the RestClientIo options with an OpenApi3 schema
 hash<auto> opts = (
     "openapi3": ENV.SCHEMA_DIR + DirSep + "MySchema.yaml",
@@ -576,6 +578,10 @@ OpenApi3Schema doc = OpenApi3Loader::fromFile(path, {
 /** @page openapi3_relnotes OpenApi3 Module Release Notes
 
 
+    @section openapi3_1_25 OpenApi3 v1.25
+    - preserve full numeric precision in enumeration and const checks and resolve union number formats
+      (<a href="https://github.com/qoretechnologies/qore/issues/10431">issue 10431</a>)
+
     @section openapi3_1_24 OpenApi3 v1.24
     - added @ref OpenApi3::ParameterObject::serializePathValue() "ParameterObject::serializePathValue()" and
       @ref OpenApi3::ParameterObject::getSchemaFormat() "ParameterObject::getSchemaFormat()" for shared OpenAPI 3
@@ -594,6 +600,9 @@ OpenApi3Schema doc = OpenApi3Loader::fromFile(path, {
     - an empty array before an object in the query leaves no separator without a value (issue #10355)
 
     @section openapi3_1_22 OpenApi3 v1.22
+    - numeric \c enum and \c const values preserve full precision beyond 9 digits and integers outside 64-bit signed
+      range in schema validation, schema object caching, and generated data provider types
+      (<a href="https://github.com/qoretechnologies/qore/issues/10431">issue 10431</a>)
     - scalar oneOf and anyOf parameters are converted before validation. Object query parameters retain their
       properties and sibling parameters, including commas encoded in property values (issue #10355).
     - operation headers override inherited headers regardless of case. Boolean query and header values are sent as
@@ -2349,7 +2358,7 @@ SchemaObject op = schema.getSchemaObjectAt("#/components/schemas/FilterCondition
     }
 
     *SchemaObject tryGetSchemaObject(string name, hash<auto> oh, reference<string> hash_str) {
-        hash_str = sprintf("%y", oh).toSHA256();
+        hash_str = RestSchemaValidator::schema_value_sha256(oh);
         return so_map{name}{hash_str};
     }
 
@@ -8041,14 +8050,14 @@ public class OpenApi3HashDataType inherits HashDataType {
         # this, both alternatives matched every single-filter query and every search was rejected as
         # ambiguous before the request was sent
         if (prop.enumValueList) {
-            # an enumeration with a list or hash value: a list or hash is compared with its values
-            if (inlist(value.typeCode(), (NT_LIST, NT_HASH))
-                ? !prop.enumValueListAccepts(value)
-                : !prop.enumValues{value.toString()}) {
+            if (!prop.enumValueListAccepts(value)) {
                 return False;
             }
-        } else if (prop.enumValues && !prop.enumValues{value.toString()}) {
-            return False;
+        } else if (prop.enumValues) {
+            *string ek = DataProvider::AbstractDataProviderType::getEnumValueKey(value);
+            if (!exists ek || !prop.enumValues{ek}) {
+                return False;
+            }
         }
 
         # a property that is itself a composition has no "type" of its own, so the switch below would accept
@@ -8114,7 +8123,9 @@ public class OpenApi3DiscriminatorDataType inherits QoreUnionDataType {
             throw "TYPE-VALUE-ERROR", sprintf("unknown value for discriminator %y; expected one of %y",
                 discriminator, keys alternatives);
         }
-        return branch.acceptsValue(value);
+        auto rv = branch.acceptsValue(value);
+        checkConstraintsForInput(value, rv, branch.getOptionValue("number.format"));
+        return rv;
     }
 
     #! Retains branch identities when presentation replaces the types
@@ -8133,7 +8144,18 @@ public class OpenApi3DiscriminatorDataType inherits QoreUnionDataType {
         foreach string key in (keys alternatives) {
             replaced{key} = types[i++];
         }
-        return new OpenApi3DiscriminatorDataType(discriminator, replaced);
+        return retainConstraints(new OpenApi3DiscriminatorDataType(discriminator, replaced));
+    }
+
+    private OpenApi3DiscriminatorDataType retainConstraints(OpenApi3DiscriminatorDataType result) {
+        if (constraints) {
+            result.setTypeConstraints(constraints);
+        }
+        return result;
+    }
+
+    private QoreUnionDataType copyUnion(list<AbstractDataProviderType> types) {
+        return copyWithUnionTypes(types);
     }
 
     #! Returns a "soft" type equivalent to the current type
@@ -8143,8 +8165,8 @@ public class OpenApi3DiscriminatorDataType inherits QoreUnionDataType {
         # converted once; see AbstractDataProviderType::getSoftTypeShared()
         AbstractDataProviderType::softTypeScopeEnter();
         on_exit AbstractDataProviderType::softTypeScopeExit();
-        return new OpenApi3DiscriminatorDataType(discriminator,
-            map {$1.key: AbstractDataProviderType::getSoftTypeShared($1.value)}, alternatives.pairIterator());
+        return retainConstraints(new OpenApi3DiscriminatorDataType(discriminator,
+            map {$1.key: AbstractDataProviderType::getSoftTypeShared($1.value)}, alternatives.pairIterator()));
     }
 
     #! Returns an "or nothing" type equivalent to the current type
@@ -8157,8 +8179,8 @@ public class OpenApi3DiscriminatorDataType inherits QoreUnionDataType {
         if (isOrNothingType()) {
             return self;
         }
-        return new OpenApi3DiscriminatorDataType(discriminator,
-            map {$1.key: $1.value.getOrNothingType()}, alternatives.pairIterator());
+        return retainConstraints(new OpenApi3DiscriminatorDataType(discriminator,
+            map {$1.key: $1.value.getOrNothingType()}, alternatives.pairIterator()));
     }
 
     #! Returns a mandatory (i.e. not "or nothing") type equivalent to the current type
@@ -8167,8 +8189,8 @@ public class OpenApi3DiscriminatorDataType inherits QoreUnionDataType {
         if (!isOrNothingType()) {
             return self;
         }
-        return new OpenApi3DiscriminatorDataType(discriminator,
-            map {$1.key: $1.value.getMandatoryType()}, alternatives.pairIterator());
+        return retainConstraints(new OpenApi3DiscriminatorDataType(discriminator,
+            map {$1.key: $1.value.getMandatoryType()}, alternatives.pairIterator()));
     }
 }
 
@@ -8281,6 +8303,10 @@ public class OpenApi3UnionDataType inherits QoreUnionDataType {
         return retainSnapshotOwners(new OpenApi3UnionDataType(types, composition_keyword, schemas, multipart_wire_types));
     }
 
+    private QoreUnionDataType copyUnion(list<AbstractDataProviderType> types) {
+        return copyWithUnionTypes(types);
+    }
+
     #! Copies the union for named multipart inputs without changing its wire contract
     /** @param types alternatives accepting upload metadata at their binary positions
         @return the multipart union with the same composition matching rule
@@ -8294,6 +8320,9 @@ public class OpenApi3UnionDataType inherits QoreUnionDataType {
     private OpenApi3UnionDataType retainSnapshotOwners(OpenApi3UnionDataType result) {
         result.documents = documents;
         result.for_request = for_request;
+        if (constraints) {
+            result.setTypeConstraints(constraints);
+        }
         return result;
     }
 
@@ -8339,6 +8368,7 @@ public class OpenApi3UnionDataType inherits QoreUnionDataType {
 
         int matches = 0;
         auto first_value;
+        *string first_fmt;
         bool have_first = False;
         *hash<ExceptionInfo> last_exception;
         # the last alternative if it certainly refuses the value
@@ -8368,6 +8398,7 @@ public class OpenApi3UnionDataType inherits QoreUnionDataType {
                 ++matches;
                 if (!have_first) {
                     first_value = accepted;
+                    first_fmt = types[i].getOptionValue("number.format");
                     have_first = True;
                 }
             } catch (hash<ExceptionInfo> ex) {
@@ -8394,6 +8425,7 @@ public class OpenApi3UnionDataType inherits QoreUnionDataType {
         string value_type = exists value ? value.type() : "nothing";
         if (composition_keyword == "oneOf") {
             if (matches == 1) {
+                checkConstraintsForInput(value, first_value, first_fmt);
                 return first_value;
             }
             if (!matches) {
@@ -8405,6 +8437,7 @@ public class OpenApi3UnionDataType inherits QoreUnionDataType {
         }
 
         if (matches) {
+            checkConstraintsForInput(value, first_value, first_fmt);
             return first_value;
         }
         throw "TYPE-VALUE-ERROR", sprintf("value of type %y does not match any anyOf schema%s", value_type,
@@ -8869,13 +8902,16 @@ public class SchemaObject inherits ObjectBase, SchemaBase, RestSchemaValidator::
             const_value = oh."const";
             # Scalar constants also supply field dropdowns through the existing enum metadata.
             if (!enumValues && (const_value.typeCode() == NT_STRING || const_value.typeCode() == NT_INT
-                    || const_value.typeCode() == NT_FLOAT || const_value.typeCode() == NT_BOOLEAN)) {
-                enumValues = {const_value.toString(): True};
+                    || const_value.typeCode() == NT_FLOAT || const_value.typeCode() == NT_NUMBER
+                    || const_value.typeCode() == NT_BOOLEAN)) {
+                if (exists (*string key = DataProvider::AbstractDataProviderType::getEnumValueKey(const_value))) {
+                    enumValues = {key: True};
+                }
             }
         }
         # add static map reference
         if (!hash_str.val()) {
-            hash_str = sprintf("%y", oh).toSHA256();
+            hash_str = RestSchemaValidator::schema_value_sha256(oh);
         }
         openapi3.cacheSchemaObject(name, hash_str, self);
         string obj_type = "Schema";
@@ -10797,40 +10833,9 @@ public class SchemaObject inherits ObjectBase, SchemaBase, RestSchemaValidator::
             : same && text == const_value;
     }
 
-    #! Compares JSON values without coercing strings or booleans to numbers
+    #! Compares JSON values without 9-digit float truncation or coercing strings or booleans to numbers
     private static bool equalJsonValue(auto left, auto right) {
-        int lt = left.typeCode();
-        int rt = right.typeCode();
-        const hash<string, bool> NumericTypes = {NT_INT: True, NT_FLOAT: True, NT_NUMBER: True};
-        if (NumericTypes{lt} && NumericTypes{rt}) {
-            return left == right;
-        }
-        if (lt != rt) {
-            return False;
-        }
-        if (lt == NT_HASH) {
-            if (left.size() != right.size()) {
-                return False;
-            }
-            foreach hash<auto> entry in (left.pairIterator()) {
-                if (!right.hasKey(entry.key) || !SchemaObject::equalJsonValue(entry.value, right{entry.key})) {
-                    return False;
-                }
-            }
-            return True;
-        }
-        if (lt == NT_LIST) {
-            if (left.size() != right.size()) {
-                return False;
-            }
-            for (int i = 0; i < left.size(); ++i) {
-                if (!SchemaObject::equalJsonValue(left[i], right[i])) {
-                    return False;
-                }
-            }
-            return True;
-        }
-        return left == right;
+        return RestSchemaValidator::equal_json_value(left, right);
     }
 
     #! Rejects an object-only keyword on a schema that declares an incompatible type
@@ -11406,6 +11411,44 @@ public class SchemaObject inherits ObjectBase, SchemaBase, RestSchemaValidator::
                         if (oh.hasKey(field)) {
                             member{field} = oh{field};
                             moved += field;
+                        }
+                    }
+                    if (oh.hasKey("enum") && oh."enum".typeCode() == NT_LIST) {
+                        list<auto> branch_enum = ();
+                        foreach auto ev in (oh."enum") {
+                            int evtc = ev.typeCode();
+                            bool match = False;
+                            switch (t) {
+                                case "integer":
+                                    match = evtc == NT_INT
+                                        || ((evtc == NT_FLOAT || evtc == NT_NUMBER)
+                                            && !ev.nanp() && !ev.infp() && floor(ev) == ev);
+                                    break;
+                                case "number":
+                                    match = evtc == NT_INT || evtc == NT_FLOAT || evtc == NT_NUMBER;
+                                    break;
+                                case "string":
+                                    match = evtc == NT_STRING;
+                                    break;
+                                case "boolean":
+                                    match = evtc == NT_BOOLEAN;
+                                    break;
+                                case "array":
+                                    match = evtc == NT_LIST;
+                                    break;
+                                case "object":
+                                    match = evtc == NT_HASH;
+                                    break;
+                            }
+                            if (match) {
+                                push branch_enum, ev;
+                            }
+                        }
+                        if (branch_enum) {
+                            member."enum" = branch_enum;
+                        } else if (oh."enum") {
+                            # No declared enum value matches this type; mark the branch unsatisfiable
+                            member."not" = {};
                         }
                     }
                     push members, member;
@@ -12091,7 +12134,9 @@ namespace Priv {
                     throw "INVALID-FIELD-TYPE", sprintf("%s Object: %y element %d/%d in list value has type %y which "
                         "cannot be converted to a string; the OpenApi3 module only supports types that can be "
                         "converted to a string for this field", obj_type, name, $# + 1, val.size(), v.type());
-                target{v} = True;
+                if (exists (*string key = DataProvider::AbstractDataProviderType::getEnumValueKey(v))) {
+                    target{key} = True;
+                }
             }
         } else if (typeCode == OpenApi3SecurityRequirements) {
             # Preserve OR between requirements and AND between schemes in a requirement.

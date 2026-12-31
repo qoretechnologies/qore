@@ -246,6 +246,7 @@ hash<ConnectCallResult> result = stream.finish();
     "GrpcProtocolAdapter::handleGrpcRequest()":
 
     @code{.py}
+%requires HttpServerUtil
 %modern
 %requires Connect
 

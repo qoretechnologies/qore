@@ -544,6 +544,7 @@ class BulkQueue {
 
     @par Example:
     @code{.py}
+%requires Logger
     ElasticSearchLoggerAppender appender("es-appender",
         new LoggerLayoutPattern("%d [%p] %c - %m%n"),
         {

@@ -4076,8 +4076,20 @@
           "message": "Vráti aktuálny dátum a čas s presnosťou na mikrosekundy"
         },
         "app.UW9yZQ.expression.bm93.desc": {
-          "source": "Returns the current date/time with microsecond precision",
-          "message": "Vráti aktuálny dátum a čas s presnosťou na mikrosekundy"
+          "source": "Returns the current time, which can be the transaction start on a database",
+          "message": "Vráti aktuálny čas, ktorý môže v databáze zodpovedať začiatku transakcie."
+        },
+        "app.UW9yZQ.expression.c3RhdGVtZW50X3RpbWU.display_name": {
+          "source": "statement_time",
+          "message": "Čas príkazu"
+        },
+        "app.UW9yZQ.expression.c3RhdGVtZW50X3RpbWU.short_desc": {
+          "source": "Returns the statement time",
+          "message": "Vráti čas príkazu."
+        },
+        "app.UW9yZQ.expression.c3RhdGVtZW50X3RpbWU.desc": {
+          "source": "Reads the clock no earlier than statement start, or on each evaluation in memory",
+          "message": "Číta čas najskôr na začiatku príkazu, v pamäti pri každom vyhodnotení."
         },
         "app.UW9yZQ.expression.eWVhcnM.display_name": {
           "source": "years",

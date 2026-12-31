@@ -196,7 +196,6 @@ class ActionOutputTypesBase inherits QUnit::Test {
                 "new-post": "requires organization trigger option",
             },
             "OpenAI": {
-                "simple-chat": "qore#10478 (tracked separately)",
                 "delete-file": "requires live server to resolve {file} path variable",
                 "create-response": "requires live server to resolve {model} path variable",
                 "stream-response": "requires live server to resolve {model} path variable",

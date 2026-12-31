@@ -1455,7 +1455,7 @@ AwsRestClient rest({
             body as well. Example:
             @code{.py}
 # add new HTTP methods for WebDAV. Both of them require body posting to the server
-{"additional_methods": {"PROPFIND": True, "MKCOL": True}};
+hash<auto> options = {"additional_methods": {"PROPFIND": True, "MKCOL": True}};
             @endcode
         - \c aws_keyid: (required) the AWS key ID
         - \c aws_region: the AWS region to use (ex: \c "us-east-1"); if it cannot be derived from the URL then it

@@ -1,0 +1,300 @@
+#!/usr/bin/env qore
+# -*- mode: qore; indent-tabs-mode: nil -*-
+# test-platform: macos - UTC conversion across daylight saving time transitions
+# Copyright (C) 2026 Qore Technologies, s.r.o.
+
+%modern
+%requires Charts
+%requires QUnit
+%requires json
+%exec-class ChartTest
+
+class ChartRows inherits AbstractIterator<hash<auto>> {
+    public { int n = 0; }
+    private { int stop; }
+    constructor(int end) {
+        stop = end;
+    }
+    bool next() {
+        if (stop == -2 && n == 2) {
+            throw "ROW-ERROR", "upstream failure";
+        }
+        if (n == stop) {
+            return False;
+        }
+        ++n;
+        return True;
+    }
+    bool valid() {
+        return n > 0;
+    }
+    hash<auto> getValue() {
+        return {"a.b": n, "v": n * 2};
+    }
+}
+
+class ChartTest inherits QUnit::Test {
+    constructor() : Test("Charts", "1.0") {
+        addTestCase("literal names and label data", \bars());
+        addTestCase("line order and gaps", \lines());
+        addTestCase("invalid input", \bad());
+        addTestCase("limits and iterators", \limits());
+        addTestCase("scatter sampling", \sampling());
+        addTestCase("time and numeric precision", \precision());
+        addTestCase("series and projected keys", \seriesKeys());
+        addTestCase("special values", \special());
+        addTestCase("running byte bound", \byteBound());
+        addTestCase("reservoir slots", \reservoir());
+        addTestCase("plain text precision", \textPrecision());
+        addTestCase("plain text cells", \textCells());
+        addTestCase("zero subtitle", \zeroNote());
+        addTestCase("explicit gaps", \explicitGap());
+        addTestCase("UTC year bounds", \utcYears());
+        set_return_value(main());
+    }
+
+    private hash<ChartSpec> spec(enum<ChartKind> kind, bool time_axis = False) {
+        return <ChartSpec>{"kind": kind, "title": "</script><img onerror=abc>",
+            "x": <ChartField>{"field": "a.b", "title": "datum.x + 1", "type": time_axis ? ChartFieldType::Time
+                : (kind == ChartKind::Bar ? ChartFieldType::Category : ChartFieldType::Number)},
+            "y": <ChartField>{"field": "v", "title": "Amount", "type": ChartFieldType::Number}};
+    }
+
+    private verify(hash<ChartResult> r) {
+        assertEq(r.info.bytes, make_json(r.spec.datasets.points).size());
+        assertEq(r.info.points, r.spec.datasets.points.size());
+        assertEq("points", r.spec.data.name);
+        if (getenv("CHART_SCHEMA_OUTPUT")) {
+            printf("CHART %s\n", make_json(r.spec));
+        }
+    }
+
+    textPrecision() {
+        hash<ChartResult> r = make_chart(spec(ChartKind::Line), ({"a.b": 1.2345678901234, "v": 2.3456789012345},));
+        verify(r);
+        assertEq("x", r.spec.encoding.tooltip[0].field);
+        assertEq("</script><img onerror=abc>\ndatum.x + 1\tAmount\n1.2345678901234\t2.3456789012345",
+            make_chart_text(r));
+    }
+
+    textCells() {
+        hash<ChartSpec> s = spec(ChartKind::Bar);
+        s.title = "ä\nReport";
+        s.note = "by\rregion";
+        s.x.title = "First\tname";
+        s.y.title = parse_json('"Total\u2028kg"');
+        s.series = <ChartField>{"field": "g", "title": "Team\nid", "type": ChartFieldType::Category};
+        string label = "row1\t999\nrow2";
+        hash<ChartResult> r = make_chart(s, ({"a.b": label, "v": 2, "g": "<b>" + chr(27) + "A"},));
+        verify(r);
+        assertEq("ä Report\nby region\nFirst name\tTotal kg\tTeam id\nrow1 999 row2\t2\t<b> A", make_chart_text(r));
+        assertEq(label, r.spec.datasets.points[0].x);
+        assertEq(s.title, r.spec.title.text);
+    }
+
+    zeroNote() {
+        hash<ChartSpec> s = spec(ChartKind::Line);
+        s.note = "0";
+        hash<ChartResult> r = make_chart(s, new ChartRows(1));
+        verify(r);
+        assertEq("0", r.spec.title.subtitle[0]);
+    }
+
+    explicitGap() {
+        hash<ChartResult> r = make_chart(spec(ChartKind::Line), ({"a.b": 1, "v": NOTHING}, {"a.b": 2, "v": NOTHING}));
+        verify(r);
+        assertEq(2, r.info.missing_y);
+        assertEq((NULL, NULL), (map $1.y, r.spec.datasets.points));
+    }
+
+    utcYears() {
+        hash<ChartSpec> s = spec(ChartKind::Line, True);
+        TimeZone utc(0);
+        hash<ChartResult> r = make_chart(s, ({"a.b": utc.date(253402300799), "v": 1},
+            {"a.b": utc.date(-62167219200), "v": 2}));
+        verify(r);
+        assertEq(("0000-01-01T00:00:00.000000Z", "9999-12-31T23:59:59.000000Z"),
+            (map $1.x, r.spec.datasets.points));
+        assertThrows("CHART-DATA-ERROR", \make_chart(), (s, ({"a.b": utc.date(253402300800), "v": 1},)));
+        assertThrows("CHART-DATA-ERROR", \make_chart(), (s, ({"a.b": utc.date(-62167219201), "v": 1},)));
+    }
+
+    bars() {
+        hash<ChartSpec> s = spec(ChartKind::Bar);
+        s.series = <ChartField>{"field": "group", "title": "Team", "type": ChartFieldType::Category};
+        hash<ChartResult> r = make_chart(s, ({"a.b": "z", "v": 3, "group": "datum.x", "secret": "unused"},
+            {"a.b": "z", "v": 0, "group": "<b>B</b>"}, {"a.b": "ä", "v": NULL, "group": "B"}));
+        verify(r);
+        assertEq("bar", r.spec.mark.type);
+        assertEq(True, r.spec.encoding.y.scale.zero);
+        assertEq("series", r.spec.encoding.xOffset.field);
+        assertEq(NULL, r.spec.encoding.x.sort);
+        assertEq("datum.x + 1", r.spec.encoding.x.title);
+        assertEq(s.title, r.spec.title.text);
+        assertEq(("z", "z", "ä"), (map $1.x, r.spec.datasets.points));
+        assertEq("datum.x", r.spec.datasets.points[0].series);
+        assertEq("<b>B</b>", r.spec.datasets.points[1].series);
+        assertEq(1, r.info.missing_y);
+        assertFalse(make_json(r.spec) =~ /unused|secret|transform|usermeta|expr|url/);
+        assertTrue(make_chart_text(r) =~ /Team/);
+        list<hash<auto>> empty = ();
+        r = make_chart(s, empty);
+        verify(r);
+        assertEq("No data", r.spec.title.subtitle[0]);
+    }
+
+    lines() {
+        hash<ChartSpec> s = spec(ChartKind::Line);
+        hash<ChartResult> r = make_chart(s, ({"a.b": 3, "v": NULL}, {"a.b": 1, "v": NULL},
+            {"a.b": 2, "v": 0}, {"a.b": 2.5}));
+        verify(r);
+        assertEq("line", r.spec.mark.type);
+        assertEq((1, 2, 2.5, 3), (map $1.x, r.spec.datasets.points));
+        assertEq((NULL, 0, NULL, NULL), (map $1.y, r.spec.datasets.points));
+        assertEq(3, r.info.missing_y);
+        assertTrue(make_chart_text(r) =~ /—/);
+    }
+
+    bad() {
+        hash<ChartSpec> s = spec(ChartKind::Line);
+        assertThrows("CHART-DUPLICATE-KEY", \make_chart(), (s, ({"a.b": 1, "v": 4}, {"a.b": 1.0, "v": 2})));
+        assertThrows("CHART-DATA-ERROR", \make_chart(), (s, ({"a.b": 1, "v": "2"},)));
+        assertThrows("CHART-DATA-ERROR", \make_chart(), (s, ({"v": 1},)));
+        assertThrows("CHART-DATA-ERROR", \make_chart(), (s, ({"a.b": 1},)));
+        assertThrows("CHART-DATA-ERROR", \make_chart(), (s, new ChartRows(2), <ChartOptions>{"sample": True}));
+        assertThrows("ROW-ERROR", \make_chart(), (s, new ChartRows(-2)));
+    }
+
+    limits() {
+        hash<ChartSpec> s = spec(ChartKind::Line);
+        hash<ChartOptions> opts = <ChartOptions>{"max_points": 2};
+        hash<ChartResult> r = make_chart(s, new ChartRows(2), opts);
+        verify(r);
+        opts.max_bytes = r.info.bytes;
+        assertEq(r, make_chart(s, ({"a.b": 1, "v": 2}, {"a.b": 2, "v": 4}), opts));
+        ChartRows rows(-1);
+        assertThrows("CHART-LIMIT-EXCEEDED", \make_chart(), (s, rows, opts));
+        assertEq(3, rows.n);
+        --opts.max_bytes;
+        assertThrows("CHART-LIMIT-EXCEEDED", \make_chart(), (s, new ChartRows(2), opts));
+    }
+
+    sampling() {
+        hash<ChartSpec> s = spec(ChartKind::Scatter);
+        hash<ChartOptions> opts = <ChartOptions>{"max_points": 3, "sample": True, "seed": 123, "max_scan": 20};
+        hash<ChartResult> r = make_chart(s, new ChartRows(20), opts);
+        verify(r);
+        assertEq("point", r.spec.mark.type);
+        assertEq(3, r.info.points);
+        assertEq(20, r.info.records_read);
+        assertTrue(r.info.sampled);
+        assertEq(r, make_chart(s, new ChartRows(20), opts));
+        assertTrue(make_chart_text(r) =~ /Random sample: 3 of 20 points/);
+        assertThrows("CHART-LIMIT-EXCEEDED", \make_chart(), (s, new ChartRows(-1), opts));
+    }
+
+    precision() {
+        hash<ChartSpec> s = spec(ChartKind::Line);
+        hash<ChartResult> r = make_chart(s, ({"a.b": 1, "v": 2}, {"a.b": 9007199254740993,
+            "v": 123456789012345678901234567890n}));
+        verify(r);
+        assertEq("1", r.spec.datasets.points[0].x_text);
+        assertEq("9007199254740993", r.spec.datasets.points[1].x_text);
+        assertEq("123456789012345678901234567890", r.spec.datasets.points[1].y_text);
+        assertEq("y_text", r.spec.encoding.tooltip[1].field);
+        s = spec(ChartKind::Line, True);
+        r = make_chart(s, ({"a.b": 2026-03-29T01:30:00+01:00, "v": 1},));
+        verify(r);
+        assertEq("utc", r.spec.encoding.x.scale.type);
+        assertEq("2026-03-29T00:30:00.000000Z", r.spec.datasets.points[0].x_text);
+    }
+
+    seriesKeys() {
+        hash<ChartSpec> s = spec(ChartKind::Line);
+        s.series = <ChartField>{"field": "[team]", "title": "Team", "type": ChartFieldType::Category};
+        hash<ChartResult> r = make_chart(s, ({"a.b": 2, "v": 20, "[team]": "B"},
+            {"a.b": 1, "v": 5, "[team]": "A"}, {"a.b": 1, "v": 10, "[team]": "B"}));
+        verify(r);
+        assertEq(("B", "A"), r.spec.encoding.color.sort);
+        assertEq(2, r.spec.datasets.points[-1].x);
+        assertThrows("CHART-DATA-ERROR", \make_chart(), (s, ({"a.b": 1, "v": 2},)));
+        s = spec(ChartKind::Bar);
+        assertThrows("CHART-DUPLICATE-KEY", \make_chart(), (s, ({"a.b": "x", "v": 4}, {"a.b": "x", "v": 2})));
+        s = spec(ChartKind::Line);
+        assertThrows("CHART-DUPLICATE-KEY", \make_chart(), (s, ({"a.b": 9007199254740992, "v": 1},
+            {"a.b": 9007199254740993, "v": 2})));
+        s = spec(ChartKind::Line, True);
+        assertThrows("CHART-DUPLICATE-KEY", \make_chart(), (s, ({"a.b": 2026-03-29T01:30:00.123001+01:00, "v": 1},
+            {"a.b": 2026-03-29T00:30:00.123999Z, "v": 2})));
+        r = make_chart(s, ({"a.b": 2026-10-25T02:30:00.123456+01:00, "v": 1},
+            {"a.b": 2026-10-25T02:30:00.123456+02:00, "v": 2}));
+        verify(r);
+        assertEq(("2026-10-25T00:30:00.123456Z", "2026-10-25T01:30:00.123456Z"),
+            (map $1.x_text, r.spec.datasets.points));
+    }
+
+    special() {
+        hash<ChartSpec> s = spec(ChartKind::Scatter);
+        hash<ChartResult> r = make_chart(s, ({"a.b": 1, "v": @nan@}, {"a.b": 1, "v": @inf@},
+            {"a.b": 2, "v": -@inf@}, {"a.b": 3, "v": NOTHING}));
+        verify(r);
+        assertEq(4, r.info.missing_y);
+        assertEq((NULL, NULL, NULL, NULL), (map $1.y, r.spec.datasets.points));
+        assertThrows("CHART-DATA-ERROR", \make_chart(), (s, ({"a.b": @inf@, "v": 2},)));
+        assertThrows("CHART-DATA-ERROR", \make_chart(), (s, ({"a.b": NULL, "v": 2},)));
+        assertThrows("CHART-DATA-ERROR", \make_chart(), (s, ({"a.b": 1, "v": {"secret": 1}},)));
+        assertThrows("CHART-DATA-ERROR", \make_chart(), (s, new ChartRows(2), <ChartOptions>{"max_bytes": 0}));
+        assertThrows("CHART-DATA-ERROR", \make_chart(), (s, new ChartRows(2), <ChartOptions>{"max_scan": -1}));
+        assertThrows("CHART-DATA-ERROR", \make_chart(), (s, new ChartRows(2), <ChartOptions>{"max_points": 0}));
+        r = make_chart(s, ({"a.b": 1, "v": NULL}, {"a.b": 2, "v": 1.2345678901234567}));
+        verify(r);
+        assertEq(NULL, r.spec.datasets.points[0].y_text);
+        assertEq("1.2345678901234567", r.spec.datasets.points[1].y_text);
+        s.y.type = ChartFieldType::Category;
+        assertThrows("CHART-DATA-ERROR", \make_chart(), (s, new ChartRows(1)));
+    }
+
+    byteBound() {
+        hash<ChartSpec> s = spec(ChartKind::Scatter);
+        ChartRows rows(-1);
+        hash<ChartOptions> opts = <ChartOptions>{"max_bytes": 2, "max_points": 100};
+        assertThrows("CHART-LIMIT-EXCEEDED", \make_chart(), (s, rows, opts));
+        assertEq(1, rows.n);
+        opts.max_bytes = 1;
+        assertThrows("CHART-LIMIT-EXCEEDED", \make_chart(), (s, new ChartRows(0), opts));
+        list<hash<auto>> data = ({"a.b": 1, "v": 2}, {"a.b": 2, "v": 9007199254740993});
+        hash<ChartResult> r = make_chart(s, data);
+        verify(r);
+        opts.max_bytes = r.info.bytes - 1;
+        assertThrows("CHART-LIMIT-EXCEEDED", \make_chart(), (s, data, opts));
+        s = spec(ChartKind::Bar);
+        string label = "ä";
+        for (int i = 0; i < 12; ++i) {
+            label += label;
+        }
+        r = make_chart(s, ({"a.b": label, "v": 1},));
+        assertTrue(r.info.bytes > 8192);
+        assertThrows("CHART-LIMIT-EXCEEDED", \make_chart(), (s, ({"a.b": label + "a", "v": 1},)));
+    }
+
+    reservoir() {
+        hash<ChartSpec> s = spec(ChartKind::Scatter);
+        hash<ChartOptions> opts = <ChartOptions>{"max_points": 1, "sample": True};
+        list<int> hits = (0, 0, 0, 0);
+        for (int i = 0; i < 1000; ++i) {
+            opts.seed = i;
+            hash<ChartResult> r = make_chart(s, new ChartRows(4), opts);
+            ++hits[r.spec.datasets.points[0].x - 1];
+        }
+        foreach int n in (hits) {
+            assertTrue(n > 180 && n < 320, make_json(hits));
+        }
+        opts.seed = 123;
+        opts.max_bytes = 16;
+        hash<ChartResult> r = make_chart(s, new ChartRows(4), opts);
+        verify(r);
+        assertEq(15, r.info.bytes);
+        assertThrows("CHART-DATA-ERROR", \make_chart(), (s, ({"a.b": 1, "v": 2},
+            {"a.b": 2, "v": "invalid"}), opts));
+    }
+}

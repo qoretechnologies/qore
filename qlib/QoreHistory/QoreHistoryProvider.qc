@@ -31,6 +31,7 @@ public namespace QoreHistory {
 
     @par Example
     @code{.py}
+%requires linenoise
 %requires QoreHistory
 
 QoreHistory::History hist({"max_length": 500});

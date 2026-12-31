@@ -26,7 +26,7 @@
 %requires qore >= 1.0
 
 # requires the SqlUtil module
-%requires SqlUtil >= 3.42
+%requires SqlUtil >= 3.44
 
 # requires the DataProvider module, for the description of a value that is not valid in its encoding
 %requires DataProvider >= 3.14
@@ -42,7 +42,7 @@
 # enable all warnings
 
 module MssqlSqlUtilBase {
-    version = "1.12";
+    version = "1.13";
     desc = "user module for working with MS SQL databases";
     author = "David Nichols <david@qore.org>";
     url = "http://qore.org";
@@ -109,6 +109,7 @@ module MssqlSqlUtilBase {
 
     @par Example:
     @code{.py}
+%requires SqlUtil
 Table t(ds, "Order Lines");
 # insert into dbo.[Order Lines] ([Order Date],[order]) values (%v,%v)
 t.insert({"Order Date": now_us(), "order": 1});
@@ -189,6 +190,12 @@ hash<auto> desc = {
     columns of either; one that references a unique index is described with its referenced columns, and a unique
     index that a foreign constraint references is dropped or recreated after the foreign constraint is dropped in a
     schema alignment.
+
+    @subsection MssqlSqlUtilBasev113 MssqlSqlUtilBase v1.13
+    - added support for the \c statement_time database clock expression
+      (<a href="https://github.com/qoretechnologies/qore/issues/8841">issue 8841</a>)
+    - updated database code-object reverse-engineering support
+      (<a href="https://github.com/qoretechnologies/qore/issues/10473">issue 10473</a>)
 
     @subsection MssqlSqlUtilBasev112 MssqlSqlUtilBase v1.12
     - @ref MssqlSqlUtilBase::MssqlTable::getSqlValueImpl() "MssqlTable::getSqlValueImpl()" now formats ordinary date
@@ -2134,6 +2141,15 @@ public class MssqlDatabase inherits SqlUtil::AbstractDatabase {
         return True;
     }
 
+    #! returns the set of schema export sections supported by MSSQL/Sybase
+    private hash<string, bool> getExportSectionsImpl() {
+        return {
+            "tables": True,
+            "sequences": True,
+            "views": True,
+        };
+    }
+
     #! returns @ref True "True" as SQL Server supports temporary tables (\c "#"-prefixed local temporary tables)
     private bool supportsTempTablesImpl() {
         return True;
@@ -2497,6 +2513,11 @@ public class MssqlTable inherits SqlUtil::AbstractTable {
             # --- Date/Time functions for MSSQL ---
             # Inherit metadata from DefaultExpressionMap; provide MSSQL-native code only.
             DP_FUNC_NOW: DefaultExpressionMap{DP_FUNC_NOW} + {
+                "code": string sub (reference<hash<QueryInfo>> info, int role, list<auto> args) {
+                    return "sysdatetime()";
+                },
+            },
+            DP_FUNC_STATEMENT_TIME: DefaultExpressionMap{DP_FUNC_STATEMENT_TIME} + {
                 "code": string sub (reference<hash<QueryInfo>> info, int role, list<auto> args) {
                     return "sysdatetime()";
                 },
@@ -3111,7 +3132,7 @@ public class MssqlTable inherits SqlUtil::AbstractTable {
         return "with";
     }
 
-    #! Returns @ref False: a recursive query needs \c UNION \c ALL on SQL Server
+    #! Returns @ref False "False": a recursive query needs \c UNION \c ALL on SQL Server
     /** @since MssqlSqlUtilBase 1.1
     */
     private bool recursiveQuerySupportsUnionDistinctImpl() {
@@ -3206,6 +3227,10 @@ public class MssqlTable inherits SqlUtil::AbstractTable {
 
     #! Returns the expression map for Mssql
     hash<auto> getExpressionMap() {
+        # SQL Server introduced SYSDATETIME and MERGE in 2008. Exclude Sybase and unknown versions.
+        if (!ss_has_merge) {
+            return MssqlExpressionMap + {DP_FUNC_STATEMENT_TIME: DefaultExpressionMap{DP_FUNC_STATEMENT_TIME}};
+        }
         return MssqlExpressionMap;
     }
 

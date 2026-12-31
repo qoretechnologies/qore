@@ -297,11 +297,11 @@ printf("created %s\n", res.Invoices[0].InvoiceNumber);
     @subsection xerodataprovider_ex_page Paging Through a Listing
 
     @code{.py}
-AbstractDataProvider find = xero.getChildProviderEx("getContacts");
+AbstractDataProvider contacts = xero.getChildProviderEx("getContacts");
 
 list<auto> all = ();
 for (int page = 1; True; ++page) {
-    hash<auto> res = find.doRequest({"page": page, "pageSize": 100});
+    hash<auto> res = contacts.doRequest({"page": page, "pageSize": 100});
     if (!res.Contacts) {
         break;
     }

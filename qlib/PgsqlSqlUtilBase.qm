@@ -26,7 +26,7 @@
 %requires qore >= 1.14
 
 # requires the SqlUtil module
-%requires SqlUtil >= 3.43
+%requires SqlUtil >= 3.44
 
 # requires the DataProvider module, for the description of a value that is not valid in its encoding
 %requires DataProvider >= 3.14
@@ -40,7 +40,7 @@
 # enable all warnings
 
 module PgsqlSqlUtilBase {
-    version = "1.38";
+    version = "1.39";
     desc = "base user module for working with PostgreSQL SQL data";
     author = "David Nichols <david@qore.org>";
     url = "http://qore.org";
@@ -219,7 +219,7 @@ hash<auto> schema = {
     @endcode
 
     Changing an attribute of a composite type that backs one or more typed tables (<tt>CREATE TABLE ... OF type</tt>)
-    across wall-clock and zone-aware temporal types follows @ref sqlutil_timestamp_alignment: populated typed tables
+    across wall-clock and zone-aware temporal types follows @ref sqlutil_timestamp_alignment "Aligning timestamp columns with different time-zone semantics": populated typed tables
     require a single shared explicit zone in \c timestamp_source_zones, conflicting zones or unsupported transitions
     raise \c TIMESTAMP-ZONE-ALIGNMENT-NOT-SUPPORTED, and empty typed tables are rechecked under lock when the plan runs.
 
@@ -253,7 +253,7 @@ hash<auto> schema = {
     logic in this module needs to be update to provide more flexibility (please raise an issue here:
     https://github.com/qoretechnologies/qore/issue).  Until the module can be enhanced, try the format as
     in the following example:
-    @code{.py}
+    @code{.sql}
 update_queue_data(qkey varchar, qdata text) returns integer language plpgsql as $function$
 declare
   rowcount integer;
@@ -336,6 +336,12 @@ $function$
 */
 /** @page pgsql_relnotes Release Notes
 
+
+    @section pgsqlsqlutilbasev1_39 PgsqlSqlUtilBase v1.39
+    - added support for the \c statement_time database clock expression
+      (<a href="https://github.com/qoretechnologies/qore/issues/8841">issue 8841</a>)
+    - fixed code-object exports and optional filter sections
+      (<a href="https://github.com/qoretechnologies/qore/issues/10473">issue 10473</a>)
 
     @section pgsqlsqlutilbasev1_38 PgsqlSqlUtilBase v1.38
     - fixed bulk inserts into tables with array columns only when a block starts with \c NULL
@@ -1297,7 +1303,7 @@ class PgsqlAlignCatalog inherits SqlUtil::AbstractAlignCatalog {
             return <PgsqlCatalogKey>{
                 "schema": rn.schema ?? (used_schema = getLastDefaultSchema()),
                 "name": rn.name,
-                "args": rn.args,
+                "args": exists rn.args ? pgsql_strip_arg_defaults(rn.args) : NOTHING,
             };
         }
         hash<PgsqlObjectName> on;
@@ -1587,6 +1593,131 @@ string sub pgsql_get_sql_object_name(string nname) {
 }
 
 # returns the name of a function or procedure with an optional argument list for SQL (qore#6579): the name, up to
+# replaces verbose PostgreSQL type names with their PgsqlNameMap short names ONLY outside
+# single-quoted string literals and double-quoted identifiers
+string sub pgsql_shorten_type_names(string sql) {
+    string out = "";
+    int len = sql.length();
+    int i = 0;
+    while (i < len) {
+        string ch = sql[i];
+        if (ch == "'" || ch == '"') {
+            int start = i;
+            ++i;
+            while (i < len) {
+                if (sql[i] == ch) {
+                    if (i + 1 < len && sql[i + 1] == ch) {
+                        i += 2;
+                        continue;
+                    }
+                    ++i;
+                    break;
+                }
+                ++i;
+            }
+            out += sql.substr(start, i - start);
+        } else {
+            int start = i;
+            while (i < len && sql[i] != "'" && sql[i] != '"') {
+                ++i;
+            }
+            string seg = sql.substr(start, i - start);
+            foreach hash<auto> h in (PgsqlTable::PgsqlNameMap.pairIterator()) {
+                seg = replace(seg, h.key, h.value);
+            }
+            out += seg;
+        }
+    }
+    return out;
+}
+
+# strips top-level DEFAULT <expr> / = <expr> clauses from a PostgreSQL routine argument list,
+# preserving quoted literals ('...' with '' escapes), quoted identifiers ("..." with "" escapes),
+# and nested parentheses
+string sub pgsql_strip_arg_defaults(string args) {
+    list<string> parts = ();
+    int len = args.length();
+    int i = 0;
+    int depth = 0;
+    int start = 0;
+    while (i < len) {
+        string ch = args[i];
+        if (ch == "'" || ch == '"') {
+            ++i;
+            while (i < len) {
+                if (args[i] == ch) {
+                    if (i + 1 < len && args[i + 1] == ch) {
+                        i += 2;
+                        continue;
+                    }
+                    ++i;
+                    break;
+                }
+                ++i;
+            }
+            continue;
+        }
+        if (ch == "(") {
+            ++depth;
+        } else if (ch == ")" && depth > 0) {
+            --depth;
+        } else if (ch == "," && depth == 0) {
+            parts += args.substr(start, i - start);
+            start = i + 1;
+        }
+        ++i;
+    }
+    parts += args.substr(start);
+
+    list<string> out = ();
+    foreach string part in (parts) {
+        int plen = part.length();
+        int j = 0;
+        int pdepth = 0;
+        int cut = plen;
+        while (j < plen) {
+            string ch = part[j];
+            if (ch == "'" || ch == '"') {
+                ++j;
+                while (j < plen) {
+                    if (part[j] == ch) {
+                        if (j + 1 < plen && part[j + 1] == ch) {
+                            j += 2;
+                            continue;
+                        }
+                        ++j;
+                        break;
+                    }
+                    ++j;
+                }
+                continue;
+            }
+            if (ch == "(") {
+                ++pdepth;
+            } else if (ch == ")" && pdepth > 0) {
+                --pdepth;
+            } else if (pdepth == 0) {
+                if (ch == "=") {
+                    cut = j;
+                    break;
+                }
+                if (j + 7 <= plen && part.substr(j, 7).lwr() == "default"
+                        && (j == 0 || part[j - 1] !~ /[A-Za-z0-9_$]/)
+                        && (j + 7 == plen || part[j + 7] !~ /[A-Za-z0-9_$]/)) {
+                    cut = j;
+                    break;
+                }
+            }
+            ++j;
+        }
+        string stripped = trim(part.substr(0, cut));
+        if (stripped.val() || parts.size() > 1) {
+            out += stripped;
+        }
+    }
+    return out.join(", ");
+}
+
 # the first "(" outside of double quotes, as pgsql_get_sql_object_name() returns it, and the argument list as given,
 # which must be one parenthesized list (of types, with names, modes and defaults as the server gives them): outside
 # of its double-quoted identifiers and string literals, it has no statement separator, comment, dollar quote or
@@ -1763,10 +1894,12 @@ hashdecl PgsqlRoutineName {
     if (fl[1]) {
         string nc = fl[1];
         string args = PgsqlDatabase::getFunctionArgs("FUNCTION-ERROR", \nc) ?? "";
-        # replace common type names with verbose type names as stored in PostgreSQL
+        # strip DEFAULT clauses first so PgsqlNameMap short types (e.g. varchar, timestamptz) expand
+        # cleanly on identity arguments for both named and unnamed parameters
         if (args) {
+            args = pgsql_strip_arg_defaults(args);
             foreach hash<auto> h in (PgsqlTable::PgsqlNameMap.pairIterator()) {
-                args = regex_subst(args, " " + h.value + "(,|$)", " " + h.key + "$1", RE_Caseless|RE_Global);
+                args = regex_subst(args, "(^|[, ])" + h.value + "(,|$)", "$1" + h.key + "$2", RE_Caseless|RE_Global);
             }
             # remove " in " in argument list since it's the default and not returned by pg_get_function_identity_arguments()
             args =~ s/ in / /ig;
@@ -5723,7 +5856,32 @@ public class PgsqlFunction inherits SqlUtil::AbstractFunction {
     */
     string getDropSql(*hash opt) {
         checkRoutineType();
-        return sprintf("drop %s %s%s", type, pgsql_get_sql_routine_name(name), opt.force ? " cascade" : "");
+        # validate the full signature first (before stripping defaults) so malformed/injected defaults are refused
+        string validated = pgsql_get_sql_routine_name(name);
+        # PostgreSQL DROP FUNCTION/PROCEDURE takes identity arguments (without DEFAULT clauses)
+        *string raw_args = (validated =~ x/\((.*)\)\s*$/)[0];
+        if (exists raw_args) {
+            validated = regex_subst(validated, "\\(.*\\)\\s*$", "(" + pgsql_strip_arg_defaults(raw_args) + ")");
+        }
+        return sprintf("drop %s %s%s", type, validated, opt.force ? " cascade" : "");
+    }
+
+    #! compares two PostgreSQL functions, normalizing SQL keyword/identifier case only outside quoted literals
+    bool equal(AbstractFunctionBase t) {
+        if (self.className() != t.className() || type != t.type) {
+            return False;
+        }
+        if (SqlUtil::sqlutil_lwr_unquoted(name) != SqlUtil::sqlutil_lwr_unquoted(t.name)) {
+            return False;
+        }
+        string src1 = getNormalizedSource(src);
+        src1 =~ s/\n/ /g;
+        string src2 = getNormalizedSource(t.src);
+        src2 =~ s/\n/ /g;
+        if (src1 != src2) {
+            return False;
+        }
+        return equalImpl(t);
     }
 
     #! returns @ref True "True" if the argument is equal to the current object, @ref False "False" if not
@@ -6120,7 +6278,7 @@ public class PgsqlDatabase inherits SqlUtil::AbstractDatabase {
         return new PgsqlView(name, src);
     }
 
-    #! Returns @ref True: PostgreSQL has view comments
+    #! Returns @ref True "True": PostgreSQL has view comments
     /** @since PgsqlSqlUtilBase 1.19
     */
     bool supportsViewComments() {
@@ -6201,10 +6359,8 @@ public class PgsqlDatabase inherits SqlUtil::AbstractDatabase {
             # remove " in " in arg list & name since it's the default and not returned by pg_get_function_identity_arguments()
             args =~ s/ in / /ig;
 
-            # replace verbose type names with short type names
-            foreach hash<auto> h in (PgsqlTable::PgsqlNameMap.pairIterator()) {
-                args = replace(args, h.key, h.value);
-            }
+            # replace verbose type names with short type names outside quoted literals/identifiers
+            args = pgsql_shorten_type_names(args);
 
             # use our args in name
             name = regex_subst(name, "\\((.*)\\)", "(" + args + ")");
@@ -6262,15 +6418,15 @@ public class PgsqlDatabase inherits SqlUtil::AbstractDatabase {
         @param procedure True to look for a procedure, False for a function
     */
     private *AbstractFunction getRoutineIntern(string name, bool procedure) {
-        # a procedure is a routine of kind 'p'; any other kind is a function; before PostgreSQL 11, which added
-        # procedures and pg_proc.prokind, every routine is a function
+        # a procedure is a routine of kind 'p'; aggregates ('a') are excluded because pg_get_functiondef() refuses
+        # them; before PostgreSQL 11, which added procedures and pg_proc.prokind, pg_aggregate marks aggregates
         string kind_cond;
         if (hasProcedures()) {
-            kind_cond = procedure ? " and p.prokind = 'p'" : " and p.prokind <> 'p'";
+            kind_cond = procedure ? " and p.prokind = 'p'" : " and p.prokind in ('f', 'w')";
         } else if (procedure) {
             return;
         } else {
-            kind_cond = "";
+            kind_cond = " and not exists (select 1 from pg_catalog.pg_aggregate agg where agg.aggfnoid = p.oid)";
         }
         # a name without a schema is looked up in the schema the connection resolves unqualified names in, as for
         # tables, views and sequences; matching on the function name alone found the functions of every schema,
@@ -6320,7 +6476,7 @@ public class PgsqlDatabase inherits SqlUtil::AbstractDatabase {
                 "left join pg_type t1 on p.prorettype = t1.oid left join pg_roles a on p.proowner = a.oid "
                 "left join pg_language l on p.prolang = l.oid where p.proname = %v and n.nspname = %v and "
                 "regexp_replace(pg_catalog.pg_get_function_identity_arguments(p.oid), '(^|, )IN ', E'\\\\1', 'g') = %v"
-                + kind_cond, (name, schema, rn.args));
+                + kind_cond, (name, schema, pgsql_strip_arg_defaults(rn.args)));
             if (!qh)
                 return;
         }
@@ -6373,10 +6529,8 @@ public class PgsqlDatabase inherits SqlUtil::AbstractDatabase {
         }
 
         if (args) {
-            # replace verbose type names with short type names
-            foreach hash<auto> h in (PgsqlTable::PgsqlNameMap.pairIterator()) {
-                args = replace(args, h.key, h.value);
-            }
+            # replace verbose type names with short type names outside quoted literals/identifiers
+            args = pgsql_shorten_type_names(args);
         }
 
         # fix return type
@@ -6929,22 +7083,25 @@ public class PgsqlDatabase inherits SqlUtil::AbstractDatabase {
 
     #! returns the functions or the procedures of the schemas of the connection's \c search_path
     private list<string> listRoutinesIntern(bool procedure) {
-        # a procedure is a routine of kind 'p'; any other kind is a function; before PostgreSQL 11, which added
-        # procedures and pg_proc.prokind, every routine is a function
+        # a procedure is a routine of kind 'p'; aggregates ('a') are excluded because pg_get_functiondef() refuses
+        # them; before PostgreSQL 11, which added procedures and pg_proc.prokind, pg_aggregate marks aggregates
         string kind_cond;
         if (hasProcedures()) {
-            kind_cond = procedure ? " and p.prokind = 'p'" : " and p.prokind <> 'p'";
+            kind_cond = procedure ? " and p.prokind = 'p'" : " and p.prokind in ('f', 'w')";
         } else if (procedure) {
             return ();
         } else {
-            kind_cond = "";
+            kind_cond = " and not exists (select 1 from pg_catalog.pg_aggregate agg where agg.aggfnoid = p.oid)";
         }
-        # the functions of the search_path schemas; this listed the functions of the "public" schema whatever the
-        # connection's search_path, so the functions of any other schema could not be listed
+        # the functions of the search_path schemas, excluding extension-owned routines (deptype = 'e'); identity
+        # arguments match getRoutineIntern() so functions with DEFAULT values can be looked up by their listed name
         string sql = sprintf("select n.nspname as schema, %s as name, "
-            "regexp_replace(pg_catalog.pg_get_function_arguments(p.oid), '(^|, )IN ', E'\\\\1', 'g') as args"
+            "regexp_replace(pg_catalog.pg_get_function_identity_arguments(p.oid), '(^|, )IN ', E'\\\\1', 'g') as args"
             " from pg_catalog.pg_proc p join pg_catalog.pg_namespace n on n.oid = p.pronamespace"
-            " where n.nspname = any (current_schemas(false))%s order by 1, 2, 3",
+            " where n.nspname = any (current_schemas(false))%s"
+            " and not exists (select 1 from pg_catalog.pg_depend d"
+            " where d.classid = 'pg_catalog.pg_proc'::regclass and d.objid = p.oid and d.deptype = 'e')"
+            " order by 1, 2, 3",
             pgsql_relation_name_expr("n.nspname", "p.proname"), kind_cond);
         *hash qh = ds.select(sql);
 
@@ -7121,6 +7278,20 @@ public class PgsqlDatabase inherits SqlUtil::AbstractDatabase {
     */
     private bool supportsMaterializedViewsImpl() {
         return True;
+    }
+
+    #! returns the set of schema export sections supported by PostgreSQL
+    /** Note: \c "materialized_views" is omitted because \c getMaterializedView() is not implemented for PostgreSQL.
+    */
+    private hash<string, bool> getExportSectionsImpl() {
+        return {
+            "tables": True,
+            "sequences": True,
+            "views": True,
+            "types": True,
+            "functions": True,
+            "procedures": True,
+        };
     }
 
     #! returns the options of @ref SqlUtil::AbstractDatabase::refreshMaterializedView() "refreshMaterializedView()"
@@ -7766,6 +7937,11 @@ public class PgsqlTable inherits SqlUtil::AbstractTable {
             DP_FUNC_NOW: DefaultExpressionMap{DP_FUNC_NOW} + {
                 "code": string sub (reference<hash<QueryInfo>> info, int role, list<auto> args) {
                     return "now()";
+                },
+            },
+            DP_FUNC_STATEMENT_TIME: DefaultExpressionMap{DP_FUNC_STATEMENT_TIME} + {
+                "code": string sub (reference<hash<QueryInfo>> info, int role, list<auto> args) {
+                    return "statement_timestamp()";
                 },
             },
             # --- Duration functions for PostgreSQL ---
@@ -10354,7 +10530,7 @@ public class PgsqlTable inherits SqlUtil::AbstractTable {
         return pgsql_quote_identifier(schema) + "." + pgsql_quote_identifier(relname);
     }
 
-    #! Returns @ref nothing: PostgreSQL supports recursive queries (see @ref select_option_recursive)
+    #! Returns @ref nothing "nothing": PostgreSQL supports recursive queries (see @ref select_option_recursive)
     /** @since PgsqlSqlUtilBase 1.19
     */
     private *string getRecursiveQueryUnsupportedReasonImpl() {
@@ -11667,7 +11843,7 @@ public class PgsqlTable inherits SqlUtil::AbstractTable {
         return "";
     }
 
-    #! Returns @ref True: PostgreSQL has table comments
+    #! Returns @ref True "True": PostgreSQL has table comments
     /** @since PgsqlSqlUtilBase 1.19
     */
     bool supportsTableComments() {

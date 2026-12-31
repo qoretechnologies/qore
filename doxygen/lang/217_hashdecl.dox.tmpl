@@ -199,14 +199,14 @@ hash<Parent<?>> parent = child;
     @code{.py}
 Queue<string> q();
 q.push(value: "ready");
-hash<QueueTryResult<string>> q_result = q.tryGet();
-if (q_result.exists) {
+*hash<QueueTryResult<string>> q_result = q.tryGet();
+if (exists q_result) {
     string value = q_result.value;
 }
 
 Channel<int> ch(1);
 ch.send(value: 42);
-hash<ChannelTryResult<int>> ch_result = ch.tryRecv();
+*hash<ChannelTryResult<int>> ch_result = ch.tryRecv();
 
 hash<string, number> totals = {"net": 10.5};
 HashPairIterator<number> it(totals);

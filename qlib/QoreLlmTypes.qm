@@ -1643,7 +1643,7 @@ public class AbstractLlmProvider {
     }
 
     #! Returns @ref True if the provider gives @ref LlmBackendConfig::tls_options to the clients that it creates
-    /** The default implementation returns @ref False: a provider that creates no client of its own (ex: a provider
+    /** The default implementation returns @ref False "False": a provider that creates no client of its own (ex: a provider
         that calls a callback) cannot apply the options, and creating it with them raises \c LLM-CONFIG-ERROR.  A
         provider that creates its REST clients itself overrides this method to return @ref True and gives the
         options of @ref getClientTlsOptions() to every client it creates for its service.
@@ -3178,6 +3178,7 @@ public hashdecl LlmAsyncSubmission {
 
     @par Example
     @code{.py}
+%requires QoreLlmUtils
 LlmThreadPoolExecutor executor(4);
 LlmCancellation stop();
 LlmAsyncOperation op = backend.chatCompletionsAsync(body, <LlmAsyncCallOptions>{

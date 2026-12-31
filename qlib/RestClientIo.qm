@@ -131,9 +131,9 @@ hash<RestResponseInfo> resp2 = f2.get(30s);
 
     @section restclientio_retries Opt-in Transient Failure Retries
 
-    All subclasses inherit @ref RestClientIo::restDoRequestWithRetry() and
-    @ref RestClientIo::restPostWithRetry(). Existing request methods do not enable retries.
-    @ref RestRetryPolicy provides the same policy to custom request implementations via a typed callback.
+    All subclasses inherit @ref RestClientIo::RestClientIo::restDoRequestWithRetry() "RestClientIo::restDoRequestWithRetry()" and
+    @ref RestClientIo::RestClientIo::restPostWithRetry() "RestClientIo::restPostWithRetry()". Existing request methods do not enable retries.
+    @ref RestClientIo::RestRetryPolicy "RestRetryPolicy" provides the same policy to custom request implementations via a typed callback.
 
     The defaults allow four attempts per request, with full-jitter exponential backoff starting at 500ms
     and capped at 8s. A policy has a 30s total budget; a positive caller timeout further limits it.
@@ -233,7 +233,7 @@ hash<RestResponseInfo> resp = rest.restGet("/v1/data");
 
     @section restclientio_pool Connection Pooling
 
-    The @ref RestClientIoPool class inherits both @ref RestClientIo and
+    The @ref RestClientIo::RestClientIoPool "RestClientIoPool" class inherits both @ref RestClientIo and
     @ref Qore::Thread::AbstractConnectionPool "AbstractConnectionPool", so it can be
     used both as a REST client and as a pool.  Since @ref RestClientIo already multiplexes
     concurrent requests over shared HTTP/2 and HTTP/3 connections, \c acquire() simply
@@ -4725,7 +4725,7 @@ while (*hash<SseMessageInfo> evt = reader.readEvent(30s)) {
             @par Example
             @code{.py}
 RestClientIo rest({"url": "https://api.example.com"});
-rest.restSseStream("GET", "/events", sub (hash<SseMessageInfo> evt) {
+rest.restSseStream("GET", "/events", bool sub (hash<SseMessageInfo> evt) {
     printf("event=%s data=%s\n", evt.event, evt.data);
     return True;  # return False to stop
 });
@@ -9682,7 +9682,7 @@ rest.addSensitiveHeaders("Qorus-Token");
         /** The path is masked with the configured @ref setUrlPathMask() callback, if any, which fails closed to
             \c "/<masked>" if it raises an exception; then the values of the query parameters with sensitive names in
             the result are masked as with @ref HttpServer::mask_sensitive_url_query_values()
-            "mask_sensitive_url_query_values()" (the default @ref HttpServer::HttpQueryLogMasking::NameMasked
+            "mask_sensitive_url_query_values()" (the default @ref HttpServer::HttpQueryLogMasking
             "NameMasked" mode), also without a callback.  The logs and the exceptions of the client give request paths
             masked in this way.
 
@@ -12371,14 +12371,19 @@ RestClientIo client(opts, mgr);
 
             @par Example
             @code{.py}
+%requires DataProvider
+class EventPrinter inherits DataProvider::Observer {
+    update(string event_type, hash<auto> payload) {
+        if (event_type == HttpClientStreamingIo::EVENT_SSE_DATA) {
+            printf("SSE event: %y\n", payload);
+        }
+    }
+}
+
 RestClientIo rest({"url": "https://api.example.com"});
 HttpClientStreamingIo::SseObservable obs = rest.restObserveSse("POST", "/v1/stream",
     {"prompt": "Hello"}, NOTHING, {"serialization": "json"});
-obs.registerObserver(sub (string event_type, auto data) {
-    if (event_type == HttpClientStreamingIo::EVENT_SSE_DATA) {
-        printf("Event: %y\n", data);
-    }
-});
+obs.registerObserver(new EventPrinter());
 obs.observersReady();
             @endcode
         */

@@ -315,7 +315,7 @@ list<hash<DataProvider::SensitiveOptionFinding>> findings = ConnectionSchemeOpti
       every scheme
     - the value of the first sensitive parameter of a section is masked (an empty value stays empty) and so is all
       that follows it, as it can be a part of the value: the rest of the section as \c "<masked>" and all the
-      sections, the port and the path after it (ex: <tt>?token=t&page=2#f</tt> gives
+      sections, the port and the path after it (ex: <tt>?token=t&page=2\#f</tt> gives
       <tt>?token=&lt;masked&gt;&&lt;masked&gt;\#&lt;masked&gt;</tt>); the parameters before it are given as they are
     - a section that cannot be split unambiguously is given as \c "<masked>" as a whole, after its separator, and
       all that follows it is masked too: a section with a \c "#" or a \c "?", a query or fragment with a \c ";",
@@ -417,7 +417,7 @@ list<hash<DataProvider::SensitiveOptionFinding>> findings = ConnectionSchemeOpti
 
     Each presentation field retains its source reference when copied unchanged. Changing defaults or technical
     properties preserves that reference. Changing wording creates an identity in the new producer's catalog.
-    Use @ref connection_option_override() for partial option overrides so flags and references are preserved.
+    Use @ref ConnectionProvider::connection_option_override() "connection_option_override()" for partial option overrides so flags and references are preserved.
     Catalog extraction never constructs a connection or calls dynamic metadata callbacks.
 
     Run @c qore-data-provider-i18n with @c --update-source-tree to extract catalogs, then translate all twelve
@@ -1668,7 +1668,7 @@ public string sub get_connection_url(string str) {
 #! returns an AbstractConnection object if the identifier is known to a registered connection provider
 /** @par Example:
     @code{.py}
-string connstr = get_connection(str);
+AbstractConnection conn = get_connection("my-connection");
     @endcode
 
     @param conn the connection identifier

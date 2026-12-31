@@ -169,8 +169,8 @@ printf("%Y\n", ans.body);
 
     @section restclienttargets Explicit Request Targets
 
-    New code can use @ref RestRequestTarget with @ref RestPathMode::ApiRelative (the default) or
-    @ref RestPathMode::OriginAbsolute. API-relative targets append an endpoint to the API root even when
+    New code can use @ref RestClient::RestRequestTarget "RestRequestTarget" with @ref RestClient::RestPathMode::ApiRelative "RestPathMode::ApiRelative" (the default) or
+    @ref RestClient::RestPathMode::OriginAbsolute "RestPathMode::OriginAbsolute". API-relative targets append an endpoint to the API root even when
     the endpoint starts with a slash. With root \c /api, both \c users and \c /users send \c /api/users;
     \c /api/users sends \c /api/api/users. Origin-absolute targets require a leading slash and bypass the root.
 
@@ -181,7 +181,7 @@ printf("%Y\n", ans.body);
         json_text, {"Content-Type": "application/json"});
     @endcode
 
-    The shared @ref rest_request_path() composer treats roots \c /api and \c /api/ identically, preserves
+    The shared @ref RestClient::rest_request_path() "rest_request_path()" composer treats roots \c /api and \c /api/ identically, preserves
     internal slashes and query text, and joins query-only endpoints without inserting a slash. Roots must
     contain only a path: move any query from the root into the request target. A schema that manages URI
     paths supplies the API root instead of the connection path. This is API-root composition, not URI-reference
@@ -4769,6 +4769,8 @@ public hash<auto> sub rest_service_tls_options(hash<auto> opts, *hash<auto> trus
 
     @par Example:
     @code{.py}
+%requires Swagger
+
 rest_schema_loader_options(True);                               # {"parse_flags": -1}
 rest_schema_loader_options(Swagger::LM_ACCEPT_QUERY_OBJECTS);   # {"parse_flags": 128}
 rest_schema_loader_options(False);                              # NOTHING
@@ -11320,7 +11322,7 @@ rest.addSensitiveHeaders("Qorus-Token");
     /** The path is masked with the configured @ref setUrlPathMask() callback, if any, which fails closed to
         \c "/<masked>" if it raises an exception; then the values of the query parameters with sensitive names in the
         result are masked as with @ref HttpServer::mask_sensitive_url_query_values() "mask_sensitive_url_query_values()"
-        (the default @ref HttpServer::HttpQueryLogMasking::NameMasked "NameMasked" mode), also without a callback.
+        (the default @ref HttpServer::HttpQueryLogMasking "NameMasked" mode), also without a callback.
 
         @since %RestClient 2.7
     */
@@ -21678,7 +21680,7 @@ public class RestConnection inherits AbstractRestConnection {
 
     #! returns the URL that a connection uses: its own when it names a host, the endpoint for a placeholder
     /** the rule of @ref endpointConfig() for a URL that is already set, which an update hook
-        (@ref UpdateOptionsInterface::setUpdateOptionsCode()) applies when a host application loads or commits the
+        (@ref ConnectionProvider::UpdateOptionsInterface::setUpdateOptionsCode() "UpdateOptionsInterface::setUpdateOptionsCode()") applies when a host application loads or commits the
         connection: a URL that names a host of its own is kept as it is, and only a placeholder is replaced
 
         @param url the URL of the connection
@@ -22731,8 +22733,8 @@ public class RestRequestPollOperation inherits Qore::AbstractPollOperation<auto>
 
     @par Factory Example
     @code{.py}
-RestClientPool pool(sub () { return new RestClient({"url": "https://api.example.com"}); },
-    {"min": 2, "max": 10});
+RestClientPool pool(AbstractRestClient sub () { return new RestClient({"url": "https://api.example.com"}); },
+    <Qore::Thread::ConnectionPoolOptions>{"min": 2, "max": 10});
 AbstractRestClient rc = pool.acquire();
 on_exit pool.release();
 hash<RestResponseInfo> resp = rc.restGet("/api/data");
@@ -22741,7 +22743,7 @@ hash<RestResponseInfo> resp = rc.restGet("/api/data");
     @par Options Example
     @code{.py}
 RestClientPool pool({"url": "https://api.example.com", "data": "json"},
-    {"min": 2, "max": 10});
+    <Qore::Thread::ConnectionPoolOptions>{"min": 2, "max": 10});
 AbstractRestClient rc = pool.acquire();
 on_exit pool.release();
 hash<RestResponseInfo> resp = rc.restGet("/api/data");

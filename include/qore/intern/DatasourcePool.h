@@ -288,8 +288,13 @@ protected:
         with fork() while a thread of the parent was changing them; see forkCheckUnlocked() and reserveStorage()
     */
     std::unique_ptr<int[]> tid_list;
+    //! sentinel in tid_list[] while the idle reaper is closing a connection outside the pool lock (qore#9913)
+    static constexpr int REAPER_TID = -1;
+
     //! per-connection allocation transaction IDs, parallel to \c pool and \c tid_list; protected by the pool lock
     std::unique_ptr<int64[]> tx_id_list;
+    //! monotonic timestamp (us) when each free connection was last released; allocated only when idle_timeout_ms > 0
+    std::unique_ptr<int64[]> last_released_us;
     //! monotonic counter for per-allocation transaction IDs (0 means no allocation); protected by the pool lock
     int64 next_tx_id = 0;
     //! leaf lock protecting visitor-read fields (warning_callback, callback_arg, config q/arg/mctx) so
@@ -322,12 +327,32 @@ protected:
 #ifdef DEBUG
     //! signalled with the pool lock held when a thread starts to wait for a free connection; see dbgWaitForWaiters()
     QoreCondition dbg_waiter_cond;
+    //! signalled on idle-reaper state changes for event-driven tests (qore#9913)
+    QoreCondition dbg_idle_cond;
     //! microseconds added to the measured time of the next wait for a free connection; see dbgAddNextWait()
     int64 dbg_next_wait_us = 0;
+    //! number of connections closed by idle timeout (debug tests only)
+    int64 dbg_idle_closed = 0;
     //! if true, the next growth of the storage of the connections fails with std::bad_alloc; see
     //! dbgFailNextStorageGrowth()
     bool dbg_fail_storage_growth = false;
+    //! 1: pause inside unlocked close window until cleared; 2: pause until destructor sets reaper_stop
+    int dbg_pause_idle_close = 0;
+    //! true while the idle reaper is paused in its unlocked close window
+    bool dbg_idle_closing = false;
+    //! if true, starting the idle reaper thread fails to exercise the lazy fallback
+    bool dbg_fail_reaper_start = false;
+    //! recorded by the idle reaper thread to verify it runs with no Program and no SandboxManager
+    bool dbg_reaper_no_program = false;
+    bool dbg_reaper_no_sandbox = false;
 #endif
+
+    const int64 idle_timeout_ms;
+    QoreCondition idle_cond;
+    QoreCondition idle_done_cond;
+    bool reaper_running = false;
+    bool reaper_stop = false;
+    unsigned fallback_closing = 0;
 
     int64 tl_timeout_ms,
         stats_reqs,
@@ -453,6 +478,27 @@ protected:
     DLLLOCAL Datasource* getDS(bool& new_ds, ExceptionSink* xsink);
     //! releases the connection that the calling thread holds; the thread must hold one
     DLLLOCAL void freeDS(ExceptionSink* xsink);
+    //! slow path of freeDS() when idle_timeout_ms > 0 (qore#9913)
+    DLLLOCAL void freeDSIdle(int tid, ExceptionSink* xsink);
+    //! places \a idx back on free_list with MRU order and starts/falls back the idle reaper if needed (lock held)
+    DLLLOCAL void freeDSIdleLocked(int idx, SafeLocker& sl);
+    //! returns effective open count (in-use + free open) and sets \a has_closable if any free non-first slot is open
+    DLLLOCAL unsigned countOpenLocked(bool& has_closable);
+    //! pops expired excess open connections off free_list and marks them REAPER_TID (lock held), capturing each
+    //! Datasource* while locked so concurrent reserveStorage() cannot invalidate pool[]; returns earliest remaining
+    //! idle release timestamp (0 if none)
+    DLLLOCAL int64 collectExpiredIdleLocked(std::vector<std::pair<int, Datasource*>>& to_close);
+    //! closes slots collected by collectExpiredIdleLocked() outside the lock and returns them closed to free_list
+    DLLLOCAL void closeIdleSlotsUnlocked(const std::vector<std::pair<int, Datasource*>>& to_close, SafeLocker& sl,
+            bool is_fallback);
+    //! starts the on-demand idle reaper thread, or falls back to lazy close if q_start_thread() fails (lock held)
+    DLLLOCAL void startOrFallbackIdleReaperLocked(SafeLocker& sl);
+    //! signals the idle reaper to stop and waits until it and any in-flight fallback close finish (lock held)
+    DLLLOCAL void stopIdleReaperLocked(SafeLocker& sl);
+    //! acquires the pool lock and stops the idle reaper
+    DLLLOCAL void stopIdleReaper();
+    DLLLOCAL static void idleReaperEntry(ExceptionSink* xsink, void* arg);
+    DLLLOCAL void idleReaperLoop();
     //! releases the connection \a ds (any connection if \a ds is null) if the calling thread still holds it, and does nothing if it does not
     /** A connection is released by the call that allocated it, and also by a call that recovery code makes while that
         call runs (ex: from a mutation observer, with the connection lost), so that the call that allocated it must not
@@ -474,7 +520,7 @@ public:
 
     // 1 <= mn <= mx; init() raises DATASOURCEPOOL-CONSTRUCTOR-ERROR otherwise
     DLLLOCAL DatasourcePool(ExceptionSink* xsink, DBIDriver* ndsl, const char* user, const char* pass, const char* db, const char* charset, const char* hostname, unsigned mn, unsigned mx, int port = 0, const QoreHashNode* opts = 0, Queue* q = nullptr, QoreValue a = QoreValue(),
-            const qore_ds_option_setter* source = nullptr);
+            const qore_ds_option_setter* source = nullptr, int64 idle_ms = 0);
     DLLLOCAL DatasourcePool(const DatasourcePool& old, ExceptionSink* xsink);
 
     //! creates a pool with the limits \a mn and \a mx from the copy snapshot of a datasource (Datasource::newPool(),
@@ -500,11 +546,23 @@ public:
         // the waiters are threads of the parent; the connections they held are given up when the pool is next used
         // (see forkCheckUnlocked())
         qore_condition_ops(static_cast<QoreCondition*>(this)).reinitAfterFork();
+        qore_condition_ops(&idle_cond).reinitAfterFork();
+        qore_condition_ops(&idle_done_cond).reinitAfterFork();
+        reaper_running = false;
+        reaper_stop = false;
+        fallback_closing = 0;
 #ifdef DEBUG
         // a thread of the parent can wait on it in dbgWaitForWaiters()
         qore_condition_ops(&dbg_waiter_cond).reinitAfterFork();
+        qore_condition_ops(&dbg_idle_cond).reinitAfterFork();
         // set for a wait of a thread of the parent
         dbg_next_wait_us = 0;
+        dbg_idle_closed = 0;
+        dbg_pause_idle_close = 0;
+        dbg_idle_closing = false;
+        dbg_fail_reaper_start = false;
+        dbg_reaper_no_program = false;
+        dbg_reaper_no_sandbox = false;
 #endif
         QoreThreadLock::reinitAfterFork();
         wait_count = 0;
@@ -530,6 +588,9 @@ public:
         // a method that still ran in another thread when the object was deleted can have opened a connection or set a
         // value since
         if (ROdereference()) {
+            if (idle_timeout_ms) {
+                stopIdleReaper();
+            }
             // the connections are closed here, where an error closing one can be raised
             closeConnections(xsink);
             releaseValues(xsink);
@@ -668,6 +729,11 @@ public:
 
     //! makes the next growth of the storage of the connections fail with std::bad_alloc; see lib/ql_debug.cpp
     DLLLOCAL void dbgFailNextStorageGrowth();
+
+    //! debug helpers for idle connection timeout tests (qore#9913); see lib/ql_debug.cpp
+    DLLLOCAL QoreHashNode* dbgIdleInfo() const;
+    DLLLOCAL bool dbgIdleWait(int what, int64 arg, int timeout_ms);
+    DLLLOCAL void dbgIdleCtrl(int op, int64 arg);
 #endif
 
     // functions supporting DatasourceStatementHelper
@@ -757,6 +823,10 @@ public:
     DLLLOCAL unsigned getErrorTimeout() const {
         AutoLocker al(static_cast<QoreThreadLock*>(const_cast<DatasourcePool*>(this)));
         return tl_timeout_ms;
+    }
+
+    DLLLOCAL int64 getIdleTimeout() const {
+        return idle_timeout_ms;
     }
 
     DLLLOCAL void setEventQueue(Queue* q, QoreValue arg, ExceptionSink* xsink);

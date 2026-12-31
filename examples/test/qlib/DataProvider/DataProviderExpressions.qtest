@@ -68,6 +68,7 @@ class DataProviderExpressionsTest inherits QUnit::Test {
         addTestCase("crypto tests", \cryptoTests());
         addTestCase("ternary tests", \ternaryTests());
         addTestCase("now() tests", \nowTests());
+        addTestCase("statement_time() tests", \statementTimeTests());
         addTestCase("list/collection tests", \listCollectionTests());
         addTestCase("split tests", \splitTests());
         addTestCase("serialization tests", \serializationTests());
@@ -395,6 +396,22 @@ class DataProviderExpressionsTest inherits QUnit::Test {
         assertEq("no", eval_expr("ternary", (False, "yes", "no")));
         assertEq(42, eval_expr("ternary", (True, 42, 0)));
         assertEq(0, eval_expr("ternary", (False, 42, 0)));
+    }
+
+    statementTimeTests() {
+        hash<DataProviderExpression> stamp = DataProvider::parseDpqlExpression("statement_time()");
+        assertEq(DP_FUNC_STATEMENT_TIME, stamp.exp);
+        auto info = dp_get_all_expression_info(){stamp.exp};
+        assertEq(("Date/Time",), info.groups);
+        assertEq(0, AbstractDataProvider::getRequiredArgCount(info));
+        assertEq(AbstractDataProviderTypeMap."date", info.return_type);
+        assertEq("statement_time()", DataProvider::serializeDpqlExpression(stamp));
+        date start = now_us();
+        auto value = AbstractDataProvider::evalGenericExpressionValue({}, stamp);
+        assertEq("date", value.type());
+        assertTrue(value >= start && value <= now_us());
+        DpqlParser parser(DataProviderGenericExpressions);
+        assertEq("DPQL-W002", parser.parseWithInfo("statement_time(1)").diagnostics[0].code);
     }
 
     nowTests() {

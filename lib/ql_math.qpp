@@ -164,7 +164,7 @@ number decimal_modulus(number lhs, number rhs) [flags=RET_VALUE_ONLY,NAMED_ARGS]
 //! Tries exact decimal addition, subtraction or multiplication of a buffer and another buffer or scalar
 /** @param lhs the left operand
     @param rhs the right operand
-    @param op one of `+`, `-`, `*`
+    @param op one of \c +, \c -, \c *
 
     @return a decimal128 buffer with a missing element wherever either input is missing, or @ref nothing
     if an operand or operation is unsupported or the result needs more than 38 digits. In that case the

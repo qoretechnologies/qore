@@ -705,7 +705,7 @@ hash<auto> sub mount_step(int budget_ms) {
 
     @code{.py}
 %modern
-release() {
+sub release() {
     # BROKEN: on a cancelled thread lock() throws THREAD-CANCELLED, "owned" is never cleared, and
     # every thread waiting for this ownership blocks forever
     m.lock();
@@ -722,7 +722,7 @@ release() {
 
     @code{.py}
 %modern
-release() {
+sub release() {
     defer_thread_cancel(sub () {
         m.lock();
         on_exit m.unlock();

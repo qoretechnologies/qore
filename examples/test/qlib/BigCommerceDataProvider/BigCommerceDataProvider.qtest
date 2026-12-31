@@ -57,7 +57,7 @@ class FakeBigCommerceHandler inherits AbstractHttpRequestHandler {
     }
 
     hash<HttpResponseInfo> handleRequest(hash<auto> cx, hash<auto> hdr, *data body) {
-        if (TestConnectionCount::foreignTcpRequest(cx)) {
+        if (TestConnectionCount::foreignTcpRequest(cx, hdr)) {
             return <HttpResponseInfo>{"code": 404};
         }
         requests += {
@@ -142,7 +142,7 @@ class LocalBigCommerceLists inherits AbstractHttpRequestHandler {
     }
 
     hash<HttpResponseInfo> handleRequest(hash<auto> cx, hash<auto> hdr, *data body) {
-        if (TestConnectionCount::foreignTcpRequest(cx)) {
+        if (TestConnectionCount::foreignTcpRequest(cx, hdr)) {
             return <HttpResponseInfo>{"code": 404};
         }
         bool v2 = hdr.path =~ /v2\//;
@@ -200,7 +200,7 @@ class FakeBigCommerceTokenHandler inherits AbstractHttpRequestHandler {
     }
 
     hash<HttpResponseInfo> handleRequest(hash<auto> cx, hash<auto> hdr, *data body) {
-        if (TestConnectionCount::foreignTcpRequest(cx)) {
+        if (TestConnectionCount::foreignTcpRequest(cx, hdr)) {
             return <HttpResponseInfo>{"code": 404};
         }
         ++requests;
@@ -404,6 +404,7 @@ public class BigCommerceDataProviderTest inherits QUnit::Test {
                 "url": local_url,
                 "token": "fake-token",
                 "store_hash": "fake-hash",
+                "headers": TestConnectionCount::ownTokenHeader(),
             },
         });
     }
@@ -981,7 +982,8 @@ public class BigCommerceDataProviderTest inherits QUnit::Test {
         int port = server.addListener(<HttpListenerOptionInfo>{"node": "127.0.0.1", "service": 0}).port;
         server.setDefaultHandler("bigcommerce", lists);
         RestClientIo::RestClientIo rest = new BigCommerceRestClient::BigCommerceRestClientIo({
-            "url": "http://127.0.0.1:" + port + "/stores/abc", "token": "x"});
+            "url": "http://127.0.0.1:" + port + "/stores/abc", "token": "x",
+            "headers": TestConnectionCount::ownTokenHeader()});
 
         # the service's address lists have no times
         hash<string, Class> events = BigCommerceEventsDataProvider::ChildMap
@@ -1052,7 +1054,8 @@ public class BigCommerceDataProviderTest inherits QUnit::Test {
         int port = server.addListener(<HttpListenerOptionInfo>{"node": "127.0.0.1", "service": 0}).port;
         server.setDefaultHandler("bigcommerce", lists);
         RestClientIo::RestClientIo rest = new BigCommerceRestClient::BigCommerceRestClientIo({
-            "url": "http://127.0.0.1:" + port + "/stores/abc", "token": "x"});
+            "url": "http://127.0.0.1:" + port + "/stores/abc", "token": "x",
+            "headers": TestConnectionCount::ownTokenHeader()});
         # the newest order is read first
         lists.answered = sub (string order) {
             assertEq("2", order);
@@ -1086,6 +1089,7 @@ public class BigCommerceDataProviderTest inherits QUnit::Test {
             "bigcommercerestclient_options": {
                 "url": "http://127.0.0.1:" + port + "/stores/abc",
                 "token": "test-token",
+                "headers": TestConnectionCount::ownTokenHeader(),
             },
         });
         assertTrue(provider.getRestClient() instanceof BigCommerceRestClient::BigCommerceRestClientIo);
@@ -1397,7 +1401,8 @@ public class BigCommerceDataProviderTest inherits QUnit::Test {
     #! Customer addresses have no date, and are found by their ID and their content
     watchCustomerAddressTests() {
         RestActionServer server();
-        BigCommerceRestClient::BigCommerceRestClientIo rest({"url": server.url, "token": "test-token"});
+        BigCommerceRestClient::BigCommerceRestClientIo rest({"url": server.url, "token": "test-token",
+            "headers": TestConnectionCount::ownTokenHeader()});
         const string Request = "GET /v3/customers/addresses";
         # sets the pages of the list
         code answer = sub (list<auto> pages, *int total) {
@@ -1537,6 +1542,7 @@ public class BigCommerceDataProviderTest inherits QUnit::Test {
                 "url": server.url,
                 "store_hash": "live1",
                 "token": "test-token",
+                "headers": TestConnectionCount::ownTokenHeader(),
             });
             string other_request = "GET /stores/live1/v3/customers/addresses";
             code other_answer = sub (list<auto> addresses) {

@@ -127,7 +127,7 @@ sub validate_mongo_filter_node(auto node, string key_path, string err_code, stri
     \c updateRecords, \c deleteRecords); False for single-document operations (\c updateOne, \c deleteOne,
     \c replaceOne)
     @param match_all_val explicit boolean opt-in to affect every document in the collection when \a filter is missing
-    or empty; must be a real @ref bool or @ref nothing
+    or empty; must be a real @ref bool_type "bool" or @ref nothing
     @param op_name operation name for error messages
     @param err_code exception error code to throw on invalid or empty filter
 

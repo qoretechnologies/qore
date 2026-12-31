@@ -809,10 +809,10 @@ bool sub is_plain_url_host_intern(string addr) {
     @par Example:
     @code{.py}
 string s = get_bit_string(5);       # returns "101"
-string s = get_bit_string(5, 8);    # returns "00000101" (padded to 8 bits)
-string s = get_bit_string(0);       # returns "0"
-string s = get_bit_string(255);     # returns "11111111"
-string s = get_bit_string(255, 16); # returns "0000000011111111"
+s = get_bit_string(5, 8);           # returns "00000101" (padded to 8 bits)
+s = get_bit_string(0);              # returns "0"
+s = get_bit_string(255);            # returns "11111111"
+s = get_bit_string(255, 16);        # returns "0000000011111111"
     @endcode
 
     @throw INVALID-BITS Thrown if \a min_bits is less than 0 or greater than 64
@@ -958,7 +958,7 @@ public int sub compare_version(string lv, string rv) {
 #! returns a platform-specific normalized path name (starting from /, eliminates \c ".", \c "..", and \c "//")
 /** @par Example:
     @code{.py}
-string path = normalize_dir(path);
+string norm = normalize_dir(path);
     @endcode
 
     Currently only Windows and UNIX-style directories are supported; this function calls either:
@@ -1000,13 +1000,13 @@ public string sub normalize_dir(string path, *string cwd) {
 #! returns a normalized UNIX path name (starting from /, eliminates \c ".", \c "..", and \c "//")
 /** @par Example:
     @code{.py}
-string path = normalize_dir_unix(path, "/var/tmp");
+string norm = normalize_dir_unix(path, "/var/tmp");
     @endcode
 
     For example, calling:
-    @code{.py} normalize_dir("../../test/.//dir"); @endcode
-    from current directory \c "/opt/qorus/sub/dir" returns:
-    @code{.py} "/opt/qorus/test/dir" @endcode
+    @code{.py} normalize_dir_unix("../../test/.//dir"); @endcode
+    from current directory \c "/opt/app/sub/dir" returns:
+    @code{.py} "/opt/app/test/dir" @endcode
 
     @param path the path to normalize
     @param cwd the current working directory; if not given and the current working
@@ -1060,11 +1060,11 @@ public string sub normalize_dir_unix(string path, *string cwd) {
 #! returns a normalized Windows path name (eliminates \c ".", \c "..", and \c "//")
 /** @par Example:
     @code{.py}
-string path = normalize_dir_windows(path, "c:\\qore"));
+string norm = normalize_dir_windows(path, "c:\\qore");
     @endcode
 
     For example, calling:
-    @code{.py} normalize_dir("..\..\test\.\\dir"); @endcode
+    @code{.py} normalize_dir_windows("..\\..\\test\\.\\dir"); @endcode
     from current directory \c "c:\\lang\\qore\\prog1" returns:
     @code{.py} "c:\\lang\\test\\dir" @endcode
 
@@ -1195,7 +1195,7 @@ sub remove_parent_segments(reference<list> l, int root_len) {
 #! returns a path as a relative path from another directory
 /** @par Example:
     @code{.py}
-string path = get_relative_path("/var/tmp", path);
+string rel = get_relative_path("/var/tmp", path);
     @endcode
 
     @param basedir the directory that the result will be relative to
@@ -3280,7 +3280,7 @@ const string RE_FLOAT = '^\s*[-+]?('
     - @ref False "False" for \c "false", \c "off", \c "no", \c "n", \c "disable" followed by ASCII letters only (ex:
       \c "disabled"), or a decimal integer (with an optional sign) equal to zero
     - @ref nothing for any other string, including an empty string and a string that is not valid in its encoding
-      (see @ref Qore::<string>::isEncodingValid() "<string>::isEncodingValid()"), such as a UTF-8 string with an
+      (see @ref Qore::zzz8stringzzz9::isEncodingValid() "<string>::isEncodingValid()"), such as a UTF-8 string with an
       invalid byte sequence; no exception is raised for it, so that the caller raises its own error
 
     @note unlike @ref Qore::parse_boolean() "parse_boolean()", which converts a number with the C library's
@@ -3386,9 +3386,9 @@ public bool sub is_number(string text, bool pure = False) {
     @par Example:
     @code{.py}
 string s = lpad("123", 5);       # returns "  123" (padded with spaces)
-string s = lpad("ABC", 9, "-");  # returns "------ABC" (padded with dashes)
-string s = lpad("ABCDEF", 4);    # returns "CDEF" (truncated, keeps rightmost)
-string s = lpad("test", 0);      # returns "" (zero length)
+s = lpad("ABC", 9, "-");         # returns "------ABC" (padded with dashes)
+s = lpad("ABCDEF", 4);           # returns "CDEF" (truncated, keeps rightmost)
+s = lpad("test", 0);             # returns "" (zero length)
     @endcode
 
     @since Util 1.2
@@ -3422,9 +3422,9 @@ public string sub lpad(softstring text, int length, string padding = ' ') {
     @par Example:
     @code{.py}
 string s = rpad("123", 5);       # returns "123  " (padded with spaces)
-string s = rpad("ABC", 9, "-");  # returns "ABC------" (padded with dashes)
-string s = rpad("ABCDEF", 4);    # returns "ABCD" (truncated, keeps leftmost)
-string s = rpad("test", 0);      # returns "" (zero length)
+s = rpad("ABC", 9, "-");         # returns "ABC------" (padded with dashes)
+s = rpad("ABCDEF", 4);           # returns "ABCD" (truncated, keeps leftmost)
+s = rpad("test", 0);             # returns "" (zero length)
     @endcode
 
     @since Util 1.2
@@ -3720,14 +3720,14 @@ public list<auto> sub flatten(softlist<auto> arg) {
     @par Example:
     @code{.py}
 list<int> l = parse_ranges("1, 2, 3");     # returns (1, 2, 3)
-list<int> l = parse_ranges("1-5");         # returns (1, 2, 3, 4, 5)
-list<int> l = parse_ranges("3,5, 7-9");    # returns (3, 5, 7, 8, 9)
-list<int> l = parse_ranges("0");           # returns (0,)
-list<int> l = parse_ranges("-5");          # returns (-5,)
-list<int> l = parse_ranges("-3-1");        # returns (-3, -2, -1, 0, 1)
-list<int> l = parse_ranges("-5--3");       # returns (-5, -4, -3)
-list<int> l = parse_ranges("5-3");         # returns (5, 4, 3) (reverse range)
-list<int> l = parse_ranges("");            # returns () (empty list)
+l = parse_ranges("1-5");                   # returns (1, 2, 3, 4, 5)
+l = parse_ranges("3,5, 7-9");              # returns (3, 5, 7, 8, 9)
+l = parse_ranges("0");                     # returns (0,)
+l = parse_ranges("-5");                    # returns (-5,)
+l = parse_ranges("-3-1");                  # returns (-3, -2, -1, 0, 1)
+l = parse_ranges("-5--3");                 # returns (-5, -4, -3)
+l = parse_ranges("5-3");                   # returns (5, 4, 3) (reverse range)
+l = parse_ranges("");                      # returns () (empty list)
     @endcode
 
     @throws PARSE-RANGES-ERROR if the input contains invalid range specifications (e.g., "abc", "1-2-3")
@@ -4895,10 +4895,10 @@ public data sub get_file_from_url(string url, *hash<UrlRetrievalOptions> options
     @par Example:
     @code{.py}
 string s = substitute_env_vars("$HOME/config");      # e.g., "/home/user/config"
-string s = substitute_env_vars("${HOME}/.config");   # e.g., "/home/user/.config"
-string s = substitute_env_vars("user: $USER");       # e.g., "user: david"
-string s = substitute_env_vars("$(PATH)");           # e.g., "/usr/bin:/bin"
-string s = substitute_env_vars("$UNDEFINED");        # returns "" (undefined vars become empty)
+s = substitute_env_vars("${HOME}/.config");          # e.g., "/home/user/.config"
+s = substitute_env_vars("user: $USER");              # e.g., "user: david"
+s = substitute_env_vars("$(PATH)");                  # e.g., "/usr/bin:/bin"
+s = substitute_env_vars("$UNDEFINED");               # returns "" (undefined vars become empty)
     @endcode
 
     @since %Util 1.5.1

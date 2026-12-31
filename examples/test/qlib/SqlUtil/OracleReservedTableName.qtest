@@ -1,0 +1,404 @@
+#!/usr/bin/env qore
+# -*- mode: qore; indent-tabs-mode: nil -*-
+# test-parallel: serial - creates fixed-name reserved-word tables in the shared Oracle schema
+# Copyright (C) 2026 Qore Technologies, s.r.o.
+
+%modern
+
+%prepend-module-path "${SCRIPT_DIR}/../../../../qlib"
+%requires Util
+%requires SqlUtil
+%requires OracleSqlUtilBase
+%requires QUnit
+
+%exec-class OracleReservedTableNameTest
+
+#! Mock Oracle AbstractDatasource tracking catalog lookup arguments and returning canned rows
+class MockOracleReservedDatasource inherits AbstractDatasource {
+    public {
+        list<hash<auto>> queries = ();
+    }
+
+    private {
+        hash<string, hash<auto>> tab_rows;
+        hash<string, hash<string, list<auto>>> cols_by_table;
+        hash<string, hash<auto>> views_by_name;
+        hash<string, hash<auto>> seqs_by_name;
+        hash<string, hash<auto>> mviews_by_name;
+        hash<string, list<string>> sources_by_key;
+        string user;
+    }
+
+    constructor(hash<string, list<string>> tables_and_cols, *hash<string, hash<auto>> views,
+            *hash<string, hash<auto>> seqs, *hash<string, hash<auto>> mviews,
+            *hash<string, list<string>> sources, string user = "SCOTT") {
+        self.user = user;
+        views_by_name = views ?? {};
+        seqs_by_name = seqs ?? {};
+        mviews_by_name = mviews ?? {};
+        sources_by_key = sources ?? {};
+        foreach hash<auto> i in (tables_and_cols.pairIterator()) {
+            string tname = i.key;
+            list<string> col_names = i.value;
+            int n = col_names.size();
+            tab_rows{tname} = {
+                "owner": user,
+                "table_name": tname,
+                "tablespace_name": "USERS",
+                "read_only": "NO",
+                "dropped": "NO",
+            };
+            cols_by_table{tname} = {
+                "column_name": col_names,
+                "data_type": (map "NUMBER", xrange(n)),
+                "data_length": (map 22, xrange(n)),
+                "data_precision": (map 10, xrange(n)),
+                "data_scale": (map 0, xrange(n)),
+                "nullable": (map "Y", xrange(n)),
+                "data_default": (map NOTHING, xrange(n)),
+                "char_length": (map 0, xrange(n)),
+                "char_used": (map "B", xrange(n)),
+                "comments": (map NOTHING, xrange(n)),
+            };
+        }
+    }
+
+    auto select(string sql, ...) { return vselect(sql, argv); }
+    auto selectRows(string sql, ...) { return vselectRows(sql, argv); }
+    *hash<auto> selectRow(string sql, ...) { return vselectRow(sql, argv); }
+    auto selectTyped(string sql, ...) { return vselect(sql, argv); }
+    auto selectRowsTyped(string sql, ...) { return vselectRows(sql, argv); }
+    auto vselectTyped(string sql, *softlist<auto> vargs) { return vselect(sql, vargs); }
+    auto vselectRowsTyped(string sql, *softlist<auto> vargs) { return vselectRows(sql, vargs); }
+
+    auto vselect(string sql, *softlist<auto> vargs) {
+        queries += {"sql": sql, "args": vargs};
+        if (sql =~ /dbms_utility\.name_resolve/i) {
+            throw "DBI:ORACLE:OCI-ERROR", "ORA-06564: object does not exist";
+        }
+        if (sql =~ /dba_tab_columns|all_tab_columns/i && vargs.size() >= 2) {
+            return cols_by_table{vargs[1]} ?? {};
+        }
+        if (sql =~ /from user_source/i && vargs.size() >= 2) {
+            *list<string> txt = sources_by_key{vargs[0] + ":" + vargs[1]};
+            return txt ? {"text": txt} : {};
+        }
+        return {};
+    }
+
+    auto vselectRows(string sql, *softlist<auto> vargs) {
+        queries += {"sql": sql, "args": vargs};
+        return ();
+    }
+
+    *hash<auto> vselectRow(string sql, *softlist<auto> vargs) {
+        queries += {"sql": sql, "args": vargs};
+        if (sql =~ /from user_tables/i && vargs.size() >= 1) {
+            return tab_rows{vargs[0]};
+        }
+        if (sql =~ /from (?:dba|all)_tables/i && vargs.size() >= 2) {
+            return tab_rows{vargs[1]};
+        }
+        if (sql =~ /from all_views/i && vargs.size() >= 2) {
+            return views_by_name{vargs[1]};
+        }
+        if (sql =~ /from all_sequences/i && vargs.size() >= 2) {
+            return seqs_by_name{vargs[1]};
+        }
+        if (sql =~ /from all_sequences where sequence_name/i && vargs.size() >= 1) {
+            return seqs_by_name{vargs[0]};
+        }
+        if (sql =~ /from user_mviews/i && vargs.size() >= 1) {
+            return mviews_by_name{vargs[0]};
+        }
+        if (sql =~ /from (?:dba|all)_synonyms/i && vargs.size() >= 2 && vargs[1] == "SYN_MIXED_RES") {
+            return {"table_owner": user, "table_name": "Comment", "db_link": NOTHING};
+        }
+        return NOTHING;
+    }
+
+    auto exec(string sql, ...) { return NOTHING; }
+    auto vexec(string sql, *softlist<auto> vargs) { return NOTHING; }
+    auto execRaw(string sql) { return NOTHING; }
+    nothing beginTransaction() {}
+    nothing commit() {}
+    nothing rollback() {}
+    string getDriverName() { return "oracle"; }
+    *string getUserName() { return user; }
+    *string getPassword() { return NOTHING; }
+    *string getDBName() { return "ORCL"; }
+    *string getDBEncoding() { return "UTF8"; }
+    *string getOSEncoding() { return "UTF8"; }
+    *string getHostName() { return "localhost"; }
+    *int getPort() { return 1521; }
+    auto getServerVersion() { return "19.0.0.0.0"; }
+    auto getClientVersion() { return "19.0.0.0.0"; }
+    bool inTransaction() { return False; }
+    bool currentThreadInTransaction() { return False; }
+    hash<auto> getConfigHash() { return {"type": "oracle", "user": user, "db": "ORCL"}; }
+    string getConfigString() { return sprintf("oracle:%s@ORCL", user); }
+    nothing clearWarningCallback() {}
+    nothing setWarningCallback(code callback, auto arg, timeout min_ms = 1000) {}
+    nothing setEventQueue(Queue queue, auto arg) {}
+    auto getOption(string opt) { return NOTHING; }
+    hash<auto> getOptionHash() { return {}; }
+    auto getServerVersion(bool compat) { return "19.0.0.0.0"; }
+}
+
+class OracleReservedTableNameTest inherits QUnit::Test {
+    private {
+        *string live_connstr;
+    }
+
+    constructor() : Test("OracleReservedTableName", "1.0") {
+        live_connstr = ENV.QORE_DB_CONNSTR_ORACLE;
+        if (!live_connstr && ENV.QORE_DB_CONNSTR =~ /^oracle:/) {
+            live_connstr = ENV.QORE_DB_CONNSTR;
+        }
+        addTestCase("mock: reserved-word table found, described, and dropped", \mockReservedTableTest());
+        addTestCase("mock: lowercase and uppercase reserved-word tables coexist cleanly", \mockCoexistingTablesTest());
+        addTestCase("mock: native_case and non-reserved mixed-case guard preserved", \mockNativeAndMixedCaseTest());
+        addTestCase("mock: view, sequence, and code-object catalog lookups", \mockOtherObjectsTest());
+        addTestCase("live Oracle: create, reopen, describe, and drop reserved-word table", \liveOracleReservedTest());
+        set_return_value(main());
+    }
+
+    mockReservedTableTest() {
+        MockOracleReservedDatasource ds({
+            "comment": ("ID", "BODY"),
+        });
+        OracleTable tbl(ds, "comment");
+        assertTrue(tbl.checkExistence(), "reserved-word table 'comment' found in catalog");
+        # Verify synonym resolving to mixed-case reserved word "Comment" preserves "Comment" when !native_case
+        MockOracleReservedDatasource syn_ds({"Comment": ("ID",)});
+        OracleTable syn_tbl(syn_ds, "syn_mixed_res");
+        assertTrue(syn_tbl.checkExistence(), "synonym to mixed-case reserved table 'Comment' resolves");
+        assertEq("Comment", syn_tbl.getName(), "mixed-case reserved synonym target 'Comment' is not lowercased");
+        assertEq("scott.\"Comment\"", syn_tbl.getSqlName());
+        Columns cols = tbl.describe();
+        assertEq(("id", "body"), cols.keys(), "columns of reserved-word table 'comment' described");
+        assertEq("SCOTT.\"comment\"", tbl.getSqlName());
+        assertEq(("drop table SCOTT.\"comment\"",), tbl.getDropSql());
+        # Verify catalog queries for constraints, indexes, triggers, partitions also use "comment"
+        tbl.getPrimaryKey();
+        tbl.getIndexes();
+        tbl.getForeignConstraints();
+        tbl.getConstraints();
+        tbl.getTriggers();
+        tbl.getPartitionStrategy();
+        foreach hash<auto> q in (ds.queries) {
+            if (q.sql =~ /table_name = %v|mview_name = %v|name = %v/i) {
+                assertFalse(inlist("COMMENT", q.args),
+                    sprintf("catalog query must look up 'comment', not 'COMMENT': %s (%y)", q.sql, q.args));
+            }
+        }
+    }
+
+    mockCoexistingTablesTest() {
+        MockOracleReservedDatasource ds({
+            "comment": ("ID", "LOWER_COL"),
+            "COMMENT": ("ID", "UPPER_COL"),
+        });
+        OracleTable lower_tbl(ds, "comment");
+        assertTrue(lower_tbl.checkExistence());
+        assertEq(("id", "lower_col"), lower_tbl.describe().keys(),
+            "opening 'comment' describes the lowercase table");
+
+        OracleTable upper_tbl(ds, "COMMENT");
+        assertTrue(upper_tbl.checkExistence());
+        assertEq(("id", "upper_col"), upper_tbl.describe().keys(),
+            "opening 'COMMENT' describes the uppercase table");
+
+        # When only uppercase COMMENT exists, opening lowercase 'comment' must not silently resolve to COMMENT
+        MockOracleReservedDatasource ds_upper_only({
+            "COMMENT": ("ID", "UPPER_COL"),
+        });
+        OracleTable missing_lower(ds_upper_only, "comment");
+        assertFalse(missing_lower.checkExistence(),
+            "opening 'comment' when only 'COMMENT' exists returns False");
+        OracleTable found_upper(ds_upper_only, "COMMENT");
+        assertTrue(found_upper.checkExistence(),
+            "opening 'COMMENT' when only 'COMMENT' exists returns True");
+    }
+
+    mockNativeAndMixedCaseTest() {
+        # native_case: True with reserved word 'comment' finds 'comment' (not refused as QUOTED-MIXED-CASE)
+        MockOracleReservedDatasource ds_res({
+            "comment": ("ID",),
+            "MY_TABLE": ("ID",),
+            "MyTable": ("ID",),
+            "my_lower": ("ID",),
+        });
+        OracleTable res_native(ds_res, "comment", {"native_case": True});
+        assertTrue(res_native.checkExistence());
+        assertEq(("ID",), res_native.describe().keys());
+
+        # Non-reserved ordinary name still folds to upper case
+        OracleTable plain(ds_res, "my_table");
+        assertTrue(plain.checkExistence());
+        assertEq(("id",), plain.describe().keys());
+
+        # Non-reserved mixed-case table still refused (#10432)
+        OracleTable mixed(ds_res, "MyTable");
+        assertThrows("TABLE-ERROR", "QUOTED-MIXED-CASE|mixed-case", sub () {
+            mixed.describe();
+        });
+
+        # Non-reserved lowercase table with native_case: True still refused (#10432)
+        OracleTable lower_native(ds_res, "my_lower", {"native_case": True});
+        assertThrows("TABLE-ERROR", "QUOTED-MIXED-CASE|mixed-case", sub () {
+            lower_native.describe();
+        });
+    }
+
+    mockOtherObjectsTest() {
+        MockOracleReservedDatasource ds(
+            {},
+            {
+                "comment": {
+                    "view_name": "comment",
+                    "text": "select 1 from dual",
+                    "read_only": "N",
+                    "container_data": "N",
+                },
+            },
+            {
+                "comment": {
+                    "sequence_owner": "SCOTT",
+                    "sequence_name": "comment",
+                    "min_value": 1,
+                    "max_value": 1000,
+                    "increment_by": 1,
+                    "cycle_flag": "N",
+                    "cache_size": 20,
+                    "last_number": 7,
+                    "generated": "N",
+                },
+            },
+            {
+                "COMMENT": {
+                    "mview_name": "COMMENT",
+                    "query": "select 1 from dual",
+                    "logging": "YES",
+                    "use_no_index": "N",
+                    "tablespace_name": "USERS",
+                },
+            },
+            {
+                "FUNCTION:COMMENT": ("function \"COMMENT\" return number is begin return 1; end;",),
+            },
+        );
+        OracleDatabase db(ds);
+        *AbstractView v = db.getView("comment");
+        assertTrue(exists v, "reserved-word view 'comment' found via oracle_get_catalog_name()");
+        *AbstractSequence s = db.getSequence("comment");
+        assertTrue(exists s, "reserved-word sequence 'comment' found via oracle_get_catalog_name()");
+        assertEq(7, db.getCurrentSequenceValue("comment"),
+            "getCurrentSequenceValue('comment') looks up 'comment'");
+        # Materialized views and functions use oracle_get_sql_code_name() (upper case)
+        *OracleMaterializedView mv = db.getMaterializedView("comment");
+        assertTrue(exists mv, "materialized view still looks up 'COMMENT'");
+        *AbstractFunction fn = db.getFunction("comment");
+        assertTrue(exists fn, "function still looks up 'COMMENT'");
+    }
+
+    liveOracleReservedTest() {
+        if (!live_connstr) {
+            testSkip("no Oracle connection string configured (QORE_DB_CONNSTR_ORACLE)");
+        }
+        Datasource ds(live_connstr);
+        on_exit {
+            foreach string t in ("\"comment\"", "\"COMMENT\"", "qore_10473_plain") {
+                try {
+                    ds.exec("drop table " + t + " purge");
+                    ds.commit();
+                } catch () {
+                    try { ds.rollback(); } catch () {}
+                }
+            }
+        }
+
+        # 1. Create table "comment" via OracleTable, reopen, describe, insert/select, and drop
+        {
+            OracleTable t_create(ds, "comment");
+            t_create.setupTable({
+                "columns": {
+                    "id": {"native_type": "number", "size": 10, "notnull": True},
+                    "val": {"native_type": "varchar2", "size": 50},
+                },
+                "primary_key": {"name": "pk_qore_10473_c1", "columns": ("id",)},
+            });
+            t_create.create();
+            ds.commit();
+
+            OracleTable t_open(ds, "comment");
+            assertTrue(t_open.checkExistence(), "live: reopened 'comment' exists");
+            Columns cols = t_open.describe();
+            assertEq(("id", "val"), cols.keys(), "live: reopened 'comment' has expected columns");
+            assertEq(("id",), t_open.getPrimaryKey().keys(), "live: reopened 'comment' primary key found");
+            t_open.insert({"id": 1, "val": "hello"});
+            ds.commit();
+            *hash<auto> row = t_open.selectRow({"where": {"id": 1}});
+            assertEq("hello", row.val, "live: select from 'comment' returns inserted row");
+            t_open.drop();
+            ds.commit();
+            OracleTable t_after(ds, "comment");
+            assertFalse(t_after.checkExistence(), "live: 'comment' no longer exists after drop");
+        }
+
+        # 2. Coexistence: create both "comment" and "COMMENT" with distinct columns
+        {
+            OracleTable t_low_create(ds, "comment");
+            t_low_create.setupTable({
+                "columns": {
+                    "id": {"native_type": "number", "size": 10, "notnull": True},
+                    "low_col": {"native_type": "varchar2", "size": 30},
+                },
+            });
+            t_low_create.create();
+            OracleTable t_up_create(ds, "COMMENT");
+            t_up_create.setupTable({
+                "columns": {
+                    "id": {"native_type": "number", "size": 10, "notnull": True},
+                    "up_col": {"native_type": "varchar2", "size": 30},
+                },
+            });
+            t_up_create.create();
+            ds.commit();
+
+            OracleTable t_low(ds, "comment");
+            assertTrue(t_low.checkExistence());
+            assertEq(("id", "low_col"), t_low.describe().keys(), "live: 'comment' describes lowercase table");
+
+            OracleTable t_low_native(ds, "comment", {"native_case": True});
+            assertTrue(t_low_native.checkExistence());
+            assertEq(("ID", "LOW_COL"), t_low_native.describe().keys(),
+                "live: 'comment' with native_case describes lowercase table");
+
+            OracleTable t_up(ds, "COMMENT");
+            assertTrue(t_up.checkExistence());
+            assertEq(("id", "up_col"), t_up.describe().keys(), "live: 'COMMENT' describes uppercase table");
+
+            t_low.drop();
+            t_up.drop();
+            ds.commit();
+        }
+
+        # 3. Non-reserved table continues to work as before
+        {
+            OracleTable t_plain_create(ds, "qore_10473_plain");
+            t_plain_create.setupTable({
+                "columns": {
+                    "id": {"native_type": "number", "size": 10, "notnull": True},
+                },
+            });
+            t_plain_create.create();
+            ds.commit();
+            OracleTable t_plain(ds, "qore_10473_plain");
+            assertTrue(t_plain.checkExistence());
+            assertEq(("id",), t_plain.describe().keys());
+            t_plain.drop();
+            ds.commit();
+        }
+    }
+}

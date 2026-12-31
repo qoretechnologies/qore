@@ -36,16 +36,20 @@ public namespace HttpClientStreamingIo {
 
     @par Example: Observing SSE events
     @code{.py}
+%requires DataProvider
 %requires HttpClientIo
 %requires HttpClientStreamingIo
 
 HttpClientIo::HttpClientConnectionManager mgr();
 SseObservable obs(mgr, "https://api.example.com", "GET", "/events");
-obs.registerObserver(sub (string event_type, auto data) {
-    if (event_type == EVENT_SSE_DATA) {
-        printf("SSE event: %y\n", data);
+class SsePrinter inherits DataProvider::Observer {
+    update(string event_type, hash<auto> data) {
+        if (event_type == EVENT_SSE_DATA) {
+            printf("SSE event: %y\n", data);
+        }
     }
-});
+}
+obs.registerObserver(new SsePrinter());
 obs.observersReady();
 # ... events delivered via observer callbacks ...
 obs.stopEvents();
@@ -53,6 +57,7 @@ obs.stopEvents();
 
     @par Example: POST with JSON body
     @code{.py}
+%requires json
 SseObservable obs(mgr, "https://api.example.com", "POST", "/stream",
     {"Content-Type": "application/json"},
     make_json({"prompt": "Hello"}),

@@ -81,7 +81,7 @@ module HueRestClient {
 %requires HueRestClient
 %requires ConnectionProvider
 
-HueRestClient rest = get_connection("my-hue-connection");
+HueRestClient rest = cast<HueRestClient>(get_connection("my-hue-connection").get());
 hash<auto> ans = rest.get("/calendar/users/me/calendarList");
 printf("%Y\n", ans.body);
     @endcode

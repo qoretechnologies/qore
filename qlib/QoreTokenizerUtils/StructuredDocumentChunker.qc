@@ -69,6 +69,7 @@ public hashdecl StructuredChunkInfo {
 
     @par Example: Chunk extracted text blocks
     @code{.py}
+%requires json
 hash<auto> config = parse_json(ReadOnlyFile::readTextFile("tokenizer.json"));
 StructuredDocumentChunker chunker(config, {"chunk_size": 512, "chunk_overlap": 50});
 

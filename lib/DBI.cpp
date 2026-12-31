@@ -1218,8 +1218,8 @@ static QoreStringNode* q_dbi_shown_pool_size_option(const QoreValue v) {
 // string (see q_ds_shown_option_value()) (qore#7070); Qore's own pool options "min" and "max" have their own rule
 // (see q_dbi_shown_pool_size_option(); qore#7545)
 static QoreStringNode* q_dbi_shown_option(const qore_dbi_private* dd, const char* key, const QoreValue v) {
-    // Qore's own pool options are shown by their own rule, whatever the driver (qore#7545)
-    if (!strcmp(key, "min") || !strcmp(key, "max")) {
+    // Qore's own pool options are shown by their own rule, whatever the driver (qore#7545, qore#9913)
+    if (!strcmp(key, "min") || !strcmp(key, "max") || !strcmp(key, "idle_timeout_ms")) {
         return q_dbi_shown_pool_size_option(v);
     }
     if (!dd || !dd->isOptionShowable(key)) {

@@ -38,7 +38,7 @@ public class DebugMcpRemoteSession inherits DebugMcpSession {
         int pendingUid;
         #! the connection to the debug server
         WebSocketClient wsc;
-        #! the time that the session waits for an answer of the debug server; @ref nothing: until it arrives or the
+        #! the time that the session waits for an answer of the debug server; @ref nothing "nothing": until it arrives or the
         #! connection ends
         *timeout responseTimeout;
         #! True while the session connects

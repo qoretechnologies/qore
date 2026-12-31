@@ -337,6 +337,9 @@ class PipelineSharedState {
         *code<nothing(string, ...)> error_log;
         *code<nothing(string, ...)> debug_log;
 
+        #! Whether to prepare debug arguments, including for a possible subclass override
+        bool debug_enabled;
+
         #! the lock of the pipeline
         Mutex lck;
 
@@ -360,11 +363,12 @@ class PipelineSharedState {
     }
 
     constructor(string name, *code<nothing(string, ...)> info_log, *code<nothing(string, ...)> error_log,
-            *code<nothing(string, ...)> debug_log, Mutex lck) {
+            *code<nothing(string, ...)> debug_log, Mutex lck, bool subclass) {
         self.name = name;
         self.info_log = info_log;
         self.error_log = error_log;
         self.debug_log = debug_log;
+        debug_enabled = subclass || exists debug_log;
         self.lck = lck;
     }
 
@@ -1006,7 +1010,11 @@ class PipelineQueue {
                 foreach auto data_elem in (data_recs) {
                     softlist<auto> new_elem_recs = processShapedData(processor, data_elem);
                     new_recs += new_elem_recs;
-                    logDebugToPipeline("queue %d data processor %y output: %y", id, elem.className(), new_elem_recs);
+                    if (shared.debug_enabled) {
+                        logDebugToPipeline("queue %d data processor %y output: %y", id, elem.className(), new_elem_recs);
+                    } else if (DataProviderPipelinePriv::running_queue) {
+                        getPipeline();
+                    }
                 }
 
                 if (output_callback && elem_index == elem_count - 1) {
@@ -1053,7 +1061,11 @@ class PipelineQueue {
             throw "PIPELINE-SUBMISSION-ABORTED", sprintf("pipeline %y has aborted", shared.name);
         }
 
-        logDebugToPipeline("queue %d data submission: %y", id, qdata);
+        if (shared.debug_enabled) {
+            logDebugToPipeline("queue %d data submission: %y", id, qdata);
+        } else if (DataProviderPipelinePriv::running_queue) {
+            getPipeline();
+        }
         bool lock = !lck.lockOwner();
         if (lock) {
             lck.lock();
@@ -1180,7 +1192,8 @@ class PipelineQueue {
     /** In a queue thread of the pipeline, the reference is kept in the \c thread_hold of the queue that the thread
         runs (DataProviderPipelinePriv::running_queue), which can be another queue than this one (a parent queue's
         thread submits records to a child queue), until the thread no longer holds the pipeline's lock (see
-        releasePipeline())
+        releasePipeline()). A queue thread also takes this reference when it skips a disabled debug log,
+        so that the pipeline is released at the same point regardless of logging.
     */
     private *DataProviderPipeline getPipeline() {
         *DataProviderPipeline p = parent;
@@ -1706,8 +1719,12 @@ class PipelineQueue {
                         foreach auto data_elem in (data_recs) {
                             softlist<auto> new_elem_recs = processShapedData(processor, data_elem);
                             new_recs += new_elem_recs;
-                            logDebugToPipeline("queue %d data processor %y output: %y", id,
-                                processor.className(), new_elem_recs);
+                            if (shared.debug_enabled) {
+                                logDebugToPipeline("queue %d data processor %y output: %y", id,
+                                    processor.className(), new_elem_recs);
+                            } else if (DataProviderPipelinePriv::running_queue) {
+                                getPipeline();
+                            }
                         }
 
                         # Per-element accounting
@@ -1945,8 +1962,12 @@ class PipelineQueue {
                     }
 
                     data_recs = flush_results;
-                    logDebugToPipeline("queue %d data processor %y flush output: %y", id, elem.className(),
-                        flush_results);
+                    if (shared.debug_enabled) {
+                        logDebugToPipeline("queue %d data processor %y flush output: %y", id, elem.className(),
+                            flush_results);
+                    } else if (DataProviderPipelinePriv::running_queue) {
+                        getPipeline();
+                    }
                     # iterate subsequent processor elements in the queue
                     for (int i = elem_index + 1; i < proc_count; ++i) {
                         # Check once per downstream processor, outside the per-record loop.
@@ -1970,8 +1991,12 @@ class PipelineQueue {
                             }
 
                             new_recs += new_elem_recs;
-                            logDebugToPipeline("queue %d data processor %y processing flushed output: %y", id,
-                                elem2.className(), new_elem_recs);
+                            if (shared.debug_enabled) {
+                                logDebugToPipeline("queue %d data processor %y processing flushed output: %y", id,
+                                    elem2.className(), new_elem_recs);
+                            } else if (DataProviderPipelinePriv::running_queue) {
+                                getPipeline();
+                            }
 
                             # Record metrics for processing flushed data
                             if (mc) {
@@ -2961,6 +2986,10 @@ public class DataProviderPipeline {
         #! Record count
         int record_count = 0;
 
+        #! A subclass can override logInfo() and logDebug() without configuring either callback
+        bool subclass;
+        bool info_enabled;
+
         #! Info log closure; takes a single format string and then arguments for format placeholders
         *code<nothing(string, ...)> info_log;
 
@@ -3026,7 +3055,11 @@ public class DataProviderPipeline {
         @note The object is created with an initial queue with ID 0
     */
     constructor(*hash<PipelineOptionInfo> opts) {
+        # Use the qualified type so that a subclass with the same name also gets the calls.
+        # Never invoke a subclass's fullType() during construction.
+        subclass = call_pseudo(self, "fullType", True) != "object<::DataProvider::DataProviderPipeline>";
         info_log = opts.info_log;
+        info_enabled = subclass || exists info_log;
         error_log = opts.error_log;
         debug_log = opts.debug_log;
         thread_callback = opts.thread_callback;
@@ -3034,7 +3067,7 @@ public class DataProviderPipeline {
         synchronous = opts.synchronous ?? False;
         name = opts.name ?? sprintf("unnamed pipeline %y", self.uniqueHash());
 
-        shared = new PipelineSharedState(name, info_log, error_log, debug_log, lck);
+        shared = new PipelineSharedState(name, info_log, error_log, debug_log, lck, subclass);
 
         # Initialize metrics collector if provided
         if (opts.metrics_collector) {
@@ -3057,7 +3090,7 @@ public class DataProviderPipeline {
         seq = new Sequence();
         cnt = new WaitGroup();
         # the copy's state, with its own errors and queues
-        shared = new PipelineSharedState(shared.name, info_log, error_log, debug_log, lck);
+        shared = new PipelineSharedState(shared.name, info_log, error_log, debug_log, lck, subclass);
         shared.bulk = do_bulk;
 
         # ensure the copy is reset
@@ -3250,7 +3283,9 @@ public class DataProviderPipeline {
 
     #! Submits data for processing
     submit(auto _data) {
-        logInfo("submit data called (%s)", _data.fullType());
+        if (info_enabled) {
+            logInfo("submit data called (%s)", _data.fullType());
+        }
 
         lck.lock();
         on_exit lck.unlock();
@@ -3636,19 +3671,18 @@ public class DataProviderPipeline {
             return;
         }
 
-        if (shape == DataProviderShape::DataFrameBlock) {
-            int rec_cnt = AbstractDataProcessor::shapeRecordCount(_data, shape);
-            logInfo("pipeline %y: DataFrame input records: %d", name, rec_cnt);
-            submitQueueIntern(_data);
-            record_count += rec_cnt;
-        } else if (do_bulk && (shape == DataProviderShape::HashOfLists || shape == DataProviderShape::BufferColumns)
-                && ((int rec_cnt = AbstractDataProcessor::shapeRecordCount(_data, shape)) > 1)) {
-            logInfo("pipeline %y: %s input records: %d", name, AbstractDataProcessor::shapeName(shape), rec_cnt);
-            submitQueueIntern(_data);
-            record_count += rec_cnt;
-        } else {
-            submitDataIntern(_data);
+        # The direct submission already determined the shape and the execution mode.
+        int rec_cnt = AbstractDataProcessor::shapeRecordCount(_data, shape);
+        if (info_enabled) {
+            if (shape == DataProviderShape::DataFrameBlock) {
+                logInfo("pipeline %y: DataFrame input records: %d", name, rec_cnt);
+            } else if (do_bulk && rec_cnt > 1
+                    && (shape == DataProviderShape::HashOfLists || shape == DataProviderShape::BufferColumns)) {
+                logInfo("pipeline %y: %s input records: %d", name, AbstractDataProcessor::shapeName(shape), rec_cnt);
+            }
         }
+        submitQueueIntern(_data);
+        record_count += rec_cnt;
     }
 
     #! Submits a single record for processing
@@ -3670,10 +3704,12 @@ public class DataProviderPipeline {
     #! Processes data on the caller's thread in a synchronous pipeline; the lock must be held
     private:internal submitSynchronousIntern(auto _data, DataProviderShape shape) {
         int rec_cnt = AbstractDataProcessor::shapeRecordCount(_data, shape);
-        if (shape == DataProviderShape::DataFrameBlock) {
-            logInfo("pipeline %y: DataFrame input records: %d", name, rec_cnt);
-        } else if (shape == DataProviderShape::HashOfLists && rec_cnt > 1) {
-            logInfo("pipeline %y: bulk input records: %d", name, rec_cnt);
+        if (info_enabled) {
+            if (shape == DataProviderShape::DataFrameBlock) {
+                logInfo("pipeline %y: DataFrame input records: %d", name, rec_cnt);
+            } else if (shape == DataProviderShape::HashOfLists && rec_cnt > 1) {
+                logInfo("pipeline %y: bulk input records: %d", name, rec_cnt);
+            }
         }
         synchronous_processing = True;
         pmap."0".processSynchronously(_data);
@@ -3706,7 +3742,9 @@ public class DataProviderPipeline {
                 continue;
             }
             int rec_cnt = AbstractDataProcessor::shapeRecordCount(recs, shape);
-            logInfo("pipeline %y: %s input records: %d", name, AbstractDataProcessor::shapeName(shape), rec_cnt);
+            if (info_enabled) {
+                logInfo("pipeline %y: %s input records: %d", name, AbstractDataProcessor::shapeName(shape), rec_cnt);
+            }
             submitQueueIntern(recs);
             record_count += rec_cnt;
         }

@@ -666,7 +666,7 @@ string d = diff_text(str1, str2);
         @code{.py}
 string result = diff_unified(old_text, new_text);
 # or with file labels:
-string result = diff_unified(old_text, new_text, "a/file.txt", "b/file.txt");
+string labeled = diff_unified(old_text, new_text, "a/file.txt", "b/file.txt");
         @endcode
 
         @param s1 the original string

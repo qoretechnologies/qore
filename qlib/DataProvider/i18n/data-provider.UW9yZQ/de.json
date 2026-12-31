@@ -4076,8 +4076,20 @@
           "message": "Gibt das aktuelle Datum/die aktuelle Uhrzeit mit Mikrosekundengenauigkeit zurück"
         },
         "app.UW9yZQ.expression.bm93.desc": {
-          "source": "Returns the current date/time with microsecond precision",
-          "message": "Gibt das aktuelle Datum/die aktuelle Uhrzeit mit Mikrosekundengenauigkeit zurück"
+          "source": "Returns the current time, which can be the transaction start on a database",
+          "message": "Gibt die aktuelle Zeit zurück, die in einer Datenbank dem Transaktionsbeginn entsprechen kann."
+        },
+        "app.UW9yZQ.expression.c3RhdGVtZW50X3RpbWU.display_name": {
+          "source": "statement_time",
+          "message": "Anweisungszeit"
+        },
+        "app.UW9yZQ.expression.c3RhdGVtZW50X3RpbWU.short_desc": {
+          "source": "Returns the statement time",
+          "message": "Gibt die Zeit der Anweisung zurück."
+        },
+        "app.UW9yZQ.expression.c3RhdGVtZW50X3RpbWU.desc": {
+          "source": "Reads the clock no earlier than statement start, or on each evaluation in memory",
+          "message": "Liest die Uhr frühestens bei Anweisungsbeginn, im Speicher bei jeder Auswertung."
         },
         "app.UW9yZQ.expression.eWVhcnM.display_name": {
           "source": "years",

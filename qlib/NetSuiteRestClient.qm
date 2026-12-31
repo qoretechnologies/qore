@@ -81,7 +81,8 @@ module NetSuiteRestClient {
 %requires NetSuiteRestClient
 %requires ConnectionProvider
 
-NetSuiteRestClient rest = get_connection("my-netsuite-connection");
+NetSuiteRestConnection conn = get_connection("my-netsuite-connection");
+NetSuiteRestClient rest = cast<NetSuiteRestClient>(conn.get());
 hash<auto> ans = rest.get("/some/uri/path");
 printf("%Y\n", ans.body);
     @endcode

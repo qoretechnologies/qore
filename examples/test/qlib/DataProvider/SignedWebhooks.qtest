@@ -145,7 +145,7 @@ class MemoryAppender inherits Logger::LoggerAppenderWithLayout {
 class SignedTrigger {
     public {
         string app;
-        AbstractDataProvider provider;
+        DelayedObservable provider;
         EventCounter observer();
         MemoryAppender log();
         #! the headers that the callback must ask for
@@ -188,7 +188,7 @@ class SignedTrigger {
         }
         Logger logger("test", LoggerLevel::getLevelDebug());
         logger.addAppender(log);
-        provider.setLogger(logger);
+        cast<AbstractDataProvider>(provider).setLogger(logger);
         provider.registerObserver(observer);
     }
 

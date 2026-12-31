@@ -210,7 +210,7 @@ public class Http3ClientConnection inherits HttpClientConnection {
         ended, or if the connection ended without an error.  The close is recorded in the recent closes of the
         connection manager's @ref HttpClientConnectionManager::getStats().
 
-        The request was not sent, which the argument of the error says with \c request_sent set to @ref False: the
+        The request was not sent, which the argument of the error says with \c request_sent set to @ref False "False": the
         connection manager sends it again on a new connection of the same protocol, as the session ended after the
         connection was ready, which is not a failure of the protocol (a server ends sessions to recycle them, as
         nginx does after 1000 requests by default; qore#9143)
@@ -841,7 +841,7 @@ try {
         no blocking calls.  If no value is given, the connection's connect timeout is used; a value <= 0 means no
         timeout.
 
-        @return @ref True: the connection was migrated
+        @return @ref True "True": the connection was migrated
 
         @throw HTTP3-STATE-ERROR the connection is not ready yet (nor closed)
         @throw QUIC-MIGRATION-ERROR the QUIC layer refused the migration (for example, the handshake is not

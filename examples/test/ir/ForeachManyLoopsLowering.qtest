@@ -239,10 +239,28 @@ public class ForeachManyLoopsLoweringTest inherits QUnit::Test {
         assertEq(ast.stdout, jit.stdout, "jit");
     }
 
+    #! Returns True if this process itself is running under valgrind
+    private bool runningUnderValgrind() {
+        if (ENV.LD_PRELOAD && ENV.LD_PRELOAD =~ /vgpreload/) {
+            return True;
+        }
+        if (PlatformOS == "Linux") {
+            try {
+                if (File::readTextFile("/proc/self/maps") =~ /vgpreload/) {
+                    return True;
+                }
+            } catch () {
+            }
+        }
+        return False;
+    }
+
     #! Measures callgrind total instruction count (Ir) for N=150, 300, 600 and checks linear delta ratio
     private int measureCallgrindIr(string script_path, string cg_out_path) {
+        # Clear VALGRIND_OPTS: run_tests.sh exports memcheck options (such as --suppressions) there, which
+        # callgrind does not accept; clear LD_PRELOAD so unrelated preloads (such as libjsig.so) do not perturb Ir
         hash<ExecModeHarness::ModeRunResult> res = ExecModeHarness::run_command(
-            sprintf("QORE_PCRE2_NO_JIT=1 LD_LIBRARY_PATH=%s valgrind --tool=callgrind "
+            sprintf("QORE_PCRE2_NO_JIT=1 VALGRIND_OPTS= LD_PRELOAD= LD_LIBRARY_PATH=%s valgrind --tool=callgrind "
                 "--callgrind-out-file=%s %s -b --exec-mode=ir %s",
                 libqore_dir, cg_out_path, qore_bin, script_path));
         *list<*string> m = regex_extract(res.stderr, "I\\s+refs:\\s+([0-9,]+)");
@@ -276,7 +294,7 @@ public class ForeachManyLoopsLoweringTest inherits QUnit::Test {
     }
 
     private testLinearInstructionScaling() {
-        if (ENV.VALGRIND_OPTS || ENV.TSAN_OPTIONS || ENV.ASAN_OPTIONS) {
+        if (runningUnderValgrind() || ENV.TSAN_OPTIONS || ENV.ASAN_OPTIONS) {
             testSkip("skipping nested callgrind under valgrind/sanitizer");
         }
         if (system("command -v valgrind >/dev/null 2>&1") != 0) {

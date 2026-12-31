@@ -399,7 +399,7 @@ public enum Status : string {
     Pending = "pending",
 }
 
-sub getStatusMessage(Status s) returns string {
+string sub getStatusMessage(Status s) {
     switch (s) {
         case Status::Active:
             return "The item is active";

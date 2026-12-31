@@ -121,6 +121,74 @@ public class ProviderIndexWorkersTest inherits QUnit::Test {
         return rv;
     }
 
+    #! Runs a child qore process with QORE_MODULE_DIR_ONLY=1 and a filtered binary-module directory excluding @p excluded
+    private string runWithoutBinaryModule(string excluded, string body) {
+        string dir = make_tmp_dir();
+        on_exit remove_tree(dir);
+
+        string qlib_dir = normalize_dir(get_script_dir() + "/../../../../qlib");
+        string mod_dir = dir + "/mods";
+        mkdir(mod_dir);
+
+        # Collect directories of currently loaded binary modules (yaml, msgpack, process, etc.)
+        hash<string, bool> src_dirs = {};
+        foreach hash<auto> mod in (get_module_hash().iterator()) {
+            if (!mod.user && mod.filename && is_file(mod.filename)) {
+                src_dirs{dirname(mod.filename)} = True;
+            }
+        }
+        # Also include any directories currently listed in QORE_MODULE_DIR
+        if (ENV.QORE_MODULE_DIR) {
+            foreach string entry in (ENV.QORE_MODULE_DIR.split(PathSep)) {
+                if (entry && is_dir(entry) && normalize_dir(entry) != qlib_dir) {
+                    src_dirs{entry} = True;
+                }
+            }
+        }
+        hash<string, bool> linked = {};
+        foreach string sdir in (keys src_dirs) {
+            Dir d();
+            d.chdir(sdir);
+            foreach string fname in (d.listFiles()) {
+                if (!(fname =~ /\.qmod$/)) {
+                    continue;
+                }
+                if (fname.startsWith(excluded + "-") || fname == excluded + ".qmod") {
+                    continue;
+                }
+                if (!linked{fname}) {
+                    symlink(sdir + DirSep + fname, mod_dir + DirSep + fname);
+                    linked{fname} = True;
+                }
+            }
+        }
+
+        string script = dir + "/check.q";
+        File f();
+        f.open2(script, O_CREAT | O_TRUNC | O_WRONLY, 0644);
+        f.write(body);
+        f.close();
+
+        string qore = TestInterpreter::qore_interpreter();
+        if (qore.find(DirSep) >= 0) {
+            qore = normalize_dir(qore);
+        }
+        list<string> args = TestInterpreter::child_interpreter_options(get_script_path());
+        string cmd = sprintf("QORE_MODULE_DIR_ONLY=1 QORE_MODULE_DIR=%s %s %s %s 2>&1",
+            shell_quote(qlib_dir + PathSep + mod_dir),
+            shell_quote(qore),
+            (map shell_quote($1), args).join(" "),
+            shell_quote(script));
+        int rc;
+        string out = backquote(cmd, \rc);
+        assertEq(0, rc, sprintf("child without %s failed (rc=%d):\n%s", excluded, rc, out));
+        return out;
+    }
+
+    private string shell_quote(string val) {
+        return "'" + replace(val, "'", "'\"'\"'") + "'";
+    }
+
     missingProcessTest() {
 %ifdef NoProcess
         if (!ProviderIndexUtil::hasMessagePack()) {
@@ -140,7 +208,45 @@ public class ProviderIndexWorkersTest inherits QUnit::Test {
         assertRegex("process module 2[.]2 or later is required", error.desc);
         assertEq({}, readIndexFiles(dir), "unsupported workers publish no index or staging files");
 %else
-        testSkip("process module 2.2 or later is available");
+        if (!ProviderIndexUtil::hasMessagePack()) {
+            testSkip("no MessagePack support");
+        }
+        string idx_dir = make_tmp_dir();
+        on_exit remove_tree(idx_dir);
+        string helper = normalize_dir(get_script_dir()) + "/../../ProviderIndexTestHelper.qm";
+        string body = sprintf("%%modern
+%%requires FsUtil
+%%requires ProviderIndex
+%%requires %s
+%%try-module process >= 2.2
+%%define NoProcess
+%%endtry
+%%ifndef NoProcess
+stderr.printf(\"process module was still loadable\\n\");
+exit(2);
+%%endif
+unsetenv(\"QORE_DATA_PROVIDERS\");
+code<nothing()> restore = ProviderIndexTestHelper::use_provider_index_dir(%y, True);
+on_exit restore();
+try {
+    ProviderIndex::createDataProviderIndex(NOTHING, %y, <ProviderIndexCreateOptions>{
+        \"load_known_factories\": False,
+        \"load_typescript_actions\": False,
+        \"workers\": 1,
+    });
+    stderr.printf(\"expected PROVIDER-INDEX-WORKER-ERROR\\n\");
+    exit(3);
+} catch (hash<ExceptionInfo> ex) {
+    if (ex.err != \"PROVIDER-INDEX-WORKER-ERROR\" || !(ex.desc =~ /process module 2[.]2 or later is required/)) {
+        stderr.printf(\"unexpected exception: %%s: %%s\\n\", ex.err, ex.desc);
+        exit(4);
+    }
+}
+printf(\"OK\\n\");
+", helper, idx_dir, idx_dir);
+        string out = runWithoutBinaryModule("process", body);
+        assertRegex("OK", out);
+        assertEq({}, readIndexFiles(idx_dir), "unsupported workers publish no index or staging files");
 %endif
     }
 
@@ -415,20 +521,57 @@ public hash<string, string> sub get_data_provider_map() {
 
     noMessagePackTest() {
         checkModules();
-        if (ProviderIndexUtil::hasMessagePack()) {
-            testSkip("MessagePack support is available");
+        if (!ProviderIndexUtil::hasMessagePack()) {
+            string dir = make_tmp_dir();
+            on_exit remove_tree(dir);
+            on_exit restoreEnv();
+            setEnv("QORE_DATA_PROVIDERS", registration_module);
+            setEnv("QORE_PROVIDER_INDEX_FIXTURE_MODULE", provider_module);
+
+            hash<auto> info = buildIndex(dir, getOptions(2));
+            assertTrue(info.summary.qualification.complete);
+            assertEq(0, info.summary.workers.size(), "no workers are started");
+            assertTrue(inlist("IndexIdentityFixture", info.summary.qualification.apps));
+            return;
         }
 
-        string dir = make_tmp_dir();
-        on_exit remove_tree(dir);
-        on_exit restoreEnv();
-        setEnv("QORE_DATA_PROVIDERS", registration_module);
-        setEnv("QORE_PROVIDER_INDEX_FIXTURE_MODULE", provider_module);
-
-        hash<auto> info = buildIndex(dir, getOptions(2));
-        assertTrue(info.summary.qualification.complete);
-        assertEq(0, info.summary.workers.size(), "no workers are started");
-        assertTrue(inlist("IndexIdentityFixture", info.summary.qualification.apps));
+        string idx_dir = make_tmp_dir();
+        on_exit remove_tree(idx_dir);
+        string helper = normalize_dir(get_script_dir()) + "/../../ProviderIndexTestHelper.qm";
+        string body = sprintf("%%modern
+%%requires FsUtil
+%%requires ProviderIndex
+%%requires %s
+if (ProviderIndexUtil::hasMessagePack()) {
+    stderr.printf(\"msgpack module was still loadable\\n\");
+    exit(2);
+}
+setenv(\"QORE_DATA_PROVIDERS\", %y);
+setenv(\"QORE_PROVIDER_INDEX_FIXTURE_MODULE\", %y);
+code<nothing()> restore = ProviderIndexTestHelper::use_provider_index_dir(%y, True);
+on_exit restore();
+hash<auto> info = ProviderIndex::createDataProviderIndex(NOTHING, %y, <ProviderIndexCreateOptions>{
+    \"load_known_factories\": False,
+    \"load_typescript_actions\": False,
+    \"workers\": 2,
+});
+if (!info.summary.qualification.complete) {
+    stderr.printf(\"qualification not complete\\n\");
+    exit(3);
+}
+if (info.summary.workers.size() != 0) {
+    stderr.printf(\"expected 0 workers, got %%d\\n\", info.summary.workers.size());
+    exit(4);
+}
+if (!inlist(\"IndexIdentityFixture\", info.summary.qualification.apps)) {
+    stderr.printf(\"IndexIdentityFixture missing from apps\\n\");
+    exit(5);
+}
+printf(\"OK\\n\");
+", helper, registration_module, provider_module, idx_dir, idx_dir);
+        string out = runWithoutBinaryModule("msgpack", body);
+        assertRegex("OK", out);
+        assertTrue(readIndexFiles(idx_dir).size() > 0, "index files published without MessagePack");
     }
 
     cancelTest() {

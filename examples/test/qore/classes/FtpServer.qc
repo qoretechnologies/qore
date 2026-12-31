@@ -341,9 +341,9 @@ I45SPdad6fpziP1EtT5rfrC0ZH7cMU8edg==
 
     shutdown() {
         quit = True;
-        cnt.waitForZero();
-        # no client can connect any more
+        # Closing the listener wakes accept() without waiting for the next poll.
         s.close();
+        cnt.waitForZero();
     }
 
     # qget runs in its own process. Both control and passive data sockets must belong to the same test.
@@ -362,8 +362,16 @@ I45SPdad6fpziP1EtT5rfrC0ZH7cMU8edg==
         on_exit cnt.dec();
 
         while (!quit) {
-            *Socket ns = s.accept(PollInterval);
-            if (ns && !foreignPeer(ns)) {
+            Socket ns;
+            try {
+                ns = s.accept();
+            } catch (hash<ExceptionInfo> ex) {
+                if (quit && (ex.err == "SOCKET-CLOSED" || ex.err == "SOCKET-NOT-OPEN")) {
+                    return;
+                }
+                rethrow;
+            }
+            if (!foreignPeer(ns)) {
                 cnt.inc();
                 background connectionThread(ns);
             }

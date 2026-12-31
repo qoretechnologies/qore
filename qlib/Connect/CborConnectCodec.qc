@@ -68,7 +68,7 @@ public class CborConnectCodec inherits AbstractConnectCodec {
 
     #! Deserializes CBOR binary data to a Qore value
     /** When called within @ref deserializeStreamFrame(), applies and decrements the active
-        thread-scoped cumulative stream budget using parser-reported @ref CborParseStats.
+        thread-scoped cumulative stream budget using parser-reported @ref Qore::CborParseStats "CborParseStats".
 
         @param data the CBOR-encoded binary data
         @return the deserialized value
@@ -111,8 +111,8 @@ public class CborConnectCodec inherits AbstractConnectCodec {
 
     #! Deserializes CBOR binary data with explicit parse limits and optional parser statistics
     /** @param data the CBOR-encoded binary data
-        @param options optional @ref CborParseOptions
-        @param stats optional output reference receiving @ref CborParseStats from the parser
+        @param options optional @ref Qore::CborParseOptions "CborParseOptions"
+        @param stats optional output reference receiving @ref Qore::CborParseStats "CborParseStats" from the parser
         @return the deserialized value
 
         @since Connect 1.14
@@ -125,7 +125,7 @@ public class CborConnectCodec inherits AbstractConnectCodec {
     #! Deserializes a CBOR frame within a multi-message stream using the shared cumulative budget
     /** Sets the remaining cumulative budget for the current thread and invokes @ref deserialize(),
         which applies and decrements \c cbor_nodes_left and \c cbor_bytes_left using
-        parser-reported @ref CborParseStats.  Per-frame decoded node/byte counts exceeding the
+        parser-reported @ref Qore::CborParseStats "CborParseStats".  Per-frame decoded node/byte counts exceeding the
         frame size (including arbitrary-precision numbers counted in decimal digits) also count
         against the cumulative budget.
 

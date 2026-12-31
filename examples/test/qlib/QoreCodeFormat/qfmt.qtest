@@ -52,6 +52,7 @@ class QfmtTest inherits QUnit::Test {
         addTestCase("in-place mode", \testInPlace());
         addTestCase("in-place no change", \testInPlaceNoChange());
         addTestCase("directory mode", \testDirectoryMode());
+        addTestCase("directory mode: order", \testDirectoryOrder());
         addTestCase("nonexistent file", \testNonexistentFile());
         addTestCase("help flag", \testHelpFlag());
         addTestCase("empty stdin", \testEmptyStdin());
@@ -264,6 +265,20 @@ int sub f2() {
         hash<auto> r = runQfmt(sprintf("--check %s", subDir));
         assertEq(0, r.rc, "exit code 0 for formatted directory");
         assertEq("", r.stdout, "no output for formatted directory");
+    }
+
+    #! the files of a directory are formatted in the order of their names, not in that of the file system
+    testDirectoryOrder() {
+        string dir = tmpDir + "/order";
+        mkdir(dir);
+        list<string> names = ("m", "b", "z", "a", "k", "c", "x", "d", "q", "f", "t", "h");
+        foreach string name in (names) {
+            writeTestFile(sprintf("order/%s.qm", name), "class C{int x;}\n");
+        }
+        hash<auto> r = runQfmt("-c " + dir);
+        assertEq(1, r.rc);
+        list<string> paths = select r.stdout.split("\n"), $1.val();
+        assertEq((map $1 + ".qm", sort(names)), (map basename($1), paths));
     }
 
     testNonexistentFile() {

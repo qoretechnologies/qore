@@ -442,9 +442,9 @@ server.setRequestQueryLogMasking(HttpQueryLogMasking::MaskAll);
     The HTTP server modules (@ref HttpServer::ServerFrameMarker::ServerModules "the server modules": HttpServer,
     WebSocketHandler and HttpServerAsyncIo) run a handler's code in a frame: before the
     handler's code runs, the server saves the thread-local data of the handler with
-    @ref HttpServer::AbstractHttpRequestHandler::saveThreadLocalData(ServerFrameMarker)
+    @ref HttpServer::AbstractHttpRequestHandler::saveThreadLocalData()
     "AbstractHttpRequestHandler::saveThreadLocalData(ServerFrameMarker)", and afterwards it restores it with
-    @ref HttpServer::AbstractHttpRequestHandler::restoreThreadLocalData(ServerFrameMarker, *hash<auto>)
+    @ref HttpServer::AbstractHttpRequestHandler::restoreThreadLocalData()
     "AbstractHttpRequestHandler::restoreThreadLocalData(ServerFrameMarker, *hash<auto>)", so that a handler can set up
     the context that its code needs (for example the context of the application that owns the handler) on whichever
     thread the server runs the code.  The frames are the request (with its authentication), the reply (which also
@@ -766,9 +766,9 @@ class MyHandler inherits AbstractHttpRequestHandler {
       @ref HttpServer::ServerFrameMarker "ServerFrameMarker" that the handler can verify for itself with
       @ref HttpServer::ServerFrameMarker::isServerFrame() "ServerFrameMarker::isServerFrame()" and that it receives in
       the new overloads
-      @ref HttpServer::AbstractHttpRequestHandler::saveThreadLocalData(ServerFrameMarker)
+      @ref HttpServer::AbstractHttpRequestHandler::saveThreadLocalData()
       "saveThreadLocalData(ServerFrameMarker)" and
-      @ref HttpServer::AbstractHttpRequestHandler::restoreThreadLocalData(ServerFrameMarker, *hash<auto>)
+      @ref HttpServer::AbstractHttpRequestHandler::restoreThreadLocalData()
       "restoreThreadLocalData(ServerFrameMarker, *hash<auto>)"; see @ref hsu_handler_context_boundary
       (<a href="https://github.com/qoretechnologies/qore/issues/9079">issue 9079</a>); the frames of a request and
       of a WebSocket message are entered only for a handler whose class declares these methods (see
@@ -2816,9 +2816,9 @@ LogQueryMasking sub http_log_query_masking(HttpQueryLogMasking mode) {
     this function; the masking modes are:
     - @ref HttpQueryLogMasking::NameMasked (the default): the value of each parameter with a sensitive name (see
       @ref http_is_sensitive_query_param()) is masked; the name is compared after URL decoding
-    - @ref HttpQueryLogMasking::MaskAll: every value is masked, also a parameter without a name (as in \c "?abc"),
+    - @ref HttpQueryLogMasking::MaskAll "HttpQueryLogMasking::MaskAll": every value is masked, also a parameter without a name (as in \c "?abc"),
       which is replaced as a whole, and all that @ref HttpQueryLogMasking::NameMasked masks, such as a name that holds a value
-    - @ref HttpQueryLogMasking::Full: nothing is masked
+    - @ref HttpQueryLogMasking::Full "HttpQueryLogMasking::Full": nothing is masked
 
     @par Example:
     @code{.py}
@@ -2853,8 +2853,8 @@ public string sub mask_sensitive_url_query_values(string path,
     \c Logger module, which implements this function:
     - @ref HttpQueryLogMasking::NameMasked (the default): the value of each top-level key with a sensitive name (see
       @ref http_is_sensitive_query_param()) is masked
-    - @ref HttpQueryLogMasking::MaskAll: every top-level value is masked
-    - @ref HttpQueryLogMasking::Full: only the keys of @ref http_is_sensitive_key() are masked, as by
+    - @ref HttpQueryLogMasking::MaskAll "HttpQueryLogMasking::MaskAll": every top-level value is masked
+    - @ref HttpQueryLogMasking::Full "HttpQueryLogMasking::Full": only the keys of @ref http_is_sensitive_key() are masked, as by
       @ref http_mask_value()
 
     An empty value (an empty string or no value) is kept.
@@ -3018,6 +3018,7 @@ public *hash<auto> sub http_canonicalize_reply_header_names(*hash<auto> hdr) {
 
     @par Example:
     @code{.py}
+%requires Mime
 # label an XML response with the charset that the client asked for, or UTF-8
 string content_type = MimeTypeXml + ";charset=" + http_get_charset_label(cx."response-encoding" ?? "utf8");
     @endcode
@@ -7627,7 +7628,7 @@ private logChunk(bool send, int size) {
         in the socket's encoding that are not checked: a chunk can end inside a character, so a chunk is not
         necessarily valid text by itself.  A stream handler that processes text checks it once the body or each
         complete character is assembled (for example with
-        @ref Qore::<string>::isEncodingValid() "<string>::isEncodingValid()"); a body read whole with
+        @ref Qore::zzz8stringzzz9::isEncodingValid() "<string>::isEncodingValid()"); a body read whole with
         @ref HttpServer::AbstractHttpRequestHandler::getMessageBody() "AbstractHttpRequestHandler::getMessageBody()"
         is checked by the server
     */
@@ -9586,7 +9587,7 @@ class HttpRequestAuthScope {
     handler's connections): the server calls
     @ref AbstractHttpRequestHandler::saveThreadLocalData(ServerFrameMarker) "saveThreadLocalData(ServerFrameMarker)"
     before the handler's code and
-    @ref AbstractHttpRequestHandler::restoreThreadLocalData(ServerFrameMarker, *hash<auto>)
+    @ref HttpServer::AbstractHttpRequestHandler::restoreThreadLocalData()
     "restoreThreadLocalData(ServerFrameMarker, *hash<auto>)" after it, with a marker of the frame.  An application
     that switches into a handler's own context in its save and restore implementations can tell with isServerFrame()
     that the save is the server's frame around that handler's code, and not a call of the handler's or of other code:
@@ -9681,7 +9682,7 @@ public final class ServerFrameMarker {
 
     #! Enters a server frame for the given handler: calls its save with a new marker and returns the marker
     /** The caller restores the handler's context with
-        @ref AbstractHttpRequestHandler::restoreThreadLocalData(ServerFrameMarker, *hash<auto>)
+        @ref HttpServer::AbstractHttpRequestHandler::restoreThreadLocalData()
         "restoreThreadLocalData(marker, data)" when the handler's code has run.
 
         @param handler the handler whose code runs in the frame
@@ -9743,7 +9744,7 @@ public final class ServerFrameMarker {
     /** The server modules enter a frame for a handler only if this method returns @ref True for it (qore#9323): the
         four methods of AbstractHttpRequestHandler
         (@ref AbstractHttpRequestHandler::saveThreadLocalData(ServerFrameMarker) "saveThreadLocalData(ServerFrameMarker)",
-        @ref AbstractHttpRequestHandler::restoreThreadLocalData(ServerFrameMarker, *hash<auto>)
+        @ref HttpServer::AbstractHttpRequestHandler::restoreThreadLocalData()
         "restoreThreadLocalData(ServerFrameMarker, *hash<auto>)" and the variants without a marker) do nothing for a
         handler whose class hierarchy declares none of them again, so a frame would run no code of the handler.
 
@@ -11321,6 +11322,8 @@ logDebug("args: %s", getMaskedArgsLogString(cx, args));
 
         @par Example:
         @code{.py}
+%requires Mime
+%requires json
 class HealthHandler inherits AbstractHttpRequestHandler {
     # every request for this handler's path is answered inline: the response is built from nothing but constants
     bool canHandleInline(hash<auto> cx, hash<auto> hdr) {
@@ -13131,7 +13134,7 @@ hs.setHandler("health", "/health", NOTHING, new HealthHandler());
         @param marker the marker of the server frame, valid only while this call runs
 
         @return any data to give to
-        @ref restoreThreadLocalData(ServerFrameMarker, *hash<auto>) "restoreThreadLocalData(ServerFrameMarker, *hash<auto>)"
+        @ref HttpServer::AbstractHttpRequestHandler::restoreThreadLocalData() "restoreThreadLocalData(ServerFrameMarker, *hash<auto>)"
 
         @note the default implementation returns the value of saveThreadLocalData() (the variant without arguments),
         so that handlers that override only that variant keep working
@@ -13203,6 +13206,7 @@ hs.setHandler("health", "/health", NOTHING, new HealthHandler());
 
         @par Example:
         @code{.py}
+%requires WebSocketHandler
 class MyWebSocketHandler inherits WebSocketHandler::WebSocketHandler {
     private {
         Counter pending();

@@ -194,6 +194,7 @@ ModuleName/
         billing services including customers, subscriptions, invoices, coupons, and webhook triggers
     |user|@ref chargebeerestclientintro "ChargebeeRestClient"|Provides APIs for \
         communicating with <a href="https://www.chargebee.com">Chargebee</a>'s REST API with API Key authentication
+    |user|@ref chartsintro "Charts"|Builds Vega-Lite bar, line and scatter charts from report records
     |user|@ref chromadataproviderintro "ChromaDataProvider"|Provides a \
         @ref dataproviderintro "data provider" API for <a href="https://www.trychroma.com">Chroma</a> vector-database servers
     |user|@ref chromarestclientintro "ChromaRestClient"|providing APIs for \
@@ -671,6 +672,7 @@ ModuleName/
         @ref dataproviderintro "data provider" integration
     |user|@ref netsuiterestclientintro "NetSuiteRestClient"|providing APIs for \
         communicating with Oracle NetSuite cloud REST APIs
+    |user|@ref obligationsintro "Obligations"|Tracks expected deliveries and reports missing or late arrivals
     |binary|@ref ocrintro "ocr"|Provides text extraction from images \
         using the Tesseract OCR engine with confidence scores and block-level bounding boxes
     |user|@ref odbcfirebirdsqlutilintro "OdbcFirebirdSqlUtil"|Provides a high-level \
@@ -1034,6 +1036,7 @@ ModuleName/
         @ref dataproviderintro "data provider" API for WooCommerce e-commerce services
     |user|@ref woocommercerestclientintro "WooCommerceRestClient"|Provides APIs for \
         communicating with WooCommerce's REST API
+    |user|@ref workcalendarintro "WorkCalendar"|Counts working days and resolves deadlines in a named time zone
     |user|@ref xdbcfirebirdsqlutilbaseintro "XdbcFirebirdSqlUtilBase"|Provides a \
         high-level DB-independent API for working with Firebird database objects; this module supports \
         @ref jdbcfirebirdsqlutilintro "JdbcFirebirdSqlUtil" and \
@@ -1934,15 +1937,15 @@ module MyWorkerModule {
     - @ref qore_namespaces "namespaces": namespaces themselves must be declared <b><tt>public</tt></b> in order for any of their contents also to be exported (it is an error to try to declare public members of a module-private namespace). ex: @code{.py}
 public namespace MyNamespace { ... }@endcode
     - @ref qore_classes "classes": classes not declared <b><tt>public</tt></b> will not be exported; there is no way to export part of a class; either the entire class is exported or it is not. ex: @code{.py}
-public MyNamespace {
-    public MyClass { ... }
+public namespace MyNamespace {
+    public class MyClass { ... }
 }@endcode
     - @ref constants "constants": constants must be declared <b><tt>public</tt></b> to be exported; ex: @code{.py}
 public namespace MyNamespace {
     public const MyConst = 100;
 }@endcode
     - @ref qore_functions "functions": function variants must be declared <b><tt>public</tt></b> in order to be exported. ex: @code{.py}
-public MyNamespace {
+public namespace MyNamespace {
     public int sub my_func() { ... }
 }@endcode
     - @ref global_variables "global variables": only global variables declared <b><tt>public</tt></b> will be exported. ex: @code{.py}
@@ -2295,7 +2298,7 @@ module foo {
 
     del = sub () {
         print("goodbye, cruel world!\n");
-    }
+    };
 }
 
 # do not use "$", assume local scope for variables

@@ -556,16 +556,19 @@ public class ServerSentEventClient inherits Logger::LoggerWrapper, ConnectionPro
     #! Creates the ServerSentEvent client object from the arguments
     /** @par Example:
         @code{.py}
-sub event(*data msg) {
-    if (!msg) {
-        printf("connection closed\n");
-    } else {
-        printf("%s msg: %y\n", now_us().format("YYYY-MM-DD HH:mm:SS.xx"), msg);
+%requires DataProvider
+class EventPrinter inherits DataProvider::Observer {
+    update(string event_type, hash<auto> payload) {
+        if (event_type == EVENT_SSE_DATA) {
+            printf("SSE event: %y\n", payload);
+        }
     }
 }
-ServerSentEventClient sse(\event(), {
+
+ServerSentEventClient sse({
     "url": "sse://example.com:8080/path",
 });
+sse.registerObserver(new EventPrinter());
         @endcode
 
         @param opts an option hash for the @ref Qore::HTTPClient::constructor(hash<auto>) "HTTPClient constructor"
@@ -857,16 +860,19 @@ ServerSentEventClient sse(\event(), {
     #! Connects to the sse server
     /** @par Example:
         @code{.py}
-sub event(*data msg) {
-    if (!msg) {
-        printf("connection closed\n");
-    } else {
-        printf("%s msg: %y\n", now_us().format("YYYY-MM-DD HH:mm:SS.xx"), msg);
+%requires DataProvider
+class EventPrinter inherits DataProvider::Observer {
+    update(string event_type, hash<auto> payload) {
+        if (event_type == EVENT_SSE_DATA) {
+            printf("SSE event: %y\n", payload);
+        }
     }
 }
-ServerSentEventClient sse(\event(), {
+
+ServerSentEventClient sse({
     "url": "sse://example.com:8080/path",
 });
+sse.registerObserver(new EventPrinter());
 sse.connect();
         @endcode
 

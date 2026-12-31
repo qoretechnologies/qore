@@ -1,0 +1,380 @@
+#!/usr/bin/env qore
+# -*- mode: qore; indent-tabs-mode: nil -*-
+# test-platform: macos - calendar zone conversion, worker lifetime and condition waits
+
+# Copyright 2026 Qore Technologies, s.r.o.
+#
+# Permission is hereby granted, free of charge, to any person obtaining a
+# copy of this software and associated documentation files (the "Software"),
+# to deal in the Software without restriction, including without limitation
+# the rights to use, copy, modify, merge, publish, distribute, sublicense,
+# and/or sell copies of the Software, and to permit persons to whom the
+# Software is furnished to do so, subject to the following conditions:
+#
+# The above copyright notice and this permission notice shall be included in
+# all copies or substantial portions of the Software.
+#
+# THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR
+# IMPLIED, INCLUDING BUT NOT LIMITED TO THE WARRANTIES OF MERCHANTABILITY,
+# FITNESS FOR A PARTICULAR PURPOSE AND NONINFRINGEMENT. IN NO EVENT SHALL THE
+# AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER
+# LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING
+# FROM, OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER
+# DEALINGS IN THE SOFTWARE.
+
+%modern
+%requires QUnit
+%requires DataProvider
+%requires WorkCalendar
+%requires Obligations
+%exec-class ObligationsTest
+
+const Guard = 60s;
+
+class CancellationClock inherits AbstractClock {
+    private { SystemClock clock(); }
+    public { Queue waiting(); }
+
+    date now() {
+        return clock.now();
+    }
+
+    int monotonicUs() {
+        return clock.monotonicUs();
+    }
+
+    waitUntil(Condition cond, Mutex lock, *int due_us) {
+        waiting.push(gettid());
+        clock.waitUntil(cond, lock, due_us);
+    }
+
+    finishWaiter() {
+        waiting.push("finished");
+    }
+}
+
+class StartupClock inherits CancellationClock {
+    private { bool first = True; }
+
+    date now() {
+        if (first) {
+            first = False;
+            throw "STARTUP-ERROR", "first clock reading failed";
+        }
+        return 2027-01-04T06:00:00Z;
+    }
+}
+
+class ObligationsTest inherits QUnit::Test {
+    const Due = 2027-01-04T06:00:00Z;
+
+    constructor() : Test("Obligations", "1.0") {
+        addTestCase("deadline boundaries and replay", \boundary());
+        addTestCase("before expectation and competing arrivals", \early());
+        addTestCase("change and cancel", \changes());
+        addTestCase("atomic capacity limits", \limits());
+        addTestCase("working days", \calendar());
+        addTestCase("worker lifecycle", \worker());
+        addTestCase("bounded warning batches", \batch());
+        addTestCase("ambiguous times and explicit ids", \ambiguity());
+        addTestCase("destructor joins", \destroy());
+        addTestCase("worker cancellation", \cancellation());
+        addTestCase("pending transaction rollback", \rollback());
+        addTestCase("event identity and concurrent evaluation", \identity());
+        addTestCase("fixed intervals across a clock change", \transition());
+        addTestCase("restart after startup failure", \restart());
+        addTestCase("replacement reports supersede the winner", \replaceWinner());
+        addTestCase("wake while starting and stopping", \lifecycle());
+        set_return_value(main());
+    }
+
+    private hash<ObligationInfo> plan(string id = "Monday", int version = 1) {
+        return <ObligationInfo>{"obligation": "file", "occurrence": id, "opens": Due - 12h,
+            "due": Due, "warn_at": Due + 10m, "version": version};
+    }
+
+    private hash<ObligationArrival> report(date at, string id = "x", *string occurrence = NOTHING) {
+        return <ObligationArrival>{"obligation": "file", "arrived": at, "id": id, "occurrence": occurrence};
+    }
+
+    boundary() {
+        foreach date at in ((Due - 1us, Due, Due + 1us)) {
+            ManualClock c(Due);
+            ObligationMonitor m(c, new MemoryObligationStore("scope"));
+            m.expect(plan());
+            m.arrived(report(at));
+            m.arrived(report(at));
+            c.advance(1D);
+            m.evaluate();
+            list<hash<ObligationEvent>> e = m.takeEvents();
+            assertEq(1, e.size());
+            assertEq(at > Due ? "late" : "on-time", e[0].kind);
+            assertFalse(e[0].warned);
+        }
+        foreach date at in ((Due, Due + 1us)) {
+            ManualClock c(Due + 10m - 1us);
+            ObligationMonitor m(c, new MemoryObligationStore("scope"));
+            m.expect(plan());
+            m.evaluate();
+            assertEq(0, m.getStatus().unread);
+            c.advance(1us);
+            m.evaluate();
+            m.evaluate();
+            m.arrived(report(at));
+            list<hash<ObligationEvent>> e = m.takeEvents();
+            assertEq(2, e.size());
+            assertEq("overdue", e[0].kind);
+            assertEq(at > Due ? "late" : "corrected", e[1].kind);
+            assertEq(e[0].id, e[1].closes);
+            assertTrue(e[1].warned);
+            assertEq(0, m.getStatus().open);
+        }
+    }
+
+    early() {
+        ManualClock c(Due + 1h);
+        ObligationMonitor m(c, new MemoryObligationStore("scope"));
+        m.arrived(report(Due + 3m, "b"));
+        m.arrived(report(Due + 3m, "a"));
+        m.arrived(report(Due + 3m, "b"));
+        assertEq(2, m.getStatus().pending_arrivals);
+        assertEq(0, m.getStatus().unread);
+        m.expect(plan());
+        m.arrived(report(Due, "c"));
+        list<hash<ObligationEvent>> e = m.takeEvents();
+        assertEq(("late", "unmatched", "corrected"), (map string($1.kind), e));
+        assertEq(("a", "b", "c"), (map $1.arrival_id, e));
+        assertEq(e[0].id, e[2].closes);
+        assertEq(0, m.getStatus().pending_arrivals);
+        hash<ObligationInfo> next = plan("Tuesday");
+        next.opens += 1D;
+        next.due += 1D;
+        next.warn_at += 1D;
+        m.expect(next);
+        m.arrived(report(next.opens, "d"));
+        assertEq("Tuesday", m.takeEvents()[0].occurrence);
+    }
+
+    changes() {
+        ManualClock c(Due + 10m);
+        ObligationMonitor m(c, new MemoryObligationStore("scope"));
+        m.expect(plan());
+        m.evaluate();
+        hash<ObligationInfo> later = plan("Monday", 2);
+        later.due += 1h;
+        later.warn_at += 1h;
+        m.expect(later);
+        m.expect(later);
+        m.expect(plan());
+        assertThrows("OBLIGATION-VERSION", \m.expect(), (plan("Monday", 2),));
+        c.advance(1h);
+        m.evaluate();
+        m.cancel("file", "Monday", 3);
+        m.arrived(report(Due, "X", "Monday"));
+        list<hash<ObligationEvent>> e = m.takeEvents();
+        assertEq(("overdue", "withdrawn", "overdue", "cancelled", "unmatched"), (map string($1.kind), e));
+        assertEq(e[0].id, e[1].closes);
+        assertTrue(e[0].id != e[2].id);
+        assertTrue(e[3].warned);
+        assertEq("cancelled", e[4].reason);
+    }
+
+    limits() {
+        ManualClock c(Due + 1h);
+        ObligationMonitor m(c, new MemoryObligationStore("scope", <ObligationLimits>{
+            "max_open": 1, "max_kept": 1, "max_events": 1, "max_pending_arrivals": 1}));
+        m.expect(plan());
+        m.evaluate();
+        assertThrows("OBLIGATION-LIMIT", \m.expect(), (plan("Tuesday"),));
+        assertThrows("OBLIGATION-LIMIT", \m.arrived(), (report(Due),));
+        assertEq(1, m.getStatus().open);
+        m.takeEvents();
+        m.arrived(report(Due));
+        assertEq("corrected", m.takeEvents()[0].kind);
+        m.arrived(report(Due, "y", "Tuesday"));
+        assertThrows("OBLIGATION-LIMIT", \m.arrived(), (report(Due, "z", "Wednesday"),));
+        m.expect(plan("Tuesday"));
+        assertEq(1, m.getStatus().evicted);
+        assertEq(1, m.getStatus().kept);
+        assertEq(0, m.getStatus().open);
+    }
+
+    calendar() {
+        WorkCalendar cal(<WorkCalendarInfo>{"id": "office", "time_zone": "Europe/Prague",
+            "holidays": {"2027-01-01": "closed"}});
+        CalendarObligationSource source(<CalendarObligationInfo>{"obligation": "prices", "calendar": cal,
+            "time": "06:00:00", "opens_before": 12h, "warn_after": 10m});
+        list<hash<ObligationInfo>> rows = source.getOccurrences("2027-01-01", "2027-01-04");
+        assertEq(1, rows.size());
+        assertEq("2027-01-04", rows[0].occurrence);
+        assertEq(Due - 1h, rows[0].due);
+        assertEq(Due - 13h, rows[0].opens);
+        assertEq(Due - 50m, rows[0].warn_at);
+        assertThrows("OBLIGATION-CONFIG", \source.getOccurrences(), ("0001-01-01", "9999-12-31"));
+    }
+
+    worker() {
+        ManualClock c(Due);
+        ObligationMonitor m(c, new MemoryObligationStore("scope"));
+        m.expect(plan());
+        m.run();
+        c.advance(10m);
+        m.stop();
+        assertEq("overdue", m.takeEvents()[0].kind);
+        m.stop();
+        m.run();
+        m.stop();
+        assertEq(0, m.getStatus().unread);
+    }
+
+    batch() {
+        ManualClock c(Due + 1h);
+        ObligationMonitor m(c, new MemoryObligationStore("scope", <ObligationLimits>{"max_events": 1}));
+        m.expect(plan("a"));
+        m.expect(plan("b"));
+        m.evaluate();
+        assertEq(1, m.getStatus().unread);
+        assertThrows("OBLIGATION-LIMIT", \m.evaluate());
+        assertEq("a", m.takeEvents()[0].occurrence);
+        m.evaluate();
+        assertEq("b", m.takeEvents()[0].occurrence);
+        assertEq(NOTHING, m.getStatus().next_warning);
+    }
+
+    ambiguity() {
+        ManualClock c(Due);
+        ObligationMonitor m(c, new MemoryObligationStore("scope"));
+        m.expect(plan("a"));
+        m.expect(plan("b"));
+        assertThrows("OBLIGATION-CONFIG", \m.arrived(), (report(Due),));
+        assertEq(0, m.getStatus().unread);
+        m.arrived(report(Due, "x", "b"));
+        assertEq("b", m.takeEvents()[0].occurrence);
+        assertThrows("OBLIGATION-VERSION", \m.cancel(), ("file", "a", 1));
+        hash<ObligationInfo> bad = plan();
+        bad.opens = Due + 1us;
+        assertThrows("OBLIGATION-CONFIG", \m.expect(), (bad,));
+    }
+
+    destroy() {
+        ManualClock c(Due);
+        MemoryObligationStore store("scope");
+        {
+            ObligationMonitor m(c, store);
+            m.expect(plan());
+            m.run();
+        }
+        c.advance(1h);
+        assertEq(0, store.getStatus().unread);
+    }
+
+    cancellation() {
+        CancellationClock c();
+        ObligationMonitor m(c, new MemoryObligationStore("scope"));
+        m.run();
+        cancel_thread(c.waiting.get(Guard), "worker test");
+        assertEq("finished", c.waiting.get(Guard));
+        m.stop();
+    }
+
+    rollback() {
+        ManualClock c(Due);
+        ObligationMonitor m(c, new MemoryObligationStore("scope", <ObligationLimits>{"max_events": 2}));
+        m.expect(plan("prior"));
+        m.cancel("file", "prior", 2);
+        m.arrived(report(Due, "a", "next"));
+        m.arrived(report(Due, "b", "next"));
+        assertThrows("OBLIGATION-LIMIT", \m.arrived(), (report(Due, "c", "next"),));
+        assertThrows("OBLIGATION-LIMIT", \m.expect(), (plan("next"),));
+        assertEq(2, m.getStatus().pending_arrivals);
+        assertEq(1, m.getStatus().kept);
+        assertEq(0, m.getStatus().open);
+        assertEq(1, m.takeEvents().size());
+        m.expect(plan("next"));
+        assertEq(0, m.getStatus().pending_arrivals);
+        assertEq(("on-time", "unmatched"), (map string($1.kind), m.takeEvents()));
+    }
+
+    identity() {
+        *string previous;
+        foreach string scope in (("x", "x", "x:y")) {
+            ManualClock c(Due + 10m);
+            ObligationMonitor m(c, new MemoryObligationStore(scope));
+            m.expect(plan("a:b"));
+            int a = background m.evaluate();
+            int b = background m.evaluate();
+            thread_join(a);
+            thread_join(b);
+            list<hash<ObligationEvent>> e = m.takeEvents();
+            assertEq(1, e.size());
+            if (previous !== NOTHING) {
+                assertEq(scope == "x", previous == e[0].id);
+            }
+            previous = e[0].id;
+        }
+    }
+
+    transition() {
+        WorkCalendar cal(<WorkCalendarInfo>{"id": "all", "time_zone": "Europe/Prague", "weekend": ()});
+        CalendarObligationSource source(<CalendarObligationInfo>{"obligation": "prices", "calendar": cal,
+            "time": "02:30:00", "opens_before": 1D, "warn_after": 1h});
+        hash<ObligationInfo> spring = source.getOccurrences("2027-03-28", "2027-03-28")[0];
+        assertEq(2027-03-28T01:00:00Z, spring.due);
+        assertEq(2027-03-27T01:00:00Z, spring.opens);
+        assertEq(2027-03-28T02:00:00Z, spring.warn_at);
+        assertEq(2027-10-31T00:30:00Z, source.getOccurrences("2027-10-31", "2027-10-31")[0].due);
+    }
+
+    restart() {
+        StartupClock c();
+        ObligationMonitor m(c, new MemoryObligationStore("scope"));
+        assertThrows("STARTUP-ERROR", \m.run());
+        assertEq("finished", c.waiting.get(Guard));
+        m.run();
+        m.stop();
+        assertTrue(c.waiting.get(Guard) > 0);
+        assertEq("finished", c.waiting.get(Guard));
+    }
+
+    replaceWinner() {
+        foreach date at in ((Due, Due + 5m)) {
+            ManualClock c(Due + 10m);
+            ObligationMonitor m(c, new MemoryObligationStore("scope"));
+            m.expect(plan());
+            m.arrived(report(at, "z"));
+            m.arrived(report(at - 1m, "b"));
+            m.arrived(report(at - 1m, "a"));
+            m.arrived(report(at - 30s, "c"));
+            list<hash<ObligationEvent>> e = m.takeEvents();
+            assertEq(4, e.size());
+            string status = at == Due ? "on-time" : "late";
+            assertEq((status, status, status, "unmatched"), (map string($1.kind), e));
+            assertEq(("z", "b", "a", "c"), (map $1.arrival_id, e));
+            assertEq(e[0].id, e[1].closes);
+            assertEq(e[1].id, e[2].closes);
+            assertEq(0, m.getStatus().open);
+        }
+    }
+
+    lifecycle() {
+        ManualClock c(Due);
+        ObligationMonitor m(c, new MemoryObligationStore("scope"));
+        Queue ready();
+        int tid = background sub () {
+            ready.push(True);
+            for (int i = 0; i < 20; ++i) {
+                m.run();
+                m.stop();
+            }
+            ready.push(True);
+        }();
+        on_exit thread_join(tid);
+        ready.get(Guard);
+        for (int i = 0; i < 100; ++i) {
+            m.expect(plan(i.toString()));
+            m.takeEvents();
+        }
+        assertTrue(ready.get(Guard));
+        assertEq(100, m.getStatus().open);
+    }
+}

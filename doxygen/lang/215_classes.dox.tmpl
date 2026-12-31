@@ -259,7 +259,7 @@ auto inferred = new Factory(10);             # creates Factory<int>
 auto named = new Factory(value: 11);         # named constructor arguments work
 Factory<int> target = new Factory(12);       # assignment target supplies T
 
-Factory<int> make_factory() {
+Factory<int> sub make_factory() {
     return new Factory(13);                  # return type supplies T
 }
 
