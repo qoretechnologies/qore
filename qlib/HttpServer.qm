@@ -44,7 +44,7 @@
 %enable-debug
 
 module HttpServer {
-    version = "1.42";
+    version = "1.43";
     desc = "HttpServer module for a multi-threaded HTTP server";
     author = "David Nichols <david@qore.org>";
     url = "http://qore.org";
@@ -580,6 +580,9 @@ log("started listener on %s", lh.desc);
     See @subpage http_relnotes "HttpServer Module Release Notes" for the changes in each version.
 */
 /** @page http_relnotes HttpServer Module Release Notes
+
+    @section http1_43 HttpServer 1.43
+    - the \c Date header no longer has the second before for a whole second
 
     @section http1_42 HttpServer 1.42
     - added @ref HttpServer::HttpServer::replaceDynamicHandler() "replaceDynamicHandler()", which replaces the handler
@@ -2420,11 +2423,8 @@ public class HttpServer inherits HttpServer::AbstractLogger {
         */
         static *object dispatch_capability = HttpServer::claimDispatchCapability();
 
-        #! Cached HTTP date header value
-        static string cached_date_header;
-
-        #! Epoch second when cache was last updated
-        static int cached_date_epoch = 0;
+        #! The last \c Date header value, as \c header, and its second, as \c epoch; see getDateHeader()
+        static *hash<auto> cached_date;
 
         #! The running servers that set their loggers on the global async I/O controller, in the order they set them
         /** See setControllerLogger() and restoreControllerLogger()
@@ -7168,17 +7168,20 @@ printf("/ready answered %d requests; %d took the normal path because a cell was 
         # this method left intentionally blank
     }
 
-    #! Calculate the Date header only once per second
+    #! Returns the value of the \c Date header for the current second
+    /** It is made only once per second
+    */
     static string getDateHeader() {
         int now = clock_getseconds();
-        if (now != cached_date_epoch) {
-            # Update header BEFORE epoch to avoid a race: if epoch is set first,
-            # a concurrent thread sees epoch == now and returns the stale (or
-            # uninitialized NOTHING) cached_date_header before we assign it.
-            cached_date_header = gmtime().format("Dy, DD Mon YYYY HH:mm:SS") + " GMT";
-            cached_date_epoch = now;
+        # the second and its text are read and set together, as other threads do the same
+        *hash<auto> cached = cached_date;
+        if (now !== cached.epoch) {
+            # the text of this very second: gmtime() without an argument can still give the second before, and the
+            # text would stay for the whole second
+            cached = {"epoch": now, "header": gmtime(now).format("Dy, DD Mon YYYY HH:mm:SS") + " GMT"};
+            cached_date = cached;
         }
-        return cached_date_header;
+        return cached.header;
     }
 
     #! Returns the default idle thread count from the CPUs of the host, as before version 1.10
