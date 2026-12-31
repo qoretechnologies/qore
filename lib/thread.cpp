@@ -5260,9 +5260,12 @@ public:
     QoreTypeParamInstantiation type_param_inst;
     //! the receiver type of the code that starts the thread, which binds the type parameters of its class (qore#5732)
     const QoreTypeInfo* receiver_type_info = nullptr;
-    //! the declarations that the type arguments and the receiver type name, kept while the thread lives: the starting
-    //! thread read them through derived types, and the new thread publishes a later epoch (issue #6419); a class
-    //! type is a part of its class, so the class of the receiver is kept, too, also one without type parameters
+    //! the declarations that the receiver type names, kept while the thread lives, as those below; a class type is a
+    //! part of its class, so the class of the receiver is kept, too, also one without type parameters; a member and
+    //! not an entry of the vector, as most threads that a method starts have it; released after the vector
+    std::optional<QoreExternalTypeDeclRefs> receiver_decl_refs;
+    //! the declarations that the type arguments name, kept while the thread lives: the starting thread read them
+    //! through derived types, and the new thread publishes a later epoch (issue #6419)
     std::vector<std::unique_ptr<QoreExternalTypeDeclRefs>> type_decl_refs;
     bool registered = false,
         started = false;
@@ -5423,7 +5426,7 @@ public:
         }
         receiver_type_info = runtime_get_receiver_type_info();
         if (receiver_type_info) {
-            type_decl_refs.emplace_back(std::make_unique<QoreExternalTypeDeclRefs>(receiver_type_info));
+            receiver_decl_refs.emplace(receiver_type_info);
         }
 #ifdef DEBUG
         // the creation of the parameters fails as an allocation here does, with all references to the declarations of
