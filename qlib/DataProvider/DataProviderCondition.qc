@@ -1431,8 +1431,9 @@ list<hash<auto>> found = select records, cond.fits($1);
     - in a date field, ISO-8601 text is a date in the record and in the condition; text without a time zone is in the
       current time zone.  A value of the record that is not a date has no order to a date, so the comparison is unknown
     - in a boolean field, the text \c "true" and \c "false" and the numbers \c 1 and \c 0 are boolean values
-    - a value that cannot be read as the type of the field is compared as it is, and raises no error; an update or a
-      delete is refused then
+    - text in a number field that is not a number has no order to a number, so the comparison is unknown
+    - any other value that cannot be read as the type of the field is compared as it is, and raises no error; an update
+      or a delete is refused then
     - a template reference that is compared with a number, date or boolean field is resolved by the constructor, and
       not for each record; one that gives a list or a hash for a single value is resolved for each record, too
 
@@ -1653,6 +1654,8 @@ public final class DataProviderSearchCondition {
         # the numbers of values that need a reading of the record's value, and of those that are not of the type
         int needed = 0;
         int other = 0;
+        # the numbers that are given as such
+        int numbers = 0;
         foreach auto arg in (args) {
             arg = resolveReference(arg);
             # only single values are compared here
@@ -1668,6 +1671,8 @@ public final class DataProviderSearchCondition {
                 # any search compares text in the record with a number as a number
                 if (kind != "number" || value.typeCode() == NT_STRING) {
                     ++needed;
+                } else {
+                    ++numbers;
                 }
                 push rv, value;
             } else {
@@ -1676,10 +1681,21 @@ public final class DataProviderSearchCondition {
             }
         }
         # a value that is not of the type has no order to one that is
-        if (!needed || (order && other)) {
+        if (order && other) {
             return;
         }
+        if (!needed) {
+            if (!order || !numbers) {
+                return;
+            }
+            # each search compares the text of a number with these numbers; only other text must be left out
+            kind = "number or nothing";
+        }
         string key = sprintf("%s (read as %s%s)", field, kind, order ? ", ordered" : "");
+        # the value that was read must not replace the value of another field
+        while (record_type{key}) {
+            key += "*";
+        }
         readings{key} = {"field": field, "kind": kind, "order": order};
         return {"key": key, "args": rv};
     }
@@ -1733,13 +1749,31 @@ public final class DataProviderSearchCondition {
         return value.typeCode() == NT_BOOLEAN ? value : NOTHING;
     }
 
+    #! Returns @ref True if the text is not a number
+    /** Text with an invalid encoding, which a comparison refuses, and a number outside of the range of a number, which
+        has an order, are not other text.
+    */
+    private:internal static bool isOtherText(string value) {
+        return value.isEncodingValid() && !dp_text_numbers(value)
+            && (dp_is_short_text(value) || !DataProvider::isNumberText(value));
+    }
+
     #! Returns a value of a record as the type of the field; a value that cannot be read is returned as it is
-    /** @return the value; @ref nothing if the order of a value to a date is compared, and it is not a date
+    /** @return the value; @ref nothing if the order of a value to a date is compared, and it is not a date, or that of
+        text to a number, and the text is not a number
     */
     private:internal static auto readRecordValue(string kind, bool order, auto value) {
         switch (kind) {
             case "number":
-                return value.typeCode() == NT_STRING ? (dp_text_numbers(value).exact ?? value) : value;
+                if (value.typeCode() != NT_STRING) {
+                    return value;
+                }
+                return dp_text_numbers(value).exact
+                    ?? (order && DataProviderSearchCondition::isOtherText(value) ? NOTHING : value);
+            case "number or nothing":
+                return value.typeCode() == NT_STRING && DataProviderSearchCondition::isOtherText(value)
+                    ? NOTHING
+                    : value;
             case "date": {
                 *date d;
                 if (value.typeCode() == NT_DATE) {

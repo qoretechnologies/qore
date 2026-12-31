@@ -210,6 +210,15 @@ public class LocalSearchConditionsTest inherits QUnit::Test {
             # a search compares text that is no number as text; an update or a delete is refused
             {"label": "abc == 0.3", "v": "abc", "c": dp_op_eq("0.3"), "counts": "0/" + Refused},
             {"label": "abc != 0.3", "v": "abc", "c": dp_op_ne("0.3"), "counts": "1/" + Refused},
+            # such text has no order to a number, also not in the negation
+            {"label": "abc > 0.3", "v": "abc", "c": dp_op_gt("0.3"), "counts": "0/" + Refused},
+            {"label": "abc > the number 0.3", "v": "abc", "c": dp_op_gt(0.3), "counts": "0/" + Refused},
+            {"label": "abc >= the number 5", "v": "abc", "c": dp_op_ge(5), "counts": "0/" + Refused},
+            {"label": "not abc < the number 5", "v": "abc", "c": dp_op_not(dp_op_lt(5)), "counts": "0/" + Refused},
+            {"label": "abc < the number 5", "v": "abc", "c": dp_op_lt(5), "counts": "0/" + Refused},
+            {"label": "not abc > the number 5", "v": "abc", "c": dp_op_not(dp_op_gt(5)), "counts": "0/" + Refused},
+            {"label": "10 > the number 9", "v": "10", "c": dp_op_gt(9), "counts": "1/1/1"},
+            {"label": "10 < the number 9", "v": "10", "c": dp_op_lt(9), "counts": "0/0/0"},
         ), string sub (hash<auto> i) {
             handler.item = {"Count": i.v};
             return getCounts(p, {"Title": "x"}, {"Count": i.c});
