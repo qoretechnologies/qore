@@ -590,30 +590,16 @@ log("started listener on %s", lh.desc);
 
     @section http1_45 HttpServer 1.45
     - the \c Date header no longer has the second before for a whole second
-    - @ref HttpServer::HttpServer::stopListenerID() "stopListenerID()" and
-      @ref HttpServer::HttpServer::stopListener() "stopListener()" stop the listener also when the thread of the stop is
-      interrupted before the stop begins, and raise \c HTTP-SERVER-ERROR if the class of the listener overrides
-      \c HttpListener::stop() without a call of the base method; before, they returned with the listener running or
-      waited without end, as did the stop of the server, which calls the base method itself now
-    - requests of different listeners of a server that stop each other's listeners, and a request that stops the QUIC
-      listener of its own TLS listener while that one stops, no longer wait for each other without end
-    - an exception raised in the stop of a listener no longer keeps @ref HttpServer::HttpServer::stop() "stop()" from
-      stopping the rest of the server; it is logged, and raised when the stop of the server has ended, unless the
-      stop was interrupted
-    - a request that stops the server no longer keeps its handler thread from other requests while it waits
-    - a request that waits for the stop of a listener that
-      @ref HttpServer::HttpServer::stopListenerIDNoWait() "stopListenerIDNoWait()" began no longer keeps its handler
-      thread from other requests
-    - stop(), stopImmediate(), stopListener(), stopListenerID() and removeHandlerFromListenerID() no longer wait for the
-      stop when they are called in code that a stop calls, such as a stop notification, or in listenerStarted(): they
-      start it and return (see @ref HttpServer::HttpServer::stop() "stop()"); waitStop() raises an exception there
-    - a call that waits for a stop in a thread that no stop waits for returns when the stop has ended also if the
-      server is deleted meanwhile; before, it could raise \c OBJECT-ALREADY-DELETED, which a request can still get, and
-      a request could wait without end for the stop of a deleted server
-    - a request that stops the server no longer waits without end if its listener was deleted while the listener stopped
-    - a server that still exists when the program ends (one that a module holds) is stopped before the modules are
-      released, so that the stop does not wait for a request that arrives meanwhile; a module's own \c del closure can
-      find it stopped (see @ref httpserver_lifetime)
+    - requests, stop notifications and several threads at once can stop a server and its listeners; the documentation of
+      @ref HttpServer::HttpServer::stop() "stop()" and
+      @ref HttpServer::HttpServer::stopListenerID() "stopListenerID()" says which calls return at once and which wait
+    - an exception raised in the stop of a listener is logged, and raised by
+      @ref HttpServer::HttpServer::stop() "stop()" after the rest of the server has been stopped
+    - @ref HttpServer::HttpServer::stopListener() "stopListener()" and
+      @ref HttpServer::HttpServer::stopListenerID() "stopListenerID()" raise \c HTTP-SERVER-ERROR if the class of the
+      listener overrides @ref HttpServer::HttpListener::stop() "HttpListener::stop()" without a call of the base method
+    - a server that still exists when the program ends is stopped before the modules are released (see
+      @ref httpserver_lifetime)
 
     @section http1_44 HttpServer 1.44
     - an HTTP/2 connection goes on for its other streams while a handler that reads the body of its request itself waits
