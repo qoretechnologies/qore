@@ -594,6 +594,8 @@ OpenApi3Schema doc = OpenApi3Loader::fromFile(path, {
     @section openapi3_1_25 OpenApi3 v1.25
     - a value whose check comes back to the same schema for the same value is refused with \c INVALID-REFERENCE, which
       shows the way (see @ref openapi3_circles)
+    - a document is read if two schemas of an \c allOf declare a property that refers back to its own schema, such as a
+      \c parent in a schema and in the one that extends it; this ended with \c STACK-LIMIT-EXCEEDED
     - an array whose elements lead back to the array has the type of a list of any values; building its type ended with
       \c STACK-LIMIT-EXCEEDED (<a href="https://github.com/qoretechnologies/qore/issues/10270">issue 10270</a>)
     - the data type of an object looks at an \c anyOf in a property when it compares a value with a \c not or with the
@@ -9104,8 +9106,9 @@ public class SchemaObject inherits ObjectBase, SchemaBase, RestSchemaValidator::
             }
             # two members declaring the same *object* property compose it, rather than the
             # first one seen winning; see mergeAllOfProperty()
+            hash<string, object> made = {};
             properties{i.key} = SchemaObject::mergeAllOfProperty(
-                cast<SchemaObject>(properties{i.key}), cast<SchemaObject>(i.value));
+                cast<SchemaObject>(properties{i.key}), cast<SchemaObject>(i.value), \made);
         }
         if (member.required) {
             required += member.required;
@@ -10161,14 +10164,34 @@ public class SchemaObject inherits ObjectBase, SchemaBase, RestSchemaValidator::
         one-member \c allOf attach a description or an example to a reusable scalar type without replacing
         it.
 
+        The two declarations can refer to themselves, as with a \c parent in a schema and in the one that extends it.
+        If one of the two has the other one in its own \c allOf, it is the composition already.  Otherwise, each pair is
+        composed once: a pair that is met again, inside of itself or in another property, has the same composition.  So
+        the work grows with the number of pairs and not with the number of ways that lead to them.
+
         @param outer the declaration already recorded
         @param inner the declaration an \c allOf member adds
+        @param made the compositions made so far, by pair, also those that aren't complete yet
 
         @return the composed property
 
         @since %OpenApi3 1.0
     */
-    private static SchemaObject mergeAllOfProperty(SchemaObject outer, SchemaObject inner) {
+    private static SchemaObject mergeAllOfProperty(SchemaObject outer, SchemaObject inner,
+            reference<hash<string, object>> made) {
+        hash<string, bool> met = {};
+        if (outer.isComposedOf(inner, \met)) {
+            # also if it isn't complete yet: it gets what the inner one declares
+            return outer;
+        }
+        met = {};
+        if (inner.isComposedOf(outer, \met)) {
+            return inner;
+        }
+        string pair = get_object_unique_hash(outer) + "/" + get_object_unique_hash(inner);
+        if (made{pair}) {
+            return cast<SchemaObject>(made{pair});
+        }
         # the properties are copied, so they must be complete (qore#9810)
         outer.completeComposition();
         inner.completeComposition();
@@ -10177,11 +10200,12 @@ public class SchemaObject inherits ObjectBase, SchemaBase, RestSchemaValidator::
         }
         # the outer schema may be a "$ref" target shared with every other use of it, so the composition is
         # made on a copy; mutating it in place would change a schema this composition does not own
-        SchemaObject rv = outer.copy();
+        SchemaObject rv = outer.withSensitiveDeclaration(inner).copy();
+        made{pair} = rv;
         foreach hash<auto> i in (inner.properties.pairIterator()) {
             rv.properties{i.key} = exists rv.properties{i.key}
                 ? SchemaObject::mergeAllOfProperty(cast<SchemaObject>(rv.properties{i.key}),
-                    cast<SchemaObject>(i.value))
+                    cast<SchemaObject>(i.value), \made)
                 : i.value;
         }
         # "required" is a set, so a property both members require stays required once
@@ -10189,7 +10213,28 @@ public class SchemaObject inherits ObjectBase, SchemaBase, RestSchemaValidator::
         # the composition declares more than the schema the outer declaration refers to, so it is a schema of its
         # own, with a type of its own
         rv.described_reference = False;
-        return rv.withSensitiveDeclaration(inner);
+        return rv;
+    }
+
+    #! Returns if this schema is the given one or has it in its \c allOf, or in that of a member
+    /** @param other the schema to look for
+        @param met the schemas that were looked at
+    */
+    private:internal bool isComposedOf(SchemaObject other, reference<hash<string, bool>> met) {
+        string key = get_object_unique_hash(self);
+        if (key == get_object_unique_hash(other)) {
+            return True;
+        }
+        if (met{key}) {
+            return False;
+        }
+        met{key} = True;
+        foreach SchemaObject member in (allOf) {
+            if (member.isComposedOf(other, \met)) {
+                return True;
+            }
+        }
+        return False;
     }
 
     #! Returns this schema, or a copy with the declaration of another schema that its value is sensitive
