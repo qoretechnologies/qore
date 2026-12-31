@@ -861,7 +861,7 @@ string qhtml = "<form id='upload_form' enctype='multipart/form-data' method='pos
         </select>
 </fieldset>
 </form>";
-StaticTextTemplateBase::add(p, "/html/index.qhtml", qhtml, "t0");
+StaticTextTemplateBase::add(p, "t0", "/html/index.qhtml", qhtml);
         @endcode
 
         @param p the Program object to add the template function to
