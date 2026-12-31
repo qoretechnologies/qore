@@ -26,7 +26,6 @@
     release, throwing callbacks, and restricted-handler withholding.
 */
 
-%modern
 %no-child-restrictions
 
 %prepend-module-path "${SCRIPT_DIR}/../../../../qlib"
@@ -201,6 +200,11 @@ class DeferredWatchHandler inherits AbstractHttpRequestHandler {
     }
 }
 
+class DummyH3Listener {
+    public { int calls = 0; }
+    nothing notifyIo() { ++calls; }
+}
+
 #! HttpServer handler for HTTP/3 stream-close watch tests
 class H3WatchHandler inherits AbstractHttpRequestHandler {
     public {
@@ -212,6 +216,33 @@ class H3WatchHandler inherits AbstractHttpRequestHandler {
             *data body) {
         code<bool()> is_closed = cx."header-info".is_stream_peer_closed;
         code<code<nothing()>(code<nothing()>)> watch = cx."header-info".watch_stream_close;
+        if (hdr.path =~ /raw-replace/) {
+            code<nothing(object)> reg = cx."header-info".register_stream_listener;
+            code<nothing()> dereg = cx."header-info".deregister_stream_listener;
+            DummyH3Listener l1();
+            DummyH3Listener l2();
+            # Calling register_stream_listener twice replaces the previous raw listener (no error)
+            reg(l1);
+            reg(l2);
+            # Exclusive watch_stream_close is refused while a raw listener holds the slot
+            string err_watch_over_raw = "";
+            try {
+                watch(sub () {});
+            } catch (hash<ExceptionInfo> ex) {
+                err_watch_over_raw = ex.err;
+            }
+            dereg();
+            # After deregistering raw listener, watch_stream_close succeeds and blocks register_stream_listener
+            code<nothing()> unwatch = watch(sub () {});
+            on_exit unwatch();
+            string err_raw_over_watch = "";
+            try {
+                reg(l1);
+            } catch (hash<ExceptionInfo> ex) {
+                err_raw_over_watch = ex.err;
+            }
+            return makeResponse(200, err_watch_over_raw + ":" + err_raw_over_watch);
+        }
         if (hdr.path =~ /slot-conflict/) {
             Queue wakes();
             code<nothing()> unwatch = watch(sub () { wakes.push(True); });
@@ -252,6 +283,8 @@ class HttpStreamCloseWatchTest inherits QUnit::Test {
         addTestCase("H2: connection loss wakes watch_stream_close", \h2ConnectionLostTest());
         addTestCase("H2: normal end does not fire watch_stream_close", \h2NormalEndTest());
         addTestCase("H2: normal end racing with peer close finishes cleanly", \h2NormalEndCloseRaceTest());
+        addTestCase("H2: cancelled handler thread unwatches cleanly in on_exit (0 calls, 0 listeners)",
+            \h2CancelledHandlerUnwatchTest());
         addTestCase("H2: two streams on one connection, one cancelled", \h2SiblingIsolationTest());
         addTestCase("H2: many streams on one connection lost — each woken once", \h2ManyStreamsLostTest());
         addTestCase("H2: client GOAWAY leaves open stream open and response arrives", \h2GoawayOpenStreamTest());
@@ -407,6 +440,68 @@ class HttpStreamCloseWatchTest inherits QUnit::Test {
             assertTrue(r.wakes == 0 || r.wakes == 1, "callback must run at most once during unwatch/reset race");
         }
         client.syncPing();
+    }
+
+    h2CancelledHandlerUnwatchTest() {
+        Queue tid_q();
+        Queue exited();
+        Queue blocked();
+        Queue s3_ready();
+        Queue s3_closed();
+        Mutex cm();
+        int cb_calls = 0;
+        hash<auto> env = startH2Controller(hash<HttpRequestResultInfo> sub (hash<HttpConnectionInfo> info) {
+            int sid = info.header_info.stream_id;
+            if (sid == 1) {
+                code<nothing()> unwatch = info.header_info.watch_stream_close(sub () {
+                    AutoLock al(cm);
+                    ++cb_calls;
+                });
+                on_exit {
+                    # Call unwatch() directly in the cancelled thread (not wrapped in defer_thread_cancel)
+                    unwatch();
+                    defer_thread_cancel(sub () { exited.push(True); });
+                }
+                tid_q.push(gettid());
+                # Wait until cancelled with cancel_thread()
+                blocked.get(HangGuard);
+                return <HttpRequestResultInfo>{"code": 200, "body": "unreachable"};
+            }
+            # Stream 3 acts as a deterministic barrier proving notifyStreamListenersClosed() ran on this connection
+            code<nothing()> unwatch3 = info.header_info.watch_stream_close(sub () {
+                s3_closed.push(True);
+            });
+            on_exit unwatch3();
+            s3_ready.push(True);
+            s3_closed.get(HangGuard);
+            return <HttpRequestResultInfo>{"code": 200, "body": "s3"};
+        });
+        on_exit stopH2Controller(env);
+
+        RawH2Client client(env.port);
+        client.sendRequest(1);
+        int handler_tid = tid_q.get(HangGuard);
+        cancel_thread(handler_tid);
+        exited.get(HangGuard);
+
+        # Listener must already have been removed despite the thread being cancelled
+        list<hash<string, int>> reg_info = env.ctl.getHttp2StreamRegistrationInfo();
+        int total_listeners = 0;
+        map total_listeners += $1.listeners, reg_info;
+        assertEq(0, total_listeners, "getHttp2StreamRegistrationInfo() must report 0 listeners after cancelled unwatch");
+
+        # Open stream 3, then close the connection and wait deterministically for connection-close notification
+        client.sendRequest(3);
+        s3_ready.get(HangGuard);
+        client.close();
+        # Ensure connection-close notification ran (stream 3 watched and observed close, then ended)
+        env.ctl.stop();
+        int calls;
+        {
+            AutoLock al(cm);
+            calls = cb_calls;
+        }
+        assertEq(0, calls, "callback must not be called after cancelled handler unwatched");
     }
 
     h2SiblingIsolationTest() {
@@ -818,6 +913,11 @@ object sub make_handler() { return new RestrictedHandler(); }
         resp = mgr.request("https://127.0.0.1:" + port, "GET", "/slot-conflict");
         assertEq(200, resp.status_code);
         assertEq("HTTP-STREAM-LISTENER-ERROR", resp.body);
+
+        # 2b. HTTP/3 register_stream_listener replaces another raw listener, while exclusive watch refuses both ways
+        resp = mgr.request("https://127.0.0.1:" + port, "GET", "/raw-replace");
+        assertEq(200, resp.status_code);
+        assertEq("HTTP-STREAM-LISTENER-ERROR:HTTP-STREAM-LISTENER-ERROR", resp.body);
 
         # 3. Peer cancel / connection close on HTTP/3
         HttpClientIo::HttpClientConnectionManager mgr2(<HttpClientIo::HttpClientConnectionManagerOptions>{
