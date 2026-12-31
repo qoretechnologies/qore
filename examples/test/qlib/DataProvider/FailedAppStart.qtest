@@ -1,0 +1,656 @@
+#!/usr/bin/env qore
+# -*- mode: qore; indent-tabs-mode: nil -*-
+
+# Copyright (C) 2026 Qore Technologies, s.r.o.
+
+%no-child-restrictions
+
+%prepend-module-path "${SCRIPT_DIR}"
+%prepend-module-path "${SCRIPT_DIR}/../../../../qlib"
+%requires Util
+%requires FsUtil
+%requires QUnit
+%requires Mime
+%requires DataProvider
+%requires CatalogOwnerRollbackFixture
+
+%exec-class FailedAppStartTest
+
+#! Reads the catalog after each change
+class FailedAppStartListener inherits DataProviderCatalogChangeListener {
+    public {
+        int calls = 0;
+    }
+
+    catalogChanged(int revision) {
+        ++calls;
+        DataProviderActionCatalog::getAllActions();
+    }
+}
+
+#! What other modules registered for a dynamic app stays when its start fails
+class FailedAppStartTest inherits QUnit::Test {
+    private {
+        TmpDir dir();
+        int seq = 0;
+
+        #! action -> number of runs of its initialization
+        hash<string, int> runs = {};
+        Mutex runs_lck();
+
+        # the longest wait for another thread of the test; a wait that ends by it is a failure
+        const WaitLimit = 60s;
+
+        const Denied = "APP-SANDBOX-ACCESS-DENIED";
+
+        # the actions that the start of the app registers itself
+        const Own = ("own1", "own2");
+    }
+
+    constructor() : Test("FailedAppStart", "1.0") {
+        addTestCase("the pending action of another module is there after the second start", \pendingTest());
+        addTestCase("an action that ran before the failure is there after the second start", \ranTest());
+        addTestCase("an action registered directly is there after the second start", \directTest());
+        addTestCase("the lazy actions of another module are there after the second start", \lazyTest());
+        addTestCase("a third start", \thirdStartTest());
+        addTestCase("an action of another module stays although the caller names it", \sameNameTest());
+        addTestCase("an action of no module goes by the names of the caller", \noModuleTest());
+        addTestCase("no reader runs a waiting action", \readersTest());
+        addTestCase("a discovery does not expect a waiting action", \discoveryTest());
+        addTestCase("a module that is loaded between the starts", \loadedBetweenTest());
+        addTestCase("a waiting action goes with its module", \failedModuleTest());
+        addTestCase("a module whose load fails between the starts leaves the app to its owner", \failedOwnerTest());
+        addTestCase("an action that runs while the app is removed", \runningTest());
+        addTestCase("lazy actions that run while the app is removed", \runningLazyTest());
+        addTestCase("callbacks that ran do not run again", \callbacksTest());
+        addTestCase("the modules of the app stay its owners", \ownerTest());
+        addTestCase("sandboxed code between the starts", \sandboxTest());
+        addTestCase("a removal by the owner removes everything", \ownerRemovalTest());
+        addTestCase("who can remove an app after a failed start", \callerTest());
+        set_return_value(main());
+    }
+
+    pendingTest() {
+        string app = newApp();
+        loadOther(app, sub () { pending(app, "other"); });
+        failStart(app);
+        assertEq((), actions(app));
+        assertEq(0, getRuns(app, "other"));
+        assertTrue(DataProviderActionCatalog::hasOpenRegistrations(app));
+        startApp(app);
+        assertEq(("other",) + Own, actionsOf(app));
+        assertEq(1, getRuns(app, "other"));
+        assertFalse(DataProviderActionCatalog::hasOpenRegistrations(app));
+    }
+
+    ranTest() {
+        string app = newApp();
+        loadOther(app, sub () { pending(app, "other"); });
+        failStart(app, sub () {
+            assertEq(("other",) + Own, actionsOf(app), "premise: the actions are there before the failure");
+        });
+        assertEq(1, getRuns(app, "other"));
+        assertTrue(DataProviderActionCatalog::hasOpenRegistrations(app));
+        assertNothing(DataProviderActionCatalog::getApp(app));
+        startApp(app);
+        assertEq(("other",) + Own, actionsOf(app));
+        # it still belongs to its module: it stays although the caller names it
+        removeFailed(app, Own + "other");
+        startApp(app);
+        assertEq(("other",) + Own, actionsOf(app));
+    }
+
+    directTest() {
+        string app = newApp();
+        failStart(app, sub () { loadOther(app, sub () { regAction(app, "other"); }); });
+        assertEq((), actions(app));
+        startApp(app);
+        assertEq(("other",) + Own, actionsOf(app));
+        # it still belongs to its module: it stays although the caller names it
+        removeFailed(app, Own + "other");
+        startApp(app);
+        assertEq(("other",) + Own, actionsOf(app));
+    }
+
+    lazyTest() {
+        foreach bool read in ((False, True)) {
+            string app = newApp();
+            failStart(app, sub () {
+                loadOther(app, sub () { lazy(app, ("lazy1", "lazy2")); });
+                if (read) {
+                    assertEq(("lazy1", "lazy2") + Own, actionsOf(app), "premise: the actions are there");
+                }
+            });
+            DataProviderActionCatalog::getAllApps();
+            assertEq(read ? 1 : 0, getRuns(app, "lazy1"));
+            startApp(app);
+            assertEq(("lazy1", "lazy2") + Own, actionsOf(app), read ? "read" : "not read");
+            assertEq(1, getRuns(app, "lazy1"));
+        }
+    }
+
+    thirdStartTest() {
+        string app = newApp();
+        loadOther(app, sub () {
+            pending(app, "other");
+            pending(app, "read");
+        });
+        failStart(app, sub () {
+            assertEq("read", DataProviderActionCatalog::getAppAction(app, "read").action);
+            loadOther(app, sub () {
+                regAction(app, "direct");
+                lazy(app, ("lazy",));
+            });
+        });
+        # one that fails before the app is registered, and one after it
+        removeFailed(app, Own);
+        failStart(app);
+        startApp(app);
+        assertEq(("direct", "lazy", "other") + Own + "read", actionsOf(app));
+        assertEq(1, getRuns(app, "other"));
+        assertEq(1, getRuns(app, "lazy"));
+    }
+
+    sameNameTest() {
+        string app = newApp();
+        loadOther(app, sub () {
+            pending(app, "waits");
+            pending(app, "ran");
+        });
+        regApp(app);
+        assertEq("ran", DataProviderActionCatalog::getAppAction(app, "ran").action);
+        removeFailed(app, Own + ("waits", "ran"));
+        regApp(app);
+        assertEq(("ran", "waits"), actionsOf(app));
+    }
+
+    noModuleTest() {
+        string app = newApp();
+        pending(app, "kept");
+        pending(app, "own1");
+        regApp(app);
+        regAction(app, "kept-direct");
+        regAction(app, "own2");
+        removeFailed(app, Own);
+        # the names of the caller are free
+        startApp(app);
+        assertEq(("kept", "kept-direct") + Own, actionsOf(app));
+        assertEq(1, getRuns(app, "own1"), "only the initialization of the second start runs");
+    }
+
+    readersTest() {
+        string app = newApp();
+        loadOther(app, sub () { pending(app, "other"); });
+        failStart(app);
+        hash<string, code> readers = {
+            "all apps": sub () { DataProviderActionCatalog::getAllApps(); },
+            "all actions": sub () { DataProviderActionCatalog::getAllActions(); },
+            "app": sub () { assertNothing(DataProviderActionCatalog::getApp(app)); },
+            "action": sub () { assertNothing(DataProviderActionCatalog::getAppAction(app, "other")); },
+            "actions of the app": sub () { assertEq((), actions(app)); },
+            "loaded apps": sub () { DataProviderActionCatalog::initLoadedApps((app,)); },
+            "sandboxed": sub () { sandboxed(sub () { DataProviderActionCatalog::getAllApps(); }); },
+            "module load": sub () { loadOther(app, sub () { DataProviderActionCatalog::getAllApps(); }); },
+            "listener": sub () {
+                FailedAppStartListener listener();
+                int id = DataProviderActionCatalog::addCatalogChangeListener(listener);
+                on_exit DataProviderActionCatalog::removeCatalogChangeListener(id);
+                string other = newApp();
+                regApp(other);
+                DataProviderActionCatalog::deregisterDynamicApp(other);
+                assertGt(0, listener.calls);
+                assertEq((), DataProviderActionCatalog::getCatalogChangeListenerFailures(id));
+            },
+        };
+        foreach hash<auto> i in (readers.pairIterator()) {
+            i.value();
+            assertEq(0, getRuns(app, "other"), i.key);
+            assertEq((), failures(app), i.key);
+            assertTrue(DataProviderActionCatalog::hasOpenRegistrations(app), i.key);
+        }
+        assertFalse(inlist(app, DataProviderActionCatalog::getAppNamesNoInit()));
+        startApp(app);
+        assertEq(("other",) + Own, actionsOf(app));
+    }
+
+    discoveryTest() {
+        string app = newApp();
+        loadOther(app, sub () { pending(app, "other"); });
+        failStart(app);
+        assertEq((), expected(app));
+        startApp(app);
+        assertEq((app + "/other", app + "/own1"), expected(app, sub () { actionsOf(app); }));
+    }
+
+    loadedBetweenTest() {
+        string app = newApp();
+        failStart(app);
+        loadOther(app, sub () { pending(app, "late"); });
+        DataProviderActionCatalog::getAllApps();
+        assertEq(0, getRuns(app, "late"));
+        startApp(app);
+        assertEq(("late",) + Own, actionsOf(app));
+    }
+
+    failedModuleTest() {
+        string app = newApp();
+        string mod = makeModule(sub () {
+            pending(app, "waits");
+            pending(app, "ran");
+            failStart(app, sub () { DataProviderActionCatalog::getAppAction(app, "ran"); });
+            assertTrue(DataProviderActionCatalog::hasOpenRegistrations(app), "premise: the actions wait");
+            throw "INIT-FAILED", "after the failed start";
+        });
+        assertEq("INIT-FAILED", loadModule(mod));
+        assertFalse(DataProviderActionCatalog::hasOpenRegistrations(app));
+        startApp(app);
+        assertEq(Own, actionsOf(app));
+        assertEq((), failures(app));
+    }
+
+    failedOwnerTest() {
+        string app = newApp();
+        loadOther(app, sub () { pending(app, "other"); });
+        string mod = loadOther(app, sub () {
+            # the start removes the app before it ends, or the other module's action would run without it
+            DataProviderActionCatalog::registerPendingApp(app, sub () {
+                removeFailed(app, Own);
+                throw "START-FAILED", "the start fails";
+            });
+        });
+        DataProviderActionCatalog::getApp(app);
+        assertTrue(DataProviderActionCatalog::hasOpenRegistrations(app), "premise: the other action waits");
+        assertEq(Denied, moduleAccess(mod), "premise: the declarations of the app are not known");
+        string failed = makeModule(sub () {
+            DataProviderActionCatalog::registerPendingApp(app, sub () { regApp(app); });
+            throw "INIT-FAILED", "after the pending app";
+        });
+        assertEq("INIT-FAILED", loadModule(failed));
+        assertNothing(DataProviderActionCatalog::getApp(app), "a reader drops the app of the failed module");
+        assertEq(Denied, moduleAccess(mod));
+        startApp(app);
+        *list<string> owners = map basename($1), DataProviderActionCatalog::getModulePathsForApp(app);
+        assertEq((mod + ".qm",), owners);
+        assertEq(("other",) + Own, actionsOf(app));
+    }
+
+    runningTest() {
+        string app = newApp();
+        Counter started(1);
+        Counter removed(1);
+        Counter ended(1);
+        int removed_rc = -1;
+        loadOther(app, sub () {
+            DataProviderActionCatalog::registerPendingAppAction(app, "other", sub () {
+                if (count(app, "other") == 1) {
+                    started.dec();
+                    removed_rc = removed.waitForZero(WaitLimit);
+                }
+                regAction(app, "other");
+            });
+        });
+        regApp(app);
+        background sub () {
+            on_exit ended.dec();
+            try {
+                DataProviderActionCatalog::getActions(app);
+            } catch (hash<ExceptionInfo> ex) {
+                # the app is gone
+            }
+        }();
+        assertEq(0, started.waitForZero(WaitLimit));
+        removeFailed(app, Own);
+        removed.dec();
+        assertEq(0, ended.waitForZero(WaitLimit));
+        assertEq(0, removed_rc);
+        assertEq((), failures(app));
+        startApp(app);
+        assertEq(("other",) + Own, actionsOf(app));
+        assertEq(2, getRuns(app, "other"));
+    }
+
+    runningLazyTest() {
+        # the app is removed before the registration registers its action, or after it
+        foreach bool before in ((True, False)) {
+            string label = before ? "before" : "after";
+            string app = newApp();
+            Counter started(1);
+            Counter removed(1);
+            Counter ended(1);
+            int removed_rc = -1;
+            code wait = sub () {
+                if (getRuns(app, "lazy") == 1) {
+                    started.dec();
+                    removed_rc = removed.waitForZero(WaitLimit);
+                }
+            };
+            regApp(app);
+            loadOther(app, sub () {
+                DataProviderActionCatalog::registerLazyAppActions(app, sub () {
+                    count(app, "lazy");
+                    if (before) {
+                        wait();
+                    }
+                    regAction(app, "lazy");
+                    if (!before) {
+                        wait();
+                    }
+                });
+            });
+            background sub () {
+                on_exit ended.dec();
+                try {
+                    DataProviderActionCatalog::getActions(app);
+                } catch (hash<ExceptionInfo> ex) {
+                    # the app is gone
+                }
+            }();
+            assertEq(0, started.waitForZero(WaitLimit), label);
+            removeFailed(app, Own);
+            removed.dec();
+            assertEq(0, ended.waitForZero(WaitLimit), label);
+            assertEq(0, removed_rc, label);
+            assertEq((), failures(app), label);
+            startApp(app);
+            assertEq(("lazy",) + Own, actionsOf(app), label);
+            assertEq(2, getRuns(app, "lazy"), label);
+        }
+    }
+
+    callbacksTest() {
+        string app = newApp();
+        code get_output_type = AbstractDataProviderType sub () {
+            count(app, "callback");
+            return new HashDataType("result");
+        };
+        hash<DataProviderActionInfo> action = getAction(app, "other");
+        action.get_output_type = get_output_type;
+        failStart(app, sub () {
+            loadOther(app, sub () { DataProviderActionCatalog::registerAction(action); });
+            assertEq("result", DataProviderActionCatalog::getAppAction(app, "other").output_type.getName());
+        });
+        assertEq(1, getRuns(app, "callback"));
+        startApp(app);
+        assertEq("result", DataProviderActionCatalog::getAppAction(app, "other").output_type.getName());
+        assertEq(1, getRuns(app, "callback"));
+        # still the same registration
+        DataProviderActionCatalog::registerAction(action);
+        action.desc = "Another action";
+        assertThrows("ACTION-ERROR", "already registered", \DataProviderActionCatalog::registerAction(), action);
+    }
+
+    ownerTest() {
+        foreach bool registered in ((False, True)) {
+            string app = newApp();
+            string mod = loadOther(app, sub () {
+                DataProviderActionCatalog::registerPendingApp(app, sub () {
+                    if (registered) {
+                        regApp(app);
+                    }
+                    throw "START-FAILED", "the start fails";
+                });
+            });
+            assertEq(registered ? app : NOTHING, DataProviderActionCatalog::getApp(app).name);
+            removeFailed(app, Own);
+            # a start that no module is loading or initializing
+            startApp(app);
+            assertEq((mod + ".qm",), (map basename($1), DataProviderActionCatalog::getModulePathsForApp(app)) ?? (),
+                registered ? "registered" : "not registered");
+        }
+    }
+
+    sandboxTest() {
+        # (statement, declarations of the app, if the start registers the app, error between the starts, error after)
+        foreach list<auto> row in ((
+            (False, False, False, Denied, NOTHING),
+            (True, False, False, NOTHING, NOTHING),
+            (False, False, True, NOTHING, NOTHING),
+            (False, True, False, Denied, Denied),
+            (False, True, True, Denied, Denied),
+        )) {
+            string label = sprintf("%y", row);
+            string app = newApp();
+            *hash<auto> attributes = row[1] ? {"external_io": True} : NOTHING;
+            string mod = loadOther(app, sub () {
+                DataProviderActionCatalog::registerPendingApp(app, sub () {
+                    if (row[2]) {
+                        regApp(app, attributes);
+                    }
+                    throw "START-FAILED", "the start fails";
+                }, NOTHING, row[0]);
+            });
+            DataProviderActionCatalog::getApp(app);
+            removeFailed(app, Own);
+            assertEq(row[3], moduleAccess(mod), label);
+            startApp(app, attributes);
+            assertEq(row[4], moduleAccess(mod), label);
+            DataProviderActionCatalog::deregisterDynamicApp(app);
+            assertNothing(moduleAccess(mod), label);
+        }
+    }
+
+    ownerRemovalTest() {
+        string app = newApp();
+        code other = sub () {
+            pending(app, "other");
+            pending(app, "ran");
+        };
+        loadOther(app, other);
+        regApp(app);
+        DataProviderActionCatalog::getAppAction(app, "ran");
+        loadOther(app, sub () { lazy(app, ("lazy",)); });
+        assertEq(app, DataProviderActionCatalog::deregisterDynamicApp(app).name);
+        assertFalse(DataProviderActionCatalog::hasOpenRegistrations(app));
+        startApp(app);
+        assertEq(Own, actionsOf(app));
+
+        # also what waits after a failed start
+        DataProviderActionCatalog::deregisterDynamicApp(app);
+        loadOther(app, other);
+        failStart(app);
+        assertTrue(DataProviderActionCatalog::hasOpenRegistrations(app), "premise: the actions wait");
+        assertNothing(DataProviderActionCatalog::deregisterDynamicApp(app));
+        assertFalse(DataProviderActionCatalog::hasOpenRegistrations(app));
+        startApp(app);
+        assertEq(Own, actionsOf(app));
+    }
+
+    callerTest() {
+        string app = newApp();
+        startApp(app);
+        assertEq("DATA-PROVIDER-REGISTRATION-DENIED", sandboxed(sub () { removeFailed(app, Own); }));
+        Program p(PO_NEW_STYLE | PO_NO_PROCESS_CONTROL);
+        p.loadModule("DataProvider");
+        assertThrows("PARSE-EXCEPTION", \p.parse(), ("sub t() { DataProviderActionCatalog::deregisterFailedApp('x'); }",
+            "failed-app-start"));
+        assertEq(Own, actionsOf(app));
+
+        # an app that is not dynamic
+        string fixed = newApp();
+        regApp(fixed, {"dynamic": False});
+        assertThrows("PERMISSION-DENIED", fixed, \removeFailed(), (fixed, Own));
+        assertEq(fixed, DataProviderActionCatalog::getApp(fixed).name);
+        # an app that nobody knows
+        assertNothing(removeFailed(newApp(), Own));
+    }
+
+    #! the call that is tested
+    private *hash<DataProviderAppInfo> removeFailed(string app, *softlist<string> own) {
+        return DataProviderActionCatalog::deregisterFailedApp(app, own);
+    }
+
+    #! registers the app and its own actions, one of them as a pending one
+    private startApp(string app, *hash<auto> attributes) {
+        pending(app, Own[0]);
+        regApp(app, attributes);
+        regAction(app, Own[1]);
+    }
+
+    #! starts the app, which fails after the given code ran, and removes it
+    private failStart(string app, *code before) {
+        startApp(app);
+        if (before) {
+            before();
+        }
+        assertEq(app, removeFailed(app, Own).name);
+    }
+
+    #! loads a module whose initialization runs the given code; returns its name
+    private string loadOther(string app, code init) {
+        string mod = makeModule(init);
+        assertNothing(loadModule(mod), app);
+        return mod;
+    }
+
+    #! registers an action for later
+    private pending(string app, string action) {
+        DataProviderActionCatalog::registerPendingAppAction(app, action, sub () {
+            count(app, action);
+            regAction(app, action);
+        });
+    }
+
+    #! registers code that registers actions
+    private lazy(string app, list<string> names) {
+        DataProviderActionCatalog::registerLazyAppActions(app, sub () {
+            count(app, names[0]);
+            map regAction(app, $1), names;
+        });
+    }
+
+    #! returns the error that a sandboxed user of an object of the module gets, if any
+    private *string moduleAccess(string mod) {
+        DataProviderSandboxCheck check();
+        try {
+            check.check("object", "test", (Class::forName(mod + "Object"),), True);
+        } catch (hash<ExceptionInfo> ex) {
+            return ex.err;
+        }
+        return NOTHING;
+    }
+
+    #! runs code for a sandboxed Program; returns the error, if any
+    private *string sandboxed(code c) {
+        SandboxManager sm();
+        Program p(PO_NEW_STYLE);
+        p.setSandboxManager(sm);
+        p.parse("auto sub through(code c) { return c(); }", "failed-app-start-sandbox");
+        try {
+            p.callFunction("through", c);
+        } catch (hash<ExceptionInfo> ex) {
+            return ex.err;
+        }
+        return NOTHING;
+    }
+
+    #! returns what a discovery of the app expects because of pending registrations
+    /** @param app the app
+        @param during code to run during the discovery
+
+        @throw DATA-PROVIDER-DISCOVERY-ERROR something expected is not registered
+    */
+    private list<string> expected(string app, *code during) {
+        DataProviderDiscoverySession session = DataProviderActionCatalog::beginDiscovery((), (app,));
+        if (during) {
+            during();
+        }
+        hash<DataProviderDiscoveryReportInfo> report = DataProviderActionCatalog::sealDiscovery(session).getReport();
+        return sort(map $1.app + "/" + ($1.action ?? ""), report.expected);
+    }
+
+    private list<auto> failures(string app) {
+        return (select DataProviderActionCatalog::getInitializationFailures(), $1.app == app) ?? ();
+    }
+
+    private string newApp() {
+        return sprintf("FailedAppStart%dApp%d", getpid(), ++seq);
+    }
+
+    private int count(string app, string action) {
+        AutoLock al(runs_lck);
+        string key = app + "/" + action;
+        return runs{key} = (runs{key} ?? 0) + 1;
+    }
+
+    private int getRuns(string app, string action) {
+        AutoLock al(runs_lck);
+        return runs{app + "/" + action} ?? 0;
+    }
+
+    #! writes a module whose initialization runs the given code; returns the name of the module
+    private string makeModule(code init) {
+        string name = sprintf("FailedAppStartModule%d", ++seq);
+        CatalogOwnerRollbackFixture::setHook(name, init);
+        File f();
+        f.open2(dir.path + DirSep + name + ".qm", O_CREAT | O_WRONLY | O_TRUNC);
+        f.write("%requires CatalogOwnerRollbackFixture\n"
+            "module " + name + " {\n"
+            "    version = \"1.0\"; desc = \"test\"; author = \"test\"; url = \"http://qore.org\"; license = \"MIT\";\n"
+            "    init = sub () { CatalogOwnerRollbackFixture::runHook(\"" + name + "\"); };\n"
+            "}\n"
+            "public class " + name + "Object {\n"
+            "}\n");
+        return name;
+    }
+
+    #! loads a module in a savepoint; returns the error of the load, if any
+    private *string loadModule(string name) {
+        int sp = ImplicitModuleTransaction::savepoint();
+        try {
+            load_module(dir.path + DirSep + name + ".qm");
+        } catch (hash<ExceptionInfo> ex) {
+            ImplicitModuleTransaction::rollback(sp);
+            return ex.err;
+        }
+        ImplicitModuleTransaction::commit(sp);
+        return NOTHING;
+    }
+
+    #! registers an app
+    private regApp(string app, *hash<auto> attributes) {
+        DataProviderActionCatalog::registerApp(cast<hash<DataProviderAppInfo>>({
+            "name": app,
+            "display_name": app,
+            "short_desc": "Test app",
+            "desc": "Test app",
+            "groups": (AppGroup::DataTransformation,),
+            "logo": "data",
+            "logo_mime_type": MimeTypeSvg,
+            "logo_file_name": "test.svg",
+            "dynamic": True,
+        } + attributes));
+    }
+
+    #! registers an action
+    private regAction(string app, string action) {
+        DataProviderActionCatalog::registerAction(getAction(app, action));
+    }
+
+    #! returns the definition of an action
+    private hash<DataProviderActionInfo> getAction(string app, string action) {
+        return <DataProviderActionInfo>{
+            "app": app,
+            "path": "/" + action,
+            "action": action,
+            "display_name": action,
+            "short_desc": "Test action",
+            "desc": "Test action",
+            "action_code": DPAT_API,
+        };
+    }
+
+    #! returns the names of the actions of an app that is registered, sorted
+    private list<string> actionsOf(string app) {
+        return sort(map $1.action, DataProviderActionCatalog::getActions(app) ?? ());
+    }
+
+    #! returns the names of the actions of an app that need not be registered, sorted
+    private list<string> actions(string app) {
+        try {
+            return actionsOf(app);
+        } catch (hash<ExceptionInfo> ex) {
+            assertEq("APP-ERROR", ex.err);
+            return ();
+        }
+    }
+}

@@ -2032,6 +2032,15 @@ public class DataProviderActionCatalog {
         #! The last application registration serial
         static int app_serial = 0;
 
+        #! The applications removed after a failed start, which wait for their next one: app -> the removal
+        /** Set by deregisterFailedApp() and removed when the application is registered or removed with
+            deregisterDynamicApp().  The deferred registrations of the actions of such an application do not run (see
+            isHeld()).  \c serial is that of the last registration of the application, if any, which the lazy
+            registrations that are kept for it have; \c modules are the modules of the application, and \c actions
+            the actions that its next start registers again (see staysForNextStart())
+        */
+        static hash<string, hash<auto>> awaited_apps = {};
+
         #! The applications whose deferred initialization is running: app -> the initialization
         /** Each entry has the TID of the thread running the initialization in \c tid and, in \c done, a
             @ref Qore::Thread::Counter "Counter" that reaches zero when it ends.  An entry is added, under
@@ -2676,7 +2685,9 @@ public class DataProviderActionCatalog {
         string registrant_name = initactionmap{app}{action}.registrant.firstValue() ?? "";
         expected_initialization_map{app}{action} = registrant_name;
         DataProviderActionCatalog::addContributor(app, owner);
-        DataProviderActionCatalog::addOpenDiscoveryExpectedIdentity(app, action, registrant_name);
+        if (!awaited_apps{app}) {
+            DataProviderActionCatalog::addOpenDiscoveryExpectedIdentity(app, action, registrant_name);
+        }
         ++catalog_revision;
     }
 
@@ -4348,7 +4359,9 @@ foreach hash<DataProviderDiscoveryFailureInfo> failure in (DataProviderActionCat
                     expected_initialization_map{declared_app})) {
                 string key = declared_app + "/" + declared_action;
                 string registrant_name = expected_initialization_map{declared_app}{declared_action};
-                if (!expected_keys{key} && !modules{registrant_name}.init_failed) {
+                # an action whose app waits for its next start is not expected before the app is there
+                if (!expected_keys{key} && !modules{registrant_name}.init_failed
+                        && !(declared_action.val() && awaited_apps{declared_app})) {
                     expected_keys{key} = True;
                     declared_keys{key} = registrant_name;
                     hash<DataProviderDiscoveryExpectedIdentityInfo> identity
@@ -5051,6 +5064,7 @@ map log("unavailable: %s: %s", $1.identity, $1.error), qualification.getReport()
             appcache{app.name} = app;
             app_sandbox_state{app.name} = DataProviderActionCatalog::isSandboxAllowed(app);
             app_serials{app.name} = ++app_serial;
+            DataProviderActionCatalog::endWaitForApp(app.name);
             ++catalog_revision;
             DataProviderActionCatalog::clearSuccessfulInitializationState(
                 app.name, NOTHING);
@@ -5622,38 +5636,301 @@ map log("unavailable: %s: %s", $1.identity, $1.error), qualification.getReport()
             DataProviderActionCatalog::unlockCatalog();
         }
 
+        DataProviderActionCatalog::checkDynamicAppRemoval(name, needs_lock);
+        return DataProviderActionCatalog::removeDynamicApp(name);
+    }
+
+    #! Removes a dynamic application whose start failed, and keeps what other modules registered for it
+    /** For a module that starts an application, has to remove it because the start failed, and will start it again,
+        such as one that registers an application in several steps.  Unlike deregisterDynamicApp(), which removes the
+        application for good with everything that is registered for it, this call keeps the actions of other modules,
+        which register them only once, when they are loaded:
+        - an action is removed if it is in \a actions and belongs to a module of the application or to no module; every
+          other action stays, also one in \a actions that belongs to another module
+        - an action that stays and is registered already, directly or by its deferred initialization, is taken out of
+          the catalog and waits, as a pending action, for the application
+        - a pending action that stays goes on waiting
+        - the lazy action registrations (see registerLazyAppActions()) of other modules stay; those of the modules of
+          the application and those that belong to no module are removed
+
+        The next registration of the application, with registerApp(), makes the actions available again.  Until then,
+        no reader runs their initializations, which would fail without the application, and the application and its
+        actions are not found, as after deregisterDynamicApp().  hasOpenRegistrations() returns @ref True while an
+        action waits.  If the application never comes back, the actions wait without an error until
+        deregisterDynamicApp() removes them.  What a module registered is removed as well if its load fails.
+
+        A deferred registration that runs during the removal waits as well if it ends before the application is
+        registered again.  If it ends later, the actions that it had registered before the removal are missing, and an
+        error that it got because the application was missing is recorded as its failure, or dropped if the registration
+        is a lazy one.
+
+        The modules of the application stay recorded: they own it when it is registered again, whichever call does it.
+        Until then, the application counts as a deferred one that is not initialized when it is decided if sandboxed
+        code may use an object of these modules (see @ref dataprovider_pending_app_statement): it is refused, unless
+        trusted code stated that the declarations of the application let sandboxed code use it, or the application was
+        registered by the start that failed and its declarations do.
+
+        @par Example
+        @code{.py}
+DataProviderActionCatalog::registerApp(app);
+on_error DataProviderActionCatalog::deregisterFailedApp(app.name, (map $1.action, actions));
+DataProviderActionCatalog::registerActions(actions);
+connectToServer();
+        @endcode
+
+        @param name the name of the dynamic application to remove
+        @param actions the names of the actions that the caller registers again at the next start
+
+        @return the app, if it was registered
+
+        The caller must not be restricted with @ref Qore::PO_NO_PROCESS_CONTROL
+
+        @throw PERMISSION-DENIED if the app is not dynamic or the caller is restricted with
+            @ref Qore::PO_NO_PROCESS_CONTROL
+
+        @since %DataProvider 3.79
+    */
+    static *hash<DataProviderAppInfo> deregisterFailedApp(string name, *softlist<string> actions)
+            [dom=PROCESS_CONTROL] {
+        # sandboxed code would remove an app that it does not own from every caller
+        DataProviderSandboxState::checkRegistrationOf("application", name, NOTHING, True);
+        if ((Program::getCallerCapabilityMask() & PO_NO_PROCESS_CONTROL)
+                || SandboxManager::isCallerRestricted(DOM_PROCESS_CONTROL)) {
+            throw "PERMISSION-DENIED", sprintf("Cannot remove app %y from a context with restricted process control",
+                name);
+        }
+
+        bool needs_lock = !lck.lockOwner();
+        if (needs_lock) {
+            lck.lock();
+        }
+        on_exit if (needs_lock) {
+            DataProviderActionCatalog::unlockCatalog();
+        }
+
+        DataProviderActionCatalog::checkDynamicAppRemoval(name, needs_lock);
+        return DataProviderActionCatalog::removeFailedApp(name, map {$1: True}, actions);
+    }
+
+    #! Waits for a publication of an app that is to be removed, and refuses one that is not dynamic; lck is held
+    /** @param name the name of the app
+        @param needs_lock if the caller took lck itself (see waitForPublication())
+    */
+    private:internal static checkDynamicAppRemoval(string name, bool needs_lock) {
         DataProviderActionCatalog::waitForPublication(name, needs_lock);
         *hash<DataProviderAppInfo> app = appcache{name};
         if (app && !app.dynamic) {
             throw "PERMISSION-DENIED", sprintf(
                 "Cannot remove non-dynamic app %y", name);
         }
+    }
+
+    #! Returns @ref True if a registration made for an app stays when a failed start of the app is undone
+    /** The one rule for it; see deregisterFailedApp()
+
+        @param own if the code that starts the app registers it again
+        @param app_modules the modules of the app: path -> name
+        @param owners the modules of the registration: path -> name; empty if it belongs to no module
+    */
+    private:internal static bool staysForNextStart(bool own, hash<string, string> app_modules,
+            *hash<string, string> owners) {
+        # another module registers it only once, when it is loaded: it stays whatever the caller says
+        return !own || (map True, keys owners, $1.val() && !app_modules{$1}).val();
+    }
+
+    #! Returns the module of a deferred registration: path -> name; nothing if it belongs to no module
+    private:internal static *hash<string, string> ownersOf(hash<auto> h) {
+        if (*string path = h.module_context) {
+            return {path: h.module_owner ?? ""};
+        }
+    }
+
+    #! Returns @ref True if a registration that ran while its app was removed after a failed start waits for the next
+    /** @param h the registration, which is not in the tables, as it was taken out to run
+    */
+    private:internal static bool waitsAfterRun(hash<auto> h) {
+        *hash<auto> awaited = awaited_apps{h.app};
+        if (!awaited || !DataProviderActionCatalog::isHeld(h)) {
+            return False;
+        }
+        bool lazy = exists h.reg_id;
+        if (lazy && h.serial !== awaited.serial) {
+            return False;
+        }
+        return DataProviderActionCatalog::staysForNextStart(lazy || awaited.actions{h.action}, awaited.modules,
+            DataProviderActionCatalog::ownersOf(h));
+    }
+
+    #! Removes an app whose start failed, and keeps what other modules registered for it; lck is held
+    /** @param name the name of the app
+        @param own_actions the actions that the caller registers again
+    */
+    private:internal static *hash<DataProviderAppInfo> removeFailedApp(string name,
+            *hash<string, bool> own_actions) {
+        hash<string, string> app_modules = DataProviderSandboxState::getPendingOwners(name) + appmodmap{name};
+        hash<string, hash<auto>> pending = {};
+        foreach hash<auto> i in (initactionmap{name}.pairIterator()) {
+            if (DataProviderActionCatalog::staysForNextStart(own_actions{i.key} ?? False, app_modules,
+                    DataProviderActionCatalog::ownersOf(i.value))) {
+                pending{i.key} = i.value;
+            }
+        }
+        foreach hash<auto> i in (app_actionmap{name}.pairIterator()) {
+            # the framework adds its action again, and a lazy registration that is running is kept as a whole
+            if (i.key == AbstractDataProvider::GenericApiCallActionName || exists lazy_action_regs{name}{i.key}) {
+                continue;
+            }
+            hash<string, string> owners = actionmodmap{name}{i.key} ?? {};
+            if (DataProviderActionCatalog::staysForNextStart(own_actions{i.key} ?? False, app_modules, owners)) {
+                pending{i.key} = DataProviderActionCatalog::makePendingAgain(i.value,
+                    (owners - keys app_modules) ?* owners);
+            }
+        }
+        *list<hash<auto>> lazy = select lazyactionmap{name}, DataProviderActionCatalog::staysForNextStart(True,
+            app_modules, DataProviderActionCatalog::ownersOf($1));
+        *int serial = app_serials{name} ?? awaited_apps{name}.serial;
+        # the declarations of an app that is registered are known
+        *bool sandbox_allowed = appcache{name} ? app_sandbox_state{name} : NOTHING;
+
+        *hash<DataProviderAppInfo> rv;
+        # only stores from here on, with no code of a caller: a stop of the thread is raised after them
+        defer_thread_cancel(sub () {
+            # before the app is removed, so that no check sees its modules neither pending nor decided
+            if (exists sandbox_allowed) {
+                map DataProviderSandboxState::setAppPending($1.value, name, $1.key, sandbox_allowed),
+                    app_modules.pairIterator();
+            }
+            rv = DataProviderActionCatalog::removeDynamicApp(name, True);
+            awaited_apps{name} = {
+                "serial": serial,
+                "modules": app_modules,
+                "actions": own_actions,
+            };
+            if (pending) {
+                initactionmap{name} = pending;
+                expected_initialization_map{name} = map {$1.key: $1.value.registrant.firstValue() ?? ""},
+                    pending.pairIterator();
+            }
+            if (lazy) {
+                lazyactionmap{name} = lazy;
+            }
+            ++catalog_revision;
+        });
+        return rv;
+    }
+
+    #! Returns the pending registration that registers an action again that is taken out of the catalog
+    /** The action is registered as it is now: no callback that ran already runs again.  The entry has no code of its
+        own, which would record the caller
+
+        @param action the registered action
+        @param owners the modules that registered it: path -> name
+    */
+    private:internal static hash<auto> makePendingAgain(hash<DataProviderActionInfo> action,
+            hash<string, string> owners) {
+        return {
+            "kind": "action",
+            "app": action.app,
+            "action": action.action,
+            "module_context": owners.firstKey(),
+            "module_owner": owners.firstValue(),
+            "governed": False,
+            "registrant": owners ? {owners.firstKey(): owners.firstValue()} : NOTHING,
+            "by_app_init": False,
+            "registered": {
+                "action": action,
+                "completed": completed_registrations{action.app}{action.action},
+                "output_type_callback": resolved_output_type_callbacks{action.app}{action.action},
+            },
+        };
+    }
+
+    #! Registers an action again that was taken out of the catalog; see makePendingAgain()
+    private:internal static registerAgain(hash<auto> registered) {
+        hash<DataProviderActionInfo> action = registered.action;
+        DataProviderActionCatalog::registerAction(action);
+        # what the action came from: registering it once more is a duplicate registration
+        DataProviderCatalogLock al(lck, \DataProviderActionCatalog::deliverCatalogChanges());
+        if (app_actionmap{action.app}{action.action} != action) {
+            return;
+        }
+        if (registered.completed && !completed_registrations{action.app}{action.action}) {
+            completed_registrations{action.app}{action.action} = registered.completed;
+        }
+        if (registered.output_type_callback && !resolved_output_type_callbacks{action.app}{action.action}) {
+            resolved_output_type_callbacks{action.app}{action.action} = registered.output_type_callback;
+        }
+    }
+
+    #! Ends the wait of an app for its next start: it is registered; lck is held
+    private:internal static endWaitForApp(string app) {
+        if (!awaited_apps{app}) {
+            return;
+        }
+        # the lazy registrations that were kept belong to this registration of the app now
+        if (lazyactionmap{app}) {
+            hash<auto> modules = get_module_hash();
+            DataProviderActionCatalog::keepUntilUnlocked(lazyactionmap{app});
+            *list<hash<auto>> lazy = map $1 + {"serial": app_serials{app}}, lazyactionmap{app},
+                !modules{$1.module_owner ?? ""}.init_failed;
+            if (lazy) {
+                lazyactionmap{app} = lazy;
+            } else {
+                remove lazyactionmap{app};
+            }
+        }
+        # last, so that no thread runs a registration before
+        remove awaited_apps{app};
+    }
+
+    #! Returns @ref True if a deferred registration must not run now, as its app waits for its next start
+    /** The one check for every reader; see deregisterFailedApp().  The registration of the app itself runs
+
+        @param h the registration
+    */
+    private:internal static bool isHeld(hash<auto> h) {
+        return exists awaited_apps{h.app} && (h.kind == "action" || exists h.reg_id);
+    }
+
+    #! Removes a dynamic app with everything that is registered for it; lck is held
+    /** @param name the name of the app
+        @param keep_owners if the modules in which the app is pending stay recorded
+
+        @return the app, if it was registered
+    */
+    private:internal static *hash<DataProviderAppInfo> removeDynamicApp(string name, bool keep_owners = False) {
+        *hash<DataProviderAppInfo> app = appcache{name};
         bool had_unmaterialized_state = exists initmap{name}
             || exists initialization_failure_map{name}
             || exists app_actionmap{name} || exists initactionmap{name}
-            || exists lazyactionmap{name}
+            || exists lazyactionmap{name} || exists awaited_apps{name}
             || exists expected_initialization_map{name}
             || exists resolve_output_types{name} || exists appmodmap{name}
             || exists actionmodmap{name}
             || exists pending_generic_api_call_apps{name};
         # the app is removed as a whole: a stop of the thread is raised after it
         defer_thread_cancel(\DataProviderActionCatalog::removeDynamicAppIntern(), name, exists app,
-            had_unmaterialized_state);
+            had_unmaterialized_state, keep_owners);
         return app;
     }
 
-    #! Removes a dynamic app with its actions and its pending registrations; see deregisterDynamicApp()
+    #! Removes a dynamic app with its actions and its pending registrations; see removeDynamicApp()
     /** Runs with the cancellation of the thread deferred, with lck held since no publication of the app is in
         progress: it does not wait and runs no code of a caller
 
         @param name the name of the app
         @param registered @ref True if the app is registered
         @param had_unmaterialized_state @ref True if the catalog has other state of the app
+        @param keep_owners if the modules in which the app is pending stay recorded
     */
-    private:internal static removeDynamicAppIntern(string name, bool registered, bool had_unmaterialized_state) {
+    private:internal static removeDynamicAppIntern(string name, bool registered, bool had_unmaterialized_state,
+            bool keep_owners) {
         # what is removed is released when lck is released (see keepUntilUnlocked())
         DataProviderActionCatalog::keepUntilUnlocked(remove initmap{name});
-        DataProviderSandboxState::clearAppPending(name);
+        if (!keep_owners) {
+            DataProviderSandboxState::clearAppPending(name);
+        }
+        remove awaited_apps{name};
         DataProviderActionCatalog::keepUntilUnlocked(remove initialization_failure_map{name});
         remove output_type_retry{name};
         remove expected_initialization_map{name};
@@ -10908,6 +11185,10 @@ DataProviderActionCatalog::checkSandboxAccess(app_name, True);
 
     #! Returns @ref True if a deferred registration that trusted code made is pending for what the caller needs
     private:internal static bool hasTrustedPending(string app, int what, *string action) {
+        # as in isInitPending()
+        if (awaited_apps{app}) {
+            what &= InitPendingApp;
+        }
         if ((what & InitPendingApp) && initmap{app} && !initmap{app}.governed) {
             return True;
         }
@@ -10927,6 +11208,9 @@ DataProviderActionCatalog::checkSandboxAccess(app_name, True);
 
     #! Returns @ref True if a filter of runGated() selects a registration
     private:internal static bool selects(int filter, hash<auto> h) {
+        if (DataProviderActionCatalog::isHeld(h)) {
+            return False;
+        }
         return filter == RunAll || ((filter == RunGoverned) == (h.governed ?? False));
     }
 
@@ -12851,6 +13135,10 @@ DataProviderActionCatalog::checkSandboxAccess(app_name, True);
     /** The registrations are read before the running initializations; see getInitApps()
     */
     private:internal static bool isInitPending(string app, int what, *string action) {
+        # the actions wait with their app; see isHeld()
+        if (awaited_apps{app}) {
+            what &= InitPendingApp;
+        }
         return ((what & InitPendingApp) && exists initmap{app})
             || ((what & InitPendingActions) && exists initactionmap{app})
             || ((what & InitPendingAction) && exists action && exists initactionmap{app}{action})
@@ -13176,7 +13464,7 @@ DataProviderActionCatalog::checkSandboxAccess(app_name, True);
     private:internal static restoreLazyIntern(list<hash<auto>> registrations) {
         list<hash<auto>> keep = ();
         foreach hash<auto> h in (registrations) {
-            if (exists h.serial && app_serials{h.app} == h.serial) {
+            if ((exists h.serial && app_serials{h.app} == h.serial) || DataProviderActionCatalog::waitsAfterRun(h)) {
                 keep += h;
             }
         }
@@ -13222,6 +13510,12 @@ DataProviderActionCatalog::checkSandboxAccess(app_name, True);
         *hash<ExceptionInfo> ex = DataProviderActionCatalog::runForFailure(sub () {
             DataProviderActionCatalog::doInitIntern(h);
         });
+        # the app was removed meanwhile, as its start failed: the registration runs again after the next one; it is
+        # restored when this function ends
+        if (!(ex && DataProviderActionCatalog::isTransientFailure(ex))
+                && DataProviderActionCatalog::waitsAfterRun(h)) {
+            return;
+        }
         if (!ex) {
             settled = True;
             return;
@@ -13378,6 +13672,11 @@ DataProviderActionCatalog::checkSandboxAccess(app_name, True);
                     && DataProviderActionCatalog::leavePending(h, named)) {
                 return;
             }
+            # the app was removed meanwhile, as its start failed: the action waits for the next one
+            if (!now && DataProviderActionCatalog::waitsAfterRun(h)) {
+                defer_thread_cancel(\DataProviderActionCatalog::restorePending(), h);
+                return;
+            }
             # a copy as plain data already
             DataProviderActionCatalog::recordFailure(h.kind, h.app, h.action, ex,
                 DataProviderActionCatalog::failureOwnerPath(h.module_context), True);
@@ -13462,11 +13761,31 @@ DataProviderActionCatalog::checkSandboxAccess(app_name, True);
             }
             if (h.kind == "app") {
                 remove unregistered_init_map{h.app};
-                DataProviderSandboxState::clearAppPending(h.app);
+                DataProviderActionCatalog::clearFailedPending(h.app, h.module_owner);
             }
             ++catalog_revision;
         }
         return True;
+    }
+
+    #! An app is no longer pending in a module whose initialization failed; lck is held
+    /** The modules of an app that waits for its next start stay recorded (see deregisterFailedApp())
+    */
+    private:internal static clearFailedPending(string app, *string module_name) {
+        if (!awaited_apps{app}) {
+            DataProviderSandboxState::clearAppPending(app);
+            return;
+        }
+        if (!module_name.val()) {
+            return;
+        }
+        hash<string, string> modules = awaited_apps{app}.modules;
+        if (*string path = (select keys modules, modules{$1} == module_name)[0]) {
+            # a module of the app with the same name: the declarations are not known, whatever the other one stated
+            DataProviderSandboxState::setAppPending(module_name, app, path, False);
+        } else {
+            DataProviderSandboxState::clearAppPendingFor(module_name, app);
+        }
     }
 
     #! Restores a pending registration that a stop ended (see doInit()), unless what it registers is registered or
@@ -13554,7 +13873,11 @@ DataProviderActionCatalog::checkSandboxAccess(app_name, True);
         _mod_init_load_ctx = get_module_context_path();
         # the action definitions that the initializer builds can name their owner for its registrations (see
         # DataProvider::runRegistrationScope()); the record ends with the initializer
-        DataProvider::runRegistrationScope(h.init);
+        if (h.registered) {
+            DataProviderActionCatalog::registerAgain(h.registered);
+        } else {
+            DataProvider::runRegistrationScope(h.init);
+        }
         if (h.kind == "app") {
             DataProviderActionCatalog::checkAppInitialized(h.app);
         }

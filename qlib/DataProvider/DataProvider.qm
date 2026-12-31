@@ -2654,6 +2654,11 @@ auto v = limit.acceptsValue(NOTHING);  # NOTHING, not 20
       initialization failed;
       @ref DataProvider::DataProviderActionCatalog::getModulePathsForApp() "DataProviderActionCatalog::getModulePathsForApp()"
       returned nothing for such an app before
+    - added @ref DataProvider::DataProviderActionCatalog::deregisterFailedApp()
+      "DataProviderActionCatalog::deregisterFailedApp()", which removes a dynamic app whose start failed and keeps the
+      actions that other modules registered for it until the app is registered again;
+      @ref DataProvider::DataProviderActionCatalog::deregisterDynamicApp() "DataProviderActionCatalog::deregisterDynamicApp()"
+      removes everything, as before
     - a deferred app of a module stays registered, with its actions, if it is initialized while another module is loaded
       whose load then fails
     - a module can state with the new argument \c sandbox_allowed of

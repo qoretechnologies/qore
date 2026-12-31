@@ -1111,6 +1111,23 @@ class DataProviderSandboxState {
         });
     }
 
+    #! The app is no longer pending in one module
+    /** No cancellation point; see setModuleUncontrolled()
+    */
+    static clearAppPendingFor(string module_name, string app) {
+        defer_thread_cancel(sub () {
+            AutoLock al(lck);
+            if (!exists pending_modules{module_name}{app}) {
+                return;
+            }
+            remove pending_modules{module_name}{app};
+            if (!pending_modules{module_name}) {
+                remove pending_modules{module_name};
+            }
+            ++generation;
+        });
+    }
+
     #! The app is no longer pending, in whichever module registered it
     /** No cancellation point; see setModuleUncontrolled()
     */

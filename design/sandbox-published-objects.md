@@ -453,7 +453,7 @@ middle of the outer change.  No code of a caller runs there, except the debug bu
   `registerAction()` and `registerActions()` both);
 - `reportInitializationFailure()` and `recordOutputTypeFailure()`: the failure that a new one replaces;
 - `registerApp()`: the pending registration of the app and the generic API call action that an opt-out removes;
-- `deregisterDynamicApp()` and `deregisterAppIntern()`: everything of the app that holds such values (its pending
+- `deregisterDynamicApp()`, `deregisterFailedApp()` and `deregisterAppIntern()`: everything of the app that holds such values (its pending
   registrations, deferred initializations, actions, failures, resolved callbacks, scheme list);
 - `publishDynamicOptions()` (for `checkAppActionOptions()`) and `publishOutputType()`: the action that the resolved
   one replaces, a callback resolved before and the scheme list (`replaceSchemeAction()`).
