@@ -100,13 +100,26 @@ scanner and DataProvider framework. Version 1 implements a single pinned profile
 ## Resource Limits, Cancellation, and Error Privacy
 
 - **Limits (`EdifactReadLimits`):**
-  - `max_input_bytes`: default 10 MiB, hard cap 50 MiB (enforced incrementally during streaming read on encoded bytes)
-  - `max_segment_bytes`: default 64 KiB, hard cap 1 MiB
+  - `max_input_bytes`: default 10 MiB, hard cap 50 MiB (enforced incrementally during streaming read on both encoded wire bytes and decoded UTF-8 text bytes)
+  - `max_segment_bytes`: default 64 KiB, hard cap 1 MiB (enforced on both raw segment bytes and decoded UTF-8 segment text before keeping)
   - `max_segments`: default 50,000, hard cap 500,000
   - `max_messages`: default 5,000, hard cap 50,000
-  - `max_lines_per_message`: default 10,000, hard cap 100,000
+  - `max_lines_per_message`: default 10,000, hard cap 100,000 (enforced incrementally as `LIN` segments are scanned)
   - `max_decoded_elements`: default 200,000, hard cap 500,000 (counts every element and component, including empty repeats; measured ~220 B/element RSS on tiny-field expansion -> ~43 MiB at default, ~107 MiB at hard cap)
   - Hard caps cannot be raised by any caller, including sandboxed code.
+- **Writer envelope precedence and consistency:**
+  - Explicit writer constructor options (`sender_id`, `sender_qualifier`, `recipient_id`, `recipient_qualifier`,
+    `control_reference`, `prepared_at`, `test_indicator`) take precedence over per-record `interchange` metadata.
+  - Across multiple records written to a single interchange, the effective `UNB` envelope fields (`sender_id`,
+    `sender_qualifier`, `recipient_id`, `recipient_qualifier`, `control_reference`, `test_indicator`) must agree;
+    any conflicting record is refused with `EDIFACT-VALIDATION-ERROR` naming the record number and field, and zero
+    bytes are written.
+  - Qualifiers (`sender_qualifier`, `recipient_qualifier`, party/item qualifiers) are validated to 1–3 ASCII letters
+    or digits on both options and record-inherited values.
+  - Numeric wire lengths follow UN/EDIFACT ISO 9735 digit-count limits (`QTY` n..15, `PRI` n..15, `MOA` n..18,
+    `MEA` n..18; minus sign and decimal mark do not count toward the digit limit).
+  - `max_output_bytes` is enforced incrementally in encoded target character set bytes (including `UNZ`) before
+    staging each segment.
 - **Cancellation:** `EdifactEnvelopeValidator` checks `thread_cancelled()` every 1,000 segments.
 - **Error privacy:** User-facing error messages name position and field only (for example,
   `message 2, segment 14 (QTY), field quantity_ordered: invalid decimal value`), never raw element values
@@ -117,4 +130,4 @@ scanner and DataProvider framework. Version 1 implements a single pinned profile
   per-segment EDMD grammar validation.
 - **Partner profile (`partner_profile.party_id_qualifier`):** When `NAD` C082/3055 is absent on the wire,
   `EdifactOrdersReader` falls back to `party_id_qualifier`; wire values take precedence. Qualifier overrides are
-  validated to 1–6 uppercase alphanumeric characters.
+  validated to 1–3 ASCII letters or digits.

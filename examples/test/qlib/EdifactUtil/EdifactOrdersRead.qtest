@@ -808,13 +808,124 @@ class EdifactOrdersReadTest inherits QUnit::Test {
                     EdifactEnvelopeValidator::MaxChunkSize));
         }
 
-        # Hard caps cannot be raised
-        assertThrows("EDIFACT-LIMIT-ERROR", "hard cap", sub () {
-            new EdifactOrdersReader({"limits": {"max_input_bytes": HardMaxInputBytes + 1}});
+        # Decoded-text size limit enforced per segment BEFORE keeping (ISO-8859-1 0xFC -> 2-byte UTF-8)
+        binary latin1_hdr = binary("UNB+UNOC:3+5412345000013:14+5412345000020:14+260501:0930+IC0001'"
+            + "UNH+1+ORDERS:D:01B:UN:EAN010'BGM+220+PO-1+9'NAD+BY+5412345000013::9'FTX+ZZZ+++");
+        binary latin1_u = binary();
+        for (int i = 0; i < 110; ++i) {
+            latin1_u += <fc>;
+        }
+        binary latin1_tail = binary("'LIN+1'QTY+21:1'UNT+7+1'UNZ+1+IC0001'");
+        binary latin1_seg_over = latin1_hdr + latin1_u + latin1_tail;
+        assertThrows("EDIFACT-LIMIT-ERROR", "segment 5.*max_segment_bytes", sub () {
+            EdifactOrdersReader reader({"limits": {"max_segment_bytes": 120}});
+            reader.readBinary(latin1_seg_over);
         });
-        assertThrows("EDIFACT-LIMIT-ERROR", "hard cap", sub () {
-            new EdifactOrdersReader({"limits": {"max_decoded_elements": HardMaxDecodedElements + 1}});
+
+        # Decoded-text size limit enforced on explicit encoding + encoding_errors expansion (UTF-8 latin1)
+        binary latin1_80 = binary();
+        for (int i = 0; i < 110; ++i) {
+            latin1_80 += <80>;
+        }
+        binary utf8_latin1_over = latin1_hdr + latin1_80 + latin1_tail;
+        assertThrows("EDIFACT-LIMIT-ERROR", "segment 5.*max_segment_bytes", sub () {
+            EdifactOrdersReader reader({
+                "encoding": "UTF-8",
+                "encoding_errors": "latin1",
+                "limits": {"max_segment_bytes": 120},
+            });
+            reader.readBinary(utf8_latin1_over);
         });
+
+        # Decoded-text size limit enforced across interchange (max_input_bytes on decoded UTF-8 bytes)
+        binary latin1_60 = binary();
+        for (int i = 0; i < 60; ++i) {
+            latin1_60 += <fc>;
+        }
+        binary latin1_ic_over = binary("UNB+UNOC:3+S+R+260501:0930+1'UNH+1+ORDERS:D:01B:UN:EAN010'"
+            + "BGM+220+P+9'NAD+BY+B::9'FTX+ZZZ+++") + latin1_60
+            + binary("'FTX+ZZZ+++") + latin1_60
+            + binary("'LIN+1'QTY+21:1'UNT+8+1'UNZ+1+1'");
+        # Raw bytes ~275, decoded UTF-8 bytes ~395 (> 320)
+        assertTrue(latin1_ic_over.size() < 320);
+        assertThrows("EDIFACT-LIMIT-ERROR", "max_input_bytes", sub () {
+            EdifactOrdersReader reader({"limits": {"max_input_bytes": 320, "max_segment_bytes": 250}});
+            reader.readBinary(latin1_ic_over);
+        });
+
+        # KeptData counts decoded UTF-8 byte sizes (exceeds raw ISO-8859-1 byte count when umlauts are present)
+        binary latin1_small = binary("UNB+UNOC:3+S+R+260501:0930+1'UNH+1+ORDERS:D:01B:UN:EAN010'"
+            + "BGM+220+P+9'NAD+BY+B::9'FTX+ZZZ+++") + latin1_60
+            + binary("'LIN+1'QTY+21:1'UNT+7+1'UNZ+1+1'");
+        MockKeptData kept_counter();
+        EdifactOrdersReader kept_reader();
+        list<hash<EdiOrder>> kept_orders = kept_reader.readStream(new BinaryInputStream(latin1_small), kept_counter);
+        assertEq(1, kept_orders.size());
+        # 60 bytes of 0xFC decode to 120 UTF-8 bytes (+60 over raw segments)
+        assertTrue(kept_counter.total > latin1_small.size(),
+            sprintf("KeptData (%d) should reflect decoded UTF-8 bytes (> raw %d)",
+                kept_counter.total, latin1_small.size()));
+
+        # max_lines_per_message is enforced during streaming scan on LIN (names segment and LIN)
+        assertThrows("EDIFACT-LIMIT-ERROR", "segment .*\\(LIN\\).*max_lines_per_message", sub () {
+            EdifactOrdersReader reader({"limits": {"max_lines_per_message": 1}});
+            reader.readString(two_lines);
+        });
+
+        # Limit errors and EOF errors name segment/tag or byte position
+        assertThrows("EDIFACT-LIMIT-ERROR", "segment 5 \\(FTX\\).*max_decoded_elements", sub () {
+            EdifactOrdersReader reader({"limits": {"max_decoded_elements": 25}});
+            reader.readString(empty_repeats);
+        });
+        assertThrows("EDIFACT-LIMIT-ERROR", "segment .*\\(UNH\\).*max_messages", sub () {
+            EdifactOrdersReader reader({"limits": {"max_messages": 1}});
+            reader.readString(two);
+        });
+        assertThrows("EDIFACT-ENVELOPE-ERROR", "byte", sub () {
+            EdifactOrdersReader reader();
+            reader.readString("UNB+UNOC:3+S+R+260501:0930+1'UNH+1+ORDERS:D:01B:UN:EAN010'BGM+220+P+9");
+        });
+
+        # Escaped trailing space before segment terminator ("hi? '") is preserved, never stripped before unescaping
+        string escaped_space = makeOrderInterchange((
+            ("BGM+220+PO-SPC+9", "NAD+BY+5412345000013::9", "FTX+AAA+++hi? ", "LIN+1", "QTY+21:1"),
+        ));
+        EdifactOrdersReader spc_reader();
+        list<hash<EdiOrder>> spc_orders = spc_reader.readString(escaped_space);
+        assertEq(("hi ",), spc_orders[0].notes);
+
+        # Large UTF-8 segment and many IMD segments parse cleanly in linear time
+        string big_utf8_note = "ü" + strmul("A", 8192);
+        list<string> imd_body = ("BGM+220+PO-LIN+9", "NAD+BY+5412345000013::9",
+            "FTX+ZZZ+++" + big_utf8_note, "LIN+1", "QTY+21:1");
+        for (int i = 0; i < 200; ++i) {
+            push imd_body, sprintf("IMD+F++:::P%d", i);
+        }
+        list<hash<EdiOrder>> lin_orders = spc_reader.readString(makeOrderInterchange((imd_body,)));
+        assertEq(big_utf8_note, lin_orders[0].notes[0]);
+        assertTrue(lin_orders[0].lines[0].description.find("P0") == 0);
+        assertTrue(lin_orders[0].lines[0].description.find("P199") > 0);
+
+        # 0, negative, and hard_cap + 1 rejected for ALL six limits (values only, no large file)
+        hash<string, int> hard_caps = {
+            "max_input_bytes": HardMaxInputBytes,
+            "max_segment_bytes": HardMaxSegmentBytes,
+            "max_segments": HardMaxSegments,
+            "max_messages": HardMaxMessages,
+            "max_lines_per_message": HardMaxLinesPerMessage,
+            "max_decoded_elements": HardMaxDecodedElements,
+        };
+        foreach hash<auto> i in (hard_caps.pairIterator()) {
+            assertThrows("EDIFACT-LIMIT-ERROR", "positive", sub () {
+                new EdifactOrdersReader({"limits": {i.key: 0}});
+            });
+            assertThrows("EDIFACT-LIMIT-ERROR", "positive", sub () {
+                new EdifactOrdersReader({"limits": {i.key: -1}});
+            });
+            assertThrows("EDIFACT-LIMIT-ERROR", "hard cap", sub () {
+                new EdifactOrdersReader({"limits": {i.key: i.value + 1}});
+            });
+        }
     }
 
     testErrorPrivacy() {
@@ -988,5 +1099,16 @@ class RecordingChunkInputStream inherits Qore::InputStream {
 
     int peek() {
         return pos < data.size() ? data[pos] : -1;
+    }
+}
+
+#! Mock KeptData counter verifying decoded UTF-8 sizes are charged to KeptData
+class MockKeptData {
+    public {
+        int total = 0;
+    }
+
+    add(int n) {
+        total += n;
     }
 }

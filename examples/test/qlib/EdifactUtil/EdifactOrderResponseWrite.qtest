@@ -268,7 +268,7 @@ class EdifactOrderResponseWriteTest inherits QUnit::Test {
     }
 
     testAtomicityAndLimits() {
-        # Invalid 2nd record writes 0 bytes on BOTH path and write-order-response-data
+        # Invalid 2nd record writes 0 bytes on path, stream, AND write-order-response-data
         string fpath = tmp.path + "/atomic-fail.edi";
         EdifactOrderResponseWriteDataProvider dp_file({"path": fpath});
         dp_file.createRecord(makeAcceptedResponse("ORSP-OK-1", "PO-OK-1"));
@@ -280,19 +280,57 @@ class EdifactOrderResponseWriteTest inherits QUnit::Test {
         });
         assertFalse(is_file(fpath), "invalid final record must write 0 bytes and not create file");
 
-        # max_output_bytes enforced on BOTH path (0 bytes / no file!) and write-order-response-data
+        BinaryOutputStream bos();
+        EdifactOrderResponseWriteDataProvider dp_stream({"stream": bos});
+        dp_stream.createRecord(makeAcceptedResponse("ORSP-OK-1", "PO-OK-1"));
+        assertThrows("CREATE-RECORD-ERROR", "EDIFACT-VALIDATION-ERROR", sub () {
+            dp_stream.createRecord(bad);
+        });
+        assertEq(0, bos.getData().size(), "invalid 2nd record must write 0 bytes to stream");
+
+        EdifactOrderResponseWriteDataProvider dp_data_fail();
+        dp_data_fail.createRecord(makeAcceptedResponse("ORSP-OK-1", "PO-OK-1"));
+        assertThrows("CREATE-RECORD-ERROR", "EDIFACT-VALIDATION-ERROR", sub () {
+            dp_data_fail.createRecord(bad);
+        });
+
+        # max_output_bytes enforced incrementally during addResponse/createRecord on BOTH path and data sinks
         string lim_path = tmp.path + "/limit-fail.edi";
         EdifactOrderResponseWriteDataProvider dp_lim_file({"path": lim_path, "limits": {"max_output_bytes": 50}});
-        dp_lim_file.createRecord(makeAcceptedResponse());
-        assertThrows("EDIFACT-LIMIT-ERROR", "max_output_bytes", sub () {
-            dp_lim_file.finishCreate();
+        assertThrows("CREATE-RECORD-ERROR", "max_output_bytes", sub () {
+            dp_lim_file.createRecord(makeAcceptedResponse());
         });
         assertFalse(is_file(lim_path), "max_output_bytes breach must write 0 bytes");
 
         EdifactOrderResponseWriteDataProvider dp_lim_data({"limits": {"max_output_bytes": 50}});
-        dp_lim_data.createRecord(makeAcceptedResponse());
+        assertThrows("CREATE-RECORD-ERROR", "max_output_bytes", sub () {
+            dp_lim_data.createRecord(makeAcceptedResponse());
+        });
+
+        # Exact ISO-8859-1 byte boundary with repeated umlauts (UTF-8 is 2x larger than wire ISO-8859-1)
+        hash<EdiOrderResponse> uml = makeAcceptedResponse("ORSP-UML", "PO-UML");
+        uml.buyer.name = strmul("ü", 30);
+        EdifactOrderResponseWriter w_probe({"prepared_at": 2026-05-02T10:15:00Z});
+        w_probe.addResponse(uml);
+        int exact_wire = w_probe.renderBinary().size();
+        # Succeeds at exact wire length
+        EdifactOrderResponseWriter w_exact({"prepared_at": 2026-05-02T10:15:00Z,
+            "limits": {"max_output_bytes": exact_wire}});
+        w_exact.addResponse(uml);
+        assertEq(exact_wire, w_exact.renderBinary().size());
+        # Fails at exact wire length - 1
         assertThrows("EDIFACT-LIMIT-ERROR", "max_output_bytes", sub () {
-            dp_lim_data.finishCreate();
+            EdifactOrderResponseWriter w_short({"prepared_at": 2026-05-02T10:15:00Z,
+                "limits": {"max_output_bytes": exact_wire - 1}});
+            w_short.addResponse(uml);
+        });
+
+        # Many notes with tiny cap fails immediately during addResponse()
+        hash<EdiOrderResponse> many_notes = makeAcceptedResponse("ORSP-NOTES", "PO-NOTES");
+        many_notes.notes = map sprintf("Note line %d with padding text", $1), range(0, 50);
+        assertThrows("EDIFACT-LIMIT-ERROR", "max_output_bytes", sub () {
+            EdifactOrderResponseWriter w_small({"limits": {"max_output_bytes": 400}});
+            w_small.addResponse(many_notes);
         });
 
         # Hard cap cannot be raised
@@ -337,6 +375,54 @@ class EdifactOrderResponseWriteTest inherits QUnit::Test {
             EdifactOrderResponseWriter w();
             w.addResponse(long_line);
         });
+        # Numeric wire lengths follow ISO 9735 digit count (sign and decimal mark do not count):
+        # QTY n..15 (15 digits with decimal allowed; 16 digits refused), PRI n..15, MOA n..18
+        hash<EdiOrderResponse> ok_num = makeAcceptedResponse();
+        ok_num.lines[0].quantity_confirmed = 123456789012.345n; # 15 digits + decimal mark -> OK
+        ok_num.lines[0].line_amount = 123456789012345.678n; # 18 digits + decimal mark -> OK
+        EdifactOrderResponseWriter w_num();
+        w_num.addResponse(ok_num);
+        assertTrue(w_num.renderBinary().size() > 0);
+
+        hash<EdiOrderResponse> big_qty = makeAcceptedResponse();
+        big_qty.lines[0].quantity_confirmed = 1000000000000000n; # 16 digits > n..15
+        assertThrows("EDIFACT-VALIDATION-ERROR", "maximum numeric length", sub () {
+            EdifactOrderResponseWriter w();
+            w.addResponse(big_qty);
+        });
+        hash<EdiOrderResponse> big_price = makeAcceptedResponse();
+        big_price.lines[0].unit_price = 1000000000000000n; # 16 digits > n..15
+        assertThrows("EDIFACT-VALIDATION-ERROR", "maximum numeric length", sub () {
+            EdifactOrderResponseWriter w();
+            w.addResponse(big_price);
+        });
+        hash<EdiOrderResponse> big_amt = makeAcceptedResponse();
+        big_amt.lines[0].line_amount = 1000000000000000000n; # 19 digits > n..18
+        assertThrows("EDIFACT-VALIDATION-ERROR", "maximum numeric length", sub () {
+            EdifactOrderResponseWriter w();
+            w.addResponse(big_amt);
+        });
+        # Option and record-inherited sender_qualifier / recipient_qualifier validated (1-3 ASCII letters/digits)
+        assertThrows("EDIFACT-VALIDATION-ERROR", "1 to 3 ASCII letters or digits", sub () {
+            new EdifactOrderResponseWriter({"sender_qualifier": "12345"});
+        });
+        assertThrows("EDIFACT-VALIDATION-ERROR", "1 to 3 ASCII letters or digits", sub () {
+            new EdifactOrderResponseWriter({"recipient_qualifier": "1\x07"});
+        });
+        hash<EdiOrderResponse> bad_qual = makeAcceptedResponse();
+        bad_qual.interchange = <EdiInterchangeMeta>{
+            "sender_id": "S", "sender_qualifier": "12345", "recipient_id": "R",
+            "control_reference": "1", "message_reference": "1",
+        };
+        assertThrows("EDIFACT-VALIDATION-ERROR", "1 to 3 ASCII letters or digits", sub () {
+            EdifactOrderResponseWriter w();
+            w.addResponse(bad_qual);
+        });
+        bad_qual.interchange.sender_qualifier = "1\x07";
+        assertThrows("EDIFACT-VALIDATION-ERROR", "1 to 3 ASCII letters or digits", sub () {
+            EdifactOrderResponseWriter w();
+            w.addResponse(bad_qual);
+        });
     }
 
     testValidationAndPrivacy() {
@@ -373,6 +459,54 @@ class EdifactOrderResponseWriteTest inherits QUnit::Test {
         assertThrows("EDIFACT-PROFILE-ERROR", sub () {
             w.addResponse(bad_std);
         });
+
+        # Conflicting UNB envelope metadata across records refused for ALL 6 fields (naming record 2 and field)
+        hash<EdiOrderResponse> rec1 = makeAcceptedResponse("R-1", "P-1");
+        rec1.interchange = <EdiInterchangeMeta>{
+            "sender_id": "SUP1", "sender_qualifier": "14",
+            "recipient_id": "BUY1", "recipient_qualifier": "14",
+            "control_reference": "C1", "message_reference": "M1", "test_indicator": False,
+        };
+        list<hash<auto>> conflicts = (
+            {"field": "sender_id", "override": {"sender_id": "SUP-OTHER"}},
+            {"field": "sender_qualifier", "override": {"sender_qualifier": "ZZ"}},
+            {"field": "recipient_id", "override": {"recipient_id": "BUY-OTHER"}},
+            {"field": "recipient_qualifier", "override": {"recipient_qualifier": "ZZ"}},
+            {"field": "control_reference", "override": {"control_reference": "C-OTHER"}},
+            {"field": "test_indicator", "override": {"test_indicator": True}},
+        );
+        foreach hash<auto> c in (conflicts) {
+            hash<EdiOrderResponse> rec2 = makeAcceptedResponse("R-2", "P-2");
+            rec2.interchange = cast<hash<EdiInterchangeMeta>>(rec1.interchange + c.override
+                + {"message_reference": "M2"});
+            assertThrows("EDIFACT-VALIDATION-ERROR", sprintf("message 2.*%s", c.field), sub () {
+                EdifactOrderResponseWriter w_env();
+                w_env.addResponse(rec1);
+                w_env.addResponse(rec2);
+            });
+        }
+        # Explicit writer constructor options take precedence over differing record metadata (no conflict)
+        hash<EdiOrderResponse> rec2_diff = makeAcceptedResponse("R-2", "P-2");
+        rec2_diff.interchange = <EdiInterchangeMeta>{
+            "sender_id": "SUP-DIFF", "sender_qualifier": "ZZ",
+            "recipient_id": "BUY-DIFF", "recipient_qualifier": "ZZ",
+            "control_reference": "C-DIFF", "message_reference": "M2", "test_indicator": True,
+        };
+        EdifactOrderResponseWriter w_opt_override({
+            "sender_id": "PIN-SUP", "sender_qualifier": "14",
+            "recipient_id": "PIN-BUY", "recipient_qualifier": "14",
+            "control_reference": "PIN-CTRL", "test_indicator": False,
+        });
+        w_opt_override.addResponse(rec1);
+        w_opt_override.addResponse(rec2_diff);
+        binary pin_wire = w_opt_override.renderBinary();
+        EdifactEnvelopeValidator v_pin();
+        hash<EdifactValidatedInterchange> pin_ic = v_pin.validateBinary(pin_wire);
+        assertEq("PIN-SUP", pin_ic.sender_id);
+        assertEq("PIN-BUY", pin_ic.recipient_id);
+        assertEq("PIN-CTRL", pin_ic.control_reference);
+        assertFalse(pin_ic.test_indicator);
+        assertEq(2, pin_ic.messages.size());
 
         # Error privacy: raw sentinel value never leaked in error message
         string secret = "SECRET-SENTINEL-888-€";

@@ -179,11 +179,12 @@ public namespace EdifactUtil {
             return buildOrders(ic);
         }
 
-        #! Converts a validated interchange into EdiOrder records (all messages validated before returning)
+        #! Converts a validated interchange into EdiOrder records (releases each message's segments once built)
         private list<hash<EdiOrder>> buildOrders(hash<EdifactValidatedInterchange> ic) {
             list<hash<EdiOrder>> orders = ();
-            foreach hash<EdifactValidatedMessage> msg in (ic.messages) {
-                push orders, parseOrderMessage(ic, msg);
+            for (int i = 0; i < ic.messages.size(); ++i) {
+                push orders, parseOrderMessage(ic, ic.messages[i]);
+                ic.messages[i].segments = ();
             }
             return orders;
         }
@@ -249,8 +250,8 @@ public namespace EdifactUtil {
                         cur_line_has_preferred_price = False;
                     }
                     if (lines.size() >= lim.max_lines_per_message) {
-                        throw "EDIFACT-LIMIT-ERROR", sprintf("message %d exceeds max_lines_per_message limit (%d)",
-                            msg.message_index, lim.max_lines_per_message);
+                        throw "EDIFACT-LIMIT-ERROR", sprintf("%s: exceeds max_lines_per_message limit (%d)",
+                            ctx, lim.max_lines_per_message);
                     }
                     cur_line = startLine(seg, \seen_line_numbers, ctx);
                     in_lines = True;
@@ -481,7 +482,7 @@ public namespace EdifactUtil {
                 "gtin": gtin,
                 "supplier_sku": NOTHING,
                 "buyer_sku": NOTHING,
-                "description": NOTHING,
+                "description_parts": (),
                 "quantity_ordered": 0n,
                 "unit_of_measure": EdiUnitOfMeasure::Piece,
                 "raw_unit_of_measure": NOTHING,
@@ -525,16 +526,10 @@ public namespace EdifactUtil {
                 }
                 case "IMD": {
                     if (seg.data_elements.size() > 2 && seg.data_elements[2].size() > 3) {
-                        list<string> parts = ();
                         for (int idx = 3; idx < seg.data_elements[2].size(); ++idx) {
                             if (seg.data_elements[2][idx].val()) {
-                                push parts, seg.data_elements[2][idx];
+                                push cur_line.description_parts, seg.data_elements[2][idx];
                             }
-                        }
-                        if (parts.size() > 0) {
-                            string dtxt = parts.join(" ");
-                            cur_line.description = exists cur_line.description
-                                ? cur_line.description + " " + dtxt : dtxt;
                         }
                     }
                     break;
@@ -636,7 +631,8 @@ public namespace EdifactUtil {
                 "gtin": cur_line.gtin,
                 "supplier_sku": cur_line.supplier_sku,
                 "buyer_sku": cur_line.buyer_sku,
-                "description": cur_line.description,
+                "description": cur_line.description_parts.size() > 0
+                    ? cur_line.description_parts.join(" ") : NOTHING,
                 "quantity_ordered": cur_line.quantity_ordered,
                 "unit_of_measure": cur_line.unit_of_measure,
                 "raw_unit_of_measure": cur_line.raw_unit_of_measure,

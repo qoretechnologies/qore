@@ -142,18 +142,41 @@ public namespace EdifactUtil {
             return parts;
         }
 
-        #! Formats a non-negative number using the active decimal separator without trailing unnecessary zeros
-        static string formatDecimal(number val, string decimal_char) {
+        #! Formats a number using the active decimal separator and enforces UN/EDIFACT ISO 9735 max digit length
+        /** Per UN/EDIFACT ISO 9735, the minus sign and decimal mark are not counted toward numeric `n..X`
+            maximum lengths (QTY n..15, PRI n..15, MOA n..18, MEA n..18); only digits `0-9` count.
+        */
+        static string formatDecimal(number val, string decimal_char, int max_digits = 15, string ctx = "numeric field") {
             string s = val.toString();
             # Strip trailing zeros after decimal point if present (e.g. "12.50" -> "12.5", "10.0" -> "10")
             if (s.find(".") >= 0) {
                 s =~ s/0+$//;
                 s =~ s/\.$//;
             }
+            int digit_count = s.length();
+            if (s.find(".") >= 0) {
+                --digit_count;
+            }
+            if (s[0] == "-") {
+                --digit_count;
+            }
+            if (digit_count > max_digits) {
+                throw "EDIFACT-VALIDATION-ERROR", sprintf("%s: exceeds GS1 maximum numeric length of %d digits",
+                    ctx, max_digits);
+            }
             if (decimal_char != ".") {
                 s = replace(s, ".", decimal_char);
             }
             return s;
+        }
+
+        #! Validates a 1-3 ASCII letter/digit EDIFACT qualifier against syntax character rules
+        static string checkQualifier(string val, string syntax_id, string ctx) {
+            if (val !~ /^[A-Za-z0-9]{1,3}$/) {
+                throw "EDIFACT-VALIDATION-ERROR", sprintf("%s: qualifier must be 1 to 3 ASCII letters or digits", ctx);
+            }
+            checkSyntaxChars(val, syntax_id, ctx);
+            return val;
         }
 
         #! Escapes EDIFACT delimiter characters using the active release character
@@ -284,6 +307,106 @@ public namespace EdifactUtil {
             string enc = syntax_id == "UNOC" ? "ISO-8859-1" : "ASCII";
             return binary(convert_encoding(text, enc));
         }
+
+        #! Resolves, validates, and checks consistency of effective UNB envelope metadata across records
+        /** Explicit writer constructor options take precedence over per-record interchange fields.
+            When not pinned by writer options, all records in one interchange must agree on effective
+            sender_id, sender_qualifier, recipient_id, recipient_qualifier, control_reference, and test_indicator.
+        */
+        static hash<auto> resolveAndCheckEnvelope(*hash<auto> locked, *hash<EdiInterchangeMeta> ic,
+                string default_sender, string default_recipient, *string opt_sender, *string opt_sender_qual,
+                *string opt_recip, *string opt_recip_qual, *string opt_ctrl_ref, *date opt_prep,
+                *bool opt_test, string syntax_id, int msg_idx) {
+            string pfx = sprintf("message %d", msg_idx);
+            string s_id = opt_sender ?? (ic && ic.sender_id.val() ? ic.sender_id : default_sender);
+            *string s_qual = opt_sender_qual ?? (ic && exists ic.sender_qualifier && ic.sender_qualifier.val()
+                ? ic.sender_qualifier : NOTHING);
+            string r_id = opt_recip ?? (ic && ic.recipient_id.val() ? ic.recipient_id : default_recipient);
+            *string r_qual = opt_recip_qual ?? (ic && exists ic.recipient_qualifier && ic.recipient_qualifier.val()
+                ? ic.recipient_qualifier : NOTHING);
+            string c_ref = opt_ctrl_ref ?? (ic && ic.control_reference.val() ? ic.control_reference : "1");
+            bool is_test = exists opt_test ? opt_test : (ic ? ic.test_indicator : False);
+            date prep = opt_prep ?? (ic && exists ic.prepared_at ? ic.prepared_at : now_utc());
+
+            checkElement(s_id, 35, syntax_id, pfx + ", field interchange.sender_id");
+            if (exists s_qual) {
+                checkQualifier(s_qual, syntax_id, pfx + ", field interchange.sender_qualifier");
+            }
+            checkElement(r_id, 35, syntax_id, pfx + ", field interchange.recipient_id");
+            if (exists r_qual) {
+                checkQualifier(r_qual, syntax_id, pfx + ", field interchange.recipient_qualifier");
+            }
+            checkElement(c_ref, 14, syntax_id, pfx + ", field interchange.control_reference");
+
+            if (exists locked) {
+                if (s_id != locked.sender_id) {
+                    throw "EDIFACT-VALIDATION-ERROR", sprintf("%s, field interchange.sender_id: conflicts with "
+                        "earlier record in interchange", pfx);
+                }
+                if (s_qual != locked.sender_qualifier) {
+                    throw "EDIFACT-VALIDATION-ERROR", sprintf("%s, field interchange.sender_qualifier: conflicts with "
+                        "earlier record in interchange", pfx);
+                }
+                if (r_id != locked.recipient_id) {
+                    throw "EDIFACT-VALIDATION-ERROR", sprintf("%s, field interchange.recipient_id: conflicts with "
+                        "earlier record in interchange", pfx);
+                }
+                if (r_qual != locked.recipient_qualifier) {
+                    throw "EDIFACT-VALIDATION-ERROR", sprintf("%s, field interchange.recipient_qualifier: conflicts "
+                        "with earlier record in interchange", pfx);
+                }
+                if (c_ref != locked.control_reference) {
+                    throw "EDIFACT-VALIDATION-ERROR", sprintf("%s, field interchange.control_reference: conflicts "
+                        "with earlier record in interchange", pfx);
+                }
+                if (is_test != locked.test_indicator) {
+                    throw "EDIFACT-VALIDATION-ERROR", sprintf("%s, field interchange.test_indicator: conflicts with "
+                        "earlier record in interchange", pfx);
+                }
+                return locked;
+            }
+            return {
+                "sender_id": s_id,
+                "sender_qualifier": s_qual,
+                "recipient_id": r_id,
+                "recipient_qualifier": r_qual,
+                "control_reference": c_ref,
+                "prepared_at": prep,
+                "test_indicator": is_test,
+            };
+        }
+
+        #! Renders the encoded UNA + UNB interchange header bytes
+        static binary renderHeaderBytes(hash<auto> env, string syntax_id, hash<EdifactDelimiterInfo> delim,
+                bool write_una, bool line_break) {
+            string out = "";
+            if (write_una) {
+                out += sprintf("UNA%s%s%s%s %s", delim.component_separator, delim.element_separator,
+                    delim.decimal_notation, delim.release_character, delim.segment_terminator);
+                if (line_break) {
+                    out += "\n";
+                }
+            }
+            list<auto!> unb_elems = (
+                (syntax_id, "3"),
+                exists env.sender_qualifier ? (env.sender_id, env.sender_qualifier) : (env.sender_id,),
+                exists env.recipient_qualifier ? (env.recipient_id, env.recipient_qualifier) : (env.recipient_id,),
+                (env.prepared_at.format("YYMMDD"), env.prepared_at.format("HHmm")),
+                env.control_reference,
+            );
+            if (env.test_indicator) {
+                unb_elems += ("", "", "", "", "", "1");
+            }
+            out += formatSegment("UNB", unb_elems, delim, line_break);
+            return encodeInterchange(out, syntax_id);
+        }
+
+        #! Renders the encoded UNZ interchange trailer bytes
+        static binary renderTrailerBytes(int msg_count, string control_ref, string syntax_id,
+                hash<EdifactDelimiterInfo> delim, bool line_break) {
+            string unz = formatSegment("UNZ", (string(msg_count), control_ref), delim, line_break);
+            return encodeInterchange(unz, syntax_id);
+        }
     }
 
     #! Business writer for GS1 EANCOM 2002 S3 (D.01B, ORDRSP:D:01B:UN:EAN009) order responses
@@ -322,11 +445,15 @@ public namespace EdifactUtil {
             *string recipient_qualifier;
             *string control_reference;
             *date prepared_at;
-            bool test_indicator = False;
+            *bool opt_test_indicator;
             string default_party_id_qualifier = "9";
             hash<string, string> party_qualifiers;
             hash<string, string> item_id_qualifiers;
-            list<hash<EdiOrderResponse>> staged = ();
+            *hash<auto> locked_env;
+            binary header_bytes = binary();
+            list<binary> staged_msgs = ();
+            int staged_body_bytes = 0;
+            hash<string, bool> used_refs;
         }
 
         #! Creates an EdifactOrderResponseWriter with optional envelope, delimiter, partner profile, and limit options
@@ -357,7 +484,7 @@ public namespace EdifactUtil {
                     "option sender_id");
             }
             if (exists opts.sender_qualifier && opts.sender_qualifier.val()) {
-                sender_qualifier = EdifactWriterSupport::checkElement(string(opts.sender_qualifier), 4, syntax_id,
+                sender_qualifier = EdifactWriterSupport::checkQualifier(string(opts.sender_qualifier), syntax_id,
                     "option sender_qualifier");
             }
             if (exists opts.recipient_id && opts.recipient_id.val()) {
@@ -365,7 +492,7 @@ public namespace EdifactUtil {
                     "option recipient_id");
             }
             if (exists opts.recipient_qualifier && opts.recipient_qualifier.val()) {
-                recipient_qualifier = EdifactWriterSupport::checkElement(string(opts.recipient_qualifier), 4,
+                recipient_qualifier = EdifactWriterSupport::checkQualifier(string(opts.recipient_qualifier),
                     syntax_id, "option recipient_qualifier");
             }
             if (exists opts.control_reference && opts.control_reference.val()) {
@@ -376,7 +503,7 @@ public namespace EdifactUtil {
                 prepared_at = date(opts.prepared_at);
             }
             if (exists opts.test_indicator) {
-                test_indicator = parse_boolean(opts.test_indicator);
+                opt_test_indicator = parse_boolean(opts.test_indicator);
             }
             party_qualifiers = EdifactOrdersReader::DefaultPartyQualifiers;
             item_id_qualifiers = EdifactOrdersReader::DefaultItemIdQualifiers;
@@ -407,91 +534,71 @@ public namespace EdifactUtil {
             }
         }
 
-        #! Validates and stages a single EdiOrderResponse in memory
+        #! Validates, renders, and incrementally stages a single EdiOrderResponse enforcing max_output_bytes
         addResponse(hash<EdiOrderResponse> resp) {
-            if (staged.size() >= limits.max_messages) {
+            if (staged_msgs.size() >= limits.max_messages) {
                 throw "EDIFACT-LIMIT-ERROR", sprintf("interchange exceeds max_messages limit (%d)",
                     limits.max_messages);
             }
-            validateResponse(resp, staged.size() + 1);
-            push staged, resp;
+            int msg_idx = staged_msgs.size() + 1;
+            validateResponse(resp, msg_idx);
+
+            hash<auto> env = EdifactWriterSupport::resolveAndCheckEnvelope(locked_env, resp.interchange,
+                resp.supplier.id, resp.buyer.id, sender_id, sender_qualifier, recipient_id, recipient_qualifier,
+                control_reference, prepared_at, opt_test_indicator, syntax_id, msg_idx);
+            binary hdr = exists locked_env ? header_bytes
+                : EdifactWriterSupport::renderHeaderBytes(env, syntax_id, delim, write_una, line_break);
+
+            string mref = (resp.interchange && resp.interchange.message_reference.val())
+                ? resp.interchange.message_reference : string(msg_idx);
+            EdifactWriterSupport::checkElement(mref, 14, syntax_id,
+                sprintf("message %d, field interchange.message_reference", msg_idx));
+            if (used_refs{mref}) {
+                throw "EDIFACT-VALIDATION-ERROR", sprintf("message %d, field interchange.message_reference: "
+                    "duplicate message reference within interchange", msg_idx);
+            }
+
+            binary unz = EdifactWriterSupport::renderTrailerBytes(msg_idx, env.control_reference, syntax_id, delim,
+                line_break);
+            int remaining = limits.max_output_bytes - hdr.size() - staged_body_bytes - unz.size();
+            if (remaining <= 0) {
+                throw "EDIFACT-LIMIT-ERROR", sprintf("output exceeds max_output_bytes limit (%d bytes)",
+                    limits.max_output_bytes);
+            }
+            binary msg_wire = renderMessageBytes(resp, mref, msg_idx, remaining);
+
+            # Commit staged message only after all validations and exact encoded-byte limit pass
+            if (!exists locked_env) {
+                locked_env = env;
+                header_bytes = hdr;
+            }
+            used_refs{mref} = True;
+            push staged_msgs, msg_wire;
+            staged_body_bytes += msg_wire.size();
         }
 
         #! Returns the number of staged responses
         int getCount() {
-            return staged.size();
+            return staged_msgs.size();
         }
 
-        #! Renders all staged responses into wire bytes, enforcing max_output_bytes before returning
+        #! Returns the assembled wire bytes for all staged responses
         binary renderBinary() {
-            if (staged.empty()) {
+            if (staged_msgs.empty()) {
                 return binary();
             }
-            hash<EdiOrderResponse> first = staged[0];
-            *hash<EdiInterchangeMeta> ic = first.interchange;
-            string s_id = sender_id ?? (ic && ic.sender_id.val() ? ic.sender_id : first.supplier.id);
-            *string s_qual = sender_qualifier ?? (ic ? ic.sender_qualifier : NOTHING);
-            string r_id = recipient_id ?? (ic && ic.recipient_id.val() ? ic.recipient_id : first.buyer.id);
-            *string r_qual = recipient_qualifier ?? (ic ? ic.recipient_qualifier : NOTHING);
-            string c_ref = control_reference ?? (ic && ic.control_reference.val() ? ic.control_reference : "1");
-            date prep = prepared_at ?? (ic && exists ic.prepared_at ? ic.prepared_at : now_utc());
-            bool is_test = test_indicator || (ic ? ic.test_indicator : False);
-
-            EdifactWriterSupport::checkElement(s_id, 35, syntax_id, "interchange.sender_id");
-            EdifactWriterSupport::checkElement(r_id, 35, syntax_id, "interchange.recipient_id");
-            EdifactWriterSupport::checkElement(c_ref, 14, syntax_id, "interchange.control_reference");
-
-            string out = "";
-            if (write_una) {
-                out += sprintf("UNA%s%s%s%s %s", delim.component_separator, delim.element_separator,
-                    delim.decimal_notation, delim.release_character, delim.segment_terminator);
-                if (line_break) {
-                    out += "\n";
-                }
+            binary unz = EdifactWriterSupport::renderTrailerBytes(staged_msgs.size(), locked_env.control_reference,
+                syntax_id, delim, line_break);
+            binary out = header_bytes;
+            foreach binary m in (staged_msgs) {
+                out += m;
             }
-
-            # UNB
-            list<auto!> unb_elems = (
-                (syntax_id, "3"),
-                exists s_qual ? (s_id, s_qual) : (s_id,),
-                exists r_qual ? (r_id, r_qual) : (r_id,),
-                (prep.format("YYMMDD"), prep.format("HHmm")),
-                c_ref,
-            );
-            if (is_test) {
-                unb_elems += ("", "", "", "", "", "1");
-            }
-            out += EdifactWriterSupport::formatSegment("UNB", unb_elems, delim, line_break);
-
-            # Messages (UNH..UNT)
-            hash<string, bool> used_refs;
-            for (int idx = 0; idx < staged.size(); ++idx) {
-                hash<EdiOrderResponse> resp = staged[idx];
-                string mref = (resp.interchange && resp.interchange.message_reference.val())
-                    ? resp.interchange.message_reference : string(idx + 1);
-                EdifactWriterSupport::checkElement(mref, 14, syntax_id,
-                    sprintf("message %d, field interchange.message_reference", idx + 1));
-                if (used_refs{mref}) {
-                    throw "EDIFACT-VALIDATION-ERROR", sprintf("message %d, field interchange.message_reference: "
-                        "duplicate message reference within interchange", idx + 1);
-                }
-                used_refs{mref} = True;
-                out += renderMessage(resp, mref, idx + 1);
-                if (out.size() > limits.max_output_bytes) {
-                    throw "EDIFACT-LIMIT-ERROR", sprintf("output exceeds max_output_bytes limit (%d bytes)",
-                        limits.max_output_bytes);
-                }
-            }
-
-            # UNZ
-            out += EdifactWriterSupport::formatSegment("UNZ", (string(staged.size()), c_ref), delim, line_break);
-
-            binary wire = EdifactWriterSupport::encodeInterchange(out, syntax_id);
-            if (wire.size() > limits.max_output_bytes) {
+            out += unz;
+            if (out.size() > limits.max_output_bytes) {
                 throw "EDIFACT-LIMIT-ERROR", sprintf("output exceeds max_output_bytes limit (%d bytes)",
                     limits.max_output_bytes);
             }
-            return wire;
+            return out;
         }
 
         #! Validates a single EdiOrderResponse before staging
@@ -620,28 +727,39 @@ public namespace EdifactUtil {
             }
         }
 
-        #! Renders one validated ORDRSP message (UNH..UNT) with pinned EAN009
-        private string renderMessage(hash<EdiOrderResponse> resp, string mref, int msg_idx) {
-            list<string> segs = ();
+        #! Renders one validated ORDRSP message (UNH..UNT) to wire bytes while enforcing remaining byte budget
+        private binary renderMessageBytes(hash<EdiOrderResponse> resp, string mref, int msg_idx, int max_bytes) {
+            binary buf = binary();
+            int seg_count = 0;
             string dec = delim.decimal_notation;
             string pfx = sprintf("message %d", msg_idx);
 
+            code emit = sub (string seg) {
+                binary b = EdifactWriterSupport::encodeInterchange(seg, syntax_id);
+                if (buf.size() + b.size() > max_bytes) {
+                    throw "EDIFACT-LIMIT-ERROR", sprintf("output exceeds max_output_bytes limit (%d bytes)",
+                        limits.max_output_bytes);
+                }
+                buf += b;
+                ++seg_count;
+            };
+
             # UNH (always pinned to ORDRSP:D:01B:UN:EAN009)
-            push segs, EdifactWriterSupport::formatSegment("UNH",
-                (mref, ("ORDRSP", "D", "01B", "UN", OrdrspAssociationCode)), delim, line_break);
+            emit(EdifactWriterSupport::formatSegment("UNH",
+                (mref, ("ORDRSP", "D", "01B", "UN", OrdrspAssociationCode)), delim, line_break));
 
             # BGM+231+<response_number>+<29|4|27>
-            push segs, EdifactWriterSupport::formatSegment("BGM",
-                ("231", resp.response_number, HeaderStatusToWire{resp.response_status}), delim, line_break);
+            emit(EdifactWriterSupport::formatSegment("BGM",
+                ("231", resp.response_number, HeaderStatusToWire{resp.response_status}), delim, line_break));
 
             # DTM+137 (response_date) and DTM+69 (confirmed_delivery_date)
             if (exists resp.response_date) {
-                push segs, EdifactWriterSupport::formatSegment("DTM",
-                    (("137", resp.response_date.format("YYYYMMDD"), "102"),), delim, line_break);
+                emit(EdifactWriterSupport::formatSegment("DTM",
+                    (("137", resp.response_date.format("YYYYMMDD"), "102"),), delim, line_break));
             }
             if (exists resp.confirmed_delivery_date) {
-                push segs, EdifactWriterSupport::formatSegment("DTM",
-                    (("69", resp.confirmed_delivery_date.format("YYYYMMDD"), "102"),), delim, line_break);
+                emit(EdifactWriterSupport::formatSegment("DTM",
+                    (("69", resp.confirmed_delivery_date.format("YYYYMMDD"), "102"),), delim, line_break));
             }
 
             # Header FTX notes
@@ -649,30 +767,29 @@ public namespace EdifactUtil {
                 for (int i = 0; i < resp.notes.size(); ++i) {
                     list<string> parts = EdifactWriterSupport::splitFreeText(resp.notes[i], syntax_id,
                         sprintf("%s, field notes[%d]", pfx, i));
-                    push segs, EdifactWriterSupport::formatSegment("FTX", ("ZZZ", "", "", parts), delim, line_break);
+                    emit(EdifactWriterSupport::formatSegment("FTX", ("ZZZ", "", "", parts), delim, line_break));
                 }
             }
 
             # SG1 RFF+ON:<order_number>
-            push segs, EdifactWriterSupport::formatSegment("RFF", (("ON", resp.order_number),), delim, line_break);
+            emit(EdifactWriterSupport::formatSegment("RFF", (("ON", resp.order_number),), delim, line_break));
 
             # SG3 NAD parties (BY, SU, optional DP)
-            push segs, EdifactWriterSupport::formatNadSegment(party_qualifiers.buyer, resp.buyer,
-                default_party_id_qualifier, syntax_id, delim, line_break, pfx + ", field buyer");
-            push segs, EdifactWriterSupport::formatNadSegment(party_qualifiers.supplier, resp.supplier,
-                default_party_id_qualifier, syntax_id, delim, line_break, pfx + ", field supplier");
+            emit(EdifactWriterSupport::formatNadSegment(party_qualifiers.buyer, resp.buyer,
+                default_party_id_qualifier, syntax_id, delim, line_break, pfx + ", field buyer"));
+            emit(EdifactWriterSupport::formatNadSegment(party_qualifiers.supplier, resp.supplier,
+                default_party_id_qualifier, syntax_id, delim, line_break, pfx + ", field supplier"));
             if (resp.ship_to) {
-                push segs, EdifactWriterSupport::formatNadSegment(party_qualifiers.ship_to, resp.ship_to,
-                    default_party_id_qualifier, syntax_id, delim, line_break, pfx + ", field ship_to");
+                emit(EdifactWriterSupport::formatNadSegment(party_qualifiers.ship_to, resp.ship_to,
+                    default_party_id_qualifier, syntax_id, delim, line_break, pfx + ", field ship_to"));
             }
 
             # SG8 CUX+2:<currency>:9
             if (exists resp.currency && resp.currency.val()) {
-                push segs, EdifactWriterSupport::formatSegment("CUX", (("2", resp.currency, "9"),), delim, line_break);
+                emit(EdifactWriterSupport::formatSegment("CUX", (("2", resp.currency, "9"),), delim, line_break));
             }
 
             # SG26 LIN lines
-            number qty_sum = 0n;
             for (int i = 0; i < resp.lines.size(); ++i) {
                 hash<EdiOrderResponseLine> line = resp.lines[i];
                 string lctx = sprintf("%s, line %d", pfx, i + 1);
@@ -682,7 +799,7 @@ public namespace EdifactUtil {
                 if (exists line.gtin && line.gtin.val()) {
                     push lin_elems, (line.gtin, item_id_qualifiers.gtin);
                 }
-                push segs, EdifactWriterSupport::formatSegment("LIN", lin_elems, delim, line_break);
+                emit(EdifactWriterSupport::formatSegment("LIN", lin_elems, delim, line_break));
 
                 # PIA (supplier_sku / buyer_sku)
                 list<auto!> pia_comps = ();
@@ -693,65 +810,64 @@ public namespace EdifactUtil {
                     push pia_comps, (line.buyer_sku, item_id_qualifiers.buyer_sku);
                 }
                 if (pia_comps.size() > 0) {
-                    push segs, EdifactWriterSupport::formatSegment("PIA", ("1",) + pia_comps, delim, line_break);
+                    emit(EdifactWriterSupport::formatSegment("PIA", ("1",) + pia_comps, delim, line_break));
                 }
 
                 # QTY+21 (ordered), QTY+113 (confirmed), QTY+83 (backordered)
                 if (exists line.quantity_ordered) {
-                    push segs, EdifactWriterSupport::formatSegment("QTY",
-                        (("21", EdifactWriterSupport::formatDecimal(line.quantity_ordered, dec), wire_unit),),
-                        delim, line_break);
+                    emit(EdifactWriterSupport::formatSegment("QTY",
+                        (("21", EdifactWriterSupport::formatDecimal(line.quantity_ordered, dec, 15,
+                            lctx + ", field quantity_ordered"), wire_unit),), delim, line_break));
                 }
-                push segs, EdifactWriterSupport::formatSegment("QTY",
-                    (("113", EdifactWriterSupport::formatDecimal(line.quantity_confirmed, dec), wire_unit),),
-                    delim, line_break);
-                qty_sum += line.quantity_confirmed;
+                emit(EdifactWriterSupport::formatSegment("QTY",
+                    (("113", EdifactWriterSupport::formatDecimal(line.quantity_confirmed, dec, 15,
+                        lctx + ", field quantity_confirmed"), wire_unit),), delim, line_break));
                 if (exists line.quantity_backordered) {
-                    push segs, EdifactWriterSupport::formatSegment("QTY",
-                        (("83", EdifactWriterSupport::formatDecimal(line.quantity_backordered, dec), wire_unit),),
-                        delim, line_break);
+                    emit(EdifactWriterSupport::formatSegment("QTY",
+                        (("83", EdifactWriterSupport::formatDecimal(line.quantity_backordered, dec, 15,
+                            lctx + ", field quantity_backordered"), wire_unit),), delim, line_break));
                 }
 
                 # DTM+69 (line confirmed_delivery_date)
                 if (exists line.confirmed_delivery_date) {
-                    push segs, EdifactWriterSupport::formatSegment("DTM",
-                        (("69", line.confirmed_delivery_date.format("YYYYMMDD"), "102"),), delim, line_break);
+                    emit(EdifactWriterSupport::formatSegment("DTM",
+                        (("69", line.confirmed_delivery_date.format("YYYYMMDD"), "102"),), delim, line_break));
                 }
 
                 # MOA+203 (line_amount)
                 if (exists line.line_amount) {
-                    push segs, EdifactWriterSupport::formatSegment("MOA",
-                        (("203", EdifactWriterSupport::formatDecimal(line.line_amount, dec)),), delim, line_break);
+                    emit(EdifactWriterSupport::formatSegment("MOA",
+                        (("203", EdifactWriterSupport::formatDecimal(line.line_amount, dec, 18,
+                            lctx + ", field line_amount")),), delim, line_break));
                 }
 
                 # FTX+AAI (reason)
                 if (exists line.reason && line.reason.val()) {
                     list<string> rparts = EdifactWriterSupport::splitFreeText(line.reason, syntax_id,
                         lctx + ", field reason");
-                    push segs, EdifactWriterSupport::formatSegment("FTX", ("AAI", "", "", rparts), delim, line_break);
+                    emit(EdifactWriterSupport::formatSegment("FTX", ("AAI", "", "", rparts), delim, line_break));
                 }
 
                 # SG30 PRI
                 if (exists line.unit_price) {
                     string pqual = (exists line.price_basis && line.price_basis.val())
                         ? EdifactWriterSupport::PriceBasisToWireMap{line.price_basis} : "AAA";
-                    list<string> c509 = (pqual, EdifactWriterSupport::formatDecimal(line.unit_price, dec));
+                    list<string> c509 = (pqual, EdifactWriterSupport::formatDecimal(line.unit_price, dec, 15,
+                        lctx + ", field unit_price"));
                     if (exists line.price_unit && line.price_unit.val()) {
                         string pu = EdifactWriterSupport::resolveWireUnit(line.price_unit, NOTHING, syntax_id,
                             lctx + ", field price_unit");
                         c509 += ("", "", "", pu);
                     }
-                    push segs, EdifactWriterSupport::formatSegment("PRI", (c509,), delim, line_break);
+                    emit(EdifactWriterSupport::formatSegment("PRI", (c509,), delim, line_break));
                 }
             }
 
             # UNS+S + CNT+2:<lines> + UNT+<count>+<mref>
-            push segs, EdifactWriterSupport::formatSegment("UNS", ("S",), delim, line_break);
-            push segs, EdifactWriterSupport::formatSegment("CNT", (("2", string(resp.lines.size())),), delim,
-                line_break);
-            int seg_count = segs.size() + 1;
-            push segs, EdifactWriterSupport::formatSegment("UNT", (string(seg_count), mref), delim, line_break);
-            return segs.join("");
+            emit(EdifactWriterSupport::formatSegment("UNS", ("S",), delim, line_break));
+            emit(EdifactWriterSupport::formatSegment("CNT", (("2", string(resp.lines.size())),), delim, line_break));
+            emit(EdifactWriterSupport::formatSegment("UNT", (string(seg_count + 1), mref), delim, line_break));
+            return buf;
         }
     }
 

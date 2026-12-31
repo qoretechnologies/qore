@@ -267,23 +267,23 @@ public namespace EdifactUtil {
             }
         }
 
-        #! Validates an EDIFACT interchange from a string
+        #! Validates an EDIFACT interchange from a string without copying into a full binary buffer
         hash<EdifactValidatedInterchange> validateString(string data) {
             # Enforce max_input_bytes on encoded byte length before scanning
             if (data.size() > limits.max_input_bytes) {
-                throw "EDIFACT-LIMIT-ERROR", sprintf("input exceeds max_input_bytes limit (%d bytes)",
-                    limits.max_input_bytes);
+                throw "EDIFACT-LIMIT-ERROR", sprintf("input exceeds max_input_bytes limit (%d bytes) at byte %d",
+                    limits.max_input_bytes, data.size());
             }
             bool input_is_utf8_string = !exists explicit_encoding && data.encoding() == "UTF-8";
-            BinaryInputStream bis(binary(data));
-            return validateStream(bis, input_is_utf8_string);
+            StringInputStream sis(data);
+            return validateStream(sis, input_is_utf8_string);
         }
 
         #! Validates an EDIFACT interchange from binary data
         hash<EdifactValidatedInterchange> validateBinary(binary data) {
             if (data.size() > limits.max_input_bytes) {
-                throw "EDIFACT-LIMIT-ERROR", sprintf("input exceeds max_input_bytes limit (%d bytes)",
-                    limits.max_input_bytes);
+                throw "EDIFACT-LIMIT-ERROR", sprintf("input exceeds max_input_bytes limit (%d bytes) at byte %d",
+                    limits.max_input_bytes, data.size());
             }
             BinaryInputStream bis(data);
             return validateStream(bis, False);
@@ -300,6 +300,7 @@ public namespace EdifactUtil {
 
             # Streaming state
             int total_bytes = 0;
+            int total_decoded_bytes = 0;
             bool header_resolved = False;
             binary prefix_buf = binary();
 
@@ -326,12 +327,13 @@ public namespace EdifactUtil {
             hash<string, bool> seen_msg_refs;
             *hash<EdifactValidatedMessage> cur_msg;
             int cur_msg_seg_count = 0;
+            int cur_msg_lines = 0;
 
             code processSegmentBytes = sub (binary raw_seg) {
                 ++total_segments;
                 if (total_segments > limits.max_segments) {
-                    throw "EDIFACT-LIMIT-ERROR", sprintf("interchange exceeds max_segments limit (%d)",
-                        limits.max_segments);
+                    throw "EDIFACT-LIMIT-ERROR", sprintf("segment %d (at byte %d): interchange exceeds max_segments "
+                        "limit (%d)", total_segments, total_bytes, limits.max_segments);
                 }
                 if ((total_segments % CancelCheckInterval) == 0 && thread_cancelled()) {
                     throw "THREAD-CANCELLED", "EDIFACT interchange parsing cancelled";
@@ -341,27 +343,29 @@ public namespace EdifactUtil {
                 string seg_text;
                 if (state == 0) {
                     # First segment must be UNB (ASCII service segment)
-                    seg_text = decodeSegmentBytes(raw_seg, "ASCII", input_is_utf8_string,
-                        sprintf("segment %d", total_segments));
+                    seg_text = decodeSegmentBytes(raw_seg, "ASCII", input_is_utf8_string, total_segments,
+                        total_bytes, \total_decoded_bytes);
                     validateSyntaxRepertoire(seg_text, "UNOB", sprintf("segment %d", total_segments));
                 } else {
-                    seg_text = decodeSegmentBytes(raw_seg, active_encoding, input_is_utf8_string,
-                        sprintf("segment %d", total_segments));
+                    seg_text = decodeSegmentBytes(raw_seg, active_encoding, input_is_utf8_string, total_segments,
+                        total_bytes, \total_decoded_bytes);
                     # Enforce syntax repertoire strictly unless caller provided an explicit encoding override
                     if (!exists explicit_encoding) {
                         validateSyntaxRepertoire(seg_text, syntax_id, sprintf("segment %d", total_segments));
                     }
                 }
+                if (kept) {
+                    kept.add(seg_text.size());
+                }
 
-                # Trim leading/trailing ASCII whitespace inside segment buffer
-                seg_text = trim(seg_text);
+                # Do NOT trim seg_text before resolving release characters (escaped trailing spaces like "hi? '" are valid)
                 if (seg_text.empty()) {
                     return;
                 }
 
                 if (state == 3) {
-                    throw "EDIFACT-ENVELOPE-ERROR", sprintf("segment %d: unexpected data after UNZ interchange trailer",
-                        total_segments);
+                    throw "EDIFACT-ENVELOPE-ERROR", sprintf("segment %d (at byte %d): unexpected data after UNZ "
+                        "interchange trailer", total_segments, total_bytes);
                 }
 
                 hash<EdifactValidatedSegment> seg = decodeSegment(seg_text, delim, total_segments,
@@ -456,8 +460,8 @@ public namespace EdifactUtil {
                     }
                     if (seg.tag == UnhSegmentTag) {
                         if (messages.size() >= limits.max_messages) {
-                            throw "EDIFACT-LIMIT-ERROR", sprintf("interchange exceeds max_messages limit (%d)",
-                                limits.max_messages);
+                            throw "EDIFACT-LIMIT-ERROR", sprintf("segment %d (UNH): interchange exceeds max_messages "
+                                "limit (%d)", total_segments, limits.max_messages);
                         }
                         if (seg.data_elements.size() < 2) {
                             throw "EDIFACT-ENVELOPE-ERROR", sprintf("segment %d (UNH): missing mandatory UNH elements",
@@ -485,6 +489,7 @@ public namespace EdifactUtil {
                             "segments": (),
                         };
                         cur_msg_seg_count = 1;
+                        cur_msg_lines = 0;
                         state = 2;
                         return;
                     }
@@ -554,6 +559,14 @@ public namespace EdifactUtil {
                     throw "EDIFACT-ENVELOPE-ERROR", sprintf("message %d, segment %d (%s): unexpected service segment "
                         "inside message", cur_msg.message_index, cur_msg_seg_count, seg.tag);
                 }
+                if (seg.tag == "LIN") {
+                    ++cur_msg_lines;
+                    if (cur_msg_lines > limits.max_lines_per_message) {
+                        throw "EDIFACT-LIMIT-ERROR", sprintf("message %d, segment %d (LIN): exceeds "
+                            "max_lines_per_message limit (%d)", cur_msg.message_index, cur_msg_seg_count,
+                            limits.max_lines_per_message);
+                    }
+                }
                 seg.segment_number = cur_msg_seg_count;
                 push cur_msg.segments, seg;
             };
@@ -569,8 +582,8 @@ public namespace EdifactUtil {
                     }
                     int add_len = end_idx - run_start;
                     if (seg_buf.size() + add_len > limits.max_segment_bytes) {
-                        throw "EDIFACT-LIMIT-ERROR", sprintf("segment %d exceeds max_segment_bytes limit (%d bytes)",
-                            total_segments + 1, limits.max_segment_bytes);
+                        throw "EDIFACT-LIMIT-ERROR", sprintf("segment %d (at byte %d) exceeds max_segment_bytes limit "
+                            "(%d bytes)", total_segments + 1, total_bytes, limits.max_segment_bytes);
                     }
                     seg_buf += chunk.substr(run_start, add_len);
                     run_start = -1;
@@ -613,8 +626,8 @@ public namespace EdifactUtil {
                         run_start = i;
                     }
                     if (seg_buf.size() + (i - run_start + 1) > limits.max_segment_bytes) {
-                        throw "EDIFACT-LIMIT-ERROR", sprintf("segment %d exceeds max_segment_bytes limit (%d bytes)",
-                            total_segments + 1, limits.max_segment_bytes);
+                        throw "EDIFACT-LIMIT-ERROR", sprintf("segment %d (at byte %d) exceeds max_segment_bytes limit "
+                            "(%d bytes)", total_segments + 1, total_bytes, limits.max_segment_bytes);
                     }
                 }
                 flushRun(len);
@@ -628,13 +641,10 @@ public namespace EdifactUtil {
                 if (!exists chunk || chunk.size() == 0) {
                     break;
                 }
-                if (kept) {
-                    kept.add(chunk.size());
-                }
                 total_bytes += chunk.size();
                 if (total_bytes > limits.max_input_bytes) {
-                    throw "EDIFACT-LIMIT-ERROR", sprintf("input exceeds max_input_bytes limit (%d bytes)",
-                        limits.max_input_bytes);
+                    throw "EDIFACT-LIMIT-ERROR", sprintf("input exceeds max_input_bytes limit (%d bytes) at byte %d",
+                        limits.max_input_bytes, total_bytes);
                 }
 
                 if (!header_resolved) {
@@ -669,7 +679,7 @@ public namespace EdifactUtil {
 
             if (!header_resolved) {
                 if (prefix_buf.size() == 0) {
-                    throw "EDIFACT-ENVELOPE-ERROR", "empty EDIFACT input";
+                    throw "EDIFACT-ENVELOPE-ERROR", "empty EDIFACT input at byte 0";
                 }
                 binary rest = resolveHeaderPrefix(prefix_buf, \delim);
                 comp_b = ord(delim.component_separator);
@@ -683,23 +693,27 @@ public namespace EdifactUtil {
             }
 
             if (escaped) {
-                throw "EDIFACT-ENVELOPE-ERROR", "trailing unescaped release character at end of input";
+                throw "EDIFACT-ENVELOPE-ERROR", sprintf("trailing unescaped release character at end of input "
+                    "(segment %d, byte %d)", total_segments + 1, total_bytes);
             }
             if (seg_buf.size() > 0) {
                 if (state == 3) {
-                    throw "EDIFACT-ENVELOPE-ERROR", "unexpected trailing data after UNZ interchange trailer";
+                    throw "EDIFACT-ENVELOPE-ERROR", sprintf("unexpected trailing data after UNZ interchange trailer "
+                        "at byte %d", total_bytes);
                 }
-                throw "EDIFACT-ENVELOPE-ERROR", "unterminated segment at end of input";
+                throw "EDIFACT-ENVELOPE-ERROR", sprintf("unterminated segment at end of input (segment %d, byte %d)",
+                    total_segments + 1, total_bytes);
             }
             if (state == 0) {
-                throw "EDIFACT-ENVELOPE-ERROR", "missing UNB interchange header";
+                throw "EDIFACT-ENVELOPE-ERROR", sprintf("missing UNB interchange header at byte %d", total_bytes);
             }
             if (state == 2) {
-                throw "EDIFACT-ENVELOPE-ERROR", sprintf("message %d: missing UNT message trailer",
-                    cur_msg.message_index);
+                throw "EDIFACT-ENVELOPE-ERROR", sprintf("message %d: missing UNT message trailer at end of input "
+                    "(segment %d, byte %d)", cur_msg.message_index, total_segments, total_bytes);
             }
             if (state != 3) {
-                throw "EDIFACT-ENVELOPE-ERROR", "missing UNZ interchange trailer";
+                throw "EDIFACT-ENVELOPE-ERROR", sprintf("missing UNZ interchange trailer at end of input (segment %d, "
+                    "byte %d)", total_segments, total_bytes);
             }
 
             return <EdifactValidatedInterchange>{
@@ -756,40 +770,98 @@ public namespace EdifactUtil {
             return prefix;
         }
 
-        #! Decodes raw segment bytes to string with encoding validation
+        #! Decodes raw segment bytes to UTF-8 string while enforcing per-segment and interchange decoded-text byte limits
         private string decodeSegmentBytes(binary raw_seg, string target_encoding, bool input_is_utf8_string,
-                string ctx) {
+                int seg_num, int byte_pos, reference<int> total_decoded_bytes) {
+            string ctx = sprintf("segment %d (at byte %d)", seg_num, byte_pos);
             if (input_is_utf8_string) {
+                int dec_len = raw_seg.size();
+                if (dec_len > limits.max_segment_bytes) {
+                    throw "EDIFACT-LIMIT-ERROR", sprintf("%s: decoded text exceeds max_segment_bytes limit (%d bytes)",
+                        ctx, limits.max_segment_bytes);
+                }
+                if (total_decoded_bytes + dec_len > limits.max_input_bytes) {
+                    throw "EDIFACT-LIMIT-ERROR", sprintf("%s: decoded text exceeds max_input_bytes limit (%d bytes)",
+                        ctx, limits.max_input_bytes);
+                }
+                total_decoded_bytes += dec_len;
                 return binary_to_string(raw_seg, "UTF-8");
             }
             if (target_encoding == "ASCII") {
-                for (int i = 0; i < raw_seg.size(); ++i) {
+                int dec_len = raw_seg.size();
+                for (int i = 0; i < dec_len; ++i) {
                     int b = raw_seg[i];
                     if (b < 0x20 || b >= 0x7F) {
                         throw "EDIFACT-ENVELOPE-ERROR", sprintf("%s: byte outside ASCII syntax level", ctx);
                     }
                 }
-                return binary_to_string(raw_seg, "ASCII");
+                if (dec_len > limits.max_segment_bytes) {
+                    throw "EDIFACT-LIMIT-ERROR", sprintf("%s: decoded text exceeds max_segment_bytes limit (%d bytes)",
+                        ctx, limits.max_segment_bytes);
+                }
+                if (total_decoded_bytes + dec_len > limits.max_input_bytes) {
+                    throw "EDIFACT-LIMIT-ERROR", sprintf("%s: decoded text exceeds max_input_bytes limit (%d bytes)",
+                        ctx, limits.max_input_bytes);
+                }
+                total_decoded_bytes += dec_len;
+                return binary_to_string(raw_seg, "UTF-8");
             }
             if (target_encoding == "ISO-8859-1") {
+                # Count exact UTF-8 decoded byte length BEFORE allocating the decoded string
+                int dec_len = 0;
                 for (int i = 0; i < raw_seg.size(); ++i) {
                     int b = raw_seg[i];
                     if (b < 0x20 || (b >= 0x7F && b <= 0x9F)) {
                         throw "EDIFACT-ENVELOPE-ERROR", sprintf("%s: control byte not allowed in ISO-8859-1 (UNOC)",
                             ctx);
                     }
+                    dec_len += (b >= 0x80) ? 2 : 1;
+                    if (dec_len > limits.max_segment_bytes) {
+                        throw "EDIFACT-LIMIT-ERROR", sprintf("%s: decoded text exceeds max_segment_bytes limit "
+                            "(%d bytes)", ctx, limits.max_segment_bytes);
+                    }
+                    if (total_decoded_bytes + dec_len > limits.max_input_bytes) {
+                        throw "EDIFACT-LIMIT-ERROR", sprintf("%s: decoded text exceeds max_input_bytes limit "
+                            "(%d bytes)", ctx, limits.max_input_bytes);
+                    }
                 }
-                return binary_to_string(raw_seg, "ISO-8859-1");
+                total_decoded_bytes += dec_len;
+                return convert_encoding(binary_to_string(raw_seg, "ISO-8859-1"), "UTF-8");
             }
-            # Explicit non-default encoding
+            # Explicit non-default encoding: read in bounded chunks and check decoded UTF-8 byte count before keeping
             StreamReader sr(new BinaryInputStream(raw_seg), target_encoding, encoding_errors);
-            return sr.readString(-1) ?? "";
+            list<string> chunks = ();
+            int seg_dec_bytes = 0;
+            while (True) {
+                int rem_seg = limits.max_segment_bytes - seg_dec_bytes;
+                int rem_tot = limits.max_input_bytes - total_decoded_bytes - seg_dec_bytes;
+                int rem = min(rem_seg, rem_tot);
+                int to_read = min(4096, max(1, rem + 1));
+                *string piece = sr.readString(to_read);
+                if (!exists piece || piece.empty()) {
+                    break;
+                }
+                string utf8_piece = piece.encoding() == "UTF-8" ? piece : convert_encoding(piece, "UTF-8");
+                seg_dec_bytes += utf8_piece.size();
+                if (seg_dec_bytes > limits.max_segment_bytes) {
+                    throw "EDIFACT-LIMIT-ERROR", sprintf("%s: decoded text exceeds max_segment_bytes limit (%d bytes)",
+                        ctx, limits.max_segment_bytes);
+                }
+                if (total_decoded_bytes + seg_dec_bytes > limits.max_input_bytes) {
+                    throw "EDIFACT-LIMIT-ERROR", sprintf("%s: decoded text exceeds max_input_bytes limit (%d bytes)",
+                        ctx, limits.max_input_bytes);
+                }
+                push chunks, utf8_piece;
+            }
+            total_decoded_bytes += seg_dec_bytes;
+            return chunks.size() == 1 ? chunks[0] : chunks.join("");
         }
 
         #! Enforces UNOA/UNOB/UNOC character repertoire independently after decoding
         private static validateSyntaxRepertoire(string seg_text, string syntax_id, string ctx) {
-            # Normalize to UTF-8 bytes to inspect Unicode code points uniformly across any decoded encoding
-            binary utf8 = binary(convert_encoding(seg_text, "UTF-8"));
+            # seg_text is already UTF-8 when produced by decodeSegmentBytes(); avoid redundant re-encoding
+            binary utf8 = seg_text.encoding() == "UTF-8"
+                ? binary(seg_text) : binary(convert_encoding(seg_text, "UTF-8"));
             int n = utf8.size();
             if (syntax_id == "UNOA" || syntax_id == "UNOB") {
                 for (int i = 0; i < n; ++i) {
@@ -822,66 +894,85 @@ public namespace EdifactUtil {
             }
         }
 
-        #! Parses a decoded segment string into tag and elements while enforcing max_decoded_elements
+        #! Parses a decoded UTF-8 segment into tag and elements in O(N) byte time while enforcing max_decoded_elements
         private hash<EdifactValidatedSegment> decodeSegment(string seg_text, hash<EdifactDelimiterInfo> delim,
                 int seg_num, reference<int> decoded_elements) {
-            if (seg_text.length() < 3) {
+            binary utf8 = seg_text.encoding() == "UTF-8"
+                ? binary(seg_text) : binary(convert_encoding(seg_text, "UTF-8"));
+            int n = utf8.size();
+            if (n < 3) {
                 throw "EDIFACT-ENVELOPE-ERROR", sprintf("segment %d: segment tag too short", seg_num);
             }
-            string tag = seg_text.substr(0, 3);
+            string tag = binary_to_string(utf8.substr(0, 3), "UTF-8");
             if (tag !~ /^[A-Z]{3}$/) {
                 throw "EDIFACT-ENVELOPE-ERROR", sprintf("segment %d: invalid segment tag", seg_num);
             }
 
             list<list<string>> data_elems = ();
-            if (seg_text.length() > 3) {
-                if (seg_text[3] != delim.element_separator) {
+            if (n > 3) {
+                int elem_b = ord(delim.element_separator);
+                int comp_b = ord(delim.component_separator);
+                int rel_b = ord(delim.release_character);
+                if (utf8[3] != elem_b) {
                     throw "EDIFACT-ENVELOPE-ERROR", sprintf("segment %d (%s): expected element separator after tag",
                         seg_num, tag);
                 }
-                # Single-pass element/component parser respecting release character
+                # Linear-time byte scan slicing literal runs between ASCII delimiters (safe in UTF-8 because all
+                # delimiters are < 0x80 and never appear inside multi-byte UTF-8 sequences)
                 list<string> cur_comps = ();
-                string cur_val = "";
+                list<string> parts = ();
+                int run_start = 4;
                 bool esc = False;
-                int n = seg_text.length();
-                string elem_sep = delim.element_separator;
-                string comp_sep = delim.component_separator;
-                string rel_char = delim.release_character;
+
+                code finishComponent = string sub (int end_idx) {
+                    if (parts.empty()) {
+                        return end_idx > run_start
+                            ? binary_to_string(utf8.substr(run_start, end_idx - run_start), "UTF-8") : "";
+                    }
+                    if (end_idx > run_start) {
+                        push parts, binary_to_string(utf8.substr(run_start, end_idx - run_start), "UTF-8");
+                    }
+                    string val = parts.join("");
+                    parts = ();
+                    return val;
+                };
 
                 for (int i = 4; i < n; ++i) {
-                    string ch = seg_text[i];
+                    int b = utf8[i];
                     if (esc) {
-                        cur_val += ch;
                         esc = False;
                         continue;
                     }
-                    if (ch == rel_char) {
+                    if (b == rel_b) {
+                        if (i > run_start) {
+                            push parts, binary_to_string(utf8.substr(run_start, i - run_start), "UTF-8");
+                        }
+                        run_start = i + 1;
                         esc = True;
                         continue;
                     }
-                    if (ch == comp_sep) {
+                    if (b == comp_b) {
                         ++decoded_elements;
                         if (decoded_elements > limits.max_decoded_elements) {
-                            throw "EDIFACT-LIMIT-ERROR", sprintf("interchange exceeds max_decoded_elements limit (%d)",
-                                limits.max_decoded_elements);
+                            throw "EDIFACT-LIMIT-ERROR", sprintf("segment %d (%s): interchange exceeds "
+                                "max_decoded_elements limit (%d)", seg_num, tag, limits.max_decoded_elements);
                         }
-                        push cur_comps, cur_val;
-                        cur_val = "";
+                        push cur_comps, finishComponent(i);
+                        run_start = i + 1;
                         continue;
                     }
-                    if (ch == elem_sep) {
+                    if (b == elem_b) {
                         ++decoded_elements;
                         if (decoded_elements > limits.max_decoded_elements) {
-                            throw "EDIFACT-LIMIT-ERROR", sprintf("interchange exceeds max_decoded_elements limit (%d)",
-                                limits.max_decoded_elements);
+                            throw "EDIFACT-LIMIT-ERROR", sprintf("segment %d (%s): interchange exceeds "
+                                "max_decoded_elements limit (%d)", seg_num, tag, limits.max_decoded_elements);
                         }
-                        push cur_comps, cur_val;
+                        push cur_comps, finishComponent(i);
                         push data_elems, cur_comps;
                         cur_comps = ();
-                        cur_val = "";
+                        run_start = i + 1;
                         continue;
                     }
-                    cur_val += ch;
                 }
                 if (esc) {
                     throw "EDIFACT-ENVELOPE-ERROR", sprintf("segment %d (%s): trailing unescaped release character",
@@ -889,10 +980,10 @@ public namespace EdifactUtil {
                 }
                 ++decoded_elements;
                 if (decoded_elements > limits.max_decoded_elements) {
-                    throw "EDIFACT-LIMIT-ERROR", sprintf("interchange exceeds max_decoded_elements limit (%d)",
-                        limits.max_decoded_elements);
+                    throw "EDIFACT-LIMIT-ERROR", sprintf("segment %d (%s): interchange exceeds max_decoded_elements "
+                        "limit (%d)", seg_num, tag, limits.max_decoded_elements);
                 }
-                push cur_comps, cur_val;
+                push cur_comps, finishComponent(n);
                 push data_elems, cur_comps;
             }
 
@@ -903,39 +994,37 @@ public namespace EdifactUtil {
             };
         }
 
-        #! Parses a decimal number using ONLY the active decimal separator (refuses wrong separator even alone)
+        #! Parses a decimal number in O(N) byte time using ONLY the active decimal separator (refuses wrong separator even alone)
         static number parseDecimal(string raw, string decimal_char, string ctx, bool allow_negative = False) {
             if (!raw.val()) {
                 throw "EDIFACT-ORDERS-ERROR", sprintf("%s: missing decimal value", ctx);
             }
-            string wrong_sep = decimal_char == "." ? "," : ".";
-            bool neg = False;
+            binary bytes = binary(raw);
+            int n = bytes.size();
+            int dec_b = ord(decimal_char);
+            int wrong_b = decimal_char == "." ? ord(",") : ord(".");
             int start = 0;
-            if (raw[0] == "-") {
+            if (bytes[0] == 0x2D) { # '-'
                 if (!allow_negative) {
                     throw "EDIFACT-ORDERS-ERROR", sprintf("%s: negative value is not allowed", ctx);
                 }
-                neg = True;
                 start = 1;
             }
-            if (start >= raw.length()) {
+            if (start >= n) {
                 throw "EDIFACT-ORDERS-ERROR", sprintf("%s: invalid decimal value", ctx);
             }
             bool saw_dec = False;
             bool saw_digit = False;
-            string norm = neg ? "-" : "";
-            for (int i = start; i < raw.length(); ++i) {
-                string ch = raw[i];
-                if (ch >= "0" && ch <= "9") {
+            for (int i = start; i < n; ++i) {
+                int b = bytes[i];
+                if (b >= 0x30 && b <= 0x39) {
                     saw_digit = True;
-                    norm += ch;
-                } else if (ch == decimal_char) {
+                } else if (b == dec_b) {
                     if (saw_dec) {
                         throw "EDIFACT-ORDERS-ERROR", sprintf("%s: invalid decimal value", ctx);
                     }
                     saw_dec = True;
-                    norm += ".";
-                } else if (ch == wrong_sep) {
+                } else if (b == wrong_b) {
                     throw "EDIFACT-ORDERS-ERROR", sprintf("%s: wrong decimal separator (expected '%s')",
                         ctx, decimal_char);
                 } else {
@@ -945,6 +1034,7 @@ public namespace EdifactUtil {
             if (!saw_digit) {
                 throw "EDIFACT-ORDERS-ERROR", sprintf("%s: invalid decimal value", ctx);
             }
+            string norm = (decimal_char == "." || !saw_dec) ? raw : replace(raw, decimal_char, ".");
             return number(norm);
         }
 
