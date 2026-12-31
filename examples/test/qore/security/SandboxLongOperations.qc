@@ -1,33 +1,25 @@
-#!/usr/bin/env qore
 # -*- mode: qore; indent-tabs-mode: nil -*-
+# the cases of SandboxLongOperations-<part>.qtest: each part test runs the cases of one part (see addPartCase()), so
+# that each test takes a short time, and together they run every case
 
 # Copyright (C) 2026 Qore Technologies, s.r.o.
 
-# Every builtin function, pseudo-method, operator and class that sandboxed code may use stops at the CPU time limit of
-# the sandbox, also in the middle of one operation.
-#
-# The functions and pseudo-methods are found by reflection and called with nested lists and hashes, long texts and long
-# lists.  A new function is therefore called here as well, and a new class must be given a row or be named with those
-# that work on no large value.
-#
-# A call passes if it ends by itself with little CPU time, or if it stops at the limit.  Only CPU time of the thread is
-# measured, so other processes do not matter; the limit is requested by a timer thread that a busy machine can delay, so
-# a call counts as a failure only if it fails each of a few times.
+#! Everything that sandboxed code may use stops at the CPU time limit of the sandbox, also in the middle of an operation
+/** This covers every builtin function, pseudo-method, operator and class.
 
-%modern
-%no-child-restrictions
+    The functions and pseudo-methods are found by reflection and called with nested lists and hashes, long texts and
+    long lists.  A new function is therefore called here as well, and a new class must be given a row or be named with
+    those that work on no large value.
 
-%prepend-module-path "${SCRIPT_DIR}/../../../../qlib"
-
-%requires QUnit
-%requires reflection
-%requires json
-%requires yaml
-
-%exec-class SandboxLongOperationsTest
-
-class SandboxLongOperationsTest inherits QUnit::Test {
+    A call passes if it ends by itself with little CPU time, or if it stops at the limit.  Only CPU time of the thread
+    is measured, so other processes do not matter; the limit is requested by a timer thread that a busy machine can
+    delay, so a call counts as a failure only if it fails each of a few times.
+*/
+class SandboxLongOperationsBase inherits QUnit::Test {
     public {
+        #! how many part tests there are
+        const Parts = 3;
+
         #! the CPU time limit of each call in milliseconds
         const CpuMs = 20;
 
@@ -434,25 +426,44 @@ class C { public { auto a; auto b; } }
 
         #! how many calls stopped at the limit
         int stopped = 0;
+
+        #! the part of the cases that this test runs
+        int part;
     }
 
-    constructor() : Test("SandboxLongOperationsTest", "1.0", \ARGV) {
-        addTestCase("functions", \functionsTest());
-        addTestCase("compression is stopped in the operation itself", \compressionTest());
-        addTestCase("a split is stopped in the operation itself", \splitTest());
-        addTestCase("pseudo-methods", \pseudoMethodsTest());
-        addTestCase("operators and statements", \operatorsTest());
-        addTestCase("an operation with a list of indexes is stopped in the operation itself", \indexListTest());
-        addTestCase("a search or sort with a comparison of the host stops at the limit", \hostComparisonTest());
-        addTestCase("a conversion of a value with many levels stops at the limit", \levelsTest());
-        addTestCase("a value with many levels is matched with a type in a short time", \matchTest());
-        addTestCase("a value that many elements share is copied once", \sharedElementsTest());
-        addTestCase("a conversion of many elements stops at the limit", \convertedElementsTest());
-        addTestCase("host code can look at its values after the limit of its sandbox", \hostPartsTest());
-        addTestCase("classes", \classesTest());
-        addTestCase("JSON and YAML", \dataFormatsTest());
-        addTestCase("every class has a row or is named", \classListTest());
+    #! creates the test for one part of the cases
+    /** @param name the name of the test
+        @param part the number of the part, from 1 to @ref Parts
+    */
+    constructor(string name, int part) : Test(name, "1.0", \ARGV) {
+        if (part < 1 || part > Parts) {
+            throw "INVALID-PART", sprintf("there are parts 1 to %d, not %d", Parts, part);
+        }
+        self.part = part;
+        addPartCase(1, "functions", \functionsTest());
+        addPartCase(3, "compression is stopped in the operation itself", \compressionTest());
+        addPartCase(3, "a split is stopped in the operation itself", \splitTest());
+        addPartCase(1, "pseudo-methods", \pseudoMethodsTest());
+        addPartCase(1, "operators and statements, rows with an even index", \operatorsTest(), (0,));
+        addPartCase(2, "operators and statements, rows with an odd index", \operatorsTest(), (1,));
+        addPartCase(3, "an operation with a list of indexes is stopped in the operation itself", \indexListTest());
+        addPartCase(3, "a search or sort with a comparison of the host stops at the limit", \hostComparisonTest());
+        addPartCase(3, "a conversion of a value with many levels stops at the limit", \levelsTest());
+        addPartCase(3, "a value with many levels is matched with a type in a short time", \matchTest());
+        addPartCase(3, "a value that many elements share is copied once", \sharedElementsTest());
+        addPartCase(3, "a conversion of many elements stops at the limit", \convertedElementsTest());
+        addPartCase(3, "host code can look at its values after the limit of its sandbox", \hostPartsTest());
+        addPartCase(3, "classes", \classesTest());
+        addPartCase(2, "JSON and YAML", \dataFormatsTest());
+        addPartCase(3, "every class has a row or is named", \classListTest());
         set_return_value(main());
+    }
+
+    #! adds a test case if it belongs to the part that this test runs
+    private addPartCase(int case_part, string name, code call, *softlist<auto> args) {
+        if (case_part == part) {
+            addTestCase(name, call, args);
+        }
     }
 
     globalSetUp() {
@@ -888,8 +899,11 @@ auto sub types(auto a) {
         assertGt(5, stopped);
     }
 
-    operatorsTest() {
-        expressions(Operators);
+    #! Every second row, so that the parts take a similar time, also with new rows
+    operatorsTest(int first) {
+        list<string> rows = map $1, Operators, $# % 2 == first;
+        assertEq((Operators.size() + 1 - first) / 2, rows.size());
+        expressions(rows);
     }
 
     classesTest() {
