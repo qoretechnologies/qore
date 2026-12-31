@@ -1026,7 +1026,7 @@ public class DataProviderConditionTest inherits QUnit::Test {
             {"text": "123456789.12", "equal": 4, "less": (0, 1, 2, 3, 5, 6)},
             {"text": "123456789", "less": (0, 1, 2, 3, 5, 6)},
         )) {
-            list<int> all = map $1, xrange(0, rates.size() - 1);
+            list<int> all = map $1, xrange(rates.size());
             list<int> equal = exists i.equal ? (i.equal,) : ();
             list<int> different = select all, !inlist($1, equal);
             hash<auto> found = {
