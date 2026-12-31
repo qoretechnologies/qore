@@ -211,6 +211,12 @@ client.setMaxMessageSize(8 * 1024 * 1024);  # 8 MB
 
     @section datastreamclientrelnotes Release Notes
 
+    @subsection datastreamclient_v1_26 DataStreamClient v1.26
+    - fixed the response of a REST request that is chunked and no DataStream: its chunks are the parts of one body
+    - the maximum size of a decompressed message (by default
+      @ref DataStreamUtil::DataStreamDefaultMaxDecodedSize "DataStreamDefaultMaxDecodedSize") also applies to each
+      response with a \c Content-Encoding whose body is one value
+
     @subsection datastreamclient_v1_24 DataStreamClient v1.24
     - the error of a stream keeps its own code when its argument cannot be masked, which is then not given
     - fixed the response of a request that was redirected: the status, the headers and the data are those of the target
@@ -1982,6 +1988,10 @@ rest.setContentEncoding("gzip");
         # Skip processRestResponse() if data was already deserialized by DataStream or Connect
         bool datastream = use_connect_recv || (chunked && fields.hasKey(DataStreamContentType.lwr()));
         if (!datastream) {
+            # the chunks of any other response are parts of one body
+            if (rmd.typeCode() == NT_LIST) {
+                rv.body = rrs;
+            }
             rv = processRestResponse(rv, m, send_path, \info);
         }
 

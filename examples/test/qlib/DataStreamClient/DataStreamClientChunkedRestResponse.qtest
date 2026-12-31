@@ -1,0 +1,110 @@
+#!/usr/bin/env qore
+# -*- mode: qore; indent-tabs-mode: nil -*-
+# Copyright (C) 2026 Qore Technologies, s.r.o.
+# SPDX-License-Identifier: MIT
+
+# A chunked response to a REST request of DataStreamClient that is no DataStream is one value, as from RestClient
+
+%prepend-module-path "${SCRIPT_DIR}/../../../../qlib"
+
+%requires DataStreamUtil
+%requires DataStreamClient
+%requires Mime
+%requires QUnit
+%requires ../../RawAnswerServer.qm
+
+%exec-class DataStreamClientChunkedRestResponseTest
+
+class DataStreamClientChunkedRestResponseTest inherits QUnit::Test {
+    private {
+        #! A character with two bytes in UTF-8
+        const Character = <c599>;
+
+        const Text = (binary("p") + Character + binary("ijato")).toString("UTF-8");
+
+        const Bodies = {
+            MimeTypeJson: "{\"n\": 1, \"text\": \"" + Text + "\"}",
+            MimeTypeYaml: "n: 1\ntext: " + Text + "\n",
+        };
+
+        const Value = {"n": 1, "text": Text};
+
+        #! All encodings that ds_get_content_encode() knows
+        const Encodings = ("gzip", "deflate", "bzip2", "br", "zstd");
+    }
+
+    constructor() : Test("DataStreamClientChunkedRestResponse", "1.0", \ARGV) {
+        foreach hash<auto> i in (Bodies.pairIterator()) {
+            addTestCase(i.key + ": one chunk", \valueTest(), (i.key, i.value, NOTHING, 1));
+            addTestCase(i.key + ": several chunks", \valueTest(), (i.key, i.value, NOTHING, 3));
+            foreach string encoding in (Encodings) {
+                addTestCase(sprintf("%s: %s, one chunk", i.key, encoding), \valueTest(),
+                    (i.key, i.value, encoding, 1));
+                addTestCase(sprintf("%s: %s, several chunks", i.key, encoding), \valueTest(),
+                    (i.key, i.value, encoding, 3));
+            }
+            addTestCase(i.key + ": encoding_passthru, one chunk", \valueTest(),
+                (i.key, i.value, "gzip", 1, {"encoding_passthru": True}));
+        }
+        addTestCase("an error of the server", \errorTest());
+        addTestCase("an error of the server, gzip", \errorTest(), "gzip");
+        set_return_value(main());
+    }
+
+    #! The chunks end anywhere, also within a character
+    valueTest(string type, string text, *string encoding, int count, *hash<auto> opts) {
+        hash<auto> rv = request(200, type, encoding, split(text, encoding, count), opts);
+        assertNothing(rv.error, rv.error.err + ": " + rv.error.desc);
+        assertEq(("POST /orders",), rv.requests);
+        assertEq((200, Value), (rv.response.status_code, rv.response.body));
+    }
+
+    #! The error of the server is raised, and not one about its form
+    errorTest(*string encoding) {
+        string text = "{\"err\": \"ORDER-REFUSED\", \"desc\": \"the order " + Text + " is closed\"}";
+        hash<auto> rv = request(409, MimeTypeJson, encoding, split(text, encoding, 3));
+        assertEq("ORDER-REFUSED", rv.error.err, rv.error.desc);
+        assertRegex("the order .+ is closed", rv.error.desc);
+        assertEq(("POST /orders",), rv.requests);
+    }
+
+    private static list<data> split(string text, *string encoding, int count) {
+        *code encode = ds_get_content_encode(encoding);
+        binary body = encode ? encode(text) : binary(text);
+        if (count == 1) {
+            return (body,);
+        }
+        # the second chunk of a body that is not compressed starts within the character
+        int pos = encoding ? 7 : body.find(Character) + 1;
+        return (body.substr(0, pos), body.substr(pos, 3), body.substr(pos + 3));
+    }
+
+    private static hash<auto> request(int status, string type, *string encoding, list<data> chunks,
+            *hash<auto> opts) {
+        hash<auto> hdr = {"Content-Type": type};
+        if (encoding) {
+            hdr."Content-Encoding" = encoding;
+        }
+        RawAnswerServer::Server server((RawAnswerServer::Server::chunkedAnswer(status, hdr, chunks),));
+        DataStreamClient client({
+            "url": server.getUrl(),
+            "timeout": 20000,
+            "protocol": "datastream",
+        } + opts, True);
+        *hash<auto> response;
+        *hash<ExceptionInfo> error;
+        {
+            on_exit client.disconnect();
+            try {
+                response = client.restDoRequest("POST", "orders", {"id": 1});
+            } catch (hash<ExceptionInfo> ex) {
+                error = ex;
+            }
+        }
+        return {
+            "error": error,
+            "response": response,
+            "requests": server.getRequests(),
+        };
+    }
+}
