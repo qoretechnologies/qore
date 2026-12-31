@@ -127,7 +127,7 @@ class HttpServerConcurrentStopsBase inherits QUnit::Test {
             addPartCase(4, "tiered: " + label, \pairTest(), ("tiered", stop));
         }
         # the waits of a request that has the only handler thread
-        foreach string stop in (("server",)) {
+        foreach string stop in (("server", "listener")) {
             string label = "another request gets a handler thread while a request waits: " + stop;
             addPartCase(1, "ast: " + label, \workerTest(), ("ast", stop));
             addPartCase(2, "ir: " + label, \workerTest(), ("ir", stop));

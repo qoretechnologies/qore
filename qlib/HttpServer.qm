@@ -593,6 +593,9 @@ log("started listener on %s", lh.desc);
       stopping the rest of the server; it is logged, and raised when the stop of the server has ended, unless the
       stop was interrupted
     - a request that stops the server no longer keeps its handler thread from other requests while it waits
+    - a request that waits for the stop of a listener that
+      @ref HttpServer::HttpServer::stopListenerIDNoWait() "stopListenerIDNoWait()" began no longer keeps its handler
+      thread from other requests
 
     @section http1_44 HttpServer 1.44
     - an HTTP/2 connection goes on for its other streams while a handler that reads the body of its request itself waits
@@ -6300,7 +6303,14 @@ server.setCompressionLevels({"br": 4, "zstd": 3});
             } catch (hash<ExceptionInfo> ex) {
             }
         }
-        in_progress.waitForZero();
+        # as for a stop with a waiter (see waitForListenerStopWaiter()): the stop can wait for a request that has no
+        # handler thread yet, and for what the calling thread holds
+        if (asyncIo) {
+            asyncIo.detachHandlerThread();
+            asyncIo.waitForStopInProgress(sub () { in_progress.waitForZero(); });
+        } else {
+            in_progress.waitForZero();
+        }
         # read without lm, which the stop of the server can hold while it waits for the request of this call
         if (*HttpListener l = listeners{id}) {
             # also if another call has begun a new stop meanwhile: the stop that was waited for did not begin
