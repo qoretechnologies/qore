@@ -416,6 +416,7 @@ gate - qlib/DataProvider/DataProviderActionCatalog.qc DataProviderActionCatalog:
 reader - qlib/DataProvider/DataProviderActionCatalog.qc DataProviderActionCatalog::getDiscoveryInventoryFailures
 reader - qlib/DataProvider/DataProviderActionCatalog.qc DataProviderActionCatalog::getInitializationFailures
 reader - qlib/DataProvider/DataProviderActionCatalog.qc DataProviderActionCatalog::copyInitializationFailures
+gate - qlib/DataProvider/DataProviderActionCatalog.qc DataProviderActionCatalog::getHostThreadsStarted
 gate - qlib/DataProvider/DataProviderActionCatalog.qc DataProviderActionCatalog::getLazyInitsQueued
 getter handed-out-live:f+code qlib/DataProvider/DataProviderActionCatalog.qc DataProviderActionCatalog::getLazyValue lazy-values
 gate - qlib/DataProvider/DataProviderActionCatalog.qc DataProviderActionCatalog::getLazyWorkers
@@ -498,6 +499,7 @@ entry never-handed-out+code qlib/DataProvider/DataProviderActionCatalog.qc DataP
 reader - qlib/DataProvider/DataProviderActionCatalog.qc DataProviderActionCatalog::throwOptionsFailure
 reader - qlib/DataProvider/DataProviderActionCatalog.qc DataProviderActionCatalog::throwOutputTypeFailures
 gate - qlib/DataProvider/DataProviderActionCatalog.qc DataProviderActionCatalog::unlockCatalog
+gate - qlib/DataProvider/DataProviderActionCatalog.qc DataProviderActionCatalog::waitForHostJobWait
 gate - qlib/DataProvider/DataProviderActionCatalog.qc DataProviderActionCatalog::waitForInitWait
 gate - qlib/DataProvider/DataProviderActionCatalog.qc DataProviderActionCatalog::waitForLazyInitsQueued
 gate - qlib/DataProvider/DataProviderActionCatalog.qc DataProviderActionCatalog::waitForOutputTypeWaits

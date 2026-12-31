@@ -694,7 +694,14 @@ busy).
     (`init_waits`) are recorded after the thread started and before it gets the job, so that the cycle checks
     (`waitReaches()`, `keyJobWaitsFor()`) never see a wait for a job that no thread runs, and find the host thread by
     its job also when the reader ended its wait.  If the thread cannot start, the reader gets
-    `DATA-PROVIDER-LAZY-INIT-ERROR` and the registration stays pending;
+    `DATA-PROVIDER-LAZY-INIT-ERROR` and the registration stays pending.  The host thread is not ended with the wait
+    of its reader, so a reader has at most one (`lazy_host_jobs`): it waits for the end of the earlier job first, a wait
+    that is checked and recorded in one step with `init_lck` held, as the other waits are.  If the earlier job waits for
+    the reader, the reader is refused with `SHARED-INIT-CYCLE`; if the job starts to wait later, its own check finds the
+    reader's wait;
+  - a worker that ends can leave only workers that wait for the reader of a queued job, as each of them waited because
+    the one that ended could have run it.  `settleBlockedJobs()` looks for such jobs after the worker was removed, and
+    starts another worker for them, or ends the wait of the reader with an error if none can start;
   - nothing sticks because of the reader: a registration that fails by itself fails as it does for every reader (as
     before #8245: it is removed, and its error is retained, see `reportInitializationFailure()` and
     `getInitializationFailures()`), as the worker runs it as trusted code; a transient failure (the reader's thread
