@@ -259,10 +259,11 @@ class HttpServerRequestBodyLimitsTest inherits QUnit::Test {
         return server.addListener(lo);
     }
 
-    private int listen(*hash<auto> opts, bool ssl = False) {
-        if (ssl) {
+    private int listen(*hash<auto> opts, *string protocol) {
+        if (protocol) {
             opts = {"cert": new SSLCertificate(TestCertificates::CertPem),
-                "key": new SSLPrivateKey(TestCertificates::KeyPem), "http_version": "auto", "enable_h3": True} + opts;
+                "key": new SSLPrivateKey(TestCertificates::KeyPem), "http_version": "auto",
+                "enable_h3": protocol == "h3"} + opts;
         }
         return addLocalListener(server, opts).port;
     }
@@ -506,7 +507,7 @@ class HttpServerRequestBodyLimitsTest inherits QUnit::Test {
 
     h1CloseTest() {
         int port = listen(Limits + {"request_body_timeout": 0});
-        int tls_port = listen(Limits + {"request_body_timeout": 0}, True);
+        int tls_port = listen(Limits + {"request_body_timeout": 0}, "h1");
         foreach bool tls in ((False, True)) {
             foreach int length in ((Small, Large)) {
                 Socket s();
@@ -573,7 +574,7 @@ class HttpServerRequestBodyLimitsTest inherits QUnit::Test {
             "protocol": protocol, "accept_all_certs": True, "request_timeout": 5m, "connect_timeout": 10s,
         });
         on_exit delete mgr;
-        string url = sprintf("https://127.0.0.1:%d", listen(NOTHING, True));
+        string url = sprintf("https://127.0.0.1:%d", listen(NOTHING, protocol));
         assertEq(200, mgr.request(url, "POST", "/body", NOTHING, "abc").status_code);
         assertEq("body", handler.calls.get(Guard));
 
@@ -635,7 +636,7 @@ class HttpServerRequestBodyLimitsTest inherits QUnit::Test {
         # 40000 bytes must arrive in at most twice the window; a frame, which has less, does not extend that time
         const timeout Window = 2000;
         string url = sprintf("https://127.0.0.1:%d", listen({"request_body_min_rate": 20000,
-            "request_body_min_rate_window": milliseconds(Window)}, True));
+            "request_body_min_rate_window": milliseconds(Window)}, "h3"));
         string data = strmul("x", 3000000);
         Queue done();
         {
@@ -679,7 +680,7 @@ class HttpServerRequestBodyLimitsTest inherits QUnit::Test {
         const int EndlessParts = Parts * 4;
         int endless_length = HttpServer::DefaultBodyStreamThreshold + EndlessParts * Part.size();
         int port = listen(NOTHING);
-        string url = sprintf("https://127.0.0.1:%d", listen(NOTHING, True));
+        string url = sprintf("https://127.0.0.1:%d", listen(NOTHING, "h2"));
         HttpClientIo::HttpClientConnectionManager mgr(<HttpClientIo::HttpClientConnectionManagerOptions>{
             "protocol": "h2", "accept_all_certs": True, "request_timeout": 1m, "connect_timeout": 10s,
         });
@@ -804,7 +805,7 @@ class HttpServerRequestBodyLimitsTest inherits QUnit::Test {
 
     #! the start of the client's next TLS record is always there: the records before it count
     h1TlsSlowTest() {
-        int port = listen(SlowLimits, True);
+        int port = listen(SlowLimits, "h1");
         # read by the I/O thread, and by the handler's thread with and without a login
         foreach hash<auto> i in (({"path": "body", "size": Small}, {"path": "body", "size": Large},
             {"path": "body-login", "size": Large})) {
@@ -1160,7 +1161,7 @@ class HttpServerRequestBodyLimitsTest inherits QUnit::Test {
             "protocol": protocol, "accept_all_certs": True, "request_timeout": Guard, "connect_timeout": 10s,
         });
         on_exit delete mgr;
-        string url = sprintf("https://127.0.0.1:%d", listen(Limits, True));
+        string url = sprintf("https://127.0.0.1:%d", listen(Limits, protocol));
         # nothing, too little, and too long
         hash<auto> r = stream(mgr, url, "/body", 0, "", 1ms, False);
         assertEq(408, r.code, "silent");
@@ -1174,14 +1175,14 @@ class HttpServerRequestBodyLimitsTest inherits QUnit::Test {
         assertTrue(handler.calls.empty(), "no request was served");
 
         # enough, for longer than the time for a part
-        r = stream(mgr, sprintf("https://127.0.0.1:%d", listen(SlowLimits, True)), "/body", 10, strmul("x", 1000),
+        r = stream(mgr, sprintf("https://127.0.0.1:%d", listen(SlowLimits, protocol)), "/body", 10, strmul("x", 1000),
             150ms, True);
         assertEq(200, r.code, "slow");
         assertTrue(r.ms >= 1400, "slow: " + r.ms);
         assertEq("body", handler.calls.get(Guard));
 
         # no handler: refused at once, with the longest limits, also when the client goes on sending
-        url = sprintf("https://127.0.0.1:%d", listen(NOTHING, True));
+        url = sprintf("https://127.0.0.1:%d", listen(NOTHING, protocol));
         foreach int parts in ((0, 1, 40)) {
             r = stream(mgr, url, "/none", parts, strmul("x", 10000), 20ms, False);
             assertEq(501, r.code, "no handler: " + parts);
@@ -1192,7 +1193,7 @@ class HttpServerRequestBodyLimitsTest inherits QUnit::Test {
         assertEq(401, r.code, "no login");
         assertTrue(r.ms < 15000, "no login: " + r.ms);
         # ...or when its time is over: no thread waits for it
-        string limited = sprintf("https://127.0.0.1:%d", listen(Limits, True));
+        string limited = sprintf("https://127.0.0.1:%d", listen(Limits, protocol));
         foreach int parts in ((0, 1)) {
             r = stream(mgr, limited, "/body/refused", parts, "x", 1ms, False);
             assertEq(401, r.code, "no login: " + parts);

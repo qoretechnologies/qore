@@ -731,7 +731,7 @@ class WebSocketDeletedHandlerTest inherits QUnit::Test {
 
     #! starts a server with a handler for the events given, and one for "/other", and returns it with a client
     private hash<auto> start(Events events, string ver, *Events other) {
-        hash<auto> h = startServer(events, other, "auto");
+        hash<auto> h = startServer(events, other, "auto", ver == "3.0");
         on_error {
             h.server.stop();
             delete h.server;
@@ -747,7 +747,7 @@ class WebSocketDeletedHandlerTest inherits QUnit::Test {
         };
     }
 
-    private hash<auto> startServer(Events events, *Events other, string http_version) {
+    private hash<auto> startServer(Events events, *Events other, string http_version, bool h3 = False) {
         # the errors of the tasks of the server's handler pool go to this logger, too
         Logger logger("events", LoggerLevel::getLevelInfo());
         EventAppender appender(events.messages);
@@ -770,6 +770,7 @@ class WebSocketDeletedHandlerTest inherits QUnit::Test {
             "node": "127.0.0.1",
             "service": 0,
             "http_version": http_version,
+            "enable_h3": h3,
         };
         if (http_version != "h2c") {
             listener.cert = new SSLCertificate(TestCertificates::CertPem);
@@ -916,7 +917,7 @@ class WebSocketDeletedHandlerTest inherits QUnit::Test {
     testDeletedBeforeClose(string ver, string kind) {
         Events events();
         events.use_deleted = kind;
-        hash<auto> h = startServer(events, NOTHING, "auto");
+        hash<auto> h = startServer(events, NOTHING, "auto", ver == "3.0");
         on_exit {
             h.server.stop();
             delete h.server;
@@ -1317,7 +1318,7 @@ class WebSocketDeletedHandlerTest inherits QUnit::Test {
         }
         events.hold_gone = True;
         events.connections = new Queue();
-        hash<auto> h = startServer(events, NOTHING, "auto");
+        hash<auto> h = startServer(events, NOTHING, "auto", ver == "3.0");
         on_exit {
             h.server.stop();
             delete h.server;
@@ -1360,7 +1361,7 @@ class WebSocketDeletedHandlerTest inherits QUnit::Test {
         Events events();
         events.delete_handler_in_registered = True;
         events.connections = new Queue();
-        hash<auto> h = startServer(events, NOTHING, "auto");
+        hash<auto> h = startServer(events, NOTHING, "auto", ver == "3.0");
         on_exit {
             h.server.stop();
             delete h.server;
@@ -1390,7 +1391,7 @@ class WebSocketDeletedHandlerTest inherits QUnit::Test {
         Events events();
         events.socket_view = socket_view;
         events.delete_in_start = how;
-        hash<auto> h = startServer(events, NOTHING, "auto");
+        hash<auto> h = startServer(events, NOTHING, "auto", ver == "3.0");
         on_exit {
             h.server.stop();
             delete h.server;
@@ -1427,7 +1428,7 @@ class WebSocketDeletedHandlerTest inherits QUnit::Test {
     testGoneInSetup(string ver) {
         Events events();
         events.delete_in_setup = True;
-        hash<auto> h = startServer(events, NOTHING, "auto");
+        hash<auto> h = startServer(events, NOTHING, "auto", ver == "3.0");
         on_exit {
             h.server.stop();
             delete h.server;
