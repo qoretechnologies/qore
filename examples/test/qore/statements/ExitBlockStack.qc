@@ -1,8 +1,9 @@
 # -*- mode: qore; indent-tabs-mode: nil -*-
 # Copyright (C) 2026 Qore Technologies, s.r.o.
 
-# The cases of the ExitBlockStack-<n>.qtest tests: part 1 runs the programs in each execution mode, part 2 as
-# executables that qcc compiled, so that each takes a short time
+# The cases of the ExitBlockStack-<n>.qtest tests: parts 1, 3 and 5 run the programs in the execution modes, parts 2 and
+# 4 as executables that qcc compiled, and part 6 tests the limits of sandboxes and has the other cases of qcc -O3, so
+# that each takes a short time
 
 #! Exit blocks (on_exit, on_success, on_error) run to their end wherever the stack limit is exceeded
 /** The programs in exit-block-stack/ call functions with exit blocks at each offset near the end of the stack in each
@@ -122,7 +123,7 @@ class ExitBlockStackBase inherits QUnit::Test {
 
         foreach string mode in (ExecModeHarness::ExecModes) {
             string m = mode;
-            addPartCase(4, "limits of sandboxes: " + m, sub () { checkLimits(m); });
+            addPartCase(6, "limits of sandboxes: " + m, sub () { checkLimits(m); });
             # the modes that compile the code take longer
             if (m == "tiered") {
                 addPartCase(3, "exit blocks at the end of the stack: " + m, sub () { checkForms(m); });
@@ -142,7 +143,7 @@ class ExitBlockStackBase inherits QUnit::Test {
             string o = opt;
             if (o == "-O3") {
                 addPartCase(4, "exit blocks at the end of the stack: qcc " + o, sub () { checkForms(o); });
-                addPartCase(4, "cases of their own: qcc " + o, sub () { checkCases(o); });
+                addPartCase(6, "cases of their own: qcc " + o, sub () { checkCases(o); });
                 continue;
             }
             addPartCase(2, "exit blocks at the end of the stack: qcc " + o, sub () { checkForms(o); });
