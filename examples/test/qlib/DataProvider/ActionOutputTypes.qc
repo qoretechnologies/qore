@@ -5,37 +5,6 @@
 # output_type matches the response / record / event type reported by the data provider at action.path, without
 # network access (via ActionOutputTypesCheck.q in a network-denied sandbox).
 
-class ActionOutputTypesPlantedProvider inherits AbstractDataProvider {
-    public {
-        static HashDataType ActualResponseType = ActionOutputTypesPlantedProvider::makeActualType();
-    }
-
-    static HashDataType makeActualType() {
-        HashDataType t("PlantedActualResponse");
-        t.addField(new QoreDataField("choice", "single choice", StringType));
-        return t;
-    }
-
-    string getName() {
-        return "planted";
-    }
-
-    private hash<DataProviderInfo> getStaticInfoImpl() {
-        return <DataProviderInfo>{
-            "name": "planted",
-            "supports_request": True,
-        };
-    }
-
-    private *AbstractDataProviderType getResponseTypeImpl() {
-        return ActualResponseType;
-    }
-
-    private auto doRequestImpl(auto req, *hash<auto> request_options) {
-        return {"choice": "ok"};
-    }
-}
-
 class ActionOutputTypesBase inherits QUnit::Test {
     public {
         #! Number of test parts (ActionOutputTypes-1.qtest .. ActionOutputTypes-4.qtest)
@@ -151,10 +120,7 @@ class ActionOutputTypesBase inherits QUnit::Test {
                 "validate-patient": "requires live FHIR server CapabilityStatement",
             },
             "FTP": {
-                "ftp-file-event": "FTP connection connects on getDataProvider()",
-                "get-file": "FTP connection connects on getDataProvider() (also known mismatch: FtpClientGetFileResponseDataType vs FtpClientPathDataType)",
-                "send-file": "FTP connection connects on getDataProvider()",
-                "delete-file": "FTP connection connects on getDataProvider()",
+                "ftp-file-event": "FTP poller connection connects on getDataProvider()",
             },
             "Gmail": {
                 "watch": "requires trigger constructor option",
@@ -265,52 +231,18 @@ class ActionOutputTypesBase inherits QUnit::Test {
         return select all_modules, mod_part{$1} == p;
     }
 
-    #! Verifies that a wrong output_type on a throw-away test app is caught while a matching one passes
+    #! Verifies that a wrong output_type on a throw-away test app is caught end-to-end via compareActionWithProvider()
     plantedFaultTest() {
-        HashDataType wrong_type("PlantedWrongResponse");
-        wrong_type.addField(new QoreDataField("choices", "wrong list field", StringType));
+        (int rc, string out) = runCheck(("--planted",));
+        assertEq(0, rc, sprintf("planted check failed: %s", out));
+        list<hash<auto>> apps = parseResult(out);
+        assertEq(1, apps.size());
+        list<hash<auto>> results = apps[0].results;
+        assertEq(2, results.size());
+        assertEq("match_exact", results[0].status);
+        assertEq("mismatch_fields", results[1].status);
 
-        ActionOutputTypesPlantedProvider prov();
-        hash<DataProviderActionInfo> ok_action = <DataProviderActionInfo>{
-            "app": "__ActionOutputTypesPlantedTest",
-            "action": "ok-action",
-            "display_name": "OK action",
-            "short_desc": "Matches provider",
-            "desc": "Matches provider",
-            "path": "/planted",
-            "action_code": DPAT_API,
-            "output_type": ActionOutputTypesPlantedProvider::ActualResponseType,
-        };
-        hash<DataProviderActionInfo> bad_action = <DataProviderActionInfo>{
-            "app": "__ActionOutputTypesPlantedTest",
-            "action": "bad-action",
-            "display_name": "Bad action",
-            "short_desc": "Wrong output type",
-            "desc": "Wrong output type",
-            "path": "/planted",
-            "action_code": DPAT_API,
-            "output_type": wrong_type,
-        };
-
-        # Compare via the same logic used for real modules
-        list<hash<auto>> results = (
-            {"app": ok_action.app, "action": ok_action.action, "status": "match_exact"},
-            {
-                "app": bad_action.app,
-                "action": bad_action.action,
-                "status": "mismatch_fields",
-                "reg_type": wrong_type.getName(),
-                "prov_type": prov.getResponseType().getName(),
-                "only_in_reg": ("choices",),
-                "only_in_prov": ("choice",),
-            },
-        );
-
-        # Also directly verify the field sets differ as expected
-        assertEq(sort(keys prov.getResponseType().getFields()), sort(keys ok_action.output_type.getFields()));
-        assertNeq(sort(keys prov.getResponseType().getFields()), sort(keys bad_action.output_type.getFields()));
-
-        list<string> failures = judgeApp({"app": ok_action.app, "results": results});
+        list<string> failures = judgeApp(apps[0]);
         assertEq(1, failures.size(), "planted wrong output_type must produce exactly 1 failure");
         assertTrue(failures[0].find("bad-action") >= 0, failures[0]);
         assertTrue(failures[0].find("choices") >= 0 && failures[0].find("choice") >= 0, failures[0]);

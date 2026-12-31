@@ -1940,7 +1940,7 @@
       "order": ["get-file","send-file","delete-file"],
       "actions": {
         "delete-file": {"action_code":2,"display_name":"Delete file with FTP","groups":[],"mutates_state":false,"options":{"path":"string:4cc3d88c54649cec"},"output_type":"FtpClientPathDataType:hash<auto>","path":"/delete","path_vars":[],"sha256":"2d52d339a5d08f961e57e0a87fca870a195e53d530b2d60c6b1d1762133e338c"},
-        "get-file": {"action_code":2,"display_name":"Retrieve file with FTP","groups":[],"mutates_state":false,"options":{"encoding":"string:2fa49f0959ad8cf3","encoding_errors":"string:0be9bf5034c4f8ea","path":"string:4cc3d88c54649cec","text":"bool:3ba35f689e690b11"},"output_type":"FtpClientGetFileResponseDataType:hash<auto>","path":"/get-file-location","path_vars":[],"sha256":"d670a1b8f2231648217e3b8637f5d1a612836fa625ba1d26525bd43bb0f62dcc"},
+        "get-file": {"action_code":2,"display_name":"Retrieve file with FTP","groups":[],"mutates_state":false,"options":{"encoding":"string:2fa49f0959ad8cf3","encoding_errors":"string:0be9bf5034c4f8ea","path":"string:4cc3d88c54649cec","text":"bool:3ba35f689e690b11"},"output_type":"FtpClientPathDataType:hash<auto>","path":"/get-file-location","path_vars":[],"sha256":"352d821c9cba001703c1e27db86d74ed2436eec395cba00c77132f0019b8abcc"},
         "send-file": {"action_code":2,"display_name":"Send file with FTP","groups":[],"mutates_state":false,"options":{"encoding":"string:2fa49f0959ad8cf3","path":"string:4cc3d88c54649cec","text":"bool:3ba35f689e690b11"},"output_type":"FtpClientPathDataType:hash<auto>","path":"/create-file-location","path_vars":[],"sha256":"4e8bffa5a5a7ad2ff0af8894f76ba9a1a3a1f0419c439e709bb32273432b2349"}
       }
     }
