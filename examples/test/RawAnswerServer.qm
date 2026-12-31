@@ -91,9 +91,9 @@ public class Server {
         return binary(getHead(status, hdr + {"Content-Length": body.size()})) + binary(body);
     }
 
-    #! Returns an answer with the given chunks
+    #! Returns an answer with the given chunks; the header can have a \c Transfer-Encoding of its own
     static binary chunkedAnswer(int status, hash<auto> hdr, list<data> chunks) {
-        binary rv = binary(getHead(status, hdr + {"Transfer-Encoding": "chunked"}));
+        binary rv = binary(getHead(status, {"Transfer-Encoding": "chunked"} + hdr));
         foreach data chunk in (chunks) {
             rv += binary(sprintf("%x\r\n", chunk.size())) + binary(chunk) + binary("\r\n");
         }

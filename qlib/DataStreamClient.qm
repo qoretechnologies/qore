@@ -196,6 +196,22 @@ client.setMaxMessageSize(8 * 1024 * 1024);  # 8 MB
     \c DECOMPRESSION-LIMIT-EXCEEDED, or \c CONNECT-MESSAGE-SIZE-ERROR with the Connect protocol.  The limit applies to each
     message; the messages of a response together have no limit.
 
+    A response that is no DataStream has one body, which arrives in parts if it is chunked.  These limits apply to it:
+    - the usual REST methods apply the limit for a decompressed message to the whole body of a compressed response,
+      chunked or not
+    - @ref DataStreamClient::DataStreamClient::sendDataStream() "sendDataStream()" applies it to all parts together of a
+      compressed chunked response
+    - the methods that give each part to a callback apply that limit to each part, and have none for all parts together
+    - the usual REST methods apply the \c max_response_body_size option to all parts together, compressed or not, and
+      raise \c HTTP-CLIENT-RESPONSE-BODY-TOO-LARGE; no other method applies it to a chunked response
+
+    @subsection datastreamclient_encoding_passthru The encoding_passthru Option
+
+    With the \c encoding_passthru option, this class decompresses a response with a \c Content-Encoding, each chunk
+    on its own.  These responses then raise an error:
+    - a chunked response that was compressed as a whole and arrives in several chunks
+    - a response that is not chunked and has a \c Content-Encoding and a \c DataStream-Content-Type
+
     @section datastreamclient_broken_response Responses That Break Off
 
     A server that cannot give all parts of a streamed response reports an error at its end: in the \c DataStream-Error
@@ -215,7 +231,10 @@ client.setMaxMessageSize(8 * 1024 * 1024);  # 8 MB
     - fixed the response of a REST request that is chunked and no DataStream: its chunks are the parts of one body
     - the maximum size of a decompressed message (by default
       @ref DataStreamUtil::DataStreamDefaultMaxDecodedSize "DataStreamDefaultMaxDecodedSize") also applies to each
-      response with a \c Content-Encoding whose body is one value
+      response with a \c Content-Encoding whose body is one value; if it is chunked and no DataStream, the REST methods
+      and @ref DataStreamClient::DataStreamClient::sendDataStream() "sendDataStream()" apply it to all parts together
+      (see @ref datastreamclientmsgsize)
+    - the REST methods apply the \c max_response_body_size option also to a chunked response that is no DataStream
 
     @subsection datastreamclient_v1_24 DataStreamClient v1.24
     - the error of a stream keeps its own code when its argument cannot be masked, which is then not given
@@ -840,12 +859,19 @@ hash<auto> h = rest.sendDataStream(callback, "POST", "/path");
         auto rmd;
         # chunked response flag (determines if rmd is a list or not)
         bool chunked;
+        # the size of the parts of a decompressed body that is no DataStream, and the maximum for all of them together
+        int decoded_size = 0;
+        int decoded_limit = 0;
+        int max_decoded_size = getMaxDecodedSize();
         # define data callback to build response msg data
         # For Connect protocol over HTTP/2, transfer-encoding: chunked is not used,
         # so we auto-detect multi-item responses: if a second item arrives, switch to
         # list mode to accumulate all items
         code recv_data_callback = sub (auto d) {
             if (exists d) {
+                if (decoded_limit) {
+                    countDecodedPart(\decoded_size, d.size(), decoded_limit);
+                }
                 if (chunked) {
                     # the response header announces a chunked response before any data arrives: the response is a
                     # list from its first item, as in sendAndDecodeResponse() (qore#7891)
@@ -881,6 +907,10 @@ hash<auto> h = rest.sendDataStream(callback, "POST", "/path");
                 # a chunked response, or one that the server marks as a list (issue #7913), is a list
                 chunked = (h.hdr.headers ?? h.hdr)."transfer-encoding" == "chunked" || ds_is_list_response(h.hdr);
                 send_aborted = !chunked && h.send_aborted;
+                # the data of a response that is not chunked are messages, each with the limit of its own size
+                decoded_limit = !use_connect && (h.hdr.headers ?? h.hdr)."transfer-encoding" == "chunked"
+                    ? getDecodedBodyLimit(h.hdr, max_decoded_size)
+                    : 0;
             }
             dsrecv_callback(h);
         };
@@ -954,6 +984,9 @@ hash<auto> h = rest.sendDataStream(callback, "POST", "/path");
                         chunked = (h.hdr.headers ?? h.hdr)."transfer-encoding" == "chunked"
                             || ds_is_list_response(h.hdr);
                         send_aborted = !chunked && h.send_aborted;
+                        decoded_limit = (h.hdr.headers ?? h.hdr)."transfer-encoding" == "chunked"
+                            ? getDecodedBodyLimit(h.hdr, max_decoded_size)
+                            : 0;
                     }
                     dsrecv_callback(h);
                 };
@@ -1749,6 +1782,43 @@ rest.setContentEncoding("gzip");
                 : getEncodedLimit(limit));
     }
 
+    #! Returns the maximum size of all parts of a response together, if they are put together; 0 means no limit
+    /** The maximum is for a body that is no stream of messages and that HTTPClient or the receiver decompresses.  Its
+        parts are not always marked as chunks: HTTPClient also gives them if the \c Transfer-Encoding has another coding
+        before \c "chunked"
+
+        @param hdr the header of the response
+        @param max_decoded_size the maximum size of decompressed data
+    */
+    private:internal static int getDecodedBodyLimit(hash<auto> hdr, int max_decoded_size) {
+        hash<auto> fields = hdr.headers ?? hdr;
+        if (fields.hasKey(DataStreamContentType.lwr())
+            || (http_get_list_field(fields, "content-type") ?? "") =~ /^\s*application\/connect\+/i) {
+            return 0;
+        }
+        foreach string field in (("content-encoding", DataStreamContentEncoding.lwr())) {
+            if ((http_get_list_field(fields, field) ?? "identity").lwr() != "identity") {
+                return max_decoded_size;
+            }
+        }
+        return 0;
+    }
+
+    #! Adds the size of a part of a response to that of the parts before it, before the part itself is added to them
+    /** @param size the size of the parts before it; is updated
+        @param part the size of the part
+        @param limit the return value of getDecodedBodyLimit()
+
+        @throw DECOMPRESSION-LIMIT-EXCEEDED all parts together exceed the limit
+    */
+    private:internal static nothing countDecodedPart(reference<int> size, int part, int limit) {
+        size += part;
+        if (limit > 0 && size > limit) {
+            throw "DECOMPRESSION-LIMIT-EXCEEDED", sprintf("the size of the decompressed response body exceeds the "
+                "limit of %d bytes", limit);
+        }
+    }
+
     #! Raises the error of a response body that exceeds the limit of its request
     private:internal static nothing throwResponseLimitError(int limit) {
         throw "REST-RESPONSE-BODY-TOO-LARGE",
@@ -1816,13 +1886,24 @@ rest.setContentEncoding("gzip");
         data rrs;
         # the size of the body received
         int received = 0;
+        # HTTPClient applies its limit only to a body that it returns or gives in one piece
+        int max_body_size = getMaxResponseBodySize();
+        # if the body is no stream of messages, and its parts are put together here
+        bool in_parts;
+        # the maximum size of these parts together if they were decompressed
+        int decoded_limit = 0;
         on_exit info += {
             "response-body": rrs,
             "response-serialization": rs,
         };
         code body_callback = sub (auto b, string code) {
-            if (exists limit && (received += b.size()) > limit) {
+            if (exists limit && received + b.size() > limit) {
                 throwResponseLimitError(limit);
+            }
+            countDecodedPart(\received, b.size(), decoded_limit);
+            if (in_parts && max_body_size > 0 && received > max_body_size) {
+                throw "HTTP-CLIENT-RESPONSE-BODY-TOO-LARGE", sprintf("the response body exceeds the maximum response "
+                    "body size of %d bytes", max_body_size);
             }
             rrs += b;
             rs = code;
@@ -1862,6 +1943,9 @@ rest.setContentEncoding("gzip");
                 # detect the Connect protocol from the Content-Type of the response
                 *string ct = (h.hdr.headers ?? h.hdr)."content-type";
                 use_connect_recv = ct && ct =~ /^application\/connect\+/;
+                in_parts = chunked && !use_connect_recv
+                    && !(h.hdr.headers ?? h.hdr).hasKey(DataStreamContentType.lwr());
+                decoded_limit = getDecodedBodyLimit(h.hdr, max_decoded_size);
                 # a body whose size is given is not used if it is too large
                 if (exists limit && isBodyLargerThan(h.hdr, m, limit)) {
                     throwResponseLimitError(limit);

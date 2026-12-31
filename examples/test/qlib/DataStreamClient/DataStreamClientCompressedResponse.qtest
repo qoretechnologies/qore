@@ -20,6 +20,21 @@
 
 %exec-class DataStreamClientCompressedResponseTest
 
+#! A client with a low maximum for decompressed data
+class LimitedClient inherits DataStreamClient {
+    private {
+        int max_size;
+    }
+
+    constructor(hash<auto> opts, int max_size) : DataStreamClient(opts, True) {
+        self.max_size = max_size;
+    }
+
+    private int getMaxDecodedSize() {
+        return max_size;
+    }
+}
+
 class DataStreamClientCompressedResponseTest inherits QUnit::Test {
     private {
         const Ways = ("sendDataStream", "recvDataStream", "sendRecvDataStream", "restDoRequest");
@@ -31,6 +46,21 @@ class DataStreamClientCompressedResponseTest inherits QUnit::Test {
 
         #! All encodings that ds_get_content_encode() knows; every build of Qore has them
         const Encodings = ("gzip", "deflate", "bzip2", "br", "zstd");
+
+        #! How a body that is no stream of messages is sent in chunks
+        const ChunkedForms = {
+            "not compressed": {},
+            "compressed as a whole": {"hdr": {"Content-Encoding": "gzip"}},
+            "compressed chunks, encoding_passthru": {
+                "hdr": {"Content-Encoding": "gzip"},
+                "opts": {"encoding_passthru": True},
+                "each": True,
+            },
+            "compressed chunks, DataStream-Content-Encoding": {
+                "hdr": {DataStreamContentEncoding: "gzip"},
+                "each": True,
+            },
+        };
     }
 
     constructor() : Test("DataStreamClientCompressedResponse", "1.0", \ARGV) {
@@ -63,7 +93,16 @@ class DataStreamClientCompressedResponseTest inherits QUnit::Test {
             addTestCase(way + ": identity", \wholeTest(), (way, "identity", Value));
             addTestCase(way + ": an unknown encoding", \unknownTest(), way);
             addTestCase(way + ": two encodings", \twoTest(), way);
+            if (way != "restDoRequest") {
+                foreach string form in (keys ChunkedForms) {
+                    addTestCase(sprintf("%s: %s: all parts at the limit", way, form), \limitTest(), (way, form, 0));
+                    addTestCase(sprintf("%s: %s: all parts one byte above the limit", way, form), \limitTest(),
+                        (way, form, 1));
+                }
+            }
         }
+        addTestCase("sendDataStream: not chunked: a value at the limit", \valueLimitTest(), 0);
+        addTestCase("sendDataStream: not chunked: a value one byte above the limit", \valueLimitTest(), 1);
         set_return_value(main());
     }
 
@@ -134,6 +173,43 @@ class DataStreamClientCompressedResponseTest inherits QUnit::Test {
         assertEq(((), 0), (rv.items, rv.ends), "the callbacks");
     }
 
+    #! The limit is for all parts of a compressed body together if they are returned, and for each if they are given
+    limitTest(string way, string form, int above) {
+        hash<auto> info = ChunkedForms{form};
+        string text = make_json(Value + {"text": strmul("abcdefg ", 5000)});
+        list<data> chunks;
+        if (info.each) {
+            chunks = (gzip(text.substr(0, 20000)), gzip(text.substr(20000)));
+        } else {
+            binary body = info.hdr ? gzip(text) : binary(text);
+            chunks = (body.substr(0, 20), body.substr(20));
+        }
+        hash<auto> rv = request(way, RawAnswerServer::Server::chunkedAnswer(200, Json + info.hdr, chunks), info.opts,
+            text.size() - above);
+        if (info.hdr && above && !isCallback(way)) {
+            assertEq("DECOMPRESSION-LIMIT-EXCEEDED", rv.error.err, rv.error.desc);
+            assertEq(("POST /orders",), rv.requests);
+        } else {
+            checkOneRequest(rv);
+            assertEq(text, foldl $1 + $2, (isCallback(way) ? rv.items : rv.response.body));
+        }
+    }
+
+    #! A body that is not chunked is one value with a limit of its own
+    valueLimitTest(int above) {
+        hash<auto> value = Value + {"text": strmul("abcdefg ", 5000)};
+        string text = make_json(value);
+        hash<auto> rv = request("sendDataStream", RawAnswerServer::Server::answer(200,
+            Json + {"Content-Encoding": "gzip"}, gzip(text)), NOTHING, text.size() - above);
+        if (above) {
+            assertEq("DECOMPRESSION-LIMIT-EXCEEDED", rv.error.err, rv.error.desc);
+            assertEq(("POST /orders",), rv.requests);
+        } else {
+            checkOneRequest(rv);
+            assertEq((200, value), (rv.response.status_code, rv.response.body));
+        }
+    }
+
     private static bool isCallback(string way) {
         return way == "recvDataStream" || way == "sendRecvDataStream";
     }
@@ -157,13 +233,16 @@ class DataStreamClientCompressedResponseTest inherits QUnit::Test {
         the data that the callback got, \c ends: how many times the end of the data was given, and \c requests: the
         requests that the server got
     */
-    private static hash<auto> request(string way, binary answer, *hash<auto> opts) {
+    private static hash<auto> request(string way, binary answer, *hash<auto> opts, *int max_size) {
         RawAnswerServer::Server server((answer,));
-        DataStreamClient client({
+        hash<auto> client_opts = {
             "url": server.getUrl(),
             "timeout": 20000,
             "protocol": "datastream",
-        } + opts, True);
+        } + opts;
+        DataStreamClient client = exists max_size
+            ? new LimitedClient(client_opts, max_size)
+            : new DataStreamClient(client_opts, True);
         list<auto> data = ({"id": 1},);
         code source = auto sub () {
             return data ? shift data : NOTHING;

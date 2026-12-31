@@ -1022,6 +1022,15 @@ httpclient.sendWithRecvCallback(recv, body, method, path, hdr, timeout_ms, False
         the data are not decoded again; an encoding that it does not know, and the \c DataStream-Content-Encoding of
         each message, are handled as without this argument.  \a max_decoded_size applies to the decoded data
 
+        @par Chunked data that are no DataStream
+        Without a \c DataStream-Content-Type header, each part of a chunked body is given to \a recv_callback as text,
+        without deserialization; with \a content_decoded, the parts are those in which the decoded data arrive, and not
+        the chunks of the sender.  These limits apply:
+        - \a max_record_size applies to each part
+        - \a max_decoded_size applies to each part of a body with a \c Content-Encoding or
+          \c DataStream-Content-Encoding
+        - there is no limit for all parts together; a caller that puts them together has to limit their size itself
+
         @return a @ref call_reference "call reference" useful for receiving HTTP chunked data with %Qore methods
         taking receive callbacks; when HTTP headers are received, the closure sets up content decoding by calling
         @ref ds_get_content_decode() on the \c "Content-Encoding" or "DataStream-Content-Encoding" header values; when
@@ -1175,6 +1184,11 @@ httpclient.sendWithRecvCallback(recv, body, method, path, hdr, timeout_ms, False
                 return;
             }
 
+            if (body_decoded) {
+                # dce does not check these items, as they were decompressed before
+                map check_size($1.size()), items;
+            }
+
             # For other YAML payloads, a single decompressed item may still
             # carry multiple concatenated YAML documents if the sender
             # batched records without per-record compression. Split on
@@ -1291,10 +1305,14 @@ httpclient.sendWithRecvCallback(recv, body, method, path, hdr, timeout_ms, False
                     recv_callback(h."data");
                     return;
                 }
-                if (body_decoded && !chunked && !datastream
+                if (body_decoded && !dce && !chunked && !datastream
                     && (h."data".typeCode() == NT_BINARY || h."data".typeCode() == NT_STRING)) {
                     # one message, which can arrive in several parts
-                    body_parts = body_parts ? body_parts + binary(h."data") : binary(h."data");
+                    if (body_parts) {
+                        body_parts += binary(h."data");
+                    } else {
+                        body_parts = binary(h."data");
+                    }
                     check_size(body_parts.size());
                     DataStreamUtilPrivate::ds_check_record_size(body_parts.size(), max_record_size);
                     if (h.final) {
