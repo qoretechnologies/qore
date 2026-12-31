@@ -15,15 +15,15 @@
 
 %exec-class IRLocalChangeInPlaceTest
 
-#! a loop changing a variable with +=, push, splice or extract changes its value in place in every mode (qore#5578)
+#! a loop changing a variable with +=, -=, push, splice or extract changes its value in place in every mode (qore#5578)
 /** The AST interpreter changes a variable's string, list, hash or binary in place when the variable is its only
     owner; the compiled tiers copied it on every change in some cases, which made N changes cost O(N^2): the += of a
     binary that an untyped local holds, splice and extract with an operand that reads the list (<tt>splice l,
-    l.size(), 0, x</tt>), and the += of a top-level local, or a push to one (qore#9642), in a function compiled to
-    native code.  The check is deterministic: with \c QORE_TRACE_COW_COPY set, the runtime reports the copies that the
-    lvalue code and the string append and list push helpers of the compiled tiers make of a shared value before
-    changing it
-    (qore_trace_cow_copy()), which are the copies that these operators make of a variable's value, and
+    l.size(), 0, x</tt>), the -= of a hash that an untyped local holds (qore#9642), and the += of a top-level local,
+    or a push to one (qore#9642), in a function compiled to native code.  The check is deterministic: with
+    \c QORE_TRACE_COW_COPY set, the runtime reports the copies that the lvalue code and the string append and list
+    push helpers of the compiled tiers make of a shared value before changing it (qore_trace_cow_copy()), which are
+    the copies that these operators make of a variable's value, and
     \c IRLocalChangeInPlace.qr changes small values N times, so a value copied on each change is reported at sizes
     far above its initial size.
     \c IRLocalChangeInPlaceSemantics.qr checks that the changes give the results of the AST interpreter (aliases,
@@ -70,6 +70,7 @@ class IRLocalChangeInPlaceTest inherits QUnit::Test {
                 "auto-string:400\n"
                 "auto-list:200/200\n"
                 "auto-hash:200\n"
+                "auto-hash-remove:1/1/0/0\n"
                 "binary:400/400\n"
                 "typed:400/200\n"
                 "auto-param:400\n"

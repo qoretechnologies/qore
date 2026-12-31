@@ -122,6 +122,29 @@ string sub autoHash() {
     return "auto-hash:" + h.size();
 }
 
+hash<string, int> sub filledHash() {
+    hash<string, int> rv = {};
+    for (int i = 0; i < N; ++i) {
+        rv{"k" + i} = i;
+    }
+    return rv;
+}
+
+# keys removed from a hash that an untyped variable holds, also in a try block (qore#9642)
+string sub autoHashRemove() {
+    auto h = filledHash();
+    auto t = filledHash();
+    for (int i = 1; i < N; ++i) {
+        h -= "k" + i;
+        try {
+            t -= "k" + i;
+        } catch (hash<ExceptionInfo> ex) {
+            return "auto-hash-remove: " + ex.err;
+        }
+    }
+    return sprintf("auto-hash-remove:%d/%d/%d/%d", h.size(), t.size(), h.k0, t.k0);
+}
+
 string sub binaries() {
     binary b = binary();
     auto a = binary();
@@ -330,6 +353,7 @@ sub run() {
     printf("%s\n", autoString());
     printf("%s\n", autoList());
     printf("%s\n", autoHash());
+    printf("%s\n", autoHashRemove());
     printf("%s\n", binaries());
     printf("%s\n", typedContainers());
     printf("%s\n", autoParam(""));

@@ -13840,6 +13840,20 @@ QoreIRValue QoreIRLowering::lowerMinusEquals(const QoreValue& expr, std::string&
     if (changesThroughLValue(left_var)) {
         left_var = nullptr;
     }
+    // a string or a list on the right side of -= names keys that the operator removes from a hash: the operation on a
+    // loaded value would copy the hash that the variable holds for each change, while the lvalue path changes it in
+    // place, as the AST interpreter does (qore#9642); the lvalue path applies the operator as the AST interpreter does,
+    // whatever the values are, so the choice changes no result
+    if (left_var) {
+        QoreParseAnalysis key_analysis;
+        const QoreTypeInfo* key_type = getAnalysis(right_expr, key_analysis)
+            && key_analysis.hasFlag(QoreParseAnalysis::KnownTypeInfo)
+            ? get_or_nothing_base_type(key_analysis.known_type) : nullptr;
+        if (QoreTypeInfo::hasType(key_type) && (QoreTypeInfo::isType(key_type, NT_STRING)
+                || QoreTypeInfo::isType(key_type, NT_LIST))) {
+            left_var = nullptr;
+        }
+    }
     // the int-specialized operator is applied as an integer subtraction only to an operand that is an int; a date
     // operand assigns the binary operator's result (see qore_int_lvalue_minus_date()), which the lvalue path gives
     if (force_int && left_var) {
