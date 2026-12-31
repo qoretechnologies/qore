@@ -69,16 +69,18 @@ public class SoftlistCodeMatchTest inherits QUnit::Test {
                 foreach string source in ("code", "*code", "code<int()>") {
                     assertTrue(target.isAssignableFrom(new Type(source)), target.getName() + " from " + source);
                 }
-                assertTrue(target.isAssignableFrom(\one()), target.getName() + " from a call reference");
-                assertTrue(target.isAssignableFrom(int sub () { return 1; }), target.getName() + " from a closure");
+                assertNeq(QTI_NOT_EQUAL, target.isAssignableFrom(\one()), target.getName() + " from a call reference");
+                assertNeq(QTI_NOT_EQUAL, target.isAssignableFrom(int sub () { return 1; }),
+                    target.getName() + " from a closure");
             }
             foreach string element in ("int", "string", "hash<auto>", "union<int, string>") {
                 Type target(nested(levels, element));
                 foreach string source in ("code", "code<int()>") {
                     assertFalse(target.isAssignableFrom(new Type(source)), target.getName() + " from " + source);
                 }
-                assertFalse(target.isAssignableFrom(\one()), target.getName() + " from a call reference");
-                assertFalse(target.isAssignableFrom(int sub () { return 1; }), target.getName() + " from a closure");
+                assertEq(QTI_NOT_EQUAL, target.isAssignableFrom(\one()), target.getName() + " from a call reference");
+                assertEq(QTI_NOT_EQUAL, target.isAssignableFrom(int sub () { return 1; }),
+                    target.getName() + " from a closure");
             }
         }
     }
