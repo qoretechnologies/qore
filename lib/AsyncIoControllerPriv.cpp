@@ -2134,6 +2134,9 @@ int64 AsyncIoControllerPriv::dbgWaitReleases(int64 timeout_ms, ExceptionSink* xs
     AsyncIoDebugPendingReleases& state = AsyncIoDebugPendingReleases::get();
     int64 rv = -1;
     while (true) {
+        if (qore_check_cancel(xsink, "waiting for async I/O releases")) {
+            return -1;
+        }
         int64 made;
         // true if no set waits for its release at the start of this pass
         bool idle;
@@ -2153,17 +2156,31 @@ int64 AsyncIoControllerPriv::dbgWaitReleases(int64 timeout_ms, ExceptionSink* xs
                 ctrl->ref();
             }
         }
+        int64_t cb_before = ctrl ? ctrl->dbgCallbackCount() : 0;
+        bool cb_quiescent = true;
         if (ctrl) {
+            ON_BLOCK_EXIT([ctrl, xsink]() {
+                ctrl->deref(xsink);
+            });
             // a cancellation with a key that no operation has does nothing but wait until each I/O thread has
             // processed its command.  A thread hands over the references of an operation before it processes its next
             // command, so those of every operation that it had ended before this pass are counted then
             if (!ctrl->forked()) {
                 ctrl->cancelByKeyOnAllThreads("dbg-wait-releases", xsink);
+                if (*xsink) {
+                    return -1;
+                }
+                // Wait for all non-continuePoll callback workers to finish their derefs and
+                // clear_all_program_thread_local_data() (timed, cancellable, and skipping the calling worker's own
+                // callback if called from a callback worker).
+                if (!ctrl->dbgWaitForCallbacksIdle(deadline_us, timeout_ms, xsink)) {
+                    return -1;
+                }
             }
-            ctrl->deref(xsink);
-            if (*xsink) {
-                return -1;
-            }
+            cb_quiescent = (ctrl->dbgCallbackCount() == cb_before);
+        }
+        if (*xsink) {
+            return -1;
         }
         AutoLocker al(state.lock);
         ++state.waiting;
@@ -2178,19 +2195,48 @@ int64 AsyncIoControllerPriv::dbgWaitReleases(int64 timeout_ms, ExceptionSink* xs
                     state.pending);
                 return -1;
             }
-            state.cond.wait(state.lock, static_cast<int>((remaining_us + 999) / 1000));
+            int rc = state.cond.waitWithInterrupt(state.lock, (remaining_us + 999) / 1000, xsink);
+            if (rc == QORE_COND_RESULT_INTERRUPTED) {
+                return -1;
+            }
+            if (rc == QORE_COND_RESULT_TIMEOUT) {
+                xsink->raiseException("ASYNC-IO-RELEASE-TIMEOUT", "timed out after " QLLD " ms waiting for the "
+                    "release of " QLLD " set(s) of references that the async I/O threads handed over", timeout_ms,
+                    state.pending);
+                return -1;
+            }
         }
-        // the destructors that the releases ran can have ended other operations, whose references an I/O thread can
-        // still be about to hand over: the wait ends with a pass in which there was nothing to release
-        if (idle && state.made == made) {
+        // the destructors and callbacks that ran can have ended other operations or submitted new callbacks: the wait
+        // ends with a pass in which nothing was pending and no new releases or callbacks were queued
+        if (idle && state.made == made && cb_quiescent) {
             return rv;
         }
         if (q_get_monotonic_us() >= deadline_us) {
             xsink->raiseException("ASYNC-IO-RELEASE-TIMEOUT", "timed out after " QLLD " ms: the async I/O threads "
-                "hand over more references all the time", timeout_ms);
+                "or callbacks hand over more work all the time", timeout_ms);
             return -1;
         }
     }
+}
+
+int64_t AsyncIoControllerPriv::dbgCallbackCount() {
+    QoreCallDispatcher* cd = call_dispatcher.load(std::memory_order_acquire);
+    return cd ? cd->dbgCallbackCount() : 0;
+}
+
+bool AsyncIoControllerPriv::dbgWaitForCallbacksIdle(int64 deadline_us, int64 timeout_ms, ExceptionSink* xsink) {
+    if (forked()) {
+        return true;
+    }
+    QoreCallDispatcher* cd = nullptr;
+    {
+        AutoLocker al(m);
+        cd = call_dispatcher;
+    }
+    if (!cd) {
+        return true;
+    }
+    return cd->dbgWaitForIdleTimed(deadline_us, timeout_ms, xsink);
 }
 
 bool AsyncIoControllerPriv::dbgWaitReleaseWaiter(int64 timeout_ms) {
@@ -2205,6 +2251,61 @@ bool AsyncIoControllerPriv::dbgWaitReleaseWaiter(int64 timeout_ms) {
         state.cond.wait(state.lock, static_cast<int>((remaining_us + 999) / 1000));
     }
     return true;
+}
+
+namespace {
+struct AsyncIoDebugBeforeClearTldHold {
+    QoreThreadLock lock;
+    QoreCondition cond;
+    std::atomic<bool> armed{false};
+    int held = 0;
+
+    static AsyncIoDebugBeforeClearTldHold& get() {
+        static AsyncIoDebugBeforeClearTldHold* state = new AsyncIoDebugBeforeClearTldHold;
+        return *state;
+    }
+};
+}
+
+void AsyncIoControllerPriv::dbgHoldBeforeClearTld(bool hold) {
+    AsyncIoDebugBeforeClearTldHold& state = AsyncIoDebugBeforeClearTldHold::get();
+    AutoLocker al(state.lock);
+    state.armed.store(hold, std::memory_order_release);
+    if (!hold) {
+        state.cond.broadcast();
+    }
+}
+
+bool AsyncIoControllerPriv::dbgWaitBeforeClearTldHeld(int64 timeout_ms) {
+    int64 deadline_us = q_get_monotonic_us() + timeout_ms * 1000;
+    AsyncIoDebugBeforeClearTldHold& state = AsyncIoDebugBeforeClearTldHold::get();
+    AutoLocker al(state.lock);
+    while (!state.held) {
+        int64 remaining_us = deadline_us - q_get_monotonic_us();
+        if (remaining_us <= 0) {
+            return false;
+        }
+        state.cond.wait(state.lock, static_cast<int>((remaining_us + 999) / 1000));
+    }
+    return true;
+}
+
+void AsyncIoControllerPriv::dbgMaybeHoldBeforeClearTld() {
+    AsyncIoDebugBeforeClearTldHold& state = AsyncIoDebugBeforeClearTldHold::get();
+    if (!state.armed.load(std::memory_order_acquire)) {
+        return;
+    }
+    AutoLocker al(state.lock);
+    if (!state.armed.load(std::memory_order_acquire)) {
+        return;
+    }
+    ++state.held;
+    state.cond.broadcast();
+    while (state.armed.load(std::memory_order_acquire)) {
+        state.cond.wait(state.lock);
+    }
+    --state.held;
+    state.cond.broadcast();
 }
 
 void AsyncIoControllerPriv::dbgHoldOffIoThreadReleases(bool hold, ExceptionSink* xsink) {
@@ -4186,6 +4287,11 @@ void QoreCallDispatchLane::enqueue(AsyncWorkItem&& item) {
                 // Enqueue even if no workers exist — stop() will drain and clean up.
                 // Cannot execute synchronously here: caller may be the I/O thread,
                 // and Qore code could call submit() causing deadlock.
+#ifdef DEBUG
+                if (item.type != DT_CONTINUE_POLL) {
+                    dbg_callbacks_enqueued.fetch_add(1, std::memory_order_release);
+                }
+#endif
                 async_queue.push_back(std::move(item));
                 item.timer_id = 0;
                 work_avail.signal();
@@ -4420,6 +4526,85 @@ bool QoreCallDispatchLane::ownersIdleLocked(int tid, const std::unordered_set<st
     }
     return true;
 }
+
+#ifdef DEBUG
+bool QoreCallDispatchLane::dbgIdleWaitTimed(int64 deadline_us, int64 timeout_ms, ExceptionSink* xsink) {
+    int64 remaining_us = deadline_us - q_get_monotonic_us();
+    if (remaining_us <= 0) {
+        xsink->raiseException("ASYNC-IO-RELEASE-TIMEOUT", "timed out after " QLLD " ms waiting for async I/O "
+            "callbacks to finish", timeout_ms);
+        return false;
+    }
+    dbgCountIdleWaiter(1);
+    ON_BLOCK_EXIT([this]() { dbgCountIdleWaiter(-1); });
+    int rc = idle_cond.waitWithInterrupt(m, (remaining_us + 999) / 1000, xsink);
+    if (rc == QORE_COND_RESULT_INTERRUPTED) {
+        return false;
+    }
+    if (rc == QORE_COND_RESULT_TIMEOUT) {
+        xsink->raiseException("ASYNC-IO-RELEASE-TIMEOUT", "timed out after " QLLD " ms waiting for async I/O "
+            "callbacks to finish", timeout_ms);
+        return false;
+    }
+    return true;
+}
+
+bool QoreCallDispatcher::dbgWaitForIdleTimed(int64 deadline_us, int64 timeout_ms, ExceptionSink* xsink) {
+    QoreCallDispatchLane* own = counted_callback_lane;
+    if (own && !own->isLaneOf(this)) {
+        own = nullptr;
+    }
+    const int tid = q_gettid();
+    struct CallbackIdleWaitGuard {
+        QoreCallDispatchLane* lane;
+
+        explicit CallbackIdleWaitGuard(QoreCallDispatchLane* lane) : lane(lane) {
+            if (lane) {
+                lane->beginCallbackIdleWait();
+            }
+        }
+
+        ~CallbackIdleWaitGuard() {
+            if (lane) {
+                lane->endCallbackIdleWait();
+            }
+        }
+    } wait_guard(own);
+
+    auto idle = [own, tid](const QoreCallDispatchLane& lane) {
+        return lane.idleLocked(tid, own == &lane);
+    };
+    if (own == &governed) {
+        AutoLocker al(governed.m);
+        while (!idle(governed)) {
+            if (!governed.dbgIdleWaitTimed(deadline_us, timeout_ms, xsink)) {
+                return false;
+            }
+        }
+        return true;
+    }
+    while (true) {
+        {
+            AutoLocker gl(governed.m);
+            while (!idle(governed)) {
+                if (!governed.dbgIdleWaitTimed(deadline_us, timeout_ms, xsink)) {
+                    return false;
+                }
+            }
+            AutoLocker hl(host.m);
+            if (idle(host)) {
+                return true;
+            }
+        }
+        AutoLocker hl(host.m);
+        while (!idle(host)) {
+            if (!host.dbgIdleWaitTimed(deadline_us, timeout_ms, xsink)) {
+                return false;
+            }
+        }
+    }
+}
+#endif
 
 void QoreCallDispatcher::waitForIdle(const std::unordered_set<std::string>* governed_owners) {
     // the callback that the calling thread runs as a worker of this dispatcher, if any, is not waited for: it ends
@@ -6118,6 +6303,11 @@ void QoreCallDispatchLane::workerLoop(ExceptionSink* xsink) {
         // clearContextInfo() call after each request.
         // NOTE: must be after all object derefs above, because destructors may run
         // Qore code that accesses thread-local data.
+#ifdef DEBUG
+        if (async_item.type != DT_CONTINUE_POLL && async_item.type != DT_RELEASE) {
+            AsyncIoControllerPriv::dbgMaybeHoldBeforeClearTld();
+        }
+#endif
         clear_all_program_thread_local_data();
 #ifdef DEBUG
         dbg_release_pending.reset();
