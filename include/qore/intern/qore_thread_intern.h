@@ -10486,7 +10486,10 @@ class QoreExitBlockStackHelper {
 public:
     /** @param pending the sink with the exception that leaves the block, or nullptr
         @param code identifies the exit block: its source block, the same for each run of it by the AST, the IR
-        interpreter and the JIT, or its function in a precompiled module or executable; never read
+        interpreter and the JIT, or its function in a precompiled module or executable; never read.  nullptr for code
+        of the runtime that must run when a call ends and is no exit block (a Program's exit handler): it gets the
+        step too, but earlier failures do not limit it if no exit block is running around it, as it does not call
+        itself through its own runs
     */
     DLLLOCAL QoreExitBlockStackHelper(const ExceptionSink* pending, const void* code) {
         running.start();

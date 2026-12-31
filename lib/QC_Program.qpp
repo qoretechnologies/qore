@@ -5548,7 +5548,11 @@ pgm.setThreadEntryHandler(
       the Program's thread initialization code (see @ref Qore::Program::setThreadInit() "setThreadInit()"), so that
       code runs in the context that \a on_enter sets
     - \a on_exit runs when the entry ends, while the thread is still in the Program, and also when the entry ends
-      because an exception is propagating
+      because an exception is propagating; if this is \c STACK-LIMIT-EXCEEDED and less than 20 KB of the stack is left,
+      \a on_exit gets 20 KB as the code of an \c on_exit statement does (see @ref on_exit_stack "the stack limit"), so
+      it should not call many functions within each other; it has only the stack that is left if the entry was made
+      by code that already runs with those 20 KB, or if the entry ends in another way near the limit, for example
+      because the Program's code caught that exception
     - entries nest: if the Program's code calls code in another Program that then calls back into this Program, the
       callback is a new entry with its own pair of calls, and the context of the outer entry is restored when it
       returns; the handlers of each entry run in the reverse order of the entries

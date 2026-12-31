@@ -5986,9 +5986,11 @@ QORE_INTERN_NOINLINE void QoreExitBlockStackHelper::enter(const ExceptionSink& p
     bool outermost = !td->exit_block_depth++;
     if (outermost) {
         assert(!td->exit_block_failures);
-        td->exit_block_failures = es->countStackLimit() / QORE_EXIT_BLOCK_STACK_UNWIND_SHARE;
+        unsigned failures = es->countStackLimit() / QORE_EXIT_BLOCK_STACK_UNWIND_SHARE;
+        // code that is no exit block is limited by its own failures only
+        td->exit_block_failures = code ? failures : 0;
         assert(!td->exit_block_with_reserve);
-        if (td->exit_block_failures < 2 * QORE_EXIT_BLOCK_STACK_FAILURES) {
+        if (failures < 2 * QORE_EXIT_BLOCK_STACK_FAILURES) {
             // the blocks of an earlier exception
             td->exit_blocks_repeated_count = 0;
         }
@@ -11314,6 +11316,10 @@ void ThreadEntryHandlerFrame::exit(ThreadData* td, ExceptionSink* xsink) {
 
 void ThreadEntryHandlerFrame::exitHandlers(ThreadData* td, ExceptionSink* xsink) {
     assert(handlers);
+    // the handler gives up what the entry handler set up, so if the stack limit ends the entry, it has the stack of an
+    // exit block for that (see @ref exit_block_stack): it can need more than the entry handler, which can also have
+    // been compiled before it.  Failures of the exit blocks of the Program's code do not limit it
+    QoreExitBlockStackHelper stack(xsink, nullptr);
     // the handler runs even if an exception is pending; it gets a sink of its own, whose exceptions are added after
     // the pending ones
     ExceptionSink handler_xsink;

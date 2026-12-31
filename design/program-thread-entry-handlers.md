@@ -108,6 +108,16 @@ runs because a thread ends: every exit is paired with an entry.
   `incThreadCount()`). A background thread whose entry fails runs nothing and releases its expression.
 - `on_exit` runs even when an exception is pending (an entry ending by an exception, a destructor run while the stack
   unwinds). Its exceptions are appended after the pending ones; the exit always completes.
+- At the stack limit, `on_exit` runs as an exit block does (`QoreExitBlockStackHelper`): if `STACK-LIMIT-EXCEEDED` ends
+  the entry and less than `QORE_EXIT_BLOCK_STACK_STEP` is left, it gets that much from the stack guard, where an exit
+  block would get it (`QoreSandboxBudgetStack::getExitBlockStepLimit()`). Without it, `on_exit` failed whenever it
+  needed more of the stack than `on_enter`: because its calls go deeper, or because `on_enter` was compiled already and
+  `on_exit` was not. Unlike an exit block, it is not limited to a part of the stack that is left after many failures of
+  exit blocks: the Program's code causes these, and `on_exit` belongs to the embedding code.
+- An entry made from within a running exit block has the limits of that block: the step is given once, to the outermost
+  block that needs it, together with everything that it calls, and the outer block's failures count.
+- If the entry ends otherwise near the limit (the Program's code caught the exception, for example), `on_exit` has only
+  what is left of the stack.
 - Each handler runs with a sink of its own, so a pending exception in the caller's sink neither stops it nor is
   mistaken for its failure. C++ `AbstractException`s are converted.
 
