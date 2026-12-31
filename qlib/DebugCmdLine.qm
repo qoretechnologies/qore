@@ -2394,7 +2394,13 @@ Commands can be shortened while they stay unique, such as \"br cr 10\" for \"bre
                     }
                     autoResumed{data.tid} = True;
                 }
-                background resumeThreadInBackground(data.tid);
+                {
+                    on_error {
+                        AutoLock al(stopAllLock);
+                        remove autoResumed{data.tid};
+                    }
+                    background resumeThreadInBackground(data.tid);
+                }
                 return;
             }
             string pid = string(data.pgmid);
@@ -2439,7 +2445,13 @@ Commands can be shortened while they stay unique, such as \"br cr 10\" for \"bre
                     AutoLock al(stopAllLock);
                     autoResumed{tid} = True;
                 }
-                background resumeThreadInBackground(int(tid));
+                {
+                    on_error {
+                        AutoLock al(stopAllLock);
+                        remove autoResumed{tid};
+                    }
+                    background resumeThreadInBackground(int(tid));
+                }
                 return;
             }
             # counted before the event ends the wait of a command, so that the next command is processed when the
