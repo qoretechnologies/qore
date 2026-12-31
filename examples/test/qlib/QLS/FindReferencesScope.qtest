@@ -55,6 +55,8 @@ public class FindReferencesScopeTest inherits QUnit::Test {
         addTestCase("cross-module inherited method shadows top-level sub of same name", \testCrossModuleInheritedMethodOverTopLevelSub());
         addTestCase("open file replaces workspace ClassGraph, delete/rename/close/symlink/escape",
             \testOpenFileReplacesWorkspaceClassGraph());
+        addTestCase("requires-scoped bare superclass narrowing, 3-level nested inheritance, ambiguous rename",
+            \testRequiresScopedSuperclassNarrowing());
 
         set_return_value(main());
     }
@@ -1549,5 +1551,78 @@ public class FindReferencesScopeTest inherits QUnit::Test {
         list<auto> refsOldRestored = getRefs(server, baseUri, 2, 40, True);
         assertEq(sort((baseUri, childUri)), sort(map $1.uri, refsOldRestored),
             "after didClose without saving, disk state (OldBase::v -> Child) is restored");
+    }
+
+    testRequiresScopedSuperclassNarrowing() {
+        TmpDir tmp("qls-9443-req-narrow");
+        string modAPath = tmp.path + "/ModA.qm";
+        string modBPath = tmp.path + "/ModB.qm";
+        string childAPath = tmp.path + "/child_a.q";
+        string grandAPath = tmp.path + "/grand_a.q";
+        string childBPath = tmp.path + "/child_b.q";
+        string childBothPath = tmp.path + "/child_both.q";
+
+        string modASrc = "%modern\nmodule ModA { version = \"1.0\"; }\n"
+            + "public namespace Outer {\n"
+            + "    public namespace InnerA {\n"
+            + "        public class Base { public { int v; } }\n"
+            + "    }\n"
+            + "}\n";
+        string modBSrc = "%modern\nmodule ModB { version = \"1.0\"; }\n"
+            + "public namespace Outer {\n"
+            + "    public namespace InnerB {\n"
+            + "        public class Base { public { int v; } }\n"
+            + "    }\n"
+            + "}\n";
+        # child_a.q ONLY %requires ModA -> bare `Base` narrows unambiguously to Outer::InnerA::Base!
+        string childASrc = "%modern\n%requires ModA\n"
+            + "class ChildA inherits Base { int getA() { return v; } }\n";
+        # 3-level inheritance across files: Outer::InnerA::Base -> ChildA -> GrandA
+        string grandASrc = "%modern\n%requires ModA\n%include child_a.q\n"
+            + "class GrandA inherits ChildA { int getG() { return v; } }\n";
+        # child_b.q ONLY %requires ModB -> bare `Base` narrows unambiguously to Outer::InnerB::Base!
+        string childBSrc = "%modern\n%requires ModB\n"
+            + "class ChildB inherits Base { int getB() { return v; } }\n";
+        # child_both.q %requires BOTH ModA and ModB -> bare `Base` remains ambiguous (edge stays out, no guess!)
+        string childBothSrc = "%modern\n%requires ModA\n%requires ModB\n"
+            + "class ChildBoth inherits Base { int getBoth() { return v; } }\n";
+
+        writeFile(modAPath, modASrc);
+        writeFile(modBPath, modBSrc);
+        writeFile(childAPath, childASrc);
+        writeFile(grandAPath, grandASrc);
+        writeFile(childBPath, childBSrc);
+        writeFile(childBothPath, childBothSrc);
+
+        QLS::QLSServer server = startServer(tmp.path);
+        string modAUri = openDoc(server, modAPath, modASrc);
+        string modBUri = openDoc(server, modBPath, modBSrc);
+        string childAUri = QLS::Document::getFileUri(childAPath);
+        string grandAUri = QLS::Document::getFileUri(grandAPath);
+        string childBUri = QLS::Document::getFileUri(childBPath);
+        string childBothUri = QLS::Document::getFileUri(childBothPath);
+
+        # 1. Outer::InnerA::Base::v (line 4 col 41): finds ModA, ChildA, and 3rd-level GrandA;
+        # NEVER ModB, ChildB, or ambiguous ChildBoth!
+        list<auto> refsA = getRefs(server, modAUri, 4, 41, True);
+        assertEq(sort((modAUri, childAUri, grandAUri)), sort(map $1.uri, refsA),
+            sprintf("ModA::Base::v must include ChildA and GrandA only; got %y", refsA));
+
+        # 2. Outer::InnerB::Base::v (line 4 col 41): finds ModB and ChildB only; NEVER ModA/ChildA/GrandA/ChildBoth!
+        list<auto> refsB = getRefs(server, modBUri, 4, 41, True);
+        assertEq(sort((modBUri, childBUri)), sort(map $1.uri, refsB),
+            sprintf("ModB::Base::v must include ChildB only; got %y", refsB));
+
+        # 3. Rename on Outer::InnerA::Base::v renames ModA + ChildA + GrandA and does NOT touch ambiguous ChildBoth
+        *hash<auto> renResp = callReq(server, "textDocument/rename", {
+            "textDocument": {"uri": modAUri},
+            "position": {"line": 4, "character": 41},
+            "newName": "v2",
+        });
+        assertTrue(exists renResp && !exists renResp.error);
+        assertEq(sort((modAUri, childAUri, grandAUri)), sort(keys renResp.result.changes),
+            "rename on ModA::Base::v edits only resolved hierarchy and never guesses ambiguous ChildBoth");
+        assertFalse(exists renResp.result.changes{childBothUri},
+            "ambiguous ChildBoth is untouched by rename of ModA::Base::v");
     }
 }

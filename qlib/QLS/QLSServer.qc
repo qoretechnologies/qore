@@ -6500,62 +6500,7 @@ bool modern = QLSServer::isParsedModernByName("file:///home/user/legacy.q");
         # seed only from declaring files actually visible forward from uri (never unrelated scripts).
         list<string> seedUris = (uri,);
         if (needForwardSeed) {
-            string fwdKey = sprintf("%d|%s", inStd ? 1 : 0, uri);
-            *list<string> fwdUris = cachedFwdByUri{fwdKey};
-            if (!exists fwdUris) {
-                hash<string, bool> fwd = {};
-                list<string> fq = (uri,);
-                fwd{uri} = True;
-                # Workspace libraries (.ql / standalone .qc) are visible to workspace files
-                if (!exists stdModuleIndex{uri}) {
-                    foreach string libUri in (keys lg.libraryUris) {
-                        checkCancelled();
-                        if (!fwd{libUri}) {
-                            fwd{libUri} = True;
-                            push fq, libUri;
-                        }
-                    }
-                }
-                int fi = 0;
-                while (fi < fq.size()) {
-                    checkCancelled();
-                    string cur = fq[fi++];
-                    foreach string nb in (keys includeAdj{cur}) {
-                        if (!fwd{nb} && exists loadMap{nb}) {
-                            fwd{nb} = True;
-                            push fq, nb;
-                        }
-                    }
-                    *hash<FileLoadInfo> cli = loadMap{cur};
-                    if (!cli) {
-                        continue;
-                    }
-                    if (cli.isModule && cli.moduleName) {
-                        foreach string mf in (keys moduleFiles{cli.moduleName}) {
-                            if (!fwd{mf}) {
-                                fwd{mf} = True;
-                                push fq, mf;
-                            }
-                        }
-                    }
-                    foreach string rm in (cli.requiredModules) {
-                        foreach string mf in (keys moduleFiles{rm}) {
-                            if (!fwd{mf}) {
-                                fwd{mf} = True;
-                                push fq, mf;
-                            }
-                        }
-                    }
-                    foreach string ru in (cli.requiredUris) {
-                        if (!fwd{ru} && exists loadMap{ru}) {
-                            fwd{ru} = True;
-                            push fq, ru;
-                        }
-                    }
-                }
-                fwdUris = keys fwd;
-                cachedFwdByUri{fwdKey} = fwdUris;
-            }
+            list<string> fwdUris = getForwardReachableUriList(uri, inStd, lg);
             string seedSym = (info.kind == "member" && info.owner)
                 ? FileIndex::getLastComponent(info.owner) : name;
             foreach string furi in (fwdUris) {
@@ -6759,6 +6704,84 @@ bool modern = QLSServer::isParsedModernByName("file:///home/user/legacy.q");
         return ret;
     }
 
+    #! Computes and caches the list of URIs visible forward from uri via %requires / %include / libraries
+    private:internal list<string> getForwardReachableUriList(string uri, bool includeStd, *hash<auto> prebuiltLg) {
+        bool wantStd = includeStd && stdModuleIndexLoaded;
+        string fwdKey = sprintf("%d|%s", wantStd ? 1 : 0, uri);
+        *list<string> fwdUris = cachedFwdByUri{fwdKey};
+        if (exists fwdUris) {
+            return fwdUris;
+        }
+        hash<auto> lg = prebuiltLg ?? getUniverseLoadGraph(wantStd);
+        hash<auto> loadMap = lg.loadMap;
+        hash<auto> includeAdj = lg.includeAdj;
+        hash<auto> moduleFiles = lg.moduleFiles;
+        hash<string, bool> fwd = {uri: True};
+        list<string> fq = (uri,);
+        if (!exists stdModuleIndex{uri}) {
+            foreach string libUri in (keys lg.libraryUris) {
+                checkCancelled();
+                if (!fwd{libUri}) {
+                    fwd{libUri} = True;
+                    push fq, libUri;
+                }
+            }
+        }
+        int fi = 0;
+        while (fi < fq.size()) {
+            checkCancelled();
+            string cur = fq[fi++];
+            foreach string nb in (keys includeAdj{cur}) {
+                if (!fwd{nb} && exists loadMap{nb}) {
+                    fwd{nb} = True;
+                    push fq, nb;
+                }
+            }
+            *hash<FileLoadInfo> cli = loadMap{cur};
+            if (!cli) {
+                continue;
+            }
+            if (cli.isModule && cli.moduleName) {
+                foreach string mf in (keys moduleFiles{cli.moduleName}) {
+                    if (!fwd{mf}) {
+                        fwd{mf} = True;
+                        push fq, mf;
+                    }
+                }
+            }
+            foreach string rm in (cli.requiredModules) {
+                foreach string mf in (keys moduleFiles{rm}) {
+                    if (!fwd{mf}) {
+                        fwd{mf} = True;
+                        push fq, mf;
+                    }
+                }
+            }
+            foreach string ru in (cli.requiredUris) {
+                if (!fwd{ru} && exists loadMap{ru}) {
+                    fwd{ru} = True;
+                    push fq, ru;
+                }
+            }
+        }
+        fwdUris = keys fwd;
+        cachedFwdByUri{fwdKey} = fwdUris;
+        return fwdUris;
+    }
+
+    #! Returns a callback mapping a declaring URI to its set of forward-visible URIs for ClassGraph disambiguation
+    private:internal code<*hash<string, bool>(string)> makeVisibleUrisLookup(bool includeStd) {
+        bool wantStd = includeStd && stdModuleIndexLoaded;
+        *hash<auto> lg;
+        return *hash<string, bool> sub (string declUri) {
+            if (!lg) {
+                lg = getUniverseLoadGraph(wantStd);
+            }
+            list<string> uris = getForwardReachableUriList(declUri, wantStd, lg);
+            return (map {$1: True}, uris) ?? {};
+        };
+    }
+
     #! Returns the cached finalized ClassGraph for workspaceIndex only
     private:internal hash<ClassGraph> getWorkspaceClassGraph() {
         if (!workspaceClassGraph) {
@@ -6767,7 +6790,7 @@ bool modern = QLSServer::isParsedModernByName("file:///home/user/legacy.q");
                 checkCancelled();
                 idx.addToClassGraph(\graph);
             }
-            FileIndex::finalizeQualifiedClassGraph(\graph, NOTHING, \checkCancelled());
+            FileIndex::finalizeQualifiedClassGraph(\graph, NOTHING, \checkCancelled(), makeVisibleUrisLookup(False));
             workspaceClassGraph = graph;
         }
         return workspaceClassGraph;
@@ -6837,7 +6860,7 @@ bool modern = QLSServer::isParsedModernByName("file:///home/user/legacy.q");
                 checkCancelled();
                 idx.addToClassGraph(\graph);
             }
-            FileIndex::finalizeQualifiedClassGraph(\graph, NOTHING, \checkCancelled());
+            FileIndex::finalizeQualifiedClassGraph(\graph, NOTHING, \checkCancelled(), makeVisibleUrisLookup(wantStd));
             if (wantStd) {
                 cachedCombinedClassGraphWithStd = graph;
             } else {
@@ -6877,7 +6900,8 @@ bool modern = QLSServer::isParsedModernByName("file:///home/user/legacy.q");
                     }
                 }
             }
-            FileIndex::finalizeQualifiedClassGraph(\graph, keys toResolve, \checkCancelled());
+            FileIndex::finalizeQualifiedClassGraph(\graph, keys toResolve, \checkCancelled(),
+                makeVisibleUrisLookup(wantStd));
         }
         if (wantStd) {
             cachedCombinedClassGraphWithStd = graph;
@@ -7325,7 +7349,7 @@ printf("%d files indexed, %d syntax trees cached\n", info.workspaceFiles, info.c
                     idx.addToClassGraph(\graph);
                 }
             }
-            FileIndex::finalizeQualifiedClassGraph(\graph, NOTHING, \checkCancelled());
+            FileIndex::finalizeQualifiedClassGraph(\graph, NOTHING, \checkCancelled(), makeVisibleUrisLookup(True));
             indexedClassGraph = graph;
         }
         return indexedClassGraph;
