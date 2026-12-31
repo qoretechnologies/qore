@@ -15,6 +15,8 @@ class ElementAllowedValuesTest inherits QUnit::Test {
         addTestCase("Invalid replacement retains the previous choices", \rollback());
         addTestCase("A choice with a NUL character is refused, and a value with one is outside every set",
             \nulCharacters());
+        addTestCase("The example value of a field with element values is a list only if its type can have one",
+            \examples());
         set_return_value(main());
     }
 
@@ -57,6 +59,21 @@ class ElementAllowedValuesTest inherits QUnit::Test {
         QoreDataField mixed = field(AbstractDataProviderType::get(AutoType), (1, {"id": 2}));
         assertEq((1, {"id": 2}), mixed.acceptsValue((1, {"id": 2})));
         assertThrows("FIELD-VALUE-ERROR", \mixed.acceptsValue(), (({"id": 3},),));
+    }
+
+    private examples() {
+        # a field without a type takes a list, so the example is a list with the first value for the elements
+        QoreDataField value = scalarField(AutoType, ("A", "B"));
+        assertEq(("A",), value.getExampleValue());
+        assertEq(("A",), value.acceptsValue(value.getExampleValue()));
+        # a soft scalar type takes a list only to convert it: the field has the example of its type
+        assertEq(100, scalarField(SoftIntType, (1, 2)).getExampleValue());
+        assertEq("Example Values", scalarField(SoftStringOrNothingType, ("A", "B")).getExampleValue());
+    }
+
+    private static QoreDataField scalarField(Type type, list<auto> choices) {
+        return new QoreDataField({"name": "values", "display_name": "Values", "type": type,
+            "element_allowed_values": choices, "element_allowed_values_creatable": True});
     }
 
     private updates() {

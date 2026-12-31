@@ -1408,8 +1408,9 @@ AbstractDataProviderType restored = AbstractDataProviderType::getFromGraph(graph
     }
 
     #! Returns True if this type is a list
-    /** @return @ref True if the values of the type are lists, also if the type is optional; a type that takes a list and
-        converts it, such as \c softint, is no list, and neither is a type that takes any value
+    /** @return @ref True if the values of the type are always lists, also if the type is optional; a union of a list with
+        other types is no list, and neither is a type that takes any value.  The type of the value counts, not what is
+        converted to it: \c softint takes a list and is no list, and \c softlist takes a single value and is a list
     */
     bool isList() {
         return getBaseTypeCode() == NT_LIST;
