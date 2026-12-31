@@ -39,6 +39,9 @@ class AsyncApiMessageReferencesTest inherits QUnit::Test {
             "after": getRef("number"),
             "a/~b": Number,
             "escaped": getRef("a~1~0b"),
+            # a name that looks like an escaped one: "~01" is "~1", not "/"
+            "a~1": Number,
+            "escapedTilde": getRef("a~01"),
             "inChannel": {"$ref": "#/channels/later/messages/m"},
             "overChannel": {"$ref": "#/channels/later/messages/r"},
         };

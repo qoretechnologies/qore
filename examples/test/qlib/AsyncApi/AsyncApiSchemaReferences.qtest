@@ -34,6 +34,9 @@ class AsyncApiSchemaReferencesTest inherits QUnit::Test {
             "beside": {"$ref": Prefix + "day", "type": "integer", "enum": (5,)},
             "day/~s": Day,
             "escaped": {"$ref": Prefix + "day~1~0s"},
+            # a name that looks like an escaped one: "~01" is "~1", not "/"
+            "day~1": Day,
+            "escapedTilde": {"$ref": Prefix + "day~01"},
             "composed": {"allOf": ({"$ref": Prefix + "last"},)},
             "toComposed": {"$ref": Prefix + "composed"},
         };
@@ -197,6 +200,12 @@ class AsyncApiSchemaReferencesTest inherits QUnit::Test {
         AsyncApi::AsyncApi3Schema api = load(Schemas, {"not": getRef("last")});
         assertEq("SCHEMA-VALIDATION-ERROR", check(api, Good));
         assertEq("ok", check(api, Bad));
+        # also with escaped characters in the name
+        foreach string name in ("day~1~0s", "day~01", "escapedTilde") {
+            api = load(Schemas, {"not": getRef(name)});
+            assertEq("SCHEMA-VALIDATION-ERROR", check(api, Good), name);
+            assertEq("ok", check(api, Bad), name);
+        }
 
         # a reference to another place: directly in a "not", it refuses nothing
         hash<auto> other = {"$ref": "#/definitions/day"};
