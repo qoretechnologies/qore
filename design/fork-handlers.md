@@ -617,6 +617,9 @@ The threads of the default asynchronous I/O controller have TIDs, but wait for w
   worker for each queued item (`countServiceWorkersLocked()`, called for each change of the queue and at the begin and
   end of each wait).  The callbacks and tasks that are queued or running when the last other thread ends therefore run
   to their end, as at the end of any other process, and so does a thread that they start.
+- A timer that is not due, or an I/O operation that has not ended, does not keep the child alive.  Neither does one that
+  an I/O thread has just taken and whose callback is not queued yet: that callback does not run if the last other thread
+  ends at this moment.
 - Either the release of the last other TID or the change that makes the last other thread a service thread ends the
   child: both are decided under the thread list's lock, so exactly one thread does it, holding no lock of the
   dispatcher.
