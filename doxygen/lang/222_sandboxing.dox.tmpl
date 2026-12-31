@@ -6154,7 +6154,8 @@ try {
     running it, count as calls.
     The first loop or wait after the limit raises the exception, and so does the next check between the elements of
     @ref map "map", @ref select "select", a fold or a sort, or in a long operation on one value (a comparison or a
-    conversion of a nested value, for example) in sandboxed code; calls raise it once 1000 of them have
+    conversion of a nested value, for example; the nested values of short operations are counted together, so that
+    many of them are stopped as well) in sandboxed code; calls raise it once 1000 of them have
     been made, or after one second, so that code that releases a lock in a function of its own does so.
     Cleanup code (@ref on_exit "on_exit", @ref on_error "on_error" and \c catch blocks) still runs once after the
     exception is raised, and can make up to 1000 such calls within one second, in total for the call into the

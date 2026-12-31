@@ -1087,6 +1087,17 @@ public:
         return rv;
     }
 
+    //! returns true if a parent has a member initializer that is code
+    DLLLOCAL bool parentHasCodeInit() const {
+        for (const typed_hash_decl_private* hd = this; hd->parentHashDecl;) {
+            hd = get(*hd->parentHashDecl);
+            if (hd->hasCodeInit()) {
+                return true;
+            }
+        }
+        return false;
+    }
+
     //! returns true if the hashdecl or a parent has a member initializer that is code and a source Program
     DLLLOCAL bool hasHierarchyCodeInit() const {
         for (const typed_hash_decl_private* hd = this; hd;
@@ -1651,12 +1662,13 @@ protected:
     DLLLOCAL int enterSourceProgramForInitSlow(QoreDeclaringProgramHelper& h, const QoreHashNode* init,
             const QoreHashNode* overrides, ExceptionSink* xsink) const;
 
+    //! \a in_call: a child hashdecl has made the check of the call (see checkInitCall())
     DLLLOCAL int initHashIntern(QoreHashNode* h, const QoreHashNode* init, const QoreHashNode* overrides,
-            ExceptionSink* xsink, LexicalSemanticPolicy policy) const;
+            ExceptionSink* xsink, LexicalSemanticPolicy policy, bool in_call = false) const;
 
     template <bool Lexical>
     DLLLOCAL int initHashInternImpl(QoreHashNode* h, const QoreHashNode* init, const QoreHashNode* overrides,
-            ExceptionSink* xsink, LexicalSemanticPolicy policy) const;
+            ExceptionSink* xsink, LexicalSemanticPolicy policy, bool in_call) const;
 
     DLLLOCAL int initHashIntern(QoreHashNode* h, const QoreHashNode* init, ExceptionSink* xsink) const;
     //! returns true if the thread runs in the Program that declared the hashdecl with its options
@@ -1674,11 +1686,16 @@ protected:
     template <typename Init>
     DLLLOCAL int runInSourceProgram(ExceptionSink* xsink, Init init) const;
     //! the check before the members are initialized: member initializers that are code count as a call of user code
-    /** @see check_user_call()
+    /** Called for each hashdecl of a hierarchy, the child first; the hash counts as one call
+
+        @param xsink for the exception; if nullptr, nothing is checked
+        @param in_call a child has made the check of the call
 
         @return 0 for OK, -1 if an exception was raised
+
+        @see check_user_call()
     */
-    DLLLOCAL int checkInitCall(ExceptionSink* xsink) const;
+    DLLLOCAL int checkInitCall(ExceptionSink* xsink, bool in_call) const;
     //! initializes the hashdecl's own members (not those of its parents) of the temporary hash \a h in place
     DLLLOCAL int initMembersInPlace(QoreHashNode* h, ExceptionSink* xsink, bool values_prechecked) const;
     //! implements initMembersInPlace()
@@ -1692,9 +1709,9 @@ protected:
     DLLLOCAL int initMembersImpl(QoreHashNode* h, const QoreHashNode* init, const QoreHashNode* overrides,
             ExceptionSink* xsink, LexicalSemanticPolicy policy) const;
     DLLLOCAL int initHashIntern(QoreHashNode* h, const QoreHashNode* init, const QoreHashNode* overrides,
-            ExceptionSink* xsink) const;
+            ExceptionSink* xsink, bool in_call = false) const;
     DLLLOCAL int initHashInternInPlace(QoreHashNode* h, ExceptionSink* xsink,
-            bool values_prechecked) const;
+            bool values_prechecked, bool in_call = false) const;
 
 private:
     QORE_DEBUG_LIVE_COUNTER(QDLT_HASHDECL);

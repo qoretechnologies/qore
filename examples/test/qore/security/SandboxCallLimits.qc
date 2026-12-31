@@ -3316,12 +3316,23 @@ public class SandboxCallLimitsBase inherits QUnit::Test {
             return map rv, xrange(size);
         };
         # equal, but not the same lists, so that all of them are compared
-        list<auto> a = build(20);
-        list<auto> b = build(20);
-        # the shortest of three times, so that a pause of the machine does not make the lists too small
-        int ms = min(map compareTime(a, b), xrange(3));
+        list<auto> a;
+        list<auto> b;
+        # enough for a time that can be measured
+        int size = 1;
+        int ms;
+        while (True) {
+            a = build(size);
+            b = build(size);
+            # the shortest of three times, so that a pause of the machine does not make the lists too small
+            ms = min(map compareTime(a, b), xrange(3));
+            if (ms >= 200 || size >= 64) {
+                break;
+            }
+            size *= 2;
+        }
         # about 20 s on this machine, four times the time that the cleanup has
-        int size = 20 * (20s).durationMilliseconds() / max(ms, 1) + 1;
+        size = size * (20s).durationMilliseconds() / max(ms, 1) + 1;
         a = build(size);
         b = build(size);
         assertGt(1, size, "the size of the lists is not limited by the speed of the machine");
@@ -3354,19 +3365,33 @@ public class SandboxCallLimitsBase inherits QUnit::Test {
         return (now_us() - start).durationMilliseconds();
     }
 
-    #! hashes whose member initializers are code are calls after a limit, not parts of a nested value
+    #! hashes whose member initializers are code, their own or those of a parent, are calls after a limit, not parts of
+    #! a nested value
     hashInitCallsTest(ExecMode mode) {
-        SandboxManager sm();
-        Program p = tenant(mode, "our int made = 0; int sub one() { return 1; } hashdecl H { int i = one(); }"
-            " sub make(int n) { hash<H> h(); made += h.i; if (n) { make(n - 1); } }"
-            " sub t(code c) { c(); make(99); } int sub get() { return made; }", sm);
-        try {
-            p.callFunction("t", sub () { sm.requestInterrupt(); });
-        } catch (hash<ExceptionInfo> ex) {
-            assertEq("PROGRAM-INTERRUPTED", ex.err);
+        foreach string decl in ("H", "K", "C") {
+            SandboxManager sm();
+            Program p = tenant(mode, "our int made = 0; int sub one() { return 1; } hashdecl H { int i = one(); }"
+                " hashdecl K inherits H { int j; } hashdecl P { int j; } hashdecl C inherits P { int i = one(); }"
+                " sub make(int n) { hash<" + decl + "> h(); made += h.i; if (n) { make(n - 1); } }"
+                " sub t(code c) { c(); make(99); } int sub take() { on_exit made = 0; return made; }", sm);
+            # compiled before the time after the interrupt begins
+            p.callFunction("make", 99);
+            assertEq(100, p.callFunction("take"), decl);
+            HostLock timer();
+            try {
+                p.callFunction("t", sub () { sm.requestInterrupt(); });
+            } catch (hash<ExceptionInfo> ex) {
+                assertEq("PROGRAM-INTERRUPTED", ex.err, decl);
+            }
+            bool in_time = timer.inTime(0);
+            sm.clearInterrupt();
+            int made = p.callFunction("take");
+            if (in_time) {
+                assertEq(100, made, decl);
+            } else {
+                assertLe(100, made, decl + ": slow");
+            }
         }
-        sm.clearInterrupt();
-        assertEq(100, p.callFunction("get"));
     }
 
     hostPoolTest(ExecMode mode) {

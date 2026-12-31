@@ -1804,39 +1804,50 @@ int typed_hash_decl_private::initHashIntern(QoreHashNode* h, const QoreHashNode*
     return initHashIntern(h, init, nullptr, xsink);
 }
 
-QORE_INTERN_ALWAYS_INLINE int typed_hash_decl_private::checkInitCall(ExceptionSink* xsink) const {
+QORE_INTERN_ALWAYS_INLINE int typed_hash_decl_private::checkInitCall(ExceptionSink* xsink, bool in_call) const {
     if (!xsink) {
         return 0;
     }
-    // both check the stack; a hash whose members are code counts as a call for the limits of the sandbox, and not also as
-    // a container of a nested value, which could refuse what the calls after a limit are for
-    return hasCodeInit() ? check_user_call(xsink) : q_check_stack(xsink);
+    // all check the stack; a hash whose members are code, its own or a parent's, counts as one call for the limits of
+    // the sandbox, and not also as a container of a nested value, which could refuse what the calls after a limit are
+    // for
+    if (!in_call) {
+        if (hasCodeInit()) {
+            return check_user_call(xsink);
+        }
+        // a parent makes the check of the call
+        if (!parentHasCodeInit()) {
+            return q_check_stack(xsink);
+        }
+    }
+    return check_stack(xsink);
 }
 
 int typed_hash_decl_private::initHashIntern(QoreHashNode* h, const QoreHashNode* init,
-        const QoreHashNode* overrides, ExceptionSink* xsink) const {
-    return initHashInternImpl<false>(h, init, overrides, xsink, {});
+        const QoreHashNode* overrides, ExceptionSink* xsink, bool in_call) const {
+    return initHashInternImpl<false>(h, init, overrides, xsink, {}, in_call);
 }
 
 int typed_hash_decl_private::initHashIntern(QoreHashNode* h, const QoreHashNode* init,
-        const QoreHashNode* overrides, ExceptionSink* xsink, LexicalSemanticPolicy policy) const {
-    return initHashInternImpl<true>(h, init, overrides, xsink, policy);
+        const QoreHashNode* overrides, ExceptionSink* xsink, LexicalSemanticPolicy policy, bool in_call) const {
+    return initHashInternImpl<true>(h, init, overrides, xsink, policy, in_call);
 }
 
 template <bool Lexical>
 QORE_INTERN_ALWAYS_INLINE int typed_hash_decl_private::initHashInternImpl(QoreHashNode* h, const QoreHashNode* init,
-        const QoreHashNode* overrides, ExceptionSink* xsink, LexicalSemanticPolicy policy) const {
-    if (checkInitCall(xsink)) {
+        const QoreHashNode* overrides, ExceptionSink* xsink, LexicalSemanticPolicy policy, bool in_call) const {
+    if (checkInitCall(xsink, in_call)) {
         return -1;
     }
 
     // Initialize parent members first
     if (parentHashDecl) {
         int rc;
+        bool parent_in_call = in_call || hasCodeInit();
         if constexpr (Lexical) {
-            rc = get(*parentHashDecl)->initHashIntern(h, init, overrides, xsink, policy);
+            rc = get(*parentHashDecl)->initHashIntern(h, init, overrides, xsink, policy, parent_in_call);
         } else {
-            rc = get(*parentHashDecl)->initHashIntern(h, init, overrides, xsink);
+            rc = get(*parentHashDecl)->initHashIntern(h, init, overrides, xsink, parent_in_call);
         }
         if (rc) {
             return -1;
@@ -2026,14 +2037,14 @@ QORE_INTERN_ALWAYS_INLINE int typed_hash_decl_private::initMembersImpl(QoreHashN
 }
 
 int typed_hash_decl_private::initHashInternInPlace(QoreHashNode* h, ExceptionSink* xsink,
-        bool values_prechecked) const {
-    if (checkInitCall(xsink)) {
+        bool values_prechecked, bool in_call) const {
+    if (checkInitCall(xsink, in_call)) {
         return -1;
     }
 
     if (parentHashDecl
             && get(*parentHashDecl)->initHashInternInPlace(
-                h, xsink, values_prechecked)) {
+                h, xsink, values_prechecked, in_call || hasCodeInit())) {
         return -1;
     }
 

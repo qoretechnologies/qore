@@ -220,7 +220,9 @@ pending, see "Destructors" in [cooperative-cancellation.md](cooperative-cancella
   limit while any are left: the limit can be exceeded in the last statement before a cleanup block, whose first call is
   the one that releases a lock, or before the first call of a thread, whose code handles the exception. Loops, waits
   and the other cancellation points raise the exception at once, as before; so do the checks between the elements of
-  the operators and of `sort()` in sandboxed code.
+  the operators and of `sort()` in sandboxed code, and those of the walks over nested values there (see "Walk limits"
+  in [cooperative-cancellation.md](cooperative-cancellation.md)). A hash whose member initializers are code, its own
+  or those of a parent hashdecl, is one call and no part of such a walk.
 - The first report of the limit starts the rest anew for the cleanup (`QoreSandboxRest::start()`), once: at most 2000
   calls in two seconds in all.
 - There is one rest for the whole sandbox call. Catching the exception, another cleanup block, or another thread of the
