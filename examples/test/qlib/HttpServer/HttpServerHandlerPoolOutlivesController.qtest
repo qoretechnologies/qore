@@ -87,6 +87,10 @@ const FailSaveError = "TEST-ERROR: " + FailSaveDesc;
 const RefusedTaskDesc = "the worker does not call the runner of the task";
 const RefusedTaskError = "TEST-ERROR: " + RefusedTaskDesc;
 
+#! The error that the target raises in the cancel of a request's preparation (ListenerTarget::cancel_raises)
+const CancelDesc = "the cancel of the preparation raises an error";
+const CancelError = "TEST-ERROR: " + CancelDesc;
+
 #! True in a thread whose last save of a dispatch context failed on purpose (ListenerTarget::fail_next_save), until a
 #! cancel of a request's preparation in the thread reads it
 thread_local *bool save_failed_in_thread;
@@ -226,6 +230,8 @@ class ListenerTarget inherits HttpAsyncTarget {
         Queue abort_cancels();
         #! called in each cancel of the preparation of the request on /abortreq
         *code abort_cancel_hook;
+        #! True if the next cancel of the preparation of the request on /req raises an exception when it has ended
+        bool cancel_raises = False;
         #! receives the result given to the after_send callback of the response of the request on /delayed
         Queue delayed_sent();
         #! receives the path of each request whose preparation is canceled
@@ -330,6 +336,10 @@ class ListenerTarget inherits HttpAsyncTarget {
             hook();
         }
         d.cancelPreparedHttpRequest(info);
+        if (info.hdr.path == "/req" && cancel_raises) {
+            cancel_raises = False;
+            throw "TEST-ERROR", CancelDesc;
+        }
     }
 
     onIdleTimeout(Socket sock, *HttpServer::HttpListenerInterface listener, hash<auto> cx) {
@@ -749,6 +759,8 @@ class HttpServerHandlerPoolOutlivesControllerTest inherits QUnit::Test {
         }
         addTestCase("h2: a request whose dispatch context cannot be saved cancels its preparation once",
             \http2SaveFailureTest());
+        addTestCase("h3: a request whose dispatch context cannot be saved cancels its preparation once and is refused",
+            \http3SaveFailureTest());
         # qore#8600: the target of a task is deleted in the save or in the restore of its dispatch context, with the
         # controller running, as by another thread during the call
         foreach string point in ("save", "restore") {
@@ -774,6 +786,8 @@ class HttpServerHandlerPoolOutlivesControllerTest inherits QUnit::Test {
         foreach string kind in ("h2", "h3") {
             addTestCase(sprintf("%s: a request whose task's runner is never called cancels its preparation once",
                 kind), \refusedMultiplexedTest(), kind);
+            addTestCase(sprintf("%s: a request whose task's runner is never called ends also if the cancel of its "
+                "preparation raises an error", kind), \refusedMultiplexedTest(), (kind, True));
         }
         foreach bool terminal in (False, True) {
             addTestCase(sprintf("a task of %s whose runner is never called %s", terminal
@@ -818,6 +832,7 @@ class HttpServerHandlerPoolOutlivesControllerTest inherits QUnit::Test {
         int abort_req_errors = 0;
         int fail_save_errors = 0;
         int refused_task_errors = 0;
+        int cancel_errors = 0;
         for (int i = 0; i < lines.size(); ++i) {
             if (lines[i] =~ /^unhandled QORE/) {
                 string error = lines[i + 1] ?? "";
@@ -827,21 +842,24 @@ class HttpServerHandlerPoolOutlivesControllerTest inherits QUnit::Test {
                     ++fail_save_errors;
                 } else if (error == RefusedTaskError) {
                     ++refused_task_errors;
+                } else if (error == CancelError) {
+                    ++cancel_errors;
                 } else {
                     unhandled += lines[i] + "\n" + error;
                 }
             }
         }
         assertEq((), unhandled, "no thread raised an exception that it did not handle: " + err);
-        # the request on /abortreq raises its error three times: in the case of qore#7996 (deletedInAbortCancelTest()),
-        # in deletedInFailedSaveTest() and in http2SaveFailureTest(); the two cases of deletedTargetInAbortCancelTest()
-        # (qore#8600) raise none, as their target is deleted: a failed save of a deleted target is no error of the
-        # task (qore#8091)
-        assertEq(3, abort_req_errors, "the error of the request on /abortreq is raised three times: " + err);
+        # the request on /abortreq raises its error four times: in the case of qore#7996 (deletedInAbortCancelTest()),
+        # in deletedInFailedSaveTest(), in http2SaveFailureTest() and in http3SaveFailureTest(); the two cases of
+        # deletedTargetInAbortCancelTest() (qore#8600) raise none, as their target is deleted: a failed save of a
+        # deleted target is no error of the task (qore#8091)
+        assertEq(4, abort_req_errors, "the error of the request on /abortreq is raised four times: " + err);
         # the dispatch contexts that the multiplexed cases make fail (qore#7011): one per case
         assertEq(4, fail_save_errors, "the error of each failed dispatch context is raised once: " + err);
         # the tasks whose runner is never called: one per case, reported once although their work has ended
-        assertEq(7, refused_task_errors, "the error of each task whose runner is never called is raised once: " + err);
+        assertEq(9, refused_task_errors, "the error of each task whose runner is never called is raised once: " + err);
+        assertEq(2, cancel_errors, "each error of the cancel of a preparation is raised once: " + err);
         # QUnit exits with the number of the cases that failed, and reports each on a line of its own
         assertEq(0, rc, "the exit status of the child: " + out + err);
         assertEq((), (select out.split("\n"), $1 =~ /^(FAILURE|ERROR): /), "no case failed: " + out);
@@ -1627,6 +1645,65 @@ class HttpServerHandlerPoolOutlivesControllerTest inherits QUnit::Test {
         assertEq(0, h.handled.size(), "the handler of the request does not run");
     }
 
+    #! Sends an HTTP/3 request in a thread of its own
+    /** @param stream the client's stream
+        @param path the path of the request
+        @param client_done receives "response", or the code of the error that ends the request
+    */
+    private static requestH3(HttpClientIo::HttpClientStreamHandle stream, string path, Queue client_done) {
+        background sub () {
+            try {
+                stream.request("GET", path);
+                client_done.push("response");
+            } catch (hash<ExceptionInfo> ex) {
+                client_done.push(ex.err);
+            }
+        }();
+    }
+
+    #! as http2SaveFailureTest() for an HTTP/3 request: its connection stays open, and its stream is reset, so that the
+    #! client's request ends; the connection serves the next request
+    http3SaveFailureTest() {
+        StopHandler h();
+        TestServer srv(<HttpServerOptionInfo>{
+            "drain_timeout": LongDrain,
+        });
+        on_exit stopServer(srv);
+        srv.setHandler("stop", "", NOTHING, h);
+        srv.setDefaultHandler("stop", h);
+        hash<auto> li = srv.addListener(<HttpListenerOptionInfo>{
+            "node": "127.0.0.1",
+            "service": 0,
+            "cert": new SSLCertificate(TestCertificates::CertPem),
+            "key": new SSLPrivateKey(TestCertificates::KeyPem),
+            "http_version": "auto",
+        });
+        srv.waitForAsyncIo();
+        HttpClientIo::HttpClientConnectionManager mgr(<HttpClientIo::HttpClientConnectionManagerOptions>{
+            "protocol": "h3",
+            "accept_all_certs": True,
+            "request_timeout": HangTimeout,
+            "connect_timeout": HangTimeout,
+        });
+        on_exit delete mgr;
+        string url = sprintf("https://127.0.0.1:%d", li.port);
+        {
+            HttpClientIo::HttpClientStreamHandle stream = mgr.acquireStream(url + "/abortreq");
+            on_exit stream.cancel();
+            Queue client_done();
+            requestH3(stream, "/abortreq", client_done);
+            assertEq("cancel", srv.lt.abort_cancels.get(HangTimeout), "the preparation of the request is canceled");
+            assertEq("HTTP3-REQUEST-REJECTED", client_done.get(HangTimeout), "the client's request ends");
+        }
+        assertEq(0, srv.lt.abort_cancels.size(), "the preparation of the request is canceled once");
+        assertEq(0, h.handled.size(), "the handler of the request does not run");
+        HttpClientIo::HttpClientStreamHandle next = mgr.acquireStream(url + "/next");
+        on_exit next.cancel();
+        Queue next_done();
+        requestH3(next, "/next", next_done);
+        assertEq("response", next_done.get(HangTimeout), "the server answers the next request");
+    }
+
     #! a task whose target is deleted in the save or in the restore of its dispatch context, with the controller
     #! running, as by another thread during the call (qore#8600): a deleted target has no context to save or restore,
     #! and the task ends with no error raised in the pool's thread (counted by childTest()); a target deleted in the
@@ -2203,8 +2280,9 @@ class HttpServerHandlerPoolOutlivesControllerTest inherits QUnit::Test {
     #! the pool's worker cannot run the task of an HTTP/2 or HTTP/3 request: its preparation is canceled once and its
     #! handler does not run
     /** @param kind \c "h2" or \c "h3"
+        @param cancel_raises True if the cancel of the request's preparation raises an exception
     */
-    refusedMultiplexedTest(string kind) {
+    refusedMultiplexedTest(string kind, bool cancel_raises = False) {
         StopHandler h();
         TestServer srv(<HttpServerOptionInfo>{
             "drain_timeout": LongDrain,
@@ -2224,6 +2302,7 @@ class HttpServerHandlerPoolOutlivesControllerTest inherits QUnit::Test {
         int port = srv.addListener(opts).port;
         srv.waitForAsyncIo();
         PoolController ctl = srv.getPoolController();
+        srv.lt.cancel_raises = cancel_raises;
         ctl.refuse_next_task = True;
         if (kind == "h2") {
             RawHttp2Client c(port);
@@ -2243,14 +2322,11 @@ class HttpServerHandlerPoolOutlivesControllerTest inherits QUnit::Test {
             HttpClientIo::HttpClientStreamHandle stream = mgr.acquireStream(sprintf("https://127.0.0.1:%d/req",
                 port));
             on_exit stream.cancel();
-            # the request, which gets no response, waits in a thread of its own
-            background sub () {
-                try {
-                    stream.request("GET", "/req");
-                } catch () {
-                }
-            }();
+            Queue client_done();
+            requestH3(stream, "/req", client_done);
             assertEq("/req", srv.lt.canceled.get(HangTimeout), "the preparation of the request is canceled");
+            # its connection stays open: the server resets the stream of the request
+            assertEq("HTTP3-REQUEST-REJECTED", client_done.get(HangTimeout), "the client's request ends");
         }
         assertFalse(ctl.refuse_next_task, "the runner of the request's task is not called");
         Counter stopped(1);

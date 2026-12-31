@@ -3963,7 +3963,8 @@ public class HttpAsyncSocketIoController {
         its other streams: no controller serves it any more, or, for a failed save, the connection's requests run with
         a context that the target cannot give, as an HTTP/1.1 connection is closed when its dispatch context cannot be
         saved (qore#7769).  That of an HTTP/3 request is the listener's socket, which all its sessions share, and stays
-        open.  The body's cleanup block releases the request's stream.  Static: it refers to no controller.
+        open; the request's stream is reset (refuseHttp3Stream()).  The body's cleanup block releases the stream.
+        Static: it refers to no controller.
 
         @param target the request's target; a target that was deleted is no value for its class type (qore#7760): it
         has no preparation to cancel, and the connection of an HTTP/2 request is closed all the same (qore#8600)
@@ -3987,6 +3988,25 @@ public class HttpAsyncSocketIoController {
         }
         # a deleted target has no preparation to cancel (see Priv::HttpTaskHandoff::callTarget())
         Priv::HttpTaskHandoff::callTarget(target, sub () { target.cancelPreparedHttpRequest(info); });
+    }
+
+    #! Resets the stream of an HTTP/3 request whose task cannot run it: the client can send the request again
+    /** With \c H3_REQUEST_REJECTED (Http3ServerPollOperation::refuseStream()), which also wakes the I/O thread.  Raises
+        no exception, also in a canceled thread; does nothing if the connection has ended.  Static: it refers to no
+        controller, which can have been deleted.
+
+        @param cinfo the connection entry of the request
+        @param session_id the request's QUIC session
+        @param stream_id the request's stream
+    */
+    private:internal static refuseHttp3Stream(hash<HttpActiveConnectionInfo> cinfo, int session_id, int stream_id) {
+        defer_thread_cancel(sub () {
+            try {
+                cast<Http3ServerPollOperation>(cinfo.stream_op).refuseStream(session_id, stream_id);
+            } catch () {
+                # the connection is closed
+            }
+        });
     }
 
     #! The runner of the task of an HTTP/1.1 dispatch (see submitDispatchToHandlerPool())
@@ -8254,8 +8274,11 @@ public class HttpAsyncSocketIoController {
                 if (Priv::aborting_task) {
                     # the task cannot run the request (qore#7011): its controller was deleted, the pool canceled it,
                     # or the target's dispatch context could not be saved; the stream is released by the cleanup
-                    # block above.  A target that was deleted (it is no value for its class type then, qore#7760) has
-                    # no preparation to cancel
+                    # block above.  The client is told before that the request was not processed, as the connection
+                    # stays open: a complete request would get neither an answer nor a reset otherwise
+                    on_exit HttpAsyncSocketIoController::refuseHttp3Stream(new_cinfo, session_id, stream_id);
+                    # a target that was deleted (it is no value for its class type then, qore#7760) has no
+                    # preparation to cancel
                     if (*HttpAsyncTarget t = new_cinfo.target) {
                         HttpAsyncSocketIoController::abortMultiplexedRequest(t, conn_info);
                     }
@@ -14184,12 +14207,13 @@ class HttpHandlerPool inherits ThreadPool {
         HttpAsyncSocketIoController::submitToHandlerPool() has its handoff (an HttpTaskHandoff) as its cancel data:
         its work item is ended as for a task whose controller was deleted (HttpTaskHandoff::runAborted(),
         qore#7011), as its kind says (HttpHandlerTaskKind): ordinary work is dropped (qore#8088), code that must run
-        once runs, and the body of an HTTP/2 or HTTP/3 request cancels the request's preparation and releases its
-        stream without running its handler.  No task is called: a task that a subclass of the controller submitted
-        itself, with no handoff, is released with nothing done, as by a pool without the callback.  This runs in the
-        pool's own thread after the pool has stopped, which can be after the controller was deleted, with the context of the task's submission (its
-        sandbox scope, run-time parse options and caller Program), as the task would have run; see
-        @ref Qore::Thread::ThreadPool::setTaskCancelCallback() "ThreadPool::setTaskCancelCallback()"
+        once runs, and the body of an HTTP/2 or HTTP/3 request ends the request without running its handler (see
+        HttpAsyncSocketIoController::abortMultiplexedRequest()). No task is called: a task that a subclass of the
+        controller submitted itself, with no handoff, is released with nothing done, as by a pool without the
+        callback. This runs in the pool's own thread after the pool has stopped, which can be after the controller was
+        deleted, with the context of the task's submission (its sandbox scope, run-time parse options and caller
+        Program), as the task would have run; see @ref Qore::Thread::ThreadPool::setTaskCancelCallback()
+        "ThreadPool::setTaskCancelCallback()"
 
         @param task the callable of the canceled task
         @param cancel_data the task's cancel data: the handoff of an HTTP/1.1 dispatch or of a task of
@@ -14575,7 +14599,8 @@ class HttpTaskHandoff {
         The work item is ended as its kind says (HttpHandlerTaskKind): ordinary work is dropped, without calling it
         (qore#8088); code that must run once runs as it is; work that ends itself runs with \c aborting_task set, in
         this thread only, and only ends its work: the body of an HTTP/2 or HTTP/3 request does not run the request's
-        handler (it cancels the request's preparation and releases its stream, see
+        handler (it cancels the request's preparation, closes the connection of an HTTP/2 request or resets the stream
+        of an HTTP/3 request, and releases the stream, see
         @ref HttpServerAsyncIo::HttpAsyncTarget::cancelPreparedHttpRequest()
         "HttpAsyncTarget::cancelPreparedHttpRequest()"), and the drainer of a WebSocket connection processes no
         frame.  A body that is called runs as the runner would run it, with the pool's active count and the target's
@@ -14622,9 +14647,9 @@ class HttpTaskHandoff {
 
     #! Code that must run once and work that ends itself whose target's saveDispatchContext() raised an exception
     #! run without the dispatch context; ordinary work is dropped (qore#7011)
-    /** Work that ends itself runs with \c aborting_task set, in this thread only: the body of a request cancels the
-        request's preparation and releases its stream without running the request's handler, and the drainer of a
-        WebSocket connection processes no frame.  An exception of the body is raised.
+    /** Work that ends itself runs with \c aborting_task set, in this thread only: the body of a request ends the
+        request without running its handler (see HttpAsyncSocketIoController::abortMultiplexedRequest()), and
+        the drainer of a WebSocket connection processes no frame.  An exception of the body is raised.
 
         @param body the body, handed over (<tt>remove</tt>)
         @param kind the kind of the work item
@@ -16018,16 +16043,19 @@ class HttpHandlerHandoff {
         if (!task.body) {
             return;
         }
-        *Counter count = HttpHandlerPool::enterEndedTask(pool);
-        on_exit {
-            running_dispatch = NOTHING;
-            if (count && handler_task_count) {
-                handler_task_count = NOTHING;
-                count.dec();
+        # an interruption of the program must not keep the dispatch from ending; the count is taken within the deferral
+        # as well, as in runForTaskError()
+        defer_thread_cancel(sub () {
+            *Counter count = HttpHandlerPool::enterEndedTask(pool);
+            on_exit {
+                running_dispatch = NOTHING;
+                if (count && handler_task_count) {
+                    handler_task_count = NOTHING;
+                    count.dec();
+                }
             }
-        }
-        # an interruption of the program must not keep the dispatch from ending
-        defer_thread_cancel(sub () { abortDispatch(); });
+            abortDispatch();
+        });
     }
 
     #! Ends the HTTP/1.1 dispatch of a task that cannot take the work item (qore#7784)

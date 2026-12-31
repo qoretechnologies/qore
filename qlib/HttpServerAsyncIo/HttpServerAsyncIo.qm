@@ -299,6 +299,8 @@ module HttpServerAsyncIo {
     @subsection httpserverasyncio_v1_27 Version 1.27
     - the stop of a server or a listener no longer waits for a request whose task the handler pool could not run
     - a connection is handled to its end also if no thread can be started for the \c after_send callback of its response
+    - the stream of an HTTP/3 request that the handler pool could not run is reset, so that the client does not wait
+      for a response
 
     @subsection httpserverasyncio_v1_26 Version 1.26
     - HTTP/1.1 WebSocket frame processing now enters the handler's per-frame thread-local context

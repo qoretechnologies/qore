@@ -520,13 +520,14 @@ An HTTP/1.1 dispatch that is handed to the handler pool always ends its count, w
   save fails still cancels its preparation and releases its stream, a WebSocket drainer still ends its work, and
   terminal work still runs once. The body of an HTTP/2 or
   HTTP/3 request reads `aborting_task` after its cleanup block is armed and calls the static
-  `abortMultiplexedRequest()`: the request's handler does not run,
-  the target's preparation of the request is canceled (`cancelPreparedHttpRequest()`, which every successful
-  preparation is paired with), the connection of an HTTP/2 request is closed (no controller serves it any more), and
-  the cleanup block releases the stream. Code that must run once (the end of a stream, the result of a response's
-  transmission, the done callback of a WebSocket connection) is submitted as terminal and runs as it is; dropped, it
-  left its stream's end unreported. The user callbacks of a connection's end (`onWebSocketClose()`,
-  `onSseDisconnect()`) are ordinary work, dropped without the controller, as #8088 decided.
+  `abortMultiplexedRequest()`: the request's handler does not run, the target's preparation of the request is canceled
+  (`cancelPreparedHttpRequest()`, which every successful preparation is paired with), the connection of an HTTP/2
+  request is closed (no controller serves it any more), the stream of an HTTP/3 request, whose connection stays open,
+  is reset with `H3_REQUEST_REJECTED` (`refuseHttp3Stream()`), and the cleanup block releases the stream. Code that
+  must run once (the end of a stream, the result of a response's transmission, the done callback of a WebSocket
+  connection) is submitted as terminal and runs as it is; dropped, it left its stream's end unreported. The user
+  callbacks of a connection's end (`onWebSocketClose()`, `onSseDisconnect()`) are ordinary work, dropped without the
+  controller, as #8088 decided.
   The abort takes no lock of
   the controller, so a stop of the listener that waits for the count never blocks it. A task costs nothing more for
   this than the cancel data given to `ThreadPool::submit()` and the dispatch runner's `try` (+3.2k Ir per call,
@@ -579,8 +580,8 @@ An HTTP/1.1 dispatch that is handed to the handler pool always ends its count, w
   HTTP/1.1 dispatch without its request (`HttpHandlerHandoff::abortRefusedDispatch()`), with the pool's identity and
   active count installed, as the work can stop the controller; the exception is reported. A run
   whose save failed hands its count over with the work item (`kept_count`, qore#8600), so that the task counts as
-  active until the work has ended. A task whose runner was never called had no count: the callback takes it, so a stop in
-  another task of the pool that waits for the count (`peers.waitForZero()`) can return just before. The work item is
+  active until the work has ended. A task whose runner was never called had no count: the callback takes it, so a stop
+  in another task of the pool that waits for the count (`peers.waitForZero()`) can return just before. The work item is
   released in the worker, within the count. A task that runs costs nothing for this but the cancel data: no `try` and
   no `on_exit` before the save (moving `runHandlerBody()`'s `on_exit` before the save cost +247 Ir per HTTP/2 and
   HTTP/3 request). If a save raises for a target that exists, the work item is ended as its kind says, without the
