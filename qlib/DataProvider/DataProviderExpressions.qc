@@ -1318,8 +1318,10 @@ auto sub dp_eval_in_condition(hash<auto> rec, auto arg, hash<auto> tc) {
 
 #! Evaluates a comparison of text as a condition: unknown if the text or what it is compared with is missing
 /** @param impl the code that compares; it is called with the values in place of the arguments
+    @param direct code with the same result as \a impl for two arguments; it takes the two values, so that no expression
+    is made for them and evaluated again for each record
 */
-*bool sub dp_cond_text(code impl, hash<auto> rec, hash<DataProviderExpression> exp, *hash<auto> tc) {
+*bool sub dp_cond_text(code impl, hash<auto> rec, hash<DataProviderExpression> exp, *hash<auto> tc, *code direct) {
     # an expression without a list of arguments is an error
     list<auto> args = exp.args;
     list<auto> values = ();
@@ -1336,6 +1338,9 @@ auto sub dp_eval_in_condition(hash<auto> rec, auto arg, hash<auto> tc) {
         }
         # a hash is no text; the comparison raises its own error for it
         push values, value.typeCode() == NT_HASH ? dp_add_literal(value, i, \fields) : value;
+    }
+    if (direct && args.size() == 2 && !fields) {
+        return direct(values[0], values[1]);
     }
     if (args.size() > 2) {
         # the list of the arguments can be declared for expressions only
@@ -1585,14 +1590,35 @@ bool sub dp_text_starts_with(hash<auto> rec, hash<DataProviderExpression> exp, *
     return dp_eval_string_predicate(rec, exp, DP_OP_STARTS_WITH, tc);
 }
 
+#! Compares two values as dp_text_starts_with() does without options
+bool sub dp_values_starts_with(auto value, auto text) {
+    softstring str = value;
+    softstring chars = text;
+    return str.startsWith(chars);
+}
+
 #! Compares text with operator @ref DP_OP_ENDS_WITH
 bool sub dp_text_ends_with(hash<auto> rec, hash<DataProviderExpression> exp, *hash<auto> tc) {
     return dp_eval_string_predicate(rec, exp, DP_OP_ENDS_WITH, tc);
 }
 
+#! Compares two values as dp_text_ends_with() does without options
+bool sub dp_values_ends_with(auto value, auto text) {
+    softstring str = value;
+    softstring chars = text;
+    return str.endsWith(chars);
+}
+
 #! Compares text with operator @ref DP_OP_CONTAINS
 bool sub dp_text_contains(hash<auto> rec, hash<DataProviderExpression> exp, *hash<auto> tc) {
     return dp_eval_string_predicate(rec, exp, DP_OP_CONTAINS, tc);
+}
+
+#! Compares two values as dp_text_contains() does without options
+bool sub dp_values_contains(auto value, auto text) {
+    softstring str = value;
+    softstring chars = text;
+    return str.contains(chars);
 }
 
 #! Compares text with operator @ref DP_OP_CONTAINS_ANY; unknown if no text is found and one to look for is missing
@@ -1632,6 +1658,13 @@ bool sub dp_text_like(hash<auto> rec, hash<DataProviderExpression> exp, *hash<au
         opts |= RE_Caseless;
     }
     return regex(str, dp_get_like_regex(pattern), opts);
+}
+
+#! Compares two values as dp_text_like() does without options
+bool sub dp_values_like(auto value, auto text) {
+    string str = value;
+    string pattern = text;
+    return regex(str, dp_get_like_regex(pattern), DpLikeRegexOptions);
 }
 
 #! Compares text with operator @ref DP_OP_REGEX_MATCH
@@ -3631,10 +3664,10 @@ public const hash<auto> ExtendedExpressionImplementations = {
             "return_type": AbstractDataProviderTypeMap."bool",
         },
         "impl": auto sub (hash<auto> rec, hash<DataProviderExpression> exp, *hash<auto> tc) {
-            return dp_cond_text(\dp_text_starts_with(), rec, exp, tc) ?? False;
+            return dp_cond_text(\dp_text_starts_with(), rec, exp, tc, \dp_values_starts_with()) ?? False;
         },
         "condition": *bool sub (hash<auto> rec, hash<DataProviderExpression> exp, *hash<auto> tc) {
-            return dp_cond_text(\dp_text_starts_with(), rec, exp, tc);
+            return dp_cond_text(\dp_text_starts_with(), rec, exp, tc, \dp_values_starts_with());
         },
     },
     DP_OP_ENDS_WITH: {
@@ -3672,10 +3705,10 @@ public const hash<auto> ExtendedExpressionImplementations = {
             "return_type": AbstractDataProviderTypeMap."bool",
         },
         "impl": auto sub (hash<auto> rec, hash<DataProviderExpression> exp, *hash<auto> tc) {
-            return dp_cond_text(\dp_text_ends_with(), rec, exp, tc) ?? False;
+            return dp_cond_text(\dp_text_ends_with(), rec, exp, tc, \dp_values_ends_with()) ?? False;
         },
         "condition": *bool sub (hash<auto> rec, hash<DataProviderExpression> exp, *hash<auto> tc) {
-            return dp_cond_text(\dp_text_ends_with(), rec, exp, tc);
+            return dp_cond_text(\dp_text_ends_with(), rec, exp, tc, \dp_values_ends_with());
         },
     },
     DP_OP_CONTAINS: {
@@ -3714,10 +3747,10 @@ public const hash<auto> ExtendedExpressionImplementations = {
             "return_type": AbstractDataProviderTypeMap."bool",
         },
         "impl": auto sub (hash<auto> rec, hash<DataProviderExpression> exp, *hash<auto> tc) {
-            return dp_cond_text(\dp_text_contains(), rec, exp, tc) ?? False;
+            return dp_cond_text(\dp_text_contains(), rec, exp, tc, \dp_values_contains()) ?? False;
         },
         "condition": *bool sub (hash<auto> rec, hash<DataProviderExpression> exp, *hash<auto> tc) {
-            return dp_cond_text(\dp_text_contains(), rec, exp, tc);
+            return dp_cond_text(\dp_text_contains(), rec, exp, tc, \dp_values_contains());
         },
     },
     DP_OP_LIST_CONTAINS: {
@@ -3941,10 +3974,10 @@ public const hash<auto> ExtendedExpressionImplementations = {
             "return_type": AbstractDataProviderTypeMap."bool",
         },
         "impl": auto sub (hash<auto> rec, hash<DataProviderExpression> exp, *hash<auto> tc) {
-            return dp_cond_text(\dp_text_like(), rec, exp, tc) ?? False;
+            return dp_cond_text(\dp_text_like(), rec, exp, tc, \dp_values_like()) ?? False;
         },
         "condition": *bool sub (hash<auto> rec, hash<DataProviderExpression> exp, *hash<auto> tc) {
-            return dp_cond_text(\dp_text_like(), rec, exp, tc);
+            return dp_cond_text(\dp_text_like(), rec, exp, tc, \dp_values_like());
         },
     },
 
