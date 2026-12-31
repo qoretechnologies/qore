@@ -346,7 +346,8 @@ string consumer_path = root + "/consumer.qr";
 string combined_path = root + "/combined.qr";
 File provider_file();
 provider_file.open2(provider_path, O_WRONLY | O_CREAT | O_TRUNC);
-provider_file.write("%modern\n\n" + providerCode());
+# the consumer's parse options: a call of code with others is no direct call, so its summary is not used
+provider_file.write("%modern\n%no-strict-parse-errors\n\n" + providerCode());
 provider_file.close();
 File consumer_file();
 consumer_file.open2(consumer_path, O_WRONLY | O_CREAT | O_TRUNC);

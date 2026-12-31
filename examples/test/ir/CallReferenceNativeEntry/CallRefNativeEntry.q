@@ -433,16 +433,28 @@ run_case("module function", "function", int sub () {
         return t;
     }, int sub () { int t = 0; for (int i = 0; i < N; ++i) { t += CallRefNativeEntryModule::f(i); } return t; });
 
-# the body of the function was parsed with other parse options than its Program has now
-const OptionsSource = "%modern
+const OptionsCallee = "%modern
 int sub h(int x) { return x + 1; }
+";
+const OptionsCaller = "%modern
 int sub run(int n) { code r = \\h(); int t = 0; for (int i = 0; i < n; ++i) { t += r(i); } return t; }
 int sub direct(int n) { int t = 0; for (int i = 0; i < n; ++i) { t += h(i); } return t; }
 ";
+# the parse options of the Program change after the calling and the called code were parsed: both run with the same ones
 {
     Program p(PO_NEW_STYLE);
-    p.parse(OptionsSource, "options");
+    p.parse(OptionsCallee + OptionsCaller, "options");
     p.setParseOptions(PO_ALLOW_STATEMENT_NO_EFFECT);
+    run_case("function, parse options of the Program changed", "function",
+        int sub () { return p.callFunction("run", N); }, int sub () { return p.callFunction("direct", N); });
+}
+# the body of the function was parsed with other parse options than the code that calls it
+{
+    Program p(PO_NEW_STYLE);
+    p.parsePending(OptionsCallee, "callee");
+    p.setParseOptions(PO_ALLOW_STATEMENT_NO_EFFECT);
+    p.parsePending(OptionsCaller, "caller");
+    p.parseCommit();
     run_case("function, body parse options differ", "function", int sub () { return p.callFunction("run", N); },
         int sub () { return p.callFunction("direct", N); });
 }
