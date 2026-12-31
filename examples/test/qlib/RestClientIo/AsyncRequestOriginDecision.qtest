@@ -297,6 +297,8 @@ string sub changed(HttpClientConnectionManager m, string url, string origin) {
     #! An event stream has a start of its own, which decides the origin too
     private eventsTest(string mode) {
         Program p = getProgram(mode);
+        # not what a case that failed left there
+        takeAll();
         assertEq("200 event 200", p.callFunction("events", urls.own, urls.other, "events"), "restObserveSse()");
         list<string> requests = handlers.other.take();
         assertEq(("GET /get", "GET /events c=1"), requests[0..1], "the server gets one request for the stream");
