@@ -59,6 +59,8 @@ public class FindReferencesScopeTest inherits QUnit::Test {
             \testRequiresScopedSuperclassNarrowing());
         addTestCase("qualified typeHierarchy/subtypes, implementation 3-level, and superclass cycle guard",
             \testSubtypesImplementationAndCycles());
+        addTestCase("didClose std-only/deleted files and same-file namespace implementation",
+            \testDidCloseStdAndDeletedAndSameFileNamespaces());
 
         set_return_value(main());
     }
@@ -1715,5 +1717,115 @@ public class FindReferencesScopeTest inherits QUnit::Test {
         assertLt(5000, elapsedMs, sprintf("cycle guard must terminate promptly (took %d ms)", elapsedMs));
         assertEq(("CycB",), (map $1.name, cycSub.result), "cyclic subtypes returns CycB without looping");
         assertEq((3,), (map $1.range.start.line, cycImpl.result), "cyclic implementation returns CycB without looping");
+    }
+
+    testDidCloseStdAndDeletedAndSameFileNamespaces() {
+        TmpDir tmp("qls-9443-close-and-ns-impl");
+
+        # 1. Two namespaces in ONE file declaring classes with the SAME bare name (Base, Sub) and method (act)
+        string nsFile = tmp.path + "/same_file_ns.ql";
+        string nsSrc = "%modern\n"
+            + "namespace NsOne {\n"
+            + "    public class Base { public int act() { return 1; } }\n"
+            + "    public class Sub inherits Base { public int act() { return 2; } }\n"
+            + "}\n"
+            + "namespace NsTwo {\n"
+            + "    public class Base { public int act() { return 10; } }\n"
+            + "    public class Sub inherits Base { public int act() { return 20; } }\n"
+            + "}\n";
+        writeFile(nsFile, nsSrc);
+
+        # 2. A workspace file that will be deleted while open
+        string delFile = tmp.path + "/to_delete.ql";
+        string delSrc = "%modern\npublic class EphemeralClass9443 { public int f() { return 1; } }\n";
+        writeFile(delFile, delSrc);
+
+        QLS::QLSServer server = startServer(tmp.path);
+        string nsUri = openDoc(server, nsFile, nsSrc);
+
+        # Request textDocument/implementation on NsOne::Base::act (line 2, col 35) -> ONLY line 3 (NsOne::Sub::act)
+        *hash<auto> impl1 = callReq(server, "textDocument/implementation", {
+            "textDocument": {"uri": nsUri},
+            "position": {"line": 2, "character": 35},
+        });
+        assertTrue(exists impl1 && !exists impl1.error);
+        assertEq((3,), (map $1.range.start.line, impl1.result),
+            sprintf("implementation(NsOne::Base::act) must return line 3 only; got %y", impl1.result));
+
+        # Request textDocument/implementation on NsTwo::Base::act (line 6, col 35) -> ONLY line 7 (NsTwo::Sub::act),
+        # NOT line 3 (NsOne::Sub::act) even though both classes have bare name "Sub" in the same file!
+        *hash<auto> impl2 = callReq(server, "textDocument/implementation", {
+            "textDocument": {"uri": nsUri},
+            "position": {"line": 6, "character": 35},
+        });
+        assertTrue(exists impl2 && !exists impl2.error);
+        assertEq((7,), (map $1.range.start.line, impl2.result),
+            sprintf("implementation(NsTwo::Base::act) must return line 7 only; got %y", impl2.result));
+
+        # 3. File deleted while open: didClose catches FileIndex::fromFile() error, logs it, completes notification
+        string delUri = openDoc(server, delFile, delSrc);
+        unlink(delFile);
+        softlist<auto> closeResp = server.handleRequest(make_json({
+            "jsonrpc": "2.0",
+            "method": "textDocument/didClose",
+            "params": {"textDocument": {"uri": delUri}},
+        }));
+        assertEq(1, closeResp.size(), "didClose on deleted file still returns diagnostics clearing notification");
+        hash<auto> closeNotif = parse_json(closeResp[0]);
+        assertEq("textDocument/publishDiagnostics", closeNotif.method);
+        assertEq(delUri, closeNotif.params.uri);
+        *hash<auto> wsAfterDel = callReq(server, "workspace/symbol", {"query": "EphemeralClass9443"});
+        assertEq((), wsAfterDel.result, "deleted file is not re-added to workspaceIndex on didClose");
+
+        # 4. Standard-index file opened and closed without saving goes back into stdModuleIndex ONLY,
+        # NOT into workspaceIndex as well
+        # Trigger standard module index loading
+        callReq(server, "typeHierarchy/subtypes", {
+            "item": {
+                "name": "NoSuchClass9443",
+                "kind": 5,
+                "uri": nsUri,
+                "range": {"start": {"line": 0, "character": 0}, "end": {"line": 0, "character": 1}},
+                "selectionRange": {"start": {"line": 0, "character": 0}, "end": {"line": 0, "character": 1}},
+            },
+        });
+        hash<QLS::IndexInfo> infoBefore = server.getIndexInfo();
+        assertTrue(infoBefore.stdModulesLoaded, "standard module index loaded");
+
+        # Pick a standard module file not in our temp workspace
+        list<string> stdFiles = QLS::Files::find_std_modules();
+        *string stdPath;
+        foreach string p in (stdFiles) {
+            if (p =~ /Util\.qm$/) {
+                stdPath = p;
+                break;
+            }
+        }
+        if (!stdPath && stdFiles) {
+            stdPath = stdFiles[0];
+        }
+        assertTrue(exists stdPath, "found a standard module file to open");
+        string stdUri = QLS::Document::getFileUri(stdPath);
+        string stdOrig = ReadOnlyFile::readTextFile(stdPath);
+        string stdEdited = stdOrig + "\npublic class UnsavedStdEdit9443 {}\n";
+
+        # Open with unsaved edit -> visible once in workspace/symbol while open
+        openDoc(server, stdPath, stdEdited);
+        *hash<auto> wsWhileOpen = callReq(server, "workspace/symbol", {"query": "UnsavedStdEdit9443"});
+        assertEq(1, wsWhileOpen.result.size(), "unsaved edit visible once while std file is open");
+
+        # Close without saving -> goes back to stdModuleIndex ONLY (workspaceFiles unchanged, not in workspaceIndex)
+        server.handleRequest(make_json({
+            "jsonrpc": "2.0",
+            "method": "textDocument/didClose",
+            "params": {"textDocument": {"uri": stdUri}},
+        }));
+        hash<QLS::IndexInfo> infoAfter = server.getIndexInfo();
+        assertEq(infoBefore.workspaceFiles, infoAfter.workspaceFiles,
+            "closing a std-index file must not add it to workspaceIndex");
+        assertEq(infoBefore.stdModuleFiles, infoAfter.stdModuleFiles,
+            "stdModuleIndex still holds the file once");
+        *hash<auto> wsAfterClose = callReq(server, "workspace/symbol", {"query": "UnsavedStdEdit9443"});
+        assertEq((), wsAfterClose.result, "unsaved edit discarded on didClose of std-index file");
     }
 }

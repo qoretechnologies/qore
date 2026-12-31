@@ -2679,20 +2679,53 @@ public class QLSServer {
         string uri = request.params.textDocument.uri;
         Document closedDoc = remove documents{uri};
         *list<string> shadowedUris = remove openShadowedWorkspaceUris{uri};
-        # Restore the on-disk symbols if the file exists on disk (discarding any unsaved editor changes);
-        # otherwise keep the closed document's index (e.g. an unsaved/virtual file).
-        *string closedPath;
-        try {
-            closedPath = Document::getFilePath(uri);
-        } catch () {
+        string closeKey = QLSServer::canonicalUriKey(uri);
+        list<string> matchedStdUris = ();
+        if (stdModuleIndex) {
+            if (exists stdModuleIndex{uri}) {
+                push matchedStdUris, uri;
+            }
+            foreach string sUri in (keys stdModuleIndex) {
+                if (sUri != uri && QLSServer::canonicalUriKey(sUri) == closeKey) {
+                    push matchedStdUris, sUri;
+                }
+            }
         }
-        if (closedPath && is_file(closedPath)) {
-            list<string> restoreUris = shadowedUris ? shadowedUris : (uri,);
-            foreach string rUri in (restoreUris) {
-                workspaceIndex{rUri} = FileIndex::fromFile(rUri);
+        # Restore the on-disk symbols into the owning index(es), discarding any unsaved editor changes;
+        # a file belonging only to stdModuleIndex is restored there and not duplicated into workspaceIndex.
+        if (shadowedUris || matchedStdUris) {
+            foreach string rUri in (shadowedUris) {
+                try {
+                    workspaceIndex{rUri} = FileIndex::fromFile(rUri);
+                } catch (hash<ExceptionInfo> ex) {
+                    log(1, "failed to re-index closed workspace document '%s': %s: %s",
+                        rUri, ex.err, ex.desc);
+                }
+            }
+            foreach string sUri in (matchedStdUris) {
+                try {
+                    stdModuleIndex{sUri} = FileIndex::fromFile(sUri);
+                } catch (hash<ExceptionInfo> ex) {
+                    log(1, "failed to re-index closed standard module document '%s': %s: %s",
+                        sUri, ex.err, ex.desc);
+                }
             }
         } else {
-            workspaceIndex{uri} = closedDoc.getIndex();
+            *string closedPath;
+            try {
+                closedPath = Document::getFilePath(uri);
+            } catch () {
+            }
+            if (closedPath && is_file(closedPath)) {
+                try {
+                    workspaceIndex{uri} = FileIndex::fromFile(uri);
+                } catch (hash<ExceptionInfo> ex) {
+                    log(1, "failed to re-index closed document '%s': %s: %s",
+                        uri, ex.err, ex.desc);
+                }
+            } else {
+                workspaceIndex{uri} = closedDoc.getIndex();
+            }
         }
         invalidateIndexCaches();
         remove qoreDiagnostics{uri};
@@ -5300,27 +5333,22 @@ string name = QLSServer::getBaseTypeName("*Stack<int>");
                             continue;
                         }
                         hash<string, bool> withMemSet = (map {$1: True}, matchingWithMember) ?? {};
-                        *Document d;
                         foreach hash<IndexedClass> cls in (index.getClasses()) {
                             if (!descendants{cls.qualifiedName} || !withMemSet{cls.qualifiedName}) {
                                 continue;
                             }
-                            # only subclasses declaring the method need the syntax tree
-                            if (!d) {
-                                d = getAnyDocument(index.getUri());
-                                if (!d) {
-                                    break;
-                                }
+                            # Match by canonical qualified class name so two namespaces in the same file
+                            # declaring classes with the same bare name never collide
+                            string qualMember = cls.qualifiedName + "::" + methodName;
+                            list<hash<auto>> syms = index.findMatchingSymbols(qualMember, True);
+                            if (!syms) {
+                                syms = index.findMatchingSymbols("::" + qualMember, True);
                             }
-                            *list<auto> members = d.findTypeMembers(cls.name, False);
-                            if (members) {
-                                foreach hash<auto> member in (members) {
-                                    if (member.name == methodName
-                                            && (member.kind == ASTSymbolKind.Method
-                                                || member.kind == ASTSymbolKind.Function)) {
-                                        result += member.location;
-                                        break;
-                                    }
+                            foreach hash<auto> sym in (syms) {
+                                if (sym.kind == ASTSymbolKind.Method
+                                        || sym.kind == ASTSymbolKind.Function) {
+                                    result += sym.location;
+                                    break;
                                 }
                             }
                         }
