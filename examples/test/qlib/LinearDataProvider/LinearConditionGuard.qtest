@@ -43,7 +43,7 @@ class StandInLinearHandler inherits AbstractHttpRequestHandler {
     }
 
     hash<HttpResponseInfo> handleRequest(hash<auto> cx, hash<auto> hdr, *data body) {
-        if (TestConnectionCount::foreignTcpRequest(cx)) {
+        if (TestConnectionCount::foreignTcpRequest(cx, hdr)) {
             return <HttpResponseInfo>{"code": 404};
         }
 %ifdef NoJson
@@ -212,7 +212,7 @@ public class LinearConditionGuardTest inherits QUnit::Test {
 %ifdef NoJson
         testSkip("json module is not available");
 %endif
-        LinearRestClientIo rest({"url": url, "apikey": "lin_test"});
+        LinearRestClientIo rest({"url": url, "apikey": "lin_test", "headers": TestConnectionCount::ownTokenHeader()});
 
         list<hash<auto>> cases = (
             {"label": "Comment", "prov": new LinearCommentDataProvider(rest, "c1"),
@@ -272,7 +272,7 @@ public class LinearConditionGuardTest inherits QUnit::Test {
 %ifdef NoJson
         testSkip("json module is not available");
 %endif
-        LinearRestClientIo rest({"url": url, "apikey": "lin_test"});
+        LinearRestClientIo rest({"url": url, "apikey": "lin_test", "headers": TestConnectionCount::ownTokenHeader()});
 
         # 1. One field of each kind (string, int/float where present, date, ref hash) across all 5 providers
         list<hash<auto>> kind_cases = (
@@ -532,7 +532,7 @@ public class LinearConditionGuardTest inherits QUnit::Test {
 %ifdef NoJson
         testSkip("no json module");
 %endif
-        LinearRestClientIo rest({"url": url, "apikey": "lin_test"});
+        LinearRestClientIo rest({"url": url, "apikey": "lin_test", "headers": TestConnectionCount::ownTokenHeader()});
         LinearIssueDataProvider p(rest, "i1");
 
         hash<string, auto> tmpl_vals = {
@@ -634,7 +634,7 @@ public class LinearConditionGuardTest inherits QUnit::Test {
 %ifdef NoJson
         testSkip("no json module");
 %endif
-        LinearRestClientIo rest({"url": url, "apikey": "lin_test"});
+        LinearRestClientIo rest({"url": url, "apikey": "lin_test", "headers": TestConnectionCount::ownTokenHeader()});
         hash<ConditionField> created = <ConditionField>{
             "name": "createdAt",
             "hit": 2026-01-10T08:00:00Z,
@@ -738,7 +738,7 @@ public class LinearConditionGuardTest inherits QUnit::Test {
 %ifdef NoJson
         testSkip("no json module");
 %endif
-        LinearRestClientIo rest({"url": url, "apikey": "lin_test"});
+        LinearRestClientIo rest({"url": url, "apikey": "lin_test", "headers": TestConnectionCount::ownTokenHeader()});
         LinearIssueDataProvider p(rest, "i1");
         auto value;
         int calls = 0;
@@ -796,7 +796,7 @@ public class LinearConditionGuardTest inherits QUnit::Test {
 %ifdef NoJson
         testSkip("no json module");
 %endif
-        LinearRestClientIo rest({"url": url, "apikey": "lin_test"});
+        LinearRestClientIo rest({"url": url, "apikey": "lin_test", "headers": TestConnectionCount::ownTokenHeader()});
         const string Id = "0a1b2c3d-1111-4222-8333-44445555666a";
         const string Other = "0a1b2c3d-1111-4222-8333-44445555666b";
         on_exit handler.record = {};
@@ -854,7 +854,7 @@ public class LinearConditionGuardTest inherits QUnit::Test {
 %ifdef NoJson
         testSkip("no json module");
 %endif
-        LinearRestClientIo rest({"url": url, "apikey": "lin_test"});
+        LinearRestClientIo rest({"url": url, "apikey": "lin_test", "headers": TestConnectionCount::ownTokenHeader()});
         list<AbstractDataProvider> providers = (
             new LinearCommentDataProvider(rest, "c1"), new LinearCycleDataProvider(rest, "cy1"),
             new LinearIssueDataProvider(rest, "i1"), new LinearLabelDataProvider(rest, "l1"),
@@ -889,7 +889,7 @@ public class LinearConditionGuardTest inherits QUnit::Test {
 %ifdef NoJson
         testSkip("no json module");
 %endif
-        LinearIssueDataProvider p(new LinearRestClientIo({"url": url, "apikey": "lin_test"}), "i1");
+        LinearIssueDataProvider p(new LinearRestClientIo({"url": url, "apikey": "lin_test", "headers": TestConnectionCount::ownTokenHeader()}), "i1");
         auto value;
         AbstractDataProvider::clearTemplateCallbacks();
         AbstractDataProvider::setTemplateCallbacks(auto sub (string ctx, string val, *hash<auto> tc) {
@@ -926,7 +926,7 @@ public class LinearConditionGuardTest inherits QUnit::Test {
 %ifdef NoJson
         testSkip("no json module");
 %endif
-        LinearIssueDataProvider p(new LinearRestClientIo({"url": url, "apikey": "lin_test"}), "i1");
+        LinearIssueDataProvider p(new LinearRestClientIo({"url": url, "apikey": "lin_test", "headers": TestConnectionCount::ownTokenHeader()}), "i1");
         handler.issue = {"priority": "abc", "createdAt": "soon"};
         on_exit handler.issue = {};
         handler.reset();
@@ -949,7 +949,7 @@ public class LinearConditionGuardTest inherits QUnit::Test {
 %ifdef NoJson
         testSkip("no json module");
 %endif
-        LinearIssueDataProvider p(new LinearRestClientIo({"url": url, "apikey": "lin_test"}), "i1");
+        LinearIssueDataProvider p(new LinearRestClientIo({"url": url, "apikey": "lin_test", "headers": TestConnectionCount::ownTokenHeader()}), "i1");
         const string M = ConditionTable::Marker;
         handler.issue = {"title": M, "priority": M, "createdAt": M, "labels": {"nodes": ({"id": M},)}};
         on_exit handler.issue = {};
