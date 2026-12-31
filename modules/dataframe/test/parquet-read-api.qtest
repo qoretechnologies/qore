@@ -19,7 +19,34 @@ class ParquetReadApiTest inherits QUnit::Test {
         addTestCase("row group decode failure", sub() { checkFailure(True, False); });
         addTestCase("projected row group decode failure", sub() { checkFailure(True, True); });
         addTestCase("empty row group selection", \emptyRowGroupSelectionTest());
+        addTestCase("a named pipe", \pipeTest());
         set_return_value(main());
+    }
+
+    #! a named pipe cannot be read as a Parquet file: it is refused without waiting for a writer
+    pipeTest() {
+        string path = tmp_location() + sprintf("/qore-parquet-api-%d.pipe", getpid());
+        assertEq(0, mkfifo(path));
+        on_exit { unlink(path); }
+        Queue done();
+        background sub () {
+            try {
+                DataFrame::DataFrame::readParquet(path);
+                done.push("NONE");
+            } catch (hash<ExceptionInfo> ex) {
+                done.push(ex.err);
+            }
+        }();
+        *string err;
+        try {
+            err = done.get(30s);
+        } catch (hash<ExceptionInfo> ex) {
+            # the open waits: open both ends, so that the thread ends
+            File f();
+            f.open2(path, O_RDWR | O_NONBLOCK);
+            done.get(30s);
+        }
+        assertEq("DATAFRAME-IO-ERROR", err);
     }
 
     private hash<DataFrame::ParquetReadOptions> options(bool groups, bool projection) {

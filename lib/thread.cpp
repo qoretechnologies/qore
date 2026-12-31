@@ -4368,6 +4368,8 @@ void ThreadEntry::abandonAfterFork() {
     wake_queued = false;
     wake_busy = false;
     waiting_fd.store(-1, std::memory_order_relaxed);
+    in_open.store(QIO_NONE, std::memory_order_relaxed);
+    open_signalled = false;
     wake_reg_depth = 0;
 #ifdef DEBUG
     // the thread's wait does not go on in the child
@@ -32608,6 +32610,35 @@ void QoreThreadList::signalWaitingFd(int tid, bool limit) {
         qore_cancel_wakeup_signal(fd);
     }
 #endif
+#ifdef HAVE_SIGNAL_HANDLING
+    unsigned char in_open = entry[tid].in_open.load(std::memory_order_seq_cst);
+    if (in_open == QIO_ANY || (in_open == QIO_LIMITS_ONLY && limit)) {
+        // the thread is in the open(), just before it or just after it, and stays there for as long as the lock is
+        // held, or it is the current thread, so its native thread exists.  The signal is sent again for each request,
+        // as an earlier one can have been one that delivers nothing.  A real-time signal can be refused (EAGAIN) if
+        // the user's queue of pending signals is full: then only the next request ends the open()
+#ifdef DEBUG
+        ++entry[tid].dbg_cancel_wakes;
+#endif
+        int sig = qore_get_open_signal();
+        if (sig && !pthread_kill(entry[tid].ptid, sig)) {
+            entry[tid].open_signalled = true;
+        }
+    }
+#endif
+}
+
+bool QoreThreadList::clearCurrentOpen(int tid) {
+    assert(tid >= 0 && tid < MAX_QORE_THREADS);
+#ifdef DEBUG
+    // before the registration is cleared and outside the lock: see unregisterCondWait()
+    dbgNoteWait(tid, false);
+#endif
+    AutoLocker al(lck);
+    entry[tid].in_open.store(QIO_NONE, std::memory_order_seq_cst);
+    bool rv = entry[tid].open_signalled;
+    entry[tid].open_signalled = false;
+    return rv;
 }
 
 int QoreThreadList::getCancelWakeupFd(int tid) {
@@ -34893,6 +34924,159 @@ int qore_cancel_wakeup_check(ExceptionSink* xsink, const char* operation) {
 
 void qore_cancel_wakeup_unregister() {
 }
+#endif
+
+#if defined(HAVE_SIGNAL_HANDLING) && !defined(_Q_WINDOWS)
+bool qore_enable_open_cancellation() {
+    return qore_open_signal_init();
+}
+
+//! what the current thread knows of its signal mask: whether the signal that ends an open() is blocked in it
+/** The library's threads have it unblocked, a foreign thread, or a thread started by one, can have it blocked
+*/
+enum qore_open_mask_e : unsigned char {
+    QOM_UNKNOWN,
+    QOM_UNBLOCKED,
+    QOM_BLOCKED,
+};
+static thread_local constinit qore_open_mask_e qore_open_mask = QOM_UNKNOWN;
+
+//! unblocks the signal that ends an open() in a thread that has it blocked, for the time of the open()
+class QoreOpenSignalUnblocker {
+public:
+    DLLLOCAL QoreOpenSignalUnblocker(int sig) {
+        if (qore_open_mask == QOM_UNKNOWN) {
+            sigset_t cur;
+            qore_open_mask = !pthread_sigmask(SIG_BLOCK, nullptr, &cur) && sigismember(&cur, sig) == 1
+                ? QOM_BLOCKED : QOM_UNBLOCKED;
+        }
+        if (qore_open_mask == QOM_BLOCKED) {
+            sigset_t set;
+            sigemptyset(&set);
+            sigaddset(&set, sig);
+            restore = !pthread_sigmask(SIG_UNBLOCK, &set, &old);
+        }
+    }
+
+    DLLLOCAL ~QoreOpenSignalUnblocker() {
+        if (restore) {
+            pthread_sigmask(SIG_SETMASK, &old, nullptr);
+        }
+    }
+
+private:
+    sigset_t old;
+    bool restore = false;
+};
+
+//! returns true if the open of the name can wait for a partner: it names a FIFO
+static bool qore_open_can_wait(int dirfd, const char* path) {
+    struct stat sbuf;
+    return !fstatat(dirfd, path, &sbuf, 0) && S_ISFIFO(sbuf.st_mode);
+}
+
+int qore_cancellable_openat(int dirfd, const char* path, int flags, int mode, ExceptionSink* xsink,
+        const char* operation) {
+    assert(path);
+    flags |= O_CLOEXEC;
+    // these opens never wait
+    int no_wait = O_NONBLOCK | O_DIRECTORY;
+#ifdef O_PATH
+    no_wait |= O_PATH;
+#endif
+    // the errors of an empty name and of one that is too long are those of the system
+    char name[PATH_MAX];
+    size_t len = strlen(path);
+    int sig = qore_get_open_signal();
+    int tid = q_gettid();
+    if (!sig || (flags & no_wait) || !len || len >= sizeof name || tid < 0 || tid >= MAX_QORE_THREADS
+            || qore_is_cancel_deferred()) {
+        int fd;
+        do {
+            fd = openat(dirfd, path, flags, mode);
+        } while (fd < 0 && errno == EINTR);
+        return fd;
+    }
+
+    // the result for a request: with the exception, or with ECANCELED without an exception sink
+    auto cancelled_result = [xsink]() -> int {
+        if (xsink) {
+            return QORE_OPEN_CANCELLED;
+        }
+        errno = ECANCELED;
+        return -1;
+    };
+
+    QoreOpenSignalUnblocker unblock(sig);
+    while (true) {
+        // a fresh copy for each try, as the signal handler empties it
+        memcpy(name, path, len + 1);
+        qore_set_open_name(name);
+        // register, then check: either this check sees a request made before the registration, or the canceller sees
+        // the registration and sends the signal (seq_cst on both sides)
+        thread_list.setCurrentOpen(tid, qore_cancel_limits_only());
+        int fd = -1;
+        int err = 0;
+        // a request that is pending ends only the open of a FIFO: a thread that has been cancelled can still open other
+        // files, as before (ex: to write the state of its work in its cleanup)
+        bool stop = qore_check_cancel(nullptr, operation) && qore_open_can_wait(dirfd, path)
+            && qore_check_cancel(xsink, operation);
+        if (!stop) {
+#ifdef DEBUG
+            qore_dbg_http_hold(QoreDbgHttpHoldPoint::FileOpen);
+#endif
+            // the signal ends the call at any point: before it, the name is empty (ENOENT, and nothing is created); in
+            // it, the system returns EINTR, or starts the call again, which reads the empty name.  A creation that the
+            // signal interrupts after the file was made cannot be a FIFO's, but is possible on a network or FUSE file
+            // system: with O_EXCL the next try then reports EEXIST
+            fd = openat(dirfd, name, flags, mode);
+            err = errno;
+        }
+        if (thread_list.clearCurrentOpen(tid)) {
+            // the signal has been sent, but it can still be on its way: it is delivered at the end of a system call at
+            // the latest, so it can neither reach a later call of the thread nor stay pending when it is blocked again
+            sched_yield();
+        }
+        bool emptied = !*const_cast<volatile char*>(name);
+        qore_set_open_name(nullptr);
+        if (stop) {
+            return cancelled_result();
+        }
+        if (fd >= 0) {
+            // also with a request made meanwhile: the next cancellation point delivers it
+            return fd;
+        }
+        if (err == EINTR || (err == ENOENT && emptied)) {
+            // without an exception sink, the caller cannot tell a request that came during the open of a file that
+            // never waits from an error of the file: the file is opened, as with a request that was pending before
+            if (!xsink && !qore_open_can_wait(dirfd, path)) {
+                continue;
+            }
+            if (qore_check_cancel(xsink, operation)) {
+                return cancelled_result();
+            }
+            // a signal of another kind, or a request that delivers nothing here
+            continue;
+        }
+        errno = err;
+        return -1;
+    }
+}
+#else
+bool qore_enable_open_cancellation() {
+    return false;
+}
+
+#ifndef _Q_WINDOWS
+int qore_cancellable_openat(int dirfd, const char* path, int flags, int mode, ExceptionSink* xsink,
+        const char* operation) {
+    int fd;
+    do {
+        fd = openat(dirfd, path, flags | O_CLOEXEC, mode);
+    } while (fd < 0 && errno == EINTR);
+    return fd;
+}
+#endif
 #endif
 
 int qore_cancellable_sleep(int64 usecs, ExceptionSink* xsink, const char* operation) {

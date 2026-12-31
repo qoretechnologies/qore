@@ -1,0 +1,488 @@
+#!/usr/bin/env qore
+# -*- mode: qore; indent-tabs-mode: nil -*-
+# test-platform: macos - a signal that ends the open(2) of a named pipe without a partner
+# Copyright (C) 2026 Qore Technologies, s.r.o.
+
+# The open of a named pipe waits until its other end is opened.  A cancellation, a program interrupt and a sandbox
+# limit end this wait, also when they are requested just before the wait begins.
+#
+# A thread's open is registered before it begins (dbg_wait_for_cancellable_wait()), and the "file-open" point of
+# dbg_http_hold_at() holds it after its check for a request and before open(2), so no case depends on timing.  On a
+# library without the change, the case ends with an error after WaitTimeout, and the pipe's other end is opened, so
+# that no thread is left.
+
+%modern
+%no-child-restrictions
+
+%prepend-module-path "${SCRIPT_DIR}/../../../../../qlib"
+
+%requires QUnit
+%requires FsUtil
+%requires Util
+
+%exec-class FileFifoOpenCancelTest
+
+#! a trusted class whose destructor opens a named pipe
+class PipeOpener {
+    private {
+        string path;
+        Queue events;
+    }
+
+    constructor(string path, Queue events) {
+        self.path = path;
+        self.events = events;
+    }
+
+    destructor() {
+        events.push(gettid());
+        File f();
+        f.open2(path);
+        events.push("opened");
+    }
+}
+
+class FileFifoOpenCancelTest inherits QUnit::Test {
+    public {
+        #! the longest time that a step of a case is waited for
+        const WaitTimeout = 30s;
+
+        #! the opens of a named pipe, by name; each returns after its open
+        const Opens = {
+            "File::open2() to read": sub (string path) { File f(); f.open2(path); },
+            "File::open2() to write": sub (string path) { File f(); f.open2(path, O_WRONLY); },
+            "File::open()": sub (string path) { File f(); f.open(path); },
+            "ReadOnlyFile": sub (string path) { ReadOnlyFile f(path); },
+            "FileInputStream": sub (string path) { FileInputStream f(path); },
+            "FileOutputStream": sub (string path) { FileOutputStream f(path, True); },
+        };
+    }
+
+    private {
+        TmpDir dir;
+        int count = 0;
+    }
+
+    constructor() : Test("FileFifoOpenCancel", "1.0", \ARGV) {
+        addTestCase("a cancellation ends the wait", \cancelTest());
+        addTestCase("a cancellation just before the wait", \cancelBeforeTest());
+        addTestCase("a cancellation that is pending", \cancelPendingTest());
+        addTestCase("a cancelled open creates no file", \createTest());
+        addTestCase("a program interrupt and a limit", \sandboxTest());
+        addTestCase("the partner opens the pipe", \partnerTest());
+        addTestCase("two pipes opened crosswise", \crosswiseTest());
+        addTestCase("a section with cancellation deferred", \deferredTest());
+        addTestCase("a trusted destructor", \destructorTest());
+        addTestCase("a signal without a request", \signalTest());
+        addTestCase("descriptors", \descriptorTest());
+        set_return_value(main());
+    }
+
+    globalSetUp() {
+        dir = new TmpDir("fifo-open-cancel-");
+    }
+
+    globalTearDown() {
+        delete dir;
+    }
+
+    cancelTest() {
+        checkSupport();
+        foreach hash<auto> i in (Opens.pairIterator()) {
+            string path = makePipe();
+            hash<auto> t = start(i.value, path);
+            assertTrue(registered(t.tid), i.key + ": the open is registered");
+            cancel_thread(t.tid, "pipe test");
+            assertEq("THREAD-CANCELLED", result(t, path), i.key);
+        }
+    }
+
+    cancelBeforeTest() {
+        checkSupport();
+        foreach hash<auto> i in (Opens.pairIterator()) {
+            string path = makePipe();
+            hash<auto> hold = armHold();
+            hash<auto> t = start(i.value, path);
+            assertEq(0, hold.reached.waitForZero(WaitTimeout), i.key + ": the open is about to begin");
+            cancel_thread(t.tid, "pipe test");
+            hold.release.dec();
+            assertEq("THREAD-CANCELLED", result(t, path), i.key);
+        }
+    }
+
+    #! a pending request ends the open of a named pipe; other files can still be opened, as in a cleanup
+    cancelPendingTest() {
+        checkSupport();
+        string path = makePipe();
+        string file = newPath();
+        Counter go(1);
+        Queue events();
+        Counter never(1);
+        code wait = sub () {
+            on_error {
+                File f();
+                f.open2(file, O_CREAT | O_WRONLY);
+                events.push("file");
+                try {
+                    File p();
+                    p.open2(path);
+                    events.push("pipe");
+                } catch (hash<ExceptionInfo> ex) {
+                    events.push(ex.err);
+                }
+            }
+            go.dec();
+            never.waitForZero();
+        };
+        int tid = background sub () {
+            try {
+                wait();
+            } catch (hash<ExceptionInfo> ex) {
+                events.push("end: " + ex.err);
+            }
+        }();
+        go.waitForZero(WaitTimeout);
+        cancel_thread(tid, "pipe test");
+        assertEq("file", next(events, path));
+        assertEq("THREAD-CANCELLED", next(events, path));
+        assertEq("end: THREAD-CANCELLED", next(events, path));
+        assertTrue(is_file(file));
+    }
+
+    createTest() {
+        checkSupport();
+        string path = newPath();
+        hash<auto> hold = armHold();
+        hash<auto> t = start(sub (string path) { File f(); f.open2(path, O_CREAT | O_EXCL | O_WRONLY); }, path);
+        assertEq(0, hold.reached.waitForZero(WaitTimeout));
+        cancel_thread(t.tid, "pipe test");
+        hold.release.dec();
+        assertEq("THREAD-CANCELLED", next(t.done, path));
+        assertNothing(hstat(path), "no file is created");
+    }
+
+    sandboxTest() {
+        checkSupport();
+        string code = "nothing sub open(string path, Queue started) {
+    started.push(gettid());
+    File f();
+    f.open2(path);
+}";
+        {
+            string path = makePipe();
+            SandboxManager sm();
+            sm.setWallTimeLimit(200);
+            Program p = sandboxed(sm, code);
+            hash<auto> t = start(sub (string path) { p.callFunction("open", path, new Queue()); }, path);
+            assertEq("SANDBOX-TIMEOUT", result(t, path));
+        }
+        {
+            string path = makePipe();
+            SandboxManager sm();
+            on_exit sm.clearInterrupt();
+            Program p = sandboxed(sm, code);
+            Queue started();
+            hash<auto> t = start(sub (string path) { p.callFunction("open", path, started); }, path);
+            started.get(WaitTimeout);
+            assertTrue(registered(t.tid));
+            sm.requestInterrupt();
+            assertEq("PROGRAM-INTERRUPTED", result(t, path));
+        }
+    }
+
+    partnerTest() {
+        checkSupport();
+        foreach string data in ("", "data\n") {
+            string path = makePipe();
+            Queue read();
+            hash<auto> t = start(sub (string path) {
+                File f();
+                f.open2(path);
+                read.push(f.read(-1) ?? "");
+            }, path);
+            assertTrue(registered(t.tid));
+            {
+                File w();
+                w.open2(path, O_WRONLY);
+                if (data) {
+                    w.write(data);
+                }
+            }
+            assertEq("NONE", next(t.done, path));
+            assertEq(data, read.get(WaitTimeout));
+        }
+    }
+
+    #! each of two threads waits for the other one's second open: one cancellation ends both waits
+    crosswiseTest() {
+        checkSupport();
+        string a = makePipe();
+        string b = makePipe();
+        hash<auto> t1 = start(sub (string path) {
+            File r();
+            r.open2(a);
+            File w();
+            w.open2(b, O_WRONLY);
+        }, a);
+        hash<auto> t2 = start(sub (string path) {
+            File r();
+            r.open2(b);
+            File w();
+            w.open2(a, O_WRONLY);
+        }, b);
+        assertTrue(registered(t1.tid));
+        assertTrue(registered(t2.tid));
+        cancel_thread(t1.tid, "pipe test");
+        assertEq("THREAD-CANCELLED", result(t1, a));
+        assertNothing(t2.done.empty() ? NOTHING : t2.done.get(), "the other thread still waits");
+        cancel_thread(t2.tid, "pipe test");
+        assertEq("THREAD-CANCELLED", result(t2, b));
+    }
+
+    #! a request that the section defers does not end the open; it is raised after the section
+    deferredTest() {
+        checkSupport();
+        string path = makePipe();
+        Queue events();
+        Counter go(1);
+        int tid = background sub () {
+            try {
+                defer_thread_cancel(sub () {
+                    events.push("begin");
+                    go.waitForZero();
+                    File f();
+                    f.open2(path);
+                    events.push("opened");
+                });
+                usleep(1);
+                events.push("NONE");
+            } catch (hash<ExceptionInfo> ex) {
+                events.push(ex.err);
+            }
+        }();
+        assertEq("begin", next(events, path));
+        cancel_thread(tid, "pipe test");
+        # the next open that a request could end releases the counter; nothing is held
+        hash<auto> hold = armHold();
+        hold.release.dec();
+        go.dec();
+        {
+            # opened for reading and writing, which does not wait
+            File w();
+            w.open2(path, O_RDWR | O_NONBLOCK);
+            assertEq("opened", next(events, path));
+        }
+        assertEq("THREAD-CANCELLED", next(events, path));
+        assertEq(1, hold.reached.getCount(), "an open that no request can end is not prepared for one");
+        {
+            File f();
+            f.open2(newPath(), O_CREAT | O_WRONLY);
+        }
+        assertEq(0, hold.reached.getCount(), "an open outside of a section is");
+    }
+
+    #! only a sandbox limit ends the wait in the destructor of a trusted class
+    destructorTest() {
+        checkSupport();
+        {
+            string path = makePipe();
+            Queue events();
+            Queue done();
+            background sub () {
+                try {
+                    {
+                        PipeOpener o(path, events);
+                    }
+                    usleep(1);
+                    done.push("NONE");
+                } catch (hash<ExceptionInfo> ex) {
+                    done.push(ex.err);
+                }
+            }();
+            int tid = events.get(WaitTimeout);
+            assertTrue(registered(tid));
+            int wakes = call_function("dbg_get_cancel_wake_count", tid);
+            cancel_thread(tid, "pipe test");
+            int woken = call_function("dbg_get_cancel_wake_count", tid) - wakes;
+            {
+                File w();
+                w.open2(path, O_WRONLY);
+            }
+            assertEq("opened", next(events, path), "the cancellation does not end the wait");
+            assertEq(0, woken, "a request that delivers nothing does not wake the wait");
+            assertEq("THREAD-CANCELLED", next(done, path), "it is raised after the destructor");
+        }
+        {
+            string path = makePipe();
+            Queue events();
+            SandboxManager sm();
+            sm.setWallTimeLimit(200);
+            Program p = sandboxed(sm, "nothing sub release(code make) { make(); }");
+            hash<auto> t = start(sub (string path) {
+                p.callFunction("release", sub () { PipeOpener o(path, events); });
+            }, path);
+            events.get(WaitTimeout);
+            assertEq("SANDBOX-TIMEOUT", result(t, path), "the limit ends the wait");
+            assertTrue(events.empty());
+        }
+    }
+
+    #! the signal that ends a wait does nothing when no request has been made
+    signalTest() {
+        checkSupport();
+        *int sig = getSignal();
+        if (!sig) {
+            testSkip("the signal is found with /proc");
+        }
+        *string blocked = (ReadOnlyFile::readTextFile("/proc/thread-self/status") =~ x/SigBlk:\s*([0-9a-f]+)/)[0];
+        # the digit with the signal: the whole mask is too large for an integer
+        int digit = ("0x" + blocked[blocked.size() - 1 - (sig - 1) / 4]).toInt(16);
+        assertEq(0, digit & (1 << ((sig - 1) % 4)), "a thread does not block the signal");
+        string path = makePipe();
+        int tid = gettid();
+        Queue events();
+        # the kernel gives a signal for the process to its first thread, if that thread does not block it
+        background sub () {
+            try {
+                events.push(registered(tid));
+                for (int i = 0; i < 100; ++i) {
+                    kill(getpid(), sig);
+                }
+                File w();
+                w.open2(path, O_WRONLY);
+                w.write("data");
+            } catch (hash<ExceptionInfo> ex) {
+                events.push(ex.err);
+                openQuietly(path);
+            }
+        }();
+        File f();
+        f.open2(path);
+        assertEq("data", f.read(-1));
+        assertTrue(events.get(WaitTimeout));
+        assertTrue(events.empty());
+    }
+
+    descriptorTest() {
+        checkSupport();
+        string path = makePipe();
+        int before = countDescriptors();
+        for (int i = 0; i < 50; ++i) {
+            hash<auto> t = start(Opens."File::open2() to read", path);
+            if (!registered(t.tid)) {
+                fail("the open is not registered");
+            }
+            cancel_thread(t.tid, "pipe test");
+            string rv = result(t, path);
+            if (rv != "THREAD-CANCELLED") {
+                assertEq("THREAD-CANCELLED", rv);
+            }
+        }
+        # each cancelled thread can have made a wakeup channel, which is closed when the thread has ended
+        date end = now_us() + WaitTimeout;
+        while (countDescriptors() > before && now_us() < end) {
+            thread_yield();
+        }
+        assertEq(before, countDescriptors());
+    }
+
+    private checkSupport() {
+        if (!Option::HAVE_LIBRARY_DEBUGGING) {
+            testSkip("needs a debug build");
+        }
+        if (!Option::HAVE_SIGNAL_HANDLING) {
+            testSkip("signal handling is disabled: the open of a named pipe cannot be ended");
+        }
+    }
+
+    private string newPath() {
+        return sprintf("%s/p%d", dir.path, ++count);
+    }
+
+    private string makePipe() {
+        string path = newPath();
+        if (mkfifo(path)) {
+            throw "MKFIFO-ERROR", sprintf("mkfifo(%y): %s", path, strerror());
+        }
+        return path;
+    }
+
+    private static hash<auto> armHold() {
+        hash<auto> rv = {"reached": new Counter(1), "release": new Counter(1)};
+        call_function("dbg_http_hold_at", "file-open", rv.reached, rv.release);
+        return rv;
+    }
+
+    #! runs the call in a thread; its queue gets the error of the call or "NONE"
+    private static hash<auto> start(code call, string path) {
+        Queue done();
+        int tid = background sub () {
+            try {
+                call(path);
+                done.push("NONE");
+            } catch (hash<ExceptionInfo> ex) {
+                done.push(ex.err);
+            }
+        }();
+        return {"tid": tid, "done": done};
+    }
+
+    private static bool registered(int tid) {
+        return call_function("dbg_wait_for_cancellable_wait", tid, WaitTimeout.durationMilliseconds());
+    }
+
+    #! returns the result of the thread; if it does not come, it ends the wait of the thread by opening the pipe
+    private static string result(hash<auto> t, string path) {
+        return next(t.done, path);
+    }
+
+    private static auto next(Queue q, string path) {
+        try {
+            return q.get(WaitTimeout);
+        } catch (hash<ExceptionInfo> ex) {
+            openQuietly(path);
+            return "the open did not end: " + ex.err;
+        }
+    }
+
+    #! opens both ends of a pipe for a moment, which ends every wait for a partner
+    private static openQuietly(string path) {
+        try {
+            File f();
+            f.open2(path, O_RDWR | O_NONBLOCK);
+            usleep(100ms);
+        } catch () {
+        }
+    }
+
+    private Program sandboxed(SandboxManager sm, string code) {
+        sm.addFilesystemAllowedPath(dir.path, QSEC_READ);
+        Program p(PO_NEW_STYLE | PO_REQUIRE_TYPES | PO_STRICT_ARGS);
+        p.setSandboxManager(sm);
+        p.parse(code, "sandboxed");
+        return p;
+    }
+
+    #! returns the signal that ends an open: the only handled real-time signal that is not one of the C library
+    private static *int getSignal() {
+        if (!is_file("/proc/self/status")) {
+            return;
+        }
+        *string mask = (ReadOnlyFile::readTextFile("/proc/self/status") =~ x/SigCgt:\s*([0-9a-f]+)/)[0];
+        if (!mask) {
+            return;
+        }
+        int bits = ("0x" + mask).toInt(16);
+        for (int sig = 36; sig <= 64; ++sig) {
+            if (bits & (1 << (sig - 1))) {
+                return sig;
+            }
+        }
+    }
+
+    private static int countDescriptors() {
+        Dir d();
+        d.chdir("/dev/fd");
+        return d.list().size();
+    }
+}

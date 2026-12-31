@@ -61,7 +61,7 @@ module DataProvider {
     # of lazy registrations and the restore of a pending one, the second copy of a failure that a stop ended, the
     # removal of a thread's frame of a lazy value or an app, and the wait for the static initializers
     domains = "DATABASE,PROCESS_CONTROL,THREAD_CONTROL,EMBEDDED_LOGIC";
-    version = "3.78";
+    version = "3.79";
     desc = "user module for data integration patterns and data and API introspection";
     author = "David Nichols <david@qore.org>";
     url = "http://qore.org";
@@ -2619,6 +2619,12 @@ auto v = limit.acceptsValue(NOTHING);  # NOTHING, not 20
 */
 /** @page dataprovider_relnotes Release Notes
 
+
+    @section dataprovider_v3_79 DataProvider v3.79
+    - a call for an action's options that failed is made again for code that a sandbox governs when its retry is due,
+      after one second at first and one minute at most, as for output types: such code gets the options once the reason
+      of the failure is gone (see
+      @ref DataProvider::DataProviderActionCatalog::checkAppActionOptions() "checkAppActionOptions()")
 
     @section dataprovider_v3_78 DataProvider v3.78
     - numeric enumeration constraints, numeric bounds, display names, error messages, and allowed-value maps compare

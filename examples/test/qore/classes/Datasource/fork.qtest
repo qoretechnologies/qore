@@ -55,6 +55,7 @@ class DatasourceForkTest inherits QUnit::Test {
         addTestCase("a child uses a Datasource that another thread of its parent is opening", \testUseWhileOpening());
         addTestCase("a child destroys an SQLStatement of its parent", \testDestroyStatement());
         addTestCase("a child uses an SQLStatement of its parent", \testUseStatement());
+        addTestCase("a child uses an SQLStatement of its parent whose bind failed", \testFailedBindStatement());
         addTestCase("a child closes an SQLStatement of its parent, then uses the Datasource",
             \testCloseStatement());
         addTestCase("a child destroys a DatasourcePool of its parent", \testDestroyPool());
@@ -405,6 +406,40 @@ class DatasourceForkTest inherits QUnit::Test {
             "inherited_calls=0", result);
         ds.commit();
         stmt.exec();
+        assertEq(2, stmt.fetchRows().size());
+        ds.commit();
+    }
+
+    #! a bind that failed in the parent keeps the statement from being executed in the child too, until it is bound
+    testFailedBindStatement() {
+        Datasource ds = getDatasource();
+        SQLStatement stmt(ds);
+        stmt.prepare("select %v");
+        stmt.exec(5);
+        stmt.fetchRows();
+        # an object cannot be bound
+        assertThrows("DBI-TEST-BIND-ERROR", \stmt.bind(), new Mutex());
+        string result = runChild(string sub () {
+            list<string> errs();
+            # the first error is that of the transaction of the parent
+            for (int i = 0; i < 3; ++i) {
+                try {
+                    stmt.exec();
+                    errs += "no error";
+                } catch (hash<ExceptionInfo> ex) {
+                    errs += ex.err;
+                }
+            }
+            stmt.exec(7);
+            string values = foldl $1 + "," + $2, ds.getOption("bound-stats").values;
+            int rows = stmt.fetchRows().size();
+            ds.commit();
+            return sprintf("%s values=%s rows=%d", (foldl $1 + " " + $2, errs), values, rows);
+        });
+        assertEq("DATASOURCE-FORK-ERROR SQLSTATEMENT-BIND-ERROR SQLSTATEMENT-BIND-ERROR values=7 rows=2", result);
+        # nothing has changed in the parent
+        assertThrows("SQLSTATEMENT-BIND-ERROR", \stmt.exec());
+        stmt.exec(8);
         assertEq(2, stmt.fetchRows().size());
         ds.commit();
     }

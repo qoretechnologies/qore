@@ -6082,8 +6082,9 @@ server.setCompressionLevels({"br": 4, "zstd": 3});
     */
     static dbgSetListenerStopWaitHook(*code<*bool(HttpServer, int)> hook) [dom=PROCESS_CONTROL] {
         SandboxManager::checkProcessWideRegistrationOf("set the listener stop wait hook of HTTP servers", hook);
-        if ((Program::getCallerCapabilityMask() & PO_NO_PROCESS_CONTROL)
-                || SandboxManager::isCallerRestricted(DOM_PROCESS_CONTROL)) {
+        # the functional domain of these methods refuses a caller restricted from process control; restricted Programs
+        # load this module, so they do not call Program::getCallerCapabilityMask(), which is of that domain itself
+        if (SandboxManager::isCallerRestricted(DOM_PROCESS_CONTROL)) {
             throw "PERMISSION-DENIED", "cannot set the listener stop wait hook of HTTP servers from a context with "
                 "restricted process control";
         }
@@ -6107,8 +6108,7 @@ server.setCompressionLevels({"br": 4, "zstd": 3});
     */
     static dbgSetStopInProgressWaitHook(*code<nothing(HttpServer)> hook) [dom=PROCESS_CONTROL] {
         SandboxManager::checkProcessWideRegistrationOf("set the stop wait hook of HTTP servers", hook);
-        if ((Program::getCallerCapabilityMask() & PO_NO_PROCESS_CONTROL)
-                || SandboxManager::isCallerRestricted(DOM_PROCESS_CONTROL)) {
+        if (SandboxManager::isCallerRestricted(DOM_PROCESS_CONTROL)) {
             throw "PERMISSION-DENIED", "cannot set the stop wait hook of HTTP servers from a context with restricted "
                 "process control";
         }
@@ -6131,8 +6131,7 @@ server.setCompressionLevels({"br": 4, "zstd": 3});
     */
     static dbgSetRunStopEndHook(*code<nothing(HttpServer)> hook) [dom=PROCESS_CONTROL] {
         SandboxManager::checkProcessWideRegistrationOf("set the stop end hook of HTTP servers", hook);
-        if ((Program::getCallerCapabilityMask() & PO_NO_PROCESS_CONTROL)
-                || SandboxManager::isCallerRestricted(DOM_PROCESS_CONTROL)) {
+        if (SandboxManager::isCallerRestricted(DOM_PROCESS_CONTROL)) {
             throw "PERMISSION-DENIED", "cannot set the stop end hook of HTTP servers from a context with restricted "
                 "process control";
         }
@@ -6155,8 +6154,7 @@ server.setCompressionLevels({"br": 4, "zstd": 3});
     */
     static dbgSetStopClaimedHook(*code<nothing(HttpServer)> hook) [dom=PROCESS_CONTROL] {
         SandboxManager::checkProcessWideRegistrationOf("set the stop claimed hook of HTTP servers", hook);
-        if ((Program::getCallerCapabilityMask() & PO_NO_PROCESS_CONTROL)
-                || SandboxManager::isCallerRestricted(DOM_PROCESS_CONTROL)) {
+        if (SandboxManager::isCallerRestricted(DOM_PROCESS_CONTROL)) {
             throw "PERMISSION-DENIED", "cannot set the stop claimed hook of HTTP servers from a context with "
                 "restricted process control";
         }
@@ -6179,8 +6177,7 @@ server.setCompressionLevels({"br": 4, "zstd": 3});
     */
     static dbgSetStopThreadHook(*code<nothing()> hook) [dom=PROCESS_CONTROL] {
         SandboxManager::checkProcessWideRegistrationOf("set the stop thread hook of HTTP servers", hook);
-        if ((Program::getCallerCapabilityMask() & PO_NO_PROCESS_CONTROL)
-                || SandboxManager::isCallerRestricted(DOM_PROCESS_CONTROL)) {
+        if (SandboxManager::isCallerRestricted(DOM_PROCESS_CONTROL)) {
             throw "PERMISSION-DENIED", "cannot set the stop thread hook of HTTP servers from a context with "
                 "restricted process control";
         }
@@ -6203,8 +6200,7 @@ server.setCompressionLevels({"br": 4, "zstd": 3});
     */
     static dbgSetControllerStopHook(*code<nothing(HttpServer, int)> hook) [dom=PROCESS_CONTROL] {
         SandboxManager::checkProcessWideRegistrationOf("set the controller stop hook of HTTP servers", hook);
-        if ((Program::getCallerCapabilityMask() & PO_NO_PROCESS_CONTROL)
-                || SandboxManager::isCallerRestricted(DOM_PROCESS_CONTROL)) {
+        if (SandboxManager::isCallerRestricted(DOM_PROCESS_CONTROL)) {
             throw "PERMISSION-DENIED", "cannot set the controller stop hook of HTTP servers from a context with "
                 "restricted process control";
         }
@@ -6228,8 +6224,7 @@ server.setCompressionLevels({"br": 4, "zstd": 3});
     */
     static dbgSetControllerStopWaitHook(*code<*bool(HttpServer, int)> hook) [dom=PROCESS_CONTROL] {
         SandboxManager::checkProcessWideRegistrationOf("set the controller stop wait hook of HTTP servers", hook);
-        if ((Program::getCallerCapabilityMask() & PO_NO_PROCESS_CONTROL)
-                || SandboxManager::isCallerRestricted(DOM_PROCESS_CONTROL)) {
+        if (SandboxManager::isCallerRestricted(DOM_PROCESS_CONTROL)) {
             throw "PERMISSION-DENIED", "cannot set the controller stop wait hook of HTTP servers from a context with "
                 "restricted process control";
         }
@@ -6253,8 +6248,7 @@ server.setCompressionLevels({"br": 4, "zstd": 3});
     */
     static dbgSetControllerStopWaitedHook(*code<nothing(HttpServer, int)> hook) [dom=PROCESS_CONTROL] {
         SandboxManager::checkProcessWideRegistrationOf("set the controller stop waited hook of HTTP servers", hook);
-        if ((Program::getCallerCapabilityMask() & PO_NO_PROCESS_CONTROL)
-                || SandboxManager::isCallerRestricted(DOM_PROCESS_CONTROL)) {
+        if (SandboxManager::isCallerRestricted(DOM_PROCESS_CONTROL)) {
             throw "PERMISSION-DENIED", "cannot set the controller stop waited hook of HTTP servers from a context "
                 "with restricted process control";
         }
@@ -6280,8 +6274,7 @@ server.setCompressionLevels({"br": 4, "zstd": 3});
     static dbgSetControllerStopBgFailHook(*code<nothing(HttpServer, int, string)> hook) [dom=PROCESS_CONTROL] {
         SandboxManager::checkProcessWideRegistrationOf("set the controller stop background failure hook of HTTP "
             "servers", hook);
-        if ((Program::getCallerCapabilityMask() & PO_NO_PROCESS_CONTROL)
-                || SandboxManager::isCallerRestricted(DOM_PROCESS_CONTROL)) {
+        if (SandboxManager::isCallerRestricted(DOM_PROCESS_CONTROL)) {
             throw "PERMISSION-DENIED", "cannot set the controller stop background failure hook of HTTP servers from a "
                 "context with restricted process control";
         }
@@ -12630,21 +12623,6 @@ printf("/ready answered %d requests; %d took the normal path because a cell was 
                         };
                     }
 
-                    # test hook: deterministically widen the pre-start window between
-                    # registerDedicatedSocket() (which incremented the listener's dThreads
-                    # WaitGroup) and start() (which increments the handler's lh{lid}) so a
-                    # regression test can force a listener stop into it; compiled out of
-                    # release builds
-                    @debug {
-                        # a live test hook: read only for code that may read external information, as the environment is
-                        # (qore#9153)
-                        *string prestart_delay_ms = SandboxManager::callerMayReadExternalInfo()
-                            ? getenv("QORE_WS_PRESTART_DELAY_MS")
-                            : NOTHING;
-                        if (prestart_delay_ms) {
-                            usleep(prestart_delay_ms.toInt() * 1000);
-                        }
-                    }
                     try {
                         # the start of this connection is the server's: its socket, poll operation handle and context are
                         # granted to the handler (qore#9079)
@@ -15620,8 +15598,7 @@ public class HttpListener inherits Qore::Socket, HttpServer::HttpListenerInterfa
     */
     static dbgSetStoppingHook(*code<nothing(HttpListener)> hook) [dom=PROCESS_CONTROL] {
         SandboxManager::checkProcessWideRegistrationOf("set the stopping hook of HTTP listeners", hook);
-        if ((Program::getCallerCapabilityMask() & PO_NO_PROCESS_CONTROL)
-                || SandboxManager::isCallerRestricted(DOM_PROCESS_CONTROL)) {
+        if (SandboxManager::isCallerRestricted(DOM_PROCESS_CONTROL)) {
             throw "PERMISSION-DENIED", "cannot set the stopping hook of HTTP listeners from a context with restricted "
                 "process control";
         }
@@ -15642,8 +15619,7 @@ public class HttpListener inherits Qore::Socket, HttpServer::HttpListenerInterfa
     */
     static dbgSetRefuseLendHook(*code<bool()> hook) [dom=PROCESS_CONTROL] {
         SandboxManager::checkProcessWideRegistrationOf("set the lend refusal hook of HTTP listeners", hook);
-        if ((Program::getCallerCapabilityMask() & PO_NO_PROCESS_CONTROL)
-                || SandboxManager::isCallerRestricted(DOM_PROCESS_CONTROL)) {
+        if (SandboxManager::isCallerRestricted(DOM_PROCESS_CONTROL)) {
             throw "PERMISSION-DENIED", "cannot set the lend refusal hook of HTTP listeners from a context with "
                 "restricted process control";
         }
@@ -15665,8 +15641,7 @@ public class HttpListener inherits Qore::Socket, HttpServer::HttpListenerInterfa
     */
     static dbgSetRequestHook(*code<nothing(HttpListener)> hook) [dom=PROCESS_CONTROL] {
         SandboxManager::checkProcessWideRegistrationOf("set the request hook of HTTP listeners", hook);
-        if ((Program::getCallerCapabilityMask() & PO_NO_PROCESS_CONTROL)
-                || SandboxManager::isCallerRestricted(DOM_PROCESS_CONTROL)) {
+        if (SandboxManager::isCallerRestricted(DOM_PROCESS_CONTROL)) {
             throw "PERMISSION-DENIED", "cannot set the request hook of HTTP listeners from a context with restricted "
                 "process control";
         }
@@ -15696,8 +15671,7 @@ public class HttpListener inherits Qore::Socket, HttpServer::HttpListenerInterfa
     */
     static dbgSetStopPhaseHook(*code<nothing(HttpListener, string)> hook) [dom=PROCESS_CONTROL] {
         SandboxManager::checkProcessWideRegistrationOf("set the stop phase hook of HTTP listeners", hook);
-        if ((Program::getCallerCapabilityMask() & PO_NO_PROCESS_CONTROL)
-                || SandboxManager::isCallerRestricted(DOM_PROCESS_CONTROL)) {
+        if (SandboxManager::isCallerRestricted(DOM_PROCESS_CONTROL)) {
             throw "PERMISSION-DENIED", "cannot set the stop phase hook of HTTP listeners from a context with "
                 "restricted process control";
         }
