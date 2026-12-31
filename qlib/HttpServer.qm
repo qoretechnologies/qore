@@ -44,7 +44,7 @@
 %enable-debug
 
 module HttpServer {
-    version = "1.43";
+    version = "1.44";
     desc = "HttpServer module for a multi-threaded HTTP server";
     author = "David Nichols <david@qore.org>";
     url = "http://qore.org";
@@ -580,6 +580,12 @@ log("started listener on %s", lh.desc);
     See @subpage http_relnotes "HttpServer Module Release Notes" for the changes in each version.
 */
 /** @page http_relnotes HttpServer Module Release Notes
+
+    @section http1_44 HttpServer 1.44
+    - an HTTP/2 connection goes on for its other streams while a handler that reads the body of its request itself waits
+      before it reads (<a href="https://github.com/qoretechnologies/qore/issues/9940">issue 9940</a>)
+    - an HTTP/1.1 request that stops the server while another call stops its listener no longer waits for that stop
+      without end if the server does not drain its connections or the drain timeout has passed
 
     @section http1_43 HttpServer 1.43
     - @ref HttpServer::HttpServer::stop() "stop()", @ref HttpServer::HttpServer::stopImmediate() "stopImmediate()",
@@ -1710,8 +1716,11 @@ public hashdecl HttpServerOptionInfo {
         A request has a place also for the moment before an idle thread takes it: with a value below
         \c max_handler_threads, some requests of a burst can be refused while threads are idle.
 
-        The bodies of the requests that wait are in memory: up to 1 MiB for each request, so with the default of 1024
-        requests up to 1 GiB.  Set a lower value on a server with less memory.
+        The bodies of the requests that wait are in memory: up to 1 MiB for each request (in HTTP/2 headers-only
+        mode, bounded per stream by the 1 MiB initial stream flow-control window, or up to 100 MiB per connection at
+        the default 100 concurrent streams; on HTTP/3, 256 KiB per stream; or less when \c max_request_body_size is
+        smaller), so with the default of 1024 waiting requests up to 1 GiB across the server.  Set a lower value on a
+        server with less memory.
 
         Requests that wait in an HTTP/2 or HTTP/3 connection for a place among its handler threads
         (@ref max_connection_handler_threads) do not count yet; see @ref httpserverasyncio_connection_threads for all
@@ -5082,9 +5091,6 @@ server.setCompressionLevels({"br": 4, "zstd": 3});
         ended no longer waits for its requests
     */
     private:internal releaseRequestForListenerStops() {
-        if (!Priv::current_request) {
-            return;
-        }
         foreach auto v in (listeners.values().iterator()) {
             try {
                 if (*HttpListener l = v) {
@@ -5140,6 +5146,10 @@ server.setCompressionLevels({"br": 4, "zstd": 3});
         });
         # the global controller logs through this server's logger until the server has stopped
         on_exit restoreControllerLogger();
+
+        # a request that stops the server is not waited for by the stops of listeners that other calls run, which the
+        # server waits for below
+        defer_thread_cancel(sub () { releaseRequestForListenerStops(); });
 
         *hash<ExceptionInfo> interrupted_ex;
         # Phase 1: wait for controller stop threads + optional drain (interruptible; on interruption, skip what is
@@ -9260,14 +9270,10 @@ printf("/ready answered %d requests; %d took the normal path because a cell was 
         }
         if (cx."header-info".body_streaming && !want_streaming) {
             # Handler doesn't support streaming — buffer body on handler thread
-            # for backward compatibility (body was previously read by I/O thread)
-            #
-            # Resume the h2/h3 poll operation on the I/O thread when this block exits
-            # (normal flow, early return on error, or exception).  This ensures the
-            # connection stays alive (PING, SETTINGS, WINDOW_UPDATE) while the handler
-            # processes the request — critical for long-running handlers like bulk
-            # object creation.  The controller also has a safety-net resume after
-            # handler return to cover wantsBodyStreaming() handlers that skip this block.
+            # for backward compatibility (body was previously read by I/O thread).
+            # HTTP/2 and HTTP/3 keep reading the connection immediately on HEADERS
+            # (qore#9940); resume_body_streaming is a compatibility no-op on HTTP/2
+            # and NOTHING on HTTP/3.
             on_exit {
                 if (cx."header-info".resume_body_streaming) {
                     cx."header-info".resume_body_streaming();
@@ -10241,8 +10247,9 @@ printf("/ready answered %d requests; %d took the normal path because a cell was 
             Priv::HandlerCalls::restoreData(handler, tld_marker, tld_save);
         }
 
-        # an HTTP/2 connection goes on while the request is authenticated, which can take time: its other streams are
-        # served, and of the body of this request no more than the window of its stream is kept until it is read
+        # Update the session's max request body size for future HTTP/2 streams; the connection
+        # already keeps reading immediately on HEADERS (qore#9940) and resume_body_streaming is a
+        # compatibility no-op on HTTP/2 (and NOTHING on HTTP/3).
         if (received_hdr && cx."header-info".body_streaming && cx."header-info".resume_body_streaming) {
             if (cx."header-info".http2) {
                 s.setHttp2MaxRequestBodySize(max_body);
@@ -14866,14 +14873,26 @@ public class HttpListener inherits Qore::Socket, HttpServer::HttpListenerInterfa
     }
 
     #! @cond nodoc
-    #! Ends the count of the request of this listener that the calling thread runs, if any, for a wait for a stop of
-    #! the server in another thread (see HttpServer::waitForStopInProgress(), qore#8109); internal
-    /** The stop waits for the requests of the listener, and the request ends only when that stop has ended; the
-        request does not count from here on, as for a stop of the listener in the request's thread (see stop())
+    #! Ends the counts of the request of this listener that the calling thread runs, if any, for a stop of the server or
+    #! of the listener (see HttpServer::releaseRequestForListenerStops(), qore#8109); internal
+    /** A stop in another thread waits for the requests of the listener, and the request ends only when the stop that it
+        runs or waits for has ended; the request does not count from here on, as for a stop of the listener in the
+        request's thread (see stop())
     */
     releaseCurrentRequestForStop() {
         if (*Priv::RequestHelper own_request = Priv::current_request) {
             own_request.releaseForStop(cThreads);
+        }
+        # the stop waits for the HTTP/1.1 dispatch of the request as well (see drainWaitDispatches()); an inline
+        # request has only the dispatch
+        *Counter dispatches;
+        try {
+            dispatches = getDispatchCounter();
+        } catch (hash<ExceptionInfo> ex) {
+            # a Counter that was deleted has no count to end
+        }
+        if (dispatches) {
+            HttpServerAsyncIo::HttpAsyncSocketIoController::endCallerDispatch(dispatches);
         }
     }
     #! @endcond
@@ -15044,6 +15063,9 @@ public class HttpListener inherits Qore::Socket, HttpServer::HttpListenerInterfa
             }
 
             if (exit) {
+                # the stop in progress waits for the dispatch of the calling thread's request as well, whose code can
+                # go on with a wait for that stop
+                releaseCurrentRequestForStop();
                 return;
             }
 

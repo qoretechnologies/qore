@@ -298,6 +298,12 @@ thread_local *list<hash<HttpClientDeferredLogCall>> http_client_manager_deferred
 */
 thread_local *string http_client_manager_logger_pass;
 
+#! @ref True while the thread makes a request with the \c hide_target option; module-private
+/** See HttpClientRequestOptions::hide_target; set only by HttpClientConnectionManager::requestHiddenIntern(), and read
+    by http_client_diagnostic_target()
+*/
+thread_local *bool http_client_target_hidden;
+
 #! The reason recorded for a connection that the checkout scan of getConnection() evicts; module-private
 const CheckoutEvictionReason = "it was evicted at checkout (closed, failed, idle or too old)";
 
@@ -1677,39 +1683,8 @@ public class HttpClientConnectionManager inherits HttpClientConnectionManagerBas
 
         # Parse proxy URL if provided
         if (self.opts.proxy_url.val()) {
-            hash<auto> purl;
-            try {
-                purl = parse_url(self.opts.proxy_url);
-            } catch (hash<ExceptionInfo> ex) {
-                # the URL is not given in the error, since it can contain the password for the proxy
-                throw "HTTPCLIENT-OPTION-ERROR", "the proxy URL cannot be parsed";
-            }
-            # a host that starts with a '#' or a '?' is the fragment or the query that the compatibility reading takes
-            # for the host after an empty authority (ex: "http://#x"): it is no host, as for HTTPClient (qore#9707)
-            if (!purl.host || !trim(purl.host).val() || purl.host =~ /^[#?]/) {
-                # the URL is not given in the error, since a malformed or undecrypted value can contain secrets
-                # (qore#9707)
-                throw "HTTPCLIENT-OPTION-ERROR", "the proxy URL has no host";
-            }
-            # a proxy host with a raw '\' or ASCII control character is refused, also when parse_url() keeps it (a
-            # string without a scheme, a port or user information)
-            if (purl.host =~ /[\\\x00-\x1f\x7f]/) {
-                throw "HTTPCLIENT-OPTION-ERROR", "the proxy URL has an invalid character in the host: '\\' and "
-                    "control characters are not allowed";
-            }
-            # an HTTP proxy is reached with plain HTTP or with TLS (an HTTPS proxy); the URL is not shown in the error
-            # since a malformed or undecrypted value can contain secrets (qore#9707)
-            if (purl.protocol && purl.protocol != "http" && purl.protocol != "https") {
-                throw "HTTPCLIENT-OPTION-ERROR",
-                    "the proxy URL has an unsupported scheme; expecting \"http\" or \"https\"";
-            }
-            bool proxy_ssl = (purl.protocol == "https");
-            proxy_info = {
-                "host": purl.host,
-                "port": purl.port ?? (proxy_ssl ? 443 : 80),
-                "protocol": purl.protocol ?? "http",
-                "ssl": proxy_ssl,
-            };
+            hash<auto> purl = HttpClientConnectionManager::parseProxyUrl(self.opts.proxy_url);
+            proxy_info = purl{("host", "port", "protocol", "ssl")};
             # credentials in the proxy URL are sent to the proxy with Basic authentication (RFC 7617), or with
             # Digest authentication (RFC 7616) after a Digest challenge; a user name and password in a URL are
             # percent-encoded and decoded with the rules of HTTPClient (qore#9200)
@@ -3511,14 +3486,27 @@ public class HttpClientConnectionManager inherits HttpClientConnectionManagerBas
         @throw HTTPCLIENT-PROXY-ERROR if the URL addresses a UNIX domain socket and a proxy is configured
         @throw HTTPCLIENT-REQUEST-BODY-ERROR a GET request specifies a body
         @throw HTTPCLIENT-REQUEST-HEADER-ERROR a header field is refused (see @ref httpclientio_request_headers)
-        @throw HTTPCLIENT-OPTION-ERROR the \c max_redirects option of the request is negative
+        @throw HTTPCLIENT-OPTION-ERROR the \c max_redirects option of the request is negative, or the \c hide_target
+        option is set
 
         @note Unlike @ref submitRequestAsync(), which sends a single request on a stream that it returns, this
         method follows redirects, up to the \c max_redirects option of the request (see
         @ref HttpClientRequestOptions) and of this manager, so the request can be sent on more than one stream
+
+        @note If this manager was created with a proof (see @ref HttpClientCreatorProof) by code that a sandbox
+        restricts, a request of that code to another origin than that of the proof makes no further connection on an
+        I/O thread: a redirect to such an origin, also to that of the request itself, the answer to a login challenge
+        and the repeat after a lost connection fail with \c PERMISSION-DENIED.  The server can have processed the first
+        request then, so a request that must not be made twice must not be repeated after this error.  If no connection
+        is ready when the request starts, it can fail with this error before it is sent.  @ref request() has none of
+        these limits.
     */
     HttpCancellableFuture requestAsync(string url, string method, string path,
             *hash<auto> headers, *data body, bool decode_text = True, *hash<HttpClientRequestOptions> options) {
+        if (options.hide_target) {
+            # the messages of the request are logged on other threads too
+            throw "HTTPCLIENT-OPTION-ERROR", "the \"hide_target\" option is supported only by request()";
+        }
         checkRequestBody(method, headers, body);
         hash<UrlInfo> url_info = parseRequestUrl(url);
         # the origin and the request target are given separately: a target joined to the origin and parsed with it
@@ -3625,6 +3613,9 @@ public class HttpClientConnectionManager inherits HttpClientConnectionManagerBas
     */
     hash<auto> request(string url, string method, string path, *hash<auto> headers,
             *data body, *timeout timeout_ms, bool decode_text = True, *hash<HttpClientRequestOptions> options) {
+        if (options.hide_target) {
+            return requestHiddenIntern(url, method, path, headers, body, timeout_ms, decode_text, options);
+        }
         checkRequestBody(method, headers, body);
         # Pin @c pool_lock across this method: see @ref pool_lock_pin.
         RWLock pool_lock_pin = pool_lock;
@@ -3636,8 +3627,9 @@ public class HttpClientConnectionManager inherits HttpClientConnectionManagerBas
         # continuePoll() of a poll operation, where the wait for another poll operation of the controller would only end
         # with its timeout, it is made here, and its body is received as a stream and limited in the same way: the
         # octets received, as they arrive, without the limit of the connection, which applies to a body received
-        # whole (qore#8896)
-        if (exists options.max_response_body_size && !AsyncIoController::onIoExecutionPath()) {
+        # whole (qore#8896); so is a request with the hide_target option, whose messages are made on this thread only
+        if (exists options.max_response_body_size && !http_client_target_hidden
+                && !AsyncIoController::onIoExecutionPath()) {
             hash<UrlInfo> url_info = parseRequestUrl(url);
             # the origin and the request target are given separately, as in requestAsync() (qore#8827)
             HttpClientRequestPollOperation op(self, HttpRedirectFollower::getOriginUrl(url_info), method, headers,
@@ -3724,6 +3716,17 @@ public class HttpClientConnectionManager inherits HttpClientConnectionManagerBas
             }
             return resp;
         }
+    }
+
+    #! Makes a request with the \c hide_target option (see HttpClientRequestOptions::hide_target)
+    private:internal hash<auto> requestHiddenIntern(string url, string method, string path, *hash<auto> headers,
+            *data body, *timeout timeout_ms, bool decode_text, hash<HttpClientRequestOptions> options) {
+        *bool prev = http_client_target_hidden;
+        on_exit http_client_target_hidden = prev;
+        http_client_target_hidden = True;
+        remove options.hide_target;
+        # the method of this class: an override in a subclass has called it already
+        return HttpClientConnectionManager::request(url, method, path, headers, body, timeout_ms, decode_text, options);
     }
 
     #! Sends a request and returns the response with a body that is read as it is received
@@ -4356,7 +4359,8 @@ HttpClientStreamHandle stream = mgr.acquireAndStartStreaming(url, "GET", "/event
     private:internal storeResponseCookiesIntern(string url, string path, *hash<auto> resp_headers, *CookieJar jar) {
         jar = jar ?? cookie_jar;
         if (jar && resp_headers) {
-            hash<UrlInfo> url_info = parseRequestUrl(url);
+            # without a caller, the origin counts that the starter of the request decided before it was sent
+            hash<UrlInfo> url_info = isDecidedOrigin(url) ? parseRequestUrlIntern(url) : parseRequestUrl(url);
             jar.processResponseHeaders(url_info.host, path, url_info.protocol == "https", resp_headers);
         }
     }
@@ -4366,9 +4370,14 @@ HttpClientStreamHandle stream = mgr.acquireAndStartStreaming(url, "GET", "/event
 
         @return the state of the request
 
+        @throw HTTPCLIENT-OPTION-ERROR the \c hide_target option is set, which only @ref request() takes
+
         @since HttpClientIo 1.0
     */
     hash<auto> newRequestState(*hash<HttpClientRequestOptions> options) {
+        if (options.hide_target) {
+            throw "HTTPCLIENT-OPTION-ERROR", "the \"hide_target\" option is supported only by request()";
+        }
         # the state holds values of any type; a hash literal would be typed by its values
         hash<auto> rv();
         rv.cookie_jar = options.cookie_jar;
@@ -5864,6 +5873,85 @@ printf("%d connection(s) migrated\n", migrated);
         return isUnixSocketTarget(url_info) ? "http" : "https";
     }
 
+    #! Returns the \c proxy option of a client, if it is set
+    /** For code that makes a request of its own with the options of a client before the client is created
+
+        @param opts the options of the client
+
+        @return the URL of the proxy, or @ref nothing if there is none or it is empty
+
+        @throw HTTPCLIENT-OPTION-ERROR the \c proxy option is not a string
+
+        @since %HttpClientIo 1.53
+    */
+    static *string getProxyOption(*hash<auto> opts) {
+        if (!exists opts.proxy) {
+            return NOTHING;
+        }
+        if (opts.proxy.typeCode() != NT_STRING) {
+            throw "HTTPCLIENT-OPTION-ERROR", sprintf("option 'proxy' must be a string; got type %y",
+                opts.proxy.type());
+        }
+        return opts.proxy.val() ? opts.proxy : NOTHING;
+    }
+
+    #! Parses the URL of an HTTP proxy as the \c proxy_url option of a connection manager
+    /** For code that has to know where the connections of a manager with this proxy go before it creates one, for
+        example to check the access of a caller
+
+        @param proxy_url the URL of the proxy; one without a scheme is reached with plain HTTP
+
+        @return a hash with the following keys:
+        - \c host (\c string): the host of the proxy
+        - \c port (\c int): the port of the proxy; if the URL has none, 443 for an \c https URL and 80 otherwise
+        - \c protocol (\c string): \c "http" or \c "https"
+        - \c ssl (\c bool): @ref True "True" if the proxy is reached with TLS
+        - \c username (\c *string): the user name in the URL as it is written, percent-encoded
+        - \c password (\c *string): the password in the URL as it is written, percent-encoded
+
+        @throw HTTPCLIENT-OPTION-ERROR the URL cannot be parsed, has no host or another scheme than \c http or \c https;
+        the URL is not shown in the error, as it can have credentials
+
+        @since %HttpClientIo 1.53
+    */
+    static hash<auto> parseProxyUrl(string proxy_url) {
+        hash<auto> purl;
+        try {
+            purl = parse_url(proxy_url);
+        } catch (hash<ExceptionInfo> ex) {
+            # the URL is not given in the error, since it can contain the password for the proxy
+            throw "HTTPCLIENT-OPTION-ERROR", "the proxy URL cannot be parsed";
+        }
+        # a host that starts with a '#' or a '?' is the fragment or the query that the compatibility reading takes
+        # for the host after an empty authority (ex: "http://#x"): it is no host, as for HTTPClient (qore#9707)
+        if (!purl.host || !trim(purl.host).val() || purl.host =~ /^[#?]/) {
+            # the URL is not given in the error, since a malformed or undecrypted value can contain secrets
+            # (qore#9707)
+            throw "HTTPCLIENT-OPTION-ERROR", "the proxy URL has no host";
+        }
+        # a proxy host with a raw '\' or ASCII control character is refused, also when parse_url() keeps it (a
+        # string without a scheme, a port or user information)
+        if (purl.host =~ /[\\\x00-\x1f\x7f]/) {
+            throw "HTTPCLIENT-OPTION-ERROR", "the proxy URL has an invalid character in the host: '\\' and "
+                "control characters are not allowed";
+        }
+        # an HTTP proxy is reached with plain HTTP or with TLS (an HTTPS proxy); the URL is not shown in the error
+        # since a malformed or undecrypted value can contain secrets (qore#9707)
+        if (purl.protocol && purl.protocol != "http" && purl.protocol != "https") {
+            throw "HTTPCLIENT-OPTION-ERROR",
+                "the proxy URL has an unsupported scheme; expecting \"http\" or \"https\"";
+        }
+        bool proxy_ssl = (purl.protocol == "https");
+        return {
+            "host": purl.host,
+            "port": purl.port ?? (proxy_ssl ? 443 : 80),
+            "protocol": purl.protocol ?? "http",
+            "ssl": proxy_ssl,
+            "username": purl.username,
+            "password": purl.password,
+        };
+    }
+
     # Include the scheme for UNIX socket origins too.
     private:internal static string tlsOriginKey(hash<UrlInfo> target) {
         return target.protocol + "|" + HttpRedirectFollower::getOriginKey(target);
@@ -5934,6 +6022,55 @@ printf("%d connection(s) migrated\n", migrated);
         @throw HTTPCLIENT-PROXY-ERROR a UNIX domain socket target was requested with a proxy configured
     */
     private hash<UrlInfo> parseRequestUrl(string url) {
+        hash<UrlInfo> url_info = parseRequestUrlIntern(url);
+        checkBoundOrigin(url_info, getBindingProof());
+        return url_info;
+    }
+
+    #! Returns the origin of a URL if the calling code is not bound to a target, otherwise @ref nothing
+    /** Used by @ref HttpClientOwnerIdentity::decideOrigin().  A URL that is refused has no origin: the request raises
+        the error
+
+        This method is final, so that a decision always names the origin of the URL of the request and the check of the
+        calling code is always made: no subclass can have another origin decided.
+
+        @param url the URL
+
+        @return the origin (see @ref HttpClientCreatorProof::getOriginKey()), or @ref nothing also if the manager binds
+        nobody, as no decision is needed then
+
+        @since %HttpClientIo 1.53
+    */
+    final *string getUnboundOrigin(string url) {
+        if (!lent_proof || getBindingProof()) {
+            return;
+        }
+        try {
+            return HttpClientConnectionManager::getUrlOriginKey(parseRequestUrlIntern(url));
+        } catch (hash<ExceptionInfo> ex) {
+            if (ex.err != "HTTPCLIENT-URL-ERROR" && ex.err != "HTTP-CLIENT-UNKNOWN-PROTOCOL"
+                && ex.err != "HTTPCLIENT-PROXY-ERROR" && ex.err != "HTTP-CLIENT-CREDENTIAL-ORIGIN-ERROR") {
+                rethrow;
+            }
+        }
+    }
+
+    #! Returns @ref True if a thread without a caller continues a request whose starter decided the origin of the URL
+    private:internal bool isDecidedOrigin(string url) {
+        return lent_proof && http_client_request_starter && !http_client_request_limit
+            && !exists SandboxManager::getCallerProgramId()
+            && http_client_request_starter.isDecidedOrigin(self,
+                HttpClientConnectionManager::getUrlOriginKey(parseRequestUrlIntern(url)));
+    }
+
+    #! Returns the canonical form of the origin of a parsed URL
+    private:internal static string getUrlOriginKey(hash<UrlInfo> url_info) {
+        return HttpClientCreatorProof::getOriginKey(url_info.protocol == "https", url_info.host ?? "",
+            url_info.port ?? 0);
+    }
+
+    #! The body of @ref parseRequestUrl(), without the check of the target that binds the calling code
+    private:internal hash<UrlInfo> parseRequestUrlIntern(string url) {
         HttpClientConnectionManager::checkTlsCredentialOrigin(url);
         hash<UrlInfo> url_info;
         try {
@@ -5969,7 +6106,6 @@ printf("%d connection(s) migrated\n", migrated);
             }
             # connections take an integer port; 0 marks the UNIX domain socket target
             url_info.port = 0;
-            checkBoundOrigin(url_info, getBindingProof());
             return url_info;
         }
         if (url_info.protocol != "http" && url_info.protocol != "https") {
@@ -5980,7 +6116,6 @@ printf("%d connection(s) migrated\n", migrated);
         if (!url_info.port) {
             url_info.port = url_info.protocol == "https" ? 443 : 80;
         }
-        checkBoundOrigin(url_info, getBindingProof());
         return url_info;
     }
 
@@ -6134,8 +6269,25 @@ printf("%d connection(s) migrated\n", migrated);
         return exists opts.client_cert || exists opts.client_pk;
     }
 
-    #! Returns @ref True if this manager does not connect through the given proxy; its proxy is not given out
-    /** @param proxy_url the URL of the proxy, or @ref nothing for no proxy
+    #! Returns the URL of the proxy that this manager connects through, if any
+    /** For the modules whose clients share the manager and make a request to another server than their own, such as a
+        token request, which takes the way to the network that the client's own requests take
+
+        Code that holds the manager, also restricted code that it is lent to, can read the URL with any login in it (see
+        @ref sandbox_lent_ownership).
+
+        @return the \c proxy_url option of the manager, or @ref nothing if it connects without a proxy
+
+        @since %HttpClientIo 1.53
+    */
+    *string getProxyUrl() {
+        return opts.proxy_url.val() ? opts.proxy_url : NOTHING;
+    }
+
+    #! Returns @ref True if this manager does not connect through the given proxy
+    /** The result does not tell which proxy it uses; see @ref getProxyUrl() for its URL
+
+        @param proxy_url the URL of the proxy, or @ref nothing for no proxy
 
         @return @ref True if this manager connects through another proxy, or through one if \a proxy_url is not given,
         or without a proxy if it is
@@ -6146,8 +6298,10 @@ printf("%d connection(s) migrated\n", migrated);
         return (opts.proxy_url ?? "") != (proxy_url ?? "");
     }
 
-    #! Returns @ref True if this manager connects through a proxy on another host; its proxy is not given out
-    /** @see @ref HttpUtil::HttpRedirectFollower::isRemoteProxy() "HttpRedirectFollower::isRemoteProxy()"
+    #! Returns @ref True if this manager connects through a proxy on another host
+    /** The result does not tell which proxy it is; see @ref getProxyUrl() for its URL
+
+        @see @ref HttpUtil::HttpRedirectFollower::isRemoteProxy() "HttpRedirectFollower::isRemoteProxy()"
 
         @since HttpClientIo 1.26
     */

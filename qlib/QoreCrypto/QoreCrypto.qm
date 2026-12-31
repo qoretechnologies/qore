@@ -27,7 +27,7 @@
 %modern
 
 module QoreCrypto {
-    version = "1.2";
+    version = "1.3";
     desc = "user module providing generic envelope encryption helpers";
     author = "Qore Technologies, s.r.o.";
     url = "http://qore.org";
@@ -225,6 +225,11 @@ string plaintext = cipher.decryptToString(
     management systems must be assessed individually.
 
     @section qorecrypto_relnotes QoreCrypto Module Release Notes
+
+    @subsection qorecrypto_1_3 QoreCrypto Module Version 1.3
+    - only the trial call of a half-open circuit of a @ref QoreCrypto::ResilientKeyProvider "ResilientKeyProvider"
+      releases its slot if it ends with a deterministic error: such an error in a call that was admitted earlier let a
+      second trial call run at the same time
 
     @subsection qorecrypto_1_2 QoreCrypto Module Version 1.2
     - envelopes and blind indexes made with an earlier version no longer match if their AAD or value has a date, a float

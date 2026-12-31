@@ -1,0 +1,347 @@
+#!/usr/bin/env qore
+# -*- mode: qore; indent-tabs-mode: nil -*-
+# Copyright (C) 2026 Qore Technologies, s.r.o.
+
+# Run by fork-streams.qtest: ForkStreamsScenario.qr <case> <stdout|stderr> <directory>
+#
+# Creates child processes with fork() while another thread writes to a standard stream of the C library, and records what
+# the children and the parent write.  The results are lines in the file "result" of the directory, as the standard
+# streams are redirected.  No step depends on time: a thread that writes more than a pipe has room for is in the write
+# from the first byte that can be read until the pipe is read.  The hang guard only turns a wait without end into a
+# failure: the call stacks of the child are written then, after the last step that it reached.
+
+# provides cpp_api_wait_child()
+%requires cppapiuser
+%requires forkexita
+
+const HangGuard = 30s;
+
+# the parent waits longer for a child that itself waits for a child with the hang guard
+const ParentHangGuard = 100s;
+
+# longer than a pipe has room for on any platform
+const BigSize = 400000;
+
+# the children of the "endless" case
+const Children = 200;
+
+# the threads of a child that write at once, and their texts, each longer than a pipe takes in one piece
+const Threads = 8;
+const Texts = 20;
+const TextSize = 9000;
+
+class ForkStreamsScenario {
+    private {
+        # True for standard output, False for standard error
+        bool out;
+        string dir;
+        File result();
+    }
+
+    constructor(string stream, string dir) {
+        out = stream == "stdout";
+        self.dir = dir;
+        result.open2(dir + DirSep + "result", O_CREAT | O_WRONLY | O_APPEND);
+    }
+
+    run(string test_case) {
+        switch (test_case) {
+            # a child is created with no other thread writing; the child creates its own child while a thread of it
+            # writes, as in the other cases
+            case "control":
+            # a thread writes to the stream when the child is created
+            case "held":
+            # the same, and the text that it writes first was in the buffer of the stream
+            case "buffered":
+                runHeld(test_case);
+                break;
+            # a text is in the buffer of the stream, and no thread uses the stream
+            case "free":
+                runFree();
+                break;
+            # a thread writes again and again while children are created that write too
+            case "endless":
+                runEndless();
+                break;
+            default:
+                throw "UNKNOWN-CASE", test_case;
+        }
+        log("done");
+    }
+
+    private log(string line) {
+        result.write(line + "\n");
+    }
+
+    #! writes the text to the stream of the C library: to standard error as the report of an unhandled exception
+    private put(string text) {
+        ForkStreamsScenario::putTo(out, text);
+    }
+
+    private static putTo(bool out, string text) {
+        if (out) {
+            print(text);
+        } else {
+            ForkExitA::report(text);
+        }
+    }
+
+    #! makes the descriptor of the stream refer to the file
+    private redirect(File f) {
+        (out ? stdout : stderr).redirect(f);
+    }
+
+    private redirectToFile(string name) {
+        File f();
+        f.open2(dir + DirSep + name, O_CREAT | O_WRONLY | O_APPEND);
+        redirect(f);
+    }
+
+    #! reads from the pipe until its end; ends the processes given if nothing arrives and the end does not come
+    private binary readAll(ReadOnlyFile r, softlist<int> pids = (), timeout guard = HangGuard) {
+        binary rv = binary();
+        while (True) {
+            if (!r.isDataAvailable(guard)) {
+                log("HANG");
+                foreach int pid in (pids) {
+                    # without the values of arguments, which can be texts
+                    system(sprintf("command -v gdb >/dev/null && timeout -k 5 60 gdb -nx -p %d -batch "
+                        "-iex 'set print frame-arguments none' -ex 'thread apply all bt' "
+                        ">> '%s/result' 2>&1 < /dev/null", pid, dir));
+                    kill(pid, SIGKILL);
+                }
+                break;
+            }
+            *binary b = r.readBinary(65536, guard);
+            if (!b) {
+                break;
+            }
+            rv += b;
+        }
+        return rv;
+    }
+
+    #! creates a child process that runs the code and ends
+    private int start(code run) {
+        int pid = fork();
+        if (!pid) {
+            try {
+                run();
+            } catch (hash<ExceptionInfo> ex) {
+                log(sprintf("child exception: %s: %s", ex.err, ex.desc));
+                exit(9);
+            }
+            exit(7);
+        }
+        return pid;
+    }
+
+    #! starts a thread that writes the text to the pipe that the stream is redirected to; returns when it is writing
+    private startWriter(ReadOnlyFile r, Counter done, string text) {
+        done.inc();
+        background sub () {
+            on_exit {
+                done.dec();
+            }
+            put(text);
+        }();
+        # the pipe has room for a part of the text, so the thread now waits, with the lock of the stream held
+        if (!r.isDataAvailable(HangGuard)) {
+            throw "HANG", "the writer did not write";
+        }
+    }
+
+    #! reads the pipe until the writer has written its text and the stream is redirected elsewhere
+    private binary finishWriter(ReadOnlyFile r, Counter done) {
+        Counter read_done(1);
+        binary data;
+        background sub () {
+            on_exit {
+                read_done.dec();
+            }
+            data = readAll(r);
+        }();
+        done.waitForZero();
+        redirectToFile("other");
+        read_done.waitForZero();
+        return data;
+    }
+
+    #! logs how much of the text that was in the buffer ("#") and of the writer ("@") the data has, and the other texts
+    /** The report of an exception has none of these characters
+    */
+    private logData(string name, binary data) {
+        string str = data.toString();
+        int size = str.size();
+        int buffered = size - replace(str, "#", "").size();
+        int written = size - replace(str, "@", "").size();
+        log(sprintf("%s: buffered=%d written=%d end=%y child=%y", name, buffered, written, str.find("writer-end") >= 0,
+            str.find("child-text") >= 0));
+    }
+
+    private runHeld(string test_case) {
+        # the stream is redirected to a pipe that is not read until the child has ended
+        hash<PipeInfo> p = File::getPipe();
+        redirect(p.write);
+        p.write.close();
+        Counter writer();
+        if (test_case == "buffered") {
+            ForkExitA::put_text(BigSize);
+            startWriter(p.read, writer, "writer-end\n");
+        } else if (test_case == "held") {
+            startWriter(p.read, writer, strmul("@", BigSize) + "writer-end\n");
+        }
+
+        # the child holds the only write end of this pipe
+        hash<PipeInfo> t = File::getPipe();
+        int pid = start(sub () {
+            t.read.close();
+            runChild(t.write);
+        });
+        t.write.close();
+        log(sprintf("forked writer=%d", writer.getCount()));
+        logTexts(readAll(t.read, pid, ParentHangGuard));
+        log(sprintf("child status=%d", cpp_api_wait_child(pid)));
+        logData("parent", finishWriter(p.read, writer));
+    }
+
+    #! runs in the child
+    private runChild(File threads_out) {
+        log("child: flush");
+        # the pipe of the parent is full: a write to it would wait
+        if (out) {
+            flush();
+        }
+        log("child: redirect");
+        redirectToFile("child");
+        log("child: write");
+        put("child-text\n");
+        if (out) {
+            flush();
+        }
+
+        # a child of this process, created while another thread of it is writing
+        log("child: grandchild");
+        hash<PipeInfo> g = File::getPipe();
+        redirect(g.write);
+        g.write.close();
+        Counter writer();
+        startWriter(g.read, writer, strmul("@", BigSize) + "writer-end\n");
+        hash<PipeInfo> e = File::getPipe();
+        int pid = start(sub () {
+            e.read.close();
+            log("grandchild: redirect");
+            redirectToFile("grandchild");
+            log("grandchild: write");
+            put("grandchild-text\n");
+            log("grandchild: end");
+        });
+        e.write.close();
+        readAll(e.read, pid);
+        log(sprintf("grandchild status=%d", cpp_api_wait_child(pid)));
+        logData("child", finishWriter(g.read, writer));
+
+        log("child: threads");
+        redirect(threads_out);
+        threads_out.close();
+        Counter go(1);
+        Counter ready(Threads);
+        Counter ended(Threads);
+        for (int i = 0; i < Threads; ++i) {
+            background sub (int n) {
+                on_exit {
+                    ended.dec();
+                }
+                ready.dec();
+                go.waitForZero();
+                for (int j = 0; j < Texts; ++j) {
+                    put(ForkStreamsScenario::text(n, j) + "\n");
+                }
+            }(i);
+        }
+        ready.waitForZero();
+        go.dec();
+        ended.waitForZero();
+        log("child: end");
+    }
+
+    private static string text(int n, int j) {
+        return sprintf("<%d-%d:%s>", n, j, strmul("~", TextSize));
+    }
+
+    #! logs how many of the texts of the threads are in the data once and whole
+    private logTexts(binary data) {
+        hash<string, int> found;
+        foreach string line in (data.toString().split("\n")) {
+            int pos = line.find("<");
+            if (pos >= 0) {
+                ++found{line.substr(pos)};
+            }
+        }
+        int whole = 0;
+        for (int i = 0; i < Threads; ++i) {
+            for (int j = 0; j < Texts; ++j) {
+                if (found{text(i, j)} == 1) {
+                    ++whole;
+                }
+            }
+        }
+        string str = data.toString();
+        log(sprintf("texts=%d size=%d", whole, str.size() - replace(str, "~", "").size()));
+    }
+
+    private runFree() {
+        hash<PipeInfo> p = File::getPipe();
+        redirect(p.write);
+        p.write.close();
+        ForkExitA::put_text(1000);
+        int pid = start(sub () {
+            put("child-text\n");
+        });
+        log(sprintf("child status=%d", cpp_api_wait_child(pid)));
+        Counter writer();
+        put("writer-end\n");
+        logData("both", finishWriter(p.read, writer));
+    }
+
+    private static printEndless(bool out, Counter go_on, Counter printer) {
+        on_exit {
+            printer.dec();
+        }
+        while (go_on.getCount()) {
+            ForkStreamsScenario::putTo(out, "@\n");
+        }
+    }
+
+    private runEndless() {
+        redirectToFile("endless");
+        Counter go_on(1);
+        Counter printer(1);
+        # the thread uses nothing that a child uses: a child can inherit the lock of an object or a variable held, which
+        # is not repaired there
+        background ForkStreamsScenario::printEndless(out, go_on, printer);
+        int ended = 0;
+        for (int i = 0; i < Children; ++i) {
+            hash<PipeInfo> e = File::getPipe();
+            int pid = start(sub () {
+                e.read.close();
+                put(sprintf("<%d>\n", i));
+            });
+            e.write.close();
+            readAll(e.read, pid);
+            int status = cpp_api_wait_child(pid);
+            if (status != 7) {
+                log(sprintf("child %d status=%d", i, status));
+                break;
+            }
+            ++ended;
+        }
+        go_on.dec();
+        printer.waitForZero();
+        log(sprintf("ended=%d", ended));
+    }
+}
+
+string test_case = shift ARGV;
+ForkStreamsScenario s(shift ARGV, shift ARGV);
+s.run(test_case);

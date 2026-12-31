@@ -8,6 +8,12 @@
 
     @section logger_bin_3_0 logger_bin Module Version 3.0
 
+    Appenders (@ref Qore::Logger::LoggerAppender "LoggerAppender", @ref Qore::Logger::LoggerAppenderWithLayout
+    "LoggerAppenderWithLayout" and @ref Qore::Logger::LoggerAppenderFile "LoggerAppenderFile"),
+    @ref Qore::Logger::LoggerPattern "LoggerPattern" and @ref Qore::Logger::LoggerLayoutPattern "LoggerLayoutPattern"
+    objects can be copied; the methods of a copy raised \c OBJECT-INCOMPATIBLE before.  The copy of an appender is
+    closed at first, and opening or closing it has no effect on the original.
+
     The new @ref Qore::Logger::RestrictedLogger "RestrictedLogger" class logs through a
     @ref Qore::Logger::Logger "Logger" or any other @ref Qore::Logger::LoggerInterface "LoggerInterface" (a logger
     wrapper, a logger of the user's class) without giving access to its configuration, for a host that gives a logger to

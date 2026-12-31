@@ -1494,6 +1494,8 @@ Holding a raw `QoreObject*` or `AbstractPrivateData*` without a ref is safe when
 
 If you rely on Pattern A's invariant, verify that the internal-member slot is actually populated by the QPP constructor. A raw pointer *without* a corresponding `setValueIntern` call is the shape of a cycle leak.
 
+The object can be deleted while a method of the class still runs in another thread, which holds a reference to the private data only.  The private data therefore takes over the references of the raw pointers when the object is deleted: in the class's `destructor()`, and in `AbstractDestructorPrivateData::objectReleased()` (`include/qore/AbstractPrivateData.h`), which the core calls in its place for an object whose destructor is not run (its constructor failed, it could not be deserialized, or the call of its destructor was refused).  The same interface serves private data that holds what only the destructor releases, such as a reference to its own object.
+
 ## Deleting long chains
 
 Deleting an object releases the objects and closures it references, and deleting a closure-bound variable releases
@@ -1512,18 +1514,52 @@ limit, at that of a thread in the stack guard. The deletion loop is per thread, 
 is empty when the loop takes a deletion from it receives the deletions deferred by that one, so a chain uses one queue
 however long it is.
 
-The loop does not change where a recursion through destructors stops. Each deferred deletion records the stack that
-the user code recursion it replaces would have used: the stack recorded for the deletion the loop was making when it
-was deferred, plus, when a destructor that started during that deletion was still running (counted by
-`RObject::DestructorRunHelper` around the destructor call), the stack used between the loop's frame and the point
-where it was deferred. A deletion deferred while releasing the data of an object whose destructor has returned adds
-nothing: that recursion is the one the loop makes iterative, so a chain of any length is deleted, destructors
-included. While the loop makes the deletion, `QoreElidedStackHelper`
-moves the thread's stack limit towards the current position by that amount, so every stack check, such as the one made
-when a destructor written in Qore is called, raises `STACK-LIMIT-EXCEEDED` at the depth where the recursion would have
-raised it. A destructor that deletes a new object of its own class therefore raises the exception, as it did before
-deletions were deferred, instead of making the loop iterate and allocate without end
-(`examples/test/qore/misc/destructor-recursion/destructor-recursion.qtest`).
+Only the release of data is deferred. What the code of a destructor releases, with `delete`, `remove`, an assignment or
+the end of a block, is deleted before the code goes on, however deep the deletion is nested: while the code of a
+destructor written in Qore runs, the thread has no deletion loop (`RObject::DestructorCodeHelper` in
+`UserDestructorVariant::evalDestructor()`), so a deletion that the code makes is made at once, and one nested too deeply
+in the data that it releases starts a loop of its own, which ends before the deletion returns. The destructor of a
+builtin class releases data. Some also call code that can be written in Qore, and the helper exists for that call too; a
+new destructor that calls such code needs it as well, and so does one of an external module, which cannot use the helper
+unless the call goes through a function of the library that has it. The stack check bounds only the call of code, so
+what the place itself owns (the object with the method, a callback, its argument) is released after the helper has
+ended, unless it can be the last reference only after the code has run, which has checked the stack then. A place whose
+data can hold the next link of a chain releases it under a helper made with `data_at_limit`, which leaves the deletion
+loop in place where the stack limit is reached, so that the data is released without a recursion; the call of code
+inside it has a plain helper of its own, as code can run there too, on the part of the stack kept for destructors (the
+`del` code of the modules in a compiled script has none: their Program is that of the script, which no other object
+holds). The present ones, and the other places that a deletion reaches on such a way, are:
+
+- `AbstractConnectionPool` (`destroyResource()`), also while the exception that the method raised is released, which can
+  hold the next pool;
+- `AbstractThreadResource` (`cleanup()`) and `SqlMutationDeclaration` (`popMutationDeclaration()`);
+- `Datasource`, `DatasourcePool` and `SQLStatement`, whose open transaction is rolled back, by the call of the mutation
+  observer (`SqlMutationContext::dispatchOwn()`);
+- `Program`, whose exit hooks run and whose variables and constants are deleted while its code can still run
+  (`qore_program_private::waitForTerminationAndClear()`, for each way in which a Program loses its last reference); its
+  data can hold the next Program, and no stack check is made for that recursion, so there the helper leaves the
+  deletion loop in place where the stack limit is reached, and an object that a variable of such a Program holds may be
+  deleted only after the Program's code can no longer run; an exit hook has a helper of its own for its call, and is
+  released outside it, as it can hold the next Program; one for which no stack is left is not run, and its
+  `STACK-LIMIT-EXCEEDED` is reported;
+- the cleanup of thread resources, also those of a Program that is deleted (`ThreadResourceList::purge()`);
+  the call has the helper, and the resource, or the callback with its argument, is released outside it;
+- the entry into the Program of a destructor's class, and its end: the thread entry and exit handlers of the Program
+  with the value that the entry handler returns, its thread initialization code, and the `onAttach()` and `onDetach()`
+  callbacks of a debugger;
+- a message that a builtin destructor logs with a logger object (`QoreLoggerBridge`), also while an exception that the
+  logger raised is released;
+- a class that writes to an output stream in its destructor, such as `AvroFileWriter` (`OutputStreamWrapper`);
+- `AsyncIoController`, for operations that no I/O thread takes any more or that a destructor cancels on its own thread
+  (`AsyncIoControllerPriv::stop()`, with `data_at_limit`, as the operations are released there, and
+  `AsyncIoControllerPriv::callAbort()`; `abort()`).
+
+A recursion through the code of destructors is therefore a recursion on the thread's stack, and the stack check made
+when a destructor or such a method is called bounds it: a destructor that deletes a new object of its own class raises
+`STACK-LIMIT-EXCEEDED` (`examples/test/qore/misc/destructor-recursion/destructor-recursion.qtest`), and a chain of data
+of any length is deleted, destructors included, also when code releases it. Pools linked by the exceptions of
+`destroyResource()` are releases of exceptions within each other, whose hard limit ends them
+(`QORE_EXCEPTION_RELEASE_HARD_MAX`; `design/cooperative-cancellation.md`) if the stack does not end first.
 
 ## `rrefs` / `realRef()`: when to use it
 

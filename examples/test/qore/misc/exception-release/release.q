@@ -94,10 +94,8 @@ class PoolHolder inherits Qore::Thread::AbstractConnectionPool {
 # a chain of connection pools: each pool's destroyResource() raises an exception whose argument is the next pool, so
 # releasing it destroys that pool during the release, which runs its destroyResource() through ConnectionPool's
 # nested ExceptionSink::clear() - the one C++ path that starts a release inside a release.  The pool runs through
-# its builtin destructor (so the release cap's destructor helper does see it), but the release count does not grow
-# with the chain: object deletions recurse only to QORE_OBJECT_DELETE_RECURSION_DEPTH and defer deeper ones to the
-# thread deletion loop, so each nested release returns its count and the peak stays near that depth, below the cap;
-# the chain is bounded instead by the Qore stack-depth guard (the stack of the elided recursion is charged to it)
+# its builtin destructor, which deletes at once what the exception holds: the chain is a recursion on the thread's
+# stack, whose releases all count, so the hard limit bounds it, or the stack-depth guard on a small stack
 class PoolChainRes inherits Qore::Thread::AbstractPoolableResource {
     nothing close() {}
 }

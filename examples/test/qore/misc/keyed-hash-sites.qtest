@@ -32,6 +32,9 @@ class KeyedHashSitesTest inherits QUnit::Test {
             "http3-server-4",
             "http3-server-5",
             "http3-server-6",
+            "http3-server-7",
+            "http3-server-8",
+            "http3-server-9",
         );
 
         #! the time limit of a child process

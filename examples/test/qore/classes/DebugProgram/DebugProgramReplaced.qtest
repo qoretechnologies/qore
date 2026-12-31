@@ -1,0 +1,247 @@
+#!/usr/bin/env qore
+# -*- mode: qore; indent-tabs-mode: nil -*-
+# Copyright (C) 2026 Qore Technologies, s.r.o.
+
+%modern
+%allow-debugger
+%no-child-restrictions
+
+%prepend-module-path "${SCRIPT_DIR}/../../../../../qlib"
+%requires QUnit
+
+%exec-class DebugProgramReplacedTest
+
+#! records the functions that the debugged Programs enter
+class Recorder inherits DebugProgram {
+    public {
+        Queue events;
+        string name;
+    }
+
+    constructor(Queue events, string name) {
+        self.events = events;
+        self.name = name;
+    }
+
+    onAttach(ProgramControl pgm, reference rs, reference rts) {
+        rs = DebugStep;
+    }
+
+    onDetach(ProgramControl pgm, reference rs, reference rts) {
+    }
+
+    onStep(ProgramControl pgm, int block, *int sid, *int bid, reference flow, reference rs, reference rts) {
+        rs = DebugStep;
+    }
+
+    onFunctionEnter(ProgramControl pgm, int sid, reference rs, reference rts) {
+        rs = DebugStep;
+        events.push(name);
+    }
+
+    onFunctionExit(ProgramControl pgm, int sid, reference value, reference rs, reference rts) {
+        rs = DebugStep;
+    }
+
+    onException(ProgramControl pgm, int sid, hash<auto> ex, reference dismiss, reference rs, reference rts) {
+        rs = DebugStep;
+    }
+
+    onExit(ProgramControl pgm, int sid, reference value, reference rs, reference rts) {
+        rs = DebugStep;
+    }
+}
+
+#! its callback waits until it is told to go on
+class BlockingRecorder inherits Recorder {
+    private {
+        Queue go;
+    }
+
+    constructor(Queue events, string name, Queue go) : Recorder(events, name) {
+        self.go = go;
+    }
+
+    onFunctionEnter(ProgramControl pgm, int sid, reference rs, reference rts) {
+        rs = DebugStep;
+        events.push(name);
+        go.get(60s);
+    }
+}
+
+#! The debugger that is added last gets the events of a Program, also after the one that it replaced is gone
+class DebugProgramReplacedTest inherits QUnit::Test {
+    constructor() : Test("DebugProgramReplaced", "1.0", \ARGV) {
+        map addTestCase("the first debugger: " + $1, \replacedTest(), $1),
+            ("removeProgram", "waitForTerminationAndClear", "delete");
+        addTestCase("the second debugger is deleted first", \secondDeletedTest());
+        map addTestCase("the first debugger is added again, removed before: " + $1, \addedAgainTest(), $1),
+            (True, False);
+        map addTestCase("data breakpoints: " + $1, \dataBreakpointTest(), $1),
+            ("removeProgram", "waitForTerminationAndClear", "delete");
+        addTestCase("a debugger replaced in its callback", \callbackTest());
+%ifdef QoreDebug
+        addTestCase("a debugger replaced while it adds a data breakpoint", \addRaceTest());
+%endif
+        set_return_value(main());
+    }
+
+    private static Program getProgram() {
+        Program p(PO_NEW_STYLE | PO_ALLOW_DEBUGGER);
+        p.parse("our int x = 1;\nint sub value() { return 1; }", "debugged");
+        p.run();
+        return p;
+    }
+
+    private static ProgramControl control(Program p) {
+        return ProgramControl::resolveProgramId(p.getProgramId());
+    }
+
+    #! calls the Program and returns the names of the debuggers that got the event
+    private static list<auto> call(Program p, Queue events) {
+        p.callFunction("value");
+        return map events.get(0), xrange(0, events.size());
+    }
+
+    #! ends a debugger of the Program
+    private static end(string how, Recorder d, Program p) {
+        switch (how) {
+            case "removeProgram": d.removeProgram(control(p)); break;
+            case "waitForTerminationAndClear": d.waitForTerminationAndClear(); break;
+            case "delete": delete d; break;
+        }
+    }
+
+    replacedTest(string how) {
+        Queue events();
+        Program p = getProgram();
+        Recorder first(events, "first");
+        Recorder second(events, "second");
+        first.addProgram(control(p));
+        assertEq(("first",), call(p, events));
+        second.addProgram(control(p));
+        assertEq(("second",), call(p, events));
+        end(how, first, p);
+        assertEq(("second",), call(p, events), "the second debugger stays attached");
+        assertEq(1, second.getAllPrograms().size());
+        second.removeProgram(control(p));
+        assertEq((), call(p, events));
+    }
+
+    secondDeletedTest() {
+        Queue events();
+        Program p = getProgram();
+        Recorder first(events, "first");
+        Recorder second(events, "second");
+        first.addProgram(control(p));
+        second.addProgram(control(p));
+        delete second;
+        assertEq((), call(p, events), "no debugger is attached");
+        delete first;
+        assertEq((), call(p, events));
+        # another debugger can be added
+        Recorder third(events, "third");
+        third.addProgram(control(p));
+        assertEq(("third",), call(p, events));
+    }
+
+    addedAgainTest(bool remove_first) {
+        Queue events();
+        Program p = getProgram();
+        Recorder first(events, "first");
+        Recorder second(events, "second");
+        first.addProgram(control(p));
+        second.addProgram(control(p));
+        if (remove_first) {
+            first.removeProgram(control(p));
+        }
+        first.addProgram(control(p));
+        assertEq(("first",), call(p, events));
+        assertEq(1, first.getAllPrograms().size());
+        delete second;
+        assertEq(("first",), call(p, events));
+        first.removeProgram(control(p));
+        assertEq((), call(p, events));
+    }
+
+    #! the data breakpoints of a debugger end when it is replaced; those of the other one stay
+    dataBreakpointTest(string how) {
+        Queue events();
+        Program p = getProgram();
+        Recorder first(events, "first");
+        Recorder second(events, "second");
+        hash<DataBreakpointTarget> target = <DataBreakpointTarget>{"var": "x"};
+        first.addProgram(control(p));
+        int id1 = first.addDataBreakpoint(control(p), target);
+        assertEq((id1,), map $1.id, first.getDataBreakpoints(control(p)));
+        second.addProgram(control(p));
+        assertEq((), second.getDataBreakpoints(control(p)), "the ones of the first debugger have ended");
+        int id2 = second.addDataBreakpoint(control(p), target);
+        # the debugger that was replaced has no access to them
+        assertThrows("DATA-BREAKPOINT-ERROR", \first.addDataBreakpoint(), (control(p), target));
+        assertThrows("DATA-BREAKPOINT-ERROR", \first.removeDataBreakpoint(), (control(p), id2));
+        end(how, first, p);
+        assertEq((id2,), map $1.id, second.getDataBreakpoints(control(p)), "the ones of the second debugger stay");
+        second.removeProgram(control(p));
+        # nothing is left for the next debugger
+        Recorder third(events, "third");
+        third.addProgram(control(p));
+        assertEq((), third.getDataBreakpoints(control(p)));
+    }
+
+    #! the callback of the first debugger ends after it was replaced and removed
+    callbackTest() {
+        Queue events();
+        Queue go();
+        Queue results();
+        Program p = getProgram();
+        BlockingRecorder first(events, "first", go);
+        Recorder second(events, "second");
+        first.addProgram(control(p));
+        code run = sub () { results.push(p.callFunction("value")); };
+        background run();
+        assertEq("first", events.get(60s));
+        # the other thread is in the callback
+        second.addProgram(control(p));
+        first.removeProgram(control(p));
+        assertEq(0, results.size());
+        go.push(True);
+        assertEq(1, results.get(60s));
+        events.clear();
+        assertEq(("second",), call(p, events));
+    }
+
+%ifdef QoreDebug
+    #! the data breakpoint of a debugger that is replaced before it was added, or before the last check, is not kept
+    addRaceTest() {
+        foreach int stage in (1, 2) {
+            Queue events();
+            Queue results();
+            Program p = getProgram();
+            Recorder first(events, "first");
+            Recorder second(events, "second");
+            first.addProgram(control(p));
+            dbg_arm_data_breakpoint_add_gate();
+            on_exit dbg_release_data_breakpoint_add_gate(2);
+            code add = sub () {
+                try {
+                    first.addDataBreakpoint(control(p), <DataBreakpointTarget>{"var": "x"});
+                    results.push("added");
+                } catch (hash<ExceptionInfo> ex) {
+                    results.push(ex.err);
+                }
+            };
+            background add();
+            assertTrue(dbg_wait_data_breakpoint_add_gate(1, 60000));
+            if (stage == 2) {
+                dbg_release_data_breakpoint_add_gate(1);
+                assertTrue(dbg_wait_data_breakpoint_add_gate(2, 60000));
+            }
+            second.addProgram(control(p));
+            dbg_release_data_breakpoint_add_gate(2);
+            assertEq("DATA-BREAKPOINT-ERROR", results.get(60s), "stage " + stage);
+            assertEq((), second.getDataBreakpoints(control(p)), "stage " + stage);
+        }
+    }
+%endif
+}

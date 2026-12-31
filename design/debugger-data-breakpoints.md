@@ -369,10 +369,14 @@ the code at the event, after an exception that the event already has.
   global variable takes the snapshot then; a watch of a local variable is enabled with no snapshot, which its thread
   takes at its next event (no other thread reads the local variables of a thread).  A write that races with an enable
   can be missed or reported once.
-- The watches of a Program are cleared when the Program leaves its debugger
-  (`qore_debug_program_private::removeProgram()` and `removeAllPrograms()`), which also happens when it is deleted,
-  and in the registry's destructor.  `addDataBreakpoint()` checks after adding a watch that the Program is still a
-  debug target of the debugger, and removes the watch otherwise, so that a watch never outlives the debugger.
+- A Program has one debugger, the one that was added last, and each watch belongs to the attachment of the
+  debugger that added it (`Watch::owner`, `qore_program_private::dbg_attachment`: a number for each attachment, so that
+  a debugger that is attached again starts anew).  The watches of a debugger are cleared when the Program leaves
+  it (`qore_debug_program_private::removeProgram()` and `removeAllPrograms()`), which also happens when the Program is
+  deleted, and when another debugger replaces it (`addProgram()`); the registry's destructor clears all.  A debugger
+  that was replaced therefore never clears the watches of the one that replaced it, whichever of them leaves first.
+  `addDataBreakpoint()` checks after adding a watch that the debugger still debugs the Program, and removes the watch
+  otherwise, so that a watch never outlives its debugger; a debugger that was replaced has no access to the watches.
 
 ## API
 

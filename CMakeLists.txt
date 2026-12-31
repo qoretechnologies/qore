@@ -3302,6 +3302,8 @@ endif()
 
 # prepare qore target
 add_executable(qore ${QORE_CPP_SRC})
+include("${CMAKE_SOURCE_DIR}/cmake/QoreGlibcJemalloc.cmake")
+qore_link_glibc_jemalloc(qore)
 add_dependencies(qore qore-aot-link-config)
 target_link_libraries(qore libqore)
 # the objects of the executable are compiled position-independent as for a shared library (-fPIC, not -fPIE), so
@@ -3719,6 +3721,7 @@ if (UNIX AND NOT APPLE AND (CMAKE_CXX_COMPILER_ID STREQUAL "GNU" OR CMAKE_CXX_CO
     target_compile_options(qcc PRIVATE -fPIC)
 endif()
 target_include_directories(qcc PRIVATE ${ZSTD_INCLUDE_DIRS} ${ZSTD_INCLUDE_DIR})
+qore_link_glibc_jemalloc(qcc)
 target_link_libraries(qcc libqore ${ZLIB_LIBRARIES} ${QORE_ZSTD_LIBS} ${CMAKE_DL_LIBS})
 target_compile_definitions(qcc PRIVATE
     QORE_QCC_INSTALL_INCLUDE_DIR="${CMAKE_INSTALL_FULL_INCLUDEDIR}"
@@ -4637,6 +4640,7 @@ qore_user_module("qlib/LoggerSemanticSearch")
 qore_user_module("qlib/ProviderIndexUtil")
 qore_user_module("qlib/Krb5Util")
 qore_user_module("qlib/Mime.qm")
+qore_user_module("qlib/PropertyGen.qm")
 qore_user_module("qlib/QUnit.qm")
 qore_user_module("qlib/TextWrap.qm")
 qore_user_module("qlib/CommandLineValues.qm")

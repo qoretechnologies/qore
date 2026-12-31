@@ -5533,6 +5533,8 @@ try {
     \c endline or \c offset is not a 32-bit integer; a \c "System" exception has no \c err or \c desc that is a
     string that is not empty; or the function is called by the code of a @ref Qore::Program "Program" other than the
     one whose catch block or on_error handler handles the exception (see the notes)
+    @throw LOCK-ERROR an exception hash of the chain, a call stack list, or an entry of a call stack that a
+    @ref weak_assignment_operator "weak reference" designates, or did before, cannot be locked to copy it
 
     @note
     - The chain is built completely before it replaces the chain of the exception: when the function raises an
@@ -5600,6 +5602,8 @@ on_error {
     integer, a \c next that is not a hash), a \c "System" exception has no \c err or \c desc that is a string that is
     not empty, the chain has more than 20 exceptions, or the function is called by the code of a
     @ref Qore::Program "Program" other than the one whose catch block or on_error handler handles the exception
+    @throw LOCK-ERROR an exception hash of the chain, a call stack list, or an entry of a call stack that a
+    @ref weak_assignment_operator "weak reference" designates, or did before, cannot be locked to copy it
 
     @see @ref exception_chain
 

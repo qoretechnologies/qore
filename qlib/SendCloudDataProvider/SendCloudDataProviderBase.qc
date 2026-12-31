@@ -25,6 +25,26 @@
 #! Contains all public definitions in the SendCloudDataProvider module
 public namespace SendCloudDataProvider {
 
+#! A client for another base URL that a thread makes, for the threads that wait for it
+public class SendCloudClientLogin {
+    public {
+        #! zero when the thread is done
+        Counter done(1);
+        #! the client, if it was made
+        *RestClientIo::RestClientIo client;
+        #! the error, if not
+        *hash<ExceptionInfo> ex;
+    }
+
+    #! Returns @ref True if the server refused the login or could not be reached
+    /** This is an answer for the waiting threads as well.  Other errors, such as the end of the time limit of the other
+        thread, the network policy of its caller, or a cancelled request, are not
+    */
+    bool isRefused() {
+        return ex && ex.err =~ /^(HTTP|OAUTH2|REST|SOCKET|SSL)/ && ex.err !~ /-CANCELLED$/;
+    }
+}
+
 #! Base class for SendCloud data providers
 public class SendCloudDataProviderBase inherits DataProvider::AbstractDataProvider {
     public {
@@ -71,6 +91,15 @@ public class SendCloudDataProviderBase inherits DataProvider::AbstractDataProvid
         #! Lazy REST clients keyed by base URL (origin or origin+prefix).
         #! Used for cross-host endpoints (servicepoints subdomain) and v3 prefix calls.
         hash<string, RestClientIo::RestClientIo> base_url_clients;
+
+        #! Lock protecting @ref base_url_clients, @ref base_url_logins, and @ref token_updates
+        transient Mutex base_url_clients_lock();
+
+        #! The clients that threads are making now: base URL -> object; protected by @ref base_url_clients_lock
+        transient hash<string, SendCloudClientLogin> base_url_logins;
+
+        #! The number of calls of @ref updateConnectionTokenImpl()
+        transient int token_updates = 0;
 
         #! Cached shipping-method-id → shipping-option-code translations from the v3
         #! compatibility endpoint (process-local; safe to cache as IDs are stable).
@@ -183,10 +212,23 @@ public class SendCloudDataProviderBase inherits DataProvider::AbstractDataProvid
         }
     }
 
-    #! Accepts a LoggerInterface object for logging (or clears it)
+    #! Sets the logger of the data provider and of its REST clients (also those of the v3 API and the service points)
+    /** Each client gets the logger only if the calling code may give it to it (see
+        @ref Logger::LoggerWrapper::mayGiveLoggerTo() "LoggerWrapper::mayGiveLoggerTo()"), and keeps its logger
+        otherwise; a client that was given to the data provider gets the logger too, for all of its users
+
+        @throw SANDBOX-OBJECT-ACCESS-ERROR code that is sandboxed or acts for sandboxed code tried to change the logger
+        of a data provider that its sandbox did not create (see
+        @ref Logger::LoggerWrapper::setLogger() "LoggerWrapper::setLogger()")
+    */
     setLogger(*LoggerInterface logger) {
-        # RestClientIo does not support setLogger()
-        LoggerWrapper::setLogger(logger);
+        # the owner check, then the REST clients (each read once here), which get the logger only if the caller may
+        # give it to them, and the logger of the provider, which its child providers get: all or nothing
+        *hash<string, RestClientIo::RestClientIo> clients = base_url_clients;
+        Logger::LoggerWrapper::setLoggerAndGiveTo(logger, (rest,) + clients.values());
+        # a client that getBaseUrlClient() stored meanwhile can have the previous logger
+        map syncLazyClientLogger($1.value, NOTHING, True), (base_url_clients ?? {}).pairIterator(),
+            $1.value !== clients{$1.key};
     }
 
     #! Makes a GET request to the SendCloud API
@@ -290,8 +332,8 @@ public class SendCloudDataProviderBase inherits DataProvider::AbstractDataProvid
         if (params) {
             path += "?" + buildQueryString(params);
         }
-        RestClientIo::RestClientIo client = getBaseUrlClient(origin);
         try {
+            RestClientIo::RestClientIo client = getBaseUrlClient(origin);
             hash<auto> response = client.restGet(path);
             return response.body;
         } catch (hash<ExceptionInfo> ex) {
@@ -310,8 +352,8 @@ public class SendCloudDataProviderBase inherits DataProvider::AbstractDataProvid
         if (params) {
             url += "?" + buildQueryString(params);
         }
-        RestClientIo::RestClientIo client = getBaseUrlClient(V3BaseUrl);
         try {
+            RestClientIo::RestClientIo client = getBaseUrlClient(V3BaseUrl);
             hash<auto> response = client.restGet(url);
             return response.body;
         } catch (hash<ExceptionInfo> ex) {
@@ -327,8 +369,8 @@ public class SendCloudDataProviderBase inherits DataProvider::AbstractDataProvid
     */
     auto doV3Post(string path, hash<auto> body) {
         string url = "/" + path;
-        RestClientIo::RestClientIo client = getBaseUrlClient(V3BaseUrl);
         try {
+            RestClientIo::RestClientIo client = getBaseUrlClient(V3BaseUrl);
             hash<auto> response = client.restPost(url, body);
             return response.body;
         } catch (hash<ExceptionInfo> ex) {
@@ -380,9 +422,57 @@ public class SendCloudDataProviderBase inherits DataProvider::AbstractDataProvid
         @throw SENDCLOUD-ERROR no credentials are available
     */
     private RestClientIo::RestClientIo getBaseUrlClient(string base_url) {
-        *RestClientIo::RestClientIo c = base_url_clients{base_url};
-        if (c) {
-            return c;
+        while (True) {
+            SendCloudClientLogin login;
+            bool own = False;
+            # registered before the entry is made, so that no error can leave threads waiting for ever
+            on_exit if (own) {
+                defer_thread_cancel(sub () {
+                    {
+                        AutoLock al(base_url_clients_lock);
+                        remove base_url_logins{base_url};
+                    }
+                    login.done.dec();
+                });
+            }
+            {
+                AutoLock al(base_url_clients_lock);
+                if (*RestClientIo::RestClientIo c = base_url_clients{base_url}) {
+                    return c;
+                }
+                if (base_url_logins{base_url}) {
+                    login = base_url_logins{base_url};
+                } else {
+                    login = new SendCloudClientLogin();
+                    own = True;
+                    base_url_logins{base_url} = login;
+                }
+            }
+            if (own) {
+                return makeBaseUrlClient(base_url, login);
+            }
+            # the client logs in when it is made: threads that need the same one wait for the thread that makes it
+            login.done.waitForZero();
+            if (login.client) {
+                return login.client;
+            }
+            if (login.isRefused()) {
+                throw login.ex.err, login.ex.desc, login.ex.arg;
+            }
+            # the other thread was stopped, for example
+        }
+    }
+
+    #! Makes the client for a base URL
+    /** @param base_url the base URL
+        @param login the object that other threads wait for
+    */
+    private:internal RestClientIo::RestClientIo makeBaseUrlClient(string base_url, SendCloudClientLogin login) {
+        on_error login.ex = $1;
+        int updates;
+        {
+            AutoLock al(base_url_clients_lock);
+            updates = token_updates;
         }
         if (!sc_creds) {
             throw "SENDCLOUD-ERROR",
@@ -415,9 +505,64 @@ public class SendCloudDataProviderBase inherits DataProvider::AbstractDataProvid
                 "password": sc_creds.secret_key,
             };
         }
-        c = new RestClientIo::RestClientIo(copts);
-        base_url_clients{base_url} = c;
-        return c;
+        while (True) {
+            RestClientIo::RestClientIo c(copts);
+            {
+                AutoLock al(base_url_clients_lock);
+                if (updates != token_updates && isRestOrigin(base_url)) {
+                    # the provider's client got a token meanwhile, so this one can have its old login
+                    updates = token_updates;
+                    continue;
+                }
+                storeBaseUrlClient(base_url, c);
+            }
+            # the client is created on first use: once it is stored, where setLogger() reaches it, it gets the logger
+            # that the provider has, or that of the provider's client, unless the calling code may not give it to the
+            # client
+            syncLazyClientLogger(c, rest, True);
+            return login.client = c;
+        }
+    }
+
+    #! Returns @ref True if the URL is on the origin of the provider's client
+    private bool isRestOrigin(string url) {
+        return rest && HttpRedirectFollower::getOriginKey(HttpRedirectFollower::parseOrigin(url))
+            == HttpRedirectFollower::getOriginKey(HttpRedirectFollower::parseOrigin(rest.getUrl()));
+    }
+
+    private *string getUpdateConnectionUnsupportedReasonImpl() {
+        return UCUR_CLIENT;
+    }
+
+    #! Updates a renewed token in place on @ref rest
+    /** The clients for other base URLs have the credentials of the connection and a login of their own (or share that
+        of @ref rest for the same origin), which they renew themselves.  They do not get the token: with it they would
+        hold the same refresh token as @ref rest without sharing its login.  @ref rest leaves the login that it shares
+        when it takes a new token, so the clients that shared it are made again when they are needed
+    */
+    private bool updateConnectionTokenImpl(hash<DataProvider::ConnectionTokenInfo> info) {
+        if (!rest) {
+            return False;
+        }
+        # released after the lock
+        hash<string, RestClientIo::RestClientIo> old_clients;
+        on_exit defer_thread_cancel(sub () {
+            AutoLock al(base_url_clients_lock);
+            ++token_updates;
+            foreach string url in (keys base_url_clients) {
+                if (isRestOrigin(url)) {
+                    old_clients{url} = remove base_url_clients{url};
+                }
+            }
+        });
+        return rest.updateToken(info.token_type, info.token, info.refresh_token, info.token_expiry);
+    }
+
+    #! Stores the client of a base URL, which setLogger() gives a new logger from then on
+    /** Called with @ref base_url_clients_lock held
+    */
+    private storeBaseUrlClient(string base_url, RestClientIo::RestClientIo client) {
+        base_url_clients{base_url} = client;
     }
 
     #! Fetches raw bytes from an endpoint (for PDF/binary downloads)

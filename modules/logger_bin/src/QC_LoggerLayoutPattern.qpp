@@ -101,6 +101,16 @@ LoggerLayoutPattern::constructor(string pattern = "%r [%t] %p %c - %m%n") {
     self->setPrivate(CID_LOGGERLAYOUTPATTERN, llp.release());
 }
 
+//! Creates a copy of the layout, whose pattern can be changed without an effect on the original
+/** @note the \c %%h, \c %%P and \c %%E fields of a copy that code restricted from external information makes are
+    empty (see @ref sandbox_ambient_host_data)
+
+    @since %Qore 3.0 a layout can be copied
+*/
+LoggerLayoutPattern::copy() {
+    self->setPrivate(CID_LOGGERLAYOUTPATTERN, new QoreLoggerLayoutPattern(self, *llp));
+}
+
 //! Returns a formatted string for an input pattern
 /**
     Format event record

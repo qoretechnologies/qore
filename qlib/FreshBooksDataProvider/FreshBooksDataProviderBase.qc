@@ -104,6 +104,12 @@ public class FreshBooksDataProviderBase inherits DataProvider::AbstractDataProvi
         #! The REST client object for API calls
         FreshBooksRestClient::FreshBooksRestClientIo rest;
 
+        #! Lock protecting @ref rest
+        transient Mutex rest_lock();
+
+        #! Cycle-scoped snapshot of @ref rest during a poll (owned by the polling thread)
+        *FreshBooksRestClient::FreshBooksRestClientIo active_poll_rest;
+
         #! The connection object, if applicable
         *FreshBooksRestClient::FreshBooksRestConnection conn;
     }
@@ -136,6 +142,7 @@ public class FreshBooksDataProviderBase inherits DataProvider::AbstractDataProvi
 
     #! Returns the REST client
     FreshBooksRestClient::FreshBooksRestClientIo getRestClient() {
+        AutoLock al(rest_lock);
         return rest;
     }
 
@@ -150,6 +157,7 @@ public class FreshBooksDataProviderBase inherits DataProvider::AbstractDataProvi
 
     #! Returns the connection, if any
     *FreshBooksRestClient::FreshBooksRestConnection getConnection() {
+        AutoLock al(rest_lock);
         return conn;
     }
 
@@ -163,9 +171,18 @@ public class FreshBooksDataProviderBase inherits DataProvider::AbstractDataProvi
         @ref Logger::LoggerWrapper::setLogger() "LoggerWrapper::setLogger()")
     */
     setLogger(*LoggerInterface logger) {
-        # the owner check, then the REST client (read once here), which gets the logger only if the caller may give it
-        # to it, and the logger of the provider, which its child providers get: all or nothing (qore#9623)
-        Logger::LoggerWrapper::setLoggerAndGiveTo(logger, (rest,));
+        bool locked = False;
+        on_exit if (locked) {
+            rest_lock.unlock();
+        }
+        rest_lock.lock();
+        locked = True;
+        *FreshBooksRestClient::FreshBooksRestClientIo cur_rest = rest;
+        *FreshBooksRestClient::FreshBooksRestClientIo cur_poll_rest = active_poll_rest;
+        rest_lock.unlock();
+        locked = False;
+        Logger::LoggerWrapper::setLoggerAndGiveTo(logger,
+            cur_poll_rest && cur_poll_rest != cur_rest ? (cur_rest, cur_poll_rest) : (cur_rest,));
     }
 
     #! Returns the accounting API path for the given or configured account
@@ -179,7 +196,8 @@ public class FreshBooksDataProviderBase inherits DataProvider::AbstractDataProvi
         @throw FRESHBOOKS-ERROR no account ID given and none configured in the REST client
     */
     string accountPath(string path, *string account_id) {
-        return sprintf("/accounting/account/%s%s", getId("account_id", account_id, rest.getAccountId()), path);
+        return sprintf("/accounting/account/%s%s",
+            getId("account_id", account_id, getActiveRestClient().getAccountId()), path);
     }
 
     #! Returns the time tracking API path for the given or configured business
@@ -193,8 +211,8 @@ public class FreshBooksDataProviderBase inherits DataProvider::AbstractDataProvi
         @throw FRESHBOOKS-ERROR no business ID given and none configured in the REST client
     */
     string businessPath(string path, *string business_id) {
-        return sprintf("/timetracking/business/%s%s", getId("business_id", business_id, rest.getBusinessId()),
-            path);
+        return sprintf("/timetracking/business/%s%s",
+            getId("business_id", business_id, getActiveRestClient().getBusinessId()), path);
     }
 
     #! Returns the comments API path for the given or configured business
@@ -210,7 +228,8 @@ public class FreshBooksDataProviderBase inherits DataProvider::AbstractDataProvi
         @since FreshBooksDataProvider 1.5
     */
     string commentsPath(string path, *string business_id) {
-        return sprintf("/comments/business/%s%s", getId("business_id", business_id, rest.getBusinessId()), path);
+        return sprintf("/comments/business/%s%s",
+            getId("business_id", business_id, getActiveRestClient().getBusinessId()), path);
     }
 
     #! Returns the events API path for the given or configured account
@@ -223,7 +242,8 @@ public class FreshBooksDataProviderBase inherits DataProvider::AbstractDataProvi
         @throw FRESHBOOKS-ERROR no account ID given and none configured in the REST client
     */
     string eventsPath(string path, *string account_id) {
-        return sprintf("/events/account/%s%s", getId("account_id", account_id, rest.getAccountId()), path);
+        return sprintf("/events/account/%s%s",
+            getId("account_id", account_id, getActiveRestClient().getAccountId()), path);
     }
 
     #! Returns the ID given for a request, or the ID configured in the REST client, if any
@@ -312,7 +332,7 @@ public class FreshBooksDataProviderBase inherits DataProvider::AbstractDataProvi
                 if (!exists send_body) {
                     throw "FRESHBOOKS-ERROR", sprintf("unsupported HTTP method: %s", method);
                 }
-                hash<auto> response = rest.restDoRequest(method, path, send_body ? body : NOTHING);
+                hash<auto> response = getActiveRestClient().restDoRequest(method, path, send_body ? body : NOTHING);
 
                 # Check for rate limiting (response header names are lowercase in RestClientIo); there is no wait
                 # while a data provider requests example data in this thread (see
@@ -793,6 +813,48 @@ public class FreshBooksDataProviderBase inherits DataProvider::AbstractDataProvi
             # Silently ignore errors when fetching reference data
         }
         return rv;
+    }
+
+    #! Returns the cycle-scoped REST client snapshot when polling, or snapshots @ref rest under @ref rest_lock
+    private FreshBooksRestClient::FreshBooksRestClientIo getActiveRestClient() {
+        return active_poll_rest ?? getRestClient();
+    }
+
+    #! Runs a polling cycle with a single snapshot of @ref rest and releases it on exit
+    private auto runWithRestSnapshot(code call) {
+        active_poll_rest = getRestClient();
+        on_exit remove active_poll_rest;
+        return call();
+    }
+
+    #! Replaces @ref rest in place under @ref rest_lock
+    private updateConnectionObjectsImpl(object conn, object connobj) {
+        if (!(connobj instanceof FreshBooksRestClient::FreshBooksRestClientIo)) {
+            throw "UPDATE-CONNECTION-ERROR", sprintf("Data provider %y requires a "
+                "\"FreshBooksRestClient::FreshBooksRestClientIo\" object; got %y instead",
+                self.className(), connobj.className());
+        }
+        FreshBooksRestClient::FreshBooksRestClientIo r = cast<FreshBooksRestClient::FreshBooksRestClientIo>(connobj);
+        {
+            AutoLock al(rest_lock);
+            rest = r;
+            if (conn instanceof FreshBooksRestClient::FreshBooksRestConnection) {
+                self.conn = cast<FreshBooksRestClient::FreshBooksRestConnection>(conn);
+            } else {
+                remove self.conn;
+            }
+        }
+        # once it is stored, where setLogger() reaches it; it gets the provider's logger if the calling code may give it
+        syncLazyClientLogger(r, NOTHING, True);
+    }
+
+    #! Updates a renewed token in place on the running REST client
+    private bool updateConnectionTokenImpl(hash<DataProvider::ConnectionTokenInfo> info) {
+        *FreshBooksRestClient::FreshBooksRestClientIo r = getRestClient();
+        if (!r) {
+            return False;
+        }
+        return r.updateToken(info.token_type, info.token, info.refresh_token, info.token_expiry);
     }
 }
 

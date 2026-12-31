@@ -106,7 +106,7 @@ TRIVIAL_TYPE = re.compile(
     # destroys (it calls pthread_mutex_destroy())
     r"|dev_t|ino_t|pthread_\w+_t|std::once_flag|std::terminate_handler"
     # an object that is never destroyed (include/qore/intern/QoreNeverDestroyed.h, qore#8450)
-    r"|QoreNeverDestroyed<[^;=]*>)(?![\w:])")
+    r"|QoreNeverDestroyed(?:Local)?<[^;=]*>)(?![\w:])")
 
 #! a declaration whose name is a pointer or a reference: what it points to is not destroyed by its end
 POINTER_OR_REFERENCE = re.compile(r"[*&]\s*(?:const\s+)?[A-Za-z_][\w:]*\s*(?:=|\(|\{|\[|$)"
@@ -508,7 +508,7 @@ class TeardownStaticsTest(unittest.TestCase):
         bad = [f"{path}:{line}: {decl[:120]}" for path, line, decl in scan_local_files()
             if not any(path == p and decl.startswith(prefix) for (p, prefix) in allowlist)]
         self.assertEqual([], bad, "function-local statics of the library that code run at exit can use after their "
-            "destruction; make them QoreNeverDestroyed<T> or constant data without a destructor (qore#8450)")
+            "destruction; make them QoreNeverDestroyedLocal<T> or constant data without a destructor (qore#8450)")
 
     def test_no_destructible_namespace_scope_object(self):
         allowlist = load_allowlist()
@@ -619,12 +619,64 @@ class ScannerTest(unittest.TestCase):
             (19, "static QoreForkStdMutex h(m, QFLR_LEAF, \" \")")], namespace_scope_objects(code))
 
     def test_never_destroyed_registers_no_exit_handler(self):
-        """clang registers the destructor with __cxa_atexit() in debug builds if it is not constexpr (qore#9941)"""
+        """A static object in a function has a type without a destructor: compilers register an empty one with
+        __cxa_atexit() at the first use, whose lock a child created with fork() can wait for forever (qore#9941)"""
         code = (ROOT / "include/qore/intern/QoreNeverDestroyed.h").read_text(encoding="utf-8")
-        self.assertRegex(code, r"\bconstexpr\s+~QoreNeverDestroyed\(\)\s*\{\s*\}")
+        self.assertRegex(code, r"static_assert\(std::is_trivially_destructible_v<QoreNeverDestroyedLocal>")
+        found = []
+        seen = 0
+        paths = {path for pattern in FILES + LOCAL_FILES for path in ROOT.glob(pattern)}
+        for path in sorted(paths):
+            text = path.read_text(errors="replace")
+            if "QoreNeverDestroyed" not in text:
+                continue
+            rel = path.relative_to(ROOT).as_posix()
+            for line, decl in function_local_statics(text):
+                seen += "QoreNeverDestroyedLocal<" in decl
+                if self.registers_destructor(decl):
+                    found.append(f"{rel}:{line}: {decl[:120]}")
+        self.assertEqual([], found, "static objects in functions whose destructor can be registered at the first use; "
+            "make them QoreNeverDestroyedLocal<T>")
+        # the scan sees the declarations
+        self.assertGreater(seen, 40)
+
+    def test_namespace_scope_storage(self):
+        """An object at namespace scope is held in the type that is constant-initialized if the object can be"""
+        paths = {path for pattern in FILES + LOCAL_FILES for path in ROOT.glob(pattern)}
+        found = [f"{path.relative_to(ROOT).as_posix()}:{line}: {decl[:120]}" for path in sorted(paths)
+            for line, decl in self.namespace_scope_local_storage(path.read_text(errors="replace"))]
+        self.assertEqual([], found, "objects at namespace scope in the type of objects in functions; make them "
+            "QoreNeverDestroyed<T>")
+
+    def test_namespace_scope_storage_found(self):
+        code = ("static QoreNeverDestroyedLocal<std::mutex> a;\nstatic QoreNeverDestroyed<std::mutex> b;\n"
+            "void f() {\n    static QoreNeverDestroyedLocal<std::mutex> c;\n}\n")
+        self.assertEqual([(1, "static QoreNeverDestroyedLocal<std::mutex> a")],
+            self.namespace_scope_local_storage(code))
+
+    @staticmethod
+    def namespace_scope_local_storage(code):
+        """Returns the objects at namespace scope that are held in a QoreNeverDestroyedLocal"""
+        if "QoreNeverDestroyedLocal<" not in code:
+            return []
+        return [(line, decl) for line, decl in namespace_scope_objects(code)
+            if re.search(r"\bQoreNeverDestroyedLocal<", decl)]
+
+    @staticmethod
+    def registers_destructor(decl):
+        """Returns True if the static object in a function is held in a type with an (empty) destructor"""
+        return bool(re.search(r"\bQoreNeverDestroyed<", decl))
+
+    def test_registers_destructor(self):
+        code = ("void f() {\n    static const QoreNeverDestroyed<std::string> a;\n"
+            "    static QoreNeverDestroyedLocal<std::string> b;\n}\nclass C {\n"
+            "    static QoreNeverDestroyed<std::string> c;\n};\nstatic QoreNeverDestroyed<std::string> d;\n")
+        self.assertEqual(["static const QoreNeverDestroyed<std::string> a"],
+            [decl for decl in self.statics(code) if self.registers_destructor(decl)])
 
     def test_never_destroyed(self):
         self.assertFalse(needs_review("static QoreNeverDestroyed<std::mutex> m"))
+        self.assertFalse(needs_review("static QoreNeverDestroyedLocal<std::string> s(\" \")"))
         self.assertFalse(needs_review("static const QoreNeverDestroyed<std::unordered_set<std::string>> headers("
             "std::initializer_list<std::string>{\" \"})"))
         self.assertFalse(needs_review("static std::string& s = *new std::string(\"x\")"))

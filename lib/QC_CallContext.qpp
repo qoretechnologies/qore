@@ -33,6 +33,7 @@
 #include <qore/Qore.h>
 #include "qore/intern/QC_CallContext.h"
 #include "qore/intern/qore_program_private.h"
+#include "qore/intern/QoreDiagnosticOutput.h"
 #include <qore/QoreCallContext.h>
 
 #include <cstdio>
@@ -151,7 +152,7 @@ QoreCallContextScope::~QoreCallContextScope() {
     // a scope destroyed on another thread or out of order would restore the state of another thread or one that a
     // later scope still uses: the process is ended instead (a misuse of QoreCallContextHelper by native code)
     if (tid != q_gettid() || scope_depth.depth != call_context_scope_depth) {
-        fprintf(stderr, "qore: QoreCallContextHelper destroyed %s; the process is ended, as restoring the context "
+        qore_stderr_printf("qore: QoreCallContextHelper destroyed %s; the process is ended, as restoring the context "
             "would corrupt the state of a thread\n", tid != q_gettid() ? "on another thread than the one that created "
             "it" : "out of order (helpers must be destroyed in the reverse order of their construction)");
         abort();
@@ -309,8 +310,8 @@ QoreCallContext::~QoreCallContext() {
         // which needs the thread's data; a count of 1 means that no other copy exists, so the check never fails for a
         // copy that is not the last one (two copies released at the same time can both see 2, which is not caught)
         if (priv->reference_count() == 1 && !is_valid_qore_thread()) {
-            fputs("qore: the last copy of a QoreCallContext was released on a thread that is not known to Qore; the "
-                "process is ended, as the release needs the thread's data\n", stderr);
+            qore_stderr_printf("qore: the last copy of a QoreCallContext was released on a thread that is not known to "
+                "Qore; the process is ended, as the release needs the thread's data\n");
             abort();
         }
         // the capture holds dependency references only, whose release raises no exception

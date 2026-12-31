@@ -616,6 +616,8 @@ sub setup() {
             }
             assertEq(200, op.getOutput().code, sprintf("HTTP/%s warm-up request succeeds", http_version));
         }
+        assertTrue(call_function("dbg_wait_thread_counter_at_most", 0, 10000),
+            sprintf("HTTP/%s warm-up background threads joined", http_version));
         HashAllocFailureSweep::settleIo();
         int hashes_before = call_function("dbg_live_hash_count");
 
@@ -671,9 +673,9 @@ sub setup() {
                 }
             }
         }
-        HashAllocFailureSweep::settleIo();
         assertTrue(call_function("dbg_wait_thread_counter_at_most", 0, 10000),
             sprintf("HTTP/%s poll sweep background threads joined", http_version));
+        HashAllocFailureSweep::settleIo();
         int hashes_after = call_function("dbg_live_hash_count");
         assertLe(hashes_before, hashes_after, sprintf("HTTP/%s poll alloc-failure sweep leaked no hashes "
             "(before=%d after=%d)", http_version, hashes_before, hashes_after));

@@ -1043,18 +1043,6 @@
           "source": "The location for the output CSV data file; mutually exclusive with \"stream\"; the output location is handled by a call to [FileLocationHandler::getOutputStreamForLocation()](https://qoretechnologies.com/manual/qorus/current/qore/modules/FileLocationHandler/html/class_file_location_handler_1_1_file_location_handler.html#a9d1ca411ea23126280b9d2e4b4b3ede9); for local `file://` locations, environment variables (`$VAR`, `${VAR}`, `$(VAR)`) are substituted with `Util::substitute_env_vars()`, where an undefined variable becomes an empty string and `$` has no escape syntax",
           "message": "出力CSVデータファイルの場所。\"stream\" とは相互排他的です。出力場所は [FileLocationHandler::getOutputStreamForLocation()](https://qoretechnologies.com/manual/qorus/current/qore/modules/FileLocationHandler/html/class_file_location_handler_1_1_file_location_handler.html#a9d1ca411ea23126280b9d2e4b4b3ede9) の呼び出しによって処理されます。ローカルの `file://` パスでは、`Util::substitute_env_vars()` が環境変数（`$VAR`、`${VAR}`、`$(VAR)`）を置換します。未定義の変数は空文字列に置換されます。`$` をエスケープする構文はありません。"
         },
-        "app.Q3N2.action.d3JpdGU.option.c3RyZWFt.display_name": {
-          "source": "Output stream",
-          "message": "出力ストリーム"
-        },
-        "app.Q3N2.action.d3JpdGU.option.c3RyZWFt.short_desc": {
-          "source": "An output stream object for the CSV data",
-          "message": "CSVデータ用の出力ストリームオブジェクト"
-        },
-        "app.Q3N2.action.d3JpdGU.option.c3RyZWFt.desc": {
-          "source": "An output stream for CSV data; mutually exclusive with \"path\"",
-          "message": "CSVデータ用の出力ストリーム。\"path\" とは相互排他的です"
-        },
         "app.Q3N2.action.d3JpdGU.option.YmxvY2s.display_name": {
           "source": "Block size",
           "message": "ブロックサイズ"

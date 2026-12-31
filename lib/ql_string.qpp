@@ -43,6 +43,7 @@
 #include "qore/intern/qore_encoding_private.h"
 #include "qore/intern/StringReaderHelper.h"
 #include "qore/intern/qore_thread_intern.h"
+#include "qore/intern/QoreForkHandlers.h"
 
 #include <cctype>
 #include <cerrno>
@@ -3596,7 +3597,7 @@ flush();
  */
 nothing flush() [dom=TERMINAL_IO] {
    if (!qore_program_output(1, nullptr, 0, xsink)) {
-      fflush(stdout);
+      qore_stdio_flush(stdout);
    }
 }
 

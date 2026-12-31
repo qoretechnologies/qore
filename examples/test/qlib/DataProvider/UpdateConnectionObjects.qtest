@@ -1,0 +1,517 @@
+#!/usr/bin/env qore
+# -*- mode: qore; indent-tabs-mode: nil -*-
+
+%modern
+%prepend-module-path "${SCRIPT_DIR}/../../../../qlib"
+
+%requires QUnit
+%requires DataProvider
+%requires RestClient
+%requires RestClientIo
+%requires Logger
+
+%exec-class UpdateConnectionObjectsTest
+
+class DummyClient {
+    public {
+        string name;
+    }
+    constructor(string name) {
+        self.name = name;
+    }
+}
+
+class NoClientProvider inherits DataProvider::AbstractDataProvider {
+    string getName() {
+        return "no-client";
+    }
+    private hash<DataProviderInfo> getStaticInfoImpl() {
+        return <DataProviderInfo>{
+            "type": "NoClientProvider",
+        };
+    }
+}
+
+class DefaultObservableProvider inherits DataProvider::AbstractDataProvider, DataProvider::DelayedObservable {
+    public {
+        DummyClient client;
+    }
+    constructor(DummyClient client) {
+        self.client = client;
+    }
+    string getName() {
+        return "default-observable";
+    }
+    observersReady() {}
+    private hash<DataProviderInfo> getStaticInfoImpl() {
+        return <DataProviderInfo>{
+            "type": "DefaultObservableProvider",
+            "supports_observable": True,
+        };
+    }
+}
+
+class SupportsObservableOnlyProvider inherits DataProvider::AbstractDataProvider {
+    public {
+        DummyClient client;
+    }
+    constructor(DummyClient client) {
+        self.client = client;
+    }
+    string getName() {
+        return "supports-observable-only";
+    }
+    private hash<DataProviderInfo> getStaticInfoImpl() {
+        return <DataProviderInfo>{
+            "type": "SupportsObservableOnlyProvider",
+            "supports_observable": True,
+        };
+    }
+}
+
+class ReasonProvider inherits DataProvider::AbstractDataProvider, DataProvider::DelayedObservable {
+    public {
+        DummyClient client;
+        string reason;
+    }
+    constructor(DummyClient client, string reason) {
+        self.client = client;
+        self.reason = reason;
+    }
+    string getName() {
+        return "reason-" + reason;
+    }
+    observersReady() {}
+    private hash<DataProviderInfo> getStaticInfoImpl() {
+        return <DataProviderInfo>{
+            "type": "ReasonProvider",
+            "supports_observable": True,
+        };
+    }
+    private *string getUpdateConnectionUnsupportedReasonImpl() {
+        return reason;
+    }
+}
+
+class SwappingObservableProvider inherits DataProvider::AbstractDataProvider, DataProvider::DelayedObservable {
+    public {
+        DummyClient client;
+        *RestClient::AbstractRestClient rest;
+    }
+    constructor(DummyClient client, *RestClient::AbstractRestClient rest) {
+        self.client = client;
+        self.rest = rest;
+    }
+    string getName() {
+        return "swapping-observable";
+    }
+    observersReady() {}
+    private hash<DataProviderInfo> getStaticInfoImpl() {
+        return <DataProviderInfo>{
+            "type": "SwappingObservableProvider",
+            "supports_observable": True,
+        };
+    }
+    private *string getUpdateConnectionUnsupportedReasonImpl() {
+        return NOTHING;
+    }
+    private updateConnectionObjectsImpl(object conn, object connobj) {
+        if (!(connobj instanceof DummyClient)) {
+            throw "UPDATE-CONNECTION-ERROR", sprintf("expected DummyClient; got %y", connobj.className());
+        }
+        client = cast<DummyClient>(connobj);
+    }
+    private bool updateConnectionTokenImpl(hash<DataProvider::ConnectionTokenInfo> info) {
+        if (!rest) {
+            return False;
+        }
+        return rest.updateToken(info.token_type, info.token, info.refresh_token, info.token_expiry);
+    }
+}
+
+class CapturingAppender inherits Logger::LoggerAppenderWithLayout {
+    public {
+        list<string> messages = ();
+    }
+    constructor() : LoggerAppenderWithLayout("capture", new LoggerLayoutPattern("%m")) {
+    }
+    processEventImpl(int type, auto params) {
+        if (type == EVENT_LOG) {
+            push messages, string(params);
+        }
+    }
+}
+
+public class UpdateConnectionObjectsTest inherits QUnit::Test {
+    constructor() : Test("UpdateConnectionObjectsTest", "1.0") {
+        addTestCase("enum and precedence", \testEnumAndPrecedence());
+        addTestCase("default refusal and explicit opt-in", \testDefaultRefusalAndOptIn());
+        addTestCase("sandbox ownership on updateConnectionObjects and updateConnectionToken", \testSandboxOwnership());
+        addTestCase("RestClient and RestClientIo setToken and updateToken", \testRestClientTokenUpdates());
+        addTestCase("a class cannot replace updateConnectionToken()", \finalTokenMethodTest());
+        set_return_value(main());
+    }
+
+    testEnumAndPrecedence() {
+        assertEq("client", UCUR_CLIENT);
+        assertEq("position", UCUR_POSITION);
+        assertEq("webhook", UCUR_WEBHOOK);
+
+        assertNothing(AbstractDataProvider::selectUpdateConnectionUnsupportedReason(()));
+        assertNothing(AbstractDataProvider::selectUpdateConnectionUnsupportedReason((NOTHING,)));
+        assertEq(UCUR_CLIENT, AbstractDataProvider::selectUpdateConnectionUnsupportedReason((UCUR_CLIENT,)));
+        assertEq(UCUR_POSITION,
+            AbstractDataProvider::selectUpdateConnectionUnsupportedReason((UCUR_CLIENT, UCUR_POSITION)));
+        assertEq(UCUR_POSITION,
+            AbstractDataProvider::selectUpdateConnectionUnsupportedReason((UCUR_POSITION, UCUR_CLIENT)));
+        assertEq(UCUR_WEBHOOK,
+            AbstractDataProvider::selectUpdateConnectionUnsupportedReason((UCUR_CLIENT, UCUR_POSITION, UCUR_WEBHOOK)));
+        assertEq(UCUR_WEBHOOK,
+            AbstractDataProvider::selectUpdateConnectionUnsupportedReason((UCUR_WEBHOOK, UCUR_POSITION, UCUR_CLIENT)));
+    }
+
+    testDefaultRefusalAndOptIn() {
+        DummyClient c1("c1");
+        DummyClient c2("c2");
+
+        # Non-event provider with no client stays a silent no-op
+        NoClientProvider nc();
+        nc.updateConnectionObjects(c2, c2);
+        assertFalse(nc.updateConnectionToken(<ConnectionTokenInfo>{"token": "tok-1"}));
+
+        # Observable provider refuses by default with reason "client" and leaves old client untouched
+        DefaultObservableProvider obs(c1);
+        try {
+            obs.updateConnectionObjects(c2, c2);
+            fail("expected UPDATE-CONNECTION-UNSUPPORTED");
+        } catch (hash<ExceptionInfo> ex) {
+            assertEq("UPDATE-CONNECTION-UNSUPPORTED", ex.err);
+            assertEq({"reason": "client"}, ex.arg);
+            assertEq(UCUR_CLIENT, ex.arg.reason);
+        }
+        assertEq("c1", obs.client.name);
+        assertFalse(obs.updateConnectionToken(<ConnectionTokenInfo>{"token": "tok-1"}));
+
+        # supports_observable: True without inheriting Observable also refuses by default with "client"
+        SupportsObservableOnlyProvider so(c1);
+        try {
+            so.updateConnectionObjects(c2, c2);
+            fail("expected UPDATE-CONNECTION-UNSUPPORTED");
+        } catch (hash<ExceptionInfo> ex) {
+            assertEq("UPDATE-CONNECTION-UNSUPPORTED", ex.err);
+            assertEq({"reason": "client"}, ex.arg);
+            assertEq(UCUR_CLIENT, ex.arg.reason);
+        }
+        assertEq("c1", so.client.name);
+
+        # Explicit refusal reasons ("webhook", "position", "client") with matching text and untouched client
+        foreach hash<auto> row in ((
+            {"reason": UCUR_WEBHOOK, "pattern": "webhook"},
+            {"reason": UCUR_POSITION, "pattern": "position"},
+            {"reason": UCUR_CLIENT, "pattern": "client"},
+        )) {
+            ReasonProvider rp(c1, row.reason);
+            try {
+                rp.updateConnectionObjects(c2, c2);
+                fail(sprintf("expected UPDATE-CONNECTION-UNSUPPORTED for %y", row.reason));
+            } catch (hash<ExceptionInfo> ex) {
+                assertEq("UPDATE-CONNECTION-UNSUPPORTED", ex.err);
+                assertEq({"reason": string(row.reason)}, ex.arg);
+                assertEq(row.reason, ex.arg.reason);
+                assertRegex(row.pattern, ex.desc);
+            }
+            assertEq("c1", rp.client.name);
+        }
+
+        # Opting-in Observable swaps cleanly and validates client type
+        RestClientIo::RestClientIo rcio({"url": "http://127.0.0.1:1", "token": "initial-tok"});
+        SwappingObservableProvider sw(c1, rcio);
+        sw.updateConnectionObjects(c2, c2);
+        assertEq("c2", sw.client.name);
+        assertThrows("UPDATE-CONNECTION-ERROR", \sw.updateConnectionObjects(), (nc, nc));
+        assertEq("c2", sw.client.name);
+        assertTrue(sw.updateConnectionToken(<ConnectionTokenInfo>{
+            "token": "renewed-tok",
+            "refresh_token": "renewed-refresh",
+            "token_expiry": now_us() + 1h,
+        }));
+        assertEq("renewed-tok", rcio.getToken());
+    }
+
+    testSandboxOwnership() {
+        string code = '
+%modern
+%requires DataProvider
+%requires RestClientIo
+
+class DummyObj {}
+
+class LentNoClient inherits DataProvider::AbstractDataProvider {
+    string getName() { return "lent-nc"; }
+    private hash<DataProviderInfo> getStaticInfoImpl() { return <DataProviderInfo>{"type": "LentNoClient"}; }
+}
+
+class LentObs inherits DataProvider::AbstractDataProvider, DataProvider::DelayedObservable {
+    string getName() { return "lent-obs"; }
+    observersReady() {}
+    private hash<DataProviderInfo> getStaticInfoImpl() {
+        return <DataProviderInfo>{"type": "LentObs", "supports_observable": True};
+    }
+}
+
+class LentSwap inherits DataProvider::AbstractDataProvider, DataProvider::DelayedObservable {
+    public {
+        RestClientIo::RestClientIo rest;
+    }
+    constructor() {
+        rest = new RestClientIo::RestClientIo({"url": "http://127.0.0.1:1", "token": "orig"});
+    }
+    string getName() { return "lent-swap"; }
+    observersReady() {}
+    private hash<DataProviderInfo> getStaticInfoImpl() {
+        return <DataProviderInfo>{"type": "LentSwap", "supports_observable": True};
+    }
+    private *string getUpdateConnectionUnsupportedReasonImpl() { return NOTHING; }
+    private updateConnectionObjectsImpl(object conn, object connobj) {
+        rest = cast<RestClientIo::RestClientIo>(connobj);
+    }
+    private bool updateConnectionTokenImpl(hash<DataProvider::ConnectionTokenInfo> info) {
+        return rest.updateToken(info.token_type, info.token, info.refresh_token, info.token_expiry);
+    }
+}
+
+object sub make_prov(string kind) {
+    switch (kind) {
+        case "nc": return new LentNoClient();
+        case "obs": return new LentObs();
+        default: return new LentSwap();
+    }
+}
+
+string sub try_update_obj(object prov) {
+    try {
+        prov.updateConnectionObjects(new DummyObj(), new DummyObj());
+        return "ok";
+    } catch (hash<ExceptionInfo> ex) {
+        return ex.err;
+    }
+}
+
+string sub try_update_tok(object prov) {
+    try {
+        prov.updateConnectionToken(<DataProvider::ConnectionTokenInfo>{"token": "attacker-tok"});
+        return "ok";
+    } catch (hash<ExceptionInfo> ex) {
+        return ex.err;
+    }
+}
+';
+        Program host(PO_NEW_STYLE | PO_NO_CHILD_PO_RESTRICTIONS);
+        host.parse(code, "host");
+
+        foreach bool uncontrolled in ((False, True)) {
+            Program tenant(PO_NEW_STYLE | PO_NO_CHILD_PO_RESTRICTIONS);
+            tenant.parse(code, "tenant");
+            SandboxManager sm();
+            sm.setUncontrolledApiPolicy(uncontrolled);
+            sm.setIsolationDomain("tenant-1");
+            sm.setNetworkDefaultPolicy(True);
+            tenant.setSandboxManager(sm);
+
+            foreach string kind in (("nc", "obs", "swap")) {
+                object prov = host.callFunction("make_prov", kind);
+                assertEq("SANDBOX-OBJECT-ACCESS-ERROR", tenant.callFunction("try_update_obj", prov),
+                    sprintf("borrower updateConnectionObjects %s uncontrolled=%y", kind, uncontrolled));
+                assertEq("SANDBOX-OBJECT-ACCESS-ERROR", tenant.callFunction("try_update_tok", prov),
+                    sprintf("borrower updateConnectionToken %s uncontrolled=%y", kind, uncontrolled));
+            }
+        }
+    }
+
+    testRestClientTokenUpdates() {
+        # 1. token_api_key_header renewed by setToken() and updateToken() on BOTH RestClient and RestClientIo
+        {
+            RestClient::RestClient rc({
+                "url": "http://127.0.0.1:1",
+                "token": "key-v1",
+                "token_api_key_header": "X-Api-Key",
+            }, True);
+            assertEq("key-v1", rc.getDefaultHeaders(){"X-Api-Key"});
+            assertFalse(exists rc.getDefaultHeaders().Authorization);
+            rc.setToken("Bearer", "key-v2");
+            assertEq("key-v2", rc.getDefaultHeaders(){"X-Api-Key"});
+            assertFalse(exists rc.getDefaultHeaders().Authorization);
+            assertEq("key-v2", rc.getToken());
+            assertTrue(rc.updateToken("Bearer", "key-v3", NOTHING, now_us() + 1h));
+            assertEq("key-v3", rc.getDefaultHeaders(){"X-Api-Key"});
+            assertFalse(exists rc.getDefaultHeaders().Authorization);
+
+            # With both token_api_key_header AND explicit custom Authorization header
+            RestClient::RestClient rc_both({
+                "url": "http://127.0.0.1:1",
+                "token": "key-v1",
+                "token_api_key_header": "X-Api-Key",
+                "headers": {"Authorization": "Custom auth"},
+            }, True);
+            assertEq("key-v1", rc_both.getDefaultHeaders(){"X-Api-Key"});
+            assertEq("Custom auth", rc_both.getDefaultHeaders().Authorization);
+            assertTrue(rc_both.updateToken("Bearer", "key-v2", NOTHING, now_us() + 1h));
+            assertEq("key-v2", rc_both.getDefaultHeaders(){"X-Api-Key"});
+            assertEq("Custom auth", rc_both.getDefaultHeaders().Authorization);
+
+            RestClientIo::RestClientIo rcio({
+                "url": "http://127.0.0.1:1",
+                "token": "key-v1",
+                "token_api_key_header": "X-Api-Key",
+            });
+            assertEq("key-v1", rcio.getDefaultHeaders(){"x-api-key"});
+            assertFalse(exists rcio.getDefaultHeaders().authorization);
+            assertTrue(rcio.updateToken("Bearer", "key-v2", NOTHING, now_us() + 1h));
+            assertEq("key-v2", rcio.getDefaultHeaders(){"x-api-key"});
+            assertFalse(exists rcio.getDefaultHeaders().authorization);
+
+            # Copy of renewed client keeps renewed key
+            RestClientIo::RestClientIo rcio_copy =
+                cast<RestClientIo::RestClientIo>(rcio.copyWithUrl("http://127.0.0.1:1/v2"));
+            assertEq("key-v2", rcio_copy.getDefaultHeaders(){"x-api-key"});
+
+            # Both token_api_key_header AND explicit custom Authorization header on RestClientIo
+            RestClientIo::RestClientIo rcio_both({
+                "url": "http://127.0.0.1:1",
+                "token": "key-v1",
+                "token_api_key_header": "X-Api-Key",
+                "headers": {"Authorization": "Custom auth"},
+            });
+            assertEq("key-v1", rcio_both.getDefaultHeaders(){"x-api-key"});
+            assertEq("Custom auth", rcio_both.getDefaultHeaders().Authorization);
+            assertTrue(rcio_both.updateToken("Bearer", "key-v2", NOTHING, now_us() + 1h));
+            assertEq("key-v2", rcio_both.getDefaultHeaders(){"x-api-key"});
+            assertEq("Custom auth", rcio_both.getDefaultHeaders().Authorization);
+        }
+
+        # 2. Explicit custom Authorization header (Trello) preserved by setToken() and updateToken()
+        {
+            string trello = "OAuth oauth_consumer_key=\"k1\", oauth_token=\"t1\"";
+            RestClient::RestClient rc({
+                "url": "http://127.0.0.1:1",
+                "token": "t1",
+                "headers": {"Authorization": trello},
+            }, True);
+            assertEq(trello, rc.getDefaultHeaders().Authorization);
+            rc.setToken("Bearer", "t2", "r2", now_us() + 1h);
+            assertEq(trello, rc.getDefaultHeaders().Authorization, "RestClient setToken keeps custom Authorization");
+            assertEq("t2", rc.getToken());
+            assertTrue(rc.updateToken("Bearer", "t3", "r3", now_us() + 2h));
+            assertEq(trello, rc.getDefaultHeaders().Authorization, "RestClient updateToken keeps custom Authorization");
+            assertEq("t3", rc.getToken());
+
+            RestClientIo::RestClientIo rcio({
+                "url": "http://127.0.0.1:1",
+                "token": "t1",
+                "headers": {"Authorization": trello},
+            });
+            assertEq(trello, rcio.getDefaultHeaders().Authorization, "RestClientIo ctor keeps custom Authorization");
+            assertFalse(exists rcio.getDefaultHeaders().authorization);
+            rcio.setToken("Bearer", "t2", "r2", now_us() + 1h);
+            assertEq(trello, rcio.getDefaultHeaders().Authorization,
+                "RestClientIo setToken keeps custom Authorization");
+            assertEq("t2", rcio.getToken());
+            assertTrue(rcio.updateToken("Bearer", "t3", "r3", now_us() + 2h));
+            assertEq(trello, rcio.getDefaultHeaders().Authorization,
+                "RestClientIo updateToken keeps custom Authorization");
+            assertEq("t3", rcio.getToken());
+            # Copy of renewed Trello-style client keeps both custom Authorization and renewed token
+            RestClientIo::RestClientIo trello_copy =
+                cast<RestClientIo::RestClientIo>(rcio.copyWithUrl("http://127.0.0.1:1/v2"));
+            assertEq(trello, trello_copy.getDefaultHeaders().Authorization);
+            assertEq("t3", trello_copy.getToken());
+            RestClient::RestClient rc_copy =
+                cast<RestClient::RestClient>(rc.copyWithUrl("http://127.0.0.1:1/v2"));
+            assertEq(trello, rc_copy.getDefaultHeaders().Authorization);
+            assertEq("t3", rc_copy.getToken());
+        }
+
+        # 3. Monotonic expiry: older token never replaces a newer one; returns True; nothing changes
+        {
+            date t_old = now_us() + 30m;
+            date t_cur = now_us() + 1h;
+            date t_new = now_us() + 2h;
+
+            foreach auto c in ((
+                new RestClient::RestClient({"url": "http://127.0.0.1:1", "token": "tok-cur",
+                    "oauth2_refresh_token": "ref-cur", "oauth2_token_expiry": t_cur}, True),
+                new RestClientIo::RestClientIo({"url": "http://127.0.0.1:1", "token": "tok-cur",
+                    "oauth2_refresh_token": "ref-cur", "oauth2_token_expiry": t_cur}),
+            )) {
+                # Older expiry -> ignored, returns True
+                assertTrue(c.updateToken("Bearer", "tok-old", "ref-old", t_old));
+                assertEq("tok-cur", c.getToken());
+                assertEq("ref-cur", c.getOAuth2Options().oauth2_refresh_token);
+                assertEq(t_cur, c.getOAuth2Options().oauth2_token_expiry);
+
+                # Newer expiry -> installed, returns True
+                assertTrue(c.updateToken("Bearer", "tok-new", "ref-new", t_new));
+                assertEq("tok-new", c.getToken());
+                assertEq("ref-new", c.getOAuth2Options().oauth2_refresh_token);
+                assertEq(t_new, c.getOAuth2Options().oauth2_token_expiry);
+
+                # Incoming without expiry -> installed (no expiry on incoming side)
+                assertTrue(c.updateToken("Bearer", "tok-noexp", "ref-noexp", NOTHING));
+                assertEq("tok-noexp", c.getToken());
+                assertEq("ref-noexp", c.getOAuth2Options().oauth2_refresh_token);
+
+                # Current without expiry, incoming with expiry -> installed
+                assertTrue(c.updateToken("Bearer", "tok-withexp", "ref-withexp", t_old));
+                assertEq("tok-withexp", c.getToken());
+                assertEq(t_old, c.getOAuth2Options().oauth2_token_expiry);
+            }
+        }
+
+        # 4. Neither token nor its SHA-256 digest is logged
+        {
+            string secret_tok = "super-secret-oauth-token-062f1335";
+            string secret_digest = secret_tok.toSHA256();
+            CapturingAppender app();
+            Logger logger("tok-test", LoggerLevel::getLevelDebug());
+            logger.addAppender(app);
+
+            RestClientIo::RestClientIo rcio({
+                "url": "http://127.0.0.1:1",
+                "token": "initial-tok",
+                "logger": logger,
+            });
+            assertTrue(rcio.updateToken("Bearer", secret_tok, "secret-ref-062f1335", now_us() + 1h));
+            foreach string msg in (app.messages) {
+                assertEq(-1, msg.find(secret_tok), "raw token must not be logged");
+                assertEq(-1, msg.find(secret_digest), "token digest must not be logged");
+                assertEq(-1, msg.find("secret-ref-062f1335"), "refresh token must not be logged");
+            }
+        }
+    }
+
+    #! The token of a changed connection reaches only the method that every provider has
+    finalTokenMethodTest() {
+        code parse = *string sub (string signature) {
+            Program p(PO_NEW_STYLE | PO_NO_CHILD_PO_RESTRICTIONS);
+            try {
+                p.parse("%requires DataProvider
+class Own inherits DataProvider::AbstractDataProvider {
+    string getName() { return 'own'; }
+    private hash<DataProviderInfo> getStaticInfoImpl() { return <DataProviderInfo>{'type': 'Own'}; }
+    " + signature + " { return True; }
+}", "own");
+                return NOTHING;
+            } catch (hash<ExceptionInfo> ex) {
+                return ex.desc;
+            }
+        };
+        # the same method, and others that a call with a token could select
+        foreach string params in (("hash<ConnectionTokenInfo> info", "hash<auto> info", "auto info",
+                "hash<ConnectionTokenInfo> info, *string other")) {
+            assertRegex("Own::updateConnectionToken\\(.*method final .*AbstractDataProvider::updateConnectionToken",
+                parse("bool updateConnectionToken(" + params + ")") ?? "no error", params);
+        }
+        # the method for subclasses
+        assertNothing(parse("private bool updateConnectionTokenImpl(hash<ConnectionTokenInfo> info)"));
+    }
+}

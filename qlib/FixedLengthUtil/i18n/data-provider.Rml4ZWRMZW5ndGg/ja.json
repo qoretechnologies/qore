@@ -51,18 +51,6 @@
           "source": "The fixed-length record specification hash",
           "message": "固定長レコード仕様ハッシュ"
         },
-        "app.Rml4ZWRMZW5ndGg.action.cmVhZA.option.c3RyZWFt.display_name": {
-          "source": "Input stream",
-          "message": "入力ストリーム"
-        },
-        "app.Rml4ZWRMZW5ndGg.action.cmVhZA.option.c3RyZWFt.short_desc": {
-          "source": "An input stream object for fixed-length data",
-          "message": "固定長データの入力ストリームオブジェクト"
-        },
-        "app.Rml4ZWRMZW5ndGg.action.cmVhZA.option.c3RyZWFt.desc": {
-          "source": "The input stream for fixed-length data; mutually exclusive with \"path\"",
-          "message": "固定長データの入力ストリーム。「path」と排他です"
-        },
         "app.Rml4ZWRMZW5ndGg.action.cmVhZA.option.ZGF0ZV9mb3JtYXQ.display_name": {
           "source": "Date format",
           "message": "日付形式"
@@ -206,18 +194,6 @@
         "app.Rml4ZWRMZW5ndGg.action.d3JpdGU.option.c3BlYw.desc": {
           "source": "The fixed-length record specification hash",
           "message": "固定長レコード仕様ハッシュ"
-        },
-        "app.Rml4ZWRMZW5ndGg.action.d3JpdGU.option.c3RyZWFt.display_name": {
-          "source": "Output stream",
-          "message": "出力ストリーム"
-        },
-        "app.Rml4ZWRMZW5ndGg.action.d3JpdGU.option.c3RyZWFt.short_desc": {
-          "source": "An output stream object for the fixed-length data",
-          "message": "固定長データの出力ストリームオブジェクト"
-        },
-        "app.Rml4ZWRMZW5ndGg.action.d3JpdGU.option.c3RyZWFt.desc": {
-          "source": "an output stream for fixed-length data; mutually exclusive with \"path\"",
-          "message": "固定長データの出力ストリーム。「path」と排他です"
         },
         "app.Rml4ZWRMZW5ndGg.action.d3JpdGU.option.ZGF0ZV9mb3JtYXQ.display_name": {
           "source": "Date format",

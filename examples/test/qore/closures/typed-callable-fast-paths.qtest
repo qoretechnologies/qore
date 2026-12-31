@@ -1,0 +1,317 @@
+#!/usr/bin/env qore
+# -*- mode: qore; indent-tabs-mode: nil -*-
+
+# Copyright 2026 Qore Technologies, s.r.o.
+
+%modern
+
+%prepend-module-path "${SCRIPT_DIR}/../../../../qlib"
+%requires QUnit
+
+%exec-class TypedCallableFastPathsTest
+
+class C1 { public { int v = 1; } }
+class C2 { public { int v = 2; } }
+class C3 { public { int v = 3; } }
+class C4 { public { int v = 4; } }
+class C5 { public { int v = 5; } }
+class C6 { public { int v = 6; } }
+class C7 { public { int v = 7; } }
+class C8 { public { int v = 8; } }
+class C9 { public { int v = 9; } }
+class C10 { public { int v = 10; } }
+class C11 { public { int v = 11; } }
+class C12 { public { int v = 12; } }
+class C13 { public { int v = 13; } }
+class C14 { public { int v = 14; } }
+class C15 { public { int v = 15; } }
+class C16 { public { int v = 16; } }
+class C17 { public { int v = 17; } }
+class C18 { public { int v = 18; } }
+
+hashdecl HD1 { C1 a; C2 b; }
+hashdecl HD2 { C3 a; C4 b; }
+enum E1 : string { A = "a", B = "b" }
+
+# > 16 signature types: exercises heap spill in QoreSignatureTypeAccess::refTypesSlow()
+# and > 16 distinct visited types in qore_type_decl_refs_private::forEachPart()
+T sub wideGeneric<T: C1 = C1>(
+    C1 p1, C2 p2, C3 p3, C4 p4, C5 p5, C6 p6, C7 p7, C8 p8, C9 p9,
+    C10 p10, C11 p11, C12 p12, C13 p13, C14 p14, C15 p15, C16 p16, C17 p17, C18 p18, T t
+) {
+    return t;
+}
+
+# Deep/wide nested type graph with repeated mortal types + hashdecl + enum + union + nested code
+T sub nestedGraphGeneric<T: C1 = C1>(
+    list<hash<string, union<C1, C2, C3, C4> > > a,
+    hash<HD1> b,
+    hash<HD2> c,
+    E1 d,
+    code<C5(C6, C7, C8, C9, C10)> e,
+    union<C11, C12, C13, C14, C15, C16, C17, C18> f,
+    T t
+) {
+    return t;
+}
+
+# Types marked namesNoDeclarations() that still carry mortal targets (reference<X>, union<any, code<X()>>)
+auto sub refTargetGeneric<T>(reference<C1> r, T t) {
+    return t;
+}
+
+auto sub unionAnyCodeGeneric<T>(union<any, code<C1()> > u, T t) {
+    return t;
+}
+
+# Method shadowing with all-public variants vs with a private variant
+class ShadowBase {
+    auto m(int x) { return x; }
+    string m(bool b) { return b ? "t" : "f"; }
+}
+
+class ShadowPublicChild inherits ShadowBase {
+    # Shadows ShadowBase::m(int) for all callers; returns string (covariant with auto, incompatible with int)
+    string m(int x) { return "pub"; }
+}
+
+class ShadowPrivateChild inherits ShadowBase {
+    # Private variant shadows ShadowBase::m(int) inside class context, but not for external callers
+    private string m(int x) { return "priv"; }
+
+    code getInsideUntypedRef() {
+        return \self.m();
+    }
+}
+
+class ShadowMixedChild inherits ShadowBase {
+    # Public string m(string) does not match int, while private string m(int) shadows ShadowBase::m(int)
+    # only inside class context
+    string m(string s) { return s; }
+    private string m(int x) { return "priv"; }
+    code getInsideRef() { return \self.m(); }
+}
+
+class ShadowCatchAllChild inherits ShadowBase {
+    # Public catch-all m(any) takes every int call and returns string (refused for code<int(int)>)
+    string m(any x) { return "pub"; }
+    private string m(bool b) { return "priv"; }
+}
+
+# Top-level helpers create method references with cctx == nullptr
+code sub makePublicExternalRef(ShadowPublicChild o) {
+    return \o.m();
+}
+
+code sub makeMixedExternalRef(ShadowMixedChild o) {
+    return \o.m();
+}
+
+# Exact SMALL_CAP=16 vs 17 boundary for QoreSignatureTypeAccess::refTypesSlow() / forEachPart()
+T sub exact16Generic<T: C1 = C1>(
+    C1 p1, C2 p2, C3 p3, C4 p4, C5 p5, C6 p6, C7 p7, C8 p8, C9 p9,
+    C10 p10, C11 p11, C12 p12, C13 p13, C14 p14, C15 p15, T t
+) {
+    return t;
+}
+
+T sub exact17Generic<T: C1 = C1>(
+    C1 p1, C2 p2, C3 p3, C4 p4, C5 p5, C6 p6, C7 p7, C8 p8, C9 p9,
+    C10 p10, C11 p11, C12 p12, C13 p13, C14 p14, C15 p15, C16 p16, T t
+) {
+    return t;
+}
+
+class MultiVarBase {
+    string m(bool b) { return "b"; }
+    int m(string s) { return s.size(); }
+}
+
+class MultiVarChild inherits MultiVarBase {
+    int m(int x) { return x; }
+    float m(float f) { return f; }
+}
+
+class TypedCallableFastPathsTest inherits QUnit::Test {
+    constructor() : QUnit::Test("TypedCallableFastPathsTest", "1.0", \ARGV) {
+        addTestCase("wide generic signature (>16 params) heap spill match and refusal", \testWideGeneric());
+        addTestCase("nested type graph (>16 visited types) heap spill match and refusal", \testNestedGraphGeneric());
+        addTestCase("namesNoDeclarations types with mortal targets (reference, union<any, code>)", \testMortalTargetsInNoDeclTypes());
+        addTestCase("method shadowing with public vs private variants", \testMethodShadowing());
+        addTestCase("multi-variant parent method check and union checks", \testMultiVariantAndUnion());
+        addTestCase("noop builtin variant skipping under strict-args", \testNoopBuiltinVariant());
+        addTestCase("exact SMALL_CAP 16 vs 17 boundary generic checks", \testSmallCapBoundary());
+        addTestCase("wide generic signature (>16 params) outliving deleted child Program", \testWideGenericDeletedProgram());
+        set_return_value(main());
+    }
+
+    private int acceptWide(code<C1(C1, C2, C3, C4, C5, C6, C7, C8, C9, C10, C11, C12, C13, C14, C15, C16, C17, C18, C1)> cb) {
+        return 1;
+    }
+
+    private int acceptWideBad(code<string(C2, C2, C3, C4, C5, C6, C7, C8, C9, C10, C11, C12, C13, C14, C15, C16, C17, C18, C1)> cb) {
+        return 1;
+    }
+
+    private int acceptNested(code<C1(list<hash<string, union<C1, C2, C3, C4>>>, hash<HD1>, hash<HD2>, E1, code<C5(C6, C7, C8, C9, C10)>, union<C11, C12, C13, C14, C15, C16, C17, C18>, C1)> cb) {
+        return 1;
+    }
+
+    private int acceptNestedBad(code<string(list<hash<string, union<C1, C2, C3, C4>>>, hash<HD1>, hash<HD2>, E1, code<C5(C6, C7, C8, C9, C10)>, union<C11, C12, C13, C14, C15, C16, C17, C18>, C1)> cb) {
+        return 1;
+    }
+
+    private int acceptRefTarget(code<auto(reference<C1>, int)> cb) {
+        return 1;
+    }
+
+    private int acceptRefTargetBad(code<auto(reference<C2>, int)> cb) {
+        return 1;
+    }
+
+    private int acceptUnionAnyCode(code<auto(union<any, code<C1()> >, int)> cb) {
+        return 1;
+    }
+
+    private int acceptIntInt(code<int(int)> cb) {
+        return 1;
+    }
+
+    private int acceptIntStr(code<int(string)> cb) {
+        return 1;
+    }
+
+    private int acceptUnionChoice(union<code<string(int)>, code<int(string)> > cb) {
+        return 1;
+    }
+
+    private int acceptUnionMismatch(union<code<string(int)>, code<float(bool)> > cb) {
+        return 1;
+    }
+
+    testWideGeneric() {
+        code f = \wideGeneric();
+        # First check and repeated checks must both accept compatible target
+        assertEq(1, acceptWide(f));
+        assertEq(1, acceptWide(f));
+        # Incompatible return type (string) and first parameter (C2 vs C1) are refused
+        assertThrows("RUNTIME-OVERLOAD-ERROR", sub () { acceptWideBad(f); });
+    }
+
+    testNestedGraphGeneric() {
+        code f = \nestedGraphGeneric();
+        assertEq(1, acceptNested(f));
+        assertEq(1, acceptNested(f));
+        # Bound C1 rejects string for T
+        assertThrows("RUNTIME-OVERLOAD-ERROR", sub () { acceptNestedBad(f); });
+    }
+
+    testMortalTargetsInNoDeclTypes() {
+        code f1 = \refTargetGeneric();
+        assertEq(1, acceptRefTarget(f1));
+        assertEq(1, acceptRefTarget(f1));
+        assertThrows("RUNTIME-OVERLOAD-ERROR", sub () { acceptRefTargetBad(f1); });
+
+        code f2 = \unionAnyCodeGeneric();
+        assertEq(1, acceptUnionAnyCode(f2));
+        assertEq(1, acceptUnionAnyCode(f2));
+    }
+
+    testMethodShadowing() {
+        ShadowPublicChild pub();
+        code pub_ref = \pub.m();
+        # ShadowPublicChild::m(int) returns string and shadows ShadowBase::m(int)
+        assertThrows("RUNTIME-OVERLOAD-ERROR", sub () { acceptIntInt(pub_ref); });
+
+        ShadowPrivateChild priv();
+        code ext_ref = \priv.m();
+        # External reference has no class context and ShadowPrivateChild has a private variant:
+        # ShadowBase::m(int) is selectable externally
+        assertEq(1, acceptIntInt(ext_ref));
+        assertEq(1, acceptIntInt(ext_ref));
+
+        # Inside class context (cctx != nullptr), the private variant shadows ShadowBase::m(int)
+        code in_ref = priv.getInsideUntypedRef();
+        assertThrows("RUNTIME-OVERLOAD-ERROR", sub () { acceptIntInt(in_ref); });
+
+        # External (cctx == nullptr) reference on all-public child: hasNonPublicMethodVariants() == False (same_variants = 1)
+        code pub_ext_ref = makePublicExternalRef(pub);
+        assertThrows("RUNTIME-OVERLOAD-ERROR", sub () { acceptIntInt(pub_ext_ref); });
+
+        # Mixed public + private child: external ref selects ShadowBase::m(int), inside ref shadowed by private m(int)
+        ShadowMixedChild mixed();
+        code mixed_ext_ref = makeMixedExternalRef(mixed);
+        assertEq(1, acceptIntInt(mixed_ext_ref));
+        assertEq(1, acceptIntInt(mixed_ext_ref));
+        assertThrows("RUNTIME-OVERLOAD-ERROR", sub () { acceptIntInt(mixed.getInsideRef()); });
+
+        # Catch-all public m(any) returning string shadows ShadowBase::m(int) externally too
+        ShadowCatchAllChild catch_all();
+        assertThrows("RUNTIME-OVERLOAD-ERROR", sub () { acceptIntInt(\catch_all.m()); });
+    }
+
+    testMultiVariantAndUnion() {
+        MultiVarChild child();
+        code mref = \child.m();
+        assertEq(1, acceptIntStr(mref));
+        assertEq(1, acceptIntStr(mref));
+        assertEq(1, acceptUnionChoice(mref));
+        assertThrows("RUNTIME-TYPE-ERROR", sub () { acceptUnionMismatch(mref); });
+    }
+
+    testNoopBuiltinVariant() {
+        # tolower() has a QCF_NOOP variant nothing tolower() skipped under %modern (%strict-args)
+        code tl = \tolower();
+        code<string(string)> ok_cb = tl;
+        assertEq("abc", ok_cb("ABC"));
+        code<nothing()> noop_cb;
+        assertThrows("RUNTIME-TYPE-ERROR", sub () { noop_cb = tl; });
+    }
+
+    private int acceptExact16(code<C1(C1, C2, C3, C4, C5, C6, C7, C8, C9, C10, C11, C12, C13, C14, C15, C1)> cb) {
+        return 1;
+    }
+
+    private int acceptExact16Bad(code<string(C1, C2, C3, C4, C5, C6, C7, C8, C9, C10, C11, C12, C13, C14, C15, C1)> cb) {
+        return 1;
+    }
+
+    private int acceptExact17(code<C1(C1, C2, C3, C4, C5, C6, C7, C8, C9, C10, C11, C12, C13, C14, C15, C16, C1)> cb) {
+        return 1;
+    }
+
+    private int acceptExact17Bad(code<string(C1, C2, C3, C4, C5, C6, C7, C8, C9, C10, C11, C12, C13, C14, C15, C16, C1)> cb) {
+        return 1;
+    }
+
+    testSmallCapBoundary() {
+        code f16 = \exact16Generic();
+        assertEq(1, acceptExact16(f16));
+        assertEq(1, acceptExact16(f16));
+        assertThrows("RUNTIME-OVERLOAD-ERROR", sub () { acceptExact16Bad(f16); });
+
+        code f17 = \exact17Generic();
+        assertEq(1, acceptExact17(f17));
+        assertEq(1, acceptExact17(f17));
+        assertThrows("RUNTIME-OVERLOAD-ERROR", sub () { acceptExact17Bad(f17); });
+    }
+
+    testWideGenericDeletedProgram() {
+        Program child(PO_NEW_STYLE);
+        string src = "";
+        for (int i = 1; i <= 18; ++i) {
+            src += sprintf("class P%d { public { int v = %d; } }\n", i, i);
+        }
+        src += "T sub wideChild<T: P1 = P1>(P1 p1, P2 p2, P3 p3, P4 p4, P5 p5, P6 p6, P7 p7, P8 p8, "
+            + "P9 p9, P10 p10, P11 p11, P12 p12, P13 p13, P14 p14, P15 p15, P16 p16, P17 p17, P18 p18, T t) { return t; }\n"
+            + "code sub getRef() { return \\wideChild(); }\n";
+        child.parse(src, "wide-child.q");
+        code ref = child.callFunction("getRef");
+        # Verify while child Program is alive (exercises >16 batched addMortalParts: string return & int params incompatible with P1..P18)
+        code<string(int, int, int, int, int, int, int, int, int, int, int, int, int, int, int, int, int, int, int)> bad_cb;
+        assertThrows("RUNTIME-TYPE-ERROR", sub () { bad_cb = ref; });
+        # Delete child Program; checking the surviving reference must safely see the dead Program and refuse without crashing
+        delete child;
+        assertThrows("RUNTIME-TYPE-ERROR", sub () { bad_cb = ref; });
+    }
+}

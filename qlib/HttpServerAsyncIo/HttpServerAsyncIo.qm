@@ -38,7 +38,7 @@
 module HttpServerAsyncIo {
     # NOTE: this module is new in Qore 3.0 and has not been in a release yet; its version counts the changes that
     # callers may need to require (%requires HttpServerAsyncIo >= <version>) until then
-    version = "1.25";
+    version = "1.26";
     desc = "Async I/O support for HttpServer";
     author = "Qore Technologies, s.r.o.";
     url = "https://qore.org";
@@ -295,6 +295,16 @@ module HttpServerAsyncIo {
     So the requests that wait in their connections, and their bodies, are bounded for each connection only.
 
     @section httpserverasyncio_relnotes Release Notes
+
+    @subsection httpserverasyncio_v1_26 Version 1.26
+    - HTTP/1.1 WebSocket frame processing now enters the handler's per-frame thread-local context
+      (\c saveThreadLocalData() / \c restoreThreadLocalData()) before all overridable per-frame connection methods
+      (\c validateRsvBits(), \c gotRawMessage() for data and control frames, \c applyIncomingExtensions(),
+      \c validateIncomingMessage(), \c messageReceived(), and \c gotMessage()), including for frames that are
+      subsequently dropped (<a href="https://github.com/qoretechnologies/qore/issues/9072">issue 9072</a>)
+    - the \c after_send callback of a response over HTTP/2 or HTTP/3 is no longer called with @ref False "False" for a
+      response that was completely sent if the client closed the connection or the server stopped right afterwards; the
+      same holds over HTTP/1.1 if the listener or the controller stopped right afterwards
 
     @subsection httpserverasyncio_v1_25 Version 1.25
     - @ref HttpServerAsyncIo::HttpAcceptPollOperation "HttpAcceptPollOperation" uses the TLS settings that it is given
@@ -690,8 +700,12 @@ public namespace HttpServerAsyncIo {
         - \c headers_end_stream: \c True if END_STREAM was on the HEADERS frame (e.g., GET with
           no body); when \c True, \c body_streaming is \c False and there is no body to read
         - \c io_wake: a code closure to call after queuing outgoing data to wake the I/O thread
+        - \c resume_body_streaming: only present in \c body_streaming mode — a compatibility no-op closure
+          \c code<nothing()>; HTTP/2 connections keep reading immediately on \c HEADERS (qore#9940) and bound
+          unconsumed stream data via per-stream flow control (1 MiB initial stream window by default in headers-only
+          mode), so callers do not need to call it
         - \c open_body_queue: only present in \c body_streaming mode — a closure \c code<Queue(*int)> that returns a
-          server-owned @ref Qore::Thread::Queue "Queue" registered on the stream and resumes reading with the server's
+          server-owned @ref Qore::Thread::Queue "Queue" registered on the stream with the server's
           own authority (works for sandboxed handlers of a registered server; qore#9767).  For sandboxed callers,
           \c max_size is ignored and the controller's pre-created bounded Queue (\c max_body_queue_size, default 64
           chunks) is returned so HTTP/2 stream flow-control backpressure bounds memory without blocking the I/O thread

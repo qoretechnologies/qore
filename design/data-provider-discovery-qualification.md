@@ -64,6 +64,10 @@ other; release qualification requires both.
    itself if no other thread does, and otherwise goes on without them. It never waits for the other thread, nor for
    a catalog worker that would run them for sandboxed code. No thread waits for `static_init_lock` with `init_lck`
    held; a thread that already holds it (an initializer that checks again) runs what was registered meanwhile.
+   In the child of a `fork()` that another thread made, the owner of the lock does not exist. The first check there
+   (`DataProvider::checkStaticInitFork()`) finds this by the `LOCK-ERROR` of the lock, puts the initializers that had
+   not begun back ahead of the others (`StaticInitRun::taken`), and replaces the lock. The initializer that was running
+   is not run again, as its effects until the `fork()` are in the child.
 
 Session and token constructors are public because Qore has class-private rather than module-private constructor
 access. They do not confer authority: the catalog records the exact object it issued and rejects externally

@@ -626,6 +626,9 @@ public class UnstructuredPartitionFileRequestDataType inherits HashDataType {
                     "image, email or any other format Unstructured supports.\n\n"
                     "Mutually exclusive with `file_path`; exactly one of the two is required.",
                 "type": AbstractDataProviderTypeMap."*binary",
+                "attr": {
+                    "exclusive_with": ("file_path",),
+                },
             },
             "file_path": {
                 "display_name": "File path",
@@ -634,6 +637,9 @@ public class UnstructuredPartitionFileRequestDataType inherits HashDataType {
                     "Mutually exclusive with `file_data`; exactly one of the two is required.",
                 "type": AbstractDataProviderTypeMap."*string",
                 "example_value": "/tmp/report.pdf",
+                "attr": {
+                    "exclusive_with": ("file_data",),
+                },
             },
             "filename": {
                 "display_name": "File name",
@@ -985,6 +991,9 @@ public class UnstructuredExtractRequestDataType inherits HashDataType {
                     "HEIC, JPEG, PNG or TIFF image of up to 100 MB.\n\n"
                     "Give exactly one of `file_data`, `file_path` and `parse_id`.",
                 "type": AbstractDataProviderTypeMap."*binary",
+                "attr": {
+                    "exclusive_with": ("file_path", "parse_id"),
+                },
             },
             "file_path": {
                 "display_name": "File path",
@@ -994,6 +1003,9 @@ public class UnstructuredExtractRequestDataType inherits HashDataType {
                     "file system cannot give a path.",
                 "type": AbstractDataProviderTypeMap."*string",
                 "example_value": "/tmp/invoice.pdf",
+                "attr": {
+                    "exclusive_with": ("file_data", "parse_id"),
+                },
             },
             "filename": {
                 "display_name": "File name",
@@ -1010,6 +1022,9 @@ public class UnstructuredExtractRequestDataType inherits HashDataType {
                 "desc": "ID of a completed Unstructured parse to extract data from, instead of a document.\n\n"
                     "Give exactly one of `file_data`, `file_path` and `parse_id`.",
                 "type": AbstractDataProviderTypeMap."*string",
+                "attr": {
+                    "exclusive_with": ("file_data", "file_path"),
+                },
             },
             "prompt": {
                 "display_name": "Prompt",
@@ -1310,10 +1325,16 @@ public class UnstructuredParseRequestDataType inherits HashDataType {
             "file_data": UnstructuredExtractRequestDataType::Fields.file_data + {
                 "short_desc": "Document content to parse",
                 "desc": "Give exactly one of `file_data`, `file_path` or `file_id`.",
+                "attr": {
+                    "exclusive_with": ("file_path", "file_id"),
+                },
             },
             "file_path": UnstructuredExtractRequestDataType::Fields.file_path + {
                 "short_desc": "Path of the document to parse",
                 "desc": "Local path of a regular document file. Requires permission to read files.",
+                "attr": {
+                    "exclusive_with": ("file_data", "file_id"),
+                },
             },
             "profile": UnstructuredExtractRequestDataType::Fields.profile + {
                 "short_desc": "Parse profile",
@@ -1323,6 +1344,9 @@ public class UnstructuredParseRequestDataType inherits HashDataType {
                 "display_name": "File id",
                 "short_desc": "ID of a previously uploaded file",
                 "type": AbstractDataProviderTypeMap."*string",
+                "attr": {
+                    "exclusive_with": ("file_data", "file_path"),
+                },
             },
             "output": {
                 "display_name": "Output",

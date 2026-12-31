@@ -76,6 +76,12 @@ public hashdecl DataFieldInfo {
     string unique_key;
 
     #! User-defined attributes set on the field
+    /** The name \c qore_optional_member is reserved.  The description of a type gives this attribute with the value
+        @ref True to a mandatory field without a default value that can be missing in a value, as a member of a
+        @ref hashdecl "hashdecl" can be; the type restored from the description accepts a value without the field.
+        Any other value has no meaning.  An attribute of this name that is set on a field has no meaning either, and is
+        not in the descriptions of the field and of its type
+    */
     *hash<auto> attr;
 }
 
@@ -891,7 +897,7 @@ public class AbstractDataField inherits Qore::Serializable {
             "type": getType().getInfo(),
             # a field in a type graph description has no unique key, so the description is always the same
             "unique_key": tgraph ? "" : get_object_unique_hash(self),
-            "attr": attr,
+            "attr": attr.hasKey(Priv::OptionalMember) ? Priv::get_described_attributes(attr) : attr,
         };
     }
 
@@ -920,7 +926,7 @@ public class AbstractDataField inherits Qore::Serializable {
             "element_allowed_values_creatable": element_allowed_values_creatable ?? False,
             # a field in a type graph description has no unique key, so the description is always the same
             "unique_key": tgraph ? "" : get_object_unique_hash(self),
-            "attr": attr,
+            "attr": attr.hasKey(Priv::OptionalMember) ? Priv::get_described_attributes(attr) : attr,
         };
     }
 
@@ -1686,6 +1692,26 @@ public class AbstractDataField inherits Qore::Serializable {
 
 # Private namespace
 namespace Priv {
+#! The attribute that the description of a type gives a mandatory field that can be missing in a value
+/** See @ref DataProvider::DataFieldInfo::attr "DataFieldInfo::attr"
+*/
+const string OptionalMember = "qore_optional_member";
+
+#! Returns the attributes of a field without the one that only the description of a type gives
+/** @return the attributes, or @ref nothing if there are no others
+*/
+*hash<auto> sub get_described_attributes(hash<auto> attr) {
+    hash<auto> rv = attr - OptionalMember;
+    return rv ? rv : NOTHING;
+}
+
+#! Returns the attributes that the description of a type gives a mandatory field that can be missing in a value
+hash<auto> sub get_optional_member_attributes(*hash<auto> attr) {
+    hash<auto> rv = attr ?? {};
+    rv{OptionalMember} = True;
+    return rv;
+}
+
 # allowed values are kept as a set of hash keys, which cannot contain a NUL character
 class DataProviderAllowedValueKeys {
     # refuses a choice that is a string with a NUL character, which cannot be a key of the set

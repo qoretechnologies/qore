@@ -37,6 +37,12 @@ public class GoogleDataProviderBase inherits DataProvider::AbstractDataProvider 
     private {
         #! The REST client object for API calls
         *RestClientIo::RestClientIo rest;
+
+        #! Lock protecting @ref rest and @ref rest_generation
+        transient Mutex rest_lock();
+
+        #! Monotonic counter incremented when @ref rest is replaced
+        int rest_generation = 0;
     }
 
     # the caches are shared by every caller of the module: only this class reaches them, so that a subclass cannot
@@ -84,9 +90,28 @@ public class GoogleDataProviderBase inherits DataProvider::AbstractDataProvider 
         self.rest = rest;
     }
 
-    #! Accepts a LoggerInterface object for logging (or clears it)
+    #! Sets the logger of the data provider and of its REST client
+    /** The REST client gets the logger only if the calling code may give it to it (see
+        @ref Logger::LoggerWrapper::mayGiveLoggerTo() "LoggerWrapper::mayGiveLoggerTo()"), and keeps its logger
+        otherwise; a client that was given to the data provider gets the logger too, for all of its users
+
+        @throw SANDBOX-OBJECT-ACCESS-ERROR code that is sandboxed or acts for sandboxed code tried to change the logger
+        of a data provider that its sandbox did not create (see
+        @ref Logger::LoggerWrapper::setLogger() "LoggerWrapper::setLogger()")
+    */
     setLogger(*LoggerInterface logger) {
-        LoggerWrapper::setLogger(logger);
+        bool locked = False;
+        on_exit if (locked) {
+            rest_lock.unlock();
+        }
+        rest_lock.lock();
+        locked = True;
+        *RestClientIo::RestClientIo cur_rest = rest;
+        rest_lock.unlock();
+        locked = False;
+        # the owner check, then the REST client (read once here), which gets the logger only if the caller may give it
+        # to it, and the logger of the provider, which its child providers get: all or nothing
+        Logger::LoggerWrapper::setLoggerAndGiveTo(logger, (cur_rest,));
     }
 
     #! Prepares a request with a request type created from the Discovery API
@@ -105,20 +130,38 @@ public class GoogleDataProviderBase inherits DataProvider::AbstractDataProvider 
         return prepareRequestIntern(request_type, req, implicit_path_args, backfill_request_body);
     }
 
-    #! Update any connection used by the data provider
-    /** @param conn the new AbstractConnection object
-        @param connobj the new connection object itself (ex: RestClient for a "rest" connection)
-
-        @throw SANDBOX-OBJECT-ACCESS-ERROR the caller is sandboxed and its sandbox did not create the provider
-    */
-    updateConnectionObjects(object conn, object connobj) {
-        SandboxManager::checkObjectOwnedByCaller(self, "change the connection of");
+    #! Replaces the REST client in place without mutating the caller-supplied client
+    private updateConnectionObjectsImpl(object conn, object connobj) {
         if (!(connobj instanceof RestClientIo::RestClientIo)) {
             throw "UPDATE-CONNECTION-ERROR", sprintf("Data provider %y requires a \"RestClientIo\" object; got "
                 "%y instead", self.className(), connobj.className());
         }
-        rest = cast<RestClientIo::RestClientIo>(connobj);
-        rest.setConnectionPath("/");
+        RestClientIo::RestClientIo r = cast<RestClientIo::RestClientIo>(connobj);
+        {
+            AutoLock al(rest_lock);
+            rest = r;
+            ++rest_generation;
+        }
+        # once it is stored, where setLogger() reaches it; it gets the provider's logger if the calling code may give it
+        syncLazyClientLogger(r, NOTHING, True);
+    }
+
+    #! Updates a renewed token in place on the running REST client
+    private bool updateConnectionTokenImpl(hash<DataProvider::ConnectionTokenInfo> info) {
+        *RestClientIo::RestClientIo r = getRestClient();
+        if (!r) {
+            return False;
+        }
+        return r.updateToken(info.token_type, info.token, info.refresh_token, info.token_expiry);
+    }
+
+    #! Snapshots the current REST client and swap generation under @ref rest_lock
+    private hash<auto> snapshotRestClient() {
+        AutoLock al(rest_lock);
+        return {
+            "rest": rest,
+            "gen": rest_generation,
+        };
     }
 
     #! Override REST client
@@ -131,10 +174,13 @@ public class GoogleDataProviderBase inherits DataProvider::AbstractDataProvider 
     */
     setRestClient(RestClientIo::RestClientIo rest) {
         SandboxManager::checkObjectOwnedByCaller(self, "change the REST client of");
+        AutoLock al(rest_lock);
         self.rest = rest;
+        ++rest_generation;
     }
 
-    RestClientIo::RestClientIo getRestClient() {
+    *RestClientIo::RestClientIo getRestClient() {
+        AutoLock al(rest_lock);
         return rest;
     }
 
@@ -626,7 +672,11 @@ public class GoogleDataProviderBase inherits DataProvider::AbstractDataProvider 
         an HTTP address of a document, and an answer that came through a redirect to an HTTP address, are refused, also
         if a later redirect leads to an HTTPS address again.
 
+        A document is kept for the process, for every caller; only the way to it can be chosen with \a proxy.  The
+        servers are always verified with the CA certificates of the system, never with the TLS options of a connection.
+
         @param api Google API name
+        @param proxy the HTTP proxy URL for live discovery, if any; not used if the document is cached or shipped
         @return the complete Discovery document
         @throw GOOGLE-SCHEMA-UNAVAILABLE no pinned document exists during static metadata collection
         @throw GOOGLE-SCHEMA-INSECURE the document, or the list of APIs with its address, did not come over HTTPS all the
@@ -636,7 +686,7 @@ public class GoogleDataProviderBase inherits DataProvider::AbstractDataProvider 
 hash<auto> calendar = GoogleDataProviderBase::getSchemaInfo("calendar");
         @endcode
     */
-    static hash<auto> getSchemaInfo(string api) {
+    static hash<auto> getSchemaInfo(string api, *string proxy) {
         if (DataProviderStaticMetadataHelper::get() && !Priv::ShippedGoogleSchemas.hasKey(api)) {
             throw "GOOGLE-SCHEMA-UNAVAILABLE", sprintf("no pinned Discovery document for Google API %y; "
                 "live discovery is disabled during static metadata collection", api);
@@ -649,7 +699,7 @@ hash<auto> calendar = GoogleDataProviderBase::getSchemaInfo("calendar");
             return info_map{api} ?? (info_map{api} = info);
         }
 
-        string disc_url = GoogleDataProviderBase::getUrlForApi(api);
+        string disc_url = GoogleDataProviderBase::getUrlForApi(api, proxy);
         GoogleDataProviderBase::checkHttps(api, disc_url);
         hash<UrlInfo> url_info = parse_url(disc_url);
         # the Discovery service's TLS certificate and host name are verified with the system's CA certificates in every
@@ -661,6 +711,7 @@ hash<auto> calendar = GoogleDataProviderBase::getSchemaInfo("calendar");
                 exists url_info.port ? sprintf(":%d", url_info.port) : ""),
             "timeout": InitTimeout,
             "connect_timeout": InitTimeout,
+            "proxy": proxy,
         }, NOTHING, True));
 
         # otherwise load it
@@ -976,13 +1027,14 @@ hash<auto> calendar = GoogleDataProviderBase::getSchemaInfo("calendar");
 
     #! Returns the URL for the given API
     /** @param api the Google API name
+        @param proxy the HTTP proxy URL for the request, if any
 
         @return the URL of the Discovery document
 
         @throw GOOGLE-SCHEMA-UNAVAILABLE live discovery is disabled during static metadata collection
         @throw GOOGLE-SCHEMA-INSECURE the list of APIs did not come over HTTPS all the way
     */
-    static string getUrlForApi(string api) {
+    static string getUrlForApi(string api, *string proxy) {
         if (DataProviderStaticMetadataHelper::get()) {
             throw "GOOGLE-SCHEMA-UNAVAILABLE", sprintf("live Discovery URL lookup for Google API %y is disabled "
                 "during static metadata collection", api);
@@ -1002,6 +1054,7 @@ hash<auto> calendar = GoogleDataProviderBase::getSchemaInfo("calendar");
                 exists url_info.port ? sprintf(":%d", url_info.port) : ""),
             "timeout": InitTimeout,
             "connect_timeout": InitTimeout,
+            "proxy": proxy,
         }, NOTHING, True));
         # the API name is a query parameter value (qore#6863)
         hash<auto> response = rest.restGet(url_info.path + sprintf("?name=%s", encode_url(api, True)));

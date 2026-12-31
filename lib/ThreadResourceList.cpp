@@ -178,12 +178,19 @@ bool ThreadResourceList::purge(const QoreProgram* pgm, ExceptionSink* xsink) {
         // ManagedDatasource::deref() asserts there that it is never the last reference: that
         // holds for remove() below, where the caller owns a reference, and not here.
         {
+            // the resources of a Program are purged when it is deleted, also by a deletion loop, which stays in place
+            // at the stack limit for the release of the resource
+            RObject::DestructorCodeHelper data_helper(true);
             QoreThreadResourceCleanupScope owner_scope(owner);
             ReferenceHolder<QoreProgram> routine_pgm(&xsink2);
             ProgramThreadCountContextHelper ctx;
             QoreThreadResourceRoutine routine(owner_scope, owner, routine_pgm, ctx, &xsink2, xsink);
             ReferenceHolder<AbstractThreadResource> holder(atr, &xsink2);
-            atr->cleanup(&xsink2);
+            {
+                // the cleanup can call code, also at the stack limit, on the part of the stack kept for destructors
+                RObject::DestructorCodeHelper code_helper;
+                atr->cleanup(&xsink2);
+            }
         }
         if (xsink2) {
             xsink->assimilate(xsink2);
@@ -202,11 +209,14 @@ bool ThreadResourceList::purge(const QoreProgram* pgm, ExceptionSink* xsink) {
         // issue #3571: make sure that every time we run the callback, we run with a clean xsink
         ExceptionSink xsink2;
         {
+            // as above; the routine and its argument are released here
+            RObject::DestructorCodeHelper data_helper(true);
             QoreThreadResourceCleanupScope owner_scope(owner);
             ReferenceHolder<QoreProgram> routine_pgm(&xsink2);
             ProgramThreadCountContextHelper ctx;
             QoreThreadResourceRoutine routine(owner_scope, owner, routine_pgm, ctx, &xsink2, xsink);
-            // also the argument is released in the routine's context: its destructors run in calls of their own
+            // also the argument is released in the routine's context, but for the stack limit, where a deletion loop
+            // deletes it later: its destructors run in calls of their own
             ReferenceHolder<ResolvedCallReferenceNode> holder(rcr, &xsink2);
             ValueHolder arg_holder(arg, &xsink2);
             ReferenceHolder<QoreListNode> args(&xsink2);
@@ -214,7 +224,10 @@ bool ThreadResourceList::purge(const QoreProgram* pgm, ExceptionSink* xsink) {
                 args = new QoreListNode(autoTypeInfo);
                 args->push(arg_holder.release(), &xsink2);
             }
-            rcr->invoke(*args, &xsink2).discard(&xsink2);
+            {
+                RObject::DestructorCodeHelper code_helper;
+                rcr->invoke(*args, &xsink2).discard(&xsink2);
+            }
         }
         if (xsink2) {
             xsink->assimilate(xsink2);

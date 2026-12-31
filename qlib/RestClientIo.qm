@@ -28,9 +28,9 @@
 
 %requires Logger >= 1.12
 %requires DataProvider >= 3.14
-%requires(reexport) RestClient >= 2.56
+%requires(reexport) RestClient >= 2.57
 %requires HttpServerUtil >= 1.6
-%requires(reexport) HttpClientIo >= 1.52
+%requires(reexport) HttpClientIo >= 1.53
 %requires(reexport) HttpClientStreamingIo >= 1.3
 %requires(reexport) RestSchemaValidator >= 2.16
 %requires Swagger >= 2.19
@@ -48,7 +48,7 @@
 %requires json
 
 module RestClientIo {
-    version = "1.42";
+    version = "1.43";
     desc = "REST client over HTTP/1.1, HTTP/2, and HTTP/3 connections";
     author = "Qore Technologies, s.r.o.";
     url = "https://qore.org";
@@ -289,6 +289,24 @@ resp = rc.restGet("/api/data");
 
     @section restclientio_relnotes Release Notes
 
+    @subsection restclientio_v1_43 Version 1.43
+    - an asynchronous request with cookies that sandboxed code starts for a target that this code may use returns its
+      answer and keeps the cookies of the answer, also if the code owns the connection manager with a proof (requires
+      HttpClientIo 1.53)
+    - the ID of a resumable upload (\c upload_id) in the \c Location header of an error response is masked in the whole
+      exception, also where the response repeats it
+    - a cancellation of the thread during @ref RestClientIo::RestClientIo::setLogger() "RestClientIo::setLogger()" no
+      longer leaves the connection manager with the new logger and the client with the old one: the client gets it too,
+      and the cancellation is raised at the next cancellation point
+      (<a href="https://github.com/qoretechnologies/qore/issues/9655">issue 9655</a>)
+    - added @ref RestClientIo::RestClientIo::getCredentialProxyOptions() "getCredentialProxyOptions()", which returns the
+      proxy for a credential exchange of the client: the one of its connection manager, also of a shared one
+    - added @ref RestClientIo::RestClientIo::updateToken() "RestClientIo::updateToken()", which gives a client a renewed
+      token unless it has this token or a newer one already
+    - @ref RestClientIo::RestClientIo::setToken() "RestClientIo::setToken()" sends the token in the header of the option
+      \c token_api_key_header, and keeps an \c Authorization header of another scheme than \c Bearer that was given
+      in the \c headers option until the client gets a login from its token server
+
     @subsection restclientio_v1_42 Version 1.42
     - a connect error after a redirected write, or after a write that the server answered and that is sent again
       with another login, carries \c request_sent set to @ref True in its argument.  A non-hash argument such as an
@@ -321,7 +339,8 @@ resp = rc.restGet("/api/data");
       more
     - @ref RestClientIo::RestClientIo::setToken() "RestClientIo::setToken()" without a refresh token and
       @ref RestClientIo::RestClientIo::setOAuth2Options() "RestClientIo::setOAuth2Options()" remove the refresh token of
-      a client that shares its login, which the other clients go on with
+      a client that shares its login, which the other clients go on with; a refresh token in the options is not used:
+      give it to @ref RestClientIo::RestClientIo::setToken() "RestClientIo::setToken()"
     - @ref RestClientIo::RestClientIo::startOAuth2PollRefreshToken() "RestClientIo::startOAuth2PollRefreshToken()"
       returns only the \c "poll" key for a client that shares its login
 
@@ -779,6 +798,12 @@ thread_local *hash<string, int> rest_io_login_infos;
 
 #! The clients for which the current thread reports a login later -> number of holds (see holdLoginReport())
 thread_local *hash<string, int> rest_io_report_holds;
+
+#! The clients that the current thread gives a token with RestClientIo::updateToken(), by their unique hashes
+/** - active: @ref True until the first call of RestClientIo::setToken() of the update
+    - drop: @ref True if the update_options callback goes with the old token
+*/
+thread_local *hash<string, hash<auto>> rest_io_token_updates;
 
 #! The copy with another validator that copyWithValidator() is making on the thread, through the virtual copyWithUrl()
 /** \c src: the client that is copied; \c validator: the validator of the copy; \c done: set by the first
@@ -1594,6 +1619,23 @@ RestClientIo rest2({"url": "https://api.example.com", "data": "xml"}, shared_mgr
             #! The masking logger used with a URL path mask (see @ref setUrlPathMask()); its logger is @ref logger
             transient *MaskingLoggerWrapper log_masker;
 
+            #! A masking logger without a logger, made with the URL path mask: it replaces log_masker when the logger is
+            #! removed (see dropLoggerForDelegation()), so that nothing has to be made then
+            /** No code sets a logger on it, also not through the logger that the client hands on: a later removal would
+                bring that logger back
+            */
+            transient *MaskingLoggerWrapper empty_masker;
+
+            #! Guards logger, log_masker, empty_masker and url_path_mask, which are changed together
+            /** Held only while these members are read or written: no other lock is acquired and no other code runs with
+                it, also no destructor (what a change replaces is released after the lock), so that a thread can wait
+                for it with its cancellation deferred (see setLoggerIntern()).  It can be acquired with
+                \c config_lock held, never the reverse.  \c url_path_mask is written with both locks held, as
+                \c config_lock guards it together with \c log_mask_id.  One of the members alone is also read without
+                the lock where only its value at that time matters, such as whether the client logs at all (qore#9655)
+            */
+            transient Mutex log_state_lock();
+
             #! Monotonic sequence number assigned on construction to verify copySelf() returns a fresh copy (qore#8630)
             transient int instance_seq = copy_seq.next();
 
@@ -1605,6 +1647,10 @@ RestClientIo rest2({"url": "https://api.example.com", "data": "xml"}, shared_mgr
 
             #! Lock protecting per-thread active call options for restDoRequestWithOptions()
             transient Mutex call_options_lock();
+
+            #! True when an explicit Authorization header was supplied in constructor headers (e.g. Trello OAuth1)
+            bool custom_auth_header = False;
+
 
             #! Per-thread stack of active per-call options (keyed by thread ID string)
             /** \c opts, the options, if any; \c in_use, @ref True while the request that they are for is made; and
@@ -1821,6 +1867,15 @@ RestClientIo rest2({"url": "https://api.example.com", "data": "xml"}, shared_mgr
             #! The number of tokens given to the client by other code than the processing of an answer
             transient int tokens_given = 0;
 
+            #! The number of changes of the token (protected by \c login_report_lock)
+            transient int token_changes = 0;
+
+            #! The last change of the token that is complete (protected by \c login_report_lock)
+            /** It is lower than \c token_changes while @ref updateToken() sets a token, and after this failed in a
+                method of a subclass
+            */
+            transient int token_changes_done = 0;
+
             #! The number of refresh tokens given in the same way
             transient int refresh_tokens_given = 0;
             #! True while a thread reports options
@@ -1977,13 +2032,15 @@ RestClientIo rest2({"url": "https://api.example.com", "data": "xml"}, shared_mgr
                 "getAnswerOptions", "getNewToken", "getNewTokenIntern", "getOAuth2LoginInfo",
                 "getOAuth2RefreshInfo", "getSealedOAuth2Credentials", "getSharedLoginCallback",
                 "getSharedLoginMethods", "getSharedLoginOptions", "getSharedLoginSettings", "getSharedLoginState",
-                "getToken", "getTokenSignerCreationOptions", "getTokenSignerFiles", "getTokenSignerSettings",
+                "getToken", "getTokenHeaderValue", "getTokenSignerCreationOptions", "getTokenSignerFiles",
+                "getTokenSignerSettings",
                 "getTokenType", "getUpdateOptionsAfterLogin", "gotOAuth2LoginInfo", "hasOAuth2ClientAssertion",
                 "holdLoginReport", "isLoginReplaced", "loginIntern", "raisesRenewalError", "refreshTokenForRequest",
                 "releaseLoginReport", "requiresRefresh", "runTokenRequest", "setAltTokenSigner",
                 "setAltTokenSignerIntern", "setOAuth2LoginInfo", "setOAuth2Options", "setToken",
                 "startOAuth2PollRefreshToken", "startSharedLoginRequest", "takeNewSharedLogin", "takeSharedLogin",
-                "tokenRequiresRefresh", "updateOAuth2Token", "validateOAuth2ClientAssertionOptions",
+                "tokenRequiresRefresh", "updateOAuth2Token", "updateToken",
+                "validateOAuth2ClientAssertionOptions",
             );
 
             #! The object for the methods for shared logins of the RestClient module (qore#9811)
@@ -1992,10 +2049,11 @@ RestClientIo rest2({"url": "https://api.example.com", "data": "xml"}, shared_mgr
 
             #! The members that public methods change after the client is created, which takeStateIntern() copies
             /** \c validator is given to the constructor of the copy, and copyWithUrlIntern() copies the members with an
-                own rule: the sealed credentials, sensitive headers, cookie jar, URL path mask and token signer
+                own rule: the sealed credentials, sensitive headers, cookie jar, URL path mask and token signer; the
+                logger is copied by takeStateIntern() itself
             */
             const list<string> ChangeableState = (
-                "logger", "request_timeout_override", "allow_any_response", "connection_path", "body_encoding",
+                "request_timeout_override", "allow_any_response", "connection_path", "body_encoding",
                 "basic_auth_user", "basic_auth_pass", "headers", "ds", "sct", "seh", "token_type_val", "token_val",
                 "token_timestamp", "refresh_token", "oauth2_token_expiry", "oauth2_token_refresh_time",
                 "oauth2_token_expiry_hint", "oauth2_grant_type", "oauth2_client_id", "oauth2_client_secret",
@@ -2496,6 +2554,9 @@ RestClientIo rest2({"url": "https://api.example.com", "data": "xml"}, shared_mgr
                 sensitive_headers += RestClient::RestDiagnostics::normalizeHeaderNames(opts.token_api_key_header);
                 token_api_key_header_val = opts.token_api_key_header.lwr();
             }
+            # after the check of the name, which gives the error for a name that is not a string
+            custom_auth_header = RestClient::AbstractRestClient::hasLastingAuthorization(opts.headers,
+                token_api_key_header_val);
 
             if (opts.rest_body_auth_error_check) {
                 rest_body_auth_error_check = opts.rest_body_auth_error_check;
@@ -2940,6 +3001,24 @@ RestClientIo rest2({"url": "https://api.example.com", "data": "xml"}, shared_mgr
             return RestClient::rest_credential_tls_options(getEffectiveTlsOptions());
         }
 
+        #! Returns the proxy for a credential exchange of this client, if any
+        /** The proxy that the requests of this client go through: that of its own \c proxy option or, with a shared
+            connection manager, that of the manager (see
+            @ref HttpClientIo::HttpClientConnectionManager::getProxyUrl()
+            "HttpClientConnectionManager::getProxyUrl()"); a client that makes a credential exchange or another request
+            to a server that is not its own takes the proxy with this method, as it takes the TLS options with
+            @ref getCredentialTlsOptions().  Code that holds the client, also restricted code that it is lent to, can
+            read the proxy URL with any login in it (see @ref sandbox_lent_ownership).
+
+            @return a hash with the \c proxy option, or @ref nothing if the requests of this client use no proxy
+
+            @since %RestClientIo 1.43
+        */
+        *hash<auto> getCredentialProxyOptions() {
+            *string proxy = mgr.getProxyUrl();
+            return proxy ? {"proxy": proxy} : NOTHING;
+        }
+
         #! Returns the TLS options of this client with the certificate that its requests are checked with
         /** The pin of the connection manager, which checks the servers of the requests: the client's own pin, or, with
             a shared manager, the manager's, which a client without a pin of its own may share (qore#8723)
@@ -3271,7 +3350,7 @@ RestClientIo::RestClientIo rest = cast<RestClientIo::RestClientIo>(lent.copyWith
             }
             setCallbackOwnerOf(copy, update_options, owner_pgm_id);
             if (!HttpRedirectFollower::isSameOrigin(url, copy.url)) {
-                stopLoginReportsOf(copy, update_options, owner_pgm_id, SandboxManager::getImmediateCaller());
+                stopLoginReportsOf(copy, update_options, owner_pgm_id);
             }
             return copy;
         }
@@ -3289,6 +3368,8 @@ RestClientIo::RestClientIo rest = cast<RestClientIo::RestClientIo>(lent.copyWith
                 AutoReadLock al(original.config_lock);
                 state = original{ChangeableState};
             }
+            # the logger, with which the copy also masks what it logs if it has a mask
+            setLoggerIntern(original.logger);
             AutoWriteLock al(config_lock);
             # a member without a value in the original is cleared
             foreach string member in (ChangeableState) {
@@ -3302,10 +3383,6 @@ RestClientIo::RestClientIo rest = cast<RestClientIo::RestClientIo>(lent.copyWith
             basic_auth = exists basic_auth_user
                 ? new HttpAuthenticator(basic_auth_user, basic_auth_pass ?? "")
                 : NOTHING;
-            # the copy masks what it logs with the mask that it has
-            if (log_masker) {
-                log_masker = new MaskingLoggerWrapper(logger, (RestDiagnostics::getUrlPathTextMask(url_path_mask),));
-            }
         }
 
         #! Gives a copy for another origin the owner of the copy of the manager of the original for that origin
@@ -3613,7 +3690,15 @@ RestClientIo::RestClientIo rest = cast<RestClientIo::RestClientIo>(lent.copyWith
         /** The connection manager that the client created for itself gets the logger too, whoever may change the
             client calls it (qore#9655).  A connection manager given to the constructor gets it only if the calling
             code may give it the logger (see @ref Logger::LoggerWrapper::mayGiveLoggerTo()
-            "LoggerWrapper::mayGiveLoggerTo()"); otherwise it keeps its logger.
+            "LoggerWrapper::mayGiveLoggerTo()"); otherwise it keeps its logger.  This applies to the host as well: when
+            the host sets the logger of a client that a sandbox created with a connection manager of the host, the
+            client gets the logger, and the manager keeps its own; set it on the manager itself.
+
+            The manager gets the logger first, so that a manager that refuses it leaves the client as it was.  When the
+            thread is cancelled after the manager got the logger, the client gets it too, and the cancellation is raised
+            at the next cancellation point.  When the \c setLogger() method of the manager raises an exception after it
+            stored the logger (such as an override in a subclass), the manager has the new logger, and the client keeps
+            its own until its logger is set again.
 
             The %Programs that one @ref Qore::SandboxManager "SandboxManager" governs are one owner: another %Program of
             the same manager that holds the client (a %Program next to the one that created it, or a child %Program),
@@ -3660,14 +3745,43 @@ RestClientIo::RestClientIo rest = cast<RestClientIo::RestClientIo>(lent.copyWith
         }
 
         #! Stores the logger of this client and replaces its masking logger, if any
+        /** The cancellation of the thread is deferred, so that a cancellation that arrives after the connection manager
+            got the logger does not leave the client with another one (qore#9655); it is raised at the next cancellation
+            point.  Only the wait for \c log_state_lock is deferred, with which no other code runs; what the client held
+            is released when this method returns, after the lock and the deferral
+        */
         private:internal setLoggerIntern(*LoggerInterface logger) {
-            AutoWriteLock al(config_lock);
-            # the masking logger, if any, is replaced by one that logs into the new logger; a new object, so that
-            # this does not depend on the owner of the old one
-            if (log_masker) {
+            hash<auto> old = defer_thread_cancel(\storeLoggerIntern(), logger);
+        }
+
+        #! Stores the logger with \c log_state_lock held; returns what the client held, for the caller to release
+        private:internal hash<auto> storeLoggerIntern(*LoggerInterface logger) {
+            AutoLock al(log_state_lock);
+            hash<auto> old = {"logger": self.logger, "log_masker": log_masker};
+            # with a mask, the masking logger is replaced by one that logs into the new logger; a new object, so that
+            # this does not depend on the owner of the old one.  The mask counts, also if the client has no masking
+            # logger, as the logger can be removed without the lock while the mask is set (see
+            # dropLoggerForDelegation())
+            if (url_path_mask || log_masker) {
                 log_masker = new MaskingLoggerWrapper(logger, (RestDiagnostics::getUrlPathTextMask(url_path_mask),));
             }
             self.logger = logger;
+            return old;
+        }
+
+        #! Returns what the client logs with: its masking logger with a URL path mask, else its logger, if any
+        /** Both are read under \c log_state_lock, so that a mask or a logger that is set meanwhile applies to both; the
+            cancellation of the thread is deferred, as the client also logs on a thread that is being cancelled
+        */
+        private:internal *LoggerInterface getLogTargetIntern() {
+            # no lock is needed for a client that logs nothing
+            if (!log_masker && !logger) {
+                return NOTHING;
+            }
+            return defer_thread_cancel(*LoggerInterface sub () {
+                AutoLock al(log_state_lock);
+                return log_masker ?? logger;
+            });
         }
 
         #! Returns the logger of this client, which it gets back when a delegation of it is revoked (see
@@ -3679,26 +3793,38 @@ RestClientIo::RestClientIo rest = cast<RestClientIo::RestClientIo>(lent.copyWith
         #! Removes the logger of this client and of its masking logger without any check (see
         #! Logger::LoggerOwnerDelegation::dropLoggerForDelegation())
         private dropLoggerForDelegation() {
-            # removed also if the lock cannot be acquired (such as in a thread that is being cancelled), as the client
-            # must not keep it; without the lock, this can race a writer that holds it, which can then rebuild the
-            # masking logger with the logger that it read before (a residual, see
-            # Logger::LoggerOwnerDelegation::delegateLoggerToCaller())
-            bool locked;
-            if (!config_lock.writeLockOwner()) {
-                try {
-                    config_lock.writeLock();
-                    locked = True;
-                } catch (hash<ExceptionInfo> ex) {
-                    # removed without the lock
+            # what the client held is released when this method returns, after the lock and the deferral
+            hash<auto> old;
+            *LoggerInterface old_logger;
+            *MaskingLoggerWrapper old_masker;
+            try {
+                # the cancellation of the thread is deferred as in setLoggerIntern(), so that a thread that is being
+                # cancelled takes the lock too, and no writer can rebuild the masking logger with the removed logger
+                old = defer_thread_cancel(\dropLoggerIntern());
+            } catch (hash<ExceptionInfo> ex) {
+                # removed also if that fails, such as when the lock cannot be acquired, as the client must not keep the
+                # logger; no object is made here, so that this does not fail for want of memory
+                old_logger = remove logger;
+                old_masker = log_masker;
+                *MaskingLoggerWrapper empty = empty_masker;
+                log_masker = empty;
+                # a mask that is set or removed at the same time (see storeUrlPathMaskIntern()) counts
+                *MaskingLoggerWrapper current = empty_masker;
+                if (current !== empty) {
+                    log_masker = current;
                 }
             }
-            on_exit if (locked) {
-                config_lock.writeUnlock();
-            }
+        }
+
+        #! Removes the logger with \c log_state_lock held; returns what the client held, for the caller to release
+        private:internal hash<auto> dropLoggerIntern() {
+            log_state_lock.lock();
+            on_exit log_state_lock.unlock();
+            # made before anything is removed, so that an error leaves the client as it was
+            hash<auto> old = {"logger": logger, "log_masker": log_masker};
             remove logger;
-            if (log_masker) {
-                log_masker = new MaskingLoggerWrapper(NOTHING, (RestDiagnostics::getUrlPathTextMask(url_path_mask),));
-            }
+            log_masker = empty_masker;
+            return old;
         }
 
         #! Gives this client back a logger that it had (see
@@ -5508,9 +5634,16 @@ hash<RestClient::RestResponseInfo> resp = client.restDoRequestWithResponseLimit(
         /** The request is made as by @ref HttpClientIo::HttpClientConnectionManager::request()
 
             @return the response without a body; the \c body_stream key has the stream of the body as received
+
+            @throw HTTPCLIENT-OPTION-ERROR the \c hide_target option is set, which such a request does not support
         */
         private:internal hash<auto> startStreamedRequest(string method, string path, *hash<auto> hdr, *data body,
                 *timeout timeout_ms, *hash<HttpClientIo::HttpClientRequestOptions> req_opts) {
+            if (req_opts.hide_target) {
+                # the messages of the request are logged on other threads too
+                throw "HTTPCLIENT-OPTION-ERROR",
+                    "the \"hide_target\" option is not supported for a request whose response is read as a stream";
+            }
             # the same default headers as with a response that is read into memory, also Accept-Encoding
             HttpClientIo::HttpClientRequestPollOperation op(mgr, url, method, mgr.addDefaultHeaders(hdr), body,
                     <HttpClientIo::HttpClientRequestPollOptions>{
@@ -6602,13 +6735,12 @@ hash<RestClient::RestResponseInfo> resp = client.restDoRequestWithResponseLimit(
                 *auto gss_context) {
             *string cache;
             *string keytab;
-            *LoggerInterface req_logger;
             {
                 AutoReadLock al(config_lock);
                 cache = negotiate_credential_cache;
                 keytab = negotiate_keytab;
-                req_logger = log_masker ?? logger;
             }
+            *LoggerInterface req_logger = getLogTargetIntern();
             load_module("Krb5Util");
             hash<auto> target = getNegotiateTargetInfo();
             try {
@@ -6623,11 +6755,7 @@ hash<RestClient::RestResponseInfo> resp = client.restDoRequestWithResponseLimit(
 
         #! Finds a Negotiate challenge in response headers
         private *hash<auto> findNegotiateChallenge(hash<auto> response_headers) {
-            *LoggerInterface req_logger;
-            {
-                AutoReadLock al(config_lock);
-                req_logger = log_masker ?? logger;
-            }
+            *LoggerInterface req_logger = getLogTargetIntern();
             load_module("Krb5Util");
             return call_function_args("Krb5Util::findNegotiateHeader",
                 (response_headers, "www-authenticate", req_logger));
@@ -7696,6 +7824,8 @@ hash<RestClient::RestResponseInfo> resp = client.restDoRequestWithResponseLimit(
             if (!expiry && login.time && oauth2_token_expiry_hint) {
                 expiry = login.time + minutes(oauth2_token_expiry_hint);
             }
+            # as in setOAuth2LoginInfo()
+            replaceCustomAuthHeader();
             setToken(login.token_type, login.token, login.refresh_token, expiry);
             AutoWriteLock al(config_lock);
             if (token_val === login.token) {
@@ -7807,12 +7937,39 @@ hash<RestClient::RestResponseInfo> resp = client.restDoRequestWithResponseLimit(
             @since RestClientIo 1.39
         */
         private dropLentUpdateOptions(*hash<ImmediateCallerInfo> caller) {
-            if (!update_options || caller.library || isProcessingLogin()
-                    || (rest_io_login_infos && rest_io_login_infos{get_object_unique_hash(self)})
-                    || isUpdateOptionsOwner(update_options, owner_pgm_id)) {
+            # updateToken() has asked already, and the callback is removed together with the token
+            if (isUpdatingToken() || !isLoginLentTo(caller)) {
                 return;
             }
             AutoLock al(login_report_lock);
+            removeLentUpdateOptionsIntern();
+        }
+
+        #! Returns @ref True if a login that the calling code gives the client is not one of the owner of the callback
+        /** See dropLentUpdateOptions()
+
+            @param caller the code that called the public method
+        */
+        private:internal bool isLoginLentTo(*hash<ImmediateCallerInfo> caller) {
+            # a library module that calls a call reference or closure of restricted code is not the client's own code
+            return (!caller.library || caller.restricted) && isLoginLent();
+        }
+
+        #! Returns @ref True if a login that is given to the client now is not one of the owner of the callback
+        /** The code that library modules act for counts, and not the modules
+        */
+        private:internal bool isLoginLent() {
+            return update_options && !isProcessingLogin()
+                && !(rest_io_login_infos && rest_io_login_infos{get_object_unique_hash(self)})
+                && !isUpdateOptionsOwner(update_options, owner_pgm_id);
+        }
+
+        #! Removes the \c update_options callback with \c login_report_lock held; see dropLentUpdateOptions()
+        private:internal removeLentUpdateOptionsIntern() {
+            if (!update_options) {
+                # another thread has removed it; its record is the one that counts
+                return;
+            }
             *code callback = remove update_options;
             # a login that is requested now is still one of the owner
             ++callback_drops;
@@ -8854,9 +9011,11 @@ rest.addSensitiveHeaders("Qorus-Token");
 
             @throw SANDBOX-OBJECT-ACCESS-ERROR code that is sandboxed or acts for sandboxed code tried to change the
             mask of a client that its sandbox did not create, or of a client whose connection manager its sandbox did
-            not create
+            not create; also raised to the host for a client that a sandbox created with a connection manager of the
+            host or of another owner; the mask is not changed then
             @throw PERMISSION-DENIED code that a sandbox restricts tried to set the mask of a client whose connection
-            manager it does not own; the mask is not changed then
+            manager it does not own; also raised to the host for a client that such code created with a connection
+            manager of another owner; the mask is not changed then
 
             @note the mask is registered with the connection manager that the client created for itself when the
             calling code may change the client and owns the manager (qore#9655): code that got the client from
@@ -8901,7 +9060,7 @@ rest.addSensitiveHeaders("Qorus-Token");
             @since RestClientIo 1.0
         */
         bool hasUrlPathMask() {
-            AutoReadLock al(config_lock);
+            AutoLock al(log_state_lock);
             return exists url_path_mask;
         }
 
@@ -9072,19 +9231,47 @@ rest.addSensitiveHeaders("Qorus-Token");
         */
         private:internal setUrlPathMaskIntern(*code<string(string)> mask, *string id) {
             *string old_id;
+            # what the client held is released after the locks
+            hash<auto> old;
             {
                 AutoWriteLock al(config_lock);
+                # first, as its lock is a cancellation point: then nothing is changed
+                old = storeUrlPathMaskIntern(mask);
                 old_id = log_mask_id;
                 log_mask_id = id;
-                url_path_mask = mask;
-                log_masker = mask
-                    ? new MaskingLoggerWrapper(logger, (RestDiagnostics::getUrlPathTextMask(mask),))
-                    : NOTHING;
             }
             # removed only after the lock is released: copyWithUrl() copies the registration under the lock
             if (old_id) {
                 mgr.removeLogMask(old_id);
             }
+        }
+
+        #! Stores the mask and the masking logger with \c log_state_lock held; returns what the client held
+        private:internal hash<auto> storeUrlPathMaskIntern(*code<string(string)> mask) {
+            AutoLock al(log_state_lock);
+            hash<auto> old = {
+                "logger": logger,
+                "mask": url_path_mask,
+                "log_masker": log_masker,
+                "empty_masker": empty_masker,
+            };
+            # made before anything is assigned, so that an error leaves the client as it was
+            *MaskingLoggerWrapper masker = mask
+                ? new MaskingLoggerWrapper(old.logger, (RestDiagnostics::getUrlPathTextMask(mask),))
+                : NOTHING;
+            *MaskingLoggerWrapper empty = mask
+                ? new MaskingLoggerWrapper(NOTHING, (RestDiagnostics::getUrlPathTextMask(mask),))
+                : NOTHING;
+            # in this order, as dropLoggerForDelegation() removes the logger first and then puts empty_masker in the
+            # place of log_masker, without the lock if it cannot get it: either the logger is gone here, or log_masker
+            # is replaced there, so that the client keeps no masking logger with the removed logger
+            url_path_mask = mask;
+            empty_masker = empty;
+            log_masker = masker;
+            if (masker && old.logger && !logger) {
+                log_masker = empty;
+            }
+            return old;
         }
 
         #! Returns the masked form of an exception, if a URL path mask is set (see @ref setUrlPathMask())
@@ -9159,7 +9346,7 @@ rest.addSensitiveHeaders("Qorus-Token");
             # exception handlers that mask an exception read it: a client without a mask then raises the exception
             # as it is, also on a thread whose cancellation is requested (qore#9668)
             return defer_thread_cancel(*code<string(string)> sub () {
-                AutoReadLock al(config_lock);
+                AutoLock al(log_state_lock);
                 return url_path_mask;
             });
         }
@@ -9234,6 +9421,35 @@ rest.addSensitiveHeaders("Qorus-Token");
             });
         }
 
+        #! Returns the IDs of resumable uploads in the \c Location header of a response
+        /** The error of the response is given without these values: the server can repeat them outside of the header
+
+            @param headers the headers of the response
+
+            @return the values as they are in the header
+
+            @since RestClientIo 1.43
+        */
+        private static list<string> getLocationUploadIds(*hash<auto> headers) {
+            list<string> rv = ();
+            foreach auto location in (cast<*softlist<auto>>(headers.location)) {
+                if (location.typeCode() != NT_STRING) {
+                    continue;
+                }
+                *string id;
+                try {
+                    id = (location =~ x/[?&]upload_id=([^&#]+)/i)[0];
+                } catch () {
+                    # a value that is not valid in its encoding is searched by its bytes
+                    id = (binary_to_string(binary(location), "ISO-8859-1") =~ x/[?&]upload_id=([^&#]+)/i)[0];
+                }
+                if (id.val()) {
+                    rv += id;
+                }
+            }
+            return rv;
+        }
+
         #! Internal: deserializes a raw HTTP response into a RestResponseInfo hash
         /** @param raw the raw HTTP response hash (status_code, headers, body)
             @param req_error_passthru if False, throw on HTTP error responses
@@ -9277,8 +9493,11 @@ rest.addSensitiveHeaders("Qorus-Token");
             }
             on_error {
                 *hash<auto> safe = MaskingLoggerWrapper::maskHandledException($1, auto sub (hash<ExceptionInfo> ex) {
-                    return RestClient::RestDiagnostics::redact(ex, request_headers, extra,
+                    auto rv = RestClient::RestDiagnostics::redact(ex, request_headers, extra,
                         getRedactedValueHeaderSet());
+                    # the ID of an upload in an absolute Location is masked now, but not where the response repeats it
+                    list<string> ids = RestClientIo::getLocationUploadIds(raw.headers);
+                    return ids ? RestClient::RestDiagnostics::redact(rv, NOTHING, extra, NOTHING, ids) : rv;
                 });
                 # the exceptions chained to it are redacted too (qoretechnologies/qore#8755)
                 set_masked_chain(safe.next);
@@ -9794,7 +10013,11 @@ rest.addSensitiveHeaders("Qorus-Token");
         }
 
         #! Sets a token for authentication
-        /** A token that is set while another thread gets a login from the token server replaces this login: the client
+        /** If @c token_api_key_header is configured, the token is placed in that header instead of \c Authorization.
+            If an explicit \c Authorization header was configured on construction (such as combined OAuth1
+            credentials), it is preserved while token state is updated.
+
+            A token that is set while another thread gets a login from the token server replaces this login: the client
             goes on with the token that was set here, and the \c update_options callback does not get the token of the
             login.  Its refresh token is used and reported, unless a refresh token was set here too, as the server can
             have invalidated the earlier one.
@@ -9816,28 +10039,80 @@ rest.addSensitiveHeaders("Qorus-Token");
             }
             # before the options that are to be reported are changed, as they are for the owner of the login
             dropLentUpdateOptions(SandboxManager::getImmediateCaller());
-            if (setTokenIntern(token_type, token, new_refresh_token, token_expiry)) {
-                # the client has a login of its own now (qore#9811)
-                leaveLogin(new_refresh_token.val());
+            # a method that a subclass can override: before the locks are taken
+            string header = token_api_key_header_val.val() ? "" : getTokenHeaderValue(token_type, token);
+            bool given = False;
+            # the client has a login of its own then (qore#9811), also if the thread is cancelled after the token was
+            # set
+            on_exit {
+                if (given) {
+                    defer_thread_cancel(sub () { leaveLogin(new_refresh_token.val()); });
+                }
             }
+            given = setTokenIntern(token_type, token, header, new_refresh_token, token_expiry);
+        }
+
+        #! Returns the value of the \c Authorization header with a token of the client
+        /** A class whose server takes tokens in another form overrides this method: the header then gets this form
+            together with the token (see @ref setToken() and @ref updateToken()).  It is called without a lock and
+            changes nothing.  It is not called for a token that is sent in the header of the option
+            \c token_api_key_header
+
+            @param token_type the token type (e.g. \c "Bearer")
+            @param token the access token
+
+            @since %RestClientIo 1.43
+        */
+        private string getTokenHeaderValue(string token_type, string token) {
+            return sprintf("%s %s", token_type, token);
         }
 
         #! Sets the token and returns @ref True if other code than the processing of an answer has given it
-
-        private:internal bool setTokenIntern(string token_type, string token, *string new_refresh_token,
-                *date token_expiry) {
+        /** @param token_type the token type
+            @param token the token
+            @param header the \c Authorization header with the token, if the client sends the token in it
+            @param new_refresh_token the refresh token that was given with the token, if any
+            @param token_expiry the time when the token expires, if known
+        */
+        private:internal bool setTokenIntern(string token_type, string token, string header,
+                *string new_refresh_token, *date token_expiry) {
+            string id = get_object_unique_hash(self);
+            # updateToken() completes the change when the method of a subclass is done as well
+            bool updating = isUpdatingToken();
             bool given = False;
             AutoLock kept_lock(login_report_lock);
             AutoWriteLock al(config_lock);
             bool use_token = True;
             if (isProcessingLogin()) {
                 # other code can have given the client a token since the login was requested
-                hash<auto> answer = rest_io_login_answers{get_object_unique_hash(self)};
+                hash<auto> answer = rest_io_login_answers{id};
                 use_token = tokens_given == answer.given;
+                if (use_token && answer.replace_header) {
+                    custom_auth_header = False;
+                }
                 if (refresh_tokens_given != answer.given_refresh) {
                     remove new_refresh_token;
                 }
+            } else if (updating && (rest_io_token_updates{id}.repair
+                || keepHeldTokenIntern(token_type, token, new_refresh_token, token_expiry))) {
+                if (!token_val.val()) {
+                    # a login failed meanwhile
+                    rest_io_token_updates{id}.gone = True;
+                    return False;
+                }
+                # another thread has set this token or a newer one meanwhile, or the client has it from a change that
+                # failed in the method of a subclass, which is completed now
+                remove rest_io_token_updates{id}.active;
+                rest_io_token_updates{id}.change = token_changes;
+                return False;
             } else {
+                if (updating) {
+                    # a further call for this client, from a method that a subclass overrides, is one of its own
+                    remove rest_io_token_updates{id}.active;
+                    if (rest_io_token_updates{id}.drop) {
+                        removeLentUpdateOptionsIntern();
+                    }
+                }
                 # an answer that was not processed, or is being processed by another thread, is older
                 ++tokens_given;
                 if (new_refresh_token) {
@@ -9854,14 +10129,23 @@ rest.addSensitiveHeaders("Qorus-Token");
             if (!use_token) {
                 return False;
             }
+            ++token_changes;
+            if (updating) {
+                rest_io_token_updates{id}.change = token_changes;
+            } else {
+                token_changes_done = token_changes;
+            }
             token_type_val = token_type;
             token_val = token;
             if (token_api_key_header_val.val()) {
                 # token_api_key_header: send raw token in the configured header; no type prefix
-                remove headers."authorization";
+                if (!custom_auth_header) {
+                    removeAuthorizationHeader(\headers);
+                }
                 headers{token_api_key_header_val} = token;
-            } else {
-                headers += {"authorization": sprintf("%s %s", token_type, token)};
+            } else if (!custom_auth_header) {
+                removeAuthorizationHeader(\headers);
+                headers += {"authorization": header};
             }
             if (token_expiry) {
                 setTokenExpiryIntern(token_expiry);
@@ -9874,6 +10158,97 @@ rest.addSensitiveHeaders("Qorus-Token");
             }
             token_timestamp = now_us();
             return given;
+        }
+
+        #! Gives the client a renewed token, unless it has this token or a newer one already
+        /** Unlike @ref setToken(), this method changes nothing if the client has this token already: a client that
+            shares its login goes on sharing it (see @ref restclient_shared_login), and only a later expiry is taken
+            over.  Nothing is changed either if both tokens have an expiry and that of the client is later, so a late
+            renewal does not replace a newer token.  A token that comes with another refresh token is not the same one.
+            In all other cases the method works as @ref setToken(): a client that shared its login leaves the others,
+            and has no refresh token if none is given here.
+
+            A login that sandboxed code gives a client that it was lent is not reported to the \c update_options
+            callback of the client's owner, also if that code gives it through a data provider.  For a client that a
+            provider of sandboxed code uses, this is also so if the code that gives the login is not known (see
+            @ref Qore::SandboxManager::getImmediateCaller() "SandboxManager::getImmediateCaller()").
+
+            @param token_type the token type (e.g., "Bearer")
+            @param token the access token
+            @param new_refresh_token an optional refresh token
+            @param token_expiry an optional token expiry timestamp
+
+            @return @ref True if the client holds this token or a newer one
+
+            @since %RestClientIo 1.43
+        */
+        bool updateToken(string token_type, string token, *string new_refresh_token, *date token_expiry) {
+            # asked here, as setToken() sees this module as its caller; a library module that calls this method, such as
+            # that of a data provider, passes on a token that other code gave it, so the code that it acts for counts
+            bool drop = isLoginLent() && !AbstractRestClient::isCalledByTrustedCode();
+            # True if the change of the token that the client holds is only completed
+            bool repair = False;
+            list<auto> args = (token_type, token, new_refresh_token, token_expiry);
+            {
+                AutoLock kept_lock(login_report_lock);
+                AutoWriteLock al(config_lock);
+                if (keepHeldTokenIntern(token_type, token, new_refresh_token, token_expiry)) {
+                    if (token_changes_done == token_changes) {
+                        return True;
+                    }
+                    # setToken() of a subclass has not done all of its steps with the token: it is called again, with
+                    # the token that the client has
+                    token_type = token_type_val ?? "Bearer";
+                    token = token_val;
+                    new_refresh_token = refresh_token;
+                    token_expiry = oauth2_token_expiry;
+                    drop = False;
+                    repair = True;
+                }
+            }
+            string id = get_object_unique_hash(self);
+            *hash<auto> outer = rest_io_token_updates{id};
+            rest_io_token_updates{id} = {} + {"active": True, "drop": drop, "repair": repair};
+            on_exit {
+                if (outer) {
+                    rest_io_token_updates{id} = outer;
+                } else {
+                    remove rest_io_token_updates{id};
+                }
+            }
+            setToken(token_type, token, new_refresh_token, token_expiry);
+            if (rest_io_token_updates{id}.gone) {
+                # the token that was to be completed is not there any more, so the given one is used
+                return updateToken(args[0], args[1], args[2], args[3]);
+            }
+            # only now, as a subclass can have further steps
+            if (*int change = rest_io_token_updates{id}.change) {
+                AutoLock al(login_report_lock);
+                token_changes_done = max(token_changes_done, change);
+            }
+            return True;
+        }
+
+        #! Returns @ref True if the current thread is in updateToken() of this client, before the token is changed
+        private:internal bool isUpdatingToken() {
+            return rest_io_token_updates && rest_io_token_updates{get_object_unique_hash(self)}.active;
+        }
+
+        #! Returns @ref True if updateToken() leaves the token that the client has: the same one, or a newer one
+        /** The client goes on sharing its login then (see @ref restclient_shared_login).
+
+            To be called with \c login_report_lock and the write lock of \c config_lock held
+        */
+        private:internal bool keepHeldTokenIntern(string token_type, string token, *string new_refresh_token,
+                *date token_expiry) {
+            if (token_val === token && (token_type_val ?? "Bearer").lwr() == token_type.lwr()
+                && (!new_refresh_token || new_refresh_token === refresh_token)) {
+                if (token_expiry && (!oauth2_token_expiry || token_expiry > oauth2_token_expiry)) {
+                    setTokenExpiryIntern(token_expiry);
+                }
+                return True;
+            }
+            return token_val.val() && oauth2_token_expiry && token_expiry && token_expiry < oauth2_token_expiry;
         }
 
         #! Returns any token set for the connection
@@ -9894,8 +10269,18 @@ rest.addSensitiveHeaders("Qorus-Token");
             nothing is changed if it is refused.  The other options are data, which a borrower may change (see
             @ref sandbox_lending_policy).
 
+            The options decide how the client gets a new token; they are not a login: \c token, \c token_type and
+            \c oauth2_refresh_token in \a new_opts are not used.  @ref setToken() gives the client a token and a
+            refresh token.
+
             A client that shares its login with others (see @ref restclient_shared_login) does not share it any more,
-            and has no refresh token then; the others keep their login.
+            and has no refresh token then; the others keep their login.  To give it a login of its own that it can
+            renew, call @ref setToken() with a refresh token.
+
+            Each option can be given alone; the others are kept.  If an option that the grant type in \a new_opts
+            requires is missing there, and the client has it already, the client's one is used.  If the client does not
+            have it either, but has a token or \a new_opts has one, no exception is raised: the options given are set,
+            and the client has no grant type any more, so it goes on with its token and cannot request a new one.
 
             @param new_opts a hash of OAuth2 options to set
 
@@ -9919,7 +10304,7 @@ rest.addSensitiveHeaders("Qorus-Token");
             leaveLogin();
             *hash<ImmediateCallerInfo> caller = SandboxManager::getImmediateCaller();
             # also if such code has removed the callback before
-            bool lent = !caller.library
+            bool lent = (!caller.library || caller.restricted)
                 && !isUpdateOptionsOwner(update_options ?? dropped_callback.callback, owner_pgm_id);
             dropLentUpdateOptions(caller);
             {
@@ -10220,7 +10605,7 @@ rest.addSensitiveHeaders("Qorus-Token");
         #! Internal: logging helper
         private log(int level, string fmt) {
             # with a URL path mask, everything the client logs is masked (see setUrlPathMask())
-            *LoggerInterface l = log_masker ?? logger;
+            *LoggerInterface l = getLogTargetIntern();
             if (l) {
                 call_function_args(\l.log(), (level, "RestClientIo: " + fmt) + argv);
             }
@@ -11290,6 +11675,19 @@ rest.addSensitiveHeaders("Qorus-Token");
             return new_opts;
         }
 
+        #! Lets the next token replace an \c Authorization header that the caller has set
+        /** While an answer of the token server is processed, this is done together with the token, as the token of the
+            answer is not used if other code has given the client one
+        */
+        private replaceCustomAuthHeader() {
+            if (isProcessingLogin()) {
+                rest_io_login_answers{get_object_unique_hash(self)}.replace_header = True;
+                return;
+            }
+            AutoWriteLock al(config_lock);
+            custom_auth_header = False;
+        }
+
         #! Sets the token from an OAuth2 login response
         /** @param h the parsed token response hash
         */
@@ -11299,6 +11697,8 @@ rest.addSensitiveHeaders("Qorus-Token");
                     h.expires_in.fullType(), h.expires_in);
                 remove h.expires_in;
             }
+            # a real OAuth2 login response replaces any initial header
+            replaceCustomAuthHeader();
             setToken(h.token_type, h.access_token, h.refresh_token,
                 h.expires_in ? (now_us() + seconds(h.expires_in)) : NOTHING);
             # the tokens are credentials and are not logged
@@ -11328,8 +11728,8 @@ rest.addSensitiveHeaders("Qorus-Token");
             The manager belongs to the Program that took the proof, not to the one that calls this method or that makes
             a request.  If a sandbox restricts the Program that took the proof, an I/O thread does not act for it: a
             request to another origin that an I/O thread continues, such as one of
-            @ref HttpClientIo::HttpClientConnectionManager::requestAsync() "requestAsync()" or one that follows a
-            redirect, can be refused, also after it was sent.
+            @ref HttpClientIo::HttpClientConnectionManager::requestAsync() "requestAsync()", can be refused before it is
+            sent, and one that follows a redirect or answers a login challenge also after the first request was sent.
 
             @par Example
             A manager for clients that are lent to restricted code:
@@ -13045,6 +13445,9 @@ public class RestClientIoAsyncRequestOperation inherits Qore::AbstractPollOperat
     start() {
         setStarted();
         starter = RestClientIoCookieAccess::getStarter(rcio, maker, self);
+        if (starter) {
+            starter.decideOrigin(rcio.getConnectionManager(), rcio.getUrl());
+        }
         HttpClientIo::HttpClientOwnerIdentity::callLimited(starter, sub () { startStep(); });
     }
 
@@ -13144,6 +13547,24 @@ public class RestClientIoAsyncRequestOperation inherits Qore::AbstractPollOperat
             try {
                 return continuePollIntern();
             } catch (hash<ExceptionInfo> ex) {
+                if (!RestClient::RestClient::LoginStopErrors{ex.err} && isClientDeleted()) {
+                    # the client was deleted while the request used it: this is the reason of any error then, and
+                    # nothing can mask the description of the one that was raised
+                    # only the name of its error code is given
+                    string first = ex.err != "OBJECT-ALREADY-DELETED" && MaskingLoggerWrapper::isErrorCodeName(ex.err)
+                        ? sprintf(" (first error: %s)", ex.err)
+                        : "";
+                    ex.err = "OBJECT-ALREADY-DELETED";
+                    ex.desc = "the REST client was deleted before the request was completed" + first;
+                    remove ex.arg;
+                    remove ex.next;
+                    reject(ex, True);
+                    state = SPS_COMPLETE;
+                    if (caller_driven) {
+                        throw ex.err, addAnsweredNote(ex.desc);
+                    }
+                    return NOTHING;
+                }
                 if (resendAfter(ex)) {
                     continue;
                 }
@@ -13169,6 +13590,17 @@ public class RestClientIoAsyncRequestOperation inherits Qore::AbstractPollOperat
                 return NOTHING;
             }
         }
+    }
+
+    #! Returns @ref True if the client was deleted while the request was in progress
+    private:internal bool isClientDeleted() {
+        try {
+            # every call for a deleted object is refused
+            rcio.typeCode();
+        } catch (hash<ExceptionInfo> ex) {
+            return ex.err == "OBJECT-ALREADY-DELETED";
+        }
+        return False;
     }
 
     #! Prepares the request to be sent again if a submitted request failed with an error that allows it
@@ -13914,6 +14346,9 @@ public class RestClientIoSseObservableStartOperation inherits Qore::AbstractPoll
         }
         start_id = observable.getStartId();
         starter = RestClientIoCookieAccess::getStarter(rcio, makers, self);
+        if (starter) {
+            starter.decideOrigin(rcio.getConnectionManager(), rcio.getUrl());
+        }
         HttpClientIo::HttpClientOwnerIdentity::callLimited(starter, sub () { startStep(); });
     }
 

@@ -75,6 +75,23 @@ class CountingClient inherits WebSocketClient::WebSocketClientWithSerialization 
     }
 }
 
+#! Makes a call before it connects
+class StartedClient inherits WebSocketClient::WebSocketClientWithSerialization {
+    public {
+        *code connecting;
+    }
+
+    constructor(hash<auto> opts) : WebSocketClientWithSerialization(opts) {
+    }
+
+    hash<auto> connect(*hash<auto> opts, *reference<hash<auto>> info) {
+        if (*code call = remove connecting) {
+            call();
+        }
+        return WebSocketClientWithSerialization::connect(opts, \info);
+    }
+}
+
 #! Records the messages that it gets
 class RecordingObserver inherits DataProvider::Observer {
     public {
@@ -88,19 +105,19 @@ class RecordingObserver inherits DataProvider::Observer {
     }
 }
 
-#! A module that sandboxed code loads by its path
+#! A module that is loaded by its path; it has the sandbox of the code that loads it first
 const PathModuleCode = '%modern
-module WsUpdatePathModule {
+module WsUpdate%sModule {
     version = "1.0";
     desc = "test module";
     author = "test";
     url = "http://qore.org";
     license = "MIT";
 }
-public nothing sub path_change(object provider, object client) {
+public nothing sub %s_change(object provider, object client) {
     provider.updateConnectionObjects(client, client);
 }
-public class PathChanger {
+public class %sChanger {
     change(object provider, object client) {
         provider.updateConnectionObjects(client, client);
     }
@@ -129,6 +146,10 @@ object sub make_provider(object client) {
     return new WebSocketClient::WebSocketClientDelayedDataProvider({"wsclient": client});
 }
 
+nothing sub start_provider(object provider) {
+    provider.observersReady();
+}
+
 object sub make_copy(object provider) {
     return provider.copy();
 }
@@ -143,6 +164,10 @@ nothing sub change(object provider, object client) {
 
 nothing sub change_by_module(object provider, object client) {
     path_change(provider, client);
+}
+
+nothing sub change_by_host_module(object provider, object client) {
+    host_change(provider, client);
 }
 
 nothing sub change_by_module_class(object provider, object client) {
@@ -207,7 +232,10 @@ const ContainerCode = "auto sub create(code factory) { return factory(); }";
 class DataProviderConnectionUpdateSandboxTest inherits QUnit::Test {
     private {
         TmpDir tmp();
-        string module_path = tmp.path + "/WsUpdatePathModule.qm";
+        #! loaded by trusted code first
+        string host_module_path;
+        #! the number of modules that sandboxed code loaded
+        int modules = 0;
         HttpServer server;
         RecordingHandler handler();
         int port;
@@ -217,6 +245,7 @@ class DataProviderConnectionUpdateSandboxTest inherits QUnit::Test {
 
     constructor() : QUnit::Test("DataProviderConnectionUpdateSandbox", "1.0", \ARGV) {
         addTestCase("a provider that sandboxed code created", \sandboxProviderTest());
+        addTestCase("trusted code changes the client while sandboxed code starts it", \changedInStartTest());
         addTestCase("a provider and clients that were created for sandboxed code", \containerTest());
         addTestCase("the end of a provider that was created for sandboxed code", \containerEndTest());
         addTestCase("the client of the sandbox gives way to a client of trusted code", \mixedTest());
@@ -229,6 +258,7 @@ class DataProviderConnectionUpdateSandboxTest inherits QUnit::Test {
             addTestCase("code of " + sandbox + " is refused with the clients of others", \refusedTest(), trusted);
             addTestCase("a provider class of " + sandbox + " is refused", \subclassTest(), trusted);
         }
+        addTestCase("a module that trusted code loaded by its path", \hostModuleTest());
         foreach bool sandboxed in ((True, False)) {
             string code_type = sandboxed ? "sandboxed" : "trusted";
             addTestCase("a copy that " + code_type + " code made gets a client of trusted code", \copyTest(),
@@ -236,11 +266,7 @@ class DataProviderConnectionUpdateSandboxTest inherits QUnit::Test {
         }
         addTestCase("a provider of code with further restrictions", \restrictedTest());
         addTestCase("the observers of objects of a sandbox", \handoverTest());
-        {
-            File f();
-            f.open2(module_path, O_CREAT | O_WRONLY | O_TRUNC);
-            f.write(PathModuleCode);
-        }
+        host_module_path = makeModule("Host", "host", "Host");
         set_return_value(main());
     }
 
@@ -271,11 +297,26 @@ class DataProviderConnectionUpdateSandboxTest inherits QUnit::Test {
         return sm;
     }
 
+    #! Writes a module, and returns its path
+    private string makeModule(string name, string function_prefix, string class_prefix) {
+        string rv = sprintf("%s/WsUpdate%sModule.qm", tmp.path, name);
+        File f();
+        f.open2(rv, O_CREAT | O_WRONLY | O_TRUNC);
+        f.write(sprintf(PathModuleCode, name, function_prefix, class_prefix));
+        return rv;
+    }
+
+    #! A Program of sandboxed code, which can use a module of trusted code and one that it loads itself
+    /** A module that a sandbox loaded by its path is not available to another one, so each has its own
+    */
     private Program program(bool trusted = False, int options = PO_NEW_STYLE) {
         Program p(options);
-        p.loadModule(module_path);
+        p.loadModule(host_module_path);
+        SandboxManager sm = sandbox(trusted);
+        sm.addFilesystemAllowedPath(tmp.path, QSEC_READ);
+        p.setSandboxManager(sm);
+        p.loadModule(makeModule("Path" + ++modules, "path", "Path"));
         p.parse(SandboxCode, "sandbox");
-        p.setSandboxManager(sandbox(trusted));
         return p;
     }
 
@@ -292,30 +333,17 @@ class DataProviderConnectionUpdateSandboxTest inherits QUnit::Test {
         RecordingObserver observer();
         provider.registerObserver(observer);
         provider.observersReady();
-        checkMessage(observer, path, 1);
+        checkMessage(observer, path);
         return observer;
     }
 
-    #! The new connections of the server have the path, and the messages of the open one reach the observer
-    /** The server makes the object of a connection after its answer to the client, in a thread for each connection: the
-        test waits for all of them, and they can come in any order.  A provider that is started connects once, and a
-        provider whose observers are ready connects its new client twice; the first connection has ended then, so only
-        the message of the second one arrives.
-    */
-    private checkMessage(RecordingObserver observer, string path, int connections) {
-        list<RecordedConnection> opened();
-        for (int i = 0; i < connections; ++i) {
-            RecordedConnection conn = handler.opened.get(20s);
-            assertEq(path, conn.path);
-            opened += conn;
-        }
-        foreach RecordedConnection conn in (opened) {
-            try {
-                conn.send("message to " + path);
-            } catch (hash<ExceptionInfo> ex) {
-                # the connection that has ended
-            }
-        }
+    #! The server has one new connection, with the path, and its messages reach the observer
+    private checkMessage(RecordingObserver observer, string path) {
+        RecordedConnection conn = handler.opened.get(20s);
+        assertEq(path, conn.path);
+        # the client is connected when the call has returned: another connection would have been made by now
+        assertEq(0, handler.opened.size());
+        conn.send("message to " + path);
         assertEq("message to " + path, observer.messages.get(20s));
         assertEq(0, handler.opened.size());
     }
@@ -327,15 +355,19 @@ class DataProviderConnectionUpdateSandboxTest inherits QUnit::Test {
     }
 
     #! The provider uses the new client, the old one has ended, and the events arrive
+    /** @param new_path the path of the new connection, if it was not checked before
+    */
     private checkChanged(object provider, object old_client, object new_client, RecordingObserver observer,
-            string old_path, string new_path) {
+            string old_path, *string new_path) {
         waitClosed(old_path);
         assertFalse(old_client.isOpen());
         assertEq(0, old_client.getObserverCount());
         assertTrue(new_client.isOpen());
         assertTrue(provider.isConnected());
         assertEq(1, new_client.getObserverCount());
-        checkMessage(observer, new_path, 2);
+        if (new_path) {
+            checkMessage(observer, new_path);
+        }
         assertEq(0, observer.messages.size());
     }
 
@@ -372,6 +404,24 @@ class DataProviderConnectionUpdateSandboxTest inherits QUnit::Test {
         stop(third, "three");
     }
 
+    #! The client of trusted code is disconnected for the change of trusted code, not for the start of sandboxed code
+    changedInStartTest() {
+        Program p = program();
+        StartedClient first({"url": url("one"), "timeout": 20s, "connect_timeout": 20s});
+        object provider = p.callFunction("make_provider", first);
+        RecordingObserver observer();
+        provider.registerObserver(observer);
+        WebSocketClientWithSerialization second = client("two");
+        first.connecting = sub () {
+            provider.updateConnectionObjects(second, second);
+            checkMessage(observer, "two");
+        };
+        p.callFunction("start_provider", provider);
+        assertEq("one", handler.opened.get(20s).path);
+        checkChanged(provider, first, second, observer, "one", NOTHING);
+        stop(second, "two");
+    }
+
     #! The end of a copy disconnects the client that it got only if the code that made the copy owns the client
     copyTest(bool sandboxed) {
         Program p = program();
@@ -380,6 +430,8 @@ class DataProviderConnectionUpdateSandboxTest inherits QUnit::Test {
         object provider_copy = sandboxed ? p.callFunction("make_copy", provider) : provider.copy();
         WebSocketClientWithSerialization second = client("two");
         provider_copy.updateConnectionObjects(second, second);
+        # the new client of a provider that has not started connects with its observers
+        provider_copy.observersReady();
         assertTrue(second.isOpen());
         assertEq("two", handler.opened.get(20s).path);
         remove provider_copy;
@@ -398,6 +450,8 @@ class DataProviderConnectionUpdateSandboxTest inherits QUnit::Test {
         });
         object second = p.callFunction("create", object sub () { return client("two"); });
         provider.updateConnectionObjects(second, second);
+        # the new client of a provider that has not started connects with its observers
+        provider.observersReady();
         assertTrue(second.isOpen());
         assertEq("two", handler.opened.get(20s).path);
         remove provider;
@@ -474,7 +528,7 @@ class DataProviderConnectionUpdateSandboxTest inherits QUnit::Test {
         # the next change repairs the provider
         WebSocketClientWithSerialization third = client("three");
         provider.updateConnectionObjects(third, third);
-        checkMessage(observer, "three", 2);
+        checkMessage(observer, "three");
         stop(third, "three");
     }
 
@@ -522,6 +576,9 @@ class DataProviderConnectionUpdateSandboxTest inherits QUnit::Test {
             code change = p.callFunction("get_closure", prov);
             change(c, c);
         });
+        checkRefused("a module of trusted code", provider, first, sub (object prov, object c) {
+            p.callFunction("change_by_host_module", prov, c);
+        });
         # a module that the sandbox loaded by its path, also if trusted code calls it
         checkRefused("a module", provider, first, sub (object prov, object c) {
             p.callFunction("change_by_module", prov, c);
@@ -545,6 +602,20 @@ class DataProviderConnectionUpdateSandboxTest inherits QUnit::Test {
             other.callFunction("change", prov, c);
         });
         stop(first, "one");
+    }
+
+    #! Trusted code chose the module, so it makes the call as trusted code
+    hostModuleTest() {
+        Program p = program();
+        WebSocketClientWithSerialization first = client("one");
+        object provider = p.callFunction("make_provider", first);
+        RecordingObserver observer = start(provider, "one");
+        WebSocketClientWithSerialization second = client("two");
+        Program host(PO_NEW_STYLE);
+        host.loadModule(host_module_path);
+        host.callFunction("host_change", provider, second);
+        checkChanged(provider, first, second, observer, "one", "two");
+        stop(second, "two");
     }
 
     #! A provider of code that has further restrictions keeps its client

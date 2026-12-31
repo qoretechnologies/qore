@@ -677,7 +677,7 @@ public const ODataExpressions = {
             "display_name": "is null",
             "short_desc": "Returns True if the field is null",
             "desc": "Returns `True` if the field value is null; translates to OData `field eq null`",
-            "symbol": "null",
+            "symbol": "is_null",
             "groups": "Comparison",
             "render_template": "$arg[0] eq null",
             "args": (DataProviderSignatureFieldType,),

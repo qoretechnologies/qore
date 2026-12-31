@@ -1348,7 +1348,9 @@ conn.checkSandboxAccess(True);
                     "ctx": redaction_cache.ctx,
                     "sources": sources,
                     # the redaction of the same header options with the same forms gives the same result
-                    "out": redaction_cache.hdr_in === hdr_in ? redaction_cache.hdr_out : NOTHING,
+                    "out": AbstractConnection::sameHeaderOptions(redaction_cache.hdr_in, hdr_in)
+                        ? redaction_cache.hdr_out
+                        : NOTHING,
                 };
             }
         }
@@ -1367,6 +1369,24 @@ conn.checkSandboxAccess(True);
         AutoLock al(redaction_cache_lock);
         redaction_cache = {"sources": sources, "ctx": ctx};
         return {"ctx": ctx, "sources": sources};
+    }
+
+    #! Returns True if two values of the header options are the same, with the same types
+    /** Values that are nested too deeply to be compared with the stack of the thread are taken as different: the header
+        options are then redacted again, and do not count as options whose check fails
+
+        @param kept the header options that were redacted last, if any
+        @param hdr_in the header options to redact
+    */
+    private:internal static bool sameHeaderOptions(*hash<auto> kept, hash<auto> hdr_in) {
+        try {
+            return kept === hdr_in;
+        } catch (hash<ExceptionInfo> ex) {
+            if (ex.err != "STACK-LIMIT-EXCEEDED") {
+                rethrow;
+            }
+        }
+        return False;
     }
 
     #! Keeps the header options redacted with the forms of the sensitive values (see getHeaderRedactionContext())
@@ -4982,10 +5002,13 @@ scheme://user:pass@hostname:port/path
         }
     }
 
-    #! The members that deserializeMembers() assigns itself
+    #! The members that are never taken from serialized data
+    /** deserializeMembers() assigns them or leaves them without a value
+    */
     const TransientMembers = ("transient_info", "sandbox_check", "state_lock", "creator_restrictions",
         "creator_proof", "creator_program_id", "creator_target", "creator_may_load_classes",
-        "creator_lent_restrictions", "own_safe_url", "creator_may_receive");
+        "creator_lent_restrictions", "own_safe_url", "creator_may_receive", "redaction_cache_lock", "redaction_cache",
+        "credential_redaction_cache", "read_ca_paths", "logger");
 
     #! The functional domains that a connection's clients can use (see getConnectionDomainsImpl())
     const ConnectionDomains = (DOM_NETWORK, DOM_FILESYSTEM, DOM_DATABASE);

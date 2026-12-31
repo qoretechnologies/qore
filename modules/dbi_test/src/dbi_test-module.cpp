@@ -57,6 +57,8 @@
 
 //! driver option selecting a fault to inject; see dbitest_fault_t
 #define DBITEST_OPT_FAULT "fault"
+//! driver option returning what the last execution of a prepared statement on the connection ran with
+#define DBITEST_OPT_BOUND "bound-stats"
 //! driver option giving the number of rows reported as affected by exec operations
 #define DBITEST_OPT_ROWS "rows"
 //! driver option giving the chunk size used by the simulated bounded stream
@@ -317,6 +319,12 @@ public:
     //! ordinary prepared-statement executions
     int64 stmt_execs = 0;
     int64 stmt_exec_describes = 0;
+    //! the number of statements prepared
+    int64 stmt_prepares = 0;
+    //! the positions that the last execution of a statement with "%v" markers ran with; see DbiTestStmt::positions
+    std::vector<std::string> bound_values;
+    //! the placeholders that it ran with
+    std::vector<std::string> bound_placeholders;
     //! ordinary direct SQL executions
     int64 direct_execs = 0;
     //! commit calls
@@ -408,6 +416,52 @@ public:
     int prepare_tid = 0;
     //! the process that prepared the statement
     pid_t pid = getpid();
+    //! what is bound to each "%v" marker of the SQL text, as text: "unset" if nothing was bound to it
+    /** Only text is kept
+    */
+    std::vector<std::string> positions;
+    //! the names given to bindPlaceholders()
+    std::vector<std::string> placeholders;
+    //! the values that the next execution binds with the fault "bind-on-exec"
+    QoreListNode* kept = nullptr;
+
+    //! keeps the values for the next execution
+    DLLLOCAL void keep(const QoreListNode* l, ExceptionSink* xsink) {
+        QoreListNode* old = kept;
+        kept = l ? l->listRefSelf() : nullptr;
+        if (old) {
+            old->deref(xsink);
+        }
+    }
+
+    //! binds one value; an object cannot be bound
+    DLLLOCAL static int bindOne(std::string& pos, QoreValue v, ExceptionSink* xsink) {
+        if (v.getType() == NT_OBJECT) {
+            xsink->raiseException("DBI-TEST-BIND-ERROR", "an object cannot be bound");
+            return -1;
+        }
+        if (v.isNullOrNothing()) {
+            pos = "null";
+            return 0;
+        }
+        QoreStringValueHelper str(v);
+        pos = str->c_str();
+        return 0;
+    }
+
+    //! binds the values one after the other
+    /** @param l the values
+        @param given_only if true, only as many positions are bound as there are values; otherwise the others are NULL
+    */
+    DLLLOCAL int bindPositions(const QoreListNode* l, bool given_only, ExceptionSink* xsink) {
+        const size_t given = l ? l->size() : 0;
+        for (size_t i = 0; i < positions.size() && (i < given || !given_only); ++i) {
+            if (bindOne(positions[i], i < given ? l->retrieveEntry(i) : QoreValue(), xsink)) {
+                return -1;
+            }
+        }
+        return 0;
+    }
 };
 
 static DbiTestConn* get_conn(Datasource* ds) {
@@ -1128,6 +1182,21 @@ static QoreValue dbitest_opt_get(const Datasource* ds, const char* opt) {
     if (!strcmp(opt, DBITEST_OPT_STREAM_CHUNK)) {
         return conn->stream_chunk;
     }
+    if (!strcmp(opt, DBITEST_OPT_BOUND)) {
+        auto list = [] (const std::vector<std::string>& v) {
+            QoreListNode* l = new QoreListNode(stringTypeInfo);
+            for (const std::string& i : v) {
+                l->push(new QoreStringNode(i), nullptr);
+            }
+            return l;
+        };
+        ReferenceHolder<QoreHashNode> stats(new QoreHashNode(autoTypeInfo), nullptr);
+        stats->setKeyValue("values", list(conn->bound_values), nullptr);
+        stats->setKeyValue("placeholders", list(conn->bound_placeholders), nullptr);
+        stats->setKeyValue("prepares", conn->stmt_prepares, nullptr);
+        stats->setKeyValue("execs", conn->stmt_execs, nullptr);
+        return stats.release();
+    }
     if (!strcmp(opt, DBITEST_OPT_BULK_LOAD_STATS)) {
         ReferenceHolder<QoreHashNode> stats(new QoreHashNode(autoTypeInfo), nullptr);
         stats->setKeyValue("begins", conn->bulk_begins, nullptr);
@@ -1155,8 +1224,9 @@ static DbiTestStmt* get_stmt(SQLStatement* stmt) {
     return s;
 }
 
-static int dbitest_stmt_prepare(SQLStatement* stmt, const QoreString& str, const QoreListNode* args,
-        ExceptionSink* xsink) {
+//! @param parse if the text is searched for "%v" markers
+static int dbitest_stmt_prepare_intern(SQLStatement* stmt, const QoreString& str, const QoreListNode* args,
+        bool parse, ExceptionSink* xsink) {
     DbiTestStmt* s = get_stmt(stmt);
     if (!s) {
         s = new DbiTestStmt;
@@ -1168,18 +1238,64 @@ static int dbitest_stmt_prepare(SQLStatement* stmt, const QoreString& str, const
     Datasource* ds = stmt->getDatasource();
     DbiTestConn* conn = ds ? get_conn(ds) : nullptr;
     s->fail_close = conn && conn->faultIs("stmt-close");
+    s->positions.clear();
+    for (const char* p = parse ? strstr(str.c_str(), "%v") : nullptr; p; p = strstr(p + 2, "%v")) {
+        s->positions.push_back("unset");
+    }
+    s->placeholders.clear();
+    s->keep(args, xsink);
     if (conn) {
         ++conn->calls;
+        ++conn->stmt_prepares;
+        if (!conn->faultIs("bind-on-exec")) {
+            return s->bindPositions(args, conn->faultIs("bind-given"), xsink);
+        }
     }
     return 0;
 }
 
+static int dbitest_stmt_prepare(SQLStatement* stmt, const QoreString& str, const QoreListNode* args,
+        ExceptionSink* xsink) {
+    return dbitest_stmt_prepare_intern(stmt, str, args, true, xsink);
+}
+
 static int dbitest_stmt_prepare_raw(SQLStatement* stmt, const QoreString& str, ExceptionSink* xsink) {
-    return dbitest_stmt_prepare(stmt, str, nullptr, xsink);
+    return dbitest_stmt_prepare_intern(stmt, str, nullptr, false, xsink);
 }
 
 static int dbitest_stmt_bind(SQLStatement* stmt, const QoreListNode& l, ExceptionSink* xsink) {
     ++dbitest_calls.stmt_binds;
+    DbiTestStmt* s = get_stmt(stmt);
+    Datasource* ds = stmt->getDatasource();
+    DbiTestConn* conn = ds ? get_conn(ds) : nullptr;
+    if (!s || !conn) {
+        return 0;
+    }
+    if (conn->faultIs("bind-on-exec")) {
+        s->keep(&l, xsink);
+        return 0;
+    }
+    if (conn->faultIs("stop-bind") && qore_check_cancel(xsink, "binding values")) {
+        return -1;
+    }
+    int rc = s->bindPositions(&l, conn->faultIs("bind-given"), xsink);
+    return conn->faultIs("bind-rc0") ? 0 : rc;
+}
+
+static int dbitest_stmt_bind_placeholders(SQLStatement* stmt, const QoreListNode& l, ExceptionSink* xsink) {
+    ++dbitest_calls.stmt_binds;
+    DbiTestStmt* s = get_stmt(stmt);
+    if (!s) {
+        return 0;
+    }
+    for (size_t i = 0; i < l.size(); ++i) {
+        if (s->placeholders.size() <= i) {
+            s->placeholders.push_back("unset");
+        }
+        if (DbiTestStmt::bindOne(s->placeholders[i], l.retrieveEntry(i), xsink)) {
+            return -1;
+        }
+    }
     return 0;
 }
 
@@ -1193,6 +1309,13 @@ static int dbitest_stmt_exec(SQLStatement* stmt, ExceptionSink* xsink) {
     if (conn) {
         ++conn->stmt_execs;
         ++conn->calls;
+        if (s) {
+            if (conn->faultIs("bind-on-exec") && s->bindPositions(s->kept, true, xsink)) {
+                return -1;
+            }
+            conn->bound_values = s->positions;
+            conn->bound_placeholders = s->placeholders;
+        }
         if (s && conn->faultIs("store-abort")) {
             conn->serverExec(&s->sql, dbitest_server_autocommit(ds));
             xsink->raiseException("DBI-TEST-CONNECTION-ERROR", "injected connection loss before the answer");
@@ -1208,6 +1331,10 @@ static int dbitest_stmt_exec(SQLStatement* stmt, ExceptionSink* xsink) {
         if (conn->faultIs("stmt-exec") || conn->faultIs("exec")) {
             xsink->raiseException("DBI-TEST-STMT-EXEC-ERROR", "injected statement exec failure");
             return -1;
+        }
+        if (conn->faultIs("stmt-exec-rc0")) {
+            xsink->raiseException("DBI-TEST-STMT-EXEC-ERROR", "injected statement exec failure");
+            return 0;
         }
         if (conn->refused("executing a statement", xsink)) {
             return -1;
@@ -1284,6 +1411,9 @@ static bool dbitest_stmt_next(SQLStatement* stmt, ExceptionSink* xsink) {
 static int dbitest_stmt_close(SQLStatement* stmt, ExceptionSink* xsink) {
     std::unique_ptr<DbiTestStmt> s(get_stmt(stmt));
     stmt->setPrivateData(nullptr);
+    if (s) {
+        s->keep(nullptr, xsink);
+    }
     ++dbitest_stmt_closes;
     ++dbitest_calls.stmt_closes;
     if (s && s->prepare_tid != q_gettid()) {
@@ -1371,7 +1501,7 @@ static void dbitest_add_methods(qore_dbi_method_list& methods, bool bulk_load, b
     methods.add(QDBI_METHOD_STMT_PREPARE, dbitest_stmt_prepare);
     methods.add(QDBI_METHOD_STMT_PREPARE_RAW, dbitest_stmt_prepare_raw);
     methods.add(QDBI_METHOD_STMT_BIND, dbitest_stmt_bind);
-    methods.add(QDBI_METHOD_STMT_BIND_PLACEHOLDERS, dbitest_stmt_bind);
+    methods.add(QDBI_METHOD_STMT_BIND_PLACEHOLDERS, dbitest_stmt_bind_placeholders);
     methods.add(QDBI_METHOD_STMT_BIND_VALUES, dbitest_stmt_bind);
     methods.add(QDBI_METHOD_STMT_EXEC, dbitest_stmt_exec);
     if (exec_describe) {
@@ -1395,14 +1525,17 @@ static void dbitest_add_methods(qore_dbi_method_list& methods, bool bulk_load, b
         "\"commit\", \"commit-silent\" (the commit fails without an exception), \"rollback\", \"tx-state\" (a "
         "commit or a rollback fails if the driver does not see a transaction), \"abort-on-exec\", "
         "\"store-abort\" (the server executes a statement and the connection is lost before the answer), "
-        "\"abort-on-commit\", \"stmt-exec\", \"stream\", "
+        "\"abort-on-commit\", \"stmt-exec\", \"stmt-exec-rc0\" (the same with the return value 0), \"stream\", "
         "\"bulk-unavailable\", \"bulk-begin\", \"bulk-rows\", \"commit-done\" (the commit fails "
         "after the server has committed), \"commit-rc0\" (the commit fails with an exception and the return value "
         "0), \"rollback-rc0\" (the same for a rollback), \"rollback-once\" (the first rollback on the connection "
         "fails), "
         "\"begin\" (the begin of the dbitesttx driver fails after the server has started the transaction), "
         "\"stop-check\" (begin, exec, commit and rollback are refused before anything is sent when the thread is to "
-        "stop), \"close\" (closing the connection reports an error), or \"stmt-close\" "
+        "stop), \"bind-on-exec\" (values are only kept when they are bound, and are bound to as many positions as "
+        "there are values when the statement is executed), \"bind-given\" (only as many positions are bound as there "
+        "are values), \"bind-rc0\" (a failed bind has the return value 0), \"stop-bind\" (a bind is refused when the "
+        "thread is to stop), \"close\" (closing the connection reports an error), or \"stmt-close\" "
         "(closing a statement prepared afterwards reports an error); an empty string clears them", stringTypeInfo, 0);
     methods.registerOption(DBITEST_OPT_SECRET, "a string kept on the connection, declared sensitive as a credential "
         "would be", stringTypeInfo, QDBI_OPT_SENSITIVE);
@@ -1419,6 +1552,8 @@ static void dbitest_add_methods(qore_dbi_method_list& methods, bool bulk_load, b
         bigIntTypeInfo, 0);
     methods.registerOption(DBITEST_OPT_STREAM_CHUNK, "the chunk size in bytes used by the simulated bounded stream",
         bigIntTypeInfo);
+    methods.registerOption(DBITEST_OPT_BOUND, "what the last execution of a prepared statement ran with, and the "
+        "numbers of statements prepared and executed");
     methods.registerOption(DBITEST_OPT_BULK_LOAD_STATS, "native bulk-load protocol statistics");
     methods.registerOption(DBITEST_OPT_BULK_LOAD_RESET, "reset native bulk-load protocol statistics", boolTypeInfo);
     methods.registerOption(DBITEST_OPT_REJECT, "if True, setting this option on an open connection fails",

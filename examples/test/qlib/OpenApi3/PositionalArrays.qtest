@@ -9,6 +9,7 @@
 class PositionalArraysTest inherits QUnit::Test {
     constructor() : Test("OpenAPI 3.1 positional arrays", "1.0") {
         addTestCase("unconstrained arrays accept values and enforce bounds and uniqueness", \openArrayTest());
+        addTestCase("an array without positions can be closed", \closedArrayTest());
         addTestCase("typed positions and closed tails survive native serialization", \tupleTest());
         addTestCase("nested tuple alternatives retain timestamp and image positions", \nestedTest());
         addTestCase("positional response direction and recursive presentation are bounded", \directionTest());
@@ -29,6 +30,19 @@ class PositionalArraysTest inherits QUnit::Test {
                 auto input = invalid;
                 doc.components.schemas.Value.check(False, True, "/", "POST", "array", \input);
             });
+        }
+    }
+    #! "items: false" without "prefixItems" leaves only the empty list
+    private closedArrayTest() {
+        auto schema = document({"type": "array", "items": False}).components.schemas.Value;
+        foreach bool send in (True, False) {
+            auto empty = ();
+            schema.check(send, True, "/", "POST", "array", \empty);
+            assertEq((), empty);
+            assertEq("SCHEMA-VALIDATION-ERROR", getExceptionCode(sub () {
+                auto value = ("a",);
+                schema.check(send, True, "/", "POST", "array", \value);
+            }));
         }
     }
     private tupleTest() {

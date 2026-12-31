@@ -1409,17 +1409,16 @@ the rest out (the thread-resource-chain case of the test, with exactly the hard-
 that natural refcount->0 deletion the object's data is still valid, so `cleanup()` runs its body; the
 `OBJECT-ALREADY-DELETED` that issue #3551 clears comes instead from an explicit delete of a still-set resource.
 The pool-chain case of the test shows the connection-pool path's own bound: a pool whose `destroyResource()`
-raises an exception holding the next pool chains one release into the next, but the release count does not grow with
-the chain.  `RObject::deleteOrDefer()` deletes recursively only to `QORE_OBJECT_DELETE_RECURSION_DEPTH` and defers
-the rest to the thread's deletion loop, so each nested release returns its count and the peak stays near that depth,
-never reaching the hard cap; what ends a long chain is the stack accounting (`QoreElidedStackHelper` charges the
-elided recursion's stack to the stack-depth check).  The connection-pool hard-cap guard in
-`QoreConnectionPool::destroyResourceImpl()` is nonetheless reached by a test: a trusted (library-module) destructor
-chain drives the release to the hard cap with its last exception holding a pool, whose `destroyResource()` the guard
-then skips (the pool-guard case of the test).  The hard-limit mechanism itself is proved end to end by the trusted
-and trusted-holder chains (`examples/test/qore/misc/exception-release.qtest`).  The SQL mutation declaration needs a
-live datasource, so with no database driver in the build it is not exercised; it remains because a Qorus or driver
-caller could reach it.
+raises an exception holding the next pool chains one release into the next.  The pool deletes what that exception
+holds at once (`RObject::DestructorCodeHelper`; `design/dgc.md`, "Deleting long chains"), so the chain is a recursion
+on the thread's stack and its releases are nested, which all count: the guard in
+`QoreConnectionPool::destroyResourceImpl()` leaves out the rest at the hard limit, or the stack check made for the call
+of `destroyResource()` ends the chain before, on a small stack.  A trusted (library-module) destructor chain that drives
+the release to the hard cap with its last exception holding a pool, whose `destroyResource()` is skipped too, is the
+pool-guard case of the test.  The hard-limit mechanism itself is proved end to end by the trusted
+and trusted-holder chains (`examples/test/qore/misc/exception-release.qtest`).  The guard of
+the SQL mutation declaration at the hard cap is not reached by a test; it remains because a Qorus or driver caller
+could reach it.
 
 **Sandboxed classes: skipped when a request is pending.**  For a sandboxed class,
 `QoreDestructorCancelHelper` saves both deferral depths and sets them to zero for the destructor (a

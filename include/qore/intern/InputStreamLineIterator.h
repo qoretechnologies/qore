@@ -60,8 +60,8 @@ protected:
     //! the empty marker
     DLLLOCAL static const std::string& noLineTerminator() {
         // never destroyed: code run at exit can still read lines (qore#8450)
-        static const QoreNeverDestroyed<std::string> none;
-        return none.value;
+        static const QoreNeverDestroyedLocal<std::string> none;
+        return none.get();
     }
 };
 

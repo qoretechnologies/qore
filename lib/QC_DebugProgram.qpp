@@ -36,6 +36,7 @@
 #include "qore/intern/QoreObjectIntern.h"
 #include "qore/intern/AbstractStatement.h"
 #include "qore/intern/QoreSandboxProvenance.h"
+#include "qore/intern/QoreDiagnosticOutput.h"
 
 /** @defgroup debug_rs_options Debug Run State Constants
 
@@ -255,7 +256,9 @@ DebugProgram::copy() {
  *
  */
 DebugProgram::destructor() {
-   dpgm->waitForTerminationAndClear(xsink);
+   // QoreDebugProgramWithQoreObject::objectReleased() does the same for an object whose destructor is not run (its
+   // constructor failed, for example)
+   qore_debug_program_private::objectDeleted(dpgm, xsink);
    dpgm->deref(xsink);
 }
 
@@ -302,6 +305,11 @@ int DebugProgram::getInterruptedCount() [flags=CONSTANT] {
 
 //! Add program to debugging
 /**
+ * A %Program has one debugger: the one that was added last gets its events.  A debugger that another one replaced in
+ * this way gets no more events of the %Program, and the data breakpoints that it added end; removing the %Program from
+ * it, or deleting it, leaves the other one attached.  It debugs the %Program again if the %Program is added to it once
+ * more.
+ *
  * @param program the program to add to debugging
  * @throw PROGRAM-ERROR called in a call of a Program for code restricted from external information, or for
  * sandboxed code that does not hold the \c DEBUGGER domain (see @ref sandbox_lent_program_information; since
@@ -312,6 +320,7 @@ int DebugProgram::getInterruptedCount() [flags=CONSTANT] {
  * @throw SANDBOX-REGISTRATION-ERROR a process-wide registration accepted the %Program as the handle of a
  *     sandboxed %Program, and code that a sandbox governs cannot make this change to it (since %Qore 3.0; see
  *     @ref sandbox_registered_objects)
+ * @throw OBJECT-ALREADY-DELETED the debugger was deleted in another thread during the call
  */
 nothing DebugProgram::addProgram(ProgramControl[QoreProgram] program) [flags=NAMED_ARGS] {
     // not in a lent call: the code of the call would get the data or the control of a Program (qore#8782)
@@ -571,11 +580,12 @@ nothing DebugProgram::onDataBreakpointForeignChange(ProgramControl[QoreProgram] 
 
     @return the ID of the data breakpoint; the IDs of breakpoints and data breakpoints are unique among both
 
-    @throw DATA-BREAKPOINT-ERROR the program is not a debug target of the debugger; the access type is not
-    \c "write"; the variable does not exist or is a variable whose value is withheld from the debugger; the frame
-    does not exist or is not a frame of the program; an element of the path is not a string or an integer >= 0; a
-    member on the path is held in external storage or is a \c private:internal member; \c max_elements is not from 1
-    to 100000; the value has more elements and keys in all than \c max_elements (100000 by default)
+    @throw DATA-BREAKPOINT-ERROR the program is not a debug target of the debugger, or another debugger has replaced
+    it (see @ref Qore::DebugProgram::addProgram() "addProgram()"); the access type is not \c "write"; the variable
+    does not exist or is a variable whose value is withheld from the debugger; the frame does not exist or is not a
+    frame of the program; an element of the path is not a string or an integer >= 0; a member on the path is held in
+    external storage or is a \c private:internal member; \c max_elements is not from 1 to 100000; the value has more
+    elements and keys in all than \c max_elements (100000 by default)
     @throw REFLECTION-ACCESS-ERROR for calling code to which the language's member access applies with the reflection
     module (as code whose parse options restrict a functional domain): an object on the path belongs to a program
     whose values the code may not read, or a member on the path is not public and the language does not let the code
@@ -662,8 +672,8 @@ hash<DataBreakpointInfo> DebugProgram::checkDataBreakpoint(ProgramControl[QorePr
 /** @param program the program being debugged
     @param id the ID of the data breakpoint
 
-    @throw DATA-BREAKPOINT-ERROR the program is not a debug target of the debugger, or has no data breakpoint with
-    this ID
+    @throw DATA-BREAKPOINT-ERROR the program is not a debug target of the debugger, or another debugger has replaced
+    it, or the program has no data breakpoint with this ID
 
     @see @ref debugging_data_breakpoints
 
@@ -708,8 +718,9 @@ nothing DebugProgram::removeDataBreakpoint(ProgramControl[QoreProgram] program, 
     @param id the ID of the data breakpoint
     @param enabled @ref True to enable the data breakpoint, @ref False to disable it
 
-    @throw DATA-BREAKPOINT-ERROR the program is not a debug target of the debugger, or has no data breakpoint with
-    this ID; the frame of the local variable of the data breakpoint has ended (when enabling it)
+    @throw DATA-BREAKPOINT-ERROR the program is not a debug target of the debugger, or another debugger has replaced
+    it, or the program has no data breakpoint with this ID; the frame of the local variable of the data breakpoint
+    has ended (when enabling it)
 
     @see @ref debugging_data_breakpoints
 
@@ -754,7 +765,8 @@ nothing DebugProgram::setDataBreakpointEnabled(ProgramControl[QoreProgram] progr
 
     @return the data breakpoints of the program, ordered by ID
 
-    @throw DATA-BREAKPOINT-ERROR the program is not a debug target of the debugger
+    @throw DATA-BREAKPOINT-ERROR the program is not a debug target of the debugger, or another debugger has replaced
+    it
 
     @see @ref debugging_data_breakpoints
 
@@ -866,7 +878,7 @@ nothing DebugProgram::onRunExit(ProgramControl[QoreProgram] program, int[doc] st
     @since %Qore 3.0
  */
 nothing DebugProgram::onWarning(ProgramControl[QoreProgram] program, string[doc] err, string desc, hash<auto>[doc] info) [flags=NAMED_ARGS] {
-   fprintf(stderr, "warning: %s\n", desc->c_str());
+   qore_stderr_printf("warning: %s\n", desc->c_str());
 }
 
 //! Moves a thread that the debugger stopped before a statement to another statement of its current function (set next statement)

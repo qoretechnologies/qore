@@ -32,6 +32,7 @@
 #include <qore/Qore.h>
 #include "qore/intern/QC_GetOpt.h"
 #include "qore/intern/qore_thread_intern.h"
+#include "qore/intern/QoreDiagnosticOutput.h"
 #include <qore/QoreSandboxManager.h>
 
 #include <cstring>
@@ -190,9 +191,9 @@ static AbstractQoreNode* GETOPT_parse3_intern(ReferenceHolder<QoreHashNode>& rv,
 
     const QoreStringNode* sn = getProgram()->getScriptName();
     if (sn)
-        fprintf(stderr, "%s: ", sn->getBuffer());
+        qore_stderr_printf("%s: ", sn->getBuffer());
     QoreStringValueHelper err(l->retrieveEntry(0));
-    fprintf(stderr, "%s\n", err->getBuffer());
+    qore_stderr_printf("%s\n", err->getBuffer());
     qore_exit_process(1);
 
     return 0;

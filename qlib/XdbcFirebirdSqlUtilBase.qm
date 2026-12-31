@@ -36,7 +36,7 @@
 # enable all warnings
 
 module XdbcFirebirdSqlUtilBase {
-    version = "0.8";
+    version = "0.9";
     desc = "user module for working with Firebird DBs using xDBC drivers";
     author = "David Nichols <david@qore.org>";
     url = "http://qore.org";
@@ -238,6 +238,9 @@ table.addForeignConstraint("fk_order_lines_order", "order_id", "orders", "id", {
 /** @page xdbcfirebird_relnotes Release Notes
 
 
+    @section xdbcfirebirdsqlutilbasev_0_9 XdbcFirebirdSqlUtilBase Module v0.9
+    - an object given as a value is refused with \c VALUE-ERROR
+
     @section xdbcfirebirdsqlutilbasev_0_8 XdbcFirebirdSqlUtilBase Module v0.8
     - implemented @ref SqlUtil::AbstractTable::describeForeignConstraints()
       "XdbcFirebirdTable::describeForeignConstraints()" reading referenced key names, ordered column pairs,
@@ -402,7 +405,7 @@ bool sub firebird_is_typed_arg(auto arg) {
 # column, an expression, a list, NULL or no value
 bool sub firebird_is_bound_value(auto arg) {
     return exists arg && arg !== NULL && !firebird_is_typed_arg(arg) && !(arg instanceof hash<FirebirdInferredValue>)
-        && arg.typeCode() != NT_LIST;
+        && Qore::type(arg) != Type::List;
 }
 
 # returns the arguments of an expression with each bound value of the first "count" arguments marked as a value that
@@ -465,26 +468,28 @@ const FirebirdDurationUnits = {
     DP_FUNC_MICROSECONDS: "microsecond",
 };
 
-# returns True if a value is a duration: a relative date
-bool sub firebird_is_duration_value(auto v) {
-    return v.typeCode() == NT_DATE && !v.absolute();
+# returns a value if it is a duration, a relative date, or no value; the type of the value itself is checked
+*date sub firebird_get_duration_value(auto v) {
+    *date d = v instanceof date ? v : NOTHING;
+    return exists d && !d.absolute() ? d : NOTHING;
 }
 
 # returns the terms of an argument of an expression that is a duration: a duration function, a relative date value,
 # or a sum or a difference of durations; no value if the argument is not a duration
 *list<hash<FirebirdDurationTerm>> sub firebird_get_duration_terms(auto arg) {
-    if (firebird_is_duration_value(arg)) {
+    *date d = firebird_get_duration_value(arg);
+    if (exists d) {
         # the components of a relative date; a duration of zero has no terms
         list<hash<FirebirdDurationTerm>> terms = ();
         foreach hash<auto> i in ({
-                "year": arg.years(), "month": arg.months(), "day": arg.days(), "hour": arg.hours(),
-                "minute": arg.minutes(), "second": arg.seconds(),
+                "year": d.years(), "month": d.months(), "day": d.days(), "hour": d.hours(),
+                "minute": d.minutes(), "second": d.seconds(),
             }.pairIterator()) {
             if (i.value) {
                 terms += <FirebirdDurationTerm>{"amount_sql": string(i.value), "unit": i.key};
             }
         }
-        if (int us = arg.microseconds()) {
+        if (int us = d.microseconds()) {
             # a millisecond with a fraction of tenths, the precision of a Firebird timestamp
             int tenths = us / 100;
             terms += <FirebirdDurationTerm>{
@@ -2533,7 +2538,8 @@ string sql = db.getSqlIdentifier("Order Date");
             @since XdbcFirebirdSqlUtilBase 0.2
         */
         *string getBindType(auto v) {
-            switch (v.typeCode()) {
+            # an object is bound without a type
+            switch (Qore::type(v) == Type::Object ? NT_OBJECT : v.typeCode()) {
                 case NT_INT:
                     return "bigint";
                 case NT_FLOAT:
@@ -2590,8 +2596,9 @@ string sql = db.getSqlIdentifier("Order Date");
             # a duration value is given only in date arithmetic (see getDateArithmeticSql())
             {
                 auto v = (arg instanceof hash<FirebirdInferredValue>) ? arg.value : arg;
-                if (firebird_is_duration_value(v)) {
-                    firebird_refuse_duration(sprintf("relative date value %y", v));
+                *date d = firebird_get_duration_value(v);
+                if (exists d) {
+                    firebird_refuse_duration(sprintf("relative date value %y", d));
                 }
             }
             if (arg instanceof hash<FirebirdInferredValue>) {
@@ -3410,7 +3417,8 @@ where
         /** returns NOTHING if the type cannot be converted to an SQL string
         */
         private static *string getSqlValueIntern(auto v) {
-            switch (v.typeCode()) {
+            # an object has no literal, also if its class has a typeCode() method of its own
+            switch (Qore::type(v) == Type::Object ? NT_OBJECT : v.typeCode()) {
                 case NT_FLOAT:
                 case NT_INT: return v.toString();
 
@@ -3466,7 +3474,7 @@ string str = table.getSqlValue(date);
            *string str = XdbcFirebirdTable::getSqlValueIntern(v);
             if (!exists str)
                 throw "VALUE-ERROR", sprintf("class XdbcFirebirdTable cannot convert type %y to an SQL string "
-                    "(value: %y)", v.type(), v);
+                    "(value: %y)", Qore::type(v), v);
             return str;
         }
 

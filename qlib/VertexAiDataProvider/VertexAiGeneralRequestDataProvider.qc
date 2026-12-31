@@ -82,9 +82,15 @@ public class VertexAiGeneralRequestDataProvider inherits VertexAiDataProviderCom
         return info.name;
     }
 
+    #! Sets the logger of the data provider, of its REST client, and of the general data provider
+    /** As @ref VertexAiDataProviderCommon::setLogger(), also for the general data provider: all or nothing
+
+        @throw SANDBOX-OBJECT-ACCESS-ERROR code that is sandboxed or acts for sandboxed code tried to change the logger
+        of a data provider that its sandbox did not create (see
+        @ref Logger::LoggerWrapper::setLogger() "LoggerWrapper::setLogger()")
+    */
     setLogger(*LoggerInterface logger) {
-        VertexAiDataProviderCommon::setLogger(logger);
-        Logger::LoggerWrapper::setLoggerOf(provider, logger, self);
+        Logger::LoggerWrapper::setLoggerAndGiveTo(logger, (rest, provider));
     }
 
     setDebugCollector(*AbstractDebugInfoCollector collector) {

@@ -1,0 +1,753 @@
+#!/usr/bin/env qore
+# -*- mode: qore; indent-tabs-mode: nil -*-
+# Copyright (C) 2026 Qore Technologies, s.r.o.
+
+%modern
+
+%prepend-module-path "${SCRIPT_DIR}/../../../qlib"
+%requires Util
+%requires FsUtil
+%requires QUnit
+%requires Logger
+
+%exec-class AppenderCopyTest
+
+#! the code of the restricted Programs
+const RestrictedCode = "
+%new-style
+%require-types
+%strict-args
+
+class RestrictedAppender inherits LoggerAppenderWithLayout {
+    public {
+        list<string> seen = ();
+    }
+
+    constructor() : LoggerAppenderWithLayout(\"restricted\", new LoggerLayoutPattern(\"%P|%F:%L\")) {
+    }
+
+    processEventImpl(int type, auto params) {
+        if (type == EVENT_LOG) {
+            seen += params;
+        }
+    }
+}
+
+RestrictedAppender sub make_appender() {
+    return new RestrictedAppender();
+}
+
+object sub make_copy(object o) {
+    return o.copy();
+}
+
+sub log_event(object logger) {
+    logger.info(\"x\");
+}
+";
+
+#! An appender without a layout that keeps the events that it processes
+class RecordingAppender inherits LoggerAppender {
+    public {
+        list<string> events = ();
+    }
+
+    constructor(*string name) : LoggerAppender(name ?? "recording") {
+    }
+
+    public auto serializeImpl(LoggerEvent event) {
+        return event.getMessage();
+    }
+
+    public processEventImpl(int type, auto params) {
+        switch (type) {
+            case EVENT_OPEN: events += "open"; break;
+            case EVENT_CLOSE: events += "close"; break;
+            case EVENT_LOG: events += params; break;
+        }
+    }
+}
+
+#! An appender with a layout that keeps the lines that it gets
+class LineAppender inherits LoggerAppenderWithLayout {
+    public {
+        list<string> lines = ();
+    }
+
+    constructor(string pattern) : LoggerAppenderWithLayout("lines", new LoggerLayoutPattern(pattern)) {
+    }
+
+    public processEventImpl(int type, auto params) {
+        if (type == EVENT_LOG) {
+            lines += params;
+        }
+    }
+}
+
+#! An appender with a copy method in Qore code, so that a shared one can be copied as far as the core decides
+class CopyMethodAppender inherits LineAppender {
+    constructor() : LineAppender("%m") {
+    }
+
+    copy() {
+        lines = ();
+    }
+}
+
+#! A pattern that formats the key of each field
+class TestPattern inherits LoggerPattern {
+    constructor(string pattern) : LoggerPattern(pattern) {
+    }
+
+    private *string resolveField(auto data, string key, *string option) {
+        return "<" + key + ">";
+    }
+}
+
+#! A layout in Qore code that reads the location of the event
+class LocationLayout inherits LoggerLayout {
+    public string format(LoggerEvent event) {
+        *hash<CallStackInfo> loc = event.getLocationInfo();
+        return sprintf("%s:%d", loc.file ?? "", loc.line ?? -1);
+    }
+}
+
+#! An appender with a layout in Qore code that keeps the lines that it gets
+class LocationAppender inherits LoggerAppenderWithLayout {
+    public {
+        list<string> lines = ();
+    }
+
+    constructor() : LoggerAppenderWithLayout("location", new LocationLayout()) {
+    }
+
+    public processEventImpl(int type, auto params) {
+        if (type == EVENT_LOG) {
+            lines += params;
+        }
+    }
+}
+
+class DenyFilter inherits LoggerFilter {
+    public int eval(LoggerEvent event) {
+        return DENY;
+    }
+}
+
+public class AppenderCopyTest inherits QUnit::Test {
+    constructor() : Test("AppenderCopyTest", "1.0") {
+        addTestCase("a copy is an appender of its own", \ownStateTest());
+        addTestCase("a copy has a filter list of its own", \filterTest());
+        addTestCase("a copy has the queue of the original", \queueTest());
+        addTestCase("a copy has the layout of the original", \layoutTest());
+        addTestCase("a copy outlives the original", \outliveTest());
+        addTestCase("a copy of an appender without a name or a layout", \plainTest());
+        addTestCase("a copy of a file appender has a file of its own", \fileTest());
+        addTestCase("a copy of a rotating file appender", \rotateTest());
+        addTestCase("a copy of a ring file appender", \ringTest());
+        addTestCase("a copy of an archiving file appender", \archiveTest());
+        addTestCase("an appender for a stream cannot be copied", \streamTest());
+        addTestCase("a copy of a pattern", \patternTest());
+        addTestCase("a copy made while the original is changed", \concurrentTest());
+        addTestCase("a copy that restricted code makes", \restrictedTest());
+        addTestCase("the environment in the file names of a copy", \environmentTest());
+        addTestCase("a copy of an appender of restricted code", \restrictedOriginalTest());
+        addTestCase("copies between restricted Programs", \restrictedBothTest());
+        addTestCase("a layout in Qore code of a copy", \qoreLayoutTest());
+        addTestCase("a copy made while the original archives its file", \concurrentArchiveTest());
+        addTestCase("a shared or registered appender", \sharedTest());
+        set_return_value(main());
+    }
+
+    private LoggerEvent event(string msg) {
+        return new LoggerEvent("test", "test", LoggerLevel::getLevelInfo(), msg);
+    }
+
+    ownStateTest() {
+        RecordingAppender a();
+        a.open();
+        RecordingAppender b = a.copy();
+        assertFalse(b.isOpen(), "the copy of an open appender is closed");
+        assertTrue(a.isOpen(), "the original stays open");
+        assertEq("recording", b.getName());
+        assertFalse(b.post(event("dropped")), "a closed copy accepts no event");
+        b.events = ();
+        b.open();
+        assertTrue(b.isOpen());
+        assertTrue(b.post(event("one")));
+        assertEq(("open", "one"), b.events);
+        assertEq(("open",), a.events, "the original gets nothing of the copy");
+        b.close();
+        assertTrue(a.isOpen(), "closing the copy leaves the original open");
+        assertTrue(a.post(event("two")));
+        assertEq(("open", "two"), a.events);
+        a.close();
+        b.open();
+        assertFalse(a.isOpen(), "opening the copy leaves the original closed");
+        assertEq(("open", "one", "close", "open"), b.events);
+
+        # both log for one logger
+        a.open();
+        Logger logger("copies", LoggerLevel::getLevelInfo());
+        logger.addAppender(a);
+        logger.addAppender(b);
+        logger.info("both");
+        assertEq("both", a.events.last());
+        assertEq("both", b.events.last());
+        # a copy of a copy
+        RecordingAppender c = b.copy();
+        assertFalse(c.isOpen());
+        c.open();
+        assertTrue(c.post(event("third")));
+        assertEq("third", c.events.last());
+        assertEq("both", b.events.last());
+    }
+
+    filterTest() {
+        RecordingAppender a();
+        DenyFilter deny();
+        a.addFilter(deny);
+        RecordingAppender b = a.copy();
+        a.open();
+        b.open();
+        assertEq(1, b.getFilters().size());
+        assertFalse(b.post(event("x")), "the copy has the filter");
+        b.removeFilter(deny);
+        assertTrue(b.post(event("x")), "the filter was removed from the copy");
+        assertEq(1, a.getFilters().size(), "the original keeps its filter");
+        assertFalse(a.post(event("x")));
+        a.removeAllFilters();
+        b.addFilter(deny);
+        assertEq(0, a.getFilters().size());
+        assertTrue(a.post(event("x")));
+        assertFalse(b.post(event("x")));
+    }
+
+    queueTest() {
+        LoggerAppenderQueue q();
+        RecordingAppender a();
+        a.setQueue(q);
+        a.open();
+        RecordingAppender b = a.copy();
+        assertEq(get_object_unique_hash(q), get_object_unique_hash(b.getQueue()), "the same queue");
+        q.process();
+        assertEq(("open",), a.events);
+        b.open();
+        b.post(event("queued"));
+        assertEq(2, q.size());
+        q.process();
+        assertEq(("open", "queued"), b.events, "the queued events are those of the copy");
+        assertEq(("open",), a.events);
+        # the queue of the closed copy can be set, not the one of the open original
+        b.close();
+        q.process();
+        b.setQueue();
+        assertEq(NOTHING, b.getQueue());
+        assertEq(get_object_unique_hash(q), get_object_unique_hash(a.getQueue()));
+        # a copy does not keep the queue once it is removed
+        delete a;
+        b.events = ();
+        b.open();
+        assertEq(("open",), b.events, "processed without a queue");
+    }
+
+    layoutTest() {
+        LineAppender a("A %m");
+        LineAppender b = a.copy();
+        a.open();
+        b.open();
+        assertEq(get_object_unique_hash(a.getLayout()), get_object_unique_hash(b.getLayout()), "the same layout");
+        b.post(event("1"));
+        assertEq(("A 1",), b.lines);
+        b.setLayout(new LoggerLayoutPattern("B %m"));
+        a.post(event("2"));
+        b.post(event("2"));
+        assertEq(("A 2",), a.lines, "the original keeps its layout");
+        assertEq(("A 1", "B 2"), b.lines);
+    }
+
+    outliveTest() {
+        LoggerAppenderQueue q();
+        LineAppender a("%m!");
+        a.addFilter(new LoggerFilterLevel(LoggerLevel::getLevelInfo()));
+        a.setQueue(q);
+        a.open();
+        LineAppender b = a.copy();
+        q.process();
+        delete a;
+        remove q;
+        b.open();
+        assertTrue(b.post(event("x")));
+        LoggerAppenderQueue bq = b.getQueue();
+        bq.process();
+        assertEq(("x!",), b.lines);
+        # and the original the copy
+        LineAppender c("%m?");
+        c.open();
+        LineAppender d = c.copy();
+        d.open();
+        delete d;
+        assertTrue(c.isOpen());
+        assertTrue(c.post(event("y")));
+        assertEq(("y?",), c.lines);
+        # a Logger can hold the last reference to the private data of a deleted copy
+        LineAppender e = c.copy();
+        e.open();
+        Logger logger("outlive", LoggerLevel::getLevelInfo());
+        logger.addAppender(e);
+        remove e;
+        logger.addAppender(c);
+        logger.info("z");
+        assertEq(("y?", "z?"), c.lines);
+    }
+
+    plainTest() {
+        LoggerAppenderNull a();
+        LoggerAppenderNull b = a.copy();
+        assertEq("", b.getName());
+        b.open();
+        assertTrue(b.isOpen());
+        assertFalse(a.isOpen());
+        b.close();
+        assertFalse(b.isOpen());
+    }
+
+    fileTest() {
+        TmpDir dir("appender-copy-");
+        string path = dir.path + "/app.log";
+        LoggerAppenderFile a("file", new LoggerLayoutPattern("%m%n"), path, "ISO-8859-1");
+        a.setLifecycleMarkers(True);
+        a.open();
+        LoggerAppenderFile b = a.copy();
+        assertFalse(b.isOpen());
+        assertFalse(b.getFile().isOpen(), "the file of the copy of an open appender is not open");
+        assertTrue(a.getFile().isOpen());
+        assertNeq(get_object_unique_hash(a.getFile()), get_object_unique_hash(b.getFile()));
+        assertEq(path, b.getFileName());
+        assertEq("ISO-8859-1", b.getFile().getCharset());
+        assertTrue(b.lifecycleMarkersEnabled());
+        b.setLifecycleMarkers(False);
+        assertTrue(a.lifecycleMarkersEnabled());
+        a.setLifecycleMarkers(False);
+
+        b.open();
+        a.post(event("a1"));
+        b.post(event("b1"));
+        b.close();
+        assertTrue(a.getFile().isOpen(), "closing the copy leaves the file of the original open");
+        a.post(event("a2"));
+        delete b;
+        a.post(event("a3"));
+        LoggerAppenderFile c = a.copy();
+        a.close();
+        delete a;
+        c.open();
+        c.post(event("c1"));
+        c.close();
+        assertEq(("a1", "b1", "a2", "a3", "c1"),
+            (select ReadOnlyFile::readTextFile(path).split("\n"), $1 != "" && $1 !~ /^#/));
+    }
+
+    rotateTest() {
+        TmpDir dir("appender-copy-");
+        string path = dir.path + "/rotate.log";
+        LoggerAppenderFileRotate a("rotate", new LoggerLayoutPattern("%m%n"), path, 3);
+        a.open();
+        LoggerAppenderFileRotate b = a.copy();
+        assertEq(3, b.getCount());
+        assertEq(path + ".2", b.getArchiveFileName(2), "the copy has the archive pattern");
+        a.post(event("one"));
+        a.close();
+        b.open();
+        b.rotate();
+        b.post(event("two"));
+        b.close();
+        assertEq("one\n", ReadOnlyFile::readTextFile(path + ".1"));
+        assertEq("two\n", ReadOnlyFile::readTextFile(path));
+    }
+
+    ringTest() {
+        TmpDir dir("appender-copy-");
+        LoggerAppenderFileRing a("ring", new LoggerLayoutPattern("%m%n"), dir.path + "/ring.%i", 2);
+        a.open();
+        a.post(event("one"));
+        LoggerAppenderFileRing b = a.copy();
+        a.rotate();
+        b.open();
+        b.rotate();
+        string bn = b.getFileName();
+        b.post(event("copy"));
+        b.close();
+        assertTrue(a.isOpen());
+        a.close();
+        assertTrue(ReadOnlyFile::readTextFile(bn) =~ /copy\n/, "the copy writes to a file of the ring");
+    }
+
+    archiveTest() {
+        TmpDir dir("appender-copy-");
+        string path = dir.path + "/archive.log";
+        LoggerAppenderFileArchive a("archive", new LoggerLayoutPattern("%m%n"), path, "%p%f.old");
+        LoggerAppenderQueue q();
+        a.setQueue(q);
+        a.open();
+        a.post(event("one"));
+        q.process();
+        # the archive event of the original is pending when the copy is made
+        string afn = a.archive();
+        assertEq(path + ".old", afn);
+        LoggerAppenderFileArchive b = a.copy();
+        assertThrows("LOGGER-ERROR", "pending", sub () {
+            b.processEventImpl(LoggerAppenderFileArchive::EVENT_ARCHIVE, afn);
+        });
+        q.process();
+        assertEq("one\n", ReadOnlyFile::readTextFile(afn), "the event of the original is processed");
+        a.close();
+        q.process();
+        unlink(afn);
+        b.setQueue();
+        b.open();
+        b.post(event("two"));
+        assertEq(afn, b.archive());
+        b.post(event("three"));
+        b.close();
+        assertEq("two\n", ReadOnlyFile::readTextFile(afn));
+        assertEq("three\n", ReadOnlyFile::readTextFile(path));
+    }
+
+    streamTest() {
+        StringOutputStream os();
+        LoggerAppenderStream a("stream", new LoggerLayoutPattern("%m"), new StreamWriter(os));
+        a.open();
+        assertThrows("LOGGER-ERROR", "cannot be copied", sub () { a.copy(); });
+        assertTrue(a.isOpen());
+        a.post(event("x"));
+        assertEq("x", os.getData(), "the original still writes to its stream");
+    }
+
+    patternTest() {
+        TestPattern p("%m-1");
+        TestPattern pc = p.copy();
+        assertEq("%m-1", pc.getPattern());
+        pc.setPattern("%m-2");
+        assertEq("%m-1", p.getPattern());
+        assertEq("%m-2", pc.getPattern());
+        assertEq("<m>-1", p.format(1));
+        assertEq("<m>-2", pc.format(1));
+
+        LoggerLayoutPattern l("%m/%P");
+        LoggerLayoutPattern lc = l.copy();
+        assertEq(sprintf("x/%d", getpid()), lc.format(event("x")));
+        lc.setPattern("c %m");
+        assertEq("c x", lc.format(event("x")));
+        assertEq("%m/%P", l.getPattern());
+    }
+
+    #! A copy has a layout and the private data of the same layout, and a list of filters that the original had
+    concurrentTest() {
+        LineAppender a("0 %m");
+        DenyFilter deny();
+        Counter started(1);
+        Counter done(1);
+        bool stop = False;
+        background sub () {
+            on_exit done.dec();
+            int i = 0;
+            started.dec();
+            while (!stop) {
+                a.setLayout(new LoggerLayoutPattern(sprintf("%d %%m", ++i)));
+                a.addFilter(deny);
+                a.removeFilter(deny);
+                a.setQueue(new LoggerAppenderQueue());
+                a.setQueue();
+            }
+        }();
+        on_exit {
+            stop = True;
+            done.waitForZero();
+        }
+        started.waitForZero();
+        int bad = 0;
+        for (int i = 0; i < 300; ++i) {
+            LineAppender b = a.copy();
+            if (b.getFilters().size() > 1) {
+                ++bad;
+            }
+            b.removeAllFilters();
+            b.setQueue();
+            b.lines = ();
+            b.open();
+            b.post(event("m"));
+            string pattern = cast<LoggerLayoutPattern>(b.getLayout()).getPattern();
+            if (b.lines != (regex_subst(pattern, "%m", "m"),)) {
+                ++bad;
+            }
+        }
+        assertEq(0, bad, "each copy formats with the layout that it gives");
+    }
+
+    restrictedTest() {
+        TmpDir dir("appender-copy-");
+        string path = dir.path + "/host.log";
+        LoggerAppenderFile f("host", new LoggerLayoutPattern("%m%n"), path);
+        # the file system: as the constructor
+        foreach int po in ((PO_NEW_STYLE | PO_NO_FILESYSTEM, PO_NEW_STYLE | PO_NO_FILESYSTEM | PO_NO_EXTERNAL_INFO)) {
+            Program p(po);
+            p.parse(RestrictedCode, "restricted");
+            assertThrows("ILLEGAL-FILESYSTEM-ACCESS", sub () { p.callFunction("make_copy", f); });
+        }
+        assertFalse(is_file(path));
+        # a refused copy of an open appender leaves the original open
+        f.open();
+        {
+            Program p(PO_NEW_STYLE | PO_NO_FILESYSTEM);
+            p.parse(RestrictedCode, "restricted");
+            assertThrows("ILLEGAL-FILESYSTEM-ACCESS", sub () { p.callFunction("make_copy", f); });
+        }
+        assertTrue(f.isOpen());
+        assertTrue(f.post(event("after")));
+        f.close();
+        assertEq("after", ReadOnlyFile::readTextFile(path).split("\n")[0], "the original still writes");
+
+        # the values of the host are formatted for no copy that code restricted from external information makes
+        LineAppender a("%P");
+        Program p(PO_NEW_STYLE | PO_NO_EXTERNAL_INFO);
+        p.parse(RestrictedCode, "restricted");
+        LineAppender b = p.callFunction("make_copy", a);
+        LineAppender c = b.copy();
+        LineAppender d = a.copy();
+        LoggerLayoutPattern l = p.callFunction("make_copy", a.getLayout());
+        foreach LineAppender x in (a, b, c, d) {
+            x.open();
+            x.post(event("x"));
+        }
+        assertEq((getpid().toString(),), a.lines, "the original");
+        assertEq(("",), b.lines, "the copy that restricted code makes");
+        assertEq(("",), c.lines, "a copy of it that the host makes");
+        assertEq((getpid().toString(),), d.lines, "the copy that the host makes");
+        assertEq("", l.format(event("x")), "a copy of the layout");
+
+        # the locations are those that the code that makes the copy sees
+        Program sp(PO_NEW_STYLE);
+        sp.setSandboxManager(new SandboxManager());
+        sp.parse(RestrictedCode, "restricted");
+        LineAppender h("%F:%L");
+        LineAppender s = sp.callFunction("make_copy", h);
+        LineAppender r = p.callFunction("make_copy", h);
+        LineAppender sc = s.copy();
+        LineAppender hc = h.copy();
+        Logger logger("locations", LoggerLevel::getLevelInfo());
+        foreach LineAppender x in (h, s, r, sc, hc) {
+            x.open();
+            logger.addAppender(x);
+        }
+        logger.info("x");
+        assertEq(("<builtin>:-1",), s.lines, "the copy that sandboxed code makes");
+        assertEq(("<builtin>:-1",), r.lines, "the copy that code restricted from external information makes");
+        assertEq(("<builtin>:-1",), sc.lines, "a copy of a restricted copy that the host makes");
+        assertRegex("appender-copy.qtest:[0-9]+$", h.lines[0]);
+        assertEq(h.lines, hc.lines, "the copy that the host makes");
+    }
+
+    environmentTest() {
+        Program p(PO_NEW_STYLE | PO_NO_EXTERNAL_INFO);
+        p.parse(RestrictedCode, "restricted");
+        TmpDir dir("appender-copy-");
+        LoggerLayoutPattern layout("%m%n");
+        string path = dir.path + "/env.log";
+        assertNeq("", ENV.PATH ?? "", "premise: the variable has a value");
+
+        LoggerAppenderFileRotate rotate("rotate", layout, path, 3, "%P.%E{PATH}");
+        assertEq(path + "." + ENV.PATH, rotate.copy().getArchiveFileName(1), "rotate: a copy of the host");
+        LoggerAppenderFileRotate rotate_copy = p.callFunction("make_copy", rotate);
+        assertEq(path + ".", rotate_copy.getArchiveFileName(1), "rotate: a copy of restricted code");
+        assertEq(path + ".", rotate_copy.copy().getArchiveFileName(1), "rotate: a copy of that copy by the host");
+        assertEq(path + "." + ENV.PATH, rotate.getArchiveFileName(1), "rotate: the original");
+
+        LoggerAppenderFileArchive archive("archive", layout, path, "%P.%E{PATH}");
+        assertEq(path + "." + ENV.PATH, archive.copy().getArchiveFileName(), "archive: a copy of the host");
+        LoggerAppenderFileArchive archive_copy = p.callFunction("make_copy", archive);
+        assertEq(path + ".", archive_copy.getArchiveFileName(), "archive: a copy of restricted code");
+
+        LoggerAppenderFileRing ring("ring", layout, dir.path + "/ring%E{PATH}.%i", 2);
+        LoggerAppenderFileRing ring_copy = p.callFunction("make_copy", ring);
+        ring_copy.open();
+        assertEq(dir.path + "/ring.0", ring_copy.getFileName(), "ring: a copy of restricted code");
+        ring_copy.close();
+    }
+
+    restrictedOriginalTest() {
+        foreach hash<auto> cfg in (
+            {"po": PO_NEW_STYLE | PO_NO_EXTERNAL_INFO, "pid": ""},
+            {"po": PO_NEW_STYLE, "sandbox": True, "pid": getpid().toString()},
+        ) {
+            Program p(cfg.po);
+            if (cfg.sandbox) {
+                p.setSandboxManager(new SandboxManager());
+            }
+            p.parse(RestrictedCode, "restricted");
+            object a = p.callFunction("make_appender");
+            object b = a.copy();
+            Logger logger("restricted-original", LoggerLevel::getLevelInfo());
+            foreach object x in (a, b) {
+                x.open();
+                logger.addAppender(x);
+            }
+            logger.info("x");
+            assertEq((cfg.pid + "|<builtin>:-1",), a.seen, "the original");
+            assertEq(a.seen, b.seen, "a copy that the host makes gives the restricted code nothing more");
+        }
+    }
+
+    #! Returns a Program with the restricted code, whose locations name \a label
+    private Program getRestricted(string label, int po = PO_NEW_STYLE, bool sandbox = True) {
+        Program p(po);
+        if (sandbox) {
+            p.setSandboxManager(new SandboxManager());
+        }
+        p.parse(RestrictedCode, label);
+        return p;
+    }
+
+    #! Returns the file of the location in each line
+    private list<string> getFiles(list<string> lines) {
+        return map $1.split("|").last().split(":")[0], lines;
+    }
+
+    #! A copy gives a location only if the code that set the layout and all the code that made a copy see it
+    restrictedBothTest() {
+        Program a = getRestricted("tenant-a");
+        Program b = getRestricted("tenant-b");
+        Program c = getRestricted("tenant-c");
+        Program n = getRestricted("no-info", PO_NEW_STYLE | PO_NO_EXTERNAL_INFO, False);
+
+        object own = a.callFunction("make_appender");
+        # a copy that the same code makes has the view of the original
+        object aa = a.callFunction("make_copy", own);
+        object ab = b.callFunction("make_copy", own);
+        object abc = c.callFunction("make_copy", ab);
+        object aba = a.callFunction("make_copy", ab);
+        object an = n.callFunction("make_copy", own);
+        object info = n.callFunction("make_appender");
+        object na = a.callFunction("make_copy", info);
+        list<object> all = (own, aa, ab, abc, aba, an, info, na);
+        Logger logger("restricted-both", LoggerLevel::getLevelInfo());
+        foreach object x in (all) {
+            x.open();
+            logger.addAppender(x);
+        }
+        foreach Program p in ((a, b, c, n)) {
+            p.callFunction("log_event", logger);
+        }
+        logger.info("x");
+
+        const string Hidden = "<builtin>";
+        # premise: the code that sets the layout sees its own locations only
+        assertEq(("tenant-a", Hidden, Hidden, Hidden, Hidden), getFiles(own.seen), "the original of a");
+        assertEq(own.seen, aa.seen, "a's copy of its own appender");
+        list<string> none = map Hidden, xrange(5);
+        assertEq(none, getFiles(ab.seen), "b's copy of a's appender");
+        assertEq(none, getFiles(abc.seen), "c's copy of b's copy of a's appender");
+        assertEq(none, getFiles(aba.seen), "a's copy of b's copy of a's appender");
+        # no copy gives a location that its original does not give
+        foreach hash<auto> cfg in (
+            {"copy": an, "of": own, "name": "the copy of a's appender by code without external information"},
+            {"copy": na, "of": info, "name": "a's copy of the appender of code without external information"},
+        ) {
+            assertEq(5, cfg.copy.seen.size(), cfg.name);
+            list<string> given = getFiles(cfg.copy.seen);
+            list<string> orig = getFiles(cfg.of.seen);
+            for (int i = 0; i < given.size(); ++i) {
+                assertTrue(given[i] == Hidden || given[i] == orig[i], sprintf("%s, event %d: %y of %y", cfg.name, i,
+                    given[i], orig[i]));
+            }
+            assertEq((Hidden, Hidden, Hidden), (given[1], given[2], given[4]), cfg.name);
+        }
+        assertEq(Hidden, getFiles(na.seen)[3], "a does not see the locations of the other code");
+        # the values of the host stay out as well
+        assertEq(getpid().toString(), ab.seen[0].split("|")[0], "a may read the process ID");
+        assertEq("", an.seen[0].split("|")[0], "code without external information makes the copy");
+        assertEq("", na.seen[0].split("|")[0], "the layout of code without external information");
+    }
+
+    #! The layout is code of the host here, which reads the location for the appender
+    qoreLayoutTest() {
+        Program a = getRestricted("tenant-a");
+        Program b = getRestricted("tenant-b");
+        LocationAppender host();
+        LocationAppender ha = a.callFunction("make_copy", host);
+        LocationAppender hab = b.callFunction("make_copy", ha);
+        LocationAppender hc = host.copy();
+        Logger logger("qore-layout", LoggerLevel::getLevelInfo());
+        foreach LocationAppender x in ((host, ha, hab, hc)) {
+            x.open();
+            logger.addAppender(x);
+        }
+        a.callFunction("log_event", logger);
+        b.callFunction("log_event", logger);
+        assertEq(("tenant-a", "tenant-b"), getFiles(host.lines), "the host sees all locations");
+        assertEq(host.lines, hc.lines, "the copy that the host makes");
+        assertEq(("tenant-a", "<builtin>"), getFiles(ha.lines), "a's copy");
+        assertEq(("<builtin>", "<builtin>"), getFiles(hab.lines), "b's copy of a's copy");
+    }
+
+    #! The archive events of the original and its file stay its own
+    concurrentArchiveTest() {
+        TmpDir dir("appender-copy-");
+        string path = dir.path + "/busy.log";
+        LoggerAppenderFileArchive a("busy", new LoggerLayoutPattern("%m%n"), path, "%p%f.old");
+        a.open();
+        Counter started(1);
+        Counter done(1);
+        bool stop = False;
+        *hash<ExceptionInfo> error;
+        background sub () {
+            on_exit done.dec();
+            started.dec();
+            try {
+                while (!stop) {
+                    a.post(event("line"));
+                    # without a queue, the archive event is processed at once
+                    unlink(a.archive());
+                }
+            } catch (hash<ExceptionInfo> ex) {
+                error = ex;
+            }
+        }();
+        {
+            on_exit {
+                stop = True;
+                done.waitForZero();
+            }
+            started.waitForZero();
+            int bad = 0;
+            for (int i = 0; i < 200; ++i) {
+                LoggerAppenderFileArchive b = a.copy();
+                if (b.isOpen() || b.getFileName() != path) {
+                    ++bad;
+                }
+            }
+            assertEq(0, bad, "each copy is closed and has the name of the file");
+        }
+        assertNothing(error);
+        assertTrue(a.isOpen(), "the original is still open");
+        a.post(event("last"));
+        a.close();
+        assertEq("last", ReadOnlyFile::readTextFile(path).split("\n")[0], "the original still writes");
+    }
+
+    sharedTest() {
+        Program p(PO_NEW_STYLE);
+        SandboxManager sm();
+        sm.setIsolationDomain("tenant-appender-copy");
+        p.setSandboxManager(sm);
+        p.parse(RestrictedCode, "restricted");
+        foreach LineAppender a in (new LineAppender("%m"), new CopyMethodAppender()) {
+            SandboxManager::shareObject(a);
+            assertThrows("SHARED-OBJECT-ERROR", sub () { p.callFunction("make_copy", a); });
+            LineAppender b = a.copy();
+            b.open();
+            b.post(event("host"));
+            assertEq(("host",), b.lines, "the host copies it");
+        }
+    }
+}

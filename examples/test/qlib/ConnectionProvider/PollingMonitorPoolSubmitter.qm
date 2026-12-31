@@ -1,0 +1,22 @@
+# -*- mode: qore; indent-tabs-mode: nil -*-
+# PollingMonitorPoolSubmitter.qm submits a task to a thread pool from module code, for PollingMonitorStopFixture.qm
+
+# Copyright (C) 2026 Qore Technologies, s.r.o.
+
+%modern
+
+module PollingMonitorPoolSubmitter {
+    version = "1.0";
+    desc = "submits a task to a thread pool for another module";
+    author = "Qore Technologies";
+    url = "http://qore.org";
+    license = "MIT";
+}
+
+#! Submits tasks for another module, as AsyncSocketIo::AsyncSocketIoController::submitTask() does (qore#9225)
+public class PollingMonitorPoolSubmitter {
+    #! Submits the task to the pool
+    static submit(ThreadPool pool, code task) {
+        pool.submit(task);
+    }
+}

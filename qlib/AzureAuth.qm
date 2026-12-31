@@ -30,9 +30,11 @@
 
 %requires json
 %requires Util >= 3.13
+%requires HttpUtil >= 1.3
+%requires HttpClientIo >= 1.53
 
 module AzureAuth {
-    version = "1.3";
+    version = "1.4";
     desc = "Entra (Azure AD) OAuth2 token broker: client_credentials flow and "
         "managed-identity (IMDS-for-Azure) token retrieval with caching";
     author = "Qore Technologies, s.r.o.";
@@ -114,6 +116,10 @@ string token = AzureAuth::getEntraTokenClientCredentials(
     @endcode
 
     @section azureauthrelnotes Release Notes
+
+    @subsection azureauth_v1_4 AzureAuth v1.4
+    - the client-credentials functions take a \c proxy option for the request to the token endpoint; the IMDS endpoint
+      is always reached directly
 
     @subsection azureauth_v1_3 AzureAuth v1.3
     - token responses are read with at most 224 nesting levels, as \c json_peer_parse_options() of the json module
@@ -273,11 +279,26 @@ string sub tokenCacheKey(list<string> parts) {
     return SHA256(foldl $1 + $2, (map sprintf("%d:%s", $1.size(), $1), parts));
 }
 
+#! Returns the part of the cache key of a token that the proxy of its request gives, if any
+/** A token request over plain HTTP, or one whose endpoint is not verified, is answered by what the proxy reaches, so
+    a token is served only to a caller that gives the same proxy
+
+    @throw HTTPCLIENT-OPTION-ERROR the \c proxy option is not a string
+*/
+list<string> sub proxyKey(*hash<auto> opts) {
+    *string proxy = HttpClientIo::HttpClientConnectionManager::getProxyOption(opts);
+    return proxy ? ("proxy:" + proxy,) : ();
+}
+
 #! Checks that the caller may connect to a token endpoint before a cached token is served
 /** A token cached for such an endpoint is served only to a caller whose sandbox would let it fetch the token itself:
-    the check raises what a connection to the endpoint would raise for the caller (qore#6745).
+    the check raises what a connection to the endpoint would raise for the caller (qore#6745).  A request through a
+    proxy needs access to both.
+
+    @param endpoint the URL of the token endpoint
+    @param opts the options of the request, with the \c proxy option, if any
 */
-sub checkEndpointAccess(string endpoint) {
+sub checkEndpointAccess(string endpoint, *hash<auto> opts) {
     hash<auto> url = parse_url(endpoint);
     if (!url.host.val()) {
         throw "AZURE-AUTH-ERROR", sprintf("token endpoint %y has no host", mask_diagnostic_url(endpoint));
@@ -285,6 +306,10 @@ sub checkEndpointAccess(string endpoint) {
     # the port of the scheme that the HTTP client connects with: a URL without a scheme is reached over https
     SandboxManager::checkNetworkConnect(url.host, url.port
         ?? (HttpClientIo::HttpClientConnectionManager::getRequestScheme(url).lwr() == "https" ? 443 : 80));
+    if (opts.proxy.val()) {
+        hash<auto> proxy = HttpClientIo::HttpClientConnectionManager::parseProxyUrl(opts.proxy);
+        SandboxManager::checkNetworkConnect(proxy.host, proxy.port);
+    }
 }
 
 #! Returns the TLS options of a token request and the parts of its cache key that they give
@@ -318,6 +343,8 @@ hash<RestClient::RestCredentialRequestTls> sub credentialRequestTls(string endpo
           clouds, or proxies)
         - \c force_refresh (\c bool): when \c True, bypass the cache and
           re-fetch
+        - \c proxy (\c string): the HTTP proxy URL for the token request; one on another host is refused if the
+          endpoint is an address on this host without TLS
     @param trust the trust options that verify the TLS certificate of the token endpoint: \c ssl_trust_store,
         \c ssl_ca_file or \c ssl_ca_path (see @ref RestClient::ServiceTlsTrustOptions "ServiceTlsTrustOptions");
         without them, the system's default CA certificates are used; \c ssl_verify_cert @ref True "True" verifies
@@ -357,11 +384,14 @@ public hash<AzureAccessTokenInfo> sub getEntraTokenInfoClientCredentials(string 
     string url = sprintf("%s/%s/oauth2/v2.0/token", base_url, tenant);
     # the token is cached for the TLS settings of its request (qore#9028)
     hash<auto> req_tls = credentialRequestTls(url, trust);
-    string key = tokenCacheKey(("cc", tenant, client_id, scope, base_url, client_secret) + req_tls.key);
-    checkEndpointAccess(base_url);
+    string key = tokenCacheKey(("cc", tenant, client_id, scope, base_url, client_secret) + req_tls.key
+        + proxyKey(opts));
+    checkEndpointAccess(base_url, opts);
     # an address without a scheme is reached over https
     if (HttpClientIo::HttpClientConnectionManager::getRequestScheme(parse_url(base_url)).lwr() != "https") {
-        RestClient::RestClient::checkTokenRequestEncryption(base_url, base_url, "base_url");
+        # an address on this host is accepted, but not through a proxy on another host
+        RestClient::RestClient::checkTokenRequestEncryption(base_url, base_url, "base_url",
+            HttpUtil::HttpRedirectFollower::isRemoteProxy(opts.proxy));
     }
     if (!opts.force_refresh) {
         *hash<AzureAccessTokenInfo> cached = TokenCache::getCached(key);
@@ -378,6 +408,7 @@ public hash<AzureAccessTokenInfo> sub getEntraTokenInfoClientCredentials(string 
     # the token endpoint's TLS certificate and host name are verified with the trust options of the caller; a
     # setting of the caller that turns verification on is kept, an opt-out is never taken (qore#8724)
     rest_opts += req_tls.tls ?? {};
+    rest_opts += opts{("proxy",)};
     RestClientIo::RestClientIo rest(RestClient::rest_service_tls_options(rest_opts));
     hash<auto> form = {
         "grant_type": "client_credentials",
@@ -433,6 +464,8 @@ public bool sub hostCredentialsAllowed() {
           \c http://169.254.169.254 (for tests, App Service, or sovereign clouds)
         - \c api_version (\c string): override \c "2018-02-01"
         - \c force_refresh (\c bool): bypass the cache
+
+        The \c proxy option of the client-credentials exchange is ignored: the IMDS endpoint is local to the host
     @param trust the TLS options of an \c https \c imds_endpoint (also one without a scheme, which is reached over
         \c https): of them, the options of
         @ref RestClient::rest_credential_tls_options() "rest_credential_tls_options()" are taken, as for the

@@ -25,7 +25,7 @@ const Guard = 30s;
 #! The timeout of the clients: longer than the guard, so that no timeout ends a wait of the test
 const ClientTimeout = 10m;
 
-#! The limit for the close of an HTTP/3 stream that a callback worker cancelled
+#! The limit for the close of an HTTP/3 stream that a step of another socket's operation cancelled
 /** The cancel itself must make the client send the reset; the stream is closed when the server has answered it.  If the
     cancel does not wake the connection, the reset is only sent with the keep-alive PING, 15 seconds after the last
     packet (QORE_QUIC_ACTIVE_STREAM_KEEP_ALIVE_NS): the limit must be shorter than that, or the test does not notice it
@@ -521,13 +521,16 @@ public class HttpClientPollStreamEndTest inherits QUnit::Test {
             } else {
                 end(how, \op);
             }
-            # the next request comes after the reset, on the same connection
-            Queue results = start(auto sub () { return hc.get("/ok"); });
+            # the next request comes after the reset, on the same connection; it is not needed to send the reset
+            *Queue results;
             list<string> frames = ();
             while (True) {
                 hash<auto> f = conn.readFrame(Guard);
                 if (f.type == RawHttp2TestServer::FrameRstStream) {
                     frames += sprintf("reset %d", f.stream_id);
+                    if (!results) {
+                        results = start(auto sub () { return hc.get("/ok"); });
+                    }
                 } else if (f.type == RawHttp2TestServer::FrameHeaders) {
                     frames += sprintf("request %d", f.stream_id);
                     conn.respond(f.stream_id, "ok");
@@ -553,7 +556,7 @@ public class HttpClientPollStreamEndTest inherits QUnit::Test {
                     });
                     assertNothing(result.ex, label);
                     assertEq(200, op.getOutput().code, label);
-                }, worker ? QuietGuard : Guard);
+                }, QuietGuard);
             }
         }
     }

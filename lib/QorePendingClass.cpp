@@ -915,8 +915,8 @@ struct QoreDbgPendingPlaceholderHolds {
 
 QoreDbgPendingPlaceholderHolds& qore_dbg_pending_placeholder_holds() {
     // never destroyed: code run at exit can still reach it (qore#8450)
-    static QoreNeverDestroyed<QoreDbgPendingPlaceholderHolds> h;
-    return h.value;
+    static QoreNeverDestroyedLocal<QoreDbgPendingPlaceholderHolds> h;
+    return h.get();
 }
 
 //! holds the calling thread at the point, if armed, until qore_dbg_pending_placeholder_release()

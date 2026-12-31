@@ -46,6 +46,9 @@ public class LlamaParseUploadFileRequestDataType inherits HashDataType {
                 "desc": "The document to upload, given inline as binary data.  Supply this or "
                     "`file_path`, not both.",
                 "type": AbstractDataProviderTypeMap."*data",
+                "attr": {
+                    "exclusive_with": ("file_path",),
+                },
             },
             "file_path": {
                 "display_name": "File path",
@@ -54,6 +57,9 @@ public class LlamaParseUploadFileRequestDataType inherits HashDataType {
                     "both.",
                 "type": AbstractDataProviderTypeMap."*string",
                 "example_value": "/data/invoices/2026-08.pdf",
+                "attr": {
+                    "exclusive_with": ("file_data",),
+                },
             },
             "filename": {
                 "display_name": "File name",

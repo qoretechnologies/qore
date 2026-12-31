@@ -73,6 +73,27 @@ extern QoreClass* QC_ABSTRACTDATASOURCE;
       <tt>CREATE INDEX CONCURRENTLY</tt> and <tt>DROP INDEX CONCURRENTLY</tt>, for example) need a datasource with
       autocommit enabled
 
+    @anchor sqlstatement_failed_bind
+    @par A Bind That Fails
+    @parblock
+    A statement whose bind failed is not executed until it is bound again: after an error of a method that binds
+    values or placeholder specifications, SQLStatement::exec() without arguments and every other method that would
+    execute the statement or read its result raises a \c SQLSTATEMENT-BIND-ERROR exception.  The error is ended by
+    - a successful bind of the same kind: SQLStatement::bindValues() for values, SQLStatement::bindPlaceholders() for
+      placeholder specifications, SQLStatement::bind() or SQLStatement::exec() with arguments for both; if both kinds
+      failed, they can be bound in either order
+    - SQLStatement::prepare() and SQLStatement::prepareRaw(), and SQLStatement::close(), after which nothing is bound
+
+    A commit, a rollback or a lost connection does not end it.  SQLStatement::affectedRows() still returns the number
+    of the last execution.  Some drivers bind the values only when the statement is executed: with them the execution
+    raises the error, and the next one binds all values again.
+
+    A bind of every position replaces the values before it also when it fails before the driver is called, for example
+    because the statement cannot be prepared again.  After a lost connection the result of the last execution is gone:
+    every method that reads it, also SQLStatement::affectedRows(), raises a \c SQLSTATEMENT-ERROR exception until the
+    statement is executed again.
+    @endparblock
+
     Here is an example executing a select statement:
     @code{.py}
 {
@@ -465,6 +486,8 @@ foreach hash<auto> h in (l) {
 }
     @endcode
 
+    @throw SQLSTATEMENT-BIND-ERROR no arguments were given, and the last bind of the statement failed; see
+    @ref sqlstatement_failed_bind
     @throw SQLSTATEMENT-ERROR No %SQL has been set with SQLStatement::prepare(); the SQLStatement uses a DatasourcePool an the statement was prepared on another connection
 
     @note Exceptions could be thrown by the DBI driver when the statement is prepared or when attempting to bind the given arguments to buffer specifications or when the statement is executed; see the relevant DBI driver docs for more information
@@ -497,6 +520,8 @@ foreach hash<auto> h in (l) {
 }
     @endcode
 
+    @throw SQLSTATEMENT-BIND-ERROR no arguments were given, and the last bind of the statement failed; see
+    @ref sqlstatement_failed_bind
     @throw SQLSTATEMENT-ERROR No %SQL has been set with SQLStatement::prepare() or SQLStatement::prepareRaw(); the SQLStatement uses a DatasourcePool an the statement was prepared on another connection
 
     @note Exceptions could be thrown by the DBI driver when the statement is prepared or when attempting to bind the given arguments to buffer specifications or when the statement is executed; see the relevant DBI driver docs for more information
@@ -515,6 +540,8 @@ nothing SQLStatement::execArgs(softlist<auto> arguments) [flags=NAMED_ARGS] {
 int rc = stmt.affectedRows();
     @endcode
 
+    @throw SQLSTATEMENT-BIND-ERROR the statement was not executed yet, and its last bind failed; see
+    @ref sqlstatement_failed_bind
     @throw SQLSTATEMENT-ERROR No %SQL has been set with SQLStatement::prepare() or SQLStatement::prepareRaw()
 
     @note Exceptions could be thrown by the DBI driver when the statement is prepared or when attempting to bind the given arguments to buffer specifications or when the statement is executed; see the relevant DBI driver docs for more information
@@ -531,6 +558,9 @@ int SQLStatement::affectedRows() {
 hash<auto> h = stmt.getOutput();
     @endcode
 
+    @throw SQLSTATEMENT-BIND-ERROR the last bind of the statement failed; see @ref sqlstatement_failed_bind
+    @throw SQLSTATEMENT-ERROR the statement was executed before, but not successfully since its last bind, or
+    its connection was lost: the output is that of an execution; execute the statement with SQLStatement::exec() first
     @throw SQLSTATEMENT-ERROR No %SQL has been set with SQLStatement::prepare() or SQLStatement::prepareRaw()
 
     @note Exceptions could be thrown by the DBI driver when the statement is prepared or when attempting to bind the given arguments to buffer specifications or when the statement is executed or when output values are retrieved; see the relevant DBI driver docs for more information
@@ -547,6 +577,9 @@ hash<auto> SQLStatement::getOutput() {
 hash<auto> h = stmt.getOutputRows();
     @endcode
 
+    @throw SQLSTATEMENT-BIND-ERROR the last bind of the statement failed; see @ref sqlstatement_failed_bind
+    @throw SQLSTATEMENT-ERROR the statement was executed before, but not successfully since its last bind, or
+    its connection was lost: the output is that of an execution; execute the statement with SQLStatement::exec() first
     @throw SQLSTATEMENT-ERROR No %SQL has been set with SQLStatement::prepare() or SQLStatement::prepareRaw()
 
     @note Exceptions could be thrown by the DBI driver when the statement is prepared or when attempting to bind the given arguments to buffer specifications or when the statement is executed or when output values are retrieved; see the relevant DBI driver docs for more information
@@ -574,6 +607,8 @@ hash<auto> SQLStatement::getOutputRows() {
     }
 }
     @endcode
+
+    @throw SQLSTATEMENT-BIND-ERROR the last bind of the statement failed; see @ref sqlstatement_failed_bind
  */
 nothing SQLStatement::define() {
    stmt->define(xsink);
@@ -647,6 +682,7 @@ while (stmt.next()) {
 }
     @endcode
 
+    @throw SQLSTATEMENT-BIND-ERROR the last bind of the statement failed; see @ref sqlstatement_failed_bind
     @throw SQLSTATEMENT-ERROR No %SQL has been set with SQLStatement::prepare() or SQLStatement::prepareRaw()
 
     @note Exceptions could be thrown by the DBI driver when the statement is prepared or when attempting to bind the given arguments to buffer specifications or when the statement is executed; see the relevant DBI driver docs for more information
@@ -680,6 +716,7 @@ while (stmt.next()) {
 }
     @endcode
 
+    @throw SQLSTATEMENT-BIND-ERROR the last bind of the statement failed; see @ref sqlstatement_failed_bind
     @throw SQLSTATEMENT-ERROR No %SQL has been set with SQLStatement::prepare() or SQLStatement::prepareRaw()
 
     @note Exceptions could be thrown by the DBI driver when the statement is prepared or when attempting to bind the given arguments to buffer specifications or when the statement is executed or when row values are retrieved; see the relevant DBI driver docs for more information
@@ -724,6 +761,7 @@ while (stmt.next()) {
 list<auto> l = stmt.fetchRows(-1);
     @endcode
 
+    @throw SQLSTATEMENT-BIND-ERROR the last bind of the statement failed; see @ref sqlstatement_failed_bind
     @throw SQLSTATEMENT-ERROR No %SQL has been set with SQLStatement::prepare() or SQLStatement::prepareRaw()
 
     @note
@@ -746,6 +784,7 @@ list<auto> SQLStatement::fetchRows(softint rows = -1) [flags=NAMED_ARGS] {
 hash<auto> h = stmt.fetchColumns(-1);
     @endcode
 
+    @throw SQLSTATEMENT-BIND-ERROR the last bind of the statement failed; see @ref sqlstatement_failed_bind
     @throw SQLSTATEMENT-ERROR No %SQL has been set with SQLStatement::prepare() or SQLStatement::prepareRaw()
 
     @note
@@ -771,6 +810,7 @@ ColumnarResult result = stmt.fetchColumnar(rows: -1);
 buffer<int64> ids = result.getColumn("id");
     @endcode
 
+    @throw SQLSTATEMENT-BIND-ERROR the last bind of the statement failed; see @ref sqlstatement_failed_bind
     @throw SQLSTATEMENT-ERROR No %SQL has been set with SQLStatement::prepare() or SQLStatement::prepareRaw()
 
     @note
@@ -798,6 +838,7 @@ ColumnarResult SQLStatement::fetchColumnar(softint rows = -1) [flags=NAMED_ARGS]
     \c QDBI_METHOD_STMT_EXEC_DESCRIBE have the same restriction. ODBC and JDBC depend on the underlying
     driver's support for prepared statement metadata. JDBC returns an empty hash for null metadata.
 
+    @throw SQLSTATEMENT-BIND-ERROR the last bind of the statement failed; see @ref sqlstatement_failed_bind
     @throw SQLSTATEMENT-DESCRIBE-ERROR the driver has no metadata operation for prepared statements
 
     @return an empty hash for a statement without result columns, otherwise a hash with (<i>column_name</i>: <i>description_hash</i>) format, where each <i>description_hash</i> has the following keys:

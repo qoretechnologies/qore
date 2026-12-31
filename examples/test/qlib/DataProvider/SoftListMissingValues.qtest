@@ -34,6 +34,7 @@ class SoftListMissingValuesTest inherits QUnit::Test {
         addTestCase("Nullable items do not make a collection optional", \nullableItems());
         addTestCase("Records may omit optional collections of nullable records", \nullableRecords());
         addTestCase("Saved type descriptions keep soft lists", \savedDescriptions());
+        addTestCase("A list type with a name has the default value and the description given", \namedDefaults());
         set_return_value(main());
     }
     optional() {
@@ -252,6 +253,29 @@ class SoftListMissingValuesTest inherits QUnit::Test {
             assertEq(type.getName(), restored.getName());
             assertThrows("TYPE-VALUE-ERROR", \restored.acceptsValue(), ("a",));
             assertEq(("a",), restored.acceptsValue(("a",)));
+        }
+    }
+    namedDefaults() {
+        hash<NameDescInfo> attr = <NameDescInfo>{
+            "name": "ignored",
+            "display_name": "Item numbers",
+            "short_desc": "the numbers",
+            "desc": "the numbers of the items",
+        };
+        AbstractDataProviderType item = AbstractDataProviderType::get(IntType);
+        foreach bool or_nothing in ((False, True)) {
+            foreach AbstractDataProviderType type in (new ListDataType("numbers", IntType, or_nothing, NOTHING, NOTHING,
+                    (1, 2), attr), new ListDataType("numbers", item, or_nothing, NOTHING, NOTHING, (1, 2), attr),
+                    new SoftListDataType("numbers", IntType, or_nothing, NOTHING, NOTHING, (1, 2), attr),
+                    new SoftListDataType("numbers", item, or_nothing, NOTHING, NOTHING, (1, 2), attr)) {
+                assertEq("numbers", type.getName());
+                assertEq((1, 2), type.getDefaultValue());
+                assertEq((1, 2), type.acceptsValue(NOTHING));
+                assertEq((3,), type.acceptsValue((3,)));
+                assertEq("Item numbers", type.getDisplayName());
+                assertEq("the numbers", type.getShortDescription());
+                assertEq("the numbers of the items", type.getDesc());
+            }
         }
     }
 }

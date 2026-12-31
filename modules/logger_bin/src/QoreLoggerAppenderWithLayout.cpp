@@ -32,6 +32,7 @@
 #include "QC_LoggerAppenderWithLayout.h"
 #include "QC_LoggerLayoutPattern.h"
 #include "QC_LoggerPattern.h"
+#include "QoreLoggerAppenderQueue.h"
 
 QoreLoggerAppenderWithLayout::QoreLoggerAppenderWithLayout(QoreObject* self, const QoreObject* layout,
         ExceptionSink* xsink) : QoreLoggerAppender(xsink, self) {
@@ -43,10 +44,10 @@ QoreLoggerAppenderWithLayout::QoreLoggerAppenderWithLayout(QoreObject* self, con
     setLayout(xsink, layout);
 }
 
-//! Returns the view of the call-site locations of the code running on the current thread, or an empty pointer if an
+//! Returns a pointer that owns \a view, or an empty pointer if \a view is nullptr (an exception was raised) or if an
 //! exception was raised in \a xsink
-static std::shared_ptr<QoreLocationReceiverView> qore_logger_capture_location_view(ExceptionSink* xsink) {
-    QoreLocationReceiverView* view = qore_location_receiver_view_capture(xsink);
+static std::shared_ptr<QoreLocationReceiverView> qore_logger_own_location_view(QoreLocationReceiverView* view,
+        ExceptionSink* xsink) {
     if (!view) {
         return std::shared_ptr<QoreLocationReceiverView>();
     }
@@ -57,6 +58,12 @@ static std::shared_ptr<QoreLocationReceiverView> qore_logger_capture_location_vi
         xsink->outOfMemory();
         return std::shared_ptr<QoreLocationReceiverView>();
     }
+}
+
+//! Returns the view of the call-site locations of the code running on the current thread, or an empty pointer if an
+//! exception was raised in \a xsink
+static std::shared_ptr<QoreLocationReceiverView> qore_logger_capture_location_view(ExceptionSink* xsink) {
+    return qore_logger_own_location_view(qore_location_receiver_view_capture(xsink), xsink);
 }
 
 //! Assigns a layout to the appender
@@ -116,6 +123,54 @@ void QoreLoggerAppenderWithLayout::setLayoutLocked(ExceptionSink* xsink, const Q
     // and the locations that the code that set the layout sees (qore#9255); the view released is freed after the
     // lock with the caller's holder
     location_view.swap(view);
+}
+
+QoreLoggerAppenderCopyState::QoreLoggerAppenderCopyState(ExceptionSink* xsink) : filters(xsink), queue(xsink),
+        qqueue(xsink), layout(xsink), llp(xsink) {
+}
+
+QoreLoggerAppenderCopyState::~QoreLoggerAppenderCopyState() = default;
+
+void QoreLoggerAppenderWithLayout::getCopyStateLocked(QoreLoggerAppenderCopyState& state) const {
+    QoreLoggerAppender::getCopyStateLocked(state);
+    if (layout) {
+        state.layout = layout->objectRefSelf();
+    }
+    if (llp) {
+        llp->ref();
+        state.llp = llp;
+    }
+    state.host_info = host_info;
+    state.location_view = location_view;
+}
+
+int QoreLoggerAppenderWithLayout::setCopyState(QoreLoggerAppenderCopyState& state, ExceptionSink* xsink) {
+    // the copy gives a location only as both the code that set the layout and the code that makes the copy see it
+    std::shared_ptr<QoreLocationReceiverView> view = qore_logger_capture_location_view(xsink);
+    if (view && state.location_view) {
+        view = qore_logger_own_location_view(qore_location_receiver_view_combine(*state.location_view, *view, xsink),
+            xsink);
+    }
+    if (!view) {
+        return -1;
+    }
+    state.location_view.swap(view);
+    if (QoreLoggerAppender::setCopyState(state, xsink)) {
+        return -1;
+    }
+    // the original has a layout, unless its constructor failed
+    if (!state.layout) {
+        return 0;
+    }
+    if (self->setMemberValue("layout", QC_LOGGERAPPENDERWITHLAYOUT, state.layout->objectRefSelf(), xsink)) {
+        return -1;
+    }
+    layout.exchange(values_m, *state.layout);
+    assert(!llp);
+    llp = state.llp.release();
+    host_info = state.host_info && QoreLoggerLayoutPattern::callerMayReadExternalInfo();
+    location_view = std::move(state.location_view);
+    return 0;
 }
 
 //! Returns the layout for the appender

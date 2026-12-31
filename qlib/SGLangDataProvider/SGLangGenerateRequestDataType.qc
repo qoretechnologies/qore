@@ -43,6 +43,9 @@ public class SGLangGenerateRequestDataType inherits HashDataType {
                     "Extract the total amount from this invoice as a number: "
                     "Invoice total due: $1,234.56",
                 ),
+                "attr": {
+                    "exclusive_with": ("input_ids",),
+                },
             },
             "input_ids": {
                 "display_name": "Input token IDs",
@@ -51,6 +54,9 @@ public class SGLangGenerateRequestDataType inherits HashDataType {
                     "directly.  Useful when you've already run the tokenizer yourself and want to "
                     "skip re-tokenization.  Provide exactly one of `text` or `input_ids`.",
                 "type": AbstractDataProviderTypeMap."*softlist",
+                "attr": {
+                    "exclusive_with": ("text",),
+                },
             },
             "sampling_params": {
                 "display_name": "Sampling parameters",

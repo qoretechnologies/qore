@@ -61,6 +61,13 @@ public class SwaggerRequestDataProvider inherits SwaggerDataProviderBase {
     private {
         #! Disable checking the request type
         bool disable_request_type_check;
+
+        #! The path parameters that a request gives in its \c path field, as the URI path leaves them open
+        /** They are the path parameters of the operation whose segment of the URI path is the template segment
+            itself (\c "{id}"), or the wildcard \c "*" of the data provider's path for a segment that is just a
+            template (\c "/orders/*" for \c "/orders/{id}")
+        */
+        *hash<string, bool> request_path_params;
     }
 
     #! Creates the object from the arguments
@@ -72,6 +79,9 @@ public class SwaggerRequestDataProvider inherits SwaggerDataProviderBase {
         self.op := op;
 
         resolve_uri = valueNeedsResolution(uri_path);
+        if (!resolve_uri) {
+            setupPathParams();
+        }
 
         # check for any successful response data structure
         foreach hash<auto> i in (op.responses.responses.pairIterator()) {
@@ -91,6 +101,12 @@ public class SwaggerRequestDataProvider inherits SwaggerDataProviderBase {
         remove response_type;
         remove response_headers;
         remove record_type;
+    }
+
+    #! Finds the path parameters that the URI path leaves open, and gives their segments the template's form
+    private setupPathParams() {
+        request_path_params = RestSchemaValidator::RestSchemaPathParams::findOpenPathParams(op.path, \uri_path,
+            op.getParameters(), pio.getParameters());
     }
 
     #! Returns the data provider name
@@ -173,43 +189,11 @@ public class SwaggerRequestDataProvider inherits SwaggerDataProviderBase {
                     req = {} + req + {"header": hdr};
                 }
             }
-            push sw_raw_req_stack, extractRawParamStrings(req);
+            push sw_raw_req_stack, RestSchemaValidator::RestSchemaPathParams::extractRawParamStrings(req);
             on_exit pop sw_raw_req_stack;
             return AbstractDataProvider::doRequest(req, request_options);
         }
         return doRequestImpl(req, validateRequestOptions(request_options));
-    }
-
-    private static *hash<string, auto> extractRawParamStrings(auto req) {
-        if (req.typeCode() != NT_HASH) {
-            return;
-        }
-        *hash<string, auto> rv;
-        if (req.query.typeCode() == NT_HASH) {
-            foreach hash<auto> i in (req.query.pairIterator()) {
-                if (i.value.typeCode() == NT_STRING || (i.value.typeCode() == NT_LIST && i.value)) {
-                    rv.query{i.key} = i.value;
-                }
-            }
-        }
-        return rv;
-    }
-
-    private static auto preserveRawParamValue(auto v, auto raw_v) {
-        if (!exists raw_v) {
-            return v;
-        }
-        if (raw_v.typeCode() == NT_STRING) {
-            return raw_v;
-        }
-        if (raw_v.typeCode() == NT_LIST && v.typeCode() == NT_LIST && raw_v.size() == v.size()) {
-            list<auto> rv = ();
-            for (int idx = 0; idx < v.size(); ++idx) {
-                push rv, raw_v[idx].typeCode() == NT_STRING ? raw_v[idx] : v[idx];
-            }
-            return rv;
-        }
-        return v;
     }
 
     # process-wide registry getter (qore#8245)
@@ -303,7 +287,7 @@ public class SwaggerRequestDataProvider inherits SwaggerDataProviderBase {
         bool required = False;
         *hash<string, AbstractParameterObject> params = pio.parameters + op.parameters;
         if (params) {
-            schema.addFieldsFromParameters(rv, params, \required);
+            schema.addFieldsFromParameters(rv, params, \required, request_path_params);
         }
         *AbstractParameterObject body = op.body ?? pio.body;
         if (body) {
@@ -482,12 +466,12 @@ public class SwaggerRequestDataProvider inherits SwaggerDataProviderBase {
         # make URI path with any query args
         string uri_path = getUriPath();
         *hash<string, auto> raw_req = sw_raw_req_stack ? sw_raw_req_stack.last() : NOTHING;
-        if (options.path_vars) {
-            foreach hash<auto> i in (options.path_vars.pairIterator()) {
-                uri_path = replace(uri_path, "{" + i.key + "}", getUriPathArg(i.key, i.value));
-            }
-            checkPathDotSegments(uri_path, op.method);
-        }
+        *hash<auto> req_path = remove req.path;
+        uri_path = RestSchemaValidator::RestSchemaPathParams::applyPathParams(uri_path, self.uri_path, op.method,
+            request_path_params, req_path, options.path_vars, raw_req.path,
+            string sub (string name, auto value, auto raw_value, bool from_path_vars) {
+                return getUriPathArg(name, value, raw_value);
+            });
         if (req.query) {
             list<string> qparts = ();
             foreach hash<auto> i in (req.query.pairIterator()) {
@@ -580,55 +564,14 @@ public class SwaggerRequestDataProvider inherits SwaggerDataProviderBase {
         return tp.format;
     }
 
-    #! Formats a path parameter value declared with format \c "date" or \c "date-time" as one escaped URI segment
-    /** A date given as a string is sent unchanged regardless of the process time zone and \c utc_dates.
-        For a real date value the value's own zone decides the day; with \c utc_dates it is converted to UTC first.
-        \c query_date_format never applies to path parameters.
-    */
-    private string formatPathDateValue(auto v, string fmt, string delimiter) {
-        if (v.typeCode() == NT_LIST) {
-            return (map formatPathDateValue($1, fmt, delimiter), v).join(delimiter);
-        }
-        if (v.typeCode() == NT_STRING) {
-            return encode_url(v, True);
-        }
-        if (v.typeCode() == NT_DATE) {
-            if (schema.getUtcDates()) {
-                TimeZone utc(0);
-                v = utc.date(v);
-            }
-            return encode_url(v.format(fmt == "date" ? "YYYY-MM-DD" : "IF"), True);
-        }
-        return encode_url(v.toString(), True);
-    }
-
-    #! Rejects dot segments ("." or "..", including percent-encoded forms) produced by path parameter substitution
-    private checkPathDotSegments(string uri_path, string method) {
-        int qpos = uri_path.find("?");
-        string path_only = qpos >= 0 ? uri_path.substr(0, qpos) : uri_path;
-        foreach string seg in (path_only.split("/")) {
-            string decoded = decode_url(seg);
-            if (seg == "." || seg == ".." || decoded == "." || decoded == "..") {
-                throw "INVALID-REQUEST", sprintf("%s %s: path parameter value resolves to dot segment %y, which "
-                    "would alter the request path", method.upr(), self.uri_path, seg);
-            }
-        }
-    }
-
     #! Serializes a path parameter as one percent-encoded URI segment
-    private string getUriPathArg(string name, auto value) {
+    private string getUriPathArg(string name, auto value, auto raw_value) {
         *AbstractSwaggerParameterObject parameter = op.parameters{name} ?? pio.parameters{name};
         *string fmt = getParamFormat(parameter, value.typeCode() == NT_LIST);
         string delimiter = value.typeCode() == NT_LIST && parameter instanceof Swagger::TypedParameter
             ? cast<Swagger::TypedParameter>(parameter).getCollectionSeparator(encode_url(name, True)) : ",";
-        if (fmt == "date" || fmt == "date-time") {
-            return formatPathDateValue(value, fmt, delimiter);
-        }
-        if (value.typeCode() == NT_LIST) {
-            return (map encode_url($1.typeCode() == NT_BOOLEAN ? ($1 ? "true" : "false") : $1.toString(), True),
-                value).join(delimiter);
-        }
-        return encode_url(value.typeCode() == NT_BOOLEAN ? (value ? "true" : "false") : value.toString(), True);
+        return RestSchemaValidator::RestSchemaPathParams::encodePathSegment(name, value, raw_value, fmt,
+            schema.getUtcDates(), delimiter);
     }
 
     #! Serializes a query parameter with percent-encoded name and values, preserving declared Swagger array separators
@@ -637,7 +580,8 @@ public class SwaggerRequestDataProvider inherits SwaggerDataProviderBase {
         *AbstractSwaggerParameterObject parameter = op.parameters{name} ?? pio.parameters{name};
         if (value.typeCode() != NT_LIST) {
             *string fmt = getParamFormat(parameter);
-            auto ser_val = (fmt == "date" || fmt == "date-time") ? preserveRawParamValue(value, raw_value) : value;
+            auto ser_val = (fmt == "date" || fmt == "date-time")
+                ? RestSchemaValidator::RestSchemaPathParams::preserveRawParamValue(value, raw_value) : value;
             return encoded_name + "=" + getUriArgValue(ser_val, fmt);
         }
         string delimiter = ",";
@@ -650,7 +594,7 @@ public class SwaggerRequestDataProvider inherits SwaggerDataProviderBase {
         }
         *string item_format = getParamFormat(parameter, True);
         auto ser_list = (item_format == "date" || item_format == "date-time")
-            ? preserveRawParamValue(value, raw_value) : value;
+            ? RestSchemaValidator::RestSchemaPathParams::preserveRawParamValue(value, raw_value) : value;
         list<string> parts = map getUriArgValue($1, item_format), ser_list;
         return encoded_name + "=" + join(delimiter, parts);
     }

@@ -162,8 +162,8 @@ RuntimeConfig::Impl& RuntimeConfig::implRef() {
 const RuntimeConfig::Impl& RuntimeConfig::implRef() const {
     if (!impl) {
         // never destroyed: code run at exit can still read the configuration (qore#8450)
-        static const QoreNeverDestroyed<Impl> empty;
-        return empty.value;
+        static const QoreNeverDestroyedLocal<Impl> empty;
+        return empty.get();
     }
     return *impl;
 }

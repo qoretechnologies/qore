@@ -45,7 +45,7 @@
 # enable all warnings
 
 module SqlUtil {
-    version = "3.42";
+    version = "3.43";
     desc = "user module for working with SQL data";
     author = "David Nichols <david@qore.org>";
     url = "http://qore.org";
@@ -123,6 +123,60 @@ module SqlUtil {
     - @ref SqlUtil::RestartableTransaction "RestartableTransaction": bounded,
       driver-independent restart decisions for complete idempotent transaction
       bodies
+    - @ref SqlUtil::run_transaction "run_transaction()" owns the transaction and can wait through an outage
+
+    @section sqlutil_run_transaction Running a transaction through a failover
+
+    Pass a datasource, a datasource pool or the result of \c getDatasource() on a table.
+    The calling thread must have no transaction open on that datasource and autocommit must be off.
+    The runner begins a transaction, calls the body with the datasource and commits before returning the
+    body's value. On failure it rolls back any remaining transaction before considering another attempt.
+    A pool assigns a connection to the calling thread. Work sent to another thread is outside this transaction.
+
+    The body must be idempotent and use only transactional operations on the supplied datasource. Do not end
+    or replace the transaction, execute DDL that commits implicitly, suppress database exceptions, change
+    shared state or send messages from the body. The runner detects a missing transaction on return but
+    cannot detect a commit followed by a new transaction. Recreate statements and counters on each attempt.
+    A driver may reconnect but cannot restore the lost work.
+
+    @code{.py}
+# orders.request_key has a unique constraint. Keep the same key across attempts.
+*hash<TransactionOutcome> outcome;
+try {
+    run_transaction(ds, sub (AbstractDatasource tx) {
+        tx.exec("insert into orders (request_key, amount) values (%v, %v)", key, amount);
+    }, <TransactionRunOptions>{"max_retries": NOTHING, "timeout_ms": 60000, "code_only": True}, \outcome);
+} catch (hash<ExceptionInfo> ex) {
+    if (outcome.status == "unknown") {
+        # Look up the request key on the authoritative server before deciding what to do.
+        # An absent row while the commit is unresolved does not prove that it failed.
+    }
+    rethrow;
+}
+    @endcode
+
+    The runner uses @ref SqlUtil::get_restart_transaction_reason "the existing driver rules" before commit.
+    |!Driver|!Reasons to restart after cleanup
+    |PostgreSQL|Serialization failure, deadlock, selected connection, startup, capacity and read-only errors
+    |MySQL|Lock timeout, deadlock and connection errors 2002, 2003, 2006 and 2013
+    |Oracle|Lost transaction and the listed ORA errors including deadlock, serialization failure and failover
+    |SQL Server (FreeTDS), ODBC, SQLite and Firebird|Driver errors are not repeated
+    |All drivers|DATASOURCEPOOL-PROCESS-ERROR and DATASOURCEPOOL-TIMEOUT before commit
+
+    A commit error stops retries unless PostgreSQL explicitly reports a transaction abort (40001 or 40P01).
+    An unknown commit anywhere in the exception chain always stops retries, even for an idempotent body.
+    The runner reports an unconfirmed commit as \c unknown even when a driver omits the outcome flag.
+    It rethrows the exception with its arguments intact. Use the optional outcome reference to inspect failure.
+    Cancellation interrupts the wait and propagates to the caller.
+
+    @ref SqlUtil::TransactionRunOptions "Options" default to ten restarts, the first two immediate and then
+    ten seconds apart. Set \c max_retries to @ref NOTHING for unlimited retries with a positive delay.
+    The optional deadline counts from the first failure and limits new attempts, not a call already in progress.
+    Set driver timeouts separately. The alert callback receives \c alert once at the threshold and a final
+    status once if alerted, at the next opportunity outside the transaction. Neither callback should use
+    the datasource. Callback failures are recorded in \c hook_errors. With \c code_only the log gets the
+    exception code without its description or argument. The outcome counts restarts begun and measures
+    milliseconds from entry, including the first attempt.
 
     @section sqlutil_error_sql Controlling SQL in Statement Errors
 
@@ -815,6 +869,19 @@ SandboxManager::transferObjectToProgram(ds, tenant_pgm);
 */
 /** @page sqlutil_relnotes Release Notes for the SqlUtil Module
 
+    @section sqlutilv3_43 SqlUtil v3.43
+    - tables and databases restored from serialized data take from it exactly the members that the module writes: the
+      datasource, its description and the options; the public constant \c AbstractSqlUtilBase::TransientMembers is
+      replaced by @ref SqlUtil::AbstractSqlUtilBase::SerializedMembers "SerializedMembers"
+    - an object given as a value is refused with \c VALUE-ERROR in all drivers
+    - added @ref SqlUtil::AbstractTable::getReturningBindArgs() "AbstractTable::getReturningBindArgs()",
+      @ref SqlUtil::AbstractTable::normalizeReturningOutput() "AbstractTable::normalizeReturningOutput()", and
+      @ref SqlUtil::AbstractTable::isRowByRowInsert() "AbstractTable::isRowByRowInsert()" (forwarded on
+      @ref SqlUtil::Table "Table"), plus the internal \c "bulk" insert option and \a bulk parameter on
+      @ref SqlUtil::AbstractTable::getInsertArgs() "AbstractTable::getInsertArgs()" and \c isRowByRowInsert(), so bulk
+      insert operations bind the right returning placeholder types and handle row-by-row insert shapes consistently
+      across blocks
+
     @section sqlutilv3_42 SqlUtil v3.42
     - added @ref SqlUtil::AbstractTable::describeForeignConstraints() "AbstractTable::describeForeignConstraints()"
       (and @ref SqlUtil::ForeignConstraintInfo / @ref SqlUtil::ForeignConstraintColumnPairInfo) to return read-only
@@ -822,6 +889,8 @@ SandboxManager::transferObjectToProgram(ds, tenant_pgm);
       enforcement/validation metadata (<a href="https://github.com/qoretechnologies/qore/issues/9931">issue 9931</a>)
 
     @section sqlutilv3_41 SqlUtil v3.41
+    - added @ref sqlutil_run_transaction "run_transaction()" with retry limits, outage and recovery alerts
+      and a transaction outcome (<a href="https://github.com/qoretechnologies/qore/issues/9541">issue 9541</a>)
     - qualified column references in join conditions and queries now resolve aliases starting with an underscore
       (such as \c _o.b), reject unknown underscore-prefixed aliases with \c COLUMN-ERROR, and resolve both the SQL
       identifier and column type metadata from the same table when a literal dotted column name and a table alias

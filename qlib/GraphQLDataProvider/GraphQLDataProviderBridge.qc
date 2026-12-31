@@ -907,12 +907,8 @@ public class DataProviderGraphQLSchema {
     #! renders a runtime value as a DPQL literal
     static string renderDpqlValue(auto v) {
         switch (v.typeCode()) {
-            case NT_STRING: {
-                string s = v;
-                s =~ s/\\/\\\\/g;
-                s =~ s/"/\\"/g;
-                return "\"" + s + "\"";
-            }
+            case NT_STRING:
+                return DpqlSerializer::quoteString(v);
             case NT_INT:
             case NT_FLOAT:
             case NT_NUMBER:

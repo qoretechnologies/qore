@@ -52,6 +52,12 @@ public class ConstantContactDataProviderBase inherits DataProvider::AbstractData
         #! The REST client object for API calls
         RestClientIo::RestClientIo rest;
 
+        #! Lock protecting @ref rest
+        transient Mutex rest_lock();
+
+        #! Cycle-scoped snapshot of @ref rest during a poll (owned by the polling thread)
+        *RestClientIo::RestClientIo active_poll_rest;
+
         #! The connection object, if applicable
         *ConstantContactRestClient::ConstantContactRestConnection conn;
     }
@@ -84,6 +90,7 @@ public class ConstantContactDataProviderBase inherits DataProvider::AbstractData
 
     #! Returns the REST client
     RestClientIo::RestClientIo getRestClient() {
+        AutoLock al(rest_lock);
         return rest;
     }
 
@@ -98,6 +105,7 @@ public class ConstantContactDataProviderBase inherits DataProvider::AbstractData
 
     #! Returns the connection, if any
     *ConstantContactRestClient::ConstantContactRestConnection getConnection() {
+        AutoLock al(rest_lock);
         return conn;
     }
 
@@ -111,9 +119,18 @@ public class ConstantContactDataProviderBase inherits DataProvider::AbstractData
         @ref Logger::LoggerWrapper::setLogger() "LoggerWrapper::setLogger()")
     */
     setLogger(*LoggerInterface logger) {
-        # the owner check, then the REST client (read once here), which gets the logger only if the caller may give it
-        # to it, and the logger of the provider, which its child providers get: all or nothing (qore#9623)
-        Logger::LoggerWrapper::setLoggerAndGiveTo(logger, (rest,));
+        bool locked = False;
+        on_exit if (locked) {
+            rest_lock.unlock();
+        }
+        rest_lock.lock();
+        locked = True;
+        *RestClientIo::RestClientIo cur_rest = rest;
+        *RestClientIo::RestClientIo cur_poll_rest = active_poll_rest;
+        rest_lock.unlock();
+        locked = False;
+        Logger::LoggerWrapper::setLoggerAndGiveTo(logger,
+            cur_poll_rest && cur_poll_rest != cur_rest ? (cur_rest, cur_poll_rest) : (cur_rest,));
     }
 
     #! Makes a GET request to the Constant Contact API
@@ -417,19 +434,19 @@ public class ConstantContactDataProviderBase inherits DataProvider::AbstractData
                 hash<auto> response;
                 switch (method) {
                     case "GET":
-                        response = rest.restGet(path);
+                        response = getActiveRestClient().restGet(path);
                         break;
                     case "POST":
-                        response = rest.restPost(path, body);
+                        response = getActiveRestClient().restPost(path, body);
                         break;
                     case "PUT":
-                        response = rest.restPut(path, body);
+                        response = getActiveRestClient().restPut(path, body);
                         break;
                     case "PATCH":
-                        response = rest.restPatch(path, body);
+                        response = getActiveRestClient().restPatch(path, body);
                         break;
                     case "DELETE":
-                        response = rest.restDel(path);
+                        response = getActiveRestClient().restDel(path);
                         break;
                     default:
                         throw "CONSTANTCONTACT-ERROR",
@@ -573,6 +590,48 @@ public class ConstantContactDataProviderBase inherits DataProvider::AbstractData
     #! Formats a date for Constant Contact API parameters (ISO-8601)
     static string formatDateTime(date dt) {
         return dt.format("YYYY-MM-DDTHH:mm:SS.msZ");
+    }
+
+    #! Returns the cycle-scoped REST client snapshot when polling, or snapshots @ref rest under @ref rest_lock
+    private RestClientIo::RestClientIo getActiveRestClient() {
+        return active_poll_rest ?? getRestClient();
+    }
+
+    #! Runs a polling cycle with a single snapshot of @ref rest and releases it on exit
+    private auto runWithRestSnapshot(code call) {
+        active_poll_rest = getRestClient();
+        on_exit remove active_poll_rest;
+        return call();
+    }
+
+    #! Replaces @ref rest in place under @ref rest_lock
+    private updateConnectionObjectsImpl(object conn, object connobj) {
+        if (!(connobj instanceof RestClientIo::RestClientIo)) {
+            throw "UPDATE-CONNECTION-ERROR", sprintf("Data provider %y requires a "
+                "\"RestClientIo::RestClientIo\" object; got %y instead",
+                self.className(), connobj.className());
+        }
+        RestClientIo::RestClientIo r = cast<RestClientIo::RestClientIo>(connobj);
+        {
+            AutoLock al(rest_lock);
+            rest = r;
+            if (conn instanceof ConstantContactRestClient::ConstantContactRestConnection) {
+                self.conn = cast<ConstantContactRestClient::ConstantContactRestConnection>(conn);
+            } else {
+                remove self.conn;
+            }
+        }
+        # once it is stored, where setLogger() reaches it; it gets the provider's logger if the calling code may give it
+        syncLazyClientLogger(r, NOTHING, True);
+    }
+
+    #! Updates a renewed token in place on the running REST client
+    private bool updateConnectionTokenImpl(hash<DataProvider::ConnectionTokenInfo> info) {
+        *RestClientIo::RestClientIo r = getRestClient();
+        if (!r) {
+            return False;
+        }
+        return r.updateToken(info.token_type, info.token, info.refresh_token, info.token_expiry);
     }
 }
 
