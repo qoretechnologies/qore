@@ -42,7 +42,7 @@ hashdecl Far {
 ";
 
         #! the declarations that name forms of it; each form is named here only once before it is used
-        const UserSource = "typedef hash<H<int>> IntH;
+        const UserSource = "typedef IntH = hash<H<int>>;
 
 hashdecl Holder {
     int n = 1;
@@ -66,11 +66,11 @@ class DateBox inherits Box<hash<H<date>>> {
 }
 
 hashdecl Outer {
-    hash<Later> later = {\"x\": 5};
+    list<hash<Later>> later = ({\"x\": 5},);
 }
 
 hashdecl OuterExpr {
-    hash<LaterExpr> later = {\"x\": 6};
+    list<hash<LaterExpr>> later = ({\"x\": 6},);
 }
 
 int sub get_value() {
@@ -90,7 +90,7 @@ hashdecl Later {
 ";
 
         const MainSource = "hashdecl OuterFar {
-    hash<Far> far = {\"x\": 9};
+    list<hash<Far>> far = ({\"x\": 9},);
 }
 
 int sub sum(IntH h) {
@@ -110,11 +110,11 @@ sub main() {
     b.set(new hash<H<date>>({\"t\": 2026-12-30}));
     printf(\"%d %s %s %y\\n\", b.v.r, b.v.t.format(\"YYYY-MM-DD\"), b.v.s, b.v.l);
     hash<Outer> u();
-    printf(\"%d %d %s\\n\", u.later.x, u.later.y, u.later.z);
+    printf(\"%d %d %s\\n\", u.later[0].x, u.later[0].y, u.later[0].z);
     hash<OuterExpr> e();
-    printf(\"%d %d\\n\", e.later.x, e.later.e);
+    printf(\"%d %d\\n\", e.later[0].x, e.later[0].e);
     hash<OuterFar> f();
-    printf(\"%d %d\\n\", f.far.x, f.far.e);
+    printf(\"%d %d\\n\", f.far[0].x, f.far[0].e);
     try {
         auto v = 1;
         o.h.t = v;
@@ -156,8 +156,8 @@ RUNTIME-TYPE-ERROR
                 "hashdecl B<T> {\n    *T b;\n}\n", "hashdecl B<T> inherits A {\n    *T b;\n}\n"));
             addTestCase(sprintf("a cycle of generic hashdecls (-O%d)", opt), \testCycle(), (opt,
                 "hashdecl A<T> {\n    *T a;\n}\n", "hashdecl A<T> inherits B<T> {\n    *T a;\n}\n",
-                "hashdecl B<T> {\n    *T b;\n}\n\ntypedef hash<B<int>> IntB;\n",
-                "hashdecl B<T> inherits A<T> {\n    *T b;\n}\n\ntypedef hash<B<int>> IntB;\n"));
+                "hashdecl B<T> {\n    *T b;\n}\n\ntypedef IntB = hash<B<int>>;\n",
+                "hashdecl B<T> inherits A<T> {\n    *T b;\n}\n\ntypedef IntB = hash<B<int>>;\n"));
         }
         set_return_value(main());
     }
@@ -247,7 +247,7 @@ RUNTIME-TYPE-ERROR
                 (dir + "/v2/b.qo", dir + "/v1/a.qo"))) {
             string label = (map basename($1), objects).join(" ");
             hash<ExecModeHarness::ModeRunResult> r = linkAndRun(opt, dir, objects, label);
-            assertEq(1, r.rc, label + ": exit status: " + r.out);
+            assertEq(2, r.rc, label + ": exit status: " + r.out);
             assertEq("", r.stdout, label + ": stdout");
             assertTrue(r.stderr.find("circular hashdecl inheritance detected in hashdecl") != -1,
                 label + ": the error is the cycle: " + r.stderr);

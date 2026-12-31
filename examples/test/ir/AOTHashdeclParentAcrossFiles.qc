@@ -315,7 +315,7 @@ int main(int, char**) {
     private hash<ExecModeHarness::ModeRunResult> checkRefused(int opt, string dir, list<string> objects) {
         string label = (map basename($1), objects).join(" ");
         hash<ExecModeHarness::ModeRunResult> r = linkAndRun(opt, dir, objects);
-        assertEq(1, r.rc, label + ": exit status: " + r.out);
+        assertEq(2, r.rc, label + ": exit status: " + r.out);
         assertEq("", r.stdout, label + ": stdout");
         return r;
     }
