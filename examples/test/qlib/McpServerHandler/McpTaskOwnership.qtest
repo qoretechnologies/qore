@@ -212,6 +212,12 @@ public class McpTaskOwnershipTest inherits QUnit::Test {
         addTestCase("legacy event stream session owner test", \legacyStreamSessionOwnerTest());
         addTestCase("session owner hook test", \sessionHookTest());
         addTestCase("existing overrides test", \existingOverridesTest());
+        addTestCase("modern task creation marks task failed on background start failure",
+            \modernCreateTaskStartFailureTest());
+        addTestCase("modern task update marks task failed on background start failure",
+            \modernUpdateTaskStartFailureTest());
+        addTestCase("legacy task creation marks task failed on background start failure",
+            \legacyTaskStartFailureTest());
         set_return_value(main());
     }
 
@@ -811,6 +817,148 @@ public class McpTaskOwnershipTest inherits QUnit::Test {
     #! a random session ID that does not exist
     private static string unknownSessionId() {
         return get_random_bytes(16).toHex();
+    }
+
+    private hash<auto> sendOn(HTTPClient hc, hash<auto> req, hash<auto> hdr, *string user, *hash<auto> headers) {
+        if (user) {
+            hdr."X-Test-User" = user;
+        }
+        hdr += headers ?? {};
+        hash<auto> resp;
+        try {
+            resp = hc.send(make_json(req), "POST", "/", hdr, False);
+        } catch (hash<ExceptionInfo> ex) {
+            resp = ex.arg;
+        }
+        auto body = resp.body;
+        return {
+            "status": resp.status_code,
+            "ctype": resp."content-type",
+            "session": resp."mcp-session-id",
+            "body": body.typeCode() == NT_STRING && body.val() && resp."content-type" =~ /json/
+                ? parse_json(body)
+                : body,
+        };
+    }
+
+    modernCreateTaskStartFailureTest() {
+        string user = "bgfail-modern";
+        # warm up a keep-alive HTTP connection so HttpServer does not spawn a connection thread during the fault
+        HTTPClient hc({"url": url});
+        on_exit hc.disconnect();
+        hash<auto> warm_hdr = {
+            "Content-Type": MimeTypeJson,
+            "Accept": "application/json, text/event-stream",
+            McpClient::McpProtocolVersionHeader: Version,
+            McpClient::McpMethodHeader: "tools/list",
+        };
+        assertEq(200, sendOn(hc, {"jsonrpc": "2.0", "method": "tools/list", "params": {"_meta": BaseMeta}, "id": 1},
+            warm_hdr, user).status);
+
+        hash<auto> op_meta = {"clientOperationId": "bgfail-modern-op"};
+        hash<auto> call_params = {"name": "who", "_meta": BaseMeta + op_meta};
+        hash<auto> call_hdr = {
+            "Content-Type": MimeTypeJson,
+            "Accept": "application/json, text/event-stream",
+            McpClient::McpProtocolVersionHeader: Version,
+            McpClient::McpMethodHeader: "tools/call",
+            McpClient::McpNameHeader: McpClient::mcp_encode_header_value("who"),
+        };
+        int saved_stack = get_default_thread_stack_size();
+        set_default_thread_stack_size(1 << 50);
+        hash<auto> resp;
+        {
+            on_exit set_default_thread_stack_size(saved_stack);
+            resp = sendOn(hc, {"jsonrpc": "2.0", "method": "tools/call", "params": call_params, "id": 2},
+                call_hdr, user);
+        }
+        assertTrue(resp.body.result.isError, sprintf("modern tools/call must return isError on failed thread start: %y", resp));
+
+        # re-sending with the same clientOperationId returns the stored task; it must be failed, not working
+        hash<auto> reused = post(url, "tools/call", {"name": "who"}, user, op_meta);
+        assertEq(200, reused.status);
+        string task_id = reused.body.result.task.taskId;
+        assertTrue(task_id.val(), "stored task found via clientOperationId");
+        hash<auto> got = post(url, "tasks/get", {"taskId": task_id}, user);
+        assertEq(200, got.status);
+        assertEq(McpTaskStatus::Failed, got.body.result.status,
+            "modern task must transition to failed when background thread fails to start");
+    }
+
+    modernUpdateTaskStartFailureTest() {
+        string user = "bgfail-update";
+        string task_id = post(url, "tools/call", {"name": "ask"}, user).body.result.task.taskId;
+        waitFor(handler.waiting, task_id);
+
+        HTTPClient hc({"url": url});
+        on_exit hc.disconnect();
+        hash<auto> warm_hdr = {
+            "Content-Type": MimeTypeJson,
+            "Accept": "application/json, text/event-stream",
+            McpClient::McpProtocolVersionHeader: Version,
+            McpClient::McpMethodHeader: "tools/list",
+        };
+        assertEq(200, sendOn(hc, {"jsonrpc": "2.0", "method": "tools/list", "params": {"_meta": BaseMeta}, "id": 1},
+            warm_hdr, user).status);
+
+        hash<auto> upd_params = {
+            "taskId": task_id,
+            "inputResponses": {"ok": {"action": "accept"}},
+            "_meta": BaseMeta,
+        };
+        hash<auto> upd_hdr = {
+            "Content-Type": MimeTypeJson,
+            "Accept": "application/json, text/event-stream",
+            McpClient::McpProtocolVersionHeader: Version,
+            McpClient::McpMethodHeader: "tasks/update",
+        };
+        int saved_stack = get_default_thread_stack_size();
+        set_default_thread_stack_size(1 << 50);
+        hash<auto> resp;
+        {
+            on_exit set_default_thread_stack_size(saved_stack);
+            resp = sendOn(hc, {"jsonrpc": "2.0", "method": "tasks/update", "params": upd_params, "id": 2},
+                upd_hdr, user);
+        }
+        assertTrue(exists resp.body.error, sprintf("tasks/update must return error on failed thread start: %y", resp));
+
+        hash<auto> got = post(url, "tasks/get", {"taskId": task_id}, user);
+        assertEq(200, got.status);
+        assertEq(McpTaskStatus::Failed, got.body.result.status,
+            "modern task must transition to failed when tasks/update background resume fails to start");
+    }
+
+    legacyTaskStartFailureTest() {
+        string user = "bgfail-legacy";
+        hash<auto> init = legacyPost("initialize", InitParams, NOTHING, user, 1);
+        assertEq(200, init.status);
+        string session = init.session;
+
+        HTTPClient hc({"url": url});
+        on_exit hc.disconnect();
+        hash<auto> hdr = {
+            "Content-Type": MimeTypeJson,
+            "Accept": "application/json, text/event-stream",
+            McpClient::McpSessionHeader: session,
+        };
+        assertEq(200, sendOn(hc, {"jsonrpc": "2.0", "method": "tools/list", "params": {}, "id": 2},
+            hdr, user).status);
+
+        int saved_stack = get_default_thread_stack_size();
+        set_default_thread_stack_size(1 << 50);
+        hash<auto> resp;
+        {
+            on_exit set_default_thread_stack_size(saved_stack);
+            resp = sendOn(hc, {"jsonrpc": "2.0", "method": "tools/call",
+                "params": {"name": "legacy_gate", "task": {}}, "id": 3}, hdr, user);
+        }
+        assertTrue(resp.body.result.isError, sprintf("legacy tools/call must return isError on failed thread start: %y", resp));
+
+        hash<auto> listed = legacyPost("tasks/list", {}, session, user, 4);
+        assertEq(200, listed.status);
+        assertEq(1, listed.body.result.tasks.size(), "one legacy task created in session");
+        assertEq(McpTaskStatus::Failed, listed.body.result.tasks[0].status,
+            "legacy task must transition to failed when background thread fails to start");
     }
 
     private hash<auto> send(string to, hash<auto> req, hash<auto> hdr, *string user, *hash<auto> headers) {

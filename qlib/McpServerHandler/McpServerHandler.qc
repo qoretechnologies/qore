@@ -6309,7 +6309,20 @@ hash<auto> sub myTool(*hash<auto> args) {
             storeModernTask(task, operation_id, False);
         }
 
-        background self.executeModernTask(taskId, info, cx);
+        try {
+            background self.executeModernTask(taskId, info, cx);
+        } catch (hash<ExceptionInfo> ex) {
+            try {
+                logClientError("tasks/get", info.name, ex);
+                hash<auto> ce = McpServerHandler::getSafeClientError(ex);
+                setModernTaskResult(taskId, McpTaskStatus::Failed, NOTHING, {
+                    "code": JRE_InternalError,
+                    "message": sprintf("%s: %s", ce.err, ce.desc),
+                });
+            } catch () {
+            }
+            rethrow;
+        }
         return makeCreateTaskResult(task);
     }
 
@@ -6574,7 +6587,20 @@ hash<auto> sub myTool(*hash<auto> args) {
             remove mtasks{params.taskId}.inputRequests;
         }
         # the task runs again with the context of its creator, not of the request that gave the input
-        background self.executeModernTask(params.taskId, info, task.creatorContext ?? cx);
+        try {
+            background self.executeModernTask(params.taskId, info, task.creatorContext ?? cx);
+        } catch (hash<ExceptionInfo> ex) {
+            try {
+                logClientError("tasks/get", info.name, ex);
+                hash<auto> ce = McpServerHandler::getSafeClientError(ex);
+                setModernTaskResult(params.taskId, McpTaskStatus::Failed, NOTHING, {
+                    "code": JRE_InternalError,
+                    "message": sprintf("%s: %s", ce.err, ce.desc),
+                });
+            } catch () {
+            }
+            rethrow;
+        }
         return {};
     }
 
@@ -6797,7 +6823,17 @@ hash<auto> sub myTool(*hash<auto> args) {
         }
 
         # Start background execution
-        background self.executeToolInBackground(sessionId, task.taskId, info, params, cx);
+        try {
+            background self.executeToolInBackground(sessionId, task.taskId, info, params, cx);
+        } catch (hash<ExceptionInfo> ex) {
+            try {
+                clearRequestCancellation(sessionId, requestId);
+                logClientError("tasks/result", info.name, ex);
+                reportTaskResult(sessionId, task.taskId, NOTHING, McpServerHandler::getSafeClientError(ex));
+            } catch () {
+            }
+            rethrow;
+        }
 
         # Return task info
         return {
