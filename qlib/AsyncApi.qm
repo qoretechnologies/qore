@@ -424,6 +424,9 @@ wsc.setAsyncApiValidator(asyncapi, "myChannel");
     is no option to get the values converted to Qore types. The check itself uses a copy, in which a single value for an
     \c array is a list; a \c not beside the type \c array decides about that list.
 
+    The formats \c date and \c date-time are not checked, neither for a message that is sent nor for a received one: a
+    text is accepted and stays as it is.  Only a \c not compares a text with the format.
+
     @section asyncapi_headers Message Headers
     The headers given with a message are checked together with the \c headers schema of the message, including
     \c required and \c additionalProperties.  A caller that gives no headers, such as the WebSocket classes, is not
