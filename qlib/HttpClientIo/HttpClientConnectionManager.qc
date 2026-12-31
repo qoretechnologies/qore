@@ -3524,6 +3524,9 @@ public class HttpClientConnectionManager inherits HttpClientConnectionManagerBas
             # the limit of the request, capped at this manager's; a negative one is refused (qore#9035)
             "max_redirects": exists options.max_redirects ? getRequestMaxRedirects(options.max_redirects) : NOTHING,
             "redirect_passthru": options.redirect_passthru,
+            "attempt_callback": options.attempt_callback,
+            "attempt_cause": options.attempt_cause,
+            "attempt_cause_reason": options.attempt_cause_reason,
         });
         return op.startAsync();
     }
@@ -3623,6 +3626,8 @@ public class HttpClientConnectionManager inherits HttpClientConnectionManagerBas
         HttpClientInFlightCalls in_flight_call = in_flight.enter();
         on_exit in_flight_call.leave();
 
+        *code<nothing(hash<HttpClientAttemptInfo>)> attempt_cb = options.attempt_callback;
+
         # a request with a limit of its own is made with a poll operation, which limits the body as it arrives; in the
         # continuePoll() of a poll operation, where the wait for another poll operation of the controller would only end
         # with its timeout, it is made here, and its body is received as a stream and limited in the same way: the
@@ -3645,6 +3650,9 @@ public class HttpClientConnectionManager inherits HttpClientConnectionManagerBas
                 "sensitive_headers": options.sensitive_headers,
                 "max_redirects": exists options.max_redirects ? getRequestMaxRedirects(options.max_redirects) : NOTHING,
                 "redirect_passthru": options.redirect_passthru,
+                "attempt_callback": attempt_cb,
+                "attempt_cause": options.attempt_cause,
+                "attempt_cause_reason": options.attempt_cause_reason,
             });
             HttpCancellableFuture f = op.startAsync();
             # the operation needs a callback worker for its connection: a closeAll() on such a worker, which waits for
@@ -3685,11 +3693,14 @@ public class HttpClientConnectionManager inherits HttpClientConnectionManagerBas
                 rethrow $1.err, $1.desc, afterSubmission($1.err, $1.arg);
             }
         }
+        string next_cause = options.attempt_cause ?? "first";
+        *string next_cause_reason = options.attempt_cause_reason;
         while (True) {
             # the server of a target of another origin is verified whatever the opt-out of this manager (qore#9124)
             hash<auto> resp = requestIntern(rf.getOrigin(), rf.getMethod(), rf.getPath(),
                 prepareRequestHeadersIntern(rf, auth, \auth_state), rf.getBody(), timeout_ms, decode_text,
-                options.max_response_body_size, discarded, verifiesRedirectTarget(rf));
+                options.max_response_body_size, discarded, verifiesRedirectTarget(rf),
+                attempt_cb, next_cause, next_cause_reason);
             answered = True;
             string request_url = rf.getRequestUrl();
 
@@ -3698,6 +3709,10 @@ public class HttpClientConnectionManager inherits HttpClientConnectionManagerBas
 
             # authentication challenges are answered once for each request
             if (processAuthChallengeIntern(resp.status_code, resp.headers, auth, \auth_state)) {
+                if (attempt_cb) {
+                    next_cause = "auth_replay";
+                    next_cause_reason = sprintf("http_%d", resp.status_code ?? 401);
+                }
                 continue;
             }
 
@@ -3705,6 +3720,10 @@ public class HttpClientConnectionManager inherits HttpClientConnectionManagerBas
             if (rf.isFollowed(resp.status_code)) {
                 logRedirect(rf, resp.status_code, resp.headers);
                 rf.follow(resp.status_code, resp.status_message, resp.headers);
+                if (attempt_cb) {
+                    next_cause = "redirect";
+                    next_cause_reason = sprintf("http_%d", resp.status_code);
+                }
                 continue;
             }
 
@@ -4451,13 +4470,18 @@ HttpClientStreamHandle stream = mgr.acquireAndStartStreaming(url, "GET", "/event
     */
     private hash<auto> requestIntern(string url, string method, string path,
             *hash<auto> headers, *data body, *timeout timeout_ms, bool decode_text, *int max_body,
-            *code discarded, *bool verify_tls) {
+            *code discarded, *bool verify_tls,
+            *code<nothing(hash<HttpClientAttemptInfo>)> attempt_cb,
+            string attempt_cause = "first", *string attempt_cause_reason) {
         int max_retries = opts.max_request_retries;
         # the decisions to send the request again; see resendRequest()
         hash<HttpClientResendInfo> resend();
         bool timeout_retried = False;
         bool proxy_connect_retried = False;
         bool alpn_fallback_done = False;
+        string iter_cause = attempt_cause;
+        *string iter_cause_reason = attempt_cause_reason;
+        *hash<auto> attempt_ep = attempt_cb ? http_client_extract_attempt_endpoint(url) : NOTHING;
         # the connection error of the last attempt that was resent, which decides how a timeout of the request is
         # reported (qore#6849, qore#7475, qore#8309); attempt_history holds what the final error reports (qore#9114)
         *hash<ExceptionInfo> retried_error;
@@ -4479,6 +4503,8 @@ HttpClientStreamHandle stream = mgr.acquireAndStartStreaming(url, "GET", "/event
         }
         while (True) {
             *HttpClientStreamHandle stream;
+            int attempt_start_us = attempt_cb ? clock_get_monotonic_us() : 0;
+            bool attempt_reported = False;
             # A refusal on its own is repeatable. After resubmission, conservatively retain
             # the first submission even if it ended with an explicit stream refusal.
             bool retrying = False;
@@ -4512,9 +4538,48 @@ HttpClientStreamHandle stream = mgr.acquireAndStartStreaming(url, "GET", "/event
                     hash<ExceptionInfo> full = withStreamConnectionError(stream, ex);
                     rethrow full.err, full.desc, full.arg;
                 }
+                if (attempt_cb && !attempt_reported) {
+                    attempt_reported = True;
+                    int dur_ms = max(0, (clock_get_monotonic_us() - attempt_start_us) / 1000);
+                    http_client_emit_attempt(attempt_cb, <HttpClientAttemptInfo>{
+                        "host": attempt_ep.host,
+                        "port": attempt_ep.port,
+                        "http_status": resp.status_code,
+                        "send_state": "completely_sent",
+                        "duration_ms": dur_ms,
+                        "cause": iter_cause,
+                        "cause_reason": iter_cause_reason,
+                    });
+                }
                 checkAltSvc(url, resp);
                 return resp;
             } catch (hash<ExceptionInfo> ex) {
+                if (attempt_cb && !attempt_reported) {
+                    attempt_reported = True;
+                    int dur_ms = max(0, (clock_get_monotonic_us() - attempt_start_us) / 1000);
+                    *int observed_status;
+                    if (stream) {
+                        *hash<auto> sr = stream.getResponse();
+                        if (sr && sr.status_code) {
+                            observed_status = sr.status_code.toInt();
+                        }
+                    }
+                    if (!exists observed_status && ex.arg.typeCode() == NT_HASH && ex.arg.status_code) {
+                        observed_status = ex.arg.status_code.toInt();
+                    }
+                    http_client_emit_attempt(attempt_cb, <HttpClientAttemptInfo>{
+                        "host": attempt_ep.host,
+                        "port": attempt_ep.port,
+                        "http_status": observed_status,
+                        "send_state": exists observed_status
+                            ? "completely_sent"
+                            : http_client_classify_failed_send_state(stream, ex),
+                        "error_code": ex.err,
+                        "duration_ms": dur_ms,
+                        "cause": iter_cause,
+                        "cause_reason": iter_cause_reason,
+                    });
+                }
                 # test hook (a debug build of the library only; see dbgSetAttemptFailedHook())
                 if (Option::HAVE_LIBRARY_DEBUGGING && dbg_attempt_failed_hook) {
                     callAttemptFailedHook(ex, request_deadline);
@@ -4585,6 +4650,8 @@ HttpClientStreamHandle stream = mgr.acquireAndStartStreaming(url, "GET", "/event
                         remove retried_error;
                         remove retried_stream;
                         attempt_history = withRetriedError(ex, attempt_history);
+                        iter_cause = "retry";
+                        iter_cause_reason = "stale_timeout";
                         retrying = True;
                         continue;
                     }
@@ -4607,6 +4674,8 @@ HttpClientStreamHandle stream = mgr.acquireAndStartStreaming(url, "GET", "/event
                     # the error of every earlier attempt is kept: the request names the first cause (qore#9114)
                     attempt_history = withRetriedError(ex, attempt_history);
                     retried_stream = stream;
+                    iter_cause = "auth_replay";
+                    iter_cause_reason = "proxy_auth";
                     retrying = True;
                     continue;
                 }
@@ -4616,6 +4685,8 @@ HttpClientStreamHandle stream = mgr.acquireAndStartStreaming(url, "GET", "/event
                     retried_error = ex;
                     attempt_history = withRetriedError(ex, attempt_history);
                     retried_stream = stream;
+                    iter_cause = "retry";
+                    iter_cause_reason = "alpn_fallback";
                     retrying = True;
                     continue;
                 }
@@ -4624,6 +4695,8 @@ HttpClientStreamHandle stream = mgr.acquireAndStartStreaming(url, "GET", "/event
                     # the error of every earlier attempt is kept: the request names the first cause (qore#9114)
                     attempt_history = withRetriedError(ex, attempt_history);
                     retried_stream = stream;
+                    iter_cause = "retry";
+                    iter_cause_reason = "transport_retry";
                     retrying = True;
                     continue;
                 }

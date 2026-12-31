@@ -27,9 +27,9 @@
 
 %requires(reexport) Mime >= 1.3
 %requires(reexport) RestClient >= 2.12
-%requires(reexport) RestClientIo >= 1.17
+%requires(reexport) RestClientIo >= 1.44
 %requires(reexport) ConnectionProvider >= 3.1
-%requires QoreLlmTypes >= 1.5
+%requires QoreLlmTypes >= 1.7
 %requires QoreRagTypes >= 1.4
 
 module CohereRestClient {
@@ -575,17 +575,24 @@ public class CohereLlmProvider inherits QoreLlmUtils::AbstractLlmProvider, HttpC
             }
         }
 
+        *hash<auto> attempt_call_opts = opts.transport_attempt_callback
+            ? {"attempt_callback": sub (hash<HttpClientIo::HttpClientAttemptInfo> info) {
+                opts.transport_attempt_callback(info);
+            }}
+            : NOTHING;
         hash<auto> resp;
         try {
             resp = callCancellable(hash<auto> sub () {
-                if (opts.cancellation) {
-                    return rest_client.restDoCancellableRequestTarget("POST",
-                        <RestClient::RestRequestTarget>{"path": "/chat"}, body, NOTHING, getRequestTimeoutMs(opts),
-                        getRequestCancelRegistration(opts));
-                }
-                # the request's own timeout (LlmRequestOptions::timeout_ms), not only the client's
-                return rest_client.restDoRequestTargetWithTimeout("POST",
-                    <RestClient::RestRequestTarget>{"path": "/chat"}, body, NOTHING, getRequestTimeoutMs(opts));
+                return rest_client.withCallOptions(attempt_call_opts, hash<auto> sub () {
+                    if (opts.cancellation) {
+                        return rest_client.restDoCancellableRequestTarget("POST",
+                            <RestClient::RestRequestTarget>{"path": "/chat"}, body, NOTHING, getRequestTimeoutMs(opts),
+                            getRequestCancelRegistration(opts));
+                    }
+                    # the request's own timeout (LlmRequestOptions::timeout_ms), not only the client's
+                    return rest_client.restDoRequestTargetWithTimeout("POST",
+                        <RestClient::RestRequestTarget>{"path": "/chat"}, body, NOTHING, getRequestTimeoutMs(opts));
+                });
             }, opts);
         } catch (hash<ExceptionInfo> ex) {
             if (ex.err == "LLM-CANCELLED") { rethrow; }

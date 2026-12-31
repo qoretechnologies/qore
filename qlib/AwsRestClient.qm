@@ -36,12 +36,12 @@
 
 %requires(reexport) Mime >= 1.3
 %requires(reexport) RestClient >= 2.51
-%requires(reexport) RestClientIo >= 1.43
+%requires(reexport) RestClientIo >= 1.44
 %requires(reexport) ConnectionProvider >= 3.1
 %requires AwsEventStream >= 1.1
 %requires Logger >= 1.8
 %requires Util >= 3.13
-%requires HttpClientIo >= 1.53
+%requires HttpClientIo >= 1.54
 %requires HttpUtil >= 1.3
 
 module AwsRestClient {
@@ -2513,6 +2513,9 @@ hash<RestClient::RestResponseInfo> response = future.get();
         }
         if (exists call_opts.redirect_passthru) {
             req_opts.redirect_passthru = call_opts.redirect_passthru.toBool();
+        }
+        if (exists call_opts.attempt_callback) {
+            req_opts.attempt_callback = call_opts.attempt_callback;
         }
         hash<auto> raw;
         if (exists timeout_ms) {

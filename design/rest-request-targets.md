@@ -74,10 +74,14 @@ string calls.
 ## Request lifetime
 
 Each Io request retains a typed `RestRequestContext` containing its encoded target
-and validator. Root selection and the validator snapshot happen under the
-configuration read lock. Provider query parameters are added through
-`prepareRequestPath()` before encoding; that hook runs once, under the same lock,
-and must not acquire the configuration lock or mutate client configuration.
+and validator. The request's configuration snapshot (validator, view base path,
+connection path, encoding flags, and headers) is taken under the configuration
+read lock. Validator path lookups (`managesUriPath()`, `getBasePath()`) and the
+`prepareRequestPath()` hook (which adds provider query parameters before
+encoding) run after the configuration lock is released, so they may acquire the
+lock or mutate client configuration without deadlocking; changes made there take
+effect starting with subsequent requests while the current request keeps its
+snapshotted configuration.
 
 Preparation hooks receive this context, so credentials and signatures can be
 refreshed while the path stays fixed. Blocking, async, caller-driven polling,

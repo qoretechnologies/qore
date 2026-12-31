@@ -25,8 +25,8 @@
 %requires qore >= 2.0
 %modern
 
-%requires(reexport) QoreLlmTypes >= 1.2
-%requires(reexport) RestClientIo >= 1.17
+%requires(reexport) QoreLlmTypes >= 1.7
+%requires(reexport) RestClientIo >= 1.44
 %requires HttpClientIo >= 1.30
 
 %requires json
@@ -2925,11 +2925,19 @@ public class AbstractGeminiModelProvider inherits QoreLlmUtils::AbstractLlmProvi
                 cancel_ids += addRequestCancelHandler(opts, sub () { stream.cancel(); });
             }
             : NOTHING;
+        *hash<auto> attempt_call_opts = opts.transport_attempt_callback
+            ? {"attempt_callback": sub (hash<HttpClientIo::HttpClientAttemptInfo> info) {
+                opts.transport_attempt_callback(info);
+            }}
+            : NOTHING;
         HttpClientStreamingIo::SseStreamReader reader;
         try {
             reader = withRetry(HttpClientStreamingIo::SseStreamReader sub () {
-                return rest_client.restSseReaderWithTimeout("POST", path, hdr, json_body,
-                    remainingStreamTimeout(getRequestTimeoutMs(opts), request_deadline), on_stream);
+                return rest_client.withCallOptions(attempt_call_opts,
+                        HttpClientStreamingIo::SseStreamReader sub () {
+                    return rest_client.restSseReaderWithTimeout("POST", path, hdr, json_body,
+                        remainingStreamTimeout(getRequestTimeoutMs(opts), request_deadline), on_stream);
+                });
             }, opts);
         } catch (hash<ExceptionInfo> ex) {
             if (ex.err == "LLM-CANCELLED") {
@@ -3279,15 +3287,23 @@ public class AbstractGeminiModelProvider inherits QoreLlmUtils::AbstractLlmProvi
         ensureRestClient();
         string path = getRequestPath(opts);
         *hash<auto> hdr = getTransportHeaders(opts);
+        *hash<auto> attempt_call_opts = opts.transport_attempt_callback
+            ? {"attempt_callback": sub (hash<HttpClientIo::HttpClientAttemptInfo> info) {
+                opts.transport_attempt_callback(info);
+            }}
+            : NOTHING;
         hash<auto> retry_info;
         try {
             hash<auto> resp = withRetry(hash<auto> sub () {
-                if (opts.cancellation) {
-                    return rest_client.restDoCancellableRequestTarget("POST", <RestClient::RestRequestTarget>{"path": path},
-                        body, hdr, getRequestTimeoutMs(opts), getRequestCancelRegistration(opts));
-                }
-                return rest_client.restPostWithTimeout(path, body, hdr,
-                    getRequestTimeoutMs(opts));
+                return rest_client.withCallOptions(attempt_call_opts, hash<auto> sub () {
+                    if (opts.cancellation) {
+                        return rest_client.restDoCancellableRequestTarget("POST",
+                            <RestClient::RestRequestTarget>{"path": path},
+                            body, hdr, getRequestTimeoutMs(opts), getRequestCancelRegistration(opts));
+                    }
+                    return rest_client.restPostWithTimeout(path, body, hdr,
+                        getRequestTimeoutMs(opts));
+                });
             }, opts, \retry_info);
             return resp + {"retry": retry_info};
         } catch (hash<ExceptionInfo> ex) {
