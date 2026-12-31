@@ -386,9 +386,12 @@ bool sub cycle_intact() {
     }
 
     #! checks that a successful import copy references the classes of the list of ancestors of its source class
+    /** One reference is that of the list of ancestors of the copy; the other one is that of the entry of the copy in
+        the class list of the Program, which keeps the constants and static variables of the parent classes
+    */
     checkCopyBaseRefs(hash<auto> h) {
         assertGt(0, h.base_refs_before.size());
-        assertEq((map $1 + 1, h.base_refs_before), h.base_refs_after);
+        assertEq((map $1 + 2, h.base_refs_before), h.base_refs_after);
     }
 
     copyFaultTest() {
@@ -1606,5 +1609,22 @@ object sub make_sub() { return new GapSub(); }", "gap-program");
             assertEq(42, c.late_parent_data, f);
             assertEq(42, c.late_value, f);
         }
+%ifdef QoreDebug
+        # the import copy references the data of the ancestors that it got after the Program had taken it, and gives the
+        # references back with its own end
+        Program p2(PO_NEW_STYLE);
+        p2.importClass(h.b_path, "GapB2");
+        foreach string late in ((h.late_name, h.late_parent_name)) {
+            hash<auto> refs = dbg_class_data_refs(p, "GapB", late);
+            assertEq(refs, dbg_class_data_refs(p2, "GapB2", late), late);
+            h.refs{late} = refs;
+        }
+        # the object of the loop above is gone
+        delete p;
+        foreach hash<auto> i in (h.refs.pairIterator()) {
+            hash<auto> refs = dbg_class_data_refs(p2, "GapB2", i.key);
+            assertEq((i.value.consts - 1, i.value.data - 1), (refs.consts, refs.data), i.key);
+        }
+%endif
     }
 }

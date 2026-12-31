@@ -33,7 +33,8 @@
       \c qore_dbg_set_ancestry_publish_hook(), looked up with \c dlsym())
     - <tt>AncestryProbe::gapProgram(code cb)</tt>: the classes are created in a namespace of the calling Program;
       \c cb is called in the gap with the path of \c B (to import \c B into another Program and to parse a subclass
-      of it there); <tt>AncestryProbe::checkObject(object o)</tt> checks an object of such a class afterwards
+      of it there); <tt>AncestryProbe::checkObject(object o)</tt> checks an object of such a class afterwards; the
+      hash has the path of \c B and the names of the later ancestors too
     - <tt>AncestryProbe::copyFault(Program target, Program source, string path, *string new_name, bool inject,
       int step)</tt>: imports a class with a fault (std::bad_alloc) at the numbered point \a step of its copy, with the
       libqore debug function \c qore_dbg_class_copy_fault(), which returns the state of the source class before and
@@ -1093,6 +1094,9 @@ QoreValue f_gap_program(const QoreListNode* args, RuntimeConfig&, ExceptionSink*
         return QoreValue();
     }
     rv->setKeyValue("b_late", has_ancestor(b, late), nullptr);
+    rv->setKeyValue("b_path", new QoreStringNode(s.path(b)), nullptr);
+    rv->setKeyValue("late_name", new QoreStringNode(late->getName()), nullptr);
+    rv->setKeyValue("late_parent_name", new QoreStringNode(late_parent->getName()), nullptr);
     return rv.release();
 }
 

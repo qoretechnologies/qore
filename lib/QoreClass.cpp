@@ -2799,6 +2799,8 @@ qore_class_private::qore_class_private(const qore_class_private& old, qore_ns_pr
                 c.import_source->deref(false, false, false);
                 c.import_source = nullptr;
             }
+            // taken by relinkCopiedAncestry()
+            c.late_parents.release(nullptr);
             if (c.cls) {
                 // the class object does not release the private data, which is freed as the constructor failed
                 c.cls->priv = nullptr;
@@ -3260,6 +3262,9 @@ void qore_class_private::releaseMethodsAndData(bool retiring) {
         }
     }
     //assert(!spgm);
+
+    // the ancestors of a builtin class that it got after it was added to its Program
+    late_parents.release(nullptr);
 
     // a class being retired can be referenced by code that reached it through a derived type (ex: the reflection
     // API, issue #5790); such code does not use what is released here
@@ -10276,7 +10281,14 @@ int qore_class_private::rebuildAncestors(std::vector<QoreClass*>& released) {
                 return -1;
             }
         }
+        // the entries of a class that a Program owns were made without the ancestors that it gets now; room is made for
+        // the references first, so that nothing fails once the new list is published
+        std::vector<qore_class_private*> late;
+        if (sys && !type_owner.isTypeOwnerSystem()) {
+            late_parents.prepareLate(*this, tmp, late);
+        }
         scl->sml.replace(tmp, released);
+        late_parents.takeLate(late);
         // the new list can keep another class for the ID of the class of a node than the replaced one, whose
         // references are released by the caller afterwards (qore#8504); does not throw
         for (BCNode* n : *scl) {

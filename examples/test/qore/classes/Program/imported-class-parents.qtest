@@ -1,0 +1,440 @@
+#!/usr/bin/env qore
+# -*- mode: qore; indent-tabs-mode: nil -*-
+
+# Copyright (C) 2026 Qore Technologies, s.r.o.
+
+%modern
+%no-child-restrictions
+
+%prepend-module-path "${SCRIPT_DIR}/../../../../../qlib"
+%requires FsUtil
+%requires QUnit
+
+%exec-class ImportedClassParentsTest
+
+#! The value of a constant of the Program that declares the classes; the names of the deleted ones are recorded
+/** Its methods run in this Program, which outlives the others
+*/
+public class RecordedValue {
+    public {
+        string name;
+        static list<string> deleted = ();
+    }
+
+    constructor(string name) {
+        self.name = name;
+    }
+
+    destructor() {
+        deleted += name;
+    }
+}
+
+#! The constants and static variables of the parent classes of a class that a Program took from another one
+/** The Program that declares the classes is deleted first.  The class is taken with Program::importClass(), by a child
+    Program or by a further Program.
+*/
+class ImportedClassParentsTest inherits QUnit::Test {
+    private {
+        #! the classes: a diamond (Impl) and a second subclass of Base (Sibling)
+        const Source = "
+%modern
+
+public class Grand {
+    const GrandList = (\"grand\", \"list\");
+}
+public class Base inherits Grand {
+    const BaseHash = {\"base\": (1, 2)};
+    const Recorded = new RecordedValue(\"base\");
+    const Shared = new RecordedValue(\"shared\");
+    public {
+        static list<auto> base_static = (\"b\", 1);
+    }
+}
+class Hidden {
+    const HiddenList = (\"hidden\",);
+    public {
+        static string hidden_static = \"h\";
+    }
+}
+public class Left inherits Base {
+    const LeftList = (\"left\",);
+}
+public class Right inherits Base {
+    const RightList = (\"right\",);
+}
+public class Impl inherits Left, Right {
+    const ImplList = (\"impl\",);
+    public {
+        static list<auto> impl_static = (\"i\", 2);
+    }
+}
+public class Sibling inherits Base {
+}
+public class Visible inherits Hidden {
+}
+
+sub import_into(Program p, string name) {
+    p.importClass(name);
+}
+
+RecordedValue sub get_shared() {
+    return Base::Shared;
+}
+
+Program sub get_child(string code) {
+    Program p(PO_NEW_STYLE);
+    p.parse(code, \"child\");
+    return p;
+}
+";
+
+        #! the functions of a Program that has the class Impl
+        const ImplCode = "
+%modern
+
+sub import_into(Program p, string name) {
+    p.importClass(name);
+}
+hash<auto> sub get_constants() {
+    return {
+        \"grand\": Impl::GrandList,
+        \"base\": Impl::BaseHash,
+        \"left\": Impl::LeftList,
+        \"right\": Impl::RightList,
+        \"impl\": Impl::ImplList,
+        \"recorded\": Impl::Recorded.name,
+    };
+}
+auto sub get_base_static() {
+    return Impl::base_static;
+}
+sub set_base_static() {
+    Impl::base_static = (3, 4);
+}
+auto sub get_impl_static() {
+    return Impl::impl_static;
+}
+";
+
+        #! a user module with a class whose parent class is not public
+        const ModuleSource = "
+module ImportedClassParentsModule {
+    version = \"1.0\";
+    desc = \"test module\";
+    author = \"Qore Technologies, s.r.o.\";
+}
+
+%modern
+
+class ModuleBase {
+    const BaseList = (\"module\", \"base\");
+    public {
+        static list<auto> module_static = (\"m\", 1);
+    }
+}
+public class ModuleLeft inherits ModuleBase {
+}
+public class ModuleRight inherits ModuleBase {
+}
+public class ModuleImpl inherits ModuleLeft, ModuleRight {
+}
+";
+
+        #! the functions of a Program that uses the user module
+        const ModuleCode = "
+%modern
+
+sub import_into(Program p, string name) {
+    p.importClass(name);
+}
+list<auto> sub get_values() {
+    return (ModuleImpl::BaseList, ModuleImpl::module_static);
+}
+";
+
+        const Constants = {
+            "grand": ("grand", "list"),
+            "base": {"base": (1, 2)},
+            "left": ("left",),
+            "right": ("right",),
+            "impl": ("impl",),
+            "recorded": "base",
+        };
+    }
+
+    constructor() : QUnit::Test("ImportedClassParents", "1.0") {
+        addTestCase("importClass()", \importTest());
+        addTestCase("a third Program", \thirdProgramTest());
+        addTestCase("a child Program", \childTest());
+        addTestCase("a parent class that is not public", \hiddenParentTest());
+        addTestCase("the values of constants", \valuesTest());
+        addTestCase("the order of the imports", \orderTest());
+        addTestCase("a class declared with an imported parent", \declaredTest());
+        addTestCase("the classes of a user module", \moduleTest());
+        addTestCase("the reference counts", \countsTest());
+        addTestCase("a failed import", \failedImportTest());
+        set_return_value(main());
+    }
+
+    #! returns a new Program that declares the classes
+    private Program getSource() {
+        Program p(PO_MODERN | PO_NO_CHILD_PO_RESTRICTIONS | PO_NO_INHERIT_USER_CLASSES);
+        p.importClass("RecordedValue");
+        p.parse(Source, "source");
+        RecordedValue::deleted = ();
+        return p;
+    }
+
+    #! returns a new Program that has the given classes of \a src and the given code
+    private Program getTarget(Program src, list<string> names, string code = ImplCode) {
+        Program p(PO_MODERN | PO_NO_CHILD_PO_RESTRICTIONS | PO_NO_INHERIT_USER_CLASSES);
+        map src.callFunction("import_into", p, $1), names;
+        p.parse(code, "target");
+        return p;
+    }
+
+    #! the static variable of the parent class is refused on read and on write
+    private checkBaseStatic(Program p, *string label) {
+        assertThrows("PROGRAM-ERROR", auto sub () { return p.callFunction("get_base_static"); }, NOTHING, label);
+        assertThrows("PROGRAM-ERROR", sub () { p.callFunction("set_base_static"); }, NOTHING, label);
+    }
+
+    importTest() {
+        # the functions are run before the deletion or not: the code has resolved the names then, or does it afterwards
+        foreach bool before in (True, False) {
+            string label = sprintf("run before: %y", before);
+            Program src = getSource();
+            Program p = getTarget(src, ("Impl",));
+            if (before) {
+                assertEq(Constants, p.callFunction("get_constants"), label);
+                assertEq(("b", 1), p.callFunction("get_base_static"), label);
+                assertEq(("i", 2), p.callFunction("get_impl_static"), label);
+            }
+            delete src;
+            assertEq((), RecordedValue::deleted, label);
+            if (before) {
+                assertEq(Constants, p.callFunction("get_constants"), label);
+                # an imported class has its own static variables
+                assertEq(("i", 2), p.callFunction("get_impl_static"), label);
+            } else {
+                assertEq(Constants.impl, p.callFunction("get_constants").impl, label);
+            }
+            checkBaseStatic(p, label);
+        }
+    }
+
+    thirdProgramTest() {
+        Program src = getSource();
+        Program p2 = getTarget(src, ("Impl",));
+        assertEq(Constants, p2.callFunction("get_constants"));
+        Program p3 = getTarget(p2, ("Impl",));
+        delete p2;
+        assertEq(Constants, p3.callFunction("get_constants"));
+        assertEq(("b", 1), p3.callFunction("get_base_static"));
+        delete src;
+        assertEq(Constants, p3.callFunction("get_constants"));
+        checkBaseStatic(p3);
+        delete p3;
+        assertEq(("base", "shared"), sort(RecordedValue::deleted));
+    }
+
+    childTest() {
+        Program src = getSource();
+        Program p = src.callFunction("get_child", ImplCode);
+        assertEq(Constants, p.callFunction("get_constants"));
+        assertEq(("i", 2), p.callFunction("get_impl_static"));
+        delete src;
+        assertEq(Constants, p.callFunction("get_constants"));
+        checkBaseStatic(p);
+        # the child shares the static variables of the class, which end with the Program that declares it
+        assertThrows("PROGRAM-ERROR", auto sub () { return p.callFunction("get_impl_static"); });
+    }
+
+    hiddenParentTest() {
+        Program src = getSource();
+        Program p = src.callFunction("get_child", "
+%modern
+auto sub get_hidden() { return Visible::HiddenList; }
+auto sub get_hidden_static() { return Visible::hidden_static; }
+");
+        assertEq(("hidden",), p.callFunction("get_hidden"));
+        assertEq("h", p.callFunction("get_hidden_static"));
+        delete src;
+        assertEq(("hidden",), p.callFunction("get_hidden"));
+        assertThrows("PROGRAM-ERROR", auto sub () { return p.callFunction("get_hidden_static"); });
+    }
+
+    #! an object that only constants hold is deleted with the last Program that has them; one that a variable holds too
+    #! is not, whatever the number of the classes of the Program that reach the constant
+    valuesTest() {
+        Program src = getSource();
+        Program p = getTarget(src, ("Impl", "Sibling", "Left"));
+        assertEq(Constants, p.callFunction("get_constants"));
+        RecordedValue shared = src.callFunction("get_shared");
+        delete src;
+        assertEq((), RecordedValue::deleted);
+        assertEq("shared", shared.name);
+        delete p;
+        assertEq(("base",), RecordedValue::deleted);
+        assertEq("shared", shared.name);
+        delete shared;
+        assertEq(("base", "shared"), RecordedValue::deleted);
+    }
+
+    orderTest() {
+        foreach list<string> names in ((("Impl", "Base"), ("Base", "Impl"))) {
+            string label = sprintf("%y", names);
+            Program src = getSource();
+            Program p = getTarget(src, names, ImplCode + "auto sub get_own() { return Base::BaseHash; }\n");
+            assertEq(Constants, p.callFunction("get_constants"), label);
+            assertEq(Constants.base, p.callFunction("get_own"), label);
+            delete src;
+            assertEq(Constants, p.callFunction("get_constants"), label);
+            assertEq(Constants.base, p.callFunction("get_own"), label);
+            checkBaseStatic(p, label);
+            delete p;
+            assertEq(("base", "shared"), sort(RecordedValue::deleted), label);
+        }
+    }
+
+    #! a class that a Program declares with an imported parent class is given on to a further Program
+    declaredTest() {
+        Program src = getSource();
+        Program p2 = getTarget(src, ("Sibling",), "
+%modern
+public class Declared inherits Sibling {
+    const DeclaredList = (\"declared\",);
+}
+sub import_into(Program p, string name) { p.importClass(name); }
+");
+        Program p3 = getTarget(p2, ("Declared",), "
+%modern
+list<auto> sub get_constants() { return (Declared::DeclaredList, Declared::BaseHash, Declared::GrandList); }
+");
+        list<auto> expected = (("declared",), Constants.base, Constants.grand);
+        assertEq(expected, p3.callFunction("get_constants"));
+        delete src;
+        assertEq(expected, p3.callFunction("get_constants"));
+        delete p2;
+        assertEq(expected, p3.callFunction("get_constants"));
+        assertEq((), RecordedValue::deleted);
+        delete p3;
+        assertEq(("base", "shared"), sort(RecordedValue::deleted));
+    }
+
+    #! a Program that ends takes nothing from the classes of a user module, which other Programs have too
+    moduleTest() {
+        list<auto> expected = (("module", "base"), ("m", 1));
+        Program p(PO_MODERN | PO_NO_CHILD_PO_RESTRICTIONS | PO_NO_INHERIT_USER_CLASSES);
+        TmpDir dir();
+        string path = dir.path + DirSep + "ImportedClassParentsModule.qm";
+        File f();
+        f.open2(path, O_CREAT | O_WRONLY | O_TRUNC);
+        f.write(ModuleSource);
+        f.close();
+        p.loadModule(path);
+        p.parse(ModuleCode, "code");
+        assertEq(expected, p.callFunction("get_values"));
+%ifdef QoreDebug
+        hash<auto> before = getRefs(p, "ModuleImpl", "ModuleBase");
+%endif
+        Program p2(PO_MODERN | PO_NO_CHILD_PO_RESTRICTIONS | PO_NO_INHERIT_USER_CLASSES);
+        p2.loadModule("ImportedClassParentsModule");
+        p2.parse(ModuleCode, "code");
+        assertEq(expected, p2.callFunction("get_values"));
+%ifdef QoreDebug
+        # one reference for each of the three public subclasses, and one for each entry of the class itself
+        hash<auto> with_p2 = getRefs(p, "ModuleImpl", "ModuleBase");
+        assertGe(before.consts + 3, with_p2.consts);
+        assertEq(with_p2.consts - before.consts, with_p2.data - before.data);
+%endif
+        # a class of the module is given on to a further Program
+        Program p3 = getTarget(p2, ("ModuleImpl",), ModuleCode);
+        assertEq(expected, p3.callFunction("get_values"));
+%ifdef QoreDebug
+        assertEq(with_p2.consts + 1, getRefs(p, "ModuleImpl", "ModuleBase").consts);
+%endif
+        delete p2;
+        assertEq(expected, p3.callFunction("get_values"));
+        delete p3;
+%ifdef QoreDebug
+        assertEq(before, getRefs(p, "ModuleImpl", "ModuleBase"));
+%endif
+        assertEq(expected, p.callFunction("get_values"));
+    }
+
+%ifdef QoreDebug
+    #! returns the counts of the constants and of the static variables of a class or of a parent class of it
+    private hash<auto> getRefs(Program p, string name, *string parent) {
+        return dbg_class_data_refs(p, name, parent){"consts", "data"};
+    }
+
+    #! each Program holds one reference for each of its classes that reaches the parent class, and gives it back
+    countsTest() {
+        Program src = getSource();
+        list<string> parents = ("Grand", "Base", "Left", "Right");
+        hash<string, hash<auto>> before = map {$1: getRefs(src, $1)}, parents;
+        assertEq({"consts": 1, "data": 1}, before.Base);
+        # one for each class, not for each path of the diamond
+        Program p = getTarget(src, ("Impl",));
+        map assertEq({"consts": 2, "data": 2}, getRefs(src, $1), $1), parents;
+        Program p2 = getTarget(src, ("Impl", "Sibling"));
+        assertEq({"consts": 4, "data": 4}, getRefs(src, "Base"));
+        assertEq({"consts": 3, "data": 3}, getRefs(src, "Left"));
+        delete p2;
+        map assertEq({"consts": 2, "data": 2}, getRefs(src, $1), $1), parents;
+        # a parent class that is imported too is a copy with its own constants
+        p2 = getTarget(src, ("Base", "Impl"));
+        assertEq({"consts": 3, "data": 3}, getRefs(src, "Base"));
+        delete p2;
+        # a child Program shares the classes: one reference for its own entry, and one for each subclass
+        p2 = src.callFunction("get_child", ImplCode);
+        assertEq({"consts": 7, "data": 7}, getRefs(src, "Base"));
+        delete p2;
+        map assertEq({"consts": 2, "data": 2}, getRefs(src, $1), $1), parents;
+        # the references of the other Program are left
+        delete src;
+        map assertEq({"consts": 1, "data": 1}, getRefs(p, "Impl", $1), $1), parents;
+        delete p;
+        assertEq(("base", "shared"), sort(RecordedValue::deleted));
+    }
+
+    #! an import that fails at any of its steps leaves the counts as they were, at the latest when its Program ends
+    failedImportTest() {
+        Program src = getSource();
+        list<string> names = ("Grand", "Base", "Left", "Right", "Impl");
+        hash<string, hash<auto>> before = map {$1: dbg_class_data_refs(src, $1)}, names;
+        int step = 0;
+        int published = 0;
+        while (True) {
+            Program p(PO_MODERN | PO_NO_CHILD_PO_RESTRICTIONS | PO_NO_INHERIT_USER_CLASSES);
+            hash<auto> h = dbg_import_class_fault(p, src, "Impl", ++step);
+            string label = sprintf("step %d", step);
+            if (!h.fault) {
+                assertTrue(h.published, label);
+                break;
+            }
+            # the last points are reached when the class was added: the target Program has it then, with its references,
+            # and gives them back when it is deleted
+            if (h.published) {
+                ++published;
+                delete p;
+            }
+            map assertEq(before{$1}, dbg_class_data_refs(src, $1), label + " " + $1), names;
+        }
+        # at least the fault point of the references to the parent classes is reached before the copy is made
+        assertGt(2, step - published);
+        assertGt(0, published);
+        map assertEq(before{$1}, dbg_class_data_refs(src, $1), $1), names;
+    }
+%else
+    countsTest() {
+        testSkip("the counts can only be read with a debug build of the library");
+    }
+
+    failedImportTest() {
+        testSkip("the fault injection is only available in a debug build of the library");
+    }
+%endif
+}

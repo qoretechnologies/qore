@@ -163,7 +163,8 @@ public:
 
     DLLLOCAL int parseInitGlobalVars();
     DLLLOCAL void clearConstants(ConstantReleaseList& l);
-    DLLLOCAL void collectConstantValues(std::vector<QoreValue>& l) const;
+    DLLLOCAL void countClassConstantHolds(class_const_holds_t& holds) const;
+    DLLLOCAL void collectConstantValues(std::vector<QoreValue>& l, class_const_holds_t& holds) const;
     DLLLOCAL void clearData(ExceptionSink* sink);
     DLLLOCAL void deleteGlobalVars(ExceptionSink* sink);
 

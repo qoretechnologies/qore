@@ -40,6 +40,7 @@
 #include "qore/intern/DeclSeq.h"
 #include "qore/intern/QoreDebugLiveCount.h"
 #include "qore/intern/QoreTypeOwner.h"
+#include "qore/intern/QoreClassParentRefs.h"
 #include "qore/intern/QoreKeyCompare.h"
 #include "qore/intern/ConstantList.h"
 #include "qore/intern/QoreLValue.h"
@@ -5237,6 +5238,16 @@ public:
     */
     qore_class_private* import_source = nullptr;
 
+    //! The references to the ancestors that a builtin class of a Program got after it was added there
+    /** The entry of a class in a Program's class list references the ancestors that the class has when the entry is
+        made (see QoreClassParentRefs).  A builtin class that a binary module added to a Program, and its import copies,
+        can get further ones when the module completes a parent class (rebuildAncestors()): the class references these
+        itself, until its own end, as it does not know the entries.  No Program counts these references as its own, so
+        that it does not delete the objects that only the constants of such an ancestor hold before it clears them (see
+        collectConstantValues()).  Changed under the lock of the registry of ancestries only
+    */
+    QoreClassParentRefs late_parents;
+
     // common "self" local variable for all constructors
     mutable LocalVar selfid;
 
@@ -7591,15 +7602,36 @@ public:
         }
     }
 
-    //! Appends the values of the class's constants to \a l, leaving them as they are, if the caller holds the last
-    //! reference to them, so that clearConstants() will clear them (qore#8590)
+    //! Appends the values of the class's constants to \a l, leaving them as they are, if a Program holds all references
+    //! to them, so that clearConstants() will clear them (qore#8590)
     /** The constants of a class that another Program shares are not cleared by the teardown of this one, so their
-        objects are not its to delete
+        objects are not its to delete.
+
+        @param l the values
+        @param holds the references that all class lists of the Program hold: one Program can hold several references to
+        the constants of a class, as the entry of each subclass that it took from elsewhere holds one (see
+        QoreClassParentRefs).  A class whose number is not needed is not there.  The number for this class is set to
+        zero, so that its values are appended only once: each value in the list stands for one reference that a constant
+        holds (see QoreConstantOnlyObjectFinder)
     */
-    DLLLOCAL void collectConstantValues(std::vector<QoreValue>& l) const {
-        if (const_refs.reference_count() == 1) {
+    DLLLOCAL void collectConstantValues(std::vector<QoreValue>& l, class_const_holds_t& holds) const {
+        if (constlist.empty()) {
+            return;
+        }
+        int count = const_refs.reference_count();
+        if (count == 1) {
+            // the caller holds it, so this is not called for the class again
+            constlist.collectValues(l);
+            return;
+        }
+        class_const_holds_t::iterator i = holds.find(this);
+        if (i == holds.end() || !i->second) {
+            return;
+        }
+        if (count == i->second) {
             constlist.collectValues(l);
         }
+        i->second = 0;
     }
 
     DLLLOCAL void clearConstants(ExceptionSink* xsink) {
@@ -7745,7 +7777,18 @@ public:
                 releaseSourceProgram(expected, xsink);
             }
         }
-        if (deref_data && data_refs.ROdereference()) {
+        if (deref_data) {
+            releaseClassData(xsink);
+        }
+    }
+
+    //! Releases a reference to the static variables; the last one deletes them and releases the source Program
+    /** For the references of deleteClassData() and those to a parent class (see QoreClassParentRefs)
+
+        @param xsink for exceptions raised by destructors
+    */
+    DLLLOCAL void releaseClassData(ExceptionSink* xsink) {
+        if (data_refs.ROdereference()) {
             vars.del(xsink);
             QoreProgram* p = nullptr;
             // a class whose sandboxed source Program is released is restricted from now on (qore#7303); the state is
@@ -10142,6 +10185,7 @@ protected:
         if (import_source) {
             refs.push_back(&import_source->type_owner);
         }
+        late_parents.getTypeOwnerHeldRefs(refs);
         // the class that this class is injected in place of, so that the scan of the survivors that only each other
         // keep counts the reference (qore#7664)
         if (injectedClass) {

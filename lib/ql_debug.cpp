@@ -68977,6 +68977,101 @@ static QoreValue f_dbg_load_module_fault(const QoreListNode* params, RuntimeConf
     return rv.release();
 }
 
+//! Returns the reference counts of the data of a class of a Program, or of a parent class of it, at any level
+/** Each Program that has the class in one of its class lists, itself or as a parent class of a class that it took from
+    another Program, holds a reference to its constants and one to its static variables (see QoreClassParentRefs).
+
+    @param pgm the Program
+    @param path the path of the class
+    @param parent the name of the parent class to return the counts of; without it, those of the class are returned
+
+    Returns a hash with the keys: \c refs (references to the class), \c consts (to its constants), \c vars (to the
+    values of its static variables) and \c data (to its static variables)
+*/
+static QoreValue f_dbg_class_data_refs(const QoreListNode* params, RuntimeConfig&, ExceptionSink* xsink) {
+    ReferenceHolder<QoreProgram> pgm(dbg_get_program_param(params, 0, xsink), xsink);
+    if (*xsink) {
+        return QoreValue();
+    }
+    QoreStringValueHelper path(get_param_value(params, 1));
+    const QoreClass* qc = pgm->findClass(path->c_str(), xsink);
+    if (*xsink) {
+        return QoreValue();
+    }
+    const qore_class_private* cls = qc ? qore_class_private::get(*qc) : nullptr;
+    QoreValue pv = get_param_value(params, 2);
+    if (cls && !pv.isNothing()) {
+        QoreStringValueHelper parent(pv);
+        const qore_class_private* found = nullptr;
+        if (cls->scl) {
+            for (const class_virt_pair_t& i : cls->scl->sml.view()) {
+                if (!strcmp(parent->c_str(), i.first->getName())) {
+                    found = qore_class_private::get(*i.first);
+                    break;
+                }
+            }
+        }
+        cls = found;
+    }
+    if (!cls) {
+        xsink->raiseException("CLASS-DATA-REFS-ERROR", "the class was not found");
+        return QoreValue();
+    }
+    ReferenceHolder<QoreHashNode> rv(new QoreHashNode(bigIntTypeInfo), xsink);
+    rv->setKeyValue("refs", cls->refs.reference_count(), xsink);
+    rv->setKeyValue("consts", cls->const_refs.reference_count(), xsink);
+    rv->setKeyValue("vars", cls->var_refs.reference_count(), xsink);
+    rv->setKeyValue("data", cls->data_refs.reference_count(), xsink);
+    return rv.release();
+}
+
+namespace {
+//! an import of a class that a fault is injected in
+struct DbgClassImport {
+    QoreProgram* target;
+    QoreProgram* source;
+    const char* path;
+    ExceptionSink* xsink;
+};
+}
+
+//! Imports a class of a Program into another one with the fault point \a step of the import armed
+/** Program::importClass() without further options.  The fault points are numbered from 1 in the order in which the
+    import reaches them, and the fault point \a step throws std::bad_alloc, which is caught here.
+
+    Returns a hash with the keys: \c fault (true if the import failed at the fault point, false if it has fewer fault
+    points and succeeded), \c points (the number of fault points that it reached) and \c published (true if the target
+    has the class afterwards)
+*/
+static QoreValue f_dbg_import_class_fault(const QoreListNode* params, RuntimeConfig&, ExceptionSink* xsink) {
+    ReferenceHolder<QoreProgram> target(dbg_get_program_param(params, 0, xsink), xsink);
+    if (*xsink) {
+        return QoreValue();
+    }
+    ReferenceHolder<QoreProgram> source(dbg_get_program_param(params, 1, xsink), xsink);
+    if (*xsink) {
+        return QoreValue();
+    }
+    QoreStringValueHelper path(get_param_value(params, 2));
+    int step = static_cast<int>(HARD_QORE_VALUE_INT(params, 3));
+    bool fault = false;
+    DbgClassImport m{*target, *source, path->c_str(), xsink};
+    int points = qore_class_copy_fault_run(step, [](void* arg) {
+        DbgClassImport& m = *static_cast<DbgClassImport*>(arg);
+        qore_program_private::get(*m.target)->importClass(m.xsink, *qore_program_private::get(*m.source), m.path,
+            nullptr, false, CSP_UNCHANGED, false);
+    }, &m, fault);
+    if (*xsink) {
+        return QoreValue();
+    }
+    ReferenceHolder<QoreHashNode> rv(new QoreHashNode(autoTypeInfo), xsink);
+    rv->setKeyValue("fault", fault, xsink);
+    rv->setKeyValue("points", points, xsink);
+    rv->setKeyValue("published",
+        static_cast<bool>(qore_ns_private::get(*target->getRootNS())->classList.findEntry(path->c_str())), xsink);
+    return rv.release();
+}
+
 #ifdef DEBUG
 //! Debug-only: sets the current thread's scoped-value sequence counter for testing 28-bit wrap behavior
 static QoreValue f_dbg_set_scoped_thread_value_seq(const QoreListNode* params, RuntimeConfig&, ExceptionSink*) {
@@ -70653,6 +70748,13 @@ void init_debug_functions(QoreNamespace& qns) {
         QCF_NO_FLAGS, QDOM_DEBUG_HOOK, nothingTypeInfo, 1, stringTypeInfo, QORE_PARAM_NO_ARG, "func");
     qns.addBuiltinVariant("dbg_get_batch_collection_refusals", f_dbg_get_batch_collection_refusals, QCF_NO_FLAGS,
         QDOM_DEBUG_HOOK, bigIntTypeInfo);
+    qns.addBuiltinVariant("dbg_class_data_refs", f_dbg_class_data_refs, QCF_NO_FLAGS, QDOM_DEBUG_HOOK, hashTypeInfo, 3,
+        QC_PROGRAM->getTypeInfo(), QORE_PARAM_NO_ARG, "pgm", stringTypeInfo, QORE_PARAM_NO_ARG, "path",
+        stringOrNothingTypeInfo, QORE_PARAM_NO_ARG, "parent");
+    qns.addBuiltinVariant("dbg_import_class_fault", f_dbg_import_class_fault, QCF_NO_FLAGS, QDOM_DEBUG_HOOK,
+        hashTypeInfo, 4, QC_PROGRAM->getTypeInfo(), QORE_PARAM_NO_ARG, "target", QC_PROGRAM->getTypeInfo(),
+        QORE_PARAM_NO_ARG, "source", stringTypeInfo, QORE_PARAM_NO_ARG, "path", bigIntTypeInfo, QORE_PARAM_NO_ARG,
+        "step");
     qns.addBuiltinVariant("dbg_program_constant_only_rounds", f_dbg_program_constant_only_rounds, QCF_NO_FLAGS,
         QDOM_DEBUG_HOOK, bigIntTypeInfo);
     qns.addBuiltinVariant("dbg_get_jit_code_unit_count", f_dbg_get_jit_code_unit_count, QCF_NO_FLAGS,
