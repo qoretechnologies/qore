@@ -607,6 +607,9 @@ while (*hash<auto> block = search.getValue()) {
       @ref DbDataProvider::DbTableDataProvider "DbTableDataProvider" (SQL bind-parameter filtering, column projection,
       grouping/aggregates, \c NULLS \c LAST ordering on supporting drivers, and \c limit/\c offset)
       (<a href="https://github.com/qoretechnologies/qore/issues/10458">issue 10458</a>)
+    - behaviour change: the part of a condition that is evaluated on the records read (see the search option
+      \c allow_client_side_filter) is unknown for a missing value, as in the database (see @ref dpql_missing_values)
+      (<a href="https://github.com/qoretechnologies/qore/issues/10169">issue 10169</a>)
 
     @subsection dbdataprovider_v2_26 DbDataProvider v2.26
     - @ref DataProvider::AbstractDataProvider::updateConnectionObjects() "updateConnectionObjects()" raises

@@ -567,17 +567,111 @@ auto sub dp_cmp_operand(auto value, auto other) {
     return dp_num_operand(value, other);
 }
 
-#! Returns a string as a number if it is compared with a number that its conversion could change
+#! Returns @ref True if a string has up to 15 characters and no exponent, so that a float holds each number in it
+bool sub dp_is_short_text(string value) {
+    return value.size() <= 15 && value.find("e") < 0 && value.find("E") < 0;
+}
+
+#! Returns the numbers that a string stands for in a comparison with a number, or @ref nothing if it is not a number
+/** Short text (see dp_is_short_text()) is a number if it has nothing but an optional sign, digits and a decimal point;
+    longer text and text with an exponent can also have white space around the number.
+
+    @return a hash with the following keys, or @ref nothing for other text, and for a number that is outside of the
+    range of an arbitrary-precision number (see dp_range_order()):
+    - \c exact: the number to compare with an integer or a decimal number; an integer if short text has a whole number
+    - \c floating: the number to compare with a float: a float for short text
+*/
+*hash<auto> sub dp_text_numbers(string value) {
+    # a search in text with an invalid encoding raises an error
+    if (!value.isEncodingValid()) {
+        return;
+    }
+    if (!dp_is_short_text(value)) {
+        if (!DataProvider::isNumberText(value) || DataProvider::isOutsideNumberRange(value)) {
+            return;
+        }
+        number n = number(trim(value));
+        return {"exact": n, "floating": n};
+    }
+    if (value !~ /^[+-]?([0-9]+(\.[0-9]*)?|\.[0-9]+)\z/) {
+        return;
+    }
+    if (value.find(".") < 0) {
+        return {"exact": int(value), "floating": float(value)};
+    }
+    number n = number(value);
+    return {"exact": n == floor(n) ? int(n) : n, "floating": float(value)};
+}
+
+#! Returns a string as the number that it stands for in a comparison with a number; otherwise the string
 auto sub dp_cmp_text(string value, auto other) {
     switch (other.typeCode()) {
         case NT_INT:
-        case NT_FLOAT:
         case NT_NUMBER:
-            # a float holds each number with 15 digits
-            if ((value.size() > 15 || value.find("e") >= 0 || value.find("E") >= 0)
-                    && DataProvider::isNumberText(value)) {
-                return number(trim(value));
+            return dp_text_numbers(value).exact ?? value;
+        case NT_FLOAT:
+            return dp_text_numbers(value).floating ?? value;
+    }
+    return value;
+}
+
+#! The key of the evaluation context with the numbers of the texts in a condition; template callbacks do not get it
+/** The value is a hash with the texts as keys and the results of dp_text_numbers() as values
+*/
+const DpTextNumbersKey = "dp-text-numbers";
+
+#! Returns the texts in a condition or in a part of one
+list<auto> sub dp_get_texts(auto cond) {
+    list<auto> rv = ();
+    switch (cond.typeCode()) {
+        case NT_STRING:
+            push rv, cond;
+            break;
+        case NT_LIST:
+            foreach auto value in (cond) {
+                if (value.typeCode() == NT_STRING) {
+                    push rv, value;
+                } else {
+                    rv += dp_get_texts(value);
+                }
             }
+            break;
+        case NT_HASH:
+            if (!(cond instanceof hash<DataProviderFieldReference>)) {
+                foreach hash<auto> i in (cond.pairIterator()) {
+                    rv += dp_get_texts(i.value);
+                }
+            }
+            break;
+    }
+    return rv;
+}
+
+#! Returns the evaluation context for a condition that is evaluated for many records
+/** Each text that is a number is converted here, once, and not for each record.  The numbers do not change a result: a
+    text that is not found in the context is converted when it is compared.
+*/
+*hash<auto> sub dp_add_text_numbers(*hash<auto> tc, auto cond) {
+    hash<auto> numbers = {};
+    foreach string text in (dp_get_texts(cond)) {
+        *hash<auto> known = dp_text_numbers(text);
+        if (known) {
+            numbers{text} = known;
+        }
+    }
+    return numbers ? (tc ?? {}) + {DpTextNumbersKey: numbers} : tc;
+}
+
+#! Returns a text as the number from the evaluation context that it is compared as; any other value unchanged
+auto sub dp_known_number(auto value, auto other, *hash<auto> tc) {
+    if (value.typeCode() == NT_STRING) {
+        switch (other.typeCode()) {
+            case NT_INT:
+            case NT_NUMBER:
+                return tc{DpTextNumbersKey}{value}.exact ?? value;
+            case NT_FLOAT:
+                return tc{DpTextNumbersKey}{value}.floating ?? value;
+        }
     }
     return value;
 }
@@ -596,7 +690,7 @@ auto sub dp_cmp_text(string value, auto other) {
         *int order = dp_range_order(b, a);
         return exists order ? -order : NOTHING;
     }
-    if (a.typeCode() != NT_STRING || (a.find("e") < 0 && a.find("E") < 0)
+    if (a.typeCode() != NT_STRING || !a.isEncodingValid() || (a.find("e") < 0 && a.find("E") < 0)
             || !DataProvider::isNumberText(a) || !DataProvider::isOutsideNumberRange(a)) {
         return;
     }
@@ -700,7 +794,9 @@ const DpCmpTypeCodes = {
     NT_STRING: True,
 };
 
-#! Compares two values for equality, converting a float to a number when the other value is a number
+#! Returns True if a == b, comparing text with a number as the number that it stands for
+/** A float is converted to a number when the other value is a number (see dp_cmp_operand())
+*/
 bool sub dp_eq(auto a, auto b) {
     if (a.typeCode() == b.typeCode() || !DpCmpTypeCodes{a.typeCode()} || !DpCmpTypeCodes{b.typeCode()}) {
         return a == b;
@@ -710,11 +806,22 @@ bool sub dp_eq(auto a, auto b) {
         if (exists order) {
             return False;
         }
+        if (a.typeCode() == NT_STRING) {
+            a = dp_cmp_text(a, b);
+        } else {
+            b = dp_cmp_text(b, a);
+        }
+        # the operators of the language compare text that is not a number
+        if (a.typeCode() == NT_STRING || b.typeCode() == NT_STRING) {
+            return a == b;
+        }
     }
     return dp_cmp_operand(a, b) == dp_cmp_operand(b, a);
 }
 
-#! Returns True if a < b, converting a float to a number when the other value is a number
+#! Returns True if a < b
+/** A float is converted to a number when the other value is a number (see dp_cmp_operand())
+*/
 bool sub dp_lt(auto a, auto b) {
     if (a.typeCode() == b.typeCode() || !DpCmpTypeCodes{a.typeCode()} || !DpCmpTypeCodes{b.typeCode()}) {
         return a < b;
@@ -724,11 +831,22 @@ bool sub dp_lt(auto a, auto b) {
         if (exists order) {
             return order < 0;
         }
+        if (a.typeCode() == NT_STRING) {
+            a = dp_cmp_text(a, b);
+        } else {
+            b = dp_cmp_text(b, a);
+        }
+        # the operators of the language compare text that is not a number
+        if (a.typeCode() == NT_STRING || b.typeCode() == NT_STRING) {
+            return a < b;
+        }
     }
     return dp_cmp_operand(a, b) < dp_cmp_operand(b, a);
 }
 
-#! Returns True if a <= b, converting a float to a number when the other value is a number
+#! Returns True if a <= b
+/** A float is converted to a number when the other value is a number (see dp_cmp_operand())
+*/
 bool sub dp_le(auto a, auto b) {
     if (a.typeCode() == b.typeCode() || !DpCmpTypeCodes{a.typeCode()} || !DpCmpTypeCodes{b.typeCode()}) {
         return a <= b;
@@ -738,11 +856,22 @@ bool sub dp_le(auto a, auto b) {
         if (exists order) {
             return order < 0;
         }
+        if (a.typeCode() == NT_STRING) {
+            a = dp_cmp_text(a, b);
+        } else {
+            b = dp_cmp_text(b, a);
+        }
+        # the operators of the language compare text that is not a number
+        if (a.typeCode() == NT_STRING || b.typeCode() == NT_STRING) {
+            return a <= b;
+        }
     }
     return dp_cmp_operand(a, b) <= dp_cmp_operand(b, a);
 }
 
-#! Returns True if a > b, converting a float to a number when the other value is a number
+#! Returns True if a > b
+/** A float is converted to a number when the other value is a number (see dp_cmp_operand())
+*/
 bool sub dp_gt(auto a, auto b) {
     if (a.typeCode() == b.typeCode() || !DpCmpTypeCodes{a.typeCode()} || !DpCmpTypeCodes{b.typeCode()}) {
         return a > b;
@@ -752,11 +881,22 @@ bool sub dp_gt(auto a, auto b) {
         if (exists order) {
             return order > 0;
         }
+        if (a.typeCode() == NT_STRING) {
+            a = dp_cmp_text(a, b);
+        } else {
+            b = dp_cmp_text(b, a);
+        }
+        # the operators of the language compare text that is not a number
+        if (a.typeCode() == NT_STRING || b.typeCode() == NT_STRING) {
+            return a > b;
+        }
     }
     return dp_cmp_operand(a, b) > dp_cmp_operand(b, a);
 }
 
-#! Returns True if a >= b, converting a float to a number when the other value is a number
+#! Returns True if a >= b
+/** A float is converted to a number when the other value is a number (see dp_cmp_operand())
+*/
 bool sub dp_ge(auto a, auto b) {
     if (a.typeCode() == b.typeCode() || !DpCmpTypeCodes{a.typeCode()} || !DpCmpTypeCodes{b.typeCode()}) {
         return a >= b;
@@ -766,12 +906,23 @@ bool sub dp_ge(auto a, auto b) {
         if (exists order) {
             return order > 0;
         }
+        if (a.typeCode() == NT_STRING) {
+            a = dp_cmp_text(a, b);
+        } else {
+            b = dp_cmp_text(b, a);
+        }
+        # the operators of the language compare text that is not a number
+        if (a.typeCode() == NT_STRING || b.typeCode() == NT_STRING) {
+            return a >= b;
+        }
     }
     return dp_cmp_operand(a, b) >= dp_cmp_operand(b, a);
 }
 
 #! Returns True if the value equals an element of the list, as with inlist(), comparing with dp_eq()
-bool sub dp_inlist(auto value, auto values) {
+/** @param tc the evaluation context, which can have the numbers of the texts in the list
+*/
+bool sub dp_inlist(auto value, auto values, *hash<auto> tc) {
     # Prepare the left operand only at the first numeric comparison. Text against text still compares the
     # original strings, and a match before the first numeric element needs no conversion (#10228).
     int value_kind = value.typeCode();
@@ -780,6 +931,9 @@ bool sub dp_inlist(auto value, auto values) {
     bool large_whole = floating && value.abs() >= 1e15 && value - value == 0.0 && value == floor(value);
     auto prepared;
     bool outside;
+    # the numbers that the text stands for, looked for at the first number
+    bool text_checked = False;
+    *hash<auto> text_numbers;
     foreach auto v in (values) {
         int kind = v.typeCode();
         if (kind == value_kind) {
@@ -787,13 +941,17 @@ bool sub dp_inlist(auto value, auto values) {
                 return True;
             }
         } else if (text && (kind == NT_INT || kind == NT_NUMBER || kind == NT_FLOAT)) {
-            if (!exists prepared) {
+            if (!text_checked) {
+                text_checked = True;
                 outside = exists dp_range_order(value, v);
-                prepared = outside ? value : dp_cmp_text(value, v);
+                text_numbers = outside ? NOTHING : dp_text_numbers(value);
             }
-            # A string left unchanged by dp_cmp_text() leaves the other operand unchanged too.
-            if (!outside && (prepared.typeCode() == NT_STRING ? prepared == v
-                    : prepared == dp_cmp_operand(v, prepared))) {
+            if (outside) {
+                continue;
+            }
+            auto operand = !text_numbers ? value : (kind == NT_FLOAT ? text_numbers.floating : text_numbers.exact);
+            # text that is not a number is compared with the operator of the language
+            if (operand == (text_numbers ? dp_cmp_operand(v, operand) : v)) {
                 return True;
             }
         } else if (large_whole && (kind == NT_INT || kind == NT_NUMBER)) {
@@ -818,11 +976,576 @@ bool sub dp_inlist(auto value, auto values) {
                     return True;
                 }
             }
-        } else if (dp_eq(value, v)) {
+        } else if (dp_eq(value, dp_known_number(v, value, tc))) {
             return True;
         }
     }
     return False;
+}
+
+#! Returns True if there is no value: a missing key, @ref nothing or @ref null
+bool sub dp_is_missing(auto value) {
+    return !exists value || value === NULL;
+}
+
+#! Returns the opposite of a condition; the opposite of an unknown result is unknown
+*bool sub dp_not3(*bool value) {
+    return exists value ? !value : NOTHING;
+}
+
+#! Returns if both conditions are true; one false condition decides, otherwise one unknown gives unknown
+*bool sub dp_and3(*bool a, *bool b) {
+    if ((exists a && !a) || (exists b && !b)) {
+        return False;
+    }
+    return exists a && exists b ? True : NOTHING;
+}
+
+#! Returns if two values are equal, or @ref nothing "NOTHING" (unknown) if one of them is missing
+/** @param a the first value
+    @param b the second value
+    @param asked @ref True if "no value" is written in the condition, which then asks if the other value is missing
+    @param tc the evaluation context, which can have the numbers of the texts in the condition
+*/
+*bool sub dp_eq3(auto a, auto b, bool asked = False, *hash<auto> tc) {
+    bool a_missing = !exists a || a === NULL;
+    bool b_missing = !exists b || b === NULL;
+    if (a_missing || b_missing) {
+        return asked ? a_missing && b_missing : NOTHING;
+    }
+    return tc{DpTextNumbersKey} ? dp_eq(dp_known_number(a, b, tc), dp_known_number(b, a, tc)) : dp_eq(a, b);
+}
+
+#! Returns the result of \c nullif: no value if both values are equal, otherwise the first one
+/** A missing value is not equal to any other, as in SQL
+*/
+auto sub dp_nullif(auto value, auto other, *hash<auto> tc) {
+    return dp_eq3(value, other, False, tc) ? NOTHING : value;
+}
+
+#! Returns if two values are in the given order, or @ref nothing "NOTHING" (unknown) if one of them is missing
+*bool sub dp_order3(string op, auto a, auto b, *hash<auto> tc) {
+    if (!exists a || !exists b || a === NULL || b === NULL) {
+        return;
+    }
+    if (tc{DpTextNumbersKey}) {
+        a = dp_known_number(a, b, tc);
+        b = dp_known_number(b, a, tc);
+    }
+    switch (op) {
+        case DP_SEARCH_OP_LT: return dp_lt(a, b);
+        case DP_SEARCH_OP_LE: return dp_le(a, b);
+        case DP_SEARCH_OP_GT: return dp_gt(a, b);
+        case DP_SEARCH_OP_GE: return dp_ge(a, b);
+    }
+    throw "DATA-PROVIDER-EXPRESSION-ERROR", sprintf("operator %y does not compare the order of two values", op);
+}
+
+#! Returns if a value is in a list, or @ref nothing "NOTHING" if that is unknown
+/** Nothing is in an empty list; otherwise the result is unknown if the value is missing, and if it is not found but
+    the list has a missing value.  It is also unknown if there is no list.
+*/
+*bool sub dp_in3(auto value, auto values, *hash<auto> tc) {
+    # without a list there is no answer
+    if (!exists values || values === NULL) {
+        return;
+    }
+    softlist<auto> l = values;
+    if (!l) {
+        return False;
+    }
+    if (!exists value || value === NULL) {
+        return;
+    }
+    list<auto> known = select l, exists $1 && $1 !== NULL;
+    if (dp_inlist(value, known, tc)) {
+        return True;
+    }
+    return known.size() < l.size() ? NOTHING : False;
+}
+
+#! Returns True if an argument of a condition is "no value" as written, or a template reference without a value
+/** @param arg the argument as given in the condition
+    @param value the value of the argument
+*/
+bool sub dp_asks_for_missing(auto arg, auto value) {
+    if (!dp_is_missing(value)) {
+        return False;
+    }
+    while (arg instanceof hash<DataProviderExpression> && (arg.exp == DP_EXPR_VALUE || arg.exp == DP_EXPR_TEMPLATE)
+        && arg.args.size() == 1) {
+        arg = arg.args[0];
+    }
+    return dp_is_missing(arg) || arg instanceof hash<DataProviderTemplateReference>;
+}
+
+#! Returns True if an argument of a condition is @ref nothing or @ref null as written
+bool sub dp_is_written_missing(auto arg) {
+    while (arg instanceof hash<DataProviderExpression> && arg.exp == DP_EXPR_VALUE && arg.args.size() == 1) {
+        arg = arg.args[0];
+    }
+    return dp_is_missing(arg);
+}
+
+#! The key of the evaluation context that is set while a condition is evaluated; template callbacks do not get it
+/** The value is @ref DpConditionRecord if a key that is not in the record is a missing value in the condition, and
+    @ref DpConditionValue otherwise
+*/
+const DpConditionKey = "dp-condition";
+
+#! The condition is evaluated on a record: a key that is not in the record is a missing value
+const DpConditionRecord = "record";
+
+#! The condition is a part of an expression that is evaluated for its value: the record must have the keys
+const DpConditionValue = "value";
+
+#! Returns the evaluation context for the parts of a condition
+hash<auto> sub dp_condition_context(*hash<auto> tc) {
+    return tc{DpConditionKey} ? tc : (tc ?? {}) + {DpConditionKey: DpConditionValue};
+}
+
+#! Returns the evaluation context that a template callback gets
+*hash<auto> sub dp_callback_context(*hash<auto> tc) {
+    if (!tc{DpConditionKey} && !tc{DpTextNumbersKey}) {
+        return tc;
+    }
+    tc -= (DpConditionKey, DpTextNumbersKey);
+    return tc ? tc : NOTHING;
+}
+
+#! Returns @ref True if an arithmetic operation has no result: in a condition, one of the operands is missing
+bool sub dp_no_result(*hash<auto> tc, list<auto> operands) {
+    return tc{DpConditionKey} && (any !exists $1 || $1 === NULL, operands);
+}
+
+#! The operators with a source that must have a value: a list, a hash or a string
+const DpSourceOps = {
+    DP_FUNC_INDEX: True, DP_FUNC_SLICE: True, DP_FUNC_KEY: True, DP_FUNC_LIST_WILDCARD: True,
+    DP_FUNC_HASH_WILDCARD: True, DP_OP_MAP: True, DP_OP_HASH_MAP: True, DP_OP_SELECT: True, DP_OP_FIRST: True,
+    DP_OP_ANY: True, DP_OP_ALL: True, DP_OP_COUNT: True, DP_OP_TAKE: True, DP_OP_DROP: True, DP_OP_TAKEWHILE: True,
+    DP_OP_TAKEUNTIL: True,
+};
+
+#! The arithmetic operators: in a condition, they have no result without all of their operands
+const DpArithmeticOps = {DP_OP_PLUS: True, DP_OP_MINUS: True, DP_OP_MULT: True, DP_OP_DIV: True};
+
+#! The other arguments that must have a value: in a condition, what is converted or measured is not 0 or empty text
+const DpValueArgPositions = {
+    DP_OP_TO_DATE: (0,), DP_OP_TO_INT: (0,), DP_OP_TO_FLOAT: (0,), DP_OP_TO_NUMBER: (0,), DP_OP_TO_STRING: (0,),
+    DP_OP_TO_BOOL: (0,), DP_OP_LENGTH: (0,), DP_OP_SIZE: (0,), DP_OP_FIND_IN: (0, 2), DP_FUNC_FORMAT_NUMBER: (0,),
+    DP_FUNC_MAKE_JSON: (0,), DP_FUNC_MAKE_XML: (0,), DP_FUNC_MAKE_YAML: (0,), DP_FUNC_SUBSTR: (0, 1, 2),
+};
+
+#! The types of the arguments that must have a value; a missing condition is not true, and other types take no value
+const DpValueArgTypes = map {$1: True},
+    ("string", "int", "float", "number", "date", "data", "binary", "list<auto>", "hash<auto>");
+
+#! Returns the positions of the arguments that an expression cannot be evaluated without
+list<int> sub dp_get_value_args(hash<DataProviderExpressionInfo> info) {
+    if (info.name == DP_OP_MULT || info.name == DP_OP_DIV) {
+        return ();
+    }
+    return map $#, info.args,
+        DpValueArgTypes{$1.type.getName()} || inlist($#, DpValueArgPositions{info.name} ?? ());
+}
+
+#! Returns the positions of the arguments that can be left out or have no value: they have a default
+list<int> sub dp_get_option_args(hash<DataProviderExpressionInfo> info) {
+    list<int> needed = dp_get_value_args(info);
+    return map $#, info.args, !inlist($#, needed) && (($1.type.hasType() && !$1.type.isMandatory())
+        || exists info.arg_info[$#].default_value);
+}
+
+#! Adds the positions of the arguments that need a value to each implementation that is not one of a condition
+hash<auto> sub dp_add_value_args(hash<auto> impls) {
+    return map {$1.key: $1.value + ($1.value.condition ? {} : (DpSourceOps{$1.key}
+        ? {"has_source": True}
+        : {"value_args": dp_get_value_args($1.value.exp), "options": dp_get_option_args($1.value.exp)}))},
+        impls.pairIterator();
+}
+
+#! Evaluates the arguments that an expression in a condition cannot be evaluated without
+/** @param expinfo the implementation of the expression, with \c value_args or \c has_source, and for one of the
+    application also with \c option_args or \c ternary; see dp_replace_implementation()
+    @param fields the fields that the record needs for the arguments; see dp_add_literal()
+
+    @return the arguments with the values that were evaluated, or @ref nothing if one of them is missing
+*/
+*list<auto> sub dp_eval_value_args(hash<auto> expinfo, hash<auto> rec, hash<DataProviderExpression> exp,
+        *hash<auto> tc, reference<*hash<auto>> fields) {
+    # the list of the arguments can be declared for expressions only
+    list<auto> args = ();
+    map (push args, $1), exp.args;
+    if (expinfo.ternary) {
+        # only the condition is evaluated here; one that is unknown takes the last value, as in this module's own code
+        if (args) {
+            args[0] = AbstractDataProvider::evalConditionPart(rec, args[0], tc) ?? False;
+        }
+        return args;
+    }
+    foreach int i in (expinfo.has_source ? (map $#, args, !DpqlParser::isItemScopedArg(exp, $#))
+        : expinfo.value_args) {
+        if (i >= args.size()) {
+            break;
+        }
+        # a constant is its own value
+        auto value = args[i];
+        if (value.typeCode() == NT_HASH) {
+            value = AbstractDataProvider::evalGenericExpressionValue(rec, value, tc);
+        }
+        if (!exists value || value === NULL) {
+            # "no value" that is written for the source is a mistake in the condition: the operator raises its error
+            if (expinfo.has_source && dp_is_written_missing(exp.args[i])) {
+                continue;
+            }
+            return;
+        }
+        args[i] = value.typeCode() == NT_HASH ? dp_add_literal(value, i, \fields) : value;
+    }
+    foreach int i in (expinfo.option_args) {
+        if (i >= args.size()) {
+            break;
+        }
+        if (!DpqlParser::isItemScopedArg(exp, i)) {
+            args[i] = dp_get_option(dp_eval_arg(rec, exp, i, tc), i, \fields);
+        }
+    }
+    return args;
+}
+
+#! Returns an argument for an option that is already evaluated: one that is missing is always @ref nothing "NOTHING"
+/** @param value the value of the option
+    @param index the position of the argument
+    @param fields the field is added here; see dp_add_literal()
+*/
+auto sub dp_get_option(auto value, int index, reference<*hash<auto>> fields) {
+    return dp_is_missing(value) ? NOTHING : dp_add_literal(value, index, \fields);
+}
+
+#! Evaluates an argument of a condition: a condition that is compared can be unknown
+auto sub dp_eval_arg3(hash<auto> rec, hash<DataProviderExpression> exp, int index, *hash<auto> tc) {
+    auto arg = exp.args[index];
+    # a constant is its own value, and a field is read
+    if (arg.typeCode() != NT_HASH) {
+        return arg;
+    }
+    if (arg instanceof hash<DataProviderFieldReference>) {
+        return AbstractDataProvider::evalGenericExpressionValue(rec, arg, tc);
+    }
+    if (!tc{DpConditionKey}) {
+        tc = dp_condition_context(tc);
+    }
+    return arg instanceof hash<DataProviderExpression>
+        ? AbstractDataProvider::evalExpressionInCondition(rec, arg, tc)
+        : AbstractDataProvider::evalGenericExpressionValue(rec, arg, tc);
+}
+
+#! Evaluates a part of a condition; the result of a condition is @ref nothing "NOTHING" if it is unknown
+auto sub dp_eval_in_condition(hash<auto> rec, auto arg, hash<auto> tc) {
+    return arg instanceof hash<DataProviderExpression>
+        ? AbstractDataProvider::evalExpressionInCondition(rec, arg, tc)
+        : AbstractDataProvider::evalGenericExpressionValue(rec, arg, tc);
+}
+
+#! Evaluates "not"; one without an argument is not an unknown condition, but an error
+*bool sub dp_cond_not(hash<auto> rec, hash<DataProviderExpression> exp, *hash<auto> tc) {
+    if (!exp.args) {
+        throw "DATA-PROVIDER-EXPRESSION-ERROR", sprintf("expression %y requires 1 argument; got 0", exp.exp);
+    }
+    return dp_not3(AbstractDataProvider::evalConditionPart(rec, exp.args[0], tc));
+}
+
+#! Evaluates "==" as a condition
+*bool sub dp_cond_eq(hash<auto> rec, hash<DataProviderExpression> exp, *hash<auto> tc) {
+    auto arg0 = dp_eval_arg3(rec, exp, 0, tc);
+    auto arg1 = dp_eval_arg3(rec, exp, 1, tc);
+    return dp_eq3(arg0, arg1, dp_asks_for_missing(exp.args[0], arg0) || dp_asks_for_missing(exp.args[1], arg1),
+        tc);
+}
+
+#! Evaluates "===" as a condition: values of different types are not equal
+/** As with "==", "no value" that is written asks for one; @ref nothing and @ref null have different types
+*/
+*bool sub dp_cond_absolute_eq(hash<auto> rec, hash<DataProviderExpression> exp, *hash<auto> tc) {
+    auto arg0 = dp_eval_arg3(rec, exp, 0, tc);
+    auto arg1 = dp_eval_arg3(rec, exp, 1, tc);
+    if ((dp_is_missing(arg0) || dp_is_missing(arg1)) && !dp_asks_for_missing(exp.args[0], arg0)
+        && !dp_asks_for_missing(exp.args[1], arg1)) {
+        return;
+    }
+    return arg0 === arg1;
+}
+
+#! Evaluates "<", "<=", ">" or ">=" as a condition
+*bool sub dp_cond_order(string op, hash<auto> rec, hash<DataProviderExpression> exp, *hash<auto> tc) {
+    auto arg0 = dp_eval_arg3(rec, exp, 0, tc);
+    return dp_order3(op, arg0, dp_eval_arg3(rec, exp, 1, tc), tc);
+}
+
+#! Evaluates a range as a condition; the upper bound is not evaluated if the value is less than the lower one
+/** @param upper_op the operator that compares the value with the upper bound
+*/
+*bool sub dp_cond_range(string upper_op, hash<auto> rec, hash<DataProviderExpression> exp, *hash<auto> tc) {
+    auto arg0 = dp_eval_arg3(rec, exp, 0, tc);
+    # the bounds are constants in most conditions
+    auto bound = exp.args[1];
+    *bool lower = dp_order3(DP_SEARCH_OP_GE, arg0, bound.typeCode() == NT_HASH ? dp_eval_arg3(rec, exp, 1, tc) : bound,
+        tc);
+    if (exists lower && !lower) {
+        return False;
+    }
+    bound = exp.args[2];
+    *bool upper = dp_order3(upper_op, arg0, bound.typeCode() == NT_HASH ? dp_eval_arg3(rec, exp, 2, tc) : bound, tc);
+    # with an unknown lower bound, only a value beyond the upper one decides
+    return exists lower || (exists upper && !upper) ? upper : NOTHING;
+}
+
+#! Evaluates "in" as a condition
+/** Each value argument is evaluated and compared; a single argument that gives a list is expanded.  The expansion must
+    happen after the evaluation: the form <tt>(field, list)</tt> can have an argument that gives a list only when it is
+    evaluated, for example a template reference.
+*/
+*bool sub dp_cond_in(hash<auto> rec, hash<DataProviderExpression> exp, *hash<auto> tc) {
+    auto value = dp_eval_arg3(rec, exp, 0, tc);
+    list<auto> values = ();
+    for (int i = 1; i < exp.args.size(); ++i) {
+        auto arg = exp.args[i];
+        push values, arg.typeCode() == NT_HASH ? dp_eval_arg3(rec, exp, i, tc) : arg;
+    }
+    # one argument that is a list has the values
+    return dp_in3(value, values.size() == 1 && values[0].typeCode() == NT_LIST ? values[0] : values, tc);
+}
+
+#! Evaluates a comparison of text as a condition: unknown if the text or what it is compared with is missing
+/** @param impl the code that compares; it is called with the values in place of the arguments
+    @param direct code with the same result as \a impl for two arguments; it takes the two values, so that no expression
+    is made for them and evaluated again for each record
+*/
+*bool sub dp_cond_text(code impl, hash<auto> rec, hash<DataProviderExpression> exp, *hash<auto> tc, *code direct) {
+    # an expression without a list of arguments is an error
+    list<auto> args = exp.args;
+    list<auto> values = ();
+    *hash<auto> fields;
+    foreach int i in (0, 1) {
+        auto value = args[i];
+        if (value.typeCode() == NT_HASH) {
+            value = value instanceof hash<DataProviderFieldReference>
+                ? AbstractDataProvider::evalGenericExpressionValue(rec, value, tc)
+                : dp_eval_arg3(rec, exp, i, tc);
+        }
+        if (!exists value || value === NULL) {
+            return;
+        }
+        # a hash is no text; the comparison raises its own error for it
+        push values, value.typeCode() == NT_HASH ? dp_add_literal(value, i, \fields) : value;
+    }
+    if (direct && args.size() == 2 && !fields) {
+        return direct(values[0], values[1]);
+    }
+    if (args.size() > 2) {
+        # the list of the arguments can be declared for expressions only
+        values += (map $1, args)[2..];
+    }
+    return impl(fields ? dp_add_fields(rec, fields) : rec,
+        <DataProviderExpression>{"exp": exp.exp, "args": values},
+        tc{DpConditionKey} ? tc : dp_condition_context(tc));
+}
+
+#! Returns if the list in the first argument has one of the values, or @ref nothing "NOTHING" if that is unknown
+/** As with \c in, the result is unknown without a list, and if no value is found but a value or an element is missing;
+    an empty list has none of them.
+
+    @param wanted the values that are looked for
+*/
+*bool sub dp_cond_list_contains(hash<auto> rec, hash<DataProviderExpression> exp, list<auto> wanted,
+        *hash<auto> tc) {
+    auto value = dp_eval_arg3(rec, exp, 0, tc);
+    if (dp_is_missing(value)) {
+        return;
+    }
+    softlist<auto> l = value;
+    if (!l) {
+        return False;
+    }
+    bool unknown = wanted && (any dp_is_missing($1), l);
+    foreach auto v in (wanted) {
+        if (dp_is_missing(v)) {
+            unknown = True;
+        } else if (inlist(v, l)) {
+            return True;
+        }
+    }
+    return unknown ? NOTHING : False;
+}
+
+#! Refuses a value that cannot be a condition: a hash of another type, or a list with elements
+/** A list that is written here would be true for every record, whatever its elements are; a field with a list as its
+    value is a field reference and is not refused
+*/
+sub dp_check_condition(auto cond) {
+    if (cond.typeCode() == NT_HASH && !(cond instanceof hash<DataProviderExpression>)
+        && !(cond instanceof hash<DataProviderFieldReference>)
+        && !(cond instanceof hash<DataProviderTemplateReference>)) {
+        throw "INVALID-OPERATION", "a hash that is not an expression, a field reference or a template reference "
+            "cannot be evaluated as a condition; use AbstractDataProviderRecordIterator::matchGeneric() for a "
+            "where hash";
+    }
+    if (cond.typeCode() == NT_LIST && cond) {
+        throw "INVALID-OPERATION", "a list cannot be evaluated as a condition; combine its elements with \"&&\" or "
+            "\"||\"";
+    }
+}
+
+#! How the arguments of a condition that an application replaces are checked for missing values
+/** \c "logic": the module's own code is always used; \c "range": the lower bound can decide; \c "text": the first two
+    arguments must have a value; \c "list": an element of a list can be missing too; any other condition is a
+    comparison of two values
+*/
+const DpReplacedConditions = {
+    DP_OP_AND: "logic", DP_OP_OR: "logic", DP_SEARCH_OP_NOT: "logic",
+    DP_SEARCH_OP_BETWEEN: "range", DP_OP_RANGE: "range",
+    DP_OP_STARTS_WITH: "text", DP_OP_ENDS_WITH: "text", DP_OP_CONTAINS: "text", DP_OP_CONTAINS_ANY: "text",
+    DP_OP_LIKE: "text", DP_SEARCH_OP_REGEX: "text", DP_OP_REGEX_MATCH: "text", DP_OP_REGEX_NMATCH: "text",
+    DP_SEARCH_OP_IN: "list", DP_OP_NOT_IN: "list", DP_OP_LIST_CONTAINS: "list", DP_OP_LIST_CONTAINS_ANY: "list",
+};
+
+#! Returns the text of the error for a result that the return type of an expression does not accept
+string sub dp_result_type_error(hash<DataProviderExpressionInfo> info, string desc) {
+    return sprintf("error in return value type %y for %y expression: %s", info.return_type.getName(), info.name,
+        desc);
+}
+
+#! Returns the implementation of an expression that an application replaces with its own code
+/** A condition keeps the rules of this module for missing values: it has the implementation of this module under
+    \c own and the one of the application under \c custom, for dp_eval_replaced().  A function that needs a value has
+    none in a condition if it is missing.  Only arguments that are written count: one that is left out is for the code
+    of the application, which can have a default value for it.
+
+    @param own the module's own implementation
+    @param custom the implementation of the application
+    @param renamed @ref True if the application uses the definition of the module under a name of its own
+*/
+hash<auto> sub dp_replace_implementation(hash<auto> own, hash<auto> custom, bool renamed) {
+    if (!own.condition) {
+        # the code of the module for arithmetic checks its operands itself, so all of them are checked here
+        if (own.has_source || DpArithmeticOps{own."exp".name}) {
+            return custom + {"has_source": True};
+        }
+        # under another name, the code can have another use for the first argument
+        if (own."exp".name == DP_OP_TERNARY) {
+            return renamed ? custom : custom + {"ternary": True};
+        }
+        return custom + {"value_args": own.value_args, "option_args": own.options ?? own.option_args};
+    }
+    if (!renamed && DpReplacedConditions{own."exp".name} == "logic") {
+        return own;
+    }
+    return {
+        "exp": custom."exp",
+        "condition": own.condition,
+        "own": own,
+        "custom": custom,
+        "renamed": renamed,
+    };
+}
+
+#! Evaluates a condition of this module that an application replaces, and returns the result as one of a condition
+*bool sub dp_cond_replaced(hash<auto> expinfo, hash<auto> rec, hash<DataProviderExpression> exp, *hash<auto> tc) {
+    auto rv = dp_eval_replaced(expinfo, rec, exp, tc);
+    if (dp_is_missing(rv)) {
+        return;
+    }
+    try {
+        return expinfo."exp".return_type.acceptsValue(rv) ? True : False;
+    } catch (hash<ExceptionInfo> ex) {
+        rethrow ex.err, dp_result_type_error(expinfo."exp", ex.desc), ex.arg;
+    }
+}
+
+#! Evaluates a condition of this module that an application replaces with its own code
+/** The arguments are evaluated here, from left to right and each at most once.  If one of them is missing, the result
+    is the one of the module's own condition; otherwise the application's code is called with the values.  The second
+    text argument is not evaluated if the first one is missing, and the upper bound of a range is not evaluated if the
+    value is less than the lower one, as in the module's own conditions.
+
+    Under a name of its own, the application's code can have another meaning, so the module only finds that the result
+    is unknown: when an argument is missing, except for an option of a text operator.  An option without a value is
+    given as @ref nothing "NOTHING".  The last argument of \c contains-any is an option without a value only if this is
+    written; otherwise it can be a text to look for.
+
+    @param expinfo the result of dp_replace_implementation()
+
+    @return the result, or @ref nothing "NOTHING" if it is unknown
+*/
+auto sub dp_eval_replaced(hash<auto> expinfo, hash<auto> rec, hash<DataProviderExpression> exp, *hash<auto> tc) {
+    *string kind = DpReplacedConditions{expinfo.own."exp".name};
+    # the only text operator with more than one text to look for
+    bool contains_any = expinfo.own."exp".name == DP_OP_CONTAINS_ANY;
+    list<auto> values = ();
+    bool missing = False;
+    for (int i = 0; i < exp.args.size(); ++i) {
+        auto value = dp_eval_arg3(rec, exp, i, tc);
+        if (dp_is_missing(value) && kind == "text" && i > 1
+            && (!contains_any || (i == exp.args.size() - 1 && dp_is_written_missing(exp.args[i])))) {
+            push values, NOTHING;
+            continue;
+        }
+        push values, value;
+        if (dp_is_missing(value) || ((kind == "list" || contains_any) && value.typeCode() == NT_LIST
+            && (any dp_is_missing($1), value))) {
+            if (expinfo.renamed || (kind == "text" && i < 2 && dp_is_missing(value))) {
+                return;
+            }
+            missing = True;
+        }
+        if (kind == "range" && i == 1 && !expinfo.renamed) {
+            *bool lower = dp_order3(DP_SEARCH_OP_GE, values[0], value);
+            if (exists lower && !lower) {
+                return False;
+            }
+        }
+    }
+    # the values take the place of the arguments
+    *hash<auto> fields;
+    list<auto> args = ();
+    foreach auto value in (values) {
+        push args, dp_add_literal(value, $#, \fields, contains_any ? dp_is_written_missing(exp.args[$#])
+            : dp_asks_for_missing(exp.args[$#], value));
+    }
+    hash<DataProviderExpression> call({"exp": exp.exp, "args": args});
+    if (missing) {
+        return expinfo.own.condition(fields ?? {}, call, dp_condition_context(tc));
+    }
+    code impl = expinfo.custom.condition ?? expinfo.custom.impl;
+    return impl(fields ? dp_add_fields(rec, fields) : rec, call, tc);
+}
+
+#! Returns an argument that gives a value that is already evaluated
+/** Data that looks like an expression would be evaluated as one.  It is given as a field of the record, and so is a
+    missing value, as a written one asks if there is a value.
+
+    @param value the value
+    @param index the position of the argument
+    @param fields the field is added here; the record needs these fields when the argument is evaluated
+    @param asks @ref True if the argument asks if there is a value
+*/
+auto sub dp_add_literal(auto value, int index, reference<*hash<auto>> fields, bool asks = False) {
+    if (asks || (!dp_is_missing(value) && !(value instanceof hash<DataProviderExpression>)
+        && !(value instanceof hash<DataProviderFieldReference>)
+        && !(value instanceof hash<DataProviderTemplateReference>))) {
+        return value;
+    }
+    string key = "dp-argument-" + index;
+    fields{key} = value;
+    return <DataProviderFieldReference>{"field": key, "field_path": (key,)};
+}
+
+#! Returns a record with more fields; the values of the record can have one type, which the fields do not have
+hash<auto> sub dp_add_fields(hash<auto> rec, hash<auto> fields) {
+    hash<auto!> rv = {};
+    rv += rec;
+    rv += fields;
+    return rv;
 }
 
 bool sub dp_eval_locale_string_predicate(softstring value, string op, softstring needle, hash<auto> options) {
@@ -862,6 +1585,110 @@ bool sub dp_eval_string_predicate(hash<auto> rec, hash<DataProviderExpression> e
     throw "DATA-PROVIDER-EXPRESSION-ERROR", sprintf("unsupported string predicate operator %y", op);
 }
 
+#! Compares text with operator @ref DP_OP_STARTS_WITH
+bool sub dp_text_starts_with(hash<auto> rec, hash<DataProviderExpression> exp, *hash<auto> tc) {
+    return dp_eval_string_predicate(rec, exp, DP_OP_STARTS_WITH, tc);
+}
+
+#! Compares two values as dp_text_starts_with() does without options
+bool sub dp_values_starts_with(auto value, auto text) {
+    softstring str = value;
+    softstring chars = text;
+    return str.startsWith(chars);
+}
+
+#! Compares text with operator @ref DP_OP_ENDS_WITH
+bool sub dp_text_ends_with(hash<auto> rec, hash<DataProviderExpression> exp, *hash<auto> tc) {
+    return dp_eval_string_predicate(rec, exp, DP_OP_ENDS_WITH, tc);
+}
+
+#! Compares two values as dp_text_ends_with() does without options
+bool sub dp_values_ends_with(auto value, auto text) {
+    softstring str = value;
+    softstring chars = text;
+    return str.endsWith(chars);
+}
+
+#! Compares text with operator @ref DP_OP_CONTAINS
+bool sub dp_text_contains(hash<auto> rec, hash<DataProviderExpression> exp, *hash<auto> tc) {
+    return dp_eval_string_predicate(rec, exp, DP_OP_CONTAINS, tc);
+}
+
+#! Compares two values as dp_text_contains() does without options
+bool sub dp_values_contains(auto value, auto text) {
+    softstring str = value;
+    softstring chars = text;
+    return str.contains(chars);
+}
+
+#! Compares text with operator @ref DP_OP_CONTAINS_ANY; unknown if no text is found and one to look for is missing
+/** The result is also unknown if the last argument has no value and this is not written: it can be a text or the option
+*/
+*bool sub dp_text_contains_any(hash<auto> rec, hash<DataProviderExpression> exp, *hash<auto> tc) {
+    string str = dp_eval_arg(rec, exp, 0, tc);
+    hash<auto> parsed_args = dp_eval_contains_any_args(rec, exp, tc);
+    if (parsed_args.unknown) {
+        return;
+    }
+    auto elems = map $1, parsed_args.values, !dp_is_missing($1);
+    auto not_found = elems.size() == parsed_args.values.size() ? False : NOTHING;
+    auto options = parsed_args.options;
+    *hash<auto> locale_options = dp_get_string_predicate_locale_options(options, DP_OP_CONTAINS_ANY);
+    if (locale_options) {
+        foreach softstring chars in (elems) {
+            if (dp_eval_locale_string_predicate(str, DP_OP_CONTAINS, chars, locale_options)) {
+                return True;
+            }
+        }
+        return not_found;
+    }
+    if (options) {
+        str = str.upr();
+        elems = map $1.upr(), elems;
+    }
+    return (any str.contains($1), elems) ? True : not_found;
+}
+
+#! Compares text with operator @ref DP_OP_LIKE
+bool sub dp_text_like(hash<auto> rec, hash<DataProviderExpression> exp, *hash<auto> tc) {
+    string str = dp_eval_arg(rec, exp, 0, tc);
+    string pattern = dp_eval_arg(rec, exp, 1, tc);
+    int opts = DpLikeRegexOptions;
+    if (dp_eval_arg(rec, exp, 2, tc)) {
+        opts |= RE_Caseless;
+    }
+    return regex(str, dp_get_like_regex(pattern), opts);
+}
+
+#! Compares two values as dp_text_like() does without options
+bool sub dp_values_like(auto value, auto text) {
+    string str = value;
+    string pattern = text;
+    return regex(str, dp_get_like_regex(pattern), DpLikeRegexOptions);
+}
+
+#! Compares text with operator @ref DP_OP_REGEX_MATCH
+bool sub dp_text_regex_match(hash<auto> rec, hash<DataProviderExpression> exp, *hash<auto> tc) {
+    string str = dp_eval_arg(rec, exp, 0, tc);
+    string pattern = dp_eval_arg(rec, exp, 1, tc);
+    int opts = 0;
+    if (*list<auto> options = dp_eval_arg(rec, exp, 2, tc)) {
+        opts = foldl $1 | $2, (map RegexOpts{$1}, options);
+    }
+    return regex(str, dp_optimize_like_regex(pattern, opts), opts);
+}
+
+#! Compares text with operator @ref DP_OP_REGEX_NMATCH
+bool sub dp_text_regex_nmatch(hash<auto> rec, hash<DataProviderExpression> exp, *hash<auto> tc) {
+    string str = dp_eval_arg(rec, exp, 0, tc);
+    string pattern = dp_eval_arg(rec, exp, 1, tc);
+    int opts = 0;
+    if (*list<auto> options = dp_eval_arg(rec, exp, 2, tc)) {
+        opts = foldl $1 | $2, (map RegexOpts{$1}, options);
+    }
+    return !regex(str, dp_optimize_like_regex(pattern, opts), opts);
+}
+
 #! Normalizes one list argument or repeated arguments into a list of values
 /** @since DataProvider 3.5
 */
@@ -892,9 +1719,21 @@ hash<auto> sub dp_eval_contains_any_args(hash<auto> rec, hash<DataProviderExpres
     int end = exp.args.size();
     if (end > 2) {
         auto tail = dp_eval_arg(rec, exp, end - 1, tc);
-        if (tail.typeCode() == NT_BOOLEAN || tail.typeCode() == NT_HASH) {
+        if (dp_is_missing(tail)) {
+            # written without a value, the option is not set; otherwise nobody knows what is missing
+            if (!dp_is_written_missing(exp.args[end - 1])) {
+                return {"unknown": True};
+            }
+            --end;
+        } else if (tail.typeCode() == NT_BOOLEAN || tail.typeCode() == NT_HASH) {
             options = tail;
             --end;
+        } else {
+            # the last argument is a value to look for, and it is evaluated already
+            return {
+                "values": (map dp_eval_arg(rec, exp, $1, tc), xrange(1, end - 1)) + (tail,),
+                "options": options,
+            };
         }
     }
     return {"values": dp_eval_varargs_list(rec, exp, 1, end, tc), "options": options};
@@ -938,7 +1777,9 @@ hash<auto> sub dp_item_context(*hash<auto> tc, auto item, int index, int size) {
 
 #! Evaluates an optional streaming predicate against an iteration record
 bool sub dp_stream_accept(hash<auto> iter_rec, *auto predicate, *hash<auto> tc) {
-    return !exists predicate || AbstractDataProvider::evalGenericExpressionValue(iter_rec, predicate, tc).toBool();
+    # a predicate is a condition: an item for which it is unknown is not accepted
+    return !exists predicate || dp_eval_in_condition(iter_rec, predicate,
+        tc{DpConditionKey} ? tc : dp_condition_context(tc)).toBool();
 }
 
 #! Raises a consistent streaming-operator source type error
@@ -2662,7 +3503,10 @@ public const hash<auto> ExtendedExpressionImplementations = {
             "return_type": AbstractDataProviderTypeMap."bool",
         },
         "impl": auto sub (hash<auto> rec, hash<DataProviderExpression> exp, *hash<auto> tc) {
-            return dp_eval_arg(rec, exp, 0, tc) === dp_eval_arg(rec, exp, 1, tc);
+            return dp_cond_absolute_eq(rec, exp, tc) ?? False;
+        },
+        "condition": *bool sub (hash<auto> rec, hash<DataProviderExpression> exp, *hash<auto> tc) {
+            return dp_cond_absolute_eq(rec, exp, tc);
         },
     },
     DP_OP_ABSOLUTE_NE: {
@@ -2691,7 +3535,10 @@ public const hash<auto> ExtendedExpressionImplementations = {
             "return_type": AbstractDataProviderTypeMap."bool",
         },
         "impl": auto sub (hash<auto> rec, hash<DataProviderExpression> exp, *hash<auto> tc) {
-            return dp_eval_arg(rec, exp, 0, tc) !== dp_eval_arg(rec, exp, 1, tc);
+            return dp_not3(dp_cond_absolute_eq(rec, exp, tc)) ?? False;
+        },
+        "condition": *bool sub (hash<auto> rec, hash<DataProviderExpression> exp, *hash<auto> tc) {
+            return dp_not3(dp_cond_absolute_eq(rec, exp, tc));
         },
     },
     DP_OP_RANGE: {
@@ -2728,9 +3575,10 @@ public const hash<auto> ExtendedExpressionImplementations = {
             "return_type": AbstractDataProviderTypeMap."bool",
         },
         "impl": auto sub (hash<auto> rec, hash<DataProviderExpression> exp, *hash<auto> tc) {
-            auto arg0 = dp_eval_arg(rec, exp, 0, tc);
-            return dp_ge(arg0, dp_eval_arg(rec, exp, 1, tc))
-                && dp_lt(arg0, dp_eval_arg(rec, exp, 2, tc));
+            return dp_cond_range(DP_SEARCH_OP_LT, rec, exp, tc) ?? False;
+        },
+        "condition": *bool sub (hash<auto> rec, hash<DataProviderExpression> exp, *hash<auto> tc) {
+            return dp_cond_range(DP_SEARCH_OP_LT, rec, exp, tc);
         },
     },
     DP_OP_HAS_VALUE: {
@@ -2783,8 +3631,8 @@ public const hash<auto> ExtendedExpressionImplementations = {
             "return_type_arg_priority": ("list", "string", "date", "number", "float", "int", "hash", "binary"),
         },
         "impl": auto sub (hash<auto> rec, hash<DataProviderExpression> exp, *hash<auto> tc) {
-            return foldl dp_add($1, $2),
-                (map AbstractDataProvider::evalGenericExpressionValue(rec, $1, tc), exp.args);
+            list<auto> operands = map AbstractDataProvider::evalGenericExpressionValue(rec, $1, tc), exp.args;
+            return dp_no_result(tc, operands) ? NOTHING : (foldl dp_add($1, $2), operands);
         },
     },
     DP_OP_MINUS: {
@@ -2814,7 +3662,9 @@ public const hash<auto> ExtendedExpressionImplementations = {
             "return_type_first_arg": True,
         },
         "impl": auto sub (hash<auto> rec, hash<DataProviderExpression> exp, *hash<auto> tc) {
-            return dp_sub(dp_eval_arg(rec, exp, 0, tc), dp_eval_arg(rec, exp, 1, tc));
+            auto arg0 = dp_eval_arg(rec, exp, 0, tc);
+            auto arg1 = dp_eval_arg(rec, exp, 1, tc);
+            return dp_no_result(tc, (arg0, arg1)) ? NOTHING : dp_sub(arg0, arg1);
         },
     },
     DP_OP_MULT: {
@@ -2840,8 +3690,8 @@ public const hash<auto> ExtendedExpressionImplementations = {
             "return_type_arg_priority": ("number", "float", "int"),
         },
         "impl": auto sub (hash<auto> rec, hash<DataProviderExpression> exp, *hash<auto> tc) {
-            return foldl dp_mul($1, $2),
-                (map AbstractDataProvider::evalGenericExpressionValue(rec, $1, tc), exp.args);
+            list<auto> operands = map AbstractDataProvider::evalGenericExpressionValue(rec, $1, tc), exp.args;
+            return dp_no_result(tc, operands) ? NOTHING : (foldl dp_mul($1, $2), operands);
         },
     },
     DP_OP_DIV: {
@@ -2872,7 +3722,9 @@ public const hash<auto> ExtendedExpressionImplementations = {
             "return_type_arg_priority": ("number", "float", "int"),
         },
         "impl": auto sub (hash<auto> rec, hash<DataProviderExpression> exp, *hash<auto> tc) {
-            return dp_div(dp_eval_arg(rec, exp, 0, tc), dp_eval_arg(rec, exp, 1, tc));
+            auto arg0 = dp_eval_arg(rec, exp, 0, tc);
+            auto arg1 = dp_eval_arg(rec, exp, 1, tc);
+            return dp_no_result(tc, (arg0, arg1)) ? NOTHING : dp_div(arg0, arg1);
         },
     },
 
@@ -2951,7 +3803,10 @@ public const hash<auto> ExtendedExpressionImplementations = {
             "return_type": AbstractDataProviderTypeMap."bool",
         },
         "impl": auto sub (hash<auto> rec, hash<DataProviderExpression> exp, *hash<auto> tc) {
-            return dp_eval_string_predicate(rec, exp, DP_OP_STARTS_WITH, tc);
+            return dp_cond_text(\dp_text_starts_with(), rec, exp, tc, \dp_values_starts_with()) ?? False;
+        },
+        "condition": *bool sub (hash<auto> rec, hash<DataProviderExpression> exp, *hash<auto> tc) {
+            return dp_cond_text(\dp_text_starts_with(), rec, exp, tc, \dp_values_starts_with());
         },
     },
     DP_OP_ENDS_WITH: {
@@ -2989,7 +3844,10 @@ public const hash<auto> ExtendedExpressionImplementations = {
             "return_type": AbstractDataProviderTypeMap."bool",
         },
         "impl": auto sub (hash<auto> rec, hash<DataProviderExpression> exp, *hash<auto> tc) {
-            return dp_eval_string_predicate(rec, exp, DP_OP_ENDS_WITH, tc);
+            return dp_cond_text(\dp_text_ends_with(), rec, exp, tc, \dp_values_ends_with()) ?? False;
+        },
+        "condition": *bool sub (hash<auto> rec, hash<DataProviderExpression> exp, *hash<auto> tc) {
+            return dp_cond_text(\dp_text_ends_with(), rec, exp, tc, \dp_values_ends_with());
         },
     },
     DP_OP_CONTAINS: {
@@ -3028,7 +3886,10 @@ public const hash<auto> ExtendedExpressionImplementations = {
             "return_type": AbstractDataProviderTypeMap."bool",
         },
         "impl": auto sub (hash<auto> rec, hash<DataProviderExpression> exp, *hash<auto> tc) {
-            return dp_eval_string_predicate(rec, exp, DP_OP_CONTAINS, tc);
+            return dp_cond_text(\dp_text_contains(), rec, exp, tc, \dp_values_contains()) ?? False;
+        },
+        "condition": *bool sub (hash<auto> rec, hash<DataProviderExpression> exp, *hash<auto> tc) {
+            return dp_cond_text(\dp_text_contains(), rec, exp, tc, \dp_values_contains());
         },
     },
     DP_OP_LIST_CONTAINS: {
@@ -3062,6 +3923,9 @@ public const hash<auto> ExtendedExpressionImplementations = {
             auto elem = dp_eval_arg(rec, exp, 1, tc);
             return inlist(elem, l);
         },
+        "condition": *bool sub (hash<auto> rec, hash<DataProviderExpression> exp, *hash<auto> tc) {
+            return dp_cond_list_contains(rec, exp, (dp_eval_arg3(rec, exp, 1, tc),), tc);
+        },
     },
     DP_OP_CONTAINS_ANY: {
         "exp": <DataProviderExpressionInfo>{
@@ -3069,7 +3933,9 @@ public const hash<auto> ExtendedExpressionImplementations = {
             "name": DP_OP_CONTAINS_ANY,
             "display_name": "contains any",
             "short_desc": "Returns True if the string contains any of the given substrings",
-            "desc": "Returns `True` if the given string contains any of the given strings",
+            "desc": "Returns `True` if the given string contains any of the given strings.  In a condition, a last "
+                "argument that is written without a value (`null`) leaves the option unset; if a field or another "
+                "expression in this place has no value, the result is unknown",
             "symbol": "containsAny",
             "render_template": "$arg[0] contains-any $arg[1]",
             "groups": "Comparison",
@@ -3102,24 +3968,10 @@ public const hash<auto> ExtendedExpressionImplementations = {
             "return_type": AbstractDataProviderTypeMap."bool",
         },
         "impl": auto sub (hash<auto> rec, hash<DataProviderExpression> exp, *hash<auto> tc) {
-            string str = dp_eval_arg(rec, exp, 0, tc);
-            hash<auto> parsed_args = dp_eval_contains_any_args(rec, exp, tc);
-            list<auto> elems = parsed_args.values;
-            auto options = parsed_args.options;
-            *hash<auto> locale_options = dp_get_string_predicate_locale_options(options, DP_OP_CONTAINS_ANY);
-            if (locale_options) {
-                foreach softstring chars in (elems) {
-                    if (dp_eval_locale_string_predicate(str, DP_OP_CONTAINS, chars, locale_options)) {
-                        return True;
-                    }
-                }
-                return False;
-            }
-            if (options) {
-                str = str.upr();
-                elems = map $1.upr(), elems;
-            }
-            return any str.contains($1), elems;
+            return dp_cond_text(\dp_text_contains_any(), rec, exp, tc) ?? False;
+        },
+        "condition": *bool sub (hash<auto> rec, hash<DataProviderExpression> exp, *hash<auto> tc) {
+            return dp_cond_text(\dp_text_contains_any(), rec, exp, tc);
         },
     },
     DP_OP_LIST_CONTAINS_ANY: {
@@ -3155,6 +4007,10 @@ public const hash<auto> ExtendedExpressionImplementations = {
             softlist<auto> l = dp_eval_arg(rec, exp, 0, tc);
             list<auto> vals = dp_eval_varargs_list(rec, exp, 1, exp.args.size(), tc);
             return any l.contains($1), vals;
+        },
+        "condition": *bool sub (hash<auto> rec, hash<DataProviderExpression> exp, *hash<auto> tc) {
+            return dp_cond_list_contains(rec, exp, dp_eval_varargs_list(rec, exp, 1, exp.args.size(),
+                dp_condition_context(tc)), tc);
         },
     },
     DP_OP_FIND_IN: {
@@ -3257,13 +4113,10 @@ public const hash<auto> ExtendedExpressionImplementations = {
             "return_type": AbstractDataProviderTypeMap."bool",
         },
         "impl": auto sub (hash<auto> rec, hash<DataProviderExpression> exp, *hash<auto> tc) {
-            string str = dp_eval_arg(rec, exp, 0, tc);
-            string pattern = dp_eval_arg(rec, exp, 1, tc);
-            int opts = DpLikeRegexOptions;
-            if (dp_eval_arg(rec, exp, 2, tc)) {
-                opts |= RE_Caseless;
-            }
-            return regex(str, dp_get_like_regex(pattern), opts);
+            return dp_cond_text(\dp_text_like(), rec, exp, tc, \dp_values_like()) ?? False;
+        },
+        "condition": *bool sub (hash<auto> rec, hash<DataProviderExpression> exp, *hash<auto> tc) {
+            return dp_cond_text(\dp_text_like(), rec, exp, tc, \dp_values_like());
         },
     },
 
@@ -3284,13 +4137,10 @@ public const hash<auto> ExtendedExpressionImplementations = {
             "return_type": AbstractDataProviderTypeMap."bool",
         },
         "impl": auto sub (hash<auto> rec, hash<DataProviderExpression> exp, *hash<auto> tc) {
-            string str = dp_eval_arg(rec, exp, 0, tc);
-            string pattern = dp_eval_arg(rec, exp, 1, tc);
-            int opts;
-            if (*list<auto> options = dp_eval_arg(rec, exp, 2, tc)) {
-                opts = foldl $1 | $2, (map RegexOpts{$1}, options);
-            }
-            return regex(str, dp_optimize_like_regex(pattern, opts), opts);
+            return dp_cond_text(\dp_text_regex_match(), rec, exp, tc) ?? False;
+        },
+        "condition": *bool sub (hash<auto> rec, hash<DataProviderExpression> exp, *hash<auto> tc) {
+            return dp_cond_text(\dp_text_regex_match(), rec, exp, tc);
         },
     },
     DP_OP_REGEX_NMATCH: {
@@ -3309,13 +4159,10 @@ public const hash<auto> ExtendedExpressionImplementations = {
             "return_type": AbstractDataProviderTypeMap."bool",
         },
         "impl": auto sub (hash<auto> rec, hash<DataProviderExpression> exp, *hash<auto> tc) {
-            string str = dp_eval_arg(rec, exp, 0, tc);
-            string pattern = dp_eval_arg(rec, exp, 1, tc);
-            int opts;
-            if (*list<auto> options = dp_eval_arg(rec, exp, 2, tc)) {
-                opts = foldl $1 | $2, (map RegexOpts{$1}, options);
-            }
-            return !regex(str, dp_optimize_like_regex(pattern, opts), opts);
+            return dp_cond_text(\dp_text_regex_nmatch(), rec, exp, tc) ?? False;
+        },
+        "condition": *bool sub (hash<auto> rec, hash<DataProviderExpression> exp, *hash<auto> tc) {
+            return dp_cond_text(\dp_text_regex_nmatch(), rec, exp, tc);
         },
     },
     DP_OP_REGEX_SUBST: {
@@ -4735,7 +5582,8 @@ public const hash<auto> ExtendedExpressionImplementations = {
                 "the expression as a string literal, such as `format(\"%s: %y\", @id, @data)`; a format string "
                 "taken from a field, a template reference or another expression is an error when the expression "
                 "is validated.  The number of values given must be the number of values that the format string "
-                "takes (`%%` is a percent sign and takes none); a field width or precision can be at most 1024",
+                "takes (`%%` is a percent sign and takes none); a field width or precision can be at most 1024.  A "
+                "value that is missing is formatted as such, also in a condition",
             "symbol": "format()",
             "groups": "Data Manipulation",
             "args": (DataProviderSignatureStringValueType, DataProviderSignatureAnyType),
@@ -5272,14 +6120,11 @@ public const hash<auto> ExtendedExpressionImplementations = {
             "return_type": AbstractDataProviderTypeMap."bool",
         },
         "impl": auto sub (hash<auto> rec, hash<DataProviderExpression> exp, *hash<auto> tc) {
-            # as with "in", each value is compared, and a single list value is expanded; DPQL gives
-            # "@a not in (1, 2)" as one argument for each value
-            softlist<auto> needles = map AbstractDataProvider::evalGenericExpressionValue(rec, $1, tc),
-                exp.args[1..];
-            if (needles.lsize() == 1 && needles[0].typeCode() == NT_LIST) {
-                needles = needles[0];
-            }
-            return !dp_inlist(dp_eval_arg(rec, exp, 0, tc), needles);
+            # DPQL gives "@a not in (1, 2)" as one argument for each value
+            return dp_not3(dp_cond_in(rec, exp, tc)) ?? False;
+        },
+        "condition": *bool sub (hash<auto> rec, hash<DataProviderExpression> exp, *hash<auto> tc) {
+            return dp_not3(dp_cond_in(rec, exp, tc));
         },
     },
     DP_FUNC_COALESCE: {
@@ -5342,7 +6187,7 @@ public const hash<auto> ExtendedExpressionImplementations = {
         },
         "impl": auto sub (hash<auto> rec, hash<DataProviderExpression> exp, *hash<auto> tc) {
             auto val = dp_eval_arg(rec, exp, 0, tc);
-            return dp_eq(val, dp_eval_arg(rec, exp, 1, tc)) ? NOTHING : val;
+            return dp_nullif(val, dp_eval_arg(rec, exp, 1, tc), tc);
         },
     },
 
@@ -5637,8 +6482,10 @@ public const hash<auto> ExtendedExpressionImplementations = {
             "return_type": AbstractDataProviderTypeMap."string",
         },
         "impl": auto sub (hash<auto> rec, hash<DataProviderExpression> exp, *hash<auto> tc) {
-            return foldl $1 + $2,
-                (map string(AbstractDataProvider::evalGenericExpressionValue(rec, $1, tc)), exp.args);
+            list<auto> values = ();
+            map (push values, AbstractDataProvider::evalGenericExpressionValue(rec, $1, tc)), exp.args;
+            # in a condition, NULL is a missing value like any other
+            return foldl $1 + $2, (map $1 === NULL && tc{DpConditionKey} ? "" : string($1), values);
         },
     },
 

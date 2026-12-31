@@ -71,6 +71,7 @@ public class ConditionExpressionOperatorsTest inherits QUnit::Test {
         addTestCase("comparisons in updates and deletes", \conditionTest());
         addTestCase("conditions that are refused", \refusedTest());
         addTestCase("values of a record that cannot be compared", \recordValueTest());
+        addTestCase("the same with two arguments and with an option that is not set", \noOptionTest());
         set_return_value(main());
     }
 
@@ -253,6 +254,39 @@ public class ConditionExpressionOperatorsTest inherits QUnit::Test {
                 assertThrows("WHERE-ERROR", "field \"any\".*not text", \cond.fits(), {"any": val},
                     sprintf("%s: %y", op, val));
             }
+        }
+    }
+
+    #! Two arguments are compared directly; with a third one, the arguments are evaluated as an expression
+    noOptionTest() {
+        list<auto> values = ("abc", "", "a\nb", "$local:x", 1, 1.5, 2n, True, 2026-01-01, <616263>,
+            (1,), (), {"a": 1}, {});
+        int errors = 0;
+        foreach string op in (DP_OP_LIKE, DP_OP_STARTS_WITH, DP_OP_ENDS_WITH, DP_OP_CONTAINS) {
+            foreach auto text in (values) {
+                foreach auto part in (values) {
+                    hash<auto> direct = ConditionExpressionOperatorsTest::getResult(op, text, (part,));
+                    hash<auto> option = ConditionExpressionOperatorsTest::getResult(op, text, (part, False));
+                    assertEq(option, direct, sprintf("%s: %y, %y", op, text, part));
+                    if (direct.err) {
+                        ++errors;
+                    }
+                }
+            }
+            # a hash is an error as the text and as the part of it
+            assertTrue(exists ConditionExpressionOperatorsTest::getResult(op, {"a": 1}, ("a",)).err, op);
+            assertTrue(exists ConditionExpressionOperatorsTest::getResult(op, "a", ({"a": 1},)).err, op);
+        }
+        assertGt(0, errors, "errors are compared too");
+    }
+
+    #! Returns the result of a condition on one record, or the code and the text of its error
+    private static hash<auto> getResult(string op, auto text, list<auto> args) {
+        try {
+            return {"result": AbstractDataProviderRecordIterator::matchGeneric({"v": text},
+                ConditionExpressionOperatorsTest::exp(op, "v", args))};
+        } catch (hash<ExceptionInfo> ex) {
+            return {"err": ex.err, "desc": ex.desc};
         }
     }
 }

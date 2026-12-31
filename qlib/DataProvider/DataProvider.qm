@@ -78,7 +78,7 @@ module DataProvider {
 %ifndef NoXml
         extra += XmlExpressionImplementations;
 %endif
-        foreach hash<auto> i in (extra.pairIterator()) {
+        foreach hash<auto> i in (dp_add_value_args(extra).pairIterator()) {
             AbstractDataProvider::registerExpressionImplementation(i.key, i.value);
         }
 
@@ -1269,14 +1269,69 @@ pipeline.append(new QoreFilterRecordsProcessor({
     - <tt>||</tt> - logical OR
     - \c ! - logical NOT
 
+    @anchor dpql_missing_values
+    @par Missing Values in Conditions
+    A condition on a missing value is unknown, as in SQL, and only a condition that is \c true finds, updates or deletes
+    a record.  A value is missing if it is @ref nothing or @ref null, or if the record does not have the field; empty
+    text, \c 0 and \c false are values.  A data provider can be stricter in an update or a delete than in a search and
+    leave out more records with a missing value; its documentation says so.
+    - every comparison with a missing value is unknown, also \c !=, <tt>not in</tt> and the text operators, and also if
+      both values are missing: <tt>\@n != 5</tt> does not find a record without \c n
+    - \c ! keeps an unknown condition unknown: <tt>!(\@n == 5)</tt> does not find a record without \c n either
+    - \c && is \c false if one of its conditions is \c false, and <tt>||</tt> is \c true if one of its conditions is
+      \c true; otherwise the result is unknown if one of the conditions is unknown
+    - \c in is \c true if a value of the list is equal; if there is none and the list has a missing value, it is unknown
+    - \c listContains and \c listContainsAny follow the same rule, and are unknown without a list: use
+      <tt>\@tags == null || !listContains(\@tags, &quot;x&quot;)</tt> to find the records without a list as well
+    - \c +, \c -, \c *, <tt>/</tt> and <tt>%</tt> with a missing operand have no value, also for text and dates, so a
+      comparison with the result is unknown; a division by zero is an error
+    - a function that needs a value has none without it: with \c n missing, <tt>upr(\@n) == &quot;A&quot;</tt>,
+      <tt>abs(\@n) \> 1</tt>, <tt>\@n[0] == 1</tt> and <tt>any \@id == 1, \@n</tt> are unknown, and so are
+      <tt>toInt(\@n) == 0</tt> and <tt>length(\@n) == 0</tt>; an empty list and empty text have the length \c 0, so
+      <tt>\@list == null || length(\@list) == 0</tt> finds the records without a list as well.  Functions that are
+      made for a missing value get it: \c coalesce(), \c nullif(), \c is_blank(), \c isNull(), \c isNotNull(),
+      <tt>has-value()</tt>, \c is_type() and \c ternary(); \c concat(), \c greatest() and \c least() pass over it
+
+    Only a missing value that is written in the condition asks if there is a value: <tt>\@n == null</tt> (or
+    <tt>isNull(\@n)</tt>) finds the records without \c n, and <tt>\@n != null</tt> the others.  To find the records
+    without a value as well, write it in the condition:
+    @code{.py}
+# all records but the ones with the value 5, also the ones without a value
+@n != 5 || @n == null
+    @endcode
+    In a search, a template reference without a value is the same as a written \c null; in an update or a delete it is
+    refused before anything is changed.
+
+    A value that was looked up elsewhere and not found is written as an expression without a value, not as \c null:
+    <tt>\@n == coalesce(null, null)</tt> is unknown for every record, also in a \c !, while <tt>\@n == null</tt> finds
+    the records without \c n, which can be the wrong ones for an update or a delete.  A hash of field values as the
+    condition has no form for this: a missing value in it always finds the records without a value.
+
+    The strict comparisons \c === and \c !== follow the rules of \c == and \c != and compare the types as well.
+    \c exists is always \c true or \c false.  So are \c any and \c all for a list, where an item for which the condition
+    is unknown is not accepted; without a list they are unknown.  An expression that is evaluated for its value, such
+    as a field of a mapping, is \c false where a condition is unknown, and its \c +, \c -, \c * and <tt>/</tt> take a
+    missing operand as \c 0 or empty text (see
+    @ref DataProvider::AbstractDataProvider::evalGenericCondition() "AbstractDataProvider::evalGenericCondition()").
+
+    A condition that a database or a service evaluates follows the rules of that system.  The function
+    @ref SqlUtil::op_ne() "op_ne()" of the SqlUtil module finds the rows with a \c NULL value as well.
+
     @anchor dpql_exists
     @par Fields That a Record Does Not Have
-    A field reference to a field that the record does not have raises an error; <tt>exists \@field</tt> is \c true
+    A field that is not in the record type of a data provider is refused with \c INVALID-FIELD in a search, an update or
+    a delete before anything is read.  In a condition on a record of another type, a field that the record does not have
+    is a missing value (@ref dpql_missing_values); in an expression that is evaluated for its value, and in a condition
+    on a block of columns, it is an error.  A data provider that compares records in memory and does not know their
+    record type cannot tell a misspelled name from a missing value: it should refuse an update or a delete with
+    <tt>\@field == null</tt> if it has read records and none of them has the field.
+
+    <tt>exists \@field</tt> is \c true
     when the record has the field with a value, and \c false when it does not have it or its value is \c null (as
     with Qore's \c exists operator; an SQL \c NULL is a value), so records of different shapes can be told apart,
     and a record gives the same result on its own and in a block, where every record has every field:
-    <tt>exists \@type && \@type == &quot;return&quot;</tt> is \c false for a record without \c type, while
-    <tt>\@type == &quot;return&quot;</tt> raises an error for it.  \c exists binds tighter than any
+    <tt>!exists \@type || \@type == &quot;return&quot;</tt> is \c true for a record without \c type, while
+    <tt>\@type == &quot;return&quot;</tt> is unknown for it.  \c exists binds tighter than any
     other operator (<tt>!exists \@type</tt>, <tt>exists \@type == false</tt>), and its field reference can be in
     parentheses (<tt>exists(\@type)</tt>).  Its field reference is a path:
     - <tt>exists \@a.b</tt> and <tt>exists \@a{b}</tt>: the record has \c a, which is a hash with the key \c b
@@ -1287,7 +1342,7 @@ pipeline.append(new QoreFilterRecordsProcessor({
     - the field reference is a path as everywhere else (@ref dpql_field_paths): <tt>exists \@&quot;x.y&quot;</tt> is the
       path \c x, \c y, and <tt>exists \@&quot;a\\.b&quot;</tt> is the key <tt>a.b</tt>
 
-    <tt>isNotNull(\@field)</tt> is also \c false for an SQL \c NULL, and needs the record to have the field.  A
+    <tt>isNotNull(\@field)</tt> is also \c false for an SQL \c NULL.  A
     database cannot search with \c exists, as every row has every column: it is not pushed down, and is
     evaluated on the records read where the provider filters on the client (such as a database table with the
     \c allow_client_side_filter search option); a provider that searches only on its server reports it with
@@ -1338,6 +1393,18 @@ pipeline.append(new QoreFilterRecordsProcessor({
     - in a comparison, a number with a fraction and the digits of the float written with 16 or 17 digits is equal to the
       float too, such as <tt>number(0.1)</tt>, which is \c 0.10000000000000001n; a whole float from \c 1e15 is compared
       with its exact value, also with an integer, and a string with an exponent or more than 15 characters as a number
+    - a string with a number is compared with a number as the number that it stands for, in searches, updates and
+      deletes: \c "5", \c "5.0" and \c "05" are equal to \c 5, \c "0.30" is equal to a decimal field of \c 0.3n, and
+      \c "10" is greater than \c 9.  A string of up to 15 characters without an exponent is a number if it has only an
+      optional sign, digits and an optional decimal point; a longer one or one with an exponent can also have white
+      space around the number.  Other text, such as \c "abc", <tt>" 5"</tt> or an empty string, is not equal to any
+      number; an update or a delete that compares its order with a number is refused.  Two strings are compared as text
+    - with \c ==, \c !=, \c in, <tt>not in</tt> and \c nullif, a value that was calculated is not found if it is only
+      near to the number of the string: the binary sum of \c 0.1 and \c 0.2 in a record is not equal to \c "0.3", nor is
+      a decimal number that has more digits.  To find a float, use a range, such as
+      <tt>\@x between 0.2999 and 0.3001</tt>, or a decimal number, which is compared by 15 digits:
+      <tt>\@x == toNumber("0.3")</tt>.  A search condition \c in with a hash still looks for the text of the number
+      among the keys
     - for a float with a float or integer, <tt>+</tt>, <tt>-</tt>, <tt>*</tt>, <tt>/</tt> and <tt>%</tt>
       calculate with the shortest decimal values that reproduce the inputs and round once to a float.
       Thus <tt>0.1 + 0.2 == 0.3</tt> and <tt>0.3 % 0.1 == 0.0</tt>. If either input needs more than
@@ -2651,6 +2718,46 @@ auto v = limit.acceptsValue(NOTHING);  # NOTHING, not 20
       and
       @ref DataProvider::AbstractWatchDataProviderBase::getServiceTime()
       "AbstractWatchDataProviderBase::getServiceTime()"
+    - behaviour change: a condition on a missing value is unknown, as in SQL, in searches, updates, deletes and filters:
+      a record without a value fits neither a comparison, also not \c != and <tt>not in</tt>, nor its negation, and a
+      field that a record does not have is a missing value and no error; <tt>\@n != 5 || \@n == null</tt> finds the
+      records without a value as well (see @ref dpql_missing_values)
+      (<a href="https://github.com/qoretechnologies/qore/issues/10169">issue 10169</a>)
+    - behaviour change: a list with elements that is written as a condition, or as an argument of \c &&, \c || or \c !,
+      is refused; it was true for every record
+      (<a href="https://github.com/qoretechnologies/qore/issues/10169">issue 10169</a>)
+    - behaviour change: a search that a database evaluates no longer leaves out a value that is written as a condition
+      in \c &&: no record fits a missing value, and a list is refused; without them, more records were found
+      (<a href="https://github.com/qoretechnologies/qore/issues/10169">issue 10169</a>)
+    - behaviour change: a condition on a field that the record type of a data provider does not have is refused with
+      \c INVALID-FIELD before anything is read
+      (<a href="https://github.com/qoretechnologies/qore/issues/10169">issue 10169</a>)
+    - behaviour change: in a condition, an operator that an application registers in place of one of this module gets
+      its arguments evaluated and is not called for a missing value; \c !, \c && and \c || are always those of this
+      module (see
+      @ref DataProvider::AbstractDataProvider::registerExpressionImplementation() "registerExpressionImplementation()")
+      (<a href="https://github.com/qoretechnologies/qore/issues/10169">issue 10169</a>)
+    - added @ref DataProvider::AbstractDataProvider::evalGenericCondition()
+      "AbstractDataProvider::evalGenericCondition()", which tells an unknown condition from one that is false,
+      @ref DataProvider::AbstractDataProvider::evalGenericConditionOperand() "evalGenericConditionOperand()" and
+      @ref DataProvider::AbstractDataProvider::getUnknownField() "getUnknownField()"
+      (<a href="https://github.com/qoretechnologies/qore/issues/10169">issue 10169</a>)
+    - behaviour change, also against %Qore 2.x: conditions compare a number with a string as the number that the string
+      stands for: \c 5 finds \c "5.0", \c 0.3n finds \c "0.30", and a calculated number is compared by its exact value,
+      also a text field in an update or a delete (see @ref dpql_number_float "Numbers and Floats")
+      (<a href="https://github.com/qoretechnologies/qore/issues/10434">issue 10434</a>)
+    - added @ref DataProvider::DataProviderSearchCondition "DataProviderSearchCondition" for data providers that compare
+      the condition of a search themselves: it reads text in a record as the type of the field, as an update or a
+      delete does
+      (<a href="https://github.com/qoretechnologies/qore/issues/10434">issue 10434</a>)
+    - behaviour change: \c nullif() gives its first argument if one of the arguments is missing, as in SQL; it gave no
+      value for \c 0, @ref False or an empty string with a missing second argument
+      (<a href="https://github.com/qoretechnologies/qore/issues/10434">issue 10434</a>)
+    - a search of a data provider that evaluates conditions itself, such as those for CSV files, fixed-length files and
+      dataframes, accepts an expression that an application registers as the whole condition; it was accepted only as
+      an argument of another expression (see
+      @ref DataProvider::AbstractDataProvider::evaluatesSearchConditions() "evaluatesSearchConditions()")
+      (<a href="https://github.com/qoretechnologies/qore/issues/10434">issue 10434</a>)
 
     @section dataprovider_v3_76 DataProvider v3.76
     - code that a sandbox governs gets what it needs from the catalog also when a catalog worker waits for its thread: a

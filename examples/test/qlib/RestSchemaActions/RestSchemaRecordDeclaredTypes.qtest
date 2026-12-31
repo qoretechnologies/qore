@@ -149,6 +149,7 @@ public class RestSchemaRecordDeclaredTypesTest inherits QUnit::Test {
         addTestCase("a number compared as a date by any operand", \unitTest());
         addTestCase("a field for a date without a value compared with a number", \missingDateTest());
         addTestCase("a field without a value", \missingTest());
+        addTestCase("a record without the field", \leftOutTest());
         addTestCase("text without a time zone", \timeZoneTest());
         addTestCase("the records keep their values", \recordTest());
         set_return_value(main());
@@ -286,9 +287,9 @@ public class RestSchemaRecordDeclaredTypesTest inherits QUnit::Test {
             assertEq(i.value, del(Good, cond), i.key + ": delete");
         }
 
-        # an expression without a result is false, also beside a comparison with a date
+        # an expression without a result is unknown, also when it is negated beside a comparison with a date
         list<auto> records = (Good[0] + {"changed": NOTHING}, Good[1]);
-        assertEq("a", search(records, DataProvider::parseDpqlExpression(
+        assertEq("", search(records, DataProvider::parseDpqlExpression(
             '!coalesce(@changed) && @created < 2026-03-01T13:00:00Z')));
     }
 
@@ -319,8 +320,8 @@ public class RestSchemaRecordDeclaredTypesTest inherits QUnit::Test {
         cond = DataProvider::parseDpqlExpression('@created not in ("soon")');
         assertEq("", search(Good, cond));
         checkRefused(Good, cond, "created", False);
-        # a field without a value is not in the list
-        assertEq("ace", search(Good + Empty, rows[0][0]));
+        # it is not known if a field without a value is in the list
+        assertEq("ac", search(Good + Empty, rows[0][0]));
     }
 
     missingElementTest() {
@@ -638,8 +639,7 @@ public class RestSchemaRecordDeclaredTypesTest inherits QUnit::Test {
         list<auto> records = (numbers, base + {"id": "e", "name": "e", "created": NOTHING, "changed": NOTHING});
         foreach list<auto> args in ((created, NOTHING), (created, NULL), (NOTHING, created)) {
             hash<DataProviderExpression> cond = RestSchemaRecordDeclaredTypesTest::exp(DP_SEARCH_OP_NE, args);
-            assertRegex("^ae?$", search(records, cond), sprintf("%y", cond));
-            # a delete also takes nothing and NULL as the same: the record without a value stays
+            assertEq("a", search(records, cond), sprintf("%y", cond));
             assertEq("a", del(records, cond), sprintf("%y: delete", cond));
         }
         assertEq("a", del(records, RestSchemaRecordDeclaredTypesTest::exp(DP_SEARCH_OP_NE, (created, NOTHING))));
@@ -783,8 +783,7 @@ public class RestSchemaRecordDeclaredTypesTest inherits QUnit::Test {
         foreach auto value in ((NOTHING, NULL)) {
             hash<DataProviderExpression> cond = RestSchemaRecordDeclaredTypesTest::exp(DP_SEARCH_OP_NE,
                 (created, value));
-            assertRegex("^a?d$", search(records, cond), sprintf("%y", cond));
-            # a delete also takes nothing and NULL as the same: the record without a value stays
+            assertEq("d", search(records, cond), sprintf("%y", cond));
             assertEq("d", del(records, cond), sprintf("%y: delete", cond));
         }
         assertEq("d", del(records, RestSchemaRecordDeclaredTypesTest::exp(DP_SEARCH_OP_NE, (created, NULL))));
@@ -792,7 +791,7 @@ public class RestSchemaRecordDeclaredTypesTest inherits QUnit::Test {
     }
 
     missingTest() {
-        # a record without a value gives the same result as in the DataProvider module
+        # no comparison with a value finds a record without a value
         list<auto> records = Good + Empty;
         foreach list<auto> row in (Rows) {
             if (row[0] == "owner.since") {
@@ -800,8 +799,7 @@ public class RestSchemaRecordDeclaredTypesTest inherits QUnit::Test {
             }
             hash<DataProviderExpression> cond = RestSchemaRecordDeclaredTypesTest::exp(row[1],
                 (RestSchemaRecordDeclaredTypesTest::field(row[0]),) + row[2]);
-            bool fits = AbstractDataProvider::evalGenericExpression(Empty, cond) ?? False;
-            assertEq(row[3] + (fits ? "e" : ""), search(records, cond), sprintf("%y", cond));
+            assertEq(row[3], search(records, cond), sprintf("%y", cond));
         }
         # the condition asks for no value
         foreach string name in ("created", "count", "open") {
@@ -816,6 +814,92 @@ public class RestSchemaRecordDeclaredTypesTest inherits QUnit::Test {
         assertEq("b", search(records, DataProvider::parseDpqlExpression('@created == 2026-03-01T12:00:00Z')));
         assertEq("a", search(records, DataProvider::parseDpqlExpression('@created < 2026-03-01T12:00:00Z')));
         assertEq("a", search(records, DataProvider::parseDpqlExpression('@count < 10')));
+    }
+
+    #! returns the names of the records updated
+    private string update(list<auto> records, hash<DataProviderExpression> cond) {
+        StoreClient client();
+        RestSchemaTableDataProvider t = table(records, \client);
+        int count = t.updateRecords({"name": "new"}, cond);
+        list<string> paths = map $1, client.requests, $1.equalPartial("PATCH ");
+        assertEq(count, paths.size());
+        return (map $1.substr(-1), paths).join("");
+    }
+
+    #! a field that a record does not have is missing like one without a value, and nothing is sent for such a record
+    leftOutTest() {
+        list<auto> empty = (
+            Empty,
+            {"id": "f", "name": "f"},
+            {"id": "g", "name": "g", "created": NULL, "changed": NULL, "count": NULL, "open": NULL, "owner": NULL},
+        );
+        # there is no other date to compare with, so that the function gives the one in the condition
+        hash<auto> other = {"id": "h", "name": "h", "created": "2026-03-01T11:00:00Z"};
+        foreach list<auto> row in ((
+            # the condition, the records that fit, and the ones that fit its negation
+            ('@created < 2026-03-01T12:00:00Z', "a", "bc"),
+            ('2026-03-01T12:00:00Z > @created', "a", "bc"),
+            ('@created >= 2026-03-01T12:00:00Z', "bc", "a"),
+            ('@created == 2026-03-01T12:00:00Z', "b", "ac"),
+            ('@created != 2026-03-01T12:00:00Z', "ac", "b"),
+            ('@created in (2026-03-01T12:00:00Z)', "b", "ac"),
+            ('@created not in (2026-03-01T12:00:00Z)', "ac", "b"),
+            ('@owner.since < 2026-03-01T12:00:00Z', "a", "bc"),
+            ('@count < 10', "a", "bc"),
+            ('@count != 10', "ac", "b"),
+            ('@open == true', "ac", "b"),
+            ('@open == false', "b", "ac"),
+            ('@changed > @created', "b", "ac"),
+            ('@created == null', "efg", "abc"),
+            ('@created != null', "abc", "efg"),
+            ('@created < 2026-03-01T12:00:00Z || @created == null', "aefg", "bc"),
+        )) {
+            foreach string dpql in (row[0], "!(" + row[0] + ")") {
+                hash<DataProviderExpression> cond = DataProvider::parseDpqlExpression(dpql);
+                assertEq(row[$# + 1], search(Good + empty, cond), dpql);
+                assertEq(row[$# + 1], update(Good + empty, cond), dpql + ": update");
+                assertEq(row[$# + 1], del(Good + empty, cond), dpql + ": delete");
+            }
+        }
+
+        # both sides are missing; a date and a number are not compared then, so that nothing is refused
+        foreach string op in ("<=", ">=", "<", ">", "==", "!=", "in", "not in") {
+            string dpql = "@created " + op + (op =~ /in/ ? " (@count, @count)" : " @count");
+            foreach string text in (dpql, "!(" + dpql + ")") {
+                hash<DataProviderExpression> cond = DataProvider::parseDpqlExpression(text);
+                assertEq("", search(empty, cond), text);
+                assertEq("", update(empty, cond), text + ": update");
+                assertEq("", del(empty, cond), text + ": delete");
+            }
+        }
+
+        # a field that is left out inside a calculation or a function
+        foreach list<string> row in ((
+            ('@created < coalesce(@changed, 2026-03-01T12:00:00Z)', "bh"),
+            ('!(@created < coalesce(@changed, 2026-03-01T12:00:00Z))', "ac"),
+            ('coalesce(@changed, @created) == null', "efg"),
+            ('!(coalesce(@changed, @created) == null)', "abch"),
+        )) {
+            hash<DataProviderExpression> cond = DataProvider::parseDpqlExpression(row[0]);
+            assertEq(row[1], search(Good + empty + other, cond), row[0]);
+            assertEq(row[1], update(Good + empty + other, cond), row[0] + ": update");
+            assertEq(row[1], del(Good + empty + other, cond), row[0] + ": delete");
+        }
+
+        # a name that the record type does not have is an error before anything is read
+        foreach string dpql in ('@craeted < 2026-03-01T12:00:00Z', '!(@craeted < 2026-03-01T12:00:00Z)',
+                '@created < coalesce(@chnaged, 2026-03-01T12:00:00Z)') {
+            hash<DataProviderExpression> cond = DataProvider::parseDpqlExpression(dpql);
+            StoreClient client();
+            RestSchemaTableDataProvider t = table(Good + empty, \client);
+            string regex = "field \"(craeted|chnaged)\"";
+            assertThrows("INVALID-FIELD", regex, \t.searchRecords(), cond, dpql);
+            assertThrows("UPDATE-RECORDS-ERROR", "INVALID-FIELD.*" + regex, \t.updateRecords(),
+                ({"name": "new"}, cond), dpql + ": update");
+            assertThrows("DELETE-RECORDS-ERROR", "INVALID-FIELD.*" + regex, \t.deleteRecords(), cond,
+                dpql + ": delete");
+            assertEq((), client.requests, dpql);
+        }
     }
 
     timeZoneTest() {

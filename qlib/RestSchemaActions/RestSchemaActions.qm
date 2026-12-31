@@ -28,7 +28,7 @@
 # don't use "$" for vars, members, and methods, assume local variable scope
 %modern
 
-%requires(reexport) DataProvider >= 3.67
+%requires(reexport) DataProvider >= 3.77
 %requires(reexport) RestSchemaDataProvider >= 2.15
 %requires(reexport) OpenApi3 >= 1.12
 %requires(reexport) RestClient >= 2.32
@@ -510,6 +510,13 @@ module RestSchemaActions {
       with @ref nothing or @ref NULL now send JSON \c null when the update action's schema explicitly allows \c null
       (for both flat-body and \c write_list_options list-body updates) and raise \c REST-SCHEMA-RECORD-ERROR before
       sending a request otherwise (including for properties declared without a type)
+    - behaviour change: a comparison with a missing value is unknown in a search of a record table, as in SQL and as in
+      its updates and deletes, so that such a record fits neither the comparison nor its negation; a field that a
+      record does not have is a missing value and no error (see @ref restschemarecordfilter_types and
+      @ref dpql_missing_values)
+    - behaviour change: an update or a delete with \c concat, \c greatest, \c least or \c format in its condition
+      takes the records that a search with the same condition finds, also if an argument of the function is missing
+      (see @ref restschemarecordfilter_write)
 
     @section restschemaactionsv1_17 RestSchemaActions v1.17
     - if a record cannot be created in a table, the description of the error says in more cases that it is not known if

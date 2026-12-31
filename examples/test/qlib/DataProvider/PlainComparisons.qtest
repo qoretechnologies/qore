@@ -1,0 +1,162 @@
+#!/usr/bin/env qore
+# -*- mode: qore; indent-tabs-mode: nil -*-
+# Copyright (C) 2026 Qore Technologies, s.r.o.
+
+# Comparisons of fields and constants in conditions: the shorter way gives the results of the general one; see
+# MissingValues.qtest for the rules
+
+%modern
+
+%prepend-module-path "${SCRIPT_DIR}/../../../../qlib"
+%requires QUnit
+%requires DataProvider
+
+%exec-class PlainComparisonsTest
+
+public class PlainComparisonsTest inherits QUnit::Test {
+    private {
+        #! The other names of the comparisons
+        const Aliases = {
+            DP_SEARCH_OP_EQ: "eq", DP_SEARCH_OP_NE: "ne", DP_SEARCH_OP_LT: "lt", DP_SEARCH_OP_LE: "le",
+            DP_SEARCH_OP_GT: "gt", DP_SEARCH_OP_GE: "ge",
+        };
+    }
+
+    constructor() : QUnit::Test("PlainComparisonsTest", "1.0", \ARGV) {
+        addTestCase("comparisons of plain operands", \plainComparisons());
+        set_return_value(main());
+    }
+
+    private static string tri(*bool val) {
+        return exists val ? (val ? "T" : "F") : "U";
+    }
+
+    private static hash<DataProviderExpression> op(string op, list<auto> args) {
+        return <DataProviderExpression>{"exp": op, "args": args};
+    }
+
+    #! Returns the result of a condition, or the error with its text, without the name of the operator
+    private static string outcome(hash<auto> rec, auto cond, bool as_value) {
+        try {
+            if (as_value) {
+                # below an expression that is evaluated for its value, the record must have the field
+                auto rv = AbstractDataProvider::evalGenericExpressionValue(rec, op(DP_FUNC_COALESCE, (cond, "none")));
+                return sprintf("%s %y", rv.type(), rv);
+            }
+            return tri(AbstractDataProvider::evalGenericCondition(rec, cond));
+        } catch (hash<ExceptionInfo> ex) {
+            return sprintf("%s: %s", ex.err, ex.desc);
+        }
+    }
+
+    #! A comparison of fields and constants gives what the same code gives by the other name of the operator
+    /** The comparisons are evaluated in a shorter way by their own names only, so the other names give the results,
+        the errors and the texts of the general way.  Below an expression that is evaluated for its value, the shorter
+        way is taken only below "not", "and" and "or".
+    */
+    plainComparisons() {
+        string latin = convert_encoding("\u00e4b", "ISO-8859-1");
+        list<auto> values = (
+            NOTHING, NULL, False, True, 0, 5, 9223372036854775807, 0.1, 9223372036854775807.0, 5n, 0.1n, "", "5", "abc",
+            latin, "\u00e4b", 2026-12-29T09:11:12.123456Z, 5D, (5,), {"k": 5}, <35>,
+        );
+        hash<DataProviderFieldReference> a({"field": "a"});
+        hash<DataProviderFieldReference> b({"field": "b"});
+        int results = 0;
+        foreach hash<auto> i in (Aliases.pairIterator()) {
+            list<string> differences = ();
+            # how often each result occurs, so that equal results are not only equal errors
+            hash<string, int> pairs = {"T": 0, "F": 0, "U": 0, "error": 0};
+            foreach auto x in (values) {
+                int xn = $#;
+                foreach auto y in (values) {
+                    int yn = $#;
+                    hash<auto> rec = {"a": x, "b": y};
+                    foreach list<auto> args in (((a, b), (a, y), (x, b), (x, y))) {
+                        string plain = PlainComparisonsTest::outcome(rec, op(i.key, args), False);
+                        string general = PlainComparisonsTest::outcome(rec, op(i.value, args), False);
+                        ++results;
+                        ++pairs{pairs.hasKey(plain) ? plain : "error"};
+                        if (plain != general) {
+                            push differences, sprintf("values %d and %d, operands %y: %s, not %s", xn, yn, args, plain,
+                                general);
+                        }
+                    }
+                }
+            }
+            assertEq((), differences, i.key + ": pairs of values");
+            foreach string result in (("T", "F", "U")) {
+                assertGt(0, pairs{result}, sprintf("%s: pairs with the result %s", i.key, result));
+            }
+
+            # fields that the record does not have, and paths into a hash and into a value that is not a hash
+            differences = ();
+            hash<auto> rec = {"h": {"k": 5, "none": NOTHING}, "t": "text", "five": 5, "null": NULL};
+            list<auto> fields = map <DataProviderFieldReference>{"field": $1},
+                ("absent", "h.k", "h.none", "h.absent", "h.k.deeper", "t.k", "null.k", "absent.k", "five", "h");
+            foreach auto x in (fields) {
+                foreach auto y in ((fields[0], fields[8], 5, NULL)) {
+                    foreach list<auto> args in (((x, y), (y, x))) {
+                        foreach bool as_value in ((False, True)) {
+                            hash<string, hash<DataProviderExpression>> conds = {
+                                "plain": op(i.key, args),
+                                "general": op(i.value, args),
+                            };
+                            # alone, and below "not", "and" and "or"
+                            list<string> plain = ();
+                            list<string> general = ();
+                            foreach hash<auto> c in (conds.pairIterator()) {
+                                list<auto> forms = (
+                                    c.value,
+                                    op(DP_SEARCH_OP_NOT, (c.value,)),
+                                    op(DP_OP_AND, (DataProvider::parseDpqlExpression("@five == 5"), c.value)),
+                                    op(DP_OP_OR, (c.value, DataProvider::parseDpqlExpression("@five == 6"))),
+                                );
+                                list<string> out = map PlainComparisonsTest::outcome(rec, $1, as_value), forms;
+                                results += out.size();
+                                if (c.key == "plain") {
+                                    plain = out;
+                                    map ++pairs.error, out, $1 =~ /^[A-Z-]+: /;
+                                } else {
+                                    general = out;
+                                }
+                            }
+                            if (plain != general) {
+                                push differences, sprintf("%y, for its value: %y: %y, not %y", args, as_value, plain,
+                                    general);
+                            }
+                        }
+                    }
+                }
+            }
+            assertEq((), differences, i.key + ": fields and paths");
+            assertGt(0, pairs.error, i.key + ": errors");
+
+            # as the condition on the items of a list: one with every value, where an equal and another item are always
+            # found, and one with a single item
+            hash<string, int> found = {"T": 0, "F": 0};
+            foreach hash<auto> items in (({"l": map ("a": $1), values}, {"l": ({"a": 5},)})) {
+                int items_no = $#;
+                foreach auto y in (values) {
+                    hash<string, string> out = map {$1: PlainComparisonsTest::outcome(items, op(DP_OP_ANY,
+                        (op($1, (a, y)), <DataProviderFieldReference>{"field": "l"})), False)}, (i.key, i.value);
+                    results += 2;
+                    assertEq(out{i.value}, out{i.key}, sprintf("any item %s value %d, list %d", i.key, $#, items_no));
+                    if (found.hasKey(out{i.key})) {
+                        ++found{out{i.key}};
+                    }
+                }
+            }
+            assertGt(0, found.T, i.key + ": found in the list");
+            assertGt(0, found.F, i.key + ": not found in the list");
+        }
+        # 6 operators: 21 x 21 pairs in 4 forms; 10 x 4 pairs in 2 orders, 2 ways and 4 forms, by both names; 21 values
+        # for 2 lists, by both names
+        assertEq(21, values.size());
+        assertEq(6 * (21 * 21 * 4 + 10 * 4 * 2 * 2 * 4 * 2 + 21 * 2 * 2), results);
+        # without a record, a field that is not there is an error, not a missing value
+        string error = PlainComparisonsTest::outcome({"b": 1}, op(DP_SEARCH_OP_EQ, (a, 1)), True);
+        assertTrue(error.equalPartial("INVALID-OPERATION: "), error);
+        assertEq("U", PlainComparisonsTest::outcome({"b": 1}, op(DP_SEARCH_OP_EQ, (a, 1)), False));
+    }
+}

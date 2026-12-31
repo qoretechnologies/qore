@@ -130,7 +130,8 @@ class SqliteRecordTypes inherits QUnit::Test {
         }
         string negated = "!(" + cmp + ")";
         list<auto> ids = map $1.id, provider.searchRecords(negated, Options);
-        assertEq((1, 2, 3), ids);
+        # it is not known if a date that cannot be read, or that is null, is later
+        assertEq((2,), ids);
         assertEq(ids, provider.searchRecordsBulk(3, negated, Options).getValue().id);
         string either = cmp + " || @id == 1";
         assertEq("invalid", provider.searchSingleRecord(either, Options).ordered);
