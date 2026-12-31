@@ -50,7 +50,6 @@ foreach int i in (r) {
 }
 # i=0
 # i=1
-# i=2
     @endcode
 
     @see range()
@@ -64,7 +63,7 @@ qclass RangeIterator [arg=RangeIterator* i; ns=Qore; vparent=AbstractIterator<au
 
 //! creates the numerical sequence iterator with the initial arguments
 /** @param start an initial value
-    @param stop a final value
+    @param stop the end of the range; it is not in the result, unless @ref broken-range "%broken-range" is set
     @param step is the interval. Default = 1
 
     @par Example:
@@ -83,7 +82,7 @@ RangeIterator::constructor(int start, int stop, int step = 1) [flags=NAMED_ARGS]
 
 //! creates the numerical sequence iterator with the initial arguments
 /** @param start an initial value
-    @param stop a final value
+    @param stop the end of the range; it is not in the result, unless @ref broken-range "%broken-range" is set
     @param step is the interval. Default = 1
     @param value an optional value to be returned instead of the default integer value
 
@@ -104,7 +103,7 @@ RangeIterator::constructor(int start, int stop, int step = 1, auto value) {
 }
 
 //! creates the numerical sequence iterator with the initial arguments
-/** @param stop a final value
+/** @param stop the end of the range; it is not in the result, unless @ref broken-range "%broken-range" is set
 
     @par Example:
     @code{.py}
@@ -179,7 +178,7 @@ auto RangeIterator::getValue() [flags=RET_VALUE_ONLY] {
    @par Example
    @code{.py}
 # raw RangeIterator object usage
-RangeIterator r(0, 2);
+RangeIterator r(0, 3);
 foreach int i in (r) {
     printf("i=%d\n", i);
     if (i == 1) {
@@ -196,6 +195,7 @@ foreach int i in (r) {
 }
 # reused i=0
 # reused i=1
+# reused i=2
    @endcode
 
     @throw ITERATOR-THREAD-ERROR this exception is thrown if this method is called from any thread other than the thread that created the object
@@ -251,8 +251,9 @@ xrange(10, -10, 5); # 10, 5, 0, -5
     @endcode
 
     @param start the initial value
-    @param stop the final value
-    @param step the step; the default is 1; must be greater than 0; the function throws a \c RANGE-ERROR exception when this argument is < 1
+    @param stop the end of the range; it is not in the result, unless @ref broken-range "%broken-range" is set
+    @param step the step; the default is 1; must be greater than 0; the function throws a
+    \c RANGEITERATOR-ERROR exception when this argument is < 1
 
     @retval Returns a RangeIterator containing an arithmetic progression of integers.
 
@@ -282,8 +283,9 @@ xrange(2, 5, 1, "row"); # "row", "row", "row"
     @endcode
 
     @param start the initial value
-    @param stop the final value
-    @param step the step; the default is 1; must be greater than 0; the function throws a \c RANGE-ERROR exception when this argument is < 1
+    @param stop the end of the range; it is not in the result, unless @ref broken-range "%broken-range" is set
+    @param step the step; the default is 1; must be greater than 0; the function throws a
+    \c RANGEITERATOR-ERROR exception when this argument is < 1
     @param value an optional value to be returned instead of the default integer value
 
     @retval Returns a RangeIterator containing an arithmetic progression of integers.
@@ -317,7 +319,7 @@ xrange(1); # 0
 xrange(-3); # 0, -1, -2
     @endcode
 
-    @param stop the final value
+    @param stop the end of the range; it is not in the result, unless @ref broken-range "%broken-range" is set
 
     @retval Returns a RangeIterator containing an arithmetic progression of integers with start = 0 and step = 1.
 

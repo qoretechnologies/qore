@@ -1206,16 +1206,16 @@ bool inlist_hard(auto value, softlist<auto> values) [flags=RET_VALUE_ONLY,NAMED_
 /**
     @par Example:
     @code{.py}
-range(2, 5); # (2, 3, 4, 5)
-range(2, -2); # (2, 1, 0, -1, -2)
+range(2, 5); # (2, 3, 4)
+range(2, -2); # (2, 1, 0, -1)
 range(1, 10, 5); # (1, 6)
-range(0, 10, 5); # (0, 5, 10)
-range(-10, 10, 5); # (-10, -5, 0, 5, 10)
-range(10, -10, 5); # (10, 5, 0, -5, -10)
+range(0, 10, 5); # (0, 5)
+range(-10, 10, 5); # (-10, -5, 0, 5)
+range(10, -10, 5); # (10, 5, 0, -5)
     @endcode
 
     @param start the initial value
-    @param stop the upper limit
+    @param stop the end of the range; it is not in the result, unless @ref broken-range "%broken-range" is set
     @param step the step; the default is 1; must be greater than 0; the function throws a \c RANGE-ERROR exception
     when this argument is < 1
 
@@ -1242,11 +1242,11 @@ list<int> range(int start, int stop, int step = 1) [flags=RET_VALUE_ONLY,NAMED_A
 
     @par Example:
     @code{.py}
-range(1); # (0, 1)
-range(-3); # (0, -1, -2, -3)
+range(1); # (0,)
+range(-3); # (0, -1, -2)
     @endcode
 
-    @param stop the final value
+    @param stop the end of the range; it is not in the result, unless @ref broken-range "%broken-range" is set
 
     @return Returns a list containing an arithmetic progression of integers with start = 0 and step = 1.
 
