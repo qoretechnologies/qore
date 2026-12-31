@@ -26,6 +26,8 @@ class AOTHashdeclConstantDefaultsTest inherits QUnit::Test {
             \testLoadedTypes());
         addTestCase("a constant default that cannot be converted raises its error for each new hash",
             \testFailedConversions());
+        addTestCase("reflection and serialization that read a static variable first get its initial value",
+            \testFirstRead());
         set_return_value(main());
     }
 
@@ -102,8 +104,8 @@ printf(\"ok\\n\");
         assertTrue(is_file(qmod), "module compiled: " + compile_out);
         # The source directory is absent from the module path: load failures cannot fall back to source.
         foreach string mode in ("ast", "ir", "jit", "tiered") {
-            string out = backquote(sprintf("QORE_MODULE_DIR=%y:$QORE_MODULE_DIR %y -b --enable-debug --exec-mode=%s %y 2>&1",
-                module_dir, qore_bin, mode, probe));
+            string out = backquote(sprintf("QORE_MODULE_DIR=%y:$QORE_MODULE_DIR %y -b --enable-debug --exec-mode=%s "
+                "%y 2>&1", module_dir, qore_bin, mode, probe));
             assertEq("ok\n", out, mode + " loads compiled constant defaults: " + out);
         }
 
@@ -633,6 +635,101 @@ printf(\"value: %d %y\\n\", HashdeclLoad::Statics::first, HashdeclLoad::Statics:
                 checkLoadError("HASHDECL_LOAD_FAIL=1 " + run, "there is no number", label);
             }
         }
+    }
+
+    #! the first access to a static variable can be made by reflection or by the serialization of its class
+    /** the default values of a hashdecl's members can be constant lists or hashes, which the loader of a compiled
+        module only refers to: the conversion of a static variable's value to the declared type is then left to the
+        first access
+    */
+    testFirstRead() {
+        TmpDir tmp("qore-aot-static-first-read-");
+        string source_dir = tmp.path + "/source";
+        string module_dir = tmp.path + "/compiled";
+        mkdir(source_dir);
+        mkdir(module_dir);
+        string decls = "public namespace StaticFirst {
+    public const Opts = {\"x\": 1};
+    public const Nums = (1, 2);
+    public hashdecl Row {
+        int a;
+        hash<auto> opts = Opts;
+        list<int> nums = Nums;
+    }
+}
+";
+        string cls = "public namespace StaticFirst {
+    public class Statics inherits Serializable {
+        public {
+            static list<hash<Row>> rows = ({\"a\": 4},);
+            static hash<string, hash<Row>> by_key = {\"k\": {\"a\": 5}};
+            static list<hash<Row>> saved = ({\"a\": 6},);
+            static *int none;
+        }
+    }
+    public class Log {
+        public {
+            static *string text;
+        }
+    }
+}
+";
+        string read = "sprintf(\"%y %y %y\",
+        Class::forName(\"StaticFirst::Statics\").getStaticMember(\"rows\").getValue(),
+        Class::forName(\"StaticFirst::Statics\").getStaticMember(\"by_key\").getValue(),
+        Class::forName(\"StaticFirst::Statics\").getStaticMember(\"none\").getValue())";
+        string body = "    printf(\"%s\\n\", " + read + ");
+    printf(\"%s\\n\", Class::forName(\"StaticFirst::Statics\").getStaticMember(\"rows\").getValue().fullType());
+    hash<SerializationInfo> info = Serializable::serializeToData(new StaticFirst::Statics(),
+        QSF_INCLUDE_STATIC_CLASS_VARS);
+    printf(\"%y\\n\", sort(keys info._sdata.firstValue()));
+    # the variables have the values that reflection returned
+    printf(\"%y %y %y\\n\", StaticFirst::Statics::rows, StaticFirst::Statics::by_key, StaticFirst::Statics::saved);
+";
+        string values = "[{a: 4, opts: {x: 1}, nums: [1, 2]}] {k: {a: 5, opts: {x: 1}, nums: [1, 2]}}";
+        string expected = values + " null\nlist<hash<Row>>\n[\"by_key\", \"rows\", \"saved\"]\n" + values
+            + " [{a: 6, opts: {x: 1}, nums: [1, 2]}]\n";
+
+        string head = "%modern
+%requires reflection
+module StaticFirst {
+    version = \"1.0\";
+    desc = \"first reads of static variables\";
+    author = \"Qore\";
+    license = \"MIT\";
+";
+        writeFile(source_dir + "/StaticFirst.qm", head + "}\n" + decls + cls);
+        compileModule(source_dir, module_dir, "StaticFirst");
+        # a module whose initialization reads the variables
+        writeFile(source_dir + "/StaticInit.qm", replace(head + "    init = sub () {
+        StaticFirst::Log::text = " + read + ";
+    };
+}
+" + decls + cls, "StaticFirst", "StaticInit"));
+        compileModule(source_dir, module_dir, "StaticInit");
+        string user = tmp.path + "/user.q";
+        writeFile(user, "%modern\n%requires reflection\n%requires StaticFirst\n" + body);
+        string init_user = tmp.path + "/init.q";
+        writeFile(init_user, "%modern\n%requires StaticInit\nprintf(\"%s\\n\", StaticInit::Log::text);\n");
+        string cmd = "QORE_MODULE_DIR=%y:$QORE_MODULE_DIR %y -b --enable-debug --exec-mode=%s %y";
+        foreach string mode in ("ast", "ir", "jit", "tiered") {
+            foreach string dir in (source_dir, module_dir) {
+                string label = sprintf("%s: %s", mode, dir == source_dir ? "source" : "compiled");
+                checkExecutable(sprintf(cmd, dir, qore_bin, mode, user), expected, label);
+                checkExecutable(sprintf(cmd, dir, qore_bin, mode, init_user), values + " null\n",
+                    label + ", read by the module's initialization");
+            }
+        }
+
+        # the hashdecl and the class in different object files
+        string decl_path = tmp.path + "/decl.qc";
+        string class_path = tmp.path + "/class.qc";
+        string main_path = tmp.path + "/main.q";
+        writeFile(decl_path, "%modern\n" + decls);
+        writeFile(class_path, "%modern\n" + cls);
+        writeFile(main_path, "%modern\n%requires reflection\nint sub main() {\n" + body + "    return 0;\n}\n");
+        compileAndCheck(sprintf("%y -o %y %y %y %y", TestInterpreter::require_qcc_compiler(), tmp.path + "/split",
+            class_path, decl_path, main_path), tmp.path + "/split", expected, "object files");
     }
 
     #! runs a program whose module cannot be loaded and checks its error

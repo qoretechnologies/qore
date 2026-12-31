@@ -22730,6 +22730,19 @@ int QoreVarInfo::evalInit(const char* name, ExceptionSink* xsink, bool defer_pen
     return -1;
 }
 
+int QoreVarInfo::initForReadIntern(ExceptionSink* xsink) {
+    // only a builtin variable has no class, and it has no initializer
+    assert(decl_cls);
+    // the class knows the name, which an error of the conversion to the declared type gives
+    for (auto& i : decl_cls->vars.member_list) {
+        if (i.second == this) {
+            return evalInit(i.first, xsink);
+        }
+    }
+    assert(false);
+    return 0;
+}
+
 int QoreVarInfo::assignInitFiltered(const char* name, QoreValue v, ExceptionSink* xsink, bool from_initializer) {
     ValueHolder holder(v, xsink);
     // the outcome must reflect only this initialization; deriving it from the sink state would report a spurious

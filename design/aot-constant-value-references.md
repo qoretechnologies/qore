@@ -490,7 +490,9 @@ variable, as for a value that is an expression, and the loader keeps the value a
 variable's initializer until the function, or an earlier access, evaluates it once.
 An initializer that is only a constant has been folded when the compiler looks at the
 value, while the loader keeps a reference to the constant: such a variable has no init
-function, and its first access converts the value.
+function, and its first access converts the value.  A read through reflection
+or by the serialization of the class can be that first access, too
+(`QoreVarInfo::initForRead()`); both raise an exception of the conversion.
 
 The parents of the hashdecls of all sessions are set before their types are resolved
 (`resolveHashdeclParents()`), those with type arguments (`inherits Base<int>`) with the
