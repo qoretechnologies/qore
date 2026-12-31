@@ -325,9 +325,9 @@ print("python-end")
 echo "FAIL prior-test"
 echo "starting stuck-test" >&2
 echo $$ > runner.pid
-exec sleep 5
+exec sleep 600
 """)
-            res = self._run_script(root, QORE_CI_MAX_TEST_JOBS="1", QORE_EARLY_CHECKS_TIMEOUT="1")
+            res = self._run_script(root, QORE_CI_MAX_TEST_JOBS="1", QORE_EARLY_CHECKS_TIMEOUT="10")
             self.assertNotEqual(0, res.returncode)
             self.assertIn("FAIL prior-test\nstarting stuck-test\n", res.stdout)
             self.assertIn("whole-tree Qore checks (run_tests.sh) FAILED (deadline reached while running)", res.stdout)
@@ -343,12 +343,13 @@ exec sleep 5
             root, log = self._make_fixture(tmpdir, checks_text="examples/test/a.qtest\nexamples/test/b.py\n",
                                            rn_rc=3)
             make_executable(root / "run_tests.sh", "#!/bin/sh\nkill -TERM $$\n")
-            (root / "test/b.py").write_text("import time\ntime.sleep(10)\n")
-            res = self._run_script(root, TEST_TIMEOUT="1", QORE_CI_MAX_TEST_JOBS="1")
+            (root / "test/b.py").write_text("import time\ntime.sleep(600)\n")
+            # the limit applies to the checks that end by themselves too, which take more than a second on a loaded host
+            res = self._run_script(root, TEST_TIMEOUT="10", QORE_CI_MAX_TEST_JOBS="1")
             self.assertNotEqual(0, res.returncode)
             self.assertIn("1 slots, 1 for Qore", res.stdout)
             self.assertIn("signal 15", res.stdout)
-            self.assertIn("TIMEOUT after 1s", res.stdout)
+            self.assertIn("TIMEOUT after 10s", res.stdout)
             self.assertIn("5 suites, 3 failed", res.stdout)
             self.assertIn("module_api_headers", log.read_text())
 
