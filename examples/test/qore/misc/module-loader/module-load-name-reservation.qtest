@@ -125,7 +125,8 @@ sub load(string tag, string name) {
 }
 
 sub waitWaiter(string name) {
-    if (!dbg_module_load_waiters(name, 1, Limit)) {
+    # debug-builtin-guard: the cases that wait call checkHooks() first; the script is parsed without the hook as well
+    if (!call_function(\"dbg_module_load_waiters\", name, 1, Limit)) {
         printf(\"no thread waits for %s\\n\", name);
     }
 }
