@@ -1065,14 +1065,18 @@ struct ConstantInitFailure {
     qore_program_id_t sandboxed_pgm_id;
     bool sandboxed;
     bool host_origin;
+    // true if the exception is a diagnostic of a parse (see QoreException::parser_origin)
+    bool parser_origin;
     // true if the location is only what a hash says (see QoreException::from_info)
     bool from_info;
 
     //! @param ex the exception that the initializer raised
     //! @param ce_loc the location of the constant, for an exception without one; may be nullptr
-    DLLLOCAL ConstantInitFailure(const QoreException& ex, const QoreProgramLocation* ce_loc) : loc(ex),
+    //! @param declaring_pgm_id the ID of the Program that declares the constant
+    DLLLOCAL ConstantInitFailure(const QoreException& ex, const QoreProgramLocation* ce_loc,
+            qore_program_id_t declaring_pgm_id) : loc(ex),
             loc_pids(ex.loc_pids), sandboxed_pgm_id(ex.sandboxed_pgm_id), sandboxed(ex.sandboxed),
-            host_origin(ex.host_origin), from_info(ex.from_info) {
+            host_origin(ex.host_origin), parser_origin(ex.parser_origin), from_info(ex.from_info) {
         {
             QoreStringValueHelper str(ex.err);
             err = str->c_str();
@@ -1083,6 +1087,11 @@ struct ConstantInitFailure {
             loc.set(*ce_loc);
             loc.start_column = ce_loc->start_column;
             loc.end_column = ce_loc->end_column;
+            // a real location, also for an exception made from a hash; it is in the code of the declaring Program
+            from_info = false;
+            // if the error was raised in code of another Program that was entered, the location stays hidden
+            loc_pids.entered_pid = loc_pids.entered && loc_pids.entered_pid != declaring_pgm_id ? 0 : declaring_pgm_id;
+            loc_pids.entered = true;
         }
     }
 
@@ -1110,6 +1119,7 @@ struct ConstantInitFailure {
             ex->sandboxed_pgm_id = sandboxed_pgm_id;
         }
         ex->host_origin = ex->host_origin || host_origin;
+        ex->parser_origin = parser_origin;
         // the location set above is that of the exception kept, or that of the constant if the exception had none
         ex->from_info = from_info;
     }
@@ -1401,7 +1411,7 @@ int ConstantEntry::parseCommitRuntimeInit(ExceptionSink* runtime_xsink) {
         if (!not_now && !constant_init_ended_by_thread(xsink)
                 && !(runtime_xsink && !ConstantInitProgramHelper::restrictionsAreOwn())
                 && !publish(true, new_type, std::make_shared<const ConstantInitFailure>(
-                    *qore_exception_sink_ops(xsink).getException(), loc))) {
+                    *qore_exception_sink_ops(xsink).getException(), loc, declaring_pgm_id))) {
             // another thread has completed the value in the meantime, which this thread reads as well
             xsink.clear();
             return 0;

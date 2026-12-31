@@ -56390,12 +56390,16 @@ static QoreValue f_dbg_get_container_copy_count(const QoreListNode* params, Runt
 
 //! raises a copy of the exception being handled, with at most the number of exceptions given and a note for the rest
 /** A load of a module that failed before is reported with such a copy.  A failure is kept for that only if no user code
-    ran, so tests use this for the copy of a chain that Qore::set_exception_chain() made.
+    ran, so tests use this for the copy of a chain that Qore::set_exception_chain() made.  With a second number, that
+    many exceptions at the start of the chain are left out first, so that one made from a hash can be the first one.
 */
 static QoreValue f_dbg_raise_bounded_copy(const QoreListNode* params, RuntimeConfig& rc, ExceptionSink* xsink) {
     int64 max_count = get_param_value(params, 0).getAsBigInt();
     ExceptionSink* owner;
     const QoreException* ex = catch_get_current_exception(owner);
+    for (int64 skip = get_param_value(params, 1).getAsBigInt(); ex && skip > 0; --skip) {
+        ex = ex->next;
+    }
     if (!ex || max_count < 1) {
         xsink->raiseException("DEBUG-HOOK-ERROR", "dbg_raise_bounded_copy() needs an exception being handled and a "
             "positive number");
@@ -70979,7 +70983,8 @@ void init_debug_functions(QoreNamespace& qns) {
     qns.addBuiltinVariant("dbg_get_container_copy_count", f_dbg_get_container_copy_count, QCF_NO_FLAGS,
         QDOM_DEBUG_HOOK, bigIntTypeInfo);
     qns.addBuiltinVariant("dbg_raise_bounded_copy", f_dbg_raise_bounded_copy, QCF_NO_FLAGS, QDOM_DEBUG_HOOK,
-        nothingTypeInfo, 1, bigIntTypeInfo, QORE_PARAM_NO_ARG, "max_count");
+        nothingTypeInfo, 2, bigIntTypeInfo, QORE_PARAM_NO_ARG, "max_count", bigIntTypeInfo, QoreValue((int64)0),
+        "skip");
     qns.addBuiltinVariant("dbg_get_hash_create_count", f_dbg_get_hash_create_count, QCF_NO_FLAGS,
         QDOM_DEBUG_HOOK, bigIntTypeInfo);
     qns.addBuiltinVariant("dbg_get_list_create_count", f_dbg_get_list_create_count, QCF_NO_FLAGS,
