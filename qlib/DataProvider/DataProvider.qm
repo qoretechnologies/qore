@@ -2617,6 +2617,8 @@ auto v = limit.acceptsValue(NOTHING);  # NOTHING, not 20
       time, and with a local clock that is ahead, what happened in the first time after the start was not reported
     - @ref DataProvider::AbstractTimestampWatchDataProvider::isOlderThanLook() "isOlderThanLook()" and the start of the
       next look use the time of the service, too
+    - such a trigger logs an error if the clock of the service was set back, as new records that the service dates
+      before the position of the trigger are not reported
     - added
       @ref DataProvider::AbstractWatchDataProviderBase::getServiceClockOffset()
       "AbstractWatchDataProviderBase::getServiceClockOffset()"

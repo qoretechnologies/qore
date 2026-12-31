@@ -119,10 +119,14 @@ public class WatchServiceClockAppsTest inherits QUnit::Test {
         addTestCase("BaseLinker", \baseLinkerTest());
         addTestCase("BaseLinker: a start date", \baseLinkerSinceTest());
         addTestCase("BaseLinker: a restart", \baseLinkerRestartTest());
+        addTestCase("BaseLinker: events while it does not run", \baseLinkerDowntimeTest());
+        addTestCase("BaseLinker: a start date that is computed at each start", \baseLinkerComputedTest());
+        addTestCase("BaseLinker: a restart after a first request that failed", \baseLinkerPendingTest());
         addTestCase("Smartsheet", \smartSheetTest());
         addTestCase("Tally", \tallyTest());
         addTestCase("Tally: a time in the future", \tallyFutureTest());
         addTestCase("Google Drive", \driveTest());
+        addTestCase("Google Drive: a file during the first request", \driveTokenTest());
         set_return_value(main());
     }
 
@@ -200,6 +204,117 @@ public class WatchServiceClockAppsTest inherits QUnit::Test {
                 assertTrue(stored.last().start_secs >= get_epoch_seconds(now) - 5, label);
                 # the look ended at the time of the service, which is not before the start
                 assertEq(refuse ? NOTHING : True, stored.last().start_passed, label);
+            }
+        }
+    }
+
+    baseLinkerDowntimeTest() {
+        foreach date differs in (Differences) {
+            foreach bool refuse in (False, True) {
+                string label = sprintf("%s refuse: %y", differs, refuse);
+                date now = now_us() + differs;
+                list<hash<auto>> entries = (WatchServiceClockAppsTest::getEntry(1, now + 2s),);
+                Service service(differs, hash<auto> sub (hash<auto> hdr) {
+                    return WatchServiceClockAppsTest::getJournal(entries)(hdr);
+                });
+                *hash<auto> stored;
+                code save = sub (hash<auto> cp) { stored = cp; };
+                Collector c();
+                c.refuse = refuse;
+                {
+                    OrderWatch w(service.getClient());
+                    w.setCheckpointPersistence(NOTHING, save);
+                    w.registerObserver(c);
+                    w.look();
+                }
+                assertEq(refuse ? () : (101,), (map $1.order_id, c.events), label);
+                # this one is made while no trigger runs, and a minute goes by for the service
+                entries += WatchServiceClockAppsTest::getEntry(2, now + 3s);
+                service.differs += 1m;
+                c.refuse = False;
+                OrderWatch w(service.getClient());
+                w.setCheckpointPersistence(stored, save);
+                w.registerObserver(c);
+                w.look();
+                w.look();
+                assertEq((101, 102), (map $1.order_id, c.events), label);
+            }
+        }
+    }
+
+    baseLinkerComputedTest() {
+        # the start of the action has passed for the service, but is still to come for the local clock
+        Service service(10m, hash<auto> sub (hash<auto> hdr) { return {}; });
+        date since = service.time() - 2m;
+        list<hash<auto>> entries = (WatchServiceClockAppsTest::getEntry(1, since + 1s),);
+        service.body = hash<auto> sub (hash<auto> hdr) {
+            return WatchServiceClockAppsTest::getJournal(entries)(hdr);
+        };
+        *hash<auto> stored;
+        Collector c();
+        code start = OrderWatch sub (date value) {
+            hash<auto> options = {"since": value};
+            DataProviderDataContextHelper dch(options);
+            OrderWatch w(service.getClient(), options);
+            w.setCheckpointPersistence(stored, sub (hash<auto> cp) { stored = cp; });
+            w.registerObserver(c);
+            return w;
+        };
+        OrderWatch w = start(since);
+        w.look();
+        w.look();
+        assertTrue(stored.start_passed);
+        assertNothing(stored.start_from_clock);
+        entries += WatchServiceClockAppsTest::getEntry(2, since + 2s);
+        w = start(since + 1m);
+        w.look();
+        w.look();
+        assertEq((101, 102), (map $1.order_id, c.events));
+    }
+
+    baseLinkerPendingTest() {
+        foreach date differs in (Differences) {
+            # the last one: the local clock was set back by an hour before the restart
+            foreach bool stepped in (False, True) {
+                string label = sprintf("%s stepped: %y", differs, stepped);
+                list<hash<auto>> entries = (WatchServiceClockAppsTest::getEntry(1, now_us() + differs - 1m),);
+                bool broken = True;
+                Service service(differs, hash<auto> sub (hash<auto> hdr) {
+                    if (broken) {
+                        throw "TEST-ERROR";
+                    }
+                    return WatchServiceClockAppsTest::getJournal(entries)(hdr);
+                });
+                *hash<auto> stored;
+                code save = sub (hash<auto> cp) { stored = cp; };
+                {
+                    OrderWatch w(service.getClient());
+                    w.setCheckpointPersistence(NOTHING, save);
+                    try {
+                        w.look();
+                    } catch (hash<ExceptionInfo> ex) {
+                        assertEq("SOCKET-CLOSED", ex.err, label);
+                    }
+                }
+                assertTrue(exists stored.start_secs, label);
+                broken = False;
+                if (stepped) {
+                    stored.start_secs += 3600;
+                }
+                entries += WatchServiceClockAppsTest::getEntry(2, service.time() + 2s);
+                OrderWatch w(service.getClient());
+                w.setCheckpointPersistence(stored, save);
+                Collector c();
+                w.registerObserver(c);
+                w.look();
+                assertNothing(stored.start_is_local, label);
+                # the next look sees the end of the journal
+                w.look();
+                assertEq((102,), (map $1.order_id, c.events), label);
+                # the start has the time of the service now, also for another restart
+                assertTrue(stored.start_passed, label);
+                assertTrue(stored.start_secs <= get_epoch_seconds(service.time()), label);
+                assertTrue(stored.start_secs >= get_epoch_seconds(service.time()) - 30, label);
             }
         }
     }
@@ -288,6 +403,34 @@ public class WatchServiceClockAppsTest inherits QUnit::Test {
             assertEq((), c.events);
             w.look();
             assertEq(("new",), (map $1.id, c.events), string(differs));
+        }
+    }
+
+    driveTokenTest() {
+        foreach date differs in (Differences) {
+            *date created;
+            Service service(differs, hash<auto> sub (hash<auto> hdr) {
+                if (hdr.path =~ /startPageToken/) {
+                    # the token covers a file that is made before the answer has arrived
+                    created = now_us() + differs;
+                    return {"startPageToken": "1"};
+                }
+                return {
+                    "newStartPageToken": "2",
+                    "changes": ({"file": {
+                        "id": "during",
+                        "name": "during",
+                        "mimeType": "text/plain",
+                        "createdTime": gmtime(created).format("YYYY-MM-DDTHH:mm:SS.us") + "Z",
+                    }},),
+                };
+            });
+            FileWatch w(service.getClient());
+            Collector c();
+            w.registerObserver(c);
+            w.look();
+            w.look();
+            assertEq(("during",), (map $1.id, c.events), string(differs));
         }
     }
 }

@@ -65,6 +65,14 @@ public enum WatchUndatedRecords : string {
     them in, and the cursor advances only after a record has been dispatched successfully. See
     @ref AbstractOrderedWatchDataProvider for the full sequence.
 
+    @par The clock of the service
+    Without a start date, the feed starts at the time of the service, if its answers give it; see
+    @ref getServiceClockOffset(). Afterwards the position comes from the records. If the clock of the service is set
+    back later, the position stays where it is, and new records that the service dates before it are <b>not</b>
+    reported, as they cannot be told from older ones. An error is logged in the first look after such a change of more
+    than @ref LookMargin; a change while the trigger does not run is not noticed. To report such records, give the
+    trigger an earlier start date.
+
     @par Records without a usable timestamp
     A record whose timestamp field is missing or unparseable has no position in the feed, so it
     cannot be ordered against the cursor and is not dispatched; the fact is logged rather than
@@ -159,7 +167,8 @@ public class AbstractTimestampWatchDataProvider inherits AbstractOrderedWatchDat
 
         #! How much older than the start of a look a record has to be for @ref isOlderThanLook()
         /** The clocks can differ, and a service can list a record a moment after the date that it gives it.  It is less
-            than @ref ScanOverlap, so that the next look lists the record again
+            than @ref ScanOverlap, so that the next look lists the record again.  The clock of the service counts as set
+            back if it is at least this much behind its time in the look before
 
             @since DataProvider 3.70
         */
@@ -217,10 +226,16 @@ public class AbstractTimestampWatchDataProvider inherits AbstractOrderedWatchDat
         #! the time when the current look started
         date look_start;
 
-        #! how far the start of the feed was moved to the clock of the service, in microseconds
+        #! how far the start of the feed was moved to the clock of the service, in whole seconds
         /** Set from the start until the first look has read its list, if the start is the local time
         */
         *int start_offset;
+
+        #! the time of the service in the last look
+        *date last_service_time;
+
+        #! @ref True if the time of the service was not the local one in the last look
+        bool last_clock_differed = False;
 
         #! the IDs of the records without a date that the current look listed
         hash<string, bool> look_ids = {};
@@ -309,15 +324,33 @@ constructor(RestClientIo::RestClientIo rest, *hash<auto> options)
         if (!exists start_offset) {
             return False;
         }
+        # the start stays a whole second: a record of the start second can have a time without a fraction
+        int offset = int(floor(getServiceClockOffset().durationMicroseconds() / 1000000.0));
         # only the difference is added, as a provider can have changed the start to the time zone of its records
-        int diff = getServiceClockOffset().durationMicroseconds() - start_offset;
+        int diff = offset - start_offset;
         if (diff) {
-            last_check += microseconds(diff);
-            # the start stays a whole second: a record of the start second can have a time without a fraction
-            last_check -= microseconds(get_microseconds(last_check));
-            start_offset += diff;
+            last_check += seconds(diff);
+            start_offset = offset;
         }
         return diff < 0;
+    }
+
+    #! Logs that the clock of the service was set back since the last look
+    /** The position stays where it is: a record that the service dates before it cannot be told from one that was
+        reported or passed.
+    */
+    private:internal checkServiceClock() {
+        date service_time = getServiceTime();
+        bool differs = getServiceClockOffset() != 0s;
+        # if it was the local time in both looks, only the local clock was set back
+        if ((differs || last_clock_differed) && exists last_service_time
+                && service_time < last_service_time - LookMargin) {
+            logWatchError("%s: the clock of the service was set back: it was %y in the last look and is %y now; new "
+                "records that the service dates before the position %y are not reported", getEventName(),
+                last_service_time, service_time, scan_date && scan_date > last_check ? scan_date : last_check);
+        }
+        last_service_time = service_time;
+        last_clock_differed = differs;
     }
 
     #! Calls @ref fetchRecords(), and enters the feed at the time of the service in the first look
@@ -333,6 +366,7 @@ constructor(RestClientIo::RestClientIo rest, *hash<auto> options)
         if (!isStopping()) {
             remove start_offset;
         }
+        checkServiceClock();
         # the next look asks for records from this time on
         look_start += getServiceClockOffset();
         return records;

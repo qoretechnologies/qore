@@ -74,6 +74,13 @@ class ClockWatch inherits AbstractDataProvider, DataProvider::AbstractTimestampW
         bool margin = False;
         string undated = WUR_IGNORE;
 
+        #! this difference instead of the one that the client knows
+        *date known_offset;
+        #! this time of the service instead of the one that the client knows
+        *date known_time;
+        #! the errors that were logged
+        list<string> errors = ();
+
         const ProviderInfo = <DataProviderInfo>{"name": "clock", "type": "ClockWatch"};
     }
 
@@ -109,6 +116,18 @@ class ClockWatch inherits AbstractDataProvider, DataProvider::AbstractTimestampW
 
     date getOffset() {
         return getServiceClockOffset();
+    }
+
+    private date getServiceClockOffset() {
+        return known_offset ?? AbstractTimestampWatchDataProvider::getServiceClockOffset();
+    }
+
+    private date getServiceTime() {
+        return known_time ?? AbstractTimestampWatchDataProvider::getServiceTime();
+    }
+
+    private logWatchError(string fmt, ...) {
+        push errors, vsprintf(fmt, argv);
     }
 
     private string getUndatedRecords() {
@@ -148,6 +167,7 @@ public class WatchServiceClockTest inherits QUnit::Test {
         addTestCase("local clock behind", \behindTest());
         addTestCase("equal clocks", \equalTest());
         addTestCase("the start stays a whole second", \wholeSecondTest());
+        addTestCase("parts of a second", \partsTest());
         addTestCase("no date header", \noHeaderTest());
         addTestCase("known before the first look", \knownTest());
         addTestCase("a start date is not changed", \startDateTest());
@@ -157,6 +177,8 @@ public class WatchServiceClockTest inherits QUnit::Test {
         addTestCase("margin of a look", \marginTest());
         addTestCase("the next look", \nextLookTest());
         addTestCase("a clock that changes later", \laterTest());
+        addTestCase("a clock that is set back", \setBackTest());
+        addTestCase("a local clock that is set", \localStepTest());
         set_return_value(main());
     }
 
@@ -227,6 +249,26 @@ public class WatchServiceClockTest inherits QUnit::Test {
             w = getWatch(empty);
             w.look();
             assertEq(0, get_microseconds(w.getLastCheck()));
+        }
+    }
+
+    partsTest() {
+        # what is known before the first request and after it: the start moves by the whole seconds of the last one
+        foreach hash<auto> i in (
+            {"before": 800ms, "after": 1200ms, "seconds": 1},
+            {"before": 1200ms, "after": 800ms, "seconds": 0},
+            {"before": -200ms, "after": -400ms, "seconds": -1},
+            {"before": -800ms, "after": -1200ms, "seconds": -2},
+            {"before": -1200ms, "after": 1200ms, "seconds": 1},
+            {"before": 0s, "after": -2s, "seconds": -2},
+        ) {
+            Service service(0s);
+            ClockWatch w = getWatch(service);
+            date start = w.getLastCheck();
+            w.known_offset = i.before;
+            service.on_request = sub () { w.known_offset = i.after; };
+            w.look();
+            assertEq(start + seconds(i.seconds), w.getLastCheck(), sprintf("%y", i));
         }
     }
 
@@ -349,6 +391,13 @@ public class WatchServiceClockTest inherits QUnit::Test {
         w.look();
         assertTrue(service.since[0] < now_us() - 1h);
         assertTrue(service.since[0] > now_us() - 2h);
+        # if the clock is set back, the position that is logged is the one that the look asked from
+        string position = sprintf("%y", w.getScanDate());
+        assertNeq(w.getLastCheck(), w.getScanDate());
+        service.differs = -3h;
+        w.look();
+        assertEq(1, w.errors.size());
+        assertTrue(w.errors[0].find(position) > 0);
     }
 
     laterTest() {
@@ -364,5 +413,77 @@ public class WatchServiceClockTest inherits QUnit::Test {
         assertEq(position, w.getLastCheck());
         assertEq(("new",), w.reported);
         assertEq(4, service.since.size());
+    }
+
+    setBackTest() {
+        Service service(-10m);
+        ClockWatch w = getWatch(service);
+        service.add("new");
+        w.look();
+        w.look();
+        assertEq((), w.errors);
+        # records that the service dates before the position are not reported until its clock has reached it again
+        service.differs = -30m;
+        service.add("back");
+        w.look();
+        w.look();
+        assertEq(("new",), w.reported);
+        # that is logged, once each time
+        assertEq(1, w.errors.size());
+        assertRegex("CLOCK-RECORD.*set back", w.errors[0]);
+        service.differs = -50m;
+        w.look();
+        assertEq(2, w.errors.size());
+        service.differs = -5m;
+        service.add("again");
+        w.look();
+        assertEq(("new", "again"), w.reported);
+        assertEq(2, w.errors.size());
+
+        # the clocks were equal before, or are now
+        foreach list<date> i in ((0s, -20m), (20m, 0s)) {
+            Service other(i[0]);
+            w = getWatch(other);
+            w.look();
+            other.differs = i[1];
+            w.look();
+            assertEq(1, w.errors.size(), sprintf("%y", i));
+        }
+
+        # it was ahead, and is exactly the local time now
+        Service same(0s);
+        w = getWatch(same);
+        w.known_offset = 20m;
+        w.known_time = now_us() + 20m;
+        w.look();
+        w.known_offset = 0s;
+        w.known_time = now_us();
+        w.look();
+        assertEq(1, w.errors.size());
+
+        # less than the margin
+        Service little(-10m);
+        w = getWatch(little);
+        w.look();
+        little.differs = -10m - 30s;
+        w.look();
+        assertEq((), w.errors);
+    }
+
+    localStepTest() {
+        # another local time does not change the one of the service
+        Service service(-10m);
+        ClockWatch w = getWatch(service);
+        w.look();
+        w.known_offset = 1h;
+        w.look();
+        assertEq((), w.errors);
+        # without the time of the service nothing is known about its clock when the local one is set back
+        ClockWatch none = getWatch(service);
+        none.known_offset = 0s;
+        none.look();
+        none.known_time = now_us() - 1h;
+        none.look();
+        assertEq((), none.errors);
     }
 }

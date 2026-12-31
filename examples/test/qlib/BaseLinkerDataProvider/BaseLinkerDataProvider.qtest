@@ -519,7 +519,8 @@ public class BaseLinkerDataProviderTest inherits QUnit::Test {
         assertEq((3, 4), (new LocalJournalWatch(journal, NOTHING,
             {"version": 1, "last_log_id": 1, "start_secs": start})).look(),
             "entries that were made while the event was stopped are reported");
-        foreach hash<auto> bad in ({"start_secs": "x"}, {"start_secs": start, "start_passed": "x"}) {
+        foreach hash<auto> bad in ({"start_secs": "x"}, {"start_secs": start, "start_passed": "x"},
+                {"start_secs": start, "start_from_clock": 1}, {"start_secs": start, "start_is_local": 1}) {
             assertThrows("WATCH-CHECKPOINT-ERROR", sub () {
                 new LocalJournalWatch(journal, NOTHING, {"version": 1, "last_log_id": 1} + bad);
             });
@@ -660,17 +661,20 @@ public class BaseLinkerDataProviderTest inherits QUnit::Test {
             return watch;
         };
 
+        # stored if the start is the time of the first look
+        hash<auto> clock = {"start_from_clock": True};
         # the first look reports nothing, also if the journal does not fit in one answer
         map handler.add($1, now_us() - 1m), (11, 12, 13, 14, 15);
         object watch = start();
         handler.error = "try again";
         assertThrows("BASELINKER-API-ERROR", \watch.look());
-        assertEq({"version": 1, "last_log_id": 0}, saved - "start_secs", "the start is the time of the first look");
+        assertEq({"version": 1, "last_log_id": 0} + clock + {"start_is_local": True}, saved - "start_secs",
+            "the start is the time of the first look");
         assertEq(NT_INT, saved.start_secs.typeCode());
         remove handler.error;
         watch.look();
         assertEq((), obs.take());
-        assertEq({"version": 1, "last_log_id": 15, "start_passed": True}, saved - "start_secs");
+        assertEq({"version": 1, "last_log_id": 15, "start_passed": True} + clock, saved - "start_secs");
         assertEq(15, watch.getLastLogId());
         watch.look();
         assertEq((), obs.take());
@@ -696,7 +700,7 @@ public class BaseLinkerDataProviderTest inherits QUnit::Test {
             handler.limit = 3;
             assertThrows("BASELINKER-API-ERROR", \watch.look());
             handler.limit = 0;
-            assertEq({"version": 1, "last_log_id": 66}, saved - "start_secs");
+            assertEq({"version": 1, "last_log_id": 66} + clock, saved - "start_secs");
             if (restart) {
                 watch = start();
             }
@@ -704,7 +708,7 @@ public class BaseLinkerDataProviderTest inherits QUnit::Test {
             watch.look();
             assertEq(66, handler.calls[0].parameters.last_log_id);
             assertEq((), obs.take());
-            assertEq({"version": 1, "last_log_id": 69, "start_passed": True}, saved - "start_secs");
+            assertEq({"version": 1, "last_log_id": 69, "start_passed": True} + clock, saved - "start_secs");
             handler.add(70);
             watch.look();
             assertEq((70,), obs.take());
@@ -716,7 +720,7 @@ public class BaseLinkerDataProviderTest inherits QUnit::Test {
             saved = NOTHING;
             watch = start();
             watch.look();
-            assertEq({"version": 1, "last_log_id": 0, "start_passed": True}, saved - "start_secs");
+            assertEq({"version": 1, "last_log_id": 0, "start_passed": True} + clock, saved - "start_secs");
             handler.add(21);
             if (restart) {
                 watch = start();
@@ -772,8 +776,8 @@ public class BaseLinkerDataProviderTest inherits QUnit::Test {
             watch = start(options);
             watch.look();
             assertEq((), obs.take());
-            assertEq({"version": 1, "last_log_id": handler.logs.last().log_id, "start_passed": True},
-                saved - "start_secs");
+            assertEq({"version": 1, "last_log_id": handler.logs.last().log_id, "start_passed": True}
+                + (options ? {} : clock), saved - "start_secs");
             assertLt(10, handler.calls.size());
             int next = handler.logs.last().log_id + 1;
             # made while the trigger looks, with the date of a clock that is behind

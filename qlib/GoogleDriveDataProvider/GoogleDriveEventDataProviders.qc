@@ -149,14 +149,16 @@ public class GoogleDriveWatchDataProviderBase inherits GoogleDriveDataProviderBa
     }
 
     #! Durably advances the page token
-    private commitCheckpoint(string next_page_token) {
+    /** @param next_page_token the page token to store
+        @param established the instant the cursor is established, when it is stored for the first time
+    */
+    private commitCheckpoint(string next_page_token, *date established) {
         if (!next_page_token.val()) {
             throw "WATCH-CHECKPOINT-ERROR", "cannot persist an empty Google Drive change page token";
         }
         # the instant the cursor was established never moves; it is what separates a file created since the
         # watch started from one that merely changed
-        # the token was requested before, so the time of the service is known: files are compared with it
-        date established = since ?? getServiceTime();
+        established = since ?? established ?? getServiceTime();
         persistCheckpoint({
             "version": 1,
             "page_token": next_page_token,
@@ -172,7 +174,11 @@ public class GoogleDriveWatchDataProviderBase inherits GoogleDriveDataProviderBa
             if (!page_token.val()) {
                 # seed the cursor without reporting anything: an existing drive would otherwise produce a flood
                 # of events the first time the watch runs
-                commitCheckpoint(getStartPageToken());
+                # from before the request, as the token can cover a file that is made while it runs; the answer gives
+                # the time of the service, which the times of the files are compared with
+                date look = now_us();
+                string token = getStartPageToken();
+                commitCheckpoint(token, look + getServiceClockOffset());
                 return;
             }
 

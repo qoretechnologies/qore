@@ -74,6 +74,7 @@ public class ServiceClockTest inherits QUnit::Test {
         addTestCase("clocks that differ", \differTest());
         addTestCase("age", \ageTest());
         addTestCase("headers that cannot be used", \badHeaderTest());
+        addTestCase("a header that cannot be used after a right one", \badLaterTest());
         addTestCase("redirects", \redirectTest());
         addTestCase("errors", \errorTest());
         addTestCase("another url", \urlTest());
@@ -190,7 +191,7 @@ public class ServiceClockTest inherits QUnit::Test {
             assertEq(0s, rest.getServiceClockOffset(), value);
         }
         assertEq(1, appender.warnings.size());
-        assertRegex("is no HTTP date", appender.warnings[0]);
+        assertRegex("is no HTTP date.*the local time is used", appender.warnings[0]);
         # what is known stays known
         checkClock(-10m);
         date offset = rest.getServiceClockOffset();
@@ -198,6 +199,18 @@ public class ServiceClockTest inherits QUnit::Test {
         doRequest();
         assertEq(offset, rest.getServiceClockOffset());
         assertEq(1, appender.warnings.size());
+    }
+
+    badLaterTest() {
+        # the text says what is used: here the time that an earlier answer gave
+        checkClock(-10m);
+        date offset = rest.getServiceClockOffset();
+        headers.Date = "yesterday";
+        doRequest();
+        assertEq(offset, rest.getServiceClockOffset());
+        assertEq(1, appender.warnings.size());
+        assertRegex("is no HTTP date.*earlier answer", appender.warnings[0]);
+        assertFalse(appender.warnings[0] =~ /local time is used/);
     }
 
     redirectTest() {

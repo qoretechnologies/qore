@@ -2606,8 +2606,10 @@ RestClientIo rest2({"url": "https://api.example.com", "data": "xml"}, shared_mgr
                     if (!service_date_logged) {
                         service_date_logged = True;
                         log(LoggerLevel::WARN, "the \"Date\" header of an answer cannot be used as the time of the "
-                            "service, as it %s; the local time is used; this is logged once",
-                            exists answered ? "is more than a day away from the local time" : "is no HTTP date");
+                            "service, as it %s; %s is used; this is logged once",
+                            exists answered ? "is more than a day away from the local time" : "is no HTTP date",
+                            service_clock && HttpRedirectFollower::isSameOrigin(service_clock.url, url)
+                                ? "the time that an earlier answer gave" : "the local time");
                     }
                     return;
                 }
