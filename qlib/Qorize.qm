@@ -221,7 +221,7 @@ public string sub qorize(number val, string name = "var", bool newstyle = True) 
 @code{.py}
     string s = qorize(now());
     # "date var = 2013-08-16T14:37:05.000+02:00;"
-    string s = qorize(now(), "foo", True);
+    string s = qorize(now_us(), "foo", True);
     # "date foo = 2013-08-16T14:37:05.123456+02:00;"
 @endcode
 
