@@ -773,6 +773,8 @@ Besides the locks:
 - A lock that the signal thread holds, when native code calls the C library's `fork()` in a Qore signal handler and
   starts a new signal thread in the child: both have TID 0 and the same generation, so the child takes the lock for its
   own.  Qore's `fork()` is refused in a signal handler.
+- An OpenSSL provider that is loaded from outside and whose own function for the end of a thread calls `fork()`: it runs
+  with the lock of `q_end_openssl_thread()` held, for which that `fork()` would wait.  No such provider is known.
 - A wait for something that only a thread of the parent would have done (`Condition::wait()`, `Queue::get()`,
   `Counter::waitForZero()`): it cannot be told apart from a wait for something that is still to come, and lasts for ever
   or until its timeout.

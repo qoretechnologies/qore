@@ -1,7 +1,6 @@
 #!/usr/bin/env qore
 # -*- mode: qore; indent-tabs-mode: nil -*-
 # Copyright (C) 2026 Qore Technologies, s.r.o.
-# test-platform: macos - fork() while another thread ends in OpenSSL, and the locks that the child inherits
 # test-timeout: 120
 
 /** A child process can use OpenSSL in its own threads also when a thread of the parent was ending at the time of the
