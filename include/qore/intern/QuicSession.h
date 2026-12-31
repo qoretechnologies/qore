@@ -34,6 +34,7 @@
 
 #include "qore/common.h"
 #include "qore/intern/HttpClientEventSink.h"
+#include "qore/intern/HttpClientProgress.h"
 #include "qore/intern/QuicCommon.h"
 #include "qore/intern/QoreHttpHeaderPairs.h"
 #include "qore/intern/QorePollOperationValues.h"
@@ -130,6 +131,8 @@ struct QuicStreamInfo {
     uint64_t opened_ts = 0;
     //! Client: bytes of the request written into QUIC packets; reported when an unanswered request is cancelled
     uint64_t tx_bytes = 0;
+    //! Client: the record of the data of the request, if a thread can wait for its response
+    std::shared_ptr<HttpClientProgress> http_progress;
     //! Client: bytes of the request acknowledged by the peer
     uint64_t acked_bytes = 0;
     //! Client: true once the request's FIN was handed to ngtcp2
@@ -1084,6 +1087,9 @@ public:
         @since %Qore 3.0
     */
     DLLLOCAL void setStreamStreaming(int64_t stream_id);
+
+    //! Sets the record of the data of a client's request, if its stream is still open
+    DLLLOCAL void setStreamHttpProgress(int64_t stream_id, std::shared_ptr<HttpClientProgress> progress);
 
     //! Sets the maximum request body size in bytes (0 = unlimited)
     /** Consistent with Http2Session::setMaxRequestBodySize().

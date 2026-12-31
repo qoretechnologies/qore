@@ -6513,6 +6513,14 @@ void qore_socket_object_private::setHttp2StreamStreamingDirect(int32_t stream_id
     }
 }
 
+void qore_socket_object_private::setHttp2StreamHttpProgress(int32_t stream_id,
+        std::shared_ptr<HttpClientProgress> progress) {
+    Http2SessionPtr h2 = qore_socket_object_get_h2_session(so);
+    if (h2) {
+        h2->setStreamHttpProgress(stream_id, std::move(progress));
+    }
+}
+
 void qore_socket_object_private::setHttp2RecordResponseHeaderEvents(bool v) {
     Http2SessionPtr h2 = qore_socket_object_get_h2_session(so);
     if (h2) {
@@ -8264,6 +8272,14 @@ void qore_socket_object_private::setQuicClientStreamStreamingDirect(int64_t stre
         qore_dbg_http_hold(QoreDbgHttpHoldPoint::Http3MarkStreaming);
 #endif
         session->setStreamStreaming(stream_id);
+    }
+}
+
+void qore_socket_object_private::setQuicClientStreamHttpProgress(int64_t stream_id,
+        std::shared_ptr<HttpClientProgress> progress) {
+    std::shared_ptr<QuicSession> session = qore_socket_object_get_first_quic_session(so);
+    if (session) {
+        session->setStreamHttpProgress(stream_id, std::move(progress));
     }
 }
 

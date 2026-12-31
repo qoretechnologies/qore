@@ -309,6 +309,11 @@ public:
     */
     DLLLOCAL HttpClientIdleCheck::Result checkStreamIdle(int64_t stream_id, int64_t since_us, int64_t idle_us);
 
+    //! Asks for a read pass, whose end \a waiter is told; the caller wakes the connection's I/O thread
+    DLLLOCAL void requestReadPass(const std::shared_ptr<HttpClientReadPassWaiter>& waiter) {
+        idle_check.requestPass(waiter);
+    }
+
     // --- Accessors ---
 
     DLLLOCAL bool isClosed() const {
@@ -556,6 +561,16 @@ private:
 
     //! tells idle streams from those whose data was not read yet
     HttpClientIdleCheck idle_check;
+
+    //! the record of the data of the active request, if any; guarded by stream_lock
+    std::shared_ptr<HttpClientProgress> http_progress;
+
+    //! Records that data of the active request was sent or received; called with stream_lock held
+    DLLLOCAL void noteRequestDataLocked() {
+        if (stream_action && http_progress) {
+            http_progress->note();
+        }
+    }
     // Credentials for the target TLS handshake belong to this operation, not to its publicly accessible socket.
     SimpleRefHolder<QoreSSLCertificate> client_cert;
     SimpleRefHolder<QoreSSLPrivateKey> client_pk;

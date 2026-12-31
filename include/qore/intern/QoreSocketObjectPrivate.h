@@ -58,6 +58,8 @@ DLLLOCAL std::shared_ptr<Http2Session> qore_socket_object_get_h2_session(const Q
 */
 DLLLOCAL void qore_socket_object_wake_async_controller(QoreSocketObject* s, ExceptionSink* xsink);
 
+struct HttpClientProgress;
+
 //! The library-internal operations of QoreSocketObject (qore#4380)
 /** These functions were non-inline DLLLOCAL members of the public QoreSocketObject class: they are not part of the
     module API (they were never exported), so they live here, in the implementation of the library.  Construct the
@@ -246,6 +248,9 @@ public:
         so it is safe to call from any thread.
     */
     DLLLOCAL void setHttp2StreamStreamingDirect(int32_t stream_id);
+
+    //! Sets the record of the data of an HTTP/2 client request; can be called from any thread
+    DLLLOCAL void setHttp2StreamHttpProgress(int32_t stream_id, std::shared_ptr<HttpClientProgress> progress);
 
     //! Records the response headers of the HTTP/2 client session for event reporting
     /** @see Http2Session::setRecordResponseHeaderEvents()
@@ -723,6 +728,9 @@ public:
         @since %Qore 3.0
     */
     DLLLOCAL void setQuicClientStreamStreamingDirect(int64_t stream_id);
+
+    //! Sets the record of the data of an HTTP/3 client request; can be called from any thread
+    DLLLOCAL void setQuicClientStreamHttpProgress(int64_t stream_id, std::shared_ptr<HttpClientProgress> progress);
 
     //! Submit trailers on a client-side HTTP/3 streaming request
     /** Internal helper for HTTP/3 client connection code; delegates the

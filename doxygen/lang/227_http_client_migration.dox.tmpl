@@ -210,8 +210,9 @@ rest.restDoRequestTarget("GET", <RestRequestTarget>{
 
     @section http_client_migration_timeouts Timeouts
 
-    The \c timeout of @ref Qore::HTTPClient "HTTPClient" limits each read and write on the socket, so a slow
-    download that keeps receiving data never times out.  The \c request_timeout option of
+    The \c timeout of @ref Qore::HTTPClient "HTTPClient" and of \c RestClient limits the time in which no data of the
+    request is sent or received (see @ref httpclient_timeouts "timeouts"), so a slow download that keeps receiving data
+    never times out.  The \c request_timeout option of
     @ref HttpClientIo::HttpClientConnectionManagerOptions "HttpClientConnectionManagerOptions" (the \c timeout
     option of \c RestClientIo) is instead the deadline for the whole response, including its body.
 

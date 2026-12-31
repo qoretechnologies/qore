@@ -3277,6 +3277,9 @@ void QuicSession::accountStreamWrite(int64_t stream_id, ngtcp2_ssize ndatalen, i
         return;
     }
     it->second->tx_bytes += static_cast<uint64_t>(ndatalen);
+    if (ndatalen > 0 && it->second->http_progress) {
+        it->second->http_progress->note();
+    }
     if (fin) {
         // ngtcp2 writes the FIN with the last of the stream data handed to it
         size_t total = 0;
@@ -6239,6 +6242,14 @@ size_t QuicSession::creditConsumedStreamData(int64_t stream_id, size_t len) {
     return take;
 }
 
+void QuicSession::setStreamHttpProgress(int64_t stream_id, std::shared_ptr<HttpClientProgress> progress) {
+    std::lock_guard<QuicSessionMutex> lock(mtx_);
+    auto it = streams_.find(stream_id);
+    if (it != streams_.end()) {
+        it->second->http_progress = std::move(progress);
+    }
+}
+
 void QuicSession::setStreamStreaming(int64_t stream_id) {
     std::lock_guard<QuicSessionMutex> lock(mtx_);
     auto it = streams_.find(stream_id);
@@ -8779,6 +8790,10 @@ bool QuicSession::h3CheckHeaderListSize(QuicSession* session, QuicStreamInfo& st
     stream.header_list_size += name_len + value_len + 32;
     size_t max_size = session->max_header_list_size_.load(std::memory_order_relaxed);
     if (stream.header_list_size <= max_size) {
+        // only here, so that a header without end does not keep the request alive
+        if (stream.http_progress) {
+            stream.http_progress->note();
+        }
         return false;
     }
     // fail closed: nothing more of the header list is kept; the rest of the header block is decoded and dropped, as
@@ -9066,6 +9081,9 @@ int QuicSession::h3RecvDataCallback(nghttp3_conn* /* conn */, int64_t stream_id,
             return 0;
         }
         auto* stream = it->second.get();
+        if (datalen && stream->http_progress) {
+            stream->http_progress->note();
+        }
         printd(5, "h3RecvDataCallback() stream_id=" QLLD " datalen=%d body_total=%d\n",
             (int64)stream_id, (int)datalen, (int)(stream->body.size() + datalen));
         ASYNC_IO_TRACE("QuicSession::h3RecvDataCallback STREAM_STATE session=%lld stream_id=%lld datalen=%zu is_connect=%d is_server=%d dispatched=%d streaming=%d connect_tunnel_active=%d\n",

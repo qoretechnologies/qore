@@ -39,6 +39,7 @@
 #include <qore/Qore.h>
 #include <qore/InputStream.h>
 #include "qore/intern/HttpClientEventSink.h"
+#include "qore/intern/HttpClientProgress.h"
 #include "qore/intern/QoreHttpHeaderPairs.h"
 #include "qore/intern/QorePollOperationValues.h"
 
@@ -112,6 +113,8 @@ struct Http2StreamInfo {
     bool is_connect = false;       //!< True if this is a CONNECT request
     //! server: the monotonic time (microseconds) of the last data received on a CONNECT stream (qore#10351)
     int64_t last_data_us = 0;
+    //! client: the record of the data of the request, if a thread can wait for its response
+    std::shared_ptr<HttpClientProgress> http_progress;
 
     // Headers (values stored as vectors to support duplicate header names per RFC 7540 Section 8.1.2.5)
     std::map<std::string, std::vector<std::string>> headers;
@@ -1227,6 +1230,9 @@ public:
     */
     DLLLOCAL void setStreamStreaming(int32_t stream_id);
 
+    //! Sets the record of the data of a client's request, if its stream is still open
+    DLLLOCAL void setStreamHttpProgress(int32_t stream_id, std::shared_ptr<HttpClientProgress> progress);
+
     //! Atomically finds a CONNECT stream whose headers are ready and not yet dispatched, copies it, and marks it
     //! dispatched
     /** As takeHeadersReadyStreamCopy(), but only for a CONNECT stream (an RFC 8441 tunnel of a client): another
@@ -1766,6 +1772,23 @@ private:
 
     //! Advances client_send_progress for frames written to the socket; called under m
     DLLLOCAL void updateClientSendProgress();
+
+    //! A DATA frame of a client's request in the send buffer; accessed under m
+    struct HttpProgressFrame {
+        std::shared_ptr<HttpClientProgress> progress;
+        uint64_t start_pos;
+        uint64_t end_pos;
+    };
+
+    //! The DATA frames of requests with a record that are not completely written, in the order of the send buffer
+    std::deque<HttpProgressFrame> http_progress_frames;
+    //! The records of the DATA frames serialized during the current nghttp2_session_mem_send call
+    std::vector<std::shared_ptr<HttpClientProgress>> http_progress_serialized;
+    //! The position in the send buffer up to which updateHttpProgress() has recorded the data
+    uint64_t http_progress_pos = 0;
+
+    //! Records the time for the requests whose DATA was written to the socket since the last call; called under m
+    DLLLOCAL void updateHttpProgress();
 
     // Settings
     Http2Settings local_settings;

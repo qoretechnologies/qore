@@ -2065,6 +2065,7 @@ int Http2Session::sendPendingData(int timeout_ms, ExceptionSink* xsink) {
         ~ResponseSendWatchUpdater() {
             h2.updateResponseSendWatches();
             h2.updateClientSendProgress();
+            h2.updateHttpProgress();
             // the bounded bodies whose END_STREAM frame has been written are done (qore#7653)
             h2.updateBoundBodiesWritten();
             // a body whose source has no data ready, and whose data that its client held back has been sent now,
@@ -2128,8 +2129,14 @@ int Http2Session::sendPendingData(int timeout_ms, ExceptionSink* xsink) {
             if (len == 0) {
                 break;
             }
+            const uint64_t output_start_pos = send_buffer_base + send_buffer.size();
             send_buffer.insert(send_buffer.end(), data, data + len);
             total_collected += len;
+            for (auto& progress : http_progress_serialized) {
+                http_progress_frames.push_back({std::move(progress), output_start_pos,
+                    send_buffer_base + send_buffer.size()});
+            }
+            http_progress_serialized.clear();
             if (!client_frames_serialized.empty()) {
                 uint64_t frame_end_pos = send_buffer_base + send_buffer.size();
                 for (auto& csf : client_frames_serialized) {
@@ -3272,6 +3279,14 @@ void Http2Session::setStreamStreaming(int32_t stream_id) {
     }
 }
 
+void Http2Session::setStreamHttpProgress(int32_t stream_id, std::shared_ptr<HttpClientProgress> progress) {
+    std::lock_guard<std::recursive_mutex> lg(m);
+    auto it = streams.find(stream_id);
+    if (it != streams.end()) {
+        it->second->http_progress = std::move(progress);
+    }
+}
+
 bool Http2Session::hasStreamingData(int32_t& out_stream_id) {
     std::lock_guard<std::recursive_mutex> lg(m);
     for (auto& it : streams) {
@@ -3487,6 +3502,17 @@ int Http2Session::onFrameSendCallback(nghttp2_session* session,
                 }
             }
         }
+        if (h2 && !h2->is_server && frame->hd.length > 0) {
+            Http2StreamInfo* s = h2->getStream(frame->hd.stream_id);
+            if (s && s->http_progress) {
+                // this callback is called from nghttp2's C code: no exception may leave it
+                try {
+                    h2->http_progress_serialized.push_back(s->http_progress);
+                } catch (const std::bad_alloc&) {
+                    return NGHTTP2_ERR_CALLBACK_FAILURE;
+                }
+            }
+        }
         if (h2 && !h2->is_server && h2->track_client_send_progress && frame->hd.stream_id > 0) {
             Http2StreamInfo* s = h2->getStream(frame->hd.stream_id);
             if (s && !s->is_connect && !s->send_progress_consumed) {
@@ -3590,6 +3616,24 @@ void Http2Session::updateClientSendProgress() {
             }
             prog.pending_frames.pop_front();
         }
+    }
+}
+
+void Http2Session::updateHttpProgress() {
+    if (http_progress_frames.empty()) {
+        return;
+    }
+    const uint64_t written = send_buffer_base + send_offset;
+    if (written <= http_progress_pos) {
+        return;
+    }
+    http_progress_pos = written;
+    while (!http_progress_frames.empty() && written > http_progress_frames.front().start_pos) {
+        http_progress_frames.front().progress->note();
+        if (written < http_progress_frames.front().end_pos) {
+            break;
+        }
+        http_progress_frames.pop_front();
     }
 }
 
@@ -3970,6 +4014,9 @@ int Http2Session::onDataChunkRecvCallback(nghttp2_session* session, uint8_t flag
         printd(5, "onDataChunkRecvCallback: discarding %zu bytes of oversized body on stream %d\n", len, stream_id);
     } else if (stream) {
         stream->body.insert(stream->body.end(), data, data + len);
+        if (len && stream->http_progress) {
+            stream->http_progress->note();
+        }
         if (h2->is_server && stream->is_connect && len) {
             stream->last_data_us = q_get_monotonic_us();
         }
@@ -4544,6 +4591,10 @@ int Http2Session::onHeaderCallback(nghttp2_session* session, const nghttp2_frame
             stream->trailers.clear();
         }
         return NGHTTP2_ERR_TEMPORAL_CALLBACK_FAILURE;
+    }
+    // after the check of the size, so that a header without end does not keep the request alive
+    if (stream->http_progress) {
+        stream->http_progress->note();
     }
 
     std::string header_name(reinterpret_cast<const char*>(name), namelen);

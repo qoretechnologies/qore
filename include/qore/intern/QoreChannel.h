@@ -33,6 +33,7 @@
 #define _QORE_INTERN_QORECHANNEL_H
 
 #include "qore/intern/HttpClientEventSink.h"
+#include "qore/intern/HttpClientProgress.h"
 #include "qore/intern/QoreConsumeHook.h"
 #include "qore/intern/qore_thread_intern.h"
 #include <qore/Qore.h>
@@ -135,13 +136,15 @@ public:
     }
 
     //! Receives a value from the channel
-    /** @param timeout_ms timeout in milliseconds; 0 = infinite
+    /** @param timeout_ms timeout in milliseconds; 0 = infinite; not used if \a pw is given
         @param xsink exception sink
         @param timed_out set to true on timeout
         @param has_value set to true if a value was actually received (distinguishes NOTHING value from closed+drained)
+        @param pw if not nullptr, the wait for data of the response of an HTTP request, which has a limit of its own
         @return the received value, or NOTHING if channel is closed and drained
     */
-    DLLLOCAL QoreValue recv(int64 timeout_ms, ExceptionSink* xsink, bool& timed_out, bool& has_value) {
+    DLLLOCAL QoreValue recv(int64 timeout_ms, ExceptionSink* xsink, bool& timed_out, bool& has_value,
+            HttpClientProgressWait* pw = nullptr) {
         timed_out = false;
         has_value = false;
 
@@ -150,7 +153,7 @@ public:
         WaiterNotifyHelper wnh;
         AutoLocker al(&lck);
 
-        int rc = waitForValueLocked(timeout_ms, xsink);
+        int rc = pw ? waitForHttpDataLocked(*pw, xsink) : waitForValueLocked(timeout_ms, xsink);
         if (rc == QORE_COND_RESULT_INTERRUPTED) {
             passOnReadableLocked();
             return QoreValue();
@@ -472,8 +475,17 @@ public:
     }
 
     //! Records the start of the HTTP request send phase for this channel's stream
+    /** Called before the request is submitted, and so before another thread has the channel */
     DLLLOCAL void markSendStart(int64 ts) {
+        if (!http_progress) {
+            http_progress = std::make_shared<HttpClientProgress>();
+        }
         phase_state.markSendStart(ts);
+    }
+
+    //! Returns the record of the data of the HTTP request whose response the channel delivers, if it is one
+    DLLLOCAL const std::shared_ptr<HttpClientProgress>& getHttpProgress() const {
+        return http_progress;
     }
 
     //! Adds a new reference to each value sent and not yet received to \a values (qore#9732)
@@ -609,6 +621,24 @@ private:
             }
         }
         return 0;
+    }
+
+    //! waitForValueLocked() with the limit of an HTTP request, for a buffered channel; called with the lock held
+    DLLLOCAL int waitForHttpDataLocked(HttpClientProgressWait& pw, ExceptionSink* xsink) {
+        assert(cap);
+        // the wait can throw std::bad_alloc
+        struct WaitingHelper {
+            int& waiting;
+
+            DLLLOCAL explicit WaitingHelper(int& waiting) : waiting(waiting) {
+                ++waiting;
+            }
+
+            DLLLOCAL ~WaitingHelper() {
+                --waiting;
+            }
+        } wh(recv_waiting);
+        return pw.wait(lck, recv_cond, xsink, [this]() { return hasValueLocked() || deleted || closed; });
     }
 
     //! Wakes another receiver if a waiter that may have used up a signal leaves a value; called with the lock held
@@ -829,6 +859,9 @@ private:
 
     //! shared HTTP client send/recv phase timestamps and exact-once operation warning guards
     HttpClientRequestPhaseState phase_state;
+
+    //! the time of the last data of the HTTP request, set by markSendStart()
+    std::shared_ptr<HttpClientProgress> http_progress;
 };
 
 //! The values visitor of the Channel class (qpp class property \c values_visitor; qore#9732)

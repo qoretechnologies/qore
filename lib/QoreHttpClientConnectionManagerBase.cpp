@@ -2311,6 +2311,13 @@ QoreHashNode* HttpClientConnectionManagerBase::request(const char* method,
         const char* scheme, const char* host, int port, const char* path,
         const QoreHashNode* headers, const void* body, size_t body_len,
         int timeout_ms, ExceptionSink* xsink, HttpClientEventSink* event_sink, bool* submitted) {
+    return qore_http_manager_ops(this).request(method, scheme, host, port, path, headers, body, body_len, timeout_ms,
+        xsink, event_sink, submitted, false);
+}
+
+QoreHashNode* qore_http_manager_ops::request(const char* method, const char* scheme, const char* host, int port,
+        const char* path, const QoreHashNode* headers, const void* body, size_t body_len, int timeout_ms,
+        ExceptionSink* xsink, HttpClientEventSink* event_sink, bool* submitted, bool progress) {
     SocketSyncPoll::assertNotOnIoThread("HttpClientConnectionManagerBase", "request", xsink);
     if (*xsink) {
         return nullptr;
@@ -2324,14 +2331,29 @@ QoreHashNode* HttpClientConnectionManagerBase::request(const char* method,
     // requestOnceImpl())
     for (int attempt = 0; ; ++attempt) {
         bool retry = false;
-        QoreHashNode* rv = qore_http_manager_ops(this).requestOnce(method, scheme, host, port, path, headers, body, body_len, timeout_ms,
-            xsink, event_sink, !attempt ? &retry : nullptr, nullptr, submitted);
+        QoreHashNode* rv = requestOnce(method, scheme, host, port, path, headers, body, body_len, timeout_ms, xsink,
+            event_sink, !attempt ? &retry : nullptr, nullptr, submitted, progress);
         if (!retry) {
             return rv;
         }
         assert(!rv);
         xsink->clear();
     }
+}
+
+bool qore_http_client_request_read_pass(HttpClientConnectionBase* conn,
+        const std::shared_ptr<HttpClientReadPassWaiter>& waiter) {
+    assert(conn);
+    if (auto* h1 = dynamic_cast<Http1ClientConnection*>(conn)) {
+        return h1->requestReadPass(waiter);
+    }
+    if (auto* h2 = dynamic_cast<Http2ClientConnection*>(conn)) {
+        return h2->requestReadPass(waiter);
+    }
+    if (auto* h3 = dynamic_cast<Http3ClientConnection*>(conn)) {
+        return h3->requestReadPass(waiter);
+    }
+    return false;
 }
 
 namespace {
@@ -2370,7 +2392,7 @@ private:
 };
 }
 
-QoreHashNode* qore_http_manager_ops::requestOnceImpl(HttpClientConnectionManagerBase* b, const char* method, const char* scheme, const char* host, int port, const char* path, const QoreHashNode* headers, const void* body, size_t body_len, int timeout_ms, ExceptionSink* xsink, HttpClientEventSink* event_sink, bool* retry, HttpClientConnectionBase* pinned, bool* submitted) {
+QoreHashNode* qore_http_manager_ops::requestOnceImpl(HttpClientConnectionManagerBase* b, const char* method, const char* scheme, const char* host, int port, const char* path, const QoreHashNode* headers, const void* body, size_t body_len, int timeout_ms, ExceptionSink* xsink, HttpClientEventSink* event_sink, bool* retry, HttpClientConnectionBase* pinned, bool* submitted, bool progress) {
     assert(!pinned || !retry);
     // report to the caller whether the request reached a stream (see the header); not yet (qore#7247)
     if (submitted) {
@@ -2507,8 +2529,9 @@ QoreHashNode* qore_http_manager_ops::requestOnceImpl(HttpClientConnectionManager
 
     int effective_timeout = timeout_ms > 0 ? timeout_ms : b->opts_.request_timeout_ms;
     int64_t wait_start_us = event_sink ? q_get_monotonic_us() : 0;
-    QoreValue result = q_future_get_blocking(future_obj,
-        effective_timeout, xsink);
+    QoreValue result = progress
+        ? q_future_get_http_response(future_obj, effective_timeout, conn, xsink)
+        : q_future_get_blocking(future_obj, effective_timeout, xsink);
     future_obj->deref(xsink);
 
     if (*xsink) {

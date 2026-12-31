@@ -10049,7 +10049,8 @@ RestClient rest({"url": "http://localhost:8001/rest"});
         - \c swagger_base_path: in case a REST validator is used, the base path in the schema can be overridden
           with this option (applies to any REST validator; not just Swagger validators)
         - \c timeout: The timeout value in milliseconds (also can be a relative date-time value for clarity, ex:
-          \c 30s)
+          \c 30s): the longest time in which no data of a request is sent or received; see
+          @ref httpclient_timeouts "timeouts"
         - \c token: Any bearer token to use for the connection; will be passed as <tt>Authorization: Bearer ...</tt>
           in request headers unless \c headers supplies an explicit \c Authorization header; conflicts with username
           and password options or authentication credentials in the URL; if this option is set then any OAuth2 options
