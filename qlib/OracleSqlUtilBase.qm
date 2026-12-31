@@ -418,6 +418,8 @@ hash schema = (
 /** @page ora_relnotes Release Notes
 
     @section oracle120 OracleSqlUtilBase v1.20
+    - an object given as a value is refused with \c VALUE-ERROR, or with
+      \c INDEX-OPTION-ERROR for an index option
     - implemented @ref OracleSqlUtilBase::OracleTableBase::getReturningBindArgs() "getReturningBindArgs()" and
       @ref OracleSqlUtilBase::OracleTableBase::normalizeReturningOutput() "normalizeReturningOutput()" so
       @ref BulkSqlUtil::BulkInsertOperation "BulkInsertOperation" binds column-typed \c "returning" output

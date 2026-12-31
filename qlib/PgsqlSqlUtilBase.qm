@@ -40,7 +40,7 @@
 # enable all warnings
 
 module PgsqlSqlUtilBase {
-    version = "1.37";
+    version = "1.38";
     desc = "base user module for working with PostgreSQL SQL data";
     author = "David Nichols <david@qore.org>";
     url = "http://qore.org";
@@ -336,6 +336,10 @@ $function$
 */
 /** @page pgsql_relnotes Release Notes
 
+
+    @section pgsqlsqlutilbasev1_38 PgsqlSqlUtilBase v1.38
+    - an object given as a value is refused with \c VALUE-ERROR, or with
+      \c INDEX-OPTION-ERROR for an index option
 
     @section pgsqlsqlutilbasev1_37 PgsqlSqlUtilBase v1.37
     - implemented @ref SqlUtil::AbstractTable::describeForeignConstraints() "PgsqlTable::describeForeignConstraints()"

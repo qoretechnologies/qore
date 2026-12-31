@@ -42,7 +42,7 @@
 # enable all warnings
 
 module Sqlite3SqlUtil {
-    version = "1.12";
+    version = "1.13";
     desc = "user module for working with Sqlite3 SQL data";
     author = "David Nichols <david@qore.org>";
     url = "http://qore.org";
@@ -260,6 +260,9 @@ hash<auto> desc = {
     See @subpage sqlite3_relnotes "Release Notes" for the changes in each version.
 */
 /** @page sqlite3_relnotes Release Notes
+
+    @section sqlite3sqlutilv113 Sqlite3SqlUtil_1_13 Sqlite3SqlUtil Module v1.13
+    - an object given as a value is refused with \c VALUE-ERROR
 
     @section sqlite3sqlutilv112 Sqlite3SqlUtil_1_12 Sqlite3SqlUtil Module v1.12
     - implemented @ref SqlUtil::AbstractTable::describeForeignConstraints() "Sqlite3Table::describeForeignConstraints()"

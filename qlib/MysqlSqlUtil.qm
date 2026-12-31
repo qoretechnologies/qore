@@ -39,7 +39,7 @@
 # enable all warnings
 
 module MysqlSqlUtil {
-    version = "1.15";
+    version = "1.16";
     desc = "user module for working with MySQL SQL data";
     author = "David Nichols <david@qore.org>";
     url = "http://qore.org";
@@ -205,6 +205,9 @@ hash<auto> desc = {
 */
 /** @page mysql_relnotes Release Notes
 
+
+    @section mysqlsqlutilv116 MysqlSqlUtil v1.16
+    - an object given as a value is refused with \c VALUE-ERROR
 
     @section mysqlsqlutilv115 MysqlSqlUtil v1.15
     - implemented @ref SqlUtil::AbstractTable::describeForeignConstraints() "MysqlTable::describeForeignConstraints()"
@@ -411,7 +414,7 @@ hash<auto> desc = {
     @section mysqlsqlutilv12 MysqlSqlUtil v1.2
     - added support for complex types
 
-    @section mysqlsqlutilv111 MysqlSqlUtil v1.1.1
+    @section mysqlsqlutilv1_1_1 MysqlSqlUtil v1.1.1
     - implemented the \a force option (i.e. cascade) for dropping code objects (<a href="https://github.com/qoretechnologies/qore/issues/1314">issue 1314</a>)
     - implemented @ref SqlUtil::cop_trunc_date() operator (<a href="https://github.com/qoretechnologies/qore/issues/2032">issue 2032</a>)
 

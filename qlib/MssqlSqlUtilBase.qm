@@ -42,7 +42,7 @@
 # enable all warnings
 
 module MssqlSqlUtilBase {
-    version = "1.10";
+    version = "1.11";
     desc = "user module for working with MS SQL databases";
     author = "David Nichols <david@qore.org>";
     url = "http://qore.org";
@@ -189,6 +189,10 @@ hash<auto> desc = {
     columns of either; one that references a unique index is described with its referenced columns, and a unique
     index that a foreign constraint references is dropped or recreated after the foreign constraint is dropped in a
     schema alignment.
+
+    @subsection MssqlSqlUtilBasev111 MssqlSqlUtilBase v1.11
+    - an object given as a value is refused with \c VALUE-ERROR, or with
+      \c INDEX-OPTION-ERROR for an index option
 
     @subsection MssqlSqlUtilBasev110 MssqlSqlUtilBase v1.10
     - implemented @ref SqlUtil::AbstractTable::describeForeignConstraints() "MssqlTable::describeForeignConstraints()"

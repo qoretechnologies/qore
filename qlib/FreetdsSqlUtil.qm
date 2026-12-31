@@ -43,7 +43,7 @@
 # enable all warnings
 
 module FreetdsSqlUtil {
-    version = "1.9";
+    version = "1.10";
     desc = "user module for working with FreeTDS SQL data";
     author = "David Nichols <david@qore.org>";
     url = "http://qore.org";
@@ -91,6 +91,9 @@ module FreetdsSqlUtil {
     time zone of the connection, and the two instants of a repeated hour give the same value there.
 
     @section freetdssqlutil_relnotes Release Notes
+    @subsection freetdssqlutilv110 FreetdsSqlUtil v1.10
+    - an object given as a value is refused with \c VALUE-ERROR
+
 
     @subsection freetdssqlutilv19 FreetdsSqlUtil v1.9
     - with version 1.6 of the \c freetds module, dates are stored in \c datetimeoffset columns and compared with them as

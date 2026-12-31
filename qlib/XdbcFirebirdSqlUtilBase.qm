@@ -36,7 +36,7 @@
 # enable all warnings
 
 module XdbcFirebirdSqlUtilBase {
-    version = "0.8";
+    version = "0.9";
     desc = "user module for working with Firebird DBs using xDBC drivers";
     author = "David Nichols <david@qore.org>";
     url = "http://qore.org";
@@ -237,6 +237,9 @@ table.addForeignConstraint("fk_order_lines_order", "order_id", "orders", "id", {
 */
 /** @page xdbcfirebird_relnotes Release Notes
 
+
+    @section xdbcfirebirdsqlutilbasev_0_9 XdbcFirebirdSqlUtilBase Module v0.9
+    - an object given as a value is refused with \c VALUE-ERROR
 
     @section xdbcfirebirdsqlutilbasev_0_8 XdbcFirebirdSqlUtilBase Module v0.8
     - implemented @ref SqlUtil::AbstractTable::describeForeignConstraints()

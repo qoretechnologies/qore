@@ -816,6 +816,7 @@ SandboxManager::transferObjectToProgram(ds, tenant_pgm);
 /** @page sqlutil_relnotes Release Notes for the SqlUtil Module
 
     @section sqlutilv3_43 SqlUtil v3.43
+    - an object given as a value is refused with \c VALUE-ERROR in all drivers
     - added @ref SqlUtil::AbstractTable::getReturningBindArgs() "AbstractTable::getReturningBindArgs()",
       @ref SqlUtil::AbstractTable::normalizeReturningOutput() "AbstractTable::normalizeReturningOutput()", and
       @ref SqlUtil::AbstractTable::isRowByRowInsert() "AbstractTable::isRowByRowInsert()" (forwarded on
