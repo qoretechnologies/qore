@@ -97,7 +97,8 @@ public:
         are released after the private data.  The private data of its other classes can have been released already.  No
         lock is held.  The object holds a reference to the private data during the call; other code can hold more, and
         can be running a method of the class in another thread.  A cancellation of the thread and a program interrupt
-        are held back until it returns, as in the destructor of a builtin class; a sandbox limit is not.
+        are held back until it returns, as in the destructor of a builtin class; a sandbox limit only for the time and
+        the memory that all cleanups of the sandboxed call share.
 
         It is also called if the destructor of the class was called and could not be entered, which raises an exception.
         It is not called if the destructor was run, which takes the private data from the object.  Private data that
