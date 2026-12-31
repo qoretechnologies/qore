@@ -202,7 +202,7 @@ public class DeepSeekChatCompletionResponseDataType inherits HashDataType {
                 "display_name": "Usage",
                 "desc": "Token usage information for this request, including DeepSeek's "
                     "prompt-cache hit/miss breakdown.",
-                "type": new DeepSeekUsageDataType(),
+                "type": new DeepSeekUsageDataType(True),
             },
         };
     }

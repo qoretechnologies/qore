@@ -370,6 +370,31 @@ public class PerplexityDataProviderTest inherits QUnit::Test {
         assertEq("Hello! How can I help you?", resp.choices[0].message.content);
         assertEq(2, resp.citations.lsize());
         assertEq(30, resp.usage.total_tokens);
+        hash<auto> validated = prov.getResponseType().acceptsValue(resp);
+        assertEq(30, validated.usage.total_tokens);
+        assertEq(NT_HASH, validated.usage.typeCode());
+
+        # Response without usage is accepted (usage is optional)
+        rest.response_body = {
+            "id": "chatcmpl-no-usage",
+            "object": "chat.completion",
+            "created": 1711000000,
+            "model": "sonar",
+            "choices": (
+                {
+                    "index": 0,
+                    "message": {
+                        "role": "assistant",
+                        "content": "No usage response",
+                    },
+                    "finish_reason": "stop",
+                },
+            ),
+        };
+        resp = prov.doRequest(req);
+        assertFalse(resp.hasKey("usage"));
+        validated = prov.getResponseType().acceptsValue(resp);
+        assertFalse(validated.hasKey("usage"));
     }
 
     simpleChatTest() {
@@ -394,6 +419,59 @@ public class PerplexityDataProviderTest inherits QUnit::Test {
         assertFalse(resp.hasKey("choices"));
         assertEq("Hello! How can I help you?", resp.choice.message.content);
         assertEq(2, resp.citations.lsize());
+        hash<auto> validated = prov.getResponseType().acceptsValue(resp);
+        assertEq(30, validated.usage.total_tokens);
+        assertEq("Hello! How can I help you?", validated.choice.message.content);
+
+        # Response without usage is accepted
+        rest.response_body = {
+            "id": "chatcmpl-simple-no-usage",
+            "object": "chat.completion",
+            "created": 1711000000,
+            "model": "sonar",
+            "choices": (
+                {
+                    "index": 0,
+                    "message": {
+                        "role": "assistant",
+                        "content": "Simple no usage",
+                    },
+                    "finish_reason": "stop",
+                },
+            ),
+        };
+        resp = prov.doRequest(req);
+        assertFalse(resp.hasKey("usage"));
+        assertEq("Simple no usage", resp.choice.message.content);
+        validated = prov.getResponseType().acceptsValue(resp);
+        assertFalse(validated.hasKey("usage"));
+
+        # Response with empty choices omits choice and validates against the response type
+        rest.response_body = {
+            "id": "chatcmpl-empty-choices",
+            "object": "chat.completion",
+            "created": 1711000000,
+            "model": "sonar",
+            "choices": (),
+        };
+        resp = prov.doRequest(req);
+        assertFalse(resp.hasKey("choice"));
+        assertFalse(resp.hasKey("choices"));
+        validated = prov.getResponseType().acceptsValue(resp);
+        assertFalse(validated.hasKey("choice"));
+
+        # Response with missing choices omits choice and validates against the response type
+        rest.response_body = {
+            "id": "chatcmpl-missing-choices",
+            "object": "chat.completion",
+            "created": 1711000000,
+            "model": "sonar",
+        };
+        resp = prov.doRequest(req);
+        assertFalse(resp.hasKey("choice"));
+        assertFalse(resp.hasKey("choices"));
+        validated = prov.getResponseType().acceptsValue(resp);
+        assertFalse(validated.hasKey("choice"));
     }
 
     searchTest() {
