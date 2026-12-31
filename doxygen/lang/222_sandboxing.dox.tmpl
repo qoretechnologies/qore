@@ -5999,11 +5999,18 @@ connect to the checked address only; refused (\c NETWORK-ACCESS-DENIED) for othe
     a policy check, honouring them; module code in C++ uses \c qore_sandbox_allows_uncontrolled_apis().  When more
     than one sandbox governs the code, the uncontrolled APIs are allowed only if every one of them allows them.
 
+    The trust lifts no I/O policy.  A new sandbox denies the file system, the network and binds, and the runtimes of
+    uncontrolled APIs apply none of these policies themselves, so a sandbox that restricts any of the three still
+    refuses such a call with \c INVALID-FUNCTION-ACCESS (see @ref uncontrolled-api-restriction-classes).  A host whose
+    trusted code uses these runtimes therefore opens all three:
+
     @code{.py}
 # trusted code, governed by a sandbox only so that it can be interrupted
 SandboxManager sm();
 sm.setFilesystemDefaultPolicy(True);
 sm.setNetworkDefaultPolicy(True);
+# binds have a policy of their own, which also counts as a network restriction
+sm.setNetworkBindDefaultPolicy(True);
 sm.setUncontrolledApiPolicy(True);
 pgm.setSandboxManager(sm);
     @endcode
