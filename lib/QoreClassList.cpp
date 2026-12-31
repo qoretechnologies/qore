@@ -168,12 +168,7 @@ void QoreClassParentRefs::take(const qore_class_private& cls) {
     }
     QORE_CLASS_COPY_FAULT_POINT();
     refs.reserve(f.found.size());
-    takeRefs(f.found);
-}
-
-void QoreClassParentRefs::takeRefs(const std::vector<qore_class_private*>& classes) noexcept {
-    assert(refs.capacity() - refs.size() >= classes.size());
-    for (qore_class_private* qc : classes) {
+    for (qore_class_private* qc : f.found) {
         // the class is referenced too: a list of ancestors can be replaced (BCSMList::resolveCopy())
         qc->ref();
         // a count that is zero stays zero: the data has been released
@@ -183,7 +178,7 @@ void QoreClassParentRefs::takeRefs(const std::vector<qore_class_private*>& class
     }
 }
 
-void QoreClassParentRefs::prepareLate(const qore_class_private& cls, const BCSMList& next,
+void QoreClassLateParentRefs::prepare(const qore_class_private& cls, const BCSMList& next,
         std::vector<qore_class_private*>& late) {
     assert(late.empty());
     BCSMList::View cur = cls.scl->sml.view();
@@ -202,8 +197,31 @@ void QoreClassParentRefs::prepareLate(const qore_class_private& cls, const BCSML
     refs.reserve(refs.size() + late.size());
 }
 
-void QoreClassParentRefs::takeLate(const std::vector<qore_class_private*>& late) noexcept {
-    takeRefs(late);
+void QoreClassLateParentRefs::take(const std::vector<qore_class_private*>& late) noexcept {
+    assert(refs.capacity() - refs.size() >= late.size());
+    for (qore_class_private* qc : late) {
+        // as in QoreClassParentRefs::take(), but without a reference to the class
+        bool consts = qc->const_refs.optRef();
+        bool data = qc->data_refs.optRef();
+        refs.push_back({qc, consts, data});
+    }
+}
+
+#ifdef DEBUG
+bool QoreClassLateParentRefs::keptBy(const qore_class_private& cls) const {
+    return std::all_of(refs.begin(), refs.end(), [&cls](const Ref& r) {
+        return cls.referencesAncestor(*r.cls);
+    });
+}
+#endif
+
+void QoreClassLateParentRefs::release() {
+    // the list is taken first, as a destructor that is run here can run code
+    std::vector<Ref> l;
+    l.swap(refs);
+    for (Ref& r : l) {
+        r.cls->releaseDataRefs(r.consts, false, r.data, nullptr);
+    }
 }
 
 void QoreClassParentRefs::clearConstants(ConstantReleaseList& l) {
@@ -249,12 +267,6 @@ void QoreClassParentRefs::collectConstantValues(std::vector<QoreValue>& l, class
         if (r.consts) {
             r.cls->collectConstantValues(l, holds);
         }
-    }
-}
-
-void QoreClassParentRefs::getTypeOwnerHeldRefs(std::vector<QoreTypeOwner*>& owners) const {
-    for (const Ref& r : refs) {
-        owners.push_back(&r.cls->type_owner);
     }
 }
 
@@ -665,13 +677,20 @@ bool QoreClassList::setExported(const char* name, bool exported) {
 
 void QoreClassList::assimilate(QoreClassList& n, qore_ns_private& ns,
         std::vector<std::string>* pending_names, std::vector<std::string>* pending_exports) {
-    // each entry is taken out of the list when it has been handled, so that the list never has one without a class
-    for (hm_qc_t::iterator ni = n.hm.begin(); ni != n.hm.end(); ni = n.hm.erase(ni)) {
+    // an entry is erased as soon as it has been moved out, before anything else that can fail, so that the list never
+    // has one without a class, and before the class is released, as the class has the name that is the entry's key
+    for (hm_qc_t::iterator ni = n.hm.begin(); ni != n.hm.end();) {
         auto& i = *ni;
+        // takes the entry out of the list and releases the class, for a declaration that is dropped
+        auto drop = [&n, &ni]() {
+            cl_rec_t rec = std::move(ni->second);
+            ni = n.hm.erase(ni);
+            rec.release();
+        };
         if (ns.hashDeclList.find(i.first)) {
             parse_error(*qore_class_private::get(*i.second.cls)->loc, "hashdecl '%s' has already been defined in " \
                 "namespace '%s'", i.first, ns.name.c_str());
-            i.second.release();
+            drop();
         } else if (QoreClass* existing = ns.classList.find(i.first)) {
             // A child Program can parse a user module that redeclares public API classes inherited from the parent
             // Program: the inherited class is kept and the parsed declaration dropped, as given by
@@ -709,22 +728,24 @@ void QoreClassList::assimilate(QoreClassList& n, qore_ns_private& ns,
                 parse_error(*qore_class_private::get(*i.second.cls)->loc,
                     "class '%s' has already been defined in namespace '%s'", i.first, ns.name.c_str());
             }
-            i.second.release();
+            drop();
         } else if (find(i.first)) {
             parse_error(*qore_class_private::get(*i.second.cls)->loc, "class '%s' is already pending in namespace " \
                 "'%s'", i.first, ns.name.c_str());
-            i.second.release();
+            drop();
         } else if (ns.nsl.find(i.first)) {
             parse_error(*qore_class_private::get(*i.second.cls)->loc, "cannot add class '%s' to existing " \
                 "namespace '%s' because a subnamespace has already been defined with this name", i.first,
                 ns.name.c_str());
-            i.second.release();
+            drop();
         } else {
             printd(5, "QoreClassList::assimilate() this: %p adding: %p '%s::%s'\n", this, i.second.cls,
                 ns.name.c_str(), i.second.cls->getName());
             // "move" data to new list
-            cl_rec_t& rec = hm[i.first];
+            const char* name = i.first;
+            cl_rec_t& rec = hm[name];
             rec = std::move(i.second);
+            ni = n.hm.erase(ni);
             releaseAdded(rec);
             // move the class to the new namespace; a copy that shares the data of a class declared in another
             // namespace (an imported class) leaves the class in the namespace that declared it, as namespaceDeleted()
@@ -732,7 +753,7 @@ void QoreClassList::assimilate(QoreClassList& n, qore_ns_private& ns,
             qore_class_private::move_namespace(*rec.cls, ns);
             // track the new class name for rollback support
             if (pending_names) {
-                pending_names->push_back(i.first);
+                pending_names->push_back(name);
             }
         }
     }
@@ -750,11 +771,12 @@ void QoreClassList::runtimeAssimilate(QoreClassList& n, qore_ns_private& ns) {
         // "move" data to new list
         cl_rec_t& rec = hm[i->first];
         rec = std::move(i->second);
+        // erased before anything that can fail; see assimilate()
+        i = n.hm.erase(i);
         releaseAdded(rec);
         // move the class to the new namespace, unless it is a copy of a class declared in another namespace (see
         // above; qore#8708)
         qore_class_private::move_namespace(*rec.cls, ns);
-        i = n.hm.erase(i);
     }
 }
 

@@ -5238,15 +5238,16 @@ public:
     */
     qore_class_private* import_source = nullptr;
 
-    //! The references to the ancestors that a builtin class of a Program got after it was added there
+    //! The references to the data of the ancestors that a builtin class of a Program got after it was added there
     /** The entry of a class in a Program's class list references the ancestors that the class has when the entry is
         made (see QoreClassParentRefs).  A builtin class that a binary module added to a Program, and its import copies,
-        can get further ones when the module completes a parent class (rebuildAncestors()): the class references these
-        itself, until its own end, as it does not know the entries.  No Program counts these references as its own, so
-        that it does not delete the objects that only the constants of such an ancestor hold before it clears them (see
-        collectConstantValues()).  Changed under the lock of the registry of ancestries only
+        can get further ones when the module completes a parent class (rebuildAncestors()): the class references the
+        constants and static variables of these itself, until its own end or until it is retired, as it does not know
+        the entries.  No Program counts these references as its own, so that it does not delete the objects that only
+        the constants of such an ancestor hold before it clears them (see collectConstantValues()).  Changed under the
+        lock of the registry of ancestries, or when no other thread can complete the class any more
     */
-    QoreClassParentRefs late_parents;
+    QoreClassLateParentRefs late_parents;
 
     // common "self" local variable for all constructors
     mutable LocalVar selfid;
@@ -5903,18 +5904,10 @@ public:
         refs.ROreference();
     }
 
-    //! Releases a reference to the class
-    /** @param ns_const true if the holder releases its reference to the constants (const_refs)
-        @param ns_vars true if the holder releases its reference to the values of the static variables (var_refs)
-        @param ns_data true if the holder releases its reference to the static variables (data_refs), i.e. it has
-        not deleted its class data with deleteClassData()
-        @param in_del true if called from the destructor of the class object
-        @param xsink if not nullptr, the sink for the exceptions of the release of the last references, which then
-        allocates no sink: a caller that releases a class while an exception unwinds (qore#7841) makes it before
-
-        @return true if the class was deleted
+    //! Releases references to the constants and static variables of the class, but none to the class itself
+    /** The caller makes sure that the class exists; see deref() for the arguments
     */
-    DLLLOCAL bool deref(bool ns_const, bool ns_vars, bool ns_data, bool in_del = false, ExceptionSink* xsink = nullptr) {
+    DLLLOCAL void releaseDataRefs(bool ns_const, bool ns_vars, bool ns_data, ExceptionSink* xsink) {
         if (ns_const && const_refs.ROdereference()) {
             // constants may not be empty when deleting an uninitialized user class
             if (!constlist.empty()) {
@@ -5940,6 +5933,21 @@ public:
                 vars.del(&local_xsink);
             }
         }
+    }
+
+    //! Releases a reference to the class
+    /** @param ns_const true if the holder releases its reference to the constants (const_refs)
+        @param ns_vars true if the holder releases its reference to the values of the static variables (var_refs)
+        @param ns_data true if the holder releases its reference to the static variables (data_refs), i.e. it has
+        not deleted its class data with deleteClassData()
+        @param in_del true if called from the destructor of the class object
+        @param xsink if not nullptr, the sink for the exceptions of the release of the last references, which then
+        allocates no sink: a caller that releases a class while an exception unwinds (qore#7841) makes it before
+
+        @return true if the class was deleted
+    */
+    DLLLOCAL bool deref(bool ns_const, bool ns_vars, bool ns_data, bool in_del = false, ExceptionSink* xsink = nullptr) {
+        releaseDataRefs(ns_const, ns_vars, ns_data, xsink);
 
         if (refs.ROdereference()) {
             derefLast(in_del);
@@ -10185,7 +10193,6 @@ protected:
         if (import_source) {
             refs.push_back(&import_source->type_owner);
         }
-        late_parents.getTypeOwnerHeldRefs(refs);
         // the class that this class is injected in place of, so that the scan of the survivors that only each other
         // keep counts the reference (qore#7664)
         if (injectedClass) {

@@ -2767,6 +2767,8 @@ qore_class_private::qore_class_private(const qore_class_private& old, qore_ns_pr
             for (auto i = method_copies.rbegin(), e = method_copies.rend(); i != e; ++i) {
                 i->first->restoreNewCopy(i->second);
             }
+            // taken by relinkCopiedAncestry(); the list of ancestors keeps the classes
+            c.late_parents.release();
             delete c.scl;
             c.scl = nullptr;
             if (new_copy_set) {
@@ -2799,8 +2801,6 @@ qore_class_private::qore_class_private(const qore_class_private& old, qore_ns_pr
                 c.import_source->deref(false, false, false);
                 c.import_source = nullptr;
             }
-            // taken by relinkCopiedAncestry()
-            c.late_parents.release(nullptr);
             if (c.cls) {
                 // the class object does not release the private data, which is freed as the constructor failed
                 c.cls->priv = nullptr;
@@ -3263,8 +3263,9 @@ void qore_class_private::releaseMethodsAndData(bool retiring) {
     }
     //assert(!spgm);
 
-    // the ancestors of a builtin class that it got after it was added to its Program
-    late_parents.release(nullptr);
+    // the data of the ancestors of a builtin class that it got after it was added to its Program; the ancestors exist
+    // until the class is deleted: its list of ancestors is released afterwards, or kept if the class is retired
+    late_parents.release();
 
     // a class being retired can be referenced by code that reached it through a derived type (ex: the reflection
     // API, issue #5790); such code does not use what is released here
@@ -10285,10 +10286,12 @@ int qore_class_private::rebuildAncestors(std::vector<QoreClass*>& released) {
         // the references first, so that nothing fails once the new list is published
         std::vector<qore_class_private*> late;
         if (sys && !type_owner.isTypeOwnerSystem()) {
-            late_parents.prepareLate(*this, tmp, late);
+            late_parents.prepare(*this, tmp, late);
         }
         scl->sml.replace(tmp, released);
-        late_parents.takeLate(late);
+        late_parents.take(late);
+        // the new list keeps the ancestors whose data the class references
+        assert(late_parents.keptBy(*this));
         // the new list can keep another class for the ID of the class of a node than the replaced one, whose
         // references are released by the caller afterwards (qore#8504); does not throw
         for (BCNode* n : *scl) {
@@ -17908,6 +17911,9 @@ void qore_class_private::resolveCopy() {
         assert(!ancestry_linked.load(std::memory_order_acquire));
         std::vector<QoreClass*> released;
         scl->resolveCopy(released);
+        // the list has the copies of the ancestors now: the data of the replaced ones is released before these are; no
+        // other thread changes the references, as the ancestry of the class is final (above)
+        late_parents.release();
         for (QoreClass* c : released) {
             qore_class_private::derefClass(*c, false, false, false);
         }

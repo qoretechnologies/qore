@@ -44,7 +44,6 @@
 class BCSMList;
 class ConstantReleaseList;
 class ExceptionSink;
-class QoreTypeOwner;
 class qore_class_private;
 
 //! The references that a Program holds to the constants of classes: class -> number of references
@@ -96,17 +95,6 @@ public:
     */
     DLLLOCAL void take(const qore_class_private& cls);
 
-    //! Finds the ancestors in \a next, the list that replaces that of \a cls, that are not in the current one
-    /** Makes room for them, so that takeLate() cannot fail; takes no reference
-
-        @throw std::bad_alloc nothing is changed then
-    */
-    DLLLOCAL void prepareLate(const qore_class_private& cls, const BCSMList& next,
-            std::vector<qore_class_private*>& late);
-
-    //! Takes the references to the classes that prepareLate() found; allocates nothing
-    DLLLOCAL void takeLate(const std::vector<qore_class_private*>& late) noexcept;
-
     //! Returns true if a reference to constants is held
     DLLLOCAL bool holdsConstants() const {
         for (const Ref& r : refs) {
@@ -128,9 +116,6 @@ public:
     //! (see qore_class_private::collectConstantValues())
     DLLLOCAL void collectConstantValues(std::vector<QoreValue>& l, class_const_holds_t& holds) const;
 
-    //! Appends the classes referenced to \a owners; see QoreTypeOwner::getTypeOwnerHeldRefs()
-    DLLLOCAL void getTypeOwnerHeldRefs(std::vector<QoreTypeOwner*>& owners) const;
-
     //! Gives back the references to the static variables; see qore_class_private::releaseClassData()
     DLLLOCAL void releaseData(ExceptionSink* xsink);
 
@@ -147,9 +132,62 @@ private:
     };
 
     std::vector<Ref> refs;
+};
 
-    //! takes the references to the given classes; there is room for them
-    DLLLOCAL void takeRefs(const std::vector<qore_class_private*>& classes) noexcept;
+//! The references to the constants and static variables of the ancestors that a class got after it was in use
+/** For the class itself (see qore_class_private::late_parents), unlike QoreClassParentRefs, which is for the entry of a
+    class in a class list.  The ancestors themselves are not referenced here: the list of ancestors of the class
+    references each of them, also when it is built again, until the class is deleted.  A reference to them here would
+    have to be one of those that the class holds as the owner of its types (QoreTypeOwner::getTypeOwnerHeldRefs()),
+    which are released with the class when it is retired, or given up while only the members of its group hold it, so
+    that nothing else may release them.
+
+    All functions are called with the lock of the registry of ancestries, or when no other thread can complete the
+    class any more.  The references must be given back with release() while the class still has the list of ancestors
+    that references the classes.
+*/
+class QoreClassLateParentRefs {
+public:
+    DLLLOCAL QoreClassLateParentRefs() = default;
+
+    QoreClassLateParentRefs(const QoreClassLateParentRefs&) = delete;
+    QoreClassLateParentRefs& operator=(const QoreClassLateParentRefs&) = delete;
+
+    DLLLOCAL ~QoreClassLateParentRefs() {
+        assert(refs.empty());
+    }
+
+    //! Finds the ancestors in \a next, the list that replaces that of \a cls, that are not in the current one
+    /** Makes room for them, so that take() cannot fail; takes no reference
+
+        @throw std::bad_alloc nothing is changed then
+    */
+    DLLLOCAL void prepare(const qore_class_private& cls, const BCSMList& next,
+            std::vector<qore_class_private*>& late);
+
+    //! Takes the references to the data of the classes that prepare() found; allocates nothing
+    /** A reference to constants or variables that have been released already is not taken
+    */
+    DLLLOCAL void take(const std::vector<qore_class_private*>& late) noexcept;
+
+#ifdef DEBUG
+    //! Returns true if the list of ancestors of \a cls has all classes whose data is referenced, and so keeps them
+    DLLLOCAL bool keptBy(const qore_class_private& cls) const;
+#endif
+
+    //! Gives back all references; exceptions raised by destructors are reported when the last one was given back
+    DLLLOCAL void release();
+
+private:
+    struct Ref {
+        qore_class_private* cls;
+        //! true if a reference to the constants is held; see qore_class_private::const_refs
+        bool consts;
+        //! true if a reference to the static variables is held; see qore_class_private::data_refs
+        bool data;
+    };
+
+    std::vector<Ref> refs;
 };
 
 //! Holds references to parent classes until an entry takes them over, and gives them back otherwise
