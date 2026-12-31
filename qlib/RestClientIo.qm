@@ -7628,9 +7628,11 @@ hash<RestClient::RestResponseInfo> resp = client.restDoRequestWithResponseLimit(
             if (!creds) {
                 checkOwnTokenRequest(login, settings);
             }
-            used = {} + (creds
-                ? {"oauth2_sealed_credentials": creds}
-                : {"oauth2_token_url": RestClient::RestClient::getTokenRequestUrl(client_url, token_url_str)});
+            used = RestClientIo::getFormSettings(settings,
+                (shared_refresh_token ?? settings.refresh_token).val() ? NOTHING : settings.grant_type, saved_opts)
+                + (creds
+                    ? {"oauth2_sealed_credentials": creds}
+                    : {"oauth2_token_url": RestClient::RestClient::getTokenRequestUrl(client_url, token_url_str)});
 
             # a request with sealed credentials is made by them: the request, which holds the secret, is not given
             # out; the caller polls the returned operation instead (qoretechnologies/qore#7248)
@@ -7996,6 +7998,8 @@ hash<RestClient::RestResponseInfo> resp = client.restDoRequestWithResponseLimit(
             AutoWriteLock al(config_lock);
             if (refresh_token === old_refresh_token) {
                 remove refresh_token;
+                # the answer of a request that the client started before does not give it another one
+                ++refresh_token_versions;
             }
             # the copies of the client get these options
             saved_opts -= map $1, RestClient::RestClient::LoginRefreshTokenOptions,
@@ -8388,12 +8392,19 @@ hash<RestClient::RestResponseInfo> resp = client.restDoRequestWithResponseLimit(
             set
         */
         updateOAuth2Token(hash<auto> h, *hash<auto> token_state) {
+            string id = get_object_unique_hash(self);
+            # a method that a subclass overrides can call this method again while an answer is processed: each call has
+            # numbers of its own, and those of the outer call are compared again afterwards
+            *hash<auto> outer = rest_io_answer_states{id};
+            on_exit if (outer) {
+                rest_io_answer_states{id} = outer;
+            } else {
+                remove rest_io_answer_states{id};
+            }
             if (token_state) {
-                string id = get_object_unique_hash(self);
                 rest_io_answer_states{id} = {} + token_state{"token", "refresh_token"};
-                on_exit remove rest_io_answer_states{id};
-                gotOAuth2LoginInfo(h);
-                return;
+            } else {
+                remove rest_io_answer_states{id};
             }
             gotOAuth2LoginInfo(h);
         }
@@ -11035,10 +11046,45 @@ rest.addSensitiveHeaders("Qorus-Token");
         }
 
         #! Notes the arguments of a token request that this client has made up; see confirmLoginRequest()
-        private:internal noteLoginRequest(hash<auto> login) {
+        /** @param login the arguments of the request
+            @param settings the settings that it was made up with; see getTokenRequestSettingsIntern()
+            @param grant_type the grant type, if the request is not one with a refresh token
+        */
+        private:internal noteLoginRequest(hash<auto> login, hash<auto> settings, *string grant_type) {
             if (*object access = getLoginAccess()) {
-                noteSharedRenewalForm(access, login);
+                noteSharedRenewalForm(access, login, RestClientIo::getFormSettings(settings, grant_type, saved_opts));
             }
+        }
+
+        #! Returns the settings of the form of a token request with the keys of getSharedLoginSettings()
+        /** What is checked for a shared login is what is sent: the client can have other settings when the request is
+            checked than when it was made up
+
+            @param settings the settings that the request was made up with; see getTokenRequestSettingsIntern()
+            @param grant_type the grant type, if the request is not one with a refresh token
+            @param opts the options that the client was created with
+        */
+        private:internal static hash<auto> getFormSettings(hash<auto> settings, *string grant_type, hash<auto> opts) {
+            hash<auto> rv = {} + {
+                "oauth2_client_id": settings.client_id,
+                "oauth2_client_secret": settings.client_secret,
+                "oauth2_client_assertion": settings.client_assertion,
+                "oauth2_client_assertion_provider": settings.client_assertion_provider,
+                "oauth2_client_assertion_type": settings.client_assertion_type,
+                "oauth2_token_args": settings.token_args,
+                "oauth2_alt_token_url": settings.alt_token_url.val() ? True : NOTHING,
+                "oauth2_token_use_basic_auth": settings.use_basic_auth ? True : NOTHING,
+                "oauth2_token_auth_secret_only": settings.auth_secret_only ? "RestClientIo" : NOTHING,
+            };
+            if (grant_type) {
+                rv += {
+                    "oauth2_grant_type": grant_type,
+                    "oauth2_scopes": settings.scopes,
+                    "oauth2_scope_separator_char": settings.scopes ? settings.scope_sep ?? " " : NOTHING,
+                } + AbstractRestClient::getComparedUser(grant_type, NOTHING, settings.username, settings.password,
+                    opts);
+            }
+            return rv;
         }
 
         #! Performs an OAuth2 token request
@@ -11163,6 +11209,9 @@ rest.addSensitiveHeaders("Qorus-Token");
             }
             shared_request = confirmLoginRequest({} + {
                 "oauth2_token_url": RestClient::RestClient::getTokenRequestUrl(url, token_url),
+                "oauth2_alt_token_url": has_alt_token_url ? True : NOTHING,
+                "oauth2_token_use_basic_auth": use_basic_auth ? True : NOTHING,
+                "oauth2_token_auth_secret_only": auth_secret_only ? "RestClientIo" : NOTHING,
             }, login);
 
             # Determine base URL and request path
@@ -11393,7 +11442,7 @@ rest.addSensitiveHeaders("Qorus-Token");
                     "password": settings.password ?? "",
                 };
             }
-            noteLoginRequest(login);
+            noteLoginRequest(login, settings, grant_type);
             return login;
         }
 
@@ -11419,7 +11468,7 @@ rest.addSensitiveHeaders("Qorus-Token");
                     rv.oauth2_token_auth_secret_only = True;
                 }
             }
-            noteLoginRequest(rv);
+            noteLoginRequest(rv, settings);
             return rv;
         }
 
@@ -11589,7 +11638,7 @@ rest.addSensitiveHeaders("Qorus-Token");
             *object shared_request = confirmLoginRequest({} + {
                 "custom_token_method": c_method,
                 "custom_token_location": c_location,
-            });
+            } + AbstractRestClient::getComparedUser(NOTHING, c_auth, uname, pwd, saved_opts));
             hash<auto> raw = mgr.request(url, c_method, c_path, req_hdr, body_str, NOTHING, True, req_opts);
             login_answer_tid = gettid();
             if (raw.status_code < 200 || raw.status_code >= 300) {

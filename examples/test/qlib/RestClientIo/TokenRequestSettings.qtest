@@ -121,6 +121,49 @@ class AgedClient inherits RestClientIo::RestClientIo {
     }
 }
 
+#! A client that has another secret while a request is made up, and its own again when the request is checked
+class RestoredClient inherits RestClientIo::RestClientIo {
+    public {
+        #! the secret that the next request is made up with
+        *string next_secret;
+    }
+
+    private {
+        string own_secret;
+    }
+
+    constructor(hash<auto> opts, *HttpClientIo::HttpClientConnectionManager mgr) : RestClientIo(opts, mgr) {
+        own_secret = opts.oauth2_client_secret;
+    }
+
+    # called before the settings are read
+    int getTimeout() {
+        if (*string secret = remove next_secret) {
+            oauth2_client_secret = secret;
+        }
+        return RestClientIo::RestClientIo::getTimeout();
+    }
+
+    # called while the form is made up
+    restore() {
+        oauth2_client_secret = own_secret;
+    }
+}
+
+#! As RestoredClient, for the synchronous client, which reads the secret again for the header
+class RestoredSyncClient inherits HookedClient {
+    constructor(hash<auto> opts) : HookedClient(opts) {
+    }
+
+    setSecret(string secret) {
+        oauth2_client_secret = secret;
+    }
+
+    private RestClient::AbstractRestClient copySelf(hash<auto> opts) {
+        return new RestoredSyncClient(opts);
+    }
+}
+
 #! A client whose class sets the token of an answer once more in another form
 class TwiceClient inherits RestClientIo::RestClientIo {
     constructor(hash<auto> opts) : RestClientIo::RestClientIo(opts) {
@@ -129,6 +172,27 @@ class TwiceClient inherits RestClientIo::RestClientIo {
     private setOAuth2LoginInfo(hash<auto> h) {
         RestClientIo::RestClientIo::setOAuth2LoginInfo(h);
         setToken(h.token_type, h.access_token + "-twice");
+    }
+}
+
+#! Processes a newer answer while it processes the answer "outer"
+class NestedClient inherits RestClientIo::RestClientIo {
+    public {
+        *hash<auto> nested_state;
+    }
+
+    constructor(hash<auto> opts) : RestClientIo::RestClientIo(opts) {
+    }
+
+    private setOAuth2LoginInfo(hash<auto> h) {
+        if (h.access_token == "outer") {
+            updateOAuth2Token({
+                "token_type": "Bearer",
+                "access_token": "inner",
+                "refresh_token": "refresh-inner",
+            }, nested_state);
+        }
+        RestClientIo::RestClientIo::setOAuth2LoginInfo(h);
     }
 }
 
@@ -190,6 +254,16 @@ class TokenRequestSettingsTest inherits QUnit::Test {
         addTestCase("the token of an answer is kept when an older login ends", \olderLoginTest());
         addTestCase("only what the client uses of an answer is reported", \reportTest());
         addTestCase("a class sets the token of an answer twice", \twiceTest());
+        addTestCase("a newer answer is processed inside an answer", \nestedAnswerTest(), (True,));
+        addTestCase("a newer answer without numbers is processed inside an answer", \nestedAnswerTest(), (False,));
+        addTestCase("an answer comes after the client left its shared login", \leftLoginTest());
+        addTestCase("RestClientIo: the client has another secret only while its request is made up",
+            \restoredTest());
+        addTestCase("RestClient: the client has another secret only while its header is made up",
+            \restoredSyncTest());
+        foreach string cls in (("RestClient", "RestClientIo")) {
+            addTestCase(cls + ": the client is changed while its request is signed", \changedInSignerTest(), (cls,));
+        }
         addTestCase("the callback for the login gives the client a token", \reportSetsTokenTest());
         addTestCase("a header of the user stays if the token of the answer is not used", \headerTest());
         addTestCase("the callback raises an exception", \errorTest());
@@ -237,12 +311,12 @@ class TokenRequestSettingsTest inherits QUnit::Test {
         };
     }
 
-    private object getClient(string cls, string token_url, code changed) {
+    private object getClient(string cls, string token_url, code changed, *hash<auto> extra) {
         hash<auto> opts = getOptions(token_url, changed) + {
             "token": "given",
             "oauth2_refresh_token": "refresh-0",
             "skip_login": True,
-        };
+        } + extra;
         handler.takeRequests();
         # only RestClientIo makes client assertions
         return cls == "RestClient"
@@ -316,6 +390,104 @@ class TokenRequestSettingsTest inherits QUnit::Test {
         assertEq((), handler.takeRequests());
         assertEq("token-1", other.getToken());
         assertEq("refresh-1", other.getOAuth2Options().oauth2_refresh_token);
+    }
+
+    #! The signer is code of the user, which runs before the request is checked
+    private changedInSignerTest(string cls) {
+        *object client;
+        client = getClient(cls, "/oauth/token", sub () {}, {"oauth2_alt_token_url": "/oauth/token"});
+        bool change = False;
+        int signed = 0;
+        client.setAltTokenSigner(string sub (hash<auto> req) {
+            ++signed;
+            if (change) {
+                change = False;
+                client.setToken("Bearer", "newer", "refresh-newer");
+            }
+            return "SIGNED-1";
+        }, "X-Signature");
+        on_exit remove client;
+        object other = client.copyWithUrl(url);
+        change = True;
+        assertThrows("REST-LOGIN-ERROR", \renew(), client);
+        assertEq(1, signed);
+        assertEq((), handler.takeRequests(), "no request was sent");
+        assertEq("newer", client.getToken());
+        # the other client has the refresh token still
+        renew(other);
+        assertEq(2, signed);
+        list<string> requests = handler.takeRequests();
+        assertEq(1, requests.size());
+        assertRegex("^oauth/token refresh-0 ", requests[0]);
+    }
+
+    #! What is checked is what the request has, and not what the client has when the request is checked
+    private restoredTest() {
+        *RestoredClient client;
+        client = new RestoredClient(getOptions("/oauth/token", sub () { client.restore(); }) + {
+            "token": "given",
+            "oauth2_refresh_token": "refresh-0",
+            "oauth2_client_secret": "secret",
+        });
+        on_exit remove client;
+        handler.takeRequests();
+        object other = client.copyWithUrl(url);
+        client.next_secret = "other";
+        assertThrows("REST-LOGIN-ERROR", \renew(), client);
+        assertNothing(client.next_secret);
+        assertEq("secret", client.getOAuth2Options().oauth2_client_secret);
+        assertEq((), handler.takeRequests(), "no request was sent");
+        # the login is still shared, and nobody has lost it
+        renew(client);
+        assertEq(("oauth/token refresh-0 assertion",), handler.takeRequests());
+        renew(other);
+        assertEq((), handler.takeRequests());
+        assertEq("token-1", other.getToken());
+    }
+
+    private restoredSyncTest() {
+        RestoredSyncClient client(getOptions(other_url + "/oauth/token", sub () {})
+            - ("oauth2_client_assertion_type", "oauth2_client_assertion_provider") + {
+            "token": "given",
+            "oauth2_refresh_token": "refresh-0",
+            "oauth2_client_secret": "secret",
+            "oauth2_token_use_basic_auth": True,
+        });
+        handler.takeRequests();
+        object other = client.copyWithUrl(url);
+        bool restored = False;
+        HookedClient::started = sub (object c) {
+            c.setSecret("other");
+            # called when the header is made up, and before the request is checked
+            HookedClient::started = sub (object c1) {
+                c1.setSecret("secret");
+                restored = True;
+            };
+        };
+        on_exit remove HookedClient::started;
+        assertThrows("REST-LOGIN-ERROR", \renew(), client);
+        assertTrue(restored);
+        assertEq((), handler.takeRequests(), "no request was sent");
+        renew(client);
+        assertEq(("oauth/token refresh-0 none",), handler.takeRequests());
+        renew(other);
+        assertEq((), handler.takeRequests());
+        assertEq("token-1", other.getToken());
+    }
+
+    private leftLoginTest() {
+        RestClientIo::RestClientIo client = getClient("RestClientIo", "/oauth/token", sub () {});
+        # a request of the client's own, as it does not share its login yet
+        hash<auto> h = client.startOAuth2PollRefreshToken();
+        assertTrue(exists h.token_state);
+        object other = client.copyWithUrl(url);
+        client.setOAuth2Options({"oauth2_client_id": "changed"});
+        assertNothing(client.getOAuth2Options().oauth2_refresh_token);
+        client.updateOAuth2Token(getAnswer("a"), h.token_state);
+        # the refresh token is one of the login that the client has left
+        assertNothing(client.getOAuth2Options().oauth2_refresh_token);
+        assertEq("a", client.getToken());
+        assertEq("refresh-0", other.getOAuth2Options().oauth2_refresh_token);
     }
 
     private changedCopyTest() {
@@ -479,6 +651,25 @@ class TokenRequestSettingsTest inherits QUnit::Test {
         client.setToken("Bearer", "newer");
         client.updateOAuth2Token(getAnswer("b"), h.token_state);
         assertEq("newer", client.getToken());
+    }
+
+    private nestedAnswerTest(bool with_state) {
+        NestedClient client(getOptions("/oauth/token", sub () {}) + {
+            "token": "given",
+            "oauth2_refresh_token": "refresh-0",
+        });
+        hash<auto> h = client.startOAuth2PollRefreshToken();
+        if (with_state) {
+            client.nested_state = client.startOAuth2PollRefreshToken().token_state;
+        }
+        client.updateOAuth2Token(getAnswer("outer"), h.token_state);
+        # the outer answer is the older one
+        assertEq("inner", client.getToken());
+        assertEq("refresh-inner", client.getOAuth2Options().oauth2_refresh_token);
+        # nothing of either call is left: an answer without numbers is always set
+        client.updateOAuth2Token(getAnswer("last"));
+        assertEq("last", client.getToken());
+        assertEq("refresh-last", client.getOAuth2Options().oauth2_refresh_token);
     }
 
     private reportSetsTokenTest() {

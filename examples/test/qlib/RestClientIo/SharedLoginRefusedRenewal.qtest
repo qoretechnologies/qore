@@ -1,6 +1,5 @@
 #!/usr/bin/env qore
 # -*- mode: qore; indent-tabs-mode: nil -*-
-# test-exec-mode: parent - the renewals that are not answered run in this process
 # Copyright 2026 Qore Technologies, s.r.o.
 
 /*  A token server can accept a refresh token once.  If the asynchronous I/O controller refuses the operation that

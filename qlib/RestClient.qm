@@ -1590,6 +1590,10 @@ thread_local *hash<string, code> rest_client_answer_receivers;
 # the renewals of shared logins that the thread makes, by the unique hash of the client (qore#9811)
 thread_local *hash<auto> rest_shared_login_renewals;
 
+# the settings of the form that the thread makes up for a non-blocking renewal of a shared login, by the unique hash of
+# the client; see RestClient::startSharedLoginRequest()
+thread_local *hash<auto> rest_client_form_settings;
+
 # the shared logins whose renewal the thread reports when the other threads of the client can go on; key: object hash
 thread_local *hash<auto> rest_shared_login_reports;
 
@@ -6822,23 +6826,38 @@ public class AbstractRestClient inherits Serializable, Qore::Thread::AbstractPoo
             rest_shared_login_renewals{id}.changed = True;
             AbstractRestClient::throwLoginNotShared();
         }
+        if (form) {
+            AbstractRestClient::checkUsedSettings(shared, rest_shared_login_renewals{id}.used);
+        }
         AbstractRestClient::checkUsedSettings(shared, used);
         # a renewal has one request
         return new SharedRenewalRequest(shared, remove rest_shared_login_renewals{id}.ticket, refresh_token.val());
     }
 
     #! Notes the arguments that the client has made up for a token request; see confirmSharedRenewal()
-    final private noteSharedRenewalForm(object access, hash<auto> form) {
+    /** @param access the object of the module that permits the call (see SharedLoginAccess)
+        @param form the arguments
+        @param used the settings that they were made up with, as they were read, with the keys of
+        getSharedLoginSettings(): the client can have other ones when the request is checked
+    */
+    final private noteSharedRenewalForm(object access, hash<auto> form, hash<auto> used) {
         SharedLoginAccess::check(access);
         string id = get_object_unique_hash(self);
         if (rest_shared_login_renewals && rest_shared_login_renewals{id}.ticket) {
             rest_shared_login_renewals{id}.form = form;
+            rest_shared_login_renewals{id}.used = used;
         }
     }
 
+    #! Raises an exception if a request was made up with another value of a setting than the shared login has
     private:internal static checkUsedSettings(OAuth2SharedLogin shared, *hash<auto> used) {
-        foreach hash<auto> i in (used.pairIterator()) {
-            if (i.value !== shared.settings{i.key}) {
+        if (!used) {
+            return;
+        }
+        # a setting without effect is missing in those of the shared login
+        hash<auto> settings = AbstractRestClient::makeSharedLoginSettings(used);
+        foreach string key in (keys used) {
+            if (settings{key} !== shared.settings{key}) {
                 AbstractRestClient::throwLoginNotShared();
             }
         }
@@ -13890,6 +13909,9 @@ hash<auto> ans = rest.doSignedRequest("X-Signature", signer, "DELETE", "/orders/
             code<nothing (hash<auto>, *AbstractRestClient)> check) {
         SharedLoginAccess::check(access);
         hash<auto> login;
+        string id = get_object_unique_hash(self);
+        rest_client_form_settings{id} = NOTHING;
+        on_exit remove rest_client_form_settings{id};
         if (refresh_token) {
             login = getOAuth2RefreshInfo();
             if (!oauth2_token_args.hasKey("refresh_token")) {
@@ -13898,6 +13920,7 @@ hash<auto> ans = rest.doSignedRequest("X-Signature", signer, "DELETE", "/orders/
         } else {
             login = getOAuth2LoginInfo(oauth2_grant_type);
         }
+        hash<auto> form_settings = rest_client_form_settings{id} ?? {};
         # a request to the origin of this client is made with a copy: this client can be used meanwhile
         RestClient sender = !sealed_creds && !getTokenSigner().alt_token_signer
                 && HttpRedirectFollower::isSameOrigin(getURL(), RestClient::getTokenRequestUrl(getURL(),
@@ -13911,7 +13934,12 @@ hash<auto> ans = rest.doSignedRequest("X-Signature", signer, "DELETE", "/orders/
             # the operation does not keep it
             "sender": sender,
         };
-        req.poll = sender.startOAuth2AuthPollIntern(login, check);
+        req.poll = sender.startOAuth2AuthPollIntern(login,
+            sub (hash<auto> used, *AbstractRestClient request_sender) {
+                # the settings of the form too, which this client can have had only when they were read
+                check(form_settings);
+                check(used, request_sender);
+            });
         return req;
     }
 
@@ -15484,12 +15512,10 @@ hash<auto> ans = rest.doSignedRequest("X-Signature", signer, "DELETE", "/orders/
         };
         *hash<auto> as;
         *string signature;
-        if (!oauth2_alt_token_url) {
-            if (oauth2_token_use_basic_auth && oauth2_client_id.val() && oauth2_client_secret.val()) {
-                auth_hdr.Authorization = "Basic " + sprintf("%s:%s", oauth2_client_id, oauth2_client_secret).toBase64();
-                login -= ("client_id", "client_secret");
-            } else if (oauth2_token_auth_secret_only && oauth2_client_secret.val()) {
-                auth_hdr.Authorization = "Basic " + sprintf("%s:", oauth2_client_secret).toBase64();
+        hash<auto> auth = getClientAuthSettings();
+        if (!auth.oauth2_alt_token_url) {
+            if (*string value = RestClient::getClientAuthHeader(auth)) {
+                auth_hdr.Authorization = value;
                 login -= ("client_id", "client_secret");
             }
         } else {
@@ -15510,7 +15536,7 @@ hash<auto> ans = rest.doSignedRequest("X-Signature", signer, "DELETE", "/orders/
         string path = oauth2_alt_token_url ?? oauth2_token_url;
         string token_url = path;
         *hash<auto> used = check
-            ? {} + {"oauth2_token_url": RestClient::getTokenRequestUrl(client_url, path)}
+            ? auth + {"oauth2_token_url": RestClient::getTokenRequestUrl(client_url, path)}
             : NOTHING;
         # a token endpoint on another origin is reached with a client of its own: the TLS settings of this client
         # that apply only to its own origin (an opt-out, a pin or a client certificate, as options or set with the
@@ -16843,6 +16869,7 @@ hash<auto> ans = rest.doSignedRequest("X-Signature", signer, "DELETE", "/orders/
         }
         # get auth headers
         hdr = getOAuth2AuthHeaders();
+        hash<auto> auth = getClientAuthSettings();
         if (as) {
             # the signer gets the method and the target of this token request too
             code signer = as.alt_token_signer;
@@ -16855,18 +16882,15 @@ hash<auto> ans = rest.doSignedRequest("X-Signature", signer, "DELETE", "/orders/
                 }));
                 return signature;
             };
-        } else if (!oauth2_alt_token_url) {
-            if (oauth2_token_use_basic_auth && oauth2_client_id.val() && oauth2_client_secret.val()) {
-                hdr.Authorization = "Basic " + sprintf("%s:%s", oauth2_client_id, oauth2_client_secret).toBase64();
-                login -= ("client_id", "client_secret");
-            } else if (oauth2_token_auth_secret_only && oauth2_client_secret.val()) {
-                hdr.Authorization = "Basic " + sprintf("%s:", oauth2_client_secret).toBase64();
+        } else if (!auth.oauth2_alt_token_url) {
+            if (*string value = RestClient::getClientAuthHeader(auth)) {
+                hdr.Authorization = value;
                 login -= ("client_id", "client_secret");
             }
         }
         *object shared_request;
         if (isSharedRenewal(SharedLoginAccess::get())) {
-            shared_request = confirmSharedRenewal(SharedLoginAccess::get(), {} + {
+            shared_request = confirmSharedRenewal(SharedLoginAccess::get(), auth + {
                 "oauth2_token_url": RestClient::getTokenRequestUrl(getURL(), real_url ?? url),
             }, getSentRefreshToken(login), form);
         }
@@ -17048,11 +17072,17 @@ hash<auto> ans = rest.doSignedRequest("X-Signature", signer, "DELETE", "/orders/
             throw "OAUTH2-ERROR", sprintf("This connection is using the '%s' grant type and must be manually "
                 "authorized before it can be used", grant_type);
         }
+        # read once: what is checked for a shared login is what is sent, whatever other code changes meanwhile
+        hash<auto> used = getFormSettings() + {
+            "oauth2_grant_type": grant_type,
+            "oauth2_scopes": oauth2_scopes,
+            "oauth2_scope_separator_char": oauth2_scope_separator_char,
+        };
         hash<auto!> login = {
-            "client_id": oauth2_client_id,
-            "client_secret": oauth2_client_secret,
+            "client_id": used.oauth2_client_id,
+            "client_secret": used.oauth2_client_secret,
             "grant_type": grant_type,
-        } + oauth2_token_args;
+        } + used.oauth2_token_args;
         if (oauth2_alt_token_url) {
             string uri = oauth2_token_url;
             # a URL whose first part has its scheme, such as "{{server}}/token", is completed by the alternate server;
@@ -17075,9 +17105,9 @@ hash<auto> ans = rest.doSignedRequest("X-Signature", signer, "DELETE", "/orders/
                 login.oauth2_token_auth_secret_only = True;
             }
         }
-        if (oauth2_scopes) {
+        if (used.oauth2_scopes) {
             login += {
-                "scope": getScopeString(oauth2_scopes, oauth2_scope_separator_char),
+                "scope": getScopeString(used.oauth2_scopes, used.oauth2_scope_separator_char),
             };
         }
         if (grant_type == "password") {
@@ -17085,8 +17115,12 @@ hash<auto> ans = rest.doSignedRequest("X-Signature", signer, "DELETE", "/orders/
                 "username": username ?? getUsername(),
                 "password": password ?? getPassword() ?? "",
             };
+            used += AbstractRestClient::getComparedUser(grant_type, NOTHING, login.username, login.password,
+                saved_opts);
         }
-        noteSharedRenewalForm(SharedLoginAccess::get(), login);
+        # a client without the option uses a space
+        used.oauth2_scope_separator_char = used.oauth2_scopes ? used.oauth2_scope_separator_char ?? " " : NOTHING;
+        noteFormSettings(login, used);
         return login;
     }
 
@@ -17094,17 +17128,60 @@ hash<auto> ans = rest.doSignedRequest("X-Signature", signer, "DELETE", "/orders/
     /** @since %RestClient 2.0
     */
     private hash<auto> getOAuth2RefreshInfo() {
+        # see getOAuth2LoginInfo()
+        hash<auto> used = getFormSettings();
         hash<auto> rv = {
-            "client_id": oauth2_client_id,
-            "client_secret": oauth2_client_secret,
+            "client_id": used.oauth2_client_id,
+            "client_secret": used.oauth2_client_secret,
             "grant_type": "refresh_token",
             "refresh_token": refresh_token,
-        } + oauth2_token_args;
+        } + used.oauth2_token_args;
         if (oauth2_alt_token_url) {
             rv.oauth2_token_url = oauth2_token_url;
         }
-        noteSharedRenewalForm(SharedLoginAccess::get(), rv);
+        noteFormSettings(rv, used);
         return rv;
+    }
+
+    #! Returns the settings that every form of a token request has, with the keys of getSharedLoginSettings()
+    private:internal hash<auto> getFormSettings() {
+        return {} + {
+            "oauth2_client_id": oauth2_client_id,
+            "oauth2_client_secret": oauth2_client_secret,
+            "oauth2_token_args": oauth2_token_args,
+        };
+    }
+
+    #! Notes the settings of a form for the check of a request that is made for a shared login
+    private:internal noteFormSettings(hash<auto> form, hash<auto> used) {
+        noteSharedRenewalForm(SharedLoginAccess::get(), form, used);
+        string id = get_object_unique_hash(self);
+        if (rest_client_form_settings && rest_client_form_settings.hasKey(id)) {
+            rest_client_form_settings{id} = used;
+        }
+    }
+
+    #! Returns the settings that decide how the client authenticates itself, with the keys of getSharedLoginSettings()
+    /** Read once for the header and for the check of a shared login; see getOAuth2LoginInfo()
+    */
+    private:internal hash<auto> getClientAuthSettings() {
+        return {} + {
+            "oauth2_client_id": oauth2_client_id,
+            "oauth2_client_secret": oauth2_client_secret,
+            "oauth2_alt_token_url": oauth2_alt_token_url.val() ? True : NOTHING,
+            "oauth2_token_use_basic_auth": oauth2_token_use_basic_auth ? True : NOTHING,
+            "oauth2_token_auth_secret_only": oauth2_token_auth_secret_only ? "RestClient" : NOTHING,
+        };
+    }
+
+    #! Returns the header for the authentication of the client, if it does not use the form
+    private:internal static *string getClientAuthHeader(hash<auto> auth) {
+        if (auth.oauth2_token_use_basic_auth && auth.oauth2_client_id.val() && auth.oauth2_client_secret.val()) {
+            return "Basic " + sprintf("%s:%s", auth.oauth2_client_id, auth.oauth2_client_secret).toBase64();
+        }
+        if (auth.oauth2_token_auth_secret_only && auth.oauth2_client_secret.val()) {
+            return "Basic " + sprintf("%s:", auth.oauth2_client_secret).toBase64();
+        }
     }
 
     #! Returns the connection path for a request that the current thread makes
