@@ -38,7 +38,7 @@
 module HttpServerAsyncIo {
     # NOTE: this module is new in Qore 3.0 and has not been in a release yet; its version counts the changes that
     # callers may need to require (%requires HttpServerAsyncIo >= <version>) until then
-    version = "1.27";
+    version = "1.28";
     desc = "Async I/O support for HttpServer";
     author = "Qore Technologies, s.r.o.";
     url = "https://qore.org";
@@ -85,6 +85,8 @@ module HttpServerAsyncIo {
       handshake of a listener is logged
     - @ref HttpServerAsyncIo::HttpPersistentRequestEnd "HttpPersistentRequestEnd" - Reports the end of such a
       connection to the target of its request
+    - @ref HttpServerAsyncIo::HttpRequestLogContext "HttpRequestLogContext" - Holds the application's value for the log
+      messages about a request
     - @ref HttpServerAsyncIo::HttpAsyncSocketIoController "HttpAsyncSocketIoController" - HTTP-aware I/O controller
 
     @subsection httpserverasyncio_abstract Protocol-Agnostic Abstractions
@@ -299,6 +301,12 @@ module HttpServerAsyncIo {
     So the requests that wait in their connections, and their bodies, are bounded for each connection only.
 
     @section httpserverasyncio_relnotes Release Notes
+
+    @subsection httpserverasyncio_v1_28 Version 1.28
+    - added @ref HttpServerAsyncIo::HttpAsyncSocketIoController::setLogCallback() "setLogCallback()" and
+      @ref HttpServerAsyncIo::HttpRequestLogContext "HttpRequestLogContext", with which each message about a request is
+      logged with a value of the application, also after the handler has returned
+      (<a href="https://github.com/qoretechnologies/qore/issues/10377">issue 10377</a>)
 
     @subsection httpserverasyncio_v1_27 Version 1.27
     - the stop of a server or a listener no longer waits for a request whose task the handler pool could not run

@@ -30,7 +30,7 @@
 %requires FileLocationHandler
 %requires Logger >= 1.12
 %requires AsyncSocketIo >= 3.11
-%requires HttpServerAsyncIo >= 1.27
+%requires HttpServerAsyncIo >= 1.28
 
 %try-module sysconf
 %define NO_SYSCONF
@@ -615,6 +615,9 @@ log("started listener on %s", lh.desc);
       restricted code sends the response of an HTTP/2 or HTTP/3 request
     - the socket of a request that restricted code gets gives the trailer fields of the request without the
       credentials that this code does not get (see @ref httpserver_handler_socket)
+    - added @ref HttpServer::HttpServer::setLogCallback() "HttpServer::setLogCallback()": the messages of the server's
+      connections go to a callback, with a value that the application sets for each request
+      (<a href="https://github.com/qoretechnologies/qore/issues/10377">issue 10377</a>)
     - the content type, the user agent and the fields \c Expect, \c Content-Length and \c :protocol in the log messages
       about a request are masked, and so is a method that is not a word of at most 32 letters
 
@@ -7641,6 +7644,44 @@ server.setRequestQueryLogMasking(HttpQueryLogMasking::NameMasked, "tenant_ref");
         }
     }
 
+    #! Sets a callback that gets the messages of the server's connections instead of the logger
+    /** The callback gets the messages that the server's async I/O controller writes about the connections and requests
+        of all listeners of the server, each with the value that the application set for the request that the message is
+        about, also when the handler has returned already: see
+        @ref HttpServerAsyncIo::HttpAsyncSocketIoController::setLogCallback() "HttpAsyncSocketIoController::setLogCallback()"
+        for the rules.  The messages of the server itself and of its listeners (such as the line of each request) still
+        go to their loggers.
+
+        @par Example
+        @code{.py}
+server.setLogCallback(sub (int level, string msg, auto value) {
+    app_log(level, msg, value.request_id);
+});
+        @endcode
+
+        A handler sets the value with the \c "log-context" key of the
+        @ref httpserverutil_request_context "request context"
+        (@ref HttpServerAsyncIo::HttpRequestLogContext::setValue() "HttpRequestLogContext::setValue()").
+
+        @param cb the callback, or @ref nothing to remove it; the logger then gets the messages again
+        @param level the messages of this level and above are given to the callback; if not given, the logger decides
+        which messages are written, and without a logger all are
+
+        @throw SANDBOX-OBJECT-ACCESS-ERROR code that is sandboxed or acts for sandboxed code tried to change the
+        callback of a server that its sandbox did not create (see
+        @ref Qore::SandboxManager::checkObjectOwnedByCaller() "SandboxManager::checkObjectOwnedByCaller()")
+
+        @since HttpServer 1.46
+    */
+    setLogCallback(*code<nothing(int, string, auto)> cb, *int level) {
+        # also checked by the controller, whose owner is this object's creator
+        SandboxManager::checkObjectOwnedByCaller(self, "change the log callback of");
+        # the controller is created with the server and never removed
+        if (asyncIo) {
+            asyncIo.setLogCallback(cb, level);
+        }
+    }
+
     #! Sets the filter that every response of a handler passes before it is sent, or removes it
     /** The filter is the one place at which a host can scope or refuse what a handler answers, as the server hands
         it every response that it sends for a handler, on HTTP/1.x, HTTP/2 and HTTP/3:
@@ -12618,6 +12659,11 @@ printf("/ready answered %d requests; %d took the normal path because a cell was 
                         # (qore#7200).  The controller keeps the context in the connection's entry, which is the
                         # context without this code, so that the code and the context do not reference each other.
                         hash<auto> reg_cx = ws_cx;
+                        # the controller logs the end of the connection with the request's value; the code of a
+                        # handler of restricted code does not get the object (qore#10377)
+                        if (auto log_context = cx."log-context") {
+                            reg_cx."log-context" = log_context;
+                        }
                         HttpServer::HttpListenerInterface ws_listener = ws_cx.listener;
                         # the connection is registered once: a later call raises an error
                         Mutex reg_lock();
@@ -13990,9 +14036,9 @@ const HandlerSentNoResponseText = "the handler sent no response";
 /** The connection, its transport and the request's stream (\c "header-info"), and the server's connection state;
     see HttpServer::handleRequest() (qore#6953)
 */
-const ServerContextKeys = ("header-info", "id", "listener", "listener-id", "logger", "persistent_session_attempt",
-    "session_token", "sock_key", "socket", "socket-info", "peer", "peer-info", "peer-info-future", "client-cert",
-    "ssl", "handler_name", "uctx");
+const ServerContextKeys = ("header-info", "id", "listener", "listener-id", "log-context", "logger",
+    "persistent_session_attempt", "session_token", "sock_key", "socket", "socket-info", "peer", "peer-info",
+    "peer-info-future", "client-cert", "ssl", "handler_name", "uctx");
 
 #! Implements listeners for the @ref HttpServer::HttpServer "HttpServer" class
 public class HttpListener inherits Qore::Socket, HttpServer::HttpListenerInterface {
@@ -18217,6 +18263,10 @@ public class HttpListener inherits Qore::Socket, HttpServer::HttpListenerInterfa
         cx.char_encoding = s.getEncoding();
         cx."response-encoding" = conn_info.header_info."accept-charset";
         cx.close = conn_info.header_info.close;
+        # the object for the request's log value, if the server has a log callback (see HttpServer::setLogCallback())
+        if (auto log_context = conn_info.cx."log-context") {
+            cx."log-context" = log_context;
+        }
         return req_hdr;
     }
 
@@ -23789,6 +23839,10 @@ class HttpServerNativeAsyncTarget inherits HttpServerAsyncIo::HttpAsyncTarget {
         hash<auto> cx = listener.getContextTemplate(info.cx.peer);
         if (exists info.cx{"peer-info-future"}) {
             cx{"peer-info-future"} = info.cx{"peer-info-future"};
+        }
+        # the object for the request's log value, if the server has a log callback (see HttpServer::setLogCallback())
+        if (auto log_context = info.cx."log-context") {
+            cx."log-context" = log_context;
         }
         return listener.processNativeRequest(info.sock, cx, info.hdr, info.header_info);
     }

@@ -24649,6 +24649,7 @@ SocketSendAndReadHeaderPollOperation::SocketSendAndReadHeaderPollOperation(Excep
             set_non_block = true;
             send_bytes = static_cast<int64>(size);
             qore_socket_private::get(*sock->priv->socket)->beginSendScope(this);
+            own_response = true;
         }
     }
 }
@@ -24665,13 +24666,15 @@ int64 SocketSendAndReadHeaderPollOperation::getResponseSendProgress(bool& waitin
 
 const char* SocketSendAndReadHeaderPollOperation::getStateImpl() const {
     switch (phase) {
-        case Phase::Sending: return "sending";
+        // the response of a fast route is not the one that the operation was created for
+        case Phase::Sending: return own_response ? "sending" : "sending-fast";
         case Phase::Idle: return "idle";
         case Phase::ReadingHeader: return "reading-header";
         case Phase::Complete: return "header-complete";
         case Phase::Timeout: return "timeout";
         case Phase::Closed: return "closed";
-        case Phase::Error: return "error";
+        // a response that was not sent completely; not for an operation that had no response to send
+        case Phase::Error: return own_response ? "send-error" : "error";
         default: return "unknown";
     }
 }
@@ -24716,6 +24719,7 @@ QoreHashNode* SocketSendAndReadHeaderPollOperation::continuePoll(ExceptionSink* 
             }
             // Send complete — free send data and poll state, transition to idle
             poll_state.reset();
+            own_response = false;
             qore_socket_private::get(*sock->priv->socket)->finishSendScope(this, send_bytes);
             send_bytes = 0;
             send_data.discard();
@@ -25134,7 +25138,7 @@ const char* SocketSendStreamAndReadHeaderPollOperation::getStateImpl() const {
         case Phase::Complete: return "stream-complete";
         case Phase::Timeout: return "timeout";
         case Phase::Closed: return "closed";
-        case Phase::Error: return "error";
+        case Phase::Error: return responded ? "error" : "send-error";
         default: return "unknown";
     }
 }
@@ -25147,6 +25151,7 @@ QoreHashNode* SocketSendStreamAndReadHeaderPollOperation::enterIdle(ExceptionSin
 #ifdef DEBUG
     qore_dbg_http_idle_entered();
 #endif
+    responded = true;
     phase = Phase::Idle;
     // the response was sent: a draining server closes the connection unless a request has arrived already, which is
     // then read and answered with Connection: close; the controller closes the connection when the operation

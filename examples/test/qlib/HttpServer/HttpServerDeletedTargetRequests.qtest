@@ -234,6 +234,10 @@ class DeletingTarget inherits HttpAsyncTarget {
     }
 
     *hash<HttpRequestResultInfo> prepareHttpRequest(hash<HttpConnectionInfo> info) {
+        # the value of the log messages about the request (qore#10377)
+        if (auto log_context = info.cx."log-context") {
+            cast<HttpRequestLogContext>(log_context).setValue(info.hdr.path);
+        }
         switch (info.hdr.path) {
             case "/prepare": {
                 # the target is deleted in the preparation, which returns no result: the request's task is submitted
@@ -526,6 +530,14 @@ class HttpServerDeletedTargetRequestsTest inherits QUnit::Test {
             "logger": logger,
         });
         on_exit HttpServerDeletedTargetRequestsTest::stopServer(srv);
+        # the messages go to the logger, too; the value of the request comes with its refusal (qore#10377)
+        Queue refused();
+        srv.setLogCallback(sub (int level, string msg, auto value) {
+            logger.log(level, "%s", msg);
+            if (msg =~ /was deleted: the request is refused/) {
+                refused.push(value);
+            }
+        });
         srv.setHandler("ok", "", NOTHING, h);
         srv.setDefaultHandler("ok", h);
         srv.waitForAsyncIo();
@@ -607,6 +619,7 @@ class HttpServerDeletedTargetRequestsTest inherits QUnit::Test {
         } else {
             assertEq(1, mlog.matching("^the async target of .* was deleted: the request is refused").size(),
                 "the refusal is logged once");
+            assertEq(path, refused.get(HangTimeout), "the refusal is logged with the value of the request");
         }
 
         HttpServerDeletedTargetRequestsTest::stopServer(srv);

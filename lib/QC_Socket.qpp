@@ -3426,6 +3426,10 @@ AbstractPollOperation<auto> Socket::startPollSendHttpResponse(int status_code, s
     - If \c getState() returns \c "header-complete": \c getOutput() returns a hash with \c "hdr" (parsed
       headers) and \c "info" (header info) keys
     - If \c getState() returns \c "timeout": the idle timeout expired; connection should be closed
+    - If the operation fails, \c getState() returns \c "send-error" if the response was not sent completely, and
+      \c "error" if the error came after it (while waiting for the next request or reading it)
+    - While the operation sends the response of a fast route to a later request itself, \c getState() returns
+      \c "sending-fast" instead of \c "sending"
 
     @throw SOCKET-STARTPOLLSENDHTTPRESPONSEANDREADHEADER-ERROR invalid status code or unsupported body type, or the status message, HTTP version or a header name or value contains a NUL, a NEL or another control character than horizontal tab in any encoding (since %Qore 3.0); header values are not shown in the exception; or a header name is empty, is not an ASCII HTTP token or is a pseudo-header field name, and no character of the name is given (only its length and, for a name that is not a token, the offset of its first byte that is not allowed); see @ref socket_http_fields
 
@@ -3510,6 +3514,8 @@ AbstractPollOperation<auto> Socket::startPollSendHttpResponseAndReadHeader(int s
     @return an @ref Qore::AbstractPollOperation object; when goal is reached:
     - If \c getState() returns \c "stream-complete": \c getOutput() returns a hash with \c "hdr" and \c "info" keys
     - If \c getState() returns \c "timeout": the idle timeout expired
+    - If the operation fails, \c getState() returns \c "send-error" if the response was not sent completely, and
+      \c "error" if the error came after it (while waiting for the next request or reading it)
 
     @throw SOCKET-STARTPOLLSENDHTTPRESPONSEWITHSTREAMANDREADHEADER-ERROR invalid status code, a non-I/O-thread-safe InputStream, or a negative content length, or the status message, HTTP version or a header name or value contains a NUL, a NEL or another control character than horizontal tab in any encoding (since %Qore 3.0); header values are not shown in the exception; or a header name is empty, is not an ASCII HTTP token or is a pseudo-header field name, and no character of the name is given (only its length and, for a name that is not a token, the offset of its first byte that is not allowed); see @ref socket_http_fields
     @throw HTTP-STREAM-ERROR raised during polling if the InputStream provides fewer bytes than
@@ -3616,7 +3622,9 @@ AbstractPollOperation<auto> Socket::startPollSendHttpResponseWithStreamAndReadHe
     @param body the InputStream to read the response body from; EOF signals end of chunks
     @param idle_timeout keep-alive idle timeout after the response is sent
 
-    @return an @ref Qore::AbstractPollOperation object
+    @return an @ref Qore::AbstractPollOperation object; if it fails, \c getState() returns \c "send-error" if the
+    response was not sent completely, and \c "error" if the error came after it (while waiting for the next request or
+    reading it)
 
     @since %Qore 3.0
 
@@ -3713,7 +3721,8 @@ AbstractPollOperation<auto> Socket::startPollSendHttpChunkedResponseAndReadHeade
     @param body the InputStream to read the response body from
     @param content_length the total number of bytes to stream from the InputStream
 
-    @return an @ref Qore::AbstractPollOperation object; when goal is reached, getState() returns "stream-complete"
+    @return an @ref Qore::AbstractPollOperation object; when goal is reached, getState() returns "stream-complete";
+    if it fails, \c getState() returns \c "send-error"
 
     @throw SOCKET-STARTPOLLSENDHTTPRESPONSEWITHSTREAM-ERROR invalid status code, a non-I/O-thread-safe InputStream, or a negative content length, or the status message, HTTP version or a header name or value contains a NUL, a NEL or another control character than horizontal tab in any encoding (since %Qore 3.0); header values are not shown in the exception; or a header name is empty, is not an ASCII HTTP token or is a pseudo-header field name, and no character of the name is given (only its length and, for a name that is not a token, the offset of its first byte that is not allowed); see @ref socket_http_fields
     @throw HTTP-STREAM-ERROR raised during polling if the InputStream provides fewer bytes than
@@ -3813,7 +3822,8 @@ AbstractPollOperation<auto> Socket::startPollSendHttpResponseWithStream(int stat
     @param headers optional HTTP headers to include in the response
     @param body the InputStream to read the response body from
 
-    @return an @ref Qore::AbstractPollOperation object; when goal is reached, getState() returns "stream-complete"
+    @return an @ref Qore::AbstractPollOperation object; when goal is reached, getState() returns "stream-complete";
+    if it fails, \c getState() returns \c "send-error"
 
     @throw SOCKET-STARTPOLLSENDHTTPCHUNKEDRESPONSEWITHSTREAM-ERROR invalid status code or non-I/O-safe InputStream, or the status message, HTTP version or a header name or value contains a NUL, a NEL or another control character than horizontal tab in any encoding (since %Qore 3.0); header values are not shown in the exception; or a header name is empty, is not an ASCII HTTP token or is a pseudo-header field name, and no character of the name is given (only its length and, for a name that is not a token, the offset of its first byte that is not allowed); see @ref socket_http_fields
 
