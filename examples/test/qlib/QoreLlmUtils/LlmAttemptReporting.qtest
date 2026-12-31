@@ -17,6 +17,8 @@ class ScriptedAttemptProvider inherits AbstractLlmProvider {
         Queue script();
         *Counter concurrent_barrier;
         *Counter concurrent_go;
+        # the options of the last chat() and chatStream() call
+        *hash<LlmRequestOptions> last_opts;
     }
 
     constructor(hash<LlmBackendConfig> cfg) : AbstractLlmProvider(cfg) {
@@ -44,6 +46,7 @@ class ScriptedAttemptProvider inherits AbstractLlmProvider {
 
     hash<ChatResponse> chat(list<hash<ChatMessage>> messages, *list<hash<ToolDefinition>> tools,
             *hash<LlmRequestOptions> opts) {
+        last_opts = opts;
         if (concurrent_barrier) {
             concurrent_barrier.dec();
             concurrent_go.waitForZero(5s);
@@ -66,6 +69,7 @@ class ScriptedAttemptProvider inherits AbstractLlmProvider {
 
     chatStream(list<hash<ChatMessage>> messages, code<nothing(hash<ChatStreamEvent>)> callback,
             *list<hash<ToolDefinition>> tools, *hash<LlmRequestOptions> opts) {
+        last_opts = opts;
         hash<auto> step = script.get(5s);
         if (step.type == "mid_stream_break") {
             callback(<ChatStreamEvent>{"delta": "hel", "done": False});
@@ -143,6 +147,31 @@ class OverridingBackend inherits LlmBackend {
     }
 }
 
+#! Backend that overrides the public chat methods with the asynchronous calls of the same backend
+class AsyncOverridingBackend inherits LlmBackend {
+    public {
+        LlmThreadPoolExecutor exec(1);
+    }
+
+    constructor(hash<LlmBackendConfig> cfg) : LlmBackend(cfg) {
+    }
+
+    hash<ChatResponse> chat(list<hash<ChatMessage>> messages, *list<hash<ToolDefinition>> tools,
+            *hash<LlmRequestOptions> opts) {
+        LlmAsyncOperation op = chatAsync(messages, tools, opts, <LlmAsyncCallOptions>{"executor": exec});
+        op.wait(10s);
+        return op.getResult();
+    }
+
+    chatStream(list<hash<ChatMessage>> messages, code<nothing(hash<ChatStreamEvent>)> callback,
+            *list<hash<ToolDefinition>> tools, *hash<LlmRequestOptions> opts) {
+        LlmAsyncOperation op = chatStreamAsync(messages, callback, tools, opts,
+            <LlmAsyncCallOptions>{"executor": exec});
+        op.wait(10s);
+        op.getResult();
+    }
+}
+
 public class LlmAttemptReportingTest inherits QUnit::Test {
     constructor() : Test("LlmAttemptReportingTest", "1.0", \ARGV) {
         LlmProviderRegistry::registerFactory(new ScriptedAttemptProviderFactory());
@@ -160,6 +189,7 @@ public class LlmAttemptReportingTest inherits QUnit::Test {
         addTestCase("chatCompletions() calls an overriding chat()", \overriddenChatTest());
         addTestCase("chatCompletionsStream() calls an overriding chatStream()", \overriddenChatStreamTest());
         addTestCase("an overriding method gives the call to another backend", \overriddenOtherBackendTest());
+        addTestCase("an overriding method makes the call asynchronously", \overriddenAsyncTest());
         set_return_value(main());
     }
 
@@ -709,6 +739,56 @@ hash<auto> sub call_borrowed(LlmBackend llm) {
         assertEq(("chat", "chatStream"), llm.calls);
         assertEq(("backup.example.com", "backup.example.com"), (map $1.host, recs));
         assertEq((1, 1), (map $1.ordinal, recs));
+    }
+
+    overriddenAsyncTest() {
+        hash<LlmBackendConfig> cfg = <LlmBackendConfig>{
+            "mode": "scripted-attempt-test",
+            "url": "https://async.example.com/v1",
+            "model": "model-a",
+        };
+        ScriptedAttemptProvider prov(cfg);
+        cfg.provider_options = {"instance": prov};
+        AsyncOverridingBackend llm(cfg);
+        on_exit llm.exec.shutdown();
+        list<hash<LlmAttemptRecord>> recs = ();
+        hash<LlmFacadeCallOptions> call_opts = <LlmFacadeCallOptions>{
+            "telemetry_observer": <LlmTelemetryObserver>{
+                "attempt_callback": sub (hash<LlmAttemptRecord> r) { push recs, r; },
+            },
+        };
+        # no output for a required tool, then the tool call: both requests are reported as one call
+        prov.script.push({"type": "ok", "content": "", "usage": {"completion_tokens": 0}});
+        prov.script.push({
+            "type": "ok",
+            "content": "",
+            "tool_calls": (<ChatToolCall>{"id": "call_1", "name": "lookup", "arguments": {"q": "abc"}},),
+            "stop_reason": "tool_use",
+        });
+        hash<auto> resp = llm.chatCompletions({
+            "messages": ({"role": "user", "content": "lookup abc"},),
+            "tools": ({
+                "type": "function",
+                "function": {
+                    "name": "lookup",
+                    "description": "Look up a key",
+                    "parameters": {"type": "object", "properties": {"q": {"type": "string"}}},
+                },
+            },),
+            "tool_choice": "required",
+        }, call_opts);
+        assertEq("call_1", resp.choices[0].message.tool_calls[0].id);
+        assertEq((1, 2), (map $1.ordinal, recs));
+        assertEq((LlmAttemptCause::First, LlmAttemptCause::Fallback), (map $1.cause, recs));
+        assertEq(recs[0].correlation_id, recs[1].correlation_id);
+        assertNothing(prov.last_opts.attempt_state, "the provider does not get the state");
+
+        recs = ();
+        prov.script.push({"type": "ok"});
+        llm.chatCompletionsStream({"messages": ({"role": "user", "content": "hi"},)}, sub (hash<auto> chunk) {},
+            call_opts);
+        assertEq((1,), (map $1.ordinal, recs));
+        assertNothing(prov.last_opts.attempt_state, "the provider of a stream does not get the state");
     }
 
     multiBackendFailoverTest() {
