@@ -230,7 +230,9 @@ whose type accepts other fields keeps them as they are given.
   cannot be mapped is left out and listed with its reason by `getSkippedChildren()`: it cannot be opened, has no
   record type, has two fields with the same GraphQL name, or has itself the GraphQL name of another child (then
   all of them are left out) or of the `search` field, or one of its types has the name of a type that the schema
-  already has (type names are joined from the names of the child and the field: `a` + `b` and `aB`). If two
+  already has (type names are joined from the names of the child and the field: `a` + `b` and `aB`). Children are
+  mapped in the binary order of their names, not in the order in which the provider gives them, so which one stays
+  does not depend on the database or its collation. A name given twice counts once. If two
   fields of one record would have types with the same name, the second one has the `JSON` scalar and is listed
   with its place. The list is for the program that makes the schema and is in no response.
 

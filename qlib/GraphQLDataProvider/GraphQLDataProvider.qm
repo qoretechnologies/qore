@@ -91,6 +91,9 @@ server.setHandler("graphql", "/graphql", MimeTypeJson, gh, NOTHING, False);
     - added
       @ref GraphQLHandler::DataProviderGraphQLSchema::getSkippedChildren() "DataProviderGraphQLSchema::getSkippedChildren()",
       which returns the child providers that are left out of the schema with their reasons
+    - child providers are in the schema in the binary order of their names
+    - the option \c max_provider_depth of
+      @ref GraphQLHandler::DataProviderGraphQLSchema "DataProviderGraphQLSchema" must be an integer of at least 0
 
     @subsection graphqldataproviderv1_0 GraphQLDataProvider v1.0
     - initial release

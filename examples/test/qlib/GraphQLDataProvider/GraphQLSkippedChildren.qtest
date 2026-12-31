@@ -94,8 +94,11 @@ class GraphQLSkippedChildrenTest inherits QUnit::Test {
         addTestCase("a child provider without a record type", \recordTypeTest());
         addTestCase("two fields with the same GraphQL name", \fieldNamesTest());
         addTestCase("child providers with the same GraphQL name", \childNamesTest());
+        addTestCase("many child providers with the same GraphQL name", \manyNamesTest());
         addTestCase("a child provider with the name of the search field", \searchTest());
         addTestCase("types with the same name", \typeNamesTest());
+        addTestCase("a type name of a child provider that is left out is free", \freeNamesTest());
+        addTestCase("a name that is given twice", \twiceTest());
         addTestCase("all kinds together", \allTest());
         addTestCase("the record of the provider itself", \rootTest());
         set_return_value(main());
@@ -143,14 +146,29 @@ class GraphQLSkippedChildrenTest inherits QUnit::Test {
 
     private childNamesTest() {
         foreach list<string> names in ((("x-y", "x_y"), ("x_y", "x-y"), ("item", "Item"))) {
-            hash<string, TableProvider> tables = {};
-            list<auto> skipped = ();
-            foreach string name in (names) {
-                tables{name} = getTable(name);
-                push skipped, (name, DataProviderGraphQLSchema::SKIPPED_CHILD_NAME,
-                    sprintf("\"%s\", \"%s\"", names[0], names[1]));
-            }
-            check(skipped, names, tables);
+            hash<string, TableProvider> tables = map {$1: getTable($1)}, names;
+            # the entries and the names in the text are in binary order
+            list<string> sorted = names[0] == "item" ? ("Item", "item") : ("x-y", "x_y");
+            check((map ($1, DataProviderGraphQLSchema::SKIPPED_CHILD_NAME,
+                sprintf("\"%s\", \"%s\"\\] have", sorted[0], sorted[1])), sorted), names, tables);
+        }
+    }
+
+    private manyNamesTest() {
+        # 12 names in binary order that all have the GraphQL name "n_m"
+        list<string> names = map "n" + $1 + "m", (" ", "!", "#", "$", "%", "&", "(", ")", "*", "+", "-", ".");
+        string first = foldl $1 + ", " + $2, (map "\"" + $1 + "\"", (select names, $# < 10));
+        foreach hash<auto> row in ((
+            {"size": 10, "more": ""},
+            {"size": 11, "more": " and 1 more"},
+            {"size": 12, "more": " and 2 more"},
+        )) {
+            list<string> given = select names, $# < row.size;
+            SourceProvider provider(reverse(given), (map {$1: getTable($1)}, given), getRecord(("id",)));
+            string text = "the child providers [" + first + "]" + row.more + " have the same GraphQL name";
+            # each child provider has its entry
+            assertEq((map ($1, DataProviderGraphQLSchema::SKIPPED_CHILD_NAME, text), given),
+                (map ($1.name, $1.code, $1.desc), getSchema(provider).getSkippedChildren()), row.size + " names");
         }
     }
 
@@ -164,18 +182,20 @@ class GraphQLSkippedChildrenTest inherits QUnit::Test {
     }
 
     private typeNamesTest() {
-        # the type of the field "b" of "a" has the same name as the type of "aB"
-        hash<string, TableProvider> tables = {
-            "a": new TableProvider("a", getObjectRecord("b", "street")),
-            "aB": getTable("aB"),
-        };
-        foreach list<string> names in ((("a", "aB"), ("aB", "a"))) {
-            DataProviderGraphQLSchema schema = check(((names[1], DataProviderGraphQLSchema::SKIPPED_TYPE_NAME,
-                "sourceRecordChildAB"),), names, tables, names[0]);
-            # the first one has its own fields
+        # the type of the field "b" of "a" has the same name as the type of "aB" and that of "AB"; the first name in
+        # binary order stays, whatever the order in which the provider gives them
+        foreach list<string> names in ((("a", "aB"), ("AB", "a"))) {
+            hash<string, TableProvider> tables = map {$1: getTable($1)}, names;
+            tables.a = new TableProvider("a", getObjectRecord("b", "street"));
+            list<auto> skipped = ((names[1], DataProviderGraphQLSchema::SKIPPED_TYPE_NAME, "sourceRecordChildAB"),);
+            DataProviderGraphQLSchema schema = check(skipped, names, tables, names[0]);
+            # the one that stays has its own fields
             assertRegex(names[0] == "a"
                 ? "type sourceRecordChildAB \\{\n  street: String\n\\}"
                 : "type sourceRecordChildAB \\{\n  id: String\n\\}", schema.getSdl());
+            DataProviderGraphQLSchema other = check(skipped, reverse(names), tables, names[0]);
+            assertEq(schema.getSdl(), other.getSdl());
+            assertEq(schema.getSkippedChildren(), other.getSkippedChildren());
         }
 
         # an object in the record of the provider itself
@@ -189,12 +209,42 @@ class GraphQLSkippedChildrenTest inherits QUnit::Test {
         assertEq(("search", "good"), getQueryFields(schema));
     }
 
+    private freeNamesTest() {
+        # "a" is left out when the type of its field "b" has a name already, and "aB" then takes this name
+        hash<string, AbstractDataField> record = getObjectRecord("b", "full-name") + getRecord(("x-y", "x_y"));
+        hash<string, TableProvider> tables = {"a": new TableProvider("a", record), "aB": getTable("aB")};
+        DataProviderGraphQLSchema schema = check((("a", DataProviderGraphQLSchema::SKIPPED_FIELD_NAMES,
+            "fields \"x-y\" and \"x_y\""),), ("a", "aB"), tables, "aB");
+        # the schema is the same as without "a"
+        DataProviderGraphQLSchema other = check((), ("aB",), tables, "aB");
+        assertEq(other.getSdl(), schema.getSdl());
+        assertEq(keys other.getResolvers(), keys schema.getResolvers());
+    }
+
+    private twiceTest() {
+        # a child provider that can be mapped has one field and no entry
+        hash<string, TableProvider> tables = {"item": getTable("item")};
+        DataProviderGraphQLSchema schema = getSchema(new SourceProvider(("item", "item"), tables, getRecord(("id",))));
+        assertEq((), schema.getSkippedChildren());
+        assertEq(("search", "item"), getQueryFields(schema));
+        # one that is left out has one entry, and nothing of it is in the type with the name of that of its field "b"
+        hash<string, AbstractDataField> record = getObjectRecord("b", "full-name") + getRecord(("x-y", "x_y"));
+        tables = {"a": new TableProvider("a", record), "aB": getTable("aB")};
+        schema = check((("a", DataProviderGraphQLSchema::SKIPPED_FIELD_NAMES,
+            "fields \"x-y\" and \"x_y\""),), ("a", "aB", "a"), tables, "aB");
+        assertRegex("type sourceRecordChildAB \\{\n  id: String\n\\}", schema.getSdl());
+        DataProviderGraphQLSchema other = check((), ("aB",), tables, "aB");
+        assertEq(other.getSdl(), schema.getSdl());
+        assertEq(keys other.getResolvers(), keys schema.getResolvers());
+    }
+
     private allTest() {
+        # the entries are in the binary order of the names
         check((
-            ("locked", DataProviderGraphQLSchema::SKIPPED_NOT_ACCESSIBLE, "OPEN-ERROR"),
             ("broken", DataProviderGraphQLSchema::SKIPPED_NO_RECORD_TYPE, "TABLE-ERROR"),
-            ("x-y", DataProviderGraphQLSchema::SKIPPED_CHILD_NAME, "x_y"),
             ("clash", DataProviderGraphQLSchema::SKIPPED_FIELD_NAMES, "a-b"),
+            ("locked", DataProviderGraphQLSchema::SKIPPED_NOT_ACCESSIBLE, "OPEN-ERROR"),
+            ("x-y", DataProviderGraphQLSchema::SKIPPED_CHILD_NAME, "x_y"),
             ("x_y", DataProviderGraphQLSchema::SKIPPED_CHILD_NAME, "x-y"),
         ), ("locked", "broken", "x-y", "clash", "x_y"), {
             "broken": getTable("broken"),

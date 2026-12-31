@@ -88,6 +88,7 @@ class GraphQLTypeLimitTest inherits QUnit::Test {
         addTestCase("lists in lists", \nestedListTest());
         addTestCase("the types of a level are read up to the limit", \readTest());
         addTestCase("values of the options", \optionTest());
+        addTestCase("the option for child providers", \depthOptionTest());
         addTestCase("a child provider", \childTest());
         addTestCase("values of types that are not generated", \valueTest());
         set_return_value(main());
@@ -216,6 +217,25 @@ class GraphQLTypeLimitTest inherits QUnit::Test {
             opts{name} = NOTHING;
             assertEq(getSdl(getRecord()), getSdl(getRecord(), opts));
         }
+    }
+
+    private depthOptionTest() {
+        LimitProvider parent(getRecord(), new LimitProvider(getRecord()));
+        foreach auto value in ((-1, "0", "1", 1.0, 0.0, True, False, (1,))) {
+            assertThrows("GRAPHQL-SCHEMA-ERROR", "max_provider_depth.*at least 0",
+                \getProviderSdl(), (parent, {"max_provider_depth": value}), sprintf("%y (%s)", value, value.type()));
+        }
+        # 0 is a schema without the child provider
+        assertNRegex("Child", getProviderSdl(parent, {"max_provider_depth": 0}));
+        string sdl = getProviderSdl(parent);
+        assertRegex("type parentRecordChildThing ", sdl);
+        foreach auto value in ((1, 2, NOTHING)) {
+            assertEq(sdl, getProviderSdl(parent, {"max_provider_depth": value}), sprintf("%y", value));
+        }
+    }
+
+    private string getProviderSdl(LimitProvider provider, *hash<auto> opts) {
+        return (new DataProviderGraphQLSchema(provider, opts)).getSdl();
     }
 
     private childTest() {

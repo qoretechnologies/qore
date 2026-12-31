@@ -175,14 +175,18 @@ public class DataProviderGraphQLSchema {
         const TypeNameParts = {"*": "Child", "[]": "Item"};
         #! the names of the types: the path of the field or the record that has the type by the name; see getTypeName()
         hash<string, string> type_paths = {};
+        #! the names in \c type_paths that were added for the current child provider
+        list<string> child_type_names = ();
         #! if an object has types of its own, by its path; see hasOwnTypes()
         hash<string, bool> own_types = {};
         #! the path of the current child provider
         *string child_path;
         #! the name of the current child provider
         *string child_name;
-        #! the maximum child-provider traversal depth
+        #! if child providers are part of the schema (greater than 0)
         int max_provider_depth = 1;
+        #! the greatest number of names of child providers in one text
+        const MaxNamesInText = 10;
         #! the generated SDL
         string sdl;
         #! the generated resolver map
@@ -205,16 +209,21 @@ public class DataProviderGraphQLSchema {
           objects in deeper levels have the \c JSON custom scalar.  The object types of the record's own fields are
           always generated.  The limit applies to the provider and to each child provider on its own; there is no
           limit for all of them together.  At least 1
+        - \c max_provider_depth (int): 0 for a schema without the child providers of the provider; with any greater
+          value the child providers of the provider itself are in the schema, and never their own child providers
+          (default 1, at least 0)
 
         @note An object with the \c JSON custom scalar can be given with the GraphQL names of its fields or with the
         provider's own names.  As for an object with a generated type, a name that no field has is an error, and so are
         two names for one field; an object whose type accepts other fields keeps them as they are given.
 
-        A child provider that cannot be mapped is left out; see @ref getSkippedChildren().
+        The child providers are mapped in the binary order of their names, whatever the order in which the provider
+        gives them; a name that is given more than once counts once.  A child provider that cannot be mapped is left
+        out; see @ref getSkippedChildren().
 
         @throw GRAPHQL-SCHEMA-ERROR the provider does not expose a record type, two fields of its record or of an
-        object in it with a generated type have the same GraphQL name, or \c max_type_depth or \c max_generated_types is
-        not an integer greater than 0
+        object in it with a generated type have the same GraphQL name, or one of the options \c max_type_depth,
+        \c max_generated_types and \c max_provider_depth is not an integer or is too small
     */
     constructor(DataProvider::AbstractDataProvider n_provider, *hash<auto> opts) {
         provider = n_provider;
@@ -233,21 +242,19 @@ public class DataProviderGraphQLSchema {
         }
         max_type_depth = getLimit(opts, "max_type_depth", max_type_depth);
         max_generated_types = getLimit(opts, "max_generated_types", max_generated_types);
-        if (exists opts.max_provider_depth) {
-            max_provider_depth = opts.max_provider_depth;
-        }
+        max_provider_depth = getLimit(opts, "max_provider_depth", max_provider_depth, 0);
         generate();
     }
 
     #! returns the value of an option that is a limit
-    private static int getLimit(*hash<auto> opts, string name, int default_value) {
+    private static int getLimit(*hash<auto> opts, string name, int default_value, int min = 1) {
         auto value = opts{name};
         if (!exists value) {
             return default_value;
         }
-        if (value.typeCode() != NT_INT || value < 1) {
-            throw GRAPHQL_SCHEMA_ERROR, sprintf("the option %y must be an integer greater than 0; got %y (type %y)",
-                name, value, value.type());
+        if (value.typeCode() != NT_INT || value < min) {
+            throw GRAPHQL_SCHEMA_ERROR, sprintf("the option %y must be an integer of at least %d; got %y (type %y)",
+                name, min, value, value.type());
         }
         return value;
     }
@@ -264,6 +271,8 @@ public class DataProviderGraphQLSchema {
         the same type names.  A child provider is also left out if one of its types would have the name of a type that
         the schema already has: type names are made of the names of the child provider and the field, so the type of
         the field \c "b" of the child provider \c "a" has the same name as the type of the child provider \c "aB".
+        Child providers are mapped in the binary order of their names, so \c "a" stays and \c "aB" is left out, whatever
+        the order in which the provider gives them.
 
         Two fields of one record can have types with the same name as well: the field \c "b" of the object \c "a", and
         the object \c "aB".  The second one stays in the schema with the \c JSON custom scalar, for output and for input,
@@ -278,7 +287,8 @@ map log(LoggerLevel::WARN, "table %y is not in the GraphQL schema: %s", $1.name,
     schema.getSkippedChildren(), !$1.field;
         @endcode
 
-        @return the child providers that are left out and the fields with the reasons; an empty list if there are none
+        @return the child providers that are left out and the fields with the reasons, in the binary order of the names
+        of the child providers after the fields of the provider itself; an empty list if there are none
 
         @note The names and the texts are for the program that makes the schema: they can name tables and fields that
         clients are not meant to know, and the text of an error of the provider.  They are neither in the schema nor in
@@ -395,18 +405,29 @@ map log(LoggerLevel::WARN, "table %y is not in the GraphQL schema: %s", $1.name,
         hash<auto> child_mut_resolvers();
         list<string> child_mutation_fields();
         if (max_provider_depth >= 1) {
-            list<string> child_names = provider.getChildProviderNames() ?? ();
+            # in binary order: which one of two child providers stays must not depend on the order in which the provider
+            # gives them, as a database gives its tables in any order, or in that of its collation
+            # a name that is given more than once counts once
+            hash<string, bool> given_names = {};
+            foreach string cn in (provider.getChildProviderNames() ?? ()) {
+                given_names{cn} = True;
+            }
+            list<string> child_names = sort(keys given_names);
             # the child providers by the name used in their type names, in which the first letter is a capital
             hash<auto> same_names = {};
             foreach string cn in (child_names) {
                 same_names{capitalize(sanitizeName(cn))}{cn} = True;
             }
+            # the text for the child providers with the same name, made once for all of them
+            hash<string, string> same_texts = {};
             foreach string cn in (child_names) {
                 string childField = sanitizeName(cn);
-                list<string> same = keys same_names{capitalize(childField)};
-                if (same.size() > 1) {
-                    skipChild(cn, SKIPPED_CHILD_NAME, sprintf("the child providers %s have the same GraphQL name",
-                        AbstractDataProvider::getErrorNames(same)));
+                string same_name = capitalize(childField);
+                if (same_names{same_name}.size() > 1) {
+                    if (!same_texts.hasKey(same_name)) {
+                        same_texts{same_name} = getSameNamesText(keys same_names{same_name});
+                    }
+                    skipChild(cn, SKIPPED_CHILD_NAME, same_texts{same_name});
                     continue;
                 }
                 if (info.supports_read && childField == "search") {
@@ -443,13 +464,10 @@ map log(LoggerLevel::WARN, "table %y is not in the GraphQL schema: %s", $1.name,
                 int child_depth = getObjectTypeDepth(crt);
                 # the object type of the child's record is level 0 here, and the types of its fields are level 1
                 object_type_depth = child_depth + 1;
-                # nothing of a child that is left out stays in the schema
-                hash<string, string> type_defs = extra_type_defs;
-                hash<auto> field_resolvers = output_field_resolvers;
-                hash<string, string> input_defs = extra_input_defs;
+                # nothing of a child that is left out stays in the schema: all its types have names in child_type_names
+                child_type_names = ();
                 hash<string, bool> scalars = needed_scalars;
-                hash<string, string> paths = type_paths;
-                list<hash<GraphQLSkippedChildInfo>> skipped = skipped_children;
+                int skipped = skipped_children.size();
                 child_path = path;
                 child_name = cn;
                 # child mutations (gated on the child provider's own capabilities). The child
@@ -470,12 +488,14 @@ map log(LoggerLevel::WARN, "table %y is not in the GraphQL schema: %s", $1.name,
                     if (ex.err != GRAPHQL_SCHEMA_ERROR) {
                         rethrow;
                     }
-                    skipped_children = skipped;
-                    type_paths = paths;
+                    splice skipped_children, skipped;
                     skipChild(cn, ex.arg == SKIPPED_TYPE_NAME ? SKIPPED_TYPE_NAME : SKIPPED_FIELD_NAMES, ex.desc);
-                    extra_type_defs = type_defs;
-                    extra_input_defs = input_defs;
-                    output_field_resolvers = field_resolvers;
+                    foreach string name in (child_type_names) {
+                        remove type_paths{name};
+                        remove extra_type_defs{name};
+                        remove extra_input_defs{name};
+                        remove output_field_resolvers{name};
+                    }
                     needed_scalars = scalars;
                     object_type_depth = record_depth;
                     continue;
@@ -872,6 +892,14 @@ map log(LoggerLevel::WARN, "table %y is not in the GraphQL schema: %s", $1.name,
         AbstractDataProviderRecordIterator it = p.searchRecords(dpql, {});
         map out += $1, it;
         return out;
+    }
+
+    #! returns the text for child providers with the same GraphQL name, with the first of their names
+    private static string getSameNamesText(list<string> names) {
+        list<string> first = select names, $# < MaxNamesInText;
+        string more = names.size() > first.size() ? sprintf(" and %d more", names.size() - first.size()) : "";
+        return sprintf("the child providers %s%s have the same GraphQL name",
+            AbstractDataProvider::getErrorNames(first), more);
     }
 
     #! notes a child provider that is left out of the schema
@@ -1655,6 +1683,9 @@ map log(LoggerLevel::WARN, "table %y is not in the GraphQL schema: %s", $1.name,
         *string name = (select names, type_paths.hasKey($1))[0];
         if (!name) {
             map type_paths{$1} = path, names;
+            if (child_path) {
+                child_type_names += names;
+            }
             return True;
         }
         string owner = type_paths{name};
