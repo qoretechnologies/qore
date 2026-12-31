@@ -6951,7 +6951,13 @@ http.setListenerLogOptionsID(0, LLO_RECV_HEADERS|LLO_SEND_HEADERS);
     }
 
     #! remove dynamic handler
-    /** @throw REMOVEHANDLER-ERROR if the given dynamic handler does not exist
+    /** @param name the name of the dynamic handler
+        @param force_immediate if @ref True, the call does not wait for the requests that the handler serves; otherwise
+        it returns when they have ended.  Use @ref True in a request of the handler itself, for which the call would
+        wait without end, and in code that a stop of the server or of a listener calls, such as a stop notification:
+        a request of the handler can wait for that stop
+
+        @throw REMOVEHANDLER-ERROR if the given dynamic handler does not exist
     */
     removeDynamicHandler(string name, *bool force_immediate) {
         dhandlers.removeHandler(name, force_immediate);
