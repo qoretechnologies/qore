@@ -143,6 +143,10 @@ printf(\"job runs at the end: %y\\n\", running.get(60s));
             \staticInitAllWorkersBusyTest());
         addTestCase("an initializer fails while a thread waits for the static initializers", \staticInitFailureTest());
         addTestCase("a reader that ended its wait has one host thread", \hostThreadLimitTest());
+        addTestCase("a reader left a job on a host thread: the next request of its thread does not wait for it",
+            \nextRequestTest(), True);
+        addTestCase("a reader left a job on a host thread: a request of another thread does not wait for it",
+            \nextRequestTest(), False);
         addTestCase("the earlier job waits for its reader first", \hostJobCycleTest(), False);
         addTestCase("the reader waits for its earlier job first", \hostJobCycleTest(), True);
         addTestCase("a fork() while a thread waits for the static initializers", \forkTest());
@@ -886,6 +890,46 @@ printf(\"job runs at the end: %y\\n\", running.get(60s));
 %endif
     }
 
+    #! A registration ends while a job that its reader started still runs on a host thread: what runs next, on the
+    #! same thread or on another one, which can get the same TID, has its own host thread
+    nextRequestTest(bool same_thread) {
+%ifdef QoreDebug
+        hash<auto> h = getHeldJob();
+        on_exit h.cleanup();
+        hash<auto> next = getHeldJob();
+        on_exit next.cleanup();
+        # the registration of the second app is not held
+        next.go.push(True);
+        *string ended;
+        auto result;
+        code first = sub () { WaitedReaderJobsTest::runWaitedReader(h, sub () { ended = h.readEnded(); }); };
+        code second = sub () {
+            WaitedReaderJobsTest::runWaitedReader(next, sub () {
+                result = next.tenant.callFunction("read", next.inner);
+            });
+        };
+        hash<auto> thread;
+        if (same_thread) {
+            thread = start(auto sub () { first(); second(); return "done"; });
+        } else {
+            thread = start(auto sub () { first(); return "done"; });
+            assertEq("done", getResult(thread), "the first thread");
+            thread_join(thread.tid);
+            thread = start(auto sub () { second(); return "done"; });
+        }
+        on_error cancel(thread);
+        assertEq("done", getResult(thread), "the second request");
+        assertEq("THREAD-CANCELLED", ended, "premise: the scope ended the wait of the first request");
+        assertEq(1, h.go.getWaiting(), "premise: the job of the first request still runs");
+        assertEq(("inner",), result, "the second request");
+        h.go.push();
+        assertEq(("inner",), h.tenant.callFunction("read", h.inner));
+        assertEq(1, WaitedRuns::runs{h.inner}, "runs once");
+%else
+        testSkip("needs a debug build (waitForHostJobWait())");
+%endif
+    }
+
     #! The registration on the host thread reads the app that the reader initializes, and the reader reads again
     /** Only one of the two can wait for the other one
 
@@ -996,6 +1040,27 @@ printf(\"job runs at the end: %y\\n\", running.get(60s));
         which runs again at the next read
     */
     private runForWaitedReader(hash<auto> h, code c, *bool cycle) {
+        hash<auto> w = registerWaitedReader(h, c, cycle);
+        if (cycle) {
+            assertThrows("SHARED-INIT-CYCLE", \DataProviderActionCatalog::getActions(), (h.outer, False));
+        }
+        assertEq(("outer",), (map $1.action, DataProviderActionCatalog::getActions(h.outer, False)));
+        assertTrue(w.waits(), "premise: a worker waits for this thread");
+        assertEq(("other",), w.other_result.get(LockLimit));
+    }
+
+    #! As runForWaitedReader(), for a thread that is not the test's own one: an error is raised, no assertion is made
+    private static runWaitedReader(hash<auto> h, code c) {
+        hash<auto> w = WaitedReaderJobsTest::registerWaitedReader(h, c);
+        DataProviderActionCatalog::getActions(h.outer, False);
+        if (!w.waits()) {
+            throw "PREMISE", "no worker waits for this thread";
+        }
+        w.other_result.get(LockLimit);
+    }
+
+    #! Registers outer, whose registration runs the code when a worker waits for its thread; see runForWaitedReader()
+    private static hash<auto> registerWaitedReader(hash<auto> h, code c, *bool cycle) {
         string outer = h.outer;
         string other = h.other;
         Queue worker_tid();
@@ -1020,13 +1085,13 @@ printf(\"job runs at the end: %y\\n\", running.get(60s));
         };
         if (cycle) {
             DataProviderActionCatalog::registerLazyAppActions(outer, init);
-            assertThrows("SHARED-INIT-CYCLE", \DataProviderActionCatalog::getActions(), (outer, False));
         } else {
             DataProviderActionCatalog::registerPendingAppAction(outer, "outer", init);
         }
-        assertEq(("outer",), (map $1.action, DataProviderActionCatalog::getActions(outer, False)));
-        assertTrue(waits, "premise: a worker waits for this thread");
-        assertEq(("other",), other_result.get(LockLimit));
+        return {
+            "waits": bool sub () { return waits; },
+            "other_result": other_result,
+        };
     }
 %endif
 

@@ -3692,6 +3692,10 @@ if (action.data_provider_info) {
             on_exit {
                 Priv::_static_init_running = running;
                 Priv::StaticInitRun::tid = runner;
+                # as when the outermost initialization of an app ends (see DataProviderActionCatalog::popFrame())
+                if (!running && !Priv::_lazy_frames && !Priv::_in_job) {
+                    remove Priv::_host_job;
+                }
                 if (own_run && done) {
                     if (Priv::StaticInitRun::run.done == done) {
                         remove Priv::StaticInitRun::run;

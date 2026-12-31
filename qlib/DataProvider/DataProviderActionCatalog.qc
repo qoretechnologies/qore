@@ -2168,12 +2168,12 @@ public class DataProviderActionCatalog {
         #! runOnWorker()
         static int lazy_worker_end_count = 0;
 
-        #! The job of each reader that a host thread runs and that has not ended: TID of the reader -> job ID; set in
-        #! startHostThread(), whose caller holds @ref lazy_worker_lck
+        #! The jobs that host threads run and that have not ended: job ID -> @ref True; set in startHostThread(), whose
+        #! caller holds @ref lazy_worker_lck
         /** The entry stays when the wait of the reader ends, until the job has ended: a reader has at most one such
-            job (see waitForHostJob())
+            job, whose ID it keeps in \c _host_job (see waitForHostJob())
         */
-        static hash<string, string> lazy_host_jobs = {};
+        static hash<string, bool> lazy_host_jobs = {};
 
         #! The process that the catalog workers run in, as its fork generation (see Qore::get_fork_generation())
         /** Not the PID, which is external information that the code calling the module may not read (qore#9153)
@@ -10980,6 +10980,10 @@ DataProviderActionCatalog::checkSandboxAccess(app_name, True);
             # STACK-LIMIT-EXCEEDED: a frame left behind can only make a later read of the same value raise
             # SHARED-INIT-CYCLE on this thread
         }
+        # no other thread waits for what this one ran: its next read has nothing to do with an unfinished job
+        if (!Priv::_lazy_frames && !Priv::_static_init_running && !Priv::_in_job) {
+            remove Priv::_host_job;
+        }
     }
 
     #! Returns the last index of the string in the list, or @ref NOTHING
@@ -11148,7 +11152,9 @@ DataProviderActionCatalog::checkSandboxAccess(app_name, True);
 
         The host thread is not ended with the wait of the reader: it runs the job to its end, as a worker does.  A
         reader has at most one host thread: if a job of an earlier wait still runs on one, the reader first waits for
-        the end of that job, and an interrupt or limit ends this wait as well (see waitForHostJob())
+        the end of that job, and an interrupt or limit ends this wait as well (see waitForHostJob()).  This holds while
+        the thread runs the same job, initialization or read of a lazy value, the outermost one: what the thread does
+        afterwards, or another thread that gets its TID, does not wait for that job
 
         A reader that holds the lock of a schema object (in a type build of a REST schema, see
         DataProvider::holdsSchemaLock()) is refused: the worker can need that lock, for the publication of the output
@@ -11158,7 +11164,7 @@ DataProviderActionCatalog::checkSandboxAccess(app_name, True);
         @throw DATA-PROVIDER-LAZY-INIT-ERROR the worker needed for this job could not be started, or this thread holds
         the lock of a schema object
         @throw DATA-PROVIDER-LAZY-WORKER-STOPPED the worker was stopped before it ran the job
-        @throw SHARED-INIT-CYCLE an earlier job of this thread, whose wait has ended, still runs on a host thread and
+        @throw SHARED-INIT-CYCLE an earlier job of this reader, whose wait has ended, still runs on a host thread and
         waits, directly or through others, for this thread; what the reader needs stays pending, and the reader can
         ask again when that job has ended
     */
@@ -11202,7 +11208,7 @@ DataProviderActionCatalog::checkSandboxAccess(app_name, True);
                 }
                 if (!on_host_thread) {
                     init_waits{tkey} = LazyWorkerKey + id;
-                } else if (unfinished = DataProviderActionCatalog::getHostJob(tkey)) {
+                } else if (unfinished = DataProviderActionCatalog::getHostJob()) {
                     # checked and recorded in one step: a job that starts to wait for this thread later finds this wait
                     DataProviderActionCatalog::checkHostJobCycle(unfinished, gettid(), job);
                     init_waits{tkey} = LazyWorkerKey + unfinished;
@@ -11214,7 +11220,7 @@ DataProviderActionCatalog::checkSandboxAccess(app_name, True);
             if (!unfinished) {
                 break;
             }
-            DataProviderActionCatalog::waitForHostJob(tkey, unfinished);
+            DataProviderActionCatalog::waitForHostJob(unfinished);
             # decided again: the workers can have ended their waits meanwhile
             remove init_waits{tkey};
         }
@@ -11255,12 +11261,13 @@ DataProviderActionCatalog::checkSandboxAccess(app_name, True);
             }
             if (!on_host_thread) {
                 lazy_job_worker_ends{id} = 0;
-                lazy_jobs.push(queued);
-                ++lazy_pending;
 %ifdef QoreDebug
+                # before a worker can take the job, which it does without this lock
                 ++lazy_jobs_submitted;
                 lazy_queue_cond.broadcast();
 %endif
+                lazy_jobs.push(queued);
+                ++lazy_pending;
             }
             worker_ends = lazy_worker_end_count - worker_ends;
         }
@@ -11290,16 +11297,17 @@ DataProviderActionCatalog::checkSandboxAccess(app_name, True);
         return result.value;
     }
 
-    #! Returns the job of a reader that a host thread runs, if it has not ended; see @ref lazy_host_jobs
+    #! Returns the job of this reader that a host thread runs, if it has not ended; see @ref lazy_host_jobs
     /** In the child of a fork() there is none: the threads of the parent do not run there
     */
-    private:internal static *string getHostJob(string tkey) {
-        if (lazy_worker_fork_gen == get_fork_generation()) {
-            return lazy_host_jobs{tkey};
+    private:internal static *string getHostJob() {
+        *string id = Priv::_host_job;
+        if (id && lazy_host_jobs{id} && lazy_worker_fork_gen == get_fork_generation()) {
+            return id;
         }
     }
 
-    #! Raises an error if the unfinished job of this thread on a host thread waits for this thread; init_lck is held
+    #! Raises an error if the unfinished job of this reader on a host thread waits for this thread; init_lck is held
     /** The wait for the end of that job would not end, and a further host thread for each such call would have no bound
 
         @param id the unfinished job
@@ -11312,7 +11320,7 @@ DataProviderActionCatalog::checkSandboxAccess(app_name, True);
         *int runner = lazy_job_running{id};
         # the thread is removed after the job has ended (see endJob())
         if (exists runner && DataProviderActionCatalog::waitReaches((runner,), tid)) {
-            throw "SHARED-INIT-CYCLE", sprintf("%s cannot be initialized now: an earlier job of this thread, whose "
+            throw "SHARED-INIT-CYCLE", sprintf("%s cannot be initialized now: an earlier job of this reader, whose "
                 "wait was ended, still runs and waits, directly or through others, for this thread",
                 DataProviderActionCatalog::describeJob(job));
         }
@@ -11321,12 +11329,11 @@ DataProviderActionCatalog::checkSandboxAccess(app_name, True);
     #! Waits until the job of a reader on a host thread has ended; the caller recorded the wait, and removes it
     /** An interrupt or limit of the reader ends only its wait
 
-        @param tkey the key of the reader, which is this thread, in @ref lazy_host_jobs
         @param id the job
     */
-    private:internal static waitForHostJob(string tkey, string id) {
+    private:internal static waitForHostJob(string id) {
         AutoLock al(lazy_worker_lck);
-        while (lazy_host_jobs{tkey} === id) {
+        while (lazy_host_jobs{id}) {
             lazy_job_cond.wait(lazy_worker_lck);
         }
     }
@@ -11471,9 +11478,13 @@ DataProviderActionCatalog::checkSandboxAccess(app_name, True);
         DataProviderActionCatalog::checkTestHookCaller();
         string tkey = tid.toString();
         code waits = bool sub () {
-            *string id = lazy_host_jobs{tkey};
+            *string wait = init_waits{tkey};
+            if (!wait || !wait.equalPartial(LazyWorkerKey)) {
+                return False;
+            }
+            string id = wait.substr(LazyWorkerKey.size());
             # the wait for the job itself is recorded in the same way, but has a reader that waits for the result
-            return exists id && init_waits{tkey} === LazyWorkerKey + id && !lazy_job_waiting{id};
+            return lazy_host_jobs{id} && !lazy_job_waiting{id};
         };
         AutoLock al(init_lck);
         while (!waits()) {
@@ -11645,7 +11656,6 @@ DataProviderActionCatalog::checkSandboxAccess(app_name, True);
     private:internal static startHostThread(hash<auto> job, string wait_key) {
         # what the host thread takes over from the thread that waits for it
         job.frames = Priv::_lazy_frames;
-        job.reader = wait_key;
         AutoLock al(trusted_deferred_host_lck);
         int fork_gen = get_fork_generation();
         if (trusted_deferred_host_fork_gen != fork_gen) {
@@ -11682,7 +11692,8 @@ DataProviderActionCatalog::checkSandboxAccess(app_name, True);
 %ifdef QoreDebug
         ++lazy_host_threads_started;
 %endif
-        lazy_host_jobs{wait_key} = id;
+        lazy_host_jobs{id} = True;
+        Priv::_host_job = id;
         lazy_job_running{id} = tid;
         init_waits{wait_key} = wait;
         trusted_deferred_host_jobs{tid.toString()} = job;
@@ -11703,7 +11714,7 @@ DataProviderActionCatalog::checkSandboxAccess(app_name, True);
         });
         # the worker is released however the job ends; it recorded this thread for the job (see startHostThread())
         hash<auto> result = {"error": DataProviderActionCatalog::stoppedError(job)};
-        on_exit DataProviderActionCatalog::endJob(job.id, result, job.reader);
+        on_exit DataProviderActionCatalog::endJob(job.id, result, True);
         Priv::_host_worker = get_fork_generation();
         Priv::_lazy_frames = job.frames;
         # an empty hash is a result
@@ -11725,12 +11736,11 @@ DataProviderActionCatalog::checkSandboxAccess(app_name, True);
 
         @param id the job
         @param result the result for its reader
-        @param host_reader the key of the reader in @ref lazy_host_jobs for a job of a host thread; @ref NOTHING for a
-        job that was in the queue of the workers
+        @param host @ref True for a job of a host thread, which was never in the queue of the workers
     */
-    private:internal static endJob(string id, hash<auto> result, *string host_reader) {
+    private:internal static endJob(string id, hash<auto> result, *bool host) {
         on_exit remove lazy_job_running{id};
-        DataProviderActionCatalog::finishJob(id, result, host_reader);
+        DataProviderActionCatalog::finishJob(id, result, host);
     }
 
     #! Returns @ref True if the caller is the job of the given kind that the current thread was started or taken for
@@ -11769,6 +11779,14 @@ DataProviderActionCatalog::checkSandboxAccess(app_name, True);
             *bool prev_static_init = Priv::_host_static_init;
             Priv::_host_static_init = job.static_init_running;
             on_exit Priv::_host_static_init = prev_static_init;
+            # so is an unfinished job that the code of this one leaves on a host thread; a delivery before it can have
+            # left one as well
+            Priv::_in_job = True;
+            remove Priv::_host_job;
+            on_exit {
+                remove Priv::_in_job;
+                remove Priv::_host_job;
+            }
             if (job.output_types) {
                 Priv::_own_job = "output_types";
                 # a callback that failed is attempted again if its retry is due (see resolveOutputTypes())
@@ -12331,15 +12349,15 @@ DataProviderActionCatalog::checkSandboxAccess(app_name, True);
         otherwise raise the request again in the lock, and the reader of its job would wait for it forever; the next
         cancellation point of the worker raises it.  It takes no other lock and calls no code
     */
-    private:internal static finishJob(string id, hash<auto> result, *string host_reader) {
+    private:internal static finishJob(string id, hash<auto> result, *bool host) {
         defer_thread_cancel(sub () {
             AutoLock al(lazy_worker_lck);
-            if (!exists host_reader) {
+            if (!host) {
                 --lazy_pending;
                 remove lazy_job_worker_ends{id};
-            } else if (lazy_host_jobs{host_reader} === id) {
+            } else if (lazy_host_jobs{id}) {
                 # the reader can start another one; it can wait for the end of this one (see waitForHostJob())
-                remove lazy_host_jobs{host_reader};
+                remove lazy_host_jobs{id};
                 lazy_job_cond.broadcast();
             }
             DataProviderActionCatalog::releaseOutputTypes(id);
@@ -12429,8 +12447,8 @@ DataProviderActionCatalog::checkSandboxAccess(app_name, True);
             return;
         }
         AutoLock al(lazy_worker_lck);
-        # those that have not ended meanwhile
-        list<string> ended = map $1, keys blocked, exists lazy_job_worker_ends{$1};
+        # those that have not ended, and that no worker has started, meanwhile
+        list<string> ended = map $1, keys blocked, exists lazy_job_worker_ends{$1} && !exists lazy_job_running{$1};
         list<string> kept = ();
         if (!refused && !lazy_worker_shutdown) {
             kept = map $1, ended, lazy_job_worker_ends{$1} < MaxJobWorkerEnds;
@@ -13365,6 +13383,16 @@ class StaticInitRun {
 #! The fork generation (see Qore::get_fork_generation()) in which the current thread is a host thread that runs a job
 #! for a catalog worker, if it is one (see DataProviderActionCatalog::startHostThread()); module-private
 thread_local *int _host_worker;
+
+#! The last job that a host thread was started for by the current thread: while it has not ended, the thread gets no
+#! other host thread (see DataProviderActionCatalog::runOnWorker()); module-private
+/** For the outermost job, initialization, read of a lazy value or run of the static initializers of the thread only
+*/
+thread_local *string _host_job;
+
+#! True while the current thread, a catalog worker or a host thread, runs a job (see
+#! DataProviderActionCatalog::runJob()); module-private
+thread_local *bool _in_job;
 
 #! The kind of the job that the current thread, a catalog worker or a host thread, is about to do, until the method
 #! that does it takes it (see DataProviderActionCatalog::takeOwnJob()); module-private

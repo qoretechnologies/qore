@@ -698,7 +698,9 @@ busy).
     of its reader, so a reader has at most one (`lazy_host_jobs`): it waits for the end of the earlier job first, a wait
     that is checked and recorded in one step with `init_lck` held, as the other waits are.  If the earlier job waits for
     the reader, the reader is refused with `SHARED-INIT-CYCLE`; if the job starts to wait later, its own check finds the
-    reader's wait;
+    reader's wait.  The reader is not its thread: the thread keeps the ID of the unfinished job (`_host_job`) only while
+    it runs the same job, or its outermost initialization, read of a lazy value or run of the static initializers.  What
+    the thread runs afterwards, and another thread that gets its TID, do not wait for that job;
   - a worker that ends can leave only workers that wait for the reader of a queued job, as each of them waited because
     the one that ended could have run it.  `settleBlockedJobs()` looks for such jobs after the worker was removed, and
     starts another worker for them, or ends the wait of the reader with an error if none can start;
