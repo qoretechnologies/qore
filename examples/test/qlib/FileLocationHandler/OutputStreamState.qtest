@@ -158,6 +158,22 @@ class NoCopyWrapper inherits HookWrapper {
     }
 }
 
+#! A wrapper whose copies fail when it says so
+class SomeCopiesWrapper inherits HookWrapper {
+    public {
+        bool fail = False;
+    }
+
+    constructor(HookStream s) : HookWrapper(s) {
+    }
+
+    copy() {
+        if (fail) {
+            throw "NO-COPY-ERROR", "cannot copy";
+        }
+    }
+}
+
 class NoCopyBase {
     copy() {
         throw "NO-COPY-ERROR", "cannot copy";
@@ -815,7 +831,7 @@ public class OutputStreamStateTest inherits QUnit::Test {
         }
     }
 
-    #! the destructor of a copy that could not be made runs as well: it must not count for the original
+    #! a copy that could not be made has no destructor call: it must not count, neither for the original nor for a copy
     failedCopyTest() {
         foreach string type in ("copy() of the class", "copy() of another base class") {
             HookStream stream();
@@ -836,6 +852,21 @@ public class OutputStreamStateTest inherits QUnit::Test {
             remove a;
             assertEq(("STREAM-CANCELLED-ERROR",), stream.ends, type);
         }
+
+        # with a copy that was made before, only the last one drops the stream
+        HookStream stream();
+        SomeCopiesWrapper a(stream);
+        SomeCopiesWrapper b = a.copy();
+        a.fail = b.fail = True;
+        foreach SomeCopiesWrapper w in (a, b) {
+            assertThrows("NO-COPY-ERROR", sub () { w.copy(); });
+        }
+        remove a;
+        b.write(Data);
+        assertEq((), stream.ends);
+        assertThrows("NO-COPY-ERROR", sub () { b.copy(); });
+        remove b;
+        assertEq(("STREAM-CANCELLED-ERROR",), stream.ends);
     }
 
     firstErrorTest() {

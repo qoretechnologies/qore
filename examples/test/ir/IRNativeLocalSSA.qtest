@@ -177,6 +177,19 @@ string sub typedForeachInt(hash<string, int> counts) {
     return sprintf(\"%d:%s\", max_fields, shapes.join(\",\"));
 }
 
+# the same shape in a loop that runs nothing that can change a list, so that it is a typed loop; the loop of
+# typedForeachInt() adds to a list and reads its source at each step
+string sub typedForeachCount() {
+    int max_fields = 12;
+    int total = 0;
+    foreach int i in ((1, 20, 3)) {
+        if (i > 2) {
+            total = total + i;
+        }
+    }
+    return sprintf(\"%d:%d\", max_fields, total);
+}
+
 # same regression shape for exact native float locals, including one local
 # conditionally reassigned inside the typed loop body
 string sub typedForeachFloat() {
@@ -190,13 +203,13 @@ string sub typedForeachFloat() {
     return sprintf(\"%.2f:%.2f\", scale, total);
 }
 
-printf(\"%d:%.2f:%d:%d:%d:%d:%s:%s:%s:%s:%s:%s:%s:%s:%s:%s:%s:%s:%s:%s\\n\", branchInt(20),
+printf(\"%d:%.2f:%d:%d:%d:%d:%s:%s:%s:%s:%s:%s:%s:%s:%s:%s:%s:%s:%s:%s:%s\\n\", branchInt(20),
     branchFloat(20), branchBool(20), straightInt(20), storeResult(), storeSideEffect(),
     maybeAssigned(False), maybeAssigned(True),
     removedValue(True), removedValue(False), deletedValue(True),
     deletedValue(False), maybeAssignedBool(False), maybeAssignedBool(True),
     removedBool(True), removedBool(False), deletedBool(True), deletedBool(False),
-    typedForeachInt({\"int\": 1}), typedForeachFloat());
+    typedForeachInt({\"int\": 1}), typedForeachCount(), typedForeachFloat());
 ";
 
 string root = tmp.path + "/native-local-ssa";
@@ -208,7 +221,7 @@ source.open2(source_path, O_WRONLY | O_CREAT | O_TRUNC);
 source.write(code);
 source.close();
 
-string expected = "220:225.00:10:590:14:1:nothing:7:nothing:11:nothing:15:nothing:1:nothing:0:nothing:0:12:int:1.50:3.75\n";
+string expected = "220:225.00:10:590:14:1:nothing:7:nothing:11:nothing:15:nothing:1:nothing:0:nothing:0:12:int:12:23:1.50:3.75\n";
 foreach string mode in (("ast", "ir", "tiered", "jit")) {
     string actual = ExecModeHarness::run(sprintf(
         "LD_LIBRARY_PATH=%s %s -b --exec-mode=%s %s",
@@ -251,14 +264,15 @@ foreach string function in (("maybeAssigned", "removedValue", "deletedValue",
 # the typed-foreach regression functions must exercise BOTH native local SSA
 # promotion and typed-foreach specialization; require nonzero counters so the
 # test cannot pass by silently avoiding either optimization
-foreach string function in (("typedForeachInt", "typedForeachFloat")) {
+foreach string function in (("typedForeachInt", "typedForeachCount", "typedForeachFloat")) {
     if (!stats.regex(sprintf(
             "IR-OPT: %s:.*native-local-loads=[1-9]", function))) {
         printf("missing native local SSA promotion across typed foreach "
             + "for %s:\n%s", function, stats);
         test_exit(2);
     }
-    if (!stats.regex(sprintf(
+    # the loop of typedForeachInt() adds to a list: only a loop that can change no list is a typed loop
+    if (function != "typedForeachInt" && !stats.regex(sprintf(
             "IR-OPT: %s:.*typed-foreach=[1-9]", function))) {
         printf("missing typed foreach specialization for %s:\n%s",
             function, stats);

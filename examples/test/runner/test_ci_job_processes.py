@@ -275,6 +275,118 @@ wait "$pre_pid" 2>/dev/null || true
             self.assertIn("ORPHAN_ALIVE=0", out)
             self.assertNotIn("CI-LEFTOVER:", out)
 
+    @unittest.skipUnless(has_user_pid_ns(),
+                         "unshare -U --map-current-user -p -f --mount-proc not permitted here (likely unprivileged CI container)")
+    def test_private_pid_namespace_tree_only_and_nested_mark_spare_post_mark_sibling(self):
+        # Inside a private PID namespace, both QORE_CI_JOB_TREE_ONLY=1 and an ancestor QORE_CI_JOB_MARK restrict
+        # qore_ci_end_job_processes() to the nested job's own tree and session, sparing post-mark sibling processes
+        # while still killing the nested job's own leftover children.
+        script = r'''
+set -e
+ci_helper="$1"
+mode="$2"
+. "$ci_helper"
+if [ "$mode" = nested ]; then
+    qore_ci_mark_job_processes
+fi
+python3 -I -c '
+import os, subprocess, sys, time
+from pathlib import Path
+
+ci_helper, mode = sys.argv[1], sys.argv[2]
+d = Path(".")
+for p in ("marked", "sibling-ready", "child.pid"):
+    if (d / p).exists():
+        (d / p).unlink()
+
+env = dict(os.environ)
+if mode == "tree_only":
+    env.pop("QORE_CI_JOB_MARK", None)
+    env["QORE_CI_JOB_TREE_ONLY"] = "1"
+else:
+    env.pop("QORE_CI_JOB_TREE_ONLY", None)
+
+inner = r"""
+set -e
+. "$1"
+qore_ci_mark_job_processes
+/bin/sleep 600 </dev/null >/dev/null 2>&1 &
+echo $! > child.pid
+touch marked
+i=0
+while [ $i -lt 300 ]; do
+    [ -f sibling-ready ] && break
+    sleep 0.02
+    i=$((i + 1))
+done
+rc=0
+qore_ci_end_job_processes || rc=$?
+echo "INNER_RC=$rc"
+"""
+proc = subprocess.Popen(
+    ["sh", "-c", inner, "sh", ci_helper],
+    env=env, stdout=subprocess.PIPE, stderr=subprocess.PIPE, text=True,
+    start_new_session=True,
+)
+sibling = None
+try:
+    deadline = time.monotonic() + 15.0
+    while time.monotonic() < deadline and not (d / "marked").exists():
+        time.sleep(0.02)
+    assert (d / "marked").exists(), "inner did not mark"
+    # Spawn foreign sibling AFTER inner called qore_ci_mark_job_processes()
+    sibling = subprocess.Popen(
+        ["/bin/sleep", "600"],
+        stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL,
+        start_new_session=True,
+    )
+    (d / "sibling-ready").touch()
+    out, err = proc.communicate(timeout=30)
+    combined = out + err
+    assert "INNER_RC=1" in combined, combined
+    assert "CI-LEFTOVER:" not in combined, combined
+    child_pid = int((d / "child.pid").read_text().strip())
+    assert f"pid {child_pid}: sleep" in combined, combined
+    assert sibling.poll() is None, f"sibling killed in mode={mode}: {combined}"
+    os.kill(sibling.pid, 0)
+    # Wait briefly for killed child to be gone (or zombie awaiting namespace PID 1 reap)
+    deadline = time.monotonic() + 5.0
+    while time.monotonic() < deadline:
+        try:
+            os.kill(child_pid, 0)
+        except ProcessLookupError:
+            break
+        try:
+            stat_txt = Path(f"/proc/{child_pid}/stat").read_text()
+            if stat_txt.rsplit(") ", 1)[1].split(" ", 1)[0] in ("Z", "X", "x"):
+                break
+        except OSError:
+            break
+        time.sleep(0.02)
+    else:
+        raise AssertionError(f"child {child_pid} survived")
+    print(f"MODE_OK={mode}")
+finally:
+    if proc.poll() is None:
+        proc.kill()
+        proc.wait(timeout=5)
+    if sibling is not None:
+        if sibling.poll() is None:
+            sibling.kill()
+        sibling.wait(timeout=5)
+' "$ci_helper" "$mode"
+'''
+        for mode in ("tree_only", "nested"):
+            with self.subTest(mode=mode), tempfile.TemporaryDirectory(prefix=f"qore-ci-{mode}-") as d:
+                res = subprocess.run(
+                    ["unshare", "-U", "--map-current-user", "-p", "-f", "--mount-proc",
+                     "sh", "-c", script, "sh", str(CI_JOB_PROCESSES), mode],
+                    cwd=d, capture_output=True, text=True, timeout=30
+                )
+                out = res.stdout + res.stderr
+                self.assertEqual(0, res.returncode, out)
+                self.assertIn(f"MODE_OK={mode}", out)
+
 
 if __name__ == "__main__":
     unittest.main()

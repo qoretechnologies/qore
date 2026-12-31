@@ -653,7 +653,9 @@ exit(0);
 %%allow-debugger
 %%prepend-module-path %s
 %%requires DataProvider
-%%requires ProviderIndex
+# Load ProviderIndex from source so the debugger can pause the worker-spawn loop;
+# a compiled .qmod module Program does not materialize statement locations without PO_ALLOW_DEBUGGER.
+%%requires %s
 %%requires %s
 
 class FailSecondWorker inherits DebugProgram {
@@ -715,14 +717,19 @@ if (!target_line) {
 *ProgramControl pi_pc;
 int stmt_id = 0;
 foreach ProgramControl pc in (ProgramControl::getAllPrograms()) {
-    try {
-        int id = pc.findStatementId(pi_path, target_line);
-        if (id > 0) {
-            pi_pc = pc;
-            stmt_id = id;
-            break;
+    foreach string candidate in ((pi_path, \"ProviderIndex/ProviderIndex.qc\")) {
+        try {
+            int id = pc.findStatementId(candidate, target_line);
+            if (id > 0) {
+                pi_pc = pc;
+                stmt_id = id;
+                break;
+            }
+        } catch () {
         }
-    } catch () {
+    }
+    if (pi_pc) {
+        break;
     }
 }
 if (!pi_pc) {
@@ -765,7 +772,8 @@ string done_text = done_exists ? trim(ReadOnlyFile::readTextFile(%y)) : \"MISSIN
 int started_count = is_file(%y) ? trim(ReadOnlyFile::readTextFile(%y)).split(\"\\n\").size() : 0;
 printf(\"RESULT:caught=%%s:tripped=%%d:done=%%s:started=%%d\\n\",
     caught, dbg.tripped ? 1 : 0, done_text, started_count);
-", qlib_dir, helper_path, started_fifo, tripped_fifo, qlib_dir + "/ProviderIndex/ProviderIndex.qc", index_dir,
+", qlib_dir, qlib_dir + "/ProviderIndex/ProviderIndex.qm", helper_path, started_fifo, tripped_fifo,
+                qlib_dir + "/ProviderIndex/ProviderIndex.qc", index_dir,
                 (map sprintf("%y", $1), worker_cmd).join(", "), index_dir,
                 done_log, done_log, started_log, started_log));
             f.close();

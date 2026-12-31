@@ -57,8 +57,8 @@ class OutputStreamState {
         #! Protects all other members
         Mutex lck();
 
-        #! The number of wrapper objects: only the last one can drop the stream
-        int wrappers = 1;
+        #! The number of wrapper objects: only the last one can drop the stream; see @ref OutputStreamUser
+        int wrappers = 0;
 
         #! The number of running writes that were taken over from the wrapper that had counted them; see @ref takeWriters()
         /** They are included in @ref writers
@@ -91,7 +91,7 @@ class OutputStreamState {
         self.thread_bound = thread_bound;
     }
 
-    #! Adds a copy of the wrapper
+    #! Adds a wrapper
     addWrapper() {
         lock();
         on_exit lck.unlock();
@@ -345,6 +345,43 @@ class OutputStreamState {
     }
 }
 
+#! Counts one wrapper object in the state of its stream
+/** The destructor of a wrapper is not called if a copy() method of a derived class fails after the one of the wrapper
+    has counted the copy.  This object is complete then, so it takes the copy out of the count when the members of the
+    copy are released.
+*/
+class OutputStreamUser {
+    private:internal {
+        #! The state that has counted the wrapper; none after @ref end()
+        *OutputStreamState state;
+    }
+
+    constructor(OutputStreamState state) {
+        state.addWrapper();
+        self.state = state;
+    }
+
+    copy() {
+        throw "COPY-ERROR", "OutputStreamUser objects cannot be copied";
+    }
+
+    destructor() {
+        # no write has been made with the copy.  If the original was deleted meanwhile, nothing is left that could drop
+        # the stream: it is only released
+        end(0);
+    }
+
+    #! Takes the wrapper out of the count, if this was not done before
+    /** @param own see OutputStreamState::removeWrapper()
+
+        @return @ref True if it was the last one and the stream was neither completed nor cancelled
+    */
+    bool end(int own) {
+        *OutputStreamState st = remove state;
+        return st ? st.removeWrapper(own) : False;
+    }
+}
+
 #! An output stream that writes to a file location
 /** Data written are complete only when @ref close() has been called.  If not all data can be written, for example
     because their source fails, call @ref cancel(): the receiver does not get the data written until then as complete.
@@ -384,11 +421,8 @@ public class OutputStreamWrapper inherits Qore::OutputStream {
         #! The state shared with the copies and the background transfer, if any
         OutputStreamState state;
 
-        #! Identifies the object that was counted in @ref state
-        /** A copy has the value of the original if the copy() method of another base class fails before the one of this
-            class; its destructor must not count then
-        */
-        string counted;
+        #! Has counted this object in @ref state
+        OutputStreamUser user;
 
         #! Whether writes go directly to the stream, for speed
         /** This is so as long as there is only this object, no write has failed and the stream was not cancelled, if
@@ -414,11 +448,11 @@ public class OutputStreamWrapper inherits Qore::OutputStream {
     constructor(Qore::OutputStream stream, Qore::Thread::WaitGroup cnt) {
         self.stream = stream;
         self.cnt = cnt;
-        counted = self.uniqueHash();
         # these streams check the thread first, and no class can be derived from them
         direct = stream instanceof FileOutputStream || stream instanceof BinaryOutputStream
             || stream instanceof StringOutputStream;
         state = new OutputStreamState(direct);
+        user = new OutputStreamUser(state);
     }
 
     #! Creates another object that writes to the same stream
@@ -428,14 +462,13 @@ public class OutputStreamWrapper inherits Qore::OutputStream {
         @ref close() of a copy succeeds
     */
     copy(OutputStreamWrapper old) {
-        counted = self.uniqueHash();
         # an error or a cancellation of one object counts for all of them, and so does a write that is running
         old.takeWriters();
         direct = False;
         copied = True;
         writers = -OutputStreamState::Taken;
-        # last: a copy that fails has no destructor call that would take it out of the count again
-        state.addWrapper();
+        # the count is given back also if a copy() method of a derived class fails
+        user = new OutputStreamUser(state);
     }
 
     #! Releases the stream if there is no other copy of the object
@@ -444,10 +477,7 @@ public class OutputStreamWrapper inherits Qore::OutputStream {
         closed
     */
     destructor() {
-        if (counted != self.uniqueHash()) {
-            return;
-        }
-        if (state.removeWrapper(copied ? 0 : writers)) {
+        if (user.end(copied ? 0 : writers)) {
             try {
                 dropImpl();
             } catch (hash<ExceptionInfo> ex) {

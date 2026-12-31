@@ -66,6 +66,7 @@ class IRIndexedReadScalarTest inherits QUnit::Test {
         assertRegex("\nlist:\\[1, 2\\]\n", out, "the fixture reads a list element");
         assertRegex("\n\\[\"short\\|\", \"a string longer than inline storage\\|\", \"é\\|\", \"\\|\"\\]\n", out,
             "the fixture maps a list of strings");
+        assertRegex("\n\\[0, 1, 2\\]\n", out, "the fixture maps the indexes of a list of strings");
         ast_output = out;
         return out;
     }
@@ -98,6 +99,9 @@ class IRIndexedReadScalarTest inherits QUnit::Test {
                 # the fixture's reads are made by the list element readers of compiled code
                 assertRegex("call i64 @qore_rt_list_index_access_compat\\(", ir, prefix + level + ": indexed read");
                 assertRegex("call i64 @qore_rt_list_get_value\\(", ir, prefix + level + ": typed list map");
+                # in the body of mapStrings() itself: other functions of the fixture have iterators too
+                assertRegex("(?s)\ndefine [^\n]*mapStrings[^\n]*\\{\n(?:(?!\n\\}).)*@qore_rt_iterator_next", ir,
+                    prefix + level + ": typed list map with an operator over strings");
                 assertEq(expected, run((executable,)), prefix + level);
             }
         }
