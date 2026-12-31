@@ -418,7 +418,7 @@ if (css_stream > 0) {
         @par Example:
         @code{.py}
 # In HttpServer handler context
-code<int(string, *hash<auto>)> push_resource = h2op.getPushResourceCallback();
+*code<int(string, *hash<auto>)> push_resource = h2op.getPushResourceCallback();
 if (push_resource) {
     int stream_id = push_resource("/style.css", {"content-type": "text/css"});
     if (stream_id > 0) {

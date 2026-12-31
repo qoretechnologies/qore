@@ -81,7 +81,7 @@ hash<auto> global_options = {
     "timezone"    : "Europe/Prague", # used if not overridden in a date field specification
 };
 
-FixedLengthDataIterator i(string, specs, global_options);
+FixedLengthDataIterator i(data, specs, global_options);
 while (i.next()) {
     printf("%y\n", i.getValue());
 }

@@ -4027,7 +4027,6 @@ HttpClientResponseStream stream = mgr.openStream("https://example.com/file.iso",
 
         @par Example:
         @code{.py}
-%requires Mime
 HttpClientStreamHandle stream = mgr.acquireAndStartStreaming(url, "GET", "/events",
     HttpClientConnectionManager::addUrlLogin(url, {"Accept": MimeTypeSse}));
         @endcode

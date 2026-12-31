@@ -98,7 +98,7 @@ const GlobalOptions = {
 
 BinaryInputStream input(binary("00001AV\n00002BN\n00003CZ\n"));
 
-FixedLengthIterator i(input, "UTF-8", specs, global_options);
+FixedLengthIterator i(input, "UTF-8", Specs, GlobalOptions);
 while (i.next()) {
     printf("%y\n", i.getValue());
 }
