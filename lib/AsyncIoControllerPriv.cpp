@@ -2652,6 +2652,36 @@ void AsyncIoControllerPriv::dbgRunStepSocketDrop(const SocketPollOperationBase* 
     dbg_step_drop_op.store(nullptr, std::memory_order_release);
 }
 
+//! see dbgWatchReleases(): the object, and the counts of the releases of references to it
+static std::atomic<const AbstractPollableIoObjectBase*> dbg_watched_pollable{nullptr};
+static std::atomic<int64> dbg_watched_releases{0};
+static std::atomic<int64> dbg_watched_releases_sandboxed{0};
+
+void AsyncIoControllerPriv::dbgWatchReleases(const AbstractPollableIoObjectBase* sock) {
+    dbg_watched_pollable.store(nullptr, std::memory_order_seq_cst);
+    dbg_watched_releases.store(0, std::memory_order_seq_cst);
+    dbg_watched_releases_sandboxed.store(0, std::memory_order_seq_cst);
+    dbg_watched_pollable.store(sock, std::memory_order_seq_cst);
+}
+
+void AsyncIoControllerPriv::dbgGetWatchedReleases(int64& all, int64& sandboxed) {
+    // a release is counted as one of a sandbox first
+    all = dbg_watched_releases.load(std::memory_order_seq_cst);
+    sandboxed = dbg_watched_releases_sandboxed.load(std::memory_order_seq_cst);
+}
+
+void AsyncIoControllerPriv::dbgNoteWatchedRelease(const AbstractPollableIoObjectBase* sock,
+        const AsyncIoSandboxContext* ctx) {
+    if (dbg_watched_pollable.load(std::memory_order_acquire) != sock) {
+        return;
+    }
+    const AsyncIoSandboxContext c = ctx ? *ctx : AsyncIoWorkScope::getContext();
+    if (c && c->origin_sandboxed) {
+        dbg_watched_releases_sandboxed.fetch_add(1, std::memory_order_seq_cst);
+    }
+    dbg_watched_releases.fetch_add(1, std::memory_order_seq_cst);
+}
+
 int64 AsyncIoControllerPriv::dbgStopDetachedDuringCancel() {
     return dbg_stop_detached_during_cancel.load(std::memory_order_acquire);
 }
@@ -2785,6 +2815,9 @@ void AsyncIoControllerPriv::releasePollable(AbstractPollableIoObjectBase* sock, 
         sock->deref(xsink);
         return;
     }
+#ifdef DEBUG
+    dbgNoteWatchedRelease(sock, ctx);
+#endif
     if (AsyncIoRefCount::derefNotLast(*sock)) {
         return;
     }
@@ -2793,7 +2826,8 @@ void AsyncIoControllerPriv::releasePollable(AbstractPollableIoObjectBase* sock, 
     releasePrivateData(refs, xsink, ctx);
 }
 
-void AsyncIoControllerPriv::releasePollOperation(SocketPollOperationBase* spop, ExceptionSink* xsink) {
+void AsyncIoControllerPriv::releasePollOperation(SocketPollOperationBase* spop, ExceptionSink* xsink,
+        const AsyncIoSandboxContext& ctx) {
     if (!on_async_io_thread) {
         spop->deref(xsink);
         return;
@@ -2803,7 +2837,7 @@ void AsyncIoControllerPriv::releasePollOperation(SocketPollOperationBase* spop, 
     }
     AsyncIoDeferredRelease refs;
     refs.spop_base = spop;
-    releasePrivateData(refs, xsink);
+    releasePrivateData(refs, xsink, &ctx);
 }
 
 void AsyncIoControllerPriv::releasePrivateData(AsyncIoDeferredRelease& refs, ExceptionSink* xsink,
@@ -2939,7 +2973,7 @@ void AsyncIoControllerPriv::snapshotSocketWaitGeneration(PollInfo& pinfo, QoreHa
         }
     }
 
-    releasePollable(sock, &xsink);
+    releasePollable(sock, &xsink, &pinfo.sandbox_ctx);
     if (xsink) {
         xsink.clear();
     }
@@ -3015,7 +3049,7 @@ QoreHashNode* AsyncIoControllerPriv::makeSocketWaitGenerationException(PollInfo&
                 pinfo.socket_wait_generation_valid = false;
                 return makeSocketObjectDeletedException(xsink);
             }
-            releasePollable(pd, &local_xsink);
+            releasePollable(pd, &local_xsink, &pinfo.sandbox_ctx);
             if (local_xsink) {
                 local_xsink.clear();
             }
@@ -3025,7 +3059,7 @@ QoreHashNode* AsyncIoControllerPriv::makeSocketWaitGenerationException(PollInfo&
     }
 
     if (!pinfo.socket_wait_generation_valid) {
-        releasePollable(sock, &local_xsink);
+        releasePollable(sock, &local_xsink, &pinfo.sandbox_ctx);
         if (local_xsink) {
             local_xsink.clear();
         }
@@ -3040,7 +3074,7 @@ QoreHashNode* AsyncIoControllerPriv::makeSocketWaitGenerationException(PollInfo&
             || sp->sock != pinfo.socket_wait_fd;
     }
 
-    releasePollable(sock, &local_xsink);
+    releasePollable(sock, &local_xsink, &pinfo.sandbox_ctx);
     if (local_xsink) {
         local_xsink.clear();
     }
@@ -3092,7 +3126,7 @@ bool AsyncIoControllerPriv::hasSocketWaitGenerationChanged(PollInfo& pinfo, Qore
             || sp->sock != pinfo.socket_wait_fd;
     }
 
-    releasePollable(sock, &local_xsink);
+    releasePollable(sock, &local_xsink, &pinfo.sandbox_ctx);
     if (local_xsink) {
         local_xsink.clear();
     }
@@ -3149,7 +3183,7 @@ bool AsyncIoControllerPriv::refreshSocketWaitGeneration(PollInfo& pinfo, QoreHas
         }
     }
 
-    releasePollable(sock, &local_xsink);
+    releasePollable(sock, &local_xsink, &pinfo.sandbox_ctx);
     if (local_xsink) {
         local_xsink.clear();
     }
@@ -7550,7 +7584,7 @@ QoreObject* AsyncIoControllerPriv::submit(QoreObject* self, QoreHashNode* info, 
                     // registered for the old ID
                     replaced_id = 0;
                     uint64_t old_id = old_pinfo.op_id;
-                    unregisterOp(t, old_id, xsink);
+                    unregisterOp(t, old_id, old_pinfo.sandbox_ctx, xsink);
                     // a cancel of the module cleanup that waits for the operation's step is completed for the cleanup
                     // (see applyModuleCleanupCancel())
                     applyModuleCleanupCancel(old_pinfo);
@@ -12226,7 +12260,7 @@ void AsyncIoControllerPriv::ioThread(IoThreadContext& t, ExceptionSink* xsink) {
                     // the worker returns; the same goes for its extra fds.
                     // Re-registration happens in ContinuePollResult handler
                     // (updateEventLoopRegistration, updateExtraFds).
-                    unregisterOp(t, op.op_id, xsink);
+                    unregisterOp(t, op.op_id, node->second.sandbox_ctx, xsink);
                     // Clear cached state so ContinuePollResult forces a full
                     // updateEventLoopRegistration (the fast path would skip
                     // re-registration if hash/events/fd-gen are unchanged)
@@ -12405,7 +12439,7 @@ void AsyncIoControllerPriv::ioThread(IoThreadContext& t, ExceptionSink* xsink) {
                 }
                 // Remove socket and extra fds from epoll while the worker is processing
                 // (same rationale as the C++ needsWorkerDispatch path above)
-                unregisterOp(t, op.op_id, xsink);
+                unregisterOp(t, op.op_id, node->second.sandbox_ctx, xsink);
                 // Clear cached state so ContinuePollResult forces re-registration
                 node->second.cached_sock_hash.clear();
                 node->second.cached_sock_obj = nullptr;
@@ -12456,7 +12490,7 @@ void AsyncIoControllerPriv::ioThread(IoThreadContext& t, ExceptionSink* xsink) {
                         (int)result.completed);
                     // Operation finished (error, timeout, or completed): it is processed in place below, without
                     // registrations (see retireOp())
-                    unregisterOp(t, result.op_id, xsink);
+                    unregisterOp(t, result.op_id, node->second.sandbox_ctx, xsink);
 
                     // an abort() dispatched to a worker is dispatched below, with the delivery of the result,
                     // which must follow it (see AbortThenDeliverTask)
@@ -12679,7 +12713,7 @@ void AsyncIoControllerPriv::ioThread(IoThreadContext& t, ExceptionSink* xsink) {
                                     needs_full_update = true;
                                     force_fd_reregister = true;
                                 }
-                                releasePollOperation(spop, xsink);
+                                releasePollOperation(spop, xsink, pinfo.sandbox_ctx);
                             }
                         }
 
@@ -12690,7 +12724,7 @@ void AsyncIoControllerPriv::ioThread(IoThreadContext& t, ExceptionSink* xsink) {
                             dbgTakeWaitRegistrationPause(key, t.thread_idx);
 #endif
                             QoreObject* poll_sock = getSocketFromPollInfo(result.new_poll_info,
-                                sock_hash, events, xsink);
+                                sock_hash, events, pinfo.sandbox_ctx, xsink);
                             if (!*xsink && poll_sock && sock_hash.empty()) {
                                 // the object was deleted after the step: the operation runs again, and is ended for
                                 // it (see makeSocketWaitGenerationException()), as no event comes for it (qore#8092)
@@ -12702,7 +12736,7 @@ void AsyncIoControllerPriv::ioThread(IoThreadContext& t, ExceptionSink* xsink) {
                                 ASYNC_IO_TRACE("Phase3 UPDATE key='%s' sock='%s' events=%d\n",
                                     key.c_str(), sock_hash.c_str(), events);
                                 auto registration = updateEventLoopRegistration(t, result.op_id, poll_sock,
-                                    sock_hash, events, force_fd_reregister, xsink);
+                                    sock_hash, events, force_fd_reregister, pinfo.sandbox_ctx, xsink);
                                 if (!finishWaitRegistration(t, *node, registration, xsink)) {
                                     // The cache owned this reference. The ready-socket pass below must skip it.
                                     result.new_poll_info = nullptr;
@@ -12711,7 +12745,7 @@ void AsyncIoControllerPriv::ioThread(IoThreadContext& t, ExceptionSink* xsink) {
                                 pinfo.submit_route_sock_hash.clear();
                                 pinfo.submit_route_thread_idx = -1;
                                 updateExtraFds(t, result.op_id, poll_sock, result.new_poll_info,
-                                    xsink);
+                                    pinfo.sandbox_ctx, xsink);
 #if defined(__linux__) && defined(HAVE_IO_URING)
                                 if (t.loop->getIoUring()) {
                                     ExceptionSink uring_xsink;
@@ -12726,7 +12760,7 @@ void AsyncIoControllerPriv::ioThread(IoThreadContext& t, ExceptionSink* xsink) {
                                         if (h2s && !h2s->hasIoUring()) {
                                             h2s->setIoUring(t.loop->getIoUring());
                                         }
-                                        releasePollable(so, &uring_xsink);
+                                        releasePollable(so, &uring_xsink, &pinfo.sandbox_ctx);
                                     }
                                     if (uring_xsink) {
                                         uring_xsink.clear();
@@ -12750,7 +12784,8 @@ void AsyncIoControllerPriv::ioThread(IoThreadContext& t, ExceptionSink* xsink) {
                             // never added to the event loop, so its connect
                             // completion delivers no event.
                             if (new_sock_obj
-                                    && extraFdsChanged(t, result.op_id, result.new_poll_info)) {
+                                    && extraFdsChanged(t, result.op_id, result.new_poll_info,
+                                        pinfo.sandbox_ctx)) {
                                 ASYNC_IO_TRACE("Phase3 EXTRA-FDS key='%s' sock='%s'\n",
                                     key.c_str(), sock_hash.c_str());
                                 // use a private sink: extra fd registration failures are
@@ -12759,7 +12794,7 @@ void AsyncIoControllerPriv::ioThread(IoThreadContext& t, ExceptionSink* xsink) {
                                 // assignments made further down this loop iteration
                                 ExceptionSink extra_xsink;
                                 updateExtraFds(t, result.op_id, new_sock_obj,
-                                    result.new_poll_info, &extra_xsink);
+                                    result.new_poll_info, pinfo.sandbox_ctx, &extra_xsink);
                                 if (extra_xsink) {
                                     extra_xsink.clear();
                                 }
@@ -12807,7 +12842,7 @@ void AsyncIoControllerPriv::ioThread(IoThreadContext& t, ExceptionSink* xsink) {
                                     pinfo.spop_obj->getReferencedPrivateData(CID_SOCKETPOLLOPERATIONBASE, xsink));
                                 if (spop) {
                                     renew = spop->renewsTimeout();
-                                    releasePollOperation(spop, xsink);
+                                    releasePollOperation(spop, xsink, pinfo.sandbox_ctx);
                                 }
                             }
                             if (renew) {
@@ -14941,7 +14976,7 @@ bool AsyncIoControllerPriv::processCommands(IoThreadContext& t, ExceptionSink* x
                             finished = true;
                             const bool canceled = cmd.continue_poll_end == AsyncIoStepEnd::Discarded;
                             // it is processed in place below, without registrations (see retireOp())
-                            unregisterOp(t, pinfo.op_id, xsink);
+                            unregisterOp(t, pinfo.op_id, pinfo.sandbox_ctx, xsink);
 
                             // Promote an operation woken during module cleanup only now that it has actually
                             // completed (qore#10187)
@@ -15047,7 +15082,8 @@ bool AsyncIoControllerPriv::processCommands(IoThreadContext& t, ExceptionSink* x
                                 dbgTakeWaitRegistrationPause(it->first, t.thread_idx);
 #endif
                                 QoreObject* poll_sock = getSocketFromPollInfo(
-                                    cmd.continue_poll_result, sock_hash, events, xsink, &has_pending_data);
+                                    cmd.continue_poll_result, sock_hash, events, pinfo.sandbox_ctx, xsink,
+                                    &has_pending_data);
                                 if (!*xsink && poll_sock && sock_hash.empty()) {
                                     // the object was deleted after the step: the operation runs again, and is ended
                                     // for it (see makeSocketWaitGenerationException()), as no event comes for it
@@ -15092,19 +15128,19 @@ bool AsyncIoControllerPriv::processCommands(IoThreadContext& t, ExceptionSink* x
                                                 pinfo.cached_fd_gen = gen;
                                                 force_fd_reregister = true;
                                             }
-                                            releasePollOperation(spop, xsink);
+                                            releasePollOperation(spop, xsink, pinfo.sandbox_ctx);
                                         }
                                     }
                                     pinfo.cached_sock_hash = sock_hash;
                                     pinfo.cached_events = events;
                                     pinfo.cached_sock_obj = poll_sock;
                                     auto registration = updateEventLoopRegistration(t, pinfo.op_id, poll_sock,
-                                        sock_hash, events, force_fd_reregister, xsink);
+                                        sock_hash, events, force_fd_reregister, pinfo.sandbox_ctx, xsink);
                                     if (!finishWaitRegistration(t, *it, registration, xsink)) {
                                         break;
                                     }
                                     updateExtraFds(t, pinfo.op_id, poll_sock,
-                                        cmd.continue_poll_result, xsink);
+                                        cmd.continue_poll_result, pinfo.sandbox_ctx, xsink);
                                     if (woken) {
                                         requeue_woken();
                                     }
@@ -16190,16 +16226,48 @@ qore_socket_private* AsyncIoControllerPriv::getNativePollSocket(AbstractPollable
     return nullptr;
 }
 
+namespace {
+//! Holds a reference to the pollable private data of an object that an operation waits for
+/** The reference can be the last one, if another thread deletes the object: it is released for the operation's
+    submitter, and not on the I/O thread (see AsyncIoControllerPriv::releasePollable())
+*/
+class AsyncIoPollableHolder {
+public:
+    //! The object is looked up without raising an exception if it has been deleted
+    AsyncIoPollableHolder(QoreObject* obj, const AsyncIoSandboxContext& ctx, ExceptionSink* xsink)
+            : sock(static_cast<AbstractPollableIoObjectBase*>(
+                obj->getReferencedPrivateDataIfExists(CID_ABSTRACTPOLLABLEIOOBJECTBASE))), ctx(ctx), xsink(xsink) {
+    }
+
+    ~AsyncIoPollableHolder() {
+        if (sock) {
+            AsyncIoControllerPriv::releasePollable(sock, xsink, &ctx);
+        }
+    }
+
+    AsyncIoPollableHolder(const AsyncIoPollableHolder&) = delete;
+    AsyncIoPollableHolder& operator=(const AsyncIoPollableHolder&) = delete;
+
+    AbstractPollableIoObjectBase* operator*() const {
+        return sock;
+    }
+
+private:
+    AbstractPollableIoObjectBase* sock;
+    const AsyncIoSandboxContext& ctx;
+    ExceptionSink* xsink;
+};
+}
+
 int AsyncIoControllerPriv::holdOpenSocketWake(IoThreadContext& t, uint64_t op_id, int ev_flags, QoreObject* socket,
-        const std::string& sock_hash, ExceptionSink* xsink) {
+        const std::string& sock_hash, const AsyncIoSandboxContext& ctx, ExceptionSink* xsink) {
     // a wake runs once, and the one of the last registration can have run already
     t.open_socket_holds.erase(op_id);
     if (ev_flags) {
         // the hold of the registered descriptor has the wake (see addSocketFd())
         return 0;
     }
-    ReferenceHolder<AbstractPollableIoObjectBase> pollable(static_cast<AbstractPollableIoObjectBase*>(
-        socket->getReferencedPrivateDataIfExists(CID_ABSTRACTPOLLABLEIOOBJECTBASE)), xsink);
+    AsyncIoPollableHolder pollable(socket, ctx, xsink);
     qore_socket_private* priv = getNativePollSocket(*pollable);
     if (!priv || (priv->sock == QORE_INVALID_SOCKET && t.generation_holds.count(op_id))) {
         return 0;
@@ -16218,9 +16286,9 @@ int AsyncIoControllerPriv::holdOpenSocketWake(IoThreadContext& t, uint64_t op_id
     return 0;
 }
 
-AsyncIoControllerPriv::WaitRegistration AsyncIoControllerPriv::updateEventLoopRegistration(IoThreadContext& t, uint64_t op_id,
-        QoreObject* socket, const std::string& sock_hash, int events, bool force_fd_reregister,
-        ExceptionSink* xsink) {
+AsyncIoControllerPriv::WaitRegistration AsyncIoControllerPriv::updateEventLoopRegistration(IoThreadContext& t,
+        uint64_t op_id, QoreObject* socket, const std::string& sock_hash, int events, bool force_fd_reregister,
+        const AsyncIoSandboxContext& ctx, ExceptionSink* xsink) {
     // Convert SOCK_POLLIN/SOCK_POLLOUT to QORE_EV_READ/QORE_EV_WRITE
     int ev_flags = 0;
     if (events & SOCK_POLLIN) {
@@ -16233,14 +16301,13 @@ AsyncIoControllerPriv::WaitRegistration AsyncIoControllerPriv::updateEventLoopRe
     // Track per-key events
     t.key_events[op_id] = ev_flags;
 
-    updateEventLoopRegistrationIntern(t, op_id, ev_flags, socket, sock_hash, force_fd_reregister, xsink);
+    updateEventLoopRegistrationIntern(t, op_id, ev_flags, socket, sock_hash, force_fd_reregister, ctx, xsink);
 
     // While resolving, the operation waits only on the resolver. Its socket has no descriptor
     // to carry the usual close wake. Subscribe to the socket itself for the duration of this wait.
     if (!ev_flags && !t.registered_fds.count(sock_hash)) {
         if (!t.generation_holds.count(op_id)) {
-            ReferenceHolder<AbstractPollableIoObjectBase> pollable(static_cast<AbstractPollableIoObjectBase*>(
-                socket->getReferencedPrivateDataIfExists(CID_ABSTRACTPOLLABLEIOOBJECTBASE)), xsink);
+            AsyncIoPollableHolder pollable(socket, ctx, xsink);
             qore_socket_private* priv = getNativePollSocket(*pollable);
             if (priv && priv->sock == QORE_INVALID_SOCKET) {
                 try {
@@ -16269,7 +16336,7 @@ AsyncIoControllerPriv::WaitRegistration AsyncIoControllerPriv::updateEventLoopRe
         t.generation_holds.erase(op_id);
     }
 
-    if (holdOpenSocketWake(t, op_id, ev_flags, socket, sock_hash, xsink)) {
+    if (holdOpenSocketWake(t, op_id, ev_flags, socket, sock_hash, ctx, xsink)) {
         return WaitRegistration::NoMemory;
     }
 
@@ -16286,7 +16353,7 @@ AsyncIoControllerPriv::WaitRegistration AsyncIoControllerPriv::updateEventLoopRe
         return WaitRegistration::Registered;
     }
     int fd = s->getPollableDescriptor();
-    releasePollable(s, xsink);
+    releasePollable(s, xsink, &ctx);
     if (fd >= 0) {
         // the hold of the descriptor failed: the object was closed or its descriptor replaced after it was read, and
         // its operations run again (see addSocketFd())
@@ -16355,7 +16422,8 @@ QoreHashNode* AsyncIoControllerPriv::makeOperationTimeoutException(ExceptionSink
 }
 
 void AsyncIoControllerPriv::updateEventLoopRegistrationIntern(IoThreadContext& t, uint64_t op_id, int ev_flags,
-        QoreObject* socket, const std::string& sock_hash, bool force_fd_reregister, ExceptionSink* xsink) {
+        QoreObject* socket, const std::string& sock_hash, bool force_fd_reregister, const AsyncIoSandboxContext& ctx,
+        ExceptionSink* xsink) {
     // Get previous socket for this key
     auto prev_it = t.registered_sockets.find(op_id);
     QoreObject* prev_sock = prev_it != t.registered_sockets.end() ? prev_it->second : nullptr;
@@ -16424,10 +16492,10 @@ void AsyncIoControllerPriv::updateEventLoopRegistrationIntern(IoThreadContext& t
             if (curr_fd >= 0 && union_events) {
                 t.loop->rearmAlwaysReady(curr_fd);
             }
-            releasePollable(s, xsink);
+            releasePollable(s, xsink, &ctx);
         }
         if (!fd_changed) {
-            applyEventUnion(t, socket, sock_hash, xsink);
+            applyEventUnion(t, socket, sock_hash, ctx, xsink);
         }
         return;
     }
@@ -16463,7 +16531,7 @@ void AsyncIoControllerPriv::updateEventLoopRegistrationIntern(IoThreadContext& t
                         if (pfd >= 0) {
                             releaseFdIfOwner(t, pfd, prev_sock_hash, xsink);
                         }
-                        releasePollable(ps, xsink);
+                        releasePollable(ps, xsink, &ctx);
                     }
                 }
                 t.registered_events.erase(prev_sock_hash);
@@ -16472,12 +16540,12 @@ void AsyncIoControllerPriv::updateEventLoopRegistrationIntern(IoThreadContext& t
                 clearSocketRouteIfOwner(prev_sock_hash, prev_sock, t.thread_idx);
             } else {
                 rit->second--;
-                applyEventUnion(t, prev_sock, prev_sock_hash, xsink);
+                applyEventUnion(t, prev_sock, prev_sock_hash, ctx, xsink);
             }
         }
 
         // the operation has given up the poll info that it waited with: this can be the last reference
-        releaseObject(prev_sock, getOperationContext(t, op_id), xsink);
+        releaseObject(prev_sock, ctx, xsink);
     }
 
     // Add key to new socket's reverse index
@@ -16503,7 +16571,7 @@ void AsyncIoControllerPriv::updateEventLoopRegistrationIntern(IoThreadContext& t
                 // the descriptor is held open while it is registered; see addSocketFd()
                 addSocketFd(t, s, socket, sock_hash, fd, union_events, xsink);
             }
-            releasePollable(s, xsink);
+            releasePollable(s, xsink, &ctx);
         } else {
             ASYNC_IO_TRACE("updateEventLoop NEW op=%llu sock='%s' NO_FD (not pollable)\n",
                 (unsigned long long)op_id, sock_hash.c_str());
@@ -16514,7 +16582,7 @@ void AsyncIoControllerPriv::updateEventLoopRegistrationIntern(IoThreadContext& t
         publishSocketRoute(sock_hash, socket, t.thread_idx, false);
     } else {
         t.socket_refcounts[sock_hash]++;
-        applyEventUnion(t, socket, sock_hash, xsink);
+        applyEventUnion(t, socket, sock_hash, ctx, xsink);
         // another operation waits for the object already: if it is a regular file, its readiness can have been
         // reported to that operation only, and the new one is reported it too (see rearmIfAlwaysReady())
         if (ev_flags) {
@@ -16523,7 +16591,8 @@ void AsyncIoControllerPriv::updateEventLoopRegistrationIntern(IoThreadContext& t
     }
 }
 
-void AsyncIoControllerPriv::unregisterFromEventLoop(IoThreadContext& t, uint64_t op_id, ExceptionSink* xsink) {
+void AsyncIoControllerPriv::unregisterFromEventLoop(IoThreadContext& t, uint64_t op_id,
+        const AsyncIoSandboxContext& ctx, ExceptionSink* xsink) {
     t.generation_holds.erase(op_id);
     t.open_socket_holds.erase(op_id);
     t.key_events.erase(op_id);
@@ -16577,12 +16646,12 @@ void AsyncIoControllerPriv::unregisterFromEventLoop(IoThreadContext& t, uint64_t
                 clearSocketRouteIfOwner(prev_sock_hash, prev_sock, t.thread_idx);
             } else {
                 rit->second--;
-                applyEventUnion(t, prev_sock, prev_sock_hash, xsink);
+                applyEventUnion(t, prev_sock, prev_sock_hash, ctx, xsink);
             }
         }
     }
 
-    releaseObject(prev_sock, getOperationContext(t, op_id), xsink);
+    releaseObject(prev_sock, ctx, xsink);
 }
 
 int AsyncIoControllerPriv::computeEventUnion(const IoThreadContext& t,
@@ -16601,7 +16670,7 @@ int AsyncIoControllerPriv::computeEventUnion(const IoThreadContext& t,
 }
 
 void AsyncIoControllerPriv::applyEventUnion(IoThreadContext& t, QoreObject* socket,
-        const std::string& sock_hash, ExceptionSink* xsink) {
+        const std::string& sock_hash, const AsyncIoSandboxContext& ctx, ExceptionSink* xsink) {
     int union_events = computeEventUnion(t, sock_hash);
     auto it = t.registered_events.find(sock_hash);
     int prev_events = it != t.registered_events.end() ? it->second : 0;
@@ -16646,7 +16715,7 @@ void AsyncIoControllerPriv::applyEventUnion(IoThreadContext& t, QoreObject* sock
                         t.wake_socket_hashes.insert(sock_hash);
                     }
                 }
-                releasePollable(s, xsink);
+                releasePollable(s, xsink, &ctx);
             }
         }
         t.registered_events[sock_hash] = union_events;
@@ -16704,10 +16773,11 @@ enum : int {
 
     @param h the entry
     @param pollable_out if not nullptr, receives the entry's pollable object, referenced, when it has a descriptor
+    @param ctx the context of the operation's submitter, for which the object's reference is released
     @param xsink for the release of the object's reference
 */
 static int qore_extra_poll_entry_fd(const QoreHashNode* h, AbstractPollableIoObjectBase** pollable_out,
-        ExceptionSink* xsink) {
+        const AsyncIoSandboxContext& ctx, ExceptionSink* xsink) {
     if (pollable_out) {
         *pollable_out = nullptr;
     }
@@ -16723,7 +16793,7 @@ static int qore_extra_poll_entry_fd(const QoreHashNode* h, AbstractPollableIoObj
         if (pollable_out && fd >= 0) {
             *pollable_out = s;
         } else {
-            AsyncIoControllerPriv::releasePollable(s, xsink);
+            AsyncIoControllerPriv::releasePollable(s, xsink, &ctx);
         }
         return fd >= 0 ? fd : QEPE_CLOSED;
     }
@@ -16736,7 +16806,7 @@ static int qore_extra_poll_entry_fd(const QoreHashNode* h, AbstractPollableIoObj
 }
 
 bool AsyncIoControllerPriv::extraFdsChanged(const IoThreadContext& t, uint64_t op_id,
-        const QoreHashNode* poll_info) const {
+        const QoreHashNode* poll_info, const AsyncIoSandboxContext& ctx) const {
     QoreValue v = poll_info->getKeyValue("extra_fds");
     const QoreListNode* list = v.getType() == NT_LIST ? v.get<const QoreListNode>() : nullptr;
     size_t list_size = list ? list->size() : 0;
@@ -16766,7 +16836,7 @@ bool AsyncIoControllerPriv::extraFdsChanged(const IoThreadContext& t, uint64_t o
                 return true;
             }
             const QoreHashNode* h = ev.get<const QoreHashNode>();
-            int fd = qore_extra_poll_entry_fd(h, nullptr, &local_xsink);
+            int fd = qore_extra_poll_entry_fd(h, nullptr, ctx, &local_xsink);
             local_xsink.clear();
             if (fd == QEPE_CLOSED) {
                 return true;
@@ -16898,7 +16968,7 @@ static int qore_extra_poll_entries_check(const QoreHashNode* poll_info, Exceptio
 }
 
 void AsyncIoControllerPriv::updateExtraFds(IoThreadContext& t, uint64_t op_id,
-        QoreObject* socket, QoreHashNode* poll_info, ExceptionSink* xsink) {
+        QoreObject* socket, QoreHashNode* poll_info, const AsyncIoSandboxContext& ctx, ExceptionSink* xsink) {
     // Map fd -> events (from ExtraPollFdInfo)
     std::unordered_map<int, int> new_fd_events;
     // the pollable objects of the entries that give one, by descriptor (referenced); their descriptors are held with
@@ -16906,13 +16976,14 @@ void AsyncIoControllerPriv::updateExtraFds(IoThreadContext& t, uint64_t op_id,
     std::unordered_map<int, AbstractPollableIoObjectBase*> new_fd_pollables;
     struct PollablesHelper {
         std::unordered_map<int, AbstractPollableIoObjectBase*>& m;
+        const AsyncIoSandboxContext& ctx;
         ExceptionSink* xsink;
         ~PollablesHelper() {
             for (auto& [fd, s] : m) {
-                releasePollable(s, xsink);
+                releasePollable(s, xsink, &ctx);
             }
         }
-    } pollables_helper{new_fd_pollables, xsink};
+    } pollables_helper{new_fd_pollables, ctx, xsink};
     // true if the operation is run again: an extra pollable object was closed
     bool wake = false;
 
@@ -16929,7 +17000,7 @@ void AsyncIoControllerPriv::updateExtraFds(IoThreadContext& t, uint64_t op_id,
             }
             const QoreHashNode* h = entry.get<const QoreHashNode>();
             AbstractPollableIoObjectBase* pollable;
-            int fd = qore_extra_poll_entry_fd(h, &pollable, xsink);
+            int fd = qore_extra_poll_entry_fd(h, &pollable, ctx, xsink);
             if (fd == QEPE_CLOSED) {
                 // a pollable object that has been closed: the operation runs again, as for its main object
                 wake = true;
@@ -16944,7 +17015,7 @@ void AsyncIoControllerPriv::updateExtraFds(IoThreadContext& t, uint64_t op_id,
                 if (pit == new_fd_pollables.end()) {
                     new_fd_pollables[fd] = pollable;
                 } else {
-                    releasePollable(pollable, xsink);
+                    releasePollable(pollable, xsink, &ctx);
                 }
             }
             int ev = (int)h->getKeyValue("events").getAsBigInt();
@@ -17057,19 +17128,20 @@ void AsyncIoControllerPriv::updateExtraFds(IoThreadContext& t, uint64_t op_id,
             socket->getReferencedPrivateDataIfExists(CID_ABSTRACTPOLLABLEIOOBJECTBASE));
         if (s) {
             t.wake_socket_hashes.insert(getSocketHash(s));
-            releasePollable(s, xsink);
+            releasePollable(s, xsink, &ctx);
         }
     }
 }
 
-void AsyncIoControllerPriv::unregisterOp(IoThreadContext& t, uint64_t op_id, ExceptionSink* xsink) {
+void AsyncIoControllerPriv::unregisterOp(IoThreadContext& t, uint64_t op_id, const AsyncIoSandboxContext& ctx,
+        ExceptionSink* xsink) {
     unregisterExtraFds(t, op_id, xsink);
-    unregisterFromEventLoop(t, op_id, xsink);
+    unregisterFromEventLoop(t, op_id, ctx, xsink);
 }
 
 AsyncIoControllerPriv::PollInfo AsyncIoControllerPriv::retireOp(IoThreadContext& t, OpCache::iterator it,
         ExceptionSink* xsink) {
-    unregisterOp(t, it->second.op_id, xsink);
+    unregisterOp(t, it->second.op_id, it->second.sandbox_ctx, xsink);
     return t.takeUnregisteredOp(it);
 }
 
@@ -17408,7 +17480,8 @@ int AsyncIoControllerPriv::checkPollInfoServerSockets(const QoreHashNode* poll_i
 }
 
 QoreObject* AsyncIoControllerPriv::getSocketFromPollInfo(QoreHashNode* poll_info,
-        std::string& sock_hash, int& events, ExceptionSink* xsink, bool* has_pending_data) {
+        std::string& sock_hash, int& events, const AsyncIoSandboxContext& ctx, ExceptionSink* xsink,
+        bool* has_pending_data) {
     if (!poll_info) {
         return nullptr;
     }
@@ -17433,14 +17506,14 @@ QoreObject* AsyncIoControllerPriv::getSocketFromPollInfo(QoreHashNode* poll_info
         if (has_pending_data) {
             *has_pending_data = s->hasPendingData();
         }
-        releasePollable(s, xsink);
+        releasePollable(s, xsink, &ctx);
     } else if (!is_pollable_object_gone(obj)) {
         // a live object that is not pollable: the operation's error, which is raised
         s = static_cast<AbstractPollableIoObjectBase*>(
             obj->getReferencedPrivateData(CID_ABSTRACTPOLLABLEIOOBJECTBASE, xsink));
         if (s) {
             sock_hash = getSocketHash(s);
-            releasePollable(s, xsink);
+            releasePollable(s, xsink, &ctx);
         }
     }
 

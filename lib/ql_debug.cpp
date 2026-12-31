@@ -21692,7 +21692,7 @@ private:
         const uint64_t op_id = 1;
         const std::string sock_hash = AsyncIoControllerPriv::getSocketHash(sock);
         if (change) {
-            ctrl->updateEventLoopRegistration(t, op_id, *sock_obj, sock_hash, SOCK_POLLIN, false, &xsink);
+            ctrl->updateEventLoopRegistration(t, op_id, *sock_obj, sock_hash, SOCK_POLLIN, false, {}, &xsink);
             UT_ASSERT(c, !xsink, "the listener's descriptor is registered for reading");
             xsink.clear();
         }
@@ -21713,7 +21713,7 @@ private:
             registered_open = is_socket_descriptor();
         });
         ctrl->updateEventLoopRegistration(t, op_id, *sock_obj, sock_hash, change ? (SOCK_POLLIN | SOCK_POLLOUT)
-            : SOCK_POLLIN, false, &xsink);
+            : SOCK_POLLIN, false, {}, &xsink);
         t.loop->dbgSetBeforeRegister(nullptr);
 
         UT_ASSERT(c, hooked, what);
@@ -21725,7 +21725,7 @@ private:
         // the descriptor is held open while it is registered, so its number cannot be given to another connection
         UT_ASSERT(c, is_socket_descriptor(), "the descriptor stays open until it is removed from the event loop");
 
-        ctrl->unregisterFromEventLoop(t, op_id, &xsink);
+        ctrl->unregisterFromEventLoop(t, op_id, {}, &xsink);
         UT_ASSERT(c, !xsink, "the operation is unregistered");
         xsink.clear();
         UT_ASSERT(c, !is_socket_descriptor(), "the descriptor is closed once it has been removed from the event loop");
@@ -21843,7 +21843,7 @@ private:
         }
         const uint64_t op_id = 1;
         const std::string sock_hash = AsyncIoControllerPriv::getSocketHash(p);
-        ctrl->updateEventLoopRegistration(t, op_id, *obj, sock_hash, SOCK_POLLIN, false, &xsink);
+        ctrl->updateEventLoopRegistration(t, op_id, *obj, sock_hash, SOCK_POLLIN, false, {}, &xsink);
         UT_ASSERT(c, !xsink && t.registered_fds.count(sock_hash), "deleted object: the descriptor is registered");
         xsink.clear();
         const int fd = t.registered_fds[sock_hash];
@@ -21853,7 +21853,7 @@ private:
         UT_ASSERT(c, !xsink, "deleted object: the object is deleted");
         xsink.clear();
 
-        ctrl->unregisterFromEventLoop(t, op_id, &xsink);
+        ctrl->unregisterFromEventLoop(t, op_id, {}, &xsink);
         UT_ASSERT(c, !xsink, "deleted object: the operation is unregistered without an exception");
         xsink.clear();
         UT_ASSERT(c, !t.loop->hasRegistration(fd, key), "deleted object: the registration is removed");
@@ -21899,7 +21899,7 @@ private:
         const std::string sock_hash = AsyncIoControllerPriv::getSocketHash(p);
         if (reg != Registration::First) {
             ctrl->updateEventLoopRegistration(t, reg == Registration::Again ? op_id : other_op_id, *obj, sock_hash,
-                SOCK_POLLIN, false, &xsink);
+                SOCK_POLLIN, false, {}, &xsink);
             UT_ASSERT(c, !xsink && t.registered_fds.count(sock_hash), "the open object's descriptor is registered");
             xsink.clear();
             UT_ASSERT(c, t.wake_socket_hashes.empty(), "the operation waiting for the open object is not run again");
@@ -21911,7 +21911,7 @@ private:
 
         // a shared registration changes the registered events
         ctrl->updateEventLoopRegistration(t, op_id, *obj, sock_hash, reg == Registration::Shared ? SOCK_POLLOUT
-            : SOCK_POLLIN, false, &xsink);
+            : SOCK_POLLIN, false, {}, &xsink);
         UT_ASSERT(c, !xsink, "the registration of the closed object raises no exception");
         xsink.clear();
         UT_ASSERT(c, !t.registered_fds.count(sock_hash), "the closed object has no registered descriptor");
@@ -21921,9 +21921,9 @@ private:
         UT_ASSERT(c, t.wake_socket_hashes.count(sock_hash),
             "the operations of an object closed before its registration run again and see the close");
 
-        ctrl->unregisterFromEventLoop(t, op_id, &xsink);
+        ctrl->unregisterFromEventLoop(t, op_id, {}, &xsink);
         if (reg == Registration::Shared) {
-            ctrl->unregisterFromEventLoop(t, other_op_id, &xsink);
+            ctrl->unregisterFromEventLoop(t, other_op_id, {}, &xsink);
         }
         UT_ASSERT(c, !xsink, "the operations are unregistered");
         xsink.clear();
@@ -38694,6 +38694,32 @@ static QoreValue f_dbg_async_io_drop_socket_in_step(const QoreListNode* params, 
     }
     sock.release();
     return QoreValue();
+}
+
+//! Debug-only: counts the references to a pollable object that async I/O threads release
+/** @param obj the object, whose releases are counted from now on; it must live until the function is called without
+    it, which ends the count
+    @return without \a obj: a hash with the number of the releases counted (\c "all"), and of those that were made for
+    a submitter whose code a sandbox governs (\c "sandboxed")
+*/
+static QoreValue f_dbg_async_io_watch_releases(const QoreListNode* params, RuntimeConfig& rc, ExceptionSink* xsink) {
+    QoreValue v = get_param_value(params, 0);
+    if (v.getType() == NT_OBJECT) {
+        ReferenceHolder<AbstractPollableIoObjectBase> sock(static_cast<AbstractPollableIoObjectBase*>(
+            v.get<QoreObject>()->getReferencedPrivateData(CID_ABSTRACTPOLLABLEIOOBJECTBASE, xsink)), xsink);
+        if (!*xsink) {
+            AsyncIoControllerPriv::dbgWatchReleases(*sock);
+        }
+        return QoreValue();
+    }
+    int64 all;
+    int64 sandboxed;
+    AsyncIoControllerPriv::dbgGetWatchedReleases(all, sandboxed);
+    AsyncIoControllerPriv::dbgWatchReleases(nullptr);
+    ReferenceHolder<QoreHashNode> rv(new QoreHashNode(autoTypeInfo), xsink);
+    rv->setKeyValue("all", all, xsink);
+    rv->setKeyValue("sandboxed", sandboxed, xsink);
+    return *xsink ? QoreValue() : QoreValue(rv.release());
 }
 
 //! Debug-only: waits until the first I/O thread is held before its command queue; False if the wait timed out
@@ -70482,6 +70508,8 @@ void init_debug_functions(QoreNamespace& qns) {
         QCF_NO_FLAGS, QDOM_DEBUG_HOOK, nothingTypeInfo, 4, objectTypeInfo, QORE_PARAM_NO_ARG, "op",
         QC_QUEUE->getTypeInfo(), QORE_PARAM_NO_ARG, "queue", autoTypeInfo, QORE_PARAM_NO_ARG, "arg", boolTypeInfo,
         QORE_PARAM_NO_ARG, "close");
+    qns.addBuiltinVariant("dbg_async_io_watch_releases", f_dbg_async_io_watch_releases, QCF_NO_FLAGS, QDOM_DEBUG_HOOK,
+        hashOrNothingTypeInfo, 1, objectOrNothingTypeInfo, QORE_PARAM_NO_ARG, "obj");
     qns.addBuiltinVariant("dbg_async_io_wait_io_commands_held", f_dbg_async_io_wait_io_commands_held,
         QCF_NO_FLAGS, QDOM_DEBUG_HOOK, boolOrNothingTypeInfo, 1, timeoutTypeInfo, QORE_PARAM_NO_ARG, "timeout_ms");
     qns.addBuiltinVariant("dbg_async_io_cancel_owner_on_io_thread", f_dbg_async_io_cancel_owner_on_io_thread,

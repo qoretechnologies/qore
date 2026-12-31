@@ -603,14 +603,15 @@ Besides the locks:
     forking thread keeps its lock, and the lock of a third thread is refused as above.  A lock that nobody held is free.
   - The number of readers of an `RWLock` is known, but not who they are.  If there are any, also if the forking thread
     is one of them, the lock is held for good by a holder that no thread is (`VLock::unknownHolder()`): each use raises
-    `LOCK-ERROR`, the `try` methods fail, and neither the end of a thread nor the deletion is an error.  The thread's own list of locks still names
-    the lock then, also after the deletion; the cleanup at the end of the thread takes it out (`RWLock::cleanupImpl()`).
+    `LOCK-ERROR`, the `try` methods fail, and neither the end of a thread nor the deletion is an error.  The thread's own
+    list of locks still names the lock then, also after the deletion; the cleanup at the end of the thread takes it out
+    (`RWLock::cleanupImpl()`).
   - A `Queue` has lost its values, its error and its hooks: every use raises `QUEUE-ERROR`, and `Queue::clearError()`
     makes it an empty queue that can be used.  Its memory stays allocated.
 
   The generation is written last, so that another thread of the child that finds it current uses a finished object.
-  `examples/test/qore/threads/lock-internal-fork.qtest` forks while another thread is inside each kind of object, with and
-  without a change in progress (`dbg_call_while_internal_lock_held()`, debug builds).
+  `examples/test/qore/threads/lock-internal-fork.qtest` forks while another thread is inside each kind of object, with
+  and without a change in progress (`dbg_call_while_internal_lock_held()`, debug builds).
 - **Condition variables** (`QoreCondition`): the copy of a condition variable that threads waited on counts them, and a
   wake-up in the child could be given to one of them (or its destruction could wait for them); it is initialized again
   at its first use in the child.
