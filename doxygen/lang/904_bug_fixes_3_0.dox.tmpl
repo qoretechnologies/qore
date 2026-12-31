@@ -1213,6 +1213,8 @@
       @ref Qore::AbstractPollableIoObjectBase::getPollableDescriptor() "getPollableDescriptor()", and
       \c QoreFile::detachFd() left the object able to close the detached descriptor
     - a thread faulting with \c SIGBUS, \c SIGILL, \c SIGFPE or \c SIGTRAP hung instead of terminating the process
+    - @ref Qore::geteuid() "geteuid()" returns the effective user ID and @ref Qore::getegid() "getegid()" the effective
+      group ID of the process
     - @ref Qore::system() "system()" starts commands with \c posix_spawn() where available and raises
       \c SYSTEM-ERROR when it cannot start one
     - fixed hangs and crashes of @ref signal_handling "signal handling" when the signal thread's wakeup was denied,

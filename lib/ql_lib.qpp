@@ -952,10 +952,14 @@ int getuid() [dom=EXTERNAL_INFO] {
     @code{.py}
 int euid = geteuid();
     @endcode
+
+    @see getuid() for the real user ID
+
+    @since %Qore 3.0 this function returns the effective user ID; previously it returned the real user ID
  */
 int geteuid() [dom=EXTERNAL_INFO] {
 #ifdef HAVE_GETEUID
-   return getuid();
+   return geteuid();
 #else
    return missing_function_error("geteuid", "UNIX_USERMGT", xsink);
 #endif
@@ -990,10 +994,14 @@ int getgid() [dom=EXTERNAL_INFO] {
     @code{.py}
 int egid = getegid();
     @endcode
+
+    @see getgid() for the real group ID
+
+    @since %Qore 3.0 this function returns the effective group ID; previously it returned the real group ID
  */
 int getegid() [dom=EXTERNAL_INFO] {
 #ifdef HAVE_GETEGID
-   return getgid();
+   return getegid();
 #else
    return missing_function_error("getegid", "UNIX_USERMGT", xsink);
 #endif
