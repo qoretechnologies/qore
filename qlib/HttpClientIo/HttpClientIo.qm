@@ -36,7 +36,7 @@
 %requires Util >= 3.10
 
 module HttpClientIo {
-    version = "1.54";
+    version = "1.55";
     desc = "Unified HTTP/1.1, HTTP/2, and HTTP/3 client I/O";
     author = "Qore Technologies, s.r.o.";
     url = "https://qore.org";
@@ -336,6 +336,11 @@ if (state == HttpClientConnectionState::Draining) {
     attempt of its own.
 
     @section httpclientio_relnotes Release Notes
+
+    @subsection httpclientio_v1_55 Version 1.55
+    - sending a QUIC datagram raises \c QUIC-DATAGRAM-BUFFER-FULL if too many wait to be sent on the connection, and
+      \c QUIC-STREAM-CLOSED if the connection is closed; \c QUIC-DATAGRAM-SIZE-ERROR is raised for each datagram that is
+      larger than a packet of the connection can be
 
     @subsection httpclientio_v1_54 Version 1.54
     - added per-request physical HTTP attempt reporting via @ref HttpClientIo::HttpClientAttemptInfo

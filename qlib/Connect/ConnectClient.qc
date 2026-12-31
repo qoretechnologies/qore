@@ -428,6 +428,9 @@ client.sendDatagram("Telemetry", "Report", {"cpu": 42.5, "mem": 1024});
         @throw CONNECT-TIMEOUT if the server does not acknowledge within the timeout
         (default 30s; override with \c opts.timeout_ms)
         @throw CONNECT-DATAGRAM-ERROR if the server refused the call, with the @ref ConnectErrorInfo as argument
+        @throw QUIC-DATAGRAM-BUFFER-FULL if too many datagrams wait to be sent on the connection; the call has ended,
+        and the client can be used for others (see @ref connecttransport_datagram)
+        @throw QUIC-STREAM-CLOSED if the connection is closed
     */
     nothing sendDatagram(string service, string method, auto message,
             *hash<ConnectCallOptions> opts) {
