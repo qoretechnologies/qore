@@ -35,7 +35,7 @@
 module SystemeIoDataProvider {
     # the module registers process-wide functionality (data provider factories, types, apps or callbacks)
     domains = "PROCESS_CONTROL";
-    version = "1.8";
+    version = "1.9";
     desc = "User module providing a data provider API for Systeme.io";
     author = "Qore Technologies <info@qoretechnologies.com>";
     url = "https://qore.org";
@@ -770,6 +770,10 @@ module SystemeIoDataProvider {
     the Systeme.io API.
 
     @section systemeio_dataprovider_relnotes Release Notes
+
+    @subsection systemeio_dataprovider_v1_9 SystemeIoDataProvider v1.9
+    - fixed \c getResponseTypeImpl() on the \c delete-* and \c remove-contact-tag providers to return \c hash<auto> to
+      match their return value and action output types
 
     @subsection systemeio_dataprovider_v1_8 SystemeIoDataProvider v1.8
     - a running event source takes over a changed connection with
