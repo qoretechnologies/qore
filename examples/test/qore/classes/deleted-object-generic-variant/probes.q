@@ -206,22 +206,24 @@ string sub threads(Obj o, auto d) {
     string deleted_result = site_result(new Derived(), d);
     Queue q();
     for (int t = 0; t < 4; ++t) {
+        # a closure sees the last value of a loop variable (qore#6636)
+        int tid = t;
         background sub () {
             bool ok = True;
             for (int i = 0; i < 200; ++i) {
-                bool del = ((i + t) % 2) != 0;
+                bool del = ((i + tid) % 2) != 0;
                 if (site_result(new Derived(), del ? d : o) != (del ? deleted_result : live_result)) {
                     ok = False;
                 }
             }
-            q.push(ok);
+            q.push(sprintf("%d:%y:%y", tid, (tid % 2) != 0, ok));
         }();
     }
-    list<bool> l = ();
+    list<string> l = ();
     for (int t = 0; t < 4; ++t) {
         l += q.get(30s);
     }
-    return sprintf("%y", l);
+    return sprintf("%y", sort(l));
 }
 
 string sub probe(code c) {
