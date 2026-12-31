@@ -26216,8 +26216,12 @@ static void compileNamespaceFunctions(qore_ns_private* ns, QoreProgram* pgm, boo
 
             // Static variable init expressions
             for (auto& vi : qcp->vars.member_list) {
+                // a constant value whose conversion to the type of the variable evaluates an initializer needs an init
+                // function, too: the initializer runs in the order of the declarations, as in the source
                 if (!vi.second->exp || !vi.second->exp.hasNode()
-                        || !vi.second->exp.getInternalNode()->needs_eval()) {
+                        || (!vi.second->exp.getInternalNode()->needs_eval()
+                            && qore_aot_get_conversion_need(vi.second->exp, vi.second->getTypeInfo())
+                                == QoreAOTConversionNeed::Nothing)) {
                     continue;
                 }
                 std::string init_name = std::string("__svar_init::") + class_path

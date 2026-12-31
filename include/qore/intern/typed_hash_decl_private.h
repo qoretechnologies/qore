@@ -125,6 +125,12 @@ public:
 
     DLLLOCAL HashDeclMemberInfo* instantiate(const QoreTypeInfo* receiver_type_info) const;
 
+    //! returns true if the type or the default value of the member is still as it was parsed
+    /** So for a member declared in source until parseInit() is called; the default value can then be a node that cannot
+        be evaluated and does not say so (the name of a constant)
+    */
+    DLLLOCAL bool isParsePending() const;
+
     //! sets the default value of a member that was added without it, which it takes over
     /** used for the expression default values of the members of a hashdecl deserialized from an AOT binary, which are
         read after the members are added (qore#7493)
@@ -949,16 +955,6 @@ public:
         load_state = state;
     }
 
-    //! Sets if the default values of the members are still to be read by the loader of an AOT binary
-    DLLLOCAL void setDefaultsPending(bool pending) {
-        defaults_pending = pending;
-    }
-
-    //! Returns true if \a h is a hash of the hashdecl that lacks a member, and default values are still to be read
-    /** A hash that is converted to the hashdecl then does not get the default values that it would get later
-    */
-    DLLLOCAL bool lacksPendingDefault(const QoreHashNode& h) const;
-
     //! Gives the parameterized forms that were made before the members existed their parents and members
     /** Called with the state LoadState::Completing for each hashdecl of a load once the members of all of them exist.
         The forms made meanwhile are whole; one of them can still name a form without members, by its type only.
@@ -1228,6 +1224,13 @@ public:
         assert(!parse_parent);
         parse_parent = parent;
     }
+
+    //! Returns true if the hashdecl or one of its parents has a parent or a member that is not resolved yet
+    /** This is so for a hashdecl of a source that has been parsed and not committed yet
+
+        @param hd the hashdecl; can be nullptr
+    */
+    DLLLOCAL static bool hasUnresolvedMembers(const TypedHashDecl* hd);
 
     //! Resolves the parse-time parent hashdecl type, if any
     DLLLOCAL int resolveParseParent();
@@ -1668,8 +1671,6 @@ protected:
     LoadState load_state = LoadState::Done;
     //! true for a parameterized form that was made before its generic hashdecl had members
     bool incomplete = false;
-    //! true while the default values of the members are still to be read by the loader
-    bool defaults_pending = false;
 #ifdef DEBUG
     //! set for a hashdecl read from an AOT binary: its loader initializes it (see QoreAOTLoadSignatureResolveHelper)
     bool aot_load_init = false;

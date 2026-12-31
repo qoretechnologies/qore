@@ -386,6 +386,12 @@ HashDeclMemberInfo* HashDeclMemberInfo::instantiate(const QoreTypeInfo* receiver
     return rv.release();
 }
 
+bool HashDeclMemberInfo::isParsePending() const {
+    // the members of builtin hashdecls are never initialized, and have resolved types and values
+    return !init && (parseTypeInfo
+        || (exp.hasNode() && dynamic_cast<const ParseNode*>(exp.getInternalNode())));
+}
+
 namespace {
 //! Sets the receiver for the evaluation of the default value of a hashdecl member
 /** The default value of a member of an instantiation of a generic hashdecl is evaluated with the type of the
@@ -464,6 +470,18 @@ int typed_hash_decl_private::resolveParseParent() {
     delete parse_parent;
     parse_parent = nullptr;
     return err;
+}
+
+bool typed_hash_decl_private::hasUnresolvedMembers(const TypedHashDecl* hd) {
+    for (; hd; hd = get(*hd)->parentHashDecl) {
+        const typed_hash_decl_private* p = get(*hd);
+        if (p->parse_parent
+                || std::any_of(p->members.member_list.begin(), p->members.member_list.end(),
+                    [](const auto& i) { return i.second && i.second->isParsePending(); })) {
+            return true;
+        }
+    }
+    return false;
 }
 
 int typed_hash_decl_private::parseCheckShadowedMembers() const {
@@ -760,22 +778,6 @@ const TypedHashDecl* typed_hash_decl_private::releaseCyclicParents() noexcept {
         release(*get(*c.second));
     }
     return rv;
-}
-
-bool typed_hash_decl_private::lacksPendingDefault(const QoreHashNode& h) const {
-    const typed_hash_decl_private* hd = this;
-    while (hd) {
-        const typed_hash_decl_private* base = hd->parameterized_base ? get(*hd->parameterized_base) : hd;
-        if (base->defaults_pending) {
-            for (auto& mi : hd->members.member_list) {
-                if (h.getKeyValue(mi.first).isNothing()) {
-                    return true;
-                }
-            }
-        }
-        hd = hd->parentHashDecl ? get(*hd->parentHashDecl) : nullptr;
-    }
-    return false;
 }
 
 bool typed_hash_decl_private::completeParameterizedHashDecls(

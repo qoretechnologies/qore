@@ -65,6 +65,103 @@ sub main() {
 }
 ";
 
+        #! two parents: a member of the first one has an initializer that is code
+        const DefaultParentSource = "class N {
+    public {
+        static int count = 0;
+    }
+}
+
+int sub next_number() {
+    return ++N::count;
+}
+
+hashdecl P {
+    int x = next_number();
+}
+
+hashdecl R {
+    int r = 9;
+}
+";
+
+        #! their children
+        const DefaultChildSource = "hashdecl C inherits P {
+    int y = 3;
+}
+
+hashdecl D inherits R {
+    int d = 1;
+}
+";
+
+        #! constant default values that hashes of the children are made from
+        const DefaultSource = "hashdecl W {
+    list<hash<C>> code = ({\"y\": 7},);
+    list<hash<D>> plain = ({\"d\": 4},);
+}
+
+class S {
+    public {
+        static list<hash<C>> items = ({\"y\": 8},);
+    }
+}
+
+sub main() {
+    # first, as the initializer of a static variable can run as late as the first read of the variable
+    printf(\"%s %d %d\\n\", S::items.fullType(), S::items[0].y, S::items[0].x);
+    hash<W> a();
+    hash<W> b();
+    printf(\"%s %d %d\\n\", a.code.fullType(), a.code[0].y, a.code[0].x);
+    printf(\"%s %d %d\\n\", b.code.fullType(), b.code[0].y, b.code[0].x);
+    printf(\"%s %d %d\\n\", a.plain.fullType(), a.plain[0].d, a.plain[0].r);
+    printf(\"%d\\n\", N::count);
+}
+";
+
+        #! the output: the initializer runs once for the static variable, and then for each new hash
+        const DefaultExpected = "list<hash<C>> 8 1\nlist<hash<C>> 7 2\nlist<hash<C>> 7 3\nlist<hash<D>> 4 9\n3\n";
+
+        #! hashdecls that are complete only when their source is committed: a constant's name and a type of the source
+        const LateSource = "const Def = 5;
+
+hashdecl E {
+    int e;
+    int f = Def;
+}
+
+hashdecl Src {
+    int v = Def;
+}
+
+hashdecl SrcType {
+    list<hash<E>> es = ({\"e\": 6},);
+}
+";
+
+        #! constant default values that need them
+        const LateUserSource = "hashdecl LW {
+    hash<Src> v = {};
+    hash<SrcType> t = {};
+}
+
+class LS {
+    public {
+        static hash<Src> v = {};
+        static hash<SrcType> t = {};
+    }
+}
+
+sub main() {
+    hash<LW> w();
+    printf(\"%s %d %d\\n\", w.v.fullType(), w.v.v, LS::v.v);
+    printf(\"%s %d %d\\n\", w.t.es.fullType(), w.t.es[0].e, w.t.es[0].f);
+    printf(\"%s %d %d\\n\", LS::t.es.fullType(), LS::t.es[0].e, LS::t.es[0].f);
+}
+";
+
+        const LateExpected = "hash<Src> 5 5\nlist<hash<E>> 6 5\nlist<hash<E>> 6 5\n";
+
         #! the host program that runs an aggregate made with --link-qo
         const HostSource = "#include <qore/Qore.h>
 #include <qore/QoreAOT.h>
@@ -120,8 +217,10 @@ int main(int, char**) {
         addPartCase(1, "three objects in every order (-O0)", \testOrders(), 0);
         addPartCase(1, "an aggregate with the parents later (-O0)", \testAggregate(), 0);
         addPartCase(1, "two objects in both orders (-O0)", \testTwoObjects(), 0);
+        addPartCase(1, "constant default values that need a member of a parent (-O0)", \testParentDefaults(), 0);
         addPartCase(2, "a parent that no object has (-O0)", \testMissingParent(), 0);
         addPartCase(2, "the parent is compiled against its child (-O0)", \testCompileAgainstChild(), 0);
+        addPartCase(2, "a source compiled against default values that need it (-O0)", \testSourceDefaults(), 0);
         addPartCase(2, "a compile against a child without its parent (-O0)", \testCompileMissingParent(), 0);
         addPartCase(2, "a parent's name in another namespace (-O0)", \testNamespaces(), 0);
         addPartCase(3, "a cycle of parents in two objects (-O0)", \testCycle(), 0);
@@ -133,8 +232,10 @@ int main(int, char**) {
         addPartCase(4, "three objects in every order (-O3)", \testOrders(), 3);
         addPartCase(4, "an aggregate with the parents later (-O3)", \testAggregate(), 3);
         addPartCase(4, "two objects in both orders (-O3)", \testTwoObjects(), 3);
+        addPartCase(4, "constant default values that need a member of a parent (-O3)", \testParentDefaults(), 3);
         addPartCase(5, "a parent that no object has (-O3)", \testMissingParent(), 3);
         addPartCase(5, "the parent is compiled against its child (-O3)", \testCompileAgainstChild(), 3);
+        addPartCase(5, "a source compiled against default values that need it (-O3)", \testSourceDefaults(), 3);
         addPartCase(5, "a compile against a child without its parent (-O3)", \testCompileMissingParent(), 3);
         addPartCase(5, "a parent's name in another namespace (-O3)", \testNamespaces(), 3);
         addPartCase(6, "a cycle of parents in two objects (-O3)", \testCycle(), 3);
@@ -278,6 +379,35 @@ int main(int, char**) {
         string obj = compileTwo(opt, tmp.path);
         checkRuns("2 3\n", opt, tmp.path, (obj + "/p.qo", obj + "/c.qo"));
         checkRuns("2 3\n", opt, tmp.path, (obj + "/c.qo", obj + "/p.qo"));
+    }
+
+    #! a constant default value is converted with the members of the parent, which is in an object that is read later
+    testParentDefaults(int opt) {
+        FsUtil::TmpDir tmp("qore-aot-hd-parent-");
+        string dir = tmp.path;
+        string obj = dir + "/o";
+        mkdir(obj);
+        compile(opt, dir + "/p.qr", DefaultParentSource, obj + "/p.qo");
+        compile(opt, dir + "/c.qr", DefaultChildSource, obj + "/c.qo", obj);
+        compile(opt, dir + "/w.qr", DefaultSource, obj + "/w.qo", obj);
+        foreach string order in (("w c p", "c w p", "w p c", "p c w")) {
+            checkRuns(DefaultExpected, opt, dir, map obj + "/" + $1 + ".qo", order.split(" "));
+        }
+    }
+
+    #! a source is compiled against an object whose constant default values need hashdecls of the source
+    testSourceDefaults(int opt) {
+        FsUtil::TmpDir tmp("qore-aot-hd-parent-");
+        string dir = tmp.path;
+        string obj = dir + "/o";
+        mkdir(obj);
+        compile(opt, dir + "/s.qr", LateSource, obj + "/s.qo");
+        compile(opt, dir + "/w.qr", LateUserSource, obj + "/w.qo", obj);
+        # w.qo is loaded for this compile when the source is parsed and not committed yet
+        unlink(obj + "/s.qo");
+        mkdir(dir + "/new");
+        compile(opt, dir + "/s.qr", LateSource, dir + "/new/s.qo", obj);
+        checkRuns(LateExpected, opt, dir, (obj + "/w.qo", dir + "/new/s.qo"));
     }
 
     testMissingParent(int opt) {
