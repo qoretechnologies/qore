@@ -105,6 +105,50 @@ class RecordingSendCloudRestClient inherits SendCloudRestClient::SendCloudRestCl
     }
 }
 
+#! Creates returns without a server: answers the lookups itself and records the request for the new return
+class RecordingCreateReturnDataProvider inherits SendCloudDataProvider::SendCloudCreateReturnDataProvider {
+    public {
+        #! the outgoing parcel
+        hash<auto> parcel;
+        #! the path of the last v3 request
+        *string v3_path;
+        #! the body of the last v3 request
+        *hash<auto> v3_body;
+    }
+
+    constructor(RestClientIo::RestClientIo rest, hash<auto> parcel) : SendCloudCreateReturnDataProvider(rest) {
+        self.parcel = parcel;
+    }
+
+    hash<auto> doGet(string path, *hash<auto> params) {
+        switch (path) {
+            case "parcels/12345":
+                return {"parcel": parcel};
+            case "user/addresses/sender":
+                return {
+                    "sender_addresses": (
+                        {
+                            "id": 7,
+                            "company_name": "Test Shop",
+                            "street": "Shop Street",
+                            "house_number": "2",
+                            "postal_code": "1000AA",
+                            "city": "Amsterdam",
+                            "country": "NL",
+                        },
+                    ),
+                };
+        }
+        throw "TEST-ERROR", sprintf("unexpected GET request: %y", path);
+    }
+
+    auto doV3Post(string path, hash<auto> body) {
+        v3_path = path;
+        v3_body = body;
+        return {"return_id": 99, "parcel_id": 100, "multi_collo_ids": (100,)};
+    }
+}
+
 public class SendCloudDataProviderTest inherits QUnit::Test {
     private {
         #! Logger for verbose output
@@ -144,6 +188,7 @@ public class SendCloudDataProviderTest inherits QUnit::Test {
         addTestCase("event example data", \testEventExampleData());
         addTestCase("create-parcel required fields", \testCreateParcelRequiredFields());
         addTestCase("create-return v3 request type", \testCreateReturnV3RequestType());
+        addTestCase("create-return v3 request body", \testCreateReturnV3RequestBody());
         addTestCase("credential propagation", \testCredentialPropagation());
         addTestCase("other base URL requests", \testOtherBaseUrlRequests());
         addTestCase("sync client rate limit", \testSyncClientRateLimit());
@@ -318,6 +363,88 @@ public class SendCloudDataProviderTest inherits QUnit::Test {
             "weight field should be present (optional v3 override)");
         assertTrue(fields.hasKey("products"),
             "products field should still be present (translated to v3 parcel_items)");
+    }
+
+    #! Verify the v3 request body of create-return with each optional part alone and with all of them
+    testCreateReturnV3RequestBody() {
+        checkJson();
+        hash<auto> parcel = {
+            "id": 12345,
+            "name": "Jane Doe",
+            "address": "Test Street",
+            "house_number": "1",
+            "postal_code": "1012AB",
+            "city": "Amsterdam",
+            "country": {"iso_2": "NL"},
+            "weight": "2.500",
+            "sender_address": 7,
+        };
+        hash<auto> req = {
+            "outgoing_parcel": 12345,
+            "shipping_option_code": "dpd:return/return",
+            "products": (),
+        };
+        # "auto!": the values are all hashes; the optional parts that are added are lists and strings
+        hash<auto!> expected = {
+            "from_address": {
+                "name": "Jane Doe",
+                "address_line_1": "Test Street",
+                "house_number": "1",
+                "postal_code": "1012AB",
+                "city": "Amsterdam",
+                "country_code": "NL",
+            },
+            "to_address": {
+                "company_name": "Test Shop",
+                "address_line_1": "Shop Street",
+                "house_number": "2",
+                "postal_code": "1000AA",
+                "city": "Amsterdam",
+                "country_code": "NL",
+            },
+            "ship_with": {
+                "type": "shipping_option_code",
+                "shipping_option_code": "dpd:return/return",
+            },
+            "weight": {"value": "2.500", "unit": "kg"},
+        };
+        hash<auto> products = {
+            "products": (
+                {"description": "T-Shirt", "quantity": 1, "value": "19.95", "sku": "TS-1", "return_reason": 3},
+                {"description": "Sticker"},
+            ),
+        };
+        hash<auto> parcel_items = {
+            "parcel_items": (
+                {
+                    "description": "T-Shirt",
+                    "quantity": 1,
+                    "price": {"value": "19.95", "currency": "EUR"},
+                    "sku": "TS-1",
+                    "properties": {"return_reason": 3},
+                },
+                {"description": "Sticker"},
+            ),
+        };
+        hash<auto> order_number = {"order_number": "ORDER-1"};
+        hash<auto> external_reference = {"external_reference": "REF-1"};
+
+        checkCreateReturnBody("no optional part", parcel, req, expected);
+        checkCreateReturnBody("products", parcel, req + products, expected + parcel_items);
+        checkCreateReturnBody("order number", parcel + order_number, req, expected + order_number);
+        checkCreateReturnBody("external reference", parcel + external_reference, req, expected + external_reference);
+        checkCreateReturnBody("all optional parts", parcel + order_number + external_reference, req + products,
+            expected + parcel_items + order_number + external_reference);
+    }
+
+    #! Creates a return and checks the body of the v3 request
+    private checkCreateReturnBody(string label, hash<auto> parcel, hash<auto> req, hash<auto> expected) {
+        SendCloudRestClient::SendCloudRestClientIo io({"public_key": "pk-test", "secret_key": "sk-test"});
+        RecordingCreateReturnDataProvider dp(io, parcel);
+        hash<auto> response = dp.doRequest(req);
+        assertEq("returns/announce-synchronously", dp.v3_path, label + ": path");
+        assertEq(expected, dp.v3_body, label + ": body");
+        assertEq(99, response.id, label + ": return ID");
     }
 
     #! Verify create-parcel request type carries the v3-required minimal field surface.
