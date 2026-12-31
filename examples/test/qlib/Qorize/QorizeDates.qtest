@@ -1,0 +1,89 @@
+#!/usr/bin/env qore
+# -*- mode: qore; indent-tabs-mode: nil -*-
+# Copyright (C) 2026 Qore Technologies, s.r.o.
+#
+# the source code that qorize_val() gives for a date has the value of the date: the point in time to the microsecond
+# and the UTC offset
+
+%modern
+%enable-all-warnings
+
+%prepend-module-path "${SCRIPT_DIR}/../../../../qlib"
+%requires QUnit
+%requires Qorize
+
+%exec-class QorizeDatesTest
+
+class QorizeDatesTest inherits QUnit::Test {
+    constructor() : Test("QorizeDatesTest", "1.0") {
+        addTestCase("UTC offsets", \offsetTest());
+        addTestCase("microseconds", \microsecondTest());
+        addTestCase("years with more than four digits or a sign", \yearTest());
+        addTestCase("a duration of zero", \zeroTest());
+        addTestCase("durations", \durationTest());
+        set_return_value(main());
+    }
+
+    private offsetTest() {
+        # two offsets, as one of them can be the local one
+        checkAbsolute(2026-01-02T03:04:05+05:30);
+        checkAbsolute(2026-01-02T03:04:05-07:00);
+        checkAbsolute(2026-01-02T03:04:05Z);
+        # an offset with seconds
+        checkAbsolute(1960-06-01T12:00:00-00:44:30);
+        # in a hash and a list
+        hash<auto> h = {"d": (2026-01-02T03:04:05+05:30, 2026-01-02T03:04:05-07:00)};
+        assertEq(h, evaluate(qorize_val(h)));
+    }
+
+    private microsecondTest() {
+        checkAbsolute(2026-01-02T03:04:05.123456Z);
+        checkAbsolute(2026-01-02T03:04:05.000001Z);
+        checkAbsolute(2026-01-02T03:04:05.120000Z);
+    }
+
+    private yearTest() {
+        # a date literal has a year of four digits
+        checkAbsolute(date("12345-09-09T01:02:03.000004Z"));
+        checkAbsolute(date("-0004-02-29T00:00:00Z"));
+        checkAbsolute(0000-01-01T00:00:00Z);
+        checkAbsolute(9999-12-31T23:59:59.999999Z);
+    }
+
+    private zeroTest() {
+        checkDuration(0s);
+    }
+
+    private durationTest() {
+        checkDuration(3h);
+        checkDuration(-1D);
+        checkDuration(1Y + 2M + 3D + 4h + 5m + 6s + 7us);
+        checkDuration(1D - 5s);
+    }
+
+    private checkAbsolute(date d) {
+        string code = qorize_val(d);
+        auto v = evaluate(code);
+        # the point in time, and the text with the date, the time and the UTC offset
+        assertEq(d, v, code);
+        assertEq(getText(d), getText(v), code + " (text)");
+    }
+
+    private checkDuration(date d) {
+        string code = qorize_val(d);
+        auto v = evaluate(code);
+        assertTrue(v.typeCode() == NT_DATE && v.relative(), code + " is a duration");
+        assertEq(d.info(), v.info(), code);
+    }
+
+    private static string getText(date d) {
+        return d.format("YYYY-MM-DDTHH:mm:SS.usZ");
+    }
+
+    # returns the value of the generated source code
+    private static auto evaluate(string code) {
+        Program p(PO_NEW_STYLE);
+        p.parse(sprintf("auto sub get() { return %s; }", code), "generated");
+        return p.callFunction("get");
+    }
+}

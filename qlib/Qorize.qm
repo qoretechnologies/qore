@@ -220,10 +220,13 @@ public string sub qorize(number val, string name = "var", bool newstyle = True) 
 
 @code{.py}
     string s = qorize(now());
-    # "date var = 2013-08-16T14:37:05.000;"
+    # "date var = 2013-08-16T14:37:05.000+02:00;"
     string s = qorize(now(), "foo", True);
-    # "date foo = 2013-08-16T14:37:05.000;"
+    # "date foo = 2013-08-16T14:37:05.123456+02:00;"
 @endcode
+
+    An absolute date is written with its UTC offset, and with microseconds if it has any, otherwise with milliseconds;
+    the name of its time zone is not written.
 
     Relative date values (1D, etc.) are converted to @ref short_reldates
 
@@ -276,11 +279,11 @@ public string sub qorize(binary val, string name = "var", bool newstyle = True) 
     list l =  (True, False, now(), 12, 12.1, ( 'a', 'b'), );
     string s = qorize(l);
     # "list var =
-    #    (True,False,2013-08-16T15:06:29.000,12,12.1,
+    #    (True,False,2013-08-16T15:06:29.000+02:00,12,12.1,
     #        ("a","b",),);"
     string s = qorize(l, "foo", True);
     # "list foo =
-    #    (True,False,2013-08-16T15:06:29.000,12,12.1,
+    #    (True,False,2013-08-16T15:06:29.000+02:00,12,12.1,
     #        ("a","b",),);"
 @endcode
 
@@ -312,7 +315,7 @@ public string sub qorize(list val, string name = "var", bool newstyle = True, in
     string s = qorize(h);
     # "hash var = (
     #      "foo" : "bar",
-    #      "key1" : 2013-08-16T15:10:30.000,
+    #      "key1" : 2013-08-16T15:10:30.000+02:00,
     #      "key2" : 12,
     #      "key3" : (1,2,3,),
     #      "key4" : (
@@ -323,7 +326,7 @@ public string sub qorize(list val, string name = "var", bool newstyle = True, in
     string s = qorize(h, "foo", True);
     # "hash foo = (
     #      "foo" : "bar",
-    #      "key1" : 2013-08-16T15:10:30.000,
+    #      "key1" : 2013-08-16T15:10:30.000+02:00,
     #      "key2" : 12,
     #      "key3" : (1,2,3,),
     #      "key4" : (
@@ -381,7 +384,7 @@ public string sub qorize(object val, string name = "var", bool newstyle = True, 
     string s = qorize_named(h);
     # "hash name;
     # var."foo" = "bar";
-    # var."key1" = 2013-08-16T15:14:40.000;
+    # var."key1" = 2013-08-16T15:14:40.000+02:00;
     # var."key2" = 12;
     # var."key3"[0] = 1;
     # var."key3"[1] = 2;
@@ -391,7 +394,7 @@ public string sub qorize(object val, string name = "var", bool newstyle = True, 
     string s = qorize_named(h, "foo", True);
     # "hash foo;
     # foo."foo" = "bar";
-    # foo."key1" = 2013-08-16T15:14:40.000;
+    # foo."key1" = 2013-08-16T15:14:40.000+02:00;
     # foo."key2" = 12;
     # foo."key3"[0] = 1;
     # foo."key3"[1] = 2;
@@ -621,8 +624,11 @@ class QorizeHelper {
     static string escape(date val) {
         hash info = date_info(val);
         if (!info.relative) {
-            string escaped = format_date("YYYY-MM-DDTHH:mm:SS.ms", val);
-            return sprintf("%s", escaped);
+            # microseconds are written only if there are any, and the UTC offset always: a date literal without it is
+            # a local time where the code is parsed
+            string str = format_date("YYYY-MM-DDTHH:mm:SS." + (info.microsecond % 1000 ? "us" : "ms") + "@", val);
+            # the year of a date literal has four digits and no sign
+            return info.year >= 0 && info.year <= 9999 ? str : "date(\"" + str + "\")";
         }
         else {
             #PnYnMnDTnHnMnSnu
@@ -635,7 +641,7 @@ class QorizeHelper {
             if (info.minute) ret += sprintf("%dM", info.minute);
             if (info.second) ret += sprintf("%dS", info.second);
             if (info.microsecond) ret += sprintf("%du", info.microsecond);
-            return ret;
+            return ret == "P" ? "PT0S" : ret;
         }
     }
 

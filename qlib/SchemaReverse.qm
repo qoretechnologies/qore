@@ -76,6 +76,11 @@ Currently it can handle only database object types.
 
 Not all database object types are available in all DBMS.
 
+Functions, procedures, packages, views and materialized views are not exported: their sections of an exported schema
+are left out or empty, and a single view or materialized view is empty as well.  The source of a single function,
+procedure or package is given by @ref SchemaReverse::FunctionReverse "FunctionReverse",
+@ref SchemaReverse::ProcedureReverse "ProcedureReverse" and @ref SchemaReverse::PackageReverse "PackageReverse".
+
 Simple example (to get one table definition):
 
 @code{.py}
