@@ -60,7 +60,7 @@ public class AbstractSqlUtilBase inherits Qore::Serializable {
         # the ID of the Program whose code created the object, or nothing if it is unknown: it decides whether the
         # object was lent to the code that serializes it (qore#9385); unlike ds_owner, which the library hands on to
         # the objects that it creates for an object, it is set only here and in deserializeMembers(), as the code that
-        # deserializes an object creates it (never from the data: see TransientMembers), and nothing can change it
+        # deserializes an object creates it (never from the data: see SerializedMembers), and nothing can change it
         transient *int ds_creator = SandboxManager::getCallerProgramId();
     }
 
@@ -90,13 +90,14 @@ public class AbstractSqlUtilBase inherits Qore::Serializable {
         ds_owner = SandboxManager::getCallerProgramId();
         ds_creator = ds_owner;
 
-        # the transient and internal members are the deserializing code's own, never the data's: data that code
-        # crafted could otherwise name another creator and so make its own object look lent (qore#9385)
-        self += members - TransientMembers;
+        # only the members that serializeMembers() writes are taken from the data: the other members of this class are
+        # the deserializing code's own, as data that code crafted could otherwise name another creator and so make its
+        # own object look lent (qore#9385), and those of derived classes are restored by their own classes
+        self += members{SerializedMembers};
     }
 
-    #! The members that deserializeMembers() assigns itself and never takes from serialized data
-    const TransientMembers = ("ds", "l", "driver_option_keys", "ds_owner", "ds_creator");
+    #! The members that deserializeMembers() takes from serialized data as they are; it makes the datasource itself
+    const SerializedMembers = ("dsdesc", "opts");
 
     # serializes the object's data to a hash
     private:internal hash<auto> serializeMembers(hash<auto> members) {
