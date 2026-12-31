@@ -80,7 +80,8 @@ std::atomic<int64> qore_dbg_live_hashes{0};
 #endif
 
 namespace {
-//! What the result of a hash map operator keeps while it is built (see qore_hash_private::pinCommonType())
+//! What the result of a hash map operator or a hash literal keeps while it is built
+/** See qore_hash_private::pinCommonType() */
 struct QoreHashCommonTypePin {
     const qore_hash_private* h;
     QoreTypeDeclPin pin;
@@ -97,23 +98,27 @@ void qore_hash_private::pinCommonType(const QoreTypeInfo* ti) {
         for (QoreHashCommonTypePin* p = common_type_pins; p; p = p->next) {
             if (p->h == this) {
                 p->pin.set(ti);
+                common_type_kept = true;
                 return;
             }
         }
         assert(false);
     }
     if (!qore_type_needs_decl_pin(ti)) {
+        common_type_kept = true;
         return;
     }
     std::unique_ptr<QoreHashCommonTypePin> p(new QoreHashCommonTypePin{this, {}, common_type_pins});
     p->pin.set(ti);
     common_type_pins = p.release();
     common_type_pinned = true;
+    common_type_kept = true;
 }
 
 void qore_hash_private::releaseCommonTypePin() {
     assert(common_type_pinned);
     common_type_pinned = false;
+    common_type_kept = false;
     for (QoreHashCommonTypePin** p = &common_type_pins; *p; p = &(*p)->next) {
         if ((*p)->h == this) {
             // unlinked first: the release of a declaration can free other hashes
@@ -1748,9 +1753,7 @@ int QoreHashNode::setKeyValue(const char* key, QoreValue value, ExceptionSink* x
     return ha.assignNative(value, xsink);
 }
 
-//! assigns a key, giving the value stored to \a res if not nullptr; inline in both setKeyValueCanonical() variants
-static QORE_INTERN_ALWAYS_INLINE int qore_hash_set_key_value_canonical(QoreHashNode& hash, const char* key,
-        QoreValue value, ExceptionSink* xsink, QoreValue* res) {
+int qore_hash_private::setKeyValueCanonical(QoreHashNode& hash, const char* key, QoreValue value, ExceptionSink* xsink) {
     qore_hash_private* hp = qore_hash_private::get(hash);
     assert(hash.reference_count() == 1 || hp->weakChangeAllowed());
     // see QoreListNode::setEntry(): a hash whose last reference was released cannot be changed
@@ -1769,9 +1772,6 @@ static QORE_INTERN_ALWAYS_INLINE int qore_hash_set_key_value_canonical(QoreHashN
     // whenever the caller's sink already held an unrelated exception
     QoreValue old;
     int rc = ha.assignTakeOld(value, old, xsink);
-    if (!rc && res) {
-        *res = (*ha).refSelf();
-    }
     // last, also a value that was not assigned: a destructor that this runs can remove the member
     old.discard(xsink);
     return rc;
@@ -1802,13 +1802,24 @@ int qore_hash_private::setKeyValueCanonicalBorrowed(QoreHashNode& hash, const ch
     return rc;
 }
 
-int qore_hash_private::setKeyValueCanonical(QoreHashNode& hash, const char* key, QoreValue value, ExceptionSink* xsink) {
-    return qore_hash_set_key_value_canonical(hash, key, value, xsink, nullptr);
-}
-
-int qore_hash_private::setKeyValueCanonical(QoreHashNode& hash, const char* key, QoreValue value, ExceptionSink* xsink,
-        QoreValue& res) {
-    return qore_hash_set_key_value_canonical(hash, key, value, xsink, &res);
+int qore_hash_private::setKeyValueKeepType(QoreHashNode& hash, const char* key, const QoreValue& value,
+        const QoreTypeInfo* common_type, QoreValue& stored, ExceptionSink* xsink) {
+    qore_hash_private* hp = qore_hash_private::get(hash);
+    // no other code can see the hash
+    assert(hash.reference_count() == 1);
+    assert(hp->valid);
+    // see setKeyValueCanonicalBorrowed()
+    hash_assignment_priv ha(*hp, key);
+    // released last, after the type is kept, which can fail to allocate memory
+    ValueHolder old(xsink);
+    if (ha.assignTakeOld(value.refSelf(), *old, xsink, QLVTS_Hash)) {
+        return -1;
+    }
+    stored = *ha;
+    if (!old->isNothing()) {
+        hp->keepCommonType(common_type);
+    }
+    return 0;
 }
 
 int qore_hash_private::setKeyValueLexical(QoreHashNode& hash, const char* key, QoreValue value, ExceptionSink* xsink,
@@ -1831,6 +1842,80 @@ int qore_hash_private::setKeyValueLexical(QoreHashNode& hash, const char* key, Q
     // whenever the caller's sink already held an unrelated exception
     return ha.assign(value, sdh, xsink, policy);
 }
+
+//! the body of setMappedKeyValue() and setLiteralKeyValue(); \a stored is nullptr if the value stored is not needed
+template <bool Lexical>
+static QORE_INTERN_ALWAYS_INLINE int qore_hash_set_key_value_keep_type(QoreHashNode& hash, const char* key,
+        QoreValue value, const QoreTypeInfo* common_type, QoreValue* stored, ExceptionSink* xsink,
+        LexicalSemanticPolicy policy) {
+    qore_hash_private* hp = qore_hash_private::get(hash);
+    // no other code can see the hash
+    assert(hash.reference_count() == 1);
+    assert(hp->valid);
+    // the value is released if its member cannot be created (qore#7763)
+    bool created;
+    HashMember* om = hp->findCreateMemberFor(key, value, xsink, created);
+    hash_assignment_priv ha(*hp, om, created);
+    if constexpr (Lexical) {
+        // before the assignment, which releases a value that cannot raise an exception at once
+        if (!created) {
+            ValueHolder val(value, xsink);
+            hp->keepCommonType(common_type);
+            value = val.release();
+        }
+        SafeDerefHelper sdh(xsink);
+        if (ha.assign(value, sdh, xsink, policy)) {
+            return -1;
+        }
+        if (stored) {
+            *stored = *ha;
+        }
+    } else if (created) {
+        // the common case: no value is replaced
+        QoreValue old;
+        if (ha.assignTakeOld(value, old, xsink)) {
+            // the value that was refused
+            old.discard(xsink);
+            return -1;
+        }
+        assert(old.isNothing());
+        if (stored) {
+            *stored = *ha;
+        }
+    } else {
+        // released last, after the type is kept, which can fail to allocate memory
+        ValueHolder old(xsink);
+        if (ha.assignTakeOld(value, *old, xsink)) {
+            return -1;
+        }
+        if (stored) {
+            *stored = *ha;
+        }
+        hp->keepCommonType(common_type);
+    }
+    return 0;
+}
+
+template <bool Lexical>
+int qore_hash_private::setMappedKeyValue(QoreHashNode& hash, const char* key, QoreValue value,
+        const QoreTypeInfo* common_type, QoreValue& stored, ExceptionSink* xsink, LexicalSemanticPolicy policy) {
+    return qore_hash_set_key_value_keep_type<Lexical>(hash, key, value, common_type, &stored, xsink, policy);
+}
+
+template <bool Lexical>
+int qore_hash_private::setLiteralKeyValue(QoreHashNode& hash, const char* key, QoreValue value,
+        const QoreTypeInfo* common_type, ExceptionSink* xsink, LexicalSemanticPolicy policy) {
+    return qore_hash_set_key_value_keep_type<Lexical>(hash, key, value, common_type, nullptr, xsink, policy);
+}
+
+template int qore_hash_private::setMappedKeyValue<false>(QoreHashNode& hash, const char* key, QoreValue value,
+    const QoreTypeInfo* common_type, QoreValue& stored, ExceptionSink* xsink, LexicalSemanticPolicy policy);
+template int qore_hash_private::setMappedKeyValue<true>(QoreHashNode& hash, const char* key, QoreValue value,
+    const QoreTypeInfo* common_type, QoreValue& stored, ExceptionSink* xsink, LexicalSemanticPolicy policy);
+template int qore_hash_private::setLiteralKeyValue<false>(QoreHashNode& hash, const char* key, QoreValue value,
+    const QoreTypeInfo* common_type, ExceptionSink* xsink, LexicalSemanticPolicy policy);
+template int qore_hash_private::setLiteralKeyValue<true>(QoreHashNode& hash, const char* key, QoreValue value,
+    const QoreTypeInfo* common_type, ExceptionSink* xsink, LexicalSemanticPolicy policy);
 
 int qore_hash_private::setKeyValueAsStored(QoreHashNode& hash, const char* key, QoreValue value,
         ExceptionSink* xsink) {

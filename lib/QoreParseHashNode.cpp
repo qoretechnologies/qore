@@ -31,7 +31,6 @@
 
 #include <qore/Qore.h>
 #include "qore/intern/QoreParseHashNode.h"
-#include "qore/intern/QoreTypeDeclPin.h"
 #include "qore/intern/QoreStatementTemps.h"
 #include "qore/intern/QoreHashNodeIntern.h"
 #include "qore/intern/QoreHashObjectDereferenceOperatorNode.h"
@@ -41,30 +40,6 @@
 #include "qore/intern/QoreAmbientDateLiteral.h"
 #include "qore/intern/QoreArithmeticParseType.h"
 #include "qore/intern/typed_hash_decl_private.h"
-
-//! Returns false if the type of a value surely names no user declaration
-/** the type of an enum value names its declaration, while the type code is that of its base type
-*/
-static inline bool qore_value_type_may_name_decl(const QoreValue& v) {
-    if (v.isEnum()) {
-        return true;
-    }
-    switch (v.getType()) {
-        case NT_NOTHING:
-        case NT_NULL:
-        case NT_INT:
-        case NT_FLOAT:
-        case NT_BOOLEAN:
-        case NT_STRING:
-        case NT_NUMBER:
-        case NT_DATE:
-        case NT_BINARY:
-            return false;
-        default:
-            break;
-    }
-    return true;
-}
 
 namespace {
 class LexicalParseHashNode : public QoreParseHashNode {
@@ -462,18 +437,27 @@ QoreValue QoreParseHashNode::evalCommon(bool& needs_deref, ExceptionSink* xsink)
         }
 
         const QoreTypeInfo* vt = v->getFullTypeInfo();
-        const QoreTypeInfo* old_vtype = vtype;
 
-        if (!i) {
-            vtype = vt;
-            vcommon = true;
-        } else if (vcommon && !QoreTypeInfo::matchCommonType(vtype, vt)) {
-            vcommon = false;
-        }
-        // the hash keeps the declarations that the type names until the type is used the last time: the value can be
-        // replaced by the value of an equal key, or be stored without its type (issue #6419)
-        if (vtype != old_vtype && qore_value_type_may_name_decl(*v)) {
-            qore_hash_private::get(**h)->pinCommonType(vtype);
+        // the common type is only used if the parser found no value type.  The hash keeps the declarations that the
+        // type names until then: with the value that the type was read from, until the value of an equal key replaces
+        // it or the type changes (issue #6419)
+        if (!parse_time_narrowed) {
+            qore_hash_private* hp = qore_hash_private::get(**h);
+            if (!i) {
+                vtype = vt;
+                vcommon = true;
+                hp->startCommonType(*v, vtype);
+            } else if (vcommon) {
+                // not qore_hash_private::matchCommonType(), which releases the type if the values have no common type:
+                // the type of the result is made from vtype in that case, too
+                const QoreTypeInfo* old_vtype = vtype;
+                vcommon = QoreTypeInfo::matchCommonType(vtype, vt);
+                if (vtype != old_vtype) {
+                    hp->pinCommonType(vtype);
+                }
+            }
+            // a literal whose value type is not found has the type auto or none: its values keep their types
+            assert(!this->vtype || !q_type_strips_complex_type(this->vtype));
         }
 
         // hash keys are stored in the default encoding; a key in another encoding is converted
@@ -496,11 +480,7 @@ QoreValue QoreParseHashNode::evalCommon(bool& needs_deref, ExceptionSink* xsink)
             QoreTypeInfo::acceptInputKey(this->vtype, key.c_str(), val, xsink);
         }
 
-        if constexpr (Lexical) {
-            qore_hash_private::setKeyValueLexical(**h, key.c_str(), val, xsink, getSemanticPolicy());
-        } else {
-            qore_hash_private::setKeyValueCanonical(**h, key.c_str(), val, xsink);
-        }
+        qore_hash_private::setLiteralKeyValue<Lexical>(**h, key.c_str(), val, vtype, xsink, getSemanticPolicy());
         if (xsink && *xsink) {
             needs_deref = false;
             return QoreValue();
