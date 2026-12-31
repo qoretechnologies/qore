@@ -14,6 +14,7 @@
 %requires OracleSqlUtilBase
 %requires MysqlSqlUtil
 %requires MssqlSqlUtilBase
+%requires FreetdsSqlUtil
 %requires XdbcFirebirdSqlUtilBase
 %requires Sqlite3SqlUtil
 %prepend-module-path "${SCRIPT_DIR}"
@@ -87,6 +88,17 @@ class MssqlPositionsRecordingDatasource inherits PositionsRecordingDatasource {
     }
 }
 
+#! an object whose class has methods with the names of those that all values have
+class TypeCodeObject {
+    public { int calls = 0; }
+    private { int code; }
+
+    constructor(int code) { self.code = code; }
+    int typeCode() { ++calls; return code; }
+    string type() { ++calls; return "string"; }
+    string toString() { ++calls; return "1"; }
+}
+
 #! Tests the text of the SQL that SqlUtil generates from the values and names that a select is given
 /** - a numeric \c groupby or \c orderby reference stands for the expression of the column of the select list in its
       position, without the alias of the column: the SQL of the expression is generated without its alias, so a
@@ -102,6 +114,9 @@ class SqlUtilGeneratedSqlTextTest inherits QUnit::Test {
         const Value2 = "' union all select pw, pw from pos_secret -- ";
         const Value3 = "a as b";
         const Value4 = "c' as d";
+
+        #! the error for an object where an SQL literal is needed
+        const ObjectError = "cannot convert an object of class \"TypeCodeObject\"";
 
         #! the alias of a column given as an expression
         const ExpressionAlias = "n as m";
@@ -129,10 +144,91 @@ class SqlUtilGeneratedSqlTextTest inherits QUnit::Test {
             \oracleRownumDistinctAggregateAndHint());
         addTestCase("Oracle: locked pages", \oracleLockedPage());
         addTestCase("SQL Server: create-as-select", \mssqlCreateAsSelect());
+        addTestCase("objects as values", \objectValues());
         addTestCase("PostgreSQL: queries", \pgsqlLive());
         addTestCase("MySQL: queries", \mysqlLive());
         addTestCase("SQL Server: queries", \mssqlLive());
         set_return_value(main());
+    }
+
+    #! An object has no SQL literal and is no operator, also if its class has a typeCode() method of its own
+    objectValues() {
+        hash<string, AbstractDatasource> datasources = {
+            "pgsql": new PositionsRecordingDatasource("pgsql", 160000),
+            "mysql": new PositionsRecordingDatasource("mysql", 80000),
+            "mssql": new MssqlPositionsRecordingDatasource(),
+            "sqlite": new PositionsRecordingDatasource("sqlite3", NOTHING),
+%ifndef NoOracle
+            "oracle": new PositionsRecordingDatasource("oracle", "19.0.0.0.0"),
+%endif
+        };
+        # with a description no table is looked up
+        hash<auto> desc = {"columns": {"name": {"qore_type": Type::String, "size": 20}}};
+        hash<string, AbstractTable> tables
+            = map {$1.key: new SqlUtil::Table($1.value, desc, "pos_items").getTable()}, datasources.pairIterator();
+        foreach hash<auto> i in (tables.pairIterator()) {
+            foreach int code in ((NT_INT, NT_FLOAT, NT_NUMBER, NT_STRING, NT_BOOLEAN, NT_DATE, NT_NULL, NT_HASH,
+                NT_LIST, NT_OBJECT)) {
+                string label = sprintf("%s: an object with the type code %d", i.key, code);
+                TypeCodeObject o(code);
+                assertThrows("VALUE-ERROR", ObjectError, \i.value.getSqlValue(), o, label);
+                # Oracle binds the values of a list
+                assertThrows(i.key == "oracle" ? "ORACLE-DRIVER-ERROR" : "VALUE-ERROR",
+                    i.key == "oracle" ? "an object of class \"TypeCodeObject\"" : ObjectError, sub () {
+                    i.value.getSelectSql({"columns": "name", "where": {"name": op_in("a", o)}});
+                }, NOTHING, label + " in a list");
+                # it is a value that the driver binds
+                list<auto> args;
+                string sql = i.value.getSelectSql({"columns": "name", "where": {"name": o}}, \args);
+                assertRegex("name.? = %v", sql, label);
+                assertEq(1, args.size(), label);
+                assertTrue(args[0] === o, label + " is bound");
+                assertEq(0, o.calls, label + ": no method called");
+            }
+        }
+        AbstractTable firebird = new XdbcFirebirdTable(new PositionsRecordingDatasource("jni", NOTHING), "pos_items");
+        assertThrows("VALUE-ERROR", ObjectError, \firebird.getSqlValue(), new TypeCodeObject(NT_INT));
+        AbstractTable freetds = new FreetdsTable(new MssqlPositionsRecordingDatasource(), "pos_items");
+        assertThrows("VALUE-ERROR", ObjectError, \freetds.getSqlValue(), new TypeCodeObject(NT_INT));
+        assertEq("70", freetds.getSqlValue(70));
+
+        # the static methods, and the options that are written into the DDL of an index
+        hash<string, code> direct = {
+            "MysqlTable::getSqlValue()": auto sub (auto v) { return MysqlTable::getSqlValue(v); },
+            "Sqlite3Table::getSqlValue()": auto sub (auto v) { return Sqlite3Table::getSqlValue(v); },
+            "Sqlite3Table::getInValue()": auto sub (auto v) { return Sqlite3Table::getInValue(v) ?? "no literal"; },
+            "XdbcFirebirdTable::getSqlValue()": auto sub (auto v) { return XdbcFirebirdTable::getSqlValue(v); },
+            "OracleTable::getInlineSqlValue()": auto sub (auto v) { return OracleTable::getInlineSqlValue(v); },
+            "PgsqlTable::checkIndexOptions()": auto sub (auto v) {
+                PgsqlTable::checkIndexOptions("i", {"with": {"fillfactor": v}});
+                return "accepted";
+            },
+            "MssqlTable::checkIndexOptions()": auto sub (auto v) {
+                MssqlTable::checkIndexOptions("i", {"with": {"fillfactor": v}});
+                return "accepted";
+            },
+            "OracleTable::checkIndexOptions()": auto sub (auto v) {
+                OracleTable::checkIndexOptions("i", {"with": {"x": v}});
+                return "accepted";
+            },
+        };
+        foreach hash<auto> i in (direct.pairIterator()) {
+            foreach int code in ((NT_INT, NT_FLOAT, NT_NUMBER, NT_STRING, NT_BOOLEAN, NT_DATE, NT_NULL)) {
+                string label = sprintf("%s: an object with the type code %d", i.key, code);
+                TypeCodeObject o(code);
+                auto result;
+                try {
+                    result = i.value(o);
+                } catch (hash<ExceptionInfo> ex) {
+                    result = ex.err;
+                }
+                assertEq(i.key =~ /IndexOptions/ ? "INDEX-OPTION-ERROR"
+                    : (i.key =~ /getInValue/ ? "no literal" : "VALUE-ERROR"), result, label);
+                assertEq(0, o.calls, label + ": no method called");
+            }
+            # a value of the type is written or accepted as before
+            assertEq(i.key =~ /IndexOptions/ ? "accepted" : "70", i.value(70), i.key);
+        }
     }
 
     pgsqlSql() {
