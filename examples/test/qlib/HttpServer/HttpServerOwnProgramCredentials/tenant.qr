@@ -201,6 +201,11 @@ sub set_other_handler(HttpServer server, AbstractHttpRequestHandler handler) {
 }
 
 #! adds a listener to the server; returns the listener's information
+# sets a dynamic handler of the tenant with the literal path "dyn"
+sub set_dynamic(HttpServer server, EchoHandler handler) {
+    server.setDynamicHandler("dyn", "dyn", NOTHING, handler, NOTHING, False);
+}
+
 hash<auto> sub add_listener_info(HttpServer server) {
     return server.addListener(<HttpListenerOptionInfo>{"node": "127.0.0.1", "service": 0});
 }

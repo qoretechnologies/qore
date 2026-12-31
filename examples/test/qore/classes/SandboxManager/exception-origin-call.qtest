@@ -1421,7 +1421,14 @@ string sub ask() {
                         # the control: it reached the error itself; a catch block gets a copy of the list or hash
                         # that is the value itself
                         hash<auto> seen = r.seen.next ?? r.seen;
-                        assertGt(10000, count_all(seen{pos == "next" ? "arg" : pos}), t + ": the error");
+                        int size = count_all(seen{pos == "next" ? "arg" : pos});
+                        if (pos == "next") {
+                            # set_exception_chain() gets a copy of every list and hash in its argument that a weak
+                            # reference designates, so the change does not reach the error either
+                            assertTrue(size < 100, sprintf("%s: the error: %d", t, size));
+                        } else {
+                            assertGt(10000, size, t + ": the error");
+                        }
                     }
                     auto later = p.callFunction("changeLater", 10000);
                     assertTrue(later == (10001, True) || later =~ /^(LIST|HASH)-ERROR$/, sprintf("%s: %y", t, later));

@@ -31,6 +31,7 @@
 # enable all warnings
 
 %requires(reexport) DataProvider >= 3.70
+%requires RestClientIo >= 1.42
 %requires(reexport) SquareRestClient
 %requires Logger >= 1.12
 %try-module uuid
@@ -41,7 +42,7 @@
 module SquareDataProvider {
     # the module registers process-wide functionality (data provider factories, types, apps or callbacks)
     domains = "PROCESS_CONTROL";
-    version = "1.6";
+    version = "1.7";
     desc = "User module providing a data provider API for Square payments and commerce";
     author = "Qore Technologies <info@qoretechnologies.com>";
     url = "https://qore.org";
@@ -1524,15 +1525,9 @@ module SquareDataProvider {
                 "Uses polling to detect new records.",
             "action_code": DPAT_EVENT,
             "action_val": EVENT_CUSTOMER_CREATED,
-            "options": {
-                "poll_interval": <ActionOptionInfo>{
-                    "display_name": "Poll interval",
-                    "short_desc": "Polling interval in seconds",
-                    "type": AbstractDataProviderTypeMap."*int",
-                    "desc": "How often to check for new records (minimum 30 seconds)",
-                    "default_value": DefaultPollInterval,
-                },
-            },
+            "options": DataProviderActionCatalog::getEventActionOptions(
+                SquareEventsDataProvider::ChildMap{EVENT_CUSTOMER_CREATED},
+                SquareEventsDataProvider::ConnectionOptions),
         };
 
         # Order Created/Updated
@@ -1547,15 +1542,9 @@ module SquareDataProvider {
                 "Uses polling to detect changes.",
             "action_code": DPAT_EVENT,
             "action_val": EVENT_ORDER_CREATED_OR_UPDATED,
-            "options": {
-                "poll_interval": <ActionOptionInfo>{
-                    "display_name": "Poll interval",
-                    "short_desc": "Polling interval in seconds",
-                    "type": AbstractDataProviderTypeMap."*int",
-                    "desc": "How often to check for new records (minimum 30 seconds)",
-                    "default_value": DefaultPollInterval,
-                },
-            },
+            "options": DataProviderActionCatalog::getEventActionOptions(
+                SquareEventsDataProvider::ChildMap{EVENT_ORDER_CREATED_OR_UPDATED},
+                SquareEventsDataProvider::ConnectionOptions),
         };
 
         # Payment Created/Updated
@@ -1570,15 +1559,9 @@ module SquareDataProvider {
                 "Uses polling to detect changes.",
             "action_code": DPAT_EVENT,
             "action_val": EVENT_PAYMENT_CREATED_OR_UPDATED,
-            "options": {
-                "poll_interval": <ActionOptionInfo>{
-                    "display_name": "Poll interval",
-                    "short_desc": "Polling interval in seconds",
-                    "type": AbstractDataProviderTypeMap."*int",
-                    "desc": "How often to check for new records (minimum 30 seconds)",
-                    "default_value": DefaultPollInterval,
-                },
-            },
+            "options": DataProviderActionCatalog::getEventActionOptions(
+                SquareEventsDataProvider::ChildMap{EVENT_PAYMENT_CREATED_OR_UPDATED},
+                SquareEventsDataProvider::ConnectionOptions),
         };
 
         # New Appointment
@@ -1593,15 +1576,9 @@ module SquareDataProvider {
                 "Uses polling to detect new records.",
             "action_code": DPAT_EVENT,
             "action_val": EVENT_NEW_APPOINTMENT,
-            "options": {
-                "poll_interval": <ActionOptionInfo>{
-                    "display_name": "Poll interval",
-                    "short_desc": "Polling interval in seconds",
-                    "type": AbstractDataProviderTypeMap."*int",
-                    "desc": "How often to check for new records (minimum 30 seconds)",
-                    "default_value": DefaultPollInterval,
-                },
-            },
+            "options": DataProviderActionCatalog::getEventActionOptions(
+                SquareEventsDataProvider::ChildMap{EVENT_NEW_APPOINTMENT},
+                SquareEventsDataProvider::ConnectionOptions),
         };
 
         # New Catalog Item
@@ -1616,15 +1593,9 @@ module SquareDataProvider {
                 "Uses polling to detect new records.",
             "action_code": DPAT_EVENT,
             "action_val": EVENT_NEW_CATALOG_ITEM,
-            "options": {
-                "poll_interval": <ActionOptionInfo>{
-                    "display_name": "Poll interval",
-                    "short_desc": "Polling interval in seconds",
-                    "type": AbstractDataProviderTypeMap."*int",
-                    "desc": "How often to check for new records (minimum 30 seconds)",
-                    "default_value": DefaultPollInterval,
-                },
-            },
+            "options": DataProviderActionCatalog::getEventActionOptions(
+                SquareEventsDataProvider::ChildMap{EVENT_NEW_CATALOG_ITEM},
+                SquareEventsDataProvider::ConnectionOptions),
         };
 
         # New Invoice
@@ -1639,15 +1610,9 @@ module SquareDataProvider {
                 "Uses polling to detect new records.",
             "action_code": DPAT_EVENT,
             "action_val": EVENT_NEW_INVOICE,
-            "options": {
-                "poll_interval": <ActionOptionInfo>{
-                    "display_name": "Poll interval",
-                    "short_desc": "Polling interval in seconds",
-                    "type": AbstractDataProviderTypeMap."*int",
-                    "desc": "How often to check for new records (minimum 30 seconds)",
-                    "default_value": DefaultPollInterval,
-                },
-            },
+            "options": DataProviderActionCatalog::getEventActionOptions(
+                SquareEventsDataProvider::ChildMap{EVENT_NEW_INVOICE},
+                SquareEventsDataProvider::ConnectionOptions),
         };
 
         # New Events
@@ -1662,22 +1627,9 @@ module SquareDataProvider {
                 "Supports filtering by event type. Uses polling with 28-day event retention.",
             "action_code": DPAT_EVENT,
             "action_val": EVENT_NEW_EVENTS,
-            "options": {
-                "event_types": <ActionOptionInfo>{
-                    "display_name": "Event types",
-                    "short_desc": "Event types to watch",
-                    "type": AbstractDataProviderTypeMap."*list",
-                    "desc": "List of Square event types to watch (e.g. 'payment.created'). "
-                        "Defaults to all supported event types.",
-                },
-                "poll_interval": <ActionOptionInfo>{
-                    "display_name": "Poll interval",
-                    "short_desc": "Polling interval in seconds",
-                    "type": AbstractDataProviderTypeMap."*int",
-                    "desc": "How often to check for new events (minimum 30 seconds)",
-                    "default_value": DefaultPollInterval,
-                },
-            },
+            "options": DataProviderActionCatalog::getEventActionOptions(
+                SquareEventsDataProvider::ChildMap{EVENT_NEW_EVENTS},
+                SquareEventsDataProvider::ConnectionOptions),
         };
         DataProviderActionCatalog::registerActions(actions);
     };
@@ -1703,6 +1655,9 @@ module SquareDataProvider {
       the data provider factory for Square
 
     @section squaredataproviderrelnotes Release Notes
+
+    @subsection squaredataproviderv1_7 SquareDataProvider v1.7
+    - guarded transport retries with @ref RestClientIo::RestClientIo::canRepeatRequest() so non-idempotent requests are not repeated after they may have reached the server (<a href="https://github.com/qoretechnologies/qore/issues/10441">issue 10441</a>)
 
     @subsection squaredataproviderv1_6 SquareDataProvider v1.6
     - the triggers use the poll interval of their form; before, they always used the default interval

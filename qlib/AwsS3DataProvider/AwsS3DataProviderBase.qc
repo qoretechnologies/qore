@@ -402,7 +402,8 @@ public class AwsS3DataProviderBase inherits DataProvider::AbstractDataProvider {
                 return AwsS3DataProviderBase::normalizeResponse(
                     rest.restDoRequestAssumingXml(method, path, body, hdr));
             } catch (hash<ExceptionInfo> ex) {
-                if (DataProviderRetryUtil::isRetriableTransportError(ex, RetrySet) && retries < MaxIoRetries) {
+                if (DataProviderRetryUtil::isRetriableTransportError(ex, RetrySet)
+                        && RestClientIo::RestClientIo::canRepeatRequest(method, ex) && retries < MaxIoRetries) {
                     ++retries;
                     debug("S3 I/O error %s; retrying (%d/%d)", log_get_masked_exception_code(ex), retries,
                         MaxIoRetries);

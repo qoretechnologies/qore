@@ -30,6 +30,7 @@
 
 #include <qore/Qore.h>
 #include <qore/SmartMutex.h>
+#include "qore/intern/VLock.h"
 
 #include <cassert>
 
@@ -45,7 +46,7 @@ int SmartMutex::releaseImpl() {
 }
 
 int SmartMutex::grabImpl(int mtid, VLock *nvl, ExceptionSink *xsink, int64 timeout_ms) {
-    if (tid == mtid) {
+    if (tid == mtid && !qore_smart_lock_ops(this).heldByVanishedNamesake(mtid)) {
         // getName() for possible inheritance
         xsink->raiseException("LOCK-ERROR", "TID %d called %s::lock() twice without an intervening %s::unlock()", tid, getName(), getName());
         return -1;
@@ -57,6 +58,7 @@ int SmartMutex::grabImpl(int mtid, VLock *nvl, ExceptionSink *xsink, int64 timeo
         if (deadline.active() && !(wait_ms = deadline.remainingMs())) {
             return -1;
         }
+        qore_smart_lock_ops(this).dropVanishedWaiters();
         waiting++;
         int rc =  nvl->waitOn((AbstractSmartLock *)this, vl, xsink, wait_ms);
         waiting--;
@@ -79,7 +81,7 @@ int SmartMutex::releaseImpl(ExceptionSink *xsink) {
         xsink->raiseException("LOCK-ERROR", "TID %d called %s::unlock() while the lock was already unlocked", mtid, getName());
         return -1;
     }
-    if (tid != mtid) {
+    if (tid != mtid || qore_smart_lock_ops(this).heldByVanishedNamesake(mtid)) {
         // getName() for possible inheritance
         xsink->raiseException("LOCK-ERROR", "TID %d called %s::unlock() while the lock is held by tid %d", mtid, getName(), tid);
         return -1;
@@ -100,6 +102,7 @@ int SmartMutex::externWaitImpl(int mtid, QoreCondition *cond, ExceptionSink *xsi
         return -1;
     }
 
+    qore_smart_lock_ops(this).dropVanishedWaiters();
     // insert into cond map
     cond_map_t::iterator i = cmap.find(cond);
     if (i == cmap.end()) {
@@ -175,6 +178,7 @@ int SmartMutex::externWaitImpl(int mtid, QoreCondition *cond, ExceptionSink *xsi
 }
 
 void SmartMutex::destructorImpl(ExceptionSink *xsink) {
+    qore_smart_lock_ops(this).dropVanishedWaiters();
     cond_map_t::iterator i = cmap.begin(), e = cmap.end();
     if (i != e) {
         xsink->raiseException("LOCK-ERROR", "%s object deleted in TID %d while one or more Condition variables were "

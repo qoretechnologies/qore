@@ -76,7 +76,9 @@ protected:
     }
 
 public:
-    DLLLOCAL QoreHashListIterator(const QoreHashNode* n_h) : h(n_h->hashRefSelf()), i(-1), limit(0), is_list(false) {
+    DLLLOCAL QoreHashListIterator(const QoreHashNode* n_h)
+            // an iterator walks the contents that the hash has when it is created (see qore_weak_loop_list())
+            : h(qore_weak_loop_hash_of_lists(n_h->hashRefSelf())), i(-1), limit(0), is_list(false) {
         if (h->empty())
             return;
         // see if the hash has any lists assigned to it

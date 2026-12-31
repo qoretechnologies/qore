@@ -642,10 +642,12 @@ namespace jsonschema {
 
             eval_context<Json> this_context(context, this->keyword());
 
-            if (!regex_.search(instance.as_cstring(), std::strlen(instance.as_cstring())))
+            // the whole string is checked: a NUL character does not end it
+            const auto text = instance.as_string_view();
+            if (!regex_.search(text.data(), text.size()))
             {
                 std::string message("String '");
-                message.append(instance.as_cstring());
+                message.append(text.data(), text.size());
                 message.append("' does not match pattern '");
                 message.append(pattern_string_);
                 message.append("'.");

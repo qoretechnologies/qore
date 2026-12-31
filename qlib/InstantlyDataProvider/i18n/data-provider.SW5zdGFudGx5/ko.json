@@ -4083,6 +4083,18 @@
           "source": "This event is triggered when a reply is received to a campaign email.",
           "message": "캠페인 이메일에 대한 회신이 수신되었을 때 이 이벤트가 트리거됩니다."
         },
+        "app.SW5zdGFudGx5.action.cmVwbHktcmVjZWl2ZWQ.option.Y2FtcGFpZ25faWQ.display_name": {
+          "source": "Campaign ID",
+          "message": "캠페인 ID"
+        },
+        "app.SW5zdGFudGx5.action.cmVwbHktcmVjZWl2ZWQ.option.Y2FtcGFpZ25faWQ.short_desc": {
+          "source": "The campaign to watch for events",
+          "message": "이벤트를 감시할 캠페인"
+        },
+        "app.SW5zdGFudGx5.action.cmVwbHktcmVjZWl2ZWQ.option.Y2FtcGFpZ25faWQ.desc": {
+          "source": "The Instantly campaign ID to monitor for events. If not specified, watches all campaigns.",
+          "message": "이벤트를 감시할 Instantly 캠페인 ID입니다. 생략하면 모든 캠페인을 감시합니다."
+        },
         "app.SW5zdGFudGx5.action.ZW1haWwtYm91bmNlZA.display_name": {
           "source": "Email bounced",
           "message": "이메일 반송됨"
@@ -4094,6 +4106,18 @@
         "app.SW5zdGFudGx5.action.ZW1haWwtYm91bmNlZA.desc": {
           "source": "This event is triggered when a campaign email bounces.",
           "message": "캠페인 이메일이 반송될 때 이 이벤트가 트리거됩니다."
+        },
+        "app.SW5zdGFudGx5.action.ZW1haWwtYm91bmNlZA.option.Y2FtcGFpZ25faWQ.display_name": {
+          "source": "Campaign ID",
+          "message": "캠페인 ID"
+        },
+        "app.SW5zdGFudGx5.action.ZW1haWwtYm91bmNlZA.option.Y2FtcGFpZ25faWQ.short_desc": {
+          "source": "The campaign to watch for events",
+          "message": "이벤트를 감시할 캠페인"
+        },
+        "app.SW5zdGFudGx5.action.ZW1haWwtYm91bmNlZA.option.Y2FtcGFpZ25faWQ.desc": {
+          "source": "The Instantly campaign ID to monitor for events. If not specified, watches all campaigns.",
+          "message": "이벤트를 감시할 Instantly 캠페인 ID입니다. 생략하면 모든 캠페인을 감시합니다."
         },
         "app.SW5zdGFudGx5.action.bGVhZC1pbnRlcmVzdGVk.display_name": {
           "source": "Lead interested",
@@ -4107,6 +4131,18 @@
           "source": "This event is triggered when a lead's interest status changes to interested.",
           "message": "리드의 관심 상태가 관심 있음으로 변경될 때 이 이벤트가 트리거됩니다."
         },
+        "app.SW5zdGFudGx5.action.bGVhZC1pbnRlcmVzdGVk.option.Y2FtcGFpZ25faWQ.display_name": {
+          "source": "Campaign ID",
+          "message": "캠페인 ID"
+        },
+        "app.SW5zdGFudGx5.action.bGVhZC1pbnRlcmVzdGVk.option.Y2FtcGFpZ25faWQ.short_desc": {
+          "source": "The campaign to watch for events",
+          "message": "이벤트를 감시할 캠페인"
+        },
+        "app.SW5zdGFudGx5.action.bGVhZC1pbnRlcmVzdGVk.option.Y2FtcGFpZ25faWQ.desc": {
+          "source": "The Instantly campaign ID to monitor for events. If not specified, watches all campaigns.",
+          "message": "이벤트를 감시할 Instantly 캠페인 ID입니다. 생략하면 모든 캠페인을 감시합니다."
+        },
         "app.SW5zdGFudGx5.action.Y2FtcGFpZ24tY29tcGxldGVk.display_name": {
           "source": "Campaign completed",
           "message": "캠페인 완료됨"
@@ -4118,6 +4154,18 @@
         "app.SW5zdGFudGx5.action.Y2FtcGFpZ24tY29tcGxldGVk.desc": {
           "source": "This event is triggered when a campaign finishes sending all its emails.",
           "message": "캠페인에서 모든 이메일 발송을 완료했을 때 이 이벤트가 트리거됩니다."
+        },
+        "app.SW5zdGFudGx5.action.Y2FtcGFpZ24tY29tcGxldGVk.option.Y2FtcGFpZ25faWQ.display_name": {
+          "source": "Campaign ID",
+          "message": "캠페인 ID"
+        },
+        "app.SW5zdGFudGx5.action.Y2FtcGFpZ24tY29tcGxldGVk.option.Y2FtcGFpZ25faWQ.short_desc": {
+          "source": "The campaign to watch for events",
+          "message": "이벤트를 감시할 캠페인"
+        },
+        "app.SW5zdGFudGx5.action.Y2FtcGFpZ24tY29tcGxldGVk.option.Y2FtcGFpZ25faWQ.desc": {
+          "source": "The Instantly campaign ID to monitor for events. If not specified, watches all campaigns.",
+          "message": "이벤트를 감시할 Instantly 캠페인 ID입니다. 생략하면 모든 캠페인을 감시합니다."
         }
       }
     }

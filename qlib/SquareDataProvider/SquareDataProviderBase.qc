@@ -146,8 +146,8 @@ public class SquareDataProviderBase inherits DataProvider::AbstractDataProvider 
 
         @throw SQUARE-API-ERROR if the response indicates an error
     */
-    hash<auto> doPost(string path, *hash<auto> body) {
-        return doRestRequest("POST", path, body);
+    hash<auto> doPost(string path, *hash<auto> body, bool replay_safe = False) {
+        return doRestRequest("POST", path, body, replay_safe);
     }
 
     #! Makes a PUT request to the Square API
@@ -248,7 +248,7 @@ public class SquareDataProviderBase inherits DataProvider::AbstractDataProvider 
             if (cursor) {
                 req_body.cursor = cursor;
             }
-            hash<auto> response = doPost(path, req_body);
+            hash<auto> response = doPost(path, req_body, True);
             if (response{result_key}) {
                 results += response{result_key};
                 if (where_cond && target > 0) {
@@ -296,8 +296,10 @@ public class SquareDataProviderBase inherits DataProvider::AbstractDataProvider 
 
         @throw SQUARE-API-ERROR if the response indicates an error
     */
-    private hash<auto> doRestRequest(string method, string path, auto body = NOTHING) {
+    private hash<auto> doRestRequest(string method, string path, auto body = NOTHING, bool replay_safe = False) {
         int retries = 0;
+        bool safe = replay_safe || (method == "POST" && body.typeCode() == NT_HASH
+            && body.idempotency_key.typeCode() == NT_STRING && trim(body.idempotency_key).val());
         while (True) {
             try {
                 *bool send_body = RequestMethods{method};
@@ -309,7 +311,7 @@ public class SquareDataProviderBase inherits DataProvider::AbstractDataProvider 
                 checkResponse(response);
                 return response.body ?? {};
             } catch (hash<ExceptionInfo> ex) {
-                if (retryRequest(ex, \retries)) {
+                if (retryRequest(method, ex, \retries, safe)) {
                     continue;
                 }
                 rethrow;
@@ -318,12 +320,16 @@ public class SquareDataProviderBase inherits DataProvider::AbstractDataProvider 
     }
 
     #! Checks if a request should be retried
-    /** @param ex the exception info
+    /** @param method the HTTP method
+        @param ex the exception info
         @param retries reference to retry counter
+        @param replay_safe True if the request is read-only or carries a stable idempotency key
         @return True if the request should be retried
     */
-    private bool retryRequest(hash<ExceptionInfo> ex, reference<int> retries) {
-        if (retries >= MaxRetries || DataProviderRetryUtil::retriesSuppressed()) {
+    private bool retryRequest(string method, hash<ExceptionInfo> ex, reference<int> retries,
+            bool replay_safe = False) {
+        if (retries >= MaxRetries || DataProviderRetryUtil::retriesSuppressed()
+                || !RestClientIo::RestClientIo::canRepeatRequest(method, ex, replay_safe)) {
             return False;
         }
         # Retry on certain socket errors
@@ -604,7 +610,7 @@ public class SquareDataProviderBase inherits DataProvider::AbstractDataProvider 
                 "location_ids": location_ids,
                 "limit": DefaultPageSize,
             };
-            hash<auto> response = doPost("orders/search", body);
+            hash<auto> response = doPost("orders/search", body, True);
             if (response.orders) {
                 foreach hash<auto> order in (response.orders) {
                     string display_name = sprintf("Order %s", order.id);
@@ -655,7 +661,7 @@ public class SquareDataProviderBase inherits DataProvider::AbstractDataProvider 
     private *list<hash<AllowedValueInfo>> getReferenceTeamMembers() {
         list<hash<AllowedValueInfo>> rv = ();
         try {
-            hash<auto> response = doPost("team-members/search", {});
+            hash<auto> response = doPost("team-members/search", {}, True);
             if (response.team_members) {
                 foreach hash<auto> member in (response.team_members) {
                     string display_name = trim(sprintf("%s %s",

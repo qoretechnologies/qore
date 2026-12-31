@@ -32,6 +32,7 @@
 #include <qore/Qore.h>
 #include "qore/intern/ql_list.h"
 #include "qore/intern/qore_program_private.h"
+#include "qore/intern/qore_list_private.h"
 #include "qore/intern/QoreSandboxMemory.h"
 
 ResolvedCallReferenceNode* getCallReference(const QoreString* str, ExceptionSink* xsink) {
@@ -44,7 +45,9 @@ ResolvedCallReferenceNode* getCallReference(const QoreString* str, ExceptionSink
 
 bool inlist_intern(const QoreValue arg, const QoreListNode* l, ExceptionSink* xsink) {
     assert(xsink);
-    ConstListIterator li(l);
+    // the comparisons can run other code (qore#9670)
+    QoreWeakReadSnapshot<QoreListNode, qore_list_private> list(l, xsink);
+    ConstListIterator li(*list);
     size_t iter = 0;
     while (li.next()) {
         if (iter && !(iter % 100) && qore_check_cancel(xsink, "list membership comparison")) {
@@ -1167,7 +1170,9 @@ if (inlist_hard(str, strlist))
 bool inlist_hard(auto value, softlist<auto> values) [flags=RET_VALUE_ONLY,NAMED_ARGS] {
     bool arg_is_nothing = value.isNothing();
 
-    ConstListIterator li(values);
+    // other threads can change the list through a weak reference meanwhile (qore#9670)
+    QoreWeakReadSnapshot<QoreListNode, qore_list_private> list(values, xsink);
+    ConstListIterator li(*list);
     size_t iter = 0;
     while (li.next()) {
         if (iter && !(iter % 100) && qore_check_cancel(xsink, "list membership comparison")) {

@@ -1,0 +1,20 @@
+#!/usr/bin/env qore
+# -*- mode: qore; indent-tabs-mode: nil -*-
+# Copyright (C) 2026 Qore Technologies, s.r.o.
+%modern
+%enable-all-warnings
+%prepend-module-path "${SCRIPT_DIR}/../../../../qlib"
+
+%requires QUnit
+%requires reflection
+%requires DataProvider
+
+%include UnionTypeInfo.qc
+
+%exec-class UnionTypeInfoPart1
+
+#! runs part 1 of 3 of the cases of UnionTypeInfoBase: a type in several alternatives counts once
+class UnionTypeInfoPart1 inherits UnionTypeInfoBase {
+    constructor() : UnionTypeInfoBase("UnionTypeInfoPart1", 1) {
+    }
+}

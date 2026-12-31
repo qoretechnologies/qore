@@ -40,7 +40,7 @@
 module BitbucketDataProvider {
     # the module registers process-wide functionality (data provider factories, types, apps or callbacks)
     domains = "PROCESS_CONTROL";
-    version = "1.4";
+    version = "1.5";
     desc = "user module providing a data provider API for Bitbucket Cloud";
     author = "Qore Technologies <info@qoretechnologies.com>";
     url = "https://qore.org";
@@ -288,6 +288,11 @@ printf("%d merged pull requests\n", all.size());
     @endcode
 
     @section bitbucketdataproviderrelnotes Release Notes
+
+    @subsection bitbucketdataproviderv1_5 BitbucketDataProvider v1.5
+    - the choices of the options of an event action come from the listing actions of the application, with the
+      connection and the values that the form already has
+      (<a href="https://github.com/qoretechnologies/qore/issues/10313">issue 10313</a>)
 
     @subsection bitbucketdataproviderv1_4 BitbucketDataProvider v1.4
     - calling \c setLogger() on a data provider now also forwards the logger to the underlying REST client(s)

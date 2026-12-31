@@ -75,7 +75,7 @@ int VRMutex::cleanupImpl() {
 }
 
 int VRMutex::grabImpl(int mtid, VLock *nvl, ExceptionSink *xsink, int64 timeout_ms) {
-    if (tid != mtid) {
+    if (tid != mtid || qore_smart_lock_ops(this).heldByVanishedNamesake(mtid)) {
         // a wait that ends with the lock still held waits again only for the rest of the timeout
         QoreWaitDeadline deadline(timeout_ms);
         while (tid != Lock_Unlocked) {
@@ -89,6 +89,7 @@ int VRMutex::grabImpl(int mtid, VLock *nvl, ExceptionSink *xsink, int64 timeout_
             if (deadline.active() && !(wait_ms = deadline.remainingMs())) {
                 return -1;
             }
+            qore_smart_lock_ops(this).dropVanishedWaiters();
             ++waiting;
             int rc = nvl->waitOn((AbstractSmartLock *)this, vl, xsink, wait_ms);
             --waiting;
@@ -106,7 +107,7 @@ int VRMutex::grabImpl(int mtid, VLock *nvl, ExceptionSink *xsink, int64 timeout_
 }
 
 int VRMutex::tryGrabImpl(int mtid, VLock *nvl) {
-    if (tid != mtid) {
+    if (tid != mtid || qore_smart_lock_ops(this).heldByVanishedNamesake(mtid)) {
         if (tid != Lock_Unlocked) {
             return -1;
         }
@@ -142,7 +143,7 @@ int VRMutex::releaseImpl(ExceptionSink* xsink) {
             "in another thread", mtid, getName());
         return -1;
     }
-    if (tid != mtid) {
+    if (tid != mtid || qore_smart_lock_ops(this).heldByVanishedNamesake(mtid)) {
         // use getName() here so it can be safely inherited
         xsink->raiseException("LOCK-ERROR", "TID %d called %s::exit() while the lock is held by TID %d", mtid,
             getName(), tid);

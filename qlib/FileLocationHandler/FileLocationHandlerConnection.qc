@@ -316,6 +316,26 @@ class FileLocationHandlerConnection inherits AbstractFileLocationHandler {
         }
     }
 
+    #! Returns @ref True if the data at the given location can be read only once
+    /** @param scheme the scheme being used
+        @param location the location string without the scheme
+        @param opts read options
+
+        @return the answer of the handler of the location that the connection gives
+
+        @since %FileLocationHandler 3.27
+    */
+    private bool isReadOnceImpl(string scheme, string location, *hash<auto> opts) {
+        hash<ResolvedLocation> r = resolve(scheme, location, opts, False);
+        FileLocationCallerExemption exemption(r.handler, r.scheme, r.handler.getCallerDomains(r.scheme, r.conn_opts));
+        try {
+            return r.handler.isReadOnce(r.scheme, r.location, r.opts);
+        } catch (hash<ExceptionInfo> ex) {
+            throwError(scheme, location, r, ex);
+            rethrow;
+        }
+    }
+
     #! Writes data to a file at the given location
     /** @param scheme the scheme being used
         @param location the location string without the scheme

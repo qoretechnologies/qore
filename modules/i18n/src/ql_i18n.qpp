@@ -3778,9 +3778,9 @@ binary get_sort_key(string value, string locale) [flags=RET_VALUE_ONLY] {
         return QoreValue();
     }
 
-    BinaryNode* rv = new BinaryNode;
+    SimpleRefHolder<BinaryNode> rv(new BinaryNode);
     rv->append(data.data(), static_cast<size_t>(actual));
-    return rv;
+    return rv.release();
 }
 
 //! Returns the ICU collation version for an explicit locale.

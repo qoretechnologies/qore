@@ -94,6 +94,16 @@ public:
         return sandbox_made;
     }
 
+    //! lets the weak reference, which only the caller holds, designate \a n instead, which is pinned (qore#9670)
+    DLLLOCAL void retarget(QoreHashNode* n) {
+        n->weakRef();
+        qore_weak_holder(n, 1);
+        QoreHashNode* old = h;
+        h = n;
+        qore_weak_holder(old, -1);
+        old->weakDeref();
+    }
+
 protected:
     QoreHashNode* h;
     //! see isSandboxMade(); decided when the weak reference is made, and kept by its copies

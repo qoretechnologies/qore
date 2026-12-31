@@ -169,8 +169,9 @@ QoreValue QoreListAssignmentOperatorNode::evalImpl(bool& needs_deref, ExceptionS
 //! pending (qore#7391)
 /** Out of line and cold: the reference elements that the check recorded are bound with no lvalue lock held, and the
     target \a lv is resolved again in \a v for each round, with \a keys if its keys were evaluated first; each round
-    takes its value from the list again, and the value that the last round converted is released after the locks; a value
-    that was converted between the rounds, as that reads an iterator, is stored instead (qore#9672)
+    takes its value from the list again, and the value that the last round converted is released after the locks, unless
+    it was converted with no lock held, as that runs code or reads an iterator: such a value is the one that is assigned
+    (qore#9670, qore#9672)
 
     @return 0 if the store was made, -1 if not
 */
@@ -182,7 +183,8 @@ static QORE_INTERN_NOINLINE QORE_INTERN_COLD int qore_list_assign_bind_retry(LVa
     };
     auto assign = [&](LValueHelper& lvh, QoreValue converted) -> int {
         QoreValue assigned;
-        if (lvh.getBindRetry() && lvh.getBindRetry()->hasConverted()) {
+        if (lvh.getBindRetry() && lvh.getBindRetry()->hasConversion()) {
+            // the element was converted with no lock held (qore#9670, qore#9672)
             assigned = converted;
         } else {
             lvh.saveTemp(converted);
@@ -197,7 +199,11 @@ template <bool Lexical, bool Slow>
 QORE_INTERN_ALWAYS_INLINE QoreValue QoreListAssignmentOperatorNode::evalStores(ValueEvalOptimizedRefHolder& new_value,
         bool& needs_deref, ExceptionSink* xsink) const {
     const QoreParseListNode* llv = left.get<const QoreParseListNode>();
-    const QoreListNode* nv = (new_value->getType() == NT_LIST ? new_value->get<QoreListNode>() : nullptr);
+    // the stores can change the list through a weak reference, as other threads can: its elements are the ones that it
+    // has before the first store (qore#9670)
+    QoreWeakReadSnapshot<QoreListNode, qore_list_private> snapshot(new_value->getType() == NT_LIST
+        ? new_value->get<const QoreListNode>() : nullptr, xsink);
+    const QoreListNode* nv = *snapshot;
 
     // get values and save
     for (unsigned i = 0; i < llv->size(); i++) {

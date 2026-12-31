@@ -1,0 +1,735 @@
+#!/usr/bin/env qore
+# -*- mode: qore; indent-tabs-mode: nil -*-
+# Copyright (C) 2026 Qore Technologies, s.r.o.
+
+%modern
+
+%prepend-module-path "${SCRIPT_DIR}/../../../../qlib"
+%requires QUnit
+%requires Util
+%requires DataProvider
+%requires SqlUtil
+%requires PgsqlSqlUtilBase
+%requires OracleSqlUtilBase
+%requires MssqlSqlUtilBase
+%requires MysqlSqlUtil
+%requires Sqlite3SqlUtil
+%requires XdbcFirebirdSqlUtilBase
+
+%try-module sqlite3
+%define NoSqlite3
+%endtry
+
+%exec-class ForeignConstraintDescriptionTest
+
+#! Minimal external AbstractTable subclass that does NOT override describeForeignConstraintsImpl()
+class ExternalAbstractTable inherits AbstractTable {
+    private {
+        ForeignConstraints stub_fks;
+    }
+
+    constructor(AbstractDatasource ds, string tname, ForeignConstraints fks) : AbstractTable(ds, tname) {
+        stub_fks = fks;
+    }
+
+    private Columns describeImpl() {
+        Columns c();
+        c.add("z_col", new Sqlite3Column("z_col", "integer", "integer", False));
+        c.add("a_col", new Sqlite3Column("a_col", "integer", "integer", False));
+        return c;
+    }
+
+    private AbstractPrimaryKey getPrimaryKeyImpl() { return new Sqlite3PrimaryKey({}); }
+    private Indexes getIndexesImpl() { return new Indexes(); }
+    private ForeignConstraints getForeignConstraintsImpl(*hash<auto> opt) { return stub_fks; }
+    private Constraints getConstraintsImpl() { return new Constraints(); }
+    private Triggers getTriggersImpl() { return new Triggers(); }
+    private bool checkExistenceImpl() { return True; }
+    private string getCreateTableSqlImpl(*hash<auto> opt) { return ""; }
+    private *list<auto> getCreateMiscSqlImpl(*hash<auto> opt, bool cache) {}
+    private *list<auto> getAlignSqlImpl(AbstractTable table, *hash<auto> opt) {}
+    private string getRenameSqlImpl(string new_name) { return ""; }
+    private AbstractColumn addColumnImpl(string cname, hash<auto> opt, bool nullable = True) {
+        return new Sqlite3Column(cname, "integer", "integer", nullable);
+    }
+    private AbstractPrimaryKey addPrimaryKeyImpl(string cname, hash<auto> ch, *hash<auto> opt) {
+        return new Sqlite3PrimaryKey(ch);
+    }
+    private AbstractIndex addIndexImpl(string iname, bool enabled, hash<auto> ch, *hash<auto> opt) {
+        throw "UNSUPPORTED-OPERATION", "mock";
+    }
+    private AbstractForeignConstraint addForeignConstraintImpl(string cname, hash<auto> ch, string table,
+            hash<auto> tch, *hash<auto> opt) {
+        throw "UNSUPPORTED-OPERATION", "mock";
+    }
+    private AbstractCheckConstraint addCheckConstraintImpl(string cname, string expr, *hash<auto> opt) {
+        throw "UNSUPPORTED-OPERATION", "mock";
+    }
+    private AbstractUniqueConstraint addUniqueConstraintImpl(string cname, hash<auto> ch, *hash<auto> opt) {
+        throw "UNSUPPORTED-OPERATION", "mock";
+    }
+    private AbstractTrigger addTriggerImpl(string tname, string tsrc, *hash<auto> opt) {
+        throw "UNSUPPORTED-OPERATION", "mock";
+    }
+    private bool tryInsertImpl(string sql, hash<auto> row) { return False; }
+    private bool emptyImpl() { return True; }
+    private setupTableImpl(hash<auto> desc, *hash<auto> opt) {}
+    private bool constraintsLinkedToIndexesImpl() { return False; }
+    private bool uniqueIndexCreatesConstraintImpl() { return False; }
+    private bool hasArrayBind() { return False; }
+    private hash<auto> getTypeMapImpl() { return {}; }
+    private string getColumnName(string col) { return col; }
+    private string getSqlValueImpl(auto v) { return string(v); }
+    private bool supportsSequencesImpl() { return False; }
+    private bool supportsTablespacesImpl() { return False; }
+    private *hash<auto> doReturningImpl(hash<auto> opt, reference<string> sql, list<auto> args) {}
+    private bool hasReturningImpl() { return False; }
+    private copyImpl(AbstractTable old) {}
+    private AbstractDataProviderType getNumericTypeImpl(string native_type, bool nullable, *hash<auto> options) {
+        return AbstractDataProviderType::get(IntType);
+    }
+    private AbstractSavepointHelper getSavepointHelperImpl(*string savepoint) {
+        throw "UNSUPPORTED-OPERATION", "mock";
+    }
+    private doSelectOrderByWithOffsetSqlInternImpl(reference<hash<QueryInfo>> info, reference<string> sql,
+            list<auto> coll) {}
+    private bool isDuplicateRowErrorImpl(hash<ExceptionInfo> ex) { return False; }
+    private doSelectLimitOnlyInternImpl(reference<hash<QueryInfo>> info, reference<string> sql) {}
+    private string getCreateSqlImpl(list<auto> l) { return ""; }
+    private hash<auto> getQoreTypeMapImpl() { return {}; }
+}
+
+#! Minimal mock AbstractDatasource for offline driver catalog tests
+class MockCatalogDatasource inherits AbstractDatasource {
+    public {
+        string driver_name;
+        auto server_version;
+        string user_name;
+        string db_name;
+        code<auto(string, list<auto>)> select_cb;
+        *code<auto(string, list<auto>)> select_row_cb;
+        list<string> seen_sql = ();
+    }
+
+    constructor(string drv, auto ver, code<auto(string, list<auto>)> scb,
+            *code<auto(string, list<auto>)> srcb, string user = "app_user", string db = "testdb") {
+        driver_name = drv;
+        server_version = ver;
+        select_cb = scb;
+        select_row_cb = srcb;
+        user_name = user;
+        db_name = db;
+    }
+
+    string getDriverName() { return driver_name; }
+    string getDriverRealName() { return driver_name; }
+    auto getServerVersion() { return server_version; }
+    auto getClientVersion() { return "1.0"; }
+    *string getUserName() { return user_name; }
+    *string getPassword() { return NOTHING; }
+    *string getDBName() { return db_name; }
+    *string getDBEncoding() { return "UTF8"; }
+    *string getOSEncoding() { return "UTF8"; }
+    *string getHostName() { return "localhost"; }
+    *int getPort() { return 0; }
+    hash<auto> getConfigHash() { return {"type": driver_name, "user": user_name, "db": db_name}; }
+    string getConfigString() { return sprintf("%s:%s@%s", driver_name, user_name, db_name); }
+    bool inTransaction() { return False; }
+    bool currentThreadInTransaction() { return False; }
+    auto commit() {}
+    auto rollback() {}
+    auto exec(string sql, ...) { return NOTHING; }
+    auto vexec(string sql, *softlist<auto> vargs) { return NOTHING; }
+    auto execRaw(string sql) { return NOTHING; }
+    auto select(string sql, ...) {
+        seen_sql += sql;
+        return select_cb(sql, argv ?? ());
+    }
+    auto vselect(string sql, *softlist<auto> vargs) {
+        seen_sql += sql;
+        return select_cb(sql, vargs ?? ());
+    }
+    auto selectRow(string sql, ...) {
+        seen_sql += sql;
+        if (select_row_cb) {
+            return select_row_cb(sql, argv ?? ());
+        }
+        return NOTHING;
+    }
+    auto vselectRow(string sql, *softlist<auto> vargs) {
+        seen_sql += sql;
+        if (select_row_cb) {
+            return select_row_cb(sql, vargs ?? ());
+        }
+        return NOTHING;
+    }
+    auto selectRows(string sql, ...) { return (); }
+    auto vselectRows(string sql, *softlist<auto> vargs) { return (); }
+    auto selectTyped(string sql, ...) { return select_cb(sql, argv ?? ()); }
+    auto vselectTyped(string sql, *softlist<auto> arguments) { return select_cb(sql, arguments ?? ()); }
+    auto selectRowsTyped(string sql, ...) { return (); }
+    auto vselectRowsTyped(string sql, *softlist<auto> arguments) { return (); }
+    auto beginTransaction() {}
+    AbstractSQLStatement getSQLStatement() { throw "UNSUPPORTED-OPERATION", "mock"; }
+}
+
+class ForeignConstraintDescriptionTest inherits QUnit::Test {
+    constructor() : Test("ForeignConstraintDescriptionTest", "1.0", \ARGV) {
+        addTestCase("SQLite3 live foreign constraint descriptions", \sqliteLiveTest());
+        addTestCase("SQLite3 attached schema and dangling FK", \sqliteAttachedAndDanglingTest());
+        addTestCase("External AbstractTable subclass default implementation", \externalSubclassTest());
+        addTestCase("PostgreSQL version SQL builder and PG < 18 mock", \pgsqlVersionBranchTest());
+        addTestCase("Sybase throws UNSUPPORTED-OPERATION and MSSQL mock", \mssqlAndSybaseTest());
+        addTestCase("MySQL mock catalog description", \mysqlMockTest());
+        addTestCase("Firebird mock catalog description", \firebirdMockTest());
+        addTestCase("Oracle mock catalog: native_case, states, hidden target", \oracleMockTest());
+        set_return_value(main());
+    }
+
+    private sqliteLiveTest() {
+%ifdef NoSqlite3
+        testSkip("sqlite3 module unavailable");
+%endif
+        Datasource ds("sqlite3:x@:memory:");
+        on_exit ds.close();
+
+        ds.exec("pragma foreign_keys = on");
+        ds.exec("create table parent_tbl (b_id integer not null, a_id integer not null, primary key (b_id, a_id))");
+        ds.exec("create table solo_tbl (id integer primary key)");
+        ds.exec("create table child_tbl ("
+            "id integer primary key, "
+            "z_ref integer, "
+            "a_ref integer, "
+            "self_ref integer, "
+            "solo1 integer, "
+            "solo2 integer, "
+            "implicit_b integer, "
+            "implicit_a integer, "
+            "foreign key (z_ref, a_ref) references parent_tbl (b_id, a_id) on delete cascade on update set null, "
+            "foreign key (self_ref) references child_tbl (id) on delete set default, "
+            "foreign key (solo1) references solo_tbl (id) on delete restrict, "
+            "foreign key (solo2) references solo_tbl (id), "
+            "foreign key (implicit_b, implicit_a) references parent_tbl"
+            ")");
+        ds.commit();
+
+        # Table with no FKs returns {}
+        Table parent_wrapper(ds, "parent_tbl");
+        assertEq({}, parent_wrapper.describeForeignConstraints());
+
+        # Both AbstractTable and Table wrapper work and match
+        Sqlite3Table child_abs(ds, "child_tbl");
+        Table child_wrapper(ds, "child_tbl");
+        hash<string, hash<ForeignConstraintInfo>> fks = child_abs.describeForeignConstraints();
+        assertEq(fks, child_wrapper.describeForeignConstraints());
+        assertEq(5, fks.size());
+
+        # Every key is sqlite_fk_<id> and name is NOTHING
+        hash<string, hash<ForeignConstraintInfo>> by_first_col();
+        foreach hash<auto> p in (fks.pairIterator()) {
+            assertRegex("^sqlite_fk_[0-9]+$", p.key);
+            hash<ForeignConstraintInfo> info = p.value;
+            assertEq(NOTHING, info.name);
+            assertEq(NOTHING, info.source_owner);
+            assertEq("child_tbl", info.source_table);
+            assertEq(NOTHING, info.target_owner);
+            assertEq(NOTHING, info.referenced_key_owner);
+            assertEq(NOTHING, info.referenced_key);
+            assertEq(NOTHING, info.enforced);
+            assertEq(NOTHING, info.validated);
+            assertEq(NOTHING, info.deferrable);
+            assertEq(NOTHING, info.initially_deferred);
+            by_first_col{info.columns[0].source_column} = info;
+        }
+
+        # Composite non-alphabetical ordered pairs + actions
+        hash<ForeignConstraintInfo> comp = by_first_col.z_ref;
+        assertEq("parent_tbl", comp.target_table);
+        assertEq((
+            <ForeignConstraintColumnPairInfo>{"source_column": "z_ref", "target_column": "b_id"},
+            <ForeignConstraintColumnPairInfo>{"source_column": "a_ref", "target_column": "a_id"},
+        ), comp.columns);
+        assertEq(FK_CASCADE, comp.on_delete);
+        assertEq(FK_SET_NULL, comp.on_update);
+
+        # Self-reference
+        hash<ForeignConstraintInfo> self_fk = by_first_col.self_ref;
+        assertEq("child_tbl", self_fk.target_table);
+        assertEq((
+            <ForeignConstraintColumnPairInfo>{"source_column": "self_ref", "target_column": "id"},
+        ), self_fk.columns);
+        assertEq(FK_SET_DEFAULT, self_fk.on_delete);
+        assertEq(NOTHING, self_fk.on_update);
+
+        # Two FKs to same target table
+        assertEq("solo_tbl", by_first_col.solo1.target_table);
+        assertEq(FK_RESTRICT, by_first_col.solo1.on_delete);
+        assertEq(NOTHING, by_first_col.solo1.on_update);
+        assertEq("solo_tbl", by_first_col.solo2.target_table);
+        assertEq(NOTHING, by_first_col.solo2.on_delete);
+        assertEq(NOTHING, by_first_col.solo2.on_update);
+
+        # Implicit PK target (to IS NULL in pragma foreign_key_list) resolved in PK order (b_id, a_id)
+        hash<ForeignConstraintInfo> imp = by_first_col.implicit_b;
+        assertEq("parent_tbl", imp.target_table);
+        assertEq((
+            <ForeignConstraintColumnPairInfo>{"source_column": "implicit_b", "target_column": "b_id"},
+            <ForeignConstraintColumnPairInfo>{"source_column": "implicit_a", "target_column": "a_id"},
+        ), imp.columns);
+
+        # getForeignConstraints() still works unchanged with synthetic keys
+        ForeignConstraints legacy = child_abs.getForeignConstraints();
+        assertEq(5, legacy.size());
+    }
+
+    private sqliteAttachedAndDanglingTest() {
+%ifdef NoSqlite3
+        testSkip("sqlite3 module unavailable");
+%endif
+        Datasource ds("sqlite3:x@:memory:");
+        on_exit ds.close();
+
+        ds.exec("pragma foreign_keys = off");
+        ds.commit();
+        ds.execRaw("attach database ':memory:' as aux");
+        ds.exec("create table aux.p (k2 integer not null, k1 integer not null, primary key (k2, k1))");
+        ds.exec("create table aux.c (id integer primary key, c2 integer, c1 integer, foreign key (c2, c1) references p)");
+        ds.exec("create table dangling_c (id integer primary key, pid integer references missing_parent)");
+        ds.exec("create table \"a.b\" (id integer primary key)");
+        ds.exec("create table \"MyChild\" (id integer primary key, ab_id integer references \"a.b\")");
+        ds.commit();
+
+        Sqlite3Table aux_c(ds, "aux.c");
+        hash<string, hash<ForeignConstraintInfo>> aux_fks = aux_c.describeForeignConstraints();
+        assertEq(1, aux_fks.size());
+        hash<ForeignConstraintInfo> info = aux_fks.firstValue();
+        assertEq(NOTHING, info.name);
+        assertEq("aux", info.source_owner);
+        assertEq("c", info.source_table);
+        assertEq("aux", info.target_owner);
+        assertEq("p", info.target_table);
+        assertEq((
+            <ForeignConstraintColumnPairInfo>{"source_column": "c2", "target_column": "k2"},
+            <ForeignConstraintColumnPairInfo>{"source_column": "c1", "target_column": "k1"},
+        ), info.columns);
+
+        # Dangling FK with omitted target column does not throw; target_column is NOTHING
+        Sqlite3Table dang(ds, "dangling_c");
+        hash<string, hash<ForeignConstraintInfo>> dfks = dang.describeForeignConstraints();
+        assertEq(1, dfks.size());
+        assertEq("missing_parent", dfks.firstValue().target_table);
+        assertEq((
+            <ForeignConstraintColumnPairInfo>{"source_column": "pid", "target_column": NOTHING},
+        ), dfks.firstValue().columns);
+
+        # Dotted target table name with omitted target column + mixed-case table opened with lowercase name
+        Sqlite3Table mixed_c(ds, "mychild");
+        hash<string, hash<ForeignConstraintInfo>> mfks = mixed_c.describeForeignConstraints();
+        assertEq(1, mfks.size());
+        assertEq("MyChild", mfks.firstValue().source_table);
+        assertEq("a.b", mfks.firstValue().target_table);
+        assertEq((
+            <ForeignConstraintColumnPairInfo>{"source_column": "ab_id", "target_column": "id"},
+        ), mfks.firstValue().columns);
+    }
+
+    private externalSubclassTest() {
+        MockCatalogDatasource ds("custom", "1.0", auto sub (string sql, list<auto> args) { return {}; });
+        Columns scols();
+        scols.add("z_col", new PgsqlColumn("z_col", "integer", "integer", 0, False));
+        scols.add("a_col", new PgsqlColumn("a_col", "integer", "integer", 0, False));
+        Columns tcols();
+        tcols.add("y_col", new PgsqlColumn("y_col", "integer", "integer", 0, False));
+        tcols.add("x_col", new PgsqlColumn("x_col", "integer", "integer", 0, False));
+        PgsqlForeignConstraint fk("fk_custom", scols, new ForeignConstraintTarget("parent_t", tcols),
+            True, True, FK_CASCADE, FK_SET_NULL);
+        ForeignConstraints fcs({"fk_custom": fk});
+
+        ExternalAbstractTable tbl(ds, "child_t", fcs);
+        hash<string, hash<ForeignConstraintInfo>> rv = tbl.describeForeignConstraints();
+        assertEq(("fk_custom",), keys rv);
+        hash<ForeignConstraintInfo> info = rv.fk_custom;
+        assertEq("fk_custom", info.name);
+        assertEq(NOTHING, info.source_owner);
+        assertEq("child_t", info.source_table);
+        assertEq(NOTHING, info.target_owner);
+        assertEq("parent_t", info.target_table);
+        assertEq(NOTHING, info.referenced_key_owner);
+        assertEq(NOTHING, info.referenced_key);
+        assertEq((
+            <ForeignConstraintColumnPairInfo>{"source_column": "z_col", "target_column": "y_col"},
+            <ForeignConstraintColumnPairInfo>{"source_column": "a_col", "target_column": "x_col"},
+        ), info.columns);
+        assertEq(NOTHING, info.enforced);
+        assertEq(NOTHING, info.validated);
+        assertEq(True, info.deferrable);
+        assertEq(True, info.initially_deferred);
+        assertEq(FK_CASCADE, info.on_delete);
+        assertEq(FK_SET_NULL, info.on_update);
+    }
+
+    private pgsqlVersionBranchTest() {
+        # Verify SQL builder across PG versions
+        string sql18 = PgsqlTable::buildDescribeForeignConstraintsSql(180000);
+        assertRegex("con1\\.conenforced", sql18);
+        assertRegex("con1\\.convalidated", sql18);
+        assertRegex("con1\\.conparentid", sql18);
+
+        string sql17 = PgsqlTable::buildDescribeForeignConstraintsSql(170000);
+        assertRegex("null::boolean as conenforced", sql17);
+        assertFalse(sql17 =~ /con1\.conenforced/);
+        assertRegex("con1\\.convalidated", sql17);
+        assertRegex("con1\\.conparentid", sql17);
+
+        string sql10 = PgsqlTable::buildDescribeForeignConstraintsSql(100000);
+        assertRegex("null::boolean as conenforced", sql10);
+        assertRegex("con1\\.convalidated", sql10);
+        assertFalse(sql10 =~ /con1\.conparentid/);
+
+        string sql90 = PgsqlTable::buildDescribeForeignConstraintsSql(90000);
+        assertRegex("null::boolean as conenforced", sql90);
+        assertRegex("null::boolean as convalidated", sql90);
+        assertFalse(sql90 =~ /con1\.convalidated/);
+        assertFalse(sql90 =~ /con1\.conparentid/);
+
+        # Mock PG 17 datasource: enforced MUST be NOTHING (not False), validated is False for NOT VALID
+        MockCatalogDatasource ds17("pgsql", 170004,
+            auto sub (string sql, list<auto> args) {
+                if (sql =~ /con1\.contype = 'f'/) {
+                    return {
+                        "constraint_name": ("fk_p17", "fk_p17"),
+                        "source_owner": ("app", "app"),
+                        "source_table": ("child", "child"),
+                        "target_owner": ("ref", "ref"),
+                        "target_table": ("parent", "parent"),
+                        "referenced_key_owner": ("ref", "ref"),
+                        "referenced_key": ("pk_parent", "pk_parent"),
+                        "conenforced": (NULL, NULL),
+                        "convalidated": (False, False),
+                        "condeferrable": (True, True),
+                        "condeferred": (False, False),
+                        "confdeltype": ("c", "c"),
+                        "confupdtype": ("a", "a"),
+                        "source_column": ("c2", "c1"),
+                        "target_column": ("k2", "k1"),
+                    };
+                }
+                return {};
+            },
+            auto sub (string sql, list<auto> args) {
+                if (sql =~ /current_schema/) {
+                    return {"schema": "app"};
+                }
+                return NOTHING;
+            });
+        PgsqlTable t17(ds17, "app.child");
+        hash<string, hash<ForeignConstraintInfo>> fks17 = t17.describeForeignConstraints();
+        assertEq(("fk_p17",), keys fks17);
+        hash<ForeignConstraintInfo> info17 = fks17.fk_p17;
+        assertEq(NOTHING, info17.enforced);
+        assertEq(False, info17.validated);
+        assertEq("app", info17.source_owner);
+        assertEq("ref", info17.target_owner);
+        assertEq("ref", info17.referenced_key_owner);
+        assertEq("pk_parent", info17.referenced_key);
+        assertEq((
+            <ForeignConstraintColumnPairInfo>{"source_column": "c2", "target_column": "k2"},
+            <ForeignConstraintColumnPairInfo>{"source_column": "c1", "target_column": "k1"},
+        ), info17.columns);
+        assertEq(True, info17.deferrable);
+        assertEq(False, info17.initially_deferred);
+        assertEq(FK_CASCADE, info17.on_delete);
+        assertEq(NOTHING, info17.on_update);
+
+        # Mock PG 9.0 datasource: both enforced and validated MUST be NOTHING
+        MockCatalogDatasource ds90("pgsql", 90000,
+            auto sub (string sql, list<auto> args) {
+                if (sql =~ /con1\.contype = 'f'/) {
+                    return {
+                        "constraint_name": ("fk_p90",),
+                        "source_owner": ("public",),
+                        "source_table": ("child",),
+                        "target_owner": ("public",),
+                        "target_table": ("parent",),
+                        "referenced_key_owner": ("public",),
+                        "referenced_key": ("parent_pkey",),
+                        "conenforced": (NULL,),
+                        "convalidated": (NULL,),
+                        "condeferrable": (False,),
+                        "condeferred": (False,),
+                        "confdeltype": ("a",),
+                        "confupdtype": ("n",),
+                        "source_column": ("pid",),
+                        "target_column": ("id",),
+                    };
+                }
+                return {};
+            },
+            auto sub (string sql, list<auto> args) {
+                if (sql =~ /current_schema/) {
+                    return {"schema": "public"};
+                }
+                return NOTHING;
+            });
+        PgsqlTable t90(ds90, "public.child");
+        hash<string, hash<ForeignConstraintInfo>> fks90 = t90.describeForeignConstraints();
+        assertEq(NOTHING, fks90.fk_p90.enforced);
+        assertEq(NOTHING, fks90.fk_p90.validated);
+        assertEq(FK_SET_NULL, fks90.fk_p90.on_update);
+    }
+
+    private mssqlAndSybaseTest() {
+        # Sybase must throw UNSUPPORTED-OPERATION
+        MockCatalogDatasource syb_ds("sybase", "Adaptive Server Enterprise/16.0",
+            auto sub (string sql, list<auto> args) { return {}; },
+            auto sub (string sql, list<auto> args) { return {"schema": "dbo"}; });
+        MssqlTable syb_tbl(syb_ds, "dbo.child");
+        assertTrue(syb_tbl.is_sybase);
+        assertThrows("UNSUPPORTED-OPERATION", "Sybase", sub () {
+            syb_tbl.describeForeignConstraints();
+        });
+
+        # SQL Server mock returns lowercased owners/tables/keys/columns + enforced/validated
+        MockCatalogDatasource ms_ds("freetds", "Microsoft SQL Server 2022 - 16.0.1000.6",
+            auto sub (string sql, list<auto> args) {
+                if (sql =~ /sys\.foreign_keys/) {
+                    return {
+                        "constraint_name": ("FK_Child_Parent", "FK_Child_Parent", "FK_Untrusted"),
+                        "source_schema": ("AppSchema", "AppSchema", "AppSchema"),
+                        "source_table": ("ChildTbl", "ChildTbl", "ChildTbl"),
+                        "target_schema": ("RefSchema", "RefSchema", "RefSchema"),
+                        "target_table": ("ParentTbl", "ParentTbl", "OtherTbl"),
+                        "referenced_key": ("PK_ParentTbl", "PK_ParentTbl", "UIX_OtherTbl_Code"),
+                        "is_disabled": (0, 0, 1),
+                        "is_not_trusted": (0, 0, 1),
+                        "source_column": ("Z_Col", "A_Col", "Code_Ref"),
+                        "target_column": ("Y_Col", "X_Col", "Code"),
+                        "on_delete": ("CASCADE", "CASCADE", "NO_ACTION"),
+                        "on_update": ("NO_ACTION", "NO_ACTION", "SET_NULL"),
+                    };
+                }
+                return {};
+            },
+            auto sub (string sql, list<auto> args) {
+                if (sql =~ /serverproperty/i) {
+                    return {"product_version": "16.0.1000.6"};
+                }
+                return {"schema": "AppSchema"};
+            });
+        MssqlTable ms_tbl(ms_ds, "AppSchema.ChildTbl");
+        assertFalse(ms_tbl.is_sybase);
+        hash<string, hash<ForeignConstraintInfo>> rv = ms_tbl.describeForeignConstraints();
+        assertEq(2, rv.size());
+
+        hash<ForeignConstraintInfo> fk1 = rv.fk_child_parent;
+        assertEq("fk_child_parent", fk1.name);
+        assertEq("appschema", fk1.source_owner);
+        assertEq("childtbl", fk1.source_table);
+        assertEq("refschema", fk1.target_owner);
+        assertEq("parenttbl", fk1.target_table);
+        assertEq("refschema", fk1.referenced_key_owner);
+        assertEq("pk_parenttbl", fk1.referenced_key);
+        assertEq((
+            <ForeignConstraintColumnPairInfo>{"source_column": "z_col", "target_column": "y_col"},
+            <ForeignConstraintColumnPairInfo>{"source_column": "a_col", "target_column": "x_col"},
+        ), fk1.columns);
+        assertEq(True, fk1.enforced);
+        assertEq(True, fk1.validated);
+        assertEq(NOTHING, fk1.deferrable);
+        assertEq(NOTHING, fk1.initially_deferred);
+        assertEq(FK_CASCADE, fk1.on_delete);
+        assertEq(NOTHING, fk1.on_update);
+
+        hash<ForeignConstraintInfo> fk2 = rv.fk_untrusted;
+        assertEq("uix_othertbl_code", fk2.referenced_key);
+        assertEq(False, fk2.enforced);
+        assertEq(False, fk2.validated);
+        assertEq(NOTHING, fk2.on_delete);
+        assertEq(FK_SET_NULL, fk2.on_update);
+    }
+
+    private mysqlMockTest() {
+        MockCatalogDatasource ds("mysql", 80036,
+            auto sub (string sql, list<auto> args) {
+                if (sql =~ /information_schema\.referential_constraints/) {
+                    return {
+                        "constraint_name": ("FK_Mixed", "FK_Mixed"),
+                        "source_owner": ("AppDb", "AppDb"),
+                        "source_table": ("ChildTbl", "ChildTbl"),
+                        "target_owner": ("RefDb", "RefDb"),
+                        "target_table": ("ParentTbl", "ParentTbl"),
+                        "referenced_key_owner": ("RefDb", "RefDb"),
+                        "referenced_key": ("PRIMARY", "PRIMARY"),
+                        "source_column": ("SecondCol", "FirstCol"),
+                        "target_column": ("KeyB", "KeyA"),
+                        "delete_rule": ("SET NULL", "SET NULL"),
+                        "update_rule": ("CASCADE", "CASCADE"),
+                    };
+                }
+                return {};
+            });
+        MysqlTable tbl(ds, "AppDb.ChildTbl");
+        hash<string, hash<ForeignConstraintInfo>> rv = tbl.describeForeignConstraints();
+        assertEq(("FK_Mixed",), keys rv);
+        hash<ForeignConstraintInfo> fk = rv.FK_Mixed;
+        assertEq("FK_Mixed", fk.name);
+        assertEq("AppDb", fk.source_owner);
+        assertEq("ChildTbl", fk.source_table);
+        assertEq("RefDb", fk.target_owner);
+        assertEq("ParentTbl", fk.target_table);
+        assertEq("RefDb", fk.referenced_key_owner);
+        assertEq("PRIMARY", fk.referenced_key);
+        assertEq((
+            <ForeignConstraintColumnPairInfo>{"source_column": "SecondCol", "target_column": "KeyB"},
+            <ForeignConstraintColumnPairInfo>{"source_column": "FirstCol", "target_column": "KeyA"},
+        ), fk.columns);
+        assertEq(NOTHING, fk.enforced);
+        assertEq(NOTHING, fk.validated);
+        assertEq(NOTHING, fk.deferrable);
+        assertEq(NOTHING, fk.initially_deferred);
+        assertEq(FK_SET_NULL, fk.on_delete);
+        assertEq(FK_CASCADE, fk.on_update);
+    }
+
+    private firebirdMockTest() {
+        MockCatalogDatasource ds("jdbc", "4.0",
+            auto sub (string sql, list<auto> args) {
+                if (sql =~ /rdb\$ref_constraints/) {
+                    return {
+                        "constraint_name": ("fk_fb_orders", "fk_fb_orders"),
+                        "source_table": ("child_tbl", "child_tbl"),
+                        "target_table": ("parent_tbl", "parent_tbl"),
+                        "referenced_key": ("pk_parent_tbl", "pk_parent_tbl"),
+                        "deferrable": ("NO", "NO"),
+                        "initially_deferred": ("NO", "NO"),
+                        "column_name": ("z_id", "a_id"),
+                        "target_column": ("k2", "k1"),
+                        "delete_rule": ("CASCADE", "CASCADE"),
+                        "update_rule": ("RESTRICT", "RESTRICT"),
+                    };
+                }
+                return {};
+            });
+        XdbcFirebirdTable tbl(ds, "child_tbl");
+        hash<string, hash<ForeignConstraintInfo>> rv = tbl.describeForeignConstraints();
+        assertEq(("fk_fb_orders",), keys rv);
+        hash<ForeignConstraintInfo> fk = rv.fk_fb_orders;
+        assertEq("fk_fb_orders", fk.name);
+        assertEq(NOTHING, fk.source_owner);
+        assertEq("child_tbl", fk.source_table);
+        assertEq(NOTHING, fk.target_owner);
+        assertEq("parent_tbl", fk.target_table);
+        assertEq(NOTHING, fk.referenced_key_owner);
+        assertEq("pk_parent_tbl", fk.referenced_key);
+        assertEq((
+            <ForeignConstraintColumnPairInfo>{"source_column": "z_id", "target_column": "k2"},
+            <ForeignConstraintColumnPairInfo>{"source_column": "a_id", "target_column": "k1"},
+        ), fk.columns);
+        assertEq(NOTHING, fk.enforced);
+        assertEq(NOTHING, fk.validated);
+        assertEq(False, fk.deferrable);
+        assertEq(False, fk.initially_deferred);
+        assertEq(FK_CASCADE, fk.on_delete);
+        assertEq(NOTHING, fk.on_update);
+    }
+
+    private oracleMockTest() {
+        # Test both native_case = False and native_case = True, plus hidden cross-schema referenced key
+        code make_ds = MockCatalogDatasource sub () {
+            return new MockCatalogDatasource("oracle", "23.0",
+                auto sub (string sql, list<auto> args) {
+                    if (sql =~ /constraint_type = 'R'/) {
+                        return {
+                            "constraint_name": ("FK_VIS", "FK_VIS", "FK_HIDDEN"),
+                            "source_owner": ("APP", "APP", "APP"),
+                            "source_table": ("CHILD", "CHILD", "CHILD"),
+                            "referenced_key_owner": ("OTHER", "OTHER", "SECRET"),
+                            "referenced_key": ("PK_PARENT", "PK_PARENT", "PK_SECRET"),
+                            "target_owner": ("OTHER", "OTHER", NULL),
+                            "target_table": ("PARENT", "PARENT", NULL),
+                            "status": ("ENABLED", "ENABLED", "DISABLED"),
+                            "validated": ("NOT VALIDATED", "NOT VALIDATED", "NOT VALIDATED"),
+                            "deferrable": ("DEFERRABLE", "DEFERRABLE", "NOT DEFERRABLE"),
+                            "deferred": ("DEFERRED", "DEFERRED", "IMMEDIATE"),
+                            "delete_rule": ("CASCADE", "CASCADE", "NO ACTION"),
+                            "source_column": ("Z_COL", "A_COL", "S_ID"),
+                            "cols2_target_owner": ("OTHER", "OTHER", NULL),
+                            "cols2_target_table": ("PARENT", "PARENT", NULL),
+                            "target_column": ("Y_COL", "B_COL", NULL),
+                        };
+                    }
+                    return {};
+                },
+                auto sub (string sql, list<auto> args) {
+                    if (sql =~ /from all_tables/i) {
+                        return {"tablespace_name": "USERS", "read_only": "NO", "dropped": "NO"};
+                    }
+                    return NOTHING;
+                },
+                "reader");
+        };
+
+        # native_case = False
+        OracleTable t_lwr(make_ds(), "app.child", {"native_case": False});
+        hash<string, hash<ForeignConstraintInfo>> rv_lwr = t_lwr.describeForeignConstraints();
+        assertEq(2, rv_lwr.size());
+        hash<ForeignConstraintInfo> vis = rv_lwr.fk_vis;
+        assertEq("fk_vis", vis.name);
+        assertEq("app", vis.source_owner);
+        assertEq("child", vis.source_table);
+        assertEq("other", vis.target_owner);
+        assertEq("parent", vis.target_table);
+        assertEq("other", vis.referenced_key_owner);
+        assertEq("pk_parent", vis.referenced_key);
+        assertEq((
+            <ForeignConstraintColumnPairInfo>{"source_column": "z_col", "target_column": "y_col"},
+            <ForeignConstraintColumnPairInfo>{"source_column": "a_col", "target_column": "b_col"},
+        ), vis.columns);
+        assertEq(True, vis.enforced);
+        assertEq(False, vis.validated);
+        assertEq(True, vis.deferrable);
+        assertEq(True, vis.initially_deferred);
+        assertEq(FK_CASCADE, vis.on_delete);
+        assertEq(NOTHING, vis.on_update);
+
+        # Hidden cross-schema target does NOT throw; returns partial metadata with target_table/target_column NOTHING
+        hash<ForeignConstraintInfo> hid = rv_lwr.fk_hidden;
+        assertEq("fk_hidden", hid.name);
+        assertEq("app", hid.source_owner);
+        assertEq("child", hid.source_table);
+        assertEq("secret", hid.target_owner);
+        assertEq(NOTHING, hid.target_table);
+        assertEq("secret", hid.referenced_key_owner);
+        assertEq("pk_secret", hid.referenced_key);
+        assertEq((
+            <ForeignConstraintColumnPairInfo>{"source_column": "s_id", "target_column": NOTHING},
+        ), hid.columns);
+        assertEq(False, hid.enforced);
+        assertEq(False, hid.validated);
+        assertEq(False, hid.deferrable);
+        assertEq(False, hid.initially_deferred);
+        assertEq(NOTHING, hid.on_delete);
+        assertEq(NOTHING, hid.on_update);
+
+        # native_case = True preserves exact catalog case across all fields symmetrically
+        OracleTable t_nat(make_ds(), "APP.CHILD", {"native_case": True});
+        hash<string, hash<ForeignConstraintInfo>> rv_nat = t_nat.describeForeignConstraints();
+        assertEq("FK_VIS", rv_nat.FK_VIS.name);
+        assertEq("APP", rv_nat.FK_VIS.source_owner);
+        assertEq("CHILD", rv_nat.FK_VIS.source_table);
+        assertEq("OTHER", rv_nat.FK_VIS.target_owner);
+        assertEq("PARENT", rv_nat.FK_VIS.target_table);
+        assertEq("OTHER", rv_nat.FK_VIS.referenced_key_owner);
+        assertEq("PK_PARENT", rv_nat.FK_VIS.referenced_key);
+        assertEq((
+            <ForeignConstraintColumnPairInfo>{"source_column": "Z_COL", "target_column": "Y_COL"},
+            <ForeignConstraintColumnPairInfo>{"source_column": "A_COL", "target_column": "B_COL"},
+        ), rv_nat.FK_VIS.columns);
+        assertEq("SECRET", rv_nat.FK_HIDDEN.target_owner);
+        assertEq(NOTHING, rv_nat.FK_HIDDEN.target_table);
+        assertEq("PK_SECRET", rv_nat.FK_HIDDEN.referenced_key);
+        assertEq((
+            <ForeignConstraintColumnPairInfo>{"source_column": "S_ID", "target_column": NOTHING},
+        ), rv_nat.FK_HIDDEN.columns);
+    }
+}

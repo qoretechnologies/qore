@@ -40,7 +40,7 @@
 module ConfluenceDataProvider {
     # the module registers process-wide functionality (data provider factories, types, apps or callbacks)
     domains = "PROCESS_CONTROL";
-    version = "1.5";
+    version = "1.6";
     desc = "user module providing a data provider API for Confluence Cloud";
     author = "Qore Technologies <info@qoretechnologies.com>";
     url = "https://qore.org";
@@ -284,6 +284,11 @@ printf("%d pages\n", all.size());
     @endcode
 
     @section confluencedataproviderrelnotes Release Notes
+
+    @subsection confluencedataproviderv1_6 ConfluenceDataProvider v1.6
+    - the choices of the options of an event action come from the listing actions of the application, with the
+      connection and the values that the form already has
+      (<a href="https://github.com/qoretechnologies/qore/issues/10313">issue 10313</a>)
 
     @subsection confluencedataproviderv1_5 ConfluenceDataProvider v1.5
     - the event actions declare the options of their events, and the values that are set on an action reach its event

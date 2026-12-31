@@ -3411,7 +3411,7 @@ struct QoreAOTDebugMetadata {
     const uint8_t* borrowed_data = nullptr;
     uint32_t borrowed_size = 0;
     mutable std::unique_ptr<QoreAOTBinaryReader> reader;
-    mutable std::mutex reader_mutex;
+    mutable QoreForkSafeMutex reader_mutex;
     // Borrowed input: the open of the reader that this object is made from, whose decompressed metadata getReader()
     // reads instead of opening the input again while it is alive (qore#6702)
     QoreAOTBinaryReaderRef open_ref;
@@ -3523,7 +3523,7 @@ struct QoreAOTDebugMetadata {
     }
 
     const QoreAOTBinaryReader* getReader(std::string& error) const {
-        std::lock_guard<std::mutex> lock(reader_mutex);
+        std::lock_guard<QoreForkSafeMutex> lock(reader_mutex);
         if (reader) {
             return reader.get();
         }
@@ -3565,6 +3565,10 @@ struct QoreAOTLazyClosureIR {
     std::vector<LocalVar*> body_locals;
 };
 
+#ifdef DEBUG
+std::atomic<int> qore_dbg_resolutions_renewed{0};
+#endif
+
 struct QoreAOTLazyFunctionIR {
     struct Entry {
         uint32_t slot_entry_offset = 0;
@@ -3573,17 +3577,55 @@ struct QoreAOTLazyFunctionIR {
         std::string source_name;
     };
 
-    explicit QoreAOTLazyFunctionIR(QoreProgram* pgm)
-        : pgm(pgm), resolution_cache{pgm}, type_resolver(pgm) {
+    //! the names that were resolved; a call that builds a context changes them in many steps
+    struct Resolution {
+        AOTSlotResolutionCache cache;
+        QoreAOTTypeResolver type_resolver;
+        //! in a child process of fork(): the state that a thread of the parent was changing, which is not used any
+        //! more, also not destroyed
+        Resolution* abandoned;
+
+        explicit Resolution(QoreProgram* pgm, Resolution* abandoned = nullptr)
+            : cache{pgm}, type_resolver(pgm), abandoned(abandoned) {
+        }
+    };
+
+    explicit QoreAOTLazyFunctionIR(QoreProgram* pgm) : pgm(pgm), resolution(new Resolution(pgm)) {
+    }
+
+    ~QoreAOTLazyFunctionIR() {
+        // a thread that was changing it in the parent process of fork() left it half changed: it is not destroyed
+        std::lock_guard<QoreForkSafeMutex> lock(resolution_mutex);
+        if (!resolution_mutex.wasAbandoned()) {
+            delete resolution;
+        }
+    }
+
+    QoreAOTLazyFunctionIR(const QoreAOTLazyFunctionIR&) = delete;
+    QoreAOTLazyFunctionIR& operator=(const QoreAOTLazyFunctionIR&) = delete;
+
+    //! returns the names that were resolved; called with \ref resolution_mutex held
+    Resolution& getResolution() const {
+        if (resolution_mutex.wasAbandoned()) {
+            resolution = new Resolution(pgm, resolution);
+            resolution_mutex.clearAbandoned();
+#ifdef DEBUG
+            ++qore_dbg_resolutions_renewed;
+#endif
+        }
+        return *resolution;
     }
 
     std::shared_ptr<const QoreAOTDebugMetadata> metadata;
     QoreProgram* pgm;
     QoreProgram* local_owner_pgm = nullptr;
     std::vector<Entry> entries;
-    mutable std::mutex resolution_mutex;
-    mutable AOTSlotResolutionCache resolution_cache;
-    mutable QoreAOTTypeResolver type_resolver;
+    //! serializes the building of the contexts, which use \ref resolution
+    mutable QoreForkSafeMutex resolution_mutex;
+
+private:
+    //! see getResolution()
+    mutable Resolution* resolution;
 };
 
 void qore_aot_note_code_without_debugging(QoreProgram* pgm, const char* label) {
@@ -9371,10 +9413,11 @@ QoreAOTContext* qore_aot_materialize_lazy_function_context(
 
     ExceptionSink local_xsink;
     ExceptionSink* build_xsink = xsink ? xsink : &local_xsink;
-    std::lock_guard<std::mutex> resolution_lock(lazy_ir.resolution_mutex);
+    std::lock_guard<QoreForkSafeMutex> resolution_lock(lazy_ir.resolution_mutex);
+    QoreAOTLazyFunctionIR::Resolution& resolution = lazy_ir.getResolution();
     const bool use_resolution_cache = !q_env_is_set("QORE_DISABLE_AOT_RESOLUTION_CACHE");
     AOTSlotResolutionCacheScope resolution_cache_scope(
-        use_resolution_cache ? &lazy_ir.resolution_cache : nullptr);
+        use_resolution_cache ? &resolution.cache : nullptr);
     // A first runtime call is a namespace reader, even though it builds private slot metadata.
     // Taking parse ownership here deadlocks against a module initializer waiting for this call.
     // The resolution mutex protects the shared resolver, and the Program's metadata lock protects
@@ -9388,13 +9431,16 @@ QoreAOTContext* qore_aot_materialize_lazy_function_context(
         return nullptr;
     }
     qore_root_ns_private::RuntimeNamespaceReadLocker rnl(qore_root_ns_private::get(*lazy_ir.pgm->getRootNS()));
+#ifdef DEBUG
+    qore_dbg_prepare_point("aot_context");
+#endif
     // The context is built on the function's first call, in the caller's context; the variants resolved while
     // building it are checked against the function's own parse options, as the parser checks them for the same
     // source, never against those of the caller (#5556)
     LoadTimeParseOptionsHelper function_poh(uvb->getParseOptions(lazy_ir.pgm->getParseOptions()));
     std::string build_error;
     QoreAOTContext* ctx = buildContextFromSlotMap(reader, ptr, entry_end,
-        uvb, lazy_ir.pgm, aot_func, serialized_name, entry_end, &lazy_ir.type_resolver,
+        uvb, lazy_ir.pgm, aot_func, serialized_name, entry_end, &resolution.type_resolver,
         &build_error, lazy_ir.metadata, section_data, lazy_entry.class_ctx,
         nullptr, nullptr, lazy_ir.local_owner_pgm ? lazy_ir.local_owner_pgm : lazy_ir.pgm);
     if (!ctx) {

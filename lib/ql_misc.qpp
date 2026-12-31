@@ -335,6 +335,10 @@ static int64 value_byte_size_intern(const QoreValue& v, ExceptionSink* xsink, un
             if (depth >= QORE_VALUE_BYTE_SIZE_RECURSION_LIMIT) {
                 return value_byte_size_without_recursion(v, xsink);
             }
+            // checks the limits as well
+            if (q_check_stack(xsink)) {
+                return 0;
+            }
             int64 total = 0;
             const QoreListNode* l = v.get<const QoreListNode>();
             ConstListIterator li(l);
@@ -353,6 +357,10 @@ static int64 value_byte_size_intern(const QoreValue& v, ExceptionSink* xsink, un
         case NT_HASH: {
             if (depth >= QORE_VALUE_BYTE_SIZE_RECURSION_LIMIT) {
                 return value_byte_size_without_recursion(v, xsink);
+            }
+            // checks the limits as well
+            if (q_check_stack(xsink)) {
+                return 0;
             }
             int64 total = 0;
             const QoreHashNode* h = v.get<const QoreHashNode>();

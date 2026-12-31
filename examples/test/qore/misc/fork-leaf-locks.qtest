@@ -49,6 +49,8 @@ class ForkLeafLocksTest inherits QUnit::Test {
             "native_call_names",
             "class_member_add",
             "class_data_registry",
+            "class_ancestry_registry",
+            "retryable_once",
         );
 
         const Opts = PO_NEW_STYLE | PO_REQUIRE_TYPES | PO_STRICT_ARGS | PO_STRONG_ENCAPSULATION;
@@ -66,14 +68,14 @@ class ForkLeafLocksTest inherits QUnit::Test {
             "dbg_async_io_pending_releases", "dbg_async_io_sync_releases", "dbg_async_io_wait_registration_pause",
             "dbg_detached_async_io_sockets", "dbg_fast_release_hold", "dbi_objects", "debug_attach_frames",
             "encodings", "external_thread_reaper", "external_types", "governed_attach_records", "hazard_wait",
-            "isolated_modules", "jit_bg_queue", "jit_cache", "left_programs", "module_options", "namespace_locations",
-            "node_watches", "opaque_target_shards", "owned_descriptors", "parse_options_values", "private_data_rules",
-            "program_cache_create", "program_caches", "program_cleanup", "program_registry",
-            "program_thread_containers", "quic_test_settings", "quic_ticket_cache", "registered_store_pins",
-            "sandbox_binary_charges", "sandbox_enclosing_cancel_callbacks", "sandbox_enforcement_level",
-            "sandbox_slot_waiters", "sandbox_untrusted_creators", "scan_done_wait", "scan_wait_notify", "scan_waits",
-            "ssl_trust_stores", "thread_cleanup_list", "thread_local_vars", "tpd_live_count", "u_tld_seq",
-            "utc_offset_zones", "watchdog"
+            "ir_analysis", "isolated_modules", "jit_bg_queue", "jit_cache", "left_programs", "module_enforcement",
+            "module_options", "namespace_locations", "node_watches", "opaque_target_shards", "owned_descriptors",
+            "parse_options_values", "private_data_rules", "program_cache_create", "program_caches", "program_cleanup",
+            "program_registry", "program_thread_containers", "quic_test_settings", "quic_ticket_cache",
+            "registered_store_pins", "sandbox_binary_charges", "sandbox_enclosing_cancel_callbacks",
+            "sandbox_enforcement_level", "sandbox_slot_waiters", "sandbox_untrusted_creators", "scan_done_wait",
+            "scan_wait_notify", "scan_waits", "ssl_trust_stores", "thread_cleanup_list", "thread_local_vars",
+            "tpd_live_count", "u_tld_seq", "utc_offset_zones", "watchdog"
         );
 
         #! the source of the generic declaration whose caches the child uses
@@ -105,6 +107,8 @@ class ForkLeafLocksTest inherits QUnit::Test {
             \testPollOperations());
         addTestCase("a child commits a class after another thread held the lock of the registry of class data at "
             "fork()", \testClassDataRegistry());
+        addTestCase("fork() while another thread runs an action that is run once", \onceTest());
+        addTestCase("fork() while another thread analyzes a function for the IR interpreter", \analysisTest());
         addTestCase("the process-wide locks", \processLocksTest());
         addTestCase("the per-object cache locks", \stripesTest());
         addTestCase("an unknown stripe", \unknownStripeTest());
@@ -257,6 +261,41 @@ class ForkLeafLocksTest inherits QUnit::Test {
         return p.callFunction("f") instanceof Mutex ? 0 : 1;
     }
 
+    onceTest() {
+        if (!Option::HAVE_FORK) {
+            testSkip("fork() is not available");
+        }
+        if (!Option::HAVE_LIBRARY_DEBUGGING) {
+            testSkip("the test needs a debug build of the library");
+        }
+        # the lowering of a function to IR and the results that are made once for one object: a child made meanwhile
+        # waited forever for the thread that made them, which does not exist in it (qore#9941)
+        foreach string what in ("once", "mutex") {
+            hash<auto> r = call_function("dbg_fork_while_once_running", what);
+            assertEq(0, r.status, sprintf("%y: a child and its child run the action once", what));
+            assertEq(1, r.runs, sprintf("%y: the parent runs the action once", what));
+        }
+    }
+
+    analysisTest() {
+        checkPreparation();
+        # the analysis changes the function in many steps: fork() waits until it is made, so that the child finds the
+        # function either not analyzed or ready, and never the function's lock held (qore#9941)
+        Program p(Opts | PO_ALLOW_REPARSE);
+        p.parse("int sub f(int n) { int s = 0; for (int i = 0; i < n; ++i) { s += i; } return s; }",
+            "fork-leaf-locks-analysis");
+        hash<auto> r = forkWhilePrepared("ir_analysis", p, 45, int sub () {
+            if (p.callFunction("f", 10) != 45) {
+                return 1;
+            }
+            # that thread was also running in the Program, and never leaves it in the child
+            p.parse("int sub g() { return f(11); }", "fork-leaf-locks-analysis-child");
+            return p.callFunction("g") == 55 ? 0 : 2;
+        }, 10);
+        assertEq(0, r.status, "the child runs the function that another thread analyzed and parses into its Program");
+        assertTrue(r.waited, "fork() waited for the analysis");
+    }
+
     processLocksTest() {
         foreach string name in (ProcessLocks) {
             hash<auto> r = forkWhileTypeLockHeld(name);
@@ -319,6 +358,37 @@ class ForkLeafLocksTest inherits QUnit::Test {
         assertThrows("DBG-FORK-ERROR", "no type retirement lock named", sub () {
             call_function("dbg_fork_while_type_lock_held", sprintf("cache_stripe:%d", Stripes));
         });
+    }
+
+    #! skips the test case if functions are not prepared for the IR interpreter
+    private checkPreparation() {
+        if (!Option::HAVE_FORK) {
+            testSkip("fork() is not available");
+        }
+        if (!Option::HAVE_LIBRARY_DEBUGGING) {
+            testSkip("the test needs a debug build of the library");
+        }
+        if ((new Program(PO_MODERN)).getExecMode() == EM_AST) {
+            testSkip("nothing is lowered to IR in the AST mode");
+        }
+    }
+
+    #! forks while another thread, which calls the function "f" of \a p with \a arg, is held at the point named
+    /** the child runs \a child; the thread goes on afterwards and its call must return \a expected */
+    private hash<auto> forkWhilePrepared(string point, Program p, int expected, code child, int arg) {
+        Queue result();
+        # the hold is armed by the thread that is to be held, so that no other one reaches the point first
+        background sub () {
+            try {
+                call_function("dbg_prepare_hold", point);
+                result.push(p.callFunction("f", arg));
+            } catch (hash<ExceptionInfo> ex) {
+                result.push(sprintf("%s: %s", ex.err, ex.desc));
+            }
+        }();
+        hash<auto> r = call_function("dbg_fork_while_prepare_held", child);
+        assertEq(expected, result.get(60s), "the parent's call goes on: " + point);
+        return r;
     }
 
     private forkWhileHeld(string name, *code child) {

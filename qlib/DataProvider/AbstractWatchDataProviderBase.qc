@@ -391,7 +391,12 @@ constructor(RestClientIo::RestClientIo rest, *hash<auto> options)
             started = False;
             wg.done();
         }
-        background pollThread();
+        # the thread gives up the provider before it reports its end (issue #10454)
+        Queue job();
+        # the variable keeps the provider: a closure alone does not
+        AbstractWatchDataProviderBase prov = self;
+        job.push(sub () { prov.pollThread(); });
+        background BackgroundCall::run(job, wg);
     }
 
     #! Called to stop generating events
@@ -407,25 +412,30 @@ constructor(RestClientIo::RestClientIo rest, *hash<auto> options)
 
     #! Stops event generation and waits for the polling thread to exit
     /** A provider whose polling never started is only marked stopped: it has no polling operation to cancel and no
-        thread to wait for (also a copy, which does not share the original's polling, see copy())
+        thread to wait for (also a copy, which does not share the original's polling, see copy()).  A thread that could
+        not start to poll is waited for, as it still holds the provider while it logs the error.
+
+        The polling thread itself does not wait: an observer can stop the events in it, and the thread can hold the last
+        reference to the provider, whose destructor stops the events in it then; it ends once this has returned.
     */
     private stopEventsIntern() {
+        bool polling;
         {
             AutoLock al(sleep_m);
             stop_flag = True;
             sleep_cond.broadcast();
-            if (!started) {
-                return;
+            polling = started;
+        }
+        if (polling) {
+            # Cancel any in-flight polling operation (e.g., a blocked HTTP request)
+            try {
+                cancelPollOperation();
+            } catch (hash<ExceptionInfo> ex) {
+                # Ignore cancel errors to ensure wg.wait() always runs
             }
+            cancelPollThread();
         }
-        # Cancel any in-flight polling operation (e.g., a blocked HTTP request)
-        try {
-            cancelPollOperation();
-        } catch (hash<ExceptionInfo> ex) {
-            # Ignore cancel errors to ensure wg.wait() always runs
-        }
-        cancelPollThread();
-        wg.wait();
+        BackgroundCall::wait(wg);
     }
 
     #! Cancels the polling thread, so that a blocking operation in it, such as an HTTP request, ends at once
@@ -443,16 +453,16 @@ constructor(RestClientIo::RestClientIo rest, *hash<auto> options)
 
     #! Polling thread main loop
     private pollThread() {
-        on_exit wg.done();
         *CancellationScope scope;
         try {
             scope = new CancellationScope(NOTHING, "event polling stopped");
         } catch (hash<ExceptionInfo> ex) {
-            # polling cannot start: the error is reported, and the provider is no longer active
-            {
+            # polling cannot start: the error is reported, and the provider is no longer active (also in a cancelled
+            # thread, which gets no lock)
+            defer_thread_cancel(sub () {
                 AutoLock al(sleep_m);
                 started = False;
-            }
+            });
             logPollError(ex);
             return;
         }

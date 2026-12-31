@@ -1890,6 +1890,9 @@ void QoreSandboxBudgetStack::leaveIntern(int tid, const void* owner) {
     if ((limited || (thread_list.getCancelBits(tid) & QCR_SANDBOX_LIMIT)) && !lost_owner && !refused_owner) {
         thread_list.clearSandboxLimit(tid, *this);
     }
+    if (frames.empty()) {
+        qore_reset_walk_past_limit();
+    }
 }
 
 void QoreSandboxBudgetStack::capture(QoreSandboxBudgetList& out) const {

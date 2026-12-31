@@ -32,7 +32,13 @@
     only the path holds, and paths that hold no container or no value (qore#7242).  The AST interpreter changed the
     literals of the program, and every mode changed the other owner of a shared container.
 
-    The program is in \c weak-reference-unique-source/.
+    \c weak-reference-converted-source.q covers the conversion of a container with one holder to another type: the weak
+    references to it designate the converted value; \c weak-reference-converted-elements-source.q covers it when the
+    elements are converted, too, which only the interpreters do without a copy (qore#9670);
+    \c weak-reference-equal-type-source.q covers the assignment of a list to a variable of an equal type, which changes
+    the type of the list and none of its values.
+
+    The programs are in \c weak-reference-unique-source/.
 */
 class WeakReferenceUniqueSourceTest inherits QUnit::Test {
     private {
@@ -40,7 +46,11 @@ class WeakReferenceUniqueSourceTest inherits QUnit::Test {
         string dir = get_script_dir() + "/weak-reference-unique-source";
 
         const Modes = ("ast", "ir", "jit", "tiered");
-        const Programs = ("weak-reference-unique-source", "weak-reference-unique-path-source");
+        const Programs = ("weak-reference-unique-source", "weak-reference-unique-path-source",
+            "weak-reference-converted-source");
+        # programs whose output native code does not give (see the program)
+        const InterpretedModes = ("ast", "ir");
+        const InterpretedPrograms = ("weak-reference-converted-elements-source", "weak-reference-equal-type-source");
     }
 
     constructor() : QUnit::Test("WeakReferenceUniqueSourceTest", "1.0", \ARGV) {
@@ -78,6 +88,11 @@ class WeakReferenceUniqueSourceTest inherits QUnit::Test {
     testModes() {
         foreach string name in (Programs) {
             foreach string mode in (Modes) {
+                assertEq(expected(name), run(name, mode), name + " " + mode);
+            }
+        }
+        foreach string name in (InterpretedPrograms) {
+            foreach string mode in (InterpretedModes) {
                 assertEq(expected(name), run(name, mode), name + " " + mode);
             }
         }

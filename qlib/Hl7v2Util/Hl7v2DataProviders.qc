@@ -25,6 +25,15 @@
 #! Hl7v2Util module namespace
 public namespace Hl7v2Util {
     #! HL7 v2 read data provider
+    /** Each search reads the file or data from the beginning.  A path that is not a regular file, such as a named pipe,
+        supports one search; a second search raises HL7V2-READ-ERROR.
+
+        The constructor opens a file, so that it raises the errors of the path, but reads no data; errors in the data
+        are raised by the search.
+
+        The text is kept in memory until the iterator of the search ends; an object given with
+        @ref DataProvider::AbstractDataProcessor::setKeepLimit() "setKeepLimit()" can limit it.
+    */
     public class Hl7v2ReadDataProvider inherits DataProvider::AbstractDataProvider {
         public {
             const ResponseType = Hl7v2SegmentDataType;
@@ -55,7 +64,23 @@ public namespace Hl7v2Util {
         }
 
         private {
-            hash<Hl7v2MessageInfo> message;
+            #! The absolute path of the file
+            *string path;
+
+            #! What text that is not valid in its encoding gives
+            *string encoding_errors;
+
+            #! Inline data
+            *string data;
+        }
+
+        private:internal {
+            # the path is not a regular file, such as a named pipe: its data can be read only once.  Not kept with a
+            # serialized provider, as the one made from it has not opened the path
+            transient *bool read_once;
+
+            # the stream that the constructor opened on such a path, until it is searched
+            transient *Qore::InputStream stream;
         }
 
         #! Creates the read provider from options
@@ -63,19 +88,25 @@ public namespace Hl7v2Util {
             # a plain copy without a hashdecl, as reading a member that a typed hash does not declare raises an
             # exception (qore#10260)
             hash<auto> h += opts;
-            string data;
             if (h.data) {
                 data = h.data;
             } else if (h.path) {
                 # the path is the creator's input (qore#7806)
                 check_creator_file_access("the 'path' option of the HL7 v2 read data provider");
-                # HL7 v2 files are often in ISO-8859-1: "latin1" reads such a file that is not valid UTF-8
-                data = File::readTextFile(h.path, encoding_errors: h.encoding_errors);
+                path = absolute_path(h.path) ? h.path : getcwd2() + DirSep + h.path;
+                encoding_errors = h.encoding_errors;
+                # errors of the path and of the option are raised at construction
+                Qore::InputStream is = new FileInputStream(path);
+                getReader(is);
+                *string type = hstat(path).type;
+                if (exists type && type != "REGULAR" && type != "DIRECTORY") {
+                    # opening a pipe again would wait for another writer and lose what was written to this stream
+                    read_once = True;
+                    stream = is;
+                }
             } else {
                 throw "HL7V2-READ-ERROR", "one of `path` or `data` must be provided";
             }
-            Hl7v2Base base();
-            message = base.parseMessage(data);
         }
 
         #! Returns the provider name
@@ -93,12 +124,48 @@ public namespace Hl7v2Util {
 
         private AbstractDataProviderRecordIterator searchRecordsImpl(*hash<auto> where_cond,
                 *hash<auto> search_options) {
-            return new Hl7v2SegmentRecordIterator(message.segments, where_cond, search_options);
+            return getIterator(where_cond, search_options);
         }
 
         private AbstractDataProviderRecordIterator searchRecordsImpl(*hash<DataProviderExpression> where_cond,
                 *hash<auto> search_options) {
-            return new Hl7v2SegmentRecordIterator(message.segments, where_cond, search_options);
+            return getIterator(where_cond, search_options);
+        }
+
+        private:internal AbstractDataProviderRecordIterator getIterator(*hash<auto> where_cond,
+                *hash<auto> search_options) {
+            # with a limit, counts the text until the iterator with the segments ends
+            *object kept = keep_limited ? countKeptData("hl7v2-read") : NOTHING;
+            Hl7v2Base base();
+            return new Hl7v2SegmentRecordIterator(base.parseMessage(readText(kept)).segments, where_cond,
+                search_options, kept);
+        }
+
+        # returns the text; asks the limit, if there is one, before it is kept
+        private:internal string readText(*object kept) {
+            if (exists data) {
+                if (kept) {
+                    kept.add(data.size());
+                }
+                return data;
+            }
+            Qore::InputStream is = read_once ? takeStream() : new FileInputStream(path);
+            if (kept) {
+                is = new BinaryInputStream(kept.readAll(is));
+            }
+            return getReader(is).readString(-1) ?? "";
+        }
+
+        private:internal synchronized Qore::InputStream takeStream() {
+            if (!stream) {
+                throw "HL7V2-READ-ERROR", sprintf("%y is not a regular file and can be searched only once", path);
+            }
+            return remove stream;
+        }
+
+        private:internal StreamReader getReader(Qore::InputStream is) {
+            # HL7 v2 files are often in ISO-8859-1: "latin1" reads such a file that is not valid UTF-8
+            return new StreamReader(is, NOTHING, encoding_errors);
         }
     }
 
@@ -212,11 +279,18 @@ hash<auto> result = new Hl7v2WriteDataProvider({"path": "out.hl7"}).createRecord
             int index = -1;
         }
 
-        constructor(list<hash<Hl7v2Segment>> segments, *hash<auto> where_cond, *hash<auto> search_options)
+        private:internal {
+            # counts the text for a limit as long as the segments are kept; a copy has the same object
+            transient *object kept;
+        }
+
+        constructor(list<hash<Hl7v2Segment>> segments, *hash<auto> where_cond, *hash<auto> search_options,
+                *object kept)
                 : AbstractDataProviderRecordIterator(search_options.requires_result, search_options.max_records) {
             self.segments = segments;
             self.where_cond = where_cond;
             self.search_options = search_options;
+            self.kept = kept;
         }
 
         bool valid() {

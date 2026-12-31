@@ -34,6 +34,7 @@
 # strict argument handling
 # enable all warnings
 
+%requires RestClientIo >= 1.42
 %requires(reexport) DataProvider >= 3.70
 %requires(reexport) DiscordRestClient
 %requires(reexport) DiscordWebSocketClient >= 1.9
@@ -41,7 +42,7 @@
 module DiscordDataProvider {
     # the module registers process-wide functionality (data provider factories, types, apps or callbacks)
     domains = "PROCESS_CONTROL";
-    version = "2.10";
+    version = "2.11";
     desc = "user module providing a data provider API for Discord messaging services";
     author = "David Nichols <david@qore.org>";
     url = "http://qore.org";
@@ -156,6 +157,10 @@ module DiscordDataProvider {
     @endverbatim
 
     @section Discorddataprovider_relnotes Release Notes
+
+    @subsection Discorddataprovider_v2_11 DiscordDataProvider v2.11
+    - a lost response no longer causes a second POST or PATCH when Discord may have processed the first request
+      (see @ref RestClientIo::RestClientIo::canRepeatRequest() "request retries", qore#10441)
 
     @subsection Discorddataprovider_v2_10 DiscordDataProvider v2.10
     - a gateway data provider that is deleted closes the connection of its client only if the code that created the

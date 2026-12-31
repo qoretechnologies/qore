@@ -605,7 +605,8 @@ public class WebhookTriggerState {
     #! Deletes a webhook of the infrastructure that nothing else has any more
     /** If the webhook cannot be deleted, for example as the thread was cancelled, this object keeps it, and the next
         call, normally by the next stop or by the destructor of the trigger, tries it again.  Nothing tries it again
-        after the end of the trigger: the exception is the only sign of the webhook then.
+        after the end of the trigger: the exception is the only sign of the webhook then, and its description has the
+        number of the webhooks that are left in the infrastructure.
 
         If the infrastructure says at such a second try that the webhook or its resource is wrong (the codes
         \c SERVICE-WEBHOOK-ERROR and \c SERVICE-REMOVE-RESOURCE-ERROR), the webhook is given up, as this stays the
@@ -619,7 +620,9 @@ public class WebhookTriggerState {
         and without an argument, which could have it; the other webhooks are deleted all the same, and the description
         has the number of the webhooks that could not be deleted if there are several
         @throw THREAD-CANCELLED, PROGRAM-INTERRUPTED, SANDBOX-TIMEOUT, SANDBOX-MEMORY-LIMIT the calling code was
-        stopped; the webhooks that are not deleted yet are kept
+        stopped; the webhooks that are not deleted yet are kept for the next call.  After the end of the trigger, this
+        error goes before any other one, and its description is a fixed text, with the number of the webhooks that are
+        left if there are any
 
         @since %DataProvider 3.71
     */
@@ -631,31 +634,66 @@ public class WebhookTriggerState {
         # of the webhook that the error is for
         *string url = info.url;
         int failed = error ? 1 : 0;
-        while (count-- > 0) {
-            *hash<auto> webhook = takeLeft();
-            if (!webhook) {
-                break;
-            }
-            if (*hash<ExceptionInfo> ex = tryDeletion(webhook, True)) {
-                if (WebhookTriggerState::isInfrastructureError(ex)) {
-                    if (logger) {
-                        logger.warn("%s: a webhook that could not be deleted before is given up: %s", name ?? "webhook",
-                            log_get_masked_exception_code(ex));
+        try {
+            while (count-- > 0) {
+                *hash<auto> webhook = takeLeft();
+                if (!webhook) {
+                    break;
+                }
+                if (*hash<ExceptionInfo> ex = tryDeletion(webhook, True)) {
+                    if (WebhookTriggerState::isInfrastructureError(ex)) {
+                        try {
+                            if (logger) {
+                                logger.warn("%s: a webhook that could not be deleted before is given up: %s",
+                                    name ?? "webhook", log_get_masked_exception_code(ex));
+                            }
+                        } catch () {
+                            # nothing would tell of it
+                            keepLeft(webhook);
+                            rethrow;
+                        }
+                        continue;
                     }
-                    continue;
-                }
-                ++failed;
-                if (!error) {
-                    error = ex;
-                    url = webhook.url;
+                    ++failed;
+                    if (!error || (hasEnded() && !WebhookDelivery::isStop(error) && WebhookDelivery::isStop(ex))) {
+                        error = ex;
+                        url = webhook.url;
+                    }
                 }
             }
+        } catch (hash<ExceptionInfo> ex) {
+            # nothing else tells of the webhooks that are left after the end of the trigger
+            if (!hasEnded()) {
+                rethrow;
+            }
+            if (!error || (!WebhookDelivery::isStop(error) && WebhookDelivery::isStop(ex))) {
+                error = ex;
+            }
         }
-        if (error) {
-            throw error.err, WebhookDelivery::getMaskedText(WebhookTriggerState::getDeletionError(error), (url,))
-                + (failed > 1 ? sprintf("; %d webhooks could not be deleted", failed) : ""),
-                WebhookDelivery::isStop(error) ? error.arg : NOTHING;
+        if (!error) {
+            return;
         }
+        *string text;
+        if (!hasEnded() || !WebhookDelivery::isStop(error)) {
+            try {
+                text = WebhookDelivery::getMaskedText(WebhookTriggerState::getDeletionError(error), (url,));
+            } catch (hash<ExceptionInfo> ex) {
+                if (!hasEnded() || !WebhookDelivery::isStop(ex)) {
+                    rethrow;
+                }
+                error = ex;
+            }
+        }
+        string left_text = hasEnded() ? getLeftWebhooksText(name) : "";
+        if (!exists text) {
+            # the code was stopped after the end of the trigger: nothing here can hide a value in a text, so the text is
+            # a fixed one
+            throw error.err, "the calling code was stopped" + (left_text.val()
+                ? " before all webhooks were deleted" + left_text
+                : ""), error.arg;
+        }
+        throw error.err, text + (failed > 1 ? sprintf("; %d webhooks could not be deleted", failed) : "") + left_text,
+            WebhookDelivery::isStop(error) ? error.arg : NOTHING;
     }
 
     #! Deletes one webhook of the infrastructure that nothing else has any more
@@ -844,6 +882,20 @@ public class WebhookTriggerState {
     private:internal static string getLeftText(string name, string shown) {
         return name + ": the webhook " + shown + " may be left at the service: delete it in its settings if it is "
             "there";
+    }
+
+    #! Returns @ref True if the trigger cannot be started again, so that no other stop follows
+    private:internal synchronized bool hasEnded() {
+        return ended;
+    }
+
+    #! Returns what an error says of the webhooks of the infrastructure that are left when the trigger has ended
+    private:internal string getLeftWebhooksText(*string name) {
+        int count = countLeft();
+        return count
+            ? "; " + (name ?? "webhook") + ": the trigger has ended, and " + count + " of its webhooks "
+                + (count == 1 ? "is" : "are") + " left in the infrastructure"
+            : "";
     }
 
     #! Returns the number of the webhooks that are left to delete
@@ -1367,8 +1419,9 @@ return id;
     }
 
     #! Logs that a service did not delete a webhook
-    /** If the service does not have the webhook (HTTP status 404 or 410), there is nothing left to delete: this is no
-        error.  A service that also answers so if the login may not see the webhook needs a text of its own.
+    /** If the service says that it does not have the webhook (HTTP status 404 or 410), there is normally nothing left
+        to delete.  As many services also answer so if the login may not see the webhook, for example after its rights
+        were changed, this is a warning with the status and both reasons; any other answer is logged as an error.
 
         @param logger the logger, if there is one
         @param name the name of the trigger
@@ -1376,7 +1429,7 @@ return id;
         @param ex the exception of the request; one that stops the calling code must be raised again instead: see
         isStop()
 
-        @return @ref True if the service does not have the webhook any more
+        @return @ref True if the service says that it does not have the webhook
 
         @since %DataProvider 3.74
     */
@@ -1389,7 +1442,8 @@ return id;
         }
         string shown = WebhookTriggerState::getShownRegistration(id);
         if (gone) {
-            logger.info("%s: the service does not have the webhook %s any more", name, shown);
+            logger.warn("%s: the service does not have the webhook %s any more, or this login may not see it "
+                "(status %d)", name, shown, status);
             return True;
         }
         string text = log_get_masked_exception_string(ex);

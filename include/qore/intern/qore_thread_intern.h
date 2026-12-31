@@ -1124,6 +1124,55 @@ DLLLOCAL bool qore_check_cancel_no_limits(const char* operation);
 */
 DLLLOCAL bool qore_check_element_limits(ExceptionSink* xsink, const char* operation);
 
+//! Checks the sandbox limits and the interrupt of the Program in a long operation on one value
+/** As qore_check_element_limits(), but host code and the code of trusted modules stop here as well, after they have
+    done a number of parts past the limit: their cleanup can still look at its values.  q_check_stack() makes the same
+    check for one container in 16.
+
+    @param xsink the exception that qore_check_cancel() raises for the same request is raised here
+    @param operation the label of the operation in the exception
+    @param parts the work done since the last check, in containers, characters or steps
+
+    @return true if an exception was raised
+*/
+DLLLOCAL bool qore_check_walk_limits(ExceptionSink* xsink, const char* operation, size_t parts);
+
+//! Called when the thread has left its last sandbox call: host code that a later call runs has all its parts again
+DLLLOCAL void qore_reset_walk_past_limit();
+
+//! Counts the work of a loop with many small steps, and makes the check of qore_check_walk_limits() for much of it
+/** A check at each step costs more than a small step, such as the replacement of one character.
+*/
+class QoreWalkWork {
+public:
+    //! Counts a step and makes the check if it is due
+    /** @param bytes the bytes that the step has read and written; a step without any counts as well
+        @param xsink an exception is raised here if a limit is reached
+        @param operation the name of the operation for the exception
+
+        @return true if an exception was raised
+    */
+    DLLLOCAL bool add(size_t bytes, ExceptionSink* xsink, const char* operation) {
+        work += bytes + StepBytes;
+        if (work < CheckBytes) {
+            return false;
+        }
+        work = 0;
+        return qore_check_walk_limits(xsink, operation, CheckBytes / StepBytes);
+    }
+
+private:
+    //! what a step costs in addition to its bytes
+    static constexpr size_t StepBytes = 16;
+    //! the work between two checks
+    static constexpr size_t CheckBytes = 65536;
+
+    size_t work = 0;
+};
+
+//! Returns true if a sandbox governs the call that the thread runs, so that a limit or an interrupt can end it
+DLLLOCAL bool qore_sandbox_governs_call();
+
 //! Requests the cancellation of the current thread, scoped to a Program, as a cancellation of another thread
 /** Program::cancelThread() refuses the current thread; a debugger callback that ends the thread while it raises
     another exception (the one that the callback was made for) makes the end of the thread stick with it: the next

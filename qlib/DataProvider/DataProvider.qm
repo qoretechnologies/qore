@@ -58,10 +58,10 @@ module DataProvider {
     # records a failure or the end of a call: the end of a catalog change listener call, a retained options failure,
     # an initialization failure, the failures of a round of output-type callbacks, the start and end of a job of a
     # catalog worker and the end of a worker, a delivery of catalog changes that a stop ended, the restore and the end
-    # of lazy registrations and the restore of a pending one, the second copy of a failure that a stop ended, and the
-    # removal of a thread's frame of a lazy value or an app
+    # of lazy registrations and the restore of a pending one, the second copy of a failure that a stop ended, the
+    # removal of a thread's frame of a lazy value or an app, and the wait for the static initializers
     domains = "DATABASE,PROCESS_CONTROL,THREAD_CONTROL,EMBEDDED_LOGIC";
-    version = "3.74";
+    version = "3.75";
     desc = "user module for data integration patterns and data and API introspection";
     author = "David Nichols <david@qore.org>";
     url = "http://qore.org";
@@ -2477,6 +2477,7 @@ private *AbstractDataProvider getChildProviderImpl(string name) {
     - A value in the data context for an option that the event does not declare is ignored.
     - A value is converted to the type that the event declares for its option, such as the text \c "60" to a number for
       an option of type \c softint.  A value that this type does not accept is given to the event as it is.
+    - An empty text, as from an empty field of a form, is no value for an option of another type than text.
     - An option without a value in the data context keeps the value of the connection, if the parent gives one, or the
       default of the provider.
     - A parent whose events have a constructor with other arguments gets the values alone from
@@ -2611,6 +2612,47 @@ auto v = limit.acceptsValue(NOTHING);  # NOTHING, not 20
 /** @page dataprovider_relnotes Release Notes
 
 
+    @section dataprovider_v3_75 DataProvider v3.75
+    - fixed @ref DataProvider::DataProviderPipeline "DataProviderPipeline": its destructor releases the processors, the
+      data that was not processed and the callbacks before it returns; a queue thread could release them later, when the
+      %Program of a processor's class had been deleted
+      (<a href="https://github.com/qoretechnologies/qore/issues/10454">issue 10454</a>)
+    - fixed the watch data providers (@ref DataProvider::AbstractWatchDataProviderBase "AbstractWatchDataProviderBase"):
+      the polling thread gives up the provider before it reports its end, so that a provider that is released after its
+      events have been stopped does not end in that thread; an observer can also stop the events in the polling thread
+      now, which waited for its own end before; stopping the events also waits for a polling thread that could not start
+      to poll and still logs the error
+    - fixed the asynchronous methods of @ref DataProvider::AbstractDataProvider "AbstractDataProvider", such as
+      @ref DataProvider::AbstractDataProvider::createRecordAsync() "createRecordAsync()": the thread gives up the data
+      provider before the result is available
+    - fixed @ref DataProvider::DataProviderActionCatalog::getEventOptionValues()
+      "DataProviderActionCatalog::getEventOptionValues()" and
+      @ref DataProvider::DataProviderActionCatalog::createEventProvider()
+      "DataProviderActionCatalog::createEventProvider()": an empty text for a number or a date is no value; before, the
+      event got \c 0 or a date in 1970 for it
+    - added @ref DataProvider::BackgroundCall "BackgroundCall", which runs a call of an object in a background thread
+      and reports its end when the thread does not hold the object any more
+    - added @ref DataProvider::AbstractRequestStreamObservable "AbstractRequestStreamObservable", the base class of the
+      data providers whose response is a stream of events
+    - @ref DataProvider::WebhookDelivery::logDeletionError() "WebhookDelivery::logDeletionError()" logs a warning with
+      the status if the service does not have the webhook any more or does not show it to the login
+    - the error of @ref DataProvider::WebhookTriggerState::stopWebhook() "WebhookTriggerState::stopWebhook()" at the end
+      of a trigger has the number of the webhooks that are left in the infrastructure
+    - a publisher that
+      @ref DataProvider::DataProviderActionCatalog::publishQualifiedDiscovery()
+      "DataProviderActionCatalog::publishQualifiedDiscovery()" runs with the lock of the catalog (trusted code) does
+      not wait for the static initializers of modules while another thread runs them, nor for code of a sandboxed
+      %Program that needs them: a data provider created there then is made without them
+    - static initializers of modules that have not begun when
+      @ref DataProvider::DataProvider::checkStaticInit() "DataProvider::checkStaticInit()" ends early, also because its
+      thread is cancelled, run at the next check, in their order and before those registered in the meantime
+    - @ref DataProvider::AbstractDataProviderType::getInfo() "AbstractDataProviderType::getInfo()" describes a type that
+      several alternatives of a union refer to once for all of them, not again for each alternative; behaviour change:
+      equal types of a hashdecl in several alternatives have the same \c unique_key now, so they are restored as one
+      type
+    - fixed a type graph that is made while a type is described: it could refer to a type that its table does not
+      describe
+
     @section dataprovider_v3_74 DataProvider v3.74
     - @ref DataProvider::SensitiveOptionEntries "SensitiveOptionEntries" takes a value of more than
       @ref DataProvider::SensitiveOptionEntries::MaximumParts "MaximumParts" parts for sensitive as a whole; a list or
@@ -2640,6 +2682,8 @@ auto v = limit.acceptsValue(NOTHING);  # NOTHING, not 20
       @ref DataProvider::DataProviderActionCatalog::getInitializationFailures() "getInitializationFailures()" for the
       applications that it may use, in an \c ACTION-OUTPUT-TYPE-ERROR exception, and in the report of a discovery that
       it seals, which names every failure in its scope
+    - code that a sandbox governs gets the error of a failed call for an action's options only for its own call (see
+      @ref DataProvider::DataProviderActionCatalog::checkAppActionOptions() "checkAppActionOptions()")
     - only the code of the host and of modules changes the catalog's revision:
       @ref DataProvider::DataProviderActionCatalog::commitDiscoveryCatalogMutation() "commitDiscoveryCatalogMutation()"
       raises \c PERMISSION-DENIED for the code of a sandboxed %Program

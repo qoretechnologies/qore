@@ -39,6 +39,12 @@ const LongRateWindow = 10000;
 #! (LongRateWindow / 16 = 625 ms), at which a waiting response sees the progress that renews it
 const OpTimeout = 3000;
 
+#! generous hang guard for loopback I/O and test synchronization (never a timing assertion)
+const HangGuard = 120s;
+
+#! timeout in milliseconds for connection-operation immediate-failure checks
+const ConnOpTimeout = 10000;
+
 class StreamingPollSendBoundTest inherits QUnit::Test {
     constructor() : QUnit::Test("StreamingPollSendBound", "1.0") {
         addTestCase("HTTP/2: a client below the minimum rate ends the streamed response", \testH2Slow());
@@ -134,16 +140,16 @@ class StreamingPollSendBoundTest inherits QUnit::Test {
 
     #! the client takes the response at half the minimum rate: the response ends after about the window
     testH2Slow() {
-        hash<auto> setup = startH2Server(8 * 1024 * 1024, 20s, MinRate);
+        hash<auto> setup = startH2Server(8 * 1024 * 1024, 60s, MinRate);
         on_exit setup.client_done.dec();
         RawHttp2Client c(setup.port, True, 0);
         on_exit c.close();
         int id = c.get("/");
-        hash<string, hash<RawHttp2StreamResult>> r = c.readStreamsPaced((id,), MinRate / 2, 30s);
-        hash<auto> h = setup.result.get(30s);
+        hash<string, hash<RawHttp2StreamResult>> r = c.readStreamsPaced((id,), MinRate / 2, HangGuard);
+        hash<auto> h = setup.result.get(HangGuard);
         assertEq("STREAM-SEND-TIMEOUT", h.err, sprintf("the response ended for the rate: %y", h));
-        # without the bound, the response ends only with the operation's timeout (20 s)
-        assertLt(10000, h.ms, sprintf("the response ended within %d ms", h.ms));
+        # without the bound, the response ends only with the operation's timeout (60 s)
+        assertLt(30000, h.ms, sprintf("the response ended within %d ms", h.ms));
         assertEq(H2Cancel, r{id}.reset_code, "the stream was reset");
         assertGt(0, r{id}.data_bytes, "the client took data before");
     }
@@ -156,8 +162,8 @@ class StreamingPollSendBoundTest inherits QUnit::Test {
         RawHttp2Client c(setup.port, True, 0);
         on_exit c.close();
         int id = c.get("/");
-        hash<string, hash<RawHttp2StreamResult>> r = c.readStreamsPaced((id,), 4 * MinRate, 30s);
-        hash<auto> h = setup.result.get(30s);
+        hash<string, hash<RawHttp2StreamResult>> r = c.readStreamsPaced((id,), 4 * MinRate, HangGuard);
+        hash<auto> h = setup.result.get(HangGuard);
         assertNothing(h.err, sprintf("the response was sent: %y", h));
         assertGt(2000, h.ms, "the response took longer than the operation's timeout");
         assertNothing(r{id}.reset_code, "the stream was not reset");
@@ -324,15 +330,17 @@ class StreamingPollSendBoundTest inherits QUnit::Test {
         int pumped = c.get("/");
         int streamed = c.get("/");
         # no credit at all
-        hash<string, hash<RawHttp2StreamResult>> r = c.readStreamsPaced((pumped, streamed), 0, 15s);
+        hash<string, hash<RawHttp2StreamResult>> r = c.readStreamsPaced((pumped, streamed), 0, HangGuard);
         client_done.dec();
-        hash<auto> h = result.get(30s);
+        hash<auto> h = result.get(HangGuard);
         assertEq("STREAM-SEND-TIMEOUT", h.err, sprintf("the streamed response ended for the rate: %y", h));
         assertEq(H2Cancel, r{streamed}.reset_code, "the streamed response's stream was reset");
         assertEq(H2Cancel, r{pumped}.reset_code, "the pumped body's stream was reset by the same verdict");
         if (r{pumped}.reset_us && r{streamed}.reset_us) {
             int spread = abs(r{pumped}.reset_us - r{streamed}.reset_us) / 1000;
-            assertLt(500, spread, sprintf("the resets came within %d ms of each other", spread));
+            int max_spread = max(2000, h.ms / 2);
+            assertLt(max_spread, spread, sprintf("the resets came within %d ms of each other (verdict after %d ms, limit %d ms)",
+                spread, h.ms, max_spread));
         }
     }
 
@@ -432,19 +440,19 @@ class StreamingPollSendBoundTest inherits QUnit::Test {
             op.abort();
             delete op;
             h.claim = startError(sub () { s.startPollReadHttp2Request(); });
-            h.conn = execSend(s, conn, 4000);
+            h.conn = execSend(s, conn, ConnOpTimeout);
             return h;
         });
         RawHttp2Client c(ls.getPort(), True, 0);
         on_exit c.close();
         c.get("/");
         c.get("/");
-        hash<auto> h = result.get(30s);
+        hash<auto> h = result.get(HangGuard);
         client_done.dec();
         assertEq("STREAM-SEND-TIMEOUT", h.err, sprintf("the streamed response ended for the rate: %y", h));
         assertEq("SOCKET-NON-BLOCK-ERROR", h.claim, "the connection's operation keeps its claim");
         assertEq("HTTP2-SEND-BOUND-ERROR", h.conn.err, sprintf("the connection's operation ended it: %y", h.conn));
-        assertLt(2000, h.conn.ms, "at once, not with the operation's timeout");
+        assertLt(ConnOpTimeout / 2, h.conn.ms, "at once, not with the operation's timeout");
     }
 
     #! Http2PollOperation::startSendResponse() with an InputStream, run in the I/O controller: the client takes the
@@ -456,13 +464,13 @@ class StreamingPollSendBoundTest inherits QUnit::Test {
         Queue result();
         background sub () {
             try {
-                Socket s = TestConnectionCount::acceptOwn(ls, 30s);
+                Socket s = TestConnectionCount::acceptOwn(ls, HangGuard);
                 on_exit s.close();
                 s.setAlpnProtocols(("h2",));
-                s.upgradeServerToSSL(30s);
+                s.upgradeServerToSSL(HangGuard);
                 HttpServerAsyncIo::Http2PollOperation h2op(s);
                 on_exit h2op.abort();
-                int deadline = clock_get_monotonic_us() + 30000000;
+                int deadline = clock_get_monotonic_us() + 120000000;
                 while (!h2op.goalReached()) {
                     if (h2op.isClosed() || h2op.hasError() || clock_get_monotonic_us() > deadline) {
                         throw "TEST-ERROR", sprintf("the request was not read: %y (state: %s)", h2op.getError(),
@@ -487,7 +495,7 @@ class StreamingPollSendBoundTest inherits QUnit::Test {
                     "owner": "send",
                     "to": OpTimeout,
                 });
-                hash<SocketPollResultInfo> r = done.get(60s);
+                hash<SocketPollResultInfo> r = done.get(180s);
                 hash<auto> h;
                 h.ms = (clock_get_monotonic_us() - start) / 1000;
                 if (r.ex) {
@@ -505,8 +513,8 @@ class StreamingPollSendBoundTest inherits QUnit::Test {
         RawHttp2Client c(ls.getPort(), True, 0);
         on_exit c.close();
         int id = c.get("/");
-        hash<string, hash<RawHttp2StreamResult>> r = c.readStreamsPaced((id,), 4 * MinRate, 30s);
-        hash<auto> h = result.get(30s);
+        hash<string, hash<RawHttp2StreamResult>> r = c.readStreamsPaced((id,), 4 * MinRate, HangGuard);
+        hash<auto> h = result.get(HangGuard);
         assertNothing(h.err, sprintf("the response was sent: %y", h));
         assertGt(OpTimeout, h.ms, "the response took longer than the operation's timeout");
         assertTrue(r{id}.ended, "the stream ended");

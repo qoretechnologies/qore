@@ -29,7 +29,7 @@
 %requires ValueMask
 
 %requires(reexport) DataProvider >= 3.74
-%requires(reexport) FileLocationHandler >= 3.9
+%requires(reexport) FileLocationHandler >= 3.27
 
 %requires yaml
 
@@ -39,7 +39,7 @@
 module CsvUtil {
     # the module registers process-wide functionality (data provider factories, types, apps or callbacks)
     domains = "PROCESS_CONTROL";
-    version = "1.21";
+    version = "1.22";
     desc = "user module for working with CSV files";
     author = "Petr Vanek <petr@yarpen.cz>, David Nichols <david@qore.org>";
     url = "http://qore.org";
@@ -233,6 +233,13 @@ module CsvUtil {
 /** @page csvutil_relnotes Release Notes
 
 
+    @section csvutil_v1_22 Version 1.22
+    - a path that is not a regular file, such as a named pipe, is opened once by \c CsvReadDataProvider and can be
+      searched once; before, the search could wait without an end or miss records
+      (<a href="https://github.com/qoretechnologies/qore/issues/10454">issue 10454</a>)
+    - an error while \c CsvReadDataProvider reads the record type from a stream releases the stream, and a later search
+      raises an error; before, it could start after the data that caused the error
+
     @section csvutil_v1_21 Version 1.21
     - @ref CsvUtil::CsvWriteDataProvider "CsvWriteDataProvider" asks the object given with
       @ref DataProvider::AbstractDataProcessor::setKeepLimit() "setKeepLimit()"
@@ -273,8 +280,15 @@ module CsvUtil {
       - the writers write a @ref float_type "float" with all the digits that are needed to read the same value back;
         they wrote 9 digits, so that 99999999.99 became \c 100000000.0 and 1234567890.12 became \c 1.23456789e+09.  A
         @ref number_type "number" without a number format keeps the digits needed to read the same number back,
-        even after ten zeros or nines in a row. If the last binary digits of a calculation are a rounding error,
-        as in <tt>1n / 3n</tt>, the result is rounded to 36 or 37 digits
+        even after ten zeros or nines in a row. The writer keeps all digits when the longer decimal text
+        reproduces the stored precision, including ambiguous results of calculations. After ten zeros
+        or nines in a row the writer can omit a rounding error of at most one part in 10^20 when
+        the longer text needs more precision and differs from the result by more than one part
+        in 10^38, or omit at most one part in 10^36 when the text needs less precision. For example,
+        <tt>1000.1n - 1000n</tt> gives \c 0.1 and \c 1.00000000000001n keeps its last digit.
+        For calculated values with more than 36 significant digits, the writer may use
+        <tt>string(n)</tt> and omit digits beyond the 36th, so <tt>1n - 1e-40n</tt> can give \c 1.
+        A recurring decimal such as <tt>1n / 3n</tt> still uses 36 or 37 significant digits
       - an empty last field of type \c "string" (<tt>1,2,</tt>) is an empty string, as in the middle of a line
     - the writers refuse values that they wrote as something else: infinite and undefined numbers, every value but
       \c True, \c False, \c 0 and \c 1 for \c "*bool", decimals for \c "*int" and numbers for \c "*date", and lists

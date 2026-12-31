@@ -1,0 +1,99 @@
+#!/usr/bin/env qore
+# -*- mode: qore; indent-tabs-mode: nil -*-
+
+# Copyright (C) 2026 Qore Technologies, s.r.o.
+
+# not %modern, as it excludes the summarize statement, also in the Programs made here
+%new-style
+%strict-args
+%require-types
+%strict-types
+%enable-all-warnings
+%no-child-restrictions
+
+%prepend-module-path "${SCRIPT_DIR}/../../../../qlib"
+
+%requires QUnit
+
+%exec-class SandboxContextLimitsTest
+
+#! The context and summarize statements stop at the limits of sandboxed code, and otherwise give the same rows
+class SandboxContextLimitsTest inherits QUnit::Test {
+    private {
+        #! the CPU time limit in milliseconds
+        const LimitMs = 20;
+    }
+
+    constructor() : QUnit::Test("SandboxContextLimitsTest", "1.0", \ARGV) {
+        addTestCase("rows and groups", \resultsTest());
+        addTestCase("grouping and sorting stop at the limit", \limitsTest());
+        set_return_value(main());
+    }
+
+    resultsTest() {
+        hash<auto> data = {
+            "k": (3, 1, NOTHING, 2, 3, 1, 3),
+            "v": ("a", "b", "c", "d", "e", "f", "g"),
+        };
+        # values that do not exist are sorted last
+        assertEq((1, 1, 2, 3, 3, 3, NOTHING), call(NOTHING, "list<auto> l = (); context (d) sortBy (%k) { push l, %k; } "
+            "return l;", data));
+        assertEq((NOTHING, 3, 3, 3, 2, 1, 1), call(NOTHING, "list<auto> l = (); context (d) sortDescendingBy (%k) "
+            "{ push l, %k; } return l;", data));
+        # each row stays together, and rows that are left out are not sorted
+        assertEq({"b": 1, "f": 1, "d": 2}, call(NOTHING, "hash<auto> h = {}; context (d) where (%k < 3 && %k) "
+            "sortBy (%k) { h{%v} = %k; } return h;", data));
+        assertEq({"1": "bf", "2": "d", "3": "aeg"}, call(NOTHING, "hash<auto> h = {}; summarize (d) by (%k) "
+            "where (%k) sortBy (%k) { string s = ''; string k = %k.toString(); subcontext { s += %v; } "
+            "h{k} = foldl $1 + $2, sort(map $1.toString(), s.iterator()); } return h;",
+            data));
+        # the elements of a buffer<string> are short strings that have no object of their own
+        assertEq(("ac", "b", "d"), sort(call(NOTHING,
+            "buffer<string> b = new buffer<string>(('abc', 'de', 'abc', '')); "
+            "int i = 0; list<auto> l = (); summarize (d) by (b[i++]) { string s = ''; subcontext { s += %v; } "
+            "push l, foldl $1 + $2, sort(map $1.toString(), s.iterator()); } return l;",
+            {"v": ("a", "b", "c", "d")})));
+        assertEq((), call(NOTHING, "list<auto> l = (); context (d) sortBy (%k) { push l, %k; } return l;", {"k": ()}));
+    }
+
+    limitsTest() {
+        foreach hash<auto> i in ({
+            "groups": "int n = 0; summarize (d) by (%k) { ++n; } return n;",
+            "ascending": "int n = 0; context (d) sortBy (%k) { ++n; } return n;",
+            "descending": "int n = 0; context (d) sortDescendingBy (%k) { ++n; } return n;",
+        }.pairIterator()) {
+            # long texts that differ at the end only, so that the comparisons take the time
+            string text = strmul("a", 200000);
+            hash<auto> data = {"k": (map text + $1, xrange(0, 1000))};
+            int start = get_thread_cpu_time_ns();
+            assertEq("SANDBOX-TIMEOUT", call(LimitMs, i.value, data), i.key);
+            # without a check, the comparisons of the statement take several seconds
+            int ms = (get_thread_cpu_time_ns() - start) / 1000000;
+            assertTrue(ms < 1000, sprintf("%s: %d ms", i.key, ms));
+            # the values are still there
+            assertEq(1000, data.k.size());
+            assertEq(text + "999", data.k[999]);
+        }
+        # with nothing to do for long, the statements end
+        assertEq(2, call(1000, "int n = 0; summarize (d) by (%k) { ++n; } return n;", {"k": (1, 2, 1)}));
+    }
+
+    #! Runs the code with the data as d; returns the result, or the error if there is a limit
+    private auto call(*int limit, string code, hash<auto> data) {
+        Program p(PO_NEW_STYLE);
+        if (limit) {
+            SandboxManager sm();
+            sm.setCPUTimeLimit(limit);
+            p.setSandboxManager(sm);
+        }
+        p.parse("auto sub t(hash<auto> d) { " + code + " }", "t");
+        try {
+            return p.callFunction("t", data);
+        } catch (hash<ExceptionInfo> ex) {
+            if (!limit) {
+                rethrow;
+            }
+            return ex.err;
+        }
+    }
+}
