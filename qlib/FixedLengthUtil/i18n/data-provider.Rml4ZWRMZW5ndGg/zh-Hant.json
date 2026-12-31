@@ -51,18 +51,6 @@
           "source": "The fixed-length record specification hash",
           "message": "定長記錄規格雜湊"
         },
-        "app.Rml4ZWRMZW5ndGg.action.cmVhZA.option.c3RyZWFt.display_name": {
-          "source": "Input stream",
-          "message": "輸入串流"
-        },
-        "app.Rml4ZWRMZW5ndGg.action.cmVhZA.option.c3RyZWFt.short_desc": {
-          "source": "An input stream object for fixed-length data",
-          "message": "定長資料的輸入串流物件"
-        },
-        "app.Rml4ZWRMZW5ndGg.action.cmVhZA.option.c3RyZWFt.desc": {
-          "source": "The input stream for fixed-length data; mutually exclusive with \"path\"",
-          "message": "定長資料的輸入串流；與 \"path\" 互斥"
-        },
         "app.Rml4ZWRMZW5ndGg.action.cmVhZA.option.ZGF0ZV9mb3JtYXQ.display_name": {
           "source": "Date format",
           "message": "日期格式"
@@ -206,18 +194,6 @@
         "app.Rml4ZWRMZW5ndGg.action.d3JpdGU.option.c3BlYw.desc": {
           "source": "The fixed-length record specification hash",
           "message": "定長記錄規格雜湊"
-        },
-        "app.Rml4ZWRMZW5ndGg.action.d3JpdGU.option.c3RyZWFt.display_name": {
-          "source": "Output stream",
-          "message": "輸出串流"
-        },
-        "app.Rml4ZWRMZW5ndGg.action.d3JpdGU.option.c3RyZWFt.short_desc": {
-          "source": "An output stream object for the fixed-length data",
-          "message": "定長資料的輸出串流物件"
-        },
-        "app.Rml4ZWRMZW5ndGg.action.d3JpdGU.option.c3RyZWFt.desc": {
-          "source": "an output stream for fixed-length data; mutually exclusive with \"path\"",
-          "message": "定長資料的輸出串流；與 \"path\" 互斥"
         },
         "app.Rml4ZWRMZW5ndGg.action.d3JpdGU.option.ZGF0ZV9mb3JtYXQ.display_name": {
           "source": "Date format",

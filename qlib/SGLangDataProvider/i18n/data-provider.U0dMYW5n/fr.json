@@ -807,18 +807,6 @@
           "source": "Convenience field merged into `sampling_params.max_new_tokens`.  Maximum number of tokens to generate.  Increase for long-form output; decrease to cap cost.",
           "message": "Champ de commodité fusionné dans `sampling_params.max_new_tokens`. Nombre maximal de jetons à générer. Augmentez-le pour des sorties longues ; réduisez-le pour plafonner les coûts."
         },
-        "app.U0dMYW5n.action.Z2VuZXJhdGU.option.aW5wdXRfaWRz.display_name": {
-          "source": "Input token IDs",
-          "message": "Identifiants des jetons d'entrée"
-        },
-        "app.U0dMYW5n.action.Z2VuZXJhdGU.option.aW5wdXRfaWRz.short_desc": {
-          "source": "Pre-tokenized input as a list of integer token IDs",
-          "message": "Entrée pré-tokenisée sous forme de liste d'identifiants de jetons entiers"
-        },
-        "app.U0dMYW5n.action.Z2VuZXJhdGU.option.aW5wdXRfaWRz.desc": {
-          "source": "Alternative to `text` — pass a pre-tokenized list of integer token IDs directly.  Useful when you've already run the tokenizer yourself and want to skip re-tokenization.  Provide exactly one of `text` or `input_ids`.",
-          "message": "Alternative à `text` — transmettez directement une liste pré-tokenisée d'identifiants de jetons entiers. Utile lorsque vous avez déjà exécuté le tokenizer vous-même et souhaitez éviter une nouvelle tokenisation. Fournissez exactement l'un des éléments parmi `text` ou `input_ids`."
-        },
         "app.U0dMYW5n.action.Z2VuZXJhdGU.option.c2FtcGxpbmdfcGFyYW1z.display_name": {
           "source": "Sampling parameters",
           "message": "Paramètres d'échantillonnage"

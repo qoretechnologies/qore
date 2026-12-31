@@ -1043,18 +1043,6 @@
           "source": "The location for the output CSV data file; mutually exclusive with \"stream\"; the output location is handled by a call to [FileLocationHandler::getOutputStreamForLocation()](https://qoretechnologies.com/manual/qorus/current/qore/modules/FileLocationHandler/html/class_file_location_handler_1_1_file_location_handler.html#a9d1ca411ea23126280b9d2e4b4b3ede9); for local `file://` locations, environment variables (`$VAR`, `${VAR}`, `$(VAR)`) are substituted with `Util::substitute_env_vars()`, where an undefined variable becomes an empty string and `$` has no escape syntax",
           "message": "La ubicación para el archivo de datos CSV de salida; mutuamente excluyente con \"stream\"; la ubicación de salida se gestiona mediante una llamada a [FileLocationHandler::getOutputStreamForLocation()](https://qoretechnologies.com/manual/qorus/current/qore/modules/FileLocationHandler/html/class_file_location_handler_1_1_file_location_handler.html#a9d1ca411ea23126280b9d2e4b4b3ede9). En las rutas locales `file://`, `Util::substitute_env_vars()` sustituye las variables de entorno (`$VAR`, `${VAR}`, `$(VAR)`). Las variables sin definir se sustituyen por una cadena vacía. No hay sintaxis de escape para `$`."
         },
-        "app.Q3N2.action.d3JpdGU.option.c3RyZWFt.display_name": {
-          "source": "Output stream",
-          "message": "Flujo de salida"
-        },
-        "app.Q3N2.action.d3JpdGU.option.c3RyZWFt.short_desc": {
-          "source": "An output stream object for the CSV data",
-          "message": "Un objeto de flujo de salida para los datos CSV"
-        },
-        "app.Q3N2.action.d3JpdGU.option.c3RyZWFt.desc": {
-          "source": "An output stream for CSV data; mutually exclusive with \"path\"",
-          "message": "Un flujo de salida para datos CSV; mutuamente excluyente con \"path\""
-        },
         "app.Q3N2.action.d3JpdGU.option.YmxvY2s.display_name": {
           "source": "Block size",
           "message": "Tamaño del bloque"

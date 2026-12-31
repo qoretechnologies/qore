@@ -807,18 +807,6 @@
           "source": "Convenience field merged into `sampling_params.max_new_tokens`.  Maximum number of tokens to generate.  Increase for long-form output; decrease to cap cost.",
           "message": "Praktické pole zlúčené do `sampling_params.max_new_tokens`. Maximálny počet tokenov na vygenerovanie. Zvýšte pre dlhší výstup; znížte pre obmedzenie nákladov."
         },
-        "app.U0dMYW5n.action.Z2VuZXJhdGU.option.aW5wdXRfaWRz.display_name": {
-          "source": "Input token IDs",
-          "message": "Vstupné ID tokenov"
-        },
-        "app.U0dMYW5n.action.Z2VuZXJhdGU.option.aW5wdXRfaWRz.short_desc": {
-          "source": "Pre-tokenized input as a list of integer token IDs",
-          "message": "Predtokenizovaný vstup ako zoznam celočíselných ID tokenov"
-        },
-        "app.U0dMYW5n.action.Z2VuZXJhdGU.option.aW5wdXRfaWRz.desc": {
-          "source": "Alternative to `text` — pass a pre-tokenized list of integer token IDs directly.  Useful when you've already run the tokenizer yourself and want to skip re-tokenization.  Provide exactly one of `text` or `input_ids`.",
-          "message": "Alternatíva k `text` – odovzdajte priamo predtokenizovaný zoznam celočíselných ID tokenov. Užitočné, keď ste už tokenizér spustili sami a chcete preskočiť opätovnú tokenizáciu. Zadajte presne jedno z `text` alebo `input_ids`."
-        },
         "app.U0dMYW5n.action.Z2VuZXJhdGU.option.c2FtcGxpbmdfcGFyYW1z.display_name": {
           "source": "Sampling parameters",
           "message": "Parametre vzorkovania"

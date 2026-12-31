@@ -807,18 +807,6 @@
           "source": "Convenience field merged into `sampling_params.max_new_tokens`.  Maximum number of tokens to generate.  Increase for long-form output; decrease to cap cost.",
           "message": "`sampling_params.max_new_tokens`에 병합되는 편의 필드입니다. 생성할 최대 토큰 수입니다. 긴 출력을 원하면 늘리고, 비용을 제한하려면 줄이세요."
         },
-        "app.U0dMYW5n.action.Z2VuZXJhdGU.option.aW5wdXRfaWRz.display_name": {
-          "source": "Input token IDs",
-          "message": "입력 토큰 ID"
-        },
-        "app.U0dMYW5n.action.Z2VuZXJhdGU.option.aW5wdXRfaWRz.short_desc": {
-          "source": "Pre-tokenized input as a list of integer token IDs",
-          "message": "정수 토큰 ID 목록 형태의 사전 토큰화된 입력"
-        },
-        "app.U0dMYW5n.action.Z2VuZXJhdGU.option.aW5wdXRfaWRz.desc": {
-          "source": "Alternative to `text` — pass a pre-tokenized list of integer token IDs directly.  Useful when you've already run the tokenizer yourself and want to skip re-tokenization.  Provide exactly one of `text` or `input_ids`.",
-          "message": "`text`의 대안 — 사전 토큰화된 정수 토큰 ID 목록을 직접 전달합니다. 이미 직접 토크나이저를 실행하여 재토큰화를 건너뛰려는 경우에 유용합니다. `text` 또는 `input_ids` 중 정확히 하나만 제공하세요."
-        },
         "app.U0dMYW5n.action.Z2VuZXJhdGU.option.c2FtcGxpbmdfcGFyYW1z.display_name": {
           "source": "Sampling parameters",
           "message": "샘플링 매개변수"
