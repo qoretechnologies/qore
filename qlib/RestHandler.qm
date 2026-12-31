@@ -570,7 +570,7 @@ Content-Length: 16
         }
 
         hash<HttpHandlerResponseInfo> get(hash<auto> cx, *hash<auto> ah) {
-            return {
+            return <HttpHandlerResponseInfo>{
                 "code": 200,
                 "body": cx.body,
                 "hdr": {"Content-Type": "application/octet-stream"},

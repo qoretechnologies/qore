@@ -140,6 +140,8 @@ hash<RestResponseInfo> h = rc.restGet("/some_api");
 
     @par Override Base Path Client Example
     @code{.py}
+%requires RestClientIo
+%requires RestSchemaValidator
 # create the RestClientIo options with an OpenApi3 schema
 hash<auto> opts = (
     "openapi3": ENV.SCHEMA_DIR + DirSep + "MySchema.yaml",

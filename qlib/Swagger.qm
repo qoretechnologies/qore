@@ -117,6 +117,8 @@ hash<RestResponseInfo> h = rc.restGet("/some_api");
 
     @par Override Base Path Client Example
     @code{.py}
+%requires RestClientIo
+%requires RestSchemaValidator
 # create the RestClientIo options with a Swagger schema
 hash<auto> opts = (
     "swagger": ENV.SCHEMA_DIR + DirSep + "MySchema.yaml",
