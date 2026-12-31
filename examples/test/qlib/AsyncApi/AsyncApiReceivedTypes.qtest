@@ -1,0 +1,318 @@
+#!/usr/bin/env qore
+# -*- mode: qore; indent-tabs-mode: nil -*-
+# Copyright 2026 Qore Technologies, s.r.o. SPDX-License-Identifier: MIT
+%modern
+%prepend-module-path "${SCRIPT_DIR}/../../../../qlib"
+
+%requires QUnit
+%requires AsyncApi
+%requires OpenApi3
+%requires json
+
+%exec-class AsyncApiReceivedTypes
+
+#! A received value has the same type for all schemas of a composition, and a "not" sees what an alternative accepts
+class AsyncApiReceivedTypes inherits QUnit::Test {
+    private {
+        const Text = {"type": "string"};
+        const Array = {"type": "array"};
+        const Binary = {"type": "string", "format": "binary"};
+        const Byte = {"type": "string", "format": "byte"};
+        const Number = {"type": "number"};
+        const Integer = {"type": "integer"};
+        const Date = {"type": "string", "format": "date"};
+        const TextOrList = {"anyOf": (Text, Array)};
+        const TextProp = {"type": "object", "properties": {"p": Text}};
+        const ListProp = {"type": "object", "properties": {"p": Array}};
+        const ListAndInteger = {"type": "object", "properties": {"p": Array, "q": Integer}};
+        const TextAndList = {"type": "object", "properties": {"p": Text, "q": Array}};
+        const NoBase64 = {"type": "string", "enum": ("not base64!",)};
+
+        #! The name, the schema, the received value and if it is accepted: the format "binary"
+        const BinaryRows = (
+            ("binary", Binary, "a", True),
+            ("binary and a text", {"allOf": (Binary, Text)}, "a", True),
+            ("a text and binary", {"allOf": (Text, Binary)}, "a", True),
+            ("binary, then a text", {"allOf": (Binary,), "anyOf": (Text,)}, "a", True),
+            ("binary, then exactly one of a text and a number", {"allOf": (Binary,),
+                "oneOf": (Text, {"type": "number"})}, "a", True),
+            # both alternatives accept a text
+            ("binary, then exactly one of a text and binary", {"allOf": (Binary,), "oneOf": (Text, Binary)}, "a",
+                False),
+            # the text has to be base64 text for the format "byte"
+            ("binary and byte, no base64 text", {"allOf": (Binary, Byte)}, "a", False),
+            ("binary and byte, base64 text", {"allOf": (Binary, Byte)}, "YWJj", True),
+            # the limits of a schema with the format "binary" are not those of the text
+            ("binary with a limit", Binary + {"maxLength": 1}, "abc", True),
+            ("binary with a pattern", Binary + {"pattern": "^x"}, "abc", True),
+            ("binary, then a text with a limit", {"allOf": (Binary, Text + {"maxLength": 1})}, "abc", False),
+            ("number for binary", Binary, 1, False),
+        );
+
+        #! The same for the type "number"
+        const NumberRows = (
+            ("number", Number, 5, True),
+            ("number and an integer", {"allOf": (Number, Integer)}, 5, True),
+            ("integer and a number", {"allOf": (Integer, Number)}, 5, True),
+            ("number and an integer, with a fraction", {"allOf": (Number, Integer)}, 5.5, False),
+            ("number, then an integer or a list", {"allOf": (Number,), "anyOf": (Integer, Array)}, 5, True),
+            # both alternatives accept an integer
+            ("number, then exactly one of an integer and a number", {"allOf": (Number,), "oneOf": (Integer, Number)}, 5,
+                False),
+            ("number and a format without a type", {"allOf": (Number, {"format": "int32"})}, 5, True),
+            ("number and an integer in a property", {"type": "object",
+                "properties": {"p": {"allOf": (Number, Integer)}}}, {"p": 5}, True),
+            ("number and an integer in an element", {"type": "array", "items": {"allOf": (Number, Integer)}}, (5, 6),
+                True),
+            ("large number and an integer", {"allOf": (Number, Integer)}, 9007199254740993, True),
+            # the limits of the number are those of the integer
+            ("number above the maximum", Number + {"maximum": 4}, 5, False),
+            ("number at the maximum", Number + {"maximum": 5}, 5, True),
+            ("number at the exclusive minimum", Number + {"exclusiveMinimum": 5}, 5, False),
+            ("number below the minimum", Number + {"minimum": 6}, 5, False),
+            ("number at the minimum", Number + {"minimum": 5}, 5, True),
+            ("number at the exclusive maximum", Number + {"exclusiveMaximum": 5}, 5, False),
+            ("number that is not the constant", Number + {"const": 6}, 5, False),
+            ("number that is the constant", Number + {"const": 5}, 5, True),
+            ("number in the enumeration", Number + {"enum": (5,)}, 5, True),
+            ("number not in the enumeration", Number + {"enum": (6,)}, 5, False),
+            # equal numbers are not unique, whatever their types are; large integers keep all their digits
+            ("equal numbers", {"type": "array", "items": Number, "uniqueItems": True}, (5, 5.0), False),
+            ("large numbers", {"type": "array", "items": Number, "uniqueItems": True},
+                (9007199254740992, 9007199254740993), True),
+        );
+
+        #! The same for a "not"
+        const NotRows = (
+            ("text or list, not a list: text", TextOrList + {"not": Array}, "a", True),
+            ("text or list, not a list: list", TextOrList + {"not": Array}, ("a",), False),
+            ("text or list, not a text: text", TextOrList + {"not": Text}, "a", False),
+            ("text or list, not a text: list", TextOrList + {"not": Text}, ("a",), True),
+            ("text or list in an allOf, not a list", {"allOf": (TextOrList,), "not": Array}, "a", True),
+            ("text or list in an allOf, not a text", {"allOf": (TextOrList,), "not": Text}, "a", False),
+            ("property, not a list: text", {"type": "object", "properties": {"p": TextOrList + {"not": Array}}},
+                {"p": "a"}, True),
+            ("property, not a list: list", {"type": "object", "properties": {"p": TextOrList + {"not": Array}}},
+                {"p": ("a",)}, False),
+            ("property, not a text: text", {"type": "object", "properties": {"p": TextOrList + {"not": Text}}},
+                {"p": "a"}, False),
+            ("element, not a list: text", {"type": "array", "items": TextOrList + {"not": Array}}, ("a", "b"), True),
+            ("element, not a list: list", {"type": "array", "items": TextOrList + {"not": Array}}, ("a", ("b",)),
+                False),
+            ("element, not a text: text", {"type": "array", "items": TextOrList + {"not": Text}}, ("a", "b"), False),
+            ("object, not with a list: text", {"type": "object", "anyOf": (TextProp, ListProp),
+                "not": ListProp + {"required": ("p",)}}, {"p": "a"}, True),
+            ("object, not with a list: list", {"type": "object", "anyOf": (TextProp, ListProp),
+                "not": ListProp + {"required": ("p",)}}, {"p": ("a",)}, False),
+            ("object, not with a text: text", {"type": "object", "anyOf": (TextProp, ListProp),
+                "not": TextProp + {"required": ("p",)}}, {"p": "a"}, False),
+            # the alternative that accepts the value takes a list for "q" only
+            ("a list for one of two properties, not for the other", {"type": "object", "anyOf": (ListAndInteger,
+                TextAndList), "not": ListProp + {"required": ("p",)}}, {"p": "a", "q": "b"}, True),
+            ("a list for one of two properties, not for the other, other order", {"type": "object",
+                "anyOf": (TextAndList, ListAndInteger), "not": ListProp + {"required": ("p",)}},
+                {"p": "a", "q": "b"}, True),
+            ("a list for one of two properties, not for this one", {"type": "object", "anyOf": (ListAndInteger,
+                TextAndList), "not": {"type": "object", "properties": {"q": Array}, "required": ("q",)}},
+                {"p": "a", "q": "b"}, False),
+            ("not a list in an alternative: text", {"oneOf": (TextOrList + {"not": Array}, Integer)}, "a", True),
+            ("not a list in an alternative: list", {"oneOf": (TextOrList + {"not": Array}, Integer)}, ("a",), False),
+            ("not a list in an alternative: the other one", {"oneOf": (TextOrList + {"not": Array}, Integer)}, 5, True),
+            ("integer or list, not a list: integer", {"anyOf": (Integer, Array), "not": Array}, 5, True),
+            ("integer or list, not a list: list", {"anyOf": (Integer, Array), "not": Array}, (5,), False),
+            ("integer or list, not an integer: integer", {"anyOf": (Integer, Array), "not": Integer}, 5, False),
+            ("integer or list, not an integer: list", {"anyOf": (Integer, Array), "not": Integer}, (5,), True),
+            ("date or list, not a list", {"anyOf": (Date, Array), "not": Array}, "2026-01-02", True),
+            ("date or list, not this date", {"anyOf": (Date, Array), "not": {"const": "2026-01-02"}}, "2026-01-02",
+                False),
+
+            ("binary, then a text or a list, not a list", {"allOf": (Binary,), "anyOf": (Text, Array), "not": Array},
+                "a", True),
+            ("binary, then a text or a list, not a text", {"allOf": (Binary,), "anyOf": (Text, Array), "not": Text},
+                "a", False),
+            ("binary, not this text", Binary + {"not": {"const": "a"}}, "a", False),
+            ("binary, not another text", Binary + {"not": {"const": "b"}}, "a", True),
+
+            ("number, then an integer or a list, not a list", {"allOf": (Number,), "anyOf": (Integer, Array),
+                "not": Array}, 5, True),
+            ("number, then an integer or a list, not an integer", {"allOf": (Number,), "anyOf": (Integer, Array),
+                "not": Integer}, 5, False),
+            ("number, not an integer: integer", Number + {"not": Integer}, 5, False),
+            ("number, not an integer: fraction", Number + {"not": Integer}, 5.5, True),
+            ("number, then not an integer", {"allOf": (Number,), "anyOf": ({"not": Integer},)}, 5, False),
+            ("number, not this large integer", {"allOf": (Number,), "not": {"const": 9007199254740993}},
+                9007199254740993, False),
+            ("number, not the next large integer", {"allOf": (Number,), "not": {"const": 9007199254740993}},
+                9007199254740992, True),
+        );
+
+        #! The same for the format "byte"
+        const ByteRows = (
+            # a received text is base64 text as it is on the wire, and is not encoded again
+            ("byte, not this text", Byte + {"not": {"const": "YWJj"}}, "YWJj", False),
+            ("byte, not the text encoded again", Byte + {"not": {"const": "WVdKag=="}}, "YWJj", True),
+            ("byte, not a short text", Byte + {"not": {"maxLength": 4}}, "YWJj", False),
+            ("byte, not a long text", Byte + {"not": {"minLength": 5}}, "YWJj", True),
+            ("byte twice, not the text encoded again", {"allOf": (Byte, Byte), "not": {"const": "WVdKag=="}}, "YWJj",
+                True),
+            ("byte or list, not this text", {"anyOf": (Byte, Array), "not": {"const": "YWJj"}}, "YWJj", False),
+            ("byte in a property, not this text", {"type": "object", "properties": {"p": Byte},
+                "not": {"properties": {"p": {"const": "YWJj"}}, "required": ("p",)}}, {"p": "YWJj"}, False),
+            ("byte in an element, not this text", {"type": "array", "items": Byte + {"not": {"const": "YWJj"}}},
+                ("YWI=", "YWJj"), False),
+            # only base64 text fits the format "byte"
+            ("exactly one of byte and a text: no base64 text", {"oneOf": (Byte, NoBase64)}, "not base64!", True),
+            ("exactly one of a text and byte: no base64 text", {"oneOf": (NoBase64, Byte)}, "not base64!", True),
+            ("byte or a text: no base64 text", {"anyOf": (Byte, NoBase64)}, "not base64!", True),
+            ("a text or byte: no base64 text", {"anyOf": (NoBase64, Byte)}, "not base64!", True),
+            ("exactly one of byte and a text: base64 text", {"oneOf": (Byte, NoBase64)}, "YWJj", True),
+            ("exactly one of a text and byte: base64 text", {"oneOf": (NoBase64, Byte)}, "YWJj", True),
+            ("byte or a text: base64 text", {"anyOf": (Byte, NoBase64)}, "YWJj", True),
+            ("a text or byte: base64 text", {"anyOf": (NoBase64, Byte)}, "YWJj", True),
+            ("exactly one of byte and a text: neither", {"oneOf": (Byte, NoBase64)}, "other!", False),
+            ("exactly one of byte and a text: both", {"oneOf": (Byte, Text + {"enum": ("YWJj",)})}, "YWJj", False),
+            ("byte or a text, not this text", {"anyOf": (Byte, NoBase64), "not": {"const": "not base64!"}},
+                "not base64!", False),
+            ("byte or a text, not the other text", {"anyOf": (Byte, NoBase64), "not": {"const": "not base64!"}},
+                "YWJj", True),
+            # the limits are those of the text on the wire
+            ("byte that is too long, or a text", {"oneOf": (Byte + {"maxLength": 3}, Text)}, "YWJj", True),
+            ("byte at the maximum length, and a text", {"oneOf": (Byte + {"maxLength": 4}, Text)}, "YWJj", False),
+            ("byte with a pattern", {"anyOf": (Byte + {"pattern": "^YWJj$"}, Integer)}, "YWJj", True),
+            ("byte in an enumeration", {"anyOf": (Byte + {"enum": ("YWJj",)}, Integer)}, "YWJj", True),
+            ("byte not in an enumeration", {"anyOf": (Byte + {"enum": ("WVdKag==",)}, Integer)}, "YWJj", False),
+        );
+    }
+
+    constructor() : Test("AsyncApiReceivedTypes", "1.0", \ARGV) {
+        addTestCase("received messages: binary", \binaryTest());
+        addTestCase("received messages: number", \numberTest());
+        addTestCase("received messages: not", \messageTest(), (NotRows,));
+        addTestCase("received messages: byte", \messageTest(), (ByteRows,));
+        addTestCase("sent messages", \sentTest());
+        addTestCase("requests of OpenApi3", \requestTest());
+        set_return_value(main());
+    }
+
+    #! The application gets a message as it came
+    private messageTest(list<auto> rows) {
+        foreach list<auto> row in (rows) {
+            AsyncApi3Schema api = load(row[1]);
+            code receive = sub (reference<auto> message) {
+                api.validateIncomingMessage("c", \message, {});
+            };
+            check(row[0], receive, row[2], row[3]);
+            # and in the text of a frame
+            check(row[0] + " (frame)", sub (reference<auto> message) {
+                api.validateServerIncomingMessage("c", \message, {}, NOTHING, True);
+            }, make_json(row[2]), row[3]);
+        }
+    }
+
+    private numberTest() {
+        messageTest(NumberRows);
+        # "integer" refuses a floating-point number and a number with a decimal point in the text; make_json() writes 5
+        # for 5.0, which is an integer
+        AsyncApi3Schema api = load(Integer);
+        check("integer: 5.0", sub (reference<auto> message) {
+            api.validateIncomingMessage("c", \message, {});
+        }, 5.0, False);
+        code receive = sub (reference<auto> message) {
+            api.validateServerIncomingMessage("c", \message, {}, NOTHING, True);
+        };
+        check("integer: 5.0 in a frame", receive, "5.0", False);
+        check("integer: 5 in a frame", receive, make_json(5.0), True);
+    }
+
+    private binaryTest() {
+        messageTest(BinaryRows);
+        # the same as without the schema with the format "binary"
+        hash<auto> text_or_list = {"oneOf": (Text, Array)};
+        assertEq(isAccepted(text_or_list), isAccepted({"allOf": (Binary,)} + text_or_list));
+    }
+
+    #! Checks that a message is accepted or refused, and that it stays as it is
+    private check(string name, code receive, auto received, bool accepted) {
+        auto message = received;
+        bool refused = False;
+        if (accepted) {
+            try {
+                receive(\message);
+            } catch (hash<ExceptionInfo> ex) {
+                fail(sprintf("%s: %s: %s", name, ex.err, ex.desc));
+            }
+        } else {
+            try {
+                receive(\message);
+            } catch (hash<ExceptionInfo> ex) {
+                assertEq("SCHEMA-VALIDATION-ERROR", ex.err, name);
+                refused = True;
+            }
+            if (!refused) {
+                fail(sprintf("%s: the message was accepted", name));
+            }
+        }
+        assertEq(received, message, name);
+        assertEq(received.type(), message.type(), name);
+    }
+
+    #! A value that is sent is converted
+    private sentTest() {
+        auto message = "a";
+        hash<auto> headers = {};
+        load(Binary).validateOutgoingMessage("c", \message, \headers);
+        assertEq(<61>, message);
+        # and an integer is sent as a floating-point number for the type "number"
+        message = 5;
+        load(Number).validateOutgoingMessage("c", \message, \headers);
+        assertEq(5.0, message);
+        assertEq(Type::Float, message.type());
+    }
+
+    #! A request is not a received message: its values are converted
+    private requestTest() {
+        OpenApi3Schema api = OpenApi3Loader::fromString(make_json({"openapi": "3.1.0",
+            "info": {"title": "test", "version": "1"},
+            "paths": {"/c": {"post": {
+                "requestBody": {"required": True, "content": {"application/json": {"schema": {
+                    "oneOf": (Binary, Text + {"format": "uri"})}}}},
+                "responses": {"200": {"description": "ok"}},
+            }}, "/n": {"post": {
+                "requestBody": {"required": True, "content": {"application/json": {"schema": {
+                    "allOf": (Number, Integer)}}}},
+                "responses": {"200": {"description": "ok"}},
+            }}}}), True);
+        hash<auto> headers = {"content-type": "application/json"};
+        # a text in a JSON body is no binary value there, so only the other alternative accepts it
+        assertEq("https://example.com/a",
+            api.parseRequest("POST", "/c", make_json("https://example.com/a"), \headers).body);
+        assertEq(5.0, api.parseRequest("POST", "/n", make_json(5), \headers).body);
+    }
+
+    private static bool isAccepted(hash<auto> payload) {
+        auto message = "a";
+        try {
+            load(payload).validateIncomingMessage("c", \message, {});
+            return True;
+        } catch (hash<ExceptionInfo> ex) {
+            if (ex.err != "SCHEMA-VALIDATION-ERROR") {
+                rethrow;
+            }
+            return False;
+        }
+    }
+
+    private static AsyncApi3Schema load(hash<auto> payload) {
+        list<auto> messages = ({"$ref": "#/channels/c/messages/m"},);
+        return AsyncApi3Loader::fromString(make_json({
+            "asyncapi": "3.0.0",
+            "info": {"title": "test", "version": "1"},
+            "defaultContentType": "application/json",
+            "channels": {"c": {"address": "c", "messages": {"m": {"payload": payload}}}},
+            "operations": {
+                "in": {"action": "receive", "channel": {"$ref": "#/channels/c"}, "messages": messages},
+                "out": {"action": "send", "channel": {"$ref": "#/channels/c"}, "messages": messages},
+            },
+        }), True);
+    }
+}

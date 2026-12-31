@@ -66,7 +66,7 @@ module RestSchemaValidator {
     # the module's own code defers thread cancellation while it undoes the writes of a type build
     # (defer_thread_cancel())
     domains = "LOCALE_CONTROL,THREAD_CONTROL";
-    version = "2.29";
+    version = "2.30";
     desc = "RestSchemaValidator module providing an abstract REST schema validation API";
     author = "David Nichols <david.nichols@qoretechnologies.com>";
     url = "http://qore.org";
@@ -113,6 +113,11 @@ module RestSchemaValidator {
       registering it
 
     @section restschemavalidator_relnotes RestSchemaValidator Module Release Notes
+
+    @subsection restschemavalidator_2_30 RestSchemaValidator v2.30
+    - the check of a received message in AsyncApi keeps a text with the format \c binary as a text and an integer for
+      the type \c number as an integer for all schemas of a composition; before, they got binary data and a
+      floating-point number, which a schema for a text without this format and one for an integer refused
 
     @subsection restschemavalidator_2_29 RestSchemaValidator v2.29
     - added @ref RestSchemaValidator::SchemaCircle "SchemaCircle", with which the modules OpenApi3, Swagger and AsyncApi
@@ -1962,6 +1967,12 @@ public namespace RestSchemaValidator {
                 string name, int v, reference<auto> value) {
             # NOTE: "number" also accepts "int"
             if (type == "number") {
+                if (received_text) {
+                    # the next schema of a composition sees the integer that was received
+                    auto converted = v;
+                    checkIntern(serialize, request, type, format, path, method, name, v.toNumber(), \converted);
+                    return;
+                }
                 checkIntern(serialize, request, type, format, path, method, name, v.toNumber(), \value);
                 return;
             }
@@ -2169,6 +2180,10 @@ public namespace RestSchemaValidator {
                         }
                         break;
                     case "binary":
+                        if (received_text) {
+                            # the next schema of a composition sees the text; as for binary data, no limits are checked
+                            return;
+                        }
                         value = binary(v);
                         break;
                     case "date":

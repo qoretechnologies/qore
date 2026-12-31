@@ -34,7 +34,7 @@
 
 %requires(reexport) Mime >= 1.4
 %requires(reexport) Util >= 3.13
-%requires(reexport) RestSchemaValidator >= 2.29
+%requires(reexport) RestSchemaValidator >= 2.30
 %requires(reexport) FileLocationHandler
 %requires(reexport) DataProvider >= 3.78
 %requires(reexport) Logger
@@ -42,7 +42,7 @@
 %allow-weak-references
 
 module AsyncApi {
-    version = "1.14";
+    version = "1.15";
     desc = "AsyncApi module providing functionality for AsyncAPI 3.0 schema definitions";
     author = "David Nichols <david@qore.org>";
     url = "http://qore.org";
@@ -93,6 +93,13 @@ module AsyncApi {
 */
 /** @page asyncapi_relnotes AsyncApi Module Release Notes
 
+
+    @section asyncapi_1_15 AsyncApi v1.15
+    - a \c not in a schema with alternatives decides about a received message as about one that is sent: a single value
+      is a list only if the alternative that accepts it takes a list.  The base64 text of a value with the format
+      \c byte is not encoded once more for the \c not (see @ref asyncapi_received)
+    - a received text with the format \c binary stays a text, and a received integer for the type \c number an integer,
+      for every schema of a composition; before, another schema for a text or an integer refused the value
 
     @section asyncapi_1_14 AsyncApi v1.14
     - a value whose check comes back to the same schema for the same value is refused with \c INVALID-REFERENCE, which
@@ -2455,10 +2462,13 @@ public class SchemaObject inherits ObjectBase, SchemaBase, RestSchemaValidator::
             }
             return rv;
         }
-        return serialize && value.typeCode() != NT_LIST && value.typeCode() != NT_HASH
-            ? NotSchemaCheck::getSentValue(type, format == "byte"
-                && NotSchemaCheck::isEncoded(value, before.value) ? NOTHING : format, value,
-                serializeDateTimeStrings()) : NotSchemaCheck::getReceivedValue(format, value);
+        if (!serialize || value.typeCode() == NT_LIST || value.typeCode() == NT_HASH) {
+            return NotSchemaCheck::getReceivedValue(format, value);
+        }
+        # the text in a received message is base64 text already, as is a text that another schema has converted
+        bool encoded = format == "byte" && ((value.typeCode() == NT_STRING && NotSchemaCheck::isReceivedText())
+            || NotSchemaCheck::isEncoded(value, before.value));
+        return NotSchemaCheck::getSentValue(type, encoded ? NOTHING : format, value, serializeDateTimeStrings());
     }
 
     #! Validates a value against this schema
@@ -2581,8 +2591,7 @@ public class SchemaObject inherits ObjectBase, SchemaBase, RestSchemaValidator::
         *NotSchemaValue outermost;
         if (!not_value && ((uses_not ?? True) || (serialize && (uses_byte ?? True)))
             && (allOf || oneOf || anyOf || notSchema)) {
-            # the texts of a received value are what they are
-            outermost = new NotSchemaValue(self, serialize && !NotSchemaCheck::isReceivedText(), request, value);
+            outermost = new NotSchemaValue(self, serialize, request, value);
             not_value = outermost;
         }
 
