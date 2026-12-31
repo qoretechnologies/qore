@@ -179,7 +179,13 @@ public class ConnectStreamEventDataProvider inherits AbstractDataProvider, Delay
             }
             started = True;
         }
-        background streamLoop();
+        {
+            on_error {
+                AutoLock al(mx);
+                started = False;
+            }
+            background streamLoop();
+        }
     }
 
     #! Called to stop event generation

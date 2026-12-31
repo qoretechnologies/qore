@@ -212,6 +212,12 @@ public class McpTaskOwnershipTest inherits QUnit::Test {
         addTestCase("legacy event stream session owner test", \legacyStreamSessionOwnerTest());
         addTestCase("session owner hook test", \sessionHookTest());
         addTestCase("existing overrides test", \existingOverridesTest());
+        addTestCase("modern task creation marks task failed on background start failure",
+            \modernCreateTaskStartFailureTest());
+        addTestCase("modern task update marks task failed on background start failure",
+            \modernUpdateTaskStartFailureTest());
+        addTestCase("legacy task creation marks task failed on background start failure",
+            \legacyTaskStartFailureTest());
         set_return_value(main());
     }
 
@@ -811,6 +817,194 @@ public class McpTaskOwnershipTest inherits QUnit::Test {
     #! a random session ID that does not exist
     private static string unknownSessionId() {
         return get_random_bytes(16).toHex();
+    }
+
+    private hash<auto> sendOn(HTTPClient hc, hash<auto> req, hash<auto> hdr, *string user, *hash<auto> headers) {
+        if (user) {
+            hdr."X-Test-User" = user;
+        }
+        hdr += headers ?? {};
+        hash<auto> resp;
+        try {
+            resp = hc.send(make_json(req), "POST", "/", hdr, False);
+        } catch (hash<ExceptionInfo> ex) {
+            resp = ex.arg;
+        }
+        auto body = resp.body;
+        return {
+            "status": resp.status_code,
+            "ctype": resp."content-type",
+            "session": resp."mcp-session-id",
+            "body": body.typeCode() == NT_STRING && body.val() && resp."content-type" =~ /json/
+                ? parse_json(body)
+                : body,
+        };
+    }
+
+    modernCreateTaskStartFailureTest() {
+        string user = "bgfail-modern";
+        # warm up a keep-alive HTTP connection so HttpServer does not spawn a connection thread during the fault
+        HTTPClient hc({"url": url});
+        on_exit hc.disconnect();
+        hash<auto> warm_hdr = {
+            "Content-Type": MimeTypeJson,
+            "Accept": "application/json, text/event-stream",
+            McpClient::McpProtocolVersionHeader: Version,
+            McpClient::McpMethodHeader: "tools/list",
+        };
+        assertEq(200, sendOn(hc, {"jsonrpc": "2.0", "method": "tools/list", "params": {"_meta": BaseMeta}, "id": 1},
+            warm_hdr, user).status);
+
+        hash<auto> op_meta = {"clientOperationId": "bgfail-modern-op"};
+        hash<auto> call_params = {"name": "who", "_meta": BaseMeta + op_meta};
+        hash<auto> call_hdr = {
+            "Content-Type": MimeTypeJson,
+            "Accept": "application/json, text/event-stream",
+            McpClient::McpProtocolVersionHeader: Version,
+            McpClient::McpMethodHeader: "tools/call",
+            McpClient::McpNameHeader: McpClient::mcp_encode_header_value("who"),
+        };
+        while (!handler.done.empty()) {
+            handler.done.get();
+        }
+        int saved_stack = get_default_thread_stack_size();
+        set_default_thread_stack_size(1 << 50);
+        hash<auto> resp;
+        {
+            on_exit set_default_thread_stack_size(saved_stack);
+            resp = sendOn(hc, {"jsonrpc": "2.0", "method": "tools/call", "params": call_params, "id": 2},
+                call_hdr, user);
+        }
+        assertTrue(resp.body.result.isError, sprintf("modern tools/call must return isError on failed thread start: %y", resp));
+
+        # the failed task itself remains failed for anyone holding its taskId
+        string failed_id = handler.done.get(10000);
+        hash<auto> failed_task = post(url, "tasks/get", {"taskId": failed_id}, user);
+        assertEq(200, failed_task.status);
+        assertEq(McpTaskStatus::Failed, failed_task.body.result.status,
+            "modern task must transition to failed when background thread fails to start");
+
+        # the clientOperationId must have been released so retrying with the same key runs the tool
+        hash<auto> retried = post(url, "tools/call", {"name": "who"}, user, op_meta);
+        assertEq(200, retried.status);
+        string retry_id = retried.body.result.task.taskId;
+        assertTrue(retry_id.val(), "retry created a new task");
+        assertNeq(failed_id, retry_id, "retry with same clientOperationId must not reuse the failed start task");
+        waitFor(handler.done, retry_id);
+        hash<auto> got = post(url, "tasks/get", {"taskId": retry_id}, user);
+        assertEq(200, got.status);
+        assertEq(McpTaskStatus::Completed, got.body.result.status, "retried modern task must complete");
+        assertEq("done by " + user, got.body.result.result.content[0].text, "retried modern task ran the tool");
+    }
+
+    modernUpdateTaskStartFailureTest() {
+        string user = "bgfail-update";
+        string task_id = post(url, "tools/call", {"name": "ask"}, user).body.result.task.taskId;
+        waitFor(handler.waiting, task_id);
+
+        HTTPClient hc({"url": url});
+        on_exit hc.disconnect();
+        hash<auto> warm_hdr = {
+            "Content-Type": MimeTypeJson,
+            "Accept": "application/json, text/event-stream",
+            McpClient::McpProtocolVersionHeader: Version,
+            McpClient::McpMethodHeader: "tools/list",
+        };
+        assertEq(200, sendOn(hc, {"jsonrpc": "2.0", "method": "tools/list", "params": {"_meta": BaseMeta}, "id": 1},
+            warm_hdr, user).status);
+
+        hash<auto> upd_params = {
+            "taskId": task_id,
+            "inputResponses": {"ok": {"action": "accept"}},
+            "_meta": BaseMeta,
+        };
+        hash<auto> upd_hdr = {
+            "Content-Type": MimeTypeJson,
+            "Accept": "application/json, text/event-stream",
+            McpClient::McpProtocolVersionHeader: Version,
+            McpClient::McpMethodHeader: "tasks/update",
+        };
+        int saved_stack = get_default_thread_stack_size();
+        set_default_thread_stack_size(1 << 50);
+        hash<auto> resp;
+        {
+            on_exit set_default_thread_stack_size(saved_stack);
+            resp = sendOn(hc, {"jsonrpc": "2.0", "method": "tasks/update", "params": upd_params, "id": 2},
+                upd_hdr, user);
+        }
+        assertTrue(exists resp.body.error, sprintf("tasks/update must return error on failed thread start: %y", resp));
+
+        # state must be restored to input_required with inputRequests intact so the client can retry
+        hash<auto> got = post(url, "tasks/get", {"taskId": task_id}, user);
+        assertEq(200, got.status);
+        assertEq(McpTaskStatus::InputRequired, got.body.result.status,
+            "modern task must return to input_required when tasks/update background resume fails to start");
+        assertEq("elicitation/create", got.body.result.inputRequests.ok.method,
+            "inputRequests must be restored after failed tasks/update thread start");
+
+        # a second tasks/update must succeed and complete the task
+        hash<auto> retry_upd = post(url, "tasks/update", {
+            "taskId": task_id,
+            "inputResponses": {"ok": {"action": "accept"}},
+        }, user);
+        assertEq(200, retry_upd.status);
+        waitFor(handler.done, task_id);
+        hash<auto> completed = post(url, "tasks/get", {"taskId": task_id}, user);
+        assertEq(200, completed.status);
+        assertEq(McpTaskStatus::Completed, completed.body.result.status,
+            "retried tasks/update must complete the task");
+        assertEq("accept for " + user, completed.body.result.result.content[0].text,
+            "retried tasks/update delivered the answer to the tool");
+    }
+
+    legacyTaskStartFailureTest() {
+        string user = "bgfail-legacy";
+        hash<auto> init = legacyPost("initialize", InitParams, NOTHING, user, 1);
+        assertEq(200, init.status);
+        string session = init.session;
+
+        HTTPClient hc({"url": url});
+        on_exit hc.disconnect();
+        hash<auto> hdr = {
+            "Content-Type": MimeTypeJson,
+            "Accept": "application/json, text/event-stream",
+            McpClient::McpSessionHeader: session,
+        };
+        assertEq(200, sendOn(hc, {"jsonrpc": "2.0", "method": "tools/list", "params": {}, "id": 2},
+            hdr, user).status);
+
+        hash<auto> call_params = {
+            "name": "legacy_gate",
+            "task": {},
+            "_meta": {"clientOperationId": "bgfail-legacy-op"},
+        };
+        int saved_stack = get_default_thread_stack_size();
+        set_default_thread_stack_size(1 << 50);
+        hash<auto> resp;
+        {
+            on_exit set_default_thread_stack_size(saved_stack);
+            resp = sendOn(hc, {"jsonrpc": "2.0", "method": "tools/call",
+                "params": call_params, "id": 3}, hdr, user);
+        }
+        assertTrue(resp.body.result.isError, sprintf("legacy tools/call must return isError on failed thread start: %y", resp));
+
+        hash<auto> listed = legacyPost("tasks/list", {}, session, user, 4);
+        assertEq(200, listed.status);
+        assertEq(1, listed.body.result.tasks.size(), "one legacy task created in session");
+        string failed_id = listed.body.result.tasks[0].taskId;
+        assertEq(McpTaskStatus::Failed, listed.body.result.tasks[0].status,
+            "legacy task must transition to failed when background thread fails to start");
+
+        # the clientOperationId must have been released so retrying with the same key runs the tool
+        hash<auto> retried = legacyPost("tools/call", call_params, session, user, 5);
+        assertEq(200, retried.status);
+        string retry_id = retried.body.result.task.taskId;
+        assertTrue(retry_id.val(), "legacy retry created a new task");
+        assertNeq(failed_id, retry_id, "legacy retry with same clientOperationId must not reuse the failed start task");
+        handler.gate.push(True);
+        hash<auto> res = legacyPost("tasks/result", {"taskId": retry_id}, session, user, 6);
+        assertEq(200, res.status);
+        assertEq("done by " + user, res.body.result.content[0].text, "retried legacy task ran the tool");
     }
 
     private hash<auto> send(string to, hash<auto> req, hash<auto> hdr, *string user, *hash<auto> headers) {

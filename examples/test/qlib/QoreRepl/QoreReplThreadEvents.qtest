@@ -47,6 +47,7 @@ class ReplThreadEventsTest inherits QUnit::Test {
         addTestCase("all notices", \allNotices());
         addTestCase("failure notices", \failureNotices());
         addTestCase("notify command", \notifyCommand());
+        addTestCase("failed delivery thread start unsubscribes Program events", \failedDeliveryThreadStart());
         set_return_value(main());
     }
 
@@ -619,5 +620,34 @@ class ReplThreadEventsTest inherits QUnit::Test {
         assertEq("Thread notices: all", repl.eval("/not all").value);
         assertFalse(repl.inspectRequest("/notify all").requires_idle);
         assertTrue(repl.getHelpText(False).find("/notify") >= 0);
+    }
+
+    failedDeliveryThreadStart() {
+        QoreRepl::QoreRepl repl = makeRepl();
+        on_exit repl.close();
+        Program pgm = repl.getProgram();
+        hash<ProgramThreadSubscription> before_sub = pgm.subscribeThreadEvents(new Queue());
+        assertTrue(pgm.unsubscribeThreadEvents(before_sub.id));
+
+        int saved_stack = get_default_thread_stack_size();
+        set_default_thread_stack_size(1 << 50);
+        {
+            on_exit set_default_thread_stack_size(saved_stack);
+            assertThrows("THREAD-CREATION-FAILURE", \repl.addEventListener(), (sub (hash<ReplEvent> ev) {},));
+        }
+
+        hash<ProgramThreadSubscription> after_sub = pgm.subscribeThreadEvents(new Queue());
+        assertTrue(pgm.unsubscribeThreadEvents(after_sub.id));
+        assertGt(before_sub.id + 1, after_sub.id, "delivery constructor must have created a subscription before background");
+        for (int sid = before_sub.id + 1; sid < after_sub.id; ++sid) {
+            assertFalse(pgm.unsubscribeThreadEvents(sid),
+                sprintf("thread event subscription %d leaked after failed delivery thread start", sid));
+        }
+
+        # subsequent listener registration must work normally
+        Queue q = listen(repl);
+        int tid = start(repl, "sub () {}");
+        list<hash<ReplEvent>> l = selectThreadEvents(until(q, "thread-finished", tid));
+        assertEq(("thread-started", "thread-finished"), (map $1.event, l));
     }
 }

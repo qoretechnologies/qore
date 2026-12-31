@@ -6309,7 +6309,27 @@ hash<auto> sub myTool(*hash<auto> args) {
             storeModernTask(task, operation_id, False);
         }
 
-        background self.executeModernTask(taskId, info, cx);
+        try {
+            background self.executeModernTask(taskId, info, cx);
+        } catch (hash<ExceptionInfo> ex) {
+            try {
+                if (operation_id.val()) {
+                    string op_key = getOperationKey(owner, operation_id);
+                    AutoWriteLock al(rwl);
+                    if (mtask_operation_ids{op_key} == taskId) {
+                        remove mtask_operation_ids{op_key};
+                    }
+                }
+                logClientError("tasks/get", info.name, ex);
+                hash<auto> ce = McpServerHandler::getSafeClientError(ex);
+                setModernTaskResult(taskId, McpTaskStatus::Failed, NOTHING, {
+                    "code": JRE_InternalError,
+                    "message": sprintf("%s: %s", ce.err, ce.desc),
+                });
+            } catch () {
+            }
+            rethrow;
+        }
         return makeCreateTaskResult(task);
     }
 
@@ -6562,19 +6582,40 @@ hash<auto> sub myTool(*hash<auto> args) {
             throw "MCP-TASK-ERROR", sprintf("tool %y is no longer registered",
                 task.params.name), JRE_InvalidParams;
         }
+        *hash<auto> prev_input_requests;
+        *hash<auto> prev_input_responses;
         {
             AutoWriteLock al(rwl);
             if (!mtasks{params.taskId} || mtasks{params.taskId}.status != McpTaskStatus::InputRequired) {
                 return {};
             }
+            prev_input_requests = mtasks{params.taskId}.inputRequests;
+            prev_input_responses = mtasks{params.taskId}.inputResponses;
             mtasks{params.taskId}.inputResponses =
-                (mtasks{params.taskId}.inputResponses ?? {}) + params.inputResponses;
+                (prev_input_responses ?? {}) + params.inputResponses;
             mtasks{params.taskId}.status = McpTaskStatus::Working;
             mtasks{params.taskId}.lastUpdatedAt = now_us();
             remove mtasks{params.taskId}.inputRequests;
         }
         # the task runs again with the context of its creator, not of the request that gave the input
-        background self.executeModernTask(params.taskId, info, task.creatorContext ?? cx);
+        try {
+            background self.executeModernTask(params.taskId, info, task.creatorContext ?? cx);
+        } catch (hash<ExceptionInfo> ex) {
+            {
+                AutoWriteLock al(rwl);
+                if (mtasks{params.taskId} && mtasks{params.taskId}.status == McpTaskStatus::Working) {
+                    mtasks{params.taskId}.status = McpTaskStatus::InputRequired;
+                    mtasks{params.taskId}.inputRequests = prev_input_requests;
+                    if (exists prev_input_responses) {
+                        mtasks{params.taskId}.inputResponses = prev_input_responses;
+                    } else {
+                        remove mtasks{params.taskId}.inputResponses;
+                    }
+                    mtasks{params.taskId}.lastUpdatedAt = now_us();
+                }
+            }
+            rethrow;
+        }
         return {};
     }
 
@@ -6797,7 +6838,24 @@ hash<auto> sub myTool(*hash<auto> args) {
         }
 
         # Start background execution
-        background self.executeToolInBackground(sessionId, task.taskId, info, params, cx);
+        try {
+            background self.executeToolInBackground(sessionId, task.taskId, info, params, cx);
+        } catch (hash<ExceptionInfo> ex) {
+            try {
+                if (clientOperationId.val()) {
+                    string op_key = getOperationKey(owner, clientOperationId);
+                    AutoWriteLock al(rwl);
+                    if (smap{sessionId}.taskOperationIds{op_key} == task.taskId) {
+                        remove smap{sessionId}.taskOperationIds{op_key};
+                    }
+                }
+                clearRequestCancellation(sessionId, requestId);
+                logClientError("tasks/result", info.name, ex);
+                reportTaskResult(sessionId, task.taskId, NOTHING, McpServerHandler::getSafeClientError(ex));
+            } catch () {
+            }
+            rethrow;
+        }
 
         # Return task info
         return {

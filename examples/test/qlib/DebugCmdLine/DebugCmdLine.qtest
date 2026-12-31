@@ -252,6 +252,7 @@ public class DebugCmdLineTest inherits QUnit::Test {
             \goShownPauseTests());
         addTestCase("data breakpoint events", \dataBreakpointEventTests());
         addTestCase("the exit event of a program run", \exitEventTests());
+        addTestCase("failed background resume clears autoResumed", \failedBackgroundResumeTests());
         set_return_value(main());
     }
 
@@ -1423,5 +1424,83 @@ public class DebugCmdLineTest inherits QUnit::Test {
         jdcl.printData(ev + {"event": DebugDataBreakpointChange::Removed, "reason": "the frame ended"});
         assertEq("databreakpoint", jdcl.objects[0].event);
         assertEq("Data breakpoint 3 removed: x (the frame ended)", jdcl.objects[0].text);
+    }
+
+    #! When background resumeThreadInBackground() fails to start, autoResumed must not stay set
+    failedBackgroundResumeTests() {
+        int saved_stack = get_default_thread_stack_size();
+
+        # Place 1: thread start and thread end events
+        {
+            TestDebugCommandLine dcl();
+            dcl.setContextValue("threadId", 5);
+            hash<auto> start_ev = {
+                "type": DebugResponseType::Event,
+                "cmd": DebugEventCmd::Interrupt,
+                "pgmid": 1,
+                "tid": 5,
+                "func": "attach",
+                "programstart": False,
+            };
+            set_default_thread_stack_size(1 << 50);
+            {
+                on_exit set_default_thread_stack_size(saved_stack);
+                assertThrows("THREAD-CREATION-FAILURE", \dcl.processEvent(), (start_ev,));
+            }
+            assertFalse(dcl.isAutoResumed(5), "autoResumed must be cleared when thread-start resume fails");
+            hash<auto> run_ev = {
+                "type": DebugResponseType::Event,
+                "cmd": DebugEventCmd::Run,
+                "pgmid": 1,
+                "tid": 5,
+                "runstate": DebugRunStateName::Run,
+            };
+            assertEq("Thread 5 continues", dcl.formatEvent(run_ev),
+                "subsequent Run event must not be suppressed by stale autoResumed");
+
+            hash<auto> end_ev = {
+                "type": DebugResponseType::Event,
+                "cmd": DebugEventCmd::Interrupt,
+                "pgmid": 1,
+                "tid": 6,
+                "func": "exit",
+            };
+            set_default_thread_stack_size(1 << 50);
+            {
+                on_exit set_default_thread_stack_size(saved_stack);
+                assertThrows("THREAD-CREATION-FAILURE", \dcl.processEvent(), (end_ev,));
+            }
+            assertFalse(dcl.isAutoResumed(6), "autoResumed must be cleared when thread-end resume fails");
+        }
+
+        # Place 2: stopAllThreads stale step interrupt
+        {
+            TestDebugCommandLine dcl();
+            dcl.stopAllThreads = True;
+            dcl.setContextValue("threadId", 7);
+            hash<auto> step_ev = {
+                "type": DebugResponseType::Event,
+                "cmd": DebugEventCmd::Interrupt,
+                "pgmid": 1,
+                "tid": 7,
+                "func": "step",
+            };
+            set_default_thread_stack_size(1 << 50);
+            {
+                on_exit set_default_thread_stack_size(saved_stack);
+                assertThrows("THREAD-CREATION-FAILURE", \dcl.processEvent(), (step_ev,));
+            }
+            assertFalse(dcl.isAutoResumed(7), "autoResumed must be cleared when stale-step resume fails");
+            assertTrue(dcl.isThreadPaused(1, 7), "thread must remain marked paused when resume thread fails to start");
+            hash<auto> run_ev = {
+                "type": DebugResponseType::Event,
+                "cmd": DebugEventCmd::Run,
+                "pgmid": 1,
+                "tid": 7,
+                "runstate": DebugRunStateName::Run,
+            };
+            assertEq("Thread 7 continues", dcl.formatEvent(run_ev),
+                "subsequent Run event must not be suppressed by stale autoResumed");
+        }
     }
 }

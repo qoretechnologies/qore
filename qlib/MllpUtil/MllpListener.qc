@@ -121,7 +121,12 @@ public namespace MllpUtil {
             MllpListener me = self;
             job.push(sub () { me.acceptLoop(handler); });
             listener_done.inc();
-            on_error listener_done.dec();
+            on_error {
+                listener_done.dec();
+                running = False;
+                port = 0;
+                closeSocketIntern(listener);
+            }
             background MllpListener::runThread(job, listener_done);
         }
 
