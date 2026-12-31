@@ -55,11 +55,10 @@
     use the @ref no-typedef "%no-typedef" and @ref no-enum "%no-enum" parse directives for such code.
 
     @par Namespace Resolution Changes
-    Unqualified symbol resolution prefers symbols in the @ref Qore "Qore" namespace over user-defined namespaces; use
-    @ref broken-namespace-resolution "%broken-namespace-resolution" to restore the old resolution; see
-    @ref unqualified_symbol_resolution "Unqualified Symbol Resolution".  A constant declared directly in the namespace
-    of the code, also in the root namespace for a top-level statement, is still found first, as in 2.x (see
-    @ref unqualified_constant_resolution).
+    Unqualified symbol resolution prefers symbols in the @ref Qore "Qore" namespace over user-defined namespaces, except
+    that a constant declared directly in the namespace of the code is still found first, as in 2.x; use
+    @ref broken-namespace-resolution "%broken-namespace-resolution" to restore the old resolution (see
+    @ref unqualified_symbol_resolution "Unqualified Symbol Resolution").
 
     @par Code with a Return Type Whose End Can Be Reached Is a Parse Error
     A function, method or closure whose declared return type does not accept @ref nothing "NOTHING" and whose end can be
