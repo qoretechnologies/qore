@@ -134,30 +134,94 @@ class MapStageTempDtorExceptionTest inherits QUnit::Test {
             }
         }
         assertGt(0, obj_checks, obj_part.join("\n"));
-        # the map of ints over a list of objects that its loop reads through a capture: the body block of the map
-        # keeps its checks, as the element can hold an object
+        # the map of ints over a list of objects, the map over a list of objects whose destructor raises and the map
+        # over a list<auto>: the element can hold an object, so each loop checks for an exception after the release
+        # of each element, in the form of its loop
         list<string> list_part = lines[obj_end..list_end];
-        string body = "";
-        int body_checks = 0;
-        foreach string line in (list_part) {
-            if (line =~ /^[A-Za-z_][A-Za-z0-9_.]*:$/) {
-                body = line;
-            } else if (line =~ /check\.(release\.)?exception/ && body =~ /^map\.body\.[0-9]+:$/) {
-                ++body_checks;
-            }
-        }
-        assertEq(2, body_checks, list_part.join("\n"));
-        # the map over a list of objects whose destructor raises and the map over a list<auto> keep a check
-        assertGt(0, countChecks(lines[list_end..member_end]), lines[list_end..member_end].join("\n"));
-        assertGt(0, countChecks(lines[member_end..auto_end]), lines[member_end..auto_end].join("\n"));
+        assertEq((), getElementReleaseFaults(list_part, 2, True), list_part.join("\n"));
+        list<string> member_part = lines[list_end..member_end];
+        # its list is a local of the try block, whose exception cleanup comes between the loop and the handler
+        assertEq((), getElementReleaseFaults(member_part, 1, False, True), member_part.join("\n"));
+        list<string> auto_part = lines[member_end..auto_end];
+        assertEq((), getElementReleaseFaults(auto_part, 1, False), auto_part.join("\n"));
         # the program's output follows the dump
         assertRegex("int try end\nint loops end\nobject loops end\nobject list end\nobject member end\nauto list end\n",
             dump);
     }
 
-    #! returns the number of checks of either kind outside the exception paths of \a lines
-    private static int countChecks(list<string> lines) {
-        return getChecks(lines).size();
+    #! returns what is missing for the loop of \a lines to check for an exception after the release of each element
+    /** a loop that reads its list through a capture (no iterator.next) has the checks in its body: \a body_checks of
+        them, or at least that many unless \a exact; a loop that takes its elements with iterator.next releases the
+        previous element there: its one iterator.next leaves on its exception edge for the block that checks for the
+        exception with the handler of the try statement, or, if \a local_cleanup, with the exception cleanup of the
+        locals of the try block, which checks for it with that handler
+    */
+    private static list<string> getElementReleaseFaults(list<string> lines, int body_checks, bool exact,
+            bool local_cleanup = False) {
+        hash<string, list<string>> blocks = getBlocks(lines);
+        list<string> nexts = select lines, $1 =~ /^\s+iterator\.next(\.[a-z]+)? ->/;
+        if (!nexts) {
+            # the body: the block map.body.<n> and the blocks of the calls in it (invoke.cont.<n>) that follow it
+            int n = 0;
+            bool body;
+            foreach string label in (keys blocks) {
+                if (label =~ /^map\.body\.[0-9]+$/) {
+                    body = True;
+                } else if (label !~ /^invoke\.cont\.[0-9]+$/) {
+                    body = False;
+                }
+                if (body) {
+                    n += (select blocks{label}, $1 =~ /check\.(release\.)?exception/).size();
+                }
+            }
+            return (exact ? n == body_checks : n >= body_checks)
+                ? ()
+                : (sprintf("%d check(s) in the body of the loop, %s%d expected", n, exact ? "" : "at least ",
+                    body_checks),);
+        }
+        if (nexts.size() != 1) {
+            return (sprintf("%d iterator.next instructions, 1 expected", nexts.size()),);
+        }
+        *list<*string> edge = (nexts[0] =~ x/ exception:(iterator\.next\.exception\.cleanup\.[0-9]+)$/);
+        if (!edge) {
+            return ("iterator.next has no exception edge to its cleanup block",);
+        }
+        list<string> handlers = select keys blocks, $1 =~ /^try\.catch\.[0-9]+$/;
+        if (handlers.size() != 1) {
+            return (sprintf("%d try handlers, 1 expected", handlers.size()),);
+        }
+        string check = "check.exception exception:" + handlers[0];
+        foreach string line in (blocks{edge[0]} ?? ()) {
+            *string target = (trim(line) =~ x/^check\.exception exception:([A-Za-z0-9_.]+)$/)[0];
+            if (!target) {
+                continue;
+            }
+            if (target == handlers[0]) {
+                return ();
+            }
+            if (local_cleanup && target =~ /^block\.lvars\.exception\.cleanup\.[0-9]+$/
+                    && (select (blocks{target} ?? ()), trim($1) == check)) {
+                return ();
+            }
+        }
+        return (sprintf("no %y in the block %y%s", check, edge[0],
+            local_cleanup ? " or in a cleanup of the try block's locals that it checks with" : ""),);
+    }
+
+    #! returns the instructions of each block of \a lines by its label
+    private static hash<string, list<string>> getBlocks(list<string> lines) {
+        hash<string, list<string>> blocks = {};
+        string label = "";
+        foreach string line in (lines) {
+            *list<*string> m = (line =~ x/^([A-Za-z_][A-Za-z0-9_.]*):$/);
+            if (m) {
+                label = m[0];
+                blocks{label} = ();
+            } else if (label) {
+                blocks{label} += line;
+            }
+        }
+        return blocks;
     }
 
     #! returns the checks of either kind outside the exception paths of \a lines, each with its block
