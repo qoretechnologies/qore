@@ -38,6 +38,11 @@ public namespace GoogleDriveDataProvider {
     survives a restart along with it -- keeping it only in memory would make every restart re-classify the
     whole backlog as new.
 
+    That moment is the time of the service just before the first request, if the answer gives it.  It is only known to
+    the second, so it is set back by the time that the request took and the full second of the \c Date header: a file
+    that was created and changed again just around the start of the watch can be reported, but none after the start is
+    left out.
+
     @par Delivery
     The replacement page token is made durable only once every change it supersedes has been delivered.
     Storing it first would skip the whole batch if delivery then failed, so delivery is at-least-once.
@@ -177,6 +182,8 @@ public class GoogleDriveWatchDataProviderBase inherits GoogleDriveDataProviderBa
                 # from before the request, as the token can cover a file that is made while it runs; the answer gives
                 # the time of the service, which the times of the files are compared with
                 date look = now_us();
+                # the look keeps the client that makes the request, whose answer gives the time
+                getServiceClockOffset();
                 string token = getStartPageToken();
                 commitCheckpoint(token, look + getServiceClockOffset());
                 return;

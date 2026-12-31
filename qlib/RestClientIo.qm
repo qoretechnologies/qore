@@ -2803,15 +2803,15 @@ RestClientIo rest2({"url": "https://api.example.com", "data": "xml"}, shared_mgr
 
             It comes from the \c Date header (and the \c Age header, if a cache answered) of the answers to the
             synchronous requests of this client.  The header has whole seconds and an answer takes its time, so the
-            clock of the service is only known to be in a range.  As long as the local clock is in it, the
-            clocks count as equal; otherwise the earliest time that is possible is taken.  So the time of the service is
-            never too late by it.
+            clock of the service is only known to be in a range, and the earliest time that is possible is taken.  So
+            the time of the service is never too late by it, but it can be too early by one second and the time that the
+            request took, also if both clocks are equal.
 
             The answer of another server, after a redirect, does not count, and neither does a date that cannot be read
             or that is more than a day away from the local time.
 
             @return a relative date/time value, negative if the local clock is ahead of the one of the service; 0 if
-            the clocks are equal or no answer has given the time of the service yet
+            no answer has given the time of the service yet
 
             @since RestClientIo 1.44
         */
@@ -2852,10 +2852,12 @@ RestClientIo rest2({"url": "https://api.example.com", "data": "xml"}, shared_mgr
                 # the service answered between the two local times, within the second that the header gives
                 int earliest = (answered - received).durationMicroseconds();
                 int latest = (answered + 1s - sent).durationMicroseconds();
-                int known = getServiceClockOffset().durationMicroseconds();
+                *hash<auto> clock = service_clock;
+                *int known = clock && HttpRedirectFollower::isSameOrigin(clock.url, url) ? clock.offset : NOTHING;
+                # what an earlier answer gave is nearer to the right time if it is later and still possible
                 service_clock = {
                     "url": url,
-                    "offset": known >= earliest && known <= latest ? known : earliest,
+                    "offset": exists known && known >= earliest && known <= latest ? known : earliest,
                 };
             } catch (hash<ExceptionInfo> ex) {
                 # the answer itself is right, whatever its header is

@@ -411,8 +411,9 @@ public class BaseLinkerDataProviderTest inherits QUnit::Test {
             assertEq((3, 4), watch.look(), "the entries from the start on are reported");
             assertEq({"method": "getJournalList", "logs_types": (1,)}, watch.requests[0],
                 "only documented parameters are sent");
-            assertEq((0, 2, 3, 4), (map $1.last_log_id, watch.checkpoints),
-                "the start is stored first, and the cursor passes the old entries");
+            assertEq((0, 0, 2, 3, 4), (map $1.last_log_id, watch.checkpoints),
+                "the start and that it was reached are stored first, and the cursor passes the old entries");
+            assertEq((NOTHING, True, True, True, True), (map $1.start_reached, watch.checkpoints));
             assertEq((), watch.look(), "no entry is reported twice");
             assertEq(4, watch.requests[1].last_log_id, "the next request has the cursor");
         }
@@ -453,8 +454,8 @@ public class BaseLinkerDataProviderTest inherits QUnit::Test {
         LocalJournalWatch paged(pages, {"since": since});
         paged.page_size = 2;
         assertEq((5, 6), paged.look(), "a look goes on after pages that have only old entries");
-        assertEq((0, 2, 4, 5, 6), (map $1.last_log_id, paged.checkpoints),
-            "the start is stored first, and the cursor is stored once for the old entries of a page");
+        assertEq((0, 2, 4, 4, 5, 6), (map $1.last_log_id, paged.checkpoints),
+            "the start is stored first, the cursor once for the old entries of a page, and that the start was reached");
         # a restart between two pages of old entries
         {
             LocalJournalWatch restarted(pages, {"since": since}, paged.checkpoints[1]);
@@ -520,7 +521,7 @@ public class BaseLinkerDataProviderTest inherits QUnit::Test {
             {"version": 1, "last_log_id": 1, "start_secs": start})).look(),
             "entries that were made while the event was stopped are reported");
         foreach hash<auto> bad in ({"start_secs": "x"}, {"start_secs": start, "start_passed": "x"},
-                {"start_secs": start, "start_from_clock": 1}, {"start_secs": start, "start_is_local": 1}) {
+                {"start_secs": start, "start_reached": 1}, {"start_secs": start, "start_is_local": 1}) {
             assertThrows("WATCH-CHECKPOINT-ERROR", sub () {
                 new LocalJournalWatch(journal, NOTHING, {"version": 1, "last_log_id": 1} + bad);
             });
@@ -661,20 +662,20 @@ public class BaseLinkerDataProviderTest inherits QUnit::Test {
             return watch;
         };
 
-        # stored if the start is the time of the first look
-        hash<auto> clock = {"start_from_clock": True};
+        # stored if the start is the time of the first look, and with the first entry after another start
+        hash<auto> reached = {"start_reached": True};
         # the first look reports nothing, also if the journal does not fit in one answer
         map handler.add($1, now_us() - 1m), (11, 12, 13, 14, 15);
         object watch = start();
         handler.error = "try again";
         assertThrows("BASELINKER-API-ERROR", \watch.look());
-        assertEq({"version": 1, "last_log_id": 0} + clock + {"start_is_local": True}, saved - "start_secs",
+        assertEq({"version": 1, "last_log_id": 0} + reached + {"start_is_local": True}, saved - "start_secs",
             "the start is the time of the first look");
         assertEq(NT_INT, saved.start_secs.typeCode());
         remove handler.error;
         watch.look();
         assertEq((), obs.take());
-        assertEq({"version": 1, "last_log_id": 15, "start_passed": True} + clock, saved - "start_secs");
+        assertEq({"version": 1, "last_log_id": 15, "start_passed": True} + reached, saved - "start_secs");
         assertEq(15, watch.getLastLogId());
         watch.look();
         assertEq((), obs.take());
@@ -700,7 +701,7 @@ public class BaseLinkerDataProviderTest inherits QUnit::Test {
             handler.limit = 3;
             assertThrows("BASELINKER-API-ERROR", \watch.look());
             handler.limit = 0;
-            assertEq({"version": 1, "last_log_id": 66} + clock, saved - "start_secs");
+            assertEq({"version": 1, "last_log_id": 66} + reached, saved - "start_secs");
             if (restart) {
                 watch = start();
             }
@@ -708,7 +709,7 @@ public class BaseLinkerDataProviderTest inherits QUnit::Test {
             watch.look();
             assertEq(66, handler.calls[0].parameters.last_log_id);
             assertEq((), obs.take());
-            assertEq({"version": 1, "last_log_id": 69, "start_passed": True} + clock, saved - "start_secs");
+            assertEq({"version": 1, "last_log_id": 69, "start_passed": True} + reached, saved - "start_secs");
             handler.add(70);
             watch.look();
             assertEq((70,), obs.take());
@@ -720,7 +721,7 @@ public class BaseLinkerDataProviderTest inherits QUnit::Test {
             saved = NOTHING;
             watch = start();
             watch.look();
-            assertEq({"version": 1, "last_log_id": 0, "start_passed": True} + clock, saved - "start_secs");
+            assertEq({"version": 1, "last_log_id": 0, "start_passed": True} + reached, saved - "start_secs");
             handler.add(21);
             if (restart) {
                 watch = start();
@@ -759,7 +760,7 @@ public class BaseLinkerDataProviderTest inherits QUnit::Test {
         map handler.add($1, now - 2h), (47, 48);
         watch.look();
         assertEq((), obs.take());
-        assertEq({"version": 1, "last_log_id": 48, "start_passed": True}, saved - "start_secs");
+        assertEq({"version": 1, "last_log_id": 48, "start_passed": True} + reached, saved - "start_secs");
         handler.add(49);
         remove handler.logs[8].date;
         watch.look();
@@ -777,7 +778,7 @@ public class BaseLinkerDataProviderTest inherits QUnit::Test {
             watch.look();
             assertEq((), obs.take());
             assertEq({"version": 1, "last_log_id": handler.logs.last().log_id, "start_passed": True}
-                + (options ? {} : clock), saved - "start_secs");
+                + (options ? {} : reached), saved - "start_secs");
             assertLt(10, handler.calls.size());
             int next = handler.logs.last().log_id + 1;
             # made while the trigger looks, with the date of a clock that is behind

@@ -723,6 +723,8 @@ module TallyDataProvider {
     - a new trigger starts at the time of the service, if its answers give it; before, it
       started at the local time, and with a local clock that is ahead, what happened in the first time after the start
       was not reported
+    - the time of the service is only known to the second, so the start can be some seconds too early, but never too
+      late; an event from just before the start can be reported
 
     @subsection tallydataproviderv1_7 TallyDataProvider v1.7
     - guarded transport retries with @ref RestClientIo::RestClientIo::canRepeatRequest() so non-idempotent requests are not repeated after they may have reached the server (<a href="https://github.com/qoretechnologies/qore/issues/10441">issue 10441</a>)

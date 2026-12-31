@@ -81,8 +81,11 @@ public class BaseLinkerWatchDataProviderBase inherits BaseLinkerDataProviderBase
         */
         *int start_secs;
 
-        #! @ref True if the start is the time of the first poll and no date that was given
-        bool start_from_clock = False;
+        #! @ref True if the service has reached the start: a later start date of the action does not replace it any more
+        /** Set by the first entry after the start, and at once if the start is the time of the first poll.  The dates
+            of the entries go on counting until @ref start_passed is set
+        */
+        bool start_reached = False;
 
         #! The local time of the first poll, until an answer has given the time of the service
         /** It is stored that the start is still a local time, so that also the first answer after a restart corrects it
@@ -161,23 +164,22 @@ public class BaseLinkerWatchDataProviderBase inherits BaseLinkerDataProviderBase
     /** If the action has an earlier start than the one that is stored, the journal is entered again at the new start,
         and the dates of its entries count again.  A later one changes nothing, as it can be computed at each start,
         unless the stored start is a date that is still to come: then the one that the action has now takes its place.
-        A start that was the time of the first poll, or that has passed, is never still to come: it is a time of the
-        service, whose clock can be ahead of the local one.
+        A start that the service has reached is not still to come, also if the local clock is behind.
     */
     private restoreCheckpoint(hash<auto> checkpoint) {
         if (checkpoint.version.typeCode() != NT_INT || checkpoint.version != 1
                 || checkpoint.last_log_id.typeCode() != NT_INT || checkpoint.last_log_id < 0
                 || (exists checkpoint.start_secs && checkpoint.start_secs.typeCode() != NT_INT)
-                || (map $1, ("start_passed", "start_from_clock", "start_is_local"),
+                || (map $1, ("start_passed", "start_reached", "start_is_local"),
                     exists checkpoint{$1} && checkpoint{$1}.typeCode() != NT_BOOLEAN)) {
             throw "WATCH-CHECKPOINT-ERROR", "invalid BaseLinker watch checkpoint; expecting version 1, a "
                 "non-negative last_log_id, an integer start_secs, and boolean values of start_passed, "
-                "start_from_clock and start_is_local, if any";
+                "start_reached and start_is_local, if any";
         }
         if (exists checkpoint.start_secs && (since_from_action || !exists since)) {
             date stored = 1970-01-01Z + seconds(checkpoint.start_secs);
             *date start = exists since ? 1970-01-01Z + seconds(get_epoch_seconds(since)) : NOTHING;
-            bool keep = checkpoint.start_passed || checkpoint.start_from_clock
+            bool keep = checkpoint.start_passed || checkpoint.start_reached
                 ? !exists start || start >= stored
                 : AbstractWatchDataProviderBase::keepsPosition(start, stored, stored);
             if (!keep) {
@@ -190,7 +192,7 @@ public class BaseLinkerWatchDataProviderBase inherits BaseLinkerDataProviderBase
         last_log_id = checkpoint.last_log_id;
         start_secs = checkpoint.start_secs;
         start_passed = checkpoint.start_passed ?? !exists start_secs;
-        start_from_clock = checkpoint.start_from_clock ?? False;
+        start_reached = checkpoint.start_reached ?? False;
         if (exists start_secs && checkpoint.start_is_local) {
             # the local clock can have been set back since then
             local_start = min(1970-01-01Z + seconds(start_secs), now_us());
@@ -212,8 +214,8 @@ public class BaseLinkerWatchDataProviderBase inherits BaseLinkerDataProviderBase
             if (start_passed) {
                 checkpoint.start_passed = True;
             }
-            if (start_from_clock) {
-                checkpoint.start_from_clock = True;
+            if (start_reached) {
+                checkpoint.start_reached = True;
             }
             if (exists local_start) {
                 checkpoint.start_is_local = True;
@@ -241,11 +243,13 @@ public class BaseLinkerWatchDataProviderBase inherits BaseLinkerDataProviderBase
     */
     private list<hash<WatchItemInfo>> fetchWatchItems() {
         date look = now_us();
+        # the look keeps the client that makes the request, whose answer gives the time
+        getServiceClockOffset();
         if (!restored && !exists start_secs) {
             # before the request: an entry that is made while it runs is new
             start_secs = get_epoch_seconds(since ?? look);
             if (!exists since) {
-                start_from_clock = True;
+                start_reached = True;
                 local_start = look;
             }
             # stored at once: after a restart, the entries since then must not count as older ones
@@ -262,6 +266,13 @@ public class BaseLinkerWatchDataProviderBase inherits BaseLinkerDataProviderBase
         while (entries) {
             list<auto> wanted = select entries, !isBeforeStart($1);
             if (wanted) {
+                if (exists start_secs && !start_passed && !start_reached) {
+                    # the service dates an entry after the start; stored before the entry is reported, so that a restart
+                    # goes on here
+                    start_reached = True;
+                    on_error start_reached = False;
+                    commitCheckpoint(last_log_id);
+                }
                 break;
             }
             # one answer need not have all entries: go on after the older ones

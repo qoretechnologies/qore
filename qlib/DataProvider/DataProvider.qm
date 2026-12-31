@@ -2615,11 +2615,14 @@ auto v = limit.acceptsValue(NOTHING);  # NOTHING, not 20
     @section dataprovider_v3_77 DataProvider v3.77
     - a trigger on an @ref DataProvider::AbstractTimestampWatchDataProvider "AbstractTimestampWatchDataProvider" without
       a start date starts at the time of the service, if the answers of the service give it; it started at the local
-      time, and with a local clock that is ahead, what happened in the first time after the start was not reported
+      time, and with a local clock that is ahead, what happened in the first time after the start was not reported.
+      The time of the service is only known to the second, so the start can be some seconds too early, but never too
+      late
     - @ref DataProvider::AbstractTimestampWatchDataProvider::isOlderThanLook() "isOlderThanLook()" and the start of the
       next look use the time of the service, too
-    - such a trigger logs an error if the clock of the service was set back, as new records that the service dates
-      before the position of the trigger are not reported
+    - such a trigger logs an error if the clock of the service is more than one minute behind the time that it should
+      have after the last look, as new records that the service dates before the position of the trigger are not
+      reported
     - added
       @ref DataProvider::AbstractWatchDataProviderBase::getServiceClockOffset()
       "AbstractWatchDataProviderBase::getServiceClockOffset()"

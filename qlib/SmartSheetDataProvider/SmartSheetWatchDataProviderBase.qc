@@ -26,6 +26,10 @@ public namespace SmartSheetDataProvider {
 #! Base class for Smartsheet polling watch data providers
 /** Uses the Smartsheet Events API (GET /events) to poll for changes. Events are fetched
     using a stream position cursor to avoid missing events.
+
+    The first request asks for the events since five minutes before the start, by the clock of the service.  If its
+    answer shows that this clock differs by more than a minute from the assumed one, the request is made again with the
+    right time, and only the second answer counts.
 */
 public class SmartSheetWatchDataProviderBase inherits SmartSheetDataProviderBase,
         DataProvider::AbstractWatchDataProviderBase {
@@ -54,6 +58,9 @@ public class SmartSheetWatchDataProviderBase inherits SmartSheetDataProviderBase
     private {
         #! How long before the start the first request asks for events
         const StartOverlap = 5m;
+
+        #! The first request is repeated if the time of the service differs by more than this from the assumed one
+        const StartTolerance = 1m;
 
         #! Stream position for event cursor
         *string stream_position;
@@ -150,10 +157,10 @@ public class SmartSheetWatchDataProviderBase inherits SmartSheetDataProviderBase
             }
 
             hash<auto> response = doGet("events", params);
-            if (!stream_position && getServiceClockOffset() < offset) {
-                # the local clock is ahead: the answer lacks the events since the start
-                params.since = format_date("YYYY-MM-DDTHH:mm:SS.000Z",
-                    look + getServiceClockOffset() - StartOverlap);
+            date known = getServiceClockOffset();
+            if (!stream_position && (known < offset - StartTolerance || known > offset + StartTolerance)) {
+                # the answer lacks events since the start, or it has events from long before it, also on its next pages
+                params.since = format_date("YYYY-MM-DDTHH:mm:SS.000Z", look + known - StartOverlap);
                 response = doGet("events", params);
             }
 

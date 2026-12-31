@@ -77,6 +77,11 @@ class OrderWatch inherits BaseLinkerWatchOrderCreatedDataProvider {
     constructor(RestClientIo rest, *hash<auto> options) : BaseLinkerWatchOrderCreatedDataProvider(rest, options) {
     }
 
+    #! Replaces the client
+    setClient(RestClientIo new_rest) {
+        rest = new_rest;
+    }
+
     look() {
         pollOnce();
     }
@@ -95,6 +100,11 @@ class SubmissionWatch inherits TallyWatchFormSubmissionDataProvider {
     constructor(RestClientIo rest) : TallyWatchFormSubmissionDataProvider(rest, {"form_id": "f1"}) {
     }
 
+    #! Replaces the client
+    setClient(RestClientIo new_rest) {
+        rest = new_rest;
+    }
+
     look() {
         pollOnce();
     }
@@ -102,6 +112,11 @@ class SubmissionWatch inherits TallyWatchFormSubmissionDataProvider {
 
 class FileWatch inherits GoogleDriveWatchNewFileDataProvider {
     constructor(RestClientIo rest) : GoogleDriveWatchNewFileDataProvider(rest) {
+    }
+
+    #! Replaces the client
+    setClient(RestClientIo new_rest) {
+        rest = new_rest;
     }
 
     look() {
@@ -126,7 +141,9 @@ public class WatchServiceClockAppsTest inherits QUnit::Test {
         addTestCase("Tally", \tallyTest());
         addTestCase("Tally: a time in the future", \tallyFutureTest());
         addTestCase("Google Drive", \driveTest());
+        addTestCase("Tally: how far the first look goes back", \tallyWindowTest());
         addTestCase("Google Drive: a file during the first request", \driveTokenTest());
+        addTestCase("another client during the first request", \otherClientTest());
         set_return_value(main());
     }
 
@@ -245,6 +262,15 @@ public class WatchServiceClockAppsTest inherits QUnit::Test {
     baseLinkerComputedTest() {
         # the start of the action has passed for the service, but is still to come for the local clock
         Service service(10m, hash<auto> sub (hash<auto> hdr) { return {}; });
+        foreach int looks in (1, 2) {
+            checkComputed(service, looks);
+        }
+        # the first entry could not be delivered before the restart
+        checkComputed(service, 1, True);
+    }
+
+    #! The trigger is started again with a later date after the given number of looks
+    private checkComputed(Service service, int looks, bool refuse = False) {
         date since = service.time() - 2m;
         list<hash<auto>> entries = (WatchServiceClockAppsTest::getEntry(1, since + 1s),);
         service.body = hash<auto> sub (hash<auto> hdr) {
@@ -261,15 +287,21 @@ public class WatchServiceClockAppsTest inherits QUnit::Test {
             return w;
         };
         OrderWatch w = start(since);
-        w.look();
-        w.look();
-        assertTrue(stored.start_passed);
-        assertNothing(stored.start_from_clock);
-        entries += WatchServiceClockAppsTest::getEntry(2, since + 2s);
+        c.refuse = refuse;
+        for (int i = 0; i < looks; ++i) {
+            w.look();
+        }
+        c.refuse = False;
+        assertTrue(stored.start_reached);
+        # only the second look sees the end of the journal
+        assertEq(looks == 2 ? True : NOTHING, stored.start_passed);
+        entries += WatchServiceClockAppsTest::getEntry(2, since - 1h);
+        entries += WatchServiceClockAppsTest::getEntry(3, since + 2s);
         w = start(since + 1m);
         w.look();
         w.look();
-        assertEq((101, 102), (map $1.order_id, c.events));
+        # the date counts until the journal has been read to its end
+        assertEq(looks == 2 ? (101, 102, 103) : (101, 103), (map $1.order_id, c.events), string(looks));
     }
 
     baseLinkerPendingTest() {
@@ -324,10 +356,12 @@ public class WatchServiceClockAppsTest inherits QUnit::Test {
             Service service(differs, hash<auto> sub (hash<auto> hdr) { return {}; });
             hash<auto> event = {"objectType": "ROW", "eventAction": "CREATED", "action": "CREATE", "objectId": 5,
                 "eventTimestamp": service.time()};
+            # from before the overlap
+            hash<auto> old = event + {"objectId": 4, "eventTimestamp": service.time() - 12m};
             service.body = hash<auto> sub (hash<auto> hdr) {
                 *string since = WatchServiceClockAppsTest::getParam(hdr, "since");
                 return {
-                    "data": since && date(since) <= event.eventTimestamp ? (event,) : (),
+                    "data": (select (old, event), since && date(since) <= $1.eventTimestamp),
                     "nextStreamPosition": "p2",
                 };
             };
@@ -336,8 +370,8 @@ public class WatchServiceClockAppsTest inherits QUnit::Test {
             w.registerObserver(c);
             w.look();
             assertEq((5,), (map $1.objectId, c.events), string(differs));
-            # another request only with a local clock that is ahead
-            assertEq(differs < 0s ? 2 : 1, service.requests.size());
+            # another request only if the clocks differ
+            assertEq(differs ? 2 : 1, service.requests.size());
             w.look();
             assertEq("p2", WatchServiceClockAppsTest::getParam(service.requests.last(), "streamPosition"));
         }
@@ -365,6 +399,33 @@ public class WatchServiceClockAppsTest inherits QUnit::Test {
                 "submittedAt": gmtime(now - 2m).format("YYYY-MM-DDTHH:mm:SS") + "Z"};
             w.look();
             assertEq(("new",), (map $1.id, c.events), string(differs));
+        }
+    }
+
+    tallyWindowTest() {
+        foreach date differs in (-3h, 3h, 0s) {
+            date now = now_us() + differs;
+            code get = hash<auto> sub (string id, date age, bool is_completed) {
+                return {"id": id, "isCompleted": is_completed,
+                    "submittedAt": gmtime(now - age).format("YYYY-MM-DDTHH:mm:SS") + "Z"};
+            };
+            list<hash<auto>> submissions = (get("inside", 6D + 22h, False), get("outside", 7D + 1h, False));
+            Service service(differs, hash<auto> sub (hash<auto> hdr) {
+                date start = date(WatchServiceClockAppsTest::getParam(hdr, "startDate"));
+                return {"submissions": (select submissions, date($1.submittedAt) >= start), "hasMore": False};
+            });
+            SubmissionWatch w(service.getClient());
+            Collector c();
+            w.registerObserver(c);
+            list<hash<auto>> stored = ();
+            w.setCheckpointPersistence(NOTHING, sub (hash<auto> cp) { push stored, cp; });
+            w.look();
+            assertEq((), c.events, string(differs));
+            assertEq(("inside",), keys stored.last().partial, string(differs));
+            # completed with the time that they had
+            submissions = (get("inside", 6D + 22h, True), get("outside", 7D + 1h, True));
+            w.look();
+            assertEq(("inside",), (map $1.id, c.events), string(differs));
         }
     }
 
@@ -406,8 +467,52 @@ public class WatchServiceClockAppsTest inherits QUnit::Test {
         }
     }
 
+    otherClientTest() {
+        # the service is ten minutes behind; the client that takes the place of the first one knows nothing about it
+        date now = now_us() - 10m;
+        Service other(0s, hash<auto> sub (hash<auto> hdr) { return {}; });
+        *code replace;
+        Service service(-10m, hash<auto> sub (hash<auto> hdr) {
+            if (replace) {
+                replace();
+            }
+            if (hdr.path =~ /submissions/) {
+                return {"submissions": ({"id": "new", "isCompleted": True,
+                    "submittedAt": gmtime(now + 2s).format("YYYY-MM-DDTHH:mm:SS") + "Z"},), "hasMore": False};
+            }
+            if (hdr.path =~ /startPageToken/) {
+                return {"startPageToken": "1"};
+            }
+            return WatchServiceClockAppsTest::getJournal((
+                WatchServiceClockAppsTest::getEntry(1, now + 2s),
+            ))(hdr);
+        });
+        Collector c();
+        OrderWatch orders(service.getClient());
+        orders.registerObserver(c);
+        replace = sub () { orders.setClient(other.getClient()); };
+        orders.look();
+        assertEq((101,), (map $1.order_id, c.events));
+
+        c.events = ();
+        SubmissionWatch submissions(service.getClient());
+        submissions.registerObserver(c);
+        replace = sub () { submissions.setClient(other.getClient()); };
+        submissions.look();
+        assertEq(("new",), (map $1.id, c.events));
+
+        FileWatch files(service.getClient());
+        *hash<auto> stored;
+        files.setCheckpointPersistence(NOTHING, sub (hash<auto> cp) { stored = cp; });
+        replace = sub () { files.setClient(other.getClient()); };
+        files.look();
+        assertTrue(stored.since < now_us() - 9m, sprintf("%y", stored));
+        assertEq((), other.requests);
+    }
+
     driveTokenTest() {
-        foreach date differs in (Differences) {
+        # with less than a second between the clocks, too
+        foreach date differs in (Differences + (-400ms, -900ms, 400ms)) {
             *date created;
             Service service(differs, hash<auto> sub (hash<auto> hdr) {
                 if (hdr.path =~ /startPageToken/) {

@@ -162,7 +162,10 @@ public class AbstractWatchDataProviderBase inherits DataProvider::DelayedObserva
         */
         *WatchCheckpointCommit current_commit;
 
-        #! The REST client of the provider, which knows the time of the service; see @ref getServiceClockOffset()
+        #! The REST client of the current look, which knows the time of the service; see @ref getServiceClockOffset()
+        /** internal: it is taken when the look first asks for the time and released when the look ends, as the client
+            of the provider can be replaced while it polls
+        */
         *object service_client;
 
         #! True if the valid commit object is for one item, which commits once
@@ -338,6 +341,10 @@ constructor(RestClientIo::RestClientIo rest, *hash<auto> options)
         @ref DataProvider::AbstractDataProvider::getRestClientForGenericCall()
         "AbstractDataProvider::getRestClientForGenericCall()"), which takes it from the answers of the service, so
         call this method after a request.
+
+        A look uses the client that the provider has when this method is first called in it: a client that replaces it
+        while the look runs has no answer yet.  A provider whose look asks for the time only after its request calls
+        this method before the request, too.
 
         @return a relative date/time value to add to a local time, negative if the local clock is ahead; 0 if the
         provider has no REST client, or if no answer has given the time of the service yet
@@ -543,7 +550,11 @@ constructor(RestClientIo::RestClientIo rest, *hash<auto> options)
                 if (!item_commits) {
                     AbstractWatchDataProviderBase::openCommit(commit, False);
                 }
-                on_exit AbstractWatchDataProviderBase::closeCommit(NOTHING);
+                on_exit {
+                    # the client can be replaced before the next look; the old one must not be kept until then
+                    remove service_client;
+                    AbstractWatchDataProviderBase::closeCommit(NOTHING);
+                }
                 pollOnce(commit);
             } catch (hash<ExceptionInfo> ex) {
                 # the request of the polling loop's scope made when polling is stopped is handled by pollThread(); it
@@ -831,6 +842,7 @@ constructor(RestClientIo::RestClientIo rest, *hash<auto> options)
         started = False;
         remove poll_tid;
         remove current_commit;
+        remove service_client;
         commit_per_item = False;
         commit_done = False;
     }

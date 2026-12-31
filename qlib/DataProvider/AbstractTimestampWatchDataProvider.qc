@@ -69,9 +69,12 @@ public enum WatchUndatedRecords : string {
     Without a start date, the feed starts at the time of the service, if its answers give it; see
     @ref getServiceClockOffset(). Afterwards the position comes from the records. If the clock of the service is set
     back later, the position stays where it is, and new records that the service dates before it are <b>not</b>
-    reported, as they cannot be told from older ones. An error is logged in the first look after such a change of more
-    than @ref LookMargin; a change while the trigger does not run is not noticed. To report such records, give the
-    trigger an earlier start date.
+    reported, as they cannot be told from older ones. An error is logged if the clock of the service is more than
+    @ref LookMargin behind the time that it should have after the last look; a smaller change is not noticed, and
+    neither is one while the trigger does not run. To report such records, give the trigger an earlier start date.
+
+    The time of the service is only known to the second. A start that is not exact lies earlier, never later, so a
+    record from the last seconds before the start can be reported, too.
 
     @par Records without a usable timestamp
     A record whose timestamp field is missing or unparseable has no position in the feed, so it
@@ -173,6 +176,9 @@ public class AbstractTimestampWatchDataProvider inherits AbstractOrderedWatchDat
             @since DataProvider 3.70
         */
         const LookMargin = 1m;
+
+        #! How much earlier the first look asks for records, as the time of the service is not known exactly
+        const StartMargin = 5s;
     }
 
     private {
@@ -233,6 +239,9 @@ public class AbstractTimestampWatchDataProvider inherits AbstractOrderedWatchDat
 
         #! the time of the service in the last look
         *date last_service_time;
+
+        #! The monotonic time of @ref last_service_time in microseconds
+        int last_look_us = 0;
 
         #! @ref True if the time of the service was not the local one in the last look
         bool last_clock_differed = False;
@@ -318,11 +327,9 @@ constructor(RestClientIo::RestClientIo rest, *hash<auto> options)
     }
 
     #! Moves the start of the feed from the local time to the time of the service
-    /** @return @ref True if the start is earlier now, so that records can be missing in a list that was read before
-    */
-    private:internal bool correctStart() {
+    private:internal correctStart() {
         if (!exists start_offset) {
-            return False;
+            return;
         }
         # the start stays a whole second: a record of the start second can have a time without a fraction
         int offset = int(floor(getServiceClockOffset().durationMicroseconds() / 1000000.0));
@@ -332,7 +339,6 @@ constructor(RestClientIo::RestClientIo rest, *hash<auto> options)
             last_check += seconds(diff);
             start_offset = offset;
         }
-        return diff < 0;
     }
 
     #! Logs that the clock of the service was set back since the last look
@@ -341,14 +347,18 @@ constructor(RestClientIo::RestClientIo rest, *hash<auto> options)
     */
     private:internal checkServiceClock() {
         date service_time = getServiceTime();
+        int look_us = clock_get_monotonic_us();
         bool differs = getServiceClockOffset() != 0s;
         # if it was the local time in both looks, only the local clock was set back
-        if ((differs || last_clock_differed) && exists last_service_time
-                && service_time < last_service_time - LookMargin) {
-            logWatchError("%s: the clock of the service was set back: it was %y in the last look and is %y now; new "
-                "records that the service dates before the position %y are not reported", getEventName(),
-                last_service_time, service_time, scan_date && scan_date > last_check ? scan_date : last_check);
+        if ((differs || last_clock_differed) && exists last_service_time) {
+            date expected = last_service_time + microseconds(look_us - last_look_us);
+            if (service_time < expected - LookMargin) {
+                logWatchError("%s: the clock of the service was set back: it should be %y after the last look and is "
+                    "%y; new records that the service dates before the position %y are not reported", getEventName(),
+                    expected, service_time, scan_date && scan_date > last_check ? scan_date : last_check);
+            }
         }
+        last_look_us = look_us;
         last_service_time = service_time;
         last_clock_differed = differs;
     }
@@ -357,8 +367,16 @@ constructor(RestClientIo::RestClientIo rest, *hash<auto> options)
     private:internal list<hash<auto>> fetchRecordsOfLook() {
         # the client can know the time of the service from an earlier request
         correctStart();
-        list<hash<auto>> records = fetchRecords(getScanDate());
-        if (correctStart() && !isStopping()) {
+        date asked = getScanDate();
+        *int asked_offset = start_offset;
+        if (exists start_offset) {
+            # so that a difference of the clocks that is not exact does not need a second request; the records from
+            # before the start are not reported
+            asked -= StartMargin;
+        }
+        list<hash<auto>> records = fetchRecords(asked);
+        correctStart();
+        if (exists asked_offset && start_offset < asked_offset - StartMargin.durationSeconds() && !isStopping()) {
             # the local clock is ahead: the list lacks the records since the start
             remove look_scan_date;
             records = fetchRecords(getScanDate());
