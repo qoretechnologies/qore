@@ -23597,9 +23597,10 @@ load_local_done:
                         return exitAfterUnwind();
                     }
                 }
-                // no exception check otherwise: the instruction also runs on the path of an exception, which stays
-                // raised; an exception raised by a destructor is added to it, and the CheckException that follows the
-                // releases of a statement's exit, as UninstantiateLocal, branches to the handler
+                // no exception check otherwise: a single-operand release checks only when it has an exception_target
+                // (normal-path release inside a try block, qore#10084); without a target (or when already unwinding),
+                // an exception raised by a destructor is added to the pending one, and the CheckException that
+                // follows the releases of a statement's exit, as UninstantiateLocal, branches to the handler
                 ++ip;
                 break;
             }

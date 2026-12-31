@@ -4091,11 +4091,11 @@ bool QoreIRLowering::lowerForEachStatement(const ForEachStatement* foreach_stmt,
     // so that after a break the element outlived the loop variable when the variable no longer held it
     if (release_source) {
         if (value_val.isValid()) {
-            withExceptionTarget(builder.createReleaseOwnedTemp(value_val, stmt->loc));
+            builder.createReleaseOwnedTemp(value_val, stmt->loc);
         }
         builder.createIteratorRelease(iter_val, stmt->loc);
         if (list_val.isValid()) {
-            withExceptionTarget(builder.createReleaseOwnedTemp(list_val, stmt->loc));
+            builder.createReleaseOwnedTemp(list_val, stmt->loc);
         }
     }
 
@@ -30833,18 +30833,22 @@ QoreIRValue QoreIRLowering::lowerLazyPipelineFused(const QoreValue& base_source,
         // lowerWithSourceRelease(), which finds nothing then); the element and the stage values hold the value's
         // reference until it gets its own
         if (owned_source.isValid()) {
-            withExceptionTarget(builder.createReleaseOwnedTemp(owned_source, loc));
+            builder.createReleaseOwnedTemp(owned_source, loc);
         }
         QoreIRValue owned = builder.createRefSelf(result, loc)->result;
-        withExceptionTarget(builder.createReleaseOwnedTemp(iter_element, loc));
+        builder.createReleaseOwnedTemp(iter_element, loc);
         for (const QoreIRValue& v : stage_values) {
-            withExceptionTarget(builder.createReleaseOwnedTemp(v, loc));
+            builder.createReleaseOwnedTemp(v, loc);
+        }
+        if (QoreIRBasicBlock* handler = getCurrentExceptionTarget()) {
+            auto* check_inst = builder.createCheckException(loc);
+            check_inst->exception_target = handler;
         }
         return owned;
     }
-    withExceptionTarget(builder.createReleaseOwnedTemp(iter_element, loc));
+    builder.createReleaseOwnedTemp(iter_element, loc);
     for (const QoreIRValue& v : stage_values) {
-        withExceptionTarget(builder.createReleaseOwnedTemp(v, loc));
+        builder.createReleaseOwnedTemp(v, loc);
     }
     // the values of a fold's last map stages that the last element gave (see fold_last_values); the releases run once
     // the loop has ended, so they are not uses that keep the accumulator's Phi or a call from taking the values over
@@ -30853,6 +30857,10 @@ QoreIRValue QoreIRLowering::lowerLazyPipelineFused(const QoreValue& base_source,
         builder.createReleaseOwnedTemp(v, loc)->exception_cleanup_release = true;
     }
     builder.createIteratorRelease(iter_val, loc);
+    if (QoreIRBasicBlock* handler = getCurrentExceptionTarget()) {
+        auto* check_inst = builder.createCheckException(loc);
+        check_inst->exception_target = handler;
+    }
     return result;
 }
 
@@ -31695,10 +31703,10 @@ bool QoreIRLowering::lowerForeachLazyPipelineFused(const ForEachStatement* forea
     if (foreach_source_entries) {
         // the source element that the stages evaluated the last value from is released first, as the AST's
         // functional iterator releases it before the source (an exhausted loop has no element)
-        withExceptionTarget(builder.createReleaseOwnedTemp(next_inst->result, loc));
+        builder.createReleaseOwnedTemp(next_inst->result, loc);
         builder.createIteratorRelease(iter_val, loc);
         if (source.isValid()) {
-            withExceptionTarget(builder.createReleaseOwnedTemp(source, loc));
+            builder.createReleaseOwnedTemp(source, loc);
         }
     }
 
@@ -32112,9 +32120,13 @@ QoreIRValue QoreIRLowering::lowerStreamingNative(const QoreStreamingOperatorNode
             // which holds the source, when it returns, as the AST interpreter does; an exhausted iterator has released
             // both already (qore#5670)
             if (op->getKind() != QoreStreamingOperatorNode::First) {
-                withExceptionTarget(builder.createReleaseOwnedTemp(element_val, loc));
+                builder.createReleaseOwnedTemp(element_val, loc);
             }
             builder.createIteratorRelease(iter_val, loc);
+            if (QoreIRBasicBlock* handler = getCurrentExceptionTarget()) {
+                auto* check_inst = builder.createCheckException(loc);
+                check_inst->exception_target = handler;
+            }
             return result_phi->result;
         }
 
@@ -32366,8 +32378,12 @@ QoreIRValue QoreIRLowering::lowerStreamingNative(const QoreStreamingOperatorNode
     // take stops at its count and takewhile and takeuntil at an element: the element that the iterator gave last and
     // then the iterator, which holds the source, are released when the operator returns, as the AST interpreter does;
     // an exhausted iterator has released both already (qore#5670)
-    withExceptionTarget(builder.createReleaseOwnedTemp(element_val, loc));
+    builder.createReleaseOwnedTemp(element_val, loc);
     builder.createIteratorRelease(iter_val, loc);
+    if (QoreIRBasicBlock* handler = getCurrentExceptionTarget()) {
+        auto* check_inst = builder.createCheckException(loc);
+        check_inst->exception_target = handler;
+    }
     return result_phi->result;
 }
 

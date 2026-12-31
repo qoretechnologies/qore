@@ -51446,8 +51446,9 @@ bool QoreIRToLLVM::lowerInstruction(const QoreIRInstruction* inst, llvm::Functio
                 builder->SetInsertPoint(release_bb);
                 builder->CreateStore(llvm::ConstantInt::get(i64_type, VAL_NOTHING), slot);
                 builder->CreateCall(decref_fn, {old_val, xsink_arg});
-                // normal-path releases with an exception_target (or 2-operand stage releases) branch to the handler
-                // when a destructor raises; releases without a target emit no exception check (zero overhead)
+                // a 2-operand stage release (kept) or a 1-operand release with an exception_target (normal-path
+                // release inside a try block, qore#10084) checks the sink and branches to the handler when a
+                // destructor raises; a 1-operand release without a target emits no exception check (zero overhead)
                 if (kept || inst->exception_target) {
                     skip_next_exception_check = false;
                     emitExceptionCheck(module, llvm_func, inst);

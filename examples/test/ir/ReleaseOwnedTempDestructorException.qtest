@@ -11,24 +11,83 @@
 
 class Bomb {
     public {
-        int id;
+        string tag;
     }
 
-    constructor(int i = 1) {
-        id = i;
+    constructor(auto i = 1) {
+        tag = i.typeCode() == NT_STRING ? i : sprintf("d%d", i);
     }
 
     destructor() {
-        throw "BOOM", sprintf("d%d", id);
+        throw "BOOM", tag;
     }
 }
 
-Bomb sub mk(int i = 1) {
+class ThrowingIter inherits AbstractIterator {
+    private {
+        int i = 0;
+        int m;
+        string prefix;
+    }
+
+    constructor(int n, string p = "d") {
+        m = n;
+        prefix = p;
+    }
+
+    destructor() {
+        throw "ITER", "end";
+    }
+
+    bool next() {
+        if (i < m) {
+            ++i;
+            return True;
+        }
+        i = 0;
+        return False;
+    }
+
+    auto getValue() {
+        return new Bomb(prefix + i);
+    }
+
+    bool valid() {
+        return i > 0;
+    }
+}
+
+Bomb sub mk(auto i = 1) {
     return new Bomb(i);
 }
 
-auto sub mka(int i = 1) {
+auto sub mka(auto i = 1) {
     return new Bomb(i);
+}
+
+list<auto> sub two() {
+    return (mk(1), 2, 3);
+}
+
+auto sub snd(auto a, auto b) {
+    return b;
+}
+
+auto sub fst(auto a, auto b) {
+    return a;
+}
+
+int sub cnt(auto a) {
+    return 1;
+}
+
+string sub fmtExc(hash<ExceptionInfo> ex) {
+    string s = ex.err + ":" + ex.desc;
+    while (ex.next) {
+        ex = ex.next;
+        s += "+" + ex.err + ":" + ex.desc;
+    }
+    return s;
 }
 
 #! Tests that destructor exceptions raised by normal-path ReleaseOwnedTemp instructions are caught by
@@ -40,6 +99,10 @@ class ReleaseOwnedTempDestructorExceptionTest inherits QUnit::Test {
         addTestCase("boolean/not and inline builtin calls directly in try", \testConversionsAndCallsInTry());
         addTestCase("slice, foreach, list assignment, pseudo-method, fused pipeline directly in try",
             \testOtherReleaseSitesInTry());
+        addTestCase("streaming operators, foreach closure, and chained iterator/pipeline destructors",
+            \testStreamingAndChainedDestructors());
+        addTestCase("optimizer-folded calls and local-read releases directly in try",
+            \testFoldedCallsAndLocalReads());
         addTestCase("on_error, on_exit, and chained exceptions when already unwinding", \testHandlersAndChaining());
         set_return_value(main());
     }
@@ -98,6 +161,120 @@ class ReleaseOwnedTempDestructorExceptionTest inherits QUnit::Test {
     private string tryFusedPipe() {
         try { auto r = select (map 1, (mk(), 2)), $1 == 1; return sprintf("r=%y", r); } catch (hash<ExceptionInfo> ex) { return ex.err + ":" + ex.desc; }
     }
+    private string tryTake() {
+        try { auto r = take 1, (2, mk(), 3); return sprintf("no:%d", r.size()); } catch (hash<ExceptionInfo> ex) { return fmtExc(ex); }
+    }
+    private string tryTakeElem() {
+        try { auto r = (take 1, (mk(), 3)); int n = r.size(); r = NOTHING; return sprintf("no:%d", n); } catch (hash<ExceptionInfo> ex) { return fmtExc(ex); }
+    }
+    private string tryTakeWhile() {
+        try { auto r = takewhile ($1.typeCode() == NT_INT), (2, mk(), 3); return sprintf("no:%d", r.size()); } catch (hash<ExceptionInfo> ex) { return fmtExc(ex); }
+    }
+    private string tryAny() {
+        try { auto r = any ($1.typeCode() == NT_INT), (2, mk(), 3); return sprintf("no:%y", r); } catch (hash<ExceptionInfo> ex) { return fmtExc(ex); }
+    }
+    private string tryAll() {
+        try { auto r = all ($1.typeCode() != NT_INT), (2, mk(), 3); return sprintf("no:%y", r); } catch (hash<ExceptionInfo> ex) { return fmtExc(ex); }
+    }
+    private string tryFirst() {
+        try { auto r = first ($1.typeCode() == NT_INT), (2, mk(), 3); return sprintf("no:%y", r); } catch (hash<ExceptionInfo> ex) { return fmtExc(ex); }
+    }
+    private string tryAnyFn() {
+        try { auto r = any ($1.typeCode() == NT_INT), two(); return sprintf("no:%y", r); } catch (hash<ExceptionInfo> ex) { return fmtExc(ex); }
+    }
+    private string tryAnyIter() {
+        try { auto r = any ($1.typeCode() == NT_OBJECT), new ThrowingIter(3); return sprintf("no:%y", r); } catch (hash<ExceptionInfo> ex) { return fmtExc(ex); }
+    }
+    private string tryAllIter() {
+        try { auto r = all ($1.typeCode() == NT_INT), new ThrowingIter(3); return sprintf("no:%y", r); } catch (hash<ExceptionInfo> ex) { return fmtExc(ex); }
+    }
+    private string tryTakeWhileIter() {
+        try { auto r = takewhile ($1.typeCode() == NT_INT), new ThrowingIter(3); return sprintf("no:%y", r); } catch (hash<ExceptionInfo> ex) { return fmtExc(ex); }
+    }
+    private string tryForeachIter() {
+        try { foreach auto x in (new ThrowingIter(3)) { x = 1; break; } return "no"; } catch (hash<ExceptionInfo> ex) { return fmtExc(ex); }
+    }
+    private string tryForeachMapIter() {
+        try { foreach auto x in (map $1, new ThrowingIter(3)) { x = 1; break; } return "no"; } catch (hash<ExceptionInfo> ex) { return fmtExc(ex); }
+    }
+    private string tryForeachClosureList() {
+        string s;
+        int before = 5;
+        code cb = int sub () { return before; };
+        try {
+            foreach auto x in ((2, mk(), 3)) {
+                code c = auto sub () { return x; };
+                s += sprintf("%y", c());
+                break;
+            }
+            s += " no";
+        } catch (hash<ExceptionInfo> ex) {
+            s += " " + fmtExc(ex);
+        }
+        int after = 7;
+        code ca = int sub () { return after + before; };
+        return s + sprintf(" %d %d", cb(), ca());
+    }
+    private string tryForeachClosureIter() {
+        string s;
+        int before = 5;
+        try {
+            foreach auto x in (new ThrowingIter(3)) {
+                code c = auto sub () { return x; };
+                x = 4;
+                s = sprintf("%y ", c());
+                break;
+            }
+            s += "no";
+        } catch (hash<ExceptionInfo> ex) {
+            s += fmtExc(ex);
+        }
+        int after = 7;
+        code ca = int sub () { return before + after; };
+        return s + sprintf(" %d", ca());
+    }
+    private string tryPipeTwoObjsTake() {
+        try {
+            auto r = take 1, (select (map new Bomb("s" + $1.tag), new ThrowingIter(3, "e")), $1.tag == "se1");
+            return sprintf("no:%d", r.size());
+        } catch (hash<ExceptionInfo> ex) {
+            return fmtExc(ex);
+        }
+    }
+    private string tryPipeTwoObjsFold() {
+        try {
+            auto r = foldl ($1 + 1), (map new Bomb("s" + $1.tag), new ThrowingIter(2, "e"));
+            return sprintf("no:%y", r);
+        } catch (hash<ExceptionInfo> ex) {
+            return fmtExc(ex);
+        }
+    }
+    private string tryPipeTwoObjsSelect() {
+        try {
+            auto r = select (map new Bomb("s" + $1.tag), new ThrowingIter(2, "e")), False;
+            return sprintf("no:%d", r.size());
+        } catch (hash<ExceptionInfo> ex) {
+            return fmtExc(ex);
+        }
+    }
+    private string tryFoldSnd() {
+        try { auto r = snd(mk(), 1); return sprintf("no:%y", r); } catch (hash<ExceptionInfo> ex) { return fmtExc(ex); }
+    }
+    private string tryFoldFst() {
+        try { auto r = fst(1, mk()); return sprintf("no:%y", r); } catch (hash<ExceptionInfo> ex) { return fmtExc(ex); }
+    }
+    private string tryFoldList() {
+        try { auto r = snd((mk(), 2), 1); return sprintf("no:%y", r); } catch (hash<ExceptionInfo> ex) { return fmtExc(ex); }
+    }
+    private string tryLocalRead() {
+        try { auto l = (mk(), 2); auto r = l.size() + (l = NOTHING).size(); return sprintf("no:%y", r); } catch (hash<ExceptionInfo> ex) { return fmtExc(ex); }
+    }
+    private string tryCoalesce() {
+        try { auto l = mk(); *int b; auto r = cnt(l ?? b) + (l = 1); return sprintf("no:%y", r); } catch (hash<ExceptionInfo> ex) { return fmtExc(ex); }
+    }
+    private string tryMapLocal() {
+        try { auto l = (mk(), 2); auto r = (map 1, l).size() + (l = NOTHING).size(); return sprintf("no:%y", r); } catch (hash<ExceptionInfo> ex) { return fmtExc(ex); }
+    }
 
     testFunctionalInTry() {
         for (int i = 0; i < 3; ++i) {
@@ -129,6 +306,39 @@ class ReleaseOwnedTempDestructorExceptionTest inherits QUnit::Test {
             assertEq("BOOM:d1", tryPseudoMethod());
             assertEq("BOOM:d1", tryForeachPipe());
             assertEq("BOOM:d1", tryFusedPipe());
+        }
+    }
+
+    testStreamingAndChainedDestructors() {
+        for (int i = 0; i < 3; ++i) {
+            assertEq("BOOM:d1", tryTake());
+            assertEq("BOOM:d1", tryTakeElem());
+            assertEq("BOOM:d1", tryTakeWhile());
+            assertEq("BOOM:d1", tryAny());
+            assertEq("BOOM:d1", tryAll());
+            assertEq("BOOM:d1", tryFirst());
+            assertEq("BOOM:d1", tryAnyFn());
+            assertEq("BOOM:d1+ITER:end", tryAnyIter());
+            assertEq("BOOM:d1+ITER:end", tryAllIter());
+            assertEq("BOOM:d1+ITER:end", tryTakeWhileIter());
+            assertEq("BOOM:d1+ITER:end", tryForeachIter());
+            assertEq("BOOM:d1+ITER:end", tryForeachMapIter());
+            assertEq("2 BOOM:d1 5 12", tryForeachClosureList());
+            assertEq("4 BOOM:d1+ITER:end 12", tryForeachClosureIter());
+            assertEq("BOOM:e1+BOOM:se1+ITER:end", tryPipeTwoObjsTake());
+            assertEq("BOOM:e1+BOOM:se1+ITER:end", tryPipeTwoObjsFold());
+            assertEq("BOOM:e1+BOOM:se1+ITER:end", tryPipeTwoObjsSelect());
+        }
+    }
+
+    testFoldedCallsAndLocalReads() {
+        for (int i = 0; i < 3; ++i) {
+            assertEq("BOOM:d1", tryFoldSnd());
+            assertEq("BOOM:d1", tryFoldFst());
+            assertEq("BOOM:d1", tryFoldList());
+            assertEq("BOOM:d1", tryLocalRead());
+            assertEq("BOOM:d1", tryCoalesce());
+            assertEq("BOOM:d1", tryMapLocal());
         }
     }
 
