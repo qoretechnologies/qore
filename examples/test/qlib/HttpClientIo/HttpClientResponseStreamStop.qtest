@@ -1,0 +1,222 @@
+#!/usr/bin/env qore
+# -*- mode: qore; indent-tabs-mode: nil -*-
+
+# Copyright (C) 2026 Qore Technologies, s.r.o.
+
+%no-child-restrictions
+
+%prepend-module-path "${SCRIPT_DIR}/../../../../qlib"
+%requires QUnit
+%requires HttpClientIo
+
+%exec-class HttpClientResponseStreamStopTest
+
+#! The bound on every blocking wait in this test: a hang guard only, never a timing assertion
+const HangGuard = 60s;
+
+#! Answers each request but \c /body at once; the body of \c /body is never complete
+class BodyServer {
+    public {
+        int port;
+        #! gets a value when the connection that a \c /body request was received on is closed
+        Queue closed();
+    }
+
+    private {
+        Socket listener();
+        Counter running();
+        #! True once stop() was called; set before the connection that ends the wait for connections
+        bool stopping = False;
+    }
+
+    constructor() {
+        listener.bindINET("127.0.0.1", "0", True, AF_INET, SOCK_STREAM);
+        listener.listen();
+        port = listener.getSocketInfo().port;
+        running.inc();
+        background serve();
+    }
+
+    #! Waits until the connection of a \c /body request is closed; returns the error of the read that ended it
+    string waitClosed() {
+        try {
+            return closed.get(HangGuard);
+        } catch (hash<ExceptionInfo> ex) {
+            return "not closed: " + ex.err;
+        }
+    }
+
+    #! ends the server; all clients must have closed their connections
+    /** @return the number of threads of the server that still run: 0
+    */
+    int stop() {
+        stopping = True;
+        Socket wake();
+        wake.connect("127.0.0.1:" + port);
+        wake.close();
+        return running.waitForZero(HangGuard);
+    }
+
+    private serve() {
+        on_exit running.dec();
+        while (True) {
+            Socket s = listener.accept();
+            if (stopping) {
+                return;
+            }
+            running.inc();
+            background connection(s);
+        }
+    }
+
+    private connection(Socket s) {
+        on_exit running.dec();
+        bool body;
+        try {
+            while (True) {
+                # no timeout: only the end of the connection ends the wait
+                hash<auto> h = s.readHTTPHeader(-1);
+                if (h.path == "/body") {
+                    body = True;
+                    s.send("HTTP/1.1 200 OK\r\nContent-Length: 1000\r\n\r\nstart");
+                } else {
+                    s.send("HTTP/1.1 200 OK\r\nContent-Length: 2\r\n\r\nok");
+                }
+            }
+        } catch (hash<ExceptionInfo> ex) {
+            if (body) {
+                closed.push(ex.err);
+            }
+        }
+    }
+}
+
+#! A response stream ends its request also if the code that cancels or releases it was stopped from outside
+class HttpClientResponseStreamStopTest inherits QUnit::Test {
+    constructor() : Test("HttpClientResponseStreamStopTest", "1.0") {
+        addTestCase("interrupt: the stream is cancelled", \stopped(), ("interrupt", "PROGRAM-INTERRUPTED", True));
+        addTestCase("interrupt: the stream is cancelled by the sandbox's own code", \cancelledBySandbox());
+        addTestCase("limit: the stream is cancelled", \stopped(), ("limit", "SANDBOX-TIMEOUT", True));
+        addTestCase("cancelled thread: the stream is cancelled", \stopped(), ("cancel", "THREAD-CANCELLED", True));
+        # an interrupt and a cancellation do not reach the destructor of a class of trusted code
+        addTestCase("limit: the stream is released", \stopped(), ("limit", "SANDBOX-TIMEOUT", False));
+
+        set_return_value(main());
+    }
+
+    private stopped(string how, string err, bool explicit_cancel) {
+        BodyServer server();
+        HttpClientConnectionManager mgr(<HttpClientConnectionManagerOptions>{
+            "protocol": "h1",
+            "max_connections_per_host": 1,
+        });
+        on_exit {
+            mgr.closeAll();
+            assertEq(0, server.stop());
+        }
+        string url = "http://127.0.0.1:" + server.port;
+        # the connection is the one of the test
+        assertEq("ok", mgr.request(url, "GET", "/").body);
+
+        # nothing is pushed to it: the wait ends when the call is stopped
+        Queue never();
+        # a stream that is cancelled is held until the end of the test, so that its destructor does not cancel it
+        *HttpClientResponseStream held;
+        *string text;
+        code<nothing(code<nothing()>)> c = sub (code<nothing()> stop) {
+            HttpClientResponseStream stream = mgr.openStream(url + "/body");
+            if (explicit_cancel) {
+                held = stream;
+            }
+            on_exit if (explicit_cancel) {
+                stream.cancel();
+            }
+            text = stream.read(HangGuard).toString();
+            stop();
+            never.get(HangGuard);
+        };
+        assertEq(err, how == "cancel" ? runCancelled(c) : runSandboxed(how, c));
+        assertEq("start", text);
+
+        # nobody reads the body: the connection is closed, and its place is free
+        assertEq("SOCKET-CLOSED", server.waitClosed(), "the connection is closed");
+        assertEq("ok", mgr.request(url, "GET", "/", NOTHING, NOTHING, HangGuard).body);
+    }
+
+    #! The exit block is code that the sandbox governs, which has no time for cleanups after an interrupt
+    private cancelledBySandbox() {
+        BodyServer server();
+        HttpClientConnectionManager mgr(<HttpClientConnectionManagerOptions>{
+            "protocol": "h1",
+            "max_connections_per_host": 1,
+        });
+        on_exit {
+            mgr.closeAll();
+            assertEq(0, server.stop());
+        }
+        string url = "http://127.0.0.1:" + server.port;
+        # held until the end of the test, so that its destructor does not cancel it
+        HttpClientResponseStream stream = mgr.openStream(url + "/body");
+        assertEq("start", stream.read(HangGuard).toString());
+        SandboxManager manager();
+        manager.setIsolationDomain("stream");
+        manager.setNetworkDefaultPolicy(True);
+        Program p(PO_NEW_STYLE);
+        p.setSandboxManager(manager);
+        p.parse("sub run(object stream, code stop) { on_exit stream.cancel(); stop(); }", "stream");
+        # nothing is pushed to it: the wait ends when the call is stopped
+        Queue never();
+        assertThrows("PROGRAM-INTERRUPTED", \p.callFunction(), ("run", stream, sub () {
+            manager.requestInterrupt();
+            never.get(HangGuard);
+        }));
+        assertEq("SOCKET-CLOSED", server.waitClosed(), "the connection is closed");
+        assertEq("ok", mgr.request(url, "GET", "/", NOTHING, NOTHING, HangGuard).body);
+    }
+
+    #! Calls code from the code of a sandbox; returns the error of the call
+    /** @param how "interrupt" or "limit"
+        @param c the code; it is called with the code that stops the call, which a limit does by itself
+    */
+    private string runSandboxed(string how, code<nothing(code<nothing()>)> c) {
+        SandboxManager manager();
+        manager.setIsolationDomain("stream");
+        manager.setNetworkDefaultPolicy(True);
+        if (how == "limit") {
+            # long enough for the request, also on a busy host
+            manager.setWallTimeLimit(3000);
+        }
+        Program p(PO_NEW_STYLE);
+        p.setSandboxManager(manager);
+        p.parse("sub run(code c) { c(); }", "stream");
+        code<nothing()> stop = sub () {
+            if (how == "interrupt") {
+                manager.requestInterrupt();
+            }
+        };
+        try {
+            p.callFunction("run", sub () { c(stop); });
+        } catch (hash<ExceptionInfo> ex) {
+            return ex.err;
+        }
+        return "not stopped";
+    }
+
+    #! Calls code in a thread that is cancelled; returns the error of the call
+    private string runCancelled(code<nothing(code<nothing()>)> c) {
+        Queue ready();
+        Queue result();
+        background sub () {
+            string rv = "not stopped";
+            try {
+                c(sub () { ready.push(gettid()); });
+            } catch (hash<ExceptionInfo> ex) {
+                rv = ex.err;
+            }
+            # the thread is still cancelled
+            defer_thread_cancel(sub () { result.push(rv); });
+        }();
+        cancel_thread(ready.get(HangGuard), "test");
+        return result.get(HangGuard);
+    }
+}
