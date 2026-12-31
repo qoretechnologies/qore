@@ -230,8 +230,10 @@ sub op() {
     #! settleIo() must wait until the worker clears TLD and finishes, leaving 0 extra hashes
     callbackTldClearedTest() {
         code run_once = hash<auto> sub () {
+            int tid = 0;
             code cb = sub () {
-                save_thread_data("k", {"a": gettid()});
+                tid = gettid();
+                save_thread_data("k", {"a": tid});
                 call_function("dbg_async_io_hold_before_clear_tld", True);
             };
             Counter release_done(1);
@@ -262,6 +264,7 @@ sub op() {
             call_function("dbg_wait_thread_counter_at_most", 0, 10000);
             int after = HashAllocFailureSweep::liveHashes();
             return {
+                "tid": tid,
                 "held": held,
                 "saw": waiter_saw_hold,
                 "before": before,
@@ -269,15 +272,30 @@ sub op() {
                 "after": after,
             };
         };
-        # warm up worker pool and one-time per-worker TLD containers
-        for (int i = 0; i < 4; ++i) {
-            run_once();
+        # Repeat until the callback runs on a worker TID that has already completed a warm-up round
+        # (a worker's first round allocates its one-time per-program TLD container hash, giving +2 instead of +1)
+        const int MaxWarmRounds = 32;
+        hash<string, bool> seen_tids = {};
+        *hash<auto> r;
+        for (int i = 0; i < MaxWarmRounds; ++i) {
+            hash<auto> cur = run_once();
+            string key = string(cur.tid);
+            if (cur.tid && seen_tids{key}) {
+                r = cur;
+                break;
+            }
+            if (cur.tid) {
+                seen_tids{key} = True;
+            }
         }
-        hash<auto> r = run_once();
-        assertTrue(r.held, "callback worker is held right before clear_all_program_thread_local_data()");
-        assertEq(1, r.during - r.before, "held callback worker owns exactly +1 TLD hash");
-        assertTrue(r.saw, "settleIo() waited for the held callback worker");
-        assertEq(0, r.after - r.before, "no TLD hash remains after settleIo() returns");
+        assertTrue(exists r, sprintf("callback ran on a previously warmed worker within %d rounds (seen TIDs: %y)",
+            MaxWarmRounds, keys seen_tids));
+        if (exists r) {
+            assertTrue(r.held, "callback worker is held right before clear_all_program_thread_local_data()");
+            assertEq(1, r.during - r.before, "held callback worker owns exactly +1 TLD hash");
+            assertTrue(r.saw, "settleIo() waited for the held callback worker");
+            assertEq(0, r.after - r.before, "no TLD hash remains after settleIo() returns");
+        }
     }
 
     #! Calling dbg_async_io_wait_releases() from inside an async I/O callback must not wait for itself
@@ -343,36 +361,35 @@ sub op() {
         HashAllocFailureSweep::settleIo();
     }
 
-    #! Continuous callback resubmission (each callback short, never blocking) hits the outer deadline and throws
-    #! ASYNC-IO-RELEASE-TIMEOUT ("hand over more work all the time")
+    #! Continuous callback resubmission (each short callback hands off to its successor) ends
+    #! dbg_async_io_wait_releases() with ASYNC-IO-RELEASE-TIMEOUT within the time limit
     continuousWorkTimeoutTest() {
         bool keep_going = True;
-        Counter started(1);
-        Counter done(1);
+        int runs = 0;
+        Queue started();
+        code spawn_next;
+        spawn_next = sub (*Counter prev_handover) {
+            ++runs;
+            if (prev_handover) {
+                prev_handover.dec();
+            } else {
+                started.push();
+            }
+            if (keep_going) {
+                Counter next_started(1);
+                AsyncIoController::addTimerDelay(0, sub () { spawn_next(next_started); });
+                next_started.waitForZero(Timeout);
+            }
+        };
         on_exit {
             keep_going = False;
-            done.waitForZero();
             HashAllocFailureSweep::settleIo();
         }
-        background sub () {
-            on_exit done.dec();
-            bool signaled = False;
-            while (keep_going) {
-                Counter cb_done(1);
-                AsyncIoController::addTimerDelay(0, sub () {
-                    cb_done.dec();
-                });
-                if (!signaled) {
-                    signaled = True;
-                    started.dec();
-                }
-                cb_done.waitForZero();
-            }
-        }();
-        started.waitForZero();
-        assertThrows("ASYNC-IO-RELEASE-TIMEOUT", \call_function(), ("dbg_async_io_wait_releases", 150ms));
+        AsyncIoController::addTimerDelay(0, sub () { spawn_next(NOTHING); });
+        started.get(Timeout);
+        assertThrows("ASYNC-IO-RELEASE-TIMEOUT", \call_function(), ("dbg_async_io_wait_releases", 100ms));
+        assertGt(1, runs, "multiple successor callbacks ran before timeout");
         keep_going = False;
-        done.waitForZero();
         HashAllocFailureSweep::settleIo();
     }
 }
