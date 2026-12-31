@@ -330,7 +330,8 @@ DLLLOCAL QoreHashNode* qore_cancel_scope_redacted_arg(const QoreValue err, const
 /** A request that the parent's watchdog (a scope's deadline, a call budget's limit) or another thread won before the
     fork but had not published yet would never set the thread's bit in the child, where that thread does not exist:
     the thread sets its scope bit if one of its linked scopes is requested, and its limit bit if one of its budgets
-    has expired.  Called by qore_sandbox_watchdog_after_fork()
+    has expired.  Its next call of user code looks for an interrupt that was requested before the fork, and it looks
+    here for a memory limit that is exceeded.  Called by qore_sandbox_watchdog_after_fork()
 */
 DLLLOCAL void qore_cancel_after_fork();
 

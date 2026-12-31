@@ -1056,13 +1056,14 @@ public:
     //! Ends the rests of the memory limits of the thread's calls that are not exceeded
     DLLLOCAL void resetMemoryRests() const;
 
-private:
     //! Sets the limit bit of the thread if it is charged again for memory whose limit is exceeded
     /** Code that ran under another charge has cleared the bit, as it does not see that limit; otherwise the limit
-        would not be enforced until the next allocation that is charged
+        would not be enforced until the next allocation that is charged.  Also for the thread that forked, in the child
+        (qore_cancel_after_fork())
     */
     DLLLOCAL static void flagOverLimit();
 
+private:
     //! Ends the rest of the memory limit of a call unless the limit is exceeded
     DLLLOCAL static void resetMemoryRest(const QoreSandboxCallBudget* budget);
 

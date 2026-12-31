@@ -33884,6 +33884,11 @@ void qore_cancel_after_fork() {
     if (td->sandbox_budgets.findExpired()) {
         thread_list.requestSandboxLimit(tid);
     }
+    // the thread that requested an interrupt closes the stack guards after it has set the flag of the interrupt
+    // (QoreThreadList::wakeAllWaiters()), and one that found a memory limit exceeded flags the other threads after
+    // that: if the fork came between the two, this thread is not told in the child, so it looks for both itself
+    td->closeStackGuard();
+    QoreSandboxBudgetStack::flagOverLimit();
 }
 
 //! The sandboxes of the calls of the current thread whose interrupt is requested
