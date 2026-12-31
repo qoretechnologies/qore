@@ -212,6 +212,26 @@ class CopyLinksTest inherits QUnit::Test {
                 op.value(link, copy, True);
                 assertEq("sub", readlink(dir + "/d/to-dir"), label);
                 assertEq(("to-dir",), CopyLinksTest::names(dir + "/d"), label);
+                # also one that leads to an existing directory, which stays as it is; the same call twice
+                mkdir(dir + "/d/sub");
+                CopyLinksTest::write(dir + "/d/sub/kept", "kept");
+                for (int i = 0; i < 2; ++i) {
+                    assertThrows("PATH-EXISTS-ERROR", op.value, (link, copy, False), label);
+                    op.value(link, copy, True);
+                    assertEq("sub", readlink(dir + "/d/to-dir"), label);
+                    assertEq(("kept",), CopyLinksTest::names(dir + "/d/sub"), label);
+                    assertEq(("sub", "to-dir"), sort(CopyLinksTest::names(dir + "/d")), label);
+                }
+                remove_tree(dir + "/d/sub");
+                # and one that leads to something that cannot be copied
+                unlink(dir + "/d/to-dir");
+                mkfifo(dir + "/d/fifo");
+                symlink("fifo", dir + "/d/to-dir");
+                assertThrows("PATH-EXISTS-ERROR", op.value, (link, copy, False), label);
+                op.value(link, copy, True);
+                assertEq("sub", readlink(dir + "/d/to-dir"), label);
+                assertEq("FIFO", hlstat(dir + "/d/fifo").type, label);
+                unlink(dir + "/d/fifo");
                 # a directory with that name is not
                 unlink(dir + "/d/to-dir");
                 mkdir(dir + "/d/to-dir");

@@ -1574,11 +1574,13 @@ FsUtil::walk(".", sub (string path, list<string> dirs, list<string> files) {
         }
 
         # prepare the destination
-        bool link_in_tree = in_tree && !follow_symlinks && src_stat.type == "SYMBOLIC-LINK";
         if (!in_tree && is_dir(destination)) {  # works even for symlinks pointing to directories
             destination = join_paths(destination, basename(source));
         }
-        *hash<StatInfo> dst_stat = link_in_tree ? hlstat(destination) : hstat(destination);
+        # a link that is copied itself replaces what is at the destination, not what a link there leads to
+        *hash<StatInfo> dst_stat = !follow_symlinks && src_stat.type == "SYMBOLIC-LINK"
+            ? hlstat(destination)
+            : hstat(destination);
         if (in_tree && dst_stat.type == "DIRECTORY") {
             throw "PATH-EXISTS-ERROR", sprintf("Destination path %y is a directory, which %y does not replace",
                 destination, source), Err::EEXIST;
