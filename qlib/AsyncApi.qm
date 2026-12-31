@@ -132,6 +132,7 @@ module AsyncApi {
       headers, so that a schema with the type \c object refused every message with a header, and missing headers were
       not found (see @ref asyncapi_headers)
     - percent-encoded text in a \c "$ref" is decoded; a \c "%" in a name is written \c "%25"
+    - the references in a generated document name a message also if its name has a \c "/", \c "~" or \c "%"
     - a received message is checked as it was received and is not changed: before, it was checked as a message to send,
       so that the base64 text of a value with the format \c byte was encoded once more, and a text that is not base64
       text was accepted; a text with the format \c binary, which was given to the caller as binary data, stays text
@@ -4944,7 +4945,8 @@ public class AsyncApiSchemaGenerator {
                             \message_components);
                         string msg_key = makeUniqueChannelMessageKey(channel_messages, msg_info.message_key);
                         channel_messages{msg_key} = {
-                            "\$ref": "#/components/messages/" + msg_info.component_key,
+                            "\$ref": "#/components/messages/"
+                                + AbstractRestSchemaValidator::encodeReferenceToken(msg_info.component_key),
                         };
                         subscribe_keys += msg_key;
                         if (msg_info.operation_bindings) {
@@ -4962,7 +4964,8 @@ public class AsyncApiSchemaGenerator {
                             \message_components);
                         string msg_key = makeUniqueChannelMessageKey(channel_messages, msg_info.message_key);
                         channel_messages{msg_key} = {
-                            "\$ref": "#/components/messages/" + msg_info.component_key,
+                            "\$ref": "#/components/messages/"
+                                + AbstractRestSchemaValidator::encodeReferenceToken(msg_info.component_key),
                         };
                         publish_keys += msg_key;
                         if (msg_info.operation_bindings) {
@@ -5033,7 +5036,8 @@ public class AsyncApiSchemaGenerator {
                     "action": "send",
                     "channel": {"\$ref": "#/channels/" + channel_name},
                     "summary": "Send " + msg_key + " message",
-                    "messages": ({"\$ref": "#/channels/" + channel_name + "/messages/" + msg_key},),
+                    "messages": ({"\$ref": "#/channels/" + channel_name + "/messages/"
+                        + AbstractRestSchemaValidator::encodeReferenceToken(msg_key)},),
                 };
                 if (channel_subscribe_operation_bindings{channel_name}
                         && channel_subscribe_operation_bindings{channel_name}{msg_key}) {
@@ -5047,7 +5051,8 @@ public class AsyncApiSchemaGenerator {
                     "action": "receive",
                     "channel": {"\$ref": "#/channels/" + channel_name},
                     "summary": "Receive " + msg_key + " message",
-                    "messages": ({"\$ref": "#/channels/" + channel_name + "/messages/" + msg_key},),
+                    "messages": ({"\$ref": "#/channels/" + channel_name + "/messages/"
+                        + AbstractRestSchemaValidator::encodeReferenceToken(msg_key)},),
                 };
                 if (channel_publish_operation_bindings{channel_name}
                         && channel_publish_operation_bindings{channel_name}{msg_key}) {

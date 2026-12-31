@@ -624,7 +624,8 @@ OpenApi3Schema doc = OpenApi3Loader::fromFile(path, {
       an object; before, a schema got what the schema before it had converted, so that its limits were ignored for a
       date; only a single value that the schema before it takes as a list is a list for it, too
     - percent-encoded text in the fragment of a \c "$ref" is decoded, and \c "~1" and \c "~0" also in references to
-      parameters, responses, headers and request bodies; a \c "%" in a name is written \c "%25"
+      parameters, responses, headers and request bodies; a \c "%" in a name is written \c "%25", also in a generated
+      document
     - a \c "$ref" to a whole file (ex: \c "types.json") is read; before, it raised \c RUNTIME-TYPE-ERROR
 
     @section openapi3_1_25 OpenApi3 v1.25
@@ -13573,7 +13574,8 @@ public class OpenApi3TypeMapper {
             list<string> name_parts = hash_match[0].split("::");
             string schema_name = name_parts[name_parts.size() - 1];
             hash<auto> rv = {
-                "\$ref": sprintf("#/components/schemas/%s", schema_name),
+                "\$ref": "#/components/schemas/"
+                    + AbstractRestSchemaValidator::encodeReferenceToken(schema_name),
                 "nullable": nullable,
             };
             if (!nullable) {
@@ -13587,7 +13589,8 @@ public class OpenApi3TypeMapper {
             list<string> name_parts = hash_space_match[0].split("::");
             string schema_name = name_parts[name_parts.size() - 1];
             hash<auto> rv = {
-                "\$ref": sprintf("#/components/schemas/%s", schema_name),
+                "\$ref": "#/components/schemas/"
+                    + AbstractRestSchemaValidator::encodeReferenceToken(schema_name),
                 "nullable": nullable,
             };
             if (!nullable) {
@@ -13606,7 +13609,8 @@ public class OpenApi3TypeMapper {
         # Unknown type - check if it's a named type reference
         if (qore_type =~ /^[A-Z]/) {
             hash<auto> rv = {
-                "\$ref": sprintf("#/components/schemas/%s", qore_type),
+                "\$ref": "#/components/schemas/"
+                    + AbstractRestSchemaValidator::encodeReferenceToken(qore_type),
                 "nullable": nullable,
             };
             if (!nullable) {

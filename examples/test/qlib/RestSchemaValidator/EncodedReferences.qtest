@@ -48,6 +48,7 @@ class EncodedReferencesTest inherits QUnit::Test {
         addTestCase("AsyncApi", \asyncApiTest());
         addTestCase("a place in another file", \externalTest());
         addTestCase("a whole file", \wholeFileTest());
+        addTestCase("a document that is written", \writtenTest());
         set_return_value(main());
     }
 
@@ -198,6 +199,34 @@ class EncodedReferencesTest inherits QUnit::Test {
         foreach string ref in ("types.json#name", "types.json#/a#b") {
             assertThrows("INVALID-REFERENCE", ref, sub () { openApi3({"schemas": {"alias": {"$ref": ref}}}, opts); });
             assertThrows("INVALID-REFERENCE", ref, sub () { swagger({"alias": {"$ref": ref}}, opts); });
+        }
+    }
+
+    #! What the generators write refers to the names that they wrote
+    writtenTest() {
+        foreach string name in (keys Names + ("A/b~c%d", "~1", "%2F")) {
+            # only a text that starts with a capital letter is the name of a type
+            string type = "T" + name;
+            foreach string text in (type, "*" + type, "list<" + type + ">") {
+                hash<auto> written = OpenApi3TypeMapper::mapType(text);
+                OpenApi3Schema doc = openApi3({"schemas": {"other": Text, type: Number, "alias": written}});
+                OpenApi3::SchemaObject alias = doc.components.schemas.alias;
+                assertEq("integer", (alias.type == "array" ? alias.items : alias).type, text);
+            }
+
+            AsyncApiSchemaGenerator generator(Info);
+            generator.addChannel(cast<hash<ChannelSchemaInfo>>({
+                "path": "/a",
+                "subscribe_schemas": ({"name": name, "schema": Number},),
+                "publish_schemas": ({"name": name, "schema": Text},),
+            }));
+            AsyncApi3Schema doc("", generator.generate());
+            hash<string, string> types = {};
+            foreach string id in (doc.getOperationIds()) {
+                AsyncApi::OperationObject operation = doc.getOperation(id);
+                types{operation.action} = operation.messages[0].payload.type;
+            }
+            assertEq({"send": "integer", "receive": "string"}, types, name);
         }
     }
 
