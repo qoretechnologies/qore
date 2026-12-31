@@ -1,5 +1,6 @@
 #!/usr/bin/env qore
 # -*- mode: qore; indent-tabs-mode: nil -*-
+# test-parallel: serial - parses up to four 3,000-class hierarchies concurrently (~2.3 GB peak RSS): never run beside another heavy serial test
 
 /*  Copyright 2026 Qore Technologies, s.r.o.
 
@@ -49,6 +50,9 @@ class ClassHierarchyWalkStackTest inherits QUnit::Test {
 
         #! the largest stack size of the threads in KB
         const MaxStackKb = 8192;
+
+        #! maximum concurrent parses per test case (bounds memory while saturating CI cores)
+        const MaxWorkers = 4;
     }
 
     constructor() : QUnit::Test("ClassHierarchyWalkStackTest", "1.0") {
@@ -104,26 +108,168 @@ Program sub child(string src) { Program c(PO_NEW_STYLE); c.parse(src, \"child\")
         return q.get();
     }
 
+    #! returns the worker count bounded by the job's available CPUs (cgroup cpu.max, QORE_TEST_JOBS, host CPUs), at most MaxWorkers
+    private static int workerCount() {
+        int cpus = MaxWorkers;
+        try {
+            string n = trim(backquote("getconf _NPROCESSORS_ONLN 2>/dev/null || sysctl -n hw.ncpu 2>/dev/null || echo 1"));
+            int host_cpus = n.toInt();
+            if (host_cpus > 0 && host_cpus < cpus) {
+                cpus = host_cpus;
+            }
+        } catch () {
+        }
+        if (ENV.QORE_TEST_JOBS =~ /^[0-9]+$/) {
+            int j = ENV.QORE_TEST_JOBS.toInt();
+            if (j > 0 && j < cpus) {
+                cpus = j;
+            }
+        }
+        if (is_file("/proc/self/cgroup") && is_dir("/sys/fs/cgroup")) {
+            try {
+                string cg = ReadOnlyFile::readTextFile("/proc/self/cgroup");
+                string rel = "";
+                foreach string line in (cg.split("\n")) {
+                    if (line =~ /^0::/ && line.find("..") < 0) {
+                        rel = line.substr(3);
+                        rel =~ s/^\/+//;
+                    }
+                }
+                string dir = rel.val() ? "/sys/fs/cgroup/" + rel : "/sys/fs/cgroup";
+                while (True) {
+                    string cmax = dir + "/cpu.max";
+                    if (is_file(cmax)) {
+                        list<string> parts = trim(ReadOnlyFile::readTextFile(cmax)).split(" ");
+                        if (parts.size() >= 2 && parts[0] != "max" && parts[1].toInt() > 0) {
+                            int q = parts[0].toInt() / parts[1].toInt();
+                            if (q < 1) {
+                                q = 1;
+                            }
+                            if (q < cpus) {
+                                cpus = q;
+                            }
+                        }
+                    }
+                    if (dir == "/sys/fs/cgroup" || dir == "/") {
+                        break;
+                    }
+                    dir = dirname(dir);
+                }
+            } catch () {
+            }
+        }
+        return cpus < 1 ? 1 : cpus;
+    }
+
+    #! runs a list of (kb, call) jobs in threads with each job's stack size, up to workerCount() at a time
+    private static list<auto> runInThreads(list<hash<auto>> jobs, int workers = workerCount()) {
+        int old_size = get_default_thread_stack_size();
+        on_exit set_default_thread_stack_size(old_size);
+        list<auto> results = ();
+        int i = 0;
+        while (i < jobs.size()) {
+            list<Queue> batch = ();
+            int limit = i + workers;
+            if (limit > jobs.size()) {
+                limit = jobs.size();
+            }
+            for (; i < limit; ++i) {
+                set_default_thread_stack_size(jobs[i].kb * 1024);
+                Queue q();
+                push batch, q;
+                code call = jobs[i].call;
+                background sub (Queue out, code fn) {
+                    try {
+                        out.push(fn());
+                    } catch (hash<ExceptionInfo> ex) {
+                        out.push(ex.err);
+                    }
+                }(q, call);
+            }
+            foreach Queue q in (batch) {
+                push results, q.get();
+            }
+        }
+        return results;
+    }
+
+    #! parses \a count independent Programs with \a src concurrently (caller bounds \a count to at most workerCount())
+    private static list<Program> parsePrograms(string src, string label, int count) {
+        if (count <= 1) {
+            list<Program> pgms = ();
+            for (int i = 0; i < count; ++i) {
+                Program pgm(PO_NEW_STYLE);
+                pgm.parse(src, label);
+                push pgms, pgm;
+            }
+            return pgms;
+        }
+        list<Queue> batch = ();
+        for (int i = 0; i < count; ++i) {
+            Queue q();
+            push batch, q;
+            background sub (Queue out) {
+                try {
+                    Program pgm(PO_NEW_STYLE);
+                    pgm.parse(src, label);
+                    out.push({"pgm": pgm});
+                } catch (hash<ExceptionInfo> ex) {
+                    out.push({"ex": ex});
+                }
+            }(q);
+        }
+        list<Program> pgms = ();
+        foreach Queue q in (batch) {
+            hash<auto> item = q.get();
+            if (item.ex) {
+                throw item.ex.err, item.ex.desc, item.ex.arg;
+            }
+            push pgms, item.pgm;
+        }
+        return pgms;
+    }
+
     private constructionTest() {
         constructionIntern();
     }
 
     #! the first construction of an object of the hierarchy, with a builtin base class if \a builtin, in each thread
     private constructionIntern(bool builtin = False) {
-        hash<string, int> results;
+        list<int> sizes = ();
         for (int kb = MinStackKb; kb <= MaxStackKb; kb *= 2) {
-            # a new Program for each thread: the first construction of an object of a class walks its hierarchy
-            Program pgm(PO_NEW_STYLE);
-            pgm.parse(getSource(False, builtin), "chain");
-            auto result = runInThread(kb, auto sub () { return pgm.callFunction("make"); });
-            string label = sprintf("%dK%s", kb, builtin ? " builtin" : "");
-            if (result.typeCode() == NT_STRING) {
-                assertEq("STACK-LIMIT-EXCEEDED", result, label);
-                ++results.stack;
-            } else {
-                assertEq("Top", result.className(), label);
-                ++results.constructed;
+            push sizes, kb;
+        }
+        # a new Program for each thread: the first construction of an object of a class walks its hierarchy;
+        # process in batches of at most workerCount() so at most workerCount() 3,000-class Programs stay alive at once
+        string src = getSource(False, builtin);
+        int workers = workerCount();
+        hash<string, int> results;
+        int offset = 0;
+        while (offset < sizes.size()) {
+            int count = sizes.size() - offset;
+            if (count > workers) {
+                count = workers;
             }
+            list<Program> pgms = parsePrograms(src, "chain", count);
+            list<hash<auto>> jobs = ();
+            for (int j = 0; j < count; ++j) {
+                Program pgm = pgms[j];
+                push jobs, {"kb": sizes[offset + j], "call": auto sub () { return pgm.callFunction("make"); }};
+            }
+            list<auto> outcomes = runInThreads(jobs, count);
+            for (int j = 0; j < count; ++j) {
+                int kb = sizes[offset + j];
+                auto result = outcomes[j];
+                string label = sprintf("%dK%s", kb, builtin ? " builtin" : "");
+                if (result.typeCode() == NT_STRING) {
+                    assertEq("STACK-LIMIT-EXCEEDED", result, label);
+                    ++results.stack;
+                } else {
+                    assertEq("Top", result.className(), label);
+                    ++results.constructed;
+                }
+            }
+            offset += count;
         }
         assertGt(0, results.constructed, "construction succeeds with a large stack");
     }
@@ -170,13 +316,20 @@ class C0 inherits Y::Base {}\n";
         }
         code += sprintf("class X inherits C%d { string t() { return Base::foo(); } }
 string sub f() { X x(); return x.t(); }", Depth - 1);
-        hash<string, int> results;
+        list<int> sizes = ();
+        list<hash<auto>> jobs = ();
         for (int kb = MinStackKb; kb <= MaxStackKb; kb *= 2) {
-            auto result = runInThread(kb, auto sub () {
+            push sizes, kb;
+            push jobs, {"kb": kb, "call": auto sub () {
                 Program p(PO_NEW_STYLE);
                 p.parse(code, "parent-name");
                 return p.callFunction("f");
-            });
+            }};
+        }
+        list<auto> outcomes = runInThreads(jobs);
+        hash<string, int> results;
+        foreach int kb in (sizes) {
+            auto result = outcomes[$#];
             string label = sprintf("%dK", kb);
             if (result == "parent") {
                 ++results.parsed;
