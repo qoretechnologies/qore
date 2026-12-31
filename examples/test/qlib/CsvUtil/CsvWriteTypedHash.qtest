@@ -103,7 +103,32 @@ public class CsvWriteTypedHashTest inherits QUnit::Test {
         addTestCase("the record given is not changed", \unchangedTest());
         addTestCase("the CSV data provider", \providerTest());
         addTestCase("the bulk API of the CSV data provider", \providerBulkTest());
+        addTestCase("column count and quoting through the writer interface", \writerInterfaceTest());
+        addTestCase("CSV reader records and profile request fields", \readerFactoryTest());
         set_return_value(main());
+    }
+
+    readerFactoryTest() {
+        CsvReadDataProviderFactory factory();
+        assertEq("csvread", factory.getInfo().name);
+        assertEq(({"sku": "A,1", "unit": "pc"},),
+            factory.getExampleProviderRecordOutput("sku,unit\n\"A,1\",pc\n", {"header_names": True}));
+        CsvProfileRequestDataType request();
+        foreach string field in ("path", "data", "header_row", "max_rows", "sample_rows", "redact") {
+            assertTrue(request.getFields().hasKey(field), field);
+        }
+        assertFalse(request.getFields().hasKey("headers"));
+    }
+
+    writerInterfaceTest() {
+        CsvStringWriter outputWriter(Opts + {"headers": ("sku", "qty"), "verify_columns": True,
+            "write_headers": False});
+        AbstractCsvWriter writer = outputWriter;
+        assertEq("", outputWriter.getContent());
+        writer.writeLine(("A,1", "2"));
+        assertEq("\"A,1\",2\n", outputWriter.getContent());
+        assertThrows("CSVSTRINGWRITER-ERROR", sub () { writer.writeLine(("A",)); });
+        assertEq("\"A,1\",2\n", outputWriter.getContent());
     }
 
     #! Returns the output for the records with writeLine()

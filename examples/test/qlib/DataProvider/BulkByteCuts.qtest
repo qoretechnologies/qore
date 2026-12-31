@@ -1,0 +1,185 @@
+#!/usr/bin/env qore
+# -*- mode: qore; indent-tabs-mode: nil -*-
+# Copyright (C) 2026 Qore Technologies, s.r.o.
+
+%modern
+%prepend-module-path "${SCRIPT_DIR}/../../../../qlib"
+%requires DataProvider
+%requires QUnit
+%exec-class BulkByteCuts
+
+class ByteRows inherits DataProvider::AbstractDataProviderRecordIterator {
+    private {
+        list<auto> records;
+        int pos = -1;
+    }
+
+    constructor(list<auto> records) {
+        self.records = records;
+    }
+
+    private bool nextImpl() {
+        return ++pos < records.size();
+    }
+
+    bool valid() {
+        return pos >= 0 && pos < records.size();
+    }
+
+    hash<auto> getValue() {
+        if (!valid()) {
+            throw "INVALID-ITERATOR", "the iterator is not pointing at a valid element";
+        }
+        return records[pos];
+    }
+
+    *hash<string, DataProvider::AbstractDataField> getRecordType() {
+    }
+}
+
+class NativeBlock inherits AbstractDataProviderBulkRecordInterface {
+    public { int reads = 0; int ends = 0; bool fail_end = False; }
+    constructor(*int maximum, *int limit) : AbstractDataProviderBulkRecordInterface(8, True, maximum, limit) {}
+    private *hash<auto> getValueImpl() {
+        if (++reads == 1) {
+            return {"id": (1, 2, 3, 4), "payload": ("abc", "é", "a", "abcdef")};
+        }
+    }
+
+    private markInvalid() {
+        ++ends;
+        valid = False;
+        if (fail_end) { throw "END-FAILED", "injected"; }
+    }
+}
+
+# A database reader releases its transaction on invalidation or destruction.
+class OwnedBlock inherits NativeBlock {
+    private {
+        code release;
+    }
+
+    constructor(code release) {
+        self.release = release;
+    }
+
+    destructor() {
+        if (valid) {
+            markInvalid();
+        }
+    }
+
+    private markInvalid() {
+        NativeBlock::markInvalid();
+        release();
+    }
+}
+
+class BulkByteCuts inherits QUnit::Test {
+    constructor() : Test("BulkByteCuts", "1.0") {
+        addTestCase("legacy", \legacy());
+        addTestCase("default lookahead", \pending());
+        addTestCase("native short block", \nativeSlices());
+        addTestCase("limit", \limited());
+        addTestCase("maximum", \maximum());
+        addTestCase("last slice error", \finalError());
+        addTestCase("limit changes between cuts", \recut());
+        addTestCase("reject nonpositive caps", \invalid());
+        addTestCase("release during a partially drained block", \earlyRelease());
+        set_return_value(main());
+    }
+
+    earlyRelease() {
+        int releases = 0;
+        OwnedBlock reader(sub () { ++releases; });
+        reader.setMaxBlockBytes(4);
+        assertEq((1,), reader.getShapedValue().id);
+        assertEq(0, releases);
+        delete reader;
+        assertEq(1, releases);
+    }
+
+    legacy() {
+        NativeBlock b();
+        assertEq((1, 2, 3, 4), b.getShapedValue().id);
+        assertEq(4, b.getRecordCount());
+        assertFalse(b.valid());
+        assertEq(1, b.ends);
+        assertNothing(b.getShapedValue());
+    }
+
+    pending() {
+        ByteRows it(({"id": 1, "p": "abc"}, {"id": 2, "p": "é"}, {"id": 3, "p": <0102>},
+            {"id": 4, "p": {"nested": ("aa", "bbb")}}, {"id": 5, "p": NULL}));
+        auto b = it.getBulkApi(3);
+        b.setMaxBlockBytes(4);
+        assertEq((1,), b.getShapedValue().id);
+        assertEq(1, b.getRecordCount());
+        assertTrue(b.valid());
+        assertEq((2, 3), b.getShapedValue().id);
+        assertEq((4,), b.getShapedValue().id);
+        assertEq((5,), b.getShapedValue().id);
+        assertNothing(b.getShapedValue());
+        assertEq(5, b.getRecordCount());
+    }
+
+    nativeSlices() {
+        auto b = new NativeBlock();
+        b.setMaxBlockBytes(4);
+        assertEq((1,), b.getShapedValue().id);
+        assertTrue(b.valid());
+        assertEq(0, b.ends);
+        assertEq((2, 3), b.getShapedValue().id);
+        assertEq(3, b.getRecordCount());
+        assertEq((4,), b.getShapedValue().id);
+        assertFalse(b.valid());
+        assertNothing(b.getShapedValue());
+        assertEq(1, b.reads);
+        assertEq(1, b.ends);
+    }
+
+    recut() {
+        NativeBlock b();
+        b.setMaxBlockBytes(4);
+        assertEq((1,), b.getShapedValue().id);
+        b.setMaxBlockBytes(2);
+        assertEq((2,), b.getShapedValue().id);
+        b.setMaxBlockBytes(NOTHING);
+        assertEq((3, 4), b.getShapedValue().id);
+        assertEq(4, b.getRecordCount());
+        assertEq(1, b.ends);
+    }
+
+    invalid() {
+        NativeBlock b();
+        assertThrows("INVALID-BLOCK-SIZE", sub () { b.setMaxBlockBytes(0); });
+        assertThrows("INVALID-BLOCK-SIZE", sub () { b.setMaxBlockBytes(-1); });
+        assertEq(0, b.reads);
+    }
+
+    limited() {
+        auto b = new NativeBlock(NOTHING, 2);
+        b.setMaxBlockBytes(4);
+        assertEq((1,), b.getShapedValue().id);
+        assertEq((2,), b.getShapedValue().id);
+        assertFalse(b.valid());
+        assertEq(2, b.getRecordCount());
+    }
+
+    maximum() {
+        auto b = new NativeBlock(3);
+        b.setMaxBlockBytes(4);
+        assertThrows("MAX-RECORDS-EXCEEDED", sub () { b.getShapedValue(); });
+        assertEq(1, b.ends);
+    }
+
+    finalError() {
+        auto b = new NativeBlock();
+        b.fail_end = True;
+        b.setMaxBlockBytes(4);
+        assertEq((1,), b.getShapedValue().id);
+        assertEq((2, 3), b.getShapedValue().id);
+        assertThrows("END-FAILED", sub () { b.getShapedValue(); });
+        assertEq(1, b.ends);
+    }
+}

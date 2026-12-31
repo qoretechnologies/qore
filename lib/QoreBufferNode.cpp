@@ -3272,6 +3272,47 @@ size_t QoreBufferNode::countValid(ExceptionSink* xsink) const {
     return rv;
 }
 
+int64 qore_buffer_node_private::payloadBytesImpl(const QoreBufferNode* b, size_t start, size_t count,
+        ExceptionSink* xsink) {
+    assert(start <= b->length);
+    assert(count <= b->length - start);
+    // strings are the only elements with a variable length, and their storage is always in the host's memory
+    if (!count || b->element_type != QoreBufferElementType::String) {
+        return 0;
+    }
+
+    const qore_buffer_node_private p = view(b);
+    const uint64_t* offsets = p.stringOffsets();
+    const size_t first = b->view_offset + start;
+    const size_t end = first + count;
+    uint64_t rv = offsets[end] - offsets[first];
+
+    // an element that was set to NOTHING keeps the bytes of its old value until the storage is built again
+    const uint8_t* validity = b->nullable_elements && p.storageRoot()->null_count ? p.validityBytes() : nullptr;
+    if (!validity || !rv) {
+        return static_cast<int64>(rv);
+    }
+    size_t checks = 0;
+    for (size_t i = first; i < end;) {
+        if (++checks == 100) {
+            checks = 0;
+            if (qore_check_cancel(xsink, "buffer payload size")) {
+                return 0;
+            }
+        }
+        // eight elements at a time where none is null
+        if (!(i % 8) && end - i >= 8 && validity[i / 8] == 0xff) {
+            i += 8;
+            continue;
+        }
+        if (!(validity[i / 8] & (uint8_t(1) << (i % 8)))) {
+            rv -= offsets[i + 1] - offsets[i];
+        }
+        ++i;
+    }
+    return static_cast<int64>(rv);
+}
+
 QoreValue QoreBufferNode::sum(ExceptionSink* xsink) const {
     if (ensureHostStorage(xsink)) {
         return QoreValue();

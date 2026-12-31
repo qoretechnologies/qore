@@ -260,6 +260,8 @@ buffer<string> tail = names[1..2];       # buffer<string>(("", "Carol"))
 
     Range slices create independent buffers.  \c view(start, count) creates a zero-copy view sharing storage with the
     source buffer, so assignments through either buffer are visible through the other one.
+    @ref <buffer>::payloadBytes() "payloadBytes(start, count)" returns the number of bytes that the string values in a
+    range take, without reading them.
 
     @par Storage Ownership:
     Buffers created in Qore normally own their host memory.  Native modules can also return buffers that wrap

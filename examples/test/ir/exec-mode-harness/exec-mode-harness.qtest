@@ -91,6 +91,7 @@ class ExecModeHarnessTest inherits QUnit::Test {
         addTestCase("functions", \testFunctions());
         addTestCase("the IR tier of tiered execution", \testIRTier());
         addTestCase("output and exit status", \testOutput());
+        addTestCase("mixed trace and diagnostic lines keep their order", \testMixedLines());
         addTestCase("stderr capture in a temporary directory with spaces", \testTempPath());
         addTestCase("module loader warnings are not output", \testLoaderWarnings());
         addTestCase("a module loaded from its source in place of its AOT or binary module fails the run",
@@ -410,6 +411,29 @@ class ExecModeHarnessTest inherits QUnit::Test {
         assertEq(0, r.rc);
         assertEq("3 out err\n", r.stdout);
         assertEq("", r.stderr);
+    }
+
+    testMixedLines() {
+        # The same trace and diagnostics with and without a parse warning around a trace line.
+        foreach bool warn in (False, True) {
+            list<string> lines = ("first", "[JIT] one", "", "[other] two");
+            if (warn) {
+                push lines, "warning encountered at example.q:2 (Qore builtin code)";
+            }
+            push lines, "[ir-fallback] three";
+            if (warn) {
+                push lines, "BINARY-MODULE-SOURCE-FALLBACK" + FallbackWarning.substr(7);
+            }
+            push lines, "[BG-JIT] four";
+            push lines, "last";
+            hash<ExecModeHarness::ModeRunResult> r = ExecModeHarness::run_command(
+                "printf '%s' " + TestBuildTools::shell_quote(lines.join("\n")) + " >&2", True);
+            assertEq(0, r.rc);
+            assertEq(lines, r.stderr_lines);
+            assertEq(("[JIT] one", "[ir-fallback] three", "[BG-JIT] four"), r.trace);
+            assertEq("first\n\n[other] two\nlast\n", r.stderr);
+            assertEq(warn ? ("BINARY-MODULE-SOURCE-FALLBACK" + FallbackWarning.substr(7),) : (), r.loader_warnings);
+        }
     }
 
     testOutput() {

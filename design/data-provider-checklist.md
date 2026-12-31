@@ -59,7 +59,7 @@ its overlay, not by module code).
 ### Registration
 - [ ] Factory registered in `qlib/DataProvider/DataProvider.qc` -> `FactoryMap`
 - [ ] **Presentation catalog committed** at `qlib/<Module>/i18n/data-provider.<base64 app name>/root.json`.
-      Every app that registers presentation strings owns one, and `examples/test/qlib/DataProvider/Presentation-3.qtest`
+      Every app that registers presentation strings owns one. The early CI catalog check
       fails with `MISSING: owner module "<Module>" catalog domain "data-provider.<b64>"` without it. Generate
       it - never hand-write it - with the **repo's** tool, which is byte-reproducible:
       ```
@@ -76,7 +76,7 @@ its overlay, not by module code).
       which takes seconds instead of the hour the whole tree takes. A selected connection catalog still loads every
       owner, because other modules' schemes can carry its owner's option references.
       Regenerate whenever a translated text (`DataProviderPresentation::PresentationFields`: `display_name`,
-      `short_desc`, `desc` or an option's or field's `validation_regex_desc`) changes; the test compares the committed
+      `short_desc`, `desc` or an option's or field's `validation_regex_desc`) changes. The check compares the committed
       tree against what the module currently produces. Note the check only reaches an app once its factory is
       in `FactoryMap`, so a module missing both fails silently until the factory is added.
 - [ ] **The generating Qore is recorded and is not older than the last one.** Every write of the tool (extraction,

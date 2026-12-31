@@ -75,7 +75,32 @@ public class FixedLengthWriteTypedHashTest inherits QUnit::Test {
         addTestCase("the record given is not changed", \unchangedTest());
         addTestCase("the writer to a stream", \streamTest());
         addTestCase("the write data provider", \providerTest());
+        addTestCase("fixed length reader and writer factories", \factoryTest());
+        addTestCase("fixed length record shape and byte limit", \baseWriterTest());
         set_return_value(main());
+    }
+
+    baseWriterTest() {
+        FixedLengthAbstractWriter writer = new FixedLengthDataWriter(Specs, Opts);
+        FixedLengthBase base = writer;
+        assertEq(("record", "type"), sort(base.getRecordType().keys()));
+        assertEq(0, writer.linesCount());
+        assertEq("ABCD999pc", writer.formatLine(line({"sku": "ABCD", "qty": 999})));
+        assertThrows("FIELD-INPUT-ERROR", sub () {
+            writer.formatLine(line({"sku": "ABCDE", "qty": 1}));
+        });
+        assertThrows("INVALID-LINE-DATA", sub () { writer.formatLine({}); });
+        assertEq(1, writer.linesCount());
+    }
+
+    factoryTest() {
+        FixedLengthReadDataProviderFactory reader();
+        FixedLengthWriteDataProviderFactory writer();
+        assertEq("fixedlengthread", reader.getInfo().name);
+        assertEq("fixedlengthwrite", writer.getInfo().name);
+        assertEq("FixedLengthReadDataProvider", reader.getProviderInfo().type);
+        assertEq("FixedLengthWriteDataProvider", writer.getProviderInfo().type);
+        assertTrue(writer.getProviderInfo().supports_create);
     }
 
     #! Returns the output for the lines

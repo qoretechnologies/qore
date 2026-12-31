@@ -1,0 +1,77 @@
+#!/usr/bin/env qore
+%modern
+%prepend-module-path "${SCRIPT_DIR}/../../../../qlib"
+%requires QUnit
+%requires QoreRagTypes
+%requires QoreRagUtils
+
+%exec-class ChunkerTelemetryTest
+
+class ChunkerTelemetryTest inherits QUnit::Test {
+    constructor() : Test("ChunkerTelemetry", "1.0", \ARGV) {
+        addTestCase("overlap advances and preserves source offsets", \fixed());
+        addTestCase("paragraphs fill a chunk before the next paragraph starts one", \structured());
+        addTestCase("request summaries omit payloads and count tokens", \summaries());
+        addTestCase("observer errors do not suppress the start callback", \observers());
+        set_return_value(main());
+    }
+
+    fixed() {
+        FixedChunkerFactory factory();
+        assertEq("Fixed-size chunker with overlap", factory.getDisplayName());
+        auto c = factory.create(<ChunkerConfig>{"strategy": "fixed", "target_tokens": 1, "overlap_tokens": 1});
+        assertEq("fixed", c.getStrategy());
+        assertEq((), c.chunk("", NOTHING));
+        auto chunks = c.chunk("abcdef", {"source": "doc"});
+        assertEq(3, chunks.size());
+        assertEq("abcd", chunks[0].content);
+        assertEq("bcde", chunks[1].content);
+        assertEq("cdef", chunks[2].content);
+        assertEq(2, chunks[2].index);
+        assertEq({"source": "doc", "chunk_index": 2, "char_start": 2, "char_end": 6}, chunks[2].metadata);
+        assertEq(3, RagTelemetry::chunkTokenCount(chunks));
+    }
+
+    structured() {
+        StructuredChunkerFactory factory();
+        auto c = factory.create(<ChunkerConfig>{"strategy": "structured", "target_tokens": 2});
+        assertEq("structured", c.getStrategy());
+        assertEq((), c.chunk(" \n\n ", NOTHING));
+        auto chunks = c.chunk(" abcd \n \n\n efgh\n\nijklmnop", NOTHING);
+        assertEq(2, chunks.size());
+        assertEq("abcd\n\nefgh", chunks[0].content);
+        assertEq("ijklmnop", chunks[1].content);
+        assertEq(4, RagTelemetry::chunkTokenCount(chunks));
+    }
+
+    summaries() {
+        assertEq(0, RagTelemetry::estimateTextTokens(""));
+        assertEq(1, RagTelemetry::estimateTextTokensByBytes(4));
+        assertEq(2, RagTelemetry::estimateTextTokensByBytes(5));
+        assertEq({"doc_id": "id", "content_bytes": 5, "estimated_tokens": 2, "has_metadata": True},
+            RagTelemetry::ingestRequestSummary("id", "hello", {"x": 1}));
+        assertEq({"query_bytes": 5, "estimated_query_tokens": 2, "top_k": 2, "search_k": 4,
+            "rerank_enabled": True, "has_filter": False},
+            RagTelemetry::retrieveRequestSummary("hello", 2, 4, True, NOTHING));
+        assertEq({"query_bytes": 1, "document_count": 2, "document_bytes": 5, "estimated_tokens": 3,
+            "top_k": 1}, RagTelemetry::rerankRequestSummary("a", ("abc", "de"), 1));
+        try {
+            throw "TEST", "synthetic", {"retryable": False, "other": 1};
+        } catch (hash<ExceptionInfo> ex) {
+            assertEq({"err": "TEST", "desc": "synthetic", "retryable": False}, RagTelemetry::errorInfo(ex));
+        }
+    }
+
+    observers() {
+        list<string> seen = ();
+        RagTelemetry::notify(<RagTelemetryObserver>{
+            "event_callback": sub(hash<RagTelemetryEvent> e) {
+                push seen, e.type;
+                throw "TEST", "observer failed";
+            },
+            "start_callback": sub(hash<RagTelemetryEvent> e) { push seen, e.operation; },
+            "end_callback": sub(hash<RagTelemetryEvent> e) { push seen, "unexpected"; },
+        }, <RagTelemetryEvent>{"type": "start", "operation": "ingest", "timestamp": now_us()});
+        assertEq(("start", "ingest"), seen);
+    }
+}

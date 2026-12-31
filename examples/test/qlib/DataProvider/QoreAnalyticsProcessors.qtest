@@ -28,6 +28,7 @@
 %requires Util
 %requires QUnit
 %requires Mime
+%requires reflection
 %requires DataProvider
 
 %exec-class QoreAnalyticsProcessorsTest
@@ -112,6 +113,8 @@ class QoreAnalyticsProcessorsTest inherits QUnit::Test {
         addTestCase("integration - pipeline group-by flush", \integrationGroupByPipeline());
         addTestCase("integration - navigation children count", \integrationNavigationChildren());
         addTestCase("integration - action registration", \integrationActionRegistration());
+        addTestCase("integration - processor constructor options", \processorConstructorOptions());
+        addTestCase("integration - exact group-by action", \exactGroupByAction());
         addTestCase("integration - DPC_ANALYTICS constant", \integrationDpcAnalyticsConstant());
         addTestCase("integration - ProcessorCapabilityNameMap", \integrationCapabilityNameMap());
 
@@ -981,6 +984,42 @@ class QoreAnalyticsProcessorsTest inherits QUnit::Test {
 
         # verify total actions = 6 original + 4 analytics + 1 group-by + 7 statistical = 18
         assertEq(18, actions.size());
+    }
+
+    processorConstructorOptions() {
+        foreach auto pair in (DataProviderActionCatalog::getActionHash("Qore").pairIterator()) {
+            hash<DataProviderActionInfo> action = pair.value;
+            if (action.action_code != DPAT_PIPELINE_PROCESSOR) {
+                continue;
+            }
+            hash<auto> opts = Reflection::Class::forName(action.cls).getConstant("ConstructorOptions").getValue();
+            foreach string key in (keys opts) {
+                assertEq("constructor", action.options{key}.loc, sprintf("%s option %s", action.action, key));
+            }
+        }
+    }
+
+    exactGroupByAction() {
+        hash<DataProviderActionInfo> action = DataProviderActionCatalog::getAppActionEx("Qore", "group-by");
+        foreach string key in (("exact", "null_groups")) {
+            assertFalse(action.options{key}.required ?? False);
+            assertFalse(action.options{key}.preselected ?? False);
+        }
+        hash<auto> opts = {
+            "group_by": "region",
+            "aggregates": "products=count_distinct(sku),items=count_values(sku)",
+            "exact": True,
+            "null_groups": True,
+        };
+        AbstractDataProvider proc = DataProviderActionCatalog::getDataProviderForAction(action, \opts);
+        assertEq(0, opts.size());
+        list<auto> rows = ();
+        auto emit = sub (auto row) { push rows, row; };
+        foreach auto sku in (("A", "A", "B", NULL)) {
+            proc.submit(emit, {"sku": sku});
+        }
+        proc.flush(emit);
+        assertEq(({"region": NULL, "products": 2, "items": 3},), rows);
     }
 
     integrationDpcAnalyticsConstant() {
