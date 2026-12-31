@@ -6257,6 +6257,23 @@ bool QoreIRToLLVM::isLoweringBlockInCycle() {
     return in_cycle;
 }
 
+const QoreIRAssignedValueAnalysis* QoreIRToLLVM::getAssignedValueAnalysis(const QoreIRFunction& func) {
+    if (!assigned_value_analysis_attempted) {
+        assigned_value_analysis_attempted = true;
+        auto analysis = std::make_shared<QoreIRAssignedValueAnalysis>();
+        if (analysis->build(func)) {
+            assigned_value_analysis = std::move(analysis);
+        }
+    }
+    return assigned_value_analysis.get();
+}
+
+bool QoreIRToLLVM::areValuesProvenAssignedAt(const QoreIRFunction& func, const QoreIRInstruction* point,
+        const std::vector<QoreIRValue>& values) {
+    const QoreIRAssignedValueAnalysis* analysis = getAssignedValueAnalysis(func);
+    return analysis && analysis->areValuesProvenAssignedAt(point, values);
+}
+
 size_t QoreIRToLLVM::getReloadChainCostBudget() {
     static constinit QoreLazyValue<size_t> budget_setting([]() -> size_t {
         constexpr size_t default_budget = 40000;
@@ -26137,6 +26154,8 @@ bool QoreIRToLLVM::lowerFunctionIntern(const QoreIRFunction& func, llvm::Module&
     local_reload_deferred.clear();
     block_in_cycle.clear();
     block_reachability.reset();
+    assigned_value_analysis.reset();
+    assigned_value_analysis_attempted = false;
     local_reload_epoch = nullptr;
     local_valid_epochs.clear();
     checks_user_code = qore_ir_function_may_run_user_code(func);
@@ -27151,7 +27170,7 @@ bool QoreIRToLLVM::lowerFunctionIntern(const QoreIRFunction& func, llvm::Module&
                         || element_type == anyTypeInfo) {
                     continue;
                 }
-                if (!qore_ir_values_proven_assigned_at(func,
+                if (!areValuesProvenAssignedAt(func,
                         definition->second,
                         definition->second->operands)) {
                     continue;
@@ -27189,7 +27208,7 @@ bool QoreIRToLLVM::lowerFunctionIntern(const QoreIRFunction& func, llvm::Module&
                                 && !QORE_ENV_IS_SET(
                                     "QORE_DISABLE_IR_FRESH_HASH_3_INIT")))) {
                     bool operands_assigned =
-                        qore_ir_values_proven_assigned_at(func,
+                        areValuesProvenAssignedAt(func,
                             definition->second,
                             definition->second->operands);
                     if (!operands_assigned) {
@@ -29453,6 +29472,13 @@ bool QoreIRToLLVM::lowerFunctionIntern(const QoreIRFunction& func, llvm::Module&
         const size_t delta_terms = sat_add(sat_add(slots, exit_preds), k);
         bound = sat_add(bound, sat_mul(sat_mul(2, k), delta_terms));
         size_reductions.exact_scalar_saved_max = sat_add(size_reductions.exact_scalar_saved_max, bound);
+    }
+
+    if (assigned_value_analysis && QORE_ENV_IS_SET("QORE_IR_OPT_STATS")) {
+        qore_stderr_printf("%s: assigned-value-analysis function=%s build-work=%llu query-work=%llu\n",
+            llvmStatsPrefix(), llvm_func->getName().str().c_str(),
+            static_cast<unsigned long long>(assigned_value_analysis->getBuildWorkUnits()),
+            static_cast<unsigned long long>(assigned_value_analysis->getQueryWorkUnits()));
     }
 
     if (!checkNoAotExecutableExprFallback(llvm_func, error)) {
@@ -37045,7 +37071,8 @@ bool QoreIRToLLVM::lowerInstruction(const QoreIRInstruction* inst, llvm::Functio
                     && initializer_definition != value_definitions.end()
                     && qore_ir_hashdecl_literal_values_prechecked(
                         *current_ir_func, initializer_definition->second, hd,
-                        native_initializer_values, &store_checked_values);
+                        native_initializer_values, &store_checked_values,
+                        getAssignedValueAnalysis(*current_ir_func));
                 if (values_prechecked) {
                     construct_flags |= QORE_RT_HASHDECL_VALUES_PRECHECKED;
                 }
@@ -46728,7 +46755,7 @@ bool QoreIRToLLVM::lowerInstruction(const QoreIRInstruction* inst, llvm::Functio
                 std::vector<QoreIRValue> assigned_values{
                     inst->operands[0]};
                 if (!weak_or_reference_local
-                        && qore_ir_values_proven_assigned_at(
+                        && areValuesProvenAssignedAt(
                             *current_ir_func, inst, assigned_values)) {
                     guarded_hash = false;
                     known_hash = true;
@@ -46819,7 +46846,7 @@ bool QoreIRToLLVM::lowerInstruction(const QoreIRInstruction* inst, llvm::Functio
                     std::vector<QoreIRValue> assigned_values{
                         inst->operands[0]};
                     hashdecl_base_assigned = checked_base
-                        && qore_ir_values_proven_assigned_at(
+                        && areValuesProvenAssignedAt(
                             *current_ir_func, inst, assigned_values);
                 }
                 if (QORE_ENV_IS_SET("QORE_AOT_DEBUG")) {
@@ -48351,7 +48378,8 @@ bool QoreIRToLLVM::lowerInstruction(const QoreIRInstruction* inst, llvm::Functio
                 && initializer_definition != value_definitions.end()
                 && qore_ir_hashdecl_literal_values_prechecked(
                     *current_ir_func, initializer_definition->second,
-                    nhdfh_inst->hd, native_initializer_values, &store_checked_values);
+                    nhdfh_inst->hd, native_initializer_values, &store_checked_values,
+                    getAssignedValueAnalysis(*current_ir_func));
             if (values_prechecked) {
                 construct_flags |= QORE_RT_HASHDECL_VALUES_PRECHECKED;
             }
@@ -49146,7 +49174,7 @@ bool QoreIRToLLVM::lowerInstruction(const QoreIRInstruction* inst, llvm::Functio
                         && !QORE_ENV_IS_SET(
                             "QORE_DISABLE_AOT_FIXED_HASH_AUTO_TYPE")) {
                     bool operands_assigned =
-                        qore_ir_values_proven_assigned_at(
+                        areValuesProvenAssignedAt(
                             *current_ir_func, inst, inst->operands);
                     const QoreIRValueFacts* facts0 =
                         current_ir_func->getValueFacts(inst->operands[0]);

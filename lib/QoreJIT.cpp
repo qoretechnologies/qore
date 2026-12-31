@@ -2142,6 +2142,19 @@ static uint64_t qore_jit_exit_phi_inputs(const llvm::Function& f) {
     return value;
 }
 
+//! Total excess exit-cleanup PHI operands across all defined functions in \a module (qore#10101)
+static uint64_t qore_jit_module_exit_phi_inputs(const llvm::Module& module) {
+    uint64_t total = 0;
+    for (const llvm::Function& f : module) {
+        if (f.isDeclaration()) {
+            continue;
+        }
+        const uint64_t phi = qore_jit_exit_phi_inputs(f);
+        total = phi > std::numeric_limits<uint64_t>::max() - total ? std::numeric_limits<uint64_t>::max() : total + phi;
+    }
+    return total;
+}
+
 //! The sizes of the defined functions of a module (qore#8296)
 /** \a added gives the instructions to add to each function by name, exactly
     (QoreIRToLLVM::SizeReductions::slot_saved, qore#8317), if not null.  The size of a function includes the PHI
@@ -2282,9 +2295,17 @@ static bool jit_check_llvm_budget(const std::string& func_name, const llvm::Modu
         + (helpers ? " of compile cost in its split" : "") + "; limit " + std::to_string(budget)
         + "); it remains on the IR tier";
     if (timing) {
-        qore_stderr_printf("[JIT] skipped native compilation of '%s' (LLVM budget exceeded; %s LLVM instructions%s; "
-            "limit %llu)\n", func_name.c_str(), size.c_str(), helpers ? " in its split" : "",
-            static_cast<unsigned long long>(budget));
+        const uint64_t phi_total = qore_jit_module_exit_phi_inputs(module);
+        if (phi_total) {
+            qore_stderr_printf("[JIT] skipped native compilation of '%s' (LLVM budget exceeded; %s LLVM instructions%s; "
+                "limit %llu) (includes %llu excess exit PHI operands)\n", func_name.c_str(), size.c_str(),
+                helpers ? " in its split" : "", static_cast<unsigned long long>(budget),
+                static_cast<unsigned long long>(phi_total));
+        } else {
+            qore_stderr_printf("[JIT] skipped native compilation of '%s' (LLVM budget exceeded; %s LLVM instructions%s; "
+                "limit %llu)\n", func_name.c_str(), size.c_str(), helpers ? " in its split" : "",
+                static_cast<unsigned long long>(budget));
+        }
     }
     printd(2, "QoreJIT: %s\n", error.c_str());
     return false;
@@ -2506,12 +2527,23 @@ static const llvm::Module* qore_jit_budget_module(const std::string& func_name, 
                 slot_total += count;
             }
         }
-        qore_stderr_printf("[JIT] size reference lowering of '%s': %s LLVM instructions, %s as lowered (module: %zu, "
-            "%zu as lowered)\n", func_name.c_str(),
-            qore_jit_effective_size_text(qore_jit_module_cost(*ref.module, k), k).c_str(),
-            qore_jit_effective_size_text(qore_jit_module_cost(module, k, 0, slot_saved), k).c_str(),
-            static_cast<size_t>(ref.module->getInstructionCount()),
-            static_cast<size_t>(module.getInstructionCount()) + slot_total);
+        const uint64_t ref_phi_total = qore_jit_module_exit_phi_inputs(*ref.module);
+        if (ref_phi_total) {
+            qore_stderr_printf("[JIT] size reference lowering of '%s': %s LLVM instructions, %s as lowered "
+                "(module: %zu, %zu as lowered) (includes %llu excess exit PHI operands)\n", func_name.c_str(),
+                qore_jit_effective_size_text(qore_jit_module_cost(*ref.module, k), k).c_str(),
+                qore_jit_effective_size_text(qore_jit_module_cost(module, k, 0, slot_saved), k).c_str(),
+                static_cast<size_t>(ref.module->getInstructionCount()),
+                static_cast<size_t>(module.getInstructionCount()) + slot_total,
+                static_cast<unsigned long long>(ref_phi_total));
+        } else {
+            qore_stderr_printf("[JIT] size reference lowering of '%s': %s LLVM instructions, %s as lowered "
+                "(module: %zu, %zu as lowered)\n", func_name.c_str(),
+                qore_jit_effective_size_text(qore_jit_module_cost(*ref.module, k), k).c_str(),
+                qore_jit_effective_size_text(qore_jit_module_cost(module, k, 0, slot_saved), k).c_str(),
+                static_cast<size_t>(ref.module->getInstructionCount()),
+                static_cast<size_t>(module.getInstructionCount()) + slot_total);
+        }
     }
     return ref.module.get();
 }

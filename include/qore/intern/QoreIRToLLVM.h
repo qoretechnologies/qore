@@ -66,6 +66,7 @@ struct QoreValueLayout;
 class QoreCallTargetCheckCache;
 class QoreIRBasicBlock;
 class QoreIRBlockReachability;
+class QoreIRAssignedValueAnalysis;
 class QoreIRInstruction;
 class QoreIRPhiInstruction;
 class AbstractQoreFunctionVariant;
@@ -3769,6 +3770,21 @@ private:
     std::shared_ptr<QoreIRBlockReachability> block_reachability;
     //! whether each block of the function being lowered is in a cycle (isLoweringBlockInCycle())
     std::unordered_map<const QoreIRBasicBlock*, bool> block_in_cycle;
+
+    //! Lazily-built per-function assigned-value analysis for the function currently being lowered (qore#10101)
+    /** A shared pointer, whose deleter is made where the type is complete (QoreIRToLLVM.cpp).
+        Built into a local and cached only on complete success so a cancellation or failure never caches a partial
+        result.
+    */
+    std::shared_ptr<QoreIRAssignedValueAnalysis> assigned_value_analysis;
+    bool assigned_value_analysis_attempted = false;
+
+    //! Returns the cached assigned-value analysis for \a func, building it on first use (nullptr if unavailable)
+    const QoreIRAssignedValueAnalysis* getAssignedValueAnalysis(const QoreIRFunction& func);
+
+    //! Convenience wrapper querying the cached assigned-value analysis for \a func
+    bool areValuesProvenAssignedAt(const QoreIRFunction& func, const QoreIRInstruction* point,
+        const std::vector<QoreIRValue>& values);
 
     // Emit qore_rt_exec_on_block_exit call to execute registered on_block_exit handlers
     void emitOnBlockExitExec(llvm::Module& module);
