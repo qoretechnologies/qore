@@ -5236,7 +5236,7 @@ public:
     */
     const uint64_t instance_serial = qore_get_next_class_instance_serial();
 
-    mutable QoreReferenceCounter refs;  // existence references
+    mutable QoreTypeOwnerReferenceCounter refs;  // existence references
     mutable QoreReferenceCounter const_refs; // constant references
     //! references to the values of the static variables: one for each Program that shares them
     /** The Program that creates the class holds the first one; a Program that inherits the class takes one with
@@ -5992,18 +5992,16 @@ public:
             }
         }
 
-        if (refs.ROdereference()) {
-            derefLast(in_del);
-            return true;
-        }
-        return false;
+        return refs.derefShared() ? false : derefLast(in_del);
     }
 
-    //! Releases the class after its last reference was released (see deref())
+    //! Releases a reference that can be the last one, and the class if it is (see deref())
     /** Not inline, so that the release of a reference that is not the last one costs no more than before
         (issue #5790)
+
+        @return true if it was the last reference
     */
-    DLLLOCAL void derefLast(bool in_del);
+    DLLLOCAL bool derefLast(bool in_del);
 
     //! References a specific QoreClass pointer (handle) along with the private data
     /** Every reference to a copied QoreClass wrapper (i.e. a handle that is not \c priv->cls) must be acquired

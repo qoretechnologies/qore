@@ -815,6 +815,32 @@ QoreValue f_local_make_foreign_union(const QoreListNode* args, RuntimeConfig&, E
     return static_cast<int64>(1);
 }
 
+//! the holders of localHoldType(), until releaseHeldTypes() or the module's cleanup
+std::vector<std::unique_ptr<QoreExternalTypeDeclRefs>> held_types;
+
+//! localHoldType(): keeps the declarations of a union with a code type that returns the pending class of the calling
+//! Program (<tt>union<int, code<Target()>></tt>), as a reflection object of that type does, but not the Program
+QoreValue f_local_hold_type(const QoreListNode*, RuntimeConfig&, ExceptionSink* xsink) {
+    std::lock_guard<std::mutex> al(local_lock);
+    LocalScope* sc = find_local(xsink);
+    if (!sc) {
+        return QoreValue();
+    }
+    type_vec_t members = {bigIntTypeInfo, qore_get_complex_code_type(sc->pending->getTypeInfo(), type_vec_t())};
+    held_types.push_back(std::make_unique<QoreExternalTypeDeclRefs>(qore_get_union_type(members)));
+    return QoreValue();
+}
+
+//! releaseHeldTypes(): releases the holders of localHoldType()
+QoreValue f_release_held_types(const QoreListNode*, RuntimeConfig&, ExceptionSink*) {
+    std::vector<std::unique_ptr<QoreExternalTypeDeclRefs>> l;
+    {
+        std::lock_guard<std::mutex> al(local_lock);
+        l.swap(held_types);
+    }
+    return QoreValue();
+}
+
 //! localChecks(): the comparisons of the types of the pending class of the calling Program and of the compound types
 //! made from them before (softlist, union-or-nothing) and now with those of its Target; the number of the unions of
 //! localMakeUnions() that take Target
@@ -1105,6 +1131,9 @@ static void pendingprobe_module_init(QoreModuleInitContext& ctx, ExceptionSink& 
         bigIntOrNothingTypeInfo, 1, bigIntTypeInfo, QORE_PARAM_NO_ARG, "n");
     module_ns->addBuiltinVariant("localMakeForeignUnion", f_local_make_foreign_union, QCF_NO_FLAGS, QDOM_DEFAULT,
         bigIntOrNothingTypeInfo, 1, objectTypeInfo, QORE_PARAM_NO_ARG, "o");
+    module_ns->addBuiltinVariant("localHoldType", f_local_hold_type, QCF_NO_FLAGS, QDOM_DEFAULT, nothingTypeInfo);
+    module_ns->addBuiltinVariant("releaseHeldTypes", f_release_held_types, QCF_NO_FLAGS, QDOM_DEFAULT,
+        nothingTypeInfo);
     module_ns->addBuiltinVariant("localChecks", f_local_checks, QCF_NO_FLAGS, QDOM_DEFAULT,
         autoHashOrNothingTypeInfo);
 
@@ -1132,6 +1161,7 @@ static void pendingprobe_module_delete() {
         p->deref();
     }
     kept.clear();
+    held_types.clear();
     for (auto& i : held) {
         i.second->deref();
     }
