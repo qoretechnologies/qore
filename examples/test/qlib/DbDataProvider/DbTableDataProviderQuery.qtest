@@ -439,9 +439,16 @@ public class DbTableDataProviderQueryTest inherits QUnit::Test {
         }
         assertTrue(DbTableDataProvider::isExactOrderableTypeName("integer", "sqlite3"));
         assertTrue(DbTableDataProvider::isExactOrderableTypeName("int(11) unsigned", "mysql"));
+        assertTrue(DbTableDataProvider::isExactOrderableTypeName("numeric(10, 2)", "oracle"));
         assertTrue(DbTableDataProvider::isExactOrderableTypeName("numeric(10, 2)", "pgsql"));
+        assertFalse(DbTableDataProvider::isExactOrderableTypeName("numeric(10, 2)", "sqlite3"));
         assertTrue(DbTableDataProvider::isExactOrderableTypeName("timestamp with time zone", "pgsql"));
         assertTrue(DbTableDataProvider::isExactOrderableTypeName("timestamp(6) without time zone", "pgsql"));
+        # L3: date and time are distinct classes so date-vs-time comparisons stay local
+        assertEq("exact_date", DbTableDataProvider::columnTypePushClass("date", "pgsql"));
+        assertEq("exact_time", DbTableDataProvider::columnTypePushClass("time", "pgsql"));
+        assertEq("exact_time", DbTableDataProvider::columnTypePushClass("timetz", "pgsql"));
+        assertEq("exact_date", DbTableDataProvider::columnTypePushClass("timestamp with time zone", "pgsql"));
 
         # R3 point B: SQLite date/timestamp with two UTC offsets (10:00Z == 11:00+01:00; 10:30+01:00 < 10:00Z < 10:00.500Z)
         hash<DataProviderQuery> q_ts_ord = <DataProviderQuery>{
@@ -528,23 +535,23 @@ public class DbTableDataProviderQueryTest inherits QUnit::Test {
         assertEq(collect(ref_prov.searchQuery(q_shadow_comp, local_opts)),
             collect(prov.searchQuery(q_shadow_comp, local_opts)));
 
-        # R3 point F: untyped SQLite column (x) and REAL float column (f) must NEVER be pushed, even with source_text=True
-        ds.exec("create table mixed_tbl (id integer primary key, x, f real)");
+        # R3 point F: untyped SQLite column (x), REAL float column (f), and SQLite numeric column (d) stay local
+        ds.exec("create table mixed_tbl (id integer primary key, x, f real, d numeric(10, 2))");
         list<hash<auto>> mixed_rows = (
-            {"id": 1, "x": "alpha", "f": 1.5},
-            {"id": 2, "x": 10, "f": 10.5},
-            {"id": 3, "x": 2, "f": 2.5},
-            {"id": 4, "x": NULL, "f": NULL},
+            {"id": 1, "x": "alpha", "f": 1.5, "d": 1.5},
+            {"id": 2, "x": 10, "f": 10.5, "d": 10.5},
+            {"id": 3, "x": 2, "f": 2.5, "d": 2.5},
+            {"id": 4, "x": NULL, "f": NULL, "d": NULL},
         );
         foreach hash<auto> mr in (mixed_rows) {
-            ds.exec("insert into mixed_tbl (id, x, f) values (%v, %v, %v)", mr.id, mr.x, mr.f);
+            ds.exec("insert into mixed_tbl (id, x, f, d) values (%v, %v, %v, %v)", mr.id, mr.x, mr.f, mr.d);
         }
         ds.commit();
         Table mixed_t(ds, "mixed_tbl");
         DbTableDataProvider mixed_prov(mixed_t.getTable());
         ReferenceMemoryProvider mixed_ref(mixed_rows);
         hash<DataProviderQueryOptions> src_text_opts = <DataProviderQueryOptions>{"source_text": True};
-        foreach string mcol in (("x", "f")) {
+        foreach string mcol in (("x", "f", "d")) {
             hash<DataProviderQuery> q_m = <DataProviderQuery>{
                 "where_cond": <DataProviderExpression>{
                     "exp": DP_SEARCH_OP_GT,
@@ -564,6 +571,35 @@ public class DbTableDataProviderQueryTest inherits QUnit::Test {
                 sprintf("expected non-executable without allow_local for %s with source_text=True", mcol));
             assertEq(collect(mixed_ref.searchQuery(q_m, local_opts)),
                 collect(mixed_prov.searchQuery(q_m, local_opts)));
+        }
+
+        # L2: comparison without any table column is never pushed
+        hash<DataProviderQuery> q_lit_only = <DataProviderQuery>{
+            "where_cond": <DataProviderExpression>{
+                "exp": DP_SEARCH_OP_EQ,
+                "args": (2026-01-01T10:00:00Z, 2026-01-01T11:00:00+01:00),
+            },
+            "output": (<DataProviderQueryOutput>{"name": "id", "expression": <DataProviderFieldReference>{"field": "id"}},),
+            "order_by": (<DataProviderQueryOrder>{"name": "id", "desc": False},),
+        };
+        assertFalse(prov.getQueryCapabilities(q_lit_only).supports_where);
+        assertEq(collect(ref_prov.searchQuery(q_lit_only, local_opts)),
+            collect(prov.searchQuery(q_lit_only, local_opts)));
+
+        # Infinite NT_NUMBER literal and NT_NUMBER literal on sqlite3 stay local
+        foreach auto num_lit in ((-@inf@n, @inf@n, 10n)) {
+            hash<DataProviderQuery> q_nlit = <DataProviderQuery>{
+                "where_cond": <DataProviderExpression>{
+                    "exp": DP_SEARCH_OP_GT,
+                    "args": (<DataProviderFieldReference>{"field": "qty"}, num_lit),
+                },
+                "output": (<DataProviderQueryOutput>{"name": "id", "expression": <DataProviderFieldReference>{"field": "id"}},),
+                "order_by": (<DataProviderQueryOrder>{"name": "id", "desc": False},),
+            };
+            assertFalse(prov.getQueryCapabilities(q_nlit).supports_where,
+                sprintf("expected supports_where=False for qty > %y on sqlite3", num_lit));
+            assertEq(collect(ref_prov.searchQuery(q_nlit, local_opts)),
+                collect(prov.searchQuery(q_nlit, local_opts)));
         }
     }
 

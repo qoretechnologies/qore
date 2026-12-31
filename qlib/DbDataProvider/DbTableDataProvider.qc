@@ -946,6 +946,10 @@ public class DbTableDataProvider inherits DbDataProviderBase {
         @ref DataProvider::DataProviderQuery "DataProviderQuery" semantics on this driver. Values are always passed
         via SQL bind parameters; anything not proven exact runs locally (or is refused when @c allow_local is @ref False).
 
+        @note \c numeric, \c decimal, and \c number columns on \c sqlite3 (float affinity) stay local. A \c NaN or
+        infinity value stored in a PostgreSQL \c numeric or \c decimal column follows the database's comparison and
+        ordering rules, as in every search today.
+
         @since DbDataProvider 2.27
     */
     private hash<DataProviderQueryCapabilities> getQueryCapabilitiesImpl(*hash<DataProviderQuery> query,
@@ -1084,7 +1088,7 @@ public class DbTableDataProvider inherits DbDataProviderBase {
                     string cls = columnPushClass(cols{cref.field}, drv);
                     if (o.aggregate == DataProviderAggregate::CountValues) {
                         # Oracle treats "" as NULL, altering CountValues on text/non-exact columns
-                        if (drv == "oracle" && cls != "exact_num" && cls != "exact_date") {
+                        if (drv == "oracle" && cls != "exact_num" && cls != "exact_date" && cls != "exact_time") {
                             can_group = False;
                             break;
                         }
@@ -1374,8 +1378,13 @@ public class DbTableDataProvider inherits DbDataProviderBase {
         if (!nt.val()) {
             return False;
         }
-        # Exact integer and decimal/numeric types (whole type name match)
-        if (nt =~ /^(tinyint|smallint|mediumint|int|integer|bigint|int2|int4|int8|serial|smallserial|bigserial|numeric|decimal|number)( ?\([^)]+\))?( unsigned)?$/) {
+        # Exact integer types (whole type name match)
+        if (nt =~ /^(tinyint|smallint|mediumint|int|integer|bigint|int2|int4|int8|serial|smallserial|bigserial)( ?\([^)]+\))?( unsigned)?$/) {
+            return True;
+        }
+        # Exact decimal/numeric types: NOT exact on sqlite3 (SQLITE_FLOAT affinity)
+        if (drv != "sqlite3"
+                && nt =~ /^(numeric|decimal|number)( ?\([^)]+\))?( unsigned)?$/) {
             return True;
         }
         # Date/time types: NOT exact on sqlite3 (stored as text with UTC offset);
@@ -1402,29 +1411,40 @@ public class DbTableDataProvider inherits DbDataProviderBase {
         return nt =~ /^(char|nchar|varchar|nvarchar|varchar2|nvarchar2|character|character varying|text|tinytext|mediumtext|longtext|clob|nclob|string|citext)( ?\([^)]+\))?$/;
     }
 
-    #! Classifies a column as \c "exact_num", \c "exact_date", \c "text", or \c "local"
+    #! Classifies a native column type name as \c "exact_num", \c "exact_date", \c "exact_time", \c "text", or \c "local"
     #! (everything else is never pushed, even with source_text=True)
-    private static string columnPushClass(AbstractColumn col, string drv) {
-        if (DbTableDataProvider::isExactOrderableTypeName(col.native_type, drv)) {
-            string nt = trim(col.native_type.lwr());
+    static string columnTypePushClass(string native_type, string drv) {
+        if (DbTableDataProvider::isExactOrderableTypeName(native_type, drv)) {
+            string nt = trim(native_type.lwr());
             nt =~ s/\s+/ /g;
-            if (nt =~ /^(date|time|timetz|datetime|datetime2|timestamp|timestamptz)\b/) {
+            if (nt =~ /^(time|timetz)\b/) {
+                return "exact_time";
+            }
+            if (nt =~ /^(date|datetime|datetime2|timestamp|timestamptz)\b/) {
                 return "exact_date";
             }
             return "exact_num";
         }
-        if (DbTableDataProvider::isTextTypeName(col.native_type)) {
+        if (DbTableDataProvider::isTextTypeName(native_type)) {
             return "text";
         }
         return "local";
+    }
+
+    #! Classifies a column as \c "exact_num", \c "exact_date", \c "exact_time", \c "text", or \c "local"
+    #! (everything else is never pushed, even with source_text=True)
+    private static string columnPushClass(AbstractColumn col, string drv) {
+        return DbTableDataProvider::columnTypePushClass(col.native_type, drv);
     }
 
     #! Returns @ref True if every node in \a exp can be pushed with exact semantics (or text semantics when \a allow_text)
     private static bool exprCanPush(hash<DataProviderExpression> exp, Columns cols, string drv, bool allow_text,
             reference<bool> uses_text) {
         string op = exp.exp;
+        bool is_logical = (op == DP_OP_AND || op == DP_OP_OR || op == DP_SEARCH_OP_NOT);
         bool has_num_col = False;
         bool has_date_col = False;
+        bool has_time_col = False;
         bool has_text_col = False;
         bool has_num_lit = False;
         bool has_date_lit = False;
@@ -1437,7 +1457,13 @@ public class DbTableDataProvider inherits DbDataProviderBase {
             int tc = arg.typeCode();
             if (tc == NT_NULL || tc == NT_NOTHING) {
                 has_null_lit = True;
-            } else if (tc == NT_INT || tc == NT_NUMBER) {
+            } else if (tc == NT_INT) {
+                has_num_lit = True;
+            } else if (tc == NT_NUMBER) {
+                # Infinite numbers and SQLite text-bound numbers stay local
+                if (arg.infp() || drv == "sqlite3") {
+                    return False;
+                }
                 has_num_lit = True;
             } else if (tc == NT_DATE) {
                 has_date_lit = True;
@@ -1462,7 +1488,12 @@ public class DbTableDataProvider inherits DbDataProviderBase {
                     int etc = elem.typeCode();
                     if (etc == NT_NULL || etc == NT_NOTHING) {
                         has_null_lit = True;
-                    } else if (etc == NT_INT || etc == NT_NUMBER) {
+                    } else if (etc == NT_INT) {
+                        has_num_lit = True;
+                    } else if (etc == NT_NUMBER) {
+                        if (elem.infp() || drv == "sqlite3") {
+                            return False;
+                        }
                         has_num_lit = True;
                     } else if (etc == NT_DATE) {
                         has_date_lit = True;
@@ -1496,6 +1527,8 @@ public class DbTableDataProvider inherits DbDataProviderBase {
                     if (!allow_text) {
                         return False;
                     }
+                } else if (cls == "exact_time") {
+                    has_time_col = True;
                 } else if (cls == "exact_date") {
                     has_date_col = True;
                 } else {
@@ -1510,14 +1543,19 @@ public class DbTableDataProvider inherits DbDataProviderBase {
                 return False;
             }
         }
-        # Never push mixed column classes or cross-class literals (databases coerce; local 3VL does not)
-        if ((int(has_num_col) + int(has_date_col) + int(has_text_col)) > 1) {
+        # Never push a comparison without any table column (e.g. literal == literal)
+        int n_col_classes = int(has_num_col) + int(has_date_col) + int(has_time_col) + int(has_text_col);
+        if (!is_logical && n_col_classes == 0) {
             return False;
         }
-        if (has_str_lit && (has_num_col || has_date_col)) {
+        # Never push mixed column classes (e.g. date vs time, or num vs text) or cross-class literals
+        if (n_col_classes > 1) {
             return False;
         }
-        if (has_num_lit && (has_text_col || has_date_col)) {
+        if (has_str_lit && (has_num_col || has_date_col || has_time_col)) {
+            return False;
+        }
+        if (has_num_lit && (has_text_col || has_date_col || has_time_col)) {
             return False;
         }
         if (has_date_lit && (has_text_col || has_num_col)) {
