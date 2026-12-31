@@ -2699,6 +2699,8 @@ bool qore_check_cancel(ExceptionSink* xsink = nullptr);
 // Waits that end as soon as cancellation is requested (qore_thread.h)
 int qore_cancellable_poll(struct pollfd* fds, unsigned nfds, int timeout_ms, ExceptionSink* xsink,
     const char* operation = "poll");
+int qore_cancellable_openat(int dirfd, const char* path, int flags, int mode, ExceptionSink* xsink,
+    const char* operation = "open");
 int qore_cancel_wakeup_register(ExceptionSink* xsink, const char* operation = "wait");
 int qore_cancel_wakeup_check(ExceptionSink* xsink, const char* operation = "wait");
 void qore_cancel_wakeup_unregister();

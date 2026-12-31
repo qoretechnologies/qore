@@ -582,8 +582,10 @@ thread than the other operations on its socket.
   SubmitOp command.
 - **Controller timers** are spread over the I/O threads by timer ID; `cancelTimer()` finds the same thread, as the
   thread count cannot change while an I/O thread runs.
-- **Wakes** (`wakeSocket()`) go to the thread recorded in `sock_to_thread` for the socket hash, or without a
-  record to the thread the hash routes to.
+- **Wakes** (`wakeSocket()`) go to the thread recorded in `sock_to_thread` for the socket hash, or without a record
+  to the thread the hash routes to. `wakeSocket()` never throws, and its wake is not lost: without memory to queue
+  or record it, the thread runs all of its operations again (`IoThreadContext::wakeAll()`), and a caller without
+  memory for the hash wakes the sockets of all threads (`wakeAllSockets()`).
 - **Cancels and closes of a socket** (`cancel()`, `cancelAndClose()`, `close()`, and the wake after the close,
   `wakeSocketAfterClose()`) ask only the threads that can run the socket's operations
   (`AsyncIoControllerPriv::getSocketThreadIndexes()`: the thread recorded in `sock_to_thread` and the thread of the

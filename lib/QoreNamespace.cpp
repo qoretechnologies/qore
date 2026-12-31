@@ -2335,9 +2335,15 @@ void QoreNamespaceList::clearConstants(ConstantReleaseList& l) {
         i->second->priv->clearConstants(l);
 }
 
-void QoreNamespaceList::collectConstantValues(std::vector<QoreValue>& l) const {
+void QoreNamespaceList::countClassConstantHolds(class_const_holds_t& holds) const {
     for (auto& i : nsmap) {
-        i.second->priv->collectConstantValues(l);
+        i.second->priv->countClassConstantHolds(holds);
+    }
+}
+
+void QoreNamespaceList::collectConstantValues(std::vector<QoreValue>& l, class_const_holds_t& holds) const {
+    for (auto& i : nsmap) {
+        i.second->priv->collectConstantValues(l, holds);
     }
 }
 
@@ -2527,6 +2533,9 @@ QoreClass* qore_ns_private::runtimeImportClass(ExceptionSink* xsink, const QoreC
     // that could fail after it is published
     std::vector<QoreTypeOwner*> owners;
     owners.reserve(1);
+    // the parent classes of the copy are those of its source: the references to them are taken before the copy is made,
+    // as nothing may fail afterwards, and given back if it cannot be made
+    QoreClassParentRefsHolder parents(*qore_class_private::get(*c), xsink);
     QoreClass* nc = qore_class_private::makeImportClass(*c, spgm, new_name, inject, injectedClass, this, set_pub);
     // nothing below can fail until the copy is published
     qore_class_private* npriv = qore_class_private::get(*nc);
@@ -2543,7 +2552,7 @@ QoreClass* qore_ns_private::runtimeImportClass(ExceptionSink* xsink, const QoreC
         npriv->refMortalImportSource(*opriv, other_root);
     }
     // checkImportClass() above found no class with the name, and the namespace cannot change meanwhile
-    classList.addReserved(std::move(entry), nc);
+    classList.addReserved(std::move(entry), nc, parents.take());
     if (qore_class_private::isUserPublic(*nc) && isExportedClass(*nc)) {
         markMayHaveUserExports();
     }
@@ -5016,12 +5025,20 @@ void qore_ns_private::releaseConstants(ExceptionSink* xsink) {
     }
 }
 
-void qore_ns_private::collectConstantValues(std::vector<QoreValue>& l) const {
-    constant.collectValues(l);
-    classList.collectConstantValues(l);
-    nsl.collectConstantValues(l);
+void qore_ns_private::countClassConstantHolds(class_const_holds_t& holds) const {
+    classList.countConstantHolds(holds);
+    nsl.countClassConstantHolds(holds);
     for (QoreNamespace* rns : retained_ns) {
-        rns->priv->collectConstantValues(l);
+        rns->priv->countClassConstantHolds(holds);
+    }
+}
+
+void qore_ns_private::collectConstantValues(std::vector<QoreValue>& l, class_const_holds_t& holds) const {
+    constant.collectValues(l);
+    classList.collectConstantValues(l, holds);
+    nsl.collectConstantValues(l, holds);
+    for (QoreNamespace* rns : retained_ns) {
+        rns->priv->collectConstantValues(l, holds);
     }
     // namespace properties are cleared with the constants
     AutoLocker al(kvlck);
@@ -5973,10 +5990,7 @@ void QoreRollbackRemoval::releaseValues() {
     }
     constants.clear();
     for (cl_rec_t& rec : classes) {
-        if (rec.consts) {
-            rec.consts = false;
-            qore_class_private::get(*rec.cls)->clearConstants(released);
-        }
+        rec.clearConstants(released);
     }
     for (QoreNamespace* ns : namespaces) {
         qore_ns_private::get(*ns)->clearConstants(released);
@@ -6013,7 +6027,7 @@ void QoreRollbackRemoval::deleteEntries() {
     for (cl_rec_t& rec : classes) {
         // the pending variants first, then the class
         qore_class_private::parseRollback(*rec.cls, xsink);
-        qore_class_private::derefClass(*rec.cls, rec.consts, rec.vars, rec.data, xsink);
+        rec.release(xsink);
     }
     classes.clear();
     for (TypedHashDecl* hd : hashdecls) {

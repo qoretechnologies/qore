@@ -496,6 +496,7 @@ class ExecModeMarkerTest(unittest.TestCase):
                                  "examples/test/qlib/RestSchemaActions/VendorApiDocumentCheck.qtest",
                                  "examples/test/qlib/WebSocketClient/WebSocketAsyncTextEncoding.qtest",
                                  "examples/test/qlib/WebSocketClient/WebSocketClientProcessEnd.qtest",
+                                 "examples/test/qlib/WebSocketHandler/WebSocketHandlerRestrictedLoad.qtest",
                                  "examples/test/qlib/WebSocketHandler/WebSocketHandlerRestrictedTimers.qtest",
                                  "examples/test/qlib/WebSocketHandler/WebSocketProgramEnd.qtest",
                                  "examples/test/qore/classes/Program/entry-cpp-exception/entry-cpp-exception.qtest",

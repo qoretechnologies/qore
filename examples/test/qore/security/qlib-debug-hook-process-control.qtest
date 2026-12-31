@@ -10,6 +10,8 @@
 %requires DataProvider
 %requires GmailDataProvider
 %requires HttpClientIo
+%requires HttpServer
+%requires HttpServerAsyncIo
 %exec-class QlibDebugHookProcessControlTest
 
 #! Verifies that every debug/process-wide test hook and counter in qlib checks PO_NO_PROCESS_CONTROL
@@ -293,6 +295,325 @@ public class QlibDebugHookProcessControlTest inherits QUnit::Test {
                 "hook_expr": "sub (HttpClientConnection c) {}",
                 "restore_args": (),
             },
+            {
+                "mod": "HttpServerAsyncIo",
+                "cls": "HttpServerAsyncIo::HttpAsyncSocketIoController",
+                "method": "dbgSetDrainSnapshotHook",
+                "parse_call": "HttpServerAsyncIo::HttpAsyncSocketIoController::dbgSetDrainSnapshotHook()",
+                "runtime_args": (),
+                "sandbox_err": "SANDBOX-REGISTRATION-ERROR",
+                "hook_expr": "sub (HttpAsyncSocketIoController a1) {}",
+                "restore_args": (),
+            },
+            {
+                "mod": "HttpServerAsyncIo",
+                "cls": "HttpServerAsyncIo::HttpAsyncSocketIoController",
+                "method": "dbgSetRequestPlaceHook",
+                "parse_call": "HttpServerAsyncIo::HttpAsyncSocketIoController::dbgSetRequestPlaceHook()",
+                "runtime_args": (),
+                "sandbox_err": "SANDBOX-REGISTRATION-ERROR",
+                "hook_expr": "sub (string a1, string a2, int a3, int a4) {}",
+                "restore_args": (),
+            },
+            {
+                "mod": "HttpServerAsyncIo",
+                "cls": "HttpServerAsyncIo::HttpAsyncSocketIoController",
+                "method": "dbgSetLingeringCloseHook",
+                "parse_call": "HttpServerAsyncIo::HttpAsyncSocketIoController::dbgSetLingeringCloseHook()",
+                "runtime_args": (),
+                "sandbox_err": "SANDBOX-REGISTRATION-ERROR",
+                "hook_expr": "sub (HttpAsyncSocketIoController a1, string a2) {}",
+                "restore_args": (),
+            },
+            {
+                "mod": "HttpServerAsyncIo",
+                "cls": "HttpServerAsyncIo::HttpAsyncSocketIoController",
+                "method": "dbgSetDestructorHook",
+                "parse_call": "HttpServerAsyncIo::HttpAsyncSocketIoController::dbgSetDestructorHook()",
+                "runtime_args": (),
+                "sandbox_err": "SANDBOX-REGISTRATION-ERROR",
+                "hook_expr": "sub (HttpAsyncSocketIoController a1) {}",
+                "restore_args": (),
+            },
+            {
+                "mod": "HttpServerAsyncIo",
+                "cls": "HttpServerAsyncIo::HttpAsyncSocketIoController",
+                "method": "dbgSetAcceptHook",
+                "parse_call": "HttpServerAsyncIo::HttpAsyncSocketIoController::dbgSetAcceptHook()",
+                "runtime_args": (),
+                "sandbox_err": "SANDBOX-REGISTRATION-ERROR",
+                "hook_expr": "sub (HttpAsyncSocketIoController a1, string a2) {}",
+                "restore_args": (),
+            },
+            {
+                "mod": "HttpServerAsyncIo",
+                "cls": "HttpServerAsyncIo::HttpAsyncSocketIoController",
+                "method": "dbgSetDispatchResultHook",
+                "parse_call": "HttpServerAsyncIo::HttpAsyncSocketIoController::dbgSetDispatchResultHook()",
+                "runtime_args": (),
+                "sandbox_err": "SANDBOX-REGISTRATION-ERROR",
+                "hook_expr": "sub (HttpAsyncSocketIoController a1, string a2) {}",
+                "restore_args": (),
+            },
+            {
+                "mod": "HttpServerAsyncIo",
+                "cls": "HttpServerAsyncIo::HttpAsyncSocketIoController",
+                "method": "dbgSetRunningDispatchEndHook",
+                "parse_call": "HttpServerAsyncIo::HttpAsyncSocketIoController::dbgSetRunningDispatchEndHook()",
+                "runtime_args": (),
+                "sandbox_err": "SANDBOX-REGISTRATION-ERROR",
+                "hook_expr": "sub (HttpAsyncSocketIoController a1, string a2) {}",
+                "restore_args": (),
+            },
+            {
+                "mod": "HttpServerAsyncIo",
+                "cls": "HttpServerAsyncIo::HttpAsyncSocketIoController",
+                "method": "dbgSetServerResumeDrainHook",
+                "parse_call": "HttpServerAsyncIo::HttpAsyncSocketIoController::dbgSetServerResumeDrainHook()",
+                "runtime_args": (),
+                "sandbox_err": "SANDBOX-REGISTRATION-ERROR",
+                "hook_expr": "sub (HttpAsyncSocketIoController a1) {}",
+                "restore_args": (),
+            },
+            {
+                "mod": "HttpServerAsyncIo",
+                "cls": "HttpServerAsyncIo::HttpAsyncSocketIoController",
+                "method": "dbgSetHandlerTaskErrorHook",
+                "parse_call": "HttpServerAsyncIo::HttpAsyncSocketIoController::dbgSetHandlerTaskErrorHook()",
+                "runtime_args": (),
+                "sandbox_err": "SANDBOX-REGISTRATION-ERROR",
+                "hook_expr": "sub (string a1) {}",
+                "restore_args": (),
+            },
+            {
+                "mod": "HttpServerAsyncIo",
+                "cls": "HttpServerAsyncIo::HttpAsyncSocketIoController",
+                "method": "dbgSetH3TargetHook",
+                "parse_call": "HttpServerAsyncIo::HttpAsyncSocketIoController::dbgSetH3TargetHook()",
+                "runtime_args": (),
+                "sandbox_err": "SANDBOX-REGISTRATION-ERROR",
+                "hook_expr": "sub (HttpAsyncSocketIoController a1, string a2, string a3) {}",
+                "restore_args": (),
+            },
+            {
+                "mod": "HttpServerAsyncIo",
+                "cls": "HttpServerAsyncIo::HttpAsyncSocketIoController",
+                "method": "dbgSetConnectionUpdateHook",
+                "parse_call": "HttpServerAsyncIo::HttpAsyncSocketIoController::dbgSetConnectionUpdateHook()",
+                "runtime_args": (),
+                "sandbox_err": "SANDBOX-REGISTRATION-ERROR",
+                "hook_expr": "sub (HttpAsyncSocketIoController a1, string a2, string a3) {}",
+                "restore_args": (),
+            },
+            {
+                "mod": "HttpServerAsyncIo",
+                "cls": "HttpServerAsyncIo::HttpAsyncSocketIoController",
+                "method": "dbgSetDeletedStopHook",
+                "parse_call": "HttpServerAsyncIo::HttpAsyncSocketIoController::dbgSetDeletedStopHook()",
+                "runtime_args": (),
+                "sandbox_err": "SANDBOX-REGISTRATION-ERROR",
+                "hook_expr": "sub (HttpAsyncSocketIoController a1, string a2, int a3) {}",
+                "restore_args": (),
+            },
+            {
+                "mod": "HttpServerAsyncIo",
+                "cls": "HttpServerAsyncIo::HttpAsyncSocketIoController",
+                "method": "dbgSetStopPhaseHook",
+                "parse_call": "HttpServerAsyncIo::HttpAsyncSocketIoController::dbgSetStopPhaseHook()",
+                "runtime_args": (),
+                "sandbox_err": "SANDBOX-REGISTRATION-ERROR",
+                "hook_expr": "sub (HttpAsyncSocketIoController a1, string a2) {}",
+                "restore_args": (),
+            },
+            {
+                "mod": "HttpServerAsyncIo",
+                "cls": "HttpServerAsyncIo::HttpAsyncSocketIoController",
+                "method": "dbgSetPoolStopDoneHook",
+                "parse_call": "HttpServerAsyncIo::HttpAsyncSocketIoController::dbgSetPoolStopDoneHook()",
+                "runtime_args": (),
+                "sandbox_err": "SANDBOX-REGISTRATION-ERROR",
+                "hook_expr": "sub () {}",
+                "restore_args": (),
+            },
+            {
+                "mod": "HttpServerAsyncIo",
+                "cls": "HttpServerAsyncIo::HttpAsyncSocketIoController",
+                "method": "dbgSetStreamsClosedHook",
+                "parse_call": "HttpServerAsyncIo::HttpAsyncSocketIoController::dbgSetStreamsClosedHook()",
+                "runtime_args": (),
+                "sandbox_err": "SANDBOX-REGISTRATION-ERROR",
+                "hook_expr": "sub () {}",
+                "restore_args": (),
+            },
+            {
+                "mod": "HttpServerAsyncIo",
+                "cls": "HttpServerAsyncIo::HttpAsyncSocketIoController",
+                "method": "dbgSetFailPoolStopThread",
+                "parse_call": "HttpServerAsyncIo::HttpAsyncSocketIoController::dbgSetFailPoolStopThread(False)",
+                "runtime_args": (False,),
+                "sandbox_err": "SANDBOX-REGISTRATION-ERROR",
+                "restore_args": (False,),
+            },
+            {
+                "mod": "HttpServerAsyncIo",
+                "cls": "HttpServerAsyncIo::HttpAsyncSocketIoController",
+                "method": "dbgSetConnectionSubmitHook",
+                "parse_call": "HttpServerAsyncIo::HttpAsyncSocketIoController::dbgSetConnectionSubmitHook()",
+                "runtime_args": (),
+                "sandbox_err": "SANDBOX-REGISTRATION-ERROR",
+                "hook_expr": "sub (HttpAsyncSocketIoController a1, string a2) {}",
+                "restore_args": (),
+            },
+            {
+                "mod": "HttpServerAsyncIo",
+                "cls": "HttpServerAsyncIo::HttpAsyncSocketIoController",
+                "method": "dbgSetStopSubmitWaitHook",
+                "parse_call": "HttpServerAsyncIo::HttpAsyncSocketIoController::dbgSetStopSubmitWaitHook()",
+                "runtime_args": (),
+                "sandbox_err": "SANDBOX-REGISTRATION-ERROR",
+                "hook_expr": "sub (HttpAsyncSocketIoController a1) {}",
+                "restore_args": (),
+            },
+            {
+                "mod": "HttpServerAsyncIo",
+                "cls": "HttpServerAsyncIo::HttpAsyncSocketIoController",
+                "method": "dbgSetSubmissionRefusedHook",
+                "parse_call": "HttpServerAsyncIo::HttpAsyncSocketIoController::dbgSetSubmissionRefusedHook()",
+                "runtime_args": (),
+                "sandbox_err": "SANDBOX-REGISTRATION-ERROR",
+                "hook_expr": "sub (string a1, bool a2) {}",
+                "restore_args": (),
+            },
+            {
+                "mod": "HttpServer",
+                "cls": "HttpServer::HttpServer",
+                "method": "dbgSetListenerStopWaitHook",
+                "parse_call": "HttpServer::HttpServer::dbgSetListenerStopWaitHook()",
+                "runtime_args": (),
+                "sandbox_err": "SANDBOX-REGISTRATION-ERROR",
+                "hook_expr": "*bool sub (HttpServer a1, int a2) { return False; }",
+                "restore_args": (),
+            },
+            {
+                "mod": "HttpServer",
+                "cls": "HttpServer::HttpServer",
+                "method": "dbgSetStopInProgressWaitHook",
+                "parse_call": "HttpServer::HttpServer::dbgSetStopInProgressWaitHook()",
+                "runtime_args": (),
+                "sandbox_err": "SANDBOX-REGISTRATION-ERROR",
+                "hook_expr": "sub (HttpServer a1) {}",
+                "restore_args": (),
+            },
+            {
+                "mod": "HttpServer",
+                "cls": "HttpServer::HttpServer",
+                "method": "dbgSetRunStopEndHook",
+                "parse_call": "HttpServer::HttpServer::dbgSetRunStopEndHook()",
+                "runtime_args": (),
+                "sandbox_err": "SANDBOX-REGISTRATION-ERROR",
+                "hook_expr": "sub (HttpServer a1) {}",
+                "restore_args": (),
+            },
+            {
+                "mod": "HttpServer",
+                "cls": "HttpServer::HttpServer",
+                "method": "dbgSetStopClaimedHook",
+                "parse_call": "HttpServer::HttpServer::dbgSetStopClaimedHook()",
+                "runtime_args": (),
+                "sandbox_err": "SANDBOX-REGISTRATION-ERROR",
+                "hook_expr": "sub (HttpServer a1) {}",
+                "restore_args": (),
+            },
+            {
+                "mod": "HttpServer",
+                "cls": "HttpServer::HttpServer",
+                "method": "dbgSetStopThreadHook",
+                "parse_call": "HttpServer::HttpServer::dbgSetStopThreadHook()",
+                "runtime_args": (),
+                "sandbox_err": "SANDBOX-REGISTRATION-ERROR",
+                "hook_expr": "sub () {}",
+                "restore_args": (),
+            },
+            {
+                "mod": "HttpServer",
+                "cls": "HttpServer::HttpServer",
+                "method": "dbgSetControllerStopHook",
+                "parse_call": "HttpServer::HttpServer::dbgSetControllerStopHook()",
+                "runtime_args": (),
+                "sandbox_err": "SANDBOX-REGISTRATION-ERROR",
+                "hook_expr": "sub (HttpServer a1, int a2) {}",
+                "restore_args": (),
+            },
+            {
+                "mod": "HttpServer",
+                "cls": "HttpServer::HttpServer",
+                "method": "dbgSetControllerStopWaitHook",
+                "parse_call": "HttpServer::HttpServer::dbgSetControllerStopWaitHook()",
+                "runtime_args": (),
+                "sandbox_err": "SANDBOX-REGISTRATION-ERROR",
+                "hook_expr": "*bool sub (HttpServer a1, int a2) { return False; }",
+                "restore_args": (),
+            },
+            {
+                "mod": "HttpServer",
+                "cls": "HttpServer::HttpServer",
+                "method": "dbgSetControllerStopWaitedHook",
+                "parse_call": "HttpServer::HttpServer::dbgSetControllerStopWaitedHook()",
+                "runtime_args": (),
+                "sandbox_err": "SANDBOX-REGISTRATION-ERROR",
+                "hook_expr": "sub (HttpServer a1, int a2) {}",
+                "restore_args": (),
+            },
+            {
+                "mod": "HttpServer",
+                "cls": "HttpServer::HttpServer",
+                "method": "dbgSetControllerStopBgFailHook",
+                "parse_call": "HttpServer::HttpServer::dbgSetControllerStopBgFailHook()",
+                "runtime_args": (),
+                "sandbox_err": "SANDBOX-REGISTRATION-ERROR",
+                "hook_expr": "sub (HttpServer a1, int a2, string a3) {}",
+                "restore_args": (),
+            },
+            {
+                "mod": "HttpServer",
+                "cls": "HttpServer::HttpListener",
+                "method": "dbgSetStoppingHook",
+                "parse_call": "HttpServer::HttpListener::dbgSetStoppingHook()",
+                "runtime_args": (),
+                "sandbox_err": "SANDBOX-REGISTRATION-ERROR",
+                "hook_expr": "sub (HttpListener a1) {}",
+                "restore_args": (),
+            },
+            {
+                "mod": "HttpServer",
+                "cls": "HttpServer::HttpListener",
+                "method": "dbgSetRefuseLendHook",
+                "parse_call": "HttpServer::HttpListener::dbgSetRefuseLendHook()",
+                "runtime_args": (),
+                "sandbox_err": "SANDBOX-REGISTRATION-ERROR",
+                "hook_expr": "bool sub () { return False; }",
+                "restore_args": (),
+            },
+            {
+                "mod": "HttpServer",
+                "cls": "HttpServer::HttpListener",
+                "method": "dbgSetRequestHook",
+                "parse_call": "HttpServer::HttpListener::dbgSetRequestHook()",
+                "runtime_args": (),
+                "sandbox_err": "SANDBOX-REGISTRATION-ERROR",
+                "hook_expr": "sub (HttpListener a1) {}",
+                "restore_args": (),
+            },
+            {
+                "mod": "HttpServer",
+                "cls": "HttpServer::HttpListener",
+                "method": "dbgSetStopPhaseHook",
+                "parse_call": "HttpServer::HttpListener::dbgSetStopPhaseHook()",
+                "runtime_args": (),
+                "sandbox_err": "SANDBOX-REGISTRATION-ERROR",
+                "hook_expr": "sub (HttpListener a1, string a2) {}",
+                "restore_args": (),
+            },
         );
 
         const RuntimeCallerSource = "%modern
@@ -300,6 +621,8 @@ public class QlibDebugHookProcessControlTest inherits QUnit::Test {
 %requires DataProvider
 %requires GmailDataProvider
 %requires HttpClientIo
+%requires HttpServer
+%requires HttpServerAsyncIo
 
 string sub invoke(string cls, string method, list<auto> args) {
     try {
@@ -400,6 +723,8 @@ string sub invoke(string cls, string method, list<auto> args) {
                 "%requires DataProvider\n"
                 "%requires GmailDataProvider\n"
                 "%requires HttpClientIo\n"
+                "%requires HttpServer\n"
+                "%requires HttpServerAsyncIo\n"
                 "module DbgHookProxy9390 {\n"
                 "    version = \"1.0\";\n"
                 "    desc = \"test helper proxy\";\n"
@@ -470,7 +795,7 @@ string sub invoke(string cls, string method, list<auto> args) {
     }
 
     positiveControlTest() {
-        # Restricted Programs with PO_NO_PROCESS_CONTROL must still load all four modules cleanly.
+        # Restricted Programs with PO_NO_PROCESS_CONTROL must still load all of these modules cleanly.
         Program restricted = makeCallerProgram(PO_NO_PROCESS_CONTROL);
         assertTrue(exists restricted);
 

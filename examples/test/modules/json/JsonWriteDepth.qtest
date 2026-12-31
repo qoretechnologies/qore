@@ -50,7 +50,8 @@ public class JsonWriteDepthTest inherits QUnit::Test {
         addTestCase("JsonStreamWriter: a refused value writes nothing", \streamNothingWritten());
         addTestCase("JsonStreamWriter: the options", \streamOptions());
         addTestCase("make_toon()", \toon());
-        addTestCase("make_toon(): lists in lists", \toonLists());
+        addTestCase("make_toon(): lists in lists", \toonLists(), "3.0");
+        addTestCase("make_toon(): lists in lists in TOON 4.4", \toonLists(), "4.4");
         addTestCase("in a sandbox the option does not raise the limit", \sandbox());
         addTestCase("in a sandbox the option lowers the limit", \sandboxLower());
         addTestCase("the C++ API has the limit", \cppApi());
@@ -398,7 +399,8 @@ public class JsonWriteDepthTest inherits QUnit::Test {
         assertThrows("TOON-SERIALIZATION-ERROR", "max_depth", sub () { make_toon({"a": 1}, {"max_depth": 0}); });
     }
 
-    toonLists() {
+    toonLists(string version) {
+        hash<auto> opts = {"indent": 1, "spec_version": version};
         # whatever the form of the value, the writer refuses it exactly if the reader refuses its text
         hash<string, code> forms = {
             "lists": auto sub (int n) { return values(n).lists; },
@@ -411,6 +413,19 @@ public class JsonWriteDepthTest inherits QUnit::Test {
             "an empty list at the end": auto sub (int n) { return values(n, ()).hashes; },
             "an empty hash at the end": auto sub (int n) { return values(n, {}).hashes; },
             "an empty hash in a list at the end": auto sub (int n) { return values(n, ({}, 1)).hashes; },
+            # tables of hashes and their nested field groups in 4.4
+            "a hash of hashes at the end": auto sub (int n) {
+                return values(n, {"r": {"x": 1}, "s": {"x": 2}}).hashes;
+            },
+            "hashes in a hash of hashes at the end": auto sub (int n) {
+                return values(n, {"r": {"x": {"y": {"z": 1}}}, "s": {"x": {"y": {"z": 2}}}}).hashes;
+            },
+            "hashes in a list of hashes at the end": auto sub (int n) {
+                return values(n, ({"x": {"y": {"z": 1}}}, {"x": {"y": {"z": 2}}})).hashes;
+            },
+            "a hash of hashes as the first value of a list": auto sub (int n) {
+                return values(n, ({"k": {"r": {"x": {"y": 1}}, "s": {"x": {"y": 2}}}}, 1)).hashes;
+            },
         };
         foreach hash<auto> i in (forms.pairIterator()) {
             code form = i.value;
@@ -419,15 +434,15 @@ public class JsonWriteDepthTest inherits QUnit::Test {
                 auto v = form(n);
                 *string str;
                 try {
-                    str = make_toon(v, {"indent": 1});
+                    str = make_toon(v, opts);
                 } catch (hash<ExceptionInfo> ex) {
                     assertEq("TOON-SERIALIZATION-ERROR", ex.err, i.key);
                 }
                 # the text that a greater limit allows
-                string text = make_toon(v, {"indent": 1, "max_depth": 600});
+                string text = make_toon(v, opts + {"max_depth": 600});
                 bool readable = True;
                 try {
-                    assertEq(v, parse_toon(text, {"indent": 1}), i.key);
+                    assertEq(v, parse_toon(text, opts), i.key);
                 } catch (hash<ExceptionInfo> ex) {
                     assertEq("TOON-PARSE-ERROR", ex.err, i.key);
                     readable = False;

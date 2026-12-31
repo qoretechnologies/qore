@@ -2110,6 +2110,11 @@ public class DataProviderActionCatalog {
         */
         static hash<string, hash<string, hash<ExceptionInfo>>> options_failures = {};
 
+        #! When the catalog worker calls a \c get_dynamic_options callback that failed again: app -> action ->
+        #! \c attempts (the failures in a row) and \c due_us (see getRetryClockUs()); an action has an entry here
+        #! exactly while it has one in @ref options_failures; set under @ref options_failure_lck
+        static hash<string, hash<string, hash<auto>>> options_retry = {};
+
         #! The registration of each action with a \c get_dynamic_options callback: app -> action -> generation; set
         #! under @ref options_failure_lck
         /** A failure is retained only for the generation whose callback was called, so a callback of a registration
@@ -2120,7 +2125,8 @@ public class DataProviderActionCatalog {
         #! The last generation given to a registration in @ref options_generations; set under @ref options_failure_lck
         static int options_generation = 0;
 
-        #! Guards @ref options_failures and @ref options_generations; no other lock is acquired while it is held
+        #! Guards @ref options_failures, @ref options_retry and @ref options_generations; no other lock is acquired
+        #! while it is held
         static Mutex options_failure_lck();
 
         #! The deferred output types that each queued or running job attempts: job ID -> \c "app/action" keys; set
@@ -8789,10 +8795,16 @@ DataProviderActionCatalog::checkSandboxAccess(app_name, True);
         A failure of the callback is retained for the registration of the action whose callback failed: a caller
         that may not publish what it builds gets the retained failure (code that a sandbox governs gets the general
         error \c DATA-PROVIDER-INITIALIZATION-FAILED for a failure that another call got, without the text and the
-        argument of that error), and only a caller that may publish calls the callback again, as for a deferred output
-        type (see @ref dataprovider_deferred_output_types).  Replacing the action, removing it, or registering it again
-        after it was removed drops the failure, as does publishing the completed action; a failure of a callback whose
-        action was replaced, removed, registered again or completed while it ran is not retained.
+        argument of that error).  A caller that may publish calls the callback again at every call; for a caller that
+        may not, the catalog worker calls it again only when its retry is due, as for a deferred output type (see
+        @ref dataprovider_deferred_output_types): the first retry is due one second after the failure, and each
+        failure doubles the time, up to one minute.  Such a caller gets the retained failure also when the retry is due
+        and no catalog worker can call the callback, when the caller cannot wait for it, as the job waits for the
+        caller's thread, or when the caller is loading a module.  Replacing the action, removing it, or registering it
+        again after it was removed drops the failure, as does publishing the completed action; a failure of a callback
+        whose action was replaced, removed, registered again or completed while it ran is not retained.
+
+        A callback that takes long to fail uses a catalog worker for that time at each retry.
 
         A caller that may not publish what it builds (a caller that a sandbox governs, also a trusted (governed)
         sandbox, that may not change a process-wide registry, also when its sandbox cannot be determined, or whose
@@ -8817,14 +8829,16 @@ DataProviderActionCatalog::checkSandboxAccess(app_name, True);
         @throw ACTION-ERROR the application has no such action
         @throw DATA-PROVIDER-INITIALIZATION-FAILED the caller is code that a sandbox governs, and the callback failed in
         an earlier call or in the call of another thread
-        @throw DATA-PROVIDER-LAZY-INIT-ERROR a caller that may not publish what it builds needs the options built and
-        is loading a module or holds the catalog lock, or there is no catalog worker
+        @throw DATA-PROVIDER-LAZY-INIT-ERROR a caller that may not publish what it builds needs the options built, no
+        failure is retained, and it is loading a module or there is no catalog worker; or it holds the catalog lock
         @throw other the exception of the callback, also when it is retained (see above): the host's own call of the
         callback raises it as it was raised; a retained failure, which every later caller that may read it gets, the
         host included, has its error, description and argument as plain data (code and objects replaced by text that
         names them)
-        @throw DATA-PROVIDER-LAZY-WORKER-STOPPED the catalog worker ended before it built the options
-        @throw SHARED-INIT-CYCLE the catalog worker waits, directly or through others, for this thread
+        @throw DATA-PROVIDER-LAZY-WORKER-STOPPED the catalog worker ended before it built the options, and no failure is
+        retained
+        @throw SHARED-INIT-CYCLE the job that builds the options, or an earlier job of this caller that still runs,
+        waits, directly or through others, for this thread, and no failure is retained
     */
     static hash<DataProviderActionInfo> checkAppActionOptions(string app, string action) {
         bool own_job = DataProviderActionCatalog::takeOwnJob("dynamic_options");
@@ -8845,14 +8859,21 @@ DataProviderActionCatalog::checkSandboxAccess(app_name, True);
         if (!own_job && !DataProviderActionCatalog::mayPublishBuiltValue()) {
             # the worker could need the module that this thread is loading (see initPending()), or the catalog lock
             if (get_module_context_path() || lck.lockOwner()) {
+                # a retained failure needs no wait, whether its retry is due or not
+                if (!lck.lockOwner()) {
+                    DataProviderActionCatalog::throwOptionsFailure(app, action);
+                }
                 throw "DATA-PROVIDER-LAZY-INIT-ERROR", sprintf("the dynamic options of action %s/%s have not been "
                     "built, and a thread that may not build them cannot wait for them while it is %s", app, action,
                     lck.lockOwner() ? "holding the catalog lock" : "loading a module");
             }
             list<string> job_keys = (DataProviderActionCatalog::optionsJobKey(app, action),);
             while (True) {
-                # a failure is not attempted again for such a caller, so that it cannot keep the worker busy
-                DataProviderActionCatalog::throwOptionsFailure(app, action);
+                # a callback that failed is called again for such a caller only when its retry is due, so that it
+                # cannot keep the worker busy
+                if (!DataProviderActionCatalog::isOptionsAttemptDue(app, action)) {
+                    DataProviderActionCatalog::throwOptionsFailure(app, action);
+                }
                 DataProviderActionCatalog::checkFork();
                 # a hash of any values: a literal would be narrowed to the type of its values
                 hash<auto> job;
@@ -8861,13 +8882,38 @@ DataProviderActionCatalog::checkSandboxAccess(app_name, True);
                 job.dynamic_options = True;
                 job.output_keys = job_keys;
                 # queues a job unless another job builds the options already (see runOnWorker())
-                auto rv = DataProviderActionCatalog::runOnWorker(job);
+                auto rv;
+                try {
+                    rv = DataProviderActionCatalog::runOnWorker(job);
+                } catch (hash<ExceptionInfo> ex) {
+                    # no catalog worker can call a callback that failed again (there is none, the workers were stopped,
+                    # also while the retry was queued, or one could not start): the caller gets the retained failure,
+                    # as before the retry was due; the same if this thread cannot wait for a job, as an earlier job of
+                    # this caller waits for it (see checkHostJobCycle()).  An error of the callback with such a name is
+                    # the caller's own: its failure was retained and moved the time of the next retry
+                    if ((ex.err === "DATA-PROVIDER-LAZY-INIT-ERROR" || ex.err === "DATA-PROVIDER-LAZY-WORKER-STOPPED"
+                            || ex.err === "SHARED-INIT-CYCLE")
+                            && DataProviderActionCatalog::isOptionsAttemptDue(app, action)) {
+                        DataProviderActionCatalog::throwOptionsFailure(app, action);
+                    }
+                    rethrow;
+                }
                 if (rv.typeCode() == NT_HASH) {
                     # the worker's action, as the getters give it to this caller
                     return DataProviderActionCatalog::readerAction(rv);
                 }
-                # another job builds them: this caller waits for it, and reads the action again
-                DataProviderActionCatalog::waitForKeyJobs(job_keys, job);
+                # another job builds them, or ended after this caller found the retry due: this caller waits for a job
+                # that is still there, and reads the action and its failure again
+                try {
+                    DataProviderActionCatalog::waitForKeyJobs(job_keys, job);
+                } catch (hash<ExceptionInfo> ex) {
+                    # that job waits for this thread, as when the callback itself needs the options: no error of a
+                    # callback is raised here, so the caller gets the retained failure, if there is one
+                    if (ex.err === "SHARED-INIT-CYCLE") {
+                        DataProviderActionCatalog::throwOptionsFailure(app, action);
+                    }
+                    rethrow;
+                }
                 registered = getAppActionEx(app, action);
                 if (!registered.get_dynamic_options) {
                     return registered;
@@ -8945,6 +8991,40 @@ DataProviderActionCatalog::checkSandboxAccess(app_name, True);
         }
     }
 
+    #! Returns @ref True if the catalog worker may call the \c get_dynamic_options callback of an action for a caller
+    #! that may not publish what it builds
+    /** @return @ref True if no failure is retained for the action, or if the retry of the callback is due: the time
+        since the last failure doubles with each failure, from @ref OutputTypeRetryBaseUs to
+        @ref OutputTypeRetryMaxUs, as for an output type (see isOutputTypeRetryDue())
+    */
+    private:internal static bool isOptionsAttemptDue(string app, string action) {
+        *int due_us;
+        {
+            AutoLock al(options_failure_lck);
+            due_us = options_retry{app}{action}.due_us;
+        }
+        # the clock is read without the lock: a test can replace it with a call
+        return !exists due_us || DataProviderActionCatalog::getRetryClockUs() >= due_us;
+    }
+
+    #! Removes the retained failure of an action and its retry state; @ref options_failure_lck is held
+    /** @return the failure, for the caller to release after the lock
+    */
+    private:internal static *hash<ExceptionInfo> takeOptionsFailure(string app, string action) {
+        if (!exists options_failures{app}{action}) {
+            return;
+        }
+        hash<ExceptionInfo> rv = remove options_failures{app}{action};
+        if (!options_failures{app}) {
+            remove options_failures{app};
+        }
+        remove options_retry{app}{action};
+        if (!options_retry{app}) {
+            remove options_retry{app};
+        }
+        return rv;
+    }
+
     #! Returns the generation of the registration of an action with a \c get_dynamic_options callback, if any
     private:internal static *int getOptionsGeneration(string app, string action) {
         AutoLock al(options_failure_lck);
@@ -8965,12 +9045,7 @@ DataProviderActionCatalog::checkSandboxAccess(app_name, True);
         *hash<ExceptionInfo> dropped;
         {
             AutoLock al(options_failure_lck);
-            if (exists options_failures{app}{action}) {
-                dropped = remove options_failures{app}{action};
-                if (!options_failures{app}) {
-                    remove options_failures{app};
-                }
-            }
+            dropped = DataProviderActionCatalog::takeOptionsFailure(app, action);
             if (has_dynamic_options) {
                 options_generations{app}{action} = ++options_generation;
             } else if (exists options_generations{app}{action}) {
@@ -8994,6 +9069,7 @@ DataProviderActionCatalog::checkSandboxAccess(app_name, True);
         {
             AutoLock al(options_failure_lck);
             dropped = remove options_failures{app};
+            remove options_retry{app};
             remove options_generations{app};
         }
         # released after lck too, when it is held (see keepUntilUnlocked())
@@ -9048,12 +9124,20 @@ DataProviderActionCatalog::checkSandboxAccess(app_name, True);
     #! Stores a retained options failure (see retainOptionsFailure()); returns the one that it replaces
     private:internal static *hash<ExceptionInfo> storeOptionsFailure(string app, string action, *int generation,
             hash<ExceptionInfo> retained) {
+        # read without the lock: a test can replace the clock with a call
+        int now_us = DataProviderActionCatalog::getRetryClockUs();
         AutoLock al(options_failure_lck);
         if (!exists generation || options_generations{app}{action} != generation) {
             return;
         }
         *hash<ExceptionInfo> rv = options_failures{app}{action};
         options_failures{app}{action} = retained;
+        # when the catalog worker calls the callback again, as for an output type (see recordOutputTypeFailure())
+        int attempts = (options_retry{app}{action}.attempts ?? 0) + 1;
+        options_retry{app}{action} = {
+            "attempts": attempts,
+            "due_us": now_us + min(OutputTypeRetryBaseUs << min(attempts - 1, 16), OutputTypeRetryMaxUs),
+        };
         return rv;
     }
 
@@ -9064,14 +9148,10 @@ DataProviderActionCatalog::checkSandboxAccess(app_name, True);
         *hash<ExceptionInfo> dropped;
         {
             AutoLock al(options_failure_lck);
-            if (!exists generation || options_generations{app}{action} != generation
-                    || !exists options_failures{app}{action}) {
+            if (!exists generation || options_generations{app}{action} != generation) {
                 return;
             }
-            dropped = remove options_failures{app}{action};
-            if (!options_failures{app}) {
-                remove options_failures{app};
-            }
+            dropped = DataProviderActionCatalog::takeOptionsFailure(app, action);
         }
         # released after lck too, when it is held (see keepUntilUnlocked())
         if (exists dropped && lck.lockOwner()) {
@@ -9726,7 +9806,8 @@ DataProviderActionCatalog::checkSandboxAccess(app_name, True);
         return !exists due_us || DataProviderActionCatalog::getRetryClockUs() >= due_us;
     }
 
-    #! Returns the time that retries of output-type callbacks are measured by: the monotonic clock, in microseconds
+    #! Returns the time that retries of output-type and options callbacks are measured by: the monotonic clock, in
+    #! microseconds
     private:internal static int getRetryClockUs() {
 %ifdef QoreDebug
         if (*code clock = retry_clock) {
@@ -11494,7 +11575,8 @@ DataProviderActionCatalog::checkSandboxAccess(app_name, True);
         PlainDataCopy::test_max_bytes = max_bytes;
     }
 
-    #! Replaces the clock that the retries of failed output-type callbacks are measured by (debug builds only)
+    #! Replaces the clock that the retries of failed output-type and options callbacks are measured by (debug builds
+    #! only)
     /** For tests of the retry of the catalog worker (see @ref dataprovider_deferred_output_types): a test advances the
         time without waiting
 
@@ -11904,6 +11986,12 @@ DataProviderActionCatalog::checkSandboxAccess(app_name, True);
                 # on the worker, the initializers run on this thread (see runStaticInitOnWorker())
                 DataProvider::checkStaticInit();
             } else if (job.dynamic_options) {
+                # the attempt of another job can have moved the time of the next one after the reader queued this job:
+                # nothing is attempted, and the reader reads the failure that is retained now
+                if (!DataProviderActionCatalog::isOptionsAttemptDue(job.app, job.action)) {
+                    result = {"value": ()};
+                    return;
+                }
                 Priv::_own_job = "dynamic_options";
                 # the worker builds and publishes the options, and its reader gets them
                 result = {"value": DataProviderActionCatalog::checkAppActionOptions(job.app, job.action)};

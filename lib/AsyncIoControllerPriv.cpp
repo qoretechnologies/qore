@@ -55,6 +55,7 @@
 #include "qore/intern/QoreValueExceptionOps.h"
 #include "qore/intern/QoreMiscMembersOps.h"
 #include "qore/intern/QoreAllocFailure.h"
+#include "qore/intern/QoreDiagnosticOutput.h"
 #include "qore/intern/qore_list_private.h"
 
 #include <algorithm>
@@ -4558,16 +4559,17 @@ void QoreCallDispatchLane::enqueue(AsyncWorkItem&& item) {
         // logged with the async I/O logger, or else reported on the standard error output, as an exception of a
         // callback is (qore#6275): a callback that waits is never silent
         const char* what = worker_start_error.empty() ? "unknown error" : worker_start_error.c_str();
-        const char* fmt = worker_start_wanted
-            ? "AsyncIoController: no callback worker runs, and none could be started; the callback (type=%s owner=%s) "
-                "waits until one can start: %s"
-            : "AsyncIoController: a callback worker could not be started; the callback (type=%s owner=%s) is queued "
-                "for the workers running: %s";
-        if (!ctrl || !ctrl->log(worker_start_wanted ? QORE_LOG_LEVEL_ERROR : QORE_LOG_LEVEL_WARN, fmt,
-                worker_start_type, worker_start_owner.c_str(), what)) {
-            fprintf(stderr, fmt, worker_start_type, worker_start_owner.c_str(), what);
-            fputc('\n', stderr);
-            fflush(stderr);
+        const char* state = worker_start_wanted
+            ? "no callback worker runs, and none could be started"
+            : "a callback worker could not be started";
+        const char* effect = worker_start_wanted
+            ? "waits until one can start"
+            : "is queued for the workers running";
+        if (!ctrl || !ctrl->log(worker_start_wanted ? QORE_LOG_LEVEL_ERROR : QORE_LOG_LEVEL_WARN,
+                "AsyncIoController: %s; the callback (type=%s owner=%s) %s: %s", state, worker_start_type,
+                worker_start_owner.c_str(), effect, what)) {
+            qore_stderr_printf("AsyncIoController: %s; the callback (type=%s owner=%s) %s: %s\n", state,
+                worker_start_type, worker_start_owner.c_str(), effect, what);
         }
     }
 
@@ -7132,44 +7134,61 @@ AsyncIoControllerPriv::~AsyncIoControllerPriv() {
 
 void AsyncIoControllerPriv::deref(ExceptionSink* xsink) {
     if (ROdereference()) {
-        if (forked()) {
-            // the controller of the parent cannot be stopped or freed in a child created with fork(): its threads do
-            // not exist, its locks can be held by them, and its conditions still count their waiters
-            return;
-        }
-        stop(xsink);
-        stopThreadPool(xsink);
-        {
-            QoreCallDispatcher* cd = call_dispatcher.load(std::memory_order_acquire);
-            if (cd) {
-                cd->stop(xsink);
-                delete cd;
-                call_dispatcher.store(nullptr, std::memory_order_release);
-            }
-        }
-        if (logger) {
-            QoreLoggerBridge* old_logger = logger;
-            {
-                AutoLocker al(m);
-                logger = nullptr;
-                qore_async_io_note_logger_change(old_logger, nullptr);
-            }
-            old_logger->deref(xsink);
-        }
-        if (timer_callback) {
-            timer_callback->deref(xsink);
-            timer_callback = nullptr;
-        }
-        // released with the callback (qore#6208)
-        timer_callback_po.reset();
-        for (auto& [id, tinfo] : timer_info_map) {
-            tinfo.udata.discard(xsink);
-            tinfo.cancel_cb.discard(xsink);
-        }
-        timer_info_map.clear();
-        dispatched_timers.clear();
-        delete this;
+        releaseLast(xsink);
     }
+}
+
+void AsyncIoControllerPriv::derefNoThrow() noexcept {
+    if (!ROdereference()) {
+        return;
+    }
+    try {
+        ExceptionSink xsink;
+        releaseLast(&xsink);
+        xsink.clear();
+    } catch (...) {
+        // no memory at the end of the controller: what is left of it is not freed
+    }
+}
+
+void AsyncIoControllerPriv::releaseLast(ExceptionSink* xsink) {
+    if (forked()) {
+        // the controller of the parent cannot be stopped or freed in a child created with fork(): its threads do
+        // not exist, its locks can be held by them, and its conditions still count their waiters
+        return;
+    }
+    stop(xsink);
+    stopThreadPool(xsink);
+    {
+        QoreCallDispatcher* cd = call_dispatcher.load(std::memory_order_acquire);
+        if (cd) {
+            cd->stop(xsink);
+            delete cd;
+            call_dispatcher.store(nullptr, std::memory_order_release);
+        }
+    }
+    if (logger) {
+        QoreLoggerBridge* old_logger = logger;
+        {
+            AutoLocker al(m);
+            logger = nullptr;
+            qore_async_io_note_logger_change(old_logger, nullptr);
+        }
+        old_logger->deref(xsink);
+    }
+    if (timer_callback) {
+        timer_callback->deref(xsink);
+        timer_callback = nullptr;
+    }
+    // released with the callback (qore#6208)
+    timer_callback_po.reset();
+    for (auto& [id, tinfo] : timer_info_map) {
+        tinfo.udata.discard(xsink);
+        tinfo.cancel_cb.discard(xsink);
+    }
+    timer_info_map.clear();
+    dispatched_timers.clear();
+    delete this;
 }
 
 int AsyncIoControllerPriv::submitTask(ResolvedCallReferenceNode* task, ResolvedCallReferenceNode* cancel,
@@ -10346,7 +10365,12 @@ void AsyncIoControllerPriv::wakeSocketAfterClose(const std::string& sock_hash, A
     // getSocketThreadIndexes()), so no other I/O thread can retain a waiter on the removed descriptor
     std::vector<int> targets;
     if (sock) {
-        targets = getSocketThreadIndexes(sock, sock_hash);
+        try {
+            targets = getSocketThreadIndexes(sock, sock_hash);
+        } catch (const std::bad_alloc&) {
+            // no memory: every thread is woken, as without the socket
+            sock = nullptr;
+        }
     }
 
     // Cancellation and descriptor close are separate controller commands. An
@@ -10376,20 +10400,15 @@ void AsyncIoControllerPriv::wakeSocketAfterClose(const std::string& sock_hash, A
             // Match the actual thread, since another controller can have the same
             // thread index. Only the owning thread may change this set directly.
             if (tp->tid == tid) {
-                tp->wake_socket_hashes.insert(sock_hash);
+                tp->recordWake(sock_hash);
                 self_tp = tp.get();
                 continue;
             }
-            Command cmd;
-            cmd.cmd = IoCommand::WakeSocket;
-            cmd.sock_hash = sock_hash;
-            cmd.module_cleanup_delegate = cleanup_wake;
-            tp->cmdq.push(std::move(cmd));
-            ++submit_seq;
-            ++tp->submit_seq;
-            // notify() is nonblocking. Keep the context alive under m until it
-            // returns, including when another thread stops/resizes the controller.
-            tp->notifier->notify();
+            std::unique_ptr<MpscQueue<Command>::Node> node = makeWakeCommand(sock_hash);
+            if (node) {
+                node->data.module_cleanup_delegate = cleanup_wake;
+            }
+            queueWakeLocked(*tp, std::move(node));
         }
     }
     // Note the wake outside lock m: self_tp is owned by the calling I/O thread
@@ -10521,6 +10540,8 @@ void AsyncIoControllerPriv::dbgParkIoThread() {
 std::atomic<bool> qore_dbg_close_wake_push_fails{false};
 std::atomic<bool> qore_dbg_close_wake_drain_fails{false};
 std::atomic<int> qore_dbg_close_wake_all_fails{0};
+std::atomic<bool> qore_dbg_wake_command_fails{false};
+std::atomic<bool> qore_dbg_wake_record_fails{false};
 #endif
 
 std::function<void()> AsyncIoControllerPriv::makeCloseWake(IoThreadContext& t, const std::string& sock_hash) {
@@ -10552,7 +10573,63 @@ std::function<void()> AsyncIoControllerPriv::makeCloseWake(IoThreadContext& t, c
     };
 }
 
-void AsyncIoControllerPriv::wakeSocket(const std::string& sock_hash) {
+void AsyncIoControllerPriv::IoThreadContext::recordWake(const std::string& sock_hash) noexcept {
+    try {
+#ifdef DEBUG
+        if (qore_dbg_wake_record_fails.load(std::memory_order_relaxed)) {
+            throw std::bad_alloc();
+        }
+#endif
+        wake_socket_hashes.insert(sock_hash);
+    } catch (const std::bad_alloc&) {
+        wakeAll();
+    }
+}
+
+std::unique_ptr<MpscQueue<AsyncIoControllerPriv::Command>::Node> AsyncIoControllerPriv::makeWakeCommand(
+        const std::string& sock_hash) noexcept {
+    try {
+#ifdef DEBUG
+        if (qore_dbg_wake_command_fails.load(std::memory_order_relaxed)) {
+            throw std::bad_alloc();
+        }
+#endif
+        std::unique_ptr<MpscQueue<Command>::Node> node = std::make_unique<MpscQueue<Command>::Node>();
+        node->data.cmd = IoCommand::WakeSocket;
+        node->data.sock_hash = sock_hash;
+        return node;
+    } catch (const std::bad_alloc&) {
+        return nullptr;
+    }
+}
+
+void AsyncIoControllerPriv::queueWakeLocked(IoThreadContext& t,
+        std::unique_ptr<MpscQueue<Command>::Node> node) noexcept {
+    if (!node) {
+        // many callers run in the step of another operation, where nothing would repeat the wake
+        t.wakeAll();
+        return;
+    }
+    t.cmdq.pushNode(node.release());
+    ++submit_seq;
+    ++t.submit_seq;
+    // notify() does not block; notifying under the lock keeps the context alive until it returns
+    t.notifier->notify();
+}
+
+void AsyncIoControllerPriv::wakeAllSockets() noexcept {
+    if (forked()) {
+        return;
+    }
+    AutoLocker al(m);
+    for (auto& t : io_threads) {
+        if (t->running.load(std::memory_order_acquire)) {
+            t->wakeAll();
+        }
+    }
+}
+
+void AsyncIoControllerPriv::wakeSocket(const std::string& sock_hash) noexcept {
     if (forked()) {
         return;
     }
@@ -10566,9 +10643,8 @@ void AsyncIoControllerPriv::wakeSocket(const std::string& sock_hash) {
             thread_idx = it->second;
         }
     }
-    Command cmd;
-    cmd.cmd = IoCommand::WakeSocket;
-    cmd.sock_hash = sock_hash;
+    // made before the lock is taken
+    std::unique_ptr<MpscQueue<Command>::Node> node = makeWakeCommand(sock_hash);
     {
         AutoLocker al(m);
         if (thread_idx < 0 || (size_t)thread_idx >= io_threads.size()) {
@@ -10578,11 +10654,7 @@ void AsyncIoControllerPriv::wakeSocket(const std::string& sock_hash) {
         if (!target.running.load(std::memory_order_acquire)) {
             return;
         }
-        target.cmdq.push(std::move(cmd));
-        ++submit_seq;
-        ++target.submit_seq;
-        // notify() does not block; notifying under m keeps the context alive until it returns
-        target.notifier->notify();
+        queueWakeLocked(target, std::move(node));
     }
     ASYNC_IO_TRACE("wakeSocket: hash='%s' thread=%d\n", sock_hash.c_str(), thread_idx);
 }
@@ -10667,21 +10739,35 @@ void AsyncIoControllerPriv::wakeSocketByObject(QoreObject* sock_obj, ExceptionSi
     // from worker threads (data race).  The map is maintained by the I/O thread
     // in updateEventLoopRegistration/unregisterFromEventLoop.
     std::string sock_hash;
+    // true if there is no memory for the hash
+    bool no_memory = false;
     {
         AutoLocker al(sock_route_lock);
         auto it = obj_to_sock_hash.find(sock_obj);
         if (it != obj_to_sock_hash.end()) {
-            sock_hash = it->second;
+            try {
+                sock_hash = it->second;
+            } catch (const std::bad_alloc&) {
+                no_memory = true;
+            }
         }
     }
-    if (sock_hash.empty()) {
+    if (!no_memory && sock_hash.empty()) {
         // Fallback: compute from current private data pointer
         AbstractPollableIoObjectBase* s = static_cast<AbstractPollableIoObjectBase*>(
             sock_obj->getReferencedPrivateData(CID_ABSTRACTPOLLABLEIOOBJECTBASE, xsink));
         if (s) {
-            sock_hash = getSocketHash(s);
+            try {
+                sock_hash = getSocketHash(s);
+            } catch (const std::bad_alloc&) {
+                no_memory = true;
+            }
             s->deref(xsink);
         }
+    }
+    if (no_memory) {
+        wakeAllSockets();
+        return;
     }
     ASYNC_IO_TRACE("wakeSocketByObject: obj=%p hash='%s' (empty=%d)\n",
         sock_obj, sock_hash.c_str(), (int)sock_hash.empty());
@@ -12001,10 +12087,10 @@ void AsyncIoControllerPriv::ioThread(IoThreadContext& t, ExceptionSink* xsink) {
             ssl_deferred_hashes.clear();
         }
 
+        // true if there was no memory to queue or record a wake (see wakeAll()), or, below, a close wake: every
+        // operation of the thread runs again
+        bool wake_all = t.wake_all.exchange(false, std::memory_order_acq_rel);
         // the sockets that closes made by other threads woke (see CloseWakeQueue)
-        // set when a close wake could not record its socket, or its socket could not be moved to the wake set (no
-        // memory): every operation of the thread runs again, without an allocation (see below)
-        bool wake_all = false;
         if (t.close_wakes) {
             AutoLocker al(t.close_wakes->l);
             try {
@@ -12251,15 +12337,7 @@ void AsyncIoControllerPriv::ioThread(IoThreadContext& t, ExceptionSink* xsink) {
                         try_queue(pinfo, false, true, 0, false, true);
                     }
                 } catch (...) {
-                    std::shared_ptr<CloseWakeQueue>& q = t.close_wakes;
-                    assert(q);
-                    {
-                        AutoLocker al(q->l);
-                        q->all = true;
-                    }
-                    if (q->notifier) {
-                        q->notifier->notify();
-                    }
+                    t.wakeAll();
                 }
             }
             // the events of the last poll have now been reported to their operations; they must not be reported
@@ -14838,7 +14916,7 @@ bool AsyncIoControllerPriv::processCommands(IoThreadContext& t, ExceptionSink* x
 
                 case IoCommand::WakeSocket: {
                     // I/O thread only — no lock needed
-                    t.wake_socket_hashes.insert(cmd.sock_hash);
+                    t.recordWake(cmd.sock_hash);
                     if (cmd.module_cleanup_delegate) {
                         noteModuleCleanupWake(t, cmd.sock_hash);
                     }
@@ -15375,7 +15453,7 @@ bool AsyncIoControllerPriv::processCommands(IoThreadContext& t, ExceptionSink* x
                                     // (QoreEventNotifier, internal to the library, does not override
                                     // AbstractPollableIoObjectBase::hasPendingData()), so its wait sleeps on its fd.
                                     if (has_pending_data) {
-                                        t.wake_socket_hashes.insert(sock_hash);
+                                        t.recordWake(sock_hash);
                                     }
                                     bool force_fd_reregister = hasSocketWaitGenerationChanged(pinfo,
                                         cmd.continue_poll_result);
@@ -16618,7 +16696,7 @@ AsyncIoControllerPriv::WaitRegistration AsyncIoControllerPriv::updateEventLoopRe
     if (!s) {
         // an object deleted after its lookup above: no event comes for it, as its descriptor was not registered, and
         // its operations run again, and are ended for it (see makeSocketWaitGenerationException(), qore#8092)
-        t.wake_socket_hashes.insert(sock_hash);
+        t.recordWake(sock_hash);
         return WaitRegistration::Registered;
     }
     int fd = s->getPollableDescriptor();
@@ -16633,7 +16711,7 @@ AsyncIoControllerPriv::WaitRegistration AsyncIoControllerPriv::updateEventLoopRe
     // operations waiting for it would wait until their timeout: they run again and see the close
     ASYNC_IO_TRACE("updateEventLoop[%d]: op=%llu sock='%s' has no descriptor\n", t.thread_idx,
         (unsigned long long)op_id, sock_hash.c_str());
-    t.wake_socket_hashes.insert(sock_hash);
+    t.recordWake(sock_hash);
     return ev_flags ? WaitRegistration::Descriptorless : WaitRegistration::Registered;
 }
 
@@ -16963,7 +17041,7 @@ void AsyncIoControllerPriv::applyEventUnion(IoThreadContext& t, QoreObject* sock
                 }
                 // the object was deleted before its descriptor was registered: no event comes for it, and its
                 // operations run again, and are ended for it (see makeSocketWaitGenerationException(), qore#8092)
-                t.wake_socket_hashes.insert(sock_hash);
+                t.recordWake(sock_hash);
             }
             if (s) {
                 // a registered descriptor is held open (see addSocketFd()), so it is the object's own descriptor
@@ -16981,7 +17059,7 @@ void AsyncIoControllerPriv::applyEventUnion(IoThreadContext& t, QoreObject* sock
                     } else {
                         // the object was closed before its descriptor could be registered: the operations waiting
                         // for it run again and see the close (see updateEventLoopRegistration())
-                        t.wake_socket_hashes.insert(sock_hash);
+                        t.recordWake(sock_hash);
                     }
                 }
                 releasePollable(s, xsink, &ctx);
@@ -17396,7 +17474,7 @@ void AsyncIoControllerPriv::updateExtraFds(IoThreadContext& t, uint64_t op_id,
         AbstractPollableIoObjectBase* s = static_cast<AbstractPollableIoObjectBase*>(
             socket->getReferencedPrivateDataIfExists(CID_ABSTRACTPOLLABLEIOOBJECTBASE));
         if (s) {
-            t.wake_socket_hashes.insert(getSocketHash(s));
+            t.recordWake(getSocketHash(s));
             releasePollable(s, xsink, &ctx);
         }
     }
@@ -17551,7 +17629,7 @@ int AsyncIoControllerPriv::addSocketFd(IoThreadContext& t, AbstractPollableIoObj
         // the object was closed after its descriptor was read: the number may already belong to another object, so
         // it is not registered; the operations on the object run again and see the close
         ASYNC_IO_TRACE("addSocketFd[%d]: hold refused fd=%d sock='%s'\n", t.thread_idx, fd, sock_hash.c_str());
-        t.wake_socket_hashes.insert(sock_hash);
+        t.recordWake(sock_hash);
         return -1;
     }
     ASYNC_IO_TRACE("addSocketFd[%d]: add fd=%d sock='%s' hold=%d\n", t.thread_idx, fd, sock_hash.c_str(),

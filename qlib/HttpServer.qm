@@ -30,7 +30,7 @@
 %requires FileLocationHandler
 %requires Logger >= 1.12
 %requires AsyncSocketIo >= 3.11
-%requires HttpServerAsyncIo >= 1.27
+%requires HttpServerAsyncIo >= 1.28
 
 %try-module sysconf
 %define NO_SYSCONF
@@ -615,6 +615,11 @@ log("started listener on %s", lh.desc);
       restricted code sends the response of an HTTP/2 or HTTP/3 request
     - the socket of a request that restricted code gets gives the trailer fields of the request without the
       credentials that this code does not get (see @ref httpserver_handler_socket)
+    - added @ref HttpServer::HttpServer::setLogCallback() "HttpServer::setLogCallback()": the messages of the server's
+      connections go to a callback, with a value that the application sets for each request
+      (<a href="https://github.com/qoretechnologies/qore/issues/10377">issue 10377</a>)
+    - the content type, the user agent and the fields \c Expect, \c Content-Length and \c :protocol in the log messages
+      about a request are masked, and so is a method that is not a word of at most 32 letters
 
     @section http1_45 HttpServer 1.45
     - a received request body is logged by its size, content type and content encoding; the text of a text body is
@@ -6082,8 +6087,9 @@ server.setCompressionLevels({"br": 4, "zstd": 3});
     */
     static dbgSetListenerStopWaitHook(*code<*bool(HttpServer, int)> hook) [dom=PROCESS_CONTROL] {
         SandboxManager::checkProcessWideRegistrationOf("set the listener stop wait hook of HTTP servers", hook);
-        if ((Program::getCallerCapabilityMask() & PO_NO_PROCESS_CONTROL)
-                || SandboxManager::isCallerRestricted(DOM_PROCESS_CONTROL)) {
+        # the functional domain of these methods refuses a caller restricted from process control; restricted Programs
+        # load this module, so they do not call Program::getCallerCapabilityMask(), which is of that domain itself
+        if (SandboxManager::isCallerRestricted(DOM_PROCESS_CONTROL)) {
             throw "PERMISSION-DENIED", "cannot set the listener stop wait hook of HTTP servers from a context with "
                 "restricted process control";
         }
@@ -6107,8 +6113,7 @@ server.setCompressionLevels({"br": 4, "zstd": 3});
     */
     static dbgSetStopInProgressWaitHook(*code<nothing(HttpServer)> hook) [dom=PROCESS_CONTROL] {
         SandboxManager::checkProcessWideRegistrationOf("set the stop wait hook of HTTP servers", hook);
-        if ((Program::getCallerCapabilityMask() & PO_NO_PROCESS_CONTROL)
-                || SandboxManager::isCallerRestricted(DOM_PROCESS_CONTROL)) {
+        if (SandboxManager::isCallerRestricted(DOM_PROCESS_CONTROL)) {
             throw "PERMISSION-DENIED", "cannot set the stop wait hook of HTTP servers from a context with restricted "
                 "process control";
         }
@@ -6131,8 +6136,7 @@ server.setCompressionLevels({"br": 4, "zstd": 3});
     */
     static dbgSetRunStopEndHook(*code<nothing(HttpServer)> hook) [dom=PROCESS_CONTROL] {
         SandboxManager::checkProcessWideRegistrationOf("set the stop end hook of HTTP servers", hook);
-        if ((Program::getCallerCapabilityMask() & PO_NO_PROCESS_CONTROL)
-                || SandboxManager::isCallerRestricted(DOM_PROCESS_CONTROL)) {
+        if (SandboxManager::isCallerRestricted(DOM_PROCESS_CONTROL)) {
             throw "PERMISSION-DENIED", "cannot set the stop end hook of HTTP servers from a context with restricted "
                 "process control";
         }
@@ -6155,8 +6159,7 @@ server.setCompressionLevels({"br": 4, "zstd": 3});
     */
     static dbgSetStopClaimedHook(*code<nothing(HttpServer)> hook) [dom=PROCESS_CONTROL] {
         SandboxManager::checkProcessWideRegistrationOf("set the stop claimed hook of HTTP servers", hook);
-        if ((Program::getCallerCapabilityMask() & PO_NO_PROCESS_CONTROL)
-                || SandboxManager::isCallerRestricted(DOM_PROCESS_CONTROL)) {
+        if (SandboxManager::isCallerRestricted(DOM_PROCESS_CONTROL)) {
             throw "PERMISSION-DENIED", "cannot set the stop claimed hook of HTTP servers from a context with "
                 "restricted process control";
         }
@@ -6179,8 +6182,7 @@ server.setCompressionLevels({"br": 4, "zstd": 3});
     */
     static dbgSetStopThreadHook(*code<nothing()> hook) [dom=PROCESS_CONTROL] {
         SandboxManager::checkProcessWideRegistrationOf("set the stop thread hook of HTTP servers", hook);
-        if ((Program::getCallerCapabilityMask() & PO_NO_PROCESS_CONTROL)
-                || SandboxManager::isCallerRestricted(DOM_PROCESS_CONTROL)) {
+        if (SandboxManager::isCallerRestricted(DOM_PROCESS_CONTROL)) {
             throw "PERMISSION-DENIED", "cannot set the stop thread hook of HTTP servers from a context with "
                 "restricted process control";
         }
@@ -6203,8 +6205,7 @@ server.setCompressionLevels({"br": 4, "zstd": 3});
     */
     static dbgSetControllerStopHook(*code<nothing(HttpServer, int)> hook) [dom=PROCESS_CONTROL] {
         SandboxManager::checkProcessWideRegistrationOf("set the controller stop hook of HTTP servers", hook);
-        if ((Program::getCallerCapabilityMask() & PO_NO_PROCESS_CONTROL)
-                || SandboxManager::isCallerRestricted(DOM_PROCESS_CONTROL)) {
+        if (SandboxManager::isCallerRestricted(DOM_PROCESS_CONTROL)) {
             throw "PERMISSION-DENIED", "cannot set the controller stop hook of HTTP servers from a context with "
                 "restricted process control";
         }
@@ -6228,8 +6229,7 @@ server.setCompressionLevels({"br": 4, "zstd": 3});
     */
     static dbgSetControllerStopWaitHook(*code<*bool(HttpServer, int)> hook) [dom=PROCESS_CONTROL] {
         SandboxManager::checkProcessWideRegistrationOf("set the controller stop wait hook of HTTP servers", hook);
-        if ((Program::getCallerCapabilityMask() & PO_NO_PROCESS_CONTROL)
-                || SandboxManager::isCallerRestricted(DOM_PROCESS_CONTROL)) {
+        if (SandboxManager::isCallerRestricted(DOM_PROCESS_CONTROL)) {
             throw "PERMISSION-DENIED", "cannot set the controller stop wait hook of HTTP servers from a context with "
                 "restricted process control";
         }
@@ -6253,8 +6253,7 @@ server.setCompressionLevels({"br": 4, "zstd": 3});
     */
     static dbgSetControllerStopWaitedHook(*code<nothing(HttpServer, int)> hook) [dom=PROCESS_CONTROL] {
         SandboxManager::checkProcessWideRegistrationOf("set the controller stop waited hook of HTTP servers", hook);
-        if ((Program::getCallerCapabilityMask() & PO_NO_PROCESS_CONTROL)
-                || SandboxManager::isCallerRestricted(DOM_PROCESS_CONTROL)) {
+        if (SandboxManager::isCallerRestricted(DOM_PROCESS_CONTROL)) {
             throw "PERMISSION-DENIED", "cannot set the controller stop waited hook of HTTP servers from a context "
                 "with restricted process control";
         }
@@ -6280,8 +6279,7 @@ server.setCompressionLevels({"br": 4, "zstd": 3});
     static dbgSetControllerStopBgFailHook(*code<nothing(HttpServer, int, string)> hook) [dom=PROCESS_CONTROL] {
         SandboxManager::checkProcessWideRegistrationOf("set the controller stop background failure hook of HTTP "
             "servers", hook);
-        if ((Program::getCallerCapabilityMask() & PO_NO_PROCESS_CONTROL)
-                || SandboxManager::isCallerRestricted(DOM_PROCESS_CONTROL)) {
+        if (SandboxManager::isCallerRestricted(DOM_PROCESS_CONTROL)) {
             throw "PERMISSION-DENIED", "cannot set the controller stop background failure hook of HTTP servers from a "
                 "context with restricted process control";
         }
@@ -7636,6 +7634,44 @@ server.setRequestQueryLogMasking(HttpQueryLogMasking::NameMasked, "tenant_ref");
         # the controller is created with the server and never removed
         if (asyncIo) {
             asyncIo.setRequestQueryLogMasking(mask);
+        }
+    }
+
+    #! Sets a callback that gets the messages of the server's connections instead of the logger
+    /** The callback gets the messages that the server's async I/O controller writes about the connections and requests
+        of all listeners of the server, each with the value that the application set for the request that the message is
+        about, also when the handler has returned already: see
+        @ref HttpServerAsyncIo::HttpAsyncSocketIoController::setLogCallback() "HttpAsyncSocketIoController::setLogCallback()"
+        for the rules.  The messages of the server itself and of its listeners (such as the line of each request) still
+        go to their loggers.
+
+        @par Example
+        @code{.py}
+server.setLogCallback(sub (int level, string msg, auto value) {
+    app_log(level, msg, value.request_id);
+});
+        @endcode
+
+        A handler sets the value with the \c "log-context" key of the
+        @ref httpserverutil_request_context "request context"
+        (@ref HttpServerAsyncIo::HttpRequestLogContext::setValue() "HttpRequestLogContext::setValue()").
+
+        @param cb the callback, or @ref nothing to remove it; the logger then gets the messages again
+        @param level the messages of this level and above are given to the callback; if not given, the logger decides
+        which messages are written, and without a logger all are
+
+        @throw SANDBOX-OBJECT-ACCESS-ERROR code that is sandboxed or acts for sandboxed code tried to change the
+        callback of a server that its sandbox did not create (see
+        @ref Qore::SandboxManager::checkObjectOwnedByCaller() "SandboxManager::checkObjectOwnedByCaller()")
+
+        @since HttpServer 1.46
+    */
+    setLogCallback(*code<nothing(int, string, auto)> cb, *int level) {
+        # also checked by the controller, whose owner is this object's creator
+        SandboxManager::checkObjectOwnedByCaller(self, "change the log callback of");
+        # the controller is created with the server and never removed
+        if (asyncIo) {
+            asyncIo.setLogCallback(cb, level);
         }
     }
 
@@ -9593,15 +9629,20 @@ printf("/ready answered %d requests; %d took the normal path because a cell was 
 
         # a logging failure does not replace the response (qore#8731)
         if (isLogInfoEnabledIntern()) {
-            logIntern("no handler for %s (from %s) hdr: %y", url + str, cx."peer-info".address_desc, maskLogValue(hdr));
+            string log_type = content_type
+                ? sprintf(", content-type=%y", http_mask_value(content_type))
+                : ", <no content-type>";
+            logIntern("no handler for %s (from %s) hdr: %y", url + log_type, cx."peer-info".address_desc,
+                maskLogValue(hdr));
             # log received request-body metadata as for a matched handler; the body of a request without a handler is
             # not read, so its size comes from the Content-Length field and its text is never logged
             *int body_size = http_parse_content_length(http_get_field(hdr, "content-length"));
             if (body_size && hdr.path) {
                 string http_ver = hdr.http_version =~ /^HTTP\// ? hdr.http_version : "HTTP/" + hdr.http_version;
                 logIntern("cid %d src %y: %s %s %s body (%db): content type %y, content encoding %y", cx.id,
-                    cx."peer-info".address_desc, hdr.method, cx.masked_path ?? maskRequestTarget(hdr.path), http_ver,
-                    body_size, http_mask_value(http_get_field(hdr, "content-type")),
+                    cx."peer-info".address_desc, http_get_method_for_log(hdr.method),
+                    cx.masked_path ?? maskRequestTarget(hdr.path), http_ver, body_size,
+                    http_mask_value(http_get_field(hdr, "content-type")),
                     http_mask_value(http_get_field(hdr, "content-encoding")));
             }
         }
@@ -9986,8 +10027,9 @@ printf("/ready answered %d requests; %d took the normal path because a cell was 
                         "%y advertised but no DATA chunks received before "
                         "END_STREAM (stream=%d)",
                         req_content_length, sid);
-                    logErrorToListener(listener, "%s: from %s", etxt,
-                        cx."peer-info".address_desc);
+                    logErrorToListener(listener, "HTTP/2 request body delivery race: Content-Length %y advertised but "
+                        "no DATA chunks received before END_STREAM (stream=%d): from %s",
+                        http_mask_value(req_content_length), sid, cx."peer-info".address_desc);
                     cx.close = True;
                     if (async_response_out) {
                         async_response_out = buildAsyncErrorResponse(502, etxt,
@@ -10098,7 +10140,8 @@ printf("/ready answered %d requests; %d took the normal path because a cell was 
             *int content_length = http_parse_content_length(req_content_length);
             if (!exists content_length) {
                 string etxt = sprintf("invalid Content-Length %y", req_content_length);
-                logErrorToListener(listener, "%s: from %s", etxt, cx."peer-info".address_desc);
+                logErrorToListener(listener, "invalid Content-Length %y: from %s", http_mask_value(req_content_length),
+                    cx."peer-info".address_desc);
                 cx.close = True;
                 sendRequestError(listener, \cx, s, 400, etxt, NOTHING, NOTHING, cx."response-encoding",
                     hdr.method == "HEAD");
@@ -10547,9 +10590,9 @@ printf("/ready answered %d requests; %d took the normal path because a cell was 
         }
         if (!http_methods{hdr.method}) {
             string err = sprintf("unknown / unsupported HTTP method %n", hdr.method);
-            string str = sprintf("%s: received from %s via %s", err, info.address_desc,
+            logErrorToListener(listener, "unknown / unsupported HTTP method %n: received from %s via %s",
+                http_get_method_for_log(hdr.method), info.address_desc,
                 listener.getListenerSocketInfo().address_desc);
-            logErrorToListener(listener, "%s", str);
             cx.close = True;
             sendRequestError(listener, \cx, s, 501, err, NOTHING, NOTHING, cx."response-encoding", head);
             return False;
@@ -10701,9 +10744,8 @@ printf("/ready answered %d requests; %d took the normal path because a cell was 
             return False;
         }
         string etxt = sprintf("unrecognized 'Expect' header: %y", expect);
-        string str = sprintf("%s: received from %s via %s (header: %y)", etxt,
-            cx."peer-info".address_desc, cx."socket-info".address_desc, maskLogValue(hdr));
-        logErrorToListener(listener, "%s", str);
+        logErrorToListener(listener, "unrecognized 'Expect' header: %y: received from %s via %s (header: %y)",
+            http_mask_value(expect), cx."peer-info".address_desc, cx."socket-info".address_desc, maskLogValue(hdr));
         cx.close = True;
         sendRequestError(listener, \cx, s, 400, etxt, NOTHING, NOTHING, cx."response-encoding",
             hdr.method == "HEAD");
@@ -12147,7 +12189,7 @@ printf("/ready answered %d requests; %d took the normal path because a cell was 
             string proto_label = (cx."header-info".http3 ?? False) ? "HTTP/3" : "HTTP/2";
             logErrorToListener(listener, "cid %d: %s extended CONNECT (protocol %y) answered by handler %y with a %d "
                 "response that does not establish a tunnel; refusing the request", cx.id, proto_label,
-                http_get_field(hdr, ":protocol"), cx.handler_name, rv."code");
+                http_mask_value(http_get_field(hdr, ":protocol")), cx.handler_name, rv."code");
             # the refusal replaces the handler's response and is sent as an error response below, which also works
             # with the asynchronous I/O controller (HTTP/2 multiplexing, HTTP/3)
             sse_flags = 0;
@@ -12610,6 +12652,11 @@ printf("/ready answered %d requests; %d took the normal path because a cell was 
                         # (qore#7200).  The controller keeps the context in the connection's entry, which is the
                         # context without this code, so that the code and the context do not reference each other.
                         hash<auto> reg_cx = ws_cx;
+                        # the controller logs the end of the connection with the request's value; the code of a
+                        # handler of restricted code does not get the object (qore#10377)
+                        if (auto log_context = cx."log-context") {
+                            reg_cx."log-context" = log_context;
+                        }
                         HttpServer::HttpListenerInterface ws_listener = ws_cx.listener;
                         # the connection is registered once: a later call raises an error
                         Mutex reg_lock();
@@ -12630,21 +12677,6 @@ printf("/ready answered %d requests; %d took the normal path because a cell was 
                         };
                     }
 
-                    # test hook: deterministically widen the pre-start window between
-                    # registerDedicatedSocket() (which incremented the listener's dThreads
-                    # WaitGroup) and start() (which increments the handler's lh{lid}) so a
-                    # regression test can force a listener stop into it; compiled out of
-                    # release builds
-                    @debug {
-                        # a live test hook: read only for code that may read external information, as the environment is
-                        # (qore#9153)
-                        *string prestart_delay_ms = SandboxManager::callerMayReadExternalInfo()
-                            ? getenv("QORE_WS_PRESTART_DELAY_MS")
-                            : NOTHING;
-                        if (prestart_delay_ms) {
-                            usleep(prestart_delay_ms.toInt() * 1000);
-                        }
-                    }
                     try {
                         # the start of this connection is the server's: its socket, poll operation handle and context are
                         # granted to the handler (qore#9079)
@@ -13982,9 +14014,9 @@ const HandlerSentNoResponseText = "the handler sent no response";
 /** The connection, its transport and the request's stream (\c "header-info"), and the server's connection state;
     see HttpServer::handleRequest() (qore#6953)
 */
-const ServerContextKeys = ("header-info", "id", "listener", "listener-id", "logger", "persistent_session_attempt",
-    "session_token", "sock_key", "socket", "socket-info", "peer", "peer-info", "peer-info-future", "client-cert",
-    "ssl", "handler_name", "uctx");
+const ServerContextKeys = ("header-info", "id", "listener", "listener-id", "log-context", "logger",
+    "persistent_session_attempt", "session_token", "sock_key", "socket", "socket-info", "peer", "peer-info",
+    "peer-info-future", "client-cert", "ssl", "handler_name", "uctx");
 
 #! Implements listeners for the @ref HttpServer::HttpServer "HttpServer" class
 public class HttpListener inherits Qore::Socket, HttpServer::HttpListenerInterface {
@@ -14564,8 +14596,8 @@ public class HttpListener inherits Qore::Socket, HttpServer::HttpListenerInterfa
         hash<auto> cx;
         hash<auto> hdr = setupQueuedRequest(\cx, getContextTemplate(info.cx.peer), info, info.sock);
         # not logErrorIntern(): the caller logs the request itself if this listener is deleted meanwhile
-        logError("cid %d src %y: %s %s is not handled: %s", cx.id, cx."peer-info".address_desc, hdr.method,
-            cx.masked_path, log_get_masked_exception_summary(error));
+        logError("cid %d src %y: %s %s is not handled: %s", cx.id, cx."peer-info".address_desc,
+            http_get_method_for_log(hdr.method), cx.masked_path, log_get_masked_exception_summary(error));
     }
 
     #! Answers a request on the async callback dispatcher worker if its handler answers it inline
@@ -14858,7 +14890,7 @@ public class HttpListener inherits Qore::Socket, HttpServer::HttpListenerInterfa
         if (body) {
             string http_ver = hdr.http_version =~ /^HTTP\// ? hdr.http_version : "HTTP/" + hdr.http_version;
             string lstr = sprintf("cid %d src %y: %s %s %s body (%db): ", cx.id, cx."peer-info".address_desc,
-                hdr.method, cx.masked_path, http_ver, body.size());
+                http_get_method_for_log(hdr.method), cx.masked_path, http_ver, body.size());
             if (!http_is_loggable_text_body(hdr)) {
                 # a body that is not text is not logged, as its bytes can hold credentials (qore#9192)
                 lstr += sprintf("<not text: %s>", getBodyLogMetadata(NOTHING, hdr));
@@ -15620,8 +15652,7 @@ public class HttpListener inherits Qore::Socket, HttpServer::HttpListenerInterfa
     */
     static dbgSetStoppingHook(*code<nothing(HttpListener)> hook) [dom=PROCESS_CONTROL] {
         SandboxManager::checkProcessWideRegistrationOf("set the stopping hook of HTTP listeners", hook);
-        if ((Program::getCallerCapabilityMask() & PO_NO_PROCESS_CONTROL)
-                || SandboxManager::isCallerRestricted(DOM_PROCESS_CONTROL)) {
+        if (SandboxManager::isCallerRestricted(DOM_PROCESS_CONTROL)) {
             throw "PERMISSION-DENIED", "cannot set the stopping hook of HTTP listeners from a context with restricted "
                 "process control";
         }
@@ -15642,8 +15673,7 @@ public class HttpListener inherits Qore::Socket, HttpServer::HttpListenerInterfa
     */
     static dbgSetRefuseLendHook(*code<bool()> hook) [dom=PROCESS_CONTROL] {
         SandboxManager::checkProcessWideRegistrationOf("set the lend refusal hook of HTTP listeners", hook);
-        if ((Program::getCallerCapabilityMask() & PO_NO_PROCESS_CONTROL)
-                || SandboxManager::isCallerRestricted(DOM_PROCESS_CONTROL)) {
+        if (SandboxManager::isCallerRestricted(DOM_PROCESS_CONTROL)) {
             throw "PERMISSION-DENIED", "cannot set the lend refusal hook of HTTP listeners from a context with "
                 "restricted process control";
         }
@@ -15665,8 +15695,7 @@ public class HttpListener inherits Qore::Socket, HttpServer::HttpListenerInterfa
     */
     static dbgSetRequestHook(*code<nothing(HttpListener)> hook) [dom=PROCESS_CONTROL] {
         SandboxManager::checkProcessWideRegistrationOf("set the request hook of HTTP listeners", hook);
-        if ((Program::getCallerCapabilityMask() & PO_NO_PROCESS_CONTROL)
-                || SandboxManager::isCallerRestricted(DOM_PROCESS_CONTROL)) {
+        if (SandboxManager::isCallerRestricted(DOM_PROCESS_CONTROL)) {
             throw "PERMISSION-DENIED", "cannot set the request hook of HTTP listeners from a context with restricted "
                 "process control";
         }
@@ -15696,8 +15725,7 @@ public class HttpListener inherits Qore::Socket, HttpServer::HttpListenerInterfa
     */
     static dbgSetStopPhaseHook(*code<nothing(HttpListener, string)> hook) [dom=PROCESS_CONTROL] {
         SandboxManager::checkProcessWideRegistrationOf("set the stop phase hook of HTTP listeners", hook);
-        if ((Program::getCallerCapabilityMask() & PO_NO_PROCESS_CONTROL)
-                || SandboxManager::isCallerRestricted(DOM_PROCESS_CONTROL)) {
+        if (SandboxManager::isCallerRestricted(DOM_PROCESS_CONTROL)) {
             throw "PERMISSION-DENIED", "cannot set the stop phase hook of HTTP listeners from a context with "
                 "restricted process control";
         }
@@ -17477,12 +17505,13 @@ public class HttpListener inherits Qore::Socket, HttpServer::HttpListenerInterfa
         if (request_helper.log_info) {
             string http_ver = hdr.http_version =~ /^HTTP\// ? hdr.http_version : "HTTP/" + hdr.http_version;
             string lstr = sprintf("cid %d src %y: %s %s %s (agent: %y", cx.id,
-                cx."peer-info".address_desc, hdr.method, cx.masked_path, http_ver, http_get_field(hdr, "user-agent"));
+                cx."peer-info".address_desc, http_get_method_for_log(hdr.method), cx.masked_path, http_ver,
+                http_mask_value(http_get_field(hdr, "user-agent")));
             if (http_get_field(hdr, "transfer-encoding") == "chunked") {
                 lstr += " body: chunked";
             }
             if (hdr."_qore_orig_content_type") {
-                lstr += sprintf(" Content-Type: %y", hdr."_qore_orig_content_type");
+                lstr += sprintf(" Content-Type: %y", http_mask_value(hdr."_qore_orig_content_type"));
             }
             if (ssl) {
                 lstr += getSslLogSuffix(s, header_info);
@@ -18208,6 +18237,10 @@ public class HttpListener inherits Qore::Socket, HttpServer::HttpListenerInterfa
         cx.char_encoding = s.getEncoding();
         cx."response-encoding" = conn_info.header_info."accept-charset";
         cx.close = conn_info.header_info.close;
+        # the object for the request's log value, if the server has a log callback (see HttpServer::setLogCallback())
+        if (auto log_context = conn_info.cx."log-context") {
+            cx."log-context" = log_context;
+        }
         return req_hdr;
     }
 
@@ -18221,9 +18254,10 @@ public class HttpListener inherits Qore::Socket, HttpServer::HttpListenerInterfa
         string http_ver = req_hdr.http_version =~ /^HTTP\//
             ? req_hdr.http_version : "HTTP/" + req_hdr.http_version;
         string lstr = sprintf("cid %d src %y: %s %s %s (agent: %y", cx.id, cx."peer-info".address_desc,
-            req_hdr.method, cx.masked_path, http_ver, http_get_field(req_hdr, "user-agent"));
+            http_get_method_for_log(req_hdr.method), cx.masked_path, http_ver,
+            http_mask_value(http_get_field(req_hdr, "user-agent")));
         if (req_hdr."_qore_orig_content_type") {
-            lstr += sprintf(" Content-Type: %y", req_hdr."_qore_orig_content_type");
+            lstr += sprintf(" Content-Type: %y", http_mask_value(req_hdr."_qore_orig_content_type"));
         }
         if (ssl) {
             lstr += getSslLogSuffix(s, conn_info.header_info);
@@ -19220,6 +19254,14 @@ bool sub http_owner_rules_apply() {
     }
     *hash<auto> rv = AbstractStreamRequest::withholdTrailers(trailers, filter.names, filter.query_params);
     return rv ? rv : NOTHING;
+}
+
+#! Returns the method of a request for a log message
+/** The method of an HTTP/1.x request is everything before the first space, so it can be any text: it is masked and cut
+    to its first 100 characters if it is not a word of at most 32 letters
+*/
+auto sub http_get_method_for_log(auto method) {
+    return method.typeCode() == NT_STRING && method =~ /^[A-Za-z]{1,32}\z/ ? method : http_get_masked_excerpt(method);
 }
 
 #! Returns the alias of a connection's socket for the sockets of requests, or the socket if it is not the server's
@@ -23745,7 +23787,7 @@ class HttpServerNativeAsyncTarget inherits HttpServerAsyncIo::HttpAsyncTarget {
         }
         # the request's target is not logged, as only the listener can mask it
         log(LoggerLevel::ERROR, "connection %y: %s request is not handled: %s", get_object_unique_hash(info.sock),
-            info.hdr.method, log_get_masked_exception_summary(error));
+            http_get_method_for_log(info.hdr.method), log_get_masked_exception_summary(error));
     }
 
     #! Called when an HTTP request is ready (header fully parsed)
@@ -23771,6 +23813,10 @@ class HttpServerNativeAsyncTarget inherits HttpServerAsyncIo::HttpAsyncTarget {
         hash<auto> cx = listener.getContextTemplate(info.cx.peer);
         if (exists info.cx{"peer-info-future"}) {
             cx{"peer-info-future"} = info.cx{"peer-info-future"};
+        }
+        # the object for the request's log value, if the server has a log callback (see HttpServer::setLogCallback())
+        if (auto log_context = info.cx."log-context") {
+            cx."log-context" = log_context;
         }
         return listener.processNativeRequest(info.sock, cx, info.hdr, info.header_info);
     }

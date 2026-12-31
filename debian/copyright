@@ -99,6 +99,12 @@ Files: qlib/BflRestClient/bfl-vendor-comfy*
 Copyright: 2024 black-forest-labs
 License: MIT
 
+Files: examples/test/modules/json/toon-spec-fixtures/*
+Copyright: 2025-2026 Johann Schopplich
+License: MIT
+Comment: TOON 4.4 conformance fixtures copied from https://github.com/toon-format/spec
+ (commit 2a4e00291ff7e99d0343d7ba54a977f8c83bf227).
+
 License: LGPL-2.1+
  This library is free software; you can redistribute it and/or modify it under
  the terms of the GNU Lesser General Public License as published by the Free

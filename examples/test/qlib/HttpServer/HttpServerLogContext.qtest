@@ -1,0 +1,1086 @@
+#!/usr/bin/env qore
+# -*- mode: qore; indent-tabs-mode: nil -*-
+# Copyright (C) 2026 Qore Technologies, s.r.o.
+
+/** HttpServer::setLogCallback(): each message of the server's connections comes with the value that the application set
+    for the request that the message is about, also after the handler has returned, over HTTP/1.1, HTTP/2 and HTTP/3
+    (qore#10377)
+*/
+
+%modern
+%no-child-restrictions
+%allow-weak-references
+
+%prepend-module-path "${SCRIPT_DIR}/../../../../qlib"
+%requires ../../TestConnectionCount.qm
+%requires Logger
+%requires QUnit
+%requires HttpClientIo
+%requires HttpServer
+%requires AsyncSocketIo
+%requires HttpServerAsyncIo
+%requires HttpServerUtil
+%requires Mime
+%requires WebSocketClient
+%requires WebSocketHandler
+%requires ../../TestCertificates.qm
+
+%exec-class HttpServerLogContextTest
+
+#! The bound on every blocking wait: a hang guard only
+const Guard = 60s;
+
+#! The message about the end of a WebSocket: which one is written depends on whether the thread of the handler or that
+#! of the I/O sees the end first
+const WebSocketEnd = "^(WebSocket close|connection gone .* during \"websocket\")";
+
+#! More than the send and receive buffers of a loopback connection hold
+const LargeSize = 64 * 1024 * 1024;
+
+const Controller = "HttpAsyncSocketIoController.qc";
+
+#! The code of a handler in a sandbox
+const Tenant = "%new-style
+%requires HttpServerUtil
+%requires WebSocketHandler
+class TenantHandler inherits AbstractHttpRequestHandler {
+    hash<HttpResponseInfo> handleRequest(hash<auto> cx, hash<auto> hdr, *data body) {
+        return <HttpResponseInfo>{
+            'code': 200,
+            'body': sprintf('%y', cx.hasKey('log-context')),
+            'hdr': {'Content-Type': 'text/plain'},
+        };
+    }
+
+    *hash<HttpResponseInfo> preprocessRequest(HttpListenerInterface listener, reference<hash<auto>> hdr,
+            reference<hash<auto>> cx) {
+        cx.'log-context' = 'planted';
+    }
+}
+object sub tenant_handler() { return new TenantHandler(); }
+class TenantWsHandler inherits WebSocketHandler {
+    public { *bool got; }
+    constructor(AbstractAuthenticator auth) : WebSocketHandler(auth) {
+    }
+    WebSocketConnection getConnectionImpl(hash<auto> cx, hash<auto> hdr, string cid) {
+        got = cx.hasKey('log-context');
+        return new WebSocketConnection(self);
+    }
+}
+object sub tenant_ws_handler(AbstractAuthenticator auth) { return new TenantWsHandler(auth); }
+nothing sub tenant_set(object o) { o.setValue('tenant'); }
+nothing sub tenant_callback(object o) { o.setLogCallback(); }
+";
+
+#! The messages that the callback got
+class Messages {
+    public {
+        Queue q();
+    }
+    private {
+        Mutex m();
+        list<hash<auto>> all();
+        *string fail;
+    }
+
+    constructor(*string fail) {
+        self.fail = fail;
+    }
+
+    add(int level, string msg, auto value) {
+        hash<auto> h = {"level": level, "msg": msg, "value": value};
+        {
+            AutoLock al(m);
+            push all, h;
+        }
+        q.push(h);
+        if (fail) {
+            throw fail, "the callback fails";
+        }
+    }
+
+    code<nothing(int, string, auto)> getCallback() {
+        return nothing sub (int level, string msg, auto value) { add(level, msg, value); };
+    }
+
+    #! waits for a message that matches the pattern
+    hash<auto> waitFor(string pattern) {
+        while (True) {
+            hash<auto> h = q.get(Guard);
+            if (h.msg.regex(pattern)) {
+                return h;
+            }
+        }
+    }
+
+    list<hash<auto>> get(string pattern = ".") {
+        AutoLock al(m);
+        return map $1, all, $1.msg.regex(pattern);
+    }
+}
+
+class LogHandler inherits AbstractHttpRequestHandler {
+    public {
+        #! what the handler saw: the type of the object, and whether it had a value already
+        Queue seen();
+        #! errors of setValue()
+        Queue errors();
+        #! the requests that wait in the handler
+        Queue entered();
+        Queue release_a();
+        Queue release_b();
+        #! the last object, only if "keep" is set
+        *object last;
+        bool keep = False;
+        #! weak references to all objects
+        list<auto> weak();
+    }
+
+    *hash<HttpResponseInfo> preprocessRequest(HttpListenerInterface listener, reference<hash<auto>> hdr,
+            reference<hash<auto>> cx) {
+        if (hdr.path == "planted") {
+            cx."log-context" = "planted";
+        }
+    }
+
+    hash<HttpResponseInfo> handleRequest(HttpListenerInterface listener, Socket s, hash<auto> cx, hash<auto> hdr,
+            *data body) {
+        if (TestConnectionCount::foreignTcpRequest(cx)) {
+            return <HttpResponseInfo>{"code": 404};
+        }
+        auto lc = cx."log-context";
+        seen.push({
+            "path": cx.raw_path,
+            "class": lc instanceof HttpRequestLogContext,
+            "has": lc instanceof HttpRequestLogContext ? cast<HttpRequestLogContext>(lc).hasValue() : NOTHING,
+        });
+        if (lc instanceof HttpRequestLogContext) {
+            if (keep) {
+                last = lc;
+            }
+            hash<auto> h;
+            h.o := lc;
+            push weak, h;
+            HttpRequestLogContext log_context = cast<HttpRequestLogContext>(lc);
+            *string id = hdr.headers."x-id";
+            if (id) {
+                log_context.setValue({"id": id});
+            }
+            if (cx.raw_path == "/values") {
+                foreach auto v in ((NOTHING, log_context, {"a": (1, sub () {})}, \tolower())) {
+                    try {
+                        log_context.setValue(v);
+                        errors.push("none");
+                    } catch (hash<ExceptionInfo> ex) {
+                        errors.push(ex.err);
+                    }
+                }
+                errors.push(log_context.hasValue());
+                log_context.setValue(0);
+                errors.push(log_context.hasValue());
+                try {
+                    log_context.setValue(1);
+                    errors.push("none");
+                } catch (hash<ExceptionInfo> ex) {
+                    errors.push(ex.err);
+                }
+                try {
+                    log_context.copy();
+                    errors.push("none");
+                } catch (hash<ExceptionInfo> ex) {
+                    errors.push(ex.err);
+                }
+            }
+        }
+        switch (cx.raw_path) {
+            case "/a":
+                entered.push("a");
+                release_a.get(Guard);
+                break;
+            case "/b":
+                entered.push("b");
+                release_b.get(Guard);
+                break;
+            case "/session":
+                setPersistent(True);
+                break;
+            case "/stream":
+                return <HttpResponseInfo>{
+                    "code": 200,
+                    "hdr": {"Content-Type": "text/plain"},
+                    "chunked_body": new BinaryInputStream(binary(strmul("a", LargeSize))),
+                };
+            case "/sse":
+                return <HttpResponseInfo>{
+                    "code": 200,
+                    "hdr": {"Content-Type": MimeTypeSse},
+                    "sse_source": new OpenSource(),
+                };
+        }
+        if (cx.raw_path == "/large") {
+            return <HttpResponseInfo>{"code": 200, "body": strmul("a", LargeSize),
+                "hdr": {"Content-Type": "text/plain"}};
+        }
+        hash<auto> response_hdr = {"Content-Type": "text/plain"};
+        if (cx.raw_path == "/bad" || cx.raw_path == "/a" || cx.raw_path == "/b") {
+            # an invalid response, which HTTP/2 and HTTP/3 report when the handler has returned
+            response_hdr."Content-Length" = "100";
+        }
+        return <HttpResponseInfo>{"code": 200, "body": "ok", "hdr": response_hdr};
+    }
+}
+
+#! Fails when the handler has returned: raises an exception, or delays a response that cannot be sent, as its header is
+#! not valid
+class FailingTarget inherits HttpAsyncTarget {
+    private {
+        HttpAsyncTarget target;
+        string how;
+    }
+
+    constructor(HttpAsyncTarget target, string how) {
+        self.target = target;
+        self.how = how;
+    }
+
+    #! not in the I/O thread, without a preparation
+    *hash<HttpRequestResultInfo> tryInlineRequest(hash<HttpConnectionInfo> info) {
+    }
+
+    #! answers the request itself, with a header that is not valid
+    *hash<HttpRequestResultInfo> prepareHttpRequest(hash<HttpConnectionInfo> info) {
+        if (how == "prepare" && info.hdr.path =~ /prepared/) {
+            cast<HttpRequestLogContext>(info.cx."log-context").setValue({"id": "prepared"});
+            return <HttpRequestResultInfo>{"code": 200, "hdr": {"X-Test": "a\r\nb"}, "body": "ok"};
+        }
+    }
+
+    hash<HttpRequestResultInfo> onHttpRequest(hash<HttpConnectionInfo> info) {
+        hash<HttpRequestResultInfo> rv = target.onHttpRequest(info);
+        if (how == "prepare") {
+            return rv;
+        }
+        if (how == "raise") {
+            if (info.hdr.path =~ /raise/) {
+                throw "TARGET-ERROR", "the target fails";
+            }
+            return rv;
+        }
+        rv.response_delay = 1ms;
+        rv.hdr."X-Test" = "a\r\nb";
+        return rv;
+    }
+
+    onIdleTimeout(Socket sock, *HttpServer::HttpListenerInterface listener, hash<auto> cx) {
+        target.onIdleTimeout(sock, listener, cx);
+    }
+
+    onError(Socket sock, hash<ExceptionInfo> ex, *HttpServer::HttpListenerInterface listener, *hash<auto> cx) {
+        target.onError(sock, ex, listener, cx);
+    }
+
+    onSseDisconnect(Socket sock, *HttpServer::HttpListenerInterface listener, hash<auto> cx) {
+        target.onSseDisconnect(sock, listener, cx);
+    }
+
+    onWebSocketFrame(Socket sock, hash<WebSocketFrameInfo> frame, *HttpServer::HttpListenerInterface listener,
+            hash<auto> cx) {
+        target.onWebSocketFrame(sock, frame, listener, cx);
+    }
+
+    onWebSocketClose(Socket sock, int code, string reason, *HttpServer::HttpListenerInterface listener,
+            hash<auto> cx) {
+        target.onWebSocketClose(sock, code, reason, listener, cx);
+    }
+}
+
+class FailingServer inherits HttpServer {
+    constructor(hash<HttpServerOptionInfo> opts, string how) : HttpServer(opts) {
+        asyncTarget = new FailingTarget(asyncTarget, how);
+    }
+}
+
+#! An event stream that stays open
+class OpenSource inherits HttpServerAsyncIo::AbstractSseEventSource {
+    start(HttpServerAsyncIo::AbstractSseConnection conn) {
+        conn.queueRawString("data: started\n\n");
+    }
+
+    stop() {
+    }
+}
+
+#! A WebSocket handler that sets the value of the request that opens the connection
+class LogWebSocketHandler inherits WebSocketHandler {
+    *hash<HttpResponseInfo> preprocessRequest(HttpListenerInterface listener, reference<hash<auto>> hdr,
+            reference<hash<auto>> cx) {
+        cast<HttpRequestLogContext>(cx."log-context").setValue({"id": "ws"});
+        return WebSocketHandler::preprocessRequest(listener, \hdr, \cx);
+    }
+}
+
+#! Gives the context of a connection that has ended to the test
+class CloseTarget inherits HttpAsyncTarget {
+    public {
+        Queue closed();
+    }
+
+    hash<HttpRequestResultInfo> onHttpRequest(hash<HttpConnectionInfo> info) {
+        return <HttpRequestResultInfo>{"code": 500};
+    }
+
+    onWebSocketFrame(Socket sock, hash<WebSocketFrameInfo> frame, *HttpListenerInterface listener, hash<auto> cx) {
+    }
+
+    onWebSocketClose(Socket sock, int code, string reason, *HttpListenerInterface listener, hash<auto> cx) {
+        closed.push(cx);
+    }
+
+    onError(Socket sock, hash<ExceptionInfo> ex, *HttpListenerInterface listener, *hash<auto> cx) {
+        closed.push(cx);
+    }
+
+    onIdleTimeout(Socket sock, *HttpListenerInterface listener, hash<auto> cx) {
+    }
+
+    onSseDisconnect(Socket sock, *HttpListenerInterface listener, hash<auto> cx) {
+    }
+}
+
+#! A trusted authenticator that has a thread of the application set the value of the request
+/** Called for a handler of restricted code it acts for that code, which cannot set the value itself
+*/
+class LogAuthenticator inherits AbstractAuthenticator {
+    public {
+        #! the objects of the requests
+        Queue requests();
+        #! an entry for each value that was set
+        Queue done();
+        #! the error of the attempt to set the value here
+        *string err;
+    }
+
+    *hash<HttpResponseInfo> authenticateRequest(HttpListenerInterface listener, hash<auto> hdr,
+            reference<hash<auto>> cx) {
+        try {
+            cast<HttpRequestLogContext>(cx."log-context").setValue({"id": "wrong"});
+        } catch (hash<ExceptionInfo> ex) {
+            err = ex.err;
+        }
+        requests.push(cx."log-context");
+        done.get(Guard);
+    }
+
+    #! sets the value of one request
+    setOne() {
+        cast<HttpRequestLogContext>(requests.get(Guard)).setValue({"id": "authenticated"});
+        done.push(True);
+    }
+}
+
+public class HttpServerLogContextTest inherits QUnit::Test {
+    private {
+        const Protocols = ("h1", "h2", "h3");
+
+        *HttpServer server;
+        *HttpClientConnectionManager mgr;
+        #! kept until the server has been stopped, as a callback of a deleted object raises an exception
+        Messages m();
+        LogHandler handler();
+        string url;
+        int port;
+        int listener_id;
+    }
+
+    constructor() : Test("HttpServerLogContext", "1.0", \ARGV) {
+        foreach string protocol in (Protocols) {
+            addTestCase(protocol + ": a value belongs to one request", \oneRequestTest(), protocol);
+            addTestCase(protocol + ": the values that can be set", \valuesTest(), protocol);
+            addTestCase(protocol + ": no object without a callback", \noCallbackTest(), protocol);
+            addTestCase(protocol + ": a handler of restricted code", \restrictedTest(), protocol);
+        }
+        foreach string protocol in (Protocols) {
+            addTestCase(sprintf("%s: the %s of an event stream", protocol, protocol == "h1" ? "end" : "start"),
+                \sseTest(), protocol);
+            addTestCase(protocol + ": a handler that raises an exception", \handlerErrorTest(), protocol);
+            addTestCase(protocol + ": a target that answers before the handler", \preparedTest(), protocol);
+            addTestCase(protocol + ": the objects are released", \releaseTest(), protocol);
+        }
+        addTestCase("a value that is set late", \lateTest());
+        addTestCase("the end of a WebSocket", \webSocketTest());
+        addTestCase("the end of a WebSocket of a handler of restricted code", \restrictedWebSocketTest());
+        addTestCase("a WebSocket registered with another value under the key", \foreignKeyTest());
+        foreach string protocol in (("h2", "h3")) {
+            addTestCase(protocol + ": two requests at the same time", \interleavedTest(), protocol);
+        }
+        addTestCase("the next request of an HTTP/1.1 connection is not the last one", \nextRequestTest());
+        addTestCase("a client that leaves before and after the end of an HTTP/1.1 response", \sendErrorTest());
+        addTestCase("the response of a fast route is not one of the last request", \fastRouteTest());
+        addTestCase("requests that a stop ends", \canceledTest());
+        addTestCase("a request of a persistent session", \sessionTest());
+        addTestCase("a delayed response that cannot be sent", \delayTest());
+        addTestCase("the state of an operation whose response was not sent", \operationStateTest());
+        addTestCase("a callback of a deleted object", \deletedCallbackTest());
+        addTestCase("a callback that raises an exception", \failingCallbackTest());
+        addTestCase("levels", \levelTest());
+        addTestCase("the callback is removed", \removeTest());
+        addTestCase("sandboxed code", \sandboxTest());
+        addTestCase("a stop of the server and its deletion", \stopTest());
+        addTestCase("every message says whether it is about a request", \sourceTest());
+        set_return_value(main());
+    }
+
+    tearDown() {
+        teardownServer();
+    }
+
+    private teardownServer() {
+        if (mgr) {
+            mgr.closeAll();
+            delete mgr;
+        }
+        if (server) {
+            server.stop();
+            delete server;
+        }
+    }
+
+    private start(string protocol, *Logger logger, *AbstractHttpRequestHandler h, *hash<auto> server_opts,
+            *string failure) {
+        handler = new LogHandler();
+        hash<HttpServerOptionInfo> info = <HttpServerOptionInfo>{
+            "logger": logger ?? new Logger("server", LoggerLevel::getLevelTrace()),
+        };
+        if (server_opts) {
+            info += server_opts;
+        }
+        server = failure ? new FailingServer(info, failure) : new HttpServer(info);
+        server.setDefaultHandler("log", h ?? handler);
+        hash<HttpListenerOptionInfo> opts = <HttpListenerOptionInfo>{"node": "127.0.0.1", "service": 0};
+        if (protocol != "h1") {
+            opts += {"cert": new SSLCertificate(CertPem), "key": new SSLPrivateKey(KeyPem)};
+        }
+        hash<auto> listener = protocol == "h3" ? server.addQuicListener(opts) : server.addListener(opts);
+        port = listener.port;
+        listener_id = listener.id;
+        server.waitForAsyncIo();
+        url = sprintf("%s://127.0.0.1:%d", protocol == "h1" ? "http" : "https", port);
+        mgr = new HttpClientConnectionManager(<HttpClientConnectionManagerOptions>{
+            "protocol": protocol,
+            "accept_all_certs": True,
+            "request_timeout": Guard,
+            "connect_timeout": Guard,
+        });
+    }
+
+    private hash<auto> get(string path, *string id) {
+        *hash<auto> hdr = id ? {"X-Id": id} : NOTHING;
+        return mgr.acquireStream(url).request("GET", path, hdr);
+    }
+
+    #! a connection to the server; sends a request
+    private Socket sendRequest(string path, *string id) {
+        Socket s();
+        s.connect("127.0.0.1:" + port, Guard);
+        s.send(sprintf("GET %s HTTP/1.1\r\nHost: x\r\n%s\r\n", path, id ? "X-Id: " + id + "\r\n" : ""));
+        return s;
+    }
+
+    #! reads a whole response with a length
+    private readResponse(Socket s) {
+        hash<auto> response = s.readHTTPHeader(Guard);
+        assertEq(200, response.status_code);
+        s.recv(response."content-length".toInt(), Guard);
+    }
+
+    #! requests with and without a value, one after the other on one connection
+    oneRequestTest(string protocol) {
+        start(protocol);
+        m = new Messages();
+        server.setLogCallback(m.getCallback());
+        foreach *string id in (("one", NOTHING, "three", NOTHING)) {
+            assertEq(protocol == "h1" ? 200 : 500, get(protocol == "h1" ? "/ok" : "/bad", id).status_code);
+            assertEq({"path": protocol == "h1" ? "/ok" : "/bad", "class": True, "has": False},
+                handler.seen.get(Guard), "a new object");
+        }
+        teardownServer();
+        hash<string, int> n;
+        foreach hash<auto> h in (m.get()) {
+            if (exists h.value) {
+                assertEq(("id",), keys h.value, h.msg);
+                ++n{h.value.id};
+            }
+        }
+        # HTTP/1.1 has no message about a request that succeeds after the value has been set
+        if (protocol == "h1") {
+            assertEq({}, n ?? {}, "no message of the connection has the value of a request");
+        } else {
+            assertEq(("one", "three"), sort(keys n), "the messages with a value");
+        }
+    }
+
+    #! setValue()
+    valuesTest(string protocol) {
+        start(protocol);
+        m = new Messages();
+        server.setLogCallback(m.getCallback());
+        get("/values");
+        list<auto> l;
+        while (handler.errors.size()) {
+            push l, handler.errors.get();
+        }
+        string err = "HTTP-LOG-CONTEXT-ERROR";
+        assertEq((err, err, err, err, False, True, err, err), l);
+        handler.seen.clear();
+        # the key is the server's: a handler does not replace the object
+        assertEq(200, get("/planted").status_code);
+        assertTrue(handler.seen.get(Guard)."class", "the object of the server");
+    }
+
+    noCallbackTest(string protocol) {
+        start(protocol);
+        assertEq(200, get("/ok", "one").status_code);
+        assertEq({"path": "/ok", "class": False, "has": NOTHING}, handler.seen.get(Guard));
+        m = new Messages();
+        # the next request has one, also on the same connection
+        server.setLogCallback(m.getCallback());
+        assertEq(200, get("/ok", "two").status_code);
+        assertTrue(handler.seen.get(Guard)."class");
+        server.setLogCallback();
+        assertEq(200, get("/ok", "three").status_code);
+        assertFalse(handler.seen.get(Guard)."class", "no object after the callback has been removed");
+    }
+
+    restrictedTest(string protocol) {
+        Program p(PO_NEW_STYLE | PO_REQUIRE_TYPES);
+        p.setSandboxManager(new SandboxManager());
+        p.parse(Tenant, "tenant");
+        start(protocol, NOTHING, p.callFunction("tenant_handler"));
+        m = new Messages();
+        server.setLogCallback(m.getCallback());
+        hash<auto> response = get("/ok");
+        assertEq(200, response.status_code);
+        # its preprocessRequest() put a value there, which the server drops
+        assertEq("False", response.body);
+        teardownServer();
+        assertEq((), (map $1.value, m.get(), exists $1.value), "no message has a value");
+    }
+
+    #! two requests of one connection that end in the other order
+    interleavedTest(string protocol) {
+        start(protocol);
+        m = new Messages();
+        server.setLogCallback(m.getCallback());
+        # opens the connection of both requests
+        assertEq(200, get("/ok").status_code);
+        Queue done();
+        foreach string id in (("a", "b")) {
+            background sub () {
+                try {
+                    done.push(get("/" + id, id).status_code);
+                } catch (hash<ExceptionInfo> ex) {
+                    done.push(ex.err);
+                }
+            }();
+            assertEq(id, handler.entered.get(Guard));
+        }
+        handler.release_b.push(True);
+        done.get(Guard);
+        handler.release_a.push(True);
+        done.get(Guard);
+        teardownServer();
+        # the stream of each message, by value
+        hash<auto> streams;
+        foreach hash<auto> h in (m.get("stream[= ]\\d+")) {
+            if (exists h.value) {
+                string stream = (h.msg =~ x/stream[= ](\d+)/)[0];
+                streams{h.value.id}{stream} = True;
+            }
+        }
+        assertEq(("a", "b"), sort(keys streams));
+        assertEq(1, streams.a.size(), "messages about one stream only");
+        assertEq(1, streams.b.size(), "messages about one stream only");
+        assertNeq(streams.a.firstKey(), streams.b.firstKey());
+    }
+
+    #! the value can be set when the handler has returned, as for a stream that is authenticated later
+    lateTest() {
+        start("h1");
+        m = new Messages();
+        server.setLogCallback(m.getCallback());
+        handler.keep = True;
+        Socket s();
+        s.connect("127.0.0.1:" + port, Guard);
+        s.send("GET /sse HTTP/1.1\r\nHost: x\r\nAccept: text/event-stream\r\n\r\n");
+        # the header is sent after the return of the handler
+        assertEq(200, s.readHTTPHeader(Guard).status_code);
+        HttpRequestLogContext lc = cast<HttpRequestLogContext>(remove handler.last);
+        assertFalse(lc.hasValue());
+        lc.setValue("late");
+        s.close();
+        assertEq("late", m.waitFor("^SSE disconnect").value);
+    }
+
+    #! nothing keeps the objects of requests that have ended
+    releaseTest(string protocol) {
+        start(protocol);
+        m = new Messages();
+        server.setLogCallback(m.getCallback());
+        foreach string path in (("/ok", "/bad", "/ok")) {
+            get(path, "one");
+        }
+        LogHandler h = handler;
+        teardownServer();
+        assertEq(3, h.weak.size());
+        foreach hash<auto> i in (h.weak) {
+            assertThrows("OBJECT-ALREADY-DELETED", sub () { i.o.hasValue(); });
+        }
+    }
+
+    #! a client that leaves an event stream, whose handler returned long ago
+    sseTest(string protocol) {
+        start(protocol);
+        m = new Messages();
+        server.setLogCallback(m.getCallback());
+        if (protocol == "h1") {
+            Socket s();
+            s.connect("127.0.0.1:" + port, Guard);
+            s.send("GET /sse HTTP/1.1\r\nHost: x\r\nX-Id: stream\r\nAccept: text/event-stream\r\n\r\n");
+            assertEq(200, s.readHTTPHeader(Guard).status_code);
+            s.close();
+            assertEq({"id": "stream"}, m.waitFor("^SSE disconnect").value);
+        } else {
+            HttpClientStreamHandle sh = mgr.acquireStream(url);
+            sh.startStreaming("GET", "/sse", {"X-Id": "stream", "Accept": MimeTypeSse});
+            on_exit sh.cancel();
+            assertEq({"id": "stream"}, m.waitFor("handed to dedicated handler").value);
+        }
+    }
+
+    webSocketTest() {
+        start("h1", NOTHING, new LogWebSocketHandler());
+        m = new Messages();
+        server.setLogCallback(m.getCallback());
+        WebSocketClient ws(sub (auto msg) {}, {"url": "ws://127.0.0.1:" + port + "/ws"});
+        ws.connect();
+        ws.disconnect();
+        assertEq({"id": "ws"}, m.waitFor(WebSocketEnd).value);
+    }
+
+    #! the code of the handler does not get the object, the end of the connection has the value
+    restrictedWebSocketTest() {
+        Program p(PO_NEW_STYLE | PO_REQUIRE_TYPES);
+        p.setSandboxManager(new SandboxManager());
+        p.parse(Tenant, "tenant");
+        LogAuthenticator auth();
+        object ws_handler = p.callFunction("tenant_ws_handler", auth);
+        start("h1", NOTHING, ws_handler);
+        background auth.setOne();
+        m = new Messages();
+        server.setLogCallback(m.getCallback());
+        WebSocketClient ws(sub (auto msg) {}, {"url": "ws://127.0.0.1:" + port + "/ws"});
+        ws.connect();
+        ws.disconnect();
+        assertEq({"id": "authenticated"}, m.waitFor(WebSocketEnd).value);
+        assertEq("SANDBOX-OBJECT-ACCESS-ERROR", auth.err);
+        assertFalse(ws_handler.got, "the handler's code does not get the object");
+    }
+
+    #! a context that the application made itself can have any value under the key, and its target gets it back
+    foreignKeyTest() {
+        Socket listener();
+        listener.bindINET("127.0.0.1", 0, True);
+        listener.listen();
+        HttpAsyncSocketIoController c(AsyncSocketIo::getGlobalAsyncIoController());
+        on_exit c.stop();
+        m = new Messages();
+        c.setLogCallback(m.getCallback());
+        foreach auto value in (("text", new Mutex())) {
+            Socket client();
+            client.connect("127.0.0.1:" + listener.getSocketInfo().port, Guard);
+            Socket s = listener.accept(Guard);
+            CloseTarget target();
+            c.registerH1WebSocketConnection(s, new HttpWebSocketPollOperation(s), target, NOTHING,
+                {"log-context": value});
+            client.close();
+            hash<auto> cx = target.closed.get(Guard);
+            assertEq(value, cx."log-context");
+        }
+        assertEq((), (map $1.msg, m.get(), exists $1.value), "no message has the value");
+    }
+
+    #! the answer of prepareHttpRequest() cannot be sent, as its header is not valid
+    preparedTest(string protocol) {
+        start(protocol, NOTHING, NOTHING, NOTHING, "prepare");
+        m = new Messages();
+        server.setLogCallback(m.getCallback());
+        try {
+            get("/prepared");
+        } catch (hash<ExceptionInfo> ex) {
+            # HTTP/1.1 has no answer
+            assertEq("h1", protocol, ex.err + ": " + ex.desc);
+        }
+        assertEq(200, get("/ok").status_code);
+        teardownServer();
+        list<hash<auto>> l = m.get("^Error (sending|starting|submitting)");
+        assertEq(1, l.size(), "the error is logged");
+        assertEq({"id": "prepared"}, l[0].value, l[0].msg);
+    }
+
+    #! an error in the header of the next request is not one of the last request, whose operation reads the header
+    nextRequestTest() {
+        start("h1");
+        m = new Messages();
+        server.setLogCallback(m.getCallback());
+        Socket s();
+        s.connect("127.0.0.1:" + port, Guard);
+        on_exit s.close();
+        s.send("GET /ok HTTP/1.1\r\nHost: x\r\nX-Id: one\r\n\r\n");
+        hash<auto> response = s.readHTTPHeader(Guard);
+        assertEq(200, response.status_code);
+        s.recv(response."content-length".toInt(), Guard);
+        s.send("GET /ok HTTP/1.1\r\nHost: x\r\nTransfer-Encoding: rot13\r\n\r\n");
+        assertEq(501, s.readHTTPHeader(Guard).status_code);
+        hash<auto> h = m.waitFor("unsupported transfer coding");
+        assertEq(NOTHING, h.value);
+        assertEq(LoggerLevel::WARN, h.level);
+    }
+
+    #! the response and the header of the next request are one operation of the connection: its error is one of the
+    #! request only if the response was not sent
+    sendErrorTest() {
+        foreach hash<auto> i in ((
+            {"path": "/large", "id": "large", "value": {"id": "large"}},
+            {"path": "/stream", "id": "stream", "value": {"id": "stream"}},
+            {"path": "/ok", "id": "small"},
+        )) {
+            start("h1");
+            m = new Messages();
+            server.setLogCallback(m.getCallback());
+            Socket s();
+            s.connect("127.0.0.1:" + port, Guard);
+            s.send(sprintf("GET %s HTTP/1.1\r\nHost: x\r\nX-Id: %s\r\n\r\n", i.path, i.id));
+            hash<auto> response = s.readHTTPHeader(Guard);
+            assertEq(200, response.status_code, i.path);
+            if (!i.value) {
+                s.recv(response."content-length".toInt(), Guard);
+            }
+            s.close();
+            string pattern = "^connection error: |^Connection closed|handleConnectionResult: error";
+            m.waitFor(pattern);
+            # all of them
+            teardownServer();
+            foreach hash<auto> h in (m.get(pattern)) {
+                assertEq(i.value, h.value, i.path + ": " + h.msg);
+            }
+        }
+    }
+
+    #! the handler set the value, then the request failed
+    handlerErrorTest(string protocol) {
+        start(protocol, NOTHING, NOTHING, NOTHING, "raise");
+        m = new Messages();
+        server.setLogCallback(m.getCallback());
+        try {
+            # an HTTP/1.1 connection can be closed without a response
+            assertEq(500, get("/raise", "one").status_code);
+        } catch (hash<ExceptionInfo> ex) {
+            assertEq("h1", protocol, ex.err + ": " + ex.desc);
+        }
+        assertEq(200, get("/ok").status_code);
+        teardownServer();
+        list<hash<auto>> l = m.get("TARGET-ERROR");
+        assertGt(0, l.size(), "the error is logged");
+        foreach hash<auto> h in (l) {
+            assertEq({"id": "one"}, h.value, h.msg);
+        }
+        assertEq((), (map $1.msg, m.get(), exists $1.value && $1.msg !~ /TARGET-ERROR/), "no other message");
+    }
+
+    #! the controller answers a request of a fast route in the operation that sent the last response of the connection
+    fastRouteTest() {
+        start("h1", NOTHING, NOTHING, {"io_operation_timeout": 2s});
+        m = new Messages();
+        server.setLogCallback(m.getCallback());
+        server.addFastRoute("/fast", {
+            "public": True,
+            "otherwise": {"code": 200, "body": strmul("b", 60000), "content_type": "text/plain"},
+        });
+        Socket s = sendRequest("/ok", "one");
+        on_exit s.close();
+        readResponse(s);
+        # the client does not read the responses, until the server cannot send; a request that arrives before the last
+        # response has been given to the socket would be a pipelined one, which is not answered by the route
+        *hash<auto> error;
+        date limit = now_us() + Guard;
+        int n = 0;
+        while (!error) {
+            s.send("GET /fast HTTP/1.1\r\nHost: x\r\n\r\n");
+            ++n;
+            while (!error && server.getFastRouteInfo().routes."/fast" < n) {
+                if (now_us() > limit) {
+                    throw "TEST-TIMEOUT", sprintf("no error after %d requests", n);
+                }
+                usleep(1ms);
+                error = m.get("handleConnectionResult: error")[0];
+            }
+        }
+        assertRegex("HTTP response send made no progress", error.msg);
+        assertEq(NOTHING, error.value, "not the value of the last request");
+        assertGt(1, server.getFastRouteInfo().routes."/fast", "the fast route answered");
+    }
+
+    #! a stop removes the entries of the connections before it reports the end of their operations
+    canceledTest() {
+        foreach string path in (("/sse", "/large", "/stream")) {
+            foreach string how in (("stop", "stopListenerID")) {
+                # the end of the drain closes the connection
+                start("h1", NOTHING, NOTHING, {"drain_timeout": 100ms});
+                m = new Messages();
+                server.setLogCallback(m.getCallback());
+                Socket s = sendRequest(path, "one");
+                on_exit s.close();
+                assertEq(200, s.readHTTPHeader(Guard).status_code);
+                if (how == "stopListenerID") {
+                    server.stopListenerID(listener_id);
+                }
+                teardownServer();
+                # a stop ends an event stream before the drain: the operation reports the end of the stream
+                list<hash<auto>> l = m.get(path == "/sse" ? "^SSE disconnect" : "^connection (op canceled|gone)");
+                string label = path + ": " + how;
+                assertEq(1, l.size(), label);
+                assertEq({"id": "one"}, l[0].value, label);
+            }
+        }
+    }
+
+    #! the message that a request goes to the thread of the connection's session
+    sessionTest() {
+        start("h1");
+        m = new Messages();
+        server.setLogCallback(m.getCallback());
+        Socket s = sendRequest("/session", "one");
+        on_exit s.close();
+        readResponse(s);
+        # the message is written when the session has the request, whose handler can have set the value already
+        foreach string id in (("two", "three")) {
+            s.send("GET /ok HTTP/1.1\r\nHost: x\r\nX-Id: " + id + "\r\n\r\n");
+            readResponse(s);
+        }
+        foreach string id in (("two", "three")) {
+            hash<auto> h = m.waitFor("request routed to persistent queue");
+            assertTrue(!exists h.value || h.value.id == id,
+                sprintf("not the value of an earlier request: %y", h.value));
+        }
+        assertEq(3, handler.seen.size());
+        while (handler.seen.size()) {
+            hash<auto> h = handler.seen.get();
+            assertEq((True, False), (h."class", h.has), "each request has its own object");
+        }
+
+        # the method of an HTTP/1.x request can be any text
+        s.send("https://user:SECRET@a.example/?token=SECRET /ok HTTP/1.1\r\nHost: x\r\n\r\n");
+        string msg = m.waitFor("request routed to persistent queue").msg;
+        assertRegex(" https://[^ ]*a\\.example/[^ ]* /ok$", msg);
+        assertEq(-1, msg.find("SECRET"), msg);
+    }
+
+    #! the response is sent by a timer, when the handler returned
+    delayTest() {
+        start("h1", NOTHING, NOTHING, NOTHING, "delay");
+        m = new Messages();
+        server.setLogCallback(m.getCallback());
+        Socket s = sendRequest("/ok", "one");
+        on_exit s.close();
+        assertThrows("SOCKET-CLOSED", \s.recv(), (1, Guard));
+        assertEq({"id": "one"}, m.waitFor("^Error starting fused send").value);
+    }
+
+    #! getState() tells an error of the response from one after it
+    operationStateTest() {
+        foreach hash<auto> i in ((
+            {"size": LargeSize, "state": "send-error"},
+            {"size": 2, "state": "error"},
+        )) {
+            foreach bool stream in ((False, True)) {
+                Socket listener();
+                listener.bind("127.0.0.1:0");
+                listener.listen();
+                Socket client();
+                client.connect("127.0.0.1:" + listener.getPort(), Guard);
+                Socket s = listener.accept(Guard);
+                binary body = binary(strmul("a", i.size));
+                AbstractPollOperation op = stream
+                    ? s.startPollSendHttpResponseWithStreamAndReadHeader(200, "OK", "1.1", {},
+                        new BinaryInputStream(body), i.size, 60s)
+                    : s.startPollSendHttpResponseAndReadHeader(200, "OK", "1.1", {}, body, 60s);
+                string label = sprintf("%s: %d bytes", stream ? "stream" : "body", i.size);
+                if (i.size == 2) {
+                    # the whole response was sent: the operation waits for the next request, which is not valid
+                    op.continuePoll();
+                    client.send("invalid\r\n\r\n");
+                } else {
+                    op.continuePoll();
+                    client.close();
+                }
+                try {
+                    while (*hash<SocketPollInfo> info = op.continuePoll()) {
+                        Socket::poll((info,), Guard);
+                    }
+                } catch (hash<ExceptionInfo> ex) {
+                }
+                assertEq(i.state, op.getState(), label);
+            }
+        }
+    }
+
+    #! the server goes on without the messages
+    deletedCallbackTest() {
+        start("h1");
+        m = new Messages();
+        server.setLogCallback(m.getCallback());
+        assertEq(200, get("/ok", "one").status_code);
+        delete m;
+        assertEq(200, get("/ok", "two").status_code);
+        teardownServer();
+    }
+
+    failingCallbackTest() {
+        foreach string protocol in (Protocols) {
+            start(protocol);
+            m = new Messages("CALLBACK-ERROR");
+            server.setLogCallback(m.getCallback());
+            assertEq(200, get("/ok", "one").status_code, protocol);
+            assertEq(200, get("/ok", "two").status_code, protocol);
+            assertGt(0, m.get().size(), protocol);
+            teardownServer();
+        }
+    }
+
+    levelTest() {
+        # the logger decides, unless a level is given
+        foreach hash<auto> i in ((
+            {"logger": LoggerLevel::getLevelError(), "debug": False},
+            {"logger": LoggerLevel::getLevelTrace(), "debug": True},
+            {"logger": LoggerLevel::getLevelError(), "level": LoggerLevel::DEBUG, "debug": True},
+            {"logger": LoggerLevel::getLevelTrace(), "level": LoggerLevel::ERROR, "debug": False},
+        )) {
+            start("h2", new Logger("server", i.logger));
+            m = new Messages();
+            server.setLogCallback(m.getCallback(), i.level);
+            get("/ok?password=very-secret");
+            teardownServer();
+            assertEq(i.debug, (map $1, m.get(), $1.level == LoggerLevel::DEBUG).toBool(), sprintf("%y", i - "logger"));
+            list<hash<auto>> requests = m.get("HTTP/2 request ready");
+            assertEq(i.debug ? 1 : 0, requests.size());
+            if (requests) {
+                assertRegex("GET /ok", requests[0].msg, "the request target is logged");
+            }
+            assertEq((), m.get("very-secret"), "the messages are masked");
+        }
+        # a controller without a logger: all messages, unless a level is given
+        foreach hash<auto> i in (({"debug": True}, {"level": LoggerLevel::ERROR, "debug": False})) {
+            m = new Messages();
+            HttpAsyncSocketIoController c(AsyncSocketIo::getGlobalAsyncIoController());
+            c.setLogCallback(m.getCallback(), i.level);
+            c.start();
+            c.stop();
+            assertEq(i.debug, m.get().size() > 0, "messages without a logger");
+        }
+    }
+
+    removeTest() {
+        start("h1");
+        m = new Messages();
+        server.setLogCallback(m.getCallback());
+        server.setLogCallback();
+        assertEq(200, get("/ok", "one").status_code);
+        assertEq(0, m.get().size());
+    }
+
+    sandboxTest() {
+        start("h1");
+        m = new Messages();
+        server.setLogCallback(m.getCallback());
+        handler.keep = True;
+        get("/ok");
+        object o = handler.last;
+        assertEq(NOTHING, cast<HttpRequestLogContext>(o).getValueForOwner(new Mutex()), "no value for another caller");
+        Program p(PO_NEW_STYLE);
+        p.setSandboxManager(new SandboxManager());
+        p.parse(Tenant, "tenant");
+        assertThrows("SANDBOX-OBJECT-ACCESS-ERROR", sub () { p.callFunction("tenant_set", o); });
+        assertThrows("SANDBOX-OBJECT-ACCESS-ERROR", sub () { p.callFunction("tenant_callback", server); });
+        assertFalse(cast<HttpRequestLogContext>(o).hasValue());
+        # an object that nobody made for a request has no reader
+        HttpRequestLogContext own();
+        own.setValue(1);
+        assertTrue(own.hasValue());
+        assertEq(NOTHING, own.getValueForOwner(new Mutex()));
+    }
+
+    stopTest() {
+        start("h1");
+        m = new Messages();
+        server.setLogCallback(m.getCallback());
+        get("/ok", "one");
+        int before = m.get().size();
+        teardownServer();
+        assertGt(before, m.get().size(), "the messages of the stop");
+        assertEq((), (map $1.value, m.get(), exists $1.value), "they are about no request");
+    }
+
+    #! each message either passes the object of the request or is counted here
+    sourceTest() {
+        # messages about listeners, connections with several requests, the start and stop, or a connection without a
+        # request
+        hash<string, int> without = {
+            "addIdleConnection": 1, "addListener": 2, "addQuicListener": 1, "cancelDelayedResponses": 2,
+            "closeListenerConnections": 3, "deregisterH1WebSocketConnection": 1, "drainPendingServerResumes": 1,
+            "drainServerResumes": 1, "endAbortedDispatchBodyOf": 1, "endAcceptOfDeletedTarget": 1,
+            "endAcceptOfRemovedListener": 1, "endH3ErrorsLater": 1, "endH3OperationAtShutdown": 1,
+            "endIncompleteDispatchTask": 1, "endRunningDispatch": 1, "enqueueServerResume": 1,
+            "ensureServerResumeNotifier": 1, "getAcceptConnectionContext": 1, "getStreamsClosedCall": 1,
+            "handleAcceptComplete": 6, "handleAcceptResult": 8, "handleCanceledH3Operation": 1,
+            "handleConnectionResult": 6, "handleH3OperationError": 6, "handleHttp2ConnectionClosed": 3,
+            "handleHttp2SendComplete": 2, "handleHttp3Request": 1, "handleIdleDataReady": 1, "handleIdleTimeout": 2,
+            "handleSslResult": 5, "lingeringClose": 1, "log": 1, "logIntern": 1, "logRequest": 1,
+            "logShutdownException": 1, "logStreamLimit": 1, "notifyStoppedAccepting": 1,
+            "onServerResumeNotifierEnded": 4, "pushPersistentQueue": 1, "refuseWaitingRequest": 1,
+            "reloadListenerCertificate": 1, "reloadListenerCertificateByHttpListener": 2, "removeListenerIntern": 2,
+            "replaceDestroyedTargetIntern": 1, "runIncompleteHandlerTask": 1, "setH3Available": 1,
+            "signalPersistentQueueIntern": 2, "signalPersistentQueuesForPrefix": 1, "start": 1, "startDrain": 1,
+            "startH2Drain": 1, "startListenerDrain": 1, "startPeerInfoFuture": 1, "stopAcceptingIntern": 1,
+            "stopAcceptingOfClosedSocket": 1, "stopAcceptingOfDeleted": 2, "stopAcceptingOfFailedSubmission": 3,
+            "stopDeferred": 1, "stopIntern": 2, "submitAcceptOp": 1, "submitConnectionOpIntern": 4,
+            "submitQuicAcceptOp": 1, "submitQuicAcceptOpIntern": 1, "submitQuicAcceptOpLater": 1, "submitSslOp": 1,
+            "waitForPlace": 1, "waitPoolStop": 1,
+        };
+        string src = File::readTextFile(sprintf("%s/../../../../qlib/HttpServerAsyncIo/%s", get_script_dir(),
+            Controller));
+        *string method;
+        hash<string, int> found;
+        hash<string, int> passed;
+        foreach string line in (src.split("\n")) {
+            if (line =~ /^\s*#/) {
+                continue;
+            }
+            # a type of code has parentheses, too
+            string decl = regex_subst(line, "code<\\w*\\([^()]*\\)>", "code", RE_Global);
+            if (*list<*string> l = (decl =~ x/^    (?!return|throw)(?=[A-Za-z*])[^(=]*?(\w+)\(/)) {
+                method = l[0];
+            }
+            if (line =~ /logRequest\(/) {
+                ++passed{method};
+            } else if (line =~ /logIntern\(/) {
+                ++found{method};
+            }
+        }
+        assertEq(sort(map sprintf("%s: %d", $1.key, $1.value), without.pairIterator()),
+            sort(map sprintf("%s: %d", $1.key, $1.value), found.pairIterator()),
+            "the messages about no request of each method");
+        assertGt(30, passed.size());
+        # no message goes to the logger past the callback
+        assertEq(2, (map $1, src.split("\n"), $1 =~ /logger\.(log|trace|debug|info|warn|error|fatal)\(/).size());
+    }
+}

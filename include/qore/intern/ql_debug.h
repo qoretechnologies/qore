@@ -1134,6 +1134,9 @@ enum class QoreDbgHttpHoldPoint : unsigned char {
     //! an HTTP/1.1 WebSocket server poll operation has stopped receiving (the I/O thread, with the operation's lock
     //! held; armed for the operation's object; the point only reports it)
     WsReceiveStopped,
+    //! qore_cancellable_openat() has registered the open of a file and checked for a request, and is about to call
+    //! openat() (the opening thread, with no lock of the library held)
+    FileOpen,
     //! the number of hold points
     Count,
 };

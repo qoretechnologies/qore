@@ -141,7 +141,9 @@ public class SendCloudCreateReturnDataProvider inherits SendCloudDataProviderBas
             : (parcel.weight.val() ? sprintf("%s", parcel.weight) : "1.000");
         string weight_unit = parcel.weight_unit.val() ? sprintf("%s", parcel.weight_unit) : "kg";
 
-        hash<auto> body = {
+        # "auto!": the values of the literal are all hashes, and the type taken from them would refuse the list and the
+        # strings that are added below
+        hash<auto!> body = {
             "from_address": from_address,
             "to_address": to_address,
             "ship_with": {

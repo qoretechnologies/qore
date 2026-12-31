@@ -240,26 +240,27 @@ public namespace ProgramMemoryAOT {
             testSkip("allocation-tracking build required for leak-byte assertion");
         }
 
+        # the module has one Program, where its init code runs once; the other Programs share its global variables, as
+        # for a module loaded from source
         int init_count = runSequentialAotModuleCycles(qmod_path, 100);
-        assertEq(101, init_count,
-            "AOT module init markers must not outlive their Program");
+        assertEq(1, init_count, "AOT module init code runs once in the Program of the module");
 
         # Warm the larger loop path before measuring so that IR interpreter
         # capacity growth is not attributed to AOT module imports.
         init_count = runSequentialAotModuleCycles(qmod_path, 200);
-        assertEq(301, init_count, "AOT module init must run once in every warmup Program");
+        assertEq(1, init_count, "AOT module init code does not run again in the warmup Programs");
 
         # End feature detection before measuring the allocation slope.
         call_function("stop_alloc_tracking");
         call_function("start_alloc_tracking");
         init_count = runSequentialAotModuleCycles(qmod_path, 100);
         hash<auto> result_100 = call_function("stop_alloc_tracking");
-        assertEq(401, init_count, "AOT module init must run once in every Program");
+        assertEq(1, init_count, "AOT module init code does not run again in 100 Programs");
 
         call_function("start_alloc_tracking");
         init_count = runSequentialAotModuleCycles(qmod_path, 200);
         hash<auto> result_200 = call_function("stop_alloc_tracking");
-        assertEq(601, init_count, "AOT module init must run once in every Program");
+        assertEq(1, init_count, "AOT module init code does not run again in 200 Programs");
         assertLe(getLiveBytes(result_100) + 1024, getLiveBytes(result_200),
             "AOT module import allocations must remain bounded as Program count grows");
     }
