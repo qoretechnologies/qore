@@ -2864,6 +2864,10 @@
     - fixed the documentation build of external modules: the shared HTML template files outside the %Qore prefix,
       \c qore_wrap_dox() leaving an empty output file after a failed conversion, \c qore_external_user_module(), and
       build directories with spaces
+    - a class derived from a lock helper (ex: @ref Qore::Thread::AutoLock "AutoLock"),
+      @ref Qore::Thread::Promise "Promise", @ref Qore::Thread::AbstractThreadResource "AbstractThreadResource" or
+      @ref Qore::SQL::Datasource "Datasource" whose constructor raises an exception gives back what the builtin class
+      holds, as when the object is deleted
     - key-value data set with the C++ API function QoreClass::setKeyValue() was never released for a class without
       static variables
     - in the C++ API, \c QoreString::replace() clamps an offset past the end of the string to its end instead of

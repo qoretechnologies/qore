@@ -4,7 +4,7 @@
 
     Qore Programming Language
 
-    Copyright (C) 2003 - 2024 Qore Technologies, s.r.o.
+    Copyright (C) 2003 - 2026 Qore Technologies, s.r.o.
 
     Permission is hereby granted, free of charge, to any person obtaining a
     copy of this software and associated documentation files (the "Software"),
@@ -34,6 +34,8 @@
 #define _QORE_INTERN_ABSTRACTTHREADRESOURCE_H
 
 #include <qore/AbstractThreadResource.h>
+#include <qore/AbstractPrivateData.h>
+#include <qore/qore_thread.h>
 
 //! see qore_thread_intern.h; declared here so this inline header needs no heavy include
 DLLLOCAL bool qore_exception_release_at_hard_cap() noexcept;
@@ -43,7 +45,7 @@ DLLLOCAL extern QoreClass* QC_ABSTRACTTHREADRESOURCE;
 DLLLOCAL QoreClass* initAbstractThreadResourceClass(QoreNamespace& ns);
 
 //! this class is used by the AbstractThreadResource Qore class to execute the cleanup method
-class AbstractQoreThreadResource : public AbstractThreadResource {
+class AbstractQoreThreadResource : public AbstractThreadResource, public AbstractDestructorPrivateData {
 protected:
    QoreObject& obj;
 
@@ -56,7 +58,7 @@ public:
       obj.tDeref();
    }
 
-   DLLLOCAL virtual void cleanup(ExceptionSink* xsink) {
+   DLLLOCAL virtual void cleanup(ExceptionSink* xsink) override {
       // at the hard cap of a runaway exception release a script cleanup() is not run (it could raise and extend the
       // release without end); the thread resource is already removed by the destructor.  A builtin cleanup() runs no
       // Qore code and is still run.
@@ -86,7 +88,14 @@ public:
       }
    }
 
-   DLLLOCAL virtual QoreProgram* getProgram() {
+   //! Removes the thread resource of an object that ends without its destructor, for example as its constructor failed
+   /** cleanup() is not called: no method of the object can be called any more
+   */
+   DLLLOCAL virtual void objectReleased(ExceptionSink* xsink) override {
+      remove_thread_resource(this);
+   }
+
+   DLLLOCAL virtual QoreProgram* getProgram() override {
       return obj.getProgram();
    }
 
