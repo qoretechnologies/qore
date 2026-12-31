@@ -3777,6 +3777,7 @@ private:
         result.
     */
     std::shared_ptr<QoreIRAssignedValueAnalysis> assigned_value_analysis;
+    const QoreIRFunction* assigned_value_analysis_func = nullptr;
     bool assigned_value_analysis_attempted = false;
 
     //! Returns the cached assigned-value analysis for \a func, building it on first use (nullptr if unavailable)

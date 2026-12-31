@@ -94,6 +94,14 @@ at level 3, on against off, before and after qore#8350):
     The instructions that the slot simplification removed are added back exactly (see below), so they do not make the
     size a lower bound: only step events do.
   - A cost that no budget admits is reported as `more than 9223372036854775807`.
+  - When a module carries excess exit-cleanup PHI operands (`ExitPhiInputsAttr`, qore#8143), `QORE_JIT_TIMING`
+    reports them separately (`(includes N excess exit PHI operands)`, qore#10101) alongside the effective size and
+    module instruction count.
+- **Pre-lowering split selection:** before full lowering, `jit_split_candidate()` also evaluates a conservative lower
+  bound (`qore_jit_estimate_llvm_size_lower_bound()`, qore#10101) on functions with at least
+  `QORE_JIT_SPLIT_TARGET_INSTS` IR instructions; functions already over `QORE_JIT_MAX_LLVM_INSTRUCTIONS` by this lower
+  bound are split on their first promotion without a wasted whole-function lowering, while borderline functions keep
+  the post-lowering check and `retryJITCompilationSplit()` fallback.
 - **Arithmetic:** the costs are 128-bit integers (`qore_jit_cost_t`). They are exact for every budget and size up to
   `INT64_MAX`, the largest budget accepted, and sums saturate. The inverse is a bounded binary search.
 

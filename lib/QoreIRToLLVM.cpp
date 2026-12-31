@@ -6260,10 +6260,14 @@ bool QoreIRToLLVM::isLoweringBlockInCycle() {
 const QoreIRAssignedValueAnalysis* QoreIRToLLVM::getAssignedValueAnalysis(const QoreIRFunction& func) {
     if (!assigned_value_analysis_attempted) {
         assigned_value_analysis_attempted = true;
+        assigned_value_analysis_func = &func;
         auto analysis = std::make_shared<QoreIRAssignedValueAnalysis>();
         if (analysis->build(func)) {
             assigned_value_analysis = std::move(analysis);
         }
+    } else {
+        assert(assigned_value_analysis_func == &func);
+        assert(!assigned_value_analysis || assigned_value_analysis->getFunction() == &func);
     }
     return assigned_value_analysis.get();
 }
@@ -26155,6 +26159,7 @@ bool QoreIRToLLVM::lowerFunctionIntern(const QoreIRFunction& func, llvm::Module&
     block_in_cycle.clear();
     block_reachability.reset();
     assigned_value_analysis.reset();
+    assigned_value_analysis_func = nullptr;
     assigned_value_analysis_attempted = false;
     local_reload_epoch = nullptr;
     local_valid_epochs.clear();

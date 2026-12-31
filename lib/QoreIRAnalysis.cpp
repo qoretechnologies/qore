@@ -13656,6 +13656,17 @@ static QoreIRValueRepresentation qore_ir_conditional_native_representation(
     }
 }
 
+static inline const QoreIRInstruction* qore_ir_lookup_definition(
+        const std::unordered_map<uint32_t, const QoreIRInstruction*>& definitions, uint32_t id) {
+    auto it = definitions.find(id);
+    return it != definitions.end() ? it->second : nullptr;
+}
+
+static inline const QoreIRInstruction* qore_ir_lookup_definition(
+        const std::vector<const QoreIRInstruction*>& definitions, uint32_t id) {
+    return id < definitions.size() ? definitions[id] : nullptr;
+}
+
 /** @param assigned_loads the loads whose variable is assigned where it is loaded: the value of a load is proven only
     if its variable is assigned both there and at the point of @ref known_locals
 
@@ -13670,17 +13681,6 @@ static QoreIRValueRepresentation qore_ir_conditional_native_representation(
 
     @tparam KnownLocals a set of locals with count(const LocalVar*): a hash set, or the bitset of
     qore_ir_refine_local_value_facts() (QoreIRKnownLocalBits) */
-static inline const QoreIRInstruction* qore_ir_lookup_definition(
-        const std::unordered_map<uint32_t, const QoreIRInstruction*>& definitions, uint32_t id) {
-    auto it = definitions.find(id);
-    return it != definitions.end() ? it->second : nullptr;
-}
-
-static inline const QoreIRInstruction* qore_ir_lookup_definition(
-        const std::vector<const QoreIRInstruction*>& definitions, uint32_t id) {
-    return id < definitions.size() ? definitions[id] : nullptr;
-}
-
 template <typename KnownLocals, typename Definitions>
 static bool qore_ir_value_is_proven_assigned(
         const QoreIRFunction& func, QoreIRValue value,
