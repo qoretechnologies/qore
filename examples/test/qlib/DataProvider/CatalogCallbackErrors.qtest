@@ -448,11 +448,29 @@ hash<auto> sub readListenerFailures(int id) {
     }
 
     globalTearDown() {
+%ifdef QoreDebug
+        DataProviderActionCatalog::setOutputTypeRetryClock();
+%endif
         # the copies call no code of the values that they copy
         assertEq(0, ran, "the host's closure was never called");
         # what the catalog kept unreleased is released while this Program exists, with no exception
         NestedThrower::raising = False;
         Class::forName("DataProviderActionCatalog").getStaticMember("unreleased").setValue(());
+    }
+
+    #! stops the clock of the retries: no retry of a callback that failed is due while the tests run
+    /** A case that needs another clock sets its own, and calls this again when it ends.  Only debug builds can replace
+        the clock: in others the first retry is due one second after the failure
+    */
+    private stopClock() {
+%ifdef QoreDebug
+        int clock_us = clock_get_monotonic_us();
+        DataProviderActionCatalog::setOutputTypeRetryClock(int sub () { return clock_us; });
+%endif
+    }
+
+    globalSetUp() {
+        stopClock();
     }
 
     private string newApp() {
@@ -833,7 +851,7 @@ hash<auto> sub readListenerFailures(int id) {
         # the reader keeps getting the retained failure (qore#9692)
         int clock_us = clock_get_monotonic_us();
         DataProviderActionCatalog::setOutputTypeRetryClock(int sub () { return clock_us; });
-        on_exit DataProviderActionCatalog::setOutputTypeRetryClock();
+        on_exit stopClock();
 %endif
         string app = newApp();
         # the options and the output type of two actions, so that the reader of the options gets their failure
@@ -1242,7 +1260,7 @@ hash<auto> sub readListenerFailures(int id) {
 %ifdef QoreDebug
         int clock_us = clock_get_monotonic_us();
         DataProviderActionCatalog::setOutputTypeRetryClock(int sub () { return clock_us; });
-        on_exit DataProviderActionCatalog::setOutputTypeRetryClock();
+        on_exit stopClock();
 %endif
         string app = newApp();
         int runs = 0;
@@ -1532,7 +1550,7 @@ public class StopValue {
         # the retry of the callback is not due for the next reader
         int clock_us = clock_get_monotonic_us();
         DataProviderActionCatalog::setOutputTypeRetryClock(int sub () { return clock_us; });
-        on_exit DataProviderActionCatalog::setOutputTypeRetryClock();
+        on_exit stopClock();
 %endif
         string app = newApp();
         CancelPoint point();
@@ -2793,7 +2811,7 @@ code sub make_inner_reader(string a) {
         # the retry clock stands still: the retry of the failure is never due, so that the readers get it
         int clock_us = clock_get_monotonic_us();
         DataProviderActionCatalog::setOutputTypeRetryClock(int sub () { return clock_us; });
-        on_exit DataProviderActionCatalog::setOutputTypeRetryClock();
+        on_exit stopClock();
 %endif
         string app = newApp();
         int runs = 0;
@@ -2883,7 +2901,7 @@ code sub make_inner_reader(string a) {
 %ifdef QoreDebug
         int clock_us = clock_get_monotonic_us();
         DataProviderActionCatalog::setOutputTypeRetryClock(int sub () { return clock_us; });
-        on_exit DataProviderActionCatalog::setOutputTypeRetryClock();
+        on_exit stopClock();
 %endif
         string app = newApp();
         int type_runs = 0;

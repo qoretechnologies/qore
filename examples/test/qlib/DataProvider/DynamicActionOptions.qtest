@@ -136,6 +136,12 @@ public class DynamicActionOptionsTest inherits QUnit::Test {
         addTestCase("a sandboxed caller gets the retained failure of the callback", \sandboxedFailureTest());
         addTestCase("a restricted caller gets the retained failure of the callback", \restrictedFailureTest());
         addTestCase("callers that may not publish wait for the job that builds the options", \mergedJobTest());
+        addTestCase("the worker calls a callback that failed again when its retry is due", \retryTest());
+        addTestCase("the time between two retries of a callback is one minute at most", \retryTimesTest());
+        addTestCase("two sandboxed callers share the retry of a callback", \sharedRetryTest());
+        addTestCase("a retry that another call made meanwhile is not made again", \lateRetryTest());
+        addTestCase("a sandboxed caller that is loading a module gets the retained failure", \moduleLoadFailureTest());
+        addTestCase("an error of the callback that has the name of a missing worker's error", \workerErrorNameTest());
         addTestCase("a failure is not retained for an action registered again with the same call reference",
             \equalRegistrationFailureTest());
         addTestCase("a failure is not retained for an action registered again while its callback ran",
@@ -401,24 +407,37 @@ public class DynamicActionOptionsTest inherits QUnit::Test {
         string app = registerFixture();
         on_exit DataProviderActionCatalog::deregisterDynamicApp(app);
 
+        assertEq("DATA-PROVIDER-LAZY-INIT-ERROR", loadReader(app, "DynamicOptionsReader"));
+        assertEq(NOTHING, Calls::count{app + "/act"}, "no callback ran");
+
+        # the action is kept as it was registered for the next caller
+        hash<DataProviderActionInfo> action = DataProviderActionCatalog::getAppActionEx(app, "act");
+        assertEq(Registered, action.desc);
+        assertTrue(exists action.get_dynamic_options);
+    }
+
+    #! Loads a module in a sandboxed Program that asks for the options of an action in its initialization
+    /** @return the error that it got, or \c "built"
+    */
+    private string loadReader(string app, string name) {
         string dir = make_tmp_dir();
         on_exit remove_tree(dir);
-        string mod = join_paths(dir, "DynamicOptionsReader.qm");
+        string mod = join_paths(dir, name + ".qm");
         File f();
         f.open2(mod, O_CREAT | O_WRONLY | O_TRUNC);
         f.write("%requires DataProvider\n"
-            "module DynamicOptionsReader {\n"
+            "module " + name + " {\n"
             "    version = \"1.0\"; desc = \"test\"; author = \"test\"; url = \"test\"; license = \"MIT\";\n"
             "    init = sub () {\n"
             "        try {\n"
             "            DataProviderActionCatalog::checkAppActionOptions(\"" + app + "\", \"act\");\n"
-            "            DynamicOptionsReader::result = \"built\";\n"
+            "            " + name + "::result = \"built\";\n"
             "        } catch (hash<ExceptionInfo> ex) {\n"
-            "            DynamicOptionsReader::result = ex.err;\n"
+            "            " + name + "::result = ex.err;\n"
             "        }\n"
             "    };\n"
             "}\n"
-            "public namespace DynamicOptionsReader {\n"
+            "public namespace " + name + " {\n"
             "    public our string result;\n"
             "}\n");
         f.close();
@@ -429,14 +448,8 @@ public class DynamicActionOptionsTest inherits QUnit::Test {
         sm.setFilesystemDefaultPolicy(True);
         loader.setSandboxManager(sm);
         loader.parse("%requires " + mod + "\n"
-            "string sub get_result() { return DynamicOptionsReader::result; }\n", "loader-dynamic-options");
-        assertEq("DATA-PROVIDER-LAZY-INIT-ERROR", loader.callFunction("get_result"));
-        assertEq(NOTHING, Calls::count{app + "/act"}, "no callback ran");
-
-        # the action is kept as it was registered for the next caller
-        hash<DataProviderActionInfo> action = DataProviderActionCatalog::getAppActionEx(app, "act");
-        assertEq(Registered, action.desc);
-        assertTrue(exists action.get_dynamic_options);
+            "string sub get_result() { return " + name + "::result; }\n", "loader-dynamic-options");
+        return loader.callFunction("get_result");
     }
 
     replacedTest() {
@@ -617,6 +630,11 @@ public class DynamicActionOptionsTest inherits QUnit::Test {
         that may publish calls it again, and so does a caller of the action registered again (qore#8804)
     */
     private failureTest(Program reader) {
+        # no retry becomes due while the test runs
+        int now_us = 0;
+        setClock(int sub () { return now_us; });
+        on_exit setClock();
+
         string app = sprintf("QoreTestDynamicOptions%d", ++fixture_id);
         string key = app + "/act";
         registerApp(app);
@@ -667,6 +685,10 @@ public class DynamicActionOptionsTest inherits QUnit::Test {
     #! Checks that the failure retained for an action is dropped when the action is registered again, also when
     #! the registration is equal to the one whose callback failed (qore#8804)
     equalRegistrationFailureTest() {
+        int now_us = 0;
+        setClock(int sub () { return now_us; });
+        on_exit setClock();
+
         string app = sprintf("QoreTestDynamicOptions%d", ++fixture_id);
         registerApp(app);
         on_exit DataProviderActionCatalog::deregisterDynamicApp(app);
@@ -696,6 +718,10 @@ public class DynamicActionOptionsTest inherits QUnit::Test {
     #! Checks that the failure of a callback is not retained for the registration that replaced the action while
     #! the callback ran, also when it is equal to the one whose callback failed (qore#8804)
     replacedFailureTest() {
+        int now_us = 0;
+        setClock(int sub () { return now_us; });
+        on_exit setClock();
+
         string app = sprintf("QoreTestDynamicOptions%d", ++fixture_id);
         registerApp(app);
         on_exit DataProviderActionCatalog::deregisterDynamicApp(app);
@@ -714,6 +740,265 @@ public class DynamicActionOptionsTest inherits QUnit::Test {
         rv = reader.callFunction("get_error", app);
         assertEq(generalText(app), rv.desc, "its failure is retained");
         assertEq(2, FailingOptions::count{app});
+    }
+
+    #! Replaces the clock of the retries, which only debug builds can; @ref nothing restores it
+    /** Other builds use the real time: a retry is due one second after the first failure
+    */
+    private setClock(*code<int()> clock) {
+%ifdef QoreDebug
+        DataProviderActionCatalog::setOutputTypeRetryClock(clock);
+%endif
+    }
+
+    #! Checks that the catalog worker calls a callback that failed again when its retry is due, and not before, so
+    #! that sandboxed callers get the options once the reason of the failure is gone
+    retryTest() {
+%ifdef QoreDebug
+        string app = sprintf("QoreTestDynamicOptions%d", ++fixture_id);
+        registerApp(app);
+        on_exit DataProviderActionCatalog::deregisterDynamicApp(app);
+        int calls = 0;
+        registerAction(app, sub (reference<hash<DataProviderActionInfo>> info) {
+            if (++calls < 3) {
+                throw "FIXTURE-ERROR", sprintf("call %d", calls);
+            }
+            info.desc = "options built for trusted code";
+        });
+        int now_us = 5000000;
+        setClock(int sub () { return now_us; });
+        on_exit setClock();
+        Program reader = getSandboxedReader();
+
+        assertEq({"err": "FIXTURE-ERROR", "desc": "call 1"}, reader.callFunction("get_error", app));
+        # one second after the first failure
+        now_us += 999999;
+        assertEq(generalText(app), reader.callFunction("get_error", app).desc, "before the first retry is due");
+        assertEq(1, calls);
+        ++now_us;
+        assertEq({"err": "FIXTURE-ERROR", "desc": "call 2"}, reader.callFunction("get_error", app),
+            "the first retry");
+        # two seconds after the second one
+        now_us += 1999999;
+        assertEq(generalText(app), reader.callFunction("get_error", app).desc, "before the second retry is due");
+        assertEq(2, calls);
+        ++now_us;
+        hash<auto> rv = reader.callFunction("get", app);
+        assertEq("options built for trusted code", rv.desc, "the second retry");
+        assertEq(3, calls);
+        assertPublished(app, "options built for trusted code");
+        assertEq({}, getSandboxedReader().callFunction("get_error", app), "another reader");
+        assertEq(3, calls);
+
+        # the action registered again starts with the first time
+        calls = 0;
+        DataProviderActionCatalog::deregisterDynamicApp(app);
+        registerApp(app);
+        registerAction(app, sub (reference<hash<DataProviderActionInfo>> info) {
+            throw "FIXTURE-ERROR", sprintf("new call %d", ++calls);
+        });
+        assertEq("new call 1", reader.callFunction("get_error", app).desc);
+        now_us += 1000000;
+        assertEq("new call 2", reader.callFunction("get_error", app).desc, "one second after the first failure");
+%else
+        testSkip("the test needs the clock of the retries, which only debug builds can replace");
+%endif
+    }
+
+    #! Checks the times between the retries: they double with each failure, up to one minute, also for the failures
+    #! of a caller that may publish, which calls the callback at every call
+    retryTimesTest() {
+%ifdef QoreDebug
+        string app = sprintf("QoreTestDynamicOptions%d", ++fixture_id);
+        registerApp(app);
+        on_exit DataProviderActionCatalog::deregisterDynamicApp(app);
+        registerAction(app, \FailingOptions::run());
+        int now_us = 0;
+        setClock(int sub () { return now_us; });
+        on_exit setClock();
+        Program reader = getSandboxedReader();
+
+        int call = 0;
+        foreach int seconds in (1, 2, 4, 8, 16, 32, 60, 60) {
+            assertEq(sprintf("call %d", ++call), reader.callFunction("get_error", app).desc);
+            now_us += seconds * 1000000 - 1;
+            assertEq(generalText(app), reader.callFunction("get_error", app).desc,
+                sprintf("less than %d seconds after failure %d", seconds, call));
+            assertEq(call, FailingOptions::count{app});
+            ++now_us;
+        }
+        # a call of the host fails while the retry is due: the time starts again for the sandboxed callers
+        assertThrows("FIXTURE-ERROR", sprintf("call %d", ++call), \DataProviderActionCatalog::checkAppActionOptions(),
+            (app, "act"));
+        assertEq(generalText(app), reader.callFunction("get_error", app).desc, "after the call of the host");
+        assertEq(call, FailingOptions::count{app});
+%else
+        testSkip("the test needs the clock of the retries, which only debug builds can replace");
+%endif
+    }
+
+    #! Checks that two sandboxed callers that ask at once when the retry is due have it made once: the caller for which
+    #! the worker makes it gets the error of the callback, the one that waits for this job the general error
+    sharedRetryTest() {
+%ifdef QoreDebug
+        string app = sprintf("QoreTestDynamicOptions%d", ++fixture_id);
+        registerApp(app);
+        on_exit DataProviderActionCatalog::deregisterDynamicApp(app);
+        Queue entered();
+        Counter gate(1);
+        int calls = 0;
+        registerAction(app, sub (reference<hash<DataProviderActionInfo>> info) {
+            if (++calls > 1) {
+                entered.push(True);
+                gate.waitForZero();
+            }
+            throw "FIXTURE-ERROR", sprintf("call %d", calls);
+        });
+        int now_us = 0;
+        setClock(int sub () { return now_us; });
+        on_exit setClock();
+        list<Program> readers = (getSandboxedReader(), getSandboxedReader());
+        assertEq("call 1", readers[0].callFunction("get_error", app).desc);
+        now_us += 1000000;
+
+        int waits = DataProviderActionCatalog::getOutputTypeWaits();
+        Queue first();
+        Queue second();
+        int started = 0;
+        on_exit {
+            if (gate.getCount()) {
+                gate.dec();
+            }
+            if (started > 0) {
+                first.get(60s);
+            }
+            if (started > 1) {
+                second.get(60s);
+            }
+        }
+        background first.push(readers[0].callFunction("get_error", app));
+        ++started;
+        # the job of the first caller runs the callback
+        assertTrue(entered.get(60s));
+        background second.push(readers[1].callFunction("get_error", app));
+        ++started;
+        # the second caller waits for the job of the first
+        assertTrue(DataProviderActionCatalog::waitForOutputTypeWaits(waits + 1, 60s));
+        gate.dec();
+
+        hash<auto> rv = first.get(60s);
+        hash<auto> rv2 = second.get(60s);
+        started = 0;
+        assertEq({"err": "FIXTURE-ERROR", "desc": "call 2"}, rv, "the caller for which the worker called it");
+        assertEq({"err": "DATA-PROVIDER-INITIALIZATION-FAILED", "desc": generalText(app)}, rv2,
+            "the caller that waited");
+        assertEq(2, calls, "the callback was called once for both");
+%else
+        testSkip("the test needs the catalog worker's test hooks, which only debug builds have");
+%endif
+    }
+
+    #! Checks that a job that a caller queued when the retry was due does not call the callback if another call failed
+    #! before the job ran, as the next retry is then not due yet
+    lateRetryTest() {
+%ifdef QoreDebug
+        string app = sprintf("QoreTestDynamicOptions%d", ++fixture_id);
+        registerApp(app);
+        on_exit DataProviderActionCatalog::deregisterDynamicApp(app);
+        registerAction(app, \FailingOptions::run());
+        Program reader = getSandboxedReader();
+
+        Queue entered();
+        Counter gate(1);
+        # the thread of the caller, until it has found the retry due
+        *int caller;
+        int now_us = 0;
+        setClock(int sub () {
+            if (caller && caller == gettid()) {
+                caller = NOTHING;
+                entered.push(True);
+                gate.waitForZero();
+            }
+            return now_us;
+        });
+        on_exit setClock();
+        assertEq("call 1", reader.callFunction("get_error", app).desc);
+        now_us += 1000000;
+
+        Queue results();
+        bool started = False;
+        on_exit {
+            if (gate.getCount()) {
+                gate.dec();
+            }
+            if (started) {
+                results.get(60s);
+            }
+        }
+        code call = sub () {
+            caller = gettid();
+            results.push(reader.callFunction("get_error", app));
+        };
+        background call();
+        started = True;
+        # the caller reads the time; before it goes on, a call of the host fails
+        assertTrue(entered.get(60s));
+        assertThrows("FIXTURE-ERROR", "call 2", \DataProviderActionCatalog::checkAppActionOptions(), (app, "act"));
+        gate.dec();
+        hash<auto> rv = results.get(60s);
+        started = False;
+        assertEq({"err": "DATA-PROVIDER-INITIALIZATION-FAILED", "desc": generalText(app)}, rv);
+        assertEq(2, FailingOptions::count{app}, "the job of the caller did not call the callback");
+%else
+        testSkip("the test needs the clock of the retries, which only debug builds can replace");
+%endif
+    }
+
+    #! Checks that the caller for which the worker called the callback gets the error of the callback also when it has
+    #! the name of an error for a missing worker or for a caller that cannot wait, at the first call and at a retry
+    workerErrorNameTest() {
+%ifdef QoreDebug
+        foreach string err in ("DATA-PROVIDER-LAZY-INIT-ERROR", "DATA-PROVIDER-LAZY-WORKER-STOPPED",
+                "SHARED-INIT-CYCLE") {
+            string app = sprintf("QoreTestDynamicOptions%d", ++fixture_id);
+            registerApp(app);
+            on_exit DataProviderActionCatalog::deregisterDynamicApp(app);
+            int calls = 0;
+            string name = err;
+            registerAction(app, sub (reference<hash<DataProviderActionInfo>> info) {
+                throw name, sprintf("call %d", ++calls);
+            });
+            int now_us = 0;
+            setClock(int sub () { return now_us; });
+            on_exit setClock();
+            Program reader = getSandboxedReader();
+            assertEq({"err": err, "desc": "call 1"}, reader.callFunction("get_error", app));
+            assertEq(generalText(app), reader.callFunction("get_error", app).desc);
+            now_us += 1000000;
+            assertEq({"err": err, "desc": "call 2"}, reader.callFunction("get_error", app), "the retry");
+            assertEq(2, calls);
+        }
+%else
+        testSkip("the test needs the clock of the retries, which only debug builds can replace");
+%endif
+    }
+
+    #! Checks that a caller that is loading a module, which cannot wait for the worker, gets the retained failure of a
+    #! callback, also when its retry is due
+    moduleLoadFailureTest() {
+        string app = sprintf("QoreTestDynamicOptions%d", ++fixture_id);
+        registerApp(app);
+        on_exit DataProviderActionCatalog::deregisterDynamicApp(app);
+        registerAction(app, \FailingOptions::run());
+        int now_us = 0;
+        setClock(int sub () { return now_us; });
+        on_exit setClock();
+        assertThrows("FIXTURE-ERROR", "call 1", \DataProviderActionCatalog::checkAppActionOptions(), (app, "act"));
+
+        assertEq("DATA-PROVIDER-INITIALIZATION-FAILED", loadReader(app, "DynamicOptionsNotDue"));
+        now_us += 60000000;
+        assertEq("DATA-PROVIDER-INITIALIZATION-FAILED", loadReader(app, "DynamicOptionsDue"));
+        assertEq(1, FailingOptions::count{app}, "the callback is not called for a caller that is loading a module");
     }
 
     #! Checks that a caller that may not publish waits for the job of the catalog worker that builds the options of

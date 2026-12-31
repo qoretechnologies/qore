@@ -161,6 +161,7 @@ printf(\"job runs at the end: %y\\n\", running.get(60s));
             \nextRequestTest(), False);
         addTestCase("the earlier job waits for its reader first", \hostJobCycleTest(), False);
         addTestCase("the reader waits for its earlier job first", \hostJobCycleTest(), True);
+        addTestCase("the earlier job waits for its reader, which needs options that failed", \hostJobOptionsTest());
         addTestCase("a fork() while a thread waits for the static initializers", \forkTest());
         map addTestCase("a fork() beside the static initializers: " + $1.key, \forkBesideTest(), $1.value),
             ForkBeside.pairIterator();
@@ -1339,6 +1340,66 @@ printf(\"job runs at the end: %y\\n\", running.get(60s));
         assertEq((), DataProviderActionCatalog::getInitializationFailures((h.inner, h.outer, h.other)));
 %else
         testSkip("needs a debug build (waitForHostJobWait())");
+%endif
+    }
+
+    #! The registration on the host thread waits for the app that the reader initializes, and the reader needs the
+    #! options of actions: it gets the retained failure of a callback whose retry is due, as no job can be made
+    hostJobOptionsTest() {
+%ifdef QoreDebug
+        hash<auto> h = getHeldJob();
+        on_exit h.cleanup();
+        string failed = registerApp("WaitedFailedOptions");
+        on_exit DataProviderActionCatalog::deregisterDynamicApp(failed);
+        string first = registerApp("WaitedFirstOptions");
+        on_exit DataProviderActionCatalog::deregisterDynamicApp(first);
+        int failed_runs = 0;
+        int first_runs = 0;
+        registerAction(failed, "inner", {
+            "get_dynamic_options": sub (reference<hash<DataProviderActionInfo>> info) {
+                if (++failed_runs == 1) {
+                    throw "FIXTURE-ERROR", "first call";
+                }
+                info.desc = "built";
+            },
+        });
+        registerAction(first, "inner", {
+            "get_dynamic_options": sub (reference<hash<DataProviderActionInfo>> info) {
+                ++first_runs;
+                info.desc = "built";
+            },
+        });
+        int now_us = 0;
+        DataProviderActionCatalog::setOutputTypeRetryClock(int sub () { return now_us; });
+        on_exit DataProviderActionCatalog::setOutputTypeRetryClock();
+        assertThrows("FIXTURE-ERROR", "first call", \DataProviderActionCatalog::checkAppActionOptions(),
+            (failed, "inner"));
+        now_us += 1000000;
+
+        bool waits;
+        *string ended;
+        auto failed_result;
+        auto first_result;
+        runForWaitedReader(h, sub () {
+            ended = h.readEnded();
+            h.reads_outer.push(True);
+            h.go.push();
+            waits = DataProviderActionCatalog::waitForInitWait(h.host_tid.get(LockLimit), h.outer, LockLimit);
+            failed_result = h.tenant.callFunction("options", failed);
+            first_result = h.tenant.callFunction("options", first);
+        });
+        assertEq("THREAD-CANCELLED", ended, "premise: the scope ended the first wait");
+        assertTrue(waits, "premise: the first job waits for this thread");
+        assertEq("DATA-PROVIDER-INITIALIZATION-FAILED", failed_result, "the callback failed before");
+        assertEq("SHARED-INIT-CYCLE", first_result, "the callback was not called before");
+        assertEq((1, 0), (failed_runs, first_runs), "no callback is called for a reader that cannot wait");
+        # the retry is still due, and is made once the first job has ended
+        assertEq(("inner",), h.tenant.callFunction("read", h.inner));
+        assertEq("built", h.tenant.callFunction("options", failed));
+        assertEq("built", h.tenant.callFunction("options", first));
+        assertEq((2, 1), (failed_runs, first_runs));
+%else
+        testSkip("needs a debug build (waitForInitWait())");
 %endif
     }
 
