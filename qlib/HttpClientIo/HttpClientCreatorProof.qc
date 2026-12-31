@@ -1099,7 +1099,7 @@ public final class HttpClientCreatorProof {
 
     #! Returns True if a URL gives a UNIX domain socket path exactly when its authority is a canonical socket authority
     /** The host and port after the user information must be \c "socket=" followed by the path that parse_url() gives
-        with every reserved character encoded (as @ref encode_url() "encode_url(path, True)" and
+        with every reserved character encoded (as @ref Qore::encode_url() "encode_url(path, True)" and
         @ref Qore::HTTPClient::getURL() "HTTPClient::getURL()" give it), with no port, so that the path is the only
         one that the URL can be read as: a raw \c "@", \c "%", \c ":", \c "#" or \c "?" in the path, or an encoded
         path that decodes to another path, does not match; and a URL whose authority is not a socket authority must not

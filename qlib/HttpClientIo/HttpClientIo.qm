@@ -3487,7 +3487,7 @@ HttpClientConnectionManager mgr(<HttpClientConnectionManagerOptions>{
     #! Returns a request target or URL for a log message or an exception, with sensitive query values masked
     /** The values of the query parameters with sensitive names are masked as with
         @ref HttpServer::mask_sensitive_url_query_values() "mask_sensitive_url_query_values()" (the default
-        @ref HttpServer::HttpQueryLogMasking::NameMasked "NameMasked" mode); the log masks of a connection manager
+        @ref HttpServer::HttpQueryLogMasking "NameMasked" mode); the log masks of a connection manager
         (see @ref HttpClientIo::HttpClientConnectionManager::addLogMask() "addLogMask()") apply to log messages after
         this; with the @ref HttpClientIo::HttpClientRequestOptions::hide_target "hide_target" option of the request that
         the thread makes, nothing of the target is given

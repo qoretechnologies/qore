@@ -1221,7 +1221,7 @@ public class BedrockLlmProvider inherits QoreLlmUtils::AbstractLlmProvider, Http
         deliverStreamEvent(callback, <QoreLlmUtils::ChatStreamEvent>{"done": True}, opts);
     }
 
-    #! Returns @ref True: the asynchronous chat calls hold no thread while they wait for Bedrock
+    #! Returns @ref True "True": the asynchronous chat calls hold no thread while they wait for Bedrock
     /** @ref startChatAsync() sends the Converse request of @ref chat(), and @ref startChatStreamAsync() opens the
         ConverseStream of @ref chatStream(), through the async I/O controller.
 

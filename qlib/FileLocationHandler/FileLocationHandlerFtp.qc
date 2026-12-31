@@ -111,7 +111,7 @@ class FileLocationHandlerFtpPollOperation inherits Qore::AbstractPollOperation<a
         @param ssl_verify_cert the TLS verification setting; @ref nothing: the process-wide TLS verification mode
         applies
         @param ssl_trust_store the CA certificates that the server is verified against, if not those of the process
-        @param max_response_body_size the maximum size in bytes of the file; 0 or @ref nothing: no limit
+        @param max_response_body_size the maximum size in bytes of the file; 0 or @ref nothing "nothing": no limit
 
         @throw LOCATION-ERROR the location does not name a file
         @throw FTP-OPTION-ERROR \a max_response_body_size is negative

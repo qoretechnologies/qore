@@ -6610,7 +6610,7 @@ public class LogUrlNameChecker {
 
         @return @ref LogEncodedItem::Value if hasEncodedSensitiveParam() is @ref True "True" for the text; else
         @ref LogEncodedItem::Name if a decoded text is a sensitive name (as \c "pass%77ord") or ends in one after a
-        separator (as \c "x%26state"); else @ref LogEncodedItem::Shown
+        separator (as \c "x%26state"); else @ref Logger::LogEncodedItem "LogEncodedItem::Shown"
     */
     LogEncodedItem checkEncodedItem(string text) {
         bool keep = LogUrlNameChecker::isKey(text);
@@ -6874,9 +6874,9 @@ public class LogUrlNameChecker {
         cannot be decoded, with its value, also an empty one, and all that follows it
       - the path from the segment that has such a name before a \c "=" (as \c "/cb%3Ftoken%3Dt"), also after a path
         parameter, and all that follows it
-    - @ref LogQueryMasking::MaskAll: every value is masked, also a parameter without a name (as in \c "?abc"),
+    - @ref LogQueryMasking::MaskAll "LogQueryMasking::MaskAll": every value is masked, also a parameter without a name (as in \c "?abc"),
       which is replaced as a whole, and all that @ref LogQueryMasking::NameMasked masks, such as a name that holds a value
-    - @ref LogQueryMasking::Full: nothing is masked
+    - @ref LogQueryMasking::Full "LogQueryMasking::Full": nothing is masked
 
     @par Example:
     @code{.py}
@@ -6911,8 +6911,8 @@ public string sub log_mask_url_query_values(string path,
     @ref log_mask_value():
     - @ref LogQueryMasking::NameMasked (the default): the value of each top-level key with a sensitive name (see
       @ref log_is_sensitive_query_param()) is masked
-    - @ref LogQueryMasking::MaskAll: every top-level value is masked
-    - @ref LogQueryMasking::Full: only the keys of @ref log_is_sensitive_key() are masked, as by
+    - @ref LogQueryMasking::MaskAll "LogQueryMasking::MaskAll": every top-level value is masked
+    - @ref LogQueryMasking::Full "LogQueryMasking::Full": only the keys of @ref log_is_sensitive_key() are masked, as by
       @ref log_mask_value()
 
     An empty value (an empty string or no value) is kept.
@@ -8718,7 +8718,7 @@ string sub log_get_masked_exception_text(auto value) {
     closed to bound its work: in a hash of more than 256 keys or about 2.5 MB of keys and values, or with
     a name of more than 256 characters, the value keys (\c value, \c values, \c val, \c data and \c content) are
     masked.  The masking in a request context (its \c query_log_mask key) applies whole if it has at most 32 parts (see
-    @ref value_exceeds()), and it then counts as one element of the hash that is masked.  If it is larger, only the path
+    @ref Qore::value_exceeds() "value_exceeds()"), and it then counts as one element of the hash that is masked.  If it is larger, only the path
     of a request target in the context is given, and nothing of a path that is not plain text.
 
     @par Example:

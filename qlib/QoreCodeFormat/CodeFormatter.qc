@@ -395,7 +395,7 @@ public class CodeFormatter {
         #! The last text whose comments @ref getEmittedComments() read
         *string emittedCommentsText;
 
-        #! The comments of @ref emittedCommentsText: the number of each, by normalized text
+        #! The comments of @ref emittedCommentsText "emittedCommentsText": the number of each, by normalized text
         hash<string, int> emittedComments;
 
         #! Index tracking which comments have been emitted

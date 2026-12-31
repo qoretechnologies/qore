@@ -202,7 +202,7 @@ FileLocationHandler::writeFileToLocation("conn://prod-s3/reports/2026-08.csv", t
     checked with
     @ref FileLocationHandler::AbstractFileLocationHandler::checkTextEncoding() "AbstractFileLocationHandler::checkTextEncoding()".
     The \c encoding_errors read option of the handlers that read text says what text that is not valid gives, one of
-    the @ref encoding_errors_constants:
+    the @ref encoding_errors_constants "encoding error constants":
     - \c "raise" (the default): an \c INVALID-ENCODING exception is raised
     - \c "latin1": the text is returned as \c ISO-8859-1, with its bytes (for data in ISO-8859-1, such as EDIFACT
       and HL7 v2 data often are)

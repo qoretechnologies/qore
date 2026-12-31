@@ -97,7 +97,7 @@ module NdjsonDataProvider {
     @ref NdjsonDataProvider::InputStreamNdjsonIterator "InputStreamNdjsonIterator" and the read data provider (with
     a \c path or a \c stream) read each line with a @ref Qore::StreamReader "StreamReader", which checks it in the
     encoding of the input; the \c encoding_errors option says what a line that is not valid gives, one of the
-    @ref encoding_errors_constants:
+    @ref encoding_errors_constants "encoding error constants":
     - \c "raise" (the default): an \c INVALID-ENCODING exception is raised, with the line number; with
       \c skip_invalid_json, the line is skipped instead, as a line that is not valid JSON is, and the lines after
       it are read

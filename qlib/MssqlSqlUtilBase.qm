@@ -3111,7 +3111,7 @@ public class MssqlTable inherits SqlUtil::AbstractTable {
         return "with";
     }
 
-    #! Returns @ref False: a recursive query needs \c UNION \c ALL on SQL Server
+    #! Returns @ref False "False": a recursive query needs \c UNION \c ALL on SQL Server
     /** @since MssqlSqlUtilBase 1.1
     */
     private bool recursiveQuerySupportsUnionDistinctImpl() {

@@ -2263,7 +2263,7 @@ vda.run();
         @return the \c dataId of the data breakpoint, or @ref NULL with the reason in \c description if the variable
         cannot be watched; \c description (the variable, as \c "h.a[2]", with the number of elements and keys of a
         list or hash, as \c "h (3 elements)"), \c accessTypes (only \c "write": reads cannot be watched) and
-        \c canPersist (@ref False: a data breakpoint is not kept for another session)
+        \c canPersist (@ref False "False": a data breakpoint is not kept for another session)
     */
     public hash vsc_dataBreakpointInfo(hash args) {
         hash<auto> rv = hash<auto>{

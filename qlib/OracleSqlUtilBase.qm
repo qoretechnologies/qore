@@ -266,7 +266,7 @@ list<hash<auto>> l = ds.selectRows("select * from schema.table where created > c
 
     @section ora_fk_actions Foreign Constraint Referential Actions on Oracle
 
-    Oracle supports only these @ref SqlUtil::fk_actions "referential actions" of a foreign constraint (the
+    Oracle supports only these @ref fk_actions "referential actions" of a foreign constraint (the
     \c on_delete and \c on_update foreign constraint options):
     - \c on_delete: @ref SqlUtil::FK_CASCADE "FK_CASCADE" (<tt>ON DELETE CASCADE</tt>),
       @ref SqlUtil::FK_SET_NULL "FK_SET_NULL" (<tt>ON DELETE SET NULL</tt>), or no value or
@@ -1393,7 +1393,7 @@ public class OracleForeignConstraint inherits SqlUtil::AbstractForeignConstraint
     /** @param rule the \c DELETE_RULE of the constraint in \c ALL_CONSTRAINTS: \c "CASCADE", \c "SET NULL" or
         \c "NO ACTION"
 
-        @return the referential action (see @ref SqlUtil::fk_actions "fk_actions"), or NOTHING for the database
+        @return the referential action (see @ref fk_actions "fk_actions"), or NOTHING for the database
         default (\c "NO ACTION")
 
         @since OracleSqlUtilBase 1.7
@@ -2637,7 +2637,7 @@ public class OracleDatabase inherits SqlUtil::AbstractDatabase {
         return new OracleView(name, src, NOTHING, NOTHING, NOTHING, NOTHING, NOTHING, NOTHING, False, False);
     }
 
-    #! Returns @ref True: Oracle has view comments
+    #! Returns @ref True "True": Oracle has view comments
     /** @since OracleSqlUtilBase 1.7
     */
     bool supportsViewComments() {
@@ -5502,7 +5502,7 @@ end;", getSqlValue(schema.upr()), getSqlValue(name.upr()), getSqlValue(interim),
         return tablespace;
     }
 
-    #! Returns @ref True: Oracle has table comments
+    #! Returns @ref True "True": Oracle has table comments
     /** @since OracleSqlUtilBase 1.7
     */
     bool supportsTableComments() {
@@ -7041,7 +7041,7 @@ group by p.index_name", schema.upr(), name.upr());
         # a DATE never equals a value with fractional seconds; the generic comparison is used
     }
 
-    #! Returns @ref False: Oracle refuses bind values in a create-as-select, whose values are given in the SQL
+    #! Returns @ref False "False": Oracle refuses bind values in a create-as-select, whose values are given in the SQL
     /** The values are given with getInlineSqlValue(), in the time zone of the datasource (its \c "timezone" option),
         as the oracle driver binds them
 
@@ -8075,7 +8075,7 @@ group by p.index_name", schema.upr(), name.upr());
         return "with";
     }
 
-    #! Returns @ref False: a recursive query needs \c UNION \c ALL on Oracle
+    #! Returns @ref False "False": a recursive query needs \c UNION \c ALL on Oracle
     /** @since OracleSqlUtilBase 1.7
     */
     private bool recursiveQuerySupportsUnionDistinctImpl() {

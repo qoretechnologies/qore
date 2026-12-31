@@ -170,7 +170,7 @@ hash<auto> desc = {
 
     @subsection mysql_identifiers Identifiers and String Literals on MySQL
 
-    Names are given to MySQL as described in @ref sql_identifiers: an ordinary name (a letter, an underscore or a
+    Names are given to MySQL as described in @ref sql_identifiers "SQL Identifiers": an ordinary name (a letter, an underscore or a
     character from U+0080 to U+FFFF, then letters, digits, underscores, dollar signs or such characters) that is
     not a reserved word is given as before, and any other name is given in backticks with each backtick doubled
     (ex: <tt>`Order Date`</tt>, <tt>`a``b`</tt>), so that a name can never change the SQL that it is part of.  A
@@ -3633,7 +3633,7 @@ end";
         private *list getCreateMiscSqlImpl(*hash opt, bool cache) {
         }
 
-        #! Returns @ref True: MySQL and MariaDB have table comments
+        #! Returns @ref True "True": MySQL and MariaDB have table comments
         /** @since MysqlSqlUtil 1.6
         */
         bool supportsTableComments() {

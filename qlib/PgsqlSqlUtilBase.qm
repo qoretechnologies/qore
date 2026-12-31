@@ -219,7 +219,7 @@ hash<auto> schema = {
     @endcode
 
     Changing an attribute of a composite type that backs one or more typed tables (<tt>CREATE TABLE ... OF type</tt>)
-    across wall-clock and zone-aware temporal types follows @ref sqlutil_timestamp_alignment: populated typed tables
+    across wall-clock and zone-aware temporal types follows @ref sqlutil_timestamp_alignment "Aligning timestamp columns with different time-zone semantics": populated typed tables
     require a single shared explicit zone in \c timestamp_source_zones, conflicting zones or unsupported transitions
     raise \c TIMESTAMP-ZONE-ALIGNMENT-NOT-SUPPORTED, and empty typed tables are rechecked under lock when the plan runs.
 
@@ -6120,7 +6120,7 @@ public class PgsqlDatabase inherits SqlUtil::AbstractDatabase {
         return new PgsqlView(name, src);
     }
 
-    #! Returns @ref True: PostgreSQL has view comments
+    #! Returns @ref True "True": PostgreSQL has view comments
     /** @since PgsqlSqlUtilBase 1.19
     */
     bool supportsViewComments() {
@@ -10354,7 +10354,7 @@ public class PgsqlTable inherits SqlUtil::AbstractTable {
         return pgsql_quote_identifier(schema) + "." + pgsql_quote_identifier(relname);
     }
 
-    #! Returns @ref nothing: PostgreSQL supports recursive queries (see @ref select_option_recursive)
+    #! Returns @ref nothing "nothing": PostgreSQL supports recursive queries (see @ref select_option_recursive)
     /** @since PgsqlSqlUtilBase 1.19
     */
     private *string getRecursiveQueryUnsupportedReasonImpl() {
@@ -11667,7 +11667,7 @@ public class PgsqlTable inherits SqlUtil::AbstractTable {
         return "";
     }
 
-    #! Returns @ref True: PostgreSQL has table comments
+    #! Returns @ref True "True": PostgreSQL has table comments
     /** @since PgsqlSqlUtilBase 1.19
     */
     bool supportsTableComments() {

@@ -1956,7 +1956,7 @@ public class OpenAiLlmProvider inherits QoreLlmUtils::AbstractLlmProvider, HttpC
         }, opts);
     }
 
-    #! Returns @ref True: the asynchronous chat calls of this provider hold no thread while they wait
+    #! Returns @ref True "True": the asynchronous chat calls of this provider hold no thread while they wait
     bool supportsAsyncChat() {
         return True;
     }

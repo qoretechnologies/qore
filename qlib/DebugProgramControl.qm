@@ -2698,7 +2698,7 @@ public namespace DebugProgramControl {
 
             @return a hash with \c supported (@ref True if the variable can be watched), \c description (the target, as
             \c "h.a[2]", with the number of elements and keys of a hash or a list, as <tt>"h (3 elements)"</tt>),
-            \c accesstypes (<tt>("write",)</tt>), \c canpersist (@ref False: a data breakpoint is not kept for another
+            \c accesstypes (<tt>("write",)</tt>), \c canpersist (@ref False "False": a data breakpoint is not kept for another
             debug session), \c local (@ref True for a local or closure-bound variable), \c kind (\c "global",
             \c "local", \c "closure", \c "member" or \c "thread_local") and \c elements (the number of elements and
             keys of the value; for a \c thread_local variable, of the value of the stopped thread)
