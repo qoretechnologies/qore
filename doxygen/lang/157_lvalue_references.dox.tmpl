@@ -104,6 +104,14 @@ printf("%y\n", h.fullType()); # "hash<string, int>"
     When the referenced value already satisfies the restriction, binding the reference leaves the lvalue
     untouched.
 
+    On a <tt>reference<int></tt>, the operators <tt>+=</tt>, <tt>-=</tt>, <tt>++</tt>, and <tt>\--</tt> do integer
+    arithmetic, and on a <tt>reference<int></tt> or a <tt>reference<float></tt>, the operators <tt>/</tt>,
+    <tt>==</tt>, <tt>!=</tt>, <tt>&lt;</tt>, <tt>&lt;=</tt>, <tt>&gt;</tt>, and <tt>&gt;=</tt> make the integer or
+    floating-point operation that the declared type gives with the other operand (<tt>==</tt> and <tt>!=</tt> on a
+    <tt>reference<bool></tt> likewise compare bools) and convert the value for it, also when the lvalue has a wider type
+    and holds a value of another type, while <tt>+</tt>, <tt>-</tt>, and <tt>*</tt> go by the value, so that
+    <tt>r = r + 1</tt> can give another result than <tt>r += 1</tt>.
+
     The @ref reference_complex_type "reference" elements of a value that is stored into a variable, a member or an
     element of a container are bound before the value is stored, with no lock of the target held, so a reference
     can refer to the target's own object or variable, and threads whose stores refer to each other's targets do not

@@ -672,7 +672,7 @@ const LocalVar* qore_ir_get_written_local(
 
 // A new opcode can store to a local variable: decide in qore_ir_get_local_store_kind() if its store checks the value,
 // then change the number.
-static constexpr uint16_t QORE_IR_LAST_CLASSIFIED_STORE_OPCODE = 454;
+static constexpr uint16_t QORE_IR_LAST_CLASSIFIED_STORE_OPCODE = 460;
 static_assert(QORE_IR_MAX_OPCODE == QORE_IR_LAST_CLASSIFIED_STORE_OPCODE,
     "new IR opcode: classify it in qore_ir_get_local_store_kind()");
 
@@ -1233,6 +1233,12 @@ static bool qore_ir_opcode_holds_operands(QoreIROpcode op) {
         case QoreIROpcode::LePlugin:
         case QoreIROpcode::GtPlugin:
         case QoreIROpcode::GePlugin:
+        case QoreIROpcode::EqReferenceInt:
+        case QoreIROpcode::EqReferenceFloat:
+        case QoreIROpcode::EqReferenceBool:
+        case QoreIROpcode::NeReferenceInt:
+        case QoreIROpcode::NeReferenceFloat:
+        case QoreIROpcode::NeReferenceBool:
         case QoreIROpcode::CmpAny:
         case QoreIROpcode::Not:
         case QoreIROpcode::ToBool:
@@ -6507,10 +6513,12 @@ static QoreIRFixedAggregateScalarizationStats qore_ir_scalar_replace_fixed_aggre
                     switch (operation) {
                         case LVCompoundOp::AddAssign:
                         case LVCompoundOp::AddAssignTimeout:
+                        case LVCompoundOp::AddAssignInt:
                             opcode = QoreIROpcode::AddAssignInt;
                             return true;
                         case LVCompoundOp::SubAssign:
                         case LVCompoundOp::SubAssignTimeout:
+                        case LVCompoundOp::SubAssignInt:
                             opcode = QoreIROpcode::SubAssignInt;
                             return true;
                         case LVCompoundOp::MulAssign:
@@ -10768,6 +10776,12 @@ static bool qore_ir_instruction_runs_code(const QoreIRInstruction& inst) {
         case QoreIROpcode::LePlugin:
         case QoreIROpcode::GtPlugin:
         case QoreIROpcode::GePlugin:
+        case QoreIROpcode::EqReferenceInt:
+        case QoreIROpcode::EqReferenceFloat:
+        case QoreIROpcode::EqReferenceBool:
+        case QoreIROpcode::NeReferenceInt:
+        case QoreIROpcode::NeReferenceFloat:
+        case QoreIROpcode::NeReferenceBool:
         case QoreIROpcode::NewObject:
         case QoreIROpcode::Backquote:
         case QoreIROpcode::BackgroundInt:
@@ -11811,6 +11825,9 @@ static size_t qore_ir_specialize_bounded_typed_list_reads(QoreIRFunction& func,
                 case QoreIROpcode::ClearImplicitLoopElement: case QoreIROpcode::PopImplicitLoopContext:
                 case QoreIROpcode::PinCallTarget: case QoreIROpcode::PinMemberCallTarget:
                 case QoreIROpcode::IteratorElementType:
+                case QoreIROpcode::EqReferenceInt: case QoreIROpcode::EqReferenceFloat:
+                case QoreIROpcode::EqReferenceBool: case QoreIROpcode::NeReferenceInt:
+                case QoreIROpcode::NeReferenceFloat: case QoreIROpcode::NeReferenceBool:
                     return false;
             }
 #ifdef DEBUG

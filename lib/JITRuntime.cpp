@@ -24859,6 +24859,21 @@ extern "C" DLLEXPORT uint64_t qore_rt_self_member_assign_mode(
 }
 
 // documented in QoreIRInterpreter.h
+QORE_INTERN_NOINLINE int64 qore_rt_apply_lvalue_int_incdec(LValueHelper& lvh, LVUnaryOp op) {
+    switch (op) {
+        case LVUnaryOp::PreIncInt:
+            return lvh.preIncrementBigInt("<++ (pre) operator>");
+        case LVUnaryOp::PreDecInt:
+            return lvh.preDecrementBigInt("<-- (pre) operator>");
+        case LVUnaryOp::PostIncInt:
+            return lvh.postIncrementBigInt("<++ (post) operator>");
+        default:
+            assert(op == LVUnaryOp::PostDecInt);
+            return lvh.postDecrementBigInt("<-- (post) operator>");
+    }
+}
+
+// documented in QoreIRInterpreter.h
 QoreValue qore_rt_apply_lvalue_compound(LValueHelper& lvh,
         LVCompoundOp compound_op, ValueHolder& rhs_holder,
         ExceptionSink* xsink) {
@@ -24872,6 +24887,12 @@ QoreValue qore_rt_apply_lvalue_compound(LValueHelper& lvh,
         case LVCompoundOp::SubAssign:
         case LVCompoundOp::SubAssignTimeout:
             res = doMinusEqualsOnLValue(lvh, rhs, xsink, compound_op == LVCompoundOp::SubAssignTimeout);
+            break;
+        case LVCompoundOp::AddAssignInt:
+            res = qore_int_plus_equals_lvalue(lvh, rhs);
+            break;
+        case LVCompoundOp::SubAssignInt:
+            res = qore_int_minus_equals_lvalue(lvh, rhs, xsink);
             break;
         default: {
             qore_type_t vtype = lvh.getType();
@@ -25288,7 +25309,7 @@ extern "C" DLLEXPORT QORE_INTERN_NOINLINE uint64_t qore_rt_lv_path_int_list_comp
 static uint64_t qore_rt_self_member_compound_impl(const char* member_name, int32_t compound_op,
         ValueHolder& rhs_holder, ExceptionSink* xsink) {
     if (*xsink || compound_op < static_cast<int32_t>(LVCompoundOp::AddAssign)
-            || compound_op > static_cast<int32_t>(LVCompoundOp::SubAssignTimeout)) {
+            || compound_op > static_cast<int32_t>(LVCompoundOpLast)) {
         return toBits(QoreValue());
     }
     // the member is resolved again if the store is made again (qore#7391)
@@ -26272,6 +26293,12 @@ extern "C" DLLEXPORT uint64_t qore_rt_lv_path_unary(
                 break;
             case LVUnaryOp::PostDec:
                 qore_rt_apply_lvalue_incdec<LVUnaryOp::PostDec>(lvh, inst->ref_rv, res);
+                break;
+            case LVUnaryOp::PreIncInt:
+            case LVUnaryOp::PreDecInt:
+            case LVUnaryOp::PostIncInt:
+            case LVUnaryOp::PostDecInt:
+                res = qore_rt_apply_lvalue_int_incdec(lvh, inst->unary_op);
                 break;
             case LVUnaryOp::EnsureUnique: {
                 // the container of a variable that a weak reference is taken of (qore#5756); the count of its weak
@@ -32741,7 +32768,7 @@ extern "C" DLLEXPORT uint64_t qore_rt_object_member_compound_get_aot(
             || !member_name || !*member_name
             || value_param < 0 || value_param >= nargs
             || compound_op < static_cast<int32_t>(LVCompoundOp::AddAssign)
-            || compound_op > static_cast<int32_t>(LVCompoundOp::SubAssignTimeout)) {
+            || compound_op > static_cast<int32_t>(LVCompoundOpLast)) {
         return qore_rt_dot_eval_object_method_direct_aot(
             ctx, slot, base_bits, args, nargs, xsink);
     }

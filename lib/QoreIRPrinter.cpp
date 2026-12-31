@@ -444,6 +444,12 @@ static const char* opcodeName(QoreIROpcode op) {
         case QoreIROpcode::LePlugin: return "le.plugin";
         case QoreIROpcode::GtPlugin: return "gt.plugin";
         case QoreIROpcode::GePlugin: return "ge.plugin";
+        case QoreIROpcode::EqReferenceInt: return "eq.reference.int";
+        case QoreIROpcode::EqReferenceFloat: return "eq.reference.float";
+        case QoreIROpcode::EqReferenceBool: return "eq.reference.bool";
+        case QoreIROpcode::NeReferenceInt: return "ne.reference.int";
+        case QoreIROpcode::NeReferenceFloat: return "ne.reference.float";
+        case QoreIROpcode::NeReferenceBool: return "ne.reference.bool";
         case QoreIROpcode::HandlerReturn: return "handler.return";
         case QoreIROpcode::IteratorElementType: return "iterator.element.type";
         case QoreIROpcode::IteratorRelease: return "iterator.release";
@@ -650,10 +656,10 @@ void QoreIRPrinter::print(const QoreIRFunction& func, std::ostream& out) {
                 if (path_inst) {
                     static const char* const unary_names[] = {
                         "pre-inc", "pre-dec", "post-inc", "post-dec", "remove", "delete", "shift", "pop", "trim",
-                        "chomp", "ensure-unique",
+                        "chomp", "ensure-unique", "pre-inc-int", "pre-dec-int", "post-inc-int", "post-dec-int",
                     };
                     static_assert(sizeof(unary_names) / sizeof(unary_names[0])
-                        == static_cast<size_t>(LVUnaryOp::EnsureUnique) + 1, "a name for each LVUnaryOp");
+                        == static_cast<size_t>(LVUnaryOp::PostDecInt) + 1, "a name for each LVUnaryOp");
                     size_t index = static_cast<size_t>(path_inst->unary_op);
                     if (index < sizeof(unary_names) / sizeof(unary_names[0])) {
                         out << " " << unary_names[index];

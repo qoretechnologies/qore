@@ -9622,11 +9622,50 @@ QoreIROpcode QoreIRLowering::selectComparisonOpcode(const QoreValue& left, const
     return selectNumericOpcode(left, right, int_op, float_op, any_op);
 }
 
+//! Returns true if \a operand is read through a reference, or its type depends on the target type of one
+/** A variable of a reference type and an expression over it are marked (ParseNode::hasNarrowedType()); a class member
+    has the reference type itself.
+
+    An expression with an inferred type (ParseNode::valueHasInferredType()) is marked too, so the callers exclude it
+*/
+static bool qore_ir_operand_type_is_from_reference(const QoreValue& operand) {
+    return ParseNode::valueHasNarrowedType(operand) || QoreTypeInfo::isReference(getExprTypeInfo(operand));
+}
+
+//! Returns true if the int form that the parser chose for += -= ++ or -- comes from the target type of a reference
+/** The int form makes integer arithmetic whatever the lvalue holds: the operations of the lvalue path that go by the
+    value would give another result, so the path operation is given its int form (LVCompoundOp::AddAssignInt,
+    LVUnaryOp::PreIncInt).  An inferred type (QoreParseAnalysis::InferredType) chooses no form: such an lvalue goes by
+    its value.  Any other lvalue of an int form holds an int or no value, and both operations give the same.
+*/
+static bool qore_ir_int_form_is_from_reference(const QoreValue& lvalue) {
+    return qore_ir_operand_type_is_from_reference(lvalue) && !ParseNode::valueHasInferredType(lvalue);
+}
+
+//! Returns true if the form that the parser chose for a comparison comes from the target type of a reference
+/** An inferred type (QoreParseAnalysis::InferredType) chooses no form
+*/
+static bool qore_ir_comparison_form_is_from_reference(const QoreValue& left, const QoreValue& right) {
+    return (qore_ir_operand_type_is_from_reference(left) || qore_ir_operand_type_is_from_reference(right))
+        && !ParseNode::valueHasInferredType(left) && !ParseNode::valueHasInferredType(right);
+}
+
 QoreIROpcode QoreIRLowering::selectSpecializedComparisonOpcode(qore_type_t node_spec,
         const QoreValue& left, const QoreValue& right,
         QoreIROpcode int_op, QoreIROpcode float_op, QoreIROpcode any_op) {
     QoreIROpcode op = selectComparisonOpcode(left, right, int_op, float_op, any_op);
-    if (op != any_op || (node_spec != NT_INT && node_spec != NT_FLOAT) || !parse_context) {
+    if (op != any_op || (node_spec != NT_INT && node_spec != NT_FLOAT)) {
+        return op;
+    }
+    // A comparison through a reference is made in the form that the parser chose by the target type of the reference,
+    // as in the AST interpreter.  The lvalue can hold a value of any type: its value stays boxed (getAnalysis()), and
+    // the typed comparison converts each boxed operand, with getAsBigInt() or getAsFloat() in the IR interpreter
+    // (QoreIRInterpreter::evalComparison()) and with the same conversion in native code (ensureIntTypeInline(),
+    // ensureFloatType()).
+    if (qore_ir_comparison_form_is_from_reference(left, right)) {
+        return node_spec == NT_INT ? int_op : float_op;
+    }
+    if (!parse_context) {
         return op;
     }
     // Keep the typed int/float comparison opcode when the AST operator node itself chose bigInt* or float*
@@ -13537,7 +13576,8 @@ QoreIRValue QoreIRLowering::lowerPlusEquals(const QoreValue& expr, std::string& 
         {
             QoreIRValue path_result = tryEmitLValuePathOp(QoreIROpcode::LValuePathCompound,
                 op->getLeft(), &right, op->loc, error, AssignmentMode::Normal,
-                op->hasTimeoutOperand() ? LVCompoundOp::AddAssignTimeout : LVCompoundOp::AddAssign);
+                force_int && qore_ir_int_form_is_from_reference(op->getLeft()) ? LVCompoundOp::AddAssignInt
+                    : (op->hasTimeoutOperand() ? LVCompoundOp::AddAssignTimeout : LVCompoundOp::AddAssign));
             if (path_result.isValid()) {
                 if (stable_change) {
                     builder.getFunction()->stable_loop_changes.insert(path_result.id);
@@ -13828,8 +13868,9 @@ QoreIRValue QoreIRLowering::lowerMinusEquals(const QoreValue& expr, std::string&
     if (!left_var) {
         // the int-specialized operator subtracts 0 for an operand with no value (QoreIntMinusEqualsOperatorNode), so
         // that an lvalue with no value gets 0, where the generic operator leaves the lvalue unchanged; the lvalue
-        // path applies the generic operator, so the operand is given as 0 instead
-        if (force_int) {
+        // path applies the generic operator, so the operand is given as 0 instead; its int form converts the operand
+        const bool int_path = force_int && qore_ir_int_form_is_from_reference(op->getLeft());
+        if (force_int && !int_path) {
             QoreIRValue is_nothing = builder.createUnaryOp(QoreIROpcode::IsNullOrNothing, right, op->loc)->result;
             QoreIRBasicBlock* value_block = builder.getBlock();
             QoreIRBasicBlock* zero_block = createBlock("me.int.nothing");
@@ -13853,7 +13894,8 @@ QoreIRValue QoreIRLowering::lowerMinusEquals(const QoreValue& expr, std::string&
         {
             QoreIRValue path_result = tryEmitLValuePathOp(QoreIROpcode::LValuePathCompound,
                 op->getLeft(), &right, op->loc, error, AssignmentMode::Normal,
-                op->hasTimeoutOperand() ? LVCompoundOp::SubAssignTimeout : LVCompoundOp::SubAssign);
+                int_path ? LVCompoundOp::SubAssignInt
+                    : (op->hasTimeoutOperand() ? LVCompoundOp::SubAssignTimeout : LVCompoundOp::SubAssign));
             if (path_result.isValid()) {
                 return path_result;
             }
@@ -14641,6 +14683,10 @@ QoreIRValue QoreIRLowering::lowerPreIncDec(const QoreValue& expr, const QoreValu
             unary_op = increment ? LVUnaryOp::PostInc : LVUnaryOp::PostDec;
             ref_rv = false;
         }
+        if (int_op && qore_ir_int_form_is_from_reference(lvexp)) {
+            unary_op = post ? (increment ? LVUnaryOp::PostIncInt : LVUnaryOp::PostDecInt)
+                : (increment ? LVUnaryOp::PreIncInt : LVUnaryOp::PreDecInt);
+        }
         QoreIRValue path_result = tryEmitLValuePathOp(QoreIROpcode::LValuePathUnary,
             lvexp, nullptr, loc, error, AssignmentMode::Normal, LVCompoundOp::AddAssign, unary_op,
             LVBinaryMutOp::Push, QoreValue(), ref_rv);
@@ -14734,8 +14780,11 @@ QoreIRValue QoreIRLowering::lowerPostIncrement(const QoreValue& expr, std::strin
     }
     // Path-based unary for complex lvalues
     {
+        const bool int_path = dynamic_cast<const QoreIntPostIncrementOperatorNode*>(node)
+            && qore_ir_int_form_is_from_reference(lvexp);
         QoreIRValue path_result = tryEmitLValuePathOp(QoreIROpcode::LValuePathUnary,
-            lvexp, nullptr, base_op->loc, error, AssignmentMode::Normal, LVCompoundOp::AddAssign, LVUnaryOp::PostInc);
+            lvexp, nullptr, base_op->loc, error, AssignmentMode::Normal, LVCompoundOp::AddAssign,
+            int_path ? LVUnaryOp::PostIncInt : LVUnaryOp::PostInc);
         if (path_result.isValid()) {
             return path_result;
         }
@@ -14825,8 +14874,11 @@ QoreIRValue QoreIRLowering::lowerPostDecrement(const QoreValue& expr, std::strin
     }
     // Path-based unary for complex lvalues
     {
+        const bool int_path = dynamic_cast<const QoreIntPostDecrementOperatorNode*>(node)
+            && qore_ir_int_form_is_from_reference(lvexp);
         QoreIRValue path_result = tryEmitLValuePathOp(QoreIROpcode::LValuePathUnary,
-            lvexp, nullptr, base_op->loc, error, AssignmentMode::Normal, LVCompoundOp::AddAssign, LVUnaryOp::PostDec);
+            lvexp, nullptr, base_op->loc, error, AssignmentMode::Normal, LVCompoundOp::AddAssign,
+            int_path ? LVUnaryOp::PostDecInt : LVUnaryOp::PostDec);
         if (path_result.isValid()) {
             return path_result;
         }
@@ -14946,6 +14998,24 @@ QoreIROpcode QoreIRLowering::comparisonOpcode(const QoreOperatorNode* node) {
         op = has_spec
             ? selectSpecializedComparisonOpcode(spec, left_expr, right_expr, i, f, a)
             : selectComparisonOpcode(left_expr, right_expr, i, f, a);
+    }
+    // == and != through a reference take the form of its target type, but as in the AST interpreter only after a buffer
+    // and a value of a plugin operation's type, which the lvalue can hold too (evalValuesCommon()); / and the order
+    // operators convert any value at once there (their pfunc)
+    if (node->hasNarrowedType()) {
+        auto* eq = dynamic_cast<const QoreLogicalEqualsOperatorNode*>(node);
+        if (eq && qore_ir_comparison_form_is_from_reference(left_expr, right_expr)) {
+            const bool is_ne = a == QoreIROpcode::NeAny;
+            if (spec == NT_INT) {
+                return is_ne ? QoreIROpcode::NeReferenceInt : QoreIROpcode::EqReferenceInt;
+            }
+            if (spec == NT_FLOAT) {
+                return is_ne ? QoreIROpcode::NeReferenceFloat : QoreIROpcode::EqReferenceFloat;
+            }
+            if (eq->hasBoolSpecialization()) {
+                return is_ne ? QoreIROpcode::NeReferenceBool : QoreIROpcode::EqReferenceBool;
+            }
+        }
     }
     // a comparison whose operands may hold a plugin value dispatches to the plugin operation (qore#5911)
     if (plugin && comparisonMayDispatchToPlugin(op, node)) {
@@ -15117,6 +15187,16 @@ QoreIRValue QoreIRLowering::lowerMinus(const QoreValue& expr, std::string& error
     return lowerBinaryOpOrInvoke(op, expr, left, right, minus->loc, error);
 }
 
+//! Returns true if == or != compares the operands as bools because a class member is declared as a reference<bool>
+/** The type of the comparison is bool then, so each operand is converted to a bool first and the two bools are compared
+    by the comparison of ints; compiled code always has the default boolean conversion.  A comparison through a variable
+    of a reference type has an opcode of its own (QoreIROpcode::EqReferenceBool; see comparisonOpcode()).
+*/
+static bool qore_ir_compares_reference_bools(const QoreLogicalEqualsOperatorNode* op) {
+    return !op->hasNarrowedType() && op->hasBoolSpecialization()
+        && qore_ir_comparison_form_is_from_reference(op->getLeft(), op->getRight());
+}
+
 QoreIRValue QoreIRLowering::lowerLogicalEquals(const QoreValue& expr, std::string& error) {
     const AbstractQoreNode* node = expr.getInternalNode();
     auto* eq = dynamic_cast<const QoreLogicalEqualsOperatorNode*>(node);
@@ -15134,6 +15214,11 @@ QoreIRValue QoreIRLowering::lowerLogicalEquals(const QoreValue& expr, std::strin
     }
     // the typed string, native or plugin form (also asked for the loops that keep their state)
     QoreIROpcode op = comparisonOpcode(eq);
+    if (qore_ir_compares_reference_bools(eq)) {
+        left = builder.createUnaryOp(QoreIROpcode::ToBool, left, eq->loc)->result;
+        right = builder.createUnaryOp(QoreIROpcode::ToBool, right, eq->loc)->result;
+        op = QoreIROpcode::EqInt;
+    }
     QoreIRValue result = lowerBinaryOpOrInvoke(op, expr, left, right, eq->loc, error);
     return result;
 }
@@ -15155,6 +15240,11 @@ QoreIRValue QoreIRLowering::lowerLogicalNotEquals(const QoreValue& expr, std::st
     }
     // the typed string, native or plugin form (also asked for the loops that keep their state)
     QoreIROpcode op = comparisonOpcode(ne);
+    if (qore_ir_compares_reference_bools(ne)) {
+        left = builder.createUnaryOp(QoreIROpcode::ToBool, left, ne->loc)->result;
+        right = builder.createUnaryOp(QoreIROpcode::ToBool, right, ne->loc)->result;
+        op = QoreIROpcode::NeInt;
+    }
     QoreIRValue result = lowerBinaryOpOrInvoke(op, expr, left, right, ne->loc, error);
     return result;
 }
