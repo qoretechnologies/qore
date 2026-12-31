@@ -216,6 +216,11 @@ void QoreLoggerEvent::destructor(ExceptionSink* xsink) {
     if (throwableInfo) {
         throwableInfo->ref();
     }
+    // the logger internal member holds it until now
+    if (logger) {
+        logger->ref();
+        owns_logger = true;
+    }
     owns_refs = true;
     self = nullptr;
 }

@@ -1270,6 +1270,14 @@ module BaseLinkerDataProvider {
     - the time of the service is only known to the second, so the start can be some seconds too early, but never too
       late; an event from just before the start can be reported
 
+    @subsection baselinker_dataprovider_v1_6 BaseLinkerDataProvider v1.6
+    - the stored position of an event source has a mark of its account: with another account, or if the service
+      refuses the position, the event source starts anew and calls the handler given to
+      @ref DataProvider::AbstractWatchDataProviderBase::setWatchRestartedHandler() "setWatchRestartedHandler()"
+    - @ref DataProvider::AbstractDataProvider::updateConnectionObjects() "updateConnectionObjects()" of an event
+      source raises \c UPDATE-CONNECTION-UNSUPPORTED with the reason \c "position"; a renewed token is taken over
+      with @ref DataProvider::AbstractDataProvider::updateConnectionToken() "updateConnectionToken()"
+
     @subsection baselinker_dataprovider_v1_4 BaseLinkerDataProvider v1.4
     - the event actions declare the options of their events, and the values that are set on an action reach its event
       (<a href="https://github.com/qoretechnologies/qore/issues/10313">issue 10313</a>)

@@ -34,7 +34,7 @@
 module FixedLengthUtil {
     # the module registers process-wide functionality (data provider factories, types, apps or callbacks)
     domains = "PROCESS_CONTROL";
-    version = "1.13";
+    version = "1.14";
     desc    = "user module for working with files with fixed length lines";
     author  = "Jiri Vaclavik <jiri.vaclavik@qoretechnologies.com>";
     url     = "http://qore.org";
@@ -73,10 +73,11 @@ module FixedLengthUtil {
                 FixedLengthReadDataProvider::ConstructorOptions{"path", "spec"}, {
                     "preselected": True,
                     "required": True,
+                    "exclusive_with": NOTHING,
                     "loc": "constructor",
                 }
             ) + DataProviderActionCatalog::getActionOptionFromFields(
-                FixedLengthReadDataProvider::ConstructorOptions - ("path", "spec"), {
+                FixedLengthReadDataProvider::ConstructorOptions - ("path", "stream", "spec"), {
                     "loc": "constructor",
                 }
             ),
@@ -95,10 +96,11 @@ module FixedLengthUtil {
                 FixedLengthWriteDataProvider::ConstructorOptions{"path", "spec"}, {
                     "preselected": True,
                     "required": True,
+                    "exclusive_with": NOTHING,
                     "loc": "constructor",
                 }
             ) + DataProviderActionCatalog::getActionOptionFromFields(
-                FixedLengthWriteDataProvider::ConstructorOptions - ("path", "spec"), {
+                FixedLengthWriteDataProvider::ConstructorOptions - ("path", "stream", "spec"), {
                     "loc": "constructor",
                 }
             ),
@@ -142,6 +144,12 @@ module FixedLengthUtil {
 */
 /** @page fixedlengthutil_relnotes Release Notes
 
+
+    @section fixedlengthutil_v1_14 Version 1.14
+    - removed the unusable \c stream option from the \c read and \c write actions (where \c path is required);
+      @ref FixedLengthUtil::FixedLengthReadDataProvider "FixedLengthReadDataProvider" and
+      @ref FixedLengthUtil::FixedLengthWriteDataProvider "FixedLengthWriteDataProvider" continue to support both
+      \c path and \c stream and now declare mutual \c exclusive_with between them
 
     @section fixedlengthutil_v1_13 Version 1.13
     - a path that is not a regular file, such as a named pipe, is opened once by \c FixedLengthReadDataProvider and can

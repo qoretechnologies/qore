@@ -38,7 +38,7 @@ constexpr int64 LOGGER_QUEUE_DEFAULT_MAX_BYTES = 10 * 1024 * 1024;
 //! the error that the Queue of a deleted LoggerAppenderQueue object raises (qore#7881)
 DLLLOCAL extern const char* LoggerQueueDeletedErr;
 
-class QoreLoggerAppenderQueue : public AbstractPrivateData {
+class QoreLoggerAppenderQueue : public AbstractPrivateData, public AbstractDestructorPrivateData {
 public:
     //! Returns the Qore values that the private data holds, for the value-aware registration checks (qore#7848)
     /** Takes no lock: the only value, the Queue object, is set when the object is created and never changes (it is
@@ -110,6 +110,11 @@ public:
         an appender then processes its events synchronously (QoreLoggerAppender::pushEvent())
     */
     DLLLOCAL void destructor(ExceptionSink* xsink);
+
+    //! Does the same for an object that is deleted without its destructor (its constructor failed, for example)
+    DLLLOCAL virtual void objectReleased(ExceptionSink* xsink) override {
+        destructor(xsink);
+    }
 
     //! Returns true if the queue's object has been destroyed (qore#7881)
     DLLLOCAL bool isClosed() const {

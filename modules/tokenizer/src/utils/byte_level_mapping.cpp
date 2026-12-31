@@ -73,13 +73,13 @@ static std::unordered_map<std::string, uint8_t> buildUnicodeToByte() {
 }
 
 const std::unordered_map<uint8_t, std::string>& getByteToUnicode() {
-    static QoreNeverDestroyed<std::unordered_map<uint8_t, std::string>> mapping(buildByteToUnicode());
-    return mapping.value;
+    static QoreNeverDestroyedLocal<std::unordered_map<uint8_t, std::string>> mapping(buildByteToUnicode());
+    return mapping.get();
 }
 
 const std::unordered_map<std::string, uint8_t>& getUnicodeToByte() {
-    static QoreNeverDestroyed<std::unordered_map<std::string, uint8_t>> mapping(buildUnicodeToByte());
-    return mapping.value;
+    static QoreNeverDestroyedLocal<std::unordered_map<std::string, uint8_t>> mapping(buildUnicodeToByte());
+    return mapping.get();
 }
 
 std::string bytesToUnicode(const std::string& input) {

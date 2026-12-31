@@ -11,8 +11,7 @@ reach a setLogger() method (not LoggerWrapper::setLogger() itself) that:
   snapshot variable initialized directly from that member before the call).
 
 Classes listed in INTENDED_CLASSES intentionally leave their client's logger unchanged (for example,
-GenericApiCallProvider wraps a caller-owned client).  Modules listed in KNOWN_PENDING_10242 are tracked
-separately by qore#10242 and are skipped here until that change lands.
+GenericApiCallProvider wraps a caller-owned client).
 
 Copyright (C) 2026 Qore Technologies, s.r.o.
 """
@@ -62,30 +61,6 @@ INTENDED_UNFORWARDED_MEMBERS = {
      "GoogleDocumentAiDataProviderCommon", "source_rest"):
         "retained only to keep the supplied client's shared connection manager open; requests go through rest",
 }
-
-#: modules tracked separately by qore#10242 (skipped until that issue lands)
-KNOWN_PENDING_10242 = frozenset({
-    "AftershipDataProvider",
-    "AnthropicDataProvider",
-    "AwsS3DataProvider",
-    "AzureOpenAiDataProvider",
-    "DropboxDataProvider",
-    "EasyPostDataProvider",
-    "FirecrawlDataProvider",
-    "GoogleCloudStorageDataProvider",
-    "GoogleDataProvider",
-    "GoogleDriveDataProvider",
-    "GrokDataProvider",
-    "HuggingFaceDataProvider",
-    "LinkedInDataProvider",
-    "LinkedInOrganizationsDataProvider",
-    "OneDriveDataProvider",
-    "OpenAiDataProvider",
-    "SendCloudDataProvider",
-    "TallyDataProvider",
-    "UnbounceDataProvider",
-    "VertexAiDataProvider",
-})
 
 
 def strip_code(src):
@@ -270,7 +245,7 @@ def _mro(classes, c, seen=()):
             yield from _mro(classes, x, seen + (c["name"],))
 
 
-def check_sources(sources, pending_modules=KNOWN_PENDING_10242):
+def check_sources(sources):
     """Returns (errors, checked_count, seen_intended_classes, seen_intended_members)."""
     classes = parse_classes(sources)
     all_classes = [c for clist in classes.values() for c in clist]
@@ -308,8 +283,6 @@ def check_sources(sources, pending_modules=KNOWN_PENDING_10242):
         if c["name"] in INTENDED_CLASSES:
             seen_intended_classes.add(c["name"])
             continue
-        if mod in pending_modules:
-            continue
 
         checked += 1
         setter = next((x for x in chain if x["setter"] is not None and x["name"] != "LoggerWrapper"), None)
@@ -346,7 +319,7 @@ class ProviderLoggerForwardingTest(unittest.TestCase):
         ]
         errors, checked, seen_classes, seen_members = check_sources(sources)
         self.assertEqual([], errors, "\n" + "\n".join(errors))
-        self.assertGreaterEqual(checked, 110)
+        self.assertGreaterEqual(checked, 140)
         self.assertEqual(set(INTENDED_CLASSES), seen_classes)
         self.assertEqual(set(INTENDED_UNFORWARDED_MEMBERS), seen_members)
 
@@ -356,6 +329,24 @@ class ProviderLoggerForwardingTest(unittest.TestCase):
             ("DataProvider/AbstractDataProvider.qc",
              "public class AbstractDataProvider inherits LoggerWrapper {}\n"),
         ]
+
+    def test_comment_start_in_string(self):
+        """The text "/*" in a string starts no comment: the class after it is seen, as in the providers with a list of
+        MIME types such as "image/*"."""
+        for text in ('"image/*"', "'image/*'", '"a \\" /* b"', "x =~ /a\\/*b/"):
+            sources = self._base_sources() + [
+                ("FooDataProvider/Foo.qc", "const Types = %s;\n%s" % (text, """
+public class FooDataProviderBase inherits AbstractDataProvider {
+    private {
+        RestClientIo::RestClientIo rest;
+    }
+}
+const Others = "*/";
+""")),
+            ]
+            errors, checked, _, _ = check_sources(sources)
+            self.assertEqual(1, checked, text)
+            self.assertEqual(1, len(errors), text)
 
     def test_detects_missing_set_logger(self):
         sources = self._base_sources() + [
@@ -367,7 +358,7 @@ public class FooDataProviderBase inherits AbstractDataProvider {
 }
 """),
         ]
-        errors, checked, _, _ = check_sources(sources, pending_modules=frozenset())
+        errors, checked, _, _ = check_sources(sources)
         self.assertEqual(1, checked)
         self.assertEqual(1, len(errors))
         self.assertIn("FooDataProviderBase", errors[0])
@@ -387,7 +378,7 @@ public class FooDataProviderBase inherits AbstractDataProvider {
 }
 """),
         ]
-        errors, checked, _, _ = check_sources(sources, pending_modules=frozenset())
+        errors, checked, _, _ = check_sources(sources)
         self.assertEqual(1, checked)
         self.assertEqual(1, len(errors))
         self.assertIn("rest_v2", errors[0])
@@ -406,7 +397,7 @@ public class FooDataProviderBase inherits AbstractDataProvider {
 }
 """),
         ]
-        errors, checked, _, _ = check_sources(sources, pending_modules=frozenset())
+        errors, checked, _, _ = check_sources(sources)
         self.assertEqual(1, checked)
         self.assertEqual(1, len(errors))
         self.assertIn("setLoggerAndGiveTo", errors[0])
@@ -435,7 +426,7 @@ public class FooActionDataProvider inherits RestSchemaActionDataProvider {
 }
 """),
         ]
-        errors, checked, _, _ = check_sources(sources, pending_modules=frozenset())
+        errors, checked, _, _ = check_sources(sources)
         self.assertEqual(2, checked)
         self.assertEqual(1, len(errors))
         self.assertIn("FooActionDataProvider", errors[0])
@@ -460,7 +451,7 @@ public class FooDataProviderBase inherits AbstractDataProvider {
 }
 """),
         ]
-        errors, checked, _, _ = check_sources(sources, pending_modules=frozenset())
+        errors, checked, _, _ = check_sources(sources)
         self.assertEqual(1, checked)
         self.assertEqual(1, len(errors))
         self.assertIn("rest_v2", errors[0])
@@ -479,7 +470,7 @@ public class FooDataProviderBase inherits AbstractDataProvider {
 }
 """),
         ]
-        errors, checked, _, _ = check_sources(sources, pending_modules=frozenset())
+        errors, checked, _, _ = check_sources(sources)
         self.assertEqual(1, checked)
         self.assertEqual([], errors)
 
@@ -503,7 +494,7 @@ public class FooDataProviderBase inherits AbstractDataProvider {
 }
 """),
         ]
-        errors, checked, _, _ = check_sources(sources, pending_modules=frozenset())
+        errors, checked, _, _ = check_sources(sources)
         self.assertEqual(1, checked)
         self.assertEqual([], errors)
 
@@ -530,7 +521,7 @@ public class FooActionDataProvider inherits RestSchemaActionDataProvider {
 }
 """),
         ]
-        errors, checked, _, _ = check_sources(sources, pending_modules=frozenset())
+        errors, checked, _, _ = check_sources(sources)
         self.assertEqual(2, checked)
         self.assertEqual([], errors)
 

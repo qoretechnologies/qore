@@ -65,6 +65,12 @@ public:
             host_info(callerMayReadExternalInfo()) {
     }
 
+    //! Creates the private data of a copy: the values of the host are formatted only if the original formats them and
+    //! the code that makes the copy may have them
+    DLLLOCAL QoreLoggerLayoutPattern(QoreObject* self, const QoreLoggerLayoutPattern& old)
+            : QoreLoggerPattern(self, old), host_info(old.host_info && callerMayReadExternalInfo()) {
+    }
+
     //! Re-decides whether the hostname, the PID and the environment are formatted for the code that sets a pattern
     /** A layout whose pattern code restricted from external information sets formats none of them (qore#7586)
     */

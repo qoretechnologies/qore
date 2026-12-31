@@ -266,7 +266,7 @@ every fail-closed path deterministically (`testFailClosed()` in `sandbox-limits.
 - Each frame of `QoreSandboxBudgetStack` whose budget has a stack limit **tightens the thread's own guard**
   (`ThreadData::stack_limit`) to `entry position - stack_bytes` (stack growing down) if that is tighter, and
   restores the saved guard when the frame is popped (`qore_sandbox_tighten_stack()` / `qore_sandbox_restore_stack()`
-  in `lib/thread.cpp`). This is the technique of `QoreElidedStackHelper`; both are strictly scoped, so they nest.
+  in `lib/thread.cpp`). The change is strictly scoped, so that such calls nest.
 - `check_stack()` (interpreter, IR, JIT and AOT through `qore_rt_check_stack()`), `q_check_stack()` and
   `q_thread_stack_reserve_exceeded()` all read `ThreadData::stack_limit`, so every tier is covered with no new hook
   and no cost on the call path. Nothing caches the guard.

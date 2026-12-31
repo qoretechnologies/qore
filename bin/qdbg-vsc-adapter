@@ -107,7 +107,14 @@ class DebugProgramControlLocal inherits DebugProgramControl {
         vda.pushEvent(data);
     }
     private nothing programRunEnded(int pgm_id) {
-        vda.pushEvent({"type": "vsc_run_ended", "pgmid": pgm_id});
+        try {
+            vda.pushEvent({"type": "vsc_run_ended", "pgmid": pgm_id});
+        } catch (hash<ExceptionInfo> ex) {
+            # the session has ended and its adapter has been deleted: nobody waits for the end of the program
+            if (ex.err != "OBJECT-ALREADY-DELETED") {
+                rethrow;
+            }
+        }
     }
 }
 

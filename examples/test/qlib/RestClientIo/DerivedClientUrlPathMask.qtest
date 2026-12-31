@@ -170,6 +170,9 @@ public class DerivedClientUrlPathMaskTest inherits QUnit::Test {
 
         const Masks = ("text", "path-anchored");
 
+        #! the sites whose client gives nothing of the target of its requests, also without a mask
+        const TargetHidden = ("LinkedIn upload client",);
+
         #! the sites that create a client from another client: getCalls() has a request through each
         const Sites = (
             "LinkedIn generic call",
@@ -202,6 +205,7 @@ public class DerivedClientUrlPathMaskTest inherits QUnit::Test {
         foreach string name in (Sites) {
             addTestCase(name + ": the exceptions are masked", \maskTest(), name);
         }
+        addTestCase("LinkedIn upload client: the mask of the provider's client", \linkedInUploadMaskTest());
         addTestCase("Document AI re-created client: masked", \documentAiTest());
         addTestCase("inheritUrlPathMaskFrom(): the mask of each client class", \inheritTest());
         addTestCase("url_path_mask_source: the mask from the construction", \sourceOptionTest());
@@ -500,7 +504,7 @@ public class DerivedClientUrlPathMaskTest inherits QUnit::Test {
     }
 
     #! the premise of the masked cases: without a mask, a request through each site raises an exception with the
-    #! secret
+    #! secret, except through a client that never gives the target of its requests
     noMaskTest() {
         hash<string, list<auto>> calls = getCalls();
         assertEq(sort(Sites), sort(keys calls), "the sites");
@@ -508,6 +512,10 @@ public class DerivedClientUrlPathMaskTest inherits QUnit::Test {
             hash<ExceptionInfo> ex = getException(i.key, i.value[1]);
             string text = sprintf("%y", ex{"err", "desc", "arg"});
             assertEq(i.value[0], ex.err, i.key + ": the error of the request: " + text);
+            if (TargetHidden.contains(i.key)) {
+                assertFalse(hasSecret(ex{"err", "desc", "arg"}), i.key + ": the exception has no secret: " + text);
+                continue;
+            }
             assertTrue(hasSecret(ex{"err", "desc", "arg"}), i.key + ": the exception has the secret: " + text);
         }
     }
@@ -522,6 +530,18 @@ public class DerivedClientUrlPathMaskTest inherits QUnit::Test {
             assertEq(call[0], ex.err, label + ": premise: the error of the request: " + text);
             assertFalse(hasSecret(ex{"err", "desc", "arg", "next"}), label + ": the exception has no secret: " + text);
             assertNeq(-1, text.find("<masked>"), label + ": the exception has the masked path: " + text);
+        }
+    }
+
+    #! the client of a LinkedIn upload has the mask of the provider's client: its own messages give no path, with a mask
+    #! or without one, so the mask is checked with a text
+    linkedInUploadMaskTest() {
+        string text = "/links/" + sec + "/upload";
+        foreach *string kind in ((NOTHING,) + Masks) {
+            LinkedInRestClientIo rc = setMask(new LinkedInRestClientIo({"url": getUrl(), "token": "tok"}), kind);
+            RestClientIo client = new TestLinkedInDataProvider(rc).uploadClient(getOrigin());
+            assertEq(rc.maskDiagnosticText(text), client.maskDiagnosticText(text), "mask: " + (kind ?? "none"));
+            assertEq(!kind, hasSecret(client.maskDiagnosticText(text)), "mask: " + (kind ?? "none"));
         }
     }
 

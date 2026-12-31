@@ -44,6 +44,7 @@
 #include "qore/intern/QoreNamespaceIntern.h"
 #include "qore/intern/QoreClassIntern.h"
 #include "qore/intern/typed_hash_decl_private.h"
+#include "qore/intern/qore_list_private.h"
 #include "qore/intern/QoreParseTypeInfo.h"
 #include "qore/intern/qore_enum_decl_private.h"
 #include "qore/intern/FunctionCallNode.h"
@@ -1559,6 +1560,7 @@ static void qore_aot_bind_default_function_call_variant(FunctionCallNode* fcn, c
     // qore_aot_bind_constructor_variant())
     bool content_dependent = false;
     const QoreFunction* func = fe->getFunction();
+    qore_aot_trace_member_owner(func->getModuleName(), "function default");
     // only a builtin variant is bound: the search would resolve the signatures of user variants, which the loader
     // resolves once the declarations that they can name are committed (QoreFunction::resolveLoadedSignatures())
     if (!func->hasBuiltin()) {
@@ -3371,6 +3373,7 @@ static std::string getAOTSerializableTypePath(const QoreTypeInfo* ti, bool no_na
     if (const TypedHashDecl* hd = QoreTypeInfo::getTypedHash(ti)) {
         bool or_nothing = aotSerializableTypePathIsOrNothing(ti);
         const typed_hash_decl_private* hp = typed_hash_decl_private::get(*hd);
+        qore_aot_trace_member_owner(hp->getModuleName(), "hash signature");
         std::string rv = or_nothing ? "*hash<" : "hash<";
         if (hp->isParameterizedHashDecl()) {
             const TypedHashDecl* base = hp->getParameterizedBase();
@@ -6737,6 +6740,7 @@ const QoreTypeInfo* QoreAOTTypeResolver::resolveHashDeclType(const char* path) {
             }
             type_args.push_back(arg);
         }
+        qore_aot_trace_member_owner(hp->getModuleName(), "parameterized hash type");
         return hp->getParameterizedTypeInfo(type_args, or_nothing);
     }
 
@@ -6750,6 +6754,7 @@ const QoreTypeInfo* QoreAOTTypeResolver::resolveHashDeclType(const char* path) {
         if (typed_hash_decl_private::get(*thd)->hasTypeParams()) {
             return nullptr;
         }
+        qore_aot_trace_member_owner(typed_hash_decl_private::get(*thd)->getModuleName(), "hash type");
         return thd->getTypeInfo(or_nothing);
     }
     return nullptr;
@@ -12510,6 +12515,7 @@ static bool writeClassesSection(QoreAOTBinaryWriter& writer, const AOTSerializeS
                 // base class path: where the class is, not the path that a builtin class was given (qore#8648)
                 if (bcn->sclass) {
                     const qore_class_private* bp = qore_class_private::get(*bcn->sclass);
+                    qore_aot_trace_member_owner(bp->getModuleName(), "base");
                     std::string base_path = qoreAOTClassLocationPath(state, *bp);
 #ifdef DEBUG
                     qoreAOTTestRewriteClassPath(base_path);
@@ -19645,6 +19651,9 @@ bool QoreAOTBinaryDeserializer::resolveClassBases(std::string& error) {
 
         for (auto& pbc : pending_bases[idx]) {
             const QoreClass* base = resolveClassRefForSession(pbc.base_path.c_str());
+            if (base) {
+                qore_aot_trace_member_owner(base->getModuleName(), "base");
+            }
             // a path that names a namespace or another class does not name the class that it was resolved to
             // (qore#8648); the lookup in the Program already skips such a class, while the lookup in the classes of
             // the images loaded together (the script objects of an executable) returns one for an image whose class
@@ -20281,6 +20290,35 @@ void QoreAOTBinaryDeserializer::attachAOTParseShellConstantValue(
     parse_shell_value_entries.push_back(ce->refSelf());
 }
 
+//! Clears an error whose value is kept as it is, unless memory was missing, which is an error of the load
+/** The latter is a safeguard: no known module reaches it, as the compiler converts the values before it writes them,
+    and the reader reports missing memory itself for the values that qcc writes.
+
+    @param xsink the sink of the operation
+    @param what the kind of the item, for the message
+    @param name the name of the item
+    @param error the error of the load, set if memory was missing
+
+    @return true if the load can go on
+*/
+static bool clearKeptValueError(ExceptionSink& xsink, const char* what, const std::string& name,
+        std::string& error) {
+    if (!xsink) {
+        return true;
+    }
+    const bool no_memory = qore_list_private::isAllocationError(&xsink);
+    xsink.clear();
+    if (!no_memory) {
+        return true;
+    }
+    error = "MEMORY-ALLOCATION-ERROR: not enough memory for the value of ";
+    error += what;
+    error += " '";
+    error += name;
+    error += "'";
+    return false;
+}
+
 bool QoreAOTBinaryDeserializer::materializeParseShellConstantValuesPhase() {
     ExceptionSink xsink;
     for (size_t i = 0; i < parse_shell_value_entries.size(); ++i) {
@@ -20320,18 +20358,26 @@ bool QoreAOTBinaryDeserializer::resolveClassConstantValues(std::string& error) {
         return ti;
     };
 
-    auto apply_constant_type = [](const PendingClassConstant& pcc, const QoreClass* qc,
-            const QoreTypeInfo* ti, QoreValue& value) {
+    auto constant_name = [](const PendingClassConstant& pcc, const QoreClass* qc) {
+        std::string rv = qc->getName();
+        rv += "::";
+        rv += pcc.name.c_str();
+        return rv;
+    };
+
+    // returns false if memory was missing
+    auto apply_constant_type = [&error, &constant_name](const PendingClassConstant& pcc, const QoreClass* qc,
+            const QoreTypeInfo* ti, QoreValue& value) -> bool {
         if (pcc.pending_init || !ti || !value.hasNode()
                 || (value.getType() != NT_HASH && value.getType() != NT_LIST)) {
-            return;
+            return true;
         }
         ExceptionSink xs;
-        // an error of the conversion is dropped
+        // an error of the conversion is dropped, but for missing memory
         QoreUncheckedConversionHelper unchecked(true);
         QoreTypeInfo::retypeValue(value, ti, &xs);
-        if (xs.isException()) {
-            xs.clear();
+        if (!clearKeptValueError(xs, "class constant", constant_name(pcc, qc), error)) {
+            return false;
         }
         QoreTypeInfo::acceptInputMember(ti, pcc.name.c_str(), value, &xs);
         if (xs.isException()) {
@@ -20347,8 +20393,11 @@ bool QoreAOTBinaryDeserializer::resolveClassConstantValues(std::string& error) {
                 "to '%s' failed: %s: %s\n",
                 qc->getName(), pcc.name.c_str(),
                 pcc.type_path.c_str(), es, ds);
-            xs.clear();
+            if (!clearKeptValueError(xs, "class constant", constant_name(pcc, qc), error)) {
+                return false;
+            }
         }
+        return true;
     };
 
     // Resolve class-constant value blobs after every class constant in every
@@ -20422,7 +20471,10 @@ bool QoreAOTBinaryDeserializer::resolveClassConstantValues(std::string& error) {
                 return false;
             }
 
-            apply_constant_type(pcc, qc, ti, resolved);
+            if (!apply_constant_type(pcc, qc, ti, resolved)) {
+                resolved.discard(nullptr);
+                return false;
+            }
             ce->val.discard(nullptr);
             ce->val = resolved;
             ce->typeInfo = ti ? ti : resolved.getTypeInfo();
@@ -20463,8 +20515,8 @@ bool QoreAOTBinaryDeserializer::resolveClassConstantValues(std::string& error) {
                 continue;
             }
             ce->materializeRuntimeRefs(&xsink);
-            if (xsink) {
-                xsink.clear();
+            if (!clearKeptValueError(xsink, "class constant", constant_name(pcc, qc), error)) {
+                return false;
             }
         }
     }
@@ -20677,15 +20729,16 @@ bool QoreAOTBinaryDeserializer::resolveHashdeclMembers(std::string& error) {
                     && (phm.default_val.getType() == NT_HASH
                         || phm.default_val.getType() == NT_LIST)) {
                 ExceptionSink xs;
-                // an error of the conversion is dropped
+                // an error of the conversion is dropped, but for missing memory
                 QoreUncheckedConversionHelper unchecked(true);
                 // Pre-retype nested containers recursively so inner values
                 // carry the declared hashdecl/complex-hash typing before
                 // `acceptInputMember` runs its narrowing check.
                 QoreTypeInfo::retypeValue(phm.default_val, mti, &xs);
-                if (xs.isException()) {
-                    xs.clear();  // fall through to acceptInputMember for the
-                                 // canonical diagnostic path
+                // another error: fall through to acceptInputMember for the canonical diagnostic path
+                if (!clearKeptValueError(xs, "hashdecl member",
+                        std::string(hd->getName()) + "::" + phm.name.c_str(), error)) {
+                    return false;
                 }
                 QoreTypeInfo::acceptInputMember(mti, phm.name.c_str(),
                     phm.default_val, &xs);
@@ -20705,7 +20758,10 @@ bool QoreAOTBinaryDeserializer::resolveHashdeclMembers(std::string& error) {
                         "narrowing to '%s' failed: %s: %s\n",
                         hd->getName(), phm.name.c_str(), phm.type_path.c_str(),
                         es, ds);
-                    xs.clear();
+                    if (!clearKeptValueError(xs, "hashdecl member",
+                            std::string(hd->getName()) + "::" + phm.name.c_str(), error)) {
+                        return false;
+                    }
                 }
             }
             hdp->addMember(phm.name.c_str(), mti, phm.default_val);
@@ -21534,11 +21590,12 @@ bool QoreAOTBinaryDeserializer::deserializeConstants(std::string& error) {
         if (final_ti && val.hasNode()
                 && (val.getType() == NT_HASH || val.getType() == NT_LIST)) {
             ExceptionSink xs;
-            // an error of the conversion is dropped
+            // an error of the conversion is dropped, but for missing memory
             QoreUncheckedConversionHelper unchecked(true);
             QoreTypeInfo::retypeValue(val, final_ti, &xs);
-            if (xs.isException()) {
-                xs.clear();
+            if (!clearKeptValueError(xs, "namespace constant", pc.name.c_str(), error)) {
+                val.discard(nullptr);
+                return false;
             }
             QoreTypeInfo::acceptInputMember(final_ti, pc.name.c_str(), val, &xs);
             if (xs.isException()) {
@@ -21553,7 +21610,10 @@ bool QoreAOTBinaryDeserializer::deserializeConstants(std::string& error) {
                 printd(0, "AOT deser: namespace constant '%s' narrowing "
                     "to '%s' failed: %s: %s\n",
                     pc.name.c_str(), pc.type_path.c_str(), es, ds);
-                xs.clear();
+                if (!clearKeptValueError(xs, "namespace constant", pc.name.c_str(), error)) {
+                    val.discard(nullptr);
+                    return false;
+                }
             }
         }
 
@@ -21581,8 +21641,8 @@ bool QoreAOTBinaryDeserializer::deserializeConstants(std::string& error) {
             continue;
         }
         ce->materializeRuntimeRefs(&xsink);
-        if (xsink) {
-            xsink.clear();
+        if (!clearKeptValueError(xsink, "namespace constant", pc.name.c_str(), error)) {
+            return false;
         }
     }
 

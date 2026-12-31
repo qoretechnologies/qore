@@ -42,7 +42,7 @@
 %allow-weak-references
 
 module HttpServerUtil {
-    version = "1.33";
+    version = "1.34";
     desc = "HttpServerUtil class definition";
     author = "David Nichols <david@qore.org>";
     url = "http://qore.org";
@@ -406,8 +406,8 @@ list<string> types = http_split_list(accept);
     (\c code, \c state, \c token, \c access_token, \c id_token, \c refresh_token, \c client_secret,
     \c password, \c pwd, \c secret, \c api_key, \c apikey, \c key, \c sig, \c signature, \c X-Amz-Signature,
     \c X-Amz-Credential, \c X-Amz-Security-Token, \c X-Goog-Signature, \c AWSAccessKeyId, \c session, \c jwt,
-    \c auth, \c qorus-token, \c passwd, \c code_challenge, \c ticket, \c pgt and \c pgtId), if it contains
-    \c token, \c secret, \c password, \c signature or \c credential, if
+    \c auth, \c qorus-token, \c passwd, \c code_challenge, \c ticket, \c pgt, \c pgtId and \c upload_id), if it
+    contains \c token, \c secret, \c password, \c signature or \c credential, if
     @ref HttpServer::http_is_sensitive_key() "http_is_sensitive_key()" returns @ref True "True" for it (as for the
     keys of logged hashes), or if it is one of the names added with the server option
     @ref HttpServer::HttpServerOptionInfo::request_query_log_mask_names "request_query_log_mask_names"; see
@@ -517,6 +517,9 @@ class MyHandler inherits AbstractHttpRequestHandler {
     See @subpage httpserverutil_relnotes "HttpServerUtil Module Release Notes" for the changes in each version.
 */
 /** @page httpserverutil_relnotes HttpServerUtil Module Release Notes
+
+    @section httputil1_34 HttpServerUtil 1.34
+    - documented how the body of a request over HTTP/2 or HTTP/3 is read in parts and how much of it can wait in memory
 
     @section httputil1_33 HttpServerUtil 1.33
     - added @ref HttpServer::AbstractHttpRequestHandler::restrictRequestSocket()
@@ -10130,9 +10133,16 @@ public class AbstractHttpRequestHandler {
 
         - <b>HTTP/3</b>: use @ref Qore::Socket::readQuicStreamDataBlock() with \c session_id and \c stream_id
           from \c cx."header-info".  The I/O thread drives the shared UDP socket; the handler waits on a
-          per-stream condition variable for data.
-        - <b>HTTP/2</b>: use HttpConnectionInfo::header_info::register_body_queue with \c stream_id from
-          \c cx."header-info".  The handler thread drives the TCP socket directly.
+          per-stream condition variable for data.  Unconsumed data on a waiting stream is bounded by that stream's
+          QUIC flow-control window (256 KiB by default) without holding up other streams on the connection.
+        - <b>HTTP/2</b>: use \c cx."header-info".open_body_queue() (preferred, works in sandboxes) or
+          \c cx."header-info".register_body_queue() to receive inbound \c DATA chunks on a
+          @ref Qore::Thread::Queue "Queue".  The I/O thread keeps reading the HTTP/2 connection continuously so
+          other streams and control frames (\c PING, \c RST_STREAM, \c WINDOW_UPDATE) are never held up while a
+          handler waits before reading its body; in headers-only mode, unconsumed data on a waiting stream is bounded
+          by that stream's initial flow-control window (1 MiB by default, or \c max_request_body_size if smaller).
+          \c cx."header-info".resume_body_streaming is retained as a compatibility no-op on HTTP/2 (and is
+          @ref nothing on HTTP/3).
 
         Check \c cx."header-info".http3 to determine which protocol is in use.
 

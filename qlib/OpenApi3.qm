@@ -39,7 +39,7 @@
 %requires(reexport) Mime >= 1.8
 %requires(reexport) Util >= 3.13
 %requires(reexport) HttpServerUtil >= 0.3.12
-%requires(reexport) RestSchemaValidator >= 2.24
+%requires(reexport) RestSchemaValidator >= 2.26
 %requires(reexport) FileLocationHandler
 %requires(reexport) DataProvider >= 3.68
 
@@ -52,7 +52,7 @@ module OpenApi3 {
     # OpenApi3Schema::setTimeZoneLocaleImpl() and getTimeZoneLocaleImpl() call set_thread_tz() and get_thread_tz();
     # the public entry points on AbstractRestSchemaValidator declare [dom=LOCALE_CONTROL]
     domains = "LOCALE_CONTROL";
-    version = "1.23";
+    version = "1.24";
     desc = "OpenApi3 module providing functionality for OpenApi 3 schema definitions";
     author = "David Nichols <david@qore.org>";
     url = "http://qore.org";
@@ -576,6 +576,20 @@ OpenApi3Schema doc = OpenApi3Loader::fromFile(path, {
 /** @page openapi3_relnotes OpenApi3 Module Release Notes
 
 
+    @section openapi3_1_24 OpenApi3 v1.24
+    - added @ref OpenApi3::ParameterObject::serializePathValue() "ParameterObject::serializePathValue()" and
+      @ref OpenApi3::ParameterObject::getSchemaFormat() "ParameterObject::getSchemaFormat()" for shared OpenAPI 3
+      path parameter serialization across data providers
+    - objects in query parameters with the styles \c spaceDelimited and \c pipeDelimited are sent and read with the
+      delimiters of these styles; a text without the delimiter of the style is read in the form with commas
+    - a property with the format \c date of an object in a query is sent as a date
+    - a client request with an object or a list in a property of such an object is refused with \c INVALID-REQUEST, as
+      is a property with the delimiter of its style; not every object that can be sent can be read by a server with this
+      module (see @ref OpenApi3::ParameterObject::writeQueryObject() "ParameterObject::writeQueryObject()")
+    - the error for a query argument that is a property of two objects names their parameters
+    - checking a value takes less work if its schema has no \c not
+    - deserialized schemas: a transient member keeps its default when the serialized data have a value for it
+
     @section openapi3_1_23 OpenApi3 v1.23
     - an empty array before an object in the query leaves no separator without a value (issue #10355)
 
@@ -1094,8 +1108,11 @@ public class OpenApi3Loader {
 
         @throws JSON-MODULE-MISSING trying to parse a JSON %OpenApi3 specification with JSON module unavailable
 
-        @note a tenant that calls it owns the new schema (see
-        @ref RestSchemaValidator::AbstractObjectBase::transferToCaller() "AbstractObjectBase::transferToCaller()")
+        @note restricted code of a tenant that calls it at the enforcement level of tenant isolation owns the new
+        schema (see @ref RestSchemaValidator::AbstractObjectBase::transferToCaller()
+        "AbstractObjectBase::transferToCaller()"); a schema that trusted code loads, also the code of a sandbox that
+        allows uncontrolled APIs, is shared (see @ref Qore::SandboxManager::createsSharedObjects()
+        "SandboxManager::createsSharedObjects()"), and no sandbox owns it
 
         @throw PERMISSION-DENIED the calling code is restricted from the file system and gives a local file (or names
             one in an external reference), also when the object was lent to it (see @ref sandbox_caller_domains,
@@ -1137,8 +1154,11 @@ public class OpenApi3Loader {
         @throws JSON-MODULE-MISSING trying to parse a JSON %OpenApi3 specification with the json module unavailable
         @throws XML-MODULE-MISSING trying to parse an XML %OpenApi3 specification with the xml module unavailable
 
-        @note a tenant that calls it owns the new schema (see
-        @ref RestSchemaValidator::AbstractObjectBase::transferToCaller() "AbstractObjectBase::transferToCaller()")
+        @note restricted code of a tenant that calls it at the enforcement level of tenant isolation owns the new
+        schema (see @ref RestSchemaValidator::AbstractObjectBase::transferToCaller()
+        "AbstractObjectBase::transferToCaller()"); a schema that trusted code loads, also the code of a sandbox that
+        allows uncontrolled APIs, is shared (see @ref Qore::SandboxManager::createsSharedObjects()
+        "SandboxManager::createsSharedObjects()"), and no sandbox owns it
 
         @throw PERMISSION-DENIED the calling code is restricted from the file system and gives a local file (or names
             one in an external reference), also when the object was lent to it (see @ref sandbox_caller_domains,
@@ -1178,8 +1198,11 @@ public class OpenApi3Loader {
         @throws JSON-MODULE-MISSING trying to parse a JSON %OpenApi3 specification with the json module unavailable
         @throws XML-MODULE-MISSING trying to parse an XML %OpenApi3 specification with the xml module unavailable
 
-        @note a tenant that calls it owns the new schema (see
-        @ref RestSchemaValidator::AbstractObjectBase::transferToCaller() "AbstractObjectBase::transferToCaller()")
+        @note restricted code of a tenant that calls it at the enforcement level of tenant isolation owns the new
+        schema (see @ref RestSchemaValidator::AbstractObjectBase::transferToCaller()
+        "AbstractObjectBase::transferToCaller()"); a schema that trusted code loads, also the code of a sandbox that
+        allows uncontrolled APIs, is shared (see @ref Qore::SandboxManager::createsSharedObjects()
+        "SandboxManager::createsSharedObjects()"), and no sandbox owns it
     */
     static OpenApi3Schema fromUrl(string url, *bool json, *hash<auto> opts) {
         if (!exists json) {
@@ -3232,7 +3255,16 @@ SchemaObject op = schema.getSchemaObjectAt("#/components/schemas/FilterCondition
     /** @see @ref RestSchemaValidator::AbstractRestSchemaObject::deserializeMembers() "AbstractRestSchemaObject::deserializeMembers()"
     */
     private:internal deserializeMembers(*hash<auto> members) {
-        self += members;
+        # the transient members are initialized here, as this method is defined; they, and the inherited one for the
+        # logger, are never taken from the data
+        unresolved_mappings = ();
+        schema_depth = 0;
+        pending_compositions = ();
+        not_owners = ();
+        not_sources = ();
+        external_sources = {};
+        self += members - ("unresolved_mappings", "schema_depth", "pending_compositions", "not_owners",
+            "not_sources", "external_sources", "logger");
         # the schema objects of a serialized document were complete, with their resolved mappings (qore#6947)
         load_complete = True;
         # the references of the document, the directory that their files are read from and the permission to read
@@ -3965,7 +3997,8 @@ public class PathComponent inherits Qore::Serializable {
         component (see getTemplateRegex(); qore#6947)
     */
     private:internal deserializeMembers(*hash<auto> members) {
-        self += members;
+        # the transient member is never taken from the data
+        self += members - "template_res";
         if (templates) {
             template_res = map {$1: new Regex($1)}, keys templates;
             # the data can come from a version that kept the order of the document
@@ -4553,7 +4586,8 @@ public class OperationObject inherits ObjectBase, ParameterGroup, RestSchemaVali
 
     #! A deserialized operation compiles its path template again, as the pattern is not serialized (qore#6947)
     private:internal deserializeMembers(*hash<auto> members) {
-        self += members;
+        # the transient member is never taken from the data
+        self += members - "path_template_re";
         compilePathTemplate();
     }
 
@@ -5192,7 +5226,56 @@ public class OperationObject inherits ObjectBase, ParameterGroup, RestSchemaVali
         return value.toString();
     }
 
+    #! Checks that no key of an object in a query is sent with a name that stands for another value
+    /** @param schema the schema of the operation, for the names of API keys in the query
+        @param pio the PathItemObject corresponding to the URI path
+        @param query the values of the request by the names of their parameters
+        @param parts the serialized text of each parameter, with \c "&" between its arguments
+
+        @throw INVALID-REQUEST two parameters are sent with the same name, or a key of an object would be sent with the
+        name of another query parameter of the operation, also if the request does not have it, or of an API key in the
+        query
+
+        @since OpenApi3 1.24
+    */
+    checkQueryNames(OpenApi3Schema schema, PathItemObject pio, hash<auto> query, hash<string, string> parts) {
+        # only the keys of objects are sent with other names than those of their parameters
+        hash<string, bool> objects = map {$1.key: True}, query.pairIterator(), $1.value.typeCode() == NT_HASH
+            && !(parameters{$1.key} ?? pio.parameters{$1.key}).content;
+        if (!objects) {
+            return;
+        }
+        hash<string, bool> api_keys = map {$1.name: True}, schema.components.securitySchemes.iterator(),
+            $1.type == "apiKey" && $1.inLoc == "query";
+        hash<string, string> sent = {};
+        foreach hash<auto> i in (parts.pairIterator()) {
+            hash<string, bool> names = map {decode_url($1.split("=")[0]): True}, i.value.split("&");
+            foreach string name in (keys names) {
+                if (exists sent{name}) {
+                    throw "INVALID-REQUEST", sprintf("query parameters %y and %y would both be sent with the name %y",
+                        sent{name}, i.key, name);
+                }
+                if (objects{i.key} && api_keys{name}) {
+                    throw "INVALID-REQUEST", sprintf("a key of query parameter %y would be sent with the name of the "
+                        "API key %y", i.key, name);
+                }
+                if (objects{i.key} && name != i.key
+                    && (parameters{name} ?? pio.parameters{name}).inLoc == "query") {
+                    throw "INVALID-REQUEST", sprintf("a key of query parameter %y would be sent with the name of query "
+                        "parameter %y", i.key, name);
+                }
+                sent{name} = i.key;
+            }
+        }
+    }
+
     #! Group object properties before validation. Collect exploded fields separately as one can have its object's name.
+    /** Reads fewer forms than can be sent; see
+        @ref OpenApi3::ParameterObject::writeQueryObject() "ParameterObject::writeQueryObject()"
+
+        @throw SCHEMA-VALIDATION-ERROR an argument belongs to the properties of two objects, also if the request has a
+        value for only one of them; or an object cannot be read from its text
+    */
     readQueryObjects(string uri, PathItemObject pio, reference<hash<UriQueryInfo>> h) {
         if ((!query_objs && !pio.query_objs) || !h.params) {
             return;
@@ -5239,7 +5322,8 @@ public class OperationObject inherits ObjectBase, ParameterGroup, RestSchemaVali
                     continue;
                 }
                 if (exists owner) {
-                    error("SCHEMA-VALIDATION-ERROR", "ambiguous query property %y", key);
+                    error("SCHEMA-VALIDATION-ERROR", "ambiguous query argument %y: the object query parameters %y "
+                        "and %y both have a property that is sent with this name", key, owner, item.key);
                 }
                 owner = item.key;
             }
@@ -6934,17 +7018,30 @@ public class ParameterObject inherits ParameterBase {
 
     #! Read a form object given by name, decoding each property after splitting.
     hash<auto> readQueryPairs(string path, string method, string raw) {
-        list<string> parts = raw == "" ? () : raw.split(",", False, True);
+        string delimiter = getQueryDelimiter();
+        list<string> parts = ();
+        if (raw != "") {
+            if (delimiter != ",") {
+                # these delimiters are percent-encoded themselves
+                parts = decode_url(raw).split(delimiter, False, True);
+            }
+            if (parts.size() < 2) {
+                # An object has a delimiter after each key.  A text without the delimiter of the style is read in the
+                # form with commas, which some clients send for every style.  An encoded comma belongs to a key or to a
+                # value.
+                parts = map decode_url($1), raw.split(",", False, True);
+            }
+        }
         if (parts.size() % 2) {
             throw "SCHEMA-VALIDATION-ERROR", sprintf("Unpaired query property in parameter %y", name);
         }
         hash<auto> rv = {};
         for (int i = 0; i < parts.size(); i += 2) {
-            string key = decode_url(parts[i]);
+            string key = parts[i];
             if (key.contains(chr(0)) || rv.hasKey(key)) {
                 throw "SCHEMA-VALIDATION-ERROR", sprintf("Invalid query property in parameter %y", name);
             }
-            rv{key} = readQueryProperty(path, method, key, decode_url(parts[i + 1]));
+            rv{key} = readQueryProperty(path, method, key, parts[i + 1]);
         }
         return rv;
     }
@@ -6960,19 +7057,215 @@ public class ParameterObject inherits ParameterBase {
                 path, method, key, value);
     }
 
+    #! Returns the delimiter of the keys and values of a query object without \c explode, before its encoding
+    private string getQueryDelimiter() {
+        return style == "spaceDelimited" ? " " : style == "pipeDelimited" ? "|" : ",";
+    }
+
+    #! Returns the schema of a property of a query object, if it is declared
+    /** A schema that is made only of alternatives has no properties of its own; the first alternative that declares the
+        property gives its schema.
+    */
+    private *SchemaObject getQueryPropertySchema(string key) {
+        foreach SchemaObject s in ((schema,) + schema.oneOf + schema.anyOf) {
+            if (s.properties{key}) {
+                return cast<SchemaObject>(s.properties{key});
+            }
+        }
+        return schema.additionalProperties instanceof SchemaObject
+            ? cast<SchemaObject>(schema.additionalProperties)
+            : NOTHING;
+    }
+
+    #! Checks that a list as the value of a query parameter has no object
+    /** @param value the list
+
+        @throw INVALID-REQUEST the list has an object, also in a list in it; the OpenAPI Specification has no form for
+        this
+
+        @since OpenApi3 1.24
+    */
+    checkQueryList(list<auto> value) {
+        foreach auto v in (value) {
+            if (v.typeCode() == NT_HASH) {
+                throw "INVALID-REQUEST", sprintf("query parameter %y has a list with an object, for which the OpenAPI "
+                    "Specification has no form", name);
+            }
+            if (v.typeCode() == NT_LIST) {
+                checkQueryList(v);
+            }
+        }
+    }
+
     #! Serialize a query object with delimiters outside the encoded property names and values.
-    string writeQueryObject(hash<auto> value, string separator = "&") {
+    /** @note More objects can be sent than a server that uses this module can read.  It does not read an object:
+        - whose schema does not have the type \c "object" itself, such as a schema with only \c oneOf
+        - with the style \c spaceDelimited or \c pipeDelimited and \c explode
+        - with the style \c form and \c explode, if a key is not declared in \c properties and the operation has
+          another object in its query parameters, or if two objects declare the key, also when only one of them is sent
+
+        With the style \c form and \c explode, a key that is not declared in \c properties and has the name of another
+        query parameter of the operation is read as that parameter.
+
+        @param value the object; its properties must have single values
+        @param separator the separator of the arguments of the query
+        @param get_text returns the percent-encoded text of a property for its key, its value and its schema, if it is
+        declared; with this argument, \a value has the values of a request and not values read from a query: a property
+        without a value or with the value @ref null is left out, as an empty text is another value, and a required
+        parameter must not be left out
+
+        @return the serialized object
+
+        @throw INVALID-REQUEST a property has an object or a list, which have no form in the OpenAPI Specification; a
+        key or a value has the delimiter of the style \c spaceDelimited or \c pipeDelimited, so that a server would read
+        other properties; or an object without a value would leave out a required parameter
+    */
+    string writeQueryObject(hash<auto> value, string separator = "&",
+            *code<string(string, auto, *SchemaObject)> get_text) {
+        string delimiter = encode_url(getQueryDelimiter(), True);
+        if (delimiter == "%2C") {
+            delimiter = ",";
+        }
         list<string> parts = ();
         foreach hash<auto> item in (value.pairIterator()) {
+            int tc = item.value.typeCode();
+            if (get_text && (tc == NT_NOTHING || tc == NT_NULL)) {
+                continue;
+            }
+            if (tc == NT_HASH || tc == NT_LIST) {
+                throw "INVALID-REQUEST", sprintf("query parameter %y has an object value with %s in property %y; the "
+                    "OpenAPI Specification has a form only for objects with single values", name,
+                    tc == NT_HASH ? "an object" : "a list", item.key);
+            }
+            *SchemaObject prop = getQueryPropertySchema(item.key);
             string key = encode_url(style == "deepObject" ? name + "[" + item.key + "]" : item.key, True);
-            string text = encode_url(OperationObject::formScalar(item.value), True);
+            string text;
+            if (get_text) {
+                text = get_text(item.key, item.value, prop);
+            } else if (tc == NT_DATE && prop.format == "date") {
+                text = item.value.format("YYYY-MM-DD");
+            } else {
+                text = encode_url(OperationObject::formScalar(item.value), True);
+            }
             if (explode || style == "deepObject") {
                 parts += key + "=" + text;
             } else {
+                if (delimiter != "," && (key.find(delimiter) >= 0 || text.find(delimiter) >= 0)) {
+                    throw "INVALID-REQUEST", sprintf("query parameter %y has an object value with the delimiter %y of "
+                        "its style %y in the name or value of property %y", name, getQueryDelimiter(), style, item.key);
+                }
                 parts += (key, text);
             }
         }
-        return explode || style == "deepObject" ? join(separator, parts) : encode_url(name, True) + "=" + join(",", parts);
+        if (get_text && required && !parts && (explode || style == "deepObject")) {
+            throw "INVALID-REQUEST", sprintf("required query parameter %y would not be sent: the object has no value",
+                name);
+        }
+        return explode || style == "deepObject" ? join(separator, parts) : encode_url(name, True) + "="
+            + join(delimiter, parts);
+    }
+
+    #! Returns the declared wire format for an OpenAPI 3 schema object
+    /** @since OpenApi3 1.24
+    */
+    static *string getSchemaFormat(*SchemaObject s) {
+        if (!s) {
+            return NOTHING;
+        }
+        if (s.format.val()) {
+            return s.format;
+        }
+        list<SchemaObject> branches = s.oneOf + s.anyOf;
+        if (branches) {
+            *string rv;
+            foreach SchemaObject branch in (branches) {
+                if (branch.nullType) {
+                    continue;
+                }
+                *string bf = getSchemaFormat(branch);
+                if (!bf.val()) {
+                    return NOTHING;
+                }
+                if (exists rv && rv != bf) {
+                    return NOTHING;
+                }
+                rv = bf;
+            }
+            return rv;
+        }
+        return NOTHING;
+    }
+
+    #! Serializes a path parameter value in the parameter's declared style or media type
+    /** A parameter with \c content is serialized in its media type. For \c simple, \c label and \c matrix, each value
+        and property name is percent-encoded before the style's delimiters are inserted.
+
+        @param value the value to serialize
+        @param raw_value any raw string value(s) captured before DataProvider type coercion
+        @param utc_dates if @ref True, convert real date values to UTC before formatting
+
+        @return the serialized URI path segment
+
+        @throw INVALID-REQUEST an object property is not a non-null scalar, or the value would produce an empty path
+        segment
+
+        @since OpenApi3 1.24
+    */
+    string serializePathValue(auto value, auto raw_value, bool utc_dates = False) {
+        if (content) {
+            string rv = encode_url(serializeContent(value), True);
+            if (!rv.val()) {
+                throw "INVALID-REQUEST", sprintf("Path parameter %y would produce an empty path segment", name);
+            }
+            return rv;
+        }
+        bool label = style == "label";
+        bool matrix = style == "matrix";
+        bool obj = value.typeCode() == NT_HASH;
+        string prefix = label ? "." : matrix ? ";" : "";
+        if (matrix && !(obj && explode)) {
+            prefix += encode_url(name, True) + "=";
+        }
+        string sep = explode ? (label ? "." : matrix ? (obj ? ";" : prefix) : ",") : ",";
+        list<string> parts = ();
+        if (obj) {
+            foreach hash<auto> i in (value.pairIterator()) {
+                if (!exists i.value || i.value.typeCode() == NT_LIST || i.value.typeCode() == NT_HASH) {
+                    throw "INVALID-REQUEST", sprintf("Path parameter %y requires a non-null scalar for property %y",
+                        name, i.key);
+                }
+                string key = RestSchemaValidator::RestSchemaPathParams::encodePathScalar(i.key, NOTHING, utc_dates,
+                    label);
+                *string fmt = getSchemaFormat(schema.properties{i.key});
+                auto pv = (fmt == "date" || fmt == "date-time")
+                    ? RestSchemaValidator::RestSchemaPathParams::preserveRawParamValue(i.value, raw_value{i.key})
+                    : i.value;
+                string part = RestSchemaValidator::RestSchemaPathParams::encodePathScalar(pv, fmt, utc_dates, label);
+                parts += key + (explode ? "=" : ",") + part;
+            }
+        } else if (value.typeCode() == NT_LIST) {
+            *string fmt = getSchemaFormat(schema.items);
+            for (int idx = 0; idx < value.size(); ++idx) {
+                auto iv = (fmt == "date" || fmt == "date-time")
+                    ? RestSchemaValidator::RestSchemaPathParams::preserveRawParamValue(value[idx], raw_value[idx])
+                    : value[idx];
+                parts += RestSchemaValidator::RestSchemaPathParams::encodePathScalar(iv, fmt, utc_dates, label);
+            }
+        } else {
+            *string fmt = getSchemaFormat(schema);
+            auto sv = (fmt == "date" || fmt == "date-time")
+                ? RestSchemaValidator::RestSchemaPathParams::preserveRawParamValue(value, raw_value)
+                : value;
+            string rv = prefix + RestSchemaValidator::RestSchemaPathParams::encodePathScalar(sv, fmt, utc_dates, False);
+            if (!rv.val()) {
+                throw "INVALID-REQUEST", sprintf("Path parameter %y would produce an empty path segment", name);
+            }
+            return rv;
+        }
+        if (!prefix && !parts) {
+            throw "INVALID-REQUEST", sprintf("Path parameter %y would produce an empty path segment", name);
+        }
+        return prefix + parts.join(sep);
     }
 
     #! Converts the parts of the text of an object to the types of its properties
@@ -8521,7 +8814,11 @@ public class SchemaObject inherits ObjectBase, SchemaBase, RestSchemaValidator::
     /** @see @ref RestSchemaValidator::AbstractRestSchemaObject::deserializeMembers() "AbstractRestSchemaObject::deserializeMembers()"
     */
     private:internal deserializeMembers(*hash<auto> members) {
-        self += members;
+        # the transient members are never taken from the data (mappings_restored is set below), nor are the caches of
+        # the base class, whose own part of the data has been restored before
+        self += members - ("shared_object", "pattern_cache", "mappings_restored", "pending_composition", "composing",
+            "pending_copy", "xml_override", "dataType", "orNothingDataType", "fieldmap", "usemap",
+            "holds_opaque_type_caches");
         mappings_restored = boolean(mappedSchemas);
         if (SandboxManager::createsSharedObjects()) {
             remove alternativeDataType;
@@ -10205,29 +10502,14 @@ public class SchemaObject inherits ObjectBase, SchemaBase, RestSchemaValidator::
         compositions; see @ref openapi3_check_limit
     */
     check(bool serialize, bool request, string path, string method, string name, reference<auto> value) {
-        *NotSchemaValue not_value = NotSchemaValue::take(self).not_value;
+        *NotSchemaValue not_value = (Priv::not_hand_over ?? Priv::get_not_hand_over()).given
+            ? NotSchemaValue::take(self).not_value : NOTHING;
         # the check of a single value has no other checks in it, if there is no composition
         if (!(Priv::check_access ?? Priv::get_check_access()).countCheck(value)
             && (allOf || oneOf || anyOf || notSchema || value.typeCode() == NT_HASH
                 || value.typeCode() == NT_LIST)) {
             value = getCheckedOutermostValue(serialize, request, path, method, name, value);
             return;
-        }
-
-        # each schema of a composition can convert the value, and all of them have to accept it before a "not" that is not
-        # decided is reported
-        *NotSchemaValue outermost;
-        if (!not_value && (allOf || oneOf || anyOf || notSchema)
-            && ((usesNot() && !unknown_not_check) || (serialize && usesByte()))) {
-            outermost = new NotSchemaValue(self, serialize, request, value);
-            not_value = outermost;
-        }
-        # nothing that a derived class did not take is left
-        on_exit if (not_value) {
-            NotSchemaValue::give(self);
-        }
-        on_success if (outermost) {
-            outermost.checkDecided(name);
         }
 
         if (has_const && !isConst(serialize, value)) {
@@ -10253,6 +10535,27 @@ public class SchemaObject inherits ObjectBase, SchemaBase, RestSchemaValidator::
                 method.upr(), path, name);
         }
 
+        # most values have only the check of their type
+        if (!not_value && !allOf && !oneOf && !anyOf && !notSchema
+            && (type != "array" || value.typeCode() != NT_LIST || (!prefix_items && additional_items))) {
+            SchemaBase::check(serialize, request, type, format, items, path, method, name, \value);
+            return;
+        }
+        checkParts(serialize, request, path, method, name, not_value, \value);
+    }
+
+    #! Checks a value with the composition, the \c "not" and the positions of the schema, and then its type
+    private:internal checkParts(bool serialize, bool request, string path, string method, string name,
+            *NotSchemaValue not_value, reference<auto> value) {
+        # each schema of a composition can convert the value, and all of them have to accept it before a "not" that is
+        # not decided is reported
+        *NotSchemaValue outermost;
+        if (!not_value && (allOf || oneOf || anyOf || notSchema)
+            && ((usesNot() && !unknown_not_check) || (serialize && usesByte()))) {
+            outermost = new NotSchemaValue(self, serialize, request, value);
+            not_value = outermost;
+        }
+
         # the "not" schema of an object is checked in checkIntern(); an object for an array is an array with one element
         bool is_object = value.typeCode() == NT_HASH && type != "array";
         if (notSchema && !is_object && !unknown_not_check) {
@@ -10263,6 +10566,10 @@ public class SchemaObject inherits ObjectBase, SchemaBase, RestSchemaValidator::
         # Object compositions are checked with their merged property context in checkIntern().
         # Scalar and array alternatives must also enforce their own bounds and enum constraints.
         if ((allOf || oneOf || anyOf) && value.typeCode() != NT_HASH) {
+            # nothing that a derived class did not take is left
+            on_exit if (not_value) {
+                NotSchemaValue::give(self);
+            }
             ValueCheckAccess budget = cast<ValueCheckAccess>(
                 (Priv::check_access ?? Priv::get_check_access()).getCurrent());
             if (allOf) {
@@ -10342,6 +10649,9 @@ public class SchemaObject inherits ObjectBase, SchemaBase, RestSchemaValidator::
             }
             # the check of a position can convert its value, as an integer to a number, but the value type of a list
             # whose values all have one type, as a literal (0, 1), is narrowed to that type
+            on_exit if (not_value) {
+                NotSchemaValue::give(self);
+            }
             list<auto!> positions = ();
             positions += value;
             value = positions;
@@ -10358,9 +10668,15 @@ public class SchemaObject inherits ObjectBase, SchemaBase, RestSchemaValidator::
                 }
             }
             SchemaBase::check(serialize, request, type, wire_format, NOTHING, path, method, name, \value);
-        } else {
-            NotSchemaValue::give(self, is_object || type == "array" ? not_value : NOTHING);
+        } else if (not_value && (is_object || type == "array")) {
+            on_exit NotSchemaValue::give(self);
+            NotSchemaValue::give(self, not_value);
             SchemaBase::check(serialize, request, type, wire_format, items, path, method, name, \value);
+        } else {
+            SchemaBase::check(serialize, request, type, wire_format, items, path, method, name, \value);
+        }
+        if (outermost) {
+            outermost.checkDecided(name);
         }
     }
 
@@ -10785,7 +11101,8 @@ public class SchemaObject inherits ObjectBase, SchemaBase, RestSchemaValidator::
     private checkIntern(bool serialize, bool request, string type, *string format, string path, string method,
             string name, hash<auto> v, reference<hash<auto>> value, *bool no_check_others,
             *bool allow_unknown) {
-        hash<auto> given = NotSchemaValue::take(self);
+        *hash<auto> given = (Priv::not_hand_over ?? Priv::get_not_hand_over()).given
+            ? NotSchemaValue::take(self) : NOTHING;
         *NotSchemaValue not_value = given.not_value;
         SchemaObject sender = given.sender ?? self;
         if (nullType || (has_const && !SchemaObject::equalJsonValue(value, const_value))) {
@@ -11568,6 +11885,16 @@ namespace Priv {
 
     #! The same object for the checks in this thread, as a global variable is read with a lock
     thread_local *ValueCheckAccess check_access;
+
+    #! The object that holds what is handed over for a "not" in this thread (see NotSchemaValue::getHandOver())
+    thread_local *NotSchemaHandOver not_hand_over;
+
+    #! Returns the object that holds what is handed over for a "not" in this thread
+    NotSchemaHandOver sub get_not_hand_over() {
+        NotSchemaHandOver rv = NotSchemaValue::getHandOver(check_access ?? get_check_access());
+        not_hand_over = rv;
+        return rv;
+    }
 
     #! Returns the access to the count of the checks of a value
     /** It is taken when the module is initialized.  If the DataProvider module could not tell then that this is a

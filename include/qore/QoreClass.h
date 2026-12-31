@@ -786,6 +786,8 @@ public:
           runs, and together with the private data of each base class whose destructor does not run (the base class
           has this flag too, its destructor is skipped, or the construction of the object fails), in no defined
           order; the release of the class's private data must therefore not use the private data of its base classes
+        - if the private data inherits AbstractDestructorPrivateData, its objectReleased() is called at every deletion
+          of an object of the class, before the private data is released
 
         @see the feature macro \c _QORE_HAS_RELEASE_PRIVATE_DATA_AFTER_DESTRUCTORS
 

@@ -24,7 +24,7 @@
 
 # minimum qore version
 %requires qore >= 2.0
-%requires Logger >= 1.12
+%requires Logger >= 1.14
 
 # don't use "$" for vars, members, and methods, assume local variable scope
 %modern
@@ -702,6 +702,20 @@ module GoogleDriveDataProvider {
       was not reported
     - the time of the service is only known to the second, so the start can be some seconds too early, but never too
       late; an event from just before the start can be reported
+
+    @subsection googledrivedataprovider_v1_11 GoogleDriveDataProvider v1.11
+    - the errors of a resumable upload do not give the ID of the upload (\c upload_id)
+    - the \c setLogger() method of the data providers gives the logger to their REST client, also to a
+      client that they were given, for all users of that client, if the
+      calling code may give it to the client; the log messages of the client now appear in that logger, and
+      the client has no logger once that of the data provider is cleared
+      (<a href="https://github.com/qoretechnologies/qore/issues/10242">issue 10242</a>)
+    - the stored position of an event source has a mark of its account: with another account, or if the service
+      refuses the position, the event source starts anew and calls the handler given to
+      @ref DataProvider::AbstractWatchDataProviderBase::setWatchRestartedHandler() "setWatchRestartedHandler()"
+    - @ref DataProvider::AbstractDataProvider::updateConnectionObjects() "updateConnectionObjects()" of an event
+      source raises \c UPDATE-CONNECTION-UNSUPPORTED with the reason \c "position"; a renewed token is taken over
+      with @ref DataProvider::AbstractDataProvider::updateConnectionToken() "updateConnectionToken()"
 
     @subsection googledrivedataprovider_v1_9 GoogleDriveDataProvider v1.9
     - an upload that is stopped by a cancelled thread, or by a limit of a sandbox, raises that error as it is

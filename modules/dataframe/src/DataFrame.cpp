@@ -2175,13 +2175,13 @@ bool compareStringColumnMask(const std::string* cells, const std::string& cmp, b
 std::vector<uint8_t> QoreDataFrame::compareColumnMask(const std::string& column, const std::string& op,
         QoreValue value, ExceptionSink* xsink) const {
     // Validate operator; never destroyed: a Program destroyed at exit can filter a DataFrame (#8548)
-    static const QoreNeverDestroyed<const std::unordered_set<std::string>> valid_ops_storage(
+    static const QoreNeverDestroyedLocal<const std::unordered_set<std::string>> valid_ops_storage(
         std::unordered_set<std::string> {
             "==", "!=", "<", "<=", ">", ">=",
             "in", "not_in", "contains", "startswith", "endswith",
             "is_null", "not_null",
         });
-    const std::unordered_set<std::string>& valid_ops = valid_ops_storage.value;
+    const std::unordered_set<std::string>& valid_ops = valid_ops_storage.get();
     if (!valid_ops.count(op)) {
         xsink->raiseException("DATAFRAME-FILTER-ERROR",
             "unknown filter operator '%s'; valid operators: ==, !=, <, <=, >, >=, "

@@ -734,46 +734,2625 @@ void CSTSearcher::collectIdentifierRefs(
     });
 }
 
+namespace {
+
+enum class RefTargetKind {
+    Local,
+    Global,
+    Member,
+    TopLevel,
+    Unresolved,
+    HashKey,
+    NamedArg,
+};
+
+struct RefTarget {
+    RefTargetKind kind = RefTargetKind::Unresolved;
+    std::string name;
+    std::string scope = "global";   // "local", "module", "global"
+    std::string canonicalName;      // canonical full name for Global / TopLevel (e.g. "A::work", "work", "A::Foo")
+    std::string namespacePath;      // parent namespace of canonicalName ("" = root)
+    std::string enclosingNs;        // enclosing namespace path at cursor
+    std::string ownerClass;         // canonical (or unresolved raw) class/hashdecl name for Member
+    std::string ownerNs;            // enclosing namespace where unresolved owner type was written
+    std::string enclosingClass;     // canonical innermost enclosing class/out-of-line class
+    std::string scopedQualifier;    // full scope qualifier before :: for qualified uses
+    TSNode declIdNode = {};         // exact identifier node of local declaration
+    TSNode scopeRoot = {};          // owning scope container for Local
+    bool isCallableLocal = false;   // true when Local is inside a callable (strictly single-file)
+    bool isPrivateInternal = false;
+    bool isPublic = false;
+    bool isHashdeclMember = false;
+    bool isFunction = false;
+    bool ownerLeadingColons = false;
+    bool ownerUnresolved = false;
+    bool qualifierLeadingColons = false;
+    bool isUntypedReceiver = false;
+    bool isAmbiguous = false;
+    std::vector<std::string> ambiguousCandidates;
+};
+
+static bool is_non_closure_callable_type(const char* t) {
+    return strcmp(t, "function_declaration") == 0
+        || strcmp(t, "method_declaration") == 0
+        || strcmp(t, "constructor_declaration") == 0
+        || strcmp(t, "destructor_declaration") == 0;
+}
+
+static bool is_callable_type(const char* t) {
+    return is_non_closure_callable_type(t) || strcmp(t, "closure_expression") == 0;
+}
+
+static bool is_scope_container_type(const char* t) {
+    return strcmp(t, "source_file") == 0
+        || strcmp(t, "namespace_declaration") == 0
+        || strcmp(t, "block") == 0
+        || is_callable_type(t)
+        || strcmp(t, "for_statement") == 0
+        || strcmp(t, "foreach_statement") == 0
+        || strcmp(t, "if_statement") == 0
+        || strcmp(t, "while_statement") == 0
+        || strcmp(t, "catch_clause") == 0
+        || strcmp(t, "switch_statement") == 0
+        || strcmp(t, "try_statement") == 0;
+}
+
+static bool is_block_or_callable_type(const char* t) {
+    return strcmp(t, "block") == 0
+        || is_callable_type(t)
+        || strcmp(t, "for_statement") == 0
+        || strcmp(t, "foreach_statement") == 0
+        || strcmp(t, "if_statement") == 0
+        || strcmp(t, "while_statement") == 0
+        || strcmp(t, "catch_clause") == 0
+        || strcmp(t, "switch_statement") == 0
+        || strcmp(t, "try_statement") == 0;
+}
+
+static bool is_literal_hash_key_from_path(const TSNode* path, size_t len) {
+    if (len < 3) {
+        return false;
+    }
+    TSNode parent = path[len - 2];
+    TSNode grand = path[len - 3];
+    if (strcmp(ts_node_type(parent), "primary_expression") != 0
+            || strcmp(ts_node_type(grand), "hash_entry") != 0) {
+        return false;
+    }
+    TSNode keyField = ts_node_child_by_field_name(grand, "key", 3);
+    return !ts_node_is_null(keyField) && ts_node_eq(keyField, parent);
+}
+
+static bool is_literal_hash_key_ancestors(const std::vector<TSNode>& ancestors) {
+    if (ancestors.size() < 3) {
+        return false;
+    }
+    TSNode parent = ancestors[1];
+    TSNode grand = ancestors[2];
+    if (strcmp(ts_node_type(parent), "primary_expression") != 0
+            || strcmp(ts_node_type(grand), "hash_entry") != 0) {
+        return false;
+    }
+    TSNode keyField = ts_node_child_by_field_name(grand, "key", 3);
+    return !ts_node_is_null(keyField) && ts_node_eq(keyField, parent);
+}
+
+static bool is_named_arg_label(TSNode node, TSNode parent) {
+    if (ts_node_is_null(parent) || strcmp(ts_node_type(parent), "named_argument") != 0) {
+        return false;
+    }
+    TSNode nameField = ts_node_child_by_field_name(parent, "name", 4);
+    return !ts_node_is_null(nameField) && ts_node_eq(nameField, node);
+}
+
+static bool is_member_access_rhs(TSNode node, TSNode parent) {
+    if (ts_node_is_null(parent) || strcmp(ts_node_type(parent), "member_expression") != 0) {
+        return false;
+    }
+    TSNode memberField = ts_node_child_by_field_name(parent, "member", 6);
+    return !ts_node_is_null(memberField) && ts_node_eq(memberField, node);
+}
+
+static bool is_callable_use(const TSNode* path, size_t len) {
+    size_t idx = len - 1;
+    while (idx > 0) {
+        TSNode parent = path[idx - 1];
+        const char* pt = ts_node_type(parent);
+        if (strcmp(pt, "scoped_identifier") == 0 || strcmp(pt, "generic_scoped_identifier") == 0
+                || strcmp(pt, "generic_type") == 0 || strcmp(pt, "primary_expression") == 0) {
+            --idx;
+            continue;
+        }
+        if (strcmp(pt, "call_expression") == 0) {
+            TSNode fn = ts_node_child_by_field_name(parent, "function", 8);
+            return !ts_node_is_null(fn) && ts_node_eq(fn, path[idx]);
+        }
+        return false;
+    }
+    return false;
+}
+
+static bool is_leaf_identifier_node(const char* type) {
+    return strcmp(type, "identifier") == 0 || strcmp(type, "streaming_keyword_identifier") == 0;
+}
+
+// --------------------------------------------------------------------------
+// Unified Qore name & namespace resolution helpers
+// --------------------------------------------------------------------------
+
+static std::string trim_type_modifiers(std::string s) {
+    auto isWs = [](char c) { return c == ' ' || c == '\t' || c == '\n' || c == '\r'; };
+    size_t b = 0, e = s.size();
+    while (b < e && isWs(s[b])) ++b;
+    while (e > b && isWs(s[e - 1])) --e;
+    if (b < e && s[b] == '*') ++b;
+    if (e > b && s[e - 1] == '!') --e;
+    while (b < e && isWs(s[b])) ++b;
+    while (e > b && isWs(s[e - 1])) --e;
+    return s.substr(b, e - b);
+}
+
+static void split_ns_segments(const std::string& path, std::vector<std::string>& out) {
+    size_t pos = 0;
+    while (pos < path.size()) {
+        size_t sep = path.find("::", pos);
+        if (sep == std::string::npos) {
+            std::string seg = trim_type_modifiers(path.substr(pos));
+            if (!seg.empty()) out.push_back(std::move(seg));
+            break;
+        }
+        if (sep > pos) {
+            std::string seg = trim_type_modifiers(path.substr(pos, sep - pos));
+            if (!seg.empty()) out.push_back(std::move(seg));
+        }
+        pos = sep + 2;
+    }
+}
+
+static std::string join_ns_segments(const std::vector<std::string>& segs, size_t count) {
+    if (count > segs.size()) count = segs.size();
+    std::string out;
+    for (size_t i = 0; i < count; ++i) {
+        if (segs[i].empty()) continue;
+        if (!out.empty()) out += "::";
+        out += segs[i];
+    }
+    return out;
+}
+
+static std::string join_ns_segments(const std::vector<std::string>& segs) {
+    return join_ns_segments(segs, segs.size());
+}
+
+static std::string extract_leaf_name(const std::string& canonical) {
+    size_t sep = canonical.rfind("::");
+    return sep == std::string::npos ? canonical : canonical.substr(sep + 2);
+}
+
+static std::string extract_parent_ns(const std::string& canonical) {
+    size_t sep = canonical.rfind("::");
+    return sep == std::string::npos ? std::string() : canonical.substr(0, sep);
+}
+
+static std::string combine_ns_path(const std::string& ancNs, bool leadingColons, const std::string& relPath) {
+    if (leadingColons) return relPath;
+    if (ancNs.empty()) return relPath;
+    if (relPath.empty()) return ancNs;
+    return ancNs + "::" + relPath;
+}
+
+//! Strip leading "::" from a raw declaration name string, setting outLeadingColons.
+static std::string strip_leading_colons(const std::string& raw, bool& outLeadingColons) {
+    std::string t = trim_type_modifiers(raw);
+    if (t.size() >= 2 && t[0] == ':' && t[1] == ':') {
+        outLeadingColons = true;
+        return trim_type_modifiers(t.substr(2));
+    }
+    outLeadingColons = false;
+    return t;
+}
+
+//! Parse a Qore type expression preserving its full namespace qualifier (NEVER stripping namespaces).
+//! Returns true if it is a user-defined type (class/hashdecl/enum), false for builtin/auto/untyped.
+static bool parse_type_ref(const std::string& raw, bool& outLeadingColons, std::string& outRelPath,
+        bool* outIsHashdecl = nullptr) {
+    outLeadingColons = false;
+    outRelPath.clear();
+    std::string t = trim_type_modifiers(raw);
+    if (t.size() > 6 && t.compare(0, 5, "hash<") == 0 && t.back() == '>') {
+        std::string inner = trim_type_modifiers(t.substr(5, t.size() - 6));
+        if (inner.find(',') != std::string::npos) return false;
+        if (outIsHashdecl) *outIsHashdecl = true;
+        t = std::move(inner);
+    } else if (t.size() > 8 && t.compare(0, 7, "object<") == 0 && t.back() == '>') {
+        t = trim_type_modifiers(t.substr(7, t.size() - 8));
+    }
+    if (t.size() >= 2 && t[0] == ':' && t[1] == ':') {
+        outLeadingColons = true;
+        t = trim_type_modifiers(t.substr(2));
+    }
+    // Strip generic type arguments from each segment (e.g. A::Foo<int> -> A::Foo)
+    std::string cleaned;
+    int angleDepth = 0;
+    for (char c : t) {
+        if (c == '<') {
+            ++angleDepth;
+            continue;
+        }
+        if (c == '>') {
+            if (angleDepth > 0) --angleDepth;
+            continue;
+        }
+        if (angleDepth == 0 && c != ' ' && c != '\t' && c != '\n' && c != '\r' && c != '*' && c != '!') {
+            cleaned.push_back(c);
+        }
+    }
+    if (cleaned.empty()) return false;
+    static const std::unordered_set<std::string> builtins = {
+        "auto", "any", "void", "nothing", "null", "int", "float", "number", "bool", "string",
+        "date", "binary", "list", "hash", "object", "code", "closure", "callref", "reference",
+        "data", "timeout", "softint", "softfloat", "softnumber", "softbool", "softstring",
+        "softdate", "softlist", "softbinary", "int8", "int16", "int32", "int64",
+        "union", "enum", "char", "softchar",
+    };
+    if (!outLeadingColons && cleaned.find("::") == std::string::npos && builtins.count(cleaned)) {
+        return false;
+    }
+    outRelPath = std::move(cleaned);
+    return true;
+}
+
+//! Extract segment info for any segment node inside a scoped_identifier or generic_scoped_identifier.
+//! Returns true if segNode was located inside scopedNode.
+static bool extract_scoped_segment(TSNode scopedNode, TSNode segNode, const AstParseResult* res,
+        bool& outLeadingColons, std::string& outPrefixPath, std::string& outSegPath, bool& outIsRightmost) {
+    outLeadingColons = false;
+    outPrefixPath.clear();
+    outSegPath.clear();
+    outIsRightmost = false;
+
+    std::string fullText = res->getNodeText(scopedNode);
+    if (fullText.size() >= 2 && fullText[0] == ':' && fullText[1] == ':') {
+        outLeadingColons = true;
+    }
+
+    struct SegInfo {
+        TSNode node;
+        std::string text;
+    };
+    std::vector<SegInfo> segs;
+
+    auto appendNodeSegs = [&](TSNode ch, auto&& self) -> void {
+        const char* ct = ts_node_type(ch);
+        if (strcmp(ct, "generic_type") == 0) {
+            TSNode base = ts_node_child_by_field_name(ch, "base", 4);
+            if (!ts_node_is_null(base)) {
+                self(base, self);
+            }
+            return;
+        }
+        if (strcmp(ct, "scoped_identifier") == 0 || strcmp(ct, "generic_scoped_identifier") == 0) {
+            TSTreeCursor sc = ts_tree_cursor_new(ch);
+            if (ts_tree_cursor_goto_first_child(&sc)) {
+                do {
+                    TSNode sub = ts_tree_cursor_current_node(&sc);
+                    if (ts_node_is_named(sub)) {
+                        self(sub, self);
+                    }
+                } while (ts_tree_cursor_goto_next_sibling(&sc));
+            }
+            ts_tree_cursor_delete(&sc);
+            return;
+        }
+        if (is_leaf_identifier_node(ct)) {
+            segs.push_back({ch, res->getNodeText(ch)});
+        }
+    };
+
+    appendNodeSegs(scopedNode, appendNodeSegs);
+
+    size_t matchIdx = segs.size();
+    for (size_t i = 0; i < segs.size(); ++i) {
+        if (ts_node_eq(segs[i].node, segNode)) {
+            matchIdx = i;
+            break;
+        }
+    }
+    if (matchIdx == segs.size()) {
+        return false;
+    }
+    outIsRightmost = (matchIdx + 1 == segs.size());
+    for (size_t i = 0; i < matchIdx; ++i) {
+        if (!outPrefixPath.empty()) outPrefixPath += "::";
+        outPrefixPath += segs[i].text;
+    }
+    outSegPath = outPrefixPath.empty() ? segs[matchIdx].text : (outPrefixPath + "::" + segs[matchIdx].text);
+    return true;
+}
+
+//! Find the outermost scoped_identifier / generic_scoped_identifier enclosing an identifier node
+//! (handling generic_type wrappers such as A::Foo<int>::m).
+static TSNode find_enclosing_scoped_node(const TSNode* path, size_t len, size_t& outScopedIdx) {
+    if (len < 2) return make_null_node();
+    size_t idx = len - 2;
+    const char* pt = ts_node_type(path[idx]);
+    if (strcmp(pt, "scoped_identifier") == 0 || strcmp(pt, "generic_scoped_identifier") == 0) {
+        while (idx >= 2) {
+            const char* gt = ts_node_type(path[idx - 1]);
+            const char* ggt = ts_node_type(path[idx - 2]);
+            if (strcmp(gt, "generic_type") == 0 && strcmp(ggt, "generic_scoped_identifier") == 0) {
+                TSNode base = ts_node_child_by_field_name(path[idx - 1], "base", 4);
+                if (!ts_node_is_null(base) && ts_node_eq(base, path[idx])) {
+                    idx -= 2;
+                    continue;
+                }
+            }
+            break;
+        }
+        outScopedIdx = idx;
+        return path[idx];
+    }
+    if (strcmp(pt, "generic_type") == 0 && len >= 3
+            && strcmp(ts_node_type(path[idx - 1]), "generic_scoped_identifier") == 0) {
+        TSNode base = ts_node_child_by_field_name(path[idx], "base", 4);
+        if (!ts_node_is_null(base) && ts_node_eq(base, path[len - 1])) {
+            outScopedIdx = idx - 1;
+            return path[idx - 1];
+        }
+    }
+    return make_null_node();
+}
+
+enum class ResolveStatus {
+    NotFound,
+    Resolved,
+    Ambiguous,
+};
+
+struct NameResolution {
+    ResolveStatus status = ResolveStatus::NotFound;
+    std::string canonical;
+    std::vector<std::string> candidates;
+};
+
+//! ONE unified Qore name resolution rule (matches parser semantics, NO suffix comparison):
+//! 1. Leading "::" anchors strictly at root namespace.
+//! 2. Walk enclosing namespaces from innermost outward to root (own namespace before parent before root).
+//! 3. Qualified names (containing "::") NEVER match by suffix outside enclosing scopes.
+//! 4. Bare names not found in enclosing scopes or root resolve via unique-global lookup iff unambiguous;
+//!    multiple declarations in distinct namespaces yield Ambiguous.
+static NameResolution resolve_qualified_name(
+        const std::vector<std::string>& curNsSegments,
+        bool leadingColons,
+        const std::string& relPath,
+        const std::unordered_set<std::string>& exactSet,
+        const std::unordered_map<std::string, std::unordered_set<std::string>>* byBareMap) {
+    NameResolution res;
+    if (relPath.empty()) {
+        return res;
+    }
+    if (leadingColons) {
+        if (exactSet.count(relPath)) {
+            res.status = ResolveStatus::Resolved;
+            res.canonical = relPath;
+        }
+        return res;
+    }
+    for (size_t k = curNsSegments.size() + 1; k-- > 0;) {
+        std::string cand = (k == 0) ? relPath : (join_ns_segments(curNsSegments, k) + "::" + relPath);
+        if (exactSet.count(cand)) {
+            res.status = ResolveStatus::Resolved;
+            res.canonical = std::move(cand);
+            return res;
+        }
+    }
+    if (relPath.find("::") != std::string::npos) {
+        return res;
+    }
+    if (byBareMap) {
+        auto it = byBareMap->find(relPath);
+        if (it != byBareMap->end() && !it->second.empty()) {
+            if (it->second.size() == 1) {
+                res.status = ResolveStatus::Resolved;
+                res.canonical = *it->second.begin();
+                return res;
+            }
+            res.status = ResolveStatus::Ambiguous;
+            res.candidates.assign(it->second.begin(), it->second.end());
+            return res;
+        }
+    }
+    return res;
+}
+
+struct RawSuperclassRef {
+    std::vector<std::string> nsSegments;
+    bool leadingColons = false;
+    std::string relPath;
+};
+
+struct NameTable {
+    std::unordered_set<std::string> allNames;
+    std::unordered_set<std::string> topLevelDecls;
+    std::unordered_set<std::string> globalVars;
+    std::unordered_set<std::string> functions;
+    std::unordered_set<std::string> types;
+    std::unordered_set<std::string> classes;
+    std::unordered_set<std::string> namespaces;
+    std::unordered_map<std::string, std::unordered_set<std::string>> byBareName;
+    std::unordered_map<std::string, std::unordered_set<std::string>> typesByBareName;
+    std::unordered_map<std::string, std::unordered_set<std::string>> classesByBareName;
+    std::unordered_map<std::string, std::vector<RawSuperclassRef>> classParentsRaw;
+    std::unordered_map<std::string, std::unordered_set<std::string>> classMembers;
+    std::unordered_map<std::string, std::vector<std::string>> classParents;
+    std::unordered_map<std::string, std::vector<std::string>> classChildren;
+
+    void addNamespacePrefixes(const std::string& canonical) {
+        size_t pos = canonical.find("::");
+        while (pos != std::string::npos) {
+            std::string ns = canonical.substr(0, pos);
+            if (!ns.empty()) {
+                namespaces.insert(ns);
+                allNames.insert(ns);
+                topLevelDecls.insert(ns);
+                byBareName[extract_leaf_name(ns)].insert(ns);
+            }
+            pos = canonical.find("::", pos + 2);
+        }
+    }
+
+    void addSymbol(const std::string& rawCanon, bool isType, bool isClass, bool isGlobal, bool isFunc, bool isNs) {
+        bool lc = false;
+        std::string canon = strip_leading_colons(rawCanon, lc);
+        if (canon.empty()) return;
+        addNamespacePrefixes(canon);
+        std::string leaf = extract_leaf_name(canon);
+        allNames.insert(canon);
+        byBareName[leaf].insert(canon);
+        if (isGlobal) {
+            globalVars.insert(canon);
+        } else {
+            topLevelDecls.insert(canon);
+        }
+        if (isFunc) functions.insert(canon);
+        if (isNs) namespaces.insert(canon);
+        if (isType || isClass) {
+            types.insert(canon);
+            typesByBareName[leaf].insert(canon);
+        }
+        if (isClass) {
+            classes.insert(canon);
+            classesByBareName[leaf].insert(canon);
+        }
+    }
+};
+
+static std::string get_storage_keyword(TSNode declNode, const AstParseResult* result, CSTCancelCheck& cancel);
+
+static bool is_out_of_line_method_decl(TSNode funcDecl, const AstParseResult* result, CSTCancelCheck& cancel,
+        bool& outLeadingColons, std::string& outPrefixPath) {
+    outLeadingColons = false;
+    outPrefixPath.clear();
+    bool hasSub = false;
+    cst_for_each_child(funcDecl, false, cancel, [&](TSNode ch) {
+        const char* t = ts_node_type(ch);
+        if (strcmp(t, "sub") == 0) {
+            hasSub = true;
+            return false;
+        }
+        if (strcmp(t, "parameter_list") == 0) {
+            return false;
+        }
+        return true;
+    });
+    if (hasSub) {
+        return false;
+    }
+    TSNode nameField = ts_node_child_by_field_name(funcDecl, "name", 4);
+    if (ts_node_is_null(nameField) || strcmp(ts_node_type(nameField), "scoped_identifier") != 0) {
+        return false;
+    }
+    std::string full = result->getNodeText(nameField);
+    if (full.size() >= 2 && full[0] == ':' && full[1] == ':') {
+        outLeadingColons = true;
+    }
+    size_t start = outLeadingColons ? 2 : 0;
+    size_t pos = full.rfind("::");
+    if (pos == std::string::npos || pos <= start) {
+        return false;
+    }
+    outPrefixPath = full.substr(start, pos - start);
+    return !outPrefixPath.empty();
+}
+
+static std::string resolve_out_of_line_class_name(TSNode funcDecl, const AstParseResult* result,
+        const std::vector<std::string>& curNsSegments, const NameTable& table, CSTCancelCheck& cancel) {
+    bool lc = false;
+    std::string prefix;
+    if (!is_out_of_line_method_decl(funcDecl, result, cancel, lc, prefix)) {
+        return std::string();
+    }
+    NameResolution r = resolve_qualified_name(curNsSegments, lc, prefix, table.classes, &table.classesByBareName);
+    if (r.status == ResolveStatus::Resolved) {
+        return r.canonical;
+    }
+    return combine_ns_path(join_ns_segments(curNsSegments), lc, prefix);
+}
+
+static bool is_decl_scan_container(const char* t) {
+    return strcmp(t, "source_file") == 0
+        || strcmp(t, "namespace_declaration") == 0
+        || strcmp(t, "class_declaration") == 0
+        || strcmp(t, "hashdecl_declaration") == 0
+        || strcmp(t, "enum_declaration") == 0
+        || strcmp(t, "member_group") == 0
+        || strcmp(t, "block") == 0
+        || is_callable_type(t)
+        || strcmp(t, "if_statement") == 0
+        || strcmp(t, "for_statement") == 0
+        || strcmp(t, "foreach_statement") == 0
+        || strcmp(t, "while_statement") == 0
+        || strcmp(t, "try_statement") == 0
+        || strcmp(t, "catch_clause") == 0
+        || strcmp(t, "switch_statement") == 0
+        || strcmp(t, "switch_case") == 0;
+}
+
+static void collect_doc_declarations(const AstParseResult* res, NameTable& table, CSTCancelCheck& cancel) {
+    if (!res || cancel.failed()) return;
+    struct NsSave {
+        uint32_t depth;
+        std::vector<std::string> prevSegs;
+    };
+    std::vector<std::string> nsSegments;
+    std::vector<NsSave> nsSaves;
+    std::vector<uint32_t> blockOrCallableDepths;
+    std::vector<uint32_t> classDepths;
+
+    auto pushNsScope = [&](uint32_t depth, bool lc, const std::string& relNs) {
+        nsSaves.push_back({depth, nsSegments});
+        if (lc) nsSegments.clear();
+        split_ns_segments(relNs, nsSegments);
+    };
+
+    cst_walk(res->getRootNode(), cancel,
+        [&](const TSTreeCursor*, TSNode node, uint32_t depth) -> CSTWalkAction {
+            const char* type = ts_node_type(node);
+            if (strcmp(type, "namespace_declaration") == 0) {
+                TSNode nf = ts_node_child_by_field_name(node, "name", 4);
+                bool lc = false;
+                std::string rel = ts_node_is_null(nf) ? std::string() : strip_leading_colons(res->getNodeText(nf), lc);
+                std::string canon = combine_ns_path(join_ns_segments(nsSegments), lc, rel);
+                if (!canon.empty()) {
+                    table.addSymbol(canon, false, false, false, false, true);
+                }
+                pushNsScope(depth, lc, rel);
+                return CSTWalkAction::Descend;
+            }
+            if (strcmp(type, "class_declaration") == 0) {
+                TSNode cf = ts_node_child_by_field_name(node, "name", 4);
+                bool lc = false;
+                std::string rel = ts_node_is_null(cf) ? std::string() : strip_leading_colons(res->getNodeText(cf), lc);
+                std::string canon = combine_ns_path(join_ns_segments(nsSegments), lc, rel);
+                if (!canon.empty()) {
+                    table.addSymbol(canon, true, true, false, false, false);
+                    std::vector<std::string> clsNsSegs;
+                    split_ns_segments(extract_parent_ns(canon), clsNsSegs);
+                    TSNode superList = cst_find_named_child(node, "superclass_list", cancel);
+                    if (!ts_node_is_null(superList)) {
+                        cst_for_each_child(superList, true, cancel, [&](TSNode superNode) {
+                            if (strcmp(ts_node_type(superNode), "superclass") != 0) return true;
+                            cst_for_each_child(superNode, true, cancel, [&](TSNode sc) {
+                                const char* sct = ts_node_type(sc);
+                                if (strcmp(sct, "identifier") == 0 || strcmp(sct, "scoped_identifier") == 0
+                                        || strcmp(sct, "generic_type") == 0) {
+                                    bool scLc = false;
+                                    std::string scRel;
+                                    if (parse_type_ref(res->getNodeText(sc), scLc, scRel)) {
+                                        table.classParentsRaw[canon].push_back({clsNsSegs, scLc, std::move(scRel)});
+                                    }
+                                    return false;
+                                }
+                                return true;
+                            });
+                            return !cancel.failed();
+                        });
+                    }
+                    auto addMem = [&](TSNode m) {
+                        const char* mt = ts_node_type(m);
+                        if (strcmp(mt, "member_declaration") == 0 || strcmp(mt, "method_declaration") == 0
+                                || strcmp(mt, "constant_declaration") == 0) {
+                            TSNode mn = ts_node_child_by_field_name(m, "name", 4);
+                            if (!ts_node_is_null(mn)) {
+                                table.classMembers[canon].insert(res->getNodeText(mn));
+                            }
+                        }
+                    };
+                    cst_for_each_child(node, true, cancel, [&](TSNode ch) {
+                        if (strcmp(ts_node_type(ch), "member_group") == 0) {
+                            cst_for_each_child(ch, true, cancel, [&](TSNode m) {
+                                addMem(m);
+                                return !cancel.failed();
+                            });
+                        } else {
+                            addMem(ch);
+                        }
+                        return !cancel.failed();
+                    });
+                }
+                classDepths.push_back(depth);
+                std::string pns = extract_parent_ns(canon);
+                if (lc || !extract_parent_ns(rel).empty()) {
+                    nsSaves.push_back({depth, nsSegments});
+                    nsSegments.clear();
+                    if (!pns.empty()) split_ns_segments(pns, nsSegments);
+                }
+                return CSTWalkAction::Descend;
+            }
+            if (strcmp(type, "hashdecl_declaration") == 0) {
+                TSNode cf = ts_node_child_by_field_name(node, "name", 4);
+                bool lc = false;
+                std::string rel = ts_node_is_null(cf) ? std::string() : strip_leading_colons(res->getNodeText(cf), lc);
+                std::string canon = combine_ns_path(join_ns_segments(nsSegments), lc, rel);
+                if (!canon.empty()) {
+                    table.addSymbol(canon, true, false, false, false, false);
+                    cst_for_each_child(node, true, cancel, [&](TSNode ch) {
+                        if (strcmp(ts_node_type(ch), "hashdecl_member") == 0) {
+                            TSNode mn = ts_node_child_by_field_name(ch, "name", 4);
+                            if (!ts_node_is_null(mn)) {
+                                table.classMembers[canon].insert(res->getNodeText(mn));
+                            }
+                        }
+                        return !cancel.failed();
+                    });
+                }
+                return CSTWalkAction::Skip;
+            }
+            if (strcmp(type, "enum_declaration") == 0) {
+                TSNode cf = ts_node_child_by_field_name(node, "name", 4);
+                bool lc = false;
+                std::string rel = ts_node_is_null(cf) ? std::string() : strip_leading_colons(res->getNodeText(cf), lc);
+                std::string canon = combine_ns_path(join_ns_segments(nsSegments), lc, rel);
+                if (!canon.empty()) {
+                    table.addSymbol(canon, true, false, false, false, false);
+                }
+                return CSTWalkAction::Skip;
+            }
+            if (strcmp(type, "function_declaration") == 0) {
+                bool oolLc = false;
+                std::string oolPrefix;
+                if (!is_out_of_line_method_decl(node, res, cancel, oolLc, oolPrefix)) {
+                    TSNode nf = ts_node_child_by_field_name(node, "name", 4);
+                    if (!ts_node_is_null(nf)) {
+                        bool lc = false;
+                        std::string rel = strip_leading_colons(res->getNodeText(nf), lc);
+                        std::string canon = combine_ns_path(join_ns_segments(nsSegments), lc, rel);
+                        if (!canon.empty()) {
+                            table.addSymbol(canon, false, false, false, true, false);
+                        }
+                    }
+                }
+                blockOrCallableDepths.push_back(depth);
+                return CSTWalkAction::Descend;
+            }
+            if (strcmp(type, "constant_declaration") == 0) {
+                if (classDepths.empty()) {
+                    TSNode nf = ts_node_child_by_field_name(node, "name", 4);
+                    if (!ts_node_is_null(nf)) {
+                        bool lc = false;
+                        std::string rel = strip_leading_colons(res->getNodeText(nf), lc);
+                        std::string canon = combine_ns_path(join_ns_segments(nsSegments), lc, rel);
+                        if (!canon.empty()) {
+                            table.addSymbol(canon, false, false, false, false, false);
+                        }
+                    }
+                }
+                return CSTWalkAction::Skip;
+            }
+            if (strcmp(type, "global_variable_declaration") == 0 || strcmp(type, "list_assignment") == 0) {
+                std::string kw = get_storage_keyword(node, res, cancel);
+                if (kw == "our" || kw == "thread_local") {
+                    std::string ancNs = !blockOrCallableDepths.empty() ? std::string() : join_ns_segments(nsSegments);
+                    if (strcmp(type, "global_variable_declaration") == 0) {
+                        cst_for_each_child(node, true, cancel, [&](TSNode ch) {
+                            if (strcmp(ts_node_type(ch), "variable_declarator") == 0) {
+                                TSNode nf = ts_node_child_by_field_name(ch, "name", 4);
+                                if (!ts_node_is_null(nf)) {
+                                    bool lc = false;
+                                    std::string rel = strip_leading_colons(res->getNodeText(nf), lc);
+                                    std::string canon = combine_ns_path(ancNs, lc, rel);
+                                    if (!canon.empty()) {
+                                        table.addSymbol(canon, false, false, true, false, false);
+                                    }
+                                }
+                            }
+                            return !cancel.failed();
+                        });
+                    } else {
+                        cst_for_each_child(node, false, cancel, [&](TSNode ch) {
+                            const char* ct = ts_node_type(ch);
+                            if (strcmp(ct, ")") == 0) return false;
+                            if (is_leaf_identifier_node(ct)) {
+                                std::string canon = combine_ns_path(ancNs, false, res->getNodeText(ch));
+                                if (!canon.empty()) {
+                                    table.addSymbol(canon, false, false, true, false, false);
+                                }
+                            }
+                            return !cancel.failed();
+                        });
+                    }
+                }
+                return CSTWalkAction::Skip;
+            }
+            if (is_block_or_callable_type(type)) {
+                blockOrCallableDepths.push_back(depth);
+            }
+            return is_decl_scan_container(type) ? CSTWalkAction::Descend : CSTWalkAction::Skip;
+        },
+        [&](TSNode, uint32_t depth) {
+            if (!nsSaves.empty() && nsSaves.back().depth == depth) {
+                nsSegments = std::move(nsSaves.back().prevSegs);
+                nsSaves.pop_back();
+            }
+            if (!blockOrCallableDepths.empty() && blockOrCallableDepths.back() == depth) {
+                blockOrCallableDepths.pop_back();
+            }
+            if (!classDepths.empty() && classDepths.back() == depth) {
+                classDepths.pop_back();
+            }
+        });
+}
+
+static void finalize_name_table(NameTable& table, const CSTSearcher::MemberRefContext* memberCtx) {
+    if (memberCtx) {
+        for (const auto& t : memberCtx->relatedTypes) {
+            table.addSymbol(t, true, true, false, false, false);
+        }
+        if (!memberCtx->resolvedMemberOwner.empty()) {
+            table.addSymbol(memberCtx->resolvedMemberOwner, true, true, false, false, false);
+        }
+        for (const auto& t : memberCtx->knownTypes) {
+            table.addSymbol(t, true, true, false, false, false);
+        }
+        for (const auto& d : memberCtx->knownDecls) {
+            table.addSymbol(d, false, false, false, false, false);
+        }
+    }
+    for (const auto& kv : table.classParentsRaw) {
+        const std::string& cls = kv.first;
+        for (const auto& sc : kv.second) {
+            NameResolution r = resolve_qualified_name(
+                sc.nsSegments, sc.leadingColons, sc.relPath, table.classes, &table.classesByBareName);
+            if (r.status == ResolveStatus::Resolved && r.canonical != cls) {
+                table.classParents[cls].push_back(r.canonical);
+                table.classChildren[r.canonical].push_back(cls);
+            }
+        }
+    }
+}
+
+enum class ResolvedTypeKind {
+    Untyped,       //!< auto, any, object, hash<auto>, unknown expression
+    Resolved,      //!< unambiguously resolved to a known canonical class/hashdecl/enum
+    Ambiguous,     //!< bare type name matches 2+ classes in different namespaces
+    ExternalNamed, //!< named user type not declared in NameTable (e.g. external/builtin class)
+};
+
+struct ResolvedType {
+    ResolvedTypeKind kind = ResolvedTypeKind::Untyped;
+    std::string canonical;
+    std::string rawRelPath;
+    std::string rawNs;
+    bool rawLeadingColons = false;
+    bool isHashdecl = false;
+    std::vector<std::string> ambiguousCandidates;
+};
+
+static ResolvedType resolve_type_ref(const std::vector<std::string>& curNsSegments, const std::string& rawType,
+        const NameTable& table) {
+    ResolvedType rt;
+    bool lc = false;
+    std::string rel;
+    bool isHd = false;
+    if (!parse_type_ref(rawType, lc, rel, &isHd)) {
+        return rt;
+    }
+    rt.isHashdecl = isHd;
+    NameResolution r = resolve_qualified_name(curNsSegments, lc, rel, table.types, &table.typesByBareName);
+    if (r.status == ResolveStatus::Resolved) {
+        rt.kind = ResolvedTypeKind::Resolved;
+        rt.canonical = std::move(r.canonical);
+        return rt;
+    }
+    if (r.status == ResolveStatus::Ambiguous) {
+        rt.kind = ResolvedTypeKind::Ambiguous;
+        rt.ambiguousCandidates = std::move(r.candidates);
+        return rt;
+    }
+    rt.kind = ResolvedTypeKind::ExternalNamed;
+    rt.rawRelPath = std::move(rel);
+    rt.rawNs = join_ns_segments(curNsSegments);
+    rt.rawLeadingColons = lc;
+    return rt;
+}
+
+static TSNode unwrap_expr_node(TSNode n) {
+    for (int d = 0; d < 8 && !ts_node_is_null(n); ++d) {
+        const char* nt = ts_node_type(n);
+        if (strcmp(nt, "primary_expression") != 0 && strcmp(nt, "parenthesized_expression") != 0) break;
+        TSTreeCursor c = ts_tree_cursor_new(n);
+        TSNode inner = make_null_node();
+        if (ts_tree_cursor_goto_first_child(&c)) {
+            do {
+                TSNode ch = ts_tree_cursor_current_node(&c);
+                if (ts_node_is_named(ch)) { inner = ch; break; }
+            } while (ts_tree_cursor_goto_next_sibling(&c));
+        }
+        ts_tree_cursor_delete(&c);
+        if (ts_node_is_null(inner)) break;
+        n = inner;
+    }
+    return n;
+}
+
+static ResolvedType extract_hash_literal_cast_type(const TSNode* path, size_t len, const AstParseResult* res,
+        const std::vector<std::string>& curNsSegments, const NameTable& table) {
+    if (len < 5 || strcmp(ts_node_type(path[len - 4]), "hash_literal") != 0) {
+        return ResolvedType{};
+    }
+    size_t childIdx = len - 4;
+    for (size_t i = childIdx; i-- > 0;) {
+        const char* t = ts_node_type(path[i]);
+        if (strcmp(t, "cast_expression") == 0) {
+            TSNode vf = ts_node_child_by_field_name(path[i], "value", 5);
+            if (ts_node_is_null(vf) || !ts_node_eq(vf, path[childIdx])) {
+                return ResolvedType{};
+            }
+            TSNode tf = ts_node_child_by_field_name(path[i], "type", 4);
+            return ts_node_is_null(tf) ? ResolvedType{} : resolve_type_ref(curNsSegments, res->getNodeText(tf), table);
+        }
+        if (strcmp(t, "primary_expression") == 0 || strcmp(t, "parenthesized_expression") == 0) {
+            childIdx = i;
+            continue;
+        }
+        break;
+    }
+    return ResolvedType{};
+}
+
+static void collect_class_member_types(TSNode classNode, const AstParseResult* res,
+        const std::vector<std::string>& clsNsSegments, const NameTable& table, CSTCancelCheck& cancel,
+        std::unordered_map<std::string, ResolvedType>& outTypes) {
+    auto addMem = [&](TSNode m) {
+        if (strcmp(ts_node_type(m), "member_declaration") != 0) return;
+        TSNode tf = ts_node_child_by_field_name(m, "type", 4);
+        TSNode nf = ts_node_child_by_field_name(m, "name", 4);
+        if (!ts_node_is_null(tf) && !ts_node_is_null(nf)) {
+            ResolvedType rt = resolve_type_ref(clsNsSegments, res->getNodeText(tf), table);
+            if (rt.kind != ResolvedTypeKind::Untyped) {
+                outTypes[res->getNodeText(nf)] = std::move(rt);
+            }
+        }
+    };
+    TSTreeCursor c = ts_tree_cursor_new(classNode);
+    if (ts_tree_cursor_goto_first_child(&c)) {
+        do {
+            if (cancel()) break;
+            TSNode ch = ts_tree_cursor_current_node(&c);
+            if (strcmp(ts_node_type(ch), "member_group") == 0) {
+                TSTreeCursor mc = ts_tree_cursor_new(ch);
+                if (ts_tree_cursor_goto_first_child(&mc)) {
+                    do { addMem(ts_tree_cursor_current_node(&mc)); } while (ts_tree_cursor_goto_next_sibling(&mc));
+                }
+                ts_tree_cursor_delete(&mc);
+            } else {
+                addMem(ch);
+            }
+        } while (ts_tree_cursor_goto_next_sibling(&c));
+    }
+    ts_tree_cursor_delete(&c);
+}
+
+struct VarTypeEntry {
+    uint32_t scopeDepth;
+    uint32_t activeAfterByte;
+    std::string varName;
+    ResolvedType type; //!< Untyped acts as a shadowing sentinel (e.g. `auto x` shadowing outer `Base x`)
+    bool isGlobal = false;
+};
+
+static void record_var_type_decl(TSNode declNode, uint32_t scopeDepth, const AstParseResult* res,
+        const std::vector<std::string>& curNsSegments, const NameTable& table,
+        CSTCancelCheck& cancel, std::vector<VarTypeEntry>& varTypes) {
+    const char* dt = ts_node_type(declNode);
+    if (strcmp(dt, "list_assignment") == 0) {
+        std::string kw = get_storage_keyword(declNode, res, cancel);
+        bool hasStorageKw = (kw == "my" || kw == "our" || kw == "thread_local");
+        bool isGlob = (kw == "our" || kw == "thread_local");
+        uint32_t afterByte = ts_node_end_byte(declNode);
+        bool hasPendingType = false;
+        ResolvedType pendingType;
+        TSTreeCursor c = ts_tree_cursor_new(declNode);
+        if (ts_tree_cursor_goto_first_child(&c)) {
+            do {
+                if (cancel()) break;
+                TSNode ch = ts_tree_cursor_current_node(&c);
+                const char* ct = ts_node_type(ch);
+                if (strcmp(ct, ")") == 0) break;
+                if (strcmp(ct, "type") == 0) {
+                    pendingType = resolve_type_ref(curNsSegments, res->getNodeText(ch), table);
+                    hasPendingType = true;
+                } else if (is_leaf_identifier_node(ct)) {
+                    if (hasStorageKw || hasPendingType) {
+                        varTypes.push_back({scopeDepth, afterByte, res->getNodeText(ch),
+                            hasPendingType ? pendingType : ResolvedType{}, isGlob});
+                    }
+                    hasPendingType = false;
+                    pendingType = ResolvedType{};
+                } else if (ts_node_is_named(ch)) {
+                    hasPendingType = false;
+                    pendingType = ResolvedType{};
+                }
+            } while (ts_tree_cursor_goto_next_sibling(&c));
+        }
+        ts_tree_cursor_delete(&c);
+        return;
+    }
+
+    TSNode tf = ts_node_child_by_field_name(declNode, "type", 4);
+    ResolvedType bt = ts_node_is_null(tf) ? ResolvedType{} : resolve_type_ref(curNsSegments, res->getNodeText(tf), table);
+
+    const char* field = nullptr;
+    if (strcmp(dt, "parameter") == 0 || strcmp(dt, "conditional_declaration") == 0) field = "name";
+    else if (strcmp(dt, "foreach_statement") == 0) field = "variable";
+    else if (strcmp(dt, "catch_clause") == 0) field = "parameter";
+    if (field) {
+        TSNode nf = ts_node_child_by_field_name(declNode, field, strlen(field));
+        if (!ts_node_is_null(nf)) {
+            uint32_t afterByte = ts_node_end_byte(nf);
+            if (strcmp(dt, "foreach_statement") == 0) {
+                TSNode bf = ts_node_child_by_field_name(declNode, "body", 4);
+                if (!ts_node_is_null(bf)) afterByte = ts_node_start_byte(bf);
+            }
+            varTypes.push_back({scopeDepth, afterByte, res->getNodeText(nf), std::move(bt), false});
+        }
+    } else if (strcmp(dt, "local_variable_declaration") == 0 || strcmp(dt, "global_variable_declaration") == 0) {
+        bool isGlob = false;
+        if (strcmp(dt, "global_variable_declaration") == 0) {
+            std::string kw = get_storage_keyword(declNode, res, cancel);
+            isGlob = (kw == "our" || kw == "thread_local");
+        }
+        uint32_t afterByte = ts_node_end_byte(declNode);
+        TSTreeCursor c = ts_tree_cursor_new(declNode);
+        if (ts_tree_cursor_goto_first_child(&c)) {
+            do {
+                if (cancel()) break;
+                TSNode ch = ts_tree_cursor_current_node(&c);
+                if (strcmp(ts_node_type(ch), "variable_declarator") == 0) {
+                    TSNode nf = ts_node_child_by_field_name(ch, "name", 4);
+                    if (!ts_node_is_null(nf)) {
+                        varTypes.push_back({scopeDepth, afterByte, res->getNodeText(nf), bt, isGlob});
+                    }
+                }
+            } while (ts_tree_cursor_goto_next_sibling(&c));
+        }
+        ts_tree_cursor_delete(&c);
+    }
+}
+
+static ResolvedType resolve_receiver_type_from_node(TSNode objNode, uint32_t useByte, const AstParseResult* res,
+        const std::vector<std::string>& curNsSegments, const NameTable& table,
+        const std::vector<VarTypeEntry>& varTypes, const std::string& curClass,
+        const std::unordered_map<std::string, ResolvedType>* curMemberTypes,
+        uint32_t minLocalDepth = 0) {
+    TSNode u = unwrap_expr_node(objNode);
+    if (ts_node_is_null(u)) return ResolvedType{};
+    const char* ut = ts_node_type(u);
+    if (strcmp(ut, "self_expression") == 0) {
+        if (curClass.empty()) return ResolvedType{};
+        ResolvedType rt;
+        rt.kind = ResolvedTypeKind::Resolved;
+        rt.canonical = curClass;
+        return rt;
+    }
+    if (strcmp(ut, "cast_expression") == 0 || strcmp(ut, "new_expression") == 0) {
+        TSNode tf = ts_node_child_by_field_name(u, "type", 4);
+        return ts_node_is_null(tf) ? ResolvedType{} : resolve_type_ref(curNsSegments, res->getNodeText(tf), table);
+    }
+    if (CSTSearcher::isIdentifierLikeNode(ut)) {
+        std::string vname = res->getNodeText(u);
+        if (vname == "self") {
+            if (curClass.empty()) return ResolvedType{};
+            ResolvedType rt;
+            rt.kind = ResolvedTypeKind::Resolved;
+            rt.canonical = curClass;
+            return rt;
+        }
+        for (auto it = varTypes.rbegin(); it != varTypes.rend(); ++it) {
+            if (useByte < it->activeAfterByte) continue;
+            if (!it->isGlobal && it->scopeDepth < minLocalDepth) continue;
+            if (it->varName == vname) {
+                return it->type;
+            }
+        }
+        if (curMemberTypes) {
+            auto mit = curMemberTypes->find(vname);
+            if (mit != curMemberTypes->end()) return mit->second;
+        }
+    }
+    return ResolvedType{};
+}
+
+static std::string get_storage_keyword(TSNode declNode, const AstParseResult* result, CSTCancelCheck& cancel) {
+    std::string kw;
+    cst_for_each_child(declNode, false, cancel, [&](TSNode ch) {
+        const char* t = ts_node_type(ch);
+        if (strcmp(t, "our") == 0 || strcmp(t, "thread_local") == 0 || strcmp(t, "my") == 0) {
+            kw = t;
+            return false;
+        }
+        if (ts_node_is_named(ch) || strcmp(t, "(") == 0) {
+            return false;
+        }
+        return true;
+    });
+    return kw;
+}
+
+static bool has_access_modifier_text(TSNode node, const char* target, const AstParseResult* result,
+        CSTCancelCheck& cancel) {
+    bool found = false;
+    cst_for_each_child(node, true, cancel, [&](TSNode ch) {
+        const char* t = ts_node_type(ch);
+        if (strcmp(t, "access_modifier") == 0) {
+            if (result->getNodeText(ch) == target) {
+                found = true;
+                return false;
+            }
+        } else if (strcmp(t, "modifiers") == 0) {
+            cst_for_each_child(ch, true, cancel, [&](TSNode mod) {
+                if (result->getNodeText(mod) == target) {
+                    found = true;
+                    return false;
+                }
+                return true;
+            });
+            if (found) {
+                return false;
+            }
+        }
+        return true;
+    });
+    return found;
+}
+
+static bool class_declares_direct_member(TSNode classNode, const std::string& targetName,
+        const AstParseResult* result, CSTCancelCheck& cancel, TSNode* outDeclNode = nullptr,
+        bool* outPrivateInternal = nullptr, bool* outPublic = nullptr) {
+    bool found = false;
+    auto checkMemberNode = [&](TSNode m, bool groupPrivateInternal, bool groupPublic) {
+        const char* mt = ts_node_type(m);
+        if (strcmp(mt, "member_declaration") == 0
+                || strcmp(mt, "method_declaration") == 0
+                || strcmp(mt, "constant_declaration") == 0) {
+            TSNode nf = ts_node_child_by_field_name(m, "name", 4);
+            if (!ts_node_is_null(nf) && result->getNodeText(nf) == targetName) {
+                found = true;
+                if (outDeclNode) {
+                    *outDeclNode = nf;
+                }
+                if (outPrivateInternal) {
+                    *outPrivateInternal = groupPrivateInternal
+                        || has_access_modifier_text(m, "private:internal", result, cancel);
+                }
+                if (outPublic) {
+                    *outPublic = groupPublic
+                        || has_access_modifier_text(m, "public", result, cancel)
+                        || (!groupPrivateInternal
+                            && !has_access_modifier_text(m, "private", result, cancel)
+                            && !has_access_modifier_text(m, "private:internal", result, cancel)
+                            && !has_access_modifier_text(m, "private:hierarchy", result, cancel));
+                }
+                return false;
+            }
+        }
+        return true;
+    };
+
+    cst_for_each_child(classNode, true, cancel, [&](TSNode ch) {
+        const char* ct = ts_node_type(ch);
+        if (strcmp(ct, "member_group") == 0) {
+            bool gpi = has_access_modifier_text(ch, "private:internal", result, cancel);
+            bool gpub = has_access_modifier_text(ch, "public", result, cancel);
+            cst_for_each_child(ch, true, cancel, [&](TSNode m) {
+                return checkMemberNode(m, gpi, gpub);
+            });
+            return !found && !cancel.failed();
+        }
+        return checkMemberNode(ch, false, false) && !cancel.failed();
+    });
+    return found;
+}
+
+static bool is_list_assignment_decl_name(TSNode node, TSNode parent) {
+    if (ts_node_is_null(parent) || strcmp(ts_node_type(parent), "list_assignment") != 0) {
+        return false;
+    }
+    bool hasStorageKw = false;
+    bool prevNamedWasType = false;
+    bool matched = false;
+    TSTreeCursor c = ts_tree_cursor_new(parent);
+    if (ts_tree_cursor_goto_first_child(&c)) {
+        do {
+            TSNode ch = ts_tree_cursor_current_node(&c);
+            const char* ct = ts_node_type(ch);
+            if (strcmp(ct, ")") == 0) {
+                break;
+            }
+            if (strcmp(ct, "my") == 0 || strcmp(ct, "our") == 0 || strcmp(ct, "thread_local") == 0) {
+                hasStorageKw = true;
+            }
+            if (ts_node_eq(ch, node)) {
+                matched = hasStorageKw || prevNamedWasType;
+                break;
+            }
+            if (ts_node_is_named(ch)) {
+                prevNamedWasType = (strcmp(ct, "type") == 0);
+            }
+        } while (ts_tree_cursor_goto_next_sibling(&c));
+    }
+    ts_tree_cursor_delete(&c);
+    return matched;
+}
+
+static bool is_any_decl_name(TSNode node, TSNode parent) {
+    if (ts_node_is_null(parent)) {
+        return false;
+    }
+    const char* pt = ts_node_type(parent);
+    if (strcmp(pt, "foreach_statement") == 0) {
+        TSNode vf = ts_node_child_by_field_name(parent, "variable", 8);
+        return !ts_node_is_null(vf) && ts_node_eq(vf, node);
+    }
+    if (strcmp(pt, "catch_clause") == 0) {
+        TSNode pf = ts_node_child_by_field_name(parent, "parameter", 9);
+        return !ts_node_is_null(pf) && ts_node_eq(pf, node);
+    }
+    if (is_list_assignment_decl_name(node, parent)) {
+        return true;
+    }
+    TSNode nameChild = ts_node_child_by_field_name(parent, "name", 4);
+    if (ts_node_is_null(nameChild)) {
+        return false;
+    }
+    if (ts_node_eq(nameChild, node)) {
+        return true;
+    }
+    uint32_t start = ts_node_start_byte(node);
+    uint32_t end = ts_node_end_byte(node);
+    return start >= ts_node_start_byte(nameChild) && end <= ts_node_end_byte(nameChild);
+}
+
+static void collect_var_decl_names(TSNode declNode, const std::string& targetName,
+        const AstParseResult* result, CSTCancelCheck& cancel,
+        std::vector<TSNode>& outIds) {
+    const char* dt = ts_node_type(declNode);
+    if (strcmp(dt, "parameter") == 0 || strcmp(dt, "conditional_declaration") == 0) {
+        TSNode nf = ts_node_child_by_field_name(declNode, "name", 4);
+        if (!ts_node_is_null(nf) && result->getNodeText(nf) == targetName) {
+            outIds.push_back(nf);
+        }
+        return;
+    }
+    if (strcmp(dt, "foreach_statement") == 0) {
+        TSNode vf = ts_node_child_by_field_name(declNode, "variable", 8);
+        if (!ts_node_is_null(vf) && result->getNodeText(vf) == targetName) {
+            outIds.push_back(vf);
+        }
+        return;
+    }
+    if (strcmp(dt, "catch_clause") == 0) {
+        TSNode pf = ts_node_child_by_field_name(declNode, "parameter", 9);
+        if (!ts_node_is_null(pf) && result->getNodeText(pf) == targetName) {
+            outIds.push_back(pf);
+        }
+        return;
+    }
+    if (strcmp(dt, "local_variable_declaration") == 0 || strcmp(dt, "global_variable_declaration") == 0) {
+        cst_for_each_child(declNode, true, cancel, [&](TSNode ch) {
+            if (strcmp(ts_node_type(ch), "variable_declarator") == 0) {
+                TSNode nf = ts_node_child_by_field_name(ch, "name", 4);
+                if (!ts_node_is_null(nf) && result->getNodeText(nf) == targetName) {
+                    outIds.push_back(nf);
+                }
+            }
+            return true;
+        });
+        return;
+    }
+    if (strcmp(dt, "list_assignment") == 0) {
+        cst_for_each_child(declNode, true, cancel, [&](TSNode ch) {
+            if (is_list_assignment_decl_name(ch, declNode) && result->getNodeText(ch) == targetName) {
+                outIds.push_back(ch);
+            }
+            return true;
+        });
+    }
+}
+
+struct TargetBinding {
+    uint32_t scopeDepth;
+    uint32_t activeAfterByte;
+    TSNode declIdNode;
+    TSNode scopeRoot;
+    bool isGlobal;
+    bool isCallableLocal;
+    std::string globalNsPath;
+};
+
+struct ClassFrame {
+    uint32_t depth;
+    std::string className;
+    bool hasMemberTargetName;
+    std::unordered_map<std::string, ResolvedType> memberTypes;
+};
+
+static bool resolve_bare_binding_in_file(const AstParseResult* result, const std::vector<TSNode>& ancestors,
+        const std::string& targetName, TargetBinding& outBinding, CSTCancelCheck& cancel) {
+    TSNode cursorNode = ancestors[0];
+    uint32_t cursorByte = ts_node_start_byte(cursorNode);
+
+    std::vector<uint32_t> scopeDepths;
+    std::vector<TSNode> scopeNodes;
+    std::vector<uint32_t> callableBarrierDepths = {0};
+    struct NsSave { uint32_t depth; std::vector<std::string> prevSegs; };
+    std::vector<std::string> nsSegments;
+    std::vector<NsSave> nsSaves;
+    std::vector<uint32_t> blockOrCallableDepths;
+    std::vector<TargetBinding> bindings;
+    bool found = false;
+
+    cst_walk(result->getRootNode(), cancel,
+        [&](const TSTreeCursor*, TSNode node, uint32_t depth) -> CSTWalkAction {
+            if (ts_node_start_byte(node) > cursorByte) {
+                return CSTWalkAction::Stop;
+            }
+            const char* type = ts_node_type(node);
+            if (depth > 0 && (is_scope_container_type(type) || strcmp(type, "class_declaration") == 0)
+                    && ts_node_end_byte(node) <= cursorByte) {
+                return CSTWalkAction::Skip;
+            }
+            if (strcmp(type, "namespace_declaration") == 0) {
+                TSNode nf = ts_node_child_by_field_name(node, "name", 4);
+                bool lc = false;
+                std::string rel = ts_node_is_null(nf) ? std::string() : strip_leading_colons(result->getNodeText(nf), lc);
+                nsSaves.push_back({depth, nsSegments});
+                if (lc) nsSegments.clear();
+                split_ns_segments(rel, nsSegments);
+            }
+            if (is_scope_container_type(type)) {
+                scopeDepths.push_back(depth);
+                scopeNodes.push_back(node);
+            }
+            if (is_non_closure_callable_type(type)) {
+                callableBarrierDepths.push_back(depth);
+            }
+            if (is_block_or_callable_type(type)) {
+                blockOrCallableDepths.push_back(depth);
+            }
+
+            if (strcmp(type, "parameter") == 0 || strcmp(type, "foreach_statement") == 0
+                    || strcmp(type, "catch_clause") == 0 || strcmp(type, "conditional_declaration") == 0
+                    || strcmp(type, "local_variable_declaration") == 0
+                    || strcmp(type, "global_variable_declaration") == 0
+                    || strcmp(type, "list_assignment") == 0) {
+                std::vector<TSNode> ids;
+                collect_var_decl_names(node, targetName, result, cancel, ids);
+                if (!ids.empty() && !scopeDepths.empty()) {
+                    bool isGlob = false;
+                    std::string nsPath;
+                    if (strcmp(type, "global_variable_declaration") == 0 || strcmp(type, "list_assignment") == 0) {
+                        std::string kw = get_storage_keyword(node, result, cancel);
+                        if (kw == "our" || kw == "thread_local") {
+                            isGlob = true;
+                            nsPath = !blockOrCallableDepths.empty() ? std::string() : join_ns_segments(nsSegments);
+                        }
+                    }
+                    uint32_t activeAfter;
+                    if (strcmp(type, "foreach_statement") == 0) {
+                        TSNode bf = ts_node_child_by_field_name(node, "body", 4);
+                        activeAfter = !ts_node_is_null(bf) ? ts_node_start_byte(bf) : ts_node_end_byte(ids.back());
+                    } else if (strcmp(type, "parameter") == 0 || strcmp(type, "catch_clause") == 0) {
+                        activeAfter = ts_node_end_byte(ids.back());
+                    } else {
+                        activeAfter = ts_node_end_byte(node);
+                    }
+                    bindings.push_back({
+                        scopeDepths.back(),
+                        activeAfter,
+                        ids.back(),
+                        scopeNodes.back(),
+                        isGlob,
+                        !isGlob && !ts_node_eq(scopeNodes.back(), result->getRootNode()),
+                        nsPath,
+                    });
+                }
+            }
+
+            if (ts_node_eq(node, cursorNode)) {
+                uint32_t minLocalDepth = callableBarrierDepths.back();
+                for (auto it = bindings.rbegin(); it != bindings.rend(); ++it) {
+                    if (cursorByte < it->activeAfterByte) continue;
+                    if (!it->isGlobal && it->scopeDepth < minLocalDepth) continue;
+                    outBinding = *it;
+                    found = true;
+                    break;
+                }
+                return CSTWalkAction::Stop;
+            }
+            return CSTWalkAction::Descend;
+        },
+        [&](TSNode, uint32_t depth) {
+            while (!bindings.empty() && bindings.back().scopeDepth == depth) {
+                bindings.pop_back();
+            }
+            if (!scopeDepths.empty() && scopeDepths.back() == depth) {
+                scopeDepths.pop_back();
+                scopeNodes.pop_back();
+            }
+            if (callableBarrierDepths.size() > 1 && callableBarrierDepths.back() == depth) {
+                callableBarrierDepths.pop_back();
+            }
+            if (!nsSaves.empty() && nsSaves.back().depth == depth) {
+                nsSegments = std::move(nsSaves.back().prevSegs);
+                nsSaves.pop_back();
+            }
+            if (!blockOrCallableDepths.empty() && blockOrCallableDepths.back() == depth) {
+                blockOrCallableDepths.pop_back();
+            }
+        });
+
+    return found;
+}
+
+static std::vector<std::string> compute_anc_ns_segments(const std::vector<TSNode>& ancestors, size_t fromIdx,
+        const AstParseResult* result) {
+    std::vector<std::string> segs;
+    for (size_t i = ancestors.size(); i-- > fromIdx;) {
+        const char* at = ts_node_type(ancestors[i]);
+        if (strcmp(at, "namespace_declaration") == 0) {
+            TSNode nf = ts_node_child_by_field_name(ancestors[i], "name", 4);
+            if (!ts_node_is_null(nf)) {
+                bool lc = false;
+                std::string rel = strip_leading_colons(result->getNodeText(nf), lc);
+                if (lc) segs.clear();
+                split_ns_segments(rel, segs);
+            }
+        } else if (strcmp(at, "class_declaration") == 0 || strcmp(at, "hashdecl_declaration") == 0) {
+            TSNode cf = ts_node_child_by_field_name(ancestors[i], "name", 4);
+            if (!ts_node_is_null(cf)) {
+                bool lc = false;
+                std::string rel = strip_leading_colons(result->getNodeText(cf), lc);
+                std::string pns = extract_parent_ns(rel);
+                if (lc || !pns.empty()) {
+                    if (lc) segs.clear();
+                    if (!pns.empty()) split_ns_segments(pns, segs);
+                }
+            }
+        }
+    }
+    return segs;
+}
+
+static std::string canonical_class_name_from_ancestors(const std::vector<TSNode>& ancestors, size_t clsIdx,
+        const AstParseResult* result) {
+    TSNode cf = ts_node_child_by_field_name(ancestors[clsIdx], "name", 4);
+    if (ts_node_is_null(cf)) return std::string();
+    bool lc = false;
+    std::string rel = strip_leading_colons(result->getNodeText(cf), lc);
+    std::vector<std::string> ancNs = compute_anc_ns_segments(ancestors, clsIdx + 1, result);
+    return combine_ns_path(join_ns_segments(ancNs), lc, rel);
+}
+
+static std::string find_ancestor_declaring_member(const std::string& seedClass, const std::string& memberName,
+        const NameTable& table) {
+    std::vector<std::string> q = {seedClass};
+    std::unordered_set<std::string> seen = {seedClass};
+    for (size_t qi = 0; qi < q.size(); ++qi) {
+        auto mit = table.classMembers.find(q[qi]);
+        if (mit != table.classMembers.end() && mit->second.count(memberName)) {
+            return q[qi];
+        }
+        auto pit = table.classParents.find(q[qi]);
+        if (pit != table.classParents.end()) {
+            for (const auto& p : pit->second) {
+                if (seen.insert(p).second) q.push_back(p);
+            }
+        }
+    }
+    return std::string();
+}
+
+static bool classify_reference_target(const AstParseResult* result, uint32_t line, uint32_t col,
+        RefTarget& target, const NameTable& table, CSTCancelCheck& cancel) {
+    if (!result) {
+        return false;
+    }
+    if (qore_check_cancel(cancel.getSink(), "searching an astparser syntax tree")) {
+        return false;
+    }
+    TSNode node = CSTSearcher::findNodeAtPosition(result, line, col);
+    if (ts_node_is_null(node) || !CSTSearcher::isIdentifierLikeNode(ts_node_type(node))) {
+        return false;
+    }
+    std::string name = result->getNodeText(node);
+    if (name.empty()) {
+        return false;
+    }
+    std::vector<TSNode> ancestors = CSTSearcher::findNodeAndParents(result, line, col, cancel);
+    if (cancel.failed() || ancestors.empty()) {
+        return false;
+    }
+
+    target.name = name;
+    std::vector<std::string> curNsSegments = compute_anc_ns_segments(ancestors, 1, result);
+    target.enclosingNs = join_ns_segments(curNsSegments);
+
+    if (is_literal_hash_key_ancestors(ancestors)) {
+        std::vector<TSNode> revPath(ancestors.rbegin(), ancestors.rend());
+        ResolvedType castType = extract_hash_literal_cast_type(
+            revPath.data(), revPath.size(), result, curNsSegments, table);
+        if (castType.kind == ResolvedTypeKind::Resolved) {
+            target.kind = RefTargetKind::Member;
+            target.ownerClass = std::move(castType.canonical);
+            target.isHashdeclMember = true;
+            target.isPublic = true;
+            target.scope = "global";
+            return true;
+        }
+        if (castType.kind == ResolvedTypeKind::ExternalNamed) {
+            target.kind = RefTargetKind::Member;
+            target.ownerClass = std::move(castType.rawRelPath);
+            target.ownerNs = std::move(castType.rawNs);
+            target.ownerLeadingColons = castType.rawLeadingColons;
+            target.ownerUnresolved = true;
+            target.isHashdeclMember = true;
+            target.isPublic = true;
+            target.scope = "global";
+            return true;
+        }
+        if (castType.kind == ResolvedTypeKind::Ambiguous) {
+            target.kind = RefTargetKind::Member;
+            target.isHashdeclMember = true;
+            target.isAmbiguous = true;
+            target.ambiguousCandidates = std::move(castType.ambiguousCandidates);
+            target.scope = "global";
+            return true;
+        }
+        target.kind = RefTargetKind::HashKey;
+        target.scope = "local";
+        return true;
+    }
+
+    if (ancestors.size() >= 2 && is_named_arg_label(ancestors[0], ancestors[1])) {
+        target.kind = RefTargetKind::NamedArg;
+        target.scope = "local";
+        return true;
+    }
+
+    if (ancestors.size() >= 2 && is_member_access_rhs(ancestors[0], ancestors[1])) {
+        target.kind = RefTargetKind::Member;
+        target.scope = "global";
+        target.isPublic = true;
+        TSNode objNode = ts_node_child_by_field_name(ancestors[1], "object", 6);
+        std::string curClass;
+        std::unordered_map<std::string, ResolvedType> curMemberTypes;
+        for (size_t i = 2; i < ancestors.size(); ++i) {
+            const char* at = ts_node_type(ancestors[i]);
+            if (strcmp(at, "class_declaration") == 0) {
+                curClass = canonical_class_name_from_ancestors(ancestors, i, result);
+                std::vector<std::string> clsNsSegs;
+                split_ns_segments(extract_parent_ns(curClass), clsNsSegs);
+                collect_class_member_types(ancestors[i], result, clsNsSegs, table, cancel, curMemberTypes);
+                break;
+            }
+            if (strcmp(at, "function_declaration") == 0) {
+                std::vector<std::string> fnNs = compute_anc_ns_segments(ancestors, i + 1, result);
+                curClass = resolve_out_of_line_class_name(ancestors[i], result, fnNs, table, cancel);
+                if (!curClass.empty()) break;
+            }
+        }
+        TSNode u = unwrap_expr_node(objNode);
+        std::vector<VarTypeEntry> localTypes;
+        uint32_t recvMinLocalDepth = 0;
+        if (!ts_node_is_null(u) && CSTSearcher::isIdentifierLikeNode(ts_node_type(u))) {
+            uint32_t objByte = ts_node_start_byte(u);
+            std::vector<uint32_t> sds;
+            std::vector<uint32_t> cbars = {0};
+            struct NsSave { uint32_t depth; std::vector<std::string> prevSegs; };
+            std::vector<std::string> walkNs;
+            std::vector<NsSave> walkNsSaves;
+            cst_walk(result->getRootNode(), cancel,
+                [&](const TSTreeCursor*, TSNode n, uint32_t d) -> CSTWalkAction {
+                    if (ts_node_start_byte(n) > objByte) return CSTWalkAction::Stop;
+                    const char* nt = ts_node_type(n);
+                    if (d > 0 && (is_scope_container_type(nt) || strcmp(nt, "class_declaration") == 0)
+                            && ts_node_end_byte(n) <= objByte) {
+                        return CSTWalkAction::Skip;
+                    }
+                    if (strcmp(nt, "namespace_declaration") == 0) {
+                        TSNode nf = ts_node_child_by_field_name(n, "name", 4);
+                        bool lc = false;
+                        std::string rel = ts_node_is_null(nf) ? std::string() : strip_leading_colons(result->getNodeText(nf), lc);
+                        walkNsSaves.push_back({d, walkNs});
+                        if (lc) walkNs.clear();
+                        split_ns_segments(rel, walkNs);
+                    } else if (strcmp(nt, "class_declaration") == 0 || strcmp(nt, "hashdecl_declaration") == 0) {
+                        TSNode cf = ts_node_child_by_field_name(n, "name", 4);
+                        if (!ts_node_is_null(cf)) {
+                            bool lc = false;
+                            std::string rel = strip_leading_colons(result->getNodeText(cf), lc);
+                            std::string pns = extract_parent_ns(rel);
+                            if (lc || !pns.empty()) {
+                                walkNsSaves.push_back({d, walkNs});
+                                if (lc) walkNs.clear();
+                                if (!pns.empty()) split_ns_segments(pns, walkNs);
+                            }
+                        }
+                    }
+                    if (is_scope_container_type(nt)) sds.push_back(d);
+                    if (is_non_closure_callable_type(nt)) cbars.push_back(d);
+                    if (!sds.empty()) record_var_type_decl(n, sds.back(), result, walkNs, table, cancel, localTypes);
+                    if (ts_node_eq(n, u)) {
+                        recvMinLocalDepth = cbars.back();
+                        return CSTWalkAction::Stop;
+                    }
+                    return CSTWalkAction::Descend;
+                },
+                [&](TSNode n, uint32_t d) {
+                    if (ts_node_end_byte(n) <= objByte) {
+                        while (!localTypes.empty() && localTypes.back().scopeDepth == d) localTypes.pop_back();
+                    }
+                    if (!sds.empty() && sds.back() == d) sds.pop_back();
+                    if (cbars.size() > 1 && cbars.back() == d) cbars.pop_back();
+                    if (!walkNsSaves.empty() && walkNsSaves.back().depth == d) {
+                        walkNs = std::move(walkNsSaves.back().prevSegs);
+                        walkNsSaves.pop_back();
+                    }
+                });
+        }
+        ResolvedType rtype = resolve_receiver_type_from_node(objNode, ts_node_start_byte(ancestors[0]),
+            result, curNsSegments, table, localTypes, curClass,
+            curClass.empty() ? nullptr : &curMemberTypes, recvMinLocalDepth);
+        target.isHashdeclMember = rtype.isHashdecl;
+        if (rtype.kind == ResolvedTypeKind::Resolved) {
+            target.ownerClass = std::move(rtype.canonical);
+        } else if (rtype.kind == ResolvedTypeKind::ExternalNamed) {
+            target.ownerClass = std::move(rtype.rawRelPath);
+            target.ownerNs = std::move(rtype.rawNs);
+            target.ownerLeadingColons = rtype.rawLeadingColons;
+            target.ownerUnresolved = true;
+        } else if (rtype.kind == ResolvedTypeKind::Ambiguous) {
+            target.isAmbiguous = true;
+            target.ambiguousCandidates = std::move(rtype.ambiguousCandidates);
+        } else {
+            target.isUntypedReceiver = true;
+        }
+        return true;
+    }
+
+    auto hasBlockOrCallableAncestor = [&](size_t fromIdx) -> bool {
+        for (size_t i = fromIdx; i < ancestors.size(); ++i) {
+            if (is_block_or_callable_type(ts_node_type(ancestors[i]))) {
+                return true;
+            }
+        }
+        return false;
+    };
+
+    auto nearestScopeRoot = [&](size_t fromIdx) -> TSNode {
+        for (size_t i = fromIdx; i < ancestors.size(); ++i) {
+            if (is_scope_container_type(ts_node_type(ancestors[i]))) {
+                return ancestors[i];
+            }
+        }
+        return result->getRootNode();
+    };
+
+    // Handle identifiers inside scoped_identifier / generic_scoped_identifier
+    std::vector<TSNode> revPath(ancestors.rbegin(), ancestors.rend());
+    size_t scopedRevIdx = 0;
+    TSNode scopedNode = find_enclosing_scoped_node(revPath.data(), revPath.size(), scopedRevIdx);
+    size_t declNameIdx = 0;
+    bool inScoped = false;
+    bool scopedLeadingColons = false;
+    std::string scopedPrefixPath;
+    std::string scopedSegPath;
+    bool scopedIsRightmost = true;
+    if (!ts_node_is_null(scopedNode)) {
+        if (extract_scoped_segment(scopedNode, ancestors[0], result,
+                scopedLeadingColons, scopedPrefixPath, scopedSegPath, scopedIsRightmost)) {
+            inScoped = true;
+            declNameIdx = (revPath.size() - 1) - scopedRevIdx;
+            if (!scopedIsRightmost) {
+                size_t nsFromIdx = declNameIdx + 1;
+                if (ancestors.size() >= declNameIdx + 2
+                        && is_any_decl_name(ancestors[declNameIdx], ancestors[declNameIdx + 1])) {
+                    const char* dt = ts_node_type(ancestors[declNameIdx + 1]);
+                    if (strcmp(dt, "namespace_declaration") == 0
+                            || strcmp(dt, "class_declaration") == 0
+                            || strcmp(dt, "hashdecl_declaration") == 0) {
+                        nsFromIdx = declNameIdx + 2;
+                    }
+                }
+                std::vector<std::string> segNs = compute_anc_ns_segments(ancestors, nsFromIdx, result);
+                NameResolution r = resolve_qualified_name(
+                    segNs, scopedLeadingColons, scopedSegPath, table.allNames, &table.byBareName);
+                if (r.status == ResolveStatus::Resolved) {
+                    target.kind = RefTargetKind::TopLevel;
+                    target.canonicalName = r.canonical;
+                    target.namespacePath = extract_parent_ns(r.canonical);
+                    target.scope = "global";
+                    return true;
+                }
+                if (r.status == ResolveStatus::Ambiguous) {
+                    target.kind = RefTargetKind::Unresolved;
+                    target.isAmbiguous = true;
+                    target.ambiguousCandidates = std::move(r.candidates);
+                    target.scope = "global";
+                    return true;
+                }
+                target.kind = RefTargetKind::Unresolved;
+                target.scopedQualifier = scopedPrefixPath;
+                target.qualifierLeadingColons = scopedLeadingColons;
+                target.scope = "global";
+                return true;
+            }
+        }
+    }
+
+    if (ancestors.size() >= declNameIdx + 2
+            && is_any_decl_name(ancestors[declNameIdx], ancestors[declNameIdx + 1])) {
+        size_t parentIdx = declNameIdx + 1;
+        TSNode parent = ancestors[parentIdx];
+        const char* pt = ts_node_type(parent);
+
+        if (strcmp(pt, "parameter") == 0) {
+            target.kind = RefTargetKind::Local;
+            target.declIdNode = ancestors[0];
+            target.scopeRoot = nearestScopeRoot(parentIdx + 1);
+            target.isCallableLocal = true;
+            target.scope = "local";
+            return true;
+        }
+        if (strcmp(pt, "foreach_statement") == 0 || strcmp(pt, "catch_clause") == 0) {
+            target.kind = RefTargetKind::Local;
+            target.declIdNode = ancestors[0];
+            target.scopeRoot = parent;
+            target.isCallableLocal = !ts_node_eq(target.scopeRoot, result->getRootNode());
+            target.scope = target.isCallableLocal ? "local" : "global";
+            return true;
+        }
+        if (strcmp(pt, "conditional_declaration") == 0) {
+            target.kind = RefTargetKind::Local;
+            target.declIdNode = ancestors[0];
+            target.scopeRoot = nearestScopeRoot(parentIdx + 1);
+            target.isCallableLocal = !ts_node_eq(target.scopeRoot, result->getRootNode());
+            target.scope = target.isCallableLocal ? "local" : "global";
+            return true;
+        }
+        if (strcmp(pt, "variable_declarator") == 0 && ancestors.size() >= parentIdx + 2) {
+            TSNode decl = ancestors[parentIdx + 1];
+            const char* dt = ts_node_type(decl);
+            if (strcmp(dt, "global_variable_declaration") == 0) {
+                std::string kw = get_storage_keyword(decl, result, cancel);
+                if (kw == "our" || kw == "thread_local") {
+                    target.kind = RefTargetKind::Global;
+                    std::string ancNs = hasBlockOrCallableAncestor(parentIdx + 2)
+                        ? std::string() : join_ns_segments(compute_anc_ns_segments(ancestors, parentIdx + 2, result));
+                    target.namespacePath = inScoped
+                        ? combine_ns_path(ancNs, scopedLeadingColons, scopedPrefixPath) : ancNs;
+                    target.canonicalName = combine_ns_path(target.namespacePath, false, target.name);
+                    target.scope = "global";
+                    return true;
+                }
+            }
+            target.kind = RefTargetKind::Local;
+            target.declIdNode = ancestors[0];
+            target.scopeRoot = nearestScopeRoot(parentIdx + 2);
+            target.isCallableLocal = !ts_node_eq(target.scopeRoot, result->getRootNode());
+            target.scope = target.isCallableLocal ? "local" : "global";
+            return true;
+        }
+        if (strcmp(pt, "list_assignment") == 0) {
+            std::string kw = get_storage_keyword(parent, result, cancel);
+            if (kw == "our" || kw == "thread_local") {
+                target.kind = RefTargetKind::Global;
+                target.namespacePath = hasBlockOrCallableAncestor(parentIdx + 1)
+                    ? std::string() : join_ns_segments(compute_anc_ns_segments(ancestors, parentIdx + 1, result));
+                target.canonicalName = combine_ns_path(target.namespacePath, false, target.name);
+                target.scope = "global";
+                return true;
+            }
+            target.kind = RefTargetKind::Local;
+            target.declIdNode = ancestors[0];
+            target.scopeRoot = nearestScopeRoot(parentIdx + 1);
+            target.isCallableLocal = !ts_node_eq(target.scopeRoot, result->getRootNode());
+            target.scope = target.isCallableLocal ? "local" : "global";
+            return true;
+        }
+        if (strcmp(pt, "member_declaration") == 0 || strcmp(pt, "method_declaration") == 0
+                || strcmp(pt, "hashdecl_member") == 0
+                || (strcmp(pt, "constant_declaration") == 0 && ancestors.size() >= parentIdx + 2
+                    && (strcmp(ts_node_type(ancestors[parentIdx + 1]), "class_declaration") == 0
+                        || strcmp(ts_node_type(ancestors[parentIdx + 1]), "member_group") == 0))) {
+            target.kind = RefTargetKind::Member;
+            target.isHashdeclMember = (strcmp(pt, "hashdecl_member") == 0);
+            bool pi = has_access_modifier_text(parent, "private:internal", result, cancel);
+            bool pub = has_access_modifier_text(parent, "public", result, cancel);
+            bool priv = has_access_modifier_text(parent, "private", result, cancel)
+                || has_access_modifier_text(parent, "private:hierarchy", result, cancel);
+            for (size_t i = parentIdx + 1; i < ancestors.size(); ++i) {
+                const char* at = ts_node_type(ancestors[i]);
+                if (strcmp(at, "member_group") == 0) {
+                    if (has_access_modifier_text(ancestors[i], "private:internal", result, cancel)) {
+                        pi = true;
+                    }
+                    if (has_access_modifier_text(ancestors[i], "public", result, cancel)) {
+                        pub = true;
+                    }
+                    if (has_access_modifier_text(ancestors[i], "private", result, cancel)
+                            || has_access_modifier_text(ancestors[i], "private:hierarchy", result, cancel)) {
+                        priv = true;
+                    }
+                } else if (strcmp(at, "class_declaration") == 0 || strcmp(at, "hashdecl_declaration") == 0) {
+                    target.ownerClass = canonical_class_name_from_ancestors(ancestors, i, result);
+                    break;
+                }
+            }
+            target.isPrivateInternal = pi;
+            target.isPublic = target.isHashdeclMember || pub || (!pi && !priv);
+            target.scope = pi ? "module" : "global";
+            return true;
+        }
+        if (strcmp(pt, "function_declaration") == 0) {
+            std::vector<std::string> fnNs = compute_anc_ns_segments(ancestors, parentIdx + 1, result);
+            std::string oolClass = resolve_out_of_line_class_name(parent, result, fnNs, table, cancel);
+            if (!oolClass.empty()) {
+                target.kind = RefTargetKind::Member;
+                target.ownerClass = std::move(oolClass);
+                target.isPublic = true;
+                target.scope = "global";
+                return true;
+            }
+        }
+        if (CSTSearcher::isDeclarationNode(pt)) {
+            target.kind = RefTargetKind::TopLevel;
+            target.isFunction = (strcmp(pt, "function_declaration") == 0);
+            std::string ancNs = join_ns_segments(compute_anc_ns_segments(ancestors, parentIdx + 1, result));
+            target.namespacePath = inScoped
+                ? combine_ns_path(ancNs, scopedLeadingColons, scopedPrefixPath) : ancNs;
+            target.canonicalName = combine_ns_path(target.namespacePath, false, target.name);
+            target.scope = "global";
+            return true;
+        }
+    }
+
+    // Qualified non-declaration reference (e.g. Ns::x, ::x, B::Foo::m())
+    if (inScoped) {
+        if (!scopedPrefixPath.empty()) {
+            NameResolution clsRes = resolve_qualified_name(
+                curNsSegments, scopedLeadingColons, scopedPrefixPath, table.types, &table.typesByBareName);
+            if (clsRes.status == ResolveStatus::Resolved) {
+                target.kind = RefTargetKind::Member;
+                std::string declOwner = find_ancestor_declaring_member(clsRes.canonical, target.name, table);
+                target.ownerClass = !declOwner.empty() ? std::move(declOwner) : std::move(clsRes.canonical);
+                target.isPublic = true;
+                target.scope = "global";
+                return true;
+            }
+            if (clsRes.status == ResolveStatus::Ambiguous) {
+                target.kind = RefTargetKind::Member;
+                target.isAmbiguous = true;
+                target.ambiguousCandidates = std::move(clsRes.candidates);
+                target.scope = "global";
+                return true;
+            }
+        }
+        NameResolution symRes = resolve_qualified_name(
+            curNsSegments, scopedLeadingColons, scopedSegPath, table.allNames, &table.byBareName);
+        if (symRes.status == ResolveStatus::Resolved) {
+            if (table.globalVars.count(symRes.canonical)) {
+                target.kind = RefTargetKind::Global;
+            } else {
+                target.kind = RefTargetKind::TopLevel;
+                target.isFunction = table.functions.count(symRes.canonical) > 0;
+            }
+            target.canonicalName = symRes.canonical;
+            target.namespacePath = extract_parent_ns(symRes.canonical);
+            target.scope = "global";
+            return true;
+        }
+        if (symRes.status == ResolveStatus::Ambiguous) {
+            target.kind = RefTargetKind::Unresolved;
+            target.isAmbiguous = true;
+            target.ambiguousCandidates = std::move(symRes.candidates);
+            target.scope = "global";
+            return true;
+        }
+        target.kind = RefTargetKind::Unresolved;
+        target.scopedQualifier = scopedPrefixPath;
+        target.qualifierLeadingColons = scopedLeadingColons;
+        target.scope = "global";
+        return true;
+    }
+
+    // Bare non-declaration use:
+    TargetBinding b;
+    if (resolve_bare_binding_in_file(result, ancestors, name, b, cancel)) {
+        if (cancel.failed()) {
+            return false;
+        }
+        if (b.isGlobal) {
+            target.kind = RefTargetKind::Global;
+            target.namespacePath = b.globalNsPath;
+            target.canonicalName = combine_ns_path(b.globalNsPath, false, target.name);
+            target.scope = "global";
+            return true;
+        }
+        target.kind = RefTargetKind::Local;
+        target.declIdNode = b.declIdNode;
+        target.scopeRoot = b.scopeRoot;
+        target.isCallableLocal = b.isCallableLocal;
+        target.scope = b.isCallableLocal ? "local" : "global";
+        return true;
+    }
+    if (cancel.failed()) {
+        return false;
+    }
+
+    // Direct or inherited member of enclosing class
+    for (size_t i = 1; i < ancestors.size(); ++i) {
+        const char* at = ts_node_type(ancestors[i]);
+        if (strcmp(at, "class_declaration") == 0) {
+            bool pi = false;
+            bool pub = false;
+            std::string cname = canonical_class_name_from_ancestors(ancestors, i, result);
+            if (class_declares_direct_member(ancestors[i], name, result, cancel, nullptr, &pi, &pub)) {
+                target.kind = RefTargetKind::Member;
+                target.ownerClass = std::move(cname);
+                target.isPrivateInternal = pi;
+                target.isPublic = pub;
+                target.scope = pi ? "module" : "global";
+                return true;
+            }
+            if (!cname.empty()) {
+                std::string inhOwner = find_ancestor_declaring_member(cname, name, table);
+                if (!inhOwner.empty()) {
+                    target.kind = RefTargetKind::Member;
+                    target.ownerClass = std::move(inhOwner);
+                    target.isPublic = true;
+                    target.scope = "global";
+                    return true;
+                }
+            }
+            target.enclosingClass = std::move(cname);
+            break;
+        }
+        if (strcmp(at, "function_declaration") == 0) {
+            std::vector<std::string> fnNs = compute_anc_ns_segments(ancestors, i + 1, result);
+            std::string oolClass = resolve_out_of_line_class_name(ancestors[i], result, fnNs, table, cancel);
+            if (!oolClass.empty()) {
+                std::string inhOwner = find_ancestor_declaring_member(oolClass, name, table);
+                if (!inhOwner.empty()) {
+                    target.kind = RefTargetKind::Member;
+                    target.ownerClass = std::move(inhOwner);
+                    target.isPublic = true;
+                    target.scope = "global";
+                    return true;
+                }
+                target.enclosingClass = std::move(oolClass);
+                break;
+            }
+        }
+    }
+
+    // Bare TopLevel / Global resolution using the ONE unified rule
+    NameResolution bareRes = resolve_qualified_name(
+        curNsSegments, false, name, table.allNames, &table.byBareName);
+    if (bareRes.status == ResolveStatus::Resolved) {
+        if (table.globalVars.count(bareRes.canonical)) {
+            target.kind = RefTargetKind::Global;
+        } else {
+            target.kind = RefTargetKind::TopLevel;
+            target.isFunction = table.functions.count(bareRes.canonical) > 0;
+        }
+        target.canonicalName = bareRes.canonical;
+        target.namespacePath = extract_parent_ns(bareRes.canonical);
+        target.scope = "global";
+        return true;
+    }
+    if (bareRes.status == ResolveStatus::Ambiguous) {
+        target.kind = RefTargetKind::Unresolved;
+        target.isAmbiguous = true;
+        target.ambiguousCandidates = std::move(bareRes.candidates);
+        target.scope = "global";
+        return true;
+    }
+
+    target.kind = RefTargetKind::Unresolved;
+    target.scope = "global";
+    return true;
+}
+
+static void collect_filtered_refs_in_doc(
+        const AstParseResult* docResult,
+        const AstParseResult* originResult,
+        const std::string& uri,
+        const RefTarget& target,
+        bool includeDecl,
+        const NameTable& table,
+        std::vector<DefinitionResult>& out,
+        CSTCancelCheck& cancel,
+        const CSTSearcher::MemberRefContext* memberCtx = nullptr) {
+    if (!docResult || cancel.failed()) {
+        return;
+    }
+    if (target.kind == RefTargetKind::HashKey || target.kind == RefTargetKind::NamedArg) {
+        return;
+    }
+    if (target.kind == RefTargetKind::Local && target.isCallableLocal && docResult != originResult) {
+        return;
+    }
+
+    TSNode walkRoot = (target.kind == RefTargetKind::Local && docResult == originResult
+            && !ts_node_is_null(target.scopeRoot))
+        ? target.scopeRoot
+        : docResult->getRootNode();
+
+    const bool strictRename = memberCtx && memberCtx->strictRename;
+    const bool filterMemberOwner = (target.kind == RefTargetKind::Member && !target.ownerClass.empty());
+    auto typeMatches = [&](const std::string& t) -> bool {
+        return !t.empty() && (t == target.ownerClass || (memberCtx && memberCtx->relatedTypes.count(t)));
+    };
+    auto recordAmbiguous = [&]() {
+        if (memberCtx && memberCtx->skippedAmbiguous) {
+            (*memberCtx->skippedAmbiguous)[uri]++;
+        }
+    };
+    auto matchCandidates = [&](const std::vector<std::string>& cands, bool isMemberOwner) -> bool {
+        for (const auto& c : cands) {
+            if (isMemberOwner ? typeMatches(c) : (c == target.canonicalName)) {
+                return true;
+            }
+        }
+        return false;
+    };
+
+    std::vector<TSNode> nodePath;
+    std::vector<uint32_t> scopeDepths;
+    std::vector<uint32_t> callableBarrierDepths = {0};
+    std::vector<TargetBinding> bindings;
+    std::vector<VarTypeEntry> varTypes;
+    std::vector<ClassFrame> classStack;
+    struct NsSave { uint32_t depth; std::vector<std::string> prevSegs; };
+    std::vector<std::string> nsSegments;
+    std::vector<NsSave> nsSaves;
+    std::vector<uint32_t> blockOrCallableDepths;
+
+    cst_walk(walkRoot, cancel,
+        [&](const TSTreeCursor* cursor, TSNode node, uint32_t depth) -> CSTWalkAction {
+            nodePath.push_back(node);
+            const char* type = ts_node_type(node);
+
+            if (strcmp(type, "namespace_declaration") == 0) {
+                TSNode nf = ts_node_child_by_field_name(node, "name", 4);
+                bool lc = false;
+                std::string rel = ts_node_is_null(nf) ? std::string() : strip_leading_colons(docResult->getNodeText(nf), lc);
+                nsSaves.push_back({depth, nsSegments});
+                if (lc) nsSegments.clear();
+                split_ns_segments(rel, nsSegments);
+            }
+            if (is_scope_container_type(type)) {
+                scopeDepths.push_back(depth);
+            }
+            if (is_non_closure_callable_type(type)) {
+                callableBarrierDepths.push_back(depth);
+            }
+            if (is_block_or_callable_type(type)) {
+                blockOrCallableDepths.push_back(depth);
+            }
+            if (strcmp(type, "class_declaration") == 0 || strcmp(type, "hashdecl_declaration") == 0) {
+                TSNode cf = ts_node_child_by_field_name(node, "name", 4);
+                bool lc = false;
+                std::string rel = ts_node_is_null(cf) ? std::string() : strip_leading_colons(docResult->getNodeText(cf), lc);
+                std::string cname = combine_ns_path(join_ns_segments(nsSegments), lc, rel);
+                bool isCls = (strcmp(type, "class_declaration") == 0);
+                std::vector<std::string> clsNsSegs;
+                split_ns_segments(extract_parent_ns(cname), clsNsSegs);
+                ClassFrame frame{depth, cname,
+                    isCls ? class_declares_direct_member(node, target.name, docResult, cancel) : false, {}};
+                if (filterMemberOwner && isCls) {
+                    collect_class_member_types(node, docResult, clsNsSegs, table, cancel, frame.memberTypes);
+                }
+                classStack.push_back(std::move(frame));
+                if (lc || !extract_parent_ns(rel).empty()) {
+                    nsSaves.push_back({depth, nsSegments});
+                    nsSegments = std::move(clsNsSegs);
+                }
+            } else if (strcmp(type, "function_declaration") == 0) {
+                std::string ool = resolve_out_of_line_class_name(node, docResult, nsSegments, table, cancel);
+                if (!ool.empty()) {
+                    classStack.push_back({depth, std::move(ool), false, {}});
+                }
+            }
+
+            if (strcmp(type, "parameter") == 0 || strcmp(type, "foreach_statement") == 0
+                    || strcmp(type, "catch_clause") == 0 || strcmp(type, "conditional_declaration") == 0
+                    || strcmp(type, "local_variable_declaration") == 0
+                    || strcmp(type, "global_variable_declaration") == 0
+                    || strcmp(type, "list_assignment") == 0) {
+                if (filterMemberOwner && !scopeDepths.empty()) {
+                    record_var_type_decl(node, scopeDepths.back(), docResult, nsSegments, table, cancel, varTypes);
+                }
+                std::vector<TSNode> ids;
+                collect_var_decl_names(node, target.name, docResult, cancel, ids);
+                if (!ids.empty() && !scopeDepths.empty()) {
+                    bool isGlob = false;
+                    std::string nsPath;
+                    if (strcmp(type, "global_variable_declaration") == 0 || strcmp(type, "list_assignment") == 0) {
+                        std::string kw = get_storage_keyword(node, docResult, cancel);
+                        if (kw == "our" || kw == "thread_local") {
+                            isGlob = true;
+                            nsPath = !blockOrCallableDepths.empty() ? std::string() : join_ns_segments(nsSegments);
+                        }
+                    }
+                    uint32_t activeAfter;
+                    if (strcmp(type, "foreach_statement") == 0) {
+                        TSNode bf = ts_node_child_by_field_name(node, "body", 4);
+                        activeAfter = !ts_node_is_null(bf) ? ts_node_start_byte(bf) : ts_node_end_byte(ids.back());
+                    } else if (strcmp(type, "parameter") == 0 || strcmp(type, "catch_clause") == 0) {
+                        activeAfter = ts_node_end_byte(ids.back());
+                    } else {
+                        activeAfter = ts_node_end_byte(node);
+                    }
+                    bindings.push_back({
+                        scopeDepths.back(),
+                        activeAfter,
+                        ids.back(),
+                        node,
+                        isGlob,
+                        false,
+                        nsPath,
+                    });
+                }
+            }
+
+            if (is_leaf_identifier_node(type)) {
+                if (ts_node_end_byte(node) - ts_node_start_byte(node) == target.name.size()
+                        && docResult->getNodeText(node) == target.name) {
+                    TSNode parent = nodePath.size() >= 2 ? nodePath[nodePath.size() - 2] : make_null_node();
+                    const char* parentType = ts_node_is_null(parent) ? "" : ts_node_type(parent);
+
+                    size_t scopedIdx = 0;
+                    TSNode scopedNode = find_enclosing_scoped_node(nodePath.data(), nodePath.size(), scopedIdx);
+                    if (!ts_node_is_null(scopedNode)) {
+                        bool leadingColons = false;
+                        std::string prefixPath, segPath;
+                        bool isRightmost = false;
+                        if (extract_scoped_segment(scopedNode, node, docResult,
+                                leadingColons, prefixPath, segPath, isRightmost)) {
+                            TSNode scopedParent = scopedIdx > 0 ? nodePath[scopedIdx - 1] : make_null_node();
+                            const char* spt = ts_node_is_null(scopedParent) ? "" : ts_node_type(scopedParent);
+                            bool isDeclOfScoped = !ts_node_is_null(scopedParent) && is_any_decl_name(scopedNode, scopedParent);
+
+                            const std::vector<std::string>& lookupNs =
+                                (isDeclOfScoped && !nsSaves.empty()
+                                 && (strcmp(spt, "namespace_declaration") == 0
+                                     || strcmp(spt, "class_declaration") == 0
+                                     || strcmp(spt, "hashdecl_declaration") == 0)
+                                 && nsSaves.back().depth == scopedIdx - 1)
+                                ? nsSaves.back().prevSegs : nsSegments;
+
+                            if (!isRightmost) {
+                                if (target.kind == RefTargetKind::TopLevel) {
+                                    NameResolution r = resolve_qualified_name(
+                                        lookupNs, leadingColons, segPath, table.allNames, &table.byBareName);
+                                    if (r.status == ResolveStatus::Resolved) {
+                                        if (r.canonical == target.canonicalName) {
+                                            out.push_back({node, uri});
+                                        }
+                                    } else if (r.status == ResolveStatus::Ambiguous
+                                            && matchCandidates(r.candidates, false)) {
+                                        if (strictRename) recordAmbiguous();
+                                        else out.push_back({node, uri});
+                                    }
+                                } else if (target.kind == RefTargetKind::Unresolved) {
+                                    NameResolution r = resolve_qualified_name(
+                                        lookupNs, leadingColons, segPath, table.allNames, &table.byBareName);
+                                    if (target.isAmbiguous) {
+                                        if (!strictRename && r.status == ResolveStatus::Ambiguous) {
+                                            out.push_back({node, uri});
+                                        }
+                                    } else if (r.status == ResolveStatus::NotFound
+                                            && prefixPath == target.scopedQualifier
+                                            && leadingColons == target.qualifierLeadingColons) {
+                                        out.push_back({node, uri});
+                                    }
+                                }
+                                return CSTWalkAction::Skip;
+                            }
+
+                            // Rightmost segment of scoped_identifier
+                            if (isDeclOfScoped) {
+                                if (!includeDecl) {
+                                    return CSTWalkAction::Skip;
+                                }
+                                if (strcmp(spt, "function_declaration") == 0) {
+                                    std::string ool = resolve_out_of_line_class_name(
+                                        scopedParent, docResult, lookupNs, table, cancel);
+                                    if (!ool.empty()) {
+                                        if (target.kind == RefTargetKind::Member
+                                                && (!filterMemberOwner || typeMatches(ool))) {
+                                            out.push_back({node, uri});
+                                        }
+                                        return CSTWalkAction::Skip;
+                                    }
+                                } else if (strcmp(spt, "variable_declarator") == 0 && scopedIdx >= 2) {
+                                    TSNode gg = nodePath[scopedIdx - 2];
+                                    if (strcmp(ts_node_type(gg), "global_variable_declaration") == 0) {
+                                        std::string kw = get_storage_keyword(gg, docResult, cancel);
+                                        if (kw == "our" || kw == "thread_local") {
+                                            std::string ancNs = !blockOrCallableDepths.empty()
+                                                ? std::string() : join_ns_segments(lookupNs);
+                                            std::string declCanon = combine_ns_path(ancNs, leadingColons, segPath);
+                                            if (target.kind == RefTargetKind::Global && declCanon == target.canonicalName) {
+                                                out.push_back({node, uri});
+                                            } else if (target.kind == RefTargetKind::Unresolved && target.isAmbiguous && !strictRename) {
+                                                for (const auto& c : target.ambiguousCandidates) {
+                                                    if (c == declCanon) { out.push_back({node, uri}); break; }
+                                                }
+                                            }
+                                            return CSTWalkAction::Skip;
+                                        }
+                                    }
+                                }
+                                if (target.kind == RefTargetKind::TopLevel) {
+                                    std::string declCanon = combine_ns_path(
+                                        join_ns_segments(lookupNs), leadingColons, segPath);
+                                    if (declCanon == target.canonicalName) {
+                                        out.push_back({node, uri});
+                                    }
+                                } else if (target.kind == RefTargetKind::Unresolved && target.isAmbiguous && !strictRename) {
+                                    std::string declCanon = combine_ns_path(
+                                        join_ns_segments(lookupNs), leadingColons, segPath);
+                                    for (const auto& c : target.ambiguousCandidates) {
+                                        if (c == declCanon) { out.push_back({node, uri}); break; }
+                                    }
+                                }
+                                return CSTWalkAction::Skip;
+                            }
+
+                            // Non-declaration rightmost segment of a scoped_identifier (e.g. B::Foo::m, A::work, ::work)
+                            if (target.kind == RefTargetKind::Member) {
+                                if (!prefixPath.empty()) {
+                                    NameResolution clsRes = resolve_qualified_name(
+                                        nsSegments, leadingColons, prefixPath, table.types, &table.typesByBareName);
+                                    if (clsRes.status == ResolveStatus::Resolved) {
+                                        if (!filterMemberOwner || typeMatches(clsRes.canonical)) {
+                                            out.push_back({node, uri});
+                                        }
+                                    } else if (clsRes.status == ResolveStatus::Ambiguous
+                                            && (!filterMemberOwner || matchCandidates(clsRes.candidates, true))) {
+                                        if (strictRename) recordAmbiguous();
+                                        else out.push_back({node, uri});
+                                    } else if (!filterMemberOwner) {
+                                        out.push_back({node, uri});
+                                    } else if (target.ownerUnresolved && prefixPath == target.ownerClass) {
+                                        out.push_back({node, uri});
+                                    }
+                                }
+                            } else if (target.kind == RefTargetKind::Global || target.kind == RefTargetKind::TopLevel) {
+                                NameResolution r = resolve_qualified_name(
+                                    nsSegments, leadingColons, segPath, table.allNames, &table.byBareName);
+                                if (r.status == ResolveStatus::Resolved) {
+                                    if (r.canonical == target.canonicalName) {
+                                        out.push_back({node, uri});
+                                    }
+                                } else if (r.status == ResolveStatus::Ambiguous
+                                        && matchCandidates(r.candidates, false)) {
+                                    if (strictRename) recordAmbiguous();
+                                    else out.push_back({node, uri});
+                                }
+                            } else if (target.kind == RefTargetKind::Unresolved) {
+                                NameResolution r = resolve_qualified_name(
+                                    nsSegments, leadingColons, segPath, table.allNames, &table.byBareName);
+                                if (target.isAmbiguous) {
+                                    if (!strictRename) {
+                                        if (r.status == ResolveStatus::Resolved) {
+                                            for (const auto& c : target.ambiguousCandidates) {
+                                                if (c == r.canonical) { out.push_back({node, uri}); break; }
+                                            }
+                                        } else if (r.status == ResolveStatus::Ambiguous) {
+                                            out.push_back({node, uri});
+                                        }
+                                    }
+                                } else if (r.status == ResolveStatus::NotFound
+                                        && prefixPath == target.scopedQualifier
+                                        && leadingColons == target.qualifierLeadingColons) {
+                                    out.push_back({node, uri});
+                                }
+                            }
+                            return CSTWalkAction::Skip;
+                        }
+                    }
+
+                    if (is_literal_hash_key_from_path(nodePath.data(), nodePath.size())) {
+                        if (filterMemberOwner && target.isHashdeclMember) {
+                            ResolvedType ct = extract_hash_literal_cast_type(
+                                nodePath.data(), nodePath.size(), docResult, nsSegments, table);
+                            if (ct.kind == ResolvedTypeKind::Resolved && typeMatches(ct.canonical)) {
+                                out.push_back({node, uri});
+                            } else if (ct.kind == ResolvedTypeKind::ExternalNamed
+                                    && target.ownerUnresolved && ct.rawRelPath == target.ownerClass) {
+                                out.push_back({node, uri});
+                            } else if (ct.kind == ResolvedTypeKind::Ambiguous
+                                    && matchCandidates(ct.ambiguousCandidates, true)) {
+                                if (strictRename) recordAmbiguous();
+                                else out.push_back({node, uri});
+                            }
+                        }
+                        return CSTWalkAction::Skip;
+                    }
+                    if (is_named_arg_label(node, parent)) {
+                        return CSTWalkAction::Skip;
+                    }
+                    if (is_member_access_rhs(node, parent)) {
+                        if (target.kind == RefTargetKind::Member) {
+                            if (!filterMemberOwner) {
+                                if (!strictRename) {
+                                    out.push_back({node, uri});
+                                }
+                            } else {
+                                TSNode objNode = ts_node_child_by_field_name(parent, "object", 6);
+                                std::string curCls = classStack.empty() ? std::string() : classStack.back().className;
+                                const auto* curMems = classStack.empty() ? nullptr : &classStack.back().memberTypes;
+                                ResolvedType rtype = resolve_receiver_type_from_node(
+                                    objNode, ts_node_start_byte(node), docResult, nsSegments, table,
+                                    varTypes, curCls, curMems, callableBarrierDepths.back());
+                                if (rtype.kind == ResolvedTypeKind::Resolved) {
+                                    if (typeMatches(rtype.canonical)) out.push_back({node, uri});
+                                } else if (rtype.kind == ResolvedTypeKind::ExternalNamed) {
+                                    if (target.ownerUnresolved && rtype.rawRelPath == target.ownerClass) {
+                                        out.push_back({node, uri});
+                                    }
+                                } else if (rtype.kind == ResolvedTypeKind::Ambiguous) {
+                                    if (matchCandidates(rtype.ambiguousCandidates, true)) {
+                                        if (strictRename) recordAmbiguous();
+                                        else out.push_back({node, uri});
+                                    }
+                                } else if (memberCtx && memberCtx->skippedUntyped) {
+                                    (*memberCtx->skippedUntyped)[uri]++;
+                                }
+                            }
+                        }
+                        return CSTWalkAction::Skip;
+                    }
+                    if (is_any_decl_name(node, parent)) {
+                        if (!includeDecl) {
+                            return CSTWalkAction::Skip;
+                        }
+                        bool isLocalDecl = false;
+                        bool isGlobalDecl = false;
+                        bool isMemberDecl = false;
+                        std::string declGlobalNs;
+
+                        if (strcmp(parentType, "parameter") == 0
+                                || strcmp(parentType, "foreach_statement") == 0
+                                || strcmp(parentType, "catch_clause") == 0
+                                || strcmp(parentType, "conditional_declaration") == 0) {
+                            isLocalDecl = true;
+                        } else if (strcmp(parentType, "variable_declarator") == 0 && nodePath.size() >= 3) {
+                            TSNode grand = nodePath[nodePath.size() - 3];
+                            const char* gt = ts_node_type(grand);
+                            if (strcmp(gt, "global_variable_declaration") == 0) {
+                                std::string kw = get_storage_keyword(grand, docResult, cancel);
+                                if (kw == "our" || kw == "thread_local") {
+                                    isGlobalDecl = true;
+                                    declGlobalNs = !blockOrCallableDepths.empty() ? std::string() : join_ns_segments(nsSegments);
+                                } else {
+                                    isLocalDecl = true;
+                                }
+                            } else {
+                                isLocalDecl = true;
+                            }
+                        } else if (strcmp(parentType, "list_assignment") == 0) {
+                            std::string kw = get_storage_keyword(parent, docResult, cancel);
+                            if (kw == "our" || kw == "thread_local") {
+                                isGlobalDecl = true;
+                                declGlobalNs = !blockOrCallableDepths.empty() ? std::string() : join_ns_segments(nsSegments);
+                            } else {
+                                isLocalDecl = true;
+                            }
+                        } else if (strcmp(parentType, "member_declaration") == 0
+                                || strcmp(parentType, "method_declaration") == 0
+                                || strcmp(parentType, "hashdecl_member") == 0
+                                || (strcmp(parentType, "constant_declaration") == 0 && !classStack.empty())) {
+                            isMemberDecl = true;
+                        }
+
+                        if (isLocalDecl) {
+                            if (target.kind == RefTargetKind::Local && docResult == originResult
+                                    && ts_node_eq(node, target.declIdNode)) {
+                                out.push_back({node, uri});
+                            }
+                        } else if (isGlobalDecl) {
+                            std::string declCanon = combine_ns_path(declGlobalNs, false, target.name);
+                            if (target.kind == RefTargetKind::Global && declCanon == target.canonicalName) {
+                                out.push_back({node, uri});
+                            } else if (target.kind == RefTargetKind::Unresolved && target.isAmbiguous && !strictRename) {
+                                for (const auto& c : target.ambiguousCandidates) {
+                                    if (c == declCanon) { out.push_back({node, uri}); break; }
+                                }
+                            }
+                        } else if (isMemberDecl) {
+                            if (target.kind == RefTargetKind::Member
+                                    && (!filterMemberOwner || (!classStack.empty() && typeMatches(classStack.back().className)))) {
+                                out.push_back({node, uri});
+                            }
+                        } else {
+                            const std::vector<std::string>& declNsSegs =
+                                (strcmp(parentType, "namespace_declaration") == 0 && !nsSaves.empty()
+                                 && nsSaves.back().depth == nodePath.size() - 2)
+                                ? nsSaves.back().prevSegs : nsSegments;
+                            std::string declCanon = combine_ns_path(join_ns_segments(declNsSegs), false, target.name);
+                            if (target.kind == RefTargetKind::TopLevel) {
+                                if (declCanon == target.canonicalName) {
+                                    out.push_back({node, uri});
+                                }
+                            } else if (target.kind == RefTargetKind::Unresolved && target.isAmbiguous && !strictRename) {
+                                for (const auto& c : target.ambiguousCandidates) {
+                                    if (c == declCanon) { out.push_back({node, uri}); break; }
+                                }
+                            }
+                        }
+                        return CSTWalkAction::Skip;
+                    }
+
+                    // Bare identifier use
+                    uint32_t nodeByte = ts_node_start_byte(node);
+                    uint32_t minLocalDepth = callableBarrierDepths.back();
+                    const TargetBinding* active = nullptr;
+                    for (auto it = bindings.rbegin(); it != bindings.rend(); ++it) {
+                        if (nodeByte < it->activeAfterByte) continue;
+                        if (!it->isGlobal && it->scopeDepth < minLocalDepth) continue;
+                        active = &(*it);
+                        break;
+                    }
+
+                    if (target.kind == RefTargetKind::Local) {
+                        if (target.isCallableLocal) {
+                            if (active && !active->isGlobal && docResult == originResult
+                                    && ts_node_eq(active->declIdNode, target.declIdNode)) {
+                                out.push_back({node, uri});
+                            }
+                        } else {
+                            if (docResult == originResult) {
+                                if (active && !active->isGlobal && ts_node_eq(active->declIdNode, target.declIdNode)) {
+                                    out.push_back({node, uri});
+                                }
+                            } else {
+                                if (callableBarrierDepths.size() == 1 && !active
+                                        && (classStack.empty() || !classStack.back().hasMemberTargetName)) {
+                                    out.push_back({node, uri});
+                                }
+                            }
+                        }
+                    } else if (target.kind == RefTargetKind::Global) {
+                        if (active) {
+                            if (active->isGlobal
+                                    && combine_ns_path(active->globalNsPath, false, target.name) == target.canonicalName) {
+                                out.push_back({node, uri});
+                            }
+                        } else if (classStack.empty() || !classStack.back().hasMemberTargetName) {
+                            NameResolution r = resolve_qualified_name(
+                                nsSegments, false, target.name, table.allNames, &table.byBareName);
+                            if (r.status == ResolveStatus::Resolved) {
+                                if (r.canonical == target.canonicalName) {
+                                    out.push_back({node, uri});
+                                }
+                            } else if (r.status == ResolveStatus::Ambiguous
+                                    && matchCandidates(r.candidates, false)) {
+                                if (strictRename) recordAmbiguous();
+                                else out.push_back({node, uri});
+                            }
+                        }
+                    } else if (target.kind == RefTargetKind::Member) {
+                        if ((!active || active->isGlobal) && !classStack.empty()
+                                && (!filterMemberOwner || typeMatches(classStack.back().className))) {
+                            out.push_back({node, uri});
+                        }
+                    } else if (target.kind == RefTargetKind::TopLevel) {
+                        if ((!active || active->isGlobal)
+                                && (classStack.empty() || !classStack.back().hasMemberTargetName)
+                                && !(target.isFunction && !classStack.empty()
+                                    && !is_callable_use(nodePath.data(), nodePath.size()))) {
+                            NameResolution r = resolve_qualified_name(
+                                nsSegments, false, target.name, table.allNames, &table.byBareName);
+                            if (r.status == ResolveStatus::Resolved) {
+                                if (r.canonical == target.canonicalName) {
+                                    out.push_back({node, uri});
+                                }
+                            } else if (r.status == ResolveStatus::Ambiguous
+                                    && matchCandidates(r.candidates, false)) {
+                                if (strictRename) recordAmbiguous();
+                                else out.push_back({node, uri});
+                            }
+                        }
+                    } else {
+                        if ((!active || active->isGlobal)
+                                && (classStack.empty() || !classStack.back().hasMemberTargetName)) {
+                            NameResolution r = resolve_qualified_name(
+                                nsSegments, false, target.name, table.allNames, &table.byBareName);
+                            if (target.isAmbiguous) {
+                                if (!strictRename) {
+                                    if (r.status == ResolveStatus::Ambiguous) {
+                                        out.push_back({node, uri});
+                                    } else if (r.status == ResolveStatus::Resolved) {
+                                        for (const auto& c : target.ambiguousCandidates) {
+                                            if (c == r.canonical) { out.push_back({node, uri}); break; }
+                                        }
+                                    }
+                                }
+                            } else if (r.status == ResolveStatus::NotFound && target.scopedQualifier.empty()) {
+                                out.push_back({node, uri});
+                            }
+                        }
+                    }
+                }
+                return CSTWalkAction::Skip;
+            }
+
+            return CSTWalkAction::Descend;
+        },
+        [&](TSNode, uint32_t depth) {
+            while (!bindings.empty() && bindings.back().scopeDepth == depth) {
+                bindings.pop_back();
+            }
+            while (!varTypes.empty() && varTypes.back().scopeDepth == depth) {
+                varTypes.pop_back();
+            }
+            if (!scopeDepths.empty() && scopeDepths.back() == depth) {
+                scopeDepths.pop_back();
+            }
+            if (callableBarrierDepths.size() > 1 && callableBarrierDepths.back() == depth) {
+                callableBarrierDepths.pop_back();
+            }
+            if (!classStack.empty() && classStack.back().depth == depth) {
+                classStack.pop_back();
+            }
+            if (!nsSaves.empty() && nsSaves.back().depth == depth) {
+                nsSegments = std::move(nsSaves.back().prevSegs);
+                nsSaves.pop_back();
+            }
+            if (!blockOrCallableDepths.empty() && blockOrCallableDepths.back() == depth) {
+                blockOrCallableDepths.pop_back();
+            }
+            nodePath.pop_back();
+        });
+}
+
+static void populate_local_member_family(const NameTable& table, const RefTarget& target,
+        CSTSearcher::MemberRefContext& localCtx) {
+    if (target.kind != RefTargetKind::Member || target.ownerClass.empty()) {
+        return;
+    }
+    localCtx.relatedTypes.insert(target.ownerClass);
+    std::vector<std::string> up = {target.ownerClass};
+    std::unordered_set<std::string> upSeen = {target.ownerClass};
+    for (size_t qi = 0; qi < up.size(); ++qi) {
+        auto it = table.classParents.find(up[qi]);
+        if (it != table.classParents.end()) {
+            for (const auto& p : it->second) {
+                if (upSeen.insert(p).second) {
+                    up.push_back(p);
+                    localCtx.relatedTypes.insert(p);
+                }
+            }
+        }
+    }
+    std::vector<std::string> down = {target.ownerClass};
+    std::unordered_set<std::string> downSeen = {target.ownerClass};
+    for (size_t qi = 0; qi < down.size(); ++qi) {
+        auto it = table.classChildren.find(down[qi]);
+        if (it != table.classChildren.end()) {
+            for (const auto& ch : it->second) {
+                if (downSeen.insert(ch).second) {
+                    down.push_back(ch);
+                    localCtx.relatedTypes.insert(ch);
+                }
+            }
+        }
+    }
+}
+
+} // namespace
+
+bool CSTSearcher::getReferenceScope(
+    const AstParseResult* result,
+    uint32_t line, uint32_t col,
+    ReferenceScopeInfo& info,
+    CSTCancelCheck& cancel) {
+    NameTable table;
+    collect_doc_declarations(result, table, cancel);
+    if (cancel.failed()) {
+        return false;
+    }
+    finalize_name_table(table, nullptr);
+
+    RefTarget target;
+    if (!classify_reference_target(result, line, col, target, table, cancel) || cancel.failed()) {
+        return false;
+    }
+    info.name = target.name;
+    info.scope = target.scope;
+    info.owner = target.ownerClass;
+    info.ownerNs = target.ownerNs;
+    info.enclosingClass = target.enclosingClass;
+    info.enclosingNs = target.enclosingNs;
+    info.namespacePath = target.namespacePath;
+    info.qualifier = target.scopedQualifier;
+    info.isPublic = target.isPublic;
+    info.isHashKey = (target.kind == RefTargetKind::HashKey);
+    info.ownerLeadingColons = target.ownerLeadingColons;
+    info.ownerUnresolved = target.ownerUnresolved;
+    info.qualifierLeadingColons = target.qualifierLeadingColons;
+    info.isUntypedReceiver = target.isUntypedReceiver;
+    info.isAmbiguous = target.isAmbiguous;
+    switch (target.kind) {
+        case RefTargetKind::Local: info.kind = "local"; break;
+        case RefTargetKind::Global: info.kind = "global"; break;
+        case RefTargetKind::Member: info.kind = "member"; break;
+        case RefTargetKind::TopLevel: info.kind = "top_level"; break;
+        case RefTargetKind::HashKey: info.kind = "hash_key"; break;
+        case RefTargetKind::NamedArg: info.kind = "named_arg"; break;
+        default: info.kind = "unresolved"; break;
+    }
+    return true;
+}
+
 std::vector<TSNode>* CSTSearcher::findReferences(
     const AstParseResult* result,
     uint32_t line, uint32_t col,
     bool includeDecl,
     CSTCancelCheck& cancel) {
 
-    if (!result) {
+    NameTable table;
+    collect_doc_declarations(result, table, cancel);
+    if (cancel.failed()) {
+        return nullptr;
+    }
+    finalize_name_table(table, nullptr);
+
+    RefTarget target;
+    if (!classify_reference_target(result, line, col, target, table, cancel) || cancel.failed()) {
         return nullptr;
     }
 
-    TSNode node = findNodeAtPosition(result, line, col);
-    if (ts_node_is_null(node)) {
-        return nullptr;
-    }
+    MemberRefContext localCtx;
+    populate_local_member_family(table, target, localCtx);
+    const MemberRefContext* ctxPtr = localCtx.relatedTypes.empty() ? nullptr : &localCtx;
 
-    std::string targetName = result->getNodeText(node);
-    if (targetName.empty()) {
-        return nullptr;
-    }
-
-    std::unique_ptr<std::vector<TSNode>> refs(new std::vector<TSNode>);
-    TSNode root = result->getRootNode();
-    collectIdentifierRefs(root, result, targetName, refs.get(), nullptr, cancel);
+    std::vector<DefinitionResult> crossRefs;
+    collect_filtered_refs_in_doc(result, result, "", target, includeDecl, table, crossRefs, cancel, ctxPtr);
     if (cancel.failed()) {
         return nullptr;
     }
 
-    if (!includeDecl) {
-        // Remove the declaration occurrence (the one at the original position)
-        refs->erase(
-            std::remove_if(refs->begin(), refs->end(),
-                [line, col](const TSNode& n) {
-                    TSPoint start = ts_node_start_point(n);
-                    return start.row == line && start.column == col;
-                }),
-            refs->end());
-    }
-
-    if (refs->empty()) {
-        return nullptr;
+    std::unique_ptr<std::vector<TSNode>> refs(new std::vector<TSNode>);
+    refs->reserve(crossRefs.size());
+    for (const auto& dr : crossRefs) {
+        refs->push_back(dr.node);
     }
     return refs.release();
 }
@@ -2837,71 +5416,78 @@ std::vector<DefinitionResult>* CSTSearcher::findReferencesCrossDoc(
     uint32_t line, uint32_t col,
     bool includeDecl,
     const std::vector<DocumentRef>& otherDocs,
-    CSTCancelCheck& cancel) {
+    CSTCancelCheck& cancel,
+    const MemberRefContext* memberCtx) {
 
-    if (!result) {
+    NameTable table;
+    collect_doc_declarations(result, table, cancel);
+    for (const auto& docRef : otherDocs) {
+        if (cancel.failed()) return nullptr;
+        if (docRef.result) {
+            collect_doc_declarations(docRef.result, table, cancel);
+        }
+    }
+    if (cancel.failed()) {
+        return nullptr;
+    }
+    finalize_name_table(table, memberCtx);
+
+    RefTarget target;
+    if (!classify_reference_target(result, line, col, target, table, cancel) || cancel.failed()) {
         return nullptr;
     }
 
-    // Find the identifier at position to get the name
-    TSNode node = findNodeAtPosition(result, line, col);
-    if (ts_node_is_null(node)) {
-        return nullptr;
+    if (memberCtx && !memberCtx->resolvedMemberOwner.empty()) {
+        if (target.kind == RefTargetKind::Unresolved
+                || (target.kind == RefTargetKind::TopLevel && !target.enclosingClass.empty())
+                || (target.kind == RefTargetKind::Member && (target.ownerUnresolved || target.ownerClass.empty()))) {
+            target.kind = RefTargetKind::Member;
+            target.ownerClass = memberCtx->resolvedMemberOwner;
+            target.ownerUnresolved = false;
+            target.isUntypedReceiver = false;
+            target.isAmbiguous = false;
+        }
     }
 
-    const char* nodeType = ts_node_type(node);
-    if (!isIdentifierLikeNode(nodeType)) {
-        return nullptr;
+    if (memberCtx && memberCtx->originAmbiguous && target.isAmbiguous) {
+        *memberCtx->originAmbiguous = true;
+    }
+    if (memberCtx && memberCtx->originUntyped && target.isUntypedReceiver) {
+        *memberCtx->originUntyped = true;
+    }
+    if (memberCtx && memberCtx->strictRename && (target.isAmbiguous || target.isUntypedReceiver)) {
+        return new std::vector<DefinitionResult>();
     }
 
-    uint32_t nameStart = ts_node_start_byte(node);
-    uint32_t nameEnd = ts_node_end_byte(node);
-    const std::string& src = result->getSource();
-    if (nameStart >= nameEnd || nameEnd > src.size()) {
-        return nullptr;
-    }
-
-    std::string name = src.substr(nameStart, nameEnd - nameStart);
-    if (name.empty()) {
-        return nullptr;
+    MemberRefContext localCtx;
+    const MemberRefContext* effectiveCtx = memberCtx;
+    if (target.kind == RefTargetKind::Member && !target.ownerClass.empty()
+            && (!memberCtx || memberCtx->relatedTypes.empty())) {
+        populate_local_member_family(table, target, localCtx);
+        if (!localCtx.relatedTypes.empty()) {
+            if (memberCtx) {
+                localCtx.skippedUntyped = memberCtx->skippedUntyped;
+                localCtx.skippedAmbiguous = memberCtx->skippedAmbiguous;
+                localCtx.strictRename = memberCtx->strictRename;
+                localCtx.originAmbiguous = memberCtx->originAmbiguous;
+                localCtx.originUntyped = memberCtx->originUntyped;
+            }
+            effectiveCtx = &localCtx;
+        }
     }
 
     std::unique_ptr<std::vector<DefinitionResult>> vec(new std::vector<DefinitionResult>());
-
-    // Adds the references in a document
-    auto addReferences = [&](const AstParseResult* docResult, const std::string& uri) {
-        std::vector<TSNode> refs;
-        std::vector<TSNode> parents;
-        collectIdentifierRefs(docResult->getRootNode(), docResult, name, &refs, &parents, cancel);
-        for (size_t i = 0; i < refs.size(); ++i) {
-            if (cancel()) {
-                return;
+    collect_filtered_refs_in_doc(result, result, "", target, includeDecl, table, *vec, cancel, effectiveCtx);
+    if (!(target.kind == RefTargetKind::Local && target.isCallableLocal)) {
+        for (const auto& docRef : otherDocs) {
+            if (cancel.failed()) break;
+            if (docRef.result) {
+                collect_filtered_refs_in_doc(docRef.result, result, docRef.uri, target, includeDecl, table, *vec, cancel, effectiveCtx);
             }
-            const TSNode& ref = refs[i];
-            if (!includeDecl) {
-                const TSNode& parent = parents[i];
-                if (!ts_node_is_null(parent) && isNameOfDeclaration(ref, parent)) {
-                    continue;
-                }
-            }
-            vec->push_back({ref, uri});
-        }
-    };
-
-    // Collect references in current document
-    addReferences(result, "");
-
-    // Collect references in other documents
-    for (const auto& docRef : otherDocs) {
-        if (cancel.failed()) {
-            break;
-        }
-        if (docRef.result) {
-            addReferences(docRef.result, docRef.uri);
         }
     }
 
-    if (vec->empty() || cancel.failed()) {
+    if (cancel.failed()) {
         return nullptr;
     }
     return vec.release();
@@ -2977,7 +5563,7 @@ std::vector<std::string>* CSTSearcher::getSuperclassNames(
 
 //! Set of Qore keywords for semantic token classification.
 static const std::unordered_set<std::string>& getQoreKeywords() {
-    static const QoreNeverDestroyed<std::unordered_set<std::string>> kw(std::initializer_list<std::string>{
+    static const QoreNeverDestroyedLocal<std::unordered_set<std::string>> kw(std::initializer_list<std::string>{
         "abstract", "background", "break", "case", "catch", "class", "const",
         "constructor", "continue", "default", "delete", "deprecated", "destructor",
         "do", "else", "enum", "exists", "final", "foldl", "foldr", "for",
@@ -2989,7 +5575,7 @@ static const std::unordered_set<std::string>& getQoreKeywords() {
         "thread_exit", "thread_local", "throw", "trim", "try", "typedef",
         "unshift", "where", "while",
     });
-    return kw.value;
+    return kw.get();
 }
 
 //! Check if a node type string is a Qore keyword.

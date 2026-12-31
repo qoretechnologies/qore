@@ -723,10 +723,37 @@ void QoreInternalDataSet::copyFrom(const QoreInternalDataSet& old) {
         // a copy that cannot be added (an allocation failure) is released, and the exception goes on
         ExceptionSink xsink;
         ReferenceHolder<QoreHashNode> copy(h->copy(), &xsink);
+#ifdef DEBUG
+        // the copy holds the members of an object, as the original does
+        qore_hash_private::get(**copy)->is_obj = true;
+#endif
         insert(id, *copy);
         copy.release();
         return false;
     });
+}
+
+void KeyList::releaseWithoutDestructor(ExceptionSink* xsink) const {
+    for (const auto& i : keymap) {
+        if (i.second.second || !i.second.first) {
+            continue;
+        }
+        if (AbstractDestructorPrivateData* d = dynamic_cast<AbstractDestructorPrivateData*>(i.second.first)) {
+            // a sink of its own, as for a destructor: the exception that ended the constructor is pending in xsink
+            ExceptionSink own;
+            // a cancellation and a program interrupt are held back, as in the destructor of a builtin class
+            QoreDestructorCancelHelper dch(false);
+            try {
+                d->objectReleased(&own);
+            } catch (const std::bad_alloc&) {
+                // the rest of the object is released all the same
+                qore_raise_allocation_failure(&own, "the release of an object whose destructor was not run");
+            }
+            if (xsink) {
+                xsink->assimilate(own);
+            }
+        }
+    }
 }
 
 void qore_object_private::cleanup(ExceptionSink* xsink, KeyList* pd, QoreHashNode* td, QoreInternalDataSet* tid) {
@@ -7115,7 +7142,7 @@ void qore_object_private::doDeleteIntern(ExceptionSink* xsink, bool ref_taken) {
 
     if (!construction_failed.load(std::memory_order_acquire)) {
         RuntimeConfig& rc = rc_get_current_ref();
-        // deletions deferred while the destructor runs are bounded by the stack; see RObject::deleteOrDefer()
+        // counts the destructor for the slice of the stack that it can get at the stack limit (qore#6861)
         DestructorRunHelper drh;
         qore_class_private::get(*theclass)->execDestructor(obj, rc, xsink);
     }
@@ -8675,6 +8702,9 @@ bool QorePrivateDataScanner::scan(const QoreValue& value) {
 
 void QorePrivateDataScanner::contended() {
     rsh.containerContended(obj);
+}
+
+AbstractDestructorPrivateData::~AbstractDestructorPrivateData() {
 }
 
 bool AbstractScannablePrivateData::needsScan(const QoreValue& value) {

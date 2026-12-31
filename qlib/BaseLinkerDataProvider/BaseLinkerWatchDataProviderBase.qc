@@ -146,6 +146,49 @@ public class BaseLinkerWatchDataProviderBase inherits BaseLinkerDataProviderBase
         return last_log_id;
     }
 
+    #! Refuses in-place connection updates because this provider tracks a per-account journal cursor
+    private *string getUpdateConnectionUnsupportedReasonImpl() {
+        return UCUR_POSITION;
+    }
+
+    #! Identifies the BaseLinker login by API token (hashed immediately with SHA-256; never stored or logged)
+    private *string getWatchAccountIdentityImpl() {
+        hash<auto> hdrs = rest.getDefaultHeaders();
+        *string tok = hdrs."X-BLToken" ?? hdrs."x-bltoken" ?? rest.getToken();
+        return tok.val() ? "baselinker:" + tok : NOTHING;
+    }
+
+    #! Resets the journal cursor and the start, so that the next poll begins as the first one did
+    private resetWatchPositionImpl() {
+        last_log_id = 0;
+        remove start_secs;
+        start_passed = False;
+        restored = False;
+    }
+
+    #! Returns True if the service refused the stored last_log_id as invalid or expired
+    private static bool isPositionRefusedError(hash<ExceptionInfo> ex) {
+        hash<auto> arg = get_exception_arg_hash(ex.arg);
+        *int status = arg.status_code ?? arg."response-code";
+        if (status == 410) {
+            return True;
+        }
+        if (status == 401 || status == 403 || status == 429 || (status && status >= 500)) {
+            return False;
+        }
+        if (ex.err == "BASELINKER-API-ERROR") {
+            *string ec = arg.error_code.typeCode() == NT_STRING ? arg.error_code : NOTHING;
+            *string msg = arg.error_message.typeCode() == NT_STRING ? arg.error_message : NOTHING;
+            if (ec.val() && ec =~ /^ERROR_(BAD|INVALID|EXPIRED)_.*LOG_ID/i) {
+                return True;
+            }
+            if (msg.val() && msg =~ /last_log_id/i && msg =~ /invalid|expired|not found|too old/i) {
+                return True;
+            }
+        }
+        return False;
+    }
+
     #! Returns the configuration that defines which journal scan this provider follows
     /** The lower bound decides where the journal is entered, so changing it defines a different
         scan and must start a new cursor.  The poll interval is excluded: it changes how often the
@@ -242,6 +285,43 @@ public class BaseLinkerWatchDataProviderBase inherits BaseLinkerDataProviderBase
         of them.  An answer that has only such entries is passed at once, and the next one is read
     */
     private list<hash<WatchItemInfo>> fetchWatchItems() {
+        list<auto> entries;
+        try {
+            entries = readJournal();
+            noteWatchPositionSucceeded();
+        } catch (hash<ExceptionInfo> ex) {
+            if (last_log_id <= 0 || !BaseLinkerWatchDataProviderBase::isPositionRefusedError(ex)
+                    || !handleRefusedWatchPosition("BaseLinker journal cursor refused")) {
+                rethrow;
+            }
+            entries = readJournal();
+        }
+        list<hash<WatchItemInfo>> items = ();
+        *hash<WatchItemInfo> last_old;
+        foreach hash<auto> entry in (entries) {
+            hash<WatchItemInfo> item = <WatchItemInfo>{
+                "id": string(entry.log_id),
+                "order_key": int(entry.log_id),
+                "data": entry,
+            };
+            if (isBeforeStart(entry)) {
+                if (!last_old || item.order_key > last_old.order_key) {
+                    last_old = item;
+                }
+                continue;
+            }
+            push items, item;
+        }
+        if (last_old) {
+            push items, last_old;
+        }
+        return items;
+    }
+
+    #! Returns the entries after the current cursor
+    /** @return the entries of the first answer that has one since the start; see fetchWatchItems()
+    */
+    private:internal list<auto> readJournal() {
         date look = now_us();
         # the look keeps the client that makes the request, whose answer gives the time
         getServiceClockOffset();
@@ -282,26 +362,7 @@ public class BaseLinkerWatchDataProviderBase inherits BaseLinkerDataProviderBase
         if (!entries) {
             passStart(get_epoch_seconds(look + getServiceClockOffset()));
         }
-        list<hash<WatchItemInfo>> items = ();
-        *hash<WatchItemInfo> last_old;
-        foreach hash<auto> entry in (entries) {
-            hash<WatchItemInfo> item = <WatchItemInfo>{
-                "id": string(entry.log_id),
-                "order_key": int(entry.log_id),
-                "data": entry,
-            };
-            if (isBeforeStart(entry)) {
-                if (!last_old || item.order_key > last_old.order_key) {
-                    last_old = item;
-                }
-                continue;
-            }
-            push items, item;
-        }
-        if (last_old) {
-            push items, last_old;
-        }
-        return items;
+        return entries;
     }
 
     #! Called when the journal has been read to its end: the date of later entries does not count

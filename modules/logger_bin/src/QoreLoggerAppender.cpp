@@ -81,6 +81,56 @@ QoreLoggerAppender::QoreLoggerAppender(ExceptionSink* xsink, QoreObject* self, c
     setDirect(xsink);
 }
 
+QoreLoggerAppender::QoreLoggerAppender(ExceptionSink* xsink, QoreObject* self, const QoreLoggerAppender& old)
+        : self(self), name(old.name ? old.name->stringRefSelf() : nullptr) {
+    setupMethods();
+    setDirect(xsink);
+}
+
+int qore_logger_check_appender_copy(const QoreObject* old, ExceptionSink* xsink) {
+    // the copy uses the queue, the filters and the layout of the original
+    return qore_logger_check_change(old, QRCK_ATTACH, nullptr, 0, "copy", xsink);
+}
+
+int QoreLoggerAppender::copyState(QoreLoggerAppender& old, ExceptionSink* xsink) {
+    QoreLoggerAppenderCopyState state(xsink);
+    {
+        QoreAutoRWReadLocker arl(old.lock);
+        old.getCopyStateLocked(state);
+    }
+    return setCopyState(state, xsink);
+}
+
+void QoreLoggerAppender::getCopyStateLocked(QoreLoggerAppenderCopyState& state) const {
+    if (filters) {
+        state.filters = filters->listRefSelf();
+    }
+    if (queue) {
+        state.queue = queue->objectRefSelf();
+    }
+    if (qqueue) {
+        qqueue->ref();
+        state.qqueue = qqueue;
+    }
+}
+
+int QoreLoggerAppender::setCopyState(QoreLoggerAppenderCopyState& state, ExceptionSink* xsink) {
+    // the members hold the references: each is written first, so that a write that fails sets no field
+    if (self->setMemberValue("filters", QC_LOGGERAPPENDER, state.filters ? QoreValue(state.filters->listRefSelf())
+            : QoreValue(), xsink)) {
+        return -1;
+    }
+    filters.exchange(values_m, *state.filters);
+    if (self->setMemberValue("q", QC_LOGGERAPPENDER, state.queue ? QoreValue(state.queue->objectRefSelf())
+            : QoreValue(), xsink)) {
+        return -1;
+    }
+    queue.exchange(values_m, *state.queue);
+    assert(!qqueue);
+    qqueue = state.qqueue.release();
+    return 0;
+}
+
 void QoreLoggerAppender::setDirect(ExceptionSink* xsink) {
     const QoreClass* cls = self->getClass();
     const QoreMethod* m = qore_logger_find_method(*cls, "pushEvent");

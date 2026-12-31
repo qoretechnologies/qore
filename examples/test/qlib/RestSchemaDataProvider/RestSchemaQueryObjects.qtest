@@ -1,0 +1,214 @@
+#!/usr/bin/env qore
+# -*- mode: qore; indent-tabs-mode: nil -*-
+
+# Copyright (C) 2026 Qore Technologies, s.r.o.
+
+# The generic REST schema data provider sends an object as the value of an OpenAPI 3 query parameter in the style of
+# the parameter, and refuses a value for which the OpenAPI Specification has no form before it sends the request
+
+%modern
+
+%prepend-module-path "${SCRIPT_DIR}/../../../../qlib"
+%requires json
+
+%requires QUnit
+%requires Logger
+%requires Mime
+%requires HttpServerUtil
+%requires HttpServer
+%requires RestClientIo
+%requires RestSchemaDataProvider
+
+%exec-class RestSchemaQueryObjectsTest
+
+# answers every request and keeps the request targets as they were received
+class TargetHandler inherits AbstractHttpRequestHandler {
+    private {
+        list<string> targets = ();
+        Mutex m();
+    }
+
+    hash<HttpResponseInfo> handleRequest(hash<auto> cx, hash<auto> hdr, *data body) {
+        AutoLock al(m);
+        push targets, cx.raw_path;
+        return <HttpResponseInfo>{"code": 200, "body": "{}", "hdr": {"Content-Type": MimeTypeJson}};
+    }
+
+    # returns the targets received since the last call
+    list<string> take() {
+        AutoLock al(m);
+        list<string> rv = targets;
+        targets = ();
+        return rv;
+    }
+}
+
+class RestSchemaQueryObjectsTest inherits QUnit::Test {
+    private {
+        HttpServer http;
+        TargetHandler handler();
+        RestClientIo::RestClientIo client;
+
+        const FreeForm = {"type": "object", "additionalProperties": {"type": "string"}};
+        const NeedsX = {
+            "type": "object",
+            "properties": {"x": {"type": "integer"}, "d": {"type": "string", "format": "date"}},
+            "required": ("x",),
+        };
+
+        # each: the declaration of the parameter "p" and the query for {"x": 1, "d": 2026-01-02}
+        const StyleCases = (
+            {"decl": {}, "query": "x=1&d=2026-01-02"},
+            {"decl": {"explode": False}, "query": "p=x,1,d,2026-01-02"},
+            {"decl": {"style": "spaceDelimited"}, "query": "p=x%201%20d%202026-01-02"},
+            {"decl": {"style": "pipeDelimited"}, "query": "p=x%7C1%7Cd%7C2026-01-02"},
+            {"decl": {"style": "deepObject"}, "query": "p%5Bx%5D=1&p%5Bd%5D=2026-01-02"},
+        );
+    }
+
+    constructor() : Test("RestSchemaQueryObjects", "1.0", \ARGV) {
+        addTestCase("required object", \requiredTest());
+        addTestCase("optional object with a required property", \optionalTest());
+        addTestCase("object beside a required parameter", \besideTest());
+        addTestCase("values without a form", \refusedTest());
+        addTestCase("content", \contentTest());
+
+        http = new HttpServer(<HttpServerOptionInfo>{"logger": new Logger("test", LoggerLevel::getLevelFatal())});
+        on_error http.stop();
+        http.setDefaultHandler("targets", handler);
+        client = new RestClientIo::RestClientIo({
+            "url": sprintf("http://127.0.0.1:%d", http.addListener(<HttpListenerOptionInfo>{
+                "node": "127.0.0.1",
+                "service": 0,
+            }).port),
+        });
+
+        set_return_value(main());
+    }
+
+    destructor() {
+        http.stop();
+    }
+
+    # returns the provider of an operation with the given parameters
+    private AbstractDataProvider getProvider(list<hash<auto>> params, *hash<auto> security_schemes) {
+        hash<auto> doc = {
+            "openapi": "3.0.3",
+            "info": {"title": "test", "version": "1"},
+            "servers": ({"url": "/"},),
+            "paths": {"/search": {"get": {
+                "parameters": params,
+                "responses": {"200": {"description": "ok"}},
+            }}},
+        };
+        if (security_schemes) {
+            doc.components.securitySchemes = security_schemes;
+        }
+        RestSchemaDataProvider meta({"schema": make_json(doc)});
+        RestSchemaDataProvider root(meta.getSchema(), client);
+        return root.getChildProviderPath("search/GET");
+    }
+
+    private static hash<auto> getParam(string name, hash<auto> schema, *hash<auto> decl) {
+        return {"name": name, "in": "query", "schema": schema} + decl;
+    }
+
+    # makes a request and checks the query that the server receives
+    private checkSent(string query, AbstractDataProvider prov, hash<auto> values, string label) {
+        prov.doRequest({"query": values});
+        assertEq(("/search?" + query,), handler.take(), label);
+    }
+
+    # makes a request that is refused, checks the error and that the server receives nothing
+    private checkRefused(string err, string text, AbstractDataProvider prov, hash<auto> values, string label) {
+        assertThrows(err, text, \prov.doRequest(), {"query": values}, label);
+        assertEq((), handler.take(), label + ": nothing sent");
+    }
+
+    requiredTest() {
+        foreach hash<auto> c in (StyleCases) {
+            string label = sprintf("%y", c.decl);
+            AbstractDataProvider prov = getProvider((getParam("p", NeedsX, c.decl + {"required": True}),));
+            checkSent(c.query, prov, {"p": {"x": 1, "d": 2026-01-02}}, label);
+            prov = getProvider((getParam("p", FreeForm, c.decl + {"required": True}),));
+            if (c.query =~ /^p=/) {
+                # these forms have a text for an empty object
+                checkSent("p=", prov, {"p": {}}, "empty: " + label);
+            } else {
+                checkRefused("INVALID-REQUEST", "\"p\".*object has no value", prov, {"p": {}}, "empty: " + label);
+            }
+        }
+    }
+
+    optionalTest() {
+        foreach hash<auto> c in (StyleCases) {
+            AbstractDataProvider prov = getProvider((getParam("p", NeedsX, c.decl),));
+            checkSent(c.query, prov, {"p": {"x": 1, "d": 2026-01-02}}, sprintf("%y", c.decl));
+        }
+    }
+
+    besideTest() {
+        foreach hash<auto> c in (StyleCases) {
+            string label = sprintf("%y", c.decl);
+            AbstractDataProvider prov = getProvider((
+                getParam("p", NeedsX, c.decl),
+                getParam("q", {"type": "string"}, {"required": True}),
+            ));
+            checkSent(c.query + "&q=v", prov, {"p": {"x": 1, "d": 2026-01-02}, "q": "v"}, label);
+        }
+        AbstractDataProvider prov = getProvider((
+            getParam("p", FreeForm),
+            getParam("q", {"type": "string"}, {"required": True}),
+        ));
+        checkRefused("INVALID-REQUEST", "\"p\" would be sent with the name of query parameter \"q\"", prov,
+            {"p": {"q": "1"}, "q": "v"}, "key with the name of the other parameter");
+        prov = getProvider((getParam("p", FreeForm), getParam("q", {"type": "string"})));
+        checkRefused("INVALID-REQUEST", "\"p\".*\"q\"", prov, {"p": {"q": "1"}},
+            "key with the name of a parameter that is not in the request");
+        prov = getProvider((getParam("p", FreeForm),), {
+            "queryKey": {"type": "apiKey", "in": "query", "name": "api_key"},
+            "headerKey": {"type": "apiKey", "in": "header", "name": "key"},
+        });
+        checkRefused("INVALID-REQUEST", "\"p\".*API key \"api_key\"", prov, {"p": {"api_key": "1"}},
+            "key with the name of an API key");
+        checkSent("key=1", prov, {"p": {"key": "1"}}, "key with the name of an API key in a header");
+    }
+
+    refusedTest() {
+        hash<auto> any = {"type": "object", "additionalProperties": True};
+        foreach hash<auto> c in (StyleCases) {
+            string label = sprintf("%y", c.decl);
+            AbstractDataProvider prov = getProvider((getParam("p", any, c.decl),));
+            checkRefused("INVALID-REQUEST", "\"p\".*an object in property \"k\"", prov, {"p": {"k": {"a": 1}}},
+                "object in an object: " + label);
+            checkRefused("INVALID-REQUEST", "\"p\".*a list in property \"k\"", prov, {"p": {"k": (1, 2)}},
+                "list in an object: " + label);
+            prov = getProvider((getParam("p", {"type": "array", "items": any}, c.decl),));
+            checkRefused("INVALID-REQUEST", "\"p\".*list with an object", prov, {"p": ({"a": 1},)},
+                "list of objects: " + label);
+        }
+        AbstractDataProvider prov = getProvider((getParam("p", {"oneOf": (NeedsX, {"type": "integer"})}),));
+        checkSent("x=1&d=2026-01-02", prov, {"p": {"x": 1, "d": "2026-01-02"}}, "one of several types");
+        prov = getProvider((getParam("p", FreeForm, {"style": "pipeDelimited"}),));
+        checkRefused("INVALID-REQUEST", "\"p\".*delimiter.*\"k\"", prov, {"p": {"k": "a|b"}}, "delimiter in a value");
+        checkSent("a=1", getProvider((getParam("p", {
+            "type": "object",
+            "properties": {"a": {"type": "integer"}, "n": {"type": "integer", "nullable": True}},
+        }),)), {"p": {"a": 1, "n": NULL}}, "null left out");
+    }
+
+    contentTest() {
+        hash<auto> value = {"a&b": {"c": (1, 2)}};
+        AbstractDataProvider prov = getProvider(({
+            "name": "p",
+            "in": "query",
+            "content": {"application/json": {"schema": {"type": "object", "additionalProperties": True}}},
+        },));
+        prov.doRequest({"query": {"p": value}});
+        list<string> targets = handler.take();
+        assertEq(1, targets.size(), "one request");
+        hash<auto> params = parse_uri_query(targets[0]).params;
+        assertEq(("p",), keys params, "names");
+        assertEq(value, parse_json(params.p), "value");
+    }
+}

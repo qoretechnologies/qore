@@ -270,8 +270,8 @@ public:
     }
 };
 
-class DatasourcePool : public AbstractThreadResource, public QoreCondition, public QoreThreadLock, public DatasourceStatementHelper,
-        public QoreDbiForkObject {
+class DatasourcePool : public AbstractThreadResource, public AbstractDestructorPrivateData, public QoreCondition,
+        public QoreThreadLock, public DatasourceStatementHelper, public QoreDbiForkObject {
     friend class DatasourcePoolActionHelper;
 protected:
     //! the connections of the pool; the first \c cmax are created, and the destructor deletes them
@@ -496,7 +496,7 @@ public:
 
     //! initializes the pool lock and its condition again in a child process created with fork(); see
     //! QoreDbiForkObject
-    DLLLOCAL virtual void forkChild() noexcept {
+    DLLLOCAL virtual void forkChild() noexcept override {
         // the waiters are threads of the parent; the connections they held are given up when the pool is next used
         // (see forkCheckUnlocked())
         qore_condition_ops(static_cast<QoreCondition*>(this)).reinitAfterFork();
@@ -526,25 +526,30 @@ public:
 #endif
 
     using AbstractPrivateData::deref;
-    DLLLOCAL virtual void deref(ExceptionSink* xsink) {
-        // if the object is obliterated (due to a constructor error in a child class or a serialization error), make sure
-        // it's destroyed properly
+    DLLLOCAL virtual void deref(ExceptionSink* xsink) override {
+        // a method that still ran in another thread when the object was deleted can have opened a connection or set a
+        // value since
         if (ROdereference()) {
             // the connections are closed here, where an error closing one can be raised
             closeConnections(xsink);
-            // taken under values_m, which the private-data visitor reads them under, and released after it (qore#6948)
-            DatasourceConfig::visited_values old_config_values;
-            {
-                AutoLocker vl(values_m);
-                config.takeVisitedValues(old_config_values);
-            }
-            old_config_values.del(xsink);
+            releaseValues(xsink);
             delete this;
         }
     }
 
     DLLLOCAL void destructor(ExceptionSink* xsink);
-    DLLLOCAL virtual void cleanup(ExceptionSink* xsink);
+    //! Does the same as the destructor for an object that is deleted without it (its constructor failed, for example)
+    /** The connections are closed with the last reference (see deref()): another thread can be using one
+    */
+    DLLLOCAL virtual void objectReleased(ExceptionSink* xsink) override {
+        destructor(xsink);
+    }
+    //! releases the warning callback with its argument and the values of the configuration
+    /** Called when the object is deleted, with or without its destructor, and with the last reference, as a method that
+        still runs in another thread can set them
+    */
+    DLLLOCAL void releaseValues(ExceptionSink* xsink);
+    DLLLOCAL virtual void cleanup(ExceptionSink* xsink) override;
     DLLLOCAL QoreValue select(const QoreString* sql, const QoreListNode* args, ExceptionSink* xsink);
     DLLLOCAL QoreHashNode* selectRow(const QoreString* sql, const QoreListNode* args, ExceptionSink* xsink);
     DLLLOCAL QoreValue selectRows(const QoreString* sql, const QoreListNode* args, ExceptionSink* xsink);
@@ -665,22 +670,22 @@ public:
 #endif
 
     // functions supporting DatasourceStatementHelper
-    DLLLOCAL DatasourceStatementHelper* helperRefSelfImpl() {
+    DLLLOCAL DatasourceStatementHelper* helperRefSelfImpl() override {
         ref();
         return this;
     }
 
     // implementing DatasourceStatementHelper virtual functions
-    DLLLOCAL virtual void helperDestructorImpl(QoreSQLStatement* s, ExceptionSink* xsink) {
+    DLLLOCAL virtual void helperDestructorImpl(QoreSQLStatement* s, ExceptionSink* xsink) override {
         deref(xsink);
     }
 
-    DLLLOCAL virtual Datasource* helperStartActionImpl(ExceptionSink* xsink, bool& new_transaction) {
+    DLLLOCAL virtual Datasource* helperStartActionImpl(ExceptionSink* xsink, bool& new_transaction) override {
         return getDS(new_transaction, xsink);
     }
 
     DLLLOCAL virtual Datasource* helperStartActionNoConnectImpl(ExceptionSink* xsink, bool& new_transaction,
-            bool& connected) {
+            bool& connected) override {
         // only a connection that the thread already holds is used
         new_transaction = false;
         Datasource* ds = findAllocatedDS();
@@ -690,17 +695,17 @@ public:
         return ds;
     }
 
-    DLLLOCAL virtual bool helperHeldByCurrentThreadImpl(Datasource* ds) {
+    DLLLOCAL virtual bool helperHeldByCurrentThreadImpl(Datasource* ds) override {
         return findAllocatedDS() == ds;
     }
 
-    DLLLOCAL virtual void helperEndActionNoConnectImpl(bool new_transaction) {
+    DLLLOCAL virtual void helperEndActionNoConnectImpl(bool new_transaction) override {
         // no connection was allocated for the action
         assert(!new_transaction);
     }
 
     DLLLOCAL virtual Datasource* helperEndActionImpl(char cmd, bool new_transaction, ExceptionSink* xsink,
-            bool) {
+            bool) override {
         //printd(5, "DatasourcePool::helperEndAction() cmd: %d '%s', nt: %d\n", cmd, DAH_TEXT(cmd), new_transaction);
         if (cmd == DAH_RELEASE) {
             // the connection of a call that a mutation observer makes is released by the call that it observes

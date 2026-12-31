@@ -202,8 +202,19 @@ public class VertexAiDataProviderCommon inherits DataProvider::AbstractDataProvi
     *string getProjectId() { return project_id; }
     string getRegion()    { return region; }
 
+    #! Sets the logger of the data provider and of its REST client
+    /** The REST client gets the logger only if the calling code may give it to it (see
+        @ref Logger::LoggerWrapper::mayGiveLoggerTo() "LoggerWrapper::mayGiveLoggerTo()"), and keeps its logger
+        otherwise; a client that was given to the data provider gets the logger too, for all of its users
+
+        @throw SANDBOX-OBJECT-ACCESS-ERROR code that is sandboxed or acts for sandboxed code tried to change the logger
+        of a data provider that its sandbox did not create (see
+        @ref Logger::LoggerWrapper::setLogger() "LoggerWrapper::setLogger()")
+    */
     setLogger(*LoggerInterface logger) {
-        LoggerWrapper::setLogger(logger);
+        # the owner check, then the REST client (read once here), which gets the logger only if the caller may give it
+        # to it, and the logger of the provider, which its child providers get: all or nothing
+        Logger::LoggerWrapper::setLoggerAndGiveTo(logger, (rest,));
     }
 
     #! Returns the Authorization header with a fresh GCP access token, and the header with the quota project, if any
@@ -212,10 +223,11 @@ public class VertexAiDataProviderCommon inherits DataProvider::AbstractDataProvi
     private hash<auto> getAuthHeader() {
         VertexAiRestClient::checkTokenUrl(rest.getUrl());
         # the token exchange carries credentials to another server: it takes the credential TLS options of the REST
-        # client, also of a client object given by the caller (qore#8724)
+        # client, also of a client object given by the caller (qore#8724), and its proxy
+        *hash<auto> proxy = rest.getCredentialProxyOptions();
         string token = sa_json.val()
-            ? GcpAuth::getAccessTokenInfoFromServiceAccountKey(sa_json, scopes, NOTHING, token_tls).access_token
-            : GcpAuth::getAccessToken(sa_json_path, scopes, NOTHING, token_tls);
+            ? GcpAuth::getAccessTokenInfoFromServiceAccountKey(sa_json, scopes, proxy, token_tls).access_token
+            : GcpAuth::getAccessToken(sa_json_path, scopes, proxy, token_tls);
         return VertexAiRestClient::vertexAuthHeaders(token, quota_project_id);
     }
 

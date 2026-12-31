@@ -1,0 +1,106 @@
+#!/usr/bin/env qore
+# Copyright (C) 2026 Qore Technologies, s.r.o.
+# test-platform: macos - UTC offsets and multibyte character generation
+%modern
+%prepend-module-path "${SCRIPT_DIR}/../../../../qlib"
+%requires QUnit
+%requires PropertyGen
+%requires yaml
+%requires reflection
+%exec-class GeneratorTest
+
+enum SampleChoice : int {
+    Lower = 1,
+    Upper = 2,
+}
+
+class GeneratorTest inherits QUnit::Test {
+    constructor() : Test("Property generators", "1.0", \ARGV) {
+        addTestCase("source and end points", \sourceTest());
+        addTestCase("replay generators", \repeatable());
+        addTestCase("invalid generators", \negative());
+        addTestCase("reduce planted errors", \reduceTest());
+        addTestCase("round trips", \roundTrips());
+        set_return_value(main());
+    }
+
+    sourceTest() {
+        PropertyGen::Source src(1);
+        assertEq(48270, src.choose(2147483645));
+        assertEq(182605793, src.choose(2147483645));
+        code draw = PropertyGen::ints();
+        assertEq(-9223372036854775807 - 1, draw(new PropertyGen::Source(1, (1,))));
+        assertEq(9223372036854775807, draw(new PropertyGen::Source(1, (2,))));
+        assertEq(-9223372036854775807 - 1,
+            draw(new PropertyGen::Source(1, (5,2097151,2097151,2097151,1))));
+        code choice = PropertyGen::enums(Reflection::Enum::forName("SampleChoice"));
+        assertEq(SampleChoice::Lower, choice(new PropertyGen::Source(1, (0,))));
+        assertEq(SampleChoice::Upper, choice(new PropertyGen::Source(1, (1,))));
+        code small = PropertyGen::ints(-9, 3);
+        assertEq(3, small(new PropertyGen::Source(1, (99,))));
+        assertEq(-9, small(new PropertyGen::Source(1, ())));
+    }
+
+    repeatable() {
+        PropertyGen::Source src(12345);
+        foreach code draw in ((PropertyGen::ints(), PropertyGen::numbers(), PropertyGen::floats(),
+                PropertyGen::bools(), PropertyGen::dates(), PropertyGen::relativeDates(),
+                PropertyGen::strings(), PropertyGen::binaries(), PropertyGen::optional(PropertyGen::ints()),
+                PropertyGen::hashes(PropertyGen::strings(), PropertyGen::lists(PropertyGen::bools())),
+                PropertyGen::oneOf(PropertyGen::ints(), PropertyGen::strings()),
+                PropertyGen::map(PropertyGen::ints(0, 20), int sub (int i) { return 2 * i; }))) {
+            PropertyGen::Source left(1 + src.choose(10000));
+            for (int i = 0; i < 10; ++i) {
+                auto sample = draw(left);
+                assertEq(sample, draw(new PropertyGen::Source(7, left.choices())));
+                left = new PropertyGen::Source(1 + src.choose(10000));
+            }
+        }
+    }
+
+    negative() {
+        assertThrows("PROPERTY-SEED-ERROR", NOTHING, sub () { PropertyGen::Source invalid(0); });
+        assertThrows("PROPERTY-GENERATOR-ERROR", NOTHING, sub () { PropertyGen::pick(()); });
+        assertThrows("PROPERTY-GENERATOR-ERROR", NOTHING, sub () { PropertyGen::ints(5, 4); });
+        code impossible = PropertyGen::filter(PropertyGen::bools(), bool sub (bool b) { return False; });
+        PropertyGen::Source src(1);
+        assertThrows("PROPERTY-FILTER-ERROR", NOTHING, sub () { impossible(src); });
+        assertEq(100, src.choices().size());
+    }
+
+    reduceTest() {
+        code draw = PropertyGen::lists(PropertyGen::ints(0, 1000));
+        list<int> a = PropertyGen::reduceChoices((12, 610, 3, 5, 20, 1, 7, 9, 14, 80, 2, 1, 8),
+            bool sub (list<int> tape) {
+                list<auto> values = draw(new PropertyGen::Source(1, tape));
+                return values.size() > 0 && values[0] >= 500;
+            });
+        assertEq((500,), draw(new PropertyGen::Source(1, a)));
+        list<int> b = PropertyGen::reduceChoices((5, 8, 7, 5, 3, 9), bool sub (list<int> tape) {
+            list<auto> values = draw(new PropertyGen::Source(1, tape));
+            return values.size() >= 2 && values[0] && values[1];
+        });
+        assertEq((1,1), draw(new PropertyGen::Source(1, b)));
+        int calls = 0;
+        PropertyGen::reduceChoices((200, 30, 40), bool sub (list<int> tape) {
+            ++calls;
+            return False;
+        }, 3);
+        assertEq(3, calls);
+    }
+
+    roundTrips() {
+        assertProperty("YAML integer type", bool sub (int i) {
+            return parse_yaml(make_yaml(i)) === i;
+        }, ((-144115188075855872,),), PropertyGen::ints());
+        assertProperty("gzip string", bool sub (string text) {
+            return gunzip_to_string(gzip(text)) === text;
+        }, (("",),), PropertyGen::strings());
+        assertProperty("inferred", bool sub (int i, string text) {
+            return i.toString().size() > 0 && text.length() <= 24;
+        });
+        assertProperty("hex", sub (binary bytes) {
+            assertEq(bytes, parse_hex_string(bytes.toHex()));
+        }, PropertyGen::binaries());
+    }
+}

@@ -125,9 +125,39 @@ public class QoreHistogramProcessor inherits AbstractAnalyticsProcessor {
 
     #! Analyzes a complete window of values
     hash<auto> analyzeWindow(string field, list<float> values, int total_count) {
-        int n = values.lsize();
-        list<float> sorted = sort(values);
+        return histogramEvent(field, sort(values), False);
+    }
 
+    private hash<auto> analyzeDenseWindow(string field, buffer<float64> values) {
+        list<float> unsorted = values.toList();
+        return histogramEvent(field, sort(unsorted), True);
+    }
+
+    #! On sorted finite data the bin number never decreases. Search for the first value of the next bin,
+    #! using the original division for uniform bins (rounded edges can give different answers).
+    private:internal list<int> sortedCounts(list<float> sorted, list<float> edges, float width, bool quantile) {
+        list<int> result;
+        int start = 0;
+        for (int i = 1; i < edges.lsize() - 1; ++i) {
+            int lo = start;
+            int hi = sorted.lsize();
+            while (lo < hi) {
+                int mid = lo + ((hi - lo) >> 1);
+                if (quantile ? sorted[mid] < edges[i] : int(floor((sorted[mid] - sorted[0]) / width)) < i) {
+                    lo = mid + 1;
+                } else {
+                    hi = mid;
+                }
+            }
+            push result, lo - start;
+            start = lo;
+        }
+        push result, sorted.lsize() - start;
+        return result;
+    }
+
+    private:internal hash<auto> histogramEvent(string field, list<float> sorted, bool dense) {
+        int n = sorted.lsize();
         list<float> edges;
         list<int> counts;
         float bw = 0.0;
@@ -146,33 +176,37 @@ public class QoreHistogramProcessor inherits AbstractAnalyticsProcessor {
             edges[edges.lsize() - 1] = sorted[n - 1];
             bw = (sorted[n - 1] - sorted[0]) / actual_bins;
 
-            # count values in each bin
-            counts = ();
-            for (int i = 0; i < actual_bins; ++i) {
-                push counts, 0;
-            }
-            foreach float v in (sorted) {
-                # find bin
-                bool placed = False;
+            if (dense) {
+                counts = sortedCounts(sorted, edges, bw, True);
+            } else {
+                # count values in each bin
+                counts = ();
                 for (int i = 0; i < actual_bins; ++i) {
-                    if (i == actual_bins - 1) {
-                        # last bin includes upper edge
-                        if (v >= edges[i] && v <= edges[i + 1]) {
-                            counts[i]++;
-                            placed = True;
-                            break;
-                        }
-                    } else {
-                        if (v >= edges[i] && v < edges[i + 1]) {
-                            counts[i]++;
-                            placed = True;
-                            break;
+                    push counts, 0;
+                }
+                foreach float v in (sorted) {
+                    # find bin
+                    bool placed = False;
+                    for (int i = 0; i < actual_bins; ++i) {
+                        if (i == actual_bins - 1) {
+                            # last bin includes upper edge
+                            if (v >= edges[i] && v <= edges[i + 1]) {
+                                counts[i]++;
+                                placed = True;
+                                break;
+                            }
+                        } else {
+                            if (v >= edges[i] && v < edges[i + 1]) {
+                                counts[i]++;
+                                placed = True;
+                                break;
+                            }
                         }
                     }
-                }
-                if (!placed) {
-                    # edge case: put in last bin
-                    counts[actual_bins - 1]++;
+                    if (!placed) {
+                        # edge case: put in last bin
+                        counts[actual_bins - 1]++;
+                    }
                 }
             }
         } else {
@@ -190,19 +224,23 @@ public class QoreHistogramProcessor inherits AbstractAnalyticsProcessor {
                 for (int i = 0; i <= n_bins; ++i) {
                     push edges, min_val + i * bw;
                 }
-                counts = ();
-                for (int i = 0; i < n_bins; ++i) {
-                    push counts, 0;
-                }
-                foreach float v in (sorted) {
-                    int bin = int(floor((v - min_val) / bw));
-                    if (bin >= n_bins) {
-                        bin = n_bins - 1;
+                if (dense && bw > 0.0) {
+                    counts = sortedCounts(sorted, edges, bw, False);
+                } else {
+                    counts = ();
+                    for (int i = 0; i < n_bins; ++i) {
+                        push counts, 0;
                     }
-                    if (bin < 0) {
-                        bin = 0;
+                    foreach float v in (sorted) {
+                        int bin = int(floor((v - min_val) / bw));
+                        if (bin >= n_bins) {
+                            bin = n_bins - 1;
+                        }
+                        if (bin < 0) {
+                            bin = 0;
+                        }
+                        counts[bin]++;
                     }
-                    counts[bin]++;
                 }
             }
         }

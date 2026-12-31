@@ -33,6 +33,7 @@
 
 #define _QORE_QORECLASSINTERN_H
 
+#include <cstddef>
 #include <functional>
 #include <memory>
 #include <mutex>
@@ -155,14 +156,44 @@ struct QoreClassSourceProgramInfo;
 
 // enters the Program of a class for its constructors and member initializers (lib/QoreClass.cpp)
 class QoreImplicitConstructorProgramHelper;
-//! deletes a QoreImplicitConstructorProgramHelper, which leaves the Program (lib/QoreClass.cpp)
-struct QoreMemberInitProgramDeleter {
-    DLLLOCAL void operator()(QoreImplicitConstructorProgramHelper* h) const;
+
+//! Holds the stack-allocated entry of a declaring Program for member initializers (qore#9404);
+//! avoids per-creation heap allocation while keeping QoreImplicitConstructorProgramHelper private to lib/QoreClass.cpp
+class QoreMemberInitProgramHolder {
+public:
+    DLLLOCAL QoreMemberInitProgramHolder() = default;
+
+    DLLLOCAL ~QoreMemberInitProgramHolder() {
+        if (active) {
+            destroy();
+        }
+    }
+
+    DLLLOCAL QoreMemberInitProgramHolder(const QoreMemberInitProgramHolder&) = delete;
+    DLLLOCAL QoreMemberInitProgramHolder& operator=(const QoreMemberInitProgramHolder&) = delete;
+
+    DLLLOCAL void reset() {
+        if (active) {
+            destroy();
+        }
+    }
+
+    //! Sized for QoreImplicitConstructorProgramHelper; verified by static_assert in lib/QoreClass.cpp
+    static constexpr size_t StorageSize = 512;
+    static constexpr size_t StorageAlign = alignof(std::max_align_t);
+
+private:
+    friend int qore_enter_program_for_member_init(QoreMemberInitProgramHolder& h, QoreProgram* pgm,
+            ExceptionSink* xsink);
+    friend int qore_enter_program_for_member_init_checked(QoreMemberInitProgramHolder& h, QoreProgram* pgm,
+            ExceptionSink* xsink);
+    friend class qore_class_private;
+
+    alignas(StorageAlign) unsigned char storage[StorageSize];
+    bool active = false;
+
+    DLLLOCAL void destroy();
 };
-//! holds the entry of a class's Program for its member initializers; see
-//! qore_class_private::enterProgramForMemberInit()
-typedef std::unique_ptr<QoreImplicitConstructorProgramHelper, QoreMemberInitProgramDeleter>
-    QoreMemberInitProgramHolder;
 
 //! enters \a pgm with \a h for the code of the member initializers of a declaration of it (a hashdecl, or a member
 //! whose default value the reflection API evaluates), as the member initializers of a class enter the class's Program
@@ -180,6 +211,11 @@ typedef std::unique_ptr<QoreImplicitConstructorProgramHelper, QoreMemberInitProg
     @return 0 for OK, -1 if an exception was raised
 */
 DLLLOCAL int qore_enter_program_for_member_init(QoreMemberInitProgramHolder& h, QoreProgram* pgm,
+        ExceptionSink* xsink);
+
+//! Like qore_enter_program_for_member_init(), when the caller has already verified that the thread is not running in
+//! \a pgm with its options (qore#9404)
+DLLLOCAL int qore_enter_program_for_member_init_checked(QoreMemberInitProgramHolder& h, QoreProgram* pgm,
         ExceptionSink* xsink);
 
 #ifdef DEBUG
@@ -1015,6 +1051,8 @@ public:
         // there cannot be any params
         assert(!signature.numParams());
         assert(!signature.getReturnTypeInfo() || signature.getReturnTypeInfo() == nothingTypeInfo);
+        // an object that the code releases is deleted before the code goes on (qore#10306)
+        RObject::DestructorCodeHelper dch;
         eval("destructor", 0, self, xsink, getClassPriv()).discard(xsink);
     }
 };
@@ -1681,6 +1719,12 @@ public:
 };
 
 #define CONMF(f) (reinterpret_cast<ConstructorMethodFunction*>(f))
+
+#ifdef DEBUG
+//! Makes the next call of the builtin destructor of the class with the given name in the thread fail with an exception
+//! before it is entered; an empty name disarms it
+DLLLOCAL void qore_dbg_refuse_destructor(const char* cname);
+#endif
 
 // abstract class for destructor method functions
 class DestructorMethodFunction : public MethodFunctionBase {
@@ -4502,8 +4546,8 @@ public:
     // for debugging only; uses a static buffer
     DLLLOCAL const char* debugToString() const {
         // never destroyed: code run at exit can still call it (qore#8450)
-        static QoreNeverDestroyed<QoreString> str_storage;
-        QoreString& str = str_storage.value;
+        static QoreNeverDestroyedLocal<QoreString> str_storage;
+        QoreString& str = str_storage.get();
         str.clear();
         for (unsigned i = 0; i < SH_SIZE; ++i) {
             str.sprintf("%02x", buf[i]);

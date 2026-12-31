@@ -65,6 +65,12 @@ public class ChargebeeDataProviderBase inherits DataProvider::AbstractDataProvid
         #! The REST client object for API calls
         ChargebeeRestClient::ChargebeeRestClientIo rest;
 
+        #! Lock protecting @ref rest
+        transient Mutex rest_lock();
+
+        #! Cycle-scoped snapshot of @ref rest during a poll (owned by the polling thread)
+        *ChargebeeRestClient::ChargebeeRestClientIo active_poll_rest;
+
         #! The connection object, if applicable
         *ChargebeeRestClient::ChargebeeRestConnection conn;
     }
@@ -106,6 +112,7 @@ public class ChargebeeDataProviderBase inherits DataProvider::AbstractDataProvid
 
     #! Returns the REST client
     ChargebeeRestClient::ChargebeeRestClientIo getRestClient() {
+        AutoLock al(rest_lock);
         return rest;
     }
 
@@ -120,6 +127,7 @@ public class ChargebeeDataProviderBase inherits DataProvider::AbstractDataProvid
 
     #! Returns the connection, if any
     *ChargebeeRestClient::ChargebeeRestConnection getConnection() {
+        AutoLock al(rest_lock);
         return conn;
     }
 
@@ -133,9 +141,18 @@ public class ChargebeeDataProviderBase inherits DataProvider::AbstractDataProvid
         @ref Logger::LoggerWrapper::setLogger() "LoggerWrapper::setLogger()")
     */
     setLogger(*LoggerInterface logger) {
-        # the owner check, then the REST client (read once here), which gets the logger only if the caller may give it
-        # to it, and the logger of the provider, which its child providers get: all or nothing (qore#9623)
-        Logger::LoggerWrapper::setLoggerAndGiveTo(logger, (rest,));
+        bool locked = False;
+        on_exit if (locked) {
+            rest_lock.unlock();
+        }
+        rest_lock.lock();
+        locked = True;
+        *ChargebeeRestClient::ChargebeeRestClientIo cur_rest = rest;
+        *ChargebeeRestClient::ChargebeeRestClientIo cur_poll_rest = active_poll_rest;
+        rest_lock.unlock();
+        locked = False;
+        Logger::LoggerWrapper::setLoggerAndGiveTo(logger,
+            cur_poll_rest && cur_poll_rest != cur_rest ? (cur_rest, cur_poll_rest) : (cur_rest,));
     }
 
     #! Makes a GET request to the Chargebee API
@@ -147,13 +164,13 @@ public class ChargebeeDataProviderBase inherits DataProvider::AbstractDataProvid
     */
     auto doGet(string path, *hash<auto> params) {
         @assert(path.val(), "API path cannot be empty");
-        @assert(rest, "REST client must be initialized before making API calls");
+        @assert(getActiveRestClient(), "REST client must be initialized before making API calls");
         @debug(log(LoggerLevel::DEBUG, "doGet: GET %s with params: %y", path, http_mask_value(params)));
         string url = path;
         if (params) {
             url += "?" + buildQueryString(params);
         }
-        hash<auto> response = rest.restGet(url);
+        hash<auto> response = getActiveRestClient().restGet(url);
         checkResponse(response);
         @debug(log(LoggerLevel::DEBUG, "doGet: success, response keys: %y", keys response.body));
         return response.body;
@@ -200,13 +217,13 @@ public class ChargebeeDataProviderBase inherits DataProvider::AbstractDataProvid
     */
     hash<auto> doPost(string path, *hash<auto> body) {
         @assert(path.val(), "API path cannot be empty");
-        @assert(rest, "REST client must be initialized before making API calls");
+        @assert(getActiveRestClient(), "REST client must be initialized before making API calls");
         # Remove NOTHING values to avoid form-encoding errors
         if (body) {
             body = remove_nothing(body);
         }
         @debug(log(LoggerLevel::DEBUG, "doPost: POST %s with body: %y", path, http_mask_value(body)));
-        hash<auto> response = rest.restPost(path, body ? body : NOTHING);
+        hash<auto> response = getActiveRestClient().restPost(path, body ? body : NOTHING);
         checkResponse(response);
         @debug(log(LoggerLevel::DEBUG, "doPost: success, response keys: %y", keys response.body));
         return response.body;
@@ -231,9 +248,9 @@ public class ChargebeeDataProviderBase inherits DataProvider::AbstractDataProvid
     */
     hash<auto> doDelete(string path) {
         @assert(path.val(), "API path cannot be empty");
-        @assert(rest, "REST client must be initialized before making API calls");
+        @assert(getActiveRestClient(), "REST client must be initialized before making API calls");
         @debug(log(LoggerLevel::DEBUG, "doDelete: DELETE %s", path));
-        hash<auto> response = rest.restDel(path, NOTHING);
+        hash<auto> response = getActiveRestClient().restDel(path, NOTHING);
         checkResponse(response);
         @debug(log(LoggerLevel::DEBUG, "doDelete: success"));
         return response.body;
@@ -406,6 +423,48 @@ public class ChargebeeDataProviderBase inherits DataProvider::AbstractDataProvid
                 log_get_masked_exception_desc(ex)));
         }
         return rv;
+    }
+
+    #! Returns the cycle-scoped REST client snapshot when polling, or snapshots @ref rest under @ref rest_lock
+    private ChargebeeRestClient::ChargebeeRestClientIo getActiveRestClient() {
+        return active_poll_rest ?? getRestClient();
+    }
+
+    #! Runs a polling cycle with a single snapshot of @ref rest and releases it on exit
+    private auto runWithRestSnapshot(code call) {
+        active_poll_rest = getRestClient();
+        on_exit remove active_poll_rest;
+        return call();
+    }
+
+    #! Replaces @ref rest in place under @ref rest_lock
+    private updateConnectionObjectsImpl(object conn, object connobj) {
+        if (!(connobj instanceof ChargebeeRestClient::ChargebeeRestClientIo)) {
+            throw "UPDATE-CONNECTION-ERROR", sprintf("Data provider %y requires a "
+                "\"ChargebeeRestClient::ChargebeeRestClientIo\" object; got %y instead",
+                self.className(), connobj.className());
+        }
+        ChargebeeRestClient::ChargebeeRestClientIo r = cast<ChargebeeRestClient::ChargebeeRestClientIo>(connobj);
+        {
+            AutoLock al(rest_lock);
+            rest = r;
+            if (conn instanceof ChargebeeRestClient::ChargebeeRestConnection) {
+                self.conn = cast<ChargebeeRestClient::ChargebeeRestConnection>(conn);
+            } else {
+                remove self.conn;
+            }
+        }
+        # once it is stored, where setLogger() reaches it; it gets the provider's logger if the calling code may give it
+        syncLazyClientLogger(r, NOTHING, True);
+    }
+
+    #! Updates a renewed token in place on the running REST client
+    private bool updateConnectionTokenImpl(hash<DataProvider::ConnectionTokenInfo> info) {
+        *ChargebeeRestClient::ChargebeeRestClientIo r = getRestClient();
+        if (!r) {
+            return False;
+        }
+        return r.updateToken(info.token_type, info.token, info.refresh_token, info.token_expiry);
     }
 }
 

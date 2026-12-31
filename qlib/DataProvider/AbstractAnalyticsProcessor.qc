@@ -359,6 +359,9 @@ public class AbstractAnalyticsProcessor inherits AbstractDataProvider {
         #! Whether the ring buffers keep the exact sums of their windows: usesWindowSums(), read at the first value
         *bool ring_sums_used;
 
+        #! Whether the concrete class can bypass per-value dispatch for complete windows
+        transient *bool dense_windows;
+
         #! Per-field total record counts
         hash<string, int> counts = {};
 
@@ -817,6 +820,108 @@ public class AbstractAnalyticsProcessor inherits AbstractDataProvider {
         return processRecordsBulkShape(records, DataProviderShape::HashOfLists);
     }
 
+    #! The shortcut bypasses overridable methods. Even a namesake in another namespace needs every call.
+    private:internal bool usesDenseWindows() {
+        if (window_size < 16) {
+            return False;
+        }
+        if (!exists dense_windows) {
+            string path = Class::getClass(self).getPathName();
+            dense_windows = path == "DataProvider::QoreRunningStatsProcessor"
+                || path == "DataProvider::QoreHistogramProcessor"
+                || path == "DataProvider::QorePercentileProcessor"
+                || path == "DataProvider::QoreTrendAnalysisProcessor"
+                || path == "DataProvider::QoreSeasonalityDetectionProcessor";
+        }
+        return dense_windows;
+    }
+
+    #! Called only on an exact built-in window processor
+    private hash<auto> analyzeDenseWindow(string field, buffer<float64> values) {
+        return analyzeWindow(field, values.toList(), counts{field});
+    }
+
+    #! Try a block whose fields finish their windows on the same rows. Do all checks before consuming a value.
+    private:internal *hash<auto> denseWindows(hash<auto> columns, int rows, DataProviderShape shape) {
+        if (!rows || columns.size() != fields.lsize()) {
+            return;
+        }
+        int carry = buffers{fields[0]}.lsize();
+        if (carry >= window_size) {
+            return;
+        }
+        hash<auto> dense;
+        foreach string field in (fields) {
+            auto column = columns{field};
+            if (buffers{field}.lsize() != carry || (column.typeCode() != NT_LIST && column.typeCode() != NT_BUFFER)
+                    || column.lsize() != rows) {
+                return;
+            }
+            # Keep the snapshot taken by the row path. The native float64 constructor accepts only ints
+            # and floats, converting each int before summation. Gaps and other types need processFieldValue().
+            auto data;
+            try {
+                if (column.fullType() == "buffer<float64>") {
+                    data = column.clone();
+                } else {
+                    list<auto> items = column.typeCode() == NT_BUFFER ? column.toList() : column;
+                    data = new buffer<float64>(items);
+                }
+            } catch (hash<ExceptionInfo> ex) {
+                if (ex.err == "BUFFER-TYPE-ERROR") {
+                    return;
+                }
+                rethrow;
+            }
+            # Retain scalar special-value semantics. Bound the fourth powers used for kurtosis too.
+            float sum = data.sum();
+            if (sum.nanp() || sum.infp() || data.min() < -1.0e50 || data.max() > 1.0e50) {
+                return;
+            }
+            dense{field} = data;
+        }
+
+        list<auto> results;
+        int offset = 0;
+        while (offset < rows) {
+            int take = min(rows - offset, window_size - carry);
+            for (int i = 0; i < fields.lsize(); ++i) {
+                string field = fields[i];
+                buffer<float64> part = dense{field}.view(offset, take);
+                counts{field} += take;
+                if (carry || take < window_size) {
+                    buffers{field} += part.toList();
+                }
+                if (carry + take == window_size) {
+                    window_counts{field}++;
+                    # At a failing analysis the current field already holds the last value. Later fields
+                    # have consumed through the previous row. Earlier fields have already been cleared.
+                    try {
+                        push results, carry ? analyzeWindow(field, buffers{field}, counts{field})
+                            : analyzeDenseWindow(field, part);
+                    } catch (hash<ExceptionInfo> ex) {
+                        if (!carry) {
+                            buffers{field} = part.toList();
+                        }
+                        for (int j = i + 1; j < fields.lsize(); ++j) {
+                            string later = fields[j];
+                            counts{later} += take - 1;
+                            buffers{later} += dense{later}.view(offset, take - 1).toList();
+                        }
+                        rethrow;
+                    }
+                    buffers{field} = ();
+                }
+            }
+            offset += take;
+            carry = 0;
+        }
+        return {
+            "result": AbstractDataProcessor::convertHashListResultShape(
+                results ? AbstractDataProcessor::recordsToHashList(results) : NOTHING, shape),
+        };
+    }
+
     #! Processes DataFrame, BufferColumns or hash-of-lists input by reading configured top-level fields directly
     /** @return NOTHING if the block cannot be read by column, in which case the caller processes it row by row,
         otherwise a hash with the key \c "result" holding the events of the block in its shape, or @ref nothing if
@@ -830,6 +935,12 @@ public class AbstractAnalyticsProcessor inherits AbstractDataProvider {
         }
 
         int record_count = AbstractDataProcessor::shapeRecordCount(records, shape);
+        if (shape != DataProviderShape::HashOfLists && usesDenseWindows()) {
+            *hash<auto> processed = denseWindows(columns, record_count, shape);
+            if (exists processed) {
+                return processed;
+            }
+        }
         hash<auto> column_values;
         foreach string field in (fields) {
             if (columns.hasKey(field)) {
@@ -870,6 +981,25 @@ public class AbstractAnalyticsProcessor inherits AbstractDataProvider {
             foreach string field in (fields) {
                 if (records.hasKey(field)) {
                     columns{field} = records{field};
+                }
+            }
+            return columns;
+        }
+        # A date also has an integer buffer, but getColumn() gives dates, which analytics ignores.
+        # Only use dense numeric storage for a real DataFrame with plain numeric fields.
+        if (shape == DataProviderShape::DataFrameBlock && usesDenseWindows()
+                && Class::getClass(records).isEqual(AbstractDataProcessor::getDataFrameClass())) {
+            list<string> names = records.columnNames();
+            hash<string, string> types = map {names[$#]: $1}, records.dtypes();
+            hash<auto> columns;
+            foreach string field in (fields) {
+                if (!AbstractDataProvider::isPlainFieldPath(field)) {
+                    return;
+                }
+                if (types{field} == "float64" || types{field} == "int64") {
+                    columns{field} = records.getColumnBuffer(field);
+                } else if (types.hasKey(field)) {
+                    columns{field} = records.getColumn(field);
                 }
             }
             return columns;

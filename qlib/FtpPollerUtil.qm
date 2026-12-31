@@ -31,7 +31,7 @@
 module FtpPollerUtil {
     # the module registers process-wide functionality (data provider factories, types, apps or callbacks)
     domains = "PROCESS_CONTROL";
-    version = "1.1";
+    version = "1.2";
     desc = "user module providing definitions for the FtpPoller module";
     author = "Alzhan Turlybekov <alzhan.turlybekov@qoretechnologies.com>";
     url = "http://qore.org";
@@ -39,10 +39,13 @@ module FtpPollerUtil {
     init = sub () {
         # register the event data type
         DataProvider::registerType("qore/ftp/event", FtpPollerFileEventInfoDataType);
+        # the event type is a standard host type; mark it built-in so tenant-isolated code can see it (qore#10127)
+        DataProvider::markBuiltinTypes(("qore/ftp/event",));
     };
 }
 
 /*  Version History
+    * 2026-12-29 v1.2: the event type is marked built-in so tenant-isolated code can see it (qore#10127)
     * 2019-10-16 v1.0: Alzhan Turlybekov <alzhan.turlybekov@qoretechnologies.com>
 */
 

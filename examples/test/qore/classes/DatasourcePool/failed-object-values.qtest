@@ -1,0 +1,168 @@
+#!/usr/bin/env qore
+# -*- mode: qore; indent-tabs-mode: nil -*-
+# Copyright (C) 2026 Qore Technologies, s.r.o.
+
+%modern
+
+%prepend-module-path "${SCRIPT_DIR}/../../../../../qlib"
+%requires QUnit
+%requires FsUtil
+
+%exec-class FailedObjectValuesTest
+
+#! notes its end
+class Noted {
+    private {
+        Queue ends;
+    }
+
+    constructor(Queue ends) {
+        self.ends = ends;
+    }
+
+    destructor() {
+        ends.push("released");
+    }
+}
+
+#! has a warning callback; its constructor can fail
+class TestPool inherits DatasourcePool {
+    public {
+        Queue ends;
+    }
+
+    constructor(string ds, Queue ends, bool fail) : DatasourcePool(ds) {
+        self.ends = ends;
+        setWarningCallback(1h, sub (string desc, int us, int limit, auto arg) {}, new Noted(ends));
+        if (fail) {
+            throw "TEST-ERROR", "constructor";
+        }
+    }
+
+    destructor() {
+        ends.push("destructor");
+    }
+}
+
+#! has the only connection in a transaction when its constructor fails
+class TransactionPool inherits DatasourcePool {
+    constructor(string ds, *Queue kept) : DatasourcePool(ds) {
+        exec("insert into test values (1)");
+        if (kept) {
+            kept.push(self);
+        }
+        throw "TEST-ERROR", "constructor";
+    }
+}
+
+#! has two builtin base classes that release values
+class BothPool inherits DatasourcePool, EventLoop {
+    constructor(string ds, Queue ends) : DatasourcePool(ds) {
+        setWarningCallback(1h, sub (string desc, int us, int limit, auto arg) {}, new Noted(ends));
+        addTimer(now() + 1h, new Noted(ends));
+        throw "TEST-ERROR", "constructor";
+    }
+}
+
+#! A pool that ends without its destructor releases its warning callback and the argument of the callback
+class FailedObjectValuesTest inherits QUnit::Test {
+    private {
+        TmpDir tmp();
+        string ds = "sqlite3:@" + join_paths(tmp.path, "test.db") + "{min=1,max=2}";
+    }
+
+    constructor() : Test("DatasourcePool failed object values", "1.0", \ARGV) {
+        addTestCase("the constructor of a derived class fails", \constructorTest());
+        addTestCase("two builtin base classes", \bothTest());
+        addTestCase("a transaction of the constructor", \transactionTest());
+        addTestCase("a thread that waits for a connection", \waitingTest());
+        addTestCase("the constructor does not fail", \successTest());
+        set_return_value(main());
+    }
+
+    setUp() {
+        try {
+            load_module("sqlite3");
+        } catch (hash<ExceptionInfo> ex) {
+            testSkip("the sqlite3 driver is not available");
+        }
+    }
+
+    constructorTest() {
+        Queue ends();
+        assertThrows("TEST-ERROR", "constructor", sub () { TestPool p(ds, ends, True); });
+        assertEq(1, ends.size());
+        assertEq("released", ends.get(0));
+    }
+
+    bothTest() {
+        Queue ends();
+        assertThrows("TEST-ERROR", "constructor", sub () { BothPool p(ds, ends); });
+        assertEq(2, ends.size());
+    }
+
+    #! the transaction is rolled back with the object, not only when the thread ends
+    transactionTest() {
+        Datasource other(ds);
+        createTable(other);
+        hash<ExceptionInfo> ex = getError(sub () { TransactionPool p(ds); });
+        assertEq("TEST-ERROR", ex.err);
+        assertEq("DATASOURCEPOOL-LOCK-EXCEPTION", ex.next.err);
+        # the write lock of the database is free, and the row is not there
+        assertEq(0, other.selectRow("select count(1) as c from test").c);
+        other.exec("insert into test values (2)");
+        other.commit();
+        assertEq(1, other.selectRow("select count(1) as c from test").c);
+    }
+
+    waitingTest() {
+        if (!Option::HAVE_LIBRARY_DEBUGGING) {
+            testSkip("debug build required for dbg_dsp_wait_for_waiters()");
+        }
+        Datasource other(ds);
+        createTable(other);
+        other.close();
+        Queue kept();
+        string one = replace(ds, "max=2", "max=1");
+        assertThrows("TEST-ERROR", "constructor", sub () { TransactionPool p(one, kept); });
+        TransactionPool pool = kept.get(0);
+        Queue result();
+        background sub () {
+            try {
+                pool.selectRow("select count(1) as c from test");
+                result.push("connection");
+            } catch (hash<ExceptionInfo> ex) {
+                result.push(sprintf("%s: %s", ex.err, ex.desc));
+            }
+        }();
+        assertTrue(call_function("dbg_dsp_wait_for_waiters", pool, 1, 30000), "a thread waits for the connection");
+        assertThrows("DATASOURCEPOOL-LOCK-EXCEPTION", sub () { delete pool; });
+        assertRegex("deleted while TID", result.get(30s));
+    }
+
+    private createTable(Datasource other) {
+        other.exec("drop table if exists test");
+        other.exec("create table test (id int)");
+        other.commit();
+    }
+
+    private hash<ExceptionInfo> getError(code c) {
+        try {
+            c();
+        } catch (hash<ExceptionInfo> ex) {
+            return ex;
+        }
+        throw "TEST-FAILURE", "no exception was raised";
+    }
+
+    #! the destructor releases them as before, once
+    successTest() {
+        Queue ends();
+        TestPool p(ds, ends, False);
+        assertEq(0, ends.size());
+        delete p;
+        assertEq("destructor", ends.get(0));
+        assertEq("released", ends.get(0));
+        assertEq(0, ends.size());
+    }
+}

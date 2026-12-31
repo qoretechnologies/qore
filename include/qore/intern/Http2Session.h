@@ -361,6 +361,48 @@ private:
 //! HTTP/2 Session wrapper using nghttp2
 class HttpStreamAdvanceBudget;
 
+//! The watched responses of a server connection that have been sent and whose results have not been delivered yet
+/** Shared by the session, which records a response when the frame with its END_STREAM flag has been written, and the
+    poll operation, which also reads it after the session has ended: a worker thread delivers the result of a response,
+    and the client can read the response and close the connection before that.
+*/
+class Http2SentResponses {
+public:
+    //! Adds a watched response as not sent
+    DLLLOCAL void add(int32_t stream_id) {
+        std::lock_guard<std::mutex> lg(m);
+        streams[stream_id] = false;
+    }
+
+    //! Records that the response has been sent; allocates nothing
+    DLLLOCAL void setSent(int32_t stream_id) {
+        std::lock_guard<std::mutex> lg(m);
+        auto i = streams.find(stream_id);
+        if (i != streams.end()) {
+            i->second = true;
+        }
+    }
+
+    //! Returns true if the response has been sent, and forgets the stream
+    DLLLOCAL bool take(int32_t stream_id) {
+        std::lock_guard<std::mutex> lg(m);
+        auto i = streams.find(stream_id);
+        if (i == streams.end()) {
+            return false;
+        }
+        bool rv = i->second;
+        streams.erase(i);
+        return rv;
+    }
+
+private:
+    //! Protects the map; no other lock is taken while it is held
+    std::mutex m;
+    //! True for each response that has been sent
+    // keyed by stream ID (std::hash): bounded by the streams that the session may have open (qore#7750)
+    std::unordered_map<int32_t, bool> streams;
+};
+
 class Http2Session : public std::enable_shared_from_this<Http2Session> {
 public:
     //! Compaction threshold for the send buffer (bytes consumed before erasing)
@@ -1093,6 +1135,17 @@ public:
     */
     DLLLOCAL void watchResponseSend(int32_t stream_id);
 
+    //! Returns the record of the watched responses that have been sent, which outlives the session
+    /** Taken by the poll operation before it registers a watch, see watchResponseSend()
+    */
+    DLLLOCAL std::shared_ptr<Http2SentResponses> getSentResponses() {
+        std::lock_guard<std::recursive_mutex> lg(m);
+        if (!sent_responses) {
+            sent_responses = std::make_shared<Http2SentResponses>();
+        }
+        return sent_responses;
+    }
+
     //! Drains the transmission results of watched responses (one-shot)
     /** @return (stream ID, sent) pairs; see watchResponseSend()
     */
@@ -1661,6 +1714,9 @@ private:
 
     //! Transmission results awaiting takeResponseSendResults(); accessed under m
     std::vector<std::pair<int32_t, bool>> response_send_results;
+
+    //! The watched responses that have been sent, shared with the poll operation; created by getSentResponses()
+    std::shared_ptr<Http2SentResponses> sent_responses;
 
     //! Reports the watched responses whose END_STREAM frame has been written to the socket; called under m
     DLLLOCAL void updateResponseSendWatches();

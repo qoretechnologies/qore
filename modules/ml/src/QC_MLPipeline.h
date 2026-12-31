@@ -145,7 +145,7 @@ private:
     attached to an object (when it is restored from serialized data) and after the object is destroyed (while a method
     still references the private data), the private data holds the references itself.
 */
-class QoreMLPipeline : public QoreMLModel {
+class QoreMLPipeline : public QoreMLModel, public AbstractDestructorPrivateData {
 public:
     DLLLOCAL QoreMLPipeline() {}
 
@@ -174,6 +174,11 @@ public:
         can be referenced longer by a method still running
     */
     DLLLOCAL void destructor(ExceptionSink* xsink);
+
+    //! Does the same for an object that is deleted without its destructor (its constructor failed, for example)
+    DLLLOCAL virtual void objectReleased(ExceptionSink* xsink) override {
+        destructor(xsink);
+    }
 
     //! Add a step to the pipeline
     /** @param self the MLPipeline object, whose steps internal member references the step object, or nullptr if the

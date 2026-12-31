@@ -1135,10 +1135,10 @@ inline bool extractPktinfoAddr(const void* cmsg_buf, size_t cmsg_len,
 */
 inline const std::unordered_set<std::string>& getForbiddenHopByHopHeaders() {
     // never destroyed: code run at exit can still use a connection (qore#8450)
-    static const QoreNeverDestroyed<std::unordered_set<std::string>> headers(std::initializer_list<std::string>{
+    static const QoreNeverDestroyedLocal<std::unordered_set<std::string>> headers(std::initializer_list<std::string>{
         "connection", "keep-alive", "proxy-connection", "transfer-encoding", "upgrade"
     });
-    return headers.value;
+    return headers.get();
 }
 
 //! Returns true if a header field (lower-case name) is not sent in an HTTP/2 or HTTP/3 response

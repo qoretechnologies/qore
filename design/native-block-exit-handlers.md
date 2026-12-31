@@ -231,10 +231,10 @@ The code of an exit block releases what the code before it took, so it must be a
     there carries a charge and does not say whose limit is in force; the trusted code of the build has made no entry,
     and gets the step as its caller would), and where a sandbox's stack is closed.
 
-  A deferred deletion moves the limit that is in force (`QoreElidedStackHelper`); `call_stack_limit()` looks up the one
-  that it replaced to find whose limit it is.  The slice of a destructor (`destructor_stack_floor()`) is counted from
-  the limit that is in force, also a moved one, and has the same bounds, but for one: where the thread's own limit is
-  in force, the limits of the innermost entry do not hold for it, as they can end a few bytes beyond the thread's.
+  `call_stack_limit()` looks up the limit that the one in force replaced, to find whose limit it is.  The slice of a
+  destructor (`destructor_stack_floor()`) is counted from the limit that is in force and has the same bounds, but for
+  one: where the thread's own limit is in force, the limits of the innermost entry do not hold for it, as they can end
+  a few bytes beyond the thread's.
 
   The frames of one entry are known by the number of their budgets (`QoreSandboxCallBudget::entry_id`): a thread that
   the code starts attaches the budgets of all calls of the starting thread at once, and the limits of its outer calls

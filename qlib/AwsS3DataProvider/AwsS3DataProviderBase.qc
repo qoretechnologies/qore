@@ -115,6 +115,12 @@ public class AwsS3DataProviderBase inherits DataProvider::AbstractDataProvider {
         #! The REST client used for API calls
         AwsRestClient::AwsRestClientIo rest;
 
+        #! Lock protecting @ref rest
+        transient Mutex rest_lock();
+
+        #! Cycle-scoped snapshot of @ref rest during a poll (owned by the polling thread)
+        *AwsRestClient::AwsRestClientIo active_poll_rest;
+
         #! If buckets are addressed in the URI path rather than in the hostname
         bool path_style = True;
     }
@@ -168,12 +174,35 @@ public class AwsS3DataProviderBase inherits DataProvider::AbstractDataProvider {
 
     #! Returns the REST client object
     AwsRestClient::AwsRestClientIo getRestClient() {
+        AutoLock al(rest_lock);
         return rest;
     }
 
-    #! Accepts a LoggerInterface object for logging (or clears it)
+    #! Sets the logger of the data provider and of its REST client
+    /** The REST client gets the logger only if the calling code may give it to it (see
+        @ref Logger::LoggerWrapper::mayGiveLoggerTo() "LoggerWrapper::mayGiveLoggerTo()"), and keeps its logger
+        otherwise; a client that was given to the data provider gets the logger too, for all of its users
+
+        @throw SANDBOX-OBJECT-ACCESS-ERROR code that is sandboxed or acts for sandboxed code tried to change the logger
+        of a data provider that its sandbox did not create (see
+        @ref Logger::LoggerWrapper::setLogger() "LoggerWrapper::setLogger()")
+    */
     setLogger(*LoggerInterface logger) {
-        LoggerWrapper::setLogger(logger);
+        bool locked = False;
+        on_exit if (locked) {
+            rest_lock.unlock();
+        }
+        rest_lock.lock();
+        locked = True;
+        *AwsRestClient::AwsRestClientIo cur_rest = rest;
+        *AwsRestClient::AwsRestClientIo cur_poll_rest = active_poll_rest;
+        rest_lock.unlock();
+        locked = False;
+        # the owner check, then the REST clients (also the one of a poll that runs, if it was replaced), which get the
+        # logger only if the caller may give it to them, and the logger of the provider, which its child providers get:
+        # all or nothing
+        Logger::LoggerWrapper::setLoggerAndGiveTo(logger,
+            cur_poll_rest && cur_poll_rest != cur_rest ? (cur_rest, cur_poll_rest) : (cur_rest,));
     }
 
     #! Returns the reference data types supported by this provider
@@ -361,7 +390,7 @@ public class AwsS3DataProviderBase inherits DataProvider::AbstractDataProvider {
         if (isDebugEnabled()) {
             debug("S3 poll %s %y", method, http_mask_url(path));
         }
-        return new AwsS3PollOperation(rest, method, path, bucket, key);
+        return new AwsS3PollOperation(getActiveRestClient(), method, path, bucket, key);
     }
 
     #! Makes an S3 request and returns the response
@@ -393,14 +422,15 @@ public class AwsS3DataProviderBase inherits DataProvider::AbstractDataProvider {
                 }
                 if (raw_response) {
                     return AwsS3DataProviderBase::normalizeResponse(
-                        rest.restDoRequestWithOptions(method, path, body, hdr, {"raw_response": True}));
+                        getActiveRestClient().restDoRequestWithOptions(method, path, body, hdr,
+                            {"raw_response": True}));
                 }
                 # NOTE: "restDoRequestAssumingXml()", not "restDoRequest()".  S3 answers
                 # CreateMultipartUpload and CompleteMultipartUpload with XML and no Content-Type header at
                 # all, which the REST client refuses to deserialize; S3 only ever returns XML in that
                 # position
                 return AwsS3DataProviderBase::normalizeResponse(
-                    rest.restDoRequestAssumingXml(method, path, body, hdr));
+                    getActiveRestClient().restDoRequestAssumingXml(method, path, body, hdr));
             } catch (hash<ExceptionInfo> ex) {
                 if (DataProviderRetryUtil::isRetriableTransportError(ex, RetrySet)
                         && RestClientIo::RestClientIo::canRepeatRequest(method, ex) && retries < MaxIoRetries) {
@@ -628,6 +658,43 @@ public class AwsS3DataProviderBase inherits DataProvider::AbstractDataProvider {
         # method is called from one rather than being one.  The original code and argument are preserved in the
         # message and argument so nothing is lost
         throw "S3-API-ERROR", sprintf("%s %s failed: %s: %s", method, target, ex.err, ex.desc), ex.arg;
+    }
+
+    #! Returns the cycle-scoped REST client snapshot when polling, or snapshots @ref rest under @ref rest_lock
+    private AwsRestClient::AwsRestClientIo getActiveRestClient() {
+        return active_poll_rest ?? getRestClient();
+    }
+
+    #! Runs a polling cycle with a single snapshot of @ref rest and releases it on exit
+    private auto runWithRestSnapshot(code call) {
+        active_poll_rest = getRestClient();
+        on_exit remove active_poll_rest;
+        return call();
+    }
+
+    #! Replaces @ref rest in place under @ref rest_lock
+    private updateConnectionObjectsImpl(object conn, object connobj) {
+        if (!(connobj instanceof AwsRestClient::AwsRestClientIo)) {
+            throw "UPDATE-CONNECTION-ERROR", sprintf("Data provider %y requires a "
+                "\"AwsRestClient::AwsRestClientIo\" object; got %y instead",
+                self.className(), connobj.className());
+        }
+        AwsRestClient::AwsRestClientIo r = cast<AwsRestClient::AwsRestClientIo>(connobj);
+        {
+            AutoLock al(rest_lock);
+            rest = r;
+        }
+        # once it is stored, where setLogger() reaches it; it gets the provider's logger if the calling code may give it
+        syncLazyClientLogger(r, NOTHING, True);
+    }
+
+    #! Updates a renewed token in place on the running REST client
+    private bool updateConnectionTokenImpl(hash<DataProvider::ConnectionTokenInfo> info) {
+        *AwsRestClient::AwsRestClientIo r = getRestClient();
+        if (!r) {
+            return False;
+        }
+        return r.updateToken(info.token_type, info.token, info.refresh_token, info.token_expiry);
     }
 }
 

@@ -26,7 +26,7 @@
 %requires qore >= 2.0
 
 # requires the Logger module
-%requires Logger >= 1.12
+%requires Logger >= 1.14
 
 # requires the Util module for get_random_string()
 %requires Util
@@ -44,7 +44,7 @@
 %requires json
 
 module ElasticSearchLoggerAppender {
-    version = "1.9";
+    version = "1.10";
     desc = "ElasticSearch Logger Appender Module";
     author = "Qore Technologies <info@qoretechnologies.com>";
     url = "https://qore.org";
@@ -270,6 +270,9 @@ module ElasticSearchLoggerAppender {
     released.
 
     @section elasticsearchloggerappenderrelnotes Release Notes
+
+    @subsection elasticsearchloggerappenderv110 v1.10
+    - a copy of an appender is closed at first, without a timer, also if the original is open, and can be opened
 
     @subsection elasticsearchloggerappenderv19 v1.9
     - an attempt to copy an appender that fails leaves the timer and the waiting events of the original alone
@@ -757,10 +760,13 @@ public class ElasticSearchLoggerAppender inherits Logger::LoggerAppenderWithLayo
 
     #! Refused in sandboxed code
     /** A copy has the REST client and the waiting events of the original, and would send them again when it is
-        destroyed.  A copy that other code makes has a buffer, a timer and batches of its own; it sends the events that
-        it gets itself
+        destroyed.  A copy that other code makes is closed at first, whatever the state of the original, and has a
+        buffer, a timer and batches of its own; it sends the events that it gets itself
 
         @throw ELASTICSEARCH-APPENDER-ERROR sandboxed code cannot copy a log appender
+        @throw SHARED-OBJECT-ERROR restricted code copies an appender that every %Program shares
+        @throw SANDBOX-REGISTRATION-ERROR code that a sandbox governs copies an appender that a process-wide
+            registration accepted
     */
     copy() {
         # the destructor of a copy that is refused does nothing: holder_id still names the original
@@ -776,9 +782,8 @@ public class ElasticSearchLoggerAppender inherits Logger::LoggerAppenderWithLayo
         initSending();
         # from here on the copy has only state of its own, which its destructor ends
         holder_id = get_object_unique_hash(self);
-        if (isOpened) {
-            startFlushTimer();
-        }
+        # as the copy of every appender: open() starts the timer
+        isOpened = False;
     }
 
     #! Destructor - ensures cleanup

@@ -169,7 +169,10 @@ hash<auto> resp = k8s.get("/api/v1/namespaces");
     "PO_NO_FILESYSTEM").  In a sandboxed application, trusted host code can pre-load an
     @ref Qore::SSLTrustStore "SSLTrustStore" with @ref Qore::SSLTrustStore::fromFile()
     "SSLTrustStore::fromFile()" or @ref Qore::SSLTrustStore::fromDirectory() "SSLTrustStore::fromDirectory()" and
-    pass it via \c ssl_trust_store so that no filesystem access occurs when connections are established.
+    pass it via \c ssl_trust_store so that no filesystem access occurs when connections are established.  The same
+    applies to a connection or client that trusted code lends: if the borrower has no file system
+    access, the CA certificates must be given in memory: with \c ssl_trust_store, or with \c ssl_ca_cert_data for a
+    connection that has this option.
 
     @section tls_migration_opt_out Per-Connection Opt-Out
 

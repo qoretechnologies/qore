@@ -139,6 +139,12 @@ public class ImapClientDataProviderBase inherits DataProvider::AbstractDataProvi
     private:internal {
         #! True while the constructor creates the client from its creator's options (qore#6943)
         bool constructing = False;
+
+        #! Serializes monotonic token updates on @ref imap
+        transient Mutex token_lock();
+
+        #! Expiry of the latest OAuth2 token installed via updateConnectionToken()
+        *date token_expiry;
     }
 
     #! Creates the object from constructor options
@@ -187,6 +193,24 @@ public class ImapClientDataProviderBase inherits DataProvider::AbstractDataProvi
             Logger::LoggerWrapper::setLoggerOf(client, logger, self);
         }
         return client;
+    }
+
+    private *string getUpdateConnectionUnsupportedReasonImpl() {
+        return UCUR_CLIENT;
+    }
+
+    #! Installs a renewed OAuth2 token in place on the IMAP client (takes effect on the next connection)
+    private bool updateConnectionTokenImpl(hash<DataProvider::ConnectionTokenInfo> info) {
+        if (!imap) {
+            return False;
+        }
+        AutoLock al(token_lock);
+        if (token_expiry && info.token_expiry && info.token_expiry < token_expiry) {
+            return True;
+        }
+        imap.setToken(info.token);
+        token_expiry = info.token_expiry;
+        return True;
     }
 }
 }

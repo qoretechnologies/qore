@@ -31,6 +31,7 @@
 #include <qore/Qore.h>
 #include <qore/QoreSandboxManager.h>
 #include "qore/intern/QoreNeverDestroyed.h"
+#include "qore/intern/QoreDiagnosticOutput.h"
 
 #include <cerrno>
 #include <sys/stat.h>
@@ -422,8 +423,8 @@ struct QoreDbgBackquoteHold {
 
 QoreDbgBackquoteHold& qore_dbg_backquote_hold() {
     // never destroyed: code run at exit can still reach it
-    static QoreNeverDestroyed<QoreDbgBackquoteHold> h;
-    return h.value;
+    static QoreNeverDestroyedLocal<QoreDbgBackquoteHold> h;
+    return h.get();
 }
 
 #if defined(QORE_BACKQUOTE_POSIX_SPAWN) || (defined(HAVE_FORK) && defined(HAVE_SIGNAL_HANDLING) && defined(HAVE_POLL))
@@ -689,7 +690,7 @@ QoreStringNode* backquoteEval(const char* cmd, int& rc, ExceptionSink* xsink) {
             close(pipefd[1]);
 
             execl("/bin/sh", "sh", "-c", cmd, NULL);
-            fprintf(stderr, "execl() failed in child process for target '/bin/sh' with error code %d: %s\n", errno,
+            qore_stderr_printf("execl() failed in child process for target '/bin/sh' with error code %d: %s\n", errno,
                 strerror(errno));
             _Exit(-1);
         }

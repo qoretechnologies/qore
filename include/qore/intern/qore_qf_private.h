@@ -44,6 +44,7 @@
 #include "qore/intern/ql_debug.h"
 #include "qore/AbstractPollState.h"
 #include "qore/intern/QorePollCompat.h"
+#include "qore/intern/QoreForkHandlers.h"
 #include <qore/QoreSandboxManager.h>
 #include "qore/QoreSharedObject.h"
 
@@ -749,9 +750,9 @@ struct qore_qf_private {
         // changing the underlying fd; this prevents data loss when redirecting
         // stdout/stderr to a different destination (e.g. pipe for output capture)
         if (fd == STDOUT_FILENO) {
-            fflush(stdout);
+            qore_stdio_flush(stdout);
         } else if (fd == STDERR_FILENO) {
-            fflush(stderr);
+            qore_stdio_flush(stderr);
         }
 
         // the record of the open file description that the file shares with the target after the redirect (qore#8338);

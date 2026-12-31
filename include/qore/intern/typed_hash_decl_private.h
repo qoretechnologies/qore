@@ -803,6 +803,7 @@ public:
 
     DLLLOCAL void addMemberIntern(const char* name, const QoreTypeInfo* memberTypeInfo, QoreValue init_val) {
         members.addNoCheck(std::make_pair(strdup(name), new HashDeclMemberInfo(&loc_builtin, memberTypeInfo, nullptr, init_val)));
+        invalidateCodeInitCache();
     }
 
     //! adds a member of a runtime hashdecl, which keeps the declarations that its type refers to (qore#2152)
@@ -1616,6 +1617,36 @@ protected:
         }
     }
 
+    //! Compact list of local member names whose initializer is code (qore#9404)
+    /** Lazily populated once on first runtime use (under code_init_members_lock) after members are final;
+        code_init_members_ready == true guarantees code_init_members is complete and immutable.
+        If not ready, callers fall back to scanning members.member_list (never treating an unbuilt list as empty).
+    */
+    mutable std::mutex code_init_members_lock;
+    mutable std::atomic<bool> code_init_members_ready{false};
+    mutable std::vector<const char*> code_init_members;
+
+    DLLLOCAL void invalidateCodeInitCache() {
+        code_init.store(-1, std::memory_order_relaxed);
+        std::lock_guard<std::mutex> lg(code_init_members_lock);
+        code_init_members_ready.store(false, std::memory_order_release);
+        code_init_members.clear();
+    }
+
+    DLLLOCAL void ensureCodeInitMembers() const {
+        std::lock_guard<std::mutex> lg(code_init_members_lock);
+        if (code_init_members_ready.load(std::memory_order_relaxed)) {
+            return;
+        }
+        code_init_members.clear();
+        for (const auto& i : members.member_list) {
+            if (i.second && i.second->initIsCode()) {
+                code_init_members.push_back(i.first);
+            }
+        }
+        code_init_members_ready.store(true, std::memory_order_release);
+    }
+
     //! Enters the Programs that declared the hashdecl and its parents for the member initializers to evaluate
     /** @param h the helper that enters the Programs and leaves them when it is destroyed
         @param init the hash whose values the members are given, if any
@@ -1638,9 +1669,10 @@ protected:
     DLLLOCAL int initHashDirect(QoreHashNode* h, const QoreHashNode* init, ExceptionSink* xsink) const;
     //! initializes the members of a hash, with no Program entered
     DLLLOCAL int initHashDirect(QoreHashNode* h, const QoreHashNode* init, const QoreHashNode* overrides,
-            ExceptionSink* xsink) const;
+            ExceptionSink* xsink, bool source_programs_entered = false) const;
     //! initializes the members of a hash in place, with no Program entered
-    DLLLOCAL int initHashInPlaceDirect(QoreHashNode* h, ExceptionSink* xsink, bool values_prechecked) const;
+    DLLLOCAL int initHashInPlaceDirect(QoreHashNode* h, ExceptionSink* xsink, bool values_prechecked,
+            bool source_programs_entered = false) const;
 
     //! Enters the Program that declared the hashdecl if a member initializer that is code will be evaluated
     /** Called by enterSourcePrograms() for a hashdecl with member initializers that are code (see hasCodeInit())
@@ -1652,11 +1684,11 @@ protected:
             const QoreHashNode* overrides, ExceptionSink* xsink) const;
 
     DLLLOCAL int initHashIntern(QoreHashNode* h, const QoreHashNode* init, const QoreHashNode* overrides,
-            ExceptionSink* xsink, LexicalSemanticPolicy policy) const;
+            ExceptionSink* xsink, LexicalSemanticPolicy policy, bool source_programs_entered = false) const;
 
     template <bool Lexical>
     DLLLOCAL int initHashInternImpl(QoreHashNode* h, const QoreHashNode* init, const QoreHashNode* overrides,
-            ExceptionSink* xsink, LexicalSemanticPolicy policy) const;
+            ExceptionSink* xsink, LexicalSemanticPolicy policy, bool source_programs_entered = false) const;
 
     DLLLOCAL int initHashIntern(QoreHashNode* h, const QoreHashNode* init, ExceptionSink* xsink) const;
     //! returns true if the thread runs in the Program that declared the hashdecl with its options
@@ -1672,7 +1704,7 @@ protected:
         (qore_class_private::initMembersInDeclaringPrograms())
     */
     template <typename Init>
-    DLLLOCAL int runInSourceProgram(ExceptionSink* xsink, Init init) const;
+    DLLLOCAL int runInSourceProgram(ExceptionSink* xsink, bool source_program_entered, Init init) const;
     //! initializes the hashdecl's own members (not those of its parents) of the temporary hash \a h in place
     DLLLOCAL int initMembersInPlace(QoreHashNode* h, ExceptionSink* xsink, bool values_prechecked) const;
     //! implements initMembersInPlace()
@@ -1686,9 +1718,9 @@ protected:
     DLLLOCAL int initMembersImpl(QoreHashNode* h, const QoreHashNode* init, const QoreHashNode* overrides,
             ExceptionSink* xsink, LexicalSemanticPolicy policy) const;
     DLLLOCAL int initHashIntern(QoreHashNode* h, const QoreHashNode* init, const QoreHashNode* overrides,
-            ExceptionSink* xsink) const;
+            ExceptionSink* xsink, bool source_programs_entered = false) const;
     DLLLOCAL int initHashInternInPlace(QoreHashNode* h, ExceptionSink* xsink,
-            bool values_prechecked) const;
+            bool values_prechecked, bool source_programs_entered = false) const;
 
 private:
     QORE_DEBUG_LIVE_COUNTER(QDLT_HASHDECL);

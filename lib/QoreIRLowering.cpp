@@ -7639,7 +7639,6 @@ int QoreIRLowering::compileBlockHandlerIRs(const std::vector<InlineHandler>& han
                 qore_stderr_printf("[obe-compile-fail:block] %s:%d: %s\n",
                     loc ? (loc->getFile() ? loc->getFile() : "<unknown>") : "<no-loc>",
                     loc ? loc->start_line : 0, handler_error.c_str());
-                fflush(stderr);
             }
             if (!error.empty()) {
                 error += "; ";
@@ -7811,7 +7810,6 @@ int QoreIRLowering::compileAllHandlerIRs(std::string& error) {
                 qore_stderr_printf("[obe-compile-fail] %s:%d: %s\n",
                     loc ? (loc->getFile() ? loc->getFile() : "<unknown>") : "<no-loc>",
                     loc ? loc->start_line : 0, handler_error.c_str());
-                fflush(stderr);
             }
             if (!error.empty()) {
                 error += "; ";
@@ -11506,7 +11504,6 @@ bool QoreIRLowering::needsNotNothingGuard(const QoreValue* expr, const QoreTypeI
     if (debug_guard_entry) {
         qore_stderr_printf("[GUARD-NEED-CHECK-ENTRY] expr=%p has_node=%d, target_type=%p, allow_maybe=%d\n",
                 expr, expr && expr->hasNode(), target_type, allow_maybe_nothing);
-        fflush(stderr);
     }
 
     // Constants are never NOTHING - no guard needed
@@ -11534,7 +11531,6 @@ bool QoreIRLowering::needsNotNothingGuard(const QoreValue* expr, const QoreTypeI
         const bool debug_guard = debug_guard_setting.get();
         if (debug_guard) {
             qore_stderr_printf("[GUARD-SKIP-DEOPT-RISK] Skipping guard to prevent deopt: allow_maybe_nothing=true\n");
-            fflush(stderr);
         }
         return false;
     }
@@ -11551,7 +11547,6 @@ bool QoreIRLowering::needsNotNothingGuard(const QoreValue* expr, const QoreTypeI
             if (var_type && QoreTypeInfo::parseReturns(var_type, NT_NOTHING) != QTI_NOT_EQUAL) {
                 if (debug_guard_entry) {
                     qore_stderr_printf("[GUARD-SKIP-OPTIONAL-VAR-PHASE1] Variable is optional type, skipping guard\n");
-                    fflush(stderr);
                 }
                 return false;  // Variable can be nothing - no guard needed, return early
             }
@@ -11586,7 +11581,6 @@ bool QoreIRLowering::needsNotNothingGuard(const QoreValue* expr, const QoreTypeI
                     if (QoreTypeInfo::parseReturns(expr_type, NT_NOTHING) != QTI_NOT_EQUAL) {
                         if (debug_guard) {
                             qore_stderr_printf("[GUARD-SKIP-OPTIONAL-TYPE] Expression type is optional\n");
-                            fflush(stderr);
                         }
                         return false;  // Optional types can return nothing - no guard
                     }
@@ -11596,7 +11590,6 @@ bool QoreIRLowering::needsNotNothingGuard(const QoreValue* expr, const QoreTypeI
                     // Store type for target_type check below, don't return yet
                     if (debug_guard) {
                         qore_stderr_printf("[GUARD-EXPR-TYPE-NON-OPTIONAL] Expression type is non-optional, checking target_type\n");
-                        fflush(stderr);
                     }
                     // Fall through to target_type check at line 3463
                 } else {
@@ -11604,7 +11597,6 @@ bool QoreIRLowering::needsNotNothingGuard(const QoreValue* expr, const QoreTypeI
                     // Be conservative: don't insert guard for operations we can't fully understand
                     if (debug_guard) {
                         qore_stderr_printf("[GUARD-SKIP-INCOMPLETE-ANALYSIS] Analysis present but no type info - skip guard\n");
-                        fflush(stderr);
                     }
                     return false;
                 }
@@ -11669,7 +11661,6 @@ bool QoreIRLowering::needsNotNothingGuard(const QoreValue* expr, const QoreTypeI
     if (type && QoreTypeInfo::parseReturns(type, NT_NOTHING) == QTI_NOT_EQUAL) {
         if (debug_guard_entry) {
             qore_stderr_printf("[GUARD-TARGET-TYPE-CHECK] target_type doesn't allow nothing\n");
-            fflush(stderr);
         }
         if (expr && expr->hasNode()) {
             if (LocalVar* local = getLocalVarFromValue(*expr)) {
@@ -11679,7 +11670,6 @@ bool QoreIRLowering::needsNotNothingGuard(const QoreValue* expr, const QoreTypeI
                 bool result = parse_context ? parse_context->needsGuardForLocal(local) : true;
                 if (debug_guard_entry) {
                     qore_stderr_printf("[GUARD-RETURN-TRUE-LVAR] needsGuardForLocal returned %d\n", result);
-                    fflush(stderr);
                 }
                 return result;
             }
@@ -11690,7 +11680,6 @@ bool QoreIRLowering::needsNotNothingGuard(const QoreValue* expr, const QoreTypeI
             } catch (...) {
                 if (debug_guard_entry) {
                     qore_stderr_printf("[GUARD-SKIP-EXCEPTION] Exception in getAnalysis, skip guard to avoid deopt risk\n");
-                    fflush(stderr);
                 }
                 // If analysis fails, don't insert guard speculatively to avoid deopt-causing guard failures
                 return false;
@@ -11700,7 +11689,6 @@ bool QoreIRLowering::needsNotNothingGuard(const QoreValue* expr, const QoreTypeI
                 if (analysis.hasFlag(QoreParseAnalysis::NeverNothing)) {
                     if (debug_guard_entry) {
                         qore_stderr_printf("[GUARD-SKIP-NEVER-NOTHING-ANALYSIS] Analysis shows NeverNothing\n");
-                        fflush(stderr);
                     }
                     return false;
                 }
@@ -11710,7 +11698,6 @@ bool QoreIRLowering::needsNotNothingGuard(const QoreValue* expr, const QoreTypeI
                     if (QoreTypeInfo::parseReturns(expr_type, NT_NOTHING) != QTI_NOT_EQUAL) {
                         if (debug_guard_entry) {
                             qore_stderr_printf("[GUARD-SKIP-ANALYSIS-SHOWS-OPTIONAL] Analysis shows expression type is optional\n");
-                            fflush(stderr);
                         }
                         return false;  // Expression type allows NOTHING - no guard needed
                     }
@@ -11721,13 +11708,11 @@ bool QoreIRLowering::needsNotNothingGuard(const QoreValue* expr, const QoreTypeI
             bool result = parse_context ? parse_context->needsGuardForLocal(local) : true;
             if (debug_guard_entry) {
                 qore_stderr_printf("[GUARD-RETURN-TRUE-LVAR2] needsGuardForLocal returned %d\n", result);
-                fflush(stderr);
             }
             return result;
         }
         if (debug_guard_entry) {
             qore_stderr_printf("[GUARD-SKIP-CANNOT-PROVE-GUARD-NEEDED] Cannot prove guard is needed; skip to avoid deopt risk\n");
-            fflush(stderr);
         }
         // Be conservative: if we can't prove a guard is needed (can't find LocalVar, can't determine
         // that target value is definitely assigned), don't insert a guard that might fail at runtime
@@ -11762,14 +11747,12 @@ void QoreIRLowering::maybeInsertNotNothingGuard(QoreIRValue value, const QoreVal
     if (debug_guard) {
         qore_stderr_printf("[GUARD-INSERT] About to insert GuardNotNothing for value slot %d, expr=%s, target_type=%s\n",
                 value.id, expr ? "present" : "nullptr", target_type ? "present" : "nullptr");
-        fflush(stderr);
     }
 
     // Skip guard if the value is known to never be NOTHING (tracks across block boundaries)
     if (never_nothing_values.count(value.id)) {
         if (debug_guard) {
             qore_stderr_printf("[GUARD-SKIP-NEVER-NOTHING-TRACKED] Skipping guard - value known to never be nothing\n");
-            fflush(stderr);
         }
         return;
     }
@@ -11790,7 +11773,6 @@ void QoreIRLowering::maybeInsertNotNothingGuard(QoreIRValue value, const QoreVal
             // Don't insert a guard in this case to be safe
             if (debug_guard) {
                 qore_stderr_printf("[GUARD-SKIP-NOT-PRODUCED] Value slot %d not produced in current block - skipping guard\n", value.id);
-                fflush(stderr);
             }
             return;
         }
@@ -11798,7 +11780,6 @@ void QoreIRLowering::maybeInsertNotNothingGuard(QoreIRValue value, const QoreVal
         if (debug_guard) {
             qore_stderr_printf("[GUARD-CHECK-PRODUCER] Value slot %d produced by opcode=%d\n",
                     value.id, static_cast<int>(producer->opcode));
-            fflush(stderr);
         }
 
         // Skip duplicate guard on the same value
@@ -11806,7 +11787,6 @@ void QoreIRLowering::maybeInsertNotNothingGuard(QoreIRValue value, const QoreVal
                 && !producer->operands.empty() && producer->operands[0].id == value.id) {
             if (debug_guard) {
                 qore_stderr_printf("[GUARD-SKIP-DUPLICATE] Skipping duplicate guard on value slot %d\n", value.id);
-                fflush(stderr);
             }
             return;
         }
@@ -11815,7 +11795,6 @@ void QoreIRLowering::maybeInsertNotNothingGuard(QoreIRValue value, const QoreVal
         if (opcodeNeverReturnsNothing(producer->opcode)) {
             if (debug_guard) {
                 qore_stderr_printf("[GUARD-SKIP-NEVER-NOTHING] Skipping guard - opcode never returns nothing\n");
-                fflush(stderr);
             }
             return;
         }
@@ -11826,7 +11805,6 @@ void QoreIRLowering::maybeInsertNotNothingGuard(QoreIRValue value, const QoreVal
         if (opcodeCanReturnNothing(producer->opcode)) {
             if (debug_guard) {
                 qore_stderr_printf("[GUARD-SKIP-CAN-RETURN-NOTHING] Skipping guard on value slot %d from opcode that can return nothing (opcode=%d)\n", value.id, static_cast<int>(producer->opcode));
-                fflush(stderr);
             }
             return;
         }
@@ -11835,12 +11813,10 @@ void QoreIRLowering::maybeInsertNotNothingGuard(QoreIRValue value, const QoreVal
             qore_stderr_printf("[GUARD-WILL-INSERT] Value slot %d produced by opcode=%d (can_return=%d, never_return=%d)\n",
                     value.id, static_cast<int>(producer->opcode), opcodeCanReturnNothing(producer->opcode),
                     opcodeNeverReturnsNothing(producer->opcode));
-            fflush(stderr);
         }
     } else {
         if (debug_guard) {
             qore_stderr_printf("[GUARD-SKIP-NO-BLOCK] Value slot %d, no current block or empty instructions - NOT inserting guard\n", value.id);
-            fflush(stderr);
         }
         // No current block or empty instructions - can't verify the opcode, so don't insert
         // a guard that might fail. This is conservative but correct.
@@ -11903,20 +11879,17 @@ bool QoreIRLowering::needsNotNothingGuard(const QoreValue& expr) const {
     if (debug_guard) {
         qore_stderr_printf("[GUARD-SINGLE-ARG] Entry: expr type=%s, has_node=%d, parse_context=%p\n",
                 expr.getTypeName(), expr.hasNode(), (void*)parse_context);
-        fflush(stderr);
     }
 
     if (parse_context) {
         LocalVar* local = getLocalVarFromValue(expr);
         if (debug_guard) {
             qore_stderr_printf("[GUARD-SINGLE-ARG-GETLVAR] getLocalVarFromValue returned %p\n", (void*)local);
-            fflush(stderr);
         }
         if (local) {
             bool result = parse_context->needsGuardForLocal(local);
             if (debug_guard) {
                 qore_stderr_printf("[GUARD-SINGLE-ARG-LVAR-RESULT] needsGuardForLocal returned %d\n", result);
-                fflush(stderr);
             }
             return result;
         }
@@ -11924,7 +11897,6 @@ bool QoreIRLowering::needsNotNothingGuard(const QoreValue& expr) const {
 
     if (debug_guard) {
         qore_stderr_printf("[GUARD-SINGLE-ARG-NO-LVAR] No LocalVar found, attempting analysis\n");
-        fflush(stderr);
     }
 
     QoreParseAnalysis analysis;
@@ -11934,7 +11906,6 @@ bool QoreIRLowering::needsNotNothingGuard(const QoreValue& expr) const {
     } catch (...) {
         if (debug_guard) {
             qore_stderr_printf("[GUARD-SINGLE-ARG-EXCEPTION] Exception in getAnalysis, returning true\n");
-            fflush(stderr);
         }
         return true;
     }
@@ -11945,7 +11916,6 @@ bool QoreIRLowering::needsNotNothingGuard(const QoreValue& expr) const {
                     analysis.hasFlag(QoreParseAnalysis::KnownTypeInfo),
                     analysis.hasFlag(QoreParseAnalysis::NeverNothing),
                     (void*)analysis.known_type);
-            fflush(stderr);
         }
 
         if (analysis.hasFlag(QoreParseAnalysis::KnownTypeInfo)
@@ -11953,7 +11923,6 @@ bool QoreIRLowering::needsNotNothingGuard(const QoreValue& expr) const {
             if (analysis.known_type && QoreTypeInfo::parseReturns(analysis.known_type, NT_NOTHING) == QTI_NOT_EQUAL) {
                 if (debug_guard) {
                     qore_stderr_printf("[GUARD-SINGLE-ARG-RETURNING-TRUE] Type is non-optional and not NeverNothing\n");
-                    fflush(stderr);
                 }
                 return true;
             }
@@ -11964,13 +11933,11 @@ bool QoreIRLowering::needsNotNothingGuard(const QoreValue& expr) const {
         LocalVar* local = getLocalVarFromValue(expr);
         if (debug_guard) {
             qore_stderr_printf("[GUARD-SINGLE-ARG-FINAL-LVAR] getLocalVarFromValue returned %p (2nd try)\n", (void*)local);
-            fflush(stderr);
         }
         if (local) {
             bool result = parse_context->needsGuardForLocal(local);
             if (debug_guard) {
                 qore_stderr_printf("[GUARD-SINGLE-ARG-FINAL-RESULT] needsGuardForLocal returned %d (2nd try)\n", result);
-                fflush(stderr);
             }
             return result;
         }
@@ -11978,7 +11945,6 @@ bool QoreIRLowering::needsNotNothingGuard(const QoreValue& expr) const {
 
     if (debug_guard) {
         qore_stderr_printf("[GUARD-SINGLE-ARG-RETURNING-FALSE] Default case\n");
-        fflush(stderr);
     }
     return false;
 }
@@ -12101,7 +12067,6 @@ QoreIRValue QoreIRLowering::lowerAssignment(const QoreValue& expr, std::string& 
         qore_stderr_printf("[aot-trace] lowerAssignment file=%s line=%d\n",
             assign->loc ? assign->loc->getFile() : "?",
             assign->loc ? assign->loc->start_line : 0);
-        fflush(stderr);
     }
 
     // a range is not an lvalue; check_lvalue() rejects it except for remove and delete
@@ -17850,7 +17815,6 @@ QoreIRValue QoreIRLowering::lowerParseList(const QoreValue& expr, std::string& e
     if (node && QORE_ENV_IS_SET("QORE_AOT_TRACE_LOWER_PARSELIST")) {
         qore_stderr_printf("[aot-trace] lowerParseList node=%p type=%d\n",
             (const void*)node, (int)expr.getType());
-        fflush(stderr);
     }
     auto* list = dynamic_cast<const QoreParseListNode*>(node);
     if (!list) {

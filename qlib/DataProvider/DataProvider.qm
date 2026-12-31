@@ -132,6 +132,7 @@ module DataProvider {
                             "through, non-matching records are dropped",
                         "type": AbstractDataProviderTypeMap."*bool",
                         "server_expression_handling": True,
+                        "exclusive_with": ("dpql_where",),
                     },
                     "dpql_where": <DataProviderOptionInfo>{
                         "display_name": "DPQL filter",
@@ -143,6 +144,7 @@ module DataProvider {
                         # DPQL text is data: expanding templates in it would break its own template references
                         # and escapes
                         "supports_expressions": False,
+                        "exclusive_with": ("where_cond",),
                     },
                 }, {
                     "loc": "constructor",
@@ -2330,7 +2332,7 @@ qdp '@Csv/read-data' ai         # an action: its kind and its options with their
     |\c preselected, \c groups|options that a form shows at first, and groups that it shows them in
     |\c readonly, \c disabled|an option that a form shows but does not let the user change, or shows as not available
     |\c ui_type|the kind of input that a form uses for the option when it is not the one for its type, such as \c password or \c file-picker
-    |\c messages|messages that a form shows with the option (@ref Util::UiMessageInfo "UiMessageInfo"), such as a warning
+    |\c messages|messages that a form shows with the option (@ref Util::UiMessageInfo "UiMessageInfo"), such as a warning; the title and the content of a message with a \c presentation_id, unique among the messages of the option, can be translated
     |\c icon, \c image|an icon and a picture that a form shows with the option
     |\c metadata|other information about the option, for the programs that know it
 
@@ -2629,6 +2631,54 @@ auto v = limit.acceptsValue(NOTHING);  # NOTHING, not 20
       and
       @ref DataProvider::AbstractWatchDataProviderBase::getServiceTime()
       "AbstractWatchDataProviderBase::getServiceTime()"
+
+    @section dataprovider_v3_76 DataProvider v3.76
+    - code that a sandbox governs gets what it needs from the catalog also when a catalog worker waits for its thread: a
+      thread that no sandbox governs runs the job then; before, the code got \c SHARED-INIT-CYCLE, and a pending
+      registration that this error ended did not run again; the other reads that would close a cycle of waits still
+      raise \c SHARED-INIT-CYCLE (see @ref dataprovider_lazy_actions;
+      <a href="https://github.com/qoretechnologies/qore/issues/10132">issue 10132</a>)
+    - a reader has at most one such thread: if an interrupt or limit ended its wait and it reads again, it waits for
+      the end of the first job; it gets \c SHARED-INIT-CYCLE if that job waits for it (see
+      @ref dataprovider_lazy_actions)
+    - when a catalog worker ends, another one is started if every worker left waits for the reader of a queued job
+      (<a href="https://github.com/qoretechnologies/qore/issues/10061">issue 10061</a>)
+    - in the child of a \c fork() made while another thread ran the static initializers, those that had not begun run
+      with the next check (see @ref DataProvider::DataProvider::checkStaticInit() "DataProvider::checkStaticInit()")
+    - a check of whether sandboxed code may use an object of a module (@ref DataProvider::DataProviderSandboxCheck)
+      that reads the state of the module while it changes decides again, and refuses the object if the state changed
+      each of the 100 times that it was read
+    - a stop of a thread that registers or removes an application, an action or a type is raised after the change is
+      made as a whole
+    - event-source data providers now refuse @ref DataProvider::AbstractDataProvider::updateConnectionObjects()
+      "AbstractDataProvider::updateConnectionObjects()" by default with \c UPDATE-CONNECTION-UNSUPPORTED
+      (@ref DataProvider::UpdateConnectionUnsupportedReason "UpdateConnectionUnsupportedReason"), enforce caller
+      ownership, and support same-sign-in credential renewal via
+      @ref DataProvider::AbstractDataProvider::updateConnectionToken() "AbstractDataProvider::updateConnectionToken()"
+      and @ref DataProvider::ConnectionTokenInfo "ConnectionTokenInfo"
+    - added @ref DataProvider::DP_HAS_WATCH_ACCOUNT_CHECKPOINT "DP_HAS_WATCH_ACCOUNT_CHECKPOINT",
+      @ref DataProvider::WatchRestartReason "WatchRestartReason",
+      @ref DataProvider::WatchRestartInfo "WatchRestartInfo", and
+      @ref DataProvider::AbstractWatchDataProviderBase::setWatchRestartedHandler()
+      "AbstractWatchDataProviderBase::setWatchRestartedHandler()" for account-marked watch checkpoints and
+      refused-position recovery
+    - the reads of data provider types by path (@ref DataProvider::DataProvider::getType() "getType()",
+      @ref DataProvider::DataProvider::listTypes() "listTypes()" and
+      @ref DataProvider::DataProvider::getTypeCache() "getTypeCache()") show tenant-isolated code (sandboxed,
+      tenant-isolated, with one isolation domain) only its own per-tenant types and the types that the host marks as
+      built-in: the host registers a per-tenant type cache with
+      @ref DataProvider::DataProvider::setTenantTypeCache() "setTenantTypeCache()" and marks the built-in types with
+      @ref DataProvider::DataProvider::markBuiltinTypes() "markBuiltinTypes()"; the information of an action contains
+      the types of its options and of its output, also types of the host that are not marked
+      (<a href="https://github.com/qoretechnologies/qore/issues/10127">issue 10127</a>)
+    - options that are made from fields keep their \c messages, \c default_ref_data, \c readonly and \c disabled, and
+      the messages of an option with a \c presentation_id can be translated (see @ref dataprovider_apps_option_fields)
+    - the options \c where_cond and \c dpql_where of the \c filter-records action exclude each other in their
+      descriptions
+    - DPQL texts made from expressions and completions can be read again for each field name, member key and string, also
+      with quotes, backslashes and control characters
+    - @ref DataProvider::DpqlSerializer "DpqlSerializer" writes the name of an expression if its symbol is no valid name
+      of a call; an expression with neither raises \c DPQL-SERIALIZE-ERROR
 
     @section dataprovider_v3_75 DataProvider v3.75
     - fixed @ref DataProvider::DataProviderPipeline "DataProviderPipeline": its destructor releases the processors, the

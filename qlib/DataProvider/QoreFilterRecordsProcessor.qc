@@ -50,6 +50,7 @@ public class QoreFilterRecordsProcessor inherits AbstractDataProvider {
                     "the expression builder, or a DPQL string for text-based configuration",
                 "type": (AbstractDataProviderTypeMap."*hash", AbstractDataProviderTypeMap."*string"),
                 "server_expression_handling": True,
+                "exclusive_with": ("dpql_where",),
             },
             "dpql_where": <DataProviderOptionInfo>{
                 "display_name": "DPQL filter",
@@ -59,6 +60,7 @@ public class QoreFilterRecordsProcessor inherits AbstractDataProvider {
                 "type": AbstractDataProviderTypeMap."*string",
                 # DPQL text is data: expanding templates in it would break its own template references and escapes
                 "supports_expressions": False,
+                "exclusive_with": ("where_cond",),
             },
         };
     }
@@ -115,21 +117,31 @@ public class QoreFilterRecordsProcessor inherits AbstractDataProvider {
     */
     private *hash<string, hash<ActionOptionInfo>> tryGetActionOptionsForPipelineProcessorWithOptionsImpl(
             hash<DataProviderActionInfo> action, *hash<auto> options) {
-        return action.options + {
-            "where_cond": <ActionOptionInfo>{
-                "display_name": "Filter expression",
-                "desc": "A boolean expression to filter records; matching records pass through, "
-                    "non-matching records are dropped",
-                "type": AbstractDataProviderTypeMap."*bool",
-                "supports_templates": False,
-                "supports_custom_values": False,
-                "supports_expressions": True,
-                "server_expression_handling": True,
-                "default_view": UiOptionView::Expression,
-                "preselected": True,
-                "loc": "constructor",
-            },
+        bool has_dpql_opt = exists action.options.dpql_where;
+        bool has_dpql = has_dpql_opt && exists options.dpql_where;
+        hash<ActionOptionInfo> where_cond_opt = <ActionOptionInfo>{
+            "display_name": "Filter expression",
+            "desc": "A boolean expression to filter records; matching records pass through, "
+                "non-matching records are dropped",
+            "type": AbstractDataProviderTypeMap."*bool",
+            "supports_templates": False,
+            "supports_custom_values": False,
+            "supports_expressions": True,
+            "server_expression_handling": True,
+            "default_view": UiOptionView::Expression,
+            "preselected": !has_dpql,
+            "loc": "constructor",
         };
+        if (has_dpql_opt) {
+            where_cond_opt.exclusive_with = ("dpql_where",);
+        }
+        hash<string, hash<ActionOptionInfo>> rv = action.options + {
+            "where_cond": where_cond_opt,
+        };
+        if (rv.dpql_where && !rv.dpql_where.exclusive_with) {
+            rv.dpql_where.exclusive_with = ("where_cond",);
+        }
+        return rv;
     }
 
     #! Processes a single record and returns the result

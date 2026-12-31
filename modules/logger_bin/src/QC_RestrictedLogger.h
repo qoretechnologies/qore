@@ -38,13 +38,14 @@
 
 //! The private data of a RestrictedLogger: the logger that it logs through
 /** The wrapped logger is held by the \c logger internal member of the RestrictedLogger object, where the garbage
-    collector follows the reference, and \c obj points to it; \c l is the private data of the wrapped logger if it is
-    a @ref Qore::Logger::Logger "Logger" (also of a subclass).  An object of the class Logger itself is logged to
-    directly (\c direct); the methods of any other wrapped object are called by name, so that a logger of a subclass of
-    Logger that overrides a logging method, a masking LoggerWrapper and a logger of the user's class see the calls that
-    they would see from the code that holds them.
+    collector follows the reference, and \c obj points to it; a method can still run in another thread when the object
+    is deleted, so the private data holds the reference itself from then on (see destructor()).  \c l is the private
+    data of the wrapped logger if it is a @ref Qore::Logger::Logger "Logger" (also of a subclass).  An object of the
+    class Logger itself is logged to directly (\c direct); the methods of any other wrapped object are called by name,
+    so that a logger of a subclass of Logger that overrides a logging method, a masking LoggerWrapper and a logger of
+    the user's class see the calls that they would see from the code that holds them.
 */
-class QoreRestrictedLogger : public AbstractPrivateData {
+class QoreRestrictedLogger : public AbstractPrivateData, public AbstractDestructorPrivateData {
 public:
     //! the members are set by the constructor of the class, after this object holds nothing that it must release
     DLLLOCAL QoreRestrictedLogger(QoreObject* obj) : obj(obj) {
@@ -56,8 +57,23 @@ public:
             if (l) {
                 l->deref(xsink);
             }
+            if (owns_obj) {
+                obj->deref(xsink);
+            }
             delete this;
         }
+    }
+
+    //! Takes over the reference to the wrapped logger from the object, whose members are released next
+    DLLLOCAL void destructor() {
+        assert(!owns_obj);
+        obj->ref();
+        owns_obj = true;
+    }
+
+    //! Does the same for an object that is deleted without its destructor
+    DLLLOCAL virtual void objectReleased(ExceptionSink* xsink) override {
+        destructor();
     }
 
     //! the wrapped logger object, which the RestrictedLogger object holds
@@ -68,6 +84,9 @@ public:
     bool direct = false;
 
 protected:
+    //! true once the object is deleted: the private data holds a reference to \c obj
+    bool owns_obj = false;
+
     DLLLOCAL virtual ~QoreRestrictedLogger() {
     }
 };

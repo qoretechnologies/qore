@@ -744,7 +744,8 @@ sub close_appender(object a) { a.close(); }", "sandboxed");
             }();
             assertTrue(finished.get(Wait), who + ": a sandboxed caller does not wait for the server");
             assertLt(4, thread_count, who + ": the threads that send");
-            assertEq("ELASTICSEARCH-APPENDER-ERROR", refused, who + ": copy");
+            assertEq(who == "domain" ? "SHARED-OBJECT-ERROR" : "ELASTICSEARCH-APPENDER-ERROR", refused,
+                who + ": copy");
             # the events of the host are never dropped
             Counter done(1);
             background sub () {
@@ -934,16 +935,18 @@ sub close_appender(object a) { a.close(); }", "sandboxed");
         logger.info("original-1");
         {
             ElasticSearchLoggerAppender::ElasticSearchLoggerAppender copied = appender.copy();
-            # a logger does not accept a copy
+            assertFalse(copied.isOpen(), "the copy of an open appender is closed");
+            copied.open();
             copied.processEventImpl(LoggerAppender::EVENT_LOG, {"message": "copy-1"});
         }
         assertEq((("copy-1",),), rest.takeMessages(), "the events of the copy");
         {
-            # the copy of an open appender has a timer
+            # a copy has a timer once it is open
             ElasticSearchLoggerAppender::ElasticSearchLoggerAppender timed("timed",
                 new LoggerLayoutPattern("%m"), rest, options(3, {"flush_interval_ms": 20}));
             loggerFor(timed);
             ElasticSearchLoggerAppender::ElasticSearchLoggerAppender copied = timed.copy();
+            loggerFor(copied);
             copied.processEventImpl(LoggerAppender::EVENT_LOG, {"message": "copy-2"});
             assertEq(("copy-2",), GateClient::messages(rest.bodies.get(Wait)), "the timer of the copy");
         }

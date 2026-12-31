@@ -584,6 +584,10 @@ log("started listener on %s", lh.desc);
     @section http1_45 HttpServer 1.45
     - the \c Date header no longer has the second before for a whole second
 
+    @section http1_44 HttpServer 1.44
+    - an HTTP/2 connection goes on for its other streams while a handler that reads the body of its request itself waits
+      before it reads (<a href="https://github.com/qoretechnologies/qore/issues/9940">issue 9940</a>)
+
     @section http1_43 HttpServer 1.43
     - @ref HttpServer::HttpServer::stop() "stop()", @ref HttpServer::HttpServer::stopImmediate() "stopImmediate()",
       @ref HttpServer::HttpServer::stopListenerID() "stopListenerID()", and
@@ -1713,8 +1717,11 @@ public hashdecl HttpServerOptionInfo {
         A request has a place also for the moment before an idle thread takes it: with a value below
         \c max_handler_threads, some requests of a burst can be refused while threads are idle.
 
-        The bodies of the requests that wait are in memory: up to 1 MiB for each request, so with the default of 1024
-        requests up to 1 GiB.  Set a lower value on a server with less memory.
+        The bodies of the requests that wait are in memory: up to 1 MiB for each request (in HTTP/2 headers-only
+        mode, bounded per stream by the 1 MiB initial stream flow-control window, or up to 100 MiB per connection at
+        the default 100 concurrent streams; on HTTP/3, 256 KiB per stream; or less when \c max_request_body_size is
+        smaller), so with the default of 1024 waiting requests up to 1 GiB across the server.  Set a lower value on a
+        server with less memory.
 
         Requests that wait in an HTTP/2 or HTTP/3 connection for a place among its handler threads
         (@ref max_connection_handler_threads) do not count yet; see @ref httpserverasyncio_connection_threads for all
@@ -9263,14 +9270,10 @@ printf("/ready answered %d requests; %d took the normal path because a cell was 
         }
         if (cx."header-info".body_streaming && !want_streaming) {
             # Handler doesn't support streaming — buffer body on handler thread
-            # for backward compatibility (body was previously read by I/O thread)
-            #
-            # Resume the h2/h3 poll operation on the I/O thread when this block exits
-            # (normal flow, early return on error, or exception).  This ensures the
-            # connection stays alive (PING, SETTINGS, WINDOW_UPDATE) while the handler
-            # processes the request — critical for long-running handlers like bulk
-            # object creation.  The controller also has a safety-net resume after
-            # handler return to cover wantsBodyStreaming() handlers that skip this block.
+            # for backward compatibility (body was previously read by I/O thread).
+            # HTTP/2 and HTTP/3 keep reading the connection immediately on HEADERS
+            # (qore#9940); resume_body_streaming is a compatibility no-op on HTTP/2
+            # and NOTHING on HTTP/3.
             on_exit {
                 if (cx."header-info".resume_body_streaming) {
                     cx."header-info".resume_body_streaming();
@@ -10244,8 +10247,9 @@ printf("/ready answered %d requests; %d took the normal path because a cell was 
             Priv::HandlerCalls::restoreData(handler, tld_marker, tld_save);
         }
 
-        # an HTTP/2 connection goes on while the request is authenticated, which can take time: its other streams are
-        # served, and of the body of this request no more than the window of its stream is kept until it is read
+        # Update the session's max request body size for future HTTP/2 streams; the connection
+        # already keeps reading immediately on HEADERS (qore#9940) and resume_body_streaming is a
+        # compatibility no-op on HTTP/2 (and NOTHING on HTTP/3).
         if (received_hdr && cx."header-info".body_streaming && cx."header-info".resume_body_streaming) {
             if (cx."header-info".http2) {
                 s.setHttp2MaxRequestBodySize(max_body);

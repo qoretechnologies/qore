@@ -11040,6 +11040,9 @@ int Socket::getQuicSessionId() [guard=none] {
     A server must still call @ref cleanupQuicStream() for a stream whose request was taken with the option
     \c "headers_only", also after this call: the client can open the next stream only then.
 
+    This call can be made in the @ref Qore::AbstractPollOperation::continuePoll() "continuePoll()" step of a poll
+    operation: it does not wait there; the frame is sent by the I/O thread.
+
     @param session_id the QUIC session ID
     @param stream_id the stream ID to cancel
 
@@ -11164,6 +11167,9 @@ nothing Socket::submitQuicResponse(int session_id, int stream_id, int status_cod
     indicating that the server intends to shut down.  After @ref submitQuicShutdown() this is a no-op: the
     identifier of a GOAWAY never increases (RFC 9114 section 5.2).
 
+    This call can be made in the @ref Qore::AbstractPollOperation::continuePoll() "continuePoll()" step of a poll
+    operation: it does not wait there; the frame is sent by the I/O thread.
+
     @param session_id the QUIC session ID
 
     @throw QUIC-ERROR if the session_id is invalid (<= 0)
@@ -11190,6 +11196,9 @@ nothing Socket::submitQuicShutdownNotice(int session_id) [flags=NAMED_ARGS] {
     process.  After this, no new streams will be accepted.  The final GOAWAY is sent once: a later call is a no-op,
     because a later GOAWAY would carry a larger identifier once a request arrived after the first one, which the
     peer must treat as a connection error (RFC 9114 section 5.2).
+
+    This call can be made in the @ref Qore::AbstractPollOperation::continuePoll() "continuePoll()" step of a poll
+    operation: it does not wait there; the frame is sent by the I/O thread.
 
     @param session_id the QUIC session ID
 
@@ -12464,6 +12473,9 @@ bool Socket::isQuicStreamComplete(int session_id, int stream_id) [guard=none; fl
     sock.cleanupQuicStream(session_id, stream_id);
     @endcode
 
+    This call can be made in the @ref Qore::AbstractPollOperation::continuePoll() "continuePoll()" step of a poll
+    operation: it does not wait there; a frame for the peer is sent by the I/O thread.
+
     @param session_id the QUIC session ID
     @param stream_id the HTTP/3 stream ID
 
@@ -12629,6 +12641,9 @@ nothing Socket::deregisterQuicConnectStreamFrameState(int session_id, int stream
 
     Use this when a body streaming error is detected mid-stream and remaining data must
     be discarded without corrupting subsequent requests on the same session.
+
+    This call can be made in the @ref Qore::AbstractPollOperation::continuePoll() "continuePoll()" step of a poll
+    operation: it does not wait there; the frame is sent by the I/O thread.
 
     @param session_id the QUIC session ID
     @param stream_id the HTTP/3 stream ID

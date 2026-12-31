@@ -269,7 +269,9 @@ public hash<SweepResult> sub sweep(int kind, SweptCode code, int max = 5000, boo
     synchronous operations (the result Queue's object of a synchronous Socket call, after the push of the result:
     dbg_async_io_wait_sync_releases(), qore#8772), and those of every other operation that an I/O thread has ended,
     which no call waits for (the operations of an HTTP client's connection) or which another thread made (a server
-    thread of the test): dbg_async_io_wait_releases(), qoretechnologies/qore#9679.
+    thread of the test): dbg_async_io_wait_releases(), qoretechnologies/qore#9679.  It also waits for every async
+    I/O callback of the process to finish (including clearing its thread-local data), and raises
+    \c ASYNC-IO-RELEASE-TIMEOUT if a callback blocks for longer than the limit.
 */
 public sub settleIo() {
 %ifdef QoreDebug

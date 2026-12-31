@@ -51,6 +51,9 @@ public hashdecl DataProviderTypeEntryInfo {
     */
     bool locked = False;
 
+    #! @ref True if the entry's type is a built-in type visible to tenant-isolated code (qore#10127)
+    bool builtin = False;
+
     #! The names of any children
     *list<string> children;
 
@@ -95,6 +98,9 @@ public class DataProviderTypeEntry inherits Qore::Serializable {
 
         #! @ref True if this entry is a "parent" type; if the children were added atomically with this entry
         bool parent = False;
+
+        #! @ref True if the entry's type is a built-in type visible to tenant-isolated code (qore#10127)
+        bool builtin = False;
 
         #! Epheremal ID for the type
         *int epheremal_type_id;
@@ -327,6 +333,11 @@ public class DataProviderTypeEntry inherits Qore::Serializable {
         return exists type;
     }
 
+    #! Returns @ref True if the entry's type is a built-in type visible to tenant-isolated code (qore#10127)
+    bool isBuiltin() {
+        return builtin;
+    }
+
     #! Returns True if the entry is a "parent" entry, meaning that all children were added with this entry
     bool isParent() {
         return parent;
@@ -479,6 +490,9 @@ public class DataProviderTypeEntry inherits Qore::Serializable {
             return False;
         }
         self.type = type;
+        # the built-in mark belongs to the type that is stored, not to the path: a (re)set type is not built-in
+        # until the host marks it again, so a mark never outlives the type it was set on (qore#10127)
+        builtin = False;
         self.locked = locked;
         epheremal_type_id = neg ? -seq.next() : seq.next();
         parent = True;
@@ -542,6 +556,9 @@ public class DataProviderTypeEntry inherits Qore::Serializable {
         self.type = type;
         if (!rv || type != rv) {
             epheremal_type_id = id ?? (neg ? -seq.next() : seq.next());
+            # a different type is stored at this path: the built-in mark belonged to the old type and must not
+            # carry to the new one, which the host marks again if it is built-in (qore#10127)
+            builtin = False;
         }
         parent = True;
         self.info = info;
@@ -568,6 +585,7 @@ public class DataProviderTypeEntry inherits Qore::Serializable {
             "path": path,
             "has_type": exists type,
             "locked": locked,
+            "builtin": builtin,
             "children": rec_children_only
                 ? keys (getFieldNames(True) + children)
                 : keys (getFieldNames() + children),
@@ -782,6 +800,9 @@ public class DataProviderTypeEntry inherits Qore::Serializable {
         }
         if (!locked && type) {
             remove type;
+            # the stored type is gone: drop the built-in mark with it, so a type registered later at this path is
+            # not seen as built-in until the host marks it again (qore#10127)
+            builtin = False;
             setTypeChildren(<Priv::DataProviderTypeEntryChildren>{});
         }
         foreach DataProviderTypeEntry entry in (children.iterator()) {
@@ -1140,6 +1161,16 @@ class DataProviderTypeEntryPrivate inherits DataProviderTypeEntry {
         return entry.children ? (map $1, entry.children.iterator()) : ();
     }
 
+    #! Marks or unmarks the entry's type as a built-in type visible to tenant-isolated code (qore#10127)
+    /** The mark sits on this registered entry; replacing, removing or registering again at the entry's path loses it
+        (a new entry starts unmarked).  A type registered below a marked entry is not marked by that; the host marks
+        each built-in type by its own path (see @ref DataProvider::DataProvider::markBuiltinTypes()
+        "DataProvider::markBuiltinTypes()").
+    */
+    static setBuiltin(DataProviderTypeEntry entry, bool builtin = True) {
+        entry.builtin = builtin;
+    }
+
     #! Returns True if the type is to be set on the entry, False if the entry already has it (qore#8950)
     /** Calls no method of a type: the refusal names the class of the entry's type and the given name of \a type,
         which the caller read before it resolved the entry and before any code of the type ran
@@ -1245,6 +1276,10 @@ class DataProviderTypeEntryPrivate inherits DataProviderTypeEntry {
     #! Copies the type and the entries of its fields from a new entry for the same path (qore#8950)
     private static copyType(DataProviderTypeEntry entry, DataProviderTypeEntry prepared) {
         entry.type = prepared.type;
+        # the built-in mark belongs to the type that is stored: a type copied over this path carries the prepared
+        # entry's mark (a freshly prepared entry is not built-in) and never the mark of the type it replaced, so a
+        # mark cannot outlive the type it was set on (qore#10127)
+        entry.builtin = prepared.builtin;
         entry.parent = True;
         entry.type_children = prepared.type_children;
         entry.rec_children = prepared.rec_children;
@@ -1304,6 +1339,9 @@ class DataProviderTypeEntryPrivate inherits DataProviderTypeEntry {
     #! Removes the type of the entry as DataProviderTypeEntry::clear() does (qore#8950)
     static removeType(DataProviderTypeEntry entry) {
         remove entry.type;
+        # the stored type is removed: drop the built-in mark with it, so a type set later at this path is not seen
+        # as built-in until the host marks it again, and a mark never outlives the type it was set on (qore#10127)
+        entry.builtin = False;
         remove entry.type_children;
         remove entry.rec_children;
         entry.removeFieldTable();
