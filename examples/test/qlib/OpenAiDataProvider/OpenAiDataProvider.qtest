@@ -2075,6 +2075,28 @@ public class OpenAiDataProviderTest inherits QUnit::Test {
             "service_tier field must be declared");
         assertFalse(resp_type.getField("service_tier").isMandatory(),
             "service_tier field must be optional");
+        assertEq("The service tier that processed the request",
+            resp_type.getField("service_tier").getShortDescription(),
+            "service_tier response description must describe the tier that processed the request");
+        assertEq("OpenAiChatCompletionUsage", OpenAiChatCompletionUsageDataType.getName(),
+            "OpenAiChatCompletionUsageDataType must use its own type name");
+        assertEq("*OpenAiChatCompletionUsage", resp_type.getField("usage").getType().getName(),
+            "usage field must use optional OpenAiChatCompletionUsage type");
+
+        # Verify OpenAiModelDataType created uses epoch (Unix timestamp seconds)
+        assertEq("epoch", OpenAiModelDataType.getField("created").getType().getName(),
+            "OpenAiModelDataType created field must use epoch type");
+        hash<auto> model_wire = {
+            "id": "gpt-4o",
+            "object": "model",
+            "created": 1686935002,
+            "owned_by": "openai",
+        };
+        assertEq(localtime(1686935002), OpenAiModelDataType.acceptsValue(model_wire).created,
+            "OpenAiModelDataType must accept integer Unix timestamp for created");
+        assertEq(2026-01-01T00:00:00Z,
+            OpenAiModelDataType.acceptsValue(model_wire + {"created": 2026-01-01T00:00:00Z}).created,
+            "OpenAiModelDataType must still accept date value for created");
 
         hash<auto> sample_choice = {
             "index": 0,

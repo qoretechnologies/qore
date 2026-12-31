@@ -589,7 +589,7 @@ public class OpenAiChoiceDataType inherits HashDataType {
     }
 
     #! Creates the type
-    constructor() : HashDataType("OpenAiChoice") {
+    constructor() : HashDataType("OpenAiChatCompletionUsage") {
         addQoreFields(Fields);
     }
 }
@@ -676,7 +676,7 @@ public class OpenAiChatCompletionUsageDataType inherits HashDataType {
     }
 
     #! Creates the type
-    constructor() : HashDataType("OpenAiChoice") {
+    constructor() : HashDataType("OpenAiChatCompletionUsage") {
         addQoreFields(Fields);
     }
 }
@@ -715,8 +715,8 @@ public class OpenAiChatCompletionResponseType inherits HashDataType {
             },
             "service_tier": {
                 "display_name": "Service tier",
-                "short_desc": "Specifies the latency tier to use for processing the request",
-                "desc": "Specifies the latency tier to use for processing the request",
+                "short_desc": "The service tier that processed the request",
+                "desc": "The service tier that processed the request",
                 "type": AbstractDataProviderTypeMap."*string",
             },
             "system_fingerprint": {
