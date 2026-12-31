@@ -52,8 +52,10 @@ public class JsonWriteDepthTest inherits QUnit::Test {
         addTestCase("make_toon()", \toon());
         addTestCase("make_toon(): lists in lists", \toonLists(), "3.0");
         addTestCase("make_toon(): lists in lists in TOON 4.4", \toonLists(), "4.4");
+        addTestCase("make_toon(): max_depth in TOON 4.4", \toon44Option());
         addTestCase("in a sandbox the option does not raise the limit", \sandbox());
         addTestCase("in a sandbox the option lowers the limit", \sandboxLower());
+        addTestCase("make_toon(): TOON 4.4 in a sandbox", \toon44Sandbox());
         addTestCase("the C++ API has the limit", \cppApi());
         set_return_value(main());
     }
@@ -457,6 +459,45 @@ public class JsonWriteDepthTest inherits QUnit::Test {
             }
             assertGt(100, greatest, i.key);
         }
+    }
+
+    toon44Option() {
+        # the least max_depth with which each form is written and read
+        foreach hash<auto> i in ((
+            {"name": "keyed table", "min": 2, "v": {"k": {"r": {"x": 1}, "s": {"x": 2}}}},
+            {"name": "field group in a keyed table", "min": 3,
+                "v": {"k": {"r": {"x": {"y": 1}}, "s": {"x": {"y": 2}}}}},
+            {"name": "list in a list", "min": 2, "v": ((1, 2), (3, 4))},
+            {"name": "list in a list in a list", "min": 3, "v": (((1, 2), (3, 4)), ((5, 6), (7, 8)))},
+        )) {
+            hash<auto> opts = {"spec_version": "4.4", "max_depth": i.min};
+            assertEq(i.v, parse_toon(make_toon(i.v, opts), opts), i.name);
+            assertRefused("TOON-SERIALIZATION-ERROR", i.min - 1, sub () {
+                make_toon(i.v, opts + {"max_depth": i.min - 1});
+            }, i.name);
+        }
+        # in 3.0, a list in a list is one level deeper than its item
+        assertRefused("TOON-SERIALIZATION-ERROR", 2, sub () { make_toon(((1, 2), (3, 4)), {"max_depth": 2}); }, "3.0");
+    }
+
+    toon44Sandbox() {
+        Program p = getSandboxed();
+        # the entries of a table are one level deeper than the hash that has it
+        hash<auto> table = {"r": {"x": 1}, "s": {"x": 2}};
+        hash<auto> v = values(Limit - 1, table).hashes;
+        assertEq(v, parse_toon(p.callFunction("toon", v, {"spec_version": "4.4"}), {"spec_version": "4.4"}));
+        foreach hash<auto> o in ({}, {"max_depth": Limit}, {"max_depth": Raised}) {
+            try {
+                p.callFunction("toon", values(Limit, table).hashes, {"spec_version": "4.4"} + o);
+                fail(sprintf("%y: the value was written", o));
+            } catch (hash<ExceptionInfo> ex) {
+                assertEq("TOON-SERIALIZATION-ERROR", ex.err, ex.desc);
+                assertRegex("maximum nesting depth \\(256\\).*cannot raise it in a sandbox", ex.desc);
+            }
+        }
+        assertRefused("TOON-SERIALIZATION-ERROR", 1, sub () {
+            p.callFunction("toon", {"k": table}, {"spec_version": "4.4", "max_depth": 1});
+        }, "lower");
     }
 
     private Program getSandboxed() {
