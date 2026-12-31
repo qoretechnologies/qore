@@ -70,20 +70,25 @@ public class SemanticDocumentChunker inherits StructuredDocumentChunker {
         int segment_size;
 
         #! Regex for sentence splitting — abbreviation-aware
-        /** Uses negative lookbehinds to avoid splitting on common abbreviations
-            (Dr., Mr., etc.), single-letter initials (A. Smith), and decimal
-            numbers (3.14). Requires the next segment to start with an uppercase
+        /** Uses fixed-length negative lookbehinds (one per abbreviation length so
+            the pattern compiles on PCRE2 < 10.43 as well as newer versions) to
+            avoid splitting on common abbreviations (Dr., Mr., etc.) and
+            single-letter initials (A. Smith). Decimal numbers (3.14) stay intact
+            because the split requires whitespace after the punctuation, while a
+            number at the end of a sentence ("in 2024. The next") splits cleanly.
+            Allows optional closing quotes or parentheses after terminal
+            punctuation and requires the next segment to start with an uppercase
             letter, quote, or parenthesis.
         */
         const SentenceRegex =
-            "(?<!\\b(?:Dr|Mr|Mrs|Ms|Prof|Rev|Gen|Gov|Sgt|Sr|Jr|St|vs|etc|al|"
-            "Inc|Corp|Ltd|Co|Vol|Fig|Eq|No|Jan|Feb|Mar|Apr|Jun|Jul|Aug|Sep|"
-            "Oct|Nov|Dec))"
+            "(?<![.!?])"
+            "(?<!\\b(?:Dr|Mr|Ms|Sr|Jr|St|vs|al|Co|Eq|No))"
+            "(?<!\\b(?:Mrs|Rev|Gen|Gov|Sgt|etc|Inc|Ltd|Vol|Fig|Jan|Feb|Mar|Apr|Jun|Jul|Aug|Sep|Oct|Nov|Dec))"
+            "(?<!\\b(?:Prof|Corp))"
             "(?<!\\b[A-Z])"
-            "(?<!\\d)"
-            "([.!?]+)"
-            "\\s+"
-            "(?=[A-Z\"(])";
+            "([.!?]++[\"')]*+)"
+            "\\s++"
+            "(?=[A-Z\"'(])";
     }
 
     #! Creates a SemanticDocumentChunker

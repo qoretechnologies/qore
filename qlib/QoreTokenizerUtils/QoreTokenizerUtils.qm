@@ -36,7 +36,7 @@
 %requires ml
 
 module QoreTokenizerUtils {
-    version = "1.2.0";
+    version = "1.3.0";
     desc = "user module providing document chunking, token counting, embeddings, and "
         "re-ranking for RAG pipelines";
     author = "Qore Technologies, s.r.o.";
