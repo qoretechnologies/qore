@@ -740,6 +740,18 @@ private:
     //! Whether the current request is in streaming mode (copied from shared state)
     bool streaming_active_io = false;
 
+    //! Receive backpressure state for the active streaming request (I/O thread copy)
+    std::shared_ptr<Http1RecvBackpressure> recv_backpressure_io;
+
+    //! Returns true for body-receive sub-states that pause when streaming receive backpressure is active
+    DLLLOCAL static bool isStreamingBodyRecvState(ReqState s) {
+        return s == ReqState::RECV_BODY_LENGTH
+            || s == ReqState::RECV_CHUNK_SIZE
+            || s == ReqState::RECV_CHUNK_DATA
+            || s == ReqState::RECV_CHUNK_DATA_END
+            || s == ReqState::RECV_BODY_CLOSE;
+    }
+
     //! Whether the current request uses streaming send (I/O thread copy)
     bool streaming_send_io = false;
 
@@ -894,6 +906,9 @@ private:
 
     //! Whether the current request uses streaming mode
     bool streaming_active = false;
+
+    //! Receive backpressure state for the current/pending streaming request (protected by stream_lock)
+    std::shared_ptr<Http1RecvBackpressure> active_recv_backpressure;
 
     //! Whether the current request uses streaming send (chunked TE, app pushes body)
     bool streaming_send = false;

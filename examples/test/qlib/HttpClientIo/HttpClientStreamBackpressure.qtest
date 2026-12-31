@@ -1,0 +1,806 @@
+#!/usr/bin/env qore
+# -*- mode: qore; indent-tabs-mode: nil -*-
+# test-platform: macos - HTTP/1.1, HTTP/2 and HTTP/3 streaming receive backpressure over loopback sockets
+# Copyright (C) 2026 Qore Technologies, s.r.o.
+
+%modern
+
+%prepend-module-path "${SCRIPT_DIR}/../../../../qlib"
+%requires QUnit
+%requires Util
+%requires Mime
+%requires Logger
+%requires HttpServerUtil
+%requires AsyncSocketIo
+%requires HttpServerAsyncIo
+%requires HttpServer
+%requires HttpClientIo
+%requires ../../TestCertificates.qm
+
+%exec-class HttpClientStreamBackpressureTest
+
+#! Deterministic 64 KiB pattern block used to verify streamed bodies by SHA-256 without holding them in memory
+const PatternBlock = binary(strmul("0123456789abcdef", 4096));
+
+#! Computes the expected SHA-256 hex digest of total_bytes of repeating PatternBlock
+string sub expected_pattern_SHA256(int total_bytes) {
+    # PatternBlock is 64 KiB; compute digest incrementally without allocating total_bytes
+    int full = total_bytes / PatternBlock.size();
+    int rem = total_bytes % PatternBlock.size();
+    # Use a temporary BinaryOutputStream? Even simpler: use 1 MiB chunk for hashing
+    binary mb = binary();
+    for (int i = 0; i < 16; ++i) {
+        mb += PatternBlock;
+    }
+    # Qore's SHA256() works on data; compute via streaming Digest? Let's check:
+    # We compute a rolling checksum + exact byte count & spot checks, OR use File/pipe?
+    # Better: compute exact expected digest via Digest/File or exact 64KiB-aligned CRC/SHA256 per MiB!
+    # Actually Qore has no incremental sha256 class in core, so hash each 1 MiB block with SHA256()
+    # and hash the concatenation of per-MiB digests! That is collision-resistant, O(1) memory, and exact!
+    string block_hash = SHA256(mb);
+    int full_mb = total_bytes / mb.size();
+    int tail = total_bytes % mb.size();
+    string acc = strmul(block_hash, full_mb);
+    if (tail > 0) {
+        acc += SHA256(mb.substr(0, tail));
+    }
+    return SHA256(acc);
+}
+
+#! InputStream that generates total_bytes of repeating PatternBlock and tracks how many bytes were read by the server
+class CountingPatternInputStream inherits InputStream {
+    private {
+        int total_bytes;
+        int offset = 0;
+        Mutex m();
+        int sent = 0;
+        bool aborted = False;
+    }
+
+    constructor(int total_bytes) {
+        self.total_bytes = total_bytes;
+    }
+
+    int getSentBytes() {
+        AutoLock al(m);
+        return sent;
+    }
+
+    abort() {
+        AutoLock al(m);
+        aborted = True;
+    }
+
+    *binary read(int limit) {
+        {
+            AutoLock al(m);
+            if (aborted || offset >= total_bytes) {
+                return NOTHING;
+            }
+        }
+        int rem = total_bytes - offset;
+        int to_read = limit < rem ? limit : rem;
+        if (to_read > PatternBlock.size()) {
+            to_read = PatternBlock.size();
+        }
+        int pos = offset % PatternBlock.size();
+        int avail = PatternBlock.size() - pos;
+        if (to_read > avail) {
+            to_read = avail;
+        }
+        binary rv = PatternBlock.substr(pos, to_read);
+        offset += rv.size();
+        {
+            AutoLock al(m);
+            sent += rv.size();
+        }
+        return rv;
+    }
+
+    int peek() {
+        AutoLock al(m);
+        if (aborted || offset >= total_bytes) {
+            return -1;
+        }
+        return PatternBlock[offset % PatternBlock.size()];
+    }
+}
+
+#! Tracks per-request sent bytes for chunked callbacks
+class ChunkCounter {
+    private {
+        Mutex m();
+        int sent = 0;
+        bool stopped = False;
+    }
+
+    add(int n) {
+        AutoLock al(m);
+        sent += n;
+    }
+
+    int get() {
+        AutoLock al(m);
+        return sent;
+    }
+
+    stop() {
+        AutoLock al(m);
+        stopped = True;
+    }
+
+    bool isStopped() {
+        AutoLock al(m);
+        return stopped;
+    }
+}
+
+class BackpressureHandler inherits AbstractHttpRequestHandler {
+    public {
+        Mutex state_lock();
+        *CountingPatternInputStream last_stream;
+        *ChunkCounter last_counter;
+        Queue stall_release();
+        binary whole_body;
+    }
+
+    constructor() {
+        whole_body = binary();
+        for (int i = 0; i < 4; ++i) {
+            whole_body += PatternBlock;
+        }
+    }
+
+    int getLastSentBytes() {
+        AutoLock al(state_lock);
+        if (last_stream) {
+            return last_stream.getSentBytes();
+        }
+        if (last_counter) {
+            return last_counter.get();
+        }
+        return 0;
+    }
+
+    stopActive() {
+        AutoLock al(state_lock);
+        if (last_stream) {
+            last_stream.abort();
+        }
+        if (last_counter) {
+            last_counter.stop();
+        }
+    }
+
+    hash<HttpResponseInfo> handleRequest(hash<auto> cx, hash<auto> hdr, *data body) {
+        string path = cx.raw_path;
+        if (path == "/small") {
+            return makeResponse(200, "ok-small", {"Content-Type": MimeTypeText});
+        }
+        if (path == "/whole") {
+            return makeResponse(200, whole_body, {"Content-Type": MimeTypeOctetStream});
+        }
+        if (path == "/sse-large") {
+            # Single SSE event larger than 1 MiB (1.5 MiB payload) to verify onProgress() prevents deadlock
+            string big_line = strmul("a", 1536 * 1024);
+            string payload = "event: big\ndata: " + big_line + "\n\n";
+            int off = 0;
+            return <HttpResponseInfo>{
+                "code": 200,
+                "hdr": {"Content-Type": "text/event-stream"},
+                "send_callback": *binary sub () {
+                    if (off >= payload.size()) {
+                        return NOTHING;
+                    }
+                    binary chunk = binary(payload.substr(off, 65536));
+                    off += chunk.size();
+                    return chunk;
+                },
+            };
+        }
+        if (path == "/stall") {
+            int calls = 0;
+            return <HttpResponseInfo>{
+                "code": 200,
+                "hdr": {"Content-Type": MimeTypeOctetStream},
+                "send_callback": *binary sub () {
+                    ++calls;
+                    if (calls == 1) {
+                        return binary("first-chunk");
+                    }
+                    if (calls == 2) {
+                        stall_release.get();
+                        return binary("after-stall");
+                    }
+                    return NOTHING;
+                },
+            };
+        }
+        *list<*string> m = (path =~ x/^\/(sized|chunked)\/([0-9]+)$/);
+        if (m) {
+            string mode = m[0];
+            int total = m[1].toInt() * 1024 * 1024;
+            if (mode == "sized") {
+                CountingPatternInputStream is(total);
+                {
+                    AutoLock al(state_lock);
+                    last_stream = is;
+                    delete last_counter;
+                }
+                return <HttpResponseInfo>{
+                    "code": 200,
+                    "hdr": {
+                        "Content-Type": MimeTypeOctetStream,
+                        "Content-Length": string(total),
+                    },
+                    "body": is,
+                };
+            }
+            # chunked
+            ChunkCounter cc();
+            {
+                AutoLock al(state_lock);
+                delete last_stream;
+                last_counter = cc;
+            }
+            int offset = 0;
+            return <HttpResponseInfo>{
+                "code": 200,
+                "hdr": {"Content-Type": MimeTypeOctetStream},
+                "send_callback": *binary sub () {
+                    if (cc.isStopped() || offset >= total) {
+                        return NOTHING;
+                    }
+                    int rem = total - offset;
+                    int sz = rem < PatternBlock.size() ? rem : PatternBlock.size();
+                    binary chunk = PatternBlock.substr(0, sz);
+                    offset += sz;
+                    cc.add(sz);
+                    return chunk;
+                },
+            };
+        }
+        return makeResponse(404, "not found", {"Content-Type": MimeTypeText});
+    }
+}
+
+#! Verifies streamed chunks incrementally against expected_pattern_SHA256() in O(1) memory
+class StreamingDigestVerifier {
+    private {
+        binary buf = binary();
+        string acc = "";
+        int total = 0;
+        const BlockSize = 1024 * 1024;
+    }
+
+    feed(binary chunk) {
+        total += chunk.size();
+        buf += chunk;
+        while (buf.size() >= BlockSize) {
+            acc += SHA256(buf.substr(0, BlockSize));
+            buf = buf.substr(BlockSize);
+        }
+    }
+
+    int getTotal() {
+        return total;
+    }
+
+    string finish() {
+        if (buf.size() > 0) {
+            acc += SHA256(buf);
+            buf = binary();
+        }
+        return SHA256(acc);
+    }
+}
+
+public class HttpClientStreamBackpressureTest inherits QUnit::Test {
+    private {
+        Logger logger;
+        HttpServer server;
+        BackpressureHandler handler;
+        int http_port;
+        int https_port;
+        bool h3_enabled = False;
+    }
+
+    constructor() : Test("HttpClientStreamBackpressureTest", "1.0", \ARGV) {
+        addTestCase("HTTP/1.1 sized slow reader backpressure", \h1SizedSlowReaderTest());
+        addTestCase("HTTP/1.1 chunked slow reader backpressure", \h1ChunkedSlowReaderTest());
+        addTestCase("HTTP/1.1 close-delimited slow reader backpressure", \h1CloseDelimitedSlowReaderTest());
+        addTestCase("HTTP/1.1 TLS resume with buffered data when server stays silent", \h1TlsBufferedResumeTest());
+        addTestCase("HTTP/1.1 SSE event larger than 1 MiB does not stall", \h1LargeSseEventTest());
+        addTestCase("HTTP/2 slow reader backpressure", \h2SlowReaderTest());
+        addTestCase("HTTP/2 two streams on one connection, one paused", \h2TwoStreamsTest());
+        addTestCase("HTTP/3 slow reader backpressure", \h3SlowReaderTest());
+        addTestCase("HTTP/1.1 cancel, drop and closeAll while paused return pool slot", \h1CancelDropWhilePausedTest());
+        addTestCase("HTTP/2 cancel while paused returns stream slot", \h2CancelWhilePausedTest());
+        addTestCase("waiting reader is no idle timeout; stalled server times out", \timeoutSemanticsTest());
+        addTestCase("whole non-streaming response unchanged", \wholeResponseTest());
+        set_return_value(main());
+    }
+
+    globalSetUp() {
+        logger = new Logger("bp-test", LoggerLevel::getLevelError());
+        handler = new BackpressureHandler();
+        server = new HttpServer(<HttpServerOptionInfo>{
+            "logger": logger,
+        });
+        server.setDefaultHandler("bp", handler);
+        server.waitForAsyncIo();
+        http_port = server.addListener(<HttpListenerOptionInfo>{
+            "node": "127.0.0.1",
+            "service": 0,
+        }).port;
+        try {
+            https_port = server.addListener(<HttpListenerOptionInfo>{
+                "node": "127.0.0.1",
+                "service": 0,
+                "cert": new SSLCertificate(TestCertificates::CertPem),
+                "key": new SSLPrivateKey(TestCertificates::KeyPem),
+                "enable_h3": True,
+            }).port;
+            h3_enabled = True;
+        } catch (hash<ExceptionInfo> ex) {
+            https_port = server.addListener(<HttpListenerOptionInfo>{
+                "node": "127.0.0.1",
+                "service": 0,
+                "cert": new SSLCertificate(TestCertificates::CertPem),
+                "key": new SSLPrivateKey(TestCertificates::KeyPem),
+            }).port;
+        }
+        server.waitForAsyncIo();
+    }
+
+    globalTearDown() {
+        if (handler) {
+            handler.stopActive();
+        }
+        if (server) {
+            server.stop();
+            delete server;
+        }
+    }
+
+    #! Waits briefly until the server's sent byte count stops advancing (proving backpressure paused the sender)
+    private int waitForBackpressurePause(int max_wait_ms = 2000) {
+        int last = -1;
+        int stable_ticks = 0;
+        int waited = 0;
+        while (waited < max_wait_ms) {
+            usleep(50ms);
+            waited += 50;
+            int cur = handler.getLastSentBytes();
+            if (cur > 0 && cur == last) {
+                if (++stable_ticks >= 4) {
+                    return cur;
+                }
+            } else {
+                stable_ticks = 0;
+                last = cur;
+            }
+        }
+        return handler.getLastSentBytes();
+    }
+
+    private runSlowReaderCase(string protocol, string url, int size_mb, int max_paused_bytes,
+            *hash<HttpClientConnectionManagerOptions> extra_opts) {
+        int total_bytes = size_mb * 1024 * 1024;
+        string expected_hash = expected_pattern_SHA256(total_bytes);
+
+        hash<HttpClientConnectionManagerOptions> opts = extra_opts ?? <HttpClientConnectionManagerOptions>{};
+        opts.protocol = protocol;
+        opts.ssl_verify_mode = SSL_VERIFY_NONE;
+        opts.max_connections_per_host = 1;
+        opts.request_timeout = 30s;
+
+        HttpClientConnectionManager mgr(opts);
+        on_exit mgr.closeAll();
+
+        HttpClientResponseStream stream = mgr.openStream(url);
+        on_exit stream.cancel();
+        assertEq(200, stream.getStatusCode(), sprintf("%s %s status 200", protocol, url));
+
+        StreamingDigestVerifier verifier();
+        # Read only the first chunk, then pause
+        *binary first = stream.read(15s);
+        assertTrue(exists first && first.size() > 0, sprintf("%s first chunk received", protocol));
+        verifier.feed(first);
+
+        int sent_while_paused = waitForBackpressurePause();
+        assertLt(max_paused_bytes, sent_while_paused,
+            sprintf("%s backpressure bounded server sent bytes while paused: sent=%d max=%d total=%d",
+                protocol, sent_while_paused, max_paused_bytes, total_bytes));
+
+        # Resume reading and verify every single byte arrives intact
+        while (*binary chunk = stream.read(15s)) {
+            verifier.feed(chunk);
+        }
+        assertEq(total_bytes, verifier.getTotal(), sprintf("%s received exact byte count", protocol));
+        assertEq(expected_hash, verifier.finish(), sprintf("%s received exact SHA-256 digest", protocol));
+    }
+
+    h1SizedSlowReaderTest() {
+        # 32 MiB body; with 1 MiB high-water + loopback TCP buffers, sent bytes must stay well below 20 MiB
+        runSlowReaderCase("h1", sprintf("http://127.0.0.1:%d/sized/32", http_port), 32, 20 * 1024 * 1024);
+    }
+
+    h1ChunkedSlowReaderTest() {
+        runSlowReaderCase("h1", sprintf("http://127.0.0.1:%d/chunked/32", http_port), 32, 20 * 1024 * 1024);
+    }
+
+    h1CloseDelimitedSlowReaderTest() {
+        int total_bytes = 32 * 1024 * 1024;
+        string expected_hash = expected_pattern_SHA256(total_bytes);
+
+        Socket listener();
+        listener.bind("127.0.0.1:0");
+        listener.listen();
+        int port = listener.getSocketInfo().port;
+        on_exit listener.close();
+
+        Mutex sm();
+        int sent_bytes = 0;
+        bool stop_srv = False;
+        Queue srv_done();
+
+        background sub () {
+            on_exit srv_done.push(True);
+            try {
+                *Socket client = listener.accept(10s);
+                if (!client) {
+                    return;
+                }
+                on_exit client.close();
+                client.readHTTPHeader(10s);
+                client.send("HTTP/1.1 200 OK\r\nContent-Type: application/octet-stream\r\nConnection: close\r\n\r\n", 10s);
+                int off = 0;
+                while (off < total_bytes) {
+                    {
+                        AutoLock al(sm);
+                        if (stop_srv) {
+                            break;
+                        }
+                    }
+                    int rem = total_bytes - off;
+                    int sz = rem < PatternBlock.size() ? rem : PatternBlock.size();
+                    binary chunk = PatternBlock.substr(0, sz);
+                    client.send(chunk, 15s);
+                    off += sz;
+                    {
+                        AutoLock al(sm);
+                        sent_bytes = off;
+                    }
+                }
+            } catch () {
+            }
+        }();
+        on_exit {
+            {
+                AutoLock al(sm);
+                stop_srv = True;
+            }
+            srv_done.get(15s);
+        }
+
+        HttpClientConnectionManager mgr(<HttpClientConnectionManagerOptions>{
+            "protocol": "h1",
+            "max_connections_per_host": 1,
+            "request_timeout": 30s,
+        });
+        on_exit mgr.closeAll();
+
+        HttpClientResponseStream stream = mgr.openStream(sprintf("http://127.0.0.1:%d/close-delim", port));
+        on_exit stream.cancel();
+        assertEq(200, stream.getStatusCode());
+
+        StreamingDigestVerifier verifier();
+        *binary first = stream.read(15s);
+        assertTrue(exists first && first.size() > 0);
+        verifier.feed(first);
+
+        # Wait until raw server pauses due to TCP backpressure
+        int last = -1;
+        int stable = 0;
+        int waited = 0;
+        while (waited < 2000) {
+            usleep(50ms);
+            waited += 50;
+            int cur;
+            {
+                AutoLock al(sm);
+                cur = sent_bytes;
+            }
+            if (cur > 0 && cur == last) {
+                if (++stable >= 4) {
+                    break;
+                }
+            } else {
+                stable = 0;
+                last = cur;
+            }
+        }
+        int paused_sent;
+        {
+            AutoLock al(sm);
+            paused_sent = sent_bytes;
+        }
+        assertLt(20 * 1024 * 1024, paused_sent,
+            sprintf("H1 close-delimited backpressure bounded server sent bytes: %d", paused_sent));
+
+        while (*binary chunk = stream.read(15s)) {
+            verifier.feed(chunk);
+        }
+        assertEq(total_bytes, verifier.getTotal());
+        assertEq(expected_hash, verifier.finish());
+    }
+
+    h1TlsBufferedResumeTest() {
+        # 2 MiB over HTTPS (HTTP/1.1 over TLS): fits in 1 MiB high-water + TLS/kernel recv buffer so the server
+        # finishes sending ALL 2 MiB while the reader is paused and then stays silent; resuming MUST drain all
+        # buffered/SSL_pending() bytes without hanging for POLLIN.
+        int total_bytes = 2 * 1024 * 1024;
+        string expected_hash = expected_pattern_SHA256(total_bytes);
+
+        HttpClientConnectionManager mgr(<HttpClientConnectionManagerOptions>{
+            "protocol": "h1",
+            "ssl_verify_mode": SSL_VERIFY_NONE,
+            "max_connections_per_host": 1,
+            "request_timeout": 30s,
+        });
+        on_exit mgr.closeAll();
+
+        HttpClientResponseStream stream = mgr.openStream(sprintf("https://127.0.0.1:%d/sized/2", https_port));
+        on_exit stream.cancel();
+        assertEq(200, stream.getStatusCode());
+        assertEq("h1", stream.getProtocol());
+
+        StreamingDigestVerifier verifier();
+        *binary first = stream.read(15s);
+        assertTrue(exists first && first.size() > 0);
+        verifier.feed(first);
+
+        # Wait until server has sent all 2 MiB (and is now silent) while client is paused at 1 MiB
+        int waited = 0;
+        while (waited < 3000 && handler.getLastSentBytes() < total_bytes) {
+            usleep(25ms);
+            waited += 25;
+        }
+        # Give the I/O thread a moment to settle into paused state
+        usleep(100ms);
+
+        while (*binary chunk = stream.read(15s)) {
+            verifier.feed(chunk);
+        }
+        assertEq(total_bytes, verifier.getTotal(), "TLS resume drained all buffered bytes after server went silent");
+        assertEq(expected_hash, verifier.finish());
+    }
+
+    h1LargeSseEventTest() {
+        HttpClientConnectionManager mgr(<HttpClientConnectionManagerOptions>{
+            "protocol": "h1",
+            "max_connections_per_host": 1,
+            "request_timeout": 30s,
+        });
+        on_exit mgr.closeAll();
+
+        HttpClientStreamHandle sh = mgr.acquireStream(sprintf("http://127.0.0.1:%d", http_port));
+        on_exit sh.cancel();
+        Queue sse_q = sh.startSseStreaming("GET", "/sse-large");
+        *hash<auto> ev;
+        while (True) {
+            auto item = sse_q.get(15s);
+            if (!exists item) {
+                break;
+            }
+            if (item.hasKey("err")) {
+                throw "SSE-ERROR", sprintf("%y", item);
+            }
+            if (item.hasKey("data")) {
+                ev = item;
+                break;
+            }
+        }
+        assertTrue(exists ev, "received >1 MiB SSE event without stalling");
+        assertEq("big", ev.event);
+        assertEq(1536 * 1024, ev.data.size());
+    }
+
+    h2SlowReaderTest() {
+        # 16 MiB body; H2 initial stream window is 1 MiB, so sent bytes while paused stay well below 6 MiB
+        runSlowReaderCase("h2", sprintf("https://127.0.0.1:%d/sized/16", https_port), 16, 6 * 1024 * 1024);
+    }
+
+    h2TwoStreamsTest() {
+        int size_mb = 16;
+        int total_bytes = size_mb * 1024 * 1024;
+        string expected_hash = expected_pattern_SHA256(total_bytes);
+
+        HttpClientConnectionManager mgr(<HttpClientConnectionManagerOptions>{
+            "protocol": "h2",
+            "ssl_verify_mode": SSL_VERIFY_NONE,
+            "max_connections_per_host": 1,
+            "request_timeout": 30s,
+        });
+        on_exit mgr.closeAll();
+
+        string base = sprintf("https://127.0.0.1:%d", https_port);
+        HttpClientResponseStream stream_a = mgr.openStream(base + "/sized/16");
+        on_exit stream_a.cancel();
+        assertEq(200, stream_a.getStatusCode());
+        assertEq("h2", stream_a.getProtocol());
+
+        StreamingDigestVerifier verifier();
+        *binary first = stream_a.read(15s);
+        assertTrue(exists first && first.size() > 0);
+        verifier.feed(first);
+
+        int sent_while_paused = waitForBackpressurePause();
+        assertLt(6 * 1024 * 1024, sent_while_paused,
+            sprintf("H2 stream A paused at %d bytes", sent_while_paused));
+
+        # While stream A is paused, stream B on the SAME H2 connection must complete cleanly
+        hash<auto> resp_b = mgr.request(base, "GET", "/small");
+        assertEq(200, resp_b.status_code, "sibling H2 stream B completes while stream A is paused");
+        assertEq("ok-small", resp_b.body);
+
+        # Now resume stream A and verify all 16 MiB
+        while (*binary chunk = stream_a.read(15s)) {
+            verifier.feed(chunk);
+        }
+        assertEq(total_bytes, verifier.getTotal());
+        assertEq(expected_hash, verifier.finish());
+    }
+
+    h3SlowReaderTest() {
+        if (!h3_enabled) {
+            testSkip("HTTP/3 listener not available");
+        }
+        # 32 MiB body; QUIC client initial stream window is 16 MiB, so sent bytes while paused stay below 24 MiB
+        runSlowReaderCase("h3", sprintf("https://127.0.0.1:%d/sized/32", https_port), 32, 24 * 1024 * 1024);
+    }
+
+    h1CancelDropWhilePausedTest() {
+        string base = sprintf("http://127.0.0.1:%d", http_port);
+        HttpClientConnectionManager mgr(<HttpClientConnectionManagerOptions>{
+            "protocol": "h1",
+            "max_connections_per_host": 1,
+            "request_timeout": 15s,
+        });
+        on_exit mgr.closeAll();
+
+        # 1. Explicit cancel() while paused
+        {
+            HttpClientResponseStream s = mgr.openStream(base + "/sized/32");
+            assertEq(200, s.getStatusCode());
+            *binary first = s.read(10s);
+            assertTrue(exists first && first.size() > 0);
+            int sent = waitForBackpressurePause();
+            assertLt(20 * 1024 * 1024, sent);
+            s.cancel();
+            assertThrows("HTTPCLIENT-CANCELLED", sub () { s.read(5s); });
+        }
+        hash<auto> r1 = mgr.request(base, "GET", "/small");
+        assertEq(200, r1.status_code, "pool slot returned after H1 cancel while paused");
+        assertEq("ok-small", r1.body);
+
+        # 2. Implicit drop (destructor) while paused
+        {
+            HttpClientResponseStream s = mgr.openStream(base + "/chunked/32");
+            assertEq(200, s.getStatusCode());
+            *binary first = s.read(10s);
+            assertTrue(exists first && first.size() > 0);
+            int sent = waitForBackpressurePause();
+            assertLt(20 * 1024 * 1024, sent);
+            delete s;
+        }
+        hash<auto> r2 = mgr.request(base, "GET", "/small");
+        assertEq(200, r2.status_code, "pool slot returned after H1 drop while paused");
+        assertEq("ok-small", r2.body);
+
+        # 3. Manager closeAll() / disconnect while paused
+        {
+            HttpClientConnectionManager mgr2(<HttpClientConnectionManagerOptions>{
+                "protocol": "h1",
+                "max_connections_per_host": 1,
+                "request_timeout": 15s,
+            });
+            HttpClientResponseStream s = mgr2.openStream(base + "/sized/32");
+            assertEq(200, s.getStatusCode());
+            *binary first = s.read(10s);
+            assertTrue(exists first && first.size() > 0);
+            int sent = waitForBackpressurePause();
+            assertLt(20 * 1024 * 1024, sent);
+            mgr2.closeAll();
+            # Drain any already-buffered chunks until the close error surfaces
+            bool got_err = False;
+            try {
+                while (*binary c = s.read(5s)) {
+                }
+            } catch (hash<ExceptionInfo> ex) {
+                got_err = True;
+            }
+            assertTrue(got_err, "closeAll() while paused ended stream cleanly with error");
+        }
+    }
+
+    h2CancelWhilePausedTest() {
+        string base = sprintf("https://127.0.0.1:%d", https_port);
+        HttpClientConnectionManager mgr(<HttpClientConnectionManagerOptions>{
+            "protocol": "h2",
+            "ssl_verify_mode": SSL_VERIFY_NONE,
+            "max_connections_per_host": 1,
+            "request_timeout": 15s,
+        });
+        on_exit mgr.closeAll();
+
+        HttpClientResponseStream s = mgr.openStream(base + "/sized/16");
+        assertEq(200, s.getStatusCode());
+        *binary first = s.read(10s);
+        assertTrue(exists first && first.size() > 0);
+        int sent = waitForBackpressurePause();
+        assertLt(6 * 1024 * 1024, sent);
+        s.cancel();
+        assertThrows("HTTPCLIENT-CANCELLED", sub () { s.read(5s); });
+
+        hash<auto> r = mgr.request(base, "GET", "/small");
+        assertEq(200, r.status_code, "H2 stream slot returned after cancel while paused");
+        assertEq("ok-small", r.body);
+    }
+
+    timeoutSemanticsTest() {
+        string base = sprintf("http://127.0.0.1:%d", http_port);
+        HttpClientConnectionManager mgr(<HttpClientConnectionManagerOptions>{
+            "protocol": "h1",
+            "max_connections_per_host": 1,
+            "idle_timeout": 400ms,
+            "request_timeout": 15s,
+        });
+        on_exit mgr.closeAll();
+
+        # 1. Waiting reader longer than idle_timeout must NOT trigger an idle timeout
+        int total_bytes = 4 * 1024 * 1024;
+        string expected_hash = expected_pattern_SHA256(total_bytes);
+        {
+            HttpClientResponseStream s = mgr.openStream(base + "/sized/4");
+            on_exit s.cancel();
+            assertEq(200, s.getStatusCode());
+            StreamingDigestVerifier v();
+            *binary first = s.read(10s);
+            assertTrue(exists first && first.size() > 0);
+            v.feed(first);
+            usleep(700ms);
+            while (*binary chunk = s.read(10s)) {
+                v.feed(chunk);
+            }
+            assertEq(total_bytes, v.getTotal(), "waiting reader survived past idle_timeout");
+            assertEq(expected_hash, v.finish());
+        }
+
+        # 2. A server that stops sending MUST still trigger a read timeout
+        {
+            on_exit handler.stall_release.push(True);
+            HttpClientResponseStream s = mgr.openStream(base + "/stall");
+            on_exit s.cancel();
+            assertEq(200, s.getStatusCode());
+            *binary first = s.read(10s);
+            assertEq(binary("first-chunk"), first);
+            assertThrows("HTTPCLIENT-TIMEOUT", sub () { s.read(300ms); });
+        }
+    }
+
+    wholeResponseTest() {
+        string base = sprintf("http://127.0.0.1:%d", http_port);
+        HttpClientConnectionManager mgr(<HttpClientConnectionManagerOptions>{
+            "protocol": "h1",
+            "request_timeout": 15s,
+        });
+        on_exit mgr.closeAll();
+
+        hash<auto> resp = mgr.request(base, "GET", "/whole");
+        assertEq(200, resp.status_code);
+        assertEq(handler.whole_body.size(), resp.body.size());
+        assertEq(SHA256(handler.whole_body), SHA256(resp.body));
+    }
+}
