@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""The standard modules mark the host types that tenant-isolated code may see.
+r"""The standard modules mark the host types that tenant-isolated code may see.
 
 A host that runs tenants in sandboxed, tenant-isolated Programs gives each such Program a read-only view of the data
 provider type cache that holds only the tenant's own types and the types that the host has explicitly marked
@@ -73,7 +73,7 @@ def inner(literal):
 
 
 def scan():
-    """Returns {rel path: (registered, marked)} for every qlib source file that registers a process-wide data
+    r"""Returns {rel path: (registered, marked)} for every qlib source file that registers a process-wide data
     provider type with a literal path, where \a registered is the set of literal paths given to registerType() and
     \a marked is the set of literal paths named in the file's mark statements."""
     rv = {}
