@@ -873,6 +873,9 @@ bool known = RestSchemaTableDataProvider::hasRecordField(provider.getRecordType(
     }
 
     #! Updates the records matching the search criteria and returns how many were updated
+    /** @note \c getWriteBody() omits keys whose value is @ref nothing before sending the request; pass @ref NULL to
+        send a JSON \c null value
+    */
     private int updateRecordsImpl(hash<auto> set, *hash<auto> where_cond, *hash<auto> search_options) {
         checkMutationOptions("an update", search_options);
         list<hash<auto>> ids = getTargetIds(where_cond, search_options, "update");

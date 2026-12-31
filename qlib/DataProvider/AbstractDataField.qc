@@ -845,6 +845,23 @@ public class AbstractDataField inherits Qore::Serializable {
         if (!exists value && exists (auto dv = getDefaultValue())) {
             return dv;
         }
+        return acceptsValueWithoutDefault(value);
+    }
+
+    #! Returns the value if it can be assigned to the field, without substituting the field's default value
+    /** Used when updating existing records so that a key present with @ref nothing sets the field to empty instead of
+        applying the field's default value; mandatory fields raise the error of their type.
+
+        @param value the value to validate and convert
+
+        @return the validated/converted value
+
+        @throw TYPE-VALUE-ERROR the value cannot be assigned to the field's type
+        @throw FIELD-VALUE-ERROR the value is not in the field's allowed values
+
+        @since DataProvider 3.77
+    */
+    auto acceptsValueWithoutDefault(auto value) {
         try {
             # first do any value / type filtering / conversions
             value = getType().acceptsValue(value);

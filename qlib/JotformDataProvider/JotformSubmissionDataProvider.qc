@@ -226,7 +226,8 @@ public class JotformSubmissionDataProvider inherits JotformDataProviderBase {
     }
 
     #! Updates the single submission
-    /** @param set the fields to update
+    /** @param set the fields to update; note that form-encoded submission requests (\c doPostFormEncoded()) omit keys
+        whose value is @ref nothing rather than sending an empty value
         @param where_cond search condition; if non-empty, the submission is read and matched before updating
         @param search_options optional search options used when evaluating \a where_cond
 
