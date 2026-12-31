@@ -296,6 +296,11 @@ module HttpServerAsyncIo {
 
     @section httpserverasyncio_relnotes Release Notes
 
+    @subsection httpserverasyncio_v1_26 Version 1.26
+    - the \c after_send callback of a response over HTTP/2 or HTTP/3 is no longer called with @ref False "False" for a
+      response that was completely sent if the client closed the connection or the server stopped right afterwards; the
+      same holds over HTTP/1.1 if the listener or the controller stopped right afterwards
+
     @subsection httpserverasyncio_v1_25 Version 1.25
     - @ref HttpServerAsyncIo::HttpAcceptPollOperation "HttpAcceptPollOperation" uses the TLS settings that it is given
       also if the listener has a certificate or the caller runs the handshake, and those of the listener if they are
