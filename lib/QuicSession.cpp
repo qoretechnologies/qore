@@ -1127,7 +1127,10 @@ static bool quic_test_undelivered(std::vector<int>& fds) {
     return quic_test_undelivered_locked(fds);
 }
 
-//! Reads the kernel drop counter of a UDP socket via SO_MEMINFO (Linux); returns false when unavailable
+//! Reads the kernel drop counter of a UDP socket via SO_MEMINFO (Linux); returns false when unavailable.
+/** "drops" counts from the socket's creation, while sent and read are counted only since the QUIC test clock was
+    first advanced.
+*/
 static bool quic_test_socket_drops(int fd, uint32_t& drops) {
 #if defined(__linux__) && defined(SO_MEMINFO)
     uint32_t meminfo[SK_MEMINFO_VARS] = {};
