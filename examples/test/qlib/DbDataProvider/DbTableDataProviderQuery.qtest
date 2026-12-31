@@ -35,6 +35,10 @@
 %define NoSqlite3
 %endtry
 
+%try-module pgsql
+%define NoPgsql
+%endtry
+
 %exec-class DbTableDataProviderQueryTest
 
 class ReferenceMemoryProvider inherits AbstractDataProvider {
@@ -95,6 +99,8 @@ public class DbTableDataProviderQueryTest inherits QUnit::Test {
             \testSqlReviewR2Cases());
         addTestCase("randomized differential SQLite vs ReferenceMemoryProvider (250 fixed-seed queries)",
             \testRandomizedDifferentialSqlite());
+        addTestCase("PostgreSQL native pushdown, date/time separation, and stored numeric NaN rule",
+            \testPostgresqlPushdownAndNan());
         set_return_value(main());
     }
 
@@ -840,5 +846,116 @@ public class DbTableDataProviderQueryTest inherits QUnit::Test {
             assertEq(expected, actual, sprintf("random differential query #%d (source_text=%y) failed: %y",
                 iter, plan.executable && run_opts.source_text, q));
         }
+    }
+
+    testPostgresqlPushdownAndNan() {
+%ifdef NoPgsql
+        testSkip("pgsql module not available");
+%endif
+        *string connstr = ENV.QORE_DB_CONNSTR_PGSQL;
+        if (!connstr) {
+            testSkip("QORE_DB_CONNSTR_PGSQL is not set");
+        }
+        Datasource pgds(connstr);
+        string tname = sprintf("dpq_pg_%d_%d", getpid(), rand() % 1000000);
+        pgds.exec("create table %s (id integer primary key, grp integer, price numeric(10, 2), "
+            "label text, ts timestamptz, d date, t time)", tname);
+        on_exit {
+            try {
+                pgds.exec("drop table if exists %s", tname);
+                pgds.commit();
+            } catch () {
+            }
+            pgds.close();
+        }
+        pgds.exec("insert into %s (id, grp, price, label, ts, d, t) values "
+            "(1, 10, 15.50, 'Alpha', '2026-01-01T10:00:00Z', '2026-01-01', '10:00:00'), "
+            "(2, 10, 25.00, 'alpha', '2026-01-01T11:00:00+01:00', '2026-01-02', '11:00:00'), "
+            "(3, 20, NULL, 'Beta', NULL, NULL, NULL), "
+            "(4, 30, 'NaN'::numeric, 'Gamma', '2026-01-01T09:00:00-02:00', '2026-01-03', '09:00:00')", tname);
+        pgds.commit();
+
+        Table pgt(pgds, tname);
+        DbTableDataProvider pgprov(pgt.getTable());
+        hash<DataProviderQueryOptions> local_opts = <DataProviderQueryOptions>{
+            "allow_local": True,
+            "max_scan_records": 100,
+        };
+
+        # 1. PG numeric(10, 2) stays pushed natively (allow_local=False); stored 'NaN'::numeric follows PG's rule
+        #    (in PG, 'NaN'::numeric > 20n is TRUE, sorting after all finite numbers and before NULL)
+        hash<DataProviderQuery> q_num = <DataProviderQuery>{
+            "where_cond": <DataProviderExpression>{
+                "exp": DP_SEARCH_OP_GT,
+                "args": (<DataProviderFieldReference>{"field": "price"}, 20n),
+            },
+            "output": (
+                <DataProviderQueryOutput>{"name": "id", "expression": <DataProviderFieldReference>{"field": "id"}},
+                <DataProviderQueryOutput>{"name": "price", "expression": <DataProviderFieldReference>{"field": "price"}},
+            ),
+            "order_by": (
+                <DataProviderQueryOrder>{"name": "price", "desc": False},
+                <DataProviderQueryOrder>{"name": "id", "desc": False},
+            ),
+        };
+        hash<DataProviderQueryPlan> p_num = pgprov.planQuery(q_num);
+        assertTrue(p_num.executable, "PG numeric query executes natively without allow_local");
+        assertEq(0, (select p_num.steps, $1.location == "local").size());
+        # Row 2 (25.00) and Row 4 ('NaN'::numeric, which PG considers > 20)
+        assertEq((2, 4), (map $1.id, collect(pgprov.searchQuery(q_num))));
+
+        # 2. PG timestamptz with mixed UTC offsets pushes natively (10:00Z == 11:00+01:00 -> rows 1 & 2)
+        hash<DataProviderQuery> q_ts = <DataProviderQuery>{
+            "where_cond": <DataProviderExpression>{
+                "exp": DP_SEARCH_OP_EQ,
+                "args": (<DataProviderFieldReference>{"field": "ts"}, 2026-01-01T10:00:00Z),
+            },
+            "output": (
+                <DataProviderQueryOutput>{"name": "id", "expression": <DataProviderFieldReference>{"field": "id"}},
+                <DataProviderQueryOutput>{"name": "price", "expression": <DataProviderFieldReference>{"field": "price"}},
+            ),
+            "order_by": (<DataProviderQueryOrder>{"name": "id", "desc": False},),
+        };
+        assertTrue(pgprov.planQuery(q_ts).executable);
+        assertEq((1, 2), (map $1.id, collect(pgprov.searchQuery(q_ts))));
+
+        # 3. L3/L4 live on PG: date vs time and time vs date literal stay local (avoiding PG type errors)
+        hash<DataProviderQuery> q_dt = <DataProviderQuery>{
+            "where_cond": <DataProviderExpression>{
+                "exp": DP_SEARCH_OP_EQ,
+                "args": (<DataProviderFieldReference>{"field": "t"}, <DataProviderFieldReference>{"field": "d"}),
+            },
+        };
+        assertFalse(pgprov.getQueryCapabilities(q_dt).supports_where, "PG date vs time stays local");
+        hash<DataProviderQuery> q_tl = <DataProviderQuery>{
+            "where_cond": <DataProviderExpression>{
+                "exp": DP_SEARCH_OP_EQ,
+                "args": (<DataProviderFieldReference>{"field": "t"}, 2026-01-01T10:00:00Z),
+            },
+        };
+        assertFalse(pgprov.getQueryCapabilities(q_tl).supports_where, "PG time vs date literal stays local");
+
+        # 4. Differential non-NaN rows against ReferenceMemoryProvider on PG
+        list<hash<auto>> finite_rows = collect(pgprov.searchRecords({"id": op_le(3)}, {"orderby": "id"}));
+        ReferenceMemoryProvider pg_ref(finite_rows);
+        hash<DataProviderQuery> q_grp = <DataProviderQuery>{
+            "where_cond": <DataProviderExpression>{
+                "exp": DP_SEARCH_OP_LE,
+                "args": (<DataProviderFieldReference>{"field": "id"}, 3),
+            },
+            "group_by": (<DataProviderFieldReference>{"field": "grp"},),
+            "output": (
+                <DataProviderQueryOutput>{"name": "grp", "expression": <DataProviderFieldReference>{"field": "grp"}},
+                <DataProviderQueryOutput>{"name": "cnt", "aggregate": DataProviderAggregate::Count},
+                <DataProviderQueryOutput>{
+                    "name": "tot",
+                    "expression": <DataProviderFieldReference>{"field": "price"},
+                    "aggregate": DataProviderAggregate::Sum,
+                },
+            ),
+            "order_by": (<DataProviderQueryOrder>{"name": "grp", "desc": False},),
+        };
+        assertEq(collect(pg_ref.searchQuery(q_grp, local_opts)),
+            collect(pgprov.searchQuery(q_grp, local_opts)));
     }
 }
