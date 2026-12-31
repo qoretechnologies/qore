@@ -307,6 +307,9 @@ module HttpServerAsyncIo {
       for a response
     - a controller that still exists when the program ends (one that a module holds) is stopped before the modules are
       released, so that the stop does not wait for a request that arrives meanwhile
+    - an @ref HttpServerAsyncIo::HttpAsyncSocketIoController "HttpAsyncSocketIoController" and the object of an SSE
+      stream (@ref HttpServerAsyncIo::AbstractSseConnection "AbstractSseConnection") cannot be copied; an attempt raises
+      \c COPY-ERROR
 
     @subsection httpserverasyncio_v1_26 Version 1.26
     - HTTP/1.1 WebSocket frame processing now enters the handler's per-frame thread-local context

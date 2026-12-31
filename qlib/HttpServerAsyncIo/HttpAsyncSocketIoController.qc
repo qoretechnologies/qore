@@ -1551,6 +1551,17 @@ public class HttpAsyncSocketIoController {
     }
     #! @endcond
 
+    #! Raises an exception: a controller cannot be copied
+    /** A copy would have the original's registrations and operations
+
+        @throw COPY-ERROR always
+
+        @since HttpServerAsyncIo 1.27
+    */
+    copy() {
+        throw "COPY-ERROR", "this object cannot be copied";
+    }
+
     #! Destructor stops the controller
     /** A stop of the controller in progress in another thread is waited for, also in a callback of the async I/O
         controller, where the flushes of the stop in progress do not wait for the callback meanwhile (see stop())

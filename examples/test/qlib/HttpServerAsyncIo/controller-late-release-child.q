@@ -4,7 +4,7 @@
 # Copyright (C) 2026 Qore Technologies, s.r.o.
 
 # Child program of ControllerLateRelease.qtest: ends with a controller that a module holds that is released after
-# HttpServerAsyncIo, or starts such a controller while the modules are released
+# HttpServerAsyncIo, also after an attempt to copy it, or starts such a controller while the modules are released
 
 %modern
 
@@ -30,6 +30,15 @@ class ControllerLateReleaseChild {
         HttpAsyncSocketIoController controller(io, new LateReleaseLogger());
         if (state == "started") {
             controller.start();
+        }
+        if (state == "copied") {
+            # a copy would take the original's entry for the end of the program with it when it is destroyed
+            try {
+                controller.copy();
+                print("the controller was copied\n");
+            } catch (hash<ExceptionInfo> ex) {
+                print(ex.err + "\n");
+            }
         }
         LateReleaseStore::set(controller);
         print("end of the program\n");
