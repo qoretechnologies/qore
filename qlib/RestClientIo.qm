@@ -48,7 +48,7 @@
 %requires json
 
 module RestClientIo {
-    version = "1.44";
+    version = "1.45";
     desc = "REST client over HTTP/1.1, HTTP/2, and HTTP/3 connections";
     author = "Qore Technologies, s.r.o.";
     url = "https://qore.org";
@@ -288,6 +288,14 @@ resp = rc.restGet("/api/data");
     it is in the I/O threads for the messages of every asynchronous request.
 
     @section restclientio_relnotes Release Notes
+
+    @subsection restclientio_v1_45 Version 1.45
+    - @ref RestClientIo::RestClientIo::restDoRawRequestInputStream() "restDoRawRequestInputStream()" supports an
+      optional \c max_body_size per-call option limiting the post-decompression response body size
+      (\c HTTP-CLIENT-RESPONSE-BODY-TOO-LARGE) and treats an empty response body (0 bytes on the wire) with a
+      \c Content-Encoding as an empty stream rather than a truncated compressed stream; an open response stream holds a
+      connection or stream slot in the client's pool until EOF or destruction (exhausting the pool raises
+      \c HTTPCLIENT-CAPACITY-ERROR)
 
     @subsection restclientio_v1_44 Version 1.44
     - added @ref RestClientIo::RestClientIo::getServiceClockOffset() "getServiceClockOffset()", which returns how far
@@ -2250,6 +2258,7 @@ RestClientIo rest2({"url": "https://api.example.com", "data": "xml"}, shared_mgr
                 "data",
                 "encode_chars",
                 "error_passthru",
+                "max_body_size",
                 "max_redirects",
                 "pre_encoded_urls",
                 "redirect_passthru",
@@ -4945,8 +4954,11 @@ while (*binary chunk = resp.stream.read(64 * 1024)) {
             @param body the pre-serialized request body, if any
             @param hdr additional request headers
             @param call_opts options for this request; see @ref restDoRequestWithOptions() for their meaning:
-            \c content_encoding, \c data, \c encode_chars, \c error_passthru, \c max_redirects,
-            \c pre_encoded_urls, \c redirect_passthru, \c send_encoding, \c sensitive_headers, \c timeout
+            \c content_encoding, \c data, \c encode_chars, \c error_passthru, \c max_body_size, \c max_redirects,
+            \c pre_encoded_urls, \c redirect_passthru, \c send_encoding, \c sensitive_headers, \c timeout.
+            The optional \c max_body_size option (non-negative integer; \c 0 or unset means no limit) limits the
+            number of bytes read from the stream after decompression; exceeding it cancels the stream and raises
+            \c HTTP-CLIENT-RESPONSE-BODY-TOO-LARGE.
 
             @return the stream of the response's body and the information about the response
 
@@ -4955,19 +4967,23 @@ while (*binary chunk = resp.stream.read(64 * 1024)) {
             @ref MaxSseErrorBodyBytes bytes of its body are read for the argument of the exception
             @throw ENCODING-ERROR the \c Content-Encoding header of the response names an unsupported or malformed
             coding, or too many codings
+            @throw HTTP-CLIENT-RESPONSE-BODY-TOO-LARGE (while reading) the decoded body exceeded \c max_body_size
 
             @note
             - The body is given as received, after its content encoding is decoded: it is neither deserialized nor
               validated with the schema of the client, and \c rest_body_auth_error_check does not apply, as all of
               these need the whole body
-            - The size of the stream is not limited; the \c max_response_body_size option of the client applies to
-              bodies that are held in memory
+            - The \c max_response_body_size option of the client is not applied to streamed responses (it applies only
+              to bodies held in memory); use the optional \c max_body_size call option to limit a streamed body after
+              decompression (no default limit)
             - The timeout (the \c timeout option, or that of the client) limits the wait for the headers of the
               response and then each wait for more data; there is no limit for the whole body.  A read raises
               \c HTTPCLIENT-TIMEOUT if no data arrived in this time; without a timeout, it waits until data arrives or
               the connection ends
-            - A stream that is not read to its end holds its connection, or its stream on a shared connection, until
-              it is deleted, which cancels the request
+            - An open stream holds a place in the connection pool (a connection on HTTP/1.1, or a concurrent stream
+              slot on HTTP/2 and HTTP/3) until it is read to its end or deleted (which cancels the request without
+              waiting or throwing); if all places in the pool are held by unread streams, another request fails with
+              \c HTTPCLIENT-CAPACITY-ERROR (or \c HTTPCLIENT-TIMEOUT if waiting for a slot times out)
             - An error that ended the body raises an exception in each read, so that a body that was cut off is never
               taken for a complete one
 
@@ -5063,6 +5079,11 @@ while (*binary chunk = resp.stream.read(64 * 1024)) {
             if (exists call_opts.attempt_callback && !call_opts.attempt_callback.callp()) {
                 throw "RESTCLIENTIO-OPTION-ERROR",
                     sprintf("attempt_callback must be callable; got %y", call_opts.attempt_callback.type());
+            }
+            if (exists call_opts.max_body_size
+                    && (call_opts.max_body_size.typeCode() != NT_INT || call_opts.max_body_size < 0)) {
+                throw "RESTCLIENTIO-OPTION-ERROR",
+                    sprintf("max_body_size must be a non-negative integer; got %y", call_opts.max_body_size);
             }
             # the values take the rule of the client's boolean options (qore#9045)
             # in a new hash, as the caller's can have a value type that takes no bool
@@ -5776,7 +5797,7 @@ hash<RestClient::RestResponseInfo> resp = client.restDoRequestWithResponseLimit(
                     # If refresh fails, return the original 401 response
                     if (keep_stream) {
                         return finishStreamedRequest(raw_resp, prepared, method, path, hdr, call_extra_sens,
-                            \response_stream);
+                            \response_stream, call_opts.max_body_size);
                     }
                     return buildResponse(raw_resp, prepared.error_passthru,
                         prepared.allow_any_response, method, path, hdr,
@@ -5802,7 +5823,7 @@ hash<RestClient::RestResponseInfo> resp = client.restDoRequestWithResponseLimit(
 
             if (keep_stream) {
                 return finishStreamedRequest(raw_resp, prepared, method, path, hdr, call_extra_sens,
-                    \response_stream);
+                    \response_stream, call_opts.max_body_size);
             }
 
             # 5. Deserialize
@@ -5948,17 +5969,23 @@ hash<RestClient::RestResponseInfo> resp = client.restDoRequestWithResponseLimit(
             }
             list<string> codings = HttpClientIo::HttpClientStreamHandle::getContentCodings(
                 headers."content-encoding");
-            # RFC 9110 section 8.4: the codings are decoded in reverse order
-            for (int i = codings.size() - 1; i >= 0; --i) {
-                stream = new TransformInputStream(stream, get_decompressor(ContentCodingAlgorithms{codings[i]}));
+            if (!codings) {
+                return stream;
             }
-            return stream;
+            # RFC 9110 section 8.4: the codings are decoded in reverse order; resolve lazily on first read/peek so an
+            # empty body (0 bytes on the wire) with Content-Encoding returns clean EOF rather than a decompression error
+            list<string> algs = ();
+            for (int i = codings.size() - 1; i >= 0; --i) {
+                algs += ContentCodingAlgorithms{codings[i]};
+            }
+            return new RestClientIoEmptyAwareDecodedInputStream(stream, algs);
         }
 
         #! Returns the information about a response and gives the stream of its body, or raises its error
         private:internal hash<RestClient::RestResponseInfo> finishStreamedRequest(hash<auto> raw,
                 hash<auto> prepared, string method, string path, *hash<auto> hdr,
-                *hash<string, bool> call_extra_sens, *reference<*Qore::InputStream> response_stream) {
+                *hash<string, bool> call_extra_sens, *reference<*Qore::InputStream> response_stream,
+                *int max_body_size) {
             if (raw.status_code >= 300 && !prepared.error_passthru) {
                 loadStreamedErrorBody(\raw);
                 # this raises the error of the response
@@ -5969,7 +5996,11 @@ hash<RestClient::RestResponseInfo> resp = client.restDoRequestWithResponseLimit(
             body_stream.setClient(self, *hash<auto> sub (hash<ExceptionInfo> ex) {
                 return maskRequestException(ex, hdr, call_extra_sens);
             });
-            response_stream = getDecodedStream(body_stream, raw.headers);
+            Qore::InputStream decoded_stream = getDecodedStream(body_stream, raw.headers);
+            if (max_body_size > 0) {
+                decoded_stream = new RestClientIoLimitedInputStream(decoded_stream, body_stream, max_body_size);
+            }
+            response_stream = decoded_stream;
             return buildResponse(raw - ("body", "body_stream"), True, True, method, path, hdr,
                 prepared.serialized_body, prepared.request_context);
         }
@@ -13341,7 +13372,25 @@ final class RestClientIoBodyInputStream inherits Qore::InputStream {
 
     #! Cancels the request if the body was not received to its end
     destructor() {
-        if (!done && get_object_unique_hash(self) == holder_id) {
+        if (get_object_unique_hash(self) == holder_id) {
+            cancel();
+        }
+    }
+
+    #! Cancels the underlying stream if it has not ended yet; idempotent and never throws
+    /** Any subsequent @ref read() or @ref peek() raises \c HTTPCLIENT-STREAM-CANCELLED so a cancelled transfer is
+        never mistaken for a clean end of body.
+    */
+    cancel() {
+        if (!done) {
+            done = True;
+            pending = ();
+            if (!error && !stream_error) {
+                stream_error = {
+                    "err": "HTTPCLIENT-STREAM-CANCELLED",
+                    "desc": "the response body stream was cancelled before the end of the body",
+                };
+            }
             try {
                 stream.cancel();
             } catch (hash<ExceptionInfo> ex) {
@@ -13474,6 +13523,135 @@ final class RestClientIoBodyInputStream inherits Qore::InputStream {
         }
         pending += binary(data);
         return data.size();
+    }
+}
+
+#! Decodes one or more Content-Encoding transforms lazily, treating a 0-byte wire body as clean EOF
+/** Not exported.  If the underlying wire stream ends immediately with 0 bytes (e.g. \c Content-Length: 0 with
+    \c Content-Encoding: gzip), this stream returns clean EOF without constructing the decompressor.  If at least one
+    byte arrives, the decompression transform chain is constructed and any truncated or malformed compressed stream
+    raises its normal decompression error.
+*/
+final class RestClientIoEmptyAwareDecodedInputStream inherits Qore::InputStream {
+    private:internal {
+        Qore::InputStream raw_stream;
+        list<string> algorithms;
+        *Qore::InputStream decoded;
+        bool empty_eof = False;
+    }
+
+    constructor(Qore::InputStream raw_stream, list<string> algorithms) {
+        self.raw_stream = raw_stream;
+        self.algorithms = algorithms;
+    }
+
+    copy() {
+        throw "COPY-ERROR", "the stream of a response cannot be copied";
+    }
+
+    *binary read(int limit) {
+        if (!ensureDecoded()) {
+            return;
+        }
+        return decoded.read(limit);
+    }
+
+    int peek() {
+        if (!ensureDecoded()) {
+            return -1;
+        }
+        return decoded.peek();
+    }
+
+    private:internal bool ensureDecoded() {
+        if (empty_eof) {
+            return False;
+        }
+        if (decoded) {
+            return True;
+        }
+        if (raw_stream.peek() < 0) {
+            empty_eof = True;
+            return False;
+        }
+        Qore::InputStream s = raw_stream;
+        foreach string alg in (algorithms) {
+            s = new TransformInputStream(s, get_decompressor(alg));
+        }
+        decoded = s;
+        return True;
+    }
+}
+
+#! Enforces an optional decoded body size limit on a streamed response; see RestClientIo::restDoRawRequestInputStream()
+/** Not exported.  Counts bytes after content-encoding decompression; exceeding the limit cancels the underlying
+    response stream and raises \c HTTP-CLIENT-RESPONSE-BODY-TOO-LARGE on this and every subsequent read.
+*/
+final class RestClientIoLimitedInputStream inherits Qore::InputStream {
+    private:internal {
+        Qore::InputStream inner;
+        RestClientIoBodyInputStream raw_stream;
+        int max_bytes;
+        int total_read = 0;
+        bool exceeded = False;
+        *binary buffered;
+    }
+
+    constructor(Qore::InputStream inner, RestClientIoBodyInputStream raw_stream, int max_bytes) {
+        self.inner = inner;
+        self.raw_stream = raw_stream;
+        self.max_bytes = max_bytes;
+    }
+
+    copy() {
+        throw "COPY-ERROR", "the stream of a response cannot be copied";
+    }
+
+    *binary read(int limit) {
+        checkExceeded();
+        if (exists buffered) {
+            binary b = remove buffered;
+            if (limit > 0 && b.size() > limit) {
+                buffered = b.substr(limit);
+                b = b.substr(0, limit);
+            }
+            return b;
+        }
+        int remaining = max_bytes - total_read;
+        # read at most remaining + 1 bytes so we detect exceeding max_bytes immediately without buffering unbounded data
+        int want = limit > 0 ? min(limit, remaining + 1) : remaining + 1;
+        *binary chunk = inner.read(want);
+        if (!exists chunk) {
+            return;
+        }
+        if (total_read + chunk.size() > max_bytes) {
+            exceeded = True;
+            raw_stream.cancel();
+            throw "HTTP-CLIENT-RESPONSE-BODY-TOO-LARGE",
+                sprintf("the decoded response stream exceeded the maximum body size of %d bytes", max_bytes);
+        }
+        total_read += chunk.size();
+        return chunk;
+    }
+
+    int peek() {
+        checkExceeded();
+        if (exists buffered && buffered.size()) {
+            return buffered[0];
+        }
+        *binary chunk = read(1);
+        if (!exists chunk || !chunk.size()) {
+            return -1;
+        }
+        buffered = chunk;
+        return chunk[0];
+    }
+
+    private:internal checkExceeded() {
+        if (exceeded) {
+            throw "HTTP-CLIENT-RESPONSE-BODY-TOO-LARGE",
+                sprintf("the decoded response stream exceeded the maximum body size of %d bytes", max_bytes);
+        }
     }
 }
 

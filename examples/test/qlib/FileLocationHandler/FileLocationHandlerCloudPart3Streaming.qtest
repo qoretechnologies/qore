@@ -1,0 +1,1597 @@
+#!/usr/bin/env qore
+# -*- mode: qore; indent-tabs-mode: nil -*-
+
+/*  FileLocationHandlerCloudPart3Streaming.qtest Copyright 2026 Qore Technologies, s.r.o.
+
+    Permission is hereby granted, free of charge, to any person obtaining a
+    copy of this software and associated documentation files (the "Software"),
+    to deal in the Software without restriction, including without limitation
+    the rights to use, copy, modify, merge, publish, distribute, sublicense,
+    and/or sell copies of the Software, and to permit persons to whom the
+    Software is furnished to do so, subject to the following conditions:
+
+    The above copyright notice and this permission notice shall be included in
+    all copies or substantial portions of the Software.
+
+    THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR
+    IMPLIED, INCLUDING BUT NOT LIMITED TO THE WARRANTIES OF MERCHANTABILITY,
+    FITNESS FOR A PARTICULAR PURPOSE AND NONINFRINGEMENT. IN NO EVENT SHALL THE
+    AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER
+    LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING
+    FROM, OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER
+    DEALINGS IN THE SOFTWARE.
+*/
+
+%modern
+
+%prepend-module-path "${SCRIPT_DIR}/../../../../qlib"
+
+%requires Util
+%requires QUnit
+%requires Mime
+%requires HttpClientIo
+%requires RestClient
+%requires RestClientIo
+%requires ConnectionProvider
+%requires FileLocationHandler
+%requires GoogleCloudStorageRestClient
+%requires GoogleCloudStorageDataProvider
+%requires OneDriveRestClient
+%requires OneDriveDataProvider
+%requires SharePointDataProvider
+%requires json
+
+%exec-class FileLocationHandlerCloudPart3StreamingTest
+
+#! Deterministic HTTP/1.1 test server supporting staged streaming, redirects, 308/202 uploads, and mid-body disconnects
+class StagedCloudHttpServer {
+    private {
+        Socket listener();
+        int port;
+        bool stopping = False;
+        Counter active_threads();
+        code handler;
+    }
+
+    constructor(code handler) {
+        self.handler = handler;
+        listener.bind("127.0.0.1:0", True);
+        listener.listen(32);
+        port = listener.getSocketInfo().port;
+        active_threads.inc();
+        background acceptLoop();
+    }
+
+    int getPort() {
+        return port;
+    }
+
+    string getUrl() {
+        return sprintf("http://127.0.0.1:%d", port);
+    }
+
+    stop() {
+        stopping = True;
+        try {
+            listener.close();
+        } catch () {
+        }
+        active_threads.waitForZero(10s);
+    }
+
+    private acceptLoop() {
+        on_exit active_threads.dec();
+        while (!stopping) {
+            *Socket client;
+            try {
+                client = listener.accept(200ms);
+            } catch () {
+                if (stopping) {
+                    break;
+                }
+                continue;
+            }
+            if (!client) {
+                continue;
+            }
+            active_threads.inc();
+            background handleConn(client);
+        }
+    }
+
+    private handleConn(Socket sock) {
+        on_exit {
+            try {
+                sock.close();
+            } catch () {
+            }
+            active_threads.dec();
+        }
+        try {
+            while (!stopping) {
+                *hash<auto> req = readRequest(sock);
+                if (!req) {
+                    return;
+                }
+                hash<auto> spec = handler(req);
+                sendResponse(sock, spec);
+                if (spec.close_after || spec.disconnect_mid_body
+                        || (req.headers.connection ?? "").lwr() == "close") {
+                    return;
+                }
+            }
+        } catch () {
+        }
+    }
+
+    private *hash<auto> readRequest(Socket sock) {
+        binary raw = binary();
+        int hdr_end = -1;
+        while (hdr_end < 0) {
+            *binary chunk;
+            try {
+                chunk = sock.recvBinary(0, 5s);
+            } catch () {
+                return NOTHING;
+            }
+            if (!chunk || !chunk.size()) {
+                return NOTHING;
+            }
+            raw += chunk;
+            hdr_end = raw.find(<0d0a0d0a>);
+        }
+        string hdr_str = raw.substr(0, hdr_end).toString("UTF-8");
+        binary rest_buf = raw.substr(hdr_end + 4);
+        list<string> lines = hdr_str.split("\r\n");
+        if (!lines) {
+            return NOTHING;
+        }
+        list<string> parts = lines[0].split(" ");
+        if (parts.size() < 2) {
+            return NOTHING;
+        }
+        hash<string, string> headers;
+        for (int i = 1; i < lines.size(); ++i) {
+            int colon = lines[i].find(":");
+            if (colon > 0) {
+                headers{trim(lines[i].substr(0, colon).lwr())} = trim(lines[i].substr(colon + 1));
+            }
+        }
+
+        binary body = binary();
+        if ((headers."transfer-encoding" ?? "").lwr().find("chunked") >= 0) {
+            body = readChunkedBody(sock, rest_buf);
+        } else if (headers."content-length".val()) {
+            int cl = headers."content-length".toInt();
+            body = rest_buf;
+            while (body.size() < cl) {
+                *binary more = sock.recvBinary(0, 10s);
+                if (!more || !more.size()) {
+                    break;
+                }
+                body += more;
+            }
+            if (body.size() > cl) {
+                body = body.substr(0, cl);
+            }
+        }
+
+        return {
+            "method": parts[0],
+            "path": parts[1],
+            "headers": headers,
+            "body": body,
+        };
+    }
+
+    private binary readChunkedBody(Socket sock, binary buf) {
+        binary out = binary();
+        while (True) {
+            while (buf.find(<0d0a>) < 0) {
+                *binary more = sock.recvBinary(0, 10s);
+                if (!more || !more.size()) {
+                    return out;
+                }
+                buf += more;
+            }
+            int nl = buf.find(<0d0a>);
+            string sz_line = buf.substr(0, nl).toString("UTF-8");
+            int semi = sz_line.find(";");
+            if (semi >= 0) {
+                sz_line = sz_line.substr(0, semi);
+            }
+            int sz = int("0x" + trim(sz_line));
+            buf = buf.substr(nl + 2);
+            if (sz == 0) {
+                return out;
+            }
+            while (buf.size() < sz + 2) {
+                *binary more = sock.recvBinary(0, 10s);
+                if (!more || !more.size()) {
+                    return out;
+                }
+                buf += more;
+            }
+            out += buf.substr(0, sz);
+            buf = buf.substr(sz + 2);
+        }
+    }
+
+    private sendResponse(Socket sock, hash<auto> spec) {
+        int status = spec.status ?? 200;
+        string reason = spec.reason ?? defaultReason(status);
+        hash<string, string> hdrs = spec.headers ?? {};
+
+        if (spec.staged_chunks) {
+            # Send headers with Content-Length or chunked
+            int total = 0;
+            foreach auto item in (spec.staged_chunks) {
+                if (item.data) {
+                    total += item.data.size();
+                }
+            }
+            if (spec.declare_length) {
+                hdrs."Content-Length" = string(spec.declare_length);
+            } else {
+                hdrs."Content-Length" = string(total);
+            }
+            if (!hdrs."Connection") {
+                hdrs."Connection" = spec.close_after ? "close" : "keep-alive";
+            }
+            string head = sprintf("HTTP/1.1 %d %s\r\n", status, reason);
+            foreach string k in (keys hdrs) {
+                head += sprintf("%s: %s\r\n", k, hdrs{k});
+            }
+            head += "\r\n";
+            sock.send(binary(head));
+            foreach auto item in (spec.staged_chunks) {
+                if (item.wait_queue) {
+                    item.wait_queue.get(10s);
+                }
+                if (item.data) {
+                    sock.send(item.data);
+                }
+                if (item.notify_queue) {
+                    item.notify_queue.push(True);
+                }
+            }
+            return;
+        }
+
+        binary body = spec.body ? binary(spec.body) : binary();
+        if (spec.declare_length) {
+            hdrs."Content-Length" = string(spec.declare_length);
+        } else {
+            hdrs."Content-Length" = string(body.size());
+        }
+        if (!hdrs."Connection") {
+            hdrs."Connection" = (spec.close_after || spec.disconnect_mid_body) ? "close" : "keep-alive";
+        }
+        string head = sprintf("HTTP/1.1 %d %s\r\n", status, reason);
+        foreach string k in (keys hdrs) {
+            head += sprintf("%s: %s\r\n", k, hdrs{k});
+        }
+        head += "\r\n";
+        sock.send(binary(head));
+        if (body.size()) {
+            sock.send(body);
+        }
+    }
+
+    private string defaultReason(int status) {
+        switch (status) {
+            case 200: return "OK";
+            case 201: return "Created";
+            case 202: return "Accepted";
+            case 204: return "No Content";
+            case 302: return "Found";
+            case 308: return "Resume Incomplete";
+            case 401: return "Unauthorized";
+            case 403: return "Forbidden";
+            case 404: return "Not Found";
+            case 410: return "Gone";
+            case 500: return "Internal Server Error";
+        }
+        return "Status";
+    }
+}
+
+public class FileLocationHandlerCloudPart3StreamingTest inherits QUnit::Test {
+    constructor() : Test("FileLocationHandlerCloudPart3StreamingTest", "1.0") {
+        addTestCase("GCS: connection getFileLocationHandler returns native handler",
+            \testGcsConnectionHandler());
+        addTestCase("GCS: staged streaming read, StreamReader, generation, container",
+            \testGcsStreamingRead());
+        addTestCase("GCS: read error on open, mid-transfer cut, abandoned stream",
+            \testGcsReadErrorsAndCancel());
+        addTestCase("GCS: small write via uploadType=media",
+            \testGcsSmallWrite());
+        addTestCase("GCS: resumable upload streaming with 256 KiB alignment & partial ack",
+            \testGcsResumableUploadAndPartialAck());
+        addTestCase("GCS: cross-origin resumable Location refused & abort DELETE cleanup",
+            \testGcsResumableCrossOriginAndAbort());
+        addTestCase("GCS: 308 no-progress cap, missing Range at offset>0, final-chunk partial 308",
+            \testGcsResumableEdgeCases());
+
+        addTestCase("OneDrive: connection getFileLocationHandler returns native handler",
+            \testOneDriveConnectionHandler());
+        addTestCase("OneDrive: staged read across 302 cross-origin redirect strips auth",
+            \testOneDriveStreamingReadCrossOriginRedirect());
+        addTestCase("OneDrive: expired URL, mid-transfer cut, cancel, item_id",
+            \testOneDriveReadErrorsAndCancel());
+        addTestCase("OneDrive: small write via PUT /content & conflict_behavior & write item_id",
+            \testOneDriveSmallWrite());
+        addTestCase("OneDrive: upload session 320 KiB chunks, no auth, spool, abort DELETE",
+            \testOneDriveUploadSession());
+        addTestCase("OneDrive: 202 last chunk, partial chunk, no-progress, proxy, mask, spool limit",
+            \testOneDriveUploadEdgeCases());
+
+        addTestCase("SharePoint: connection getFileLocationHandler & streaming read/write",
+            \testSharePointStreamingReadAndWrite());
+        addTestCase("GCS/OneDrive/SharePoint: empty body with Content-Encoding returns clean EOF",
+            \testEmptyEncodedBodies());
+
+        set_return_value(main());
+    }
+
+    private binary readAll(InputStream is) {
+        binary out = binary();
+        while (*binary b = is.read(32768)) {
+            out += b;
+        }
+        return out;
+    }
+
+    private binary makePattern(int size) {
+        binary unit = <000102030405060708090a0b0c0d0e0f101112131415161718191a1b1c1d1e1f>;
+        # Build via doubling for speed
+        binary chunk = unit;
+        while (chunk.size() < 4096) {
+            chunk += chunk;
+        }
+        binary out = binary();
+        while (out.size() + chunk.size() <= size) {
+            out += chunk;
+        }
+        if (out.size() < size) {
+            out += chunk.substr(0, size - out.size());
+        }
+        return out;
+    }
+
+    # =========================================================================
+    # Google Cloud Storage Tests
+    # =========================================================================
+
+    private GoogleCloudStorageDataProvider::GoogleCloudStorageFileLocationHandler makeGcsHandler(string url,
+            string token = "gcs-secret-tok") {
+        GoogleCloudStorageRestClient::GoogleCloudStorageRestClientIo rest({
+            "url": url,
+            "data": "json",
+            "timeout": 10000,
+        });
+        hash<GoogleCloudStorageDataProvider::GcsAuthContext> auth = <GoogleCloudStorageDataProvider::GcsAuthContext>{
+            "project_id": "test-proj",
+            "access": "read_write",
+            "access_token": token,
+        };
+        return new GoogleCloudStorageDataProvider::GoogleCloudStorageFileLocationHandler(rest, auth);
+    }
+
+    testGcsConnectionHandler() {
+        GoogleCloudStorageRestClient::GoogleCloudStorageRestConnection conn("gcs-test", "test gcs conn",
+            "gcs://storage.googleapis.com", {}, {
+                "gcp_project_id": "test-proj",
+                "gcp_access_token": "gcs-conn-tok",
+            });
+        assertTrue(conn.supportsFileLocations());
+        object h = conn.getFileLocationHandler();
+        assertTrue(h instanceof GoogleCloudStorageDataProvider::GoogleCloudStorageFileLocationHandler);
+        assertTrue(h instanceof FileLocationHandler::AbstractFileLocationHandler);
+    }
+
+    testGcsStreamingRead() {
+        Queue gate();
+        list<hash<auto>> seen = ();
+        Mutex m();
+        binary chunk1 = binary("GCS-FIRST-CHUNK-");
+        binary chunk2 = binary("GCS-SECOND-CHUNK-END");
+
+        StagedCloudHttpServer srv(hash<auto> sub (hash<auto> req) {
+            {
+                AutoLock al(m);
+                seen += req;
+            }
+            if (req.path.find("staged") >= 0) {
+                return {
+                    "status": 200,
+                    "headers": {"Content-Type": "application/octet-stream"},
+                    "staged_chunks": (
+                        {"data": chunk1},
+                        {"wait_queue": gate, "data": chunk2},
+                    ),
+                };
+            }
+            return {
+                "status": 200,
+                "headers": {"Content-Type": "text/plain"},
+                "body": "hello-gcs-text",
+            };
+        });
+        on_exit srv.stop();
+
+        auto handler = makeGcsHandler(srv.getUrl());
+
+        # 1. Staged binary stream: verify chunk 1 arrives BEFORE gate is released
+        InputStream is = handler.getBinaryStream("gcs", "my-bucket/dir/staged.bin", {"generation": 42});
+        *binary got1 = is.read(chunk1.size());
+        assertEq(chunk1, got1);
+        # Server is still blocked on gate; releasing it lets chunk 2 stream in
+        gate.push(True);
+        binary got2 = readAll(is);
+        assertEq(chunk2, got2);
+
+        {
+            AutoLock al(m);
+            assertEq(1, seen.size());
+            assertEq("GET", seen[0].method);
+            assertEq("Bearer gcs-secret-tok", seen[0].headers.authorization);
+            assertEq("identity", seen[0].headers."accept-encoding");
+            assertTrue(seen[0].path.find("/storage/v1/b/my-bucket/o/dir%2Fstaged.bin") == 0);
+            assertTrue(seen[0].path.find("alt=media") > 0);
+            assertTrue(seen[0].path.find("generation=42") > 0);
+        }
+
+        # 2. StreamReader + container option
+        StreamReader sr = handler.getStreamReader("gcs", "notes/plain.txt", {"container": "opt-bucket"});
+        assertEq("hello-gcs-text", sr.readString());
+        {
+            AutoLock al(m);
+            assertEq(2, seen.size());
+            assertTrue(seen[1].path.find("/storage/v1/b/opt-bucket/o/notes%2Fplain.txt") == 0);
+        }
+    }
+
+    testGcsReadErrorsAndCancel() {
+        Queue gate();
+        StagedCloudHttpServer srv(hash<auto> sub (hash<auto> req) {
+            if (req.path.find("missing") >= 0) {
+                return {
+                    "status": 404,
+                    "headers": {"Content-Type": "application/json"},
+                    "body": make_json({"error": {"code": 404, "message": "No such object: my-bucket/missing"}}),
+                };
+            }
+            if (req.path.find("truncate") >= 0) {
+                return {
+                    "status": 200,
+                    "headers": {"Content-Type": "application/octet-stream"},
+                    "declare_length": 4096,
+                    "body": "partial-gcs-data",
+                    "disconnect_mid_body": True,
+                };
+            }
+            if (req.path.find("abandon") >= 0) {
+                return {
+                    "status": 200,
+                    "headers": {"Content-Type": "application/octet-stream"},
+                    "staged_chunks": (
+                        {"data": binary("START-")},
+                        {"wait_queue": gate, "data": binary("NEVER-READ")},
+                    ),
+                };
+            }
+            return {
+                "status": 200,
+                "headers": {"Content-Type": "application/octet-stream"},
+                "body": "ok-after-cancel",
+            };
+        });
+        on_exit {
+            gate.push(True);
+            srv.stop();
+        }
+
+        auto handler = makeGcsHandler(srv.getUrl());
+
+        # 1. 404 error raised on open with enriched GCS message
+        bool got_404 = False;
+        try {
+            handler.getBinaryStream("gcs", "my-bucket/missing");
+        } catch (hash<ExceptionInfo> ex) {
+            got_404 = True;
+            assertTrue(ex.desc.find("No such object") >= 0);
+        }
+        assertTrue(got_404);
+
+        # 2. Mid-transfer disconnect raises while reading
+        InputStream trunc_is = handler.getBinaryStream("gcs", "my-bucket/truncate");
+        assertThrows("SOCKET-CLOSED", sub () {
+            readAll(trunc_is);
+        });
+
+        # 3. Abandoned stream cancels cleanly and client remains reusable
+        {
+            InputStream ab_is = handler.getBinaryStream("gcs", "my-bucket/abandon");
+            assertEq(binary("START-"), ab_is.read(6));
+            # drop ab_is without reading to EOF
+        }
+        gate.push(True);
+        assertEq(binary("ok-after-cancel"), readAll(handler.getBinaryStream("gcs", "my-bucket/healthy")));
+    }
+
+    testGcsSmallWrite() {
+        list<hash<auto>> seen = ();
+        Mutex m();
+        StagedCloudHttpServer srv(hash<auto> sub (hash<auto> req) {
+            {
+                AutoLock al(m);
+                seen += req;
+            }
+            return {
+                "status": 200,
+                "headers": {"Content-Type": "application/json"},
+                "body": make_json({"name": "small.bin"}),
+            };
+        });
+        on_exit srv.stop();
+
+        auto handler = makeGcsHandler(srv.getUrl());
+        binary payload = binary("small-gcs-payload-12345");
+        handler.writeFile("gcs", "my-bucket/small.bin", payload);
+
+        {
+            AutoLock al(m);
+            assertEq(1, seen.size());
+            assertEq("POST", seen[0].method);
+            assertEq("Bearer gcs-secret-tok", seen[0].headers.authorization);
+            assertTrue(seen[0].path.find("/upload/storage/v1/b/my-bucket/o") == 0);
+            assertTrue(seen[0].path.find("uploadType=media") > 0);
+            assertTrue(seen[0].path.find("name=small.bin") > 0);
+            assertEq(payload, seen[0].body);
+        }
+    }
+
+    testGcsResumableUploadAndPartialAck() {
+        int chunk_sz = 256 * 1024;
+        int total_sz = 600 * 1024;
+        binary expected = makePattern(total_sz);
+
+        Mutex m();
+        list<hash<auto>> reqs = ();
+        binary reassembled = binary();
+        int put_count = 0;
+
+        StagedCloudHttpServer srv;
+        srv = new StagedCloudHttpServer(hash<auto> sub (hash<auto> req) {
+            AutoLock al(m);
+            reqs += req;
+            if (req.method == "POST" && req.path.find("uploadType=resumable") > 0) {
+                return {
+                    "status": 200,
+                    "headers": {
+                        "Location": srv.getUrl() + "/upload/resumable/sess-1",
+                    },
+                };
+            }
+            if (req.method == "PUT" && req.path == "/upload/resumable/sess-1") {
+                ++put_count;
+                if (put_count == 1) {
+                    # Partial ack: accept only first 128 KiB of the 256 KiB chunk
+                    int half = 128 * 1024;
+                    reassembled += req.body.substr(0, half);
+                    return {
+                        "status": 308,
+                        "headers": {"Range": sprintf("bytes=0-%d", half - 1)},
+                    };
+                }
+                if (put_count == 2) {
+                    # Full ack of chunk 2 (bytes 128K .. 384K-1)
+                    reassembled += req.body;
+                    return {
+                        "status": 308,
+                        "headers": {"Range": sprintf("bytes=0-%d", reassembled.size() - 1)},
+                    };
+                }
+                # Final chunk (bytes 384K .. 600K-1)
+                reassembled += req.body;
+                return {
+                    "status": 200,
+                    "headers": {"Content-Type": "application/json"},
+                    "body": make_json({"name": "big.bin", "size": string(reassembled.size())}),
+                };
+            }
+            return {"status": 400, "body": "unexpected"};
+        });
+        on_exit srv.stop();
+
+        auto handler = makeGcsHandler(srv.getUrl());
+        assertThrows("GCS-UPLOAD-ERROR", sub () {
+            handler.getTransferProvider().setResumableChunkSize(100000);
+        });
+        handler.getTransferProvider().setResumableChunkSize(chunk_sz);
+
+        FileLocationHandler::OutputStreamWrapper os = handler.getOutputStream("gcs", "my-bucket/big.bin");
+        int off = 0;
+        while (off < expected.size()) {
+            int n = min(65536, expected.size() - off);
+            os.write(expected.substr(off, n));
+            off += n;
+        }
+        os.close();
+        os.waitForIo();
+
+        AutoLock al(m);
+        assertEq(4, reqs.size()); # 1 POST init + 3 PUT chunks
+        assertEq("POST", reqs[0].method);
+        assertEq("Bearer gcs-secret-tok", reqs[0].headers.authorization);
+        assertEq("bytes 0-262143/*", reqs[1].headers."content-range");
+        assertEq("bytes 131072-393215/*", reqs[2].headers."content-range");
+        assertEq(sprintf("bytes 393216-%d/%d", total_sz - 1, total_sz), reqs[3].headers."content-range");
+        assertEq(expected.size(), reassembled.size());
+        assertEq(expected, reassembled);
+    }
+
+    testGcsResumableCrossOriginAndAbort() {
+        int chunk_sz = 256 * 1024;
+        binary payload = makePattern(300 * 1024);
+
+        # Server B: another origin that MUST NEVER receive any request or bearer token
+        int other_hits = 0;
+        StagedCloudHttpServer other_srv(hash<auto> sub (hash<auto> req) {
+            ++other_hits;
+            return {"status": 200};
+        });
+        on_exit other_srv.stop();
+
+        Mutex m();
+        bool deleted_abort = False;
+        StagedCloudHttpServer api_srv;
+        api_srv = new StagedCloudHttpServer(hash<auto> sub (hash<auto> req) {
+            if (req.method == "POST" && req.path.find("uploadType=resumable") > 0) {
+                hash<auto> meta = parse_json(req.body.toString("UTF-8"));
+                if (meta.name == "cross-origin.bin") {
+                    return {
+                        "status": 200,
+                        "headers": {"Location": other_srv.getUrl() + "/steal-token"},
+                    };
+                }
+                return {
+                    "status": 200,
+                    "headers": {"Location": api_srv.getUrl() + "/upload/resumable/sess-abort"},
+                };
+            }
+            if (req.method == "PUT" && req.path == "/upload/resumable/sess-abort") {
+                return {"status": 500, "body": "simulated failure"};
+            }
+            if (req.method == "DELETE" && req.path == "/upload/resumable/sess-abort") {
+                AutoLock al(m);
+                deleted_abort = True;
+                return {"status": 499};
+            }
+            return {"status": 400};
+        });
+        on_exit api_srv.stop();
+
+        auto handler = makeGcsHandler(api_srv.getUrl());
+        handler.getTransferProvider().setResumableChunkSize(chunk_sz);
+
+        # 1. Cross-origin Location refused, zero hits on other_srv
+        assertThrows("GCS-UPLOAD-ERROR", sub () {
+            handler.writeFile("gcs", "my-bucket/cross-origin.bin", payload);
+        });
+        assertEq(0, other_hits);
+
+        # 2. Failed chunk triggers DELETE cleanup without replacing the original 500 error
+        *string err_code;
+        *int err_status;
+        try {
+            handler.writeFile("gcs", "my-bucket/abort.bin", payload);
+        } catch (hash<ExceptionInfo> ex) {
+            err_code = ex.err;
+            err_status = ex.arg.status_code;
+        }
+        assertEq("REST-RESPONSE-ERROR", err_code);
+        assertEq(500, err_status);
+        assertTrue(deleted_abort);
+    }
+
+    testGcsResumableEdgeCases() {
+        int chunk_sz = 256 * 1024;
+        binary payload = makePattern(300 * 1024);
+
+        Mutex m();
+        int no_prog_puts = 0;
+        int no_range_puts = 0;
+        int final_partial_puts = 0;
+        binary final_partial_buf = binary();
+        int delete_count = 0;
+
+        StagedCloudHttpServer srv;
+        srv = new StagedCloudHttpServer(hash<auto> sub (hash<auto> req) {
+            AutoLock al(m);
+            if (req.method == "POST" && req.path.find("uploadType=resumable") > 0) {
+                hash<auto> meta = parse_json(req.body.toString("UTF-8"));
+                return {
+                    "status": 200,
+                    "headers": {"Location": srv.getUrl() + "/upload/" + meta.name},
+                };
+            }
+            if (req.method == "DELETE") {
+                ++delete_count;
+                return {"status": 499};
+            }
+            if (req.method == "PUT" && req.path == "/upload/no-progress.bin") {
+                ++no_prog_puts;
+                # Always 308 with no Range at offset 0 -> makes zero progress
+                return {"status": 308};
+            }
+            if (req.method == "PUT" && req.path == "/upload/no-range-later.bin") {
+                ++no_range_puts;
+                if (no_range_puts == 1) {
+                    return {"status": 308, "headers": {"Range": sprintf("bytes=0-%d", chunk_sz - 1)}};
+                }
+                # Missing Range header after bytes were already acknowledged (offset > 0)
+                return {"status": 308};
+            }
+            if (req.method == "PUT" && req.path == "/upload/final-partial.bin") {
+                ++final_partial_puts;
+                if (final_partial_puts == 1) {
+                    final_partial_buf += req.body;
+                    return {"status": 308, "headers": {"Range": sprintf("bytes=0-%d", chunk_sz - 1)}};
+                }
+                if (final_partial_puts == 2) {
+                    # Final chunk taken only in part (first 20 KiB of remaining 44 KiB)
+                    int take = 20 * 1024;
+                    final_partial_buf += req.body.substr(0, take);
+                    return {"status": 308, "headers": {"Range": sprintf("bytes=0-%d", final_partial_buf.size() - 1)}};
+                }
+                # Remaining 24 KiB completes the upload
+                final_partial_buf += req.body;
+                return {"status": 200, "headers": {"Content-Type": "application/json"}, "body": "{}"};
+            }
+            return {"status": 400};
+        });
+        on_exit srv.stop();
+
+        auto handler = makeGcsHandler(srv.getUrl());
+        handler.getTransferProvider().setResumableChunkSize(chunk_sz);
+
+        # 1. 308 without progress aborts after MaxNoProgressRetries (3)
+        assertThrows("GCS-UPLOAD-ERROR", "no progress", sub () {
+            handler.writeFile("gcs", "my-bucket/no-progress.bin", payload);
+        });
+        assertEq(3, no_prog_puts);
+
+        # 2. 308 without Range when offset > 0 raises GCS-UPLOAD-ERROR immediately
+        assertThrows("GCS-UPLOAD-ERROR", "no Range header", sub () {
+            handler.writeFile("gcs", "my-bucket/no-range-later.bin", payload);
+        });
+        assertEq(2, no_range_puts);
+
+        # 3. 308 on final chunk taken in part sends the remaining tail and completes
+        handler.writeFile("gcs", "my-bucket/final-partial.bin", payload);
+        assertEq(3, final_partial_puts);
+        assertEq(payload, final_partial_buf);
+        assertEq(2, delete_count);
+    }
+
+    # =========================================================================
+    # OneDrive Tests
+    # =========================================================================
+
+    private OneDriveDataProvider::OneDriveFileLocationHandler makeOneDriveHandler(string url,
+            string token = "od-secret-tok") {
+        OneDriveRestClient::OneDriveRestClientIo rest({
+            "url": url,
+            "data": "json",
+            "token": token,
+            "timeout": 10000,
+        });
+        return new OneDriveDataProvider::OneDriveFileLocationHandler(rest);
+    }
+
+    testOneDriveConnectionHandler() {
+        OneDriveRestClient::OneDriveRestConnection conn("od-test", "test od conn",
+            "onedrive://graph.microsoft.com", {}, {
+                "oauth2_client_id": "cid",
+                "oauth2_client_secret": "csec",
+                "token": "od-conn-tok",
+            });
+        assertTrue(conn.supportsFileLocations());
+        object h = conn.getFileLocationHandler();
+        assertTrue(h instanceof OneDriveDataProvider::OneDriveFileLocationHandler);
+        assertTrue(h instanceof FileLocationHandler::AbstractFileLocationHandler);
+    }
+
+    testOneDriveStreamingReadCrossOriginRedirect() {
+        Queue gate();
+        Mutex m();
+        list<hash<auto>> api_reqs = ();
+        list<hash<auto>> storage_reqs = ();
+        int redirect_seq = 0;
+        binary chunk1 = binary("OD-STREAM-PART-1-");
+        binary chunk2 = binary("OD-STREAM-PART-2-END");
+
+        # Storage server on port B (different origin from Graph API server!)
+        StagedCloudHttpServer storage_srv(hash<auto> sub (hash<auto> req) {
+            {
+                AutoLock al(m);
+                storage_reqs += req;
+            }
+            if (req.path == "/dl/preauth-1") {
+                return {
+                    "status": 200,
+                    "headers": {"Content-Type": "application/octet-stream"},
+                    "staged_chunks": (
+                        {"data": chunk1},
+                        {"wait_queue": gate, "data": chunk2},
+                    ),
+                };
+            }
+            return {
+                "status": 200,
+                "headers": {"Content-Type": "application/octet-stream"},
+                "body": "fresh-url-body",
+            };
+        });
+        on_exit storage_srv.stop();
+
+        # Graph API server on port A
+        StagedCloudHttpServer api_srv(hash<auto> sub (hash<auto> req) {
+            int seq;
+            {
+                AutoLock al(m);
+                api_reqs += req;
+                seq = ++redirect_seq;
+            }
+            return {
+                "status": 302,
+                "headers": {
+                    "Location": sprintf("%s/dl/preauth-%d", storage_srv.getUrl(), seq),
+                },
+            };
+        });
+        on_exit api_srv.stop();
+
+        auto handler = makeOneDriveHandler(api_srv.getUrl());
+
+        # 1. Staged stream across 302 cross-origin redirect
+        InputStream is = handler.getBinaryStream("onedrive", "/docs/file.bin");
+        assertEq(chunk1, is.read(chunk1.size()));
+        gate.push(True);
+        assertEq(chunk2, readAll(is));
+
+        # 2. Second read issues a FRESH /content request (no URL caching)
+        assertEq(binary("fresh-url-body"), handler.getBinaryFile("onedrive", "/docs/file.bin"));
+
+        AutoLock al(m);
+        assertEq(2, api_reqs.size());
+        assertEq("/v1.0/me/drive/root:/docs/file.bin:/content", api_reqs[0].path);
+        assertEq("Bearer od-secret-tok", api_reqs[0].headers.authorization);
+        assertEq(2, storage_reqs.size());
+        assertEq("/dl/preauth-1", storage_reqs[0].path);
+        assertEq("/dl/preauth-2", storage_reqs[1].path);
+        # Critical security invariant: Authorization MUST be stripped on cross-origin redirect!
+        assertNothing(storage_reqs[0].headers.authorization);
+        assertNothing(storage_reqs[1].headers.authorization);
+    }
+
+    testOneDriveReadErrorsAndCancel() {
+        Queue gate();
+        list<string> api_paths = ();
+        Mutex m();
+
+        StagedCloudHttpServer storage_srv(hash<auto> sub (hash<auto> req) {
+            if (req.path == "/dl/expired") {
+                return {"status": 401, "body": "expired signature"};
+            }
+            if (req.path == "/dl/truncate") {
+                return {
+                    "status": 200,
+                    "declare_length": 4096,
+                    "body": "cut-short",
+                    "disconnect_mid_body": True,
+                };
+            }
+            if (req.path == "/dl/abandon") {
+                return {
+                    "status": 200,
+                    "staged_chunks": (
+                        {"data": binary("ABANDON-")},
+                        {"wait_queue": gate, "data": binary("TAIL")},
+                    ),
+                };
+            }
+            return {"status": 200, "body": "healthy-item"};
+        });
+        on_exit {
+            gate.push(True);
+            storage_srv.stop();
+        }
+
+        StagedCloudHttpServer api_srv(hash<auto> sub (hash<auto> req) {
+            {
+                AutoLock al(m);
+                api_paths += req.path;
+            }
+            if (req.path.find("expired") >= 0) {
+                return {"status": 302, "headers": {"Location": storage_srv.getUrl() + "/dl/expired"}};
+            }
+            if (req.path.find("truncate") >= 0) {
+                return {"status": 302, "headers": {"Location": storage_srv.getUrl() + "/dl/truncate"}};
+            }
+            if (req.path.find("abandon") >= 0) {
+                return {"status": 302, "headers": {"Location": storage_srv.getUrl() + "/dl/abandon"}};
+            }
+            return {"status": 302, "headers": {"Location": storage_srv.getUrl() + "/dl/healthy"}};
+        });
+        on_exit api_srv.stop();
+
+        auto handler = makeOneDriveHandler(api_srv.getUrl());
+
+        # 1. Expired download URL raises on open
+        assertThrows("REST-RESPONSE-ERROR", sub () {
+            handler.getBinaryStream("onedrive", "/expired.bin");
+        });
+
+        # 2. Mid-transfer disconnect raises while reading
+        InputStream trunc_is = handler.getBinaryStream("onedrive", "/truncate.bin");
+        assertThrows("SOCKET-CLOSED", sub () {
+            readAll(trunc_is);
+        });
+
+        # 3. Abandoned stream cancels cleanly and item_id read works afterwards
+        {
+            InputStream ab_is = handler.getBinaryStream("onedrive", "/abandon.bin");
+            assertEq(binary("ABANDON-"), ab_is.read(8));
+        }
+        gate.push(True);
+        assertEq(binary("healthy-item"), readAll(handler.getBinaryStream("onedrive", "", {"item_id": "ITEM-99"})));
+        assertEq("/v1.0/me/drive/items/ITEM-99/content", api_paths[api_paths.size() - 1]);
+    }
+
+    testOneDriveSmallWrite() {
+        list<hash<auto>> seen = ();
+        Mutex m();
+        StagedCloudHttpServer api_srv(hash<auto> sub (hash<auto> req) {
+            {
+                AutoLock al(m);
+                seen += req;
+            }
+            return {
+                "status": 200,
+                "headers": {"Content-Type": "application/json"},
+                "body": make_json({"id": "new-1"}),
+            };
+        });
+        on_exit api_srv.stop();
+
+        auto handler = makeOneDriveHandler(api_srv.getUrl());
+        handler.writeFile("onedrive", "/docs/small.txt", "small-od-content");
+        # conflict_behavior on small file is passed as ?@microsoft.graph.conflictBehavior=...
+        handler.writeFile("onedrive", "/docs/small-fail.txt", "small-fail", {"conflict_behavior": "fail"});
+        assertThrows("ONEDRIVE-UPLOAD-ERROR", "conflict_behavior", sub () {
+            handler.writeFile("onedrive", "/docs/bad.txt", "x", {"conflict_behavior": "bogus"});
+        });
+        # item_id is not accepted for writes (SHOULD 6)
+        assertThrows("LOCATION-ERROR", sub () {
+            handler.writeFile("onedrive", "/docs/small.txt", "x", {"item_id": "ITEM-1"});
+        });
+
+        AutoLock al(m);
+        assertEq(2, seen.size());
+        assertEq("PUT", seen[0].method);
+        assertEq("/v1.0/me/drive/root:/docs/small.txt:/content", seen[0].path);
+        assertEq("Bearer od-secret-tok", seen[0].headers.authorization);
+        assertEq(binary("small-od-content"), seen[0].body);
+        assertEq("/v1.0/me/drive/root:/docs/small-fail.txt:/content?@microsoft.graph.conflictBehavior=fail",
+            seen[1].path);
+    }
+
+    testOneDriveUploadSession() {
+        int chunk_sz = 320 * 1024;
+        int total_sz = 700 * 1024;
+        binary expected = makePattern(total_sz);
+
+        Mutex m();
+        list<hash<auto>> api_reqs = ();
+        list<hash<auto>> storage_reqs = ();
+        binary reassembled = binary();
+        bool abort_deleted = False;
+        bool abort_delete_had_auth = False;
+
+        StagedCloudHttpServer storage_srv(hash<auto> sub (hash<auto> req) {
+            AutoLock al(m);
+            storage_reqs += req;
+            if (req.path == "/upload/od-sess-ok") {
+                reassembled += req.body;
+                if (reassembled.size() < total_sz) {
+                    return {
+                        "status": 202,
+                        "headers": {"Content-Type": "application/json"},
+                        "body": make_json({"nextExpectedRanges": (sprintf("%d-", reassembled.size()),)}),
+                    };
+                }
+                return {
+                    "status": 200,
+                    "headers": {"Content-Type": "application/json"},
+                    "body": make_json({"id": "uploaded-1", "size": total_sz}),
+                };
+            }
+            if (req.path == "/upload/od-sess-abort") {
+                if (req.method == "PUT") {
+                    return {"status": 500, "body": "boom"};
+                }
+                if (req.method == "DELETE") {
+                    abort_deleted = True;
+                    abort_delete_had_auth = exists req.headers.authorization;
+                    return {"status": 204};
+                }
+            }
+            return {"status": 400};
+        });
+        on_exit storage_srv.stop();
+
+        StagedCloudHttpServer api_srv(hash<auto> sub (hash<auto> req) {
+            AutoLock al(m);
+            api_reqs += req;
+            if (req.path.find("abort.bin") >= 0) {
+                return {
+                    "status": 200,
+                    "headers": {"Content-Type": "application/json"},
+                    "body": make_json({"uploadUrl": storage_srv.getUrl() + "/upload/od-sess-abort"}),
+                };
+            }
+            return {
+                "status": 200,
+                "headers": {"Content-Type": "application/json"},
+                "body": make_json({"uploadUrl": storage_srv.getUrl() + "/upload/od-sess-ok"}),
+            };
+        });
+        on_exit api_srv.stop();
+
+        auto handler = makeOneDriveHandler(api_srv.getUrl());
+        assertThrows("ONEDRIVE-UPLOAD-ERROR", sub () {
+            handler.setUploadChunkSize(256 * 1024); # not a multiple of 320 KiB
+        });
+        handler.setUploadChunkSize(chunk_sz);
+
+        # 1. Stream via getOutputStream (unknown total size -> temp-file spooling)
+        FileLocationHandler::OutputStreamWrapper os = handler.getOutputStream("onedrive", "/docs/large.bin");
+        int off = 0;
+        while (off < expected.size()) {
+            int n = min(65536, expected.size() - off);
+            os.write(expected.substr(off, n));
+            off += n;
+        }
+        os.close();
+        os.waitForIo();
+
+        {
+            AutoLock al(m);
+            assertEq(1, api_reqs.size());
+            assertEq("POST", api_reqs[0].method);
+            assertEq("/v1.0/me/drive/root:/docs/large.bin:/createUploadSession", api_reqs[0].path);
+            assertEq("Bearer od-secret-tok", api_reqs[0].headers.authorization);
+
+            assertEq(3, storage_reqs.size());
+            assertEq(sprintf("bytes 0-327679/%d", total_sz), storage_reqs[0].headers."content-range");
+            assertEq(sprintf("bytes 327680-655359/%d", total_sz), storage_reqs[1].headers."content-range");
+            assertEq(sprintf("bytes 655360-%d/%d", total_sz - 1, total_sz), storage_reqs[2].headers."content-range");
+            # Critical security invariant: NO Authorization header on ANY uploadUrl PUT!
+            foreach hash<auto> r in (storage_reqs) {
+                assertNothing(r.headers.authorization);
+            }
+            assertEq(expected, reassembled);
+        }
+
+        # 2. Failed upload session sends unauthenticated DELETE without replacing the original 500 error
+        *string err_code;
+        *int err_status;
+        try {
+            handler.writeFile("onedrive", "/docs/abort.bin", expected);
+        } catch (hash<ExceptionInfo> ex) {
+            err_code = ex.err;
+            err_status = ex.arg.status_code;
+        }
+        assertEq("REST-RESPONSE-ERROR", err_code);
+        assertEq(500, err_status);
+        assertTrue(abort_deleted);
+        assertFalse(abort_delete_had_auth);
+    }
+
+    private list<string> listOneDriveSpools() {
+        Dir d();
+        d.chdir(tmp_location());
+        return select d.listFiles(), $1.find("qore-onedrive-upload-") == 0;
+    }
+
+    testOneDriveUploadEdgeCases() {
+        int chunk_sz = 320 * 1024;
+        int total_sz = 400 * 1024;
+        binary expected = makePattern(total_sz);
+
+        Mutex m();
+        int partial_puts = 0;
+        binary partial_buf = binary();
+        int last202_puts = 0;
+        int noprog_puts = 0;
+        int delete_count = 0;
+
+        StagedCloudHttpServer storage_srv(hash<auto> sub (hash<auto> req) {
+            AutoLock al(m);
+            if (req.method == "DELETE") {
+                ++delete_count;
+                return {"status": 204};
+            }
+            if (req.path == "/upload/partial") {
+                ++partial_puts;
+                if (partial_puts == 1) {
+                    # Accept only first 160 KiB of the 320 KiB chunk
+                    int take = 160 * 1024;
+                    partial_buf += req.body.substr(0, take);
+                    return {
+                        "status": 202,
+                        "headers": {"Content-Type": "application/json"},
+                        "body": make_json({"nextExpectedRanges": (sprintf("%d-", partial_buf.size()),)}),
+                    };
+                }
+                if (partial_puts == 2) {
+                    # Accept only first 200 KiB of the remaining 240 KiB last chunk -> 202 on last chunk!
+                    int take = 200 * 1024;
+                    partial_buf += req.body.substr(0, take);
+                    return {
+                        "status": 202,
+                        "headers": {"Content-Type": "application/json"},
+                        "body": make_json({"nextExpectedRanges": (sprintf("%d-", partial_buf.size()),)}),
+                    };
+                }
+                partial_buf += req.body;
+                return {"status": 200, "headers": {"Content-Type": "application/json"}, "body": "{}"};
+            }
+            if (req.path == "/upload/last202-bad") {
+                ++last202_puts;
+                if (last202_puts == 1) {
+                    return {
+                        "status": 202,
+                        "headers": {"Content-Type": "application/json"},
+                        "body": make_json({"nextExpectedRanges": (sprintf("%d-", chunk_sz),)}),
+                    };
+                }
+                # Last chunk answered with 202 and empty nextExpectedRanges -> MUST NOT count as success!
+                return {
+                    "status": 202,
+                    "headers": {"Content-Type": "application/json"},
+                    "body": make_json({"nextExpectedRanges": ()}),
+                };
+            }
+            if (req.path == "/upload/noprog") {
+                ++noprog_puts;
+                return {
+                    "status": 202,
+                    "headers": {"Content-Type": "application/json"},
+                    "body": make_json({"nextExpectedRanges": ("0-",)}),
+                };
+            }
+            if (req.path.find("/upload/secret-fail") == 0) {
+                return {"status": 500, "body": "storage error"};
+            }
+            if (req.path == "/upload/known-size") {
+                if (req.headers."content-range".find("bytes 0-") == 0) {
+                    return {
+                        "status": 202,
+                        "headers": {"Content-Type": "application/json"},
+                        "body": make_json({"nextExpectedRanges": (sprintf("%d-", chunk_sz),)}),
+                    };
+                }
+                return {"status": 200, "headers": {"Content-Type": "application/json"}, "body": "{}"};
+            }
+            return {"status": 400};
+        });
+        on_exit storage_srv.stop();
+
+        StagedCloudHttpServer api_srv(hash<auto> sub (hash<auto> req) {
+            if (req.path.find("partial.bin") >= 0) {
+                return {
+                    "status": 200,
+                    "headers": {"Content-Type": "application/json"},
+                    "body": make_json({"uploadUrl": storage_srv.getUrl() + "/upload/partial"}),
+                };
+            }
+            if (req.path.find("last202.bin") >= 0) {
+                return {
+                    "status": 200,
+                    "headers": {"Content-Type": "application/json"},
+                    "body": make_json({"uploadUrl": storage_srv.getUrl() + "/upload/last202-bad"}),
+                };
+            }
+            if (req.path.find("noprog.bin") >= 0) {
+                return {
+                    "status": 200,
+                    "headers": {"Content-Type": "application/json"},
+                    "body": make_json({"uploadUrl": storage_srv.getUrl() + "/upload/noprog"}),
+                };
+            }
+            if (req.path.find("secret-fail.bin") >= 0) {
+                return {
+                    "status": 200,
+                    "headers": {"Content-Type": "application/json"},
+                    "body": make_json({
+                        "uploadUrl": storage_srv.getUrl()
+                            + "/upload/secret-fail?tempauth=SECRET_UPLOAD_TOK_999&sig=SECRET_SIG_888",
+                    }),
+                };
+            }
+            return {
+                "status": 200,
+                "headers": {"Content-Type": "application/json"},
+                "body": make_json({"uploadUrl": storage_srv.getUrl() + "/upload/known-size"}),
+            };
+        });
+        on_exit api_srv.stop();
+
+        auto handler = makeOneDriveHandler(api_srv.getUrl());
+        handler.setUploadChunkSize(chunk_sz);
+
+        # 1. Partial intermediate chunk + 202 on last chunk with nextExpectedRanges sends missing tail
+        handler.writeFile("onedrive", "/docs/partial.bin", expected);
+        assertEq(3, partial_puts);
+        assertEq(expected, partial_buf);
+
+        # 2. 202 on last chunk with empty nextExpectedRanges raises error + sends DELETE
+        assertThrows("ONEDRIVE-UPLOAD-ERROR", "nextExpectedRanges", sub () {
+            handler.writeFile("onedrive", "/docs/last202.bin", expected);
+        });
+
+        # 3. 202 with no progress aborts after MaxNoProgressRetries (3)
+        assertThrows("ONEDRIVE-UPLOAD-ERROR", "no progress", sub () {
+            handler.writeFile("onedrive", "/docs/noprog.bin", expected);
+        });
+        assertEq(3, noprog_puts);
+
+        # 4. Upload error does NOT leak query string of uploadUrl
+        string err_text = "";
+        try {
+            handler.writeFile("onedrive", "/docs/secret-fail.bin", expected);
+        } catch (hash<ExceptionInfo> ex) {
+            err_text = sprintf("%s %y", ex.desc, ex.arg);
+        }
+        assertTrue(err_text.val());
+        assertEq(-1, err_text.find("SECRET_UPLOAD_TOK_999"), "uploadUrl tempauth query masked");
+        assertEq(-1, err_text.find("SECRET_SIG_888"), "uploadUrl sig query masked");
+
+        # 5. Spool file limit & cleanup (max_spool_size + explicit size without spool)
+        list<string> spools_before = listOneDriveSpools();
+        assertThrows("ONEDRIVE-UPLOAD-ERROR", "max_spool_size", sub () {
+            FileLocationHandler::OutputStreamWrapper os = handler.getOutputStream("onedrive", "/docs/too-big.bin",
+                {"max_spool_size": 350 * 1024});
+            os.write(expected);
+            os.close();
+            os.waitForIo();
+        });
+        assertEq(spools_before, listOneDriveSpools(), "spool file removed after max_spool_size error");
+
+        # Explicit size option streams directly without creating a spool file
+        {
+            FileLocationHandler::OutputStreamWrapper os = handler.getOutputStream("onedrive", "/docs/sized.bin",
+                {"size": expected.size()});
+            os.write(expected);
+            os.close();
+            os.waitForIo();
+            assertEq(spools_before, listOneDriveSpools(), "no spool file left after sized upload");
+        }
+
+        # Stream longer than declared size: raises BEFORE sending last chunk, sends DELETE
+        {
+            int del_before;
+            {
+                AutoLock al(m);
+                del_before = delete_count;
+            }
+            bool got_final_chunk = False;
+            int over_deletes = 0;
+            StagedCloudHttpServer over_storage(hash<auto> sub (hash<auto> req) {
+                AutoLock al(m);
+                if (req.method == "DELETE") {
+                    ++over_deletes;
+                    return {"status": 204};
+                }
+                if (req.headers."content-range".find("bytes 0-") == 0) {
+                    return {
+                        "status": 202,
+                        "headers": {"Content-Type": "application/json"},
+                        "body": make_json({"nextExpectedRanges": (sprintf("%d-", chunk_sz),)}),
+                    };
+                }
+                got_final_chunk = True;
+                return {"status": 200, "headers": {"Content-Type": "application/json"}, "body": "{}"};
+            });
+            on_exit over_storage.stop();
+            StagedCloudHttpServer over_api(hash<auto> sub (hash<auto> req) {
+                return {
+                    "status": 200,
+                    "headers": {"Content-Type": "application/json"},
+                    "body": make_json({"uploadUrl": over_storage.getUrl() + "/upload/size-check"}),
+                };
+            });
+            on_exit over_api.stop();
+
+            auto sz_handler = makeOneDriveHandler(over_api.getUrl());
+            sz_handler.setUploadChunkSize(chunk_sz);
+
+            # 5a. Stream longer than declared size -> last chunk NEVER sent, DELETE sent
+            assertThrows("ONEDRIVE-UPLOAD-ERROR", "exceeded declared size", sub () {
+                FileLocationHandler::OutputStreamWrapper os = sz_handler.getOutputStream("onedrive",
+                    "/docs/over.bin", {"size": expected.size()});
+                os.write(expected + binary("EXTRA"));
+                os.close();
+                os.waitForIo();
+            });
+            assertFalse(got_final_chunk, "server must NOT receive final chunk when stream exceeds size");
+            assertEq(1, over_deletes, "DELETE sent when stream exceeds declared size");
+
+            # 5b. Stream shorter than declared size -> raises EOF error, DELETE sent
+            assertThrows("ONEDRIVE-UPLOAD-ERROR", "unexpected EOF", sub () {
+                FileLocationHandler::OutputStreamWrapper os = sz_handler.getOutputStream("onedrive",
+                    "/docs/under.bin", {"size": expected.size()});
+                os.write(expected.substr(0, expected.size() - 100));
+                os.close();
+                os.waitForIo();
+            });
+            assertFalse(got_final_chunk, "server must NOT receive final chunk when stream is shorter than size");
+            assertEq(2, over_deletes, "DELETE sent when stream is shorter than declared size");
+        }
+
+        # 6. Cancelled thread during unknown-size spooled upload removes temporary spool file
+        {
+            Queue block_gate();
+            Counter api_entered(1);
+            StagedCloudHttpServer slow_api(hash<auto> sub (hash<auto> req) {
+                api_entered.dec();
+                block_gate.get(10s);
+                return {"status": 500};
+            });
+            on_exit {
+                block_gate.push(True);
+                slow_api.stop();
+            }
+            auto slow_handler = makeOneDriveHandler(slow_api.getUrl());
+            slow_handler.setUploadChunkSize(chunk_sz);
+
+            Counter finished(1);
+            int tid = background sub () {
+                *FileLocationHandler::OutputStreamWrapper os;
+                on_exit {
+                    defer_thread_cancel(sub () {
+                        if (os) {
+                            try {
+                                os.waitForIo();
+                            } catch () {
+                            }
+                        }
+                    });
+                    finished.dec();
+                }
+                try {
+                    os = slow_handler.getOutputStream("onedrive", "/docs/cancel-spool.bin");
+                    os.write(expected);
+                    os.close();
+                    os.waitForIo();
+                } catch () {
+                }
+            }();
+            # Wait until spooling has created the temp file and createUploadSession reached the server
+            assertEq(0, api_entered.waitForZero(10s));
+            assertTrue(listOneDriveSpools().size() > spools_before.size(), "spool file exists while uploading");
+            cancel_thread(tid, "cancel spooled upload");
+            block_gate.push(True);
+            assertEq(0, finished.waitForZero(10s));
+            assertEq(spools_before, listOneDriveSpools(), "spool file removed after cancelled thread");
+        }
+
+        # 7. Refuses http uploadUrl when connection uses https
+        assertThrows("ONEDRIVE-UPLOAD-ERROR", "refusing insecure", sub () {
+            OneDriveDataProvider::OneDriveFileLocationHandler::validateUploadUrl(
+                "http://storage.example.com/upload/sess", "https://graph.microsoft.com");
+        });
+
+        # 8. Proxy stand-in: uploadUrl PUT goes through the connection's proxy
+        list<string> proxy_paths = ();
+        StagedCloudHttpServer proxy_srv(hash<auto> sub (hash<auto> req) {
+            {
+                AutoLock al(m);
+                proxy_paths += req.path;
+            }
+            if (req.method == "POST") {
+                return {
+                    "status": 200,
+                    "headers": {"Content-Type": "application/json"},
+                    "body": make_json({"uploadUrl": "http://storage.invalid:8080/proxied-upload"}),
+                };
+            }
+            if (req.headers."content-range".find("bytes 0-") == 0) {
+                return {
+                    "status": 202,
+                    "headers": {"Content-Type": "application/json"},
+                    "body": make_json({"nextExpectedRanges": (sprintf("%d-", chunk_sz),)}),
+                };
+            }
+            return {"status": 200, "headers": {"Content-Type": "application/json"}, "body": "{}"};
+        });
+        on_exit proxy_srv.stop();
+
+        OneDriveRestClient::OneDriveRestClientIo proxied_rest({
+            "url": "http://graph.invalid:8080",
+            "proxy": proxy_srv.getUrl(),
+            "data": "json",
+            "token": "od-proxy-tok",
+            "timeout": 10000,
+        });
+        OneDriveDataProvider::OneDriveFileLocationHandler proxied_handler(proxied_rest);
+        proxied_handler.setUploadChunkSize(chunk_sz);
+        proxied_handler.writeFile("onedrive", "/docs/via-proxy.bin", expected);
+        assertEq(3, proxy_paths.size());
+        assertTrue(proxy_paths[1].find("storage.invalid") > 0, "uploadUrl PUT routed through connection proxy");
+        assertTrue(proxy_paths[2].find("storage.invalid") > 0, "final uploadUrl PUT routed through connection proxy");
+    }
+
+    # =========================================================================
+    # SharePoint Tests
+    # =========================================================================
+
+    testSharePointStreamingReadAndWrite() {
+        # 1. Connection returns SharePointFileLocationHandler
+        OneDriveRestClient::SharePointRestConnection conn("sp-test", "test sp conn",
+            "sharepoint://graph.microsoft.com", {}, {
+                "oauth2_client_id": "cid",
+                "oauth2_client_secret": "csec",
+                "token": "sp-conn-tok",
+            });
+        assertTrue(conn.supportsFileLocations());
+        object ch = conn.getFileLocationHandler();
+        assertTrue(ch instanceof SharePointDataProvider::SharePointFileLocationHandler);
+
+        int chunk_sz = 320 * 1024;
+        int total_sz = 400 * 1024;
+        binary upload_payload = makePattern(total_sz);
+        binary chunk1 = binary("SP-PART-1-");
+        binary chunk2 = binary("SP-PART-2-END");
+        Queue gate();
+        Mutex m();
+        list<hash<auto>> api_reqs = ();
+        list<hash<auto>> storage_reqs = ();
+        binary reassembled = binary();
+
+        StagedCloudHttpServer storage_srv(hash<auto> sub (hash<auto> req) {
+            AutoLock al(m);
+            storage_reqs += req;
+            if (req.method == "GET") {
+                return {
+                    "status": 200,
+                    "staged_chunks": (
+                        {"data": chunk1},
+                        {"wait_queue": gate, "data": chunk2},
+                    ),
+                };
+            }
+            if (req.method == "PUT") {
+                reassembled += req.body;
+                if (reassembled.size() < total_sz) {
+                    return {
+                        "status": 202,
+                        "headers": {"Content-Type": "application/json"},
+                        "body": make_json({"nextExpectedRanges": (sprintf("%d-", reassembled.size()),)}),
+                    };
+                }
+                return {"status": 200, "headers": {"Content-Type": "application/json"}, "body": "{}"};
+            }
+            return {"status": 400};
+        });
+        on_exit storage_srv.stop();
+
+        StagedCloudHttpServer api_srv(hash<auto> sub (hash<auto> req) {
+            AutoLock al(m);
+            api_reqs += req;
+            if (req.method == "GET") {
+                return {
+                    "status": 302,
+                    "headers": {"Location": storage_srv.getUrl() + "/sp-dl/file"},
+                };
+            }
+            if (req.method == "POST") {
+                return {
+                    "status": 200,
+                    "headers": {"Content-Type": "application/json"},
+                    "body": make_json({"uploadUrl": storage_srv.getUrl() + "/sp-upload/sess-1"}),
+                };
+            }
+            return {"status": 400};
+        });
+        on_exit api_srv.stop();
+
+        OneDriveRestClient::OneDriveRestClientIo sp_rest({
+            "url": api_srv.getUrl(),
+            "api_profile": "sharepoint",
+            "data": "json",
+            "token": "sp-secret-tok",
+            "timeout": 10000,
+        });
+        SharePointDataProvider::SharePointFileLocationHandler handler(sp_rest);
+        handler.setUploadChunkSize(chunk_sz);
+
+        # 2. Staged streaming read via "<drive-id>/<path>"
+        InputStream is = handler.getBinaryStream("sharepoint", "drv-123/lib/report.pdf");
+        assertEq(chunk1, is.read(chunk1.size()));
+        gate.push(True);
+        assertEq(chunk2, readAll(is));
+
+        # 3. Multi-chunk upload session via container option
+        handler.writeFile("sharepoint", "lib/big.bin", upload_payload, {"container": "drv-456"});
+
+        AutoLock al(m);
+        assertEq(2, api_reqs.size());
+        assertEq("/v1.0/drives/drv-123/root:/lib/report.pdf:/content", api_reqs[0].path);
+        assertEq("Bearer sp-secret-tok", api_reqs[0].headers.authorization);
+        assertEq("/v1.0/drives/drv-456/root:/lib/big.bin:/createUploadSession", api_reqs[1].path);
+        assertEq("Bearer sp-secret-tok", api_reqs[1].headers.authorization);
+
+        assertEq(3, storage_reqs.size()); # 1 GET + 2 PUTs
+        foreach hash<auto> r in (storage_reqs) {
+            assertNothing(r.headers.authorization);
+        }
+        assertEq(upload_payload, reassembled);
+    }
+
+    testEmptyEncodedBodies() {
+        # Storage server returns 0-byte body with Content-Encoding: gzip
+        StagedCloudHttpServer storage_srv(hash<auto> sub (hash<auto> req) {
+            return {
+                "status": 200,
+                "headers": {
+                    "Content-Type": "application/octet-stream",
+                    "Content-Encoding": "gzip",
+                },
+                "body": binary(),
+            };
+        });
+        on_exit storage_srv.stop();
+
+        StagedCloudHttpServer api_srv(hash<auto> sub (hash<auto> req) {
+            if (req.path.find("/storage/v1/") == 0) {
+                return {
+                    "status": 200,
+                    "headers": {
+                        "Content-Type": "application/octet-stream",
+                        "Content-Encoding": "gzip",
+                    },
+                    "body": binary(),
+                };
+            }
+            return {
+                "status": 302,
+                "headers": {"Location": storage_srv.getUrl() + "/empty-gz"},
+            };
+        });
+        on_exit api_srv.stop();
+
+        # 1. GCS empty object with Content-Encoding: gzip -> clean 0-byte EOF
+        auto gcs = makeGcsHandler(api_srv.getUrl());
+        assertEq(binary(), readAll(gcs.getBinaryStream("gcs", "my-bucket/empty.gz")));
+
+        # 2. OneDrive empty file with Content-Encoding: gzip -> clean 0-byte EOF
+        auto od = makeOneDriveHandler(api_srv.getUrl());
+        assertEq(binary(), readAll(od.getBinaryStream("onedrive", "/empty.gz")));
+
+        # 3. SharePoint empty file with Content-Encoding: gzip -> clean 0-byte EOF
+        OneDriveRestClient::OneDriveRestClientIo sp_rest({
+            "url": api_srv.getUrl(),
+            "api_profile": "sharepoint",
+            "data": "json",
+            "token": "sp-empty-tok",
+            "timeout": 10000,
+        });
+        SharePointDataProvider::SharePointFileLocationHandler sp(sp_rest);
+        assertEq(binary(), readAll(sp.getBinaryStream("sharepoint", "drv-1/empty.gz")));
+    }
+}

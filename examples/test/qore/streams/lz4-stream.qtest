@@ -189,10 +189,10 @@ class Lz4StreamTest inherits QUnit::Test {
         assertEq(binary(), out.getData());
     }
 
-    #! Data after the end of the frame is an error as with the other algorithms, also if it is another frame
+    #! Data after the end of the frame is an error for LZ4 and gzip; Zstd accepts concatenated frames (RFC 8878)
     extraDataTest() {
-        foreach string alg in ((COMPRESSION_ALG_LZ4, COMPRESSION_ALG_GZIP, COMPRESSION_ALG_ZSTD)) {
-            string err = {"lz4": "LZ4-ERROR", "gzip": "ZLIB-ERROR", "zstd": "ZSTD-ERROR"}{alg};
+        foreach string alg in ((COMPRESSION_ALG_LZ4, COMPRESSION_ALG_GZIP)) {
+            string err = {"lz4": "LZ4-ERROR", "gzip": "ZLIB-ERROR"}{alg};
             binary compressed = write(get_compressor(alg), binary("some data"));
             foreach binary extra in ((<00>, compressed)) {
                 assertThrows(err, "Unexpected extra bytes", \write(), (get_decompressor(alg), compressed + extra), alg);
@@ -205,6 +205,12 @@ class Lz4StreamTest inherits QUnit::Test {
                 assertEq(binary("some data"), out.getData());
             }
         }
+        # Zstd accepts concatenated frames (RFC 8878) while rejecting trailing non-frame garbage
+        binary zstd_frame = write(get_compressor(COMPRESSION_ALG_ZSTD), binary("some data"));
+        assertEq(binary("some datasome data"), write(get_decompressor(COMPRESSION_ALG_ZSTD), zstd_frame + zstd_frame));
+        assertEq(binary("some datasome data"), read(get_decompressor(COMPRESSION_ALG_ZSTD), zstd_frame + zstd_frame));
+        assertThrows("ZSTD-ERROR", \write(), (get_decompressor(COMPRESSION_ALG_ZSTD), zstd_frame + <00>));
+        assertThrows("ZSTD-ERROR", \read(), (get_decompressor(COMPRESSION_ALG_ZSTD), zstd_frame + <00>));
     }
 
     #! A stream is one frame: a skippable frame alone gives no data, and one before or after another frame is an error

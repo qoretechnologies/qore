@@ -444,6 +444,49 @@ public class AwsS3DataProviderBase inherits DataProvider::AbstractDataProvider {
         }
     }
 
+    #! Makes an S3 request and returns the response body as an input stream
+    /** The headers and status of the response are checked before returning (so error responses still raise
+        \c S3-API-ERROR with the unpacked S3 error code and message); the body is read incrementally from the
+        network as the stream is read.  Signing goes through the same @ref AwsRestClient::AwsRestClientIo
+        "AwsRestClientIo" request preparation path as @ref doS3Request().
+
+        @param method the HTTP method
+        @param bucket the bucket, if any
+        @param key the object key, if any
+        @param query any query arguments
+        @param body the request body, if any
+        @param hdr any additional request headers
+
+        @return the response stream info
+
+        @throw S3-API-ERROR the request failed
+    */
+    private hash<RestClientIo::RestInputStreamInfo> doS3RequestStream(string method, *string bucket, *string key,
+            *hash<auto> query, *data body, *hash<auto> hdr) {
+        string path = getRequestPath(bucket, key, query);
+
+        checkAddressing(bucket);
+
+        int retries = 0;
+        while (True) {
+            try {
+                if (isDebugEnabled()) {
+                    debug("S3 stream %s %y", method, http_mask_url(path));
+                }
+                return rest.restDoRawRequestInputStream(method, path, body, hdr);
+            } catch (hash<ExceptionInfo> ex) {
+                if (DataProviderRetryUtil::isRetriableTransportError(ex, RetrySet)
+                        && RestClientIo::RestClientIo::canRepeatRequest(method, ex) && retries < MaxIoRetries) {
+                    ++retries;
+                    debug("S3 stream I/O error %s; retrying (%d/%d)", log_get_masked_exception_code(ex), retries,
+                        MaxIoRetries);
+                    continue;
+                }
+                rethrowS3Error(ex, method, bucket, key);
+            }
+        }
+    }
+
     #! Uploads content to S3, using a multipart upload when the content is large
     /** Amazon S3 rejects a single-request upload above 5 GB, and a large one has to start again from the
         beginning if the connection drops.  Above @ref MultipartThreshold the content is therefore sent as a

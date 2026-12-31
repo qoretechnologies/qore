@@ -115,12 +115,19 @@ public class GoogleDriveFileLocationHandler inherits FileLocationHandler::Abstra
         return new StreamReader(getBinaryStreamImpl(scheme, location, opts), opts.encoding, opts.encoding_errors);
     }
 
-    #! Returns an input stream for the file's data at the given location
-    /** @note the read is performed before the stream is returned, so that an error reaches the caller directly
-        rather than silently terminating the stream
+    #! Returns an input stream that reads the file's data incrementally as it is received
+    /** The response headers and status (and for non-exported files, the metadata check for Google-native
+        documents) are checked before the stream is returned, so errors are raised here rather than on the first
+        read.  The body is read from the network as the stream is read, so files larger than memory can be read
+        without holding them in memory.
+
+        @note
+        - a network or transfer error occurring after the headers are received is raised while reading the stream
+        - an open stream holds a connection or stream slot in the client's connection pool until it is read to
+          EOF or destroyed (which cancels the transfer)
     */
     private Qore::InputStream getBinaryStreamImpl(string scheme, string location, *hash<auto> opts) {
-        return new BinaryInputStream(prov.get(location, opts.export_mime_type));
+        return prov.getStream(location, opts.export_mime_type);
     }
 
     #! Writes data to a file at the given location
@@ -271,6 +278,29 @@ public class GoogleDriveFileTransferProvider inherits GoogleDriveDataProviderBas
                 "convert it to", meta.name, file_id, meta.mime_type);
         }
         return getRawContent(sprintf("/drive/v3/files/%s?alt=media", encode_url(file_id, True)));
+    }
+
+    #! Returns an input stream that reads the content of a file incrementally
+    /** @param file_id the Drive file ID
+        @param export_mime_type the format to export a Google-native document to, if any
+
+        @return an input stream of the file's content
+
+        @throw GOOGLE-DRIVE-ERROR the file is a Google-native document and no export format was given, or the
+        request failed
+    */
+    Qore::InputStream getStream(string file_id, *string export_mime_type) {
+        if (export_mime_type.val()) {
+            return getRawContentStream(sprintf("/drive/v3/files/%s/export?mimeType=%s", encode_url(file_id, True),
+                encode_url(export_mime_type, True)));
+        }
+        hash<auto> meta = GoogleDriveDataProviderBase::getFileInfo(getFileMetadata(file_id));
+        if (meta.is_google_doc) {
+            throw "GOOGLE-DRIVE-ERROR", sprintf("file %y (%y) is a Google-native document of type %y, which "
+                "has no byte content of its own; set the \"export_mime_type\" location option to a format to "
+                "convert it to", meta.name, file_id, meta.mime_type);
+        }
+        return getRawContentStream(sprintf("/drive/v3/files/%s?alt=media", encode_url(file_id, True)));
     }
 
     #! Returns a poll operation that reads a file with non-blocking I/O

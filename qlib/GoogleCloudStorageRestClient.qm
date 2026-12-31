@@ -32,7 +32,7 @@
 %requires GcpAuth >= 1.7
 
 module GoogleCloudStorageRestClient {
-    version = "1.5";
+    version = "1.6";
     desc = "user module for calling Google Cloud Storage REST services";
     author = "Qore Technologies <info@qoretechnologies.com>";
     url = "https://qore.org";
@@ -126,6 +126,12 @@ printf("%d object(s)\n", resp.body.items.size());
     \c restclient_options; neither has an opt-out (see @ref gcpauthintro "GcpAuth").
 
     @section GoogleCloudStorageRestClientRelnotes Release Notes
+
+    @subsection GoogleCloudStorageRestClientv1_6 GoogleCloudStorageRestClient v1.6
+    - @ref GoogleCloudStorageRestConnection now implements
+      @ref ConnectionProvider::AbstractConnection::supportsFileLocations() and
+      @ref ConnectionProvider::AbstractConnection::getFileLocationHandler(), returning
+      \c GoogleCloudStorageDataProvider::GoogleCloudStorageFileLocationHandler for streaming \c conn:// transfers
 
     @subsection GoogleCloudStorageRestClientv1_5 GoogleCloudStorageRestClient v1.5
     - the token request of a connection for a credential file uses the \c proxy option of the connection
@@ -570,6 +576,21 @@ public class GoogleCloudStorageRestConnection inherits RestClient::RestConnectio
 
     private setChildCapabilities() {
         children_can_support_apis = True;
+    }
+
+    #! Returns @ref True as Google Cloud Storage connections provide a native streaming file location handler
+    private bool supportsFileLocationsImpl() {
+        return True;
+    }
+
+    #! Returns a native file location handler supporting streaming reads and resumable uploads
+    private object getFileLocationHandlerImpl() {
+        AbstractConnection src = getLentTargetSource();
+        load_module("GoogleCloudStorageDataProvider");
+        hash<auto> supported = Class::forName("GoogleCloudStorageDataProvider::GoogleCloudStorageDataProviderBase")
+            .getConstant("ConstructorOptions").getValue();
+        return create_object("GoogleCloudStorageDataProvider::GoogleCloudStorageFileLocationHandler",
+            src.getConnectionOptions(){keys supported} + {"restclient": getAsync(False)});
     }
 
     private GoogleCloudStorageRestClient getImpl(bool connect = True, *hash<auto> rtopts) {

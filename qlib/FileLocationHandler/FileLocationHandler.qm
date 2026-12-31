@@ -341,13 +341,28 @@ string csv = FileLocationHandler::getTextFileFromLocation("conn://prod-sftp/outb
 
     @par Example: cloud storage through a named connection
     @code{.py}
-# the same code reads from Amazon S3, Google Drive, or Dropbox; only the connection name changes
+# the same code reads from Amazon S3, Google Drive, Dropbox, Google Cloud Storage, OneDrive, or SharePoint;
+# only the connection name changes
 string report = FileLocationHandler::getTextFileFromLocation("conn://prod-s3/reports/2026-08.csv");
 string doc = FileLocationHandler::getTextFileFromLocation("conn://team-drive/handbook.md");
 string sheet = FileLocationHandler::getTextFileFromLocation("conn://ops-dropbox/inbox/orders.csv");
 
-# writing works the same way
+# Google Cloud Storage: <bucket>/<object> (or pass {container=<bucket>})
+StreamReader gcs_sr = FileLocationHandler::getStreamReaderFromLocation(
+    "conn://prod-gcs/my-bucket/reports/2026-08.csv");
+
+# OneDrive: path in the user's drive (or {item_id=<id>} for reads)
+InputStream od_is = FileLocationHandler::getBinaryStreamFromLocation(
+    "conn://corp-onedrive/Documents/archive.tar.gz");
+
+# SharePoint: <drive-id>/<path> (or pass {container=<drive-id>} / {drive_id=<drive-id>})
+InputStream sp_is = FileLocationHandler::getBinaryStreamFromLocation(
+    "conn://intranet-sp/b!drive123/Shared/report.pdf");
+
+# writing works the same way (streaming uploads use resumable / upload-session transfers for large files)
 FileLocationHandler::writeFileToLocation("conn://prod-s3/reports/2026-09.csv", report);
+OutputStreamWrapper gcs_os = FileLocationHandler::getOutputStreamForLocation(
+    "conn://prod-gcs/my-bucket/out/export.csv");
     @endcode
 
     @par Example: passing handler options
@@ -678,6 +693,7 @@ os.waitForIo();
     |<tt>ftp(s)://</tt>|nothing is uploaded; the upload is only made by \c close()|like \c cancel()
     |Amazon S3 connection|the object is not created or replaced; the parts of a multipart upload are deleted|like \c cancel()
     |Dropbox and Google Drive connections|the upload is not completed, so there is no new file|like \c cancel()
+    |Google Cloud Storage, OneDrive, and SharePoint connections|the resumable upload or upload session is aborted with \c DELETE, so the object or file is not created or replaced|like \c cancel()
     |\c file://|the file is removed|the file is \b kept with the data written, unless a write failed
 
     A local file is only removed if it is a regular file, had no content when it was opened (as without the \c append

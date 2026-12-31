@@ -1,0 +1,596 @@
+#!/usr/bin/env qore
+# -*- mode: qore; indent-tabs-mode: nil -*-
+# Copyright (C) 2026 Qore Technologies, s.r.o.
+
+%modern
+
+%prepend-module-path "${SCRIPT_DIR}/../../../../qlib"
+%requires Util
+%requires QUnit
+%requires Mime
+%requires json
+%requires HttpClientIo
+%requires RestClientIo
+%requires AwsRestClient
+%requires AwsS3DataProvider
+%requires DropboxRestClient
+%requires DropboxDataProvider
+%requires GoogleDriveDataProvider
+%requires FileLocationHandler
+
+%exec-class FileLocationHandlerAppStreamingTest
+
+#! Deterministic staged HTTP/1.1 server on 127.0.0.1:0 for testing incremental streaming downloads
+class StagedAppServer {
+    public {
+        string url;
+        int port;
+        list<hash<auto>> requests = ();
+        Counter dropped(0);
+    }
+
+    private {
+        Socket listener();
+        bool stopping = False;
+        Mutex m();
+        Condition cond();
+        hash<string, code> routes = {};
+        int active_handlers = 0;
+        Counter accept_done(1);
+    }
+
+    constructor() {
+        listener.bind("127.0.0.1:0");
+        listener.listen(16);
+        port = listener.getSocketInfo().port;
+        url = sprintf("http://127.0.0.1:%d", port);
+        background acceptLoop();
+    }
+
+    setRoute(string key, code handler) {
+        AutoLock al(m);
+        routes{key} = handler;
+    }
+
+    list<hash<auto>> takeRequests() {
+        AutoLock al(m);
+        list<hash<auto>> rv = requests;
+        requests = ();
+        return rv;
+    }
+
+    stop() {
+        {
+            AutoLock al(m);
+            stopping = True;
+        }
+        try {
+            listener.close();
+        } catch () {
+        }
+        accept_done.waitForZero(10s);
+        AutoLock al(m);
+        while (active_handlers > 0) {
+            cond.wait(m, 5s);
+        }
+    }
+
+    private acceptLoop() {
+        on_exit accept_done.dec();
+        while (True) {
+            {
+                AutoLock al(m);
+                if (stopping) {
+                    return;
+                }
+            }
+            *Socket sock;
+            try {
+                sock = listener.accept(250ms);
+            } catch () {
+                return;
+            }
+            if (!sock) {
+                continue;
+            }
+            {
+                AutoLock al(m);
+                ++active_handlers;
+            }
+            background handleConn(sock);
+        }
+    }
+
+    private handleConn(Socket sock) {
+        on_exit {
+            try { sock.close(); } catch () {}
+            AutoLock al(m);
+            --active_handlers;
+            cond.broadcast();
+        }
+        while (True) {
+            *hash<auto> req;
+            try {
+                req = sock.readHTTPHeader(5s);
+            } catch () {
+                return;
+            }
+            if (!req) {
+                return;
+            }
+            # drain any small request body
+            if (req."content-length" && req."content-length".toInt() > 0) {
+                try {
+                    sock.recvBinary(req."content-length".toInt(), 5s);
+                } catch () {
+                    return;
+                }
+            }
+            string path = req.path;
+            string base_path = (path =~ x/^([^?]+)/)[0] ?? path;
+            *code handler;
+            {
+                AutoLock al(m);
+                requests += {
+                    "method": req.method,
+                    "path": path,
+                    "headers": req,
+                };
+                handler = routes{path} ?? routes{base_path};
+            }
+            if (!handler) {
+                string body = "not found";
+                sock.send(sprintf("HTTP/1.1 404 Not Found\r\nContent-Length: %d\r\nConnection: close\r\n\r\n%s",
+                    body.size(), body), 5s);
+                return;
+            }
+            bool keep = False;
+            try {
+                keep = handler(sock, req) ?? False;
+            } catch () {
+                return;
+            }
+            if (!keep) {
+                return;
+            }
+        }
+    }
+}
+
+#! Local DropboxRestClientIo subclass that routes content requests to the local test server
+class LocalDropboxRestClientIo inherits DropboxRestClient::DropboxRestClientIo {
+    constructor(hash<auto> opts) : DropboxRestClientIo(opts) {
+    }
+
+    DropboxRestClient::DropboxRestClientIo getContentClient() {
+        return self;
+    }
+}
+
+class FileLocationHandlerAppStreamingTest inherits QUnit::Test {
+    private {
+        StagedAppServer srv;
+        const Part1 = binary("FIRST-CHUNK-OF-STREAM-");
+        const Part2 = binary("SECOND-CHUNK-OF-STREAM");
+    }
+
+    constructor() : Test("FileLocationHandlerAppStreaming", "1.0") {
+        addTestCase("S3: streams first bytes before last bytes, SigV4 signed, StreamReader", \s3StreamingTest());
+        addTestCase("S3: signed redirect with session token strips auth on cross-origin", \s3CrossOriginRedirectTest());
+        addTestCase("S3: large 16 MiB stream keeps peak RSS well below file size", \s3LargeMemoryTest());
+        addTestCase("S3: error on open, mid-transfer cut, and abandoned stream", \s3ErrorsAndCancelTest());
+        addTestCase("Dropbox: streams first bytes before last bytes, error, cut, cancel", \dropboxStreamingTest());
+        addTestCase("Google Drive: streams first bytes, native doc, error, cut, cancel", \googleDriveStreamingTest());
+        set_return_value(main());
+    }
+
+    globalSetUp() {
+        srv = new StagedAppServer();
+    }
+
+    globalTearDown() {
+        if (srv) {
+            srv.stop();
+        }
+    }
+
+    private binary takeExact(Qore::InputStream is, int n) {
+        binary rv = binary();
+        while (rv.size() < n) {
+            *binary b = is.read(n - rv.size());
+            if (!exists b) {
+                break;
+            }
+            rv += b;
+        }
+        return rv;
+    }
+
+    private binary readAll(Qore::InputStream is, int chunk = 4096) {
+        binary rv = binary();
+        while (*binary b = is.read(chunk)) {
+            rv += b;
+        }
+        return rv;
+    }
+
+    private AwsRestClient::AwsRestClientIo makeS3Client(*hash<auto> extra) {
+        return new AwsRestClient::AwsRestClientIo({
+            "url": srv.url,
+            "aws_keyid": "AKIAIOSFODNN7EXAMPLE",
+            "aws_secret": "wJalrXUtnFEMI/K7MDENG/bPxRfiCYEXAMPLEKEY",
+            "aws_region": "us-east-1",
+            "aws_service": "s3",
+            "timeout": 10000,
+        } + extra);
+    }
+
+    s3CrossOriginRedirectTest() {
+        # Separate origin server that MUST NOT receive Authorization or X-Amz-Security-Token
+        StagedAppServer other();
+        on_exit other.stop();
+
+        binary target_body = binary("redirected-s3-object-payload");
+        other.setRoute("/redirected-object", bool sub (Socket sock, hash<auto> req) {
+            sock.send(sprintf("HTTP/1.1 200 OK\r\nContent-Type: application/octet-stream\r\n"
+                "Content-Length: %d\r\nConnection: close\r\n\r\n", target_body.size()), 5s);
+            sock.send(target_body, 5s);
+            return False;
+        });
+
+        srv.setRoute("/my-bucket/redir-key", bool sub (Socket sock, hash<auto> req) {
+            sock.send(sprintf("HTTP/1.1 302 Found\r\nLocation: %s/redirected-object\r\n"
+                "Content-Length: 0\r\nConnection: close\r\n\r\n", other.url), 5s);
+            return False;
+        });
+
+        AwsS3FileLocationHandler handler(makeS3Client({"aws_token": "session-secret-token-xyz"}), True);
+        Qore::InputStream is = handler.getBinaryStream("s3", "my-bucket/redir-key");
+        assertEq(target_body, readAll(is));
+
+        list<hash<auto>> orig_reqs = srv.takeRequests();
+        assertEq(1, orig_reqs.size());
+        assertRegex("^AWS4-HMAC-SHA256 ", orig_reqs[0].headers.authorization,
+            "original S3 request has SigV4 Authorization");
+        assertEq("session-secret-token-xyz", orig_reqs[0].headers."x-amz-security-token",
+            "original S3 request has X-Amz-Security-Token");
+
+        list<hash<auto>> other_reqs = other.takeRequests();
+        assertEq(1, other_reqs.size());
+        assertNothing(other_reqs[0].headers.authorization,
+            "cross-origin redirect strips Authorization");
+        assertNothing(other_reqs[0].headers."x-amz-security-token",
+            "cross-origin redirect strips X-Amz-Security-Token");
+    }
+
+    s3StreamingTest() {
+        Counter gate(1);
+        Counter sent_part1(1);
+        srv.setRoute("/my-bucket/staged.bin", bool sub (Socket sock, hash<auto> req) {
+            int total = Part1.size() + Part2.size();
+            sock.send(sprintf("HTTP/1.1 200 OK\r\nContent-Type: application/octet-stream\r\n"
+                "Content-Length: %d\r\nConnection: close\r\n\r\n", total), 5s);
+            sock.send(Part1, 5s);
+            sent_part1.dec();
+            # Wait until the client has ALREADY read Part1 before sending Part2!
+            gate.waitForZero(10s);
+            sock.send(Part2, 5s);
+            return False;
+        });
+
+        AwsS3FileLocationHandler handler(makeS3Client(), True);
+        Qore::InputStream is = handler.getBinaryStream("s3", "my-bucket/staged.bin");
+        assertEq(0, sent_part1.waitForZero(5s));
+        # Read Part1 BEFORE Part2 has even been sent by the server
+        assertEq(Part1, takeExact(is, Part1.size()), "S3: first bytes read before server sends last bytes");
+        gate.dec();
+        assertEq(Part2, readAll(is), "S3: remaining bytes read after server releases Part2");
+
+        list<hash<auto>> reqs = srv.takeRequests();
+        assertEq(1, reqs.size());
+        assertRegex("^AWS4-HMAC-SHA256 ", reqs[0].headers.authorization,
+            "S3 streaming request is signed with SigV4");
+
+        # Also verify getStreamReader() streams incrementally
+        Counter gate2(1);
+        srv.setRoute("/my-bucket/staged.txt", bool sub (Socket sock, hash<auto> req) {
+            string l1 = "line-one\n";
+            string l2 = "line-two\n";
+            sock.send(sprintf("HTTP/1.1 200 OK\r\nContent-Type: text/plain\r\n"
+                "Content-Length: %d\r\nConnection: close\r\n\r\n", l1.size() + l2.size()), 5s);
+            sock.send(l1, 5s);
+            gate2.waitForZero(10s);
+            sock.send(l2, 5s);
+            return False;
+        });
+        StreamReader sr = handler.getStreamReader("s3", "my-bucket/staged.txt");
+        assertEq("line-one", sr.readLine(), "S3 StreamReader: first line read before second line is sent");
+        gate2.dec();
+        assertEq("line-two", sr.readLine(), "S3 StreamReader: second line read after release");
+        assertNothing(sr.readLine());
+        srv.takeRequests();
+    }
+
+    s3LargeMemoryTest() {
+        # Stream 16 MiB in 64 KiB chunks; verify total bytes and RSS growth stays well below 16 MiB
+        int chunk_size = 64 * 1024;
+        int num_chunks = 256; # 16 MiB
+        int total_bytes = chunk_size * num_chunks;
+        binary block = binary(strmul("A", chunk_size));
+
+        srv.setRoute("/my-bucket/large.bin", bool sub (Socket sock, hash<auto> req) {
+            sock.send(sprintf("HTTP/1.1 200 OK\r\nContent-Type: application/octet-stream\r\n"
+                "Content-Length: %d\r\nConnection: close\r\n\r\n", total_bytes), 5s);
+            for (int i = 0; i < num_chunks; ++i) {
+                sock.send(block, 10s);
+            }
+            return False;
+        });
+
+        *int rss_before = readRssBytes();
+        AwsS3FileLocationHandler handler(makeS3Client(), True);
+        Qore::InputStream is = handler.getBinaryStream("s3", "my-bucket/large.bin");
+        int got = 0;
+        int max_rss_delta = 0;
+        while (*binary b = is.read(chunk_size)) {
+            got += b.size();
+            if (exists rss_before) {
+                *int cur = readRssBytes();
+                if (exists cur && cur - rss_before > max_rss_delta) {
+                    max_rss_delta = cur - rss_before;
+                }
+            }
+        }
+        assertEq(total_bytes, got, "S3 large stream delivered all 16 MiB");
+        if (exists rss_before) {
+            assertLt(total_bytes, max_rss_delta,
+                sprintf("peak RSS growth (%d bytes) stayed below streamed file size (%d bytes)",
+                    max_rss_delta, total_bytes));
+        }
+        srv.takeRequests();
+    }
+
+    private *int readRssBytes() {
+        if (!is_readable("/proc/self/statm")) {
+            return;
+        }
+        string line = trim(ReadOnlyFile::readTextFile("/proc/self/statm"));
+        list<string> parts = line.split(" ");
+        if (parts.size() >= 2) {
+            return parts[1].toInt() * 4096;
+        }
+    }
+
+    s3ErrorsAndCancelTest() {
+        AwsS3FileLocationHandler handler(makeS3Client(), True);
+
+        # 1. Error status raised on open with S3 XML error code unpacked
+        srv.setRoute("/my-bucket/missing.bin", bool sub (Socket sock, hash<auto> req) {
+            string xml = "<?xml version=\"1.0\" encoding=\"UTF-8\"?>"
+                "<Error><Code>NoSuchKey</Code><Message>The specified key does not exist.</Message></Error>";
+            sock.send(sprintf("HTTP/1.1 404 Not Found\r\nContent-Type: application/xml\r\n"
+                "Content-Length: %d\r\nConnection: close\r\n\r\n%s", xml.size(), xml), 5s);
+            return False;
+        });
+        assertThrows("S3-API-ERROR", "NoSuchKey", sub () {
+            handler.getBinaryStream("s3", "my-bucket/missing.bin");
+        });
+
+        # 2. Mid-transfer disconnect (sized and chunked) raises in reader, never quiet EOF
+        foreach bool chunked in (False, True) {
+            string key = chunked ? "cut-chunked.bin" : "cut-sized.bin";
+            srv.setRoute("/my-bucket/" + key, bool sub (Socket sock, hash<auto> req) {
+                if (chunked) {
+                    sock.send("HTTP/1.1 200 OK\r\nTransfer-Encoding: chunked\r\nConnection: close\r\n\r\n", 5s);
+                    sock.send(sprintf("%x\r\n", Part1.size()), 5s);
+                    sock.send(Part1, 5s);
+                    sock.send("\r\n", 5s);
+                    # close without terminating 0\r\n\r\n chunk
+                } else {
+                    sock.send(sprintf("HTTP/1.1 200 OK\r\nContent-Length: %d\r\nConnection: close\r\n\r\n",
+                        Part1.size() + 500), 5s);
+                    sock.send(Part1, 5s);
+                }
+                return False;
+            });
+            Qore::InputStream is = handler.getBinaryStream("s3", "my-bucket/" + key);
+            assertEq(Part1, takeExact(is, Part1.size()), key + ": Part1 received");
+            bool raised = False;
+            try {
+                *binary b = is.read(100);
+                fail(sprintf("%s: expected error on truncated stream, got %y", key, b));
+            } catch (hash<ExceptionInfo> ex) {
+                raised = True;
+                assertNeq("HTTPCLIENT-TIMEOUT", ex.err);
+            }
+            assertTrue(raised, key + ": mid-transfer disconnect raised in reader");
+        }
+
+        # 3. Unread stream abandoned cancels transfer; client stays reusable
+        Counter closed_seen(1);
+        srv.setRoute("/my-bucket/abandon.bin", bool sub (Socket sock, hash<auto> req) {
+            on_exit closed_seen.dec();
+            sock.send(sprintf("HTTP/1.1 200 OK\r\nContent-Length: %d\r\nConnection: close\r\n\r\n",
+                Part1.size() + 1000000), 5s);
+            sock.send(Part1, 5s);
+            # wait for client to close socket
+            try {
+                sock.recvBinary(1, 5s);
+            } catch () {
+            }
+            return False;
+        });
+        srv.setRoute("/my-bucket/after.bin", bool sub (Socket sock, hash<auto> req) {
+            sock.send(sprintf("HTTP/1.1 200 OK\r\nContent-Length: %d\r\nConnection: close\r\n\r\n",
+                Part2.size()), 5s);
+            sock.send(Part2, 5s);
+            return False;
+        });
+        {
+            Qore::InputStream is = handler.getBinaryStream("s3", "my-bucket/abandon.bin");
+            assertEq(Part1, takeExact(is, Part1.size()));
+        }
+        assertEq(0, closed_seen.waitForZero(10s), "S3: abandoned stream closed server connection");
+        assertEq(Part2, readAll(handler.getBinaryStream("s3", "my-bucket/after.bin")),
+            "S3: client reusable after abandoned stream");
+        srv.takeRequests();
+    }
+
+    dropboxStreamingTest() {
+        LocalDropboxRestClientIo dbx({"url": srv.url, "token": "test-dbx-token", "timeout": 10000});
+        DropboxFileLocationHandler handler(dbx);
+
+        # 1. First bytes before last bytes
+        Counter gate(1);
+        srv.setRoute("/2/files/download", bool sub (Socket sock, hash<auto> req) {
+            hash<auto> arg = parse_json(req."dropbox-api-arg");
+            if (arg.path == "/staged.bin") {
+                string meta = make_json({"name": "staged.bin", "size": Part1.size() + Part2.size()});
+                sock.send(sprintf("HTTP/1.1 200 OK\r\nDropbox-API-Result: %s\r\n"
+                    "Content-Length: %d\r\nConnection: close\r\n\r\n", meta, Part1.size() + Part2.size()), 5s);
+                sock.send(Part1, 5s);
+                gate.waitForZero(10s);
+                sock.send(Part2, 5s);
+                return False;
+            }
+            if (arg.path == "/missing.bin") {
+                string err = make_json({"error_summary": "path/not_found/."});
+                sock.send(sprintf("HTTP/1.1 409 Conflict\r\nContent-Type: application/json\r\n"
+                    "Content-Length: %d\r\nConnection: close\r\n\r\n%s", err.size(), err), 5s);
+                return False;
+            }
+            if (arg.path == "/cut.bin") {
+                sock.send(sprintf("HTTP/1.1 200 OK\r\nContent-Length: %d\r\nConnection: close\r\n\r\n",
+                    Part1.size() + 500), 5s);
+                sock.send(Part1, 5s);
+                return False;
+            }
+            sock.send(sprintf("HTTP/1.1 200 OK\r\nContent-Length: %d\r\nConnection: close\r\n\r\n",
+                Part2.size()), 5s);
+            sock.send(Part2, 5s);
+            return False;
+        });
+
+        Qore::InputStream is = handler.getBinaryStream("dropbox", "/staged.bin");
+        assertEq(Part1, takeExact(is, Part1.size()), "Dropbox: first bytes read before server sends last bytes");
+        gate.dec();
+        assertEq(Part2, readAll(is), "Dropbox: remaining bytes read after release");
+
+        # 2. Error status raised on open
+        assertThrows("REST-RESPONSE-ERROR", sub () {
+            handler.getBinaryStream("dropbox", "/missing.bin");
+        });
+
+        # 3. Mid-transfer disconnect raises in reader
+        Qore::InputStream cut_is = handler.getBinaryStream("dropbox", "/cut.bin");
+        assertEq(Part1, takeExact(cut_is, Part1.size()));
+        bool raised = False;
+        try {
+            *binary b = cut_is.read(100);
+            fail(sprintf("Dropbox cut: expected error, got %y", b));
+        } catch (hash<ExceptionInfo> ex) {
+            raised = True;
+            assertNeq("HTTPCLIENT-TIMEOUT", ex.err);
+        }
+        assertTrue(raised, "Dropbox: mid-transfer disconnect raised in reader");
+
+        # 4. Subsequent read succeeds
+        assertEq(Part2, readAll(handler.getBinaryStream("dropbox", "/ok.bin")));
+        srv.takeRequests();
+    }
+
+    googleDriveStreamingTest() {
+        RestClientIo gclient({"url": srv.url, "token": "test-gdrive-token", "timeout": 10000});
+        GoogleDriveFileLocationHandler handler(gclient);
+
+        Counter gate(1);
+        srv.setRoute("/drive/v3/files/bin123", bool sub (Socket sock, hash<auto> req) {
+            if (req.path =~ /alt=media/) {
+                sock.send(sprintf("HTTP/1.1 200 OK\r\nContent-Type: application/octet-stream\r\n"
+                    "Content-Length: %d\r\nConnection: close\r\n\r\n", Part1.size() + Part2.size()), 5s);
+                sock.send(Part1, 5s);
+                gate.waitForZero(10s);
+                sock.send(Part2, 5s);
+                return False;
+            }
+            string meta = make_json({"id": "bin123", "name": "bin.dat", "mimeType": "application/octet-stream"});
+            sock.send(sprintf("HTTP/1.1 200 OK\r\nContent-Type: application/json\r\n"
+                "Content-Length: %d\r\nConnection: close\r\n\r\n%s", meta.size(), meta), 5s);
+            return False;
+        });
+
+        # 1. First bytes before last bytes
+        Qore::InputStream is = handler.getBinaryStream("gdrive", "bin123");
+        assertEq(Part1, takeExact(is, Part1.size()), "Google Drive: first bytes read before server sends last bytes");
+        gate.dec();
+        assertEq(Part2, readAll(is), "Google Drive: remaining bytes read after release");
+
+        # 2. Google-native doc without export_mime_type raises GOOGLE-DRIVE-ERROR on open
+        srv.setRoute("/drive/v3/files/doc123", bool sub (Socket sock, hash<auto> req) {
+            string meta = make_json({
+                "id": "doc123",
+                "name": "Spec",
+                "mimeType": "application/vnd.google-apps.document",
+            });
+            sock.send(sprintf("HTTP/1.1 200 OK\r\nContent-Type: application/json\r\n"
+                "Content-Length: %d\r\nConnection: close\r\n\r\n%s", meta.size(), meta), 5s);
+            return False;
+        });
+        assertThrows("GOOGLE-DRIVE-ERROR", "export_mime_type", sub () {
+            handler.getBinaryStream("gdrive", "doc123");
+        });
+
+        # 3. Google-native doc WITH export_mime_type streams from /export
+        Counter gate_exp(1);
+        srv.setRoute("/drive/v3/files/doc123/export", bool sub (Socket sock, hash<auto> req) {
+            sock.send(sprintf("HTTP/1.1 200 OK\r\nContent-Type: text/plain\r\n"
+                "Content-Length: %d\r\nConnection: close\r\n\r\n", Part1.size() + Part2.size()), 5s);
+            sock.send(Part1, 5s);
+            gate_exp.waitForZero(10s);
+            sock.send(Part2, 5s);
+            return False;
+        });
+        Qore::InputStream exp_is = handler.getBinaryStream("gdrive", "doc123", {"export_mime_type": "text/plain"});
+        assertEq(Part1, takeExact(exp_is, Part1.size()), "Google Drive export: first bytes read before last bytes");
+        gate_exp.dec();
+        assertEq(Part2, readAll(exp_is));
+
+        # 4. HTTP error on open unpacks Drive JSON error reason
+        srv.setRoute("/drive/v3/files/missing404", bool sub (Socket sock, hash<auto> req) {
+            string err = make_json({"error": {"code": 404, "message": "File not found",
+                "errors": ({"reason": "notFound"},)}});
+            sock.send(sprintf("HTTP/1.1 404 Not Found\r\nContent-Type: application/json\r\n"
+                "Content-Length: %d\r\nConnection: close\r\n\r\n%s", err.size(), err), 5s);
+            return False;
+        });
+        assertThrows("GOOGLE-DRIVE-ERROR", "notFound", sub () {
+            handler.getBinaryStream("gdrive", "missing404");
+        });
+
+        # 5. Mid-transfer disconnect raises in reader
+        srv.setRoute("/drive/v3/files/cut123", bool sub (Socket sock, hash<auto> req) {
+            if (req.path =~ /alt=media/) {
+                sock.send(sprintf("HTTP/1.1 200 OK\r\nContent-Length: %d\r\nConnection: close\r\n\r\n",
+                    Part1.size() + 500), 5s);
+                sock.send(Part1, 5s);
+                return False;
+            }
+            string meta = make_json({"id": "cut123", "name": "cut.dat", "mimeType": "application/octet-stream"});
+            sock.send(sprintf("HTTP/1.1 200 OK\r\nContent-Type: application/json\r\n"
+                "Content-Length: %d\r\nConnection: close\r\n\r\n%s", meta.size(), meta), 5s);
+            return False;
+        });
+        Qore::InputStream cut_is = handler.getBinaryStream("gdrive", "cut123");
+        assertEq(Part1, takeExact(cut_is, Part1.size()));
+        bool raised = False;
+        try {
+            *binary b = cut_is.read(100);
+            fail(sprintf("Google Drive cut: expected error, got %y", b));
+        } catch (hash<ExceptionInfo> ex) {
+            raised = True;
+            assertNeq("HTTPCLIENT-TIMEOUT", ex.err);
+        }
+        assertTrue(raised, "Google Drive: mid-transfer disconnect raised in reader");
+        srv.takeRequests();
+    }
+}
