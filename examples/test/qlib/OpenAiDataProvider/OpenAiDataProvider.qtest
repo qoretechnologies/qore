@@ -5,10 +5,14 @@
 %allow-injection
 
 %prepend-module-path "${SCRIPT_DIR}/../../../../qlib"
+%requires ../../TestConnectionCount.qm
 %requires Util
 %requires QUnit
 %requires ../../LiveProviderTest.qm
 %requires Logger
+%requires Mime
+%requires HttpServerUtil
+%requires HttpServer
 %requires DataProvider
 %requires OpenAiDataProvider
 
@@ -179,6 +183,54 @@ class StreamObserver inherits Observer {
     }
 }
 
+class LoopbackOpenAiHandler inherits AbstractHttpRequestHandler {
+    public {
+        hash<auto> chat_response = {};
+        *string last_method;
+        *string last_path;
+        *hash<auto> last_body;
+    }
+
+    hash<HttpResponseInfo> handleRequest(hash<auto> cx, hash<auto> hdr, *data body) {
+        if (TestConnectionCount::foreignTcpRequest(cx)) {
+            return <HttpResponseInfo>{"code": 404};
+        }
+        last_method = hdr.method;
+        last_path = cx.raw_path;
+        string body_str = body ? (body.typeCode() == NT_BINARY ? body.toString("UTF-8") : body) : "";
+        last_body = body_str.val() ? parse_json(body_str) : NOTHING;
+
+        if (last_path =~ /\/chat\/completions$/) {
+            return makeResponse({"Content-Type": MimeTypeJson}, 200, make_json(chat_response));
+        }
+        if (last_path =~ /\/files$/) {
+            return makeResponse({"Content-Type": MimeTypeJson}, 200, make_json({
+                "object": "list",
+                "data": ({
+                    "id": "file-1",
+                    "object": "file",
+                    "bytes": 12,
+                    "created_at": 1700000000,
+                    "filename": "sample.txt",
+                    "purpose": "assistants",
+                },),
+            }));
+        }
+        if (last_path =~ /\/models$/) {
+            return makeResponse({"Content-Type": MimeTypeJson}, 200, make_json({
+                "object": "list",
+                "data": ({
+                    "id": "gpt-test",
+                    "object": "model",
+                    "created": 1700000000,
+                    "owned_by": "openai",
+                },),
+            }));
+        }
+        return makeResponse(404, "unknown path: " + last_path);
+    }
+}
+
 public class OpenAiDataProviderTest inherits QUnit::Test {
     public {
         OpenAiRestConnection rc;
@@ -223,6 +275,8 @@ public class OpenAiDataProviderTest inherits QUnit::Test {
         addTestCase("conversation reference data", \conversationReferenceDataTest());
         addTestCase("transcribe audio", \transcribeAudioTest());
         addTestCase("transcribe audio action catalog", \transcribeAudioActionCatalogTest());
+        addTestCase("simple-chat loopback response handling", \simpleChatLoopbackTest());
+        addTestCase("all OpenAI action output types match provider response types", \allActionOutputTypesTest());
 
         try {
             setupConnection();
@@ -1894,6 +1948,151 @@ public class OpenAiDataProviderTest inherits QUnit::Test {
         OpenAiDataProvider root(rest);
         assertEq("OpenAiTranscribeAudioDataProvider", root.getChildProviderPath("transcribe-audio").className());
         assertTrue(inlist("transcribe-audio", root.getChildProviderNames()));
+    }
+
+    private hash<auto> startLoopbackOpenAiServer() {
+        Logger srv_logger("test", LoggerLevel::getLevelOff());
+        HttpServer http(<HttpServerOptionInfo>{"logger": srv_logger});
+        LoopbackOpenAiHandler handler();
+        http.setDefaultHandler("openai", handler);
+        int port = http.addListener(<HttpListenerOptionInfo>{"node": "127.0.0.1", "service": 0}).port;
+        OpenAiRestClient::OpenAiRestClientIo rest({
+            "url": sprintf("http://127.0.0.1:%d", port),
+            "token": "test-token",
+        });
+        return {
+            "http": http,
+            "handler": handler,
+            "rest": rest,
+            "root": new OpenAiDataProvider(rest),
+        };
+    }
+
+    simpleChatLoopbackTest() {
+        hash<auto> srv = startLoopbackOpenAiServer();
+        on_exit {
+            delete srv.rest;
+            delete srv.http;
+        }
+        LoopbackOpenAiHandler handler = srv.handler;
+        AbstractDataProvider simple = srv.root.getChildProvider("simple-chat");
+
+        # Single choice: extracted into "choice" and "choices" key is removed
+        hash<auto> first_choice = {
+            "index": 0,
+            "message": {"role": "assistant", "content": "Hello from loopback"},
+            "finish_reason": "stop",
+        };
+        handler.chat_response = {
+            "id": "chatcmpl-1",
+            "object": "chat.completion",
+            "created": 1700000000,
+            "model": "gpt-test",
+            "choices": (first_choice,),
+            "usage": {"prompt_tokens": 5, "completion_tokens": 3, "total_tokens": 8},
+        };
+        hash<auto> rv = simple.doRequest({"model": "gpt-test", "role": "user", "content": "Hi"});
+        assertEq("POST", handler.last_method);
+        assertRegex("/chat/completions$", handler.last_path);
+        assertEq(({"role": "user", "content": "Hi", "name": NOTHING},), handler.last_body.messages);
+        assertFalse(rv.hasKey("choices"), "choices key must be removed from simple-chat response");
+        assertEq(first_choice, rv.choice);
+        assertEq("chatcmpl-1", rv.id);
+        assertEq("gpt-test", rv.model);
+
+        # Multiple choices: first choice is taken and "choices" key is removed
+        hash<auto> second_choice = {
+            "index": 1,
+            "message": {"role": "assistant", "content": "Second"},
+            "finish_reason": "stop",
+        };
+        handler.chat_response = {
+            "id": "chatcmpl-2",
+            "object": "chat.completion",
+            "created": 1700000001,
+            "model": "gpt-test",
+            "choices": (first_choice, second_choice),
+        };
+        rv = simple.doRequest({"model": "gpt-test", "role": "user", "content": "Hi again"});
+        assertFalse(rv.hasKey("choices"), "choices key must be removed when multiple choices are returned");
+        assertEq(first_choice, rv.choice);
+
+        # Empty choices list: no exception, "choices" key removed, no "choice"
+        handler.chat_response = {
+            "id": "chatcmpl-3",
+            "object": "chat.completion",
+            "created": 1700000002,
+            "model": "gpt-test",
+            "choices": (),
+        };
+        rv = simple.doRequest({"model": "gpt-test", "role": "user", "content": "Empty"});
+        assertFalse(rv.hasKey("choices"), "choices key must be removed when choices list is empty");
+        assertFalse(rv.hasKey("choice"), "choice must not be set when choices list is empty");
+        assertEq("chatcmpl-3", rv.id);
+
+        # Missing choices key: no exception, no "choices", no "choice"
+        handler.chat_response = {
+            "id": "chatcmpl-4",
+            "object": "chat.completion",
+            "created": 1700000003,
+            "model": "gpt-test",
+        };
+        rv = simple.doRequest({"model": "gpt-test", "role": "user", "content": "Missing"});
+        assertFalse(rv.hasKey("choices"), "choices key must be absent when omitted by server");
+        assertFalse(rv.hasKey("choice"), "choice must not be set when choices is omitted");
+        assertEq("chatcmpl-4", rv.id);
+    }
+
+    allActionOutputTypesTest() {
+        hash<auto> srv = startLoopbackOpenAiServer();
+        on_exit {
+            delete srv.rest;
+            delete srv.http;
+        }
+        OpenAiDataProvider root = srv.root;
+
+        list<hash<DataProviderActionInfo>> actions =
+            DataProviderActionCatalog::getActionsEx(OpenAiDataProvider::AppName);
+        assertGe(18, actions.size(), "expected all OpenAI actions to be registered");
+
+        hash<string, string> path_subs = {
+            "{file}": "file-1",
+            "{model}": "gpt-test",
+        };
+
+        foreach hash<DataProviderActionInfo> action in (actions) {
+            string path = action.action == "stream-response" ? "responses/stream" : action.path;
+            foreach hash<auto> sub_pair in (path_subs.pairIterator()) {
+                path = replace(path, sub_pair.key, sub_pair.value);
+            }
+            if (path.startsWith("/")) {
+                path = path.substr(1);
+            }
+            *AbstractDataProvider prov = root.getChildProviderPath(path);
+            assertTrue(exists prov, sprintf("action %y path %y must resolve to a provider", action.action, path));
+
+            *AbstractDataProviderType prov_type;
+            if (action.action_code == DPAT_EVENT) {
+                *hash<string, hash<DataProviderMessageInfo>> ev_types = prov.getEventTypes();
+                prov_type = ev_types{action.action_val}.type;
+            } else {
+                prov_type = prov.getResponseType();
+            }
+            assertTrue(exists action.output_type,
+                sprintf("action %y must register an output_type", action.action));
+            assertTrue(exists prov_type,
+                sprintf("action %y provider %y must publish a response/event type", action.action, prov.className()));
+            assertEq(prov_type.getName(), action.output_type.getName(),
+                sprintf("action %y registered output_type name must match %s", action.action, prov.className()));
+            assertEq(sort(keys prov_type.getFields()), sort(keys action.output_type.getFields()),
+                sprintf("action %y registered output_type fields must match %s", action.action, prov.className()));
+        }
+
+        hash<DataProviderActionInfo> simple_action =
+            DataProviderActionCatalog::getAppActionEx(OpenAiDataProvider::AppName, "simple-chat");
+        assertEq(OpenAiSimpleChatCompletionDataProvider::ResponseType, simple_action.output_type);
+        assertTrue(simple_action.output_type.getFields().hasKey("choice"));
+        assertFalse(simple_action.output_type.getFields().hasKey("choices"));
     }
 
     private usageIntern() {
