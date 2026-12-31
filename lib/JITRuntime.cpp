@@ -13139,6 +13139,10 @@ static bool tryExecClosureNativeLeaf(const AbstractQoreNode* node,
             && qore_background_expression_makes_call()) {
         return false;
     }
+    // nor does it run the thread entry handlers of that Program, which can refuse the call: the direct call enters it
+    if (uvb->pgm && qore_program_private::hasThreadEntryHandlers(*uvb->pgm) && thread_entry_pending(uvb->pgm)) {
+        return false;
+    }
     // (also for a closure that runs in another Program than the one that compiled it: a native leaf is a recognized
     // operation on the arguments and captured variables, evaluated by the library, which runs none of the closure's
     // compiled code and refers to nothing that its Program declares, so it needs no hold of that Program, qore#7202)

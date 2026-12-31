@@ -8741,10 +8741,16 @@ public:
     //! exits the frame on the given thread, which is the current thread; see exit(ExceptionSink*)
     DLLLOCAL void exit(ThreadData* td, ExceptionSink* xsink);
 
+    //! exits the frame on the given thread without running the exit handler, which cannot be run (qore#9709)
+    DLLLOCAL void abandon(ThreadData* td, ExceptionSink* xsink) noexcept;
+
     //! returns true if the frame is entered
     DLLLOCAL bool isActive() const {
         return active;
     }
+
+    //! returns true if the frame is entered for a Program with an exit handler and no entry handler
+    DLLLOCAL bool hasExitHandlerOnly() const;
 
     //! returns true if the last entry failed with a C++ exception during or after the entry handler
     DLLLOCAL bool handlerFailedWithCppException() const {
@@ -8772,6 +8778,17 @@ private:
     bool handler_cpp_exception = false;
 };
 
+#ifdef DEBUG
+//! the ID of the Program whose code runs, as cancellation scopes see it (for dbg_caller_decisions())
+DLLLOCAL qore_program_id_t qore_dbg_cancel_scope_code_program_id();
+//! true if the thread is in a method of an object with lent state (for dbg_caller_decisions())
+DLLLOCAL bool qore_dbg_in_lent_state_method();
+//! true if work that the calling code hands on keeps restrictions of the code that an object was lent to
+DLLLOCAL bool qore_dbg_work_has_lent_to_restrictions();
+//! true if work that the calling code hands on runs for code that does not hold the DEBUGGER domain
+DLLLOCAL bool qore_dbg_work_lacks_debugger();
+#endif
+
 //! returns true if a call into the given Program must enter it although it is the thread's current Program
 /** This is the case when the Program has thread entry handlers and is not the thread's entered Program: the current
     Program can be set without entering it, for example while a Program is parsed or committed, or while metadata
@@ -8780,6 +8797,15 @@ private:
     exported qore_program_thread_entry_pending().
 */
 DLLLOCAL bool thread_entry_pending(const QoreProgram* pgm);
+
+//! returns true if \a pgm is the current Program of the thread with the data \a td, which has entered it (qore#9709)
+/** Both are compared: code of another Program can run without an entry of that Program, as the current Program can be
+    set alone (see thread_entry_pending()).  A comparison of the entered Program only would leave out an entry of \a pgm
+    there; the called code sets its Program itself, so nothing but the number of entries would show it.
+
+    For code outside thread.cpp, where ThreadData is not a complete type if each source file is compiled separately
+*/
+DLLLOCAL bool qore_thread_entered_program(const ThreadData* td, const QoreProgram* pgm);
 
 //! A thread that runs Qore code since an epoch of type retirement (see qore_type_retire_epoch)
 struct QoreTypeRetirementThread {
@@ -9316,6 +9342,69 @@ private:
 
     //! see noteDestructorEntry()
     DLLLOCAL void noteDestructorEntryIntern();
+};
+
+//! The part that the Program that created a call reference takes in a call of the reference (qore#9709)
+/** - A sandboxed Program makes the call, whoever calls the reference: for the length of the call, the thread enters the
+      Program as it does for the Program's own code, a closure for example.  Every decision about the calling code is
+      then about this Program, and everything that the entry brings with it (thread entry handlers, sandbox budgets, no
+      deferral of cancellation for restricted code) is that of a call of the Program's code.  A Program that was deleted
+      is not entered: the call is refused, as that of its closure is.
+    - Any other Program with thread entry handlers is counted as entered, and its handlers run before and after the
+      target, each in a complete entry into the Program of its own; the target runs for the code that calls the
+      reference.
+    - No other Program takes part.
+
+    The object is inactive until enter() is called.
+*/
+class QoreCallReferenceCreatorEntry {
+public:
+    DLLLOCAL QoreCallReferenceCreatorEntry() = default;
+
+    DLLLOCAL ~QoreCallReferenceCreatorEntry() {
+        if (td) {
+            leave();
+        }
+    }
+
+    QoreCallReferenceCreatorEntry(const QoreCallReferenceCreatorEntry&) = delete;
+    QoreCallReferenceCreatorEntry& operator=(const QoreCallReferenceCreatorEntry&) = delete;
+
+    //! starts the creating Program's part in the call
+    /** @param td the data of the current thread
+        @param pgm the Program that created the reference, which takes part in the call; the reference keeps it
+        allocated
+        @param xsink receives the exceptions of the entry, and of the exit when the object is destroyed
+
+        @return 0 for OK, -1 if an exception was raised: the target must not be called
+
+        @throw std::bad_alloc if the entry fails for lack of memory; the object's destructor undoes what was done
+    */
+    DLLLOCAL QORE_INTERN_NOINLINE int enter(ThreadData* td, QoreProgram* pgm, ExceptionSink* xsink);
+
+private:
+    //! enters a sandboxed creating Program for the call; returns -1 for an exception
+    DLLLOCAL int enterProgram();
+    //! enters the handler frame, which runs the entry handler in the creating Program; returns -1 for an exception
+    // not inlined: its frame gives the entry handler less of the stack than the exit handler
+    DLLLOCAL QORE_INTERN_NOINLINE int enterHandlers(ExceptionSink* xsink);
+    //! runs the exit handler in the creating Program and exits the handler frame
+    DLLLOCAL void exitHandlers() noexcept;
+    //! undoes the entry in the reverse order
+    DLLLOCAL QORE_INTERN_NOINLINE void leave() noexcept;
+
+    ThreadData* td = nullptr;
+    QoreProgram* pgm = nullptr;
+    ExceptionSink* xsink = nullptr;
+    //! for a Program that is not sandboxed and has thread entry handlers
+    ThreadEntryHandlerFrame frame;
+    //! for a sandboxed Program; restored after the Program is left
+    RuntimeParseOptionsOverrideHelper po_override;
+    //! for a sandboxed Program
+    std::optional<ProgramThreadCountContextHelper> context;
+    QoreProgram* old_call_context = nullptr;
+    bool call_context_set = false;
+    bool counted = false;
 };
 
 // the helper is in the frame of every call that enters a Program, and of each level of the IR interpreter's recursion
@@ -10523,7 +10612,10 @@ class QoreExitBlockStackHelper {
 public:
     /** @param pending the sink with the exception that leaves the block, or nullptr
         @param code identifies the exit block: its source block, the same for each run of it by the AST, the IR
-        interpreter and the JIT, or its function in a precompiled module or executable; never read
+        interpreter and the JIT, or its function in a precompiled module or executable; never read.  nullptr for code
+        of the runtime that must run when a call ends and is no exit block (a Program's exit handler): it gets the
+        step too, but earlier failures do not limit it if no exit block is running around it, as it does not call
+        itself through its own runs
     */
     DLLLOCAL QoreExitBlockStackHelper(const ExceptionSink* pending, const void* code) {
         running.start();

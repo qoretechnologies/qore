@@ -1869,6 +1869,9 @@ public:
 
     //! the number of thread entry or exit handlers running on the thread; while non-zero, entries run no handlers
     unsigned entry_handler_depth = 0;
+    //! true while a Program is entered whose thread initialization code the code that enters it runs itself, after the
+    //! entry handler (see QoreCallReferenceCreatorEntry::enterHandlers())
+    bool entry_defers_thread_init = false;
 
     //! the process-unique ID of the thread if it is a background thread started in a Program, or 0
     /** Recorded as the parent of the background threads it starts; see design/program-thread-lifecycle-events.md
@@ -5992,9 +5995,11 @@ QORE_INTERN_NOINLINE void QoreExitBlockStackHelper::enter(const ExceptionSink& p
     bool outermost = !td->exit_block_depth++;
     if (outermost) {
         assert(!td->exit_block_failures);
-        td->exit_block_failures = es->countStackLimit() / QORE_EXIT_BLOCK_STACK_UNWIND_SHARE;
+        unsigned failures = es->countStackLimit() / QORE_EXIT_BLOCK_STACK_UNWIND_SHARE;
+        // code that is no exit block is limited by its own failures only
+        td->exit_block_failures = code ? failures : 0;
         assert(!td->exit_block_with_reserve);
-        if (td->exit_block_failures < 2 * QORE_EXIT_BLOCK_STACK_FAILURES) {
+        if (failures < 2 * QORE_EXIT_BLOCK_STACK_FAILURES) {
             // the blocks of an earlier exception
             td->exit_blocks_repeated_count = 0;
         }
@@ -11162,6 +11167,10 @@ bool thread_entry_pending(const QoreProgram* pgm) {
     return !td || td->entry_pgm != pgm;
 }
 
+bool qore_thread_entered_program(const ThreadData* td, const QoreProgram* pgm) {
+    return td->entry_pgm == pgm && td->current_pgm == pgm;
+}
+
 int ThreadEntryHandlerFrame::enter(QoreProgram* pgm, ExceptionSink* xsink) {
     return enter(thread_data.get(), pgm, xsink);
 }
@@ -11180,6 +11189,10 @@ int ThreadEntryHandlerFrame::enter(ThreadData* td, QoreProgram* pgm, ExceptionSi
         return 0;
     }
     return enterHandlers(td, pgm, xsink);
+}
+
+bool ThreadEntryHandlerFrame::hasExitHandlerOnly() const {
+    return active && handlers && handlers->on_exit && !handlers->on_enter;
 }
 
 int ThreadEntryHandlerFrame::enterHandlers(ThreadData* td, QoreProgram* pgm, ExceptionSink* xsink) {
@@ -11275,11 +11288,210 @@ void ThreadEntryHandlerFrame::exit(ThreadData* td, ExceptionSink* xsink) {
     active = false;
 }
 
+void ThreadEntryHandlerFrame::abandon(ThreadData* td, ExceptionSink* xsink) noexcept {
+    if (!active) {
+        return;
+    }
+    assert(td == thread_data.get());
+    if (!handlers) {
+        td->entry_pgm = old_entry_pgm;
+        active = false;
+        return;
+    }
+    if (xsink) {
+        failEntry(td, *xsink);
+        return;
+    }
+    ExceptionSink handler_xsink;
+    failEntry(td, handler_xsink);
+}
+
+int QoreCallReferenceCreatorEntry::enter(ThreadData* n_td, QoreProgram* n_pgm, ExceptionSink* n_xsink) {
+    assert(!td);
+    assert(n_td && n_td == thread_data.get());
+    assert(n_pgm);
+    assert(n_xsink);
+    td = n_td;
+    pgm = n_pgm;
+    xsink = n_xsink;
+    if (qore_program_is_sandboxed(pgm)) {
+        return enterProgram();
+    }
+    // the other Programs that take part are those with handlers; they can have been removed since this was decided, by
+    // another thread: the Program is then entered without a handler, as for a call of a closure
+    qore_program_private* pp = qore_program_private::get(*pgm);
+    // the thread that parses the Program is in it already
+    if (!pp->parsingLocked(td->tid)) {
+        if (pp->incThreadCount(td->tid, xsink, true)) {
+            return -1;
+        }
+        counted = true;
+    }
+    return enterHandlers(xsink);
+}
+
+int QoreCallReferenceCreatorEntry::enterProgram() {
+    // as in a call of the Program's own code: what its caller passed on to module code does not reach it.  The options
+    // of a module's code are those for its caller, which is looked up before the module's Program is entered: a module
+    // that a sandboxed Program loaded has its sandbox, and would be found as the code that calls it
+    QoreProgram* old_pgm = td->call_program_context;
+    QoreProgram* caller_pgm = (old_pgm && old_pgm != pgm) ? old_pgm : td->current_pgm;
+    if (!qore_program_is_module_inline(pgm)) {
+        po_override.setClearedIfNeeded(td);
+    } else if (caller_pgm && caller_pgm != pgm) {
+        po_override.set(td, qore_get_module_call_runtime_po_override(pgm, nullptr, caller_pgm, td));
+    }
+    context.emplace();
+    context->set(xsink, pgm, true);
+    // as for a call of a closure, a pending exception ends the call here
+    if (context->enterFailed() || *xsink) {
+        return -1;
+    }
+    // the Program is the caller of what the reference names (qore#7394)
+    old_call_context = old_pgm;
+    td->call_program_context = pgm;
+    call_context_set = true;
+    return 0;
+}
+
+namespace {
+//! sets the Program that the thread has entered when it is destroyed
+struct EntryProgramSetter {
+    ThreadData* td;
+    QoreProgram* pgm;
+
+    ~EntryProgramSetter() {
+        td->entry_pgm = pgm;
+    }
+};
+
+//! sets the thread's flag for deferred thread initialization code when it is destroyed
+struct ThreadInitDeferral {
+    ThreadData* td;
+    bool old;
+
+    ~ThreadInitDeferral() {
+        td->entry_defers_thread_init = old;
+    }
+};
+}
+
+//! The stack that the entry handler of a creating Program is given less than the exit handler, in bytes
+/** The exit handler is run in an entry of its own and gets an argument, so the runtime needs a little more of the stack
+    for it than for the entry handler: near the stack limit, the entry fails instead, before the target is called.  If
+    the target reaches the limit, the exit handler has the stack of an exit block; as for a closure of the Program, one
+    whose own calls go deeper than those of the entry handler can still reach the limit if the target did not
+*/
+#define QORE_CREATOR_ENTRY_STACK_MARGIN 2048
+
+//! The stack that must be left if the creating Program has only an exit handler, in bytes
+/** No entry handler finds out then if the stack is large enough to call a handler.  Much less than
+    QORE_EXIT_BLOCK_STACK_STEP, which is all that the calls of an exit block at the stack limit have
+*/
+#define QORE_CREATOR_EXIT_STACK_RESERVE (8 * 1024)
+
+int QoreCallReferenceCreatorEntry::enterHandlers(ExceptionSink* n_xsink) {
+    // not optimized away: its address is used
+    char margin[QORE_CREATOR_ENTRY_STACK_MARGIN];
+    asm volatile("" : : "r"(margin) : "memory");
+    // the exceptions of the entry only: the caller's sink can hold one already, which would be taken for a failure
+    ExceptionSink entry_xsink;
+    int rc = -1;
+    {
+        EntryProgramSetter result{td, td->entry_pgm};
+        // the context enters no handler frame of its own that runs handlers, as the Program is taken as entered
+        td->entry_pgm = pgm;
+        ProgramThreadCountContextHelper context;
+        {
+            // the thread initialization code runs after the entry handler, as in any other entry
+            ThreadInitDeferral deferral{td, td->entry_defers_thread_init};
+            td->entry_defers_thread_init = true;
+            context.setHeld(&entry_xsink, pgm);
+        }
+        if (!context.enterFailed()) {
+            // the context leaves its frame for this Program
+            EntryProgramSetter context_pgm{td, pgm};
+            td->entry_pgm = result.pgm;
+            try {
+                if (!frame.enter(td, pgm, &entry_xsink)) {
+                    if (frame.hasExitHandlerOnly()
+                        && check_stack_reserve(&entry_xsink, QORE_CREATOR_EXIT_STACK_RESERVE)) {
+                        frame.abandon(td, &entry_xsink);
+                    } else {
+                        result.pgm = pgm;
+                        rc = 0;
+                        if (td->tlpd->thread_init_pending) {
+                            td->tlpd->thread_init_pending = false;
+                            // if it fails, the target is not called, and the exit handler runs
+                            qore_program_private::doThreadInit(*pgm, &entry_xsink);
+                        }
+                    }
+                }
+            } catch (...) {
+                n_xsink->assimilate(entry_xsink);
+                throw;
+            }
+        }
+    }
+    if (entry_xsink) {
+        n_xsink->assimilate(entry_xsink);
+        return -1;
+    }
+    return rc;
+}
+
+void QoreCallReferenceCreatorEntry::exitHandlers() noexcept {
+    assert(frame.isActive());
+    // if the stack limit ends the call, the Program is entered for the exit handler with the stack that the handler has
+    // then, see ThreadEntryHandlerFrame::exitHandlers(); the step is given once, so the handler gets no other
+    QoreExitBlockStackHelper stack(xsink, nullptr);
+    // an exception that is active stays the first one
+    ExceptionSink exit_xsink;
+    try {
+        EntryProgramSetter result{td, td->entry_pgm};
+        ProgramThreadCountContextHelper context;
+        context.setHeld(&exit_xsink, pgm);
+        if (!context.enterFailed()) {
+            EntryProgramSetter context_pgm{td, pgm};
+            frame.exit(td, &exit_xsink);
+            result.pgm = td->entry_pgm;
+        }
+    } catch (...) {
+        record_entry_handler_failure(exit_xsink, "exit");
+    }
+    // the Program could not be entered: its exit handler is not run in another one
+    if (frame.isActive()) {
+        frame.abandon(td, &exit_xsink);
+    }
+    if (exit_xsink) {
+        xsink->assimilate(exit_xsink);
+    }
+}
+
+void QoreCallReferenceCreatorEntry::leave() noexcept {
+    assert(td == thread_data.get());
+    if (call_context_set) {
+        td->call_program_context = old_call_context;
+    }
+    if (frame.isActive()) {
+        exitHandlers();
+    }
+    if (counted) {
+        // a deletion of the Program that the call made is completed here
+        qore_program_private::decThreadCount(*pgm, td->tid, xsink);
+    }
+    // the members leave the Program and then restore the options, in this order
+}
+
 void ThreadEntryHandlerFrame::exitHandlers(ThreadData* td, ExceptionSink* xsink) {
     assert(handlers);
     // the value of the entry handler, which can be a guard object, is released before the Program is left: see
     // RObject::DestructorCodeHelper
     RObject::DestructorCodeHelper dch;
+    // the handler gives up what the entry handler set up, so if the stack limit ends the entry, it has the stack of an
+    // exit block for that (see @ref exit_block_stack): it can need more than the entry handler, which can also have
+    // been compiled before it.  Failures of the exit blocks of the Program's code do not limit it
+    QoreExitBlockStackHelper stack(xsink, nullptr);
     // the handler runs even if an exception is pending; it gets a sink of its own, whose exceptions are added after
     // the pending ones
     ExceptionSink handler_xsink;
@@ -13256,7 +13468,7 @@ void ProgramThreadCountContextHelper::enterSwitched(ThreadData* td, ExceptionSin
 
     // the Program's thread initialization code runs on the thread's first entry into the Program that succeeds; a
     // first entry whose entry handler failed left it pending
-    if (runtime && td->tlpd->thread_init_pending) {
+    if (runtime && td->tlpd->thread_init_pending && !td->entry_defers_thread_init) {
         td->tlpd->thread_init_pending = false;
         qore_program_private::doThreadInit(*pgm, xsink);
     }
@@ -21167,6 +21379,14 @@ bool QoreSandboxDetachHelper::omits(const QoreSandboxManager* sm) const {
         });
     }
     return omitsOne(sm);
+}
+
+bool qore_thread_detach_omits_program(const ThreadData* td, QoreProgram* pgm) {
+    if (!td || !td->sandbox_detach) {
+        return false;
+    }
+    ReferenceHolder<QoreSandboxManager> sm(qore_program_private::get(*pgm)->getSandboxManagerRef(), nullptr);
+    return sm && td->sandbox_detach->omits(*sm);
 }
 
 //! Returns true if the code of a sandboxed Program (by its flag) is on the thread's stack as the lookups of its sandbox
@@ -33428,6 +33648,26 @@ static qore_program_id_t qore_cancel_scope_code_program_id(ThreadData* td) {
     }
     return qore_current_program_id(td);
 }
+
+#ifdef DEBUG
+qore_program_id_t qore_dbg_cancel_scope_code_program_id() {
+    return qore_cancel_scope_code_program_id(thread_data.get());
+}
+
+bool qore_dbg_in_lent_state_method() {
+    ThreadData* td = thread_data.get();
+    return td->lent_state_method_lost_helper
+        || (!td->lent_state_method_frames.empty() && td->lent_state_method_frames.back().seq);
+}
+
+bool qore_dbg_work_has_lent_to_restrictions() {
+    return !qore_get_lent_to_restrictions(thread_data.get()).empty();
+}
+
+bool qore_dbg_work_lacks_debugger() {
+    return qore_lent_capture_lacks_debugger(thread_data.get(), true);
+}
+#endif
 
 //! Raises THREAD-CANCELLED for an external request (\a scope nullptr) or the request of a scope
 /** The reason and the ID of a scope are given only where the code of the Program that created it runs (\a full);

@@ -74,6 +74,7 @@ gate - lib/QoreURL.cpp qore_check_url_parse_mode_change  # decides only whether 
 entry data-only lib/charset.cpp QoreEncodingManager::findCreate
 entry data-only lib/ql_alloc_tracking.qpp start_alloc_tracking
 entry data-only lib/ql_alloc_tracking.qpp stop_alloc_tracking
+gate - lib/ql_debug.cpp dbg_caller_decisions  # debug builds only: gives the answers of the checks for a test, decides nothing (qore#9709)
 gate - lib/ql_debug.cpp ut_foreign_code_counts_for_scopes
 entry data-only lib/ql_env.qpp setenv
 entry data-only lib/ql_env.qpp unsetenv

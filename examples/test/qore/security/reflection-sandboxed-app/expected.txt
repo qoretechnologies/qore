@@ -6,7 +6,8 @@ sandboxed-helper b-new-object: direct: helper; reflection: caller
 sandboxed-helper b-ref: direct: caller; reflection: caller
 sandboxed-helper b-thread: direct: none; reflection: none
 sandboxed-helper helper-code: direct: helper; reflection: helper
-sandboxed-helper helper-ref: direct: caller; reflection: caller
+sandboxed-helper helper-ref: direct: helper; reflection: helper
+sandboxed-helper helper-closure: direct: helper; reflection: helper
 sandboxed-helper helper-thread: direct: helper; reflection: helper
 sandboxed-helper timer: direct: caller; reflection: caller
 sandboxed-helper module-thread: direct: none; static: none; refl-func: none; refl-static: none; refl-new: none
@@ -19,6 +20,7 @@ helper b-ref: direct: caller; reflection: caller
 helper b-thread: direct: none; reflection: none
 helper helper-code: direct: caller; reflection: caller
 helper helper-ref: direct: caller; reflection: caller
+helper helper-closure: direct: caller; reflection: caller
 helper helper-thread: direct: caller; reflection: caller
 helper timer: direct: caller; reflection: caller
 helper module-thread: direct: none; static: none; refl-func: none; refl-static: none; refl-new: none

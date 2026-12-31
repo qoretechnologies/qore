@@ -7314,9 +7314,8 @@ public:
                 return false;
             }
         }
-        // the code that the reference runs: a closure's, function's or method's Program
-        const QoreProgram* code_pgm = qore_call_reference_code_program(ref);
-        return !code_pgm || !qore_program_is_sandboxed(code_pgm);
+        // the code that the reference runs, and the Program that a call of it enters (qore#9709), as in the check
+        return !qore_call_reference_runs_sandboxed_code(ref);
     }
 
     //! true if a walk of code that no sandbox governs skips the object \a obj that the call reference \a ref is bound
@@ -8523,8 +8522,10 @@ private:
         const ResolvedCallReferenceNode* bound = qore_get_call_reference_held_callback(ref);
         // the code that the reference runs: a closure's, function's or method's Program; the code of a bound callback
         // is its callback's, which a deep check judges below on its own (qore#8245: the Program of the wrapper is the
-        // one that created its callback, not the one whose code it runs)
+        // one that created its callback, not the one whose code it runs); a call reference whose creating Program is
+        // sandboxed also enters that Program on call (qore#9709)
         const QoreProgram* code_pgm = bound && deep ? nullptr : qore_call_reference_code_program(ref);
+        const QoreProgram* creator_pgm = bound && deep ? nullptr : qore_call_reference_creator_program(ref);
         // the check of a restricted origin refuses no call reference for its origin, as for an object (see
         // checkObject())
         if (!restricted_origin) {
@@ -8534,7 +8535,8 @@ private:
             // governs is refused only the provenance of a sandbox that hasDisallowedProvenance() refuses it (qore#6520,
             // qore#6948)
             bool provenance = creation_disallowed && creation_sandbox;
-            bool sandboxed_code = !provenance && code_pgm && qore_program_is_sandboxed(code_pgm);
+            bool sandboxed_code = !provenance && ((code_pgm && qore_program_is_sandboxed(code_pgm))
+                || (creator_pgm && qore_program_is_sandboxed(creator_pgm)));
             if (provenance || sandboxed_code) {
                 if (desc) {
                     *desc = v.getType() == NT_RUNTIME_CLOSURE ? "a closure" : "a call reference";
@@ -8766,8 +8768,7 @@ bool QoreDetachedValueCheck::hostSkipsBoundObject(const QoreValue v, const Resol
     if (!qore_callable_origin_restrictions_po(v).empty()) {
         return false;
     }
-    const QoreProgram* code_pgm = qore_call_reference_code_program(ref);
-    if (code_pgm && qore_program_is_sandboxed(code_pgm)) {
+    if (qore_call_reference_runs_sandboxed_code(ref)) {
         return false;
     }
     const qore_object_private* opriv = qore_object_private::get(*obj);
@@ -10154,10 +10155,9 @@ private:
     }
 
     //! Returns true if the call reference \a v runs the code of a sandboxed Program (a closure's, function's or
-    //! method's Program; qore#6948)
+    //! method's Program; qore#6948), or enters a sandboxed Program that created it (qore#9709)
     static bool runsSandboxedCode(const QoreValue v) {
-        const QoreProgram* code_pgm = qore_call_reference_code_program(v.get<const ResolvedCallReferenceNode>());
-        return code_pgm && qore_program_is_sandboxed(code_pgm);
+        return qore_call_reference_runs_sandboxed_code(v.get<const ResolvedCallReferenceNode>());
     }
 
     //! Returns true if the walk does not follow the edge from the call reference \a v to the object that it is bound

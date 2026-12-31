@@ -1,0 +1,162 @@
+#!/usr/bin/env qore
+# -*- mode: qore; indent-tabs-mode: nil -*-
+# Copyright (C) 2026 Qore Technologies, s.r.o.
+# SPDX-License-Identifier: MIT
+
+%modern
+%no-child-restrictions
+%prepend-module-path "${SCRIPT_DIR}/../../../../../qlib"
+%requires QUnit
+
+%exec-class CallRefArgumentReleaseTest
+
+#! the events of one call, in order
+our list<string> events;
+
+#! called by the Programs of the test
+public sub note(string event) {
+    push events, event;
+}
+
+#! A call reference that another Program created gives its temporary arguments to the parameters
+/** The code that makes the call keeps no hold on an argument that it passes as a temporary value: when the called code
+    assigns another value to the parameter, the argument is destroyed at once, before the called code goes on, as in a
+    call within one Program.  The Program that created the reference can take a part in the call (it has a sandbox or a
+    thread entry handler) or none, and the calling code can have default or compatibility semantics
+*/
+class CallRefArgumentReleaseTest inherits QUnit::Test {
+    private {
+        #! the code that creates the references; each callee writes its parameter
+        const CreatorSource = "
+sub write(auto k, *string tag) {
+    k = NOTHING;
+    note(\"after \" + tag);
+}
+class C {
+    m(auto k, *string tag) {
+        k = NOTHING;
+        note(\"after \" + tag);
+    }
+    static s(auto k, *string tag) {
+        k = NOTHING;
+        note(\"after \" + tag);
+    }
+}
+class D inherits C {
+}
+our C obj = new C();
+our D derived = new D();
+class M {
+    public {
+        code cb = sub (auto k, *string tag) {
+            k = NOTHING;
+            note(\"after \" + tag);
+        };
+    }
+}
+our M holder = new M();
+our hash<auto> h = {\"m\": \\write()};
+code sub ref_function() { return \\write(); }
+code sub ref_method() { return \\obj.m(); }
+code sub ref_inherited() { return \\derived.m(); }
+code sub ref_static() { return \\C::s(); }
+code sub ref_member() { return \\h.m(); }
+code sub ref_object_member() { return \\holder.cb(); }
+code sub ref_closure() {
+    return sub (auto k, *string tag) {
+        k = NOTHING;
+        note(\"after \" + tag);
+    };
+}
+";
+        #! the code that calls them with a temporary argument
+        const CallerSource = "
+class T {
+    private { string n; }
+    constructor(string n) { self.n = n; }
+    destructor() { note(\"destroyed \" + n); }
+}
+sub positional(code c, string tag) { c(new T(tag), tag); }
+sub named(code c, string tag) { c(tag: tag, k: new T(tag)); }
+sub by_function(code c, string tag) { call_function(c, new T(tag), tag); }
+sub held(code c, string tag) {
+    T t(tag);
+    c(t, tag);
+    note(\"held \" + tag);
+}
+";
+        const Shapes = ("function", "method", "inherited", "static", "member", "object_member", "closure");
+        const Creators = ("plain", "sandboxed", "thread handler");
+    }
+
+    constructor() : QUnit::Test("CallRefArgumentRelease", "1.0", \ARGV) {
+        foreach string creator in (Creators) {
+            # only %modern code runs in the IR interpreter, the JIT and tiered execution
+            addTestCase("creator: " + creator + ", modern code", \releaseTest(), (creator, PO_MODERN, PO_MODERN));
+            addTestCase("creator: " + creator + ", caller with default semantics", \releaseTest(),
+                (creator, PO_NEW_STYLE, PO_NEW_STYLE));
+            addTestCase("creator: " + creator + ", caller with compatibility semantics", \releaseTest(),
+                (creator, PO_NEW_STYLE, PO_NEW_STYLE | PO_STRICT_BOOLEAN_EVAL));
+        }
+        set_return_value(main());
+    }
+
+    private Program newProgram(int po, string source, string label) {
+        Program p(po | PO_NO_INHERIT_USER_CLASSES | PO_NO_INHERIT_GLOBAL_VARS);
+        p.parse(source, label);
+        p.run();
+        return p;
+    }
+
+    releaseTest(string kind, int creator_po, int caller_po) {
+        Program creator = newProgram(creator_po, CreatorSource, "creator");
+        Program caller = newProgram(caller_po, CallerSource, "caller");
+        list<hash<auto>> refs = map (<auto>{"shape": $1, "ref": creator.callFunction("ref_" + $1)}), Shapes;
+        int entries = 0;
+        switch (kind) {
+            case "sandboxed":
+                creator.setSandboxManager(new SandboxManager());
+                break;
+            case "thread handler":
+                creator.setThreadEntryHandler(sub () { ++entries; });
+                break;
+        }
+
+        foreach hash<auto> r in (refs) {
+            list<string> calls;
+            if (caller_po == PO_MODERN) {
+                # with IR, a call with names and a call of a reference to a code member of a hash or an object keep
+                # the arguments until the call returns, whatever the creating Program is
+                if (r.shape !~ /member/) {
+                    calls += "positional";
+                }
+            } else {
+                calls += "positional";
+                # a call of a code member of an object takes no names
+                if (r.shape != "object_member") {
+                    calls += "named";
+                }
+                # call_function() keeps the arguments until the call returns if its caller has compatibility semantics,
+                # and for a reference of another Program to a code member of a hash or an object
+                if (caller_po == PO_NEW_STYLE && r.shape !~ /member/) {
+                    calls += "by_function";
+                }
+            }
+            foreach string call in (calls) {
+                string tag = r.shape + "/" + call;
+                events = ();
+                caller.callFunction(call, r.ref, tag);
+                assertEq(("destroyed " + tag, "after " + tag), events, tag);
+            }
+            # a value that the caller holds stays
+            string tag = r.shape + "/held";
+            events = ();
+            caller.callFunction("held", r.ref, tag);
+            assertEq(("after " + tag, "held " + tag, "destroyed " + tag), events, tag);
+        }
+
+        if (kind == "thread handler") {
+            assertGt(0, entries, "the creating Program has a thread entry handler that runs");
+        }
+    }
+}
