@@ -1405,12 +1405,19 @@ class HttpServerH3StreamQueueReleaseTest inherits QUnit::Test {
 
             Counter reached(1);
             Counter release(1);
-            # run in reverse order: the registration goes on also if an assertion fails
-            on_exit if (Option::HAVE_LIBRARY_DEBUGGING) { call_function("dbg_http_hold_clear"); }
-            on_exit if (release.getCount()) { release.dec(); }
+            # zero when the held thread has left its wait for "release"
+            Counter left(1);
             if (Option::HAVE_LIBRARY_DEBUGGING) {
-                call_function("dbg_http_hold_at", "h3-queue-object-stored", reached, release, getServerOperation(hs));
+                call_function("dbg_http_hold_at", "h3-queue-object-stored", reached, release, getServerOperation(hs),
+                    left);
             }
+            # run in reverse order: the registration goes on also if an assertion fails, and "release" is not deleted
+            # while the held thread still waits for it
+            on_exit if (Option::HAVE_LIBRARY_DEBUGGING) {
+                call_function("dbg_http_hold_clear");
+                left.waitForZero(HangGuard);
+            }
+            on_exit if (release.getCount()) { release.dec(); }
             HttpClientIo::HttpClientStreamHandle stream = mgr.acquireStream(sprintf("https://127.0.0.1:%d/ws", port));
             stream.startStreaming("CONNECT", "/ws", {
                 ":protocol": "websocket",
