@@ -132,35 +132,38 @@ hashdecl E {
 
 hashdecl Src {
     int v = Def;
+    int n = 1;
 }
 
 hashdecl SrcType {
     list<hash<E>> es = ({\"e\": 6},);
+    int n = 1;
 }
 ";
 
-        #! constant default values that need them
+        #! constant default values that need them; a plain hash is not accepted for a hashdecl type itself, so they are
+        #! elements of lists, whose type is converted
         const LateUserSource = "hashdecl LW {
-    hash<Src> v = {};
-    hash<SrcType> t = {};
+    list<hash<Src>> v = ({\"n\": 2},);
+    list<hash<SrcType>> t = ({\"n\": 3},);
 }
 
 class LS {
     public {
-        static hash<Src> v = {};
-        static hash<SrcType> t = {};
+        static list<hash<Src>> v = ({\"n\": 4},);
+        static list<hash<SrcType>> t = ({\"n\": 5},);
     }
 }
 
 sub main() {
     hash<LW> w();
-    printf(\"%s %d %d\\n\", w.v.fullType(), w.v.v, LS::v.v);
-    printf(\"%s %d %d\\n\", w.t.es.fullType(), w.t.es[0].e, w.t.es[0].f);
-    printf(\"%s %d %d\\n\", LS::t.es.fullType(), LS::t.es[0].e, LS::t.es[0].f);
+    printf(\"%s %d %d\\n\", w.v.fullType(), w.v[0].v, LS::v[0].v);
+    printf(\"%s %d %d\\n\", w.t[0].es.fullType(), w.t[0].es[0].e, w.t[0].es[0].f);
+    printf(\"%s %d %d\\n\", LS::t[0].es.fullType(), LS::t[0].es[0].e, LS::t[0].es[0].f);
 }
 ";
 
-        const LateExpected = "hash<Src> 5 5\nlist<hash<E>> 6 5\nlist<hash<E>> 6 5\n";
+        const LateExpected = "list<hash<Src>> 5 5\nlist<hash<E>> 6 5\nlist<hash<E>> 6 5\n";
 
         #! the host program that runs an aggregate made with --link-qo
         const HostSource = "#include <qore/Qore.h>
