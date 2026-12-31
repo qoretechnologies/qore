@@ -785,12 +785,18 @@ public final class HttpClientCreatorProof {
     */
     destructor() {
         # a destructor raises no exception: a record that cannot be removed matches no other object, as its serial
-        # number is this proof's (qore#9849)
+        # number is this proof's (qore#9849).  If the calling code has used up the time that its cleanups have after a
+        # limit of its sandbox, the lock would raise the limit again and leave the record for good, so it is deferred
         try {
-            AutoLock al(reg.lock);
-            reg.withdraw(self, token);
+            defer_thread_cancel(\withdrawIntern());
         } catch (hash<ExceptionInfo> ex) {
         }
+    }
+
+    #! Removes the record of the proof; called with interrupts deferred
+    private:internal withdrawIntern() {
+        AutoLock al(reg.lock);
+        reg.withdraw(self, token);
     }
 
     #! A copy of a proof is not a proof
@@ -1006,9 +1012,17 @@ public final class HttpClientCreatorProof {
     }
 
     #! Removes the given grant of this proof in this thread if it was not taken (see HttpClientCreatorProofGrant)
-    /** @param id the ID of the grant: the unique hash of its HttpClientCreatorProofGrant object
+    /** The grant is removed also if the calling code has used up the time that its cleanups have after a limit of its
+        sandbox: the next client that is created in the thread could take it otherwise
+
+        @param id the ID of the grant: the unique hash of its HttpClientCreatorProofGrant object
     */
     revokeGrant(string id) {
+        defer_thread_cancel(\revokeGrantIntern(), id);
+    }
+
+    #! Removes a grant of this proof; called with interrupts deferred
+    private:internal revokeGrantIntern(string id) {
         AutoLock al(reg.lock);
         string tid = string(gettid());
         *list<hash<auto>> l = reg.grants{tid};

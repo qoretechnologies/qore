@@ -297,7 +297,15 @@ class HttpClientCallerExemption {
     }
 
     #! Removes the exemption if it was not taken
+    /** Also if the calling code has used up the time that its cleanups have after a limit of its sandbox: the lock
+        would raise the limit again, and the exemption would stay for a later call of the thread
+    */
     destructor() {
+        defer_thread_cancel(\removeIntern());
+    }
+
+    #! Removes the exemption if it was not taken; called with interrupts deferred
+    private:internal removeIntern() {
         AutoLock al(lock);
         if (active{tid}.token === token) {
             remove active{tid};
