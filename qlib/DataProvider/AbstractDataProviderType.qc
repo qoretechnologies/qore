@@ -1408,13 +1408,11 @@ AbstractDataProviderType restored = AbstractDataProviderType::getFromGraph(graph
     }
 
     #! Returns True if this type is a list
+    /** @return @ref True if the values of the type are lists, also if the type is optional; a type that takes a list and
+        converts it, such as \c softint, is no list, and neither is a type that takes any value
+    */
     bool isList() {
-        *Type value_type = getValueType();
-        if (!value_type) {
-            return False;
-        }
-        Type thistype = value_type;
-        return AutoListOrNothingType.isOutputCompatible(thistype);
+        return getBaseTypeCode() == NT_LIST;
     }
 
     #! Returns True if the type must have a value

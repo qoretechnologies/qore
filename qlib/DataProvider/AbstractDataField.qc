@@ -1078,7 +1078,8 @@ public class AbstractDataField inherits Qore::Serializable {
         if (allowed_values) {
             return allowed_values[0].value;
         }
-        if (element_allowed_values && getType().isList()) {
+        # a field without a type also takes a list
+        if (element_allowed_values && (isList() || !getType().hasType())) {
             return (element_allowed_values[0].value,);
         }
         return getType().getExampleValue(emap, getDisplayName());

@@ -1468,12 +1468,9 @@ map log(LoggerLevel::WARN, "table %y is not in the GraphQL schema: %s", $1.name,
         }
     }
 
-    #! returns the element type of a real list type, or @ref NOTHING for any other type
-    /** Other types also report isList(): "soft" scalar types accept a list, and an optional object can be compared with
-        an optional list; the base type tells what the values are
-    */
+    #! returns the element type of a list type, or @ref NOTHING for any other type
     private static *AbstractDataProviderType getListElementType(AbstractDataProviderType t) {
-        if (t.getBaseTypeCode() == NT_LIST) {
+        if (t.isList()) {
             return t.getElementType();
         }
     }
