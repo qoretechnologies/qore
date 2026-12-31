@@ -5505,8 +5505,10 @@ class SharedLoginRequestPollOperation inherits Qore::AbstractPollOperation<auto>
         }
     }
 
+    #! Returns the output of the request; @ref nothing if the operation has ended without one
     auto getOutput() {
-        return getRequest().poll.getOutput();
+        *hash<auto> r = getRequest();
+        return r ? r.poll.getOutput() : NOTHING;
     }
 }
 
@@ -7167,6 +7169,7 @@ public class AbstractRestClient inherits Serializable, Qore::Thread::AbstractPoo
         op.checkWaiting();
         # the refresh token of the shared login, as another thread of the client can be about to give it to the client
         hash<auto> req = client.startSharedLoginRequest(access, shared.getLogin().refresh_token);
+        # no other call between the two: the thread could be canceled there, and the answer to the request would be lost
         defer_thread_cancel(sub () {
             # other code can have changed the client meanwhile: the answer to its request is not for the others then
             if (client.checkSharedLogin(access) != shared) {
@@ -14691,20 +14694,23 @@ hash<auto> ans = rest.doSignedRequest("X-Signature", signer, "DELETE", "/orders/
         @since %RestClient 2.7
     */
     private exitTokenRequest(int max_redirects) {
-        # the loop ends with an exception in a cancelled thread; the entry then goes with the request around it
         on_exit {
             setMaxRedirects(max_redirects);
             exitTokenRequestGate();
         }
         if (rest_client_response_limit_stack) {
             string id = get_object_unique_hash(self);
-            for (int i = rest_client_response_limit_stack.size() - 1; i >= 0; --i) {
-                hash<auto> entry = rest_client_response_limit_stack[i];
-                if (entry.token && entry.obj == id) {
-                    rest_client_restore_response_limits(i);
-                    break;
+            # the loop would end with an exception in a canceled thread, which would lose the operation of a non-blocking
+            # request that has been made: its answer can have the only valid refresh token
+            defer_thread_cancel(sub () {
+                for (int i = rest_client_response_limit_stack.size() - 1; i >= 0; --i) {
+                    hash<auto> entry = rest_client_response_limit_stack[i];
+                    if (entry.token && entry.obj == id) {
+                        rest_client_restore_response_limits(i);
+                        break;
+                    }
                 }
-            }
+            });
         }
     }
 
