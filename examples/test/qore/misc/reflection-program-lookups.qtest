@@ -1,0 +1,96 @@
+#!/usr/bin/env qore
+# -*- mode: qore; indent-tabs-mode: nil -*-
+# Copyright (C) 2026 Qore Technologies, s.r.o.
+
+# The lookups by reflection in a Program given as an argument (forName() and findAllRegex() of Class, Constant, Enum,
+# Function, GlobalVar, Namespace and TypedHash) hold the Program while they read its namespaces, until the object made
+# of what they find holds its own reference: they find the same as before in a live Program, also when the code of
+# the Program looks itself up, and a Program object that has been deleted before the call matches no variant
+# (a deleted object is no value of its class type, qore#7779).  No row here can fail without the change: the
+# deletion of the Program by another thread during a lookup is not tested.
+
+%modern
+
+%prepend-module-path "${SCRIPT_DIR}/../../../../qlib"
+%requires QUnit
+%requires reflection
+
+%exec-class ReflectionProgramLookupsTest
+
+const Src = "namespace N {
+    class K {}
+    const C = 1;
+    enum E { A = 1 }
+    sub fn() {}
+    our int g;
+    namespace M {}
+    hashdecl H { int i; }
+}";
+
+# the code of the Program that looks itself up
+const SelfSrc = "%requires reflection
+string sub look(Program pgm) {
+    return Class::forName(pgm, \"N::K\").getName() + \"/\" + Function::forName(pgm, \"N::fn\").getName();
+}";
+
+class ReflectionProgramLookupsTest inherits QUnit::Test {
+    constructor() : QUnit::Test("reflection lookups in a Program", "1.0") {
+        addTestCase("live Program", \liveTest());
+        addTestCase("own Program", \ownTest());
+        addTestCase("deleted Program", \deletedTest());
+        set_return_value(main());
+    }
+
+    liveTest() {
+        Program p(PO_NEW_STYLE);
+        p.parse(Src, "live");
+
+        assertEq("K", Class::forName(p, "N::K").getName());
+        assertEq("C", Constant::forName(p, "N::C").getName());
+        assertEq("E", Enum::forName(p, "N::E").getName());
+        assertEq("fn", Function::forName(p, "N::fn").getName());
+        assertEq("g", GlobalVar::forName(p, "N::g").getName());
+        assertEq("M", Namespace::forName(p, "N::M").getName());
+        assertEq("H", TypedHash::forName(p, "N::H").getName());
+
+        assertEq(("K",), (map $1.getName(), Class::findAllRegex(p, "^K$")));
+        assertEq(("C",), (map $1.getName(), Constant::findAllRegex(p, "^C$")));
+        assertEq(("fn",), (map $1.getName(), Function::findAllRegex(p, "^fn$")));
+        assertEq(("g",), (map $1.getName(), GlobalVar::findAllRegex(p, "^g$")));
+        assertEq(("M",), (map $1.getName(), Namespace::findAllRegex(p, "^M$")));
+        assertEq(("H",), (map $1.getName(), TypedHash::findAllRegex(p, "^H$")));
+
+        # a name that the Program does not have is not found, as before
+        assertThrows("UNKNOWN-CLASS", auto sub () { return Class::forName(p, "N::X"); });
+        assertEq(0, Class::findAllRegex(p, "^X$").size());
+    }
+
+    ownTest() {
+        Program p(PO_NEW_STYLE);
+        p.parse(SelfSrc + "\n" + Src, "own");
+        assertEq("K/fn", p.callFunction("look", p));
+    }
+
+    deletedTest() {
+        Program p(PO_NEW_STYLE);
+        p.parse(Src, "deleted");
+        # the other reference keeps the deleted object
+        Program q = p;
+        delete p;
+
+        assertThrows("RUNTIME-OVERLOAD-ERROR", auto sub () { return Class::forName(q, "N::K"); });
+        assertThrows("RUNTIME-OVERLOAD-ERROR", auto sub () { return Constant::forName(q, "N::C"); });
+        assertThrows("RUNTIME-OVERLOAD-ERROR", auto sub () { return Enum::forName(q, "N::E"); });
+        assertThrows("RUNTIME-OVERLOAD-ERROR", auto sub () { return Function::forName(q, "N::fn"); });
+        assertThrows("RUNTIME-OVERLOAD-ERROR", auto sub () { return GlobalVar::forName(q, "N::g"); });
+        assertThrows("RUNTIME-OVERLOAD-ERROR", auto sub () { return Namespace::forName(q, "N::M"); });
+        assertThrows("RUNTIME-OVERLOAD-ERROR", auto sub () { return TypedHash::forName(q, "N::H"); });
+
+        assertThrows("RUNTIME-OVERLOAD-ERROR", auto sub () { return Class::findAllRegex(q, "^K$"); });
+        assertThrows("RUNTIME-OVERLOAD-ERROR", auto sub () { return Constant::findAllRegex(q, "^C$"); });
+        assertThrows("RUNTIME-OVERLOAD-ERROR", auto sub () { return Function::findAllRegex(q, "^fn$"); });
+        assertThrows("RUNTIME-OVERLOAD-ERROR", auto sub () { return GlobalVar::findAllRegex(q, "^g$"); });
+        assertThrows("RUNTIME-OVERLOAD-ERROR", auto sub () { return Namespace::findAllRegex(q, "^M$"); });
+        assertThrows("RUNTIME-OVERLOAD-ERROR", auto sub () { return TypedHash::findAllRegex(q, "^H$"); });
+    }
+}

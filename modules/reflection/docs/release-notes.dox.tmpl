@@ -7,6 +7,9 @@
     This module is always delivered with %Qore and therefore mirrors the %Qore version.
 
     @section reflection_3_0 reflection Module Version 3.0
+    - the \c forName() and \c findAllRegex() methods that look up declarations in a %Program given as an argument
+      (such as @ref Qore::Reflection::Constant::forName() "Constant::forName()") raise \c PROGRAM-ERROR when the
+      deletion of the %Program has begun; before, only @ref Qore::Reflection::Class::forName() "Class::forName()" did
     - @ref Qore::Reflection::Class::getNormalMethod() "Class::getNormalMethod()",
       @ref Qore::Reflection::Class::findNormalMethod() "Class::findNormalMethod()",
       @ref Qore::Reflection::Class::getStaticMethod() "Class::getStaticMethod()", and
