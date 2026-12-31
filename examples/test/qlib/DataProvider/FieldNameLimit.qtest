@@ -1,0 +1,185 @@
+#!/usr/bin/env qore
+# -*- mode: qore; indent-tabs-mode: nil -*-
+
+# Copyright (C) 2026 Qore Technologies, s.r.o.
+#
+# the limit of AbstractDataProviderType::getFieldNamesAsAllowedValues()
+
+%modern
+%enable-all-warnings
+
+%prepend-module-path "${SCRIPT_DIR}/../../../../qlib"
+%requires QUnit
+%requires DataProvider
+
+%exec-class FieldNameLimitTest
+
+class FieldNameLimitTest inherits QUnit::Test {
+    private {
+        # the greatest number of fields in the list, as documented
+        const Limit = 10000;
+    }
+
+    constructor() : Test("FieldNameLimit", "1.0") {
+        addTestCase("a type below the limit is listed completely", \completeTest());
+        addTestCase("a type that refers to itself is listed completely", \ringTest());
+        addTestCase("exactly the limit is listed", \atLimitTest());
+        addTestCase("a level over the limit is not listed", \overLimitTest());
+        addTestCase("the levels start at the type given", \prefixTest());
+        addTestCase("the fields of the type itself are always listed", \ownFieldsTest());
+        set_return_value(main());
+    }
+
+    private completeTest() {
+        # one type below two fields, at different levels, and fields after them
+        HashDataType shared("shared");
+        addFields(shared, "s", 2);
+        HashDataType middle("middle");
+        addFields(middle, "m", 1);
+        middle.addField(new QoreDataField("x.y", "x.y", shared));
+        middle.addField(new QoreDataField("after", "after", AbstractDataProviderTypeMap."int"));
+        HashDataType t("t");
+        t.addField(new QoreDataField("one", "one", middle));
+        t.addField(new QoreDataField("two", "two", shared));
+        t.addField(new QoreDataField("three", "three", new HashDataType("empty")));
+        t.addField(new QoreDataField("four", "four", AbstractDataProviderTypeMap."*string"));
+
+        assertEq(("one", "one.m0", "one.x\\.y", "one.x\\.y.s0", "one.x\\.y.s1", "one.after", "two", "two.s0", "two.s1",
+            "three", "four"), getValues(t));
+        checkComplete(t);
+        assertEq((), AbstractDataProviderType::getFieldNamesAsAllowedValues(AbstractDataProviderTypeMap."string"));
+        # a type that was visited before is not listed
+        hash<string, bool> visited = {};
+        visited{get_object_unique_hash(t)} = True;
+        assertEq((), AbstractDataProviderType::getFieldNamesAsAllowedValues(t, "", visited));
+    }
+
+    private ringTest() {
+        HashDataType a("a");
+        HashDataType b("b");
+        addFields(a, "a", 1);
+        a.addField(new QoreDataField("self", "self", a));
+        a.addField(new QoreDataField("b1", "b1", b));
+        a.addField(new QoreDataField("b2", "b2", b));
+        b.addField(new QoreDataField("a", "a", a));
+        addFields(b, "b", 1);
+
+        assertEq(("a0", "self", "b1", "b1.a", "b1.b0", "b2", "b2.a", "b2.b0"), getValues(a));
+        checkComplete(a);
+        checkComplete(b);
+    }
+
+    private atLimitTest() {
+        # 100 fields, each with 99 fields: 10000
+        HashDataType inner("inner");
+        addFields(inner, "i", 99);
+        HashDataType t = getWide(inner, 100);
+        assertEq(Limit, checkComplete(t));
+    }
+
+    private overLimitTest() {
+        # one field more than the limit, which is the last one in the list: the complete second level is left out
+        HashDataType inner("inner");
+        addFields(inner, "i", 99);
+        HashDataType t = getWide(inner, 99);
+        HashDataType last("last");
+        addFields(last, "l", 100);
+        t.addField(new QoreDataField("last", "last", last));
+        list<string> own = keys t.getFields();
+        assertEq(100, own.size());
+        assertEq(own, getValues(t));
+
+        # 10 fields, each with 10 fields and so on: 10 + 100 + 1000 fields are listed, and the 10000 below them are not
+        HashDataType level("level");
+        addFields(level, "f", 10);
+        for (int i = 0; i < 3; ++i) {
+            level = getWide(level, 10);
+        }
+        list<hash<AllowedValueInfo>> l = AbstractDataProviderType::getFieldNamesAsAllowedValues(level);
+        assertEq(1110, l.size());
+        assertEq(getAll(level, "", "", 3), l);
+        assertEq(("w0", "w0.w0", "w0.w0.w0", "w0.w0.w1"), (map $1.value, l[0..3]));
+    }
+
+    private prefixTest() {
+        HashDataType inner("inner");
+        addFields(inner, "i", 2);
+        HashDataType t = getWide(inner, 2);
+        list<hash<AllowedValueInfo>> l = AbstractDataProviderType::getFieldNamesAsAllowedValues(t, "p\\.q.r", NOTHING,
+            "p.q.r");
+        assertEq(getAll(t, "p\\.q.r", "p.q.r"), l);
+        assertEq(("p\\.q.r.w0", "p\\.q.r.w0.i0", "p\\.q.r.w0.i1", "p\\.q.r.w1", "p\\.q.r.w1.i0", "p\\.q.r.w1.i1"),
+            (map $1.value, l));
+        assertEq("p.q.r.w0.i0", l[1].display_name);
+
+        # over the limit
+        HashDataType wide("wide");
+        addFields(wide, "i", 101);
+        t = getWide(wide, 100);
+        assertEq((map "p." + $1, keys t.getFields()),
+            (map $1.value, AbstractDataProviderType::getFieldNamesAsAllowedValues(t, "p")));
+    }
+
+    private ownFieldsTest() {
+        HashDataType inner("inner");
+        addFields(inner, "i", 1);
+        HashDataType t = getWide(inner, 1);
+        addFields(t, "f", Limit);
+        list<string> own = keys t.getFields();
+        assertEq(Limit + 1, own.size());
+        assertEq(own, getValues(t));
+    }
+
+    # returns a type with the given number of fields that all have the given type
+    private HashDataType getWide(AbstractDataProviderType inner, int size) {
+        HashDataType rv("wide");
+        for (int i = 0; i < size; ++i) {
+            string name = "w" + i;
+            rv.addField(new QoreDataField(name, name, inner));
+        }
+        return rv;
+    }
+
+    private addFields(HashDataType t, string prefix, int size) {
+        for (int i = 0; i < size; ++i) {
+            string name = prefix + i;
+            t.addField(new QoreDataField(name, name, AbstractDataProviderTypeMap."int"));
+        }
+    }
+
+    private list<string> getValues(AbstractDataProviderType t) {
+        return map $1.value, AbstractDataProviderType::getFieldNamesAsAllowedValues(t);
+    }
+
+    # checks that the list has each path to a field, in the order of the fields, and returns its size
+    private int checkComplete(AbstractDataProviderType t) {
+        list<hash<AllowedValueInfo>> l = AbstractDataProviderType::getFieldNamesAsAllowedValues(t);
+        assertEq(getAll(t), l);
+        return l.size();
+    }
+
+    # returns an entry for each path to a field, each followed by the fields of its type, for the given levels only
+    private list<hash<AllowedValueInfo>> getAll(AbstractDataProviderType t, string path = "", string display_path = "",
+            int levels = 100, hash<string, bool> seen = {}) {
+        list<hash<AllowedValueInfo>> rv = ();
+        string id = get_object_unique_hash(t);
+        if (!levels || seen{id}) {
+            return rv;
+        }
+        seen{id} = True;
+        foreach hash<auto> i in (t.getFields().pairIterator()) {
+            string value = (path == "" ? "" : path + ".") + AbstractDataProvider::escapeFieldPathKey(i.key);
+            string display_name = (display_path == "" ? "" : display_path + ".") + i.key;
+            AbstractDataProviderType type = i.value.getType();
+            push rv, <AllowedValueInfo>{
+                "value": value,
+                "display_name": display_name,
+                "desc": sprintf("field '%s' (%s)", display_name, type.getName()),
+            };
+            if (type.getBaseTypeCode() == NT_HASH) {
+                rv += getAll(type, value, display_name, levels - 1, seen);
+            }
+        }
+        return rv;
+    }
+}
