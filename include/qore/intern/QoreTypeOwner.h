@@ -989,13 +989,18 @@ struct QoreTypeRetirementInfo {
     //! (type_owner_neg_blockers_unchanged()) (qore#8923)
     int64_t neg_cycle_cache_blocker_invalidations = 0;
     //! the number of scans started (qore_type_retirement_free()); a scan whose number is a multiple of
-    //! QORE_TYPE_CYCLE_BLOCKER_CHECK_RATE checks the blockers of a cached negative result (qore#8923)
+    //! QORE_TYPE_CYCLE_BLOCKER_CHECK_RATE checks the blockers of a cached negative result, as the first scan of a burst
+    //! does, but not if it is in a pause of the full scans (qore#8923)
     int64_t retirement_scans = 0;
 #ifdef DEBUG
     //! the number of full thread scans performed by qore_type_retirement_scan*() (qore#9410)
     int64_t full_thread_scans = 0;
     //! the number of scans answered by the O(1) epoch-witness fast path without a full thread scan (qore#9410)
     int64_t witness_cache_hits = 0;
+    //! the number of scans that did not examine all retired declarations
+    int64_t partial_scans = 0;
+    //! the number of pauses of the full scans that ended because of their time
+    int64_t timed_scan_bursts = 0;
 #endif
 };
 
@@ -1007,14 +1012,21 @@ DLLLOCAL void qore_type_retirement_info(QoreTypeRetirementInfo& info);
 /** Every thread has passed a quiescent point since the declaration's retirement epoch, no derived type or declaration
     names it, and nothing but its retirement holds a reference to it.  Cheap when nothing is pending; never waits.
     Called after retirements, at the outermost exit of a thread from Qore code, at the end of a quiescent wait and by
-    the debug hooks; a call made while one runs in the same thread does nothing.
+    the debug hooks; a call made while one runs in the same thread does nothing.  With many retired declarations, only
+    some scans examine all of them (type_owner_scan_begin()).
 
-    @param drain_all if true, every group of survivors with holds that no sweep released yet is swept; otherwise a
-    scan sweeps such a group only once the scans since its last sweep pay for it (qore_drain_unswept_groups())
+    @param drain_all if true, all retired declarations are examined, and every group of survivors with holds that no
+    sweep released yet is swept; otherwise a scan sweeps such a group only once the scans since its last sweep pay for
+    it (qore_drain_unswept_groups())
 
     @return the number of declarations freed
 */
 DLLLOCAL size_t qore_type_retirement_free(bool drain_all = false);
+
+#ifdef DEBUG
+//! Makes a pause of the full scans of the retired declarations as old as the longest one; returns false without one
+DLLLOCAL bool qore_dbg_type_scan_pause_expire();
+#endif
 
 //! Makes a mortal derived type immortal, with the mortal derived types that it is built on and caches, as an
 //! immortal type built on it does; returns true if \a ti was mortal (issue #6419)

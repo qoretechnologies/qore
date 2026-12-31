@@ -1763,22 +1763,23 @@ static bool non_cyclic_block_valid = false;
 static std::atomic<int64_t> qore_dbg_witness_cache_hits{0};
 #endif
 //! The scans that check the blockers of the negative result (type_owner_neg_blockers_unchanged()): one in this many,
-//! and every scan that drains all (the two scans of dbg_type_retirement_free(); qore#8923)
+//! the first scan of a burst (see type_scan_state) and every scan that drains all (the two scans of
+//! dbg_type_retirement_free(); qore#8923); not the scans in a pause
 static constexpr uint64_t QORE_TYPE_CYCLE_BLOCKER_CHECK_RATE = 16;
 //! The mortal derived types that were referenced when the negative result was cached, with the retired declaration
 //! that each is linked to, guarded by ctl (qore#8923)
 /** The release of a reference to a retired derived type does not drop the negative result: a release writes no
     shared state for it, so that threads that release values of retired types do not contend on it.  The reference
     counts of the blockers are read again instead, by one scan in \c QORE_TYPE_CYCLE_BLOCKER_CHECK_RATE (the scans
-    whose sequence number is a multiple of it) and by every scan that drains all (the debug hooks)
-    (type_owner_neg_blockers_unchanged()), whatever the order of the release and of the retirement or of the
-    caching of the result.  A released blocker therefore drops the result at the next such scan, which searches the
-    cycles again: the cycle is freed then if nothing else keeps it (another referenced derived type, an older active
-    epoch, a declaration with an extra reference), and otherwise when that is released.  As long as nothing changes,
-    the other scans cost a comparison, and the checks cost one read of each blocker per
-    \c QORE_TYPE_CYCLE_BLOCKER_CHECK_RATE scans on average.  The blockers cannot be freed while the result is valid:
-    only a scan frees a retired declaration's derived types, and it invalidates the result
-    (type_owner_cycle_cache_invalidate())
+    whose sequence number is a multiple of it), by the first scan of a burst (see type_scan_state) and by every scan
+    that drains all (the debug hooks), but by no scan in a pause (type_owner_neg_blockers_unchanged()), whatever the
+    order of the release and of the retirement or of the caching of the result.  A released blocker therefore drops the
+    result at the next such scan, which searches the cycles again: the cycle is freed then if nothing else keeps it
+    (another referenced derived type, an older active epoch, a declaration with an extra reference), and otherwise when
+    that is released.  As long as nothing changes, the other scans cost a comparison, and the checks cost one read of
+    each blocker per \c QORE_TYPE_CYCLE_BLOCKER_CHECK_RATE scans on average, and one per burst.  The blockers cannot be
+    freed while the result is valid: only a scan frees a retired declaration's derived types, and it invalidates the
+    result (type_owner_cycle_cache_invalidate())
 */
 using type_owner_cycle_blocker_list_t = std::vector<std::pair<QoreTypeOwner*, const QoreTypeInfo*>>;
 static QoreNeverDestroyed<type_owner_cycle_blocker_list_t> cycle_search_neg_blockers_storage;
@@ -1800,6 +1801,158 @@ static inline void type_owner_cycle_cache_invalidate() {
     non_cyclic_block_min = QoreTypeRetirementMin{};
 }
 
+//! With fewer retired declarations than this, every scan examines all of them
+static constexpr size_t QORE_TYPE_SCAN_ALL_MAX = 256;
+//! The full scans in a row that end a pause: a snapshot taken by one is confirmed by a later one
+static constexpr unsigned QORE_TYPE_SCAN_BURST = 3;
+//! A pause has one scan for this many retired declarations, and new ones are examined by at least this many scans
+static constexpr size_t QORE_TYPE_SCAN_PAUSE_RATE = 64;
+//! The longest pause, far below QORE_DERIVED_GROUP_MAX_WINDOW, so that a snapshot can be used after a pause
+static constexpr std::chrono::seconds QORE_TYPE_SCAN_PAUSE_MAX(60);
+//! The state of the scans of many retired declarations, guarded by ctl
+/** Of many retired declarations, most cannot be freed yet, so not every scan examines them all: full scans (a burst)
+    alternate with a pause, whose scans examine only the ones retired lately.  While waits are frequent, the cost of
+    scans that run one after another is therefore bounded on average, however many are left; every scan that begins
+    during a burst is full, also when many threads scan at once, and only one of them counts.  The first \c old ones
+    are not examined in a pause; the ones before \c mark join them when \c aged reaches QORE_TYPE_SCAN_PAUSE_RATE.  A
+    retirement appends to the list and changes nothing here
+*/
+static struct {
+    size_t old = 0;
+    size_t mark = 0;
+    size_t aged = 0;
+    //! the scans left in the pause
+    size_t pause = 0;
+    //! the full scans left in the burst; 0 = in a pause
+    unsigned burst = QORE_TYPE_SCAN_BURST;
+    //! changes when a burst starts and when a scan counts for it
+    uint64_t seq = 0;
+    std::chrono::steady_clock::time_point pause_start;
+} type_scan_state;
+#ifdef DEBUG
+static std::atomic<int64_t> qore_dbg_partial_scans{0};
+//! the pauses that ended because of their time
+static std::atomic<int64_t> qore_dbg_timed_scan_bursts{0};
+#endif
+
+//! What a scan examines
+struct QoreTypeScanPlan {
+    bool decided = false;
+    bool full = true;
+    //! the full scans that were left in the burst when the scan began; 0 = the scan does not count for a burst
+    unsigned burst = 0;
+    //! type_scan_state.seq when the scan began
+    uint64_t seq = 0;
+
+    //! Returns the index of the first retired declaration to examine; the caller holds ctl
+    size_t first() const {
+        return full ? 0 : type_scan_state.old;
+    }
+
+    //! A scan that could not do its work does not count for a burst; returns 0, the number of declarations freed
+    size_t abandon() {
+        burst = 0;
+        return 0;
+    }
+};
+
+//! Decides what a scan examines; the caller holds ctl
+static void type_owner_scan_begin(QoreTypeScanPlan& plan, bool drain_all) {
+    plan.decided = true;
+    size_t n = retired_type_owners.size();
+    auto& st = type_scan_state;
+    if (n < QORE_TYPE_SCAN_ALL_MAX) {
+        st.burst = QORE_TYPE_SCAN_BURST;
+        ++st.seq;
+        return;
+    }
+    if (drain_all) {
+        return;
+    }
+    if (!st.burst) {
+        bool timed = st.pause && std::chrono::steady_clock::now() - st.pause_start >= QORE_TYPE_SCAN_PAUSE_MAX;
+        if (st.pause && !timed) {
+            --st.pause;
+            if (++st.aged >= QORE_TYPE_SCAN_PAUSE_RATE) {
+                st.aged = 0;
+                st.old = st.mark;
+                st.mark = n;
+            }
+            plan.full = false;
+#ifdef DEBUG
+            qore_dbg_partial_scans.fetch_add(1, std::memory_order_relaxed);
+#endif
+            return;
+        }
+#ifdef DEBUG
+        if (timed) {
+            qore_dbg_timed_scan_bursts.fetch_add(1, std::memory_order_relaxed);
+        }
+#endif
+        st.burst = QORE_TYPE_SCAN_BURST;
+        ++st.seq;
+    }
+    plan.burst = st.burst;
+    plan.seq = st.seq;
+}
+
+//! Counts a full scan of a burst that freed \a freed declarations; the caller does not hold ctl
+/** Only a scan that began after the last one that counted does, so that the scans of a burst run one after another.  A
+    scan that frees many does not count, as it can make others freeable
+*/
+static void type_owner_scan_end(const QoreTypeScanPlan& plan, size_t freed) {
+    if (!plan.burst) {
+        return;
+    }
+    AutoLocker al(ctl);
+    auto& st = type_scan_state;
+    size_t n = retired_type_owners.size();
+    if (st.seq != plan.seq || n < QORE_TYPE_SCAN_ALL_MAX || freed >= n / QORE_TYPE_SCAN_PAUSE_RATE) {
+        return;
+    }
+    ++st.seq;
+    if (--st.burst) {
+        return;
+    }
+    st.pause = n / QORE_TYPE_SCAN_PAUSE_RATE;
+    st.old = st.mark = n;
+    st.aged = 0;
+    st.pause_start = std::chrono::steady_clock::now();
+}
+
+#ifdef DEBUG
+bool qore_dbg_type_scan_pause_expire() {
+    AutoLocker al(ctl);
+    if (type_scan_state.burst) {
+        return false;
+    }
+    type_scan_state.pause_start -= QORE_TYPE_SCAN_PAUSE_MAX;
+    return true;
+}
+#endif
+
+//! Returns the place of a pointer among the retired declarations, or the end; the caller holds ctl
+/** In a pause, the ones that are freed are near the end; the pointer is only compared
+*/
+static std::vector<QoreTypeOwner*>::iterator type_owner_find_retired(const QoreTypeOwner* o, bool full) {
+    auto& v = retired_type_owners;
+    if (full) {
+        return std::find(v.begin(), v.end(), o);
+    }
+    auto i = std::find(v.rbegin(), v.rend(), o);
+    return i == v.rend() ? v.end() : std::prev(i.base());
+}
+
+//! Takes a declaration that is freed off the retired ones; the caller holds ctl
+static void type_owner_erase_retired(std::vector<QoreTypeOwner*>::iterator i) {
+    assert(i != retired_type_owners.end());
+    size_t pos = i - retired_type_owners.begin();
+    type_scan_state.old -= pos < type_scan_state.old;
+    type_scan_state.mark -= pos < type_scan_state.mark;
+    retired_type_owners.erase(i);
+    type_owner_cycle_cache_invalidate();
+}
+
 //! Returns true if every derived type that was referenced when the negative result of the cycle search was cached is
 //! still linked to its retired declaration, mortal and referenced; the caller holds ctl and has checked that the
 //! result is valid (qore#8923)
@@ -1809,7 +1962,8 @@ static inline void type_owner_cycle_cache_invalidate() {
     thread changes them can be wrong either way, and costs no more than that: a type found referenced when it is not
     uses the cached result once more, and the cycle is freed by a later scan; a type found unreferenced when it is
     referenced drops the result, and the next search finds the same blockers again.  The check reads every blocker, so
-    it is made by one scan in QORE_TYPE_CYCLE_BLOCKER_CHECK_RATE, and by the scans that drain all
+    it is made by one scan in QORE_TYPE_CYCLE_BLOCKER_CHECK_RATE, by the first scan of a burst and by the scans that
+    drain all; the scans in a pause do not search for cycles and do not make it
 */
 static bool type_owner_neg_blockers_unchanged() {
     for (auto& b : cycle_search_neg_blockers) {
@@ -5116,9 +5270,11 @@ bool qore_dbg_type_ref_counts_compare(const QoreTypeInfo* ti, bool& same_unchang
     thread in Qore code has passed one of these points after the snapshot.  The declaration is freed first, then its
     derived types, which its destructor can read.
 
+    The first call of a scan decides what the scan examines (\a plan).
+
     @return the number of declarations freed
 */
-static size_t qore_free_derived_type_groups() {
+static size_t qore_free_derived_type_groups(QoreTypeScanPlan& plan, bool drain_all) {
     std::vector<const QoreTypeInfo*> immortal;
     // true if a group has a snapshot that phase 2 can free
     bool have_snaps = false;
@@ -5129,9 +5285,13 @@ static size_t qore_free_derived_type_groups() {
         // the snapshots of phase 1 are made before anything is changed, so that a failed allocation changes nothing
         std::vector<std::pair<QoreTypeOwner*, std::unique_ptr<QoreDerivedGroupSnapshot>>> fresh;
         AutoLocker al(ctl);
+        if (!plan.decided) {
+            type_owner_scan_begin(plan, drain_all);
+        }
         start_gen = retired_type_owners_gen;
         std::chrono::steady_clock::time_point now = std::chrono::steady_clock::now();
-        for (QoreTypeOwner* o : retired_type_owners) {
+        for (size_t i = plan.first(), e = retired_type_owners.size(); i < e; ++i) {
+            QoreTypeOwner* o = retired_type_owners[i];
             if (!type_owner_derived_group_ready(o)) {
                 continue;
             }
@@ -5211,7 +5371,7 @@ static size_t qore_free_derived_type_groups() {
         }
     } catch (std::bad_alloc&) {
         // nothing was changed but immortal flags, which only keep types: a later scan takes the snapshots
-        return 0;
+        return plan.abandon();
     }
     if (!immortal.empty()) {
         try {
@@ -5235,7 +5395,7 @@ static size_t qore_free_derived_type_groups() {
                     }
                 }
             }
-            return 0;
+            return plan.abandon();
         }
         // the generic caches drop the entries made for the types handed off, as the purge of a declaration does for
         // the derived types that it retires (issue #5765)
@@ -5287,11 +5447,12 @@ static size_t qore_free_derived_type_groups() {
         if (qore_type_orphanings_active) {
             // a retirement orphans types that it took from the records where this scan would find them: none is
             // freed meanwhile; the snapshots stay, and a later scan frees the groups
-            return 0;
+            return plan.abandon();
         }
         std::chrono::steady_clock::time_point now = std::chrono::steady_clock::now();
         try {
-            for (QoreTypeOwner* o : retired_type_owners) {
+            for (size_t i = plan.first(), e = retired_type_owners.size(); i < e; ++i) {
+                QoreTypeOwner* o = retired_type_owners[i];
                 QoreDerivedGroupSnapshot* snap = o->type_owner_derived_snap.get();
                 if (!snap || snap->epoch > scan_epoch || (min_epoch && min_epoch < snap->epoch)) {
                     // no snapshot, a snapshot taken after the threads were read, or a thread in Qore code has not
@@ -5350,7 +5511,7 @@ static size_t qore_free_derived_type_groups() {
             }
         } catch (std::bad_alloc&) {
             // nothing was freed; the snapshots that were found changed were dropped, and a later scan takes them again
-            return 0;
+            return plan.abandon();
         }
         if (to_free.empty()) {
             if (scan_min.epoch && min_snap_epoch && scan_min.epoch < min_snap_epoch
@@ -5368,7 +5529,7 @@ static size_t qore_free_derived_type_groups() {
         // their snapshots stay, and a later scan frees them; what the caches removed is released after the locks are
         // released (release is destroyed after al), as the purge of a destroyed declaration's types does
         if (!qore_generic_cache_registry().evict(dead, release)) {
-            return 0;
+            return plan.abandon();
         }
         // the entries keyed by the types or naming them are removed before the types and the declarations are
         // freed, whose addresses can then be reused
@@ -5385,8 +5546,7 @@ static size_t qore_free_derived_type_groups() {
             QoreTypeOwner* o = f.first;
             assert(!o->type_owner_derived_head);
             o->type_owner_derived_snap.reset();
-            retired_type_owners.erase(std::find(retired_type_owners.begin(), retired_type_owners.end(), o));
-            type_owner_cycle_cache_invalidate();
+            type_owner_erase_retired(type_owner_find_retired(o, plan.full));
             o->type_owner_freeing = true;
             o->type_owner_retirement_ref = false;
             type_owner_release_keeps(o);
@@ -5661,9 +5821,9 @@ static bool qore_drain_unswept_groups(bool drain_all, uint64_t scan) {
     \c type_owner_kept_by. Repeated scans while a retired cycle is held back by an unchanged oldest active epoch
     or unchanged retired-set topology short-circuit via the negative cache (\c cycle_search_neg_valid) without
     rebuilding the cycle-search containers.  The release of a derived type that blocked the search does not drop the
-    cached result: the scans that check its blockers (one in \c QORE_TYPE_CYCLE_BLOCKER_CHECK_RATE, and every scan
-    that drains all) find it released and search again, so a cycle that only it kept is freed by such a scan, or by a
-    scan after it once no thread runs from an epoch before the search.
+    cached result: the scans that check its blockers (one in \c QORE_TYPE_CYCLE_BLOCKER_CHECK_RATE, the first scan of a
+    burst and every scan that drains all, but none in a pause) find it released and search again, so a cycle that only
+    it kept is freed by such a scan, or by a scan after it once no thread runs from an epoch before the search.
 
     Lock order (identical to qore_free_derived_type_groups()):
     - Phase 1 acquires \c ctl only to compute the closed candidate set and attach derived-type snapshots, then releases
@@ -5678,7 +5838,7 @@ static bool qore_drain_unswept_groups(bool drain_all, uint64_t scan) {
 
     @return the number of declarations freed
 */
-static size_t qore_free_retired_cycles(bool drain_all, uint64_t scan) {
+static size_t qore_free_retired_cycles(QoreTypeScanPlan& plan, bool check_blockers, uint64_t scan) {
 #ifdef DEBUG
     DbgOwnerRefInjectionCall inject_call;
 #endif
@@ -5688,7 +5848,7 @@ static size_t qore_free_retired_cycles(bool drain_all, uint64_t scan) {
         AutoLocker al(ctl);
         start_gen = retired_type_owners_gen;
         if (cycle_search_neg_valid && cycle_search_neg_gen == start_gen) {
-            if ((drain_all || !(scan % QORE_TYPE_CYCLE_BLOCKER_CHECK_RATE))
+            if ((check_blockers || !(scan % QORE_TYPE_CYCLE_BLOCKER_CHECK_RATE))
                     && !type_owner_neg_blockers_unchanged()) {
                 // a blocker was released
                 type_owner_cycle_cache_invalidate();
@@ -5818,7 +5978,7 @@ static size_t qore_free_retired_cycles(bool drain_all, uint64_t scan) {
             }
         }
     } catch (std::bad_alloc&) {
-        return 0;
+        return plan.abandon();
     }
     if (!immortal.empty()) {
         try {
@@ -5837,7 +5997,7 @@ static size_t qore_free_retired_cycles(bool drain_all, uint64_t scan) {
                     }
                 }
             }
-            return 0;
+            return plan.abandon();
         }
         try {
             std::set<const QoreTypeInfo*> ds(immortal.begin(), immortal.end());
@@ -5874,6 +6034,7 @@ static size_t qore_free_retired_cycles(bool drain_all, uint64_t scan) {
                     return false;
                 }
                 if (qore_type_orphanings_active) {
+                    plan.abandon();
                     return true;
                 }
                 QoreDerivedGroupSnapshot* snap = o->type_owner_derived_snap.get();
@@ -5922,7 +6083,7 @@ static size_t qore_free_retired_cycles(bool drain_all, uint64_t scan) {
                 dead_vec.push_back(const_cast<QoreTypeInfo*>(d));
             }
         } catch (std::bad_alloc&) {
-            return 0;
+            return plan.abandon();
         }
         if (to_free.empty()) {
             if (min_epoch && !snap_changed && immortal.empty() && !qore_type_orphanings_active
@@ -5954,7 +6115,7 @@ static size_t qore_free_retired_cycles(bool drain_all, uint64_t scan) {
         }
         if (!dead.empty()) {
             if (!qore_generic_cache_registry().evict(dead, release)) {
-                return 0;
+                return plan.abandon();
             }
             qore_remove_derived_types_from_caches(dead);
             qore_unregister_freed_derived_types(dead, dead_vec);
@@ -5966,10 +6127,7 @@ static size_t qore_free_retired_cycles(bool drain_all, uint64_t scan) {
         for (QoreTypeOwner* o : to_free) {
             assert(!o->type_owner_derived_head);
             o->type_owner_derived_snap.reset();
-            auto i = std::find(retired_type_owners.begin(), retired_type_owners.end(), o);
-            assert(i != retired_type_owners.end());
-            retired_type_owners.erase(i);
-            type_owner_cycle_cache_invalidate();
+            type_owner_erase_retired(type_owner_find_retired(o, plan.full));
             o->type_owner_freeing = true;
             o->type_owner_retirement_ref = false;
             // re-references type_owner_retired_held (e.g., parent hashdecl) before dropping kept_by so each child
@@ -6014,6 +6172,7 @@ size_t qore_type_retirement_free(bool drain_all) {
     // the drains of this scan count once in the passes of a group (qore_drain_unswept_groups())
     uint64_t scan = qore_type_drain_scan_seq.fetch_add(1, std::memory_order_relaxed) + 1;
     size_t freed = 0;
+    QoreTypeScanPlan plan;
 #ifdef DEBUG
     // true if this call was held after it read the candidates (the hold is signaled when it returns)
     bool dbg_held_free = false;
@@ -6027,7 +6186,10 @@ size_t qore_type_retirement_free(bool drain_all) {
         // a free releases what the declaration keeps, which can make another one freeable: repeated while it does
         while (true) {
             // the declarations that only their mortal derived types keep, freed with them (issue #6419)
-            freed += qore_free_derived_type_groups();
+            freed += qore_free_derived_type_groups(plan, drain_all);
+            // the first scan of a burst checks the blockers of the cached result of the cycle search, as the scans
+            // whose number says so can all be in the pauses
+            bool check_blockers = drain_all || plan.burst == QORE_TYPE_SCAN_BURST;
             // the candidates are read before the threads are scanned (see qore_type_retirement_info())
             std::vector<std::pair<QoreTypeOwner*, uint64_t>> candidates;
             bool has_kept = false;
@@ -6044,9 +6206,11 @@ size_t qore_type_retirement_free(bool drain_all) {
                         break;
                     }
                 }
-                for (QoreTypeOwner* o : retired_type_owners) {
+                for (size_t i = plan.first(), e = retired_type_owners.size(); i < e; ++i) {
+                    QoreTypeOwner* o = retired_type_owners[i];
                     if (o->type_owner_kept_by) {
-                        has_kept = true;
+                        // the cycles are searched among all retired declarations: not in a pause
+                        has_kept = plan.full;
                         continue;
                     }
                     // a member of a group of survivors is named by the other members without references: it is freed
@@ -6074,7 +6238,7 @@ size_t qore_type_retirement_free(bool drain_all) {
                     continue;
                 }
                 if (has_kept) {
-                    size_t cyc = qore_free_retired_cycles(drain_all, scan);
+                    size_t cyc = qore_free_retired_cycles(plan, check_blockers, scan);
                     if (cyc) {
                         freed += cyc;
                         continue;
@@ -6091,7 +6255,7 @@ size_t qore_type_retirement_free(bool drain_all) {
                         continue;
                     }
                     if (has_kept) {
-                        size_t cyc = qore_free_retired_cycles(drain_all, scan);
+                        size_t cyc = qore_free_retired_cycles(plan, check_blockers, scan);
                         if (cyc) {
                             freed += cyc;
                             continue;
@@ -6198,7 +6362,7 @@ size_t qore_type_retirement_free(bool drain_all) {
                     // a concurrent qore_type_retirement_free() can erase and free o while ctl was dropped, and a
                     // reused address subsequently retired into retired_type_owners is caught by the monotonic retire
                     // epoch check below (qore#9622).
-                    auto i = std::find(retired_type_owners.begin(), retired_type_owners.end(), o);
+                    auto i = type_owner_find_retired(o, plan.full);
                     if (i == retired_type_owners.end()) {
                         continue;
                     }
@@ -6212,8 +6376,7 @@ size_t qore_type_retirement_free(bool drain_all) {
                             || o->getTypeOwnerReferenceCount() != 1) {
                         continue;
                     }
-                    retired_type_owners.erase(i);
-                    type_owner_cycle_cache_invalidate();
+                    type_owner_erase_retired(i);
                     o->type_owner_freeing = true;
                     o->type_owner_retirement_ref = false;
                     type_owner_release_keeps(o);
@@ -6232,7 +6395,7 @@ size_t qore_type_retirement_free(bool drain_all) {
                     continue;
                 }
                 if (has_kept) {
-                    size_t cyc = qore_free_retired_cycles(drain_all, scan);
+                    size_t cyc = qore_free_retired_cycles(plan, check_blockers, scan);
                     if (cyc) {
                         freed += cyc;
                         continue;
@@ -6249,7 +6412,9 @@ size_t qore_type_retirement_free(bool drain_all) {
         }
     } catch (std::bad_alloc&) {
         // nothing was changed by the step that failed: a later scan frees what is left
+        plan.abandon();
     }
+    type_owner_scan_end(plan, freed);
     return freed;
 }
 
@@ -6436,6 +6601,8 @@ void qore_type_retirement_info(QoreTypeRetirementInfo& info) {
 #ifdef DEBUG
     info.full_thread_scans = qore_dbg_type_retirement_full_scans();
     info.witness_cache_hits = qore_dbg_witness_cache_hits.load(std::memory_order_relaxed);
+    info.partial_scans = qore_dbg_partial_scans.load(std::memory_order_relaxed);
+    info.timed_scan_bursts = qore_dbg_timed_scan_bursts.load(std::memory_order_relaxed);
 #endif
     // the threads are scanned after the items are read: a thread that entered Qore code since then published an epoch
     // after theirs, which cannot read them (see qore_type_retire_epoch)
@@ -6712,6 +6879,7 @@ void delete_qore_types() {
             AutoLocker al(ctl);
             type_owner_cleanup.store(true, std::memory_order_release);
             owners.swap(retired_type_owners);
+            type_scan_state = {};
             qore_type_retirement_pending.store(false, std::memory_order_relaxed);
             // the cycle scan's cached result and its blockers name the declarations taken above
             type_owner_cycle_cache_invalidate();
