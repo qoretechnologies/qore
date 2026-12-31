@@ -860,7 +860,7 @@ public class AbstractDataField inherits Qore::Serializable {
             # no value, or null, which the type of an optional field accepts, is not one of its choices
             if (allowed_values && !allowed_values_creatable && exists value
                     && !(vtc == NT_NULL && (ftype.isOrNothingType() || ftype.getAcceptTypeHash()."null"))) {
-                *string num_fmt = ftype.getOptionValue("number.format");
+                *string num_fmt = DataProviderAllowedValueKeys::resolveNumberFormat(ftype, orig, value);
                 auto check_value = DataProviderAllowedValueKeys::getCheckValue(orig, value, num_fmt);
                 if (!DataProviderAllowedValueKeys::contains(allowed_values_map, check_value)) {
                     throw "FIELD-VALUE-ERROR", sprintf("field %y does not accept value %s; allowed values: %s",
@@ -871,7 +871,6 @@ public class AbstractDataField inherits Qore::Serializable {
             }
             if (element_allowed_values_map) {
                 *AbstractDataProviderType etype = ftype.getElementType();
-                *string elem_fmt = etype ? etype.getOptionValue("number.format") : NOTHING;
                 int otc = Qore::type(orig) == Type::Object ? NT_OBJECT : orig.typeCode();
                 bool pair_list = otc == NT_LIST && vtc == NT_LIST
                     && orig.size() == value.size();
@@ -879,6 +878,9 @@ public class AbstractDataField inherits Qore::Serializable {
                 foreach auto v in (value) {
                     bool paired = pair_list || pair_scalar;
                     auto orig_elem = pair_list ? orig[$#] : (pair_scalar ? orig : v);
+                    *string elem_fmt = (paired && etype)
+                        ? DataProviderAllowedValueKeys::resolveNumberFormat(etype, orig_elem, v)
+                        : NOTHING;
                     auto check_elem = paired
                         ? DataProviderAllowedValueKeys::getCheckValue(orig_elem, v, elem_fmt)
                         : v;
@@ -1741,6 +1743,36 @@ class DataProviderAllowedValueKeys {
         const PosInf = number("@inf@");
         const NegInf = number("-@inf@");
         const NotANumber = number("@nan@");
+    }
+
+    # Resolves number.format from a direct type or the matched alternative of a (possibly nested) union
+    # when a string input was converted to an integer
+    static *string resolveNumberFormat(AbstractDataProviderType type, auto orig, auto value, int depth = 0) {
+        *string fmt = type.getOptionValue("number.format");
+        if (fmt.val()) {
+            return fmt;
+        }
+        if (depth >= 32
+                || Qore::type(orig) == Type::Object || orig.typeCode() != NT_STRING
+                || Qore::type(value) == Type::Object || value.typeCode() != NT_INT
+                || !(type instanceof QoreUnionDataType)) {
+            return NOTHING;
+        }
+        foreach AbstractDataProviderType alt in (cast<QoreUnionDataType>(type).getUnionTypes()) {
+            try {
+                auto rv = alt.acceptsValue(orig);
+                if (Qore::type(rv) != Type::Object && rv.typeCode() == NT_INT && rv === value) {
+                    return resolveNumberFormat(alt, orig, value, depth + 1);
+                }
+            } catch (hash<ExceptionInfo> ex) {
+                if ((Priv::check_budget && Priv::check_budget.isUsedUp())
+                        || AbstractDataProviderType::isAlternativeCheckFailure(ex.err)) {
+                    rethrow;
+                }
+                continue;
+            }
+        }
+        return NOTHING;
     }
 
     # Single canonical check for float->number widening and outside-int64 inputs (plain/formatted strings,

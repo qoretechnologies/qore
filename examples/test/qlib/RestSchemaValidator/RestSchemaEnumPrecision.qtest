@@ -24,6 +24,12 @@ public class RestSchemaEnumPrecisionTest inherits QUnit::Test {
         addTestCase("Swagger 2.0 schema and parameter enums (JSON and YAML)", \swaggerEnumTest());
         addTestCase("AsyncAPI 3.0 schema enums, const, and not (JSON and YAML)", \asyncApiEnumTest());
         addTestCase("DataProvider enum constraints and allowed values", \dataProviderEnumTest());
+        addTestCase("RestSchemaValidator bounded schemas reject non-finite values",
+            \nonFiniteBoundedCheckTest());
+        addTestCase("UniqueValueKey and enumValueListAccepts reject non-finite values",
+            \nonFiniteEnumListTest());
+        addTestCase("AbstractDataField resolves union branch number.format",
+            \unionFieldNumberFormatTest());
         set_return_value(main());
     }
 
@@ -1554,6 +1560,319 @@ public class RestSchemaEnumPrecisionTest inherits QUnit::Test {
             AbstractDataProviderType any_enum = AbstractDataProviderTypeMap.any.copyWithConstraints(
                 <DataTypeConstraintInfo>{"enum_values": ("a",)});
             assertEq(NULL, any_enum.acceptsValue(NULL));
+        }
+    }
+
+    nonFiniteBoundedCheckTest() {
+        # 1. RestSchemaValidator::checkInternNumber() must reject NaN and +/-Inf on bounded schemas across
+        #    serialize=True/False x request=True/False, matching getDataType().acceptsValue().
+        {
+            OpenApi3::OpenApi3Schema oa_doc = OpenApi3::OpenApi3Loader::fromString(make_json({
+                "openapi": "3.1.0",
+                "info": {"title": "NonFiniteBounds", "version": "1.0.0"},
+                "paths": {},
+                "components": {
+                    "schemas": {
+                        "MinOnly": {"type": "number", "minimum": 0},
+                        "MaxOnly": {"type": "number", "maximum": 100},
+                        "ExclMin": {"type": "number", "exclusiveMinimum": 0},
+                        "ExclMax": {"type": "number", "exclusiveMaximum": 100},
+                        "MinMax": {"type": "number", "minimum": -10, "maximum": 10},
+                        "MultOf": {"type": "number", "multipleOf": 2},
+                        "UntypedMin": {"minimum": 0},
+                        "Unbounded": {"type": "number"},
+                        "NotMin": {"type": "number", "not": {"minimum": 0}},
+                        "NotMax": {"type": "number", "not": {"maximum": 100}},
+                        "NotMult": {"type": "number", "not": {"multipleOf": 2}},
+                        "NotInt": {"not": {"type": "integer"}},
+                    },
+                },
+            }));
+
+            list<auto> non_finite = (@nan@, @nan@n, @inf@, -@inf@, @inf@n, -@inf@n);
+            foreach string sname in (("MinOnly", "MaxOnly", "ExclMin", "ExclMax", "MinMax", "MultOf", "UntypedMin")) {
+                OpenApi3::SchemaObject so = oa_doc.components.schemas{sname};
+                AbstractDataProviderType dt = so.getDataType();
+                foreach auto nf in (non_finite) {
+                    assertThrows("TYPE-VALUE-ERROR", \dt.acceptsValue(), (nf,),
+                        sprintf("OpenAPI3 %s getDataType rejects %y", sname, nf));
+                    foreach bool ser in ((True, False)) {
+                        foreach bool req in ((True, False)) {
+                            assertThrows("SCHEMA-VALIDATION-ERROR", sub () {
+                                auto v = nf;
+                                so.check(ser, req, "/nf", "POST", "val", \v);
+                            }, NOTHING, sprintf("OpenAPI3 %s check(ser=%y,req=%y) rejects %y", sname, ser, req, nf));
+                        }
+                    }
+                }
+                # Positive finite control stays accepted in all four modes
+                foreach bool ser in ((True, False)) {
+                    foreach bool req in ((True, False)) {
+                        auto v = 4.0;
+                        so.check(ser, req, "/nf", "POST", "val", \v);
+                        assertEq(4.0, v, sprintf("OpenAPI3 %s check(ser=%y,req=%y) accepts 4.0", sname, ser, req));
+                    }
+                }
+            }
+
+            # Unbounded positive control
+            {
+                OpenApi3::SchemaObject unb = oa_doc.components.schemas.Unbounded;
+                auto v = 4.0;
+                unb.check(True, True, "/nf", "POST", "val", \v);
+                assertEq(4.0, v);
+            }
+
+            # NotSchemaCheck agrees with bounded checks & integer check on non-finite values
+            foreach string sname in (("NotMin", "NotMax", "NotMult", "NotInt")) {
+                OpenApi3::SchemaObject so = oa_doc.components.schemas{sname};
+                foreach auto nf in (non_finite) {
+                    auto v = nf;
+                    so.check(True, True, "/not", "POST", "val", \v);
+                    assertTrue(v.nanp() || v.infp(), sprintf("OpenAPI3 %s accepts non-finite %y", sname, nf));
+                }
+            }
+            assertThrows("SCHEMA-VALIDATION-ERROR", sub () {
+                auto v = 4;
+                oa_doc.components.schemas.NotInt.check(True, True, "/not", "POST", "val", \v);
+            });
+
+            # OpenAPI 3.0 boolean exclusiveMinimum / exclusiveMaximum
+            OpenApi3::OpenApi3Schema oa30_doc = OpenApi3::OpenApi3Loader::fromString(make_json({
+                "openapi": "3.0.3",
+                "info": {"title": "NonFiniteBounds30", "version": "1.0.0"},
+                "paths": {},
+                "components": {
+                    "schemas": {
+                        "BoolExclMin": {"type": "number", "minimum": 0, "exclusiveMinimum": True},
+                        "BoolExclMax": {"type": "number", "maximum": 100, "exclusiveMaximum": True},
+                    },
+                },
+            }));
+            foreach string sname in (("BoolExclMin", "BoolExclMax")) {
+                OpenApi3::SchemaObject so = oa30_doc.components.schemas{sname};
+                foreach auto nf in (non_finite) {
+                    foreach bool ser in ((True, False)) {
+                        foreach bool req in ((True, False)) {
+                            assertThrows("SCHEMA-VALIDATION-ERROR", sub () {
+                                auto v = nf;
+                                so.check(ser, req, "/nf30", "POST", "val", \v);
+                            }, NOTHING, sprintf("OpenAPI3.0 %s check(ser=%y,req=%y) rejects %y", sname, ser, req, nf));
+                        }
+                    }
+                }
+            }
+
+            # Swagger 2.0 bounded schemas
+            Swagger::SwaggerSchema sw_doc = Swagger::SwaggerLoader::fromString(make_json({
+                "swagger": "2.0",
+                "info": {"title": "SwaggerNonFinite", "version": "1.0.0"},
+                "paths": {},
+                "definitions": {
+                    "MinOnly": {"type": "number", "minimum": 0},
+                    "MaxOnly": {"type": "number", "maximum": 100},
+                },
+            }));
+            foreach string sname in (("MinOnly", "MaxOnly")) {
+                Swagger::SchemaObject so = sw_doc.definitions{sname};
+                foreach auto nf in (non_finite) {
+                    foreach bool ser in ((True, False)) {
+                        foreach bool req in ((True, False)) {
+                            assertThrows("SCHEMA-VALIDATION-ERROR", sub () {
+                                auto v = nf;
+                                so.check(ser, req, "/sw", "POST", "val", \v);
+                            }, NOTHING, sprintf("Swagger %s check(ser=%y,req=%y) rejects %y", sname, ser, req, nf));
+                        }
+                    }
+                }
+            }
+
+            # AsyncAPI 3.0 bounded schemas
+            AsyncApi::AsyncApi3Schema aa_doc = AsyncApi::AsyncApi3Loader::fromString(make_json({
+                "asyncapi": "3.0.0",
+                "info": {"title": "AsyncNonFinite", "version": "1.0.0"},
+                "components": {
+                    "schemas": {
+                        "MinOnly": {"type": "number", "minimum": 0},
+                        "ExclMax": {"type": "number", "exclusiveMaximum": 100},
+                    },
+                },
+            }));
+            foreach string sname in (("MinOnly", "ExclMax")) {
+                AsyncApi::SchemaObject so = aa_doc.components.schemas{sname};
+                foreach auto nf in (non_finite) {
+                    foreach bool ser in ((True, False)) {
+                        foreach bool req in ((True, False)) {
+                            assertThrows("SCHEMA-VALIDATION-ERROR", sub () {
+                                auto v = nf;
+                                so.check(ser, req, "ch", "send", "val", \v);
+                            }, NOTHING, sprintf("AsyncAPI %s check(ser=%y,req=%y) rejects %y", sname, ser, req, nf));
+                        }
+                    }
+                }
+            }
+        }
+    }
+
+    nonFiniteEnumListTest() {
+        # 2. enumValueListAccepts() must agree with equal_json_value() for YAML .nan / .inf / -.inf in
+        #    object/array/scalar enums, while schema_value_sha256() stays deterministic.
+        {
+            string yaml_doc = "openapi: '3.0.3'\n"
+                "info:\n"
+                "  title: NonFiniteEnum\n"
+                "  version: '1.0.0'\n"
+                "paths: {}\n"
+                "components:\n"
+                "  schemas:\n"
+                "    MixedNonFiniteEnum:\n"
+                "      enum:\n"
+                "        - .nan\n"
+                "        - .inf\n"
+                "        - -.inf\n"
+                "        - a: .nan\n"
+                "        - b: .inf\n"
+                "        - c: -.inf\n"
+                "        - [1, .nan]\n"
+                "        - a: 1\n"
+                "    NotConstNan:\n"
+                "      not:\n"
+                "        const:\n"
+                "          a: .nan\n"
+                "    UniqueArr:\n"
+                "      type: array\n"
+                "      uniqueItems: true\n";
+            OpenApi3::OpenApi3Schema doc = OpenApi3::OpenApi3Loader::fromString(yaml_doc);
+            OpenApi3::SchemaObject so = doc.components.schemas.MixedNonFiniteEnum;
+
+            assertFalse(RestSchemaValidator::equal_json_value(@nan@, @nan@));
+            assertFalse(RestSchemaValidator::equal_json_value({"a": @nan@}, {"a": @nan@}));
+            assertFalse(RestSchemaValidator::equal_json_value({"b": @inf@}, {"b": @inf@}));
+            assertFalse(RestSchemaValidator::equal_json_value({"c": -@inf@}, {"c": -@inf@}));
+            assertFalse(RestSchemaValidator::equal_json_value((1, @nan@), (1, @nan@)));
+
+            assertFalse(so.enumValueListAccepts(@nan@));
+            assertFalse(so.enumValueListAccepts(@nan@n));
+            assertFalse(so.enumValueListAccepts(@inf@));
+            assertFalse(so.enumValueListAccepts(-@inf@));
+            assertFalse(so.enumValueListAccepts(@inf@n));
+            assertFalse(so.enumValueListAccepts(-@inf@n));
+            assertFalse(so.enumValueListAccepts({"a": @nan@}));
+            assertFalse(so.enumValueListAccepts({"a": @nan@n}));
+            assertFalse(so.enumValueListAccepts({"b": @inf@}));
+            assertFalse(so.enumValueListAccepts({"c": -@inf@}));
+            assertFalse(so.enumValueListAccepts((1, @nan@)));
+            assertTrue(so.enumValueListAccepts({"a": 1}));
+
+            foreach auto bad_val in ((@nan@, @inf@, -@inf@, {"a": @nan@}, {"b": @inf@}, {"c": -@inf@}, (1, @nan@))) {
+                assertThrows("SCHEMA-VALIDATION-ERROR", sub () {
+                    auto v = bad_val;
+                    so.check(True, True, "/enum", "POST", "v", \v);
+                }, NOTHING, sprintf("enumValueList check rejects %y", bad_val));
+            }
+            {
+                auto ok_v = {"a": 1};
+                so.check(True, True, "/enum", "POST", "v", \ok_v);
+                assertEq({"a": 1}, ok_v);
+            }
+            # NotSchemaCheck::isSameValue & evaluateEqual agree on non-finite values
+            assertFalse(RestSchemaValidator::NotSchemaCheck::isSameValue({"a": @nan@}, {"a": @nan@}));
+            assertFalse(RestSchemaValidator::NotSchemaCheck::isSameValue({"b": @inf@}, {"b": @inf@}));
+            assertTrue(RestSchemaValidator::NotSchemaCheck::isSameValue({"a": 1}, {"a": 1}));
+            {
+                auto v = {"a": @nan@};
+                doc.components.schemas.NotConstNan.check(True, True, "/not-nan", "POST", "v", \v);
+                assertTrue(v.a.nanp());
+            }
+            # uniqueItems regression control
+            {
+                OpenApi3::SchemaObject ua = doc.components.schemas.UniqueArr;
+                auto ok_arr = (1, 2, 3);
+                ua.check(True, True, "/u", "POST", "v", \ok_arr);
+                assertThrows("SCHEMA-VALIDATION-ERROR", sub () {
+                    auto dup_arr = (1, 1.0);
+                    ua.check(True, True, "/u", "POST", "v", \dup_arr);
+                });
+            }
+            # schema_value_sha256 remains deterministic and distinct across NaN / +Inf / -Inf
+            string h_nan1 = RestSchemaValidator::schema_value_sha256({"a": @nan@});
+            string h_nan2 = RestSchemaValidator::schema_value_sha256({"a": @nan@});
+            string h_pinf = RestSchemaValidator::schema_value_sha256({"a": @inf@});
+            string h_ninf = RestSchemaValidator::schema_value_sha256({"a": -@inf@});
+            assertEq(64, h_nan1.size());
+            assertEq(h_nan1, h_nan2);
+            assertNeq(h_nan1, h_pinf);
+            assertNeq(h_pinf, h_ninf);
+            assertNeq(h_nan1, h_ninf);
+        }
+    }
+
+    unionFieldNumberFormatTest() {
+        # 3. AbstractDataField::acceptsValue() resolves matched union branch number.format for both
+        #    allowed_values and element_allowed_values (including nested unions).
+        {
+            QoreSoftIntDataType fmt_int({"number.format": ",."});
+            QoreUnionDataType union_type((fmt_int, AbstractDataProviderTypeMap.bool));
+            QoreDataField field({
+                "name": "union_fmt_int",
+                "type": union_type,
+                "allowed_values": (MAXINT, MININT),
+            });
+            assertEq(MAXINT, field.acceptsValue("9,223,372,036,854,775,807"));
+            assertEq(MININT, field.acceptsValue("-9,223,372,036,854,775,808"));
+            assertThrows("FIELD-VALUE-ERROR", \field.acceptsValue(), ("9,223,372,036,854,775,808",));
+            assertThrows("FIELD-VALUE-ERROR", \field.acceptsValue(), ("-9,223,372,036,854,775,809",));
+
+            # Non-first matched branch (bool, fmt_int) and exclusive union
+            QoreUnionDataType second_branch_union((AbstractDataProviderTypeMap.bool, fmt_int));
+            QoreDataField second_field({
+                "name": "second_branch_fmt_int",
+                "type": second_branch_union,
+                "allowed_values": (MAXINT,),
+            });
+            assertEq(MAXINT, second_field.acceptsValue("9,223,372,036,854,775,807"));
+            assertThrows("FIELD-VALUE-ERROR", \second_field.acceptsValue(), ("9,223,372,036,854,775,808",));
+
+            AbstractDataProviderType excl_union = second_branch_union.copyWithConstraints(
+                <DataTypeConstraintInfo>{"exclusive_union": True});
+            QoreDataField excl_field({
+                "name": "excl_union_fmt_int",
+                "type": excl_union,
+                "allowed_values": (MAXINT,),
+            });
+            assertEq(MAXINT, excl_field.acceptsValue("9,223,372,036,854,775,807"));
+            assertThrows("FIELD-VALUE-ERROR", \excl_field.acceptsValue(), ("9,223,372,036,854,775,808",));
+
+            # Nested union wrapping formatted QoreSoftIntDataType (both field allowed_values and outer type enum)
+            QoreUnionDataType nested_union((new QoreUnionDataType((fmt_int, AbstractDataProviderTypeMap.date)),
+                AbstractDataProviderTypeMap.bool));
+            QoreDataField nested_field({
+                "name": "nested_union_fmt_int",
+                "type": nested_union,
+                "allowed_values": (MAXINT,),
+            });
+            assertEq(MAXINT, nested_field.acceptsValue("9,223,372,036,854,775,807"));
+            assertThrows("FIELD-VALUE-ERROR", \nested_field.acceptsValue(), ("9,223,372,036,854,775,808",));
+
+            AbstractDataProviderType nested_enum_union = nested_union.copyWithConstraints(
+                <DataTypeConstraintInfo>{"enum_values": ("9223372036854775807",)});
+            assertEq(MAXINT, nested_enum_union.acceptsValue("9,223,372,036,854,775,807"));
+            assertThrows("TYPE-VALUE-ERROR", \nested_enum_union.acceptsValue(), ("9,223,372,036,854,775,808",));
+
+            # List of union wrapping formatted QoreSoftIntDataType with element_allowed_values
+            SoftListDataType list_union_type(union_type);
+            QoreDataField list_field({
+                "name": "list_union_fmt_int",
+                "type": list_union_type,
+                "element_allowed_values": (MAXINT, MININT),
+            });
+            assertEq((MAXINT, MININT),
+                list_field.acceptsValue(("9,223,372,036,854,775,807", "-9,223,372,036,854,775,808")));
+            assertThrows("FIELD-VALUE-ERROR", \list_field.acceptsValue(), (("9,223,372,036,854,775,808",),));
+            assertThrows("FIELD-VALUE-ERROR", \list_field.acceptsValue(), (("-9,223,372,036,854,775,809",),));
+            # Scalar wrapped into 1-element list by SoftListDataType (positive and overflow)
+            assertEq((MAXINT,), list_field.acceptsValue("9,223,372,036,854,775,807"));
+            assertThrows("FIELD-VALUE-ERROR", \list_field.acceptsValue(), ("9,223,372,036,854,775,808",));
         }
     }
 }

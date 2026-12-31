@@ -1296,7 +1296,9 @@ public namespace RestSchemaValidator {
         }
 
         private static number decimalBound(auto value) {
-            return number(value.typeCode() == NT_FLOAT ? value.toStringRoundTrip() : value);
+            return number(value.typeCode() == NT_FLOAT && !value.nanp() && !value.infp()
+                ? value.toStringRoundTrip()
+                : value);
         }
         public {
             #! Maximum value constraint
@@ -1498,6 +1500,9 @@ public namespace RestSchemaValidator {
 
             # if the value has a part that JSON does not have, such as a date
             bool other = False;
+
+            # if the value contains a non-finite floating-point or arbitrary-precision number (NaN or +/-Inf)
+            bool non_finite = False;
         }
 
         private:internal {
@@ -1535,6 +1540,9 @@ public namespace RestSchemaValidator {
                 }
                 case NT_FLOAT:
                 case NT_NUMBER: {
+                    if (value.nanp() || value.infp()) {
+                        non_finite = True;
+                    }
                     string str;
                     if (exact_enum) {
                         str = DataProvider::AbstractDataProviderType::getNumericEnumKey(value)
@@ -1866,9 +1874,13 @@ public namespace RestSchemaValidator {
             if (!enumValueList) {
                 return True;
             }
-            string key = (new UniqueValueKey(value, True)).key;
+            UniqueValueKey uv(value, True);
+            if (uv.non_finite) {
+                return False;
+            }
             foreach auto v in (enumValueList) {
-                if ((new UniqueValueKey(v, True)).key == key) {
+                UniqueValueKey ev(v, True);
+                if (!ev.non_finite && ev.key == uv.key) {
                     return True;
                 }
             }
@@ -1981,6 +1993,14 @@ public namespace RestSchemaValidator {
 
             # Compare the original decimal value, before the transport's final float conversion.
             value = decimalBound(v);
+
+            if ((exists maximum || exists exclusiveMaxValue || exists minimum || exists exclusiveMinValue
+                    || multipleOf) && (value.nanp() || value.infp())) {
+                throw "SCHEMA-VALIDATION-ERROR",
+                    sprintf("Parameter %y for %s %y and %s %y requires a finite numeric value; got %s",
+                        name, pl, path, ml, method,
+                        DataProvider::AbstractDataProviderType::formatConstraintValue(v));
+            }
 
             # Check maximum constraint (boolean exclusiveMax)
             if (exists maximum) {
@@ -2765,7 +2785,9 @@ public namespace RestSchemaValidator {
             try {
                 UniqueValueKey left_key(left);
                 UniqueValueKey right_key(right);
-                return !left_key.other && !right_key.other && left_key.key == right_key.key;
+                return !left_key.other && !right_key.other
+                    && !left_key.non_finite && !right_key.non_finite
+                    && left_key.key == right_key.key;
             } catch (hash<ExceptionInfo> ex) {
                 if (AbstractDataProviderType::isAlternativeCheckFailure(ex.err)) {
                     rethrow;
@@ -2968,7 +2990,13 @@ public namespace RestSchemaValidator {
 
         #! Returns if a number is an integer: in OpenAPI 3.0, it has no fraction or exponent part
         private:internal bool isInteger(auto value) {
-            return value.typeCode() == NT_INT || (version != V30 && value == floor(value));
+            if (value.typeCode() == NT_INT) {
+                return True;
+            }
+            if (version == V30 || (value.typeCode() != NT_FLOAT && value.typeCode() != NT_NUMBER)) {
+                return False;
+            }
+            return !value.nanp() && !value.infp() && value == floor(value);
         }
 
         #! Returns if a value is equal to a value in the schema
@@ -2976,6 +3004,13 @@ public namespace RestSchemaValidator {
             if (value.typeCode() == NT_BINARY) {
                 return expected.typeCode() == NT_STRING && (expected == make_base64_string(value)
                     || expected == binary_to_string(value, "UTF-8")) ? getUnknownAnswer() : No;
+            }
+            if ((value.typeCode() == NT_FLOAT || value.typeCode() == NT_NUMBER) && (value.nanp() || value.infp())) {
+                return No;
+            }
+            if ((expected.typeCode() == NT_FLOAT || expected.typeCode() == NT_NUMBER)
+                    && (expected.nanp() || expected.infp())) {
+                return No;
             }
             *string expected_key = getKey(expected);
             *string key = getKey(value);
@@ -3115,7 +3150,9 @@ public namespace RestSchemaValidator {
         /** A float converted directly to a number carries its binary rounding error, and toString() rounds it
         */
         private:internal static number getDecimal(auto value) {
-            return number(value.typeCode() == NT_FLOAT ? value.toStringRoundTrip() : value);
+            return number(value.typeCode() == NT_FLOAT && !value.nanp() && !value.infp()
+                ? value.toStringRoundTrip()
+                : value);
         }
 
         private:internal int evaluateNumber(hash<auto> schema, string key, auto arg, auto value) {
@@ -3133,6 +3170,12 @@ public namespace RestSchemaValidator {
             }
             if (Kinds{arg.typeCode()} != Number) {
                 return Undecided;
+            }
+            if ((arg.typeCode() == NT_FLOAT || arg.typeCode() == NT_NUMBER) && (arg.nanp() || arg.infp())) {
+                return Undecided;
+            }
+            if ((value.typeCode() == NT_FLOAT || value.typeCode() == NT_NUMBER) && (value.nanp() || value.infp())) {
+                return No;
             }
             switch (key) {
                 case "minimum":
@@ -3383,7 +3426,7 @@ public namespace RestSchemaValidator {
             budget.useAlternative(ValueCheckAccess::Counted, start, value);
             try {
                 UniqueValueKey rv(value);
-                return rv.other ? NOTHING : rv.key;
+                return (rv.other || rv.non_finite) ? NOTHING : rv.key;
             } catch (hash<ExceptionInfo> ex) {
                 getFailure(ex);
                 return ex.err == "SCHEMA-VALIDATION-ERROR" ? "" : NOTHING;

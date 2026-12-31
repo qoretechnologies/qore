@@ -497,7 +497,7 @@ public class QoreUnionDataType inherits AbstractDataProviderType {
         foreach AbstractDataProviderType type in (types) {
             try {
                 auto rv = type.acceptsValue(value);
-                checkConstraintsForInput(value, rv, type.getOptionValue("number.format"));
+                checkConstraintsForInput(value, rv, DataProviderAllowedValueKeys::resolveNumberFormat(type, value, rv));
                 return rv;
             } catch (hash<ExceptionInfo> ex) {
                 if (AbstractDataProviderType::isAlternativeCheckFailure(ex.err)) {
@@ -571,7 +571,8 @@ public class QoreUnionDataType inherits AbstractDataProviderType {
                     keys constraints.discriminator_mapping);
             }
             auto rv = types[index].acceptsValue(value);
-            checkConstraintsForInput(value, rv, types[index].getOptionValue("number.format"));
+            checkConstraintsForInput(value, rv,
+                DataProviderAllowedValueKeys::resolveNumberFormat(types[index], value, rv));
             return rv;
         }
         if (constraints.exclusive_union) {
@@ -606,7 +607,7 @@ public class QoreUnionDataType inherits AbstractDataProviderType {
             }
             try {
                 auto rv = type.acceptsValue(value);
-                checkConstraintsForInput(value, rv, type.getOptionValue("number.format"));
+                checkConstraintsForInput(value, rv, DataProviderAllowedValueKeys::resolveNumberFormat(type, value, rv));
                 return rv;
             } catch (hash<ExceptionInfo> ex) {
                 if (Priv::next_stop < 0 || AbstractDataProviderType::isAlternativeCheckFailure(ex.err)) {
@@ -692,7 +693,7 @@ public class QoreUnionDataType inherits AbstractDataProviderType {
                 auto accepted = type.acceptsValue(value);
                 if (!matched) {
                     rv = accepted;
-                    matched_fmt = type.getOptionValue("number.format");
+                    matched_fmt = DataProviderAllowedValueKeys::resolveNumberFormat(type, value, accepted);
                 }
                 push matched, type.getName();
             } catch (hash<ExceptionInfo> ex) {
