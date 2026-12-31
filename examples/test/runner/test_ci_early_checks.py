@@ -230,6 +230,8 @@ class CiEarlyChecksScriptTest(unittest.TestCase):
             env=env,
             capture_output=True,
             text=True,
+            # the script kills the processes that are left in its session: not those of tests that run beside this one
+            start_new_session=True,
         )
 
     def test_root_hands_crash_directory_to_runner_before_gosu(self):
