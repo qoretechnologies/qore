@@ -49,10 +49,22 @@ const DrainTimeout = 4 * HangGuard;
 #! Handler that holds "/held" requests until released and supports calling a callback inside "/callback"
 class ControlledHandler inherits AbstractHttpRequestHandler {
     public {
+        #! called when a request has been counted, before it gets a thread of the handler pool
+        *code<nothing()> on_counted;
         Counter entered(1);
         Counter release(1);
         bool ended = False;
         *code<nothing()> in_request;
+    }
+
+    #! called for each request without a body when the controller has counted it
+    /** A stop of the request's listener waits for the request from then on
+    */
+    bool canHandleInline(hash<auto> cx, hash<auto> hdr) {
+        if (on_counted) {
+            on_counted();
+        }
+        return False;
     }
 
     hash<HttpResponseInfo> handleRequest(hash<auto> cx, hash<auto> hdr, *data b) {
@@ -1236,7 +1248,12 @@ nothing sub stopOwnServer(HttpServer s, Queue tid_q) {
         Socket cb();
         cb.connect("127.0.0.1:" + lb.port, HangGuard);
         on_exit cb.close();
+        # the stop of B closes a connection whose request has not been read
+        Counter b_counted(1);
+        handler.on_counted = sub () { b_counted.dec(); };
         cb.send("GET /ok HTTP/1.1\r\nHost: 127.0.0.1\r\nConnection: close\r\n\r\n");
+        assertEq(0, b_counted.waitForZero(HangGuard), "the request on B waits for the handler thread");
+        remove handler.on_counted;
 
         # Let A call stopListenerID(B); A must detach from the handler pool so B's request can run and get 200
         a_go.dec();
