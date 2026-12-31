@@ -531,6 +531,14 @@ public class LlmCancellation {
         (for example because it has already run)
     */
     bool removeHandler(int id) {
+        # also after a cancellation of the thread, which the lock raises again, as it does an interrupt or a limit of
+        # its sandbox for code that the sandbox governs or once the time for cleanups is used up: the token would keep
+        # the handler and the request that it holds
+        return defer_thread_cancel(bool sub () { return removeHandlerIntern(id); });
+    }
+
+    #! Removes a handler; called with interrupts deferred
+    private:internal bool removeHandlerIntern(int id) {
         AutoLock al(m);
         if (!handlers{id}) {
             return False;
