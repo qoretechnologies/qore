@@ -42,7 +42,7 @@ hashdecl Far {
 ";
 
         #! the declarations that name forms of it; each form is named here only once before it is used
-        const UserSource = "typedef hash<H<int>> IntH;
+        const UserSource = "typedef IntH = hash<H<int>>;
 
 hashdecl Holder {
     int n = 1;
@@ -156,8 +156,8 @@ RUNTIME-TYPE-ERROR
                 "hashdecl B<T> {\n    *T b;\n}\n", "hashdecl B<T> inherits A {\n    *T b;\n}\n"));
             addTestCase(sprintf("a cycle of generic hashdecls (-O%d)", opt), \testCycle(), (opt,
                 "hashdecl A<T> {\n    *T a;\n}\n", "hashdecl A<T> inherits B<T> {\n    *T a;\n}\n",
-                "hashdecl B<T> {\n    *T b;\n}\n\ntypedef hash<B<int>> IntB;\n",
-                "hashdecl B<T> inherits A<T> {\n    *T b;\n}\n\ntypedef hash<B<int>> IntB;\n"));
+                "hashdecl B<T> {\n    *T b;\n}\n\ntypedef IntB = hash<B<int>>;\n",
+                "hashdecl B<T> inherits A<T> {\n    *T b;\n}\n\ntypedef IntB = hash<B<int>>;\n"));
         }
         set_return_value(main());
     }
@@ -247,7 +247,7 @@ RUNTIME-TYPE-ERROR
                 (dir + "/v2/b.qo", dir + "/v1/a.qo"))) {
             string label = (map basename($1), objects).join(" ");
             hash<ExecModeHarness::ModeRunResult> r = linkAndRun(opt, dir, objects, label);
-            assertEq(1, r.rc, label + ": exit status: " + r.out);
+            assertEq(2, r.rc, label + ": exit status: " + r.out);
             assertEq("", r.stdout, label + ": stdout");
             assertTrue(r.stderr.find("circular hashdecl inheritance detected in hashdecl") != -1,
                 label + ": the error is the cycle: " + r.stderr);
