@@ -38,7 +38,7 @@ class StandInJotformHandler inherits AbstractHttpRequestHandler {
     }
 
     hash<HttpResponseInfo> handleRequest(hash<auto> cx, hash<auto> hdr, *data body) {
-        if (TestConnectionCount::foreignTcpRequest(cx)) {
+        if (TestConnectionCount::foreignTcpRequest(cx, hdr)) {
             return <HttpResponseInfo>{"code": 404};
         }
 %ifdef NoJson
@@ -159,7 +159,7 @@ public class JotformConditionGuardTest inherits QUnit::Test {
 %ifdef NoJson
         testSkip("json module is not available");
 %endif
-        JotformRestClientIo rest({"url": url, "apikey": "jf_test"});
+        JotformRestClientIo rest({"url": url, "apikey": "jf_test", "headers": TestConnectionCount::ownTokenHeader()});
         JotformSubmissionDataProvider p(rest, "sub1");
 
         # UPDATE: not matching -> 0, 0 mutations
@@ -198,7 +198,7 @@ public class JotformConditionGuardTest inherits QUnit::Test {
 %ifdef NoJson
         testSkip("json module is not available");
 %endif
-        JotformRestClientIo rest({"url": url, "apikey": "jf_test"});
+        JotformRestClientIo rest({"url": url, "apikey": "jf_test", "headers": TestConnectionCount::ownTokenHeader()});
         JotformSubmissionDataProvider p(rest, "sub1");
         AbstractDataProvider ap = p;
 
@@ -264,7 +264,8 @@ public class JotformConditionGuardTest inherits QUnit::Test {
 %ifdef NoJson
         testSkip("json module is not available");
 %endif
-        JotformRestClient::JotformRestClientIo rest({"url": url, "apikey": "test-key"});
+        JotformRestClient::JotformRestClientIo rest({"url": url, "apikey": "test-key",
+            "headers": TestConnectionCount::ownTokenHeader()});
         JotformSubmissionDataProvider p(rest, "sub1");
         AbstractDataProvider ap = p;
 
@@ -348,7 +349,7 @@ public class JotformConditionGuardTest inherits QUnit::Test {
 %ifdef NoJson
         testSkip("no json module");
 %endif
-        JotformRestClientIo rest({"url": url, "apikey": "jf_test"});
+        JotformRestClientIo rest({"url": url, "apikey": "jf_test", "headers": TestConnectionCount::ownTokenHeader()});
         JotformSubmissionDataProvider p(rest, "sub1");
 
         hash<string, auto> tmpl_vals = {
@@ -466,7 +467,7 @@ public class JotformConditionGuardTest inherits QUnit::Test {
 %ifdef NoJson
         testSkip("no json module");
 %endif
-        JotformRestClientIo rest({"url": url, "apikey": "jf_test"});
+        JotformRestClientIo rest({"url": url, "apikey": "jf_test", "headers": TestConnectionCount::ownTokenHeader()});
         JotformSubmissionDataProvider p(rest, "sub1");
         # all declared fields but "answers" are text
         hash<ConditionData> data = <ConditionData>{
@@ -493,7 +494,7 @@ public class JotformConditionGuardTest inherits QUnit::Test {
 %ifdef NoJson
         testSkip("no json module");
 %endif
-        JotformRestClientIo rest({"url": url, "apikey": "jf_test"});
+        JotformRestClientIo rest({"url": url, "apikey": "jf_test", "headers": TestConnectionCount::ownTokenHeader()});
         JotformSubmissionDataProvider p(rest, "sub1");
         # a key that the submission does not have cannot be told from a spelling error
         list<hash<auto>> refused = (
@@ -541,7 +542,7 @@ public class JotformConditionGuardTest inherits QUnit::Test {
 %ifdef NoJson
         testSkip("no json module");
 %endif
-        JotformRestClientIo rest({"url": url, "apikey": "jf_test"});
+        JotformRestClientIo rest({"url": url, "apikey": "jf_test", "headers": TestConnectionCount::ownTokenHeader()});
         JotformSubmissionDataProvider p(rest, "sub1");
         auto value;
         int calls = 0;
@@ -585,7 +586,7 @@ public class JotformConditionGuardTest inherits QUnit::Test {
 %ifdef NoJson
         testSkip("no json module");
 %endif
-        JotformSubmissionDataProvider p(new JotformRestClientIo({"url": url, "apikey": "jf_test"}), "sub1");
+        JotformSubmissionDataProvider p(new JotformRestClientIo({"url": url, "apikey": "jf_test", "headers": TestConnectionCount::ownTokenHeader()}), "sub1");
         on_exit handler.submission = {};
         foreach auto id in (("sub2", "SUB1", "", NULL, 1)) {
             handler.submission = {"id": id};
@@ -606,7 +607,7 @@ public class JotformConditionGuardTest inherits QUnit::Test {
 %ifdef NoJson
         testSkip("no json module");
 %endif
-        DirectProvider p(new JotformRestClientIo({"url": url, "apikey": "jf_test"}));
+        DirectProvider p(new JotformRestClientIo({"url": url, "apikey": "jf_test", "headers": TestConnectionCount::ownTokenHeader()}));
         foreach string dpql in ("@status == 'ACTIVE' && @answers.99.answer != 'x'", "!(@answers.99.answer == 'x')",
                 "@status == 'x' || !(@answers.1.bogus == 'x')", "@answers.1.bogus == 'x'") {
             handler.reset();
@@ -637,7 +638,7 @@ public class JotformConditionGuardTest inherits QUnit::Test {
         testSkip("no json module");
 %endif
         # the answers have no declared types, so the type of the value decides
-        DirectProvider p(new JotformRestClientIo({"url": url, "apikey": "jf_test"}));
+        DirectProvider p(new JotformRestClientIo({"url": url, "apikey": "jf_test", "headers": TestConnectionCount::ownTokenHeader()}));
         handler.reset();
         list<hash<auto>> cases = (
             {"f": "answers.1.answer", "low": 41, "high": 42},
@@ -666,7 +667,7 @@ public class JotformConditionGuardTest inherits QUnit::Test {
 %ifdef NoJson
         testSkip("no json module");
 %endif
-        JotformSubmissionDataProvider p(new JotformRestClientIo({"url": url, "apikey": "jf_test"}), "sub1");
+        JotformSubmissionDataProvider p(new JotformRestClientIo({"url": url, "apikey": "jf_test", "headers": TestConnectionCount::ownTokenHeader()}), "sub1");
         handler.submission = {"status": ConditionTable::Marker};
         on_exit handler.submission = {};
         ConditionTable::checkMarker(self, "delete", <ConditionData>{"text": <ConditionField>{"name": "status"}},
