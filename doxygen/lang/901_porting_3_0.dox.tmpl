@@ -1430,6 +1430,11 @@
     @ref websockethandler_v2_8 "WebSocketHandler 2.8"; <a
     href="https://github.com/qoretechnologies/qore/issues/7476">issue 7476</a>).
 
+    @par HttpServer Calls in Code of a Stop Do Not Wait for Other Stops
+    In a stop notification, a dedicated handler's \c stop(), or \c listenerStarted(), the calls that stop the server or
+    a listener start the stop and return, and \c waitStop() raises an exception; see
+    @ref HttpServer::HttpServer::stop() "HttpServer::stop()".
+
     @par HttpServer Limits the Request Bodies That It Buffers to 256 MiB by Default
     A request body that @ref HttpServer::HttpServer "HttpServer" reads into memory and that is larger than
     @ref HttpServer::DefaultMaxRequestBodySize "DefaultMaxRequestBodySize" (256 MiB) is answered with HTTP 413 when no

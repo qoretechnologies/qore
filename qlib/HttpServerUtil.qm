@@ -1909,7 +1909,10 @@ public hashdecl HttpListenerOptionInfo {
     #! logger interface
     *LoggerInterface logger;
 
-    #! stopc stop notification closure
+    #! stop notification closure: called with the name of the listener when the listener has stopped
+    /** A call in it that stops the server or one of its listeners starts the stop and returns without waiting for it;
+        see @ref HttpServer::HttpServer::stop() "HttpServer::stop()"
+    */
     *code stopc;
 
     #! network family

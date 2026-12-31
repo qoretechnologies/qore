@@ -16,6 +16,18 @@
 #       a listener is deleted while its stop runs: the server leaves it out and stops the other ones
 #   stops-worker.q deleted-request
 #       the same while a request of the listener runs, which stops the server then
+#   stops-worker.q stop-code <case>
+#       code that a stop calls, or that runs in listenerStarted(), stops the server or a listener: the call returns, and
+#       the stop is made.  "notify-server", "notify-listener", "notify-handler": the stop notification of listener A
+#       stops the server, stops listener B, or removes the last handler of B, while a request of B waits for the stop of
+#       A; "notify-immediate", "notify-bind": the same with stopImmediate() and stopListener(); "notify-inline":
+#       "notify-server" with an inline request; "notify-reserved": "notify-handler" when another call has reserved
+#       the stop of B, which has not begun; "override": the same as "notify-server" in A's override of
+#       HttpListener::stop(); "handler-server", "handler-listener": the stop of a dedicated handler stops the server or
+#       its listener; "started-server", "started-listener": listenerStarted() stops the server, or a listener with a
+#       request that calls the server; "wait": waitStop() in a notification raises an exception, and a thread that the
+#       notification starts can wait; "mark": a notification raised an exception in a stop in the main thread, which
+#       waits for the next stop; "mark-error": the stop itself raised one
 #   stops-worker.q cancelled
 #       the thread that stops a listener for stopListenerID() is cancelled before it begins: it stops the
 #       listener all the same
@@ -141,6 +153,8 @@ class HeldServer inherits HttpServer {
         Counter deleting(1);
         #! the destructor waits until this reaches zero, if it is set
         *Counter destructor_go;
+        #! called when a listener has started
+        *code<nothing(int)> on_started;
     }
 
     private {
@@ -148,6 +162,13 @@ class HeldServer inherits HttpServer {
     }
 
     constructor(hash<HttpServerOptionInfo> opts) : HttpServer(opts) {
+    }
+
+    listenerStarted(int id, hash<auto> sinfo) {
+        HttpServer::listenerStarted(id, sinfo);
+        if (on_started) {
+            on_started(id);
+        }
     }
 
     destructor() {
@@ -241,6 +262,41 @@ class CallHandler inherits AbstractHttpRequestHandler {
     }
 }
 
+#! takes over the connection of its request until it is stopped
+class DedicatedHandler inherits AbstractHttpSocketHandler {
+    public {
+        #! reaches zero when the handler has the connection
+        Counter running(1);
+        *code on_stop;
+        Queue results();
+    }
+
+    private {
+        Counter ended(1);
+    }
+
+    hash<HttpResponseInfo> handleRequest(HttpListenerInterface listener, Socket s, hash<auto> cx, hash<auto> hdr,
+            *data body) {
+        return <HttpResponseInfo>{"code": 101, "hdr": {"Upgrade": "test", "Connection": "Upgrade"}};
+    }
+
+    stop(softstring lid) {
+        if (*code c = remove on_stop) {
+            results.push(StopsWorker::getResult(c));
+        }
+        if (ended.getCount()) {
+            ended.dec();
+        }
+        AbstractHttpSocketHandler::stop(lid);
+    }
+
+    private bool startImpl(softstring lid, hash<auto> cx, hash<auto> hdr, Socket s) {
+        running.dec();
+        ended.waitForZero(HangGuard);
+        return True;
+    }
+}
+
 class StopsWorker {
     constructor() {
         switch (ARGV[0]) {
@@ -258,6 +314,9 @@ class StopsWorker {
                 break;
             case "deleted-request":
                 deletedRequestTest();
+                break;
+            case "stop-code":
+                stopCodeTest(ARGV[1]);
                 break;
             case "cancelled":
                 cancelledTest();
@@ -568,6 +627,192 @@ class StopsWorker {
         report("request", h.results);
         printf("listeners: %d\n", server.getListeners().size());
         client.waitForZero(HangGuard);
+    }
+
+    private stopCodeTest(string how) {
+        HeldServer server(<HttpServerOptionInfo>{"drain_timeout": 100ms});
+        # what the code that a stop calls does
+        *code call;
+        Queue results();
+        hash<HttpListenerOptionInfo> info = <HttpListenerOptionInfo>{
+            "own_handlers_only": True,
+            "stopc": sub (string name) {
+                if (*code c = remove call) {
+                    results.push(StopsWorker::getResult(c));
+                }
+            },
+        };
+        list<CallHandler> h = map new CallHandler(), xrange(2);
+        h[1].inline_requests = how == "notify-inline";
+        list<int> ids;
+        list<int> ports;
+        list<string> names;
+        while (ids.size() < 2) {
+            hash<auto> l = server.listen(False, False, info);
+            ids += l.id;
+            ports += l.port;
+            names += l.name;
+        }
+        map server.addHandlerToListenerID(ids[$1], "call", <HttpHandlerConfigInfo>{"path": "", "handler": h[$1]}),
+            xrange(2);
+        HeldListener a = server.held{ids[0]};
+        HeldListener b = server.held{ids[1]};
+        server.clearHeld();
+        *Counter client;
+        switch (how) {
+            case "notify-server":
+            case "notify-listener":
+            case "notify-handler":
+            case "notify-immediate":
+            case "notify-bind":
+            case "notify-reserved":
+            case "notify-inline":
+            case "override": {
+                switch (how) {
+                    case "notify-listener": call = sub () { server.stopListenerID(ids[1]); }; break;
+                    case "notify-bind": call = sub () { server.stopListener(names[1]); }; break;
+                    case "notify-handler":
+                    case "notify-reserved":
+                        call = sub () { server.removeHandlerFromListenerID(ids[1], h[1]); };
+                        break;
+                    case "notify-immediate": call = sub () { server.stopImmediate(); }; break;
+                    default: call = sub () { server.stop(); }; break;
+                }
+                if (how == "override") {
+                    code stop = remove call;
+                    a.before_stop = sub (int n) {
+                        if (!n) {
+                            results.push(StopsWorker::getResult(stop));
+                        }
+                    };
+                }
+                client = startRequest(h[1], "h1", ports[1]);
+                Counter go(1);
+                if (how == "notify-reserved") {
+                    b.before_stop = sub (int n) {
+                        if (!n) {
+                            go.waitForZero(HangGuard);
+                        }
+                    };
+                    server.stopListenerIDNoWait(ids[1]);
+                    if (b.begun.waitForZero(HangGuard)) {
+                        throw "TEST-ERROR", "the stop of the listener is not called";
+                    }
+                }
+                h[1].call = sub () { server.stopListenerID(ids[0]); };
+                h[1].go.dec();
+                report("code of the stop", results);
+                report("request", h[1].results);
+                go.dec();
+                break;
+            }
+            case "handler-server":
+            case "handler-listener": {
+                DedicatedHandler dh();
+                dh.on_stop = how == "handler-server" ? sub () { server.stop(); }
+                    : sub () { server.stopListenerID(ids[0]); };
+                server.addHandlerToListenerID(ids[0], "dedicated", <HttpHandlerConfigInfo>{
+                    "path": "dedicated",
+                    "handler": dh,
+                });
+                Socket s();
+                s.connect(sprintf("127.0.0.1:%d", ports[0]), HangGuard);
+                s.sendHTTPMessage("GET", "/dedicated", "1.1", {
+                    "Host": "127.0.0.1",
+                    "Upgrade": "test",
+                    "Connection": "Upgrade",
+                });
+                if (dh.running.waitForZero(HangGuard)) {
+                    throw "TEST-ERROR", "the handler does not get the connection";
+                }
+                background sub () {
+                    results.push(StopsWorker::getResult(sub () { server.stopListenerID(ids[0]); }));
+                }();
+                report("code of the stop", dh.results);
+                report("stopListenerID", results);
+                break;
+            }
+            case "started-server":
+            case "started-listener": {
+                if (how == "started-listener") {
+                    client = startRequest(h[0], "h1", ports[0]);
+                    h[0].call = sub () { server.getListenerInfo(ids[1]); };
+                }
+                server.on_started = sub (int id) {
+                    results.push(StopsWorker::getResult(sub () {
+                        if (how == "started-server") {
+                            server.stop();
+                        } else {
+                            server.stopListenerID(ids[0]);
+                            a.begun.waitForZero(HangGuard);
+                            h[0].go.dec();
+                        }
+                    }));
+                };
+                Queue added();
+                background sub () {
+                    # the result depends on the stop of the server
+                    try {
+                        server.listen();
+                    } catch (hash<ExceptionInfo> ex) {
+                    }
+                    added.push("returned");
+                }();
+                report("listenerStarted", results);
+                report("addListener", added);
+                if (how == "started-listener") {
+                    report("request", h[0].results);
+                }
+                break;
+            }
+            case "wait": {
+                Queue thread();
+                call = sub () {
+                    background sub () {
+                        thread.push(StopsWorker::getResult(sub () { server.stopListenerID(ids[1]); })
+                            + (server.getListeners().hasKey(string(ids[1])) ? ", listed" : ", removed"));
+                    }();
+                    server.waitStop();
+                };
+                server.stopListenerID(ids[0]);
+                report("code of the stop", results);
+                report("its thread", thread);
+                break;
+            }
+            case "mark":
+            case "mark-error": {
+                # in this thread
+                if (how == "mark") {
+                    call = sub () { throw "TEST-ERROR", "raised in the notification"; };
+                    a.stop();
+                } else {
+                    call_static_method("HttpServer::HttpListener", "dbgSetStoppingHook", sub (HttpListener l) {
+                        throw "TEST-ERROR", "raised in the stop";
+                    });
+                    results.push(StopsWorker::getResult(sub () { a.stop(); }));
+                    call_static_method("HttpServer::HttpListener", "dbgSetStoppingHook");
+                }
+                report("code of the stop", results);
+                server.stop();
+                printf("server: %s\n", server.getStopState());
+                break;
+            }
+        }
+        Queue stops();
+        background sub () {
+            stops.push(StopsWorker::getResult(sub () {
+                if (how !~ /server|inline|immediate|override/) {
+                    server.stopNoWait();
+                }
+                server.waitStop();
+            }));
+        }();
+        report("server", stops);
+        printf("listeners: %d\n", server.getListeners().size());
+        if (client) {
+            client.waitForZero(HangGuard);
+        }
+        server.on_started = NOTHING;
     }
 
     private workerTest(string stop) {

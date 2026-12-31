@@ -286,16 +286,29 @@ listener waits for the reservation's Counter, which `listenerStopped()` decremen
 it raises an exception), unless it runs in a request of the listener or of its QUIC partner
 (`HttpListener::isRequestOfListener()`: the server's request helper, or the controller's
 `isCallerRequestOf()`, which checks `running_dispatch` and `running_stream_conn` and so covers inline requests,
-request preparation and the code that runs after a handler returned), or the calling thread held `lm` already (code
-that the server's `stop()` runs for a listener under `lm`). Every stop of a listener is reserved in
-`stopListenerAccepting()`, however it started, so a later blocking stop waits for it. The server refuses upgrades on a
-draining listener while `listeners_draining` is set (`draining_lids`, filled in `stopListenerAccepting()` and emptied in
-`listenerStopped()`), so a reply pays one member read when no listener stops.
+request preparation and the code that runs after a handler returned).
+
+Code of the application that a stop calls (a stop notification, the handlers of dedicated connections, an override of
+`HttpListener::stop()`), and `listenerStarted()`, which is called with `lm` held, must not wait for a stop, which can
+wait for the calling thread. `isInStopCode()` tells: the thread has the mark that `Priv::begin_stop_code()` sets for the
+server in `runStopIntern()`, `HttpListener::stop()` and `run_reserved_listener_stop()`, or it holds `lm`. The calls that
+stop the server or a listener start the stop there and return; `waitStop()` raises an exception.
+
+A request that waits for the stop of the server gives up its counts first (`releaseRequestForListenerStops()`): the
+server keeps a call for each of its listeners that does so (`request_releases`), also for a listener that was deleted
+while it stops. A request that waits for the stop of another listener keeps its count, and `beginListenerStopWait()`
+records the wait (`stop_waits`), as does `beginStopInRequest()` for a stop that runs in the request: a wait that would
+close a circle of requests and stops is not made, and the call returns.
+
+Every stop of a listener is reserved in `stopListenerAccepting()`, however it started, so a later blocking stop waits
+for it. The server refuses upgrades on a draining listener while `listeners_draining` is set (`draining_lids`, filled in
+`stopListenerAccepting()` and emptied in `listenerStopped()`), so a reply pays one member read when no listener stops.
 
 `HttpListener::stop()` calls the async I/O controller directly (it is given the controller, weakly, and the server's
 `drain_timeout` when it is registered: `setDrainController()`; the TCP listener is given its paired QUIC listener:
-`setQuicDrainPartner()`); its only calls to the server are `stopListenerAccepting()`, `removeAsyncListener()` and
-`listenerStopped()`, through `serverCall()`. Each step is wrapped: an error is logged and the next step runs.
+`setQuicDrainPartner()`); its only calls to the server are `beginStopInRequest()`,
+`stopListenerAccepting()`, `removeAsyncListener()` and `listenerStopped()`, through `serverCall()`. Each step is
+wrapped: an error is logged and the next step runs.
 
 1. `stopAccepting()` (qore#7690): the accept operations are canceled and the listening socket closed; an HTTP/3
    listener sends its sessions a GOAWAY notice, and gets its `h3_token` before its operation can end.

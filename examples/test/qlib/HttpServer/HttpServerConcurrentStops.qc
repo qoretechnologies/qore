@@ -136,6 +136,15 @@ class HttpServerConcurrentStopsBase inherits QUnit::Test {
             addPartCase(3, "jit: " + label, \workerTest(), ("jit", stop));
             addPartCase(4, "tiered: " + label, \workerTest(), ("tiered", stop));
         }
+        foreach string how in (("notify-server", "notify-listener", "notify-handler", "notify-inline",
+                "notify-immediate", "notify-bind", "notify-reserved", "handler-server", "handler-listener", "override",
+                "started-server", "started-listener", "wait", "mark", "mark-error")) {
+            string label = "code that a stop calls does not wait for a stop: " + how;
+            addPartCase(1, "ast: " + label, \stopCodeTest(), ("ast", how));
+            addPartCase(2, "ir: " + label, \stopCodeTest(), ("ir", how));
+            addPartCase(3, "jit: " + label, \stopCodeTest(), ("jit", how));
+            addPartCase(4, "tiered: " + label, \stopCodeTest(), ("tiered", how));
+        }
         foreach string how in (("listener", "partner")) {
             string label = how + ": stopListenerID() returns when the listener has been removed";
             addPartCase(1, "ast: " + label, \removedTest(), ("ast", how));
@@ -191,6 +200,27 @@ class HttpServerConcurrentStopsBase inherits QUnit::Test {
             testSkip("needs a debug build of the library to see that the stop waits for the request");
         }
         check(runWorker(mode, "deleted-request"), "request: returned\nlisteners: 0\n");
+    }
+
+    private stopCodeTest(string mode, string how) {
+        if (how == "mark-error" && !Option::HAVE_LIBRARY_DEBUGGING) {
+            testSkip("needs a debug build of the library to raise an exception in a stop");
+        }
+        string expected;
+        switch (how) {
+            case "override":
+            case /^notify/: expected = "code of the stop: returned\nrequest: returned\n"; break;
+            case /^handler/: expected = "code of the stop: returned\nstopListenerID: returned\n"; break;
+            case "started-server": expected = "listenerStarted: returned\naddListener: returned\n"; break;
+            case "started-listener":
+                expected = "listenerStarted: returned\naddListener: returned\nrequest: returned\n";
+                break;
+            case "wait": expected = "code of the stop: HTTP-SERVER-ERROR\nits thread: returned, removed\n"; break;
+            case /^mark/:
+                expected = "code of the stop: TEST-ERROR\nserver: stopped, handler pool: THREADPOOL-ERROR\n";
+                break;
+        }
+        check(runWorker(mode, "stop-code", how), expected + "server: returned\nlisteners: 0\n");
     }
 
     private workerTest(string mode, string stop) {

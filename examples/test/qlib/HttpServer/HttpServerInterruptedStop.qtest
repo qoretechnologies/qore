@@ -205,7 +205,7 @@ class HttpServerInterruptedStopTest inherits QUnit::Test {
         }
 
         # Row f: stopListenerID() in a listener's stop notification (lm held)
-        addTestCase("f: stopListenerID() in listener stop notification (lm held)", \stopInNotificationTest());
+        addTestCase("f: stopListenerID() in listener stop notification", \stopInNotificationTest());
 
         # Row g: listener stop() raising exception propagates to caller
         addTestCase("g: stop() propagates exception raised during listener stop", \stopErrorPropagationTest(), True);
@@ -704,13 +704,17 @@ nothing sub stopOwnServer(HttpServer s, Queue tid_q) {
         assertFalse(server.getListeners().hasKey(string(l.id)), proto + " listener stopped");
     }
 
-    #! Row f: stopListenerID() called inside a listener's stopc notification (while lm is held)
+    #! Row f: stopListenerID() called inside a listener's stopc notification starts the stop and does not wait for it
     private stopInNotificationTest() {
         ControlledHandler handler();
         HttpServer server = makeServer(handler);
         on_exit server.stop();
 
-        hash<auto> l2 = addTestListener(server, {"name": "l2"});
+        Counter l2_stopped(1);
+        hash<auto> l2 = addTestListener(server, {
+            "name": "l2",
+            "stopc": sub (string name) { l2_stopped.dec(); },
+        });
         Counter notif_done(1);
         Queue notif_err();
         hash<auto> l1 = addTestListener(server, {
@@ -729,6 +733,7 @@ nothing sub stopOwnServer(HttpServer s, Queue tid_q) {
         assertEq(0, notif_done.waitForZero(HangGuard), "stopc notification completed");
         assertEq(NOTHING, notif_err.size() ? notif_err.get() : NOTHING, "nested stopListenerID() raised no error");
         assertFalse(server.getListeners().hasKey(string(l1.id)), "l1 stopped");
+        assertEq(0, l2_stopped.waitForZero(HangGuard), "the stop of l2 ended");
         assertFalse(server.getListeners().hasKey(string(l2.id)), "l2 stopped from l1 stopc");
     }
 
