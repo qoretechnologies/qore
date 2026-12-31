@@ -459,12 +459,16 @@ run_case("bound method, exception", "method", string sub () { return throws(\o.m
 # call, it takes the generic call path, which runs the call on the IR tier and compiles the callee when it returns, as
 # it made every such call before qore#5725 (a debugger that attaches while the call runs finds an IR frame); the
 # second call then takes the fast path, to the native code; the IR mode and the IR tier, which compile nothing, and
-# compiled programs, whose callees have their native code, take the fast path for both calls
-run_case("function, untyped, first call", "function", int sub () { return call1(\fu1(), 1); },
+# compiled programs, whose callees have their native code, take the fast path for both calls.  The references are made
+# here and not in the closures of the first calls: a closure is compiled on its own first call too, and the functions
+# and static methods that its code names are compiled with it
+code first_function = \fu1();
+code first_static = \C::smu1();
+run_case("function, untyped, first call", "function", int sub () { return call1(first_function, 1); },
     int sub () { return fu1(1); });
 run_case("function, untyped, second call", "function", int sub () { return call1(\fu1(), 2); },
     int sub () { return fu1(2); });
-run_case("static method, untyped, first call", "static", int sub () { return call1(\C::smu1(), 1); },
+run_case("static method, untyped, first call", "static", int sub () { return call1(first_static, 1); },
     int sub () { return C::smu1(1); });
 run_case("static method, untyped, second call", "static", int sub () { return call1(\C::smu1(), 2); },
     int sub () { return C::smu1(2); });

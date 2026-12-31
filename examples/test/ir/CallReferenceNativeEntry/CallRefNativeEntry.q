@@ -489,15 +489,40 @@ run_case("function, thread entry handler", "function", string sub () { return wi
 
 # the native code of the callee was removed: the call made next takes the runtime's fast call (which compiles it
 # again); not in a program compiled with qcc (CALLREF_NATIVE_ENTRY_AOT), whose functions have AOT code, which the debug
-# function does not remove
+# function does not remove.  Each of the two runs of the case has a function of its own: a function that is compiled
+# again after its code was removed is compiled alone, without the entry for calls through references
+int sub fdrop1(int x) {
+    return x + 1;
+}
+int sub fdrop2(int x) {
+    return x + 1;
+}
+int sub loop_fdrop1(int n) {
+    code r = \fdrop1();
+    int t = 0;
+    for (int i = 0; i < n; ++i) {
+        t += r(i);
+    }
+    return t;
+}
+int sub loop_fdrop2(int n) {
+    code r = \fdrop2();
+    int t = 0;
+    for (int i = 0; i < n; ++i) {
+        t += r(i);
+    }
+    return t;
+}
+int drop_runs = 0;
 if (exists_function("dbg_jit_drop_native_code")) {
     run_case("function, native code removed", "function", int sub () {
-            int t = loop_f(N);
+            bool first = !drop_runs++;
+            int t = first ? loop_fdrop1(N) : loop_fdrop2(N);
             if (!ENV.CALLREF_NATIVE_ENTRY_AOT) {
-                call_function("dbg_jit_drop_native_code", \f());
+                call_function("dbg_jit_drop_native_code", first ? \fdrop1() : \fdrop2());
             }
             int before = counter("function");
-            t += loop_f(1);
+            t += first ? loop_fdrop1(1) : loop_fdrop2(1);
             return counter("function") == before ? t : -1;
         }, int sub () { int t = 0; for (int i = 0; i < N; ++i) { t += f(i); } return t + 1; });
 }
