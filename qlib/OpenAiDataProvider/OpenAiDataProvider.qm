@@ -608,7 +608,7 @@ module OpenAiDataProvider {
 %requires OpenAiDataProvider
 
 OpenAiRestConnection rc = get_connection("openai");
-OpenAiDataProvider::OpenAiDataProvider prov(rc.get());
+OpenAiDataProvider::OpenAiDataProvider prov(cast<RestClientIo::RestClientIo>(rc.getAsync()));
 
 AbstractDataProvider resp = prov.getChildProvider("responses").getChildProvider("create");
 hash<auto> result = resp.doRequest({
@@ -695,7 +695,7 @@ class MyContextStore inherits OpenAiConversationContextStore {
 }
 
 OpenAiRestConnection rc = get_connection("openai");
-OpenAiDataProvider::OpenAiDataProvider prov(rc.get());
+OpenAiDataProvider::OpenAiDataProvider prov(cast<RestClientIo::RestClientIo>(rc.getAsync()));
 prov.setConversationContextStore(new MyContextStore());
 
 AbstractDataProvider resp = prov.getChildProvider("responses").getChildProvider("create");
@@ -722,12 +722,12 @@ hash<auto> result = resp.doRequest({
 
     @code{.py}
 OpenAiConversationContextStoreCallbacks store(
-    sub (string key) { return get_from_store(key); },
+    *hash<auto> sub (string key) { return get_from_store(key); },
     nothing sub (string key, hash<auto> ctxt) { save_to_store(key, ctxt); }
 );
 
 OpenAiRestConnection rc = get_connection("openai");
-OpenAiDataProvider::OpenAiDataProvider prov(rc.get());
+OpenAiDataProvider::OpenAiDataProvider prov(cast<RestClientIo::RestClientIo>(rc.getAsync()));
 prov.setConversationContextStore(store);
     @endcode
 
@@ -737,7 +737,7 @@ prov.setConversationContextStore(store);
 %requires OpenAiDataProvider
 
 OpenAiRestConnection rc = get_connection("openai");
-OpenAiDataProvider::OpenAiDataProvider prov(rc.get());
+OpenAiDataProvider::OpenAiDataProvider prov(cast<RestClientIo::RestClientIo>(rc.getAsync()));
 
 AbstractDataProvider stream = prov.getChildProvider("responses").getChildProvider("stream");
 stream.registerObserver(myObserver);
@@ -787,7 +787,7 @@ stream.doRequest({
 %requires OpenAiDataProvider
 
 OpenAiRestConnection rc = get_connection("openai");
-OpenAiDataProvider::OpenAiDataProvider prov(rc.get());
+OpenAiDataProvider::OpenAiDataProvider prov(cast<RestClientIo::RestClientIo>(rc.getAsync()));
 
 AbstractDataProvider conversations = prov.getChildProvider("conversations");
 

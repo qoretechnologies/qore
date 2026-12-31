@@ -89,14 +89,16 @@ module OpenAiRestClient {
 %requires OpenAiRestClient
 %requires ConnectionProvider
 
-OpenAiRestClient rest = get_connection("my-openai-connection");
-hash<auto> ans = rest.get("/calendar/users/me/calendarList");
+OpenAiRestConnection conn = get_connection("my-openai-connection");
+OpenAiRestClient rest = cast<OpenAiRestClient>(conn.get());
+hash<auto> ans = rest.get("/models");
 printf("%Y\n", ans.body);
     @endcode
 
     @par Streaming Example:
     @code{.py}
-OpenAiRestClient rest = get_connection("my-openai-connection");
+OpenAiRestConnection conn = get_connection("my-openai-connection");
+OpenAiRestClient rest = cast<OpenAiRestClient>(conn.get());
 OpenAiResponseSseStream stream = rest.openResponsesStream({
     "model": "gpt-6-luna",
     "stream": True,

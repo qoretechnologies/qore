@@ -213,7 +213,7 @@ module PerplexityDataProvider {
 %requires PerplexityDataProvider
 
 PerplexityRestConnection rc = get_connection("perplexity");
-PerplexityDataProvider::PerplexityDataProvider prov(rc.get());
+PerplexityDataProvider::PerplexityDataProvider prov(cast<RestClientIo::RestClientIo>(rc.getAsync()));
 
 AbstractDataProvider chat = prov.getChildProvider("simple-chat");
 hash<auto> result = chat.doRequest({
