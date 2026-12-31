@@ -21,6 +21,34 @@
 
 %exec-class GraphQLHandlerTest
 
+#! Records what is sent over an event stream, and the threads that send it
+class RecordedSseStream {
+    public {
+        list<string> chunks = ();
+        list<int> tids = ();
+        Counter closed(1);
+    }
+
+    queueRawString(string data) {
+        push chunks, data;
+        push tids, gettid();
+    }
+
+    close() {
+        closed.dec();
+    }
+}
+
+#! Gives a stream to a handler as the server's setup of an event stream does
+class PumpHandler inherits GraphQLHandler {
+    constructor(GraphQLExecutor ex) : GraphQLHandler(ex) {
+    }
+
+    pump(RecordedSseStream conn, GraphQLSseStream stream) {
+        startSsePump(conn, stream);
+    }
+}
+
 class GraphQLHandlerTest inherits QUnit::Test {
     private {
         HttpServer mServer;
@@ -68,6 +96,7 @@ class GraphQLHandlerTest inherits QUnit::Test {
         addTestCase("websocket subscriptions", \subscriptionTest());
         addTestCase("websocket subscription robustness", \subscriptionRobustnessTest());
         addTestCase("http sse subscriptions", \sseTest());
+        addTestCase("a result over sse is queued before the server has the stream", \sseResultTest());
 
         set_return_value(main());
     }
@@ -777,5 +806,24 @@ class GraphQLHandlerTest inherits QUnit::Test {
         list<auto> ev3 = sseGet(hc, "mutation { noop }");
         assertEq("next", ev3[0].event);
         assertRegex("not permitted over GET", ev3[0].data.errors[0].message);
+    }
+
+    #! The stop of a server ends the event streams after their queued data: a result is queued at once (qore#9937)
+    sseResultTest() {
+        GraphQLExecutor ex(new GraphQLSchema("type Query { ping: String }"), {});
+        PumpHandler h(ex);
+        GraphQLSseStream stream(ex, NOTHING, {"data": {"ping": "pong"}});
+        assertTrue(stream.hasResult());
+        RecordedSseStream conn();
+        h.pump(conn, stream);
+        assertEq((gettid(),), conn.tids);
+        assertEq(0, conn.closed.waitForZero(RecvTimeout), "the stream is closed");
+        list<auto> events = parseSse(conn.chunks[0]);
+        assertEq(2, events.size());
+        assertEq({"event": "next", "data": {"data": {"ping": "pong"}}}, events[0]);
+        assertEq("complete", events[1].event);
+        assertEq(1, conn.chunks.size());
+        # the events of a subscription are not there yet
+        assertFalse((new GraphQLSseStream(ex, {"field": "feed"})).hasResult());
     }
 }

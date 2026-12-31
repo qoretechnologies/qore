@@ -30,7 +30,7 @@
 %requires FileLocationHandler
 %requires Logger >= 1.12
 %requires AsyncSocketIo >= 3.11
-%requires HttpServerAsyncIo >= 1.24
+%requires HttpServerAsyncIo >= 1.27
 
 %try-module sysconf
 %define NO_SYSCONF
@@ -600,6 +600,15 @@ log("started listener on %s", lh.desc);
       listener overrides @ref HttpServer::HttpListener::stop() "HttpListener::stop()" without a call of the base method
     - a server that still exists when the program ends is stopped before the modules are released (see
       @ref httpserver_lifetime)
+    - a stop of a server or a listener ends the event streams that are open, after the events that they have queued,
+      and no longer waits the whole drain timeout for them; an event source that is still sending is cut off (see
+      @ref HttpServer::HttpServer::stop() "HttpServer::stop()")
+      (<a href="https://github.com/qoretechnologies/qore/issues/9937">issue 9937</a>)
+    - the stop of a listener closes the WebSocket connections of its HTTP/3 listener before it waits for the drain, and
+      no longer waits the whole drain timeout for them
+      (<a href="https://github.com/qoretechnologies/qore/issues/9937">issue 9937</a>)
+    - a handler that sends an event over HTTP/1.1 after a stop has ended the stream gets \c SSE-CLOSED, as over HTTP/2
+      and HTTP/3 (<a href="https://github.com/qoretechnologies/qore/issues/9937">issue 9937</a>)
 
     @section http1_44 HttpServer 1.44
     - an HTTP/2 connection goes on for its other streams while a handler that reads the body of its request itself waits
@@ -4755,12 +4764,13 @@ server.setCompressionLevels({"br": 4, "zstd": 3});
            processed, an idle HTTP/1.1 connection is closed, and a request in progress on an HTTP/1.1 connection is
            answered with \c Connection: \c close; each connection is closed when it has answered its requests.  A
            protocol upgrade or an event stream that a handler starts now is refused with a 503 response, and a
-           CONNECT tunnel is ended
+           CONNECT tunnel is ended.  The event streams that are open end normally after the events that they have
+           queued, as they have no end that a stop could wait for; their event sources can send nothing more
         -# Closes the dedicated connections with their protocol's closing handshake, all at the same time: WebSocket
            connections are sent a close frame (code 1001, going away), and the server waits for the clients' close
            frames at most the close timeout of their handlers in total (see
            @ref WebSocketHandler::WebSocketHandler::setCloseTimeout() "WebSocketHandler::setCloseTimeout()")
-        -# Signals streaming handlers (SSE, WebSocket) to stop
+        -# Signals the handlers that serve their connection in a loop of their own to stop
         -# Waits for the drain to end, at most the \c drain_timeout option from the start of the stop (5 seconds by
            default; see @ref HttpServer::HttpServerOptionInfo "HttpServerOptionInfo"), woken by the last connection
            that closes
@@ -4788,6 +4798,9 @@ server.setCompressionLevels({"br": 4, "zstd": 3});
           waiting for running requests) before raising
         - before HttpServer 1.7, this method did not wait for the requests in progress: it closed the connections at
           once, as stopImmediate() does
+        - an application whose event streams must send their last events lets them send these before it calls this
+          method; an event stream that a handler sends as the chunks of a response is a request in progress
+        - before HttpServer 1.45, this method waited the whole \c drain_timeout for an open event stream
 
         - when called in code that a stop of the server or of one of its listeners calls (a stop notification, a handler
           of dedicated connections, or an override of @ref HttpServer::HttpListener::stop() "HttpListener::stop()"),
@@ -5399,8 +5412,8 @@ server.setCompressionLevels({"br": 4, "zstd": 3});
             closeDedicatedConnections();
 
             # Wait for the requests in progress to be answered, at most what is left of the drain timeout; the other
-            # long-lived streams (SSE, persistent handler loops) are ended first, as they have no end that a drain could
-            # wait for
+            # long-lived streams are ended first, as they have no end that a drain could wait for: the event streams by
+            # the start of the drain (qore#9937), and the persistent handler loops here
             if (do_drain) {
                 signalStreamingHandlersToStop();
                 asyncIo.signalPersistentQueuesToClose();
@@ -5710,6 +5723,8 @@ server.setCompressionLevels({"br": 4, "zstd": 3});
         - the dedicated connections (WebSocket) are closed with their protocol's closing handshake, the streaming
           handlers are told to stop, and a protocol upgrade, a CONNECT tunnel or an event stream that a handler
           starts on the listener is refused with a 503 response
+        - the event streams that are open end normally after the events that they have queued; their event sources can
+          send nothing more, as with @ref HttpServer::HttpServer::stop() "stop()"
         - the drain waits at most the server's \c drain_timeout option (see
           @ref HttpServer::HttpServerOptionInfo "HttpServerOptionInfo"); a drain timeout of zero means no drain
         - then every connection of the listener that is left is closed, and an accept in progress ends first; an
@@ -15919,31 +15934,9 @@ public class HttpListener inherits Qore::Socket, HttpServer::HttpListenerInterfa
             # time, and the streaming handlers are told to stop, with or without a drain: the dispatch of a dedicated
             # connection runs the handler's start(), which ends only when the handler stops, so the wait for the
             # requests below, which waits for that dispatch too, never ends if the handlers are stopped after it
-            # (qore#9595)
-            try {
-                closeHandlerConnections(getDedicatedSocketHandlers(), id, silent ? NOTHING : sub (string fmt, ...) {
-                    logErrorIntern("%s", vsprintf(fmt, argv));
-                });
-            } catch (hash<ExceptionInfo> ex) {
-                if (Priv::is_interrupt_exception(ex)) {
-                    rethrow;
-                }
-                if (!silent) {
-                    logErrorIntern("error closing the dedicated connections of listener %d: %s: %s", id,
-                        get_ex_pos(ex), log_get_masked_exception_summary(ex));
-                }
-            }
-            try {
-                signalHandlersToStop();
-            } catch (hash<ExceptionInfo> ex) {
-                if (Priv::is_interrupt_exception(ex)) {
-                    rethrow;
-                }
-                if (!silent) {
-                    logErrorIntern("error stopping the streaming handlers of listener %d: %s: %s", id,
-                        get_ex_pos(ex), log_get_masked_exception_summary(ex));
-                }
-            }
+            # (qore#9595); those of the paired QUIC listener too, as its drain runs with this one's: they would hold it
+            # for the whole drain timeout if only the stop of the QUIC listener, below, told them (qore#9937)
+            closeDrainedHandlers(silent);
             if (draining) {
                 stopPhase(drainWait(silent) ? "drain-ended" : "drain-timeout");
             }
@@ -16207,6 +16200,49 @@ public class HttpListener inherits Qore::Socket, HttpServer::HttpListenerInterfa
     private endStopReservation() {
         if (*Counter reservation = remove stop_reservation) {
             Priv::StopReservation::end(reservation);
+        }
+    }
+
+    #! Closes the dedicated connections of the listener and of its paired QUIC listener and stops their handlers
+    /** The closing handshakes of both listeners start before the first wait, so the wait is at most one handshake
+        timeout in total.  An error is logged; an interruption of the thread is raised.
+    */
+    private closeDrainedHandlers(*bool silent) {
+        list<HttpListener> l = (self,);
+        if (*HttpListener partner = drain_partner) {
+            l += partner;
+        }
+        try {
+            closeListenerHandlerConnections(l, silent ? NOTHING : sub (string fmt, ...) {
+                logErrorIntern("%s", vsprintf(fmt, argv));
+            });
+        } catch (hash<ExceptionInfo> ex) {
+            if (Priv::is_interrupt_exception(ex)) {
+                rethrow;
+            }
+            if (!silent) {
+                logErrorIntern("error closing the dedicated connections of listener %d: %s: %s", id,
+                    get_ex_pos(ex), log_get_masked_exception_summary(ex));
+            }
+        }
+        foreach *HttpListener sl in (l) {
+            if (!sl) {
+                continue;
+            }
+            # the listener can be deleted during the call
+            *int lid;
+            try {
+                lid = sl.getID();
+                sl.signalHandlersToStop();
+            } catch (hash<ExceptionInfo> ex) {
+                if (Priv::is_interrupt_exception(ex)) {
+                    rethrow;
+                }
+                if (!silent) {
+                    logErrorIntern("error stopping the streaming handlers of listener %d: %s: %s", lid ?? id,
+                        get_ex_pos(ex), log_get_masked_exception_summary(ex));
+                }
+            }
         }
     }
 
@@ -16637,6 +16673,55 @@ public class HttpListener inherits Qore::Socket, HttpServer::HttpListenerInterfa
     */
     static closeHandlerConnections(hash<string, AbstractHttpSocketHandlerInterface> handlers, *softstring lid,
             *code log_error) {
+        *date deadline = HttpListener::startClosingHandlerConnections(handlers, lid, log_error);
+        if (deadline) {
+            HttpListener::waitForHandlerConnections(handlers, deadline, lid, log_error);
+        }
+    }
+
+    #! Closes the dedicated connections of several listeners, as closeHandlerConnections() does for one
+    /** The handshakes of all the listeners start before the first wait, so the wait is at most one handshake timeout
+        in total.  A listener that was deleted is left out.
+
+        @param l the listeners
+        @param log_error the error logging function, if any
+    */
+    private:internal static closeListenerHandlerConnections(list<HttpListener> l, *code log_error) {
+        *date deadline;
+        # listener ID -> the handlers of its dedicated connections; a handler can serve more than one listener
+        hash<string, hash<string, AbstractHttpSocketHandlerInterface>> handlers = {};
+        foreach *HttpListener sl in (l) {
+            if (!sl) {
+                continue;
+            }
+            string lid;
+            try {
+                lid = string(sl.getID());
+                handlers{lid} = sl.getDedicatedSocketHandlers();
+            } catch (hash<ExceptionInfo> ex) {
+                # deleted after the check above
+                if (!sl && ex.err == "OBJECT-ALREADY-DELETED") {
+                    continue;
+                }
+                rethrow;
+            }
+            *date d = HttpListener::startClosingHandlerConnections(handlers{lid}, lid, log_error);
+            if (d && (!deadline || d > deadline)) {
+                deadline = d;
+            }
+        }
+        if (deadline) {
+            foreach string lid in (keys handlers) {
+                HttpListener::waitForHandlerConnections(handlers{lid}, deadline, lid, log_error);
+            }
+        }
+    }
+
+    #! Starts the closing handshake on the connections of dedicated socket handlers; see closeHandlerConnections()
+    /** @return the latest deadline of the handshakes, or @ref nothing if there is nothing to wait for
+    */
+    private:internal static *date startClosingHandlerConnections(
+            hash<string, AbstractHttpSocketHandlerInterface> handlers, *softstring lid, *code log_error) {
         *date deadline;
         foreach *AbstractHttpSocketHandlerInterface h in (handlers.iterator()) {
             if (!h) {
@@ -16656,9 +16741,12 @@ public class HttpListener inherits Qore::Socket, HttpServer::HttpListenerInterfa
                 }
             }
         }
-        if (!deadline) {
-            return;
-        }
+        return deadline;
+    }
+
+    #! Waits for the end of the closing handshakes of dedicated socket handlers; see closeHandlerConnections()
+    private:internal static waitForHandlerConnections(hash<string, AbstractHttpSocketHandlerInterface> handlers,
+            date deadline, *softstring lid, *code log_error) {
         foreach *AbstractHttpSocketHandlerInterface h in (handlers.iterator()) {
             if (!h) {
                 continue;
@@ -24108,7 +24196,8 @@ class SseEventSourceRun {
             # pinned for the scope: see @ref httpserver_lock_pin
             Mutex m_pin = m;
             AutoLock al(m_pin);
-            src = source;
+            # not if its stop has been given to the pool, which can run it at any time
+            src = stopped ? NOTHING : source;
         }
         # stopped already (the stream ended before it was started)
         if (!src) {
@@ -24118,8 +24207,11 @@ class SseEventSourceRun {
         try {
             src.start(stream);
         } catch (hash<ExceptionInfo> ex) {
-            rlog.logError("cid %s: the SSE event source of handler %y failed to start; "
-                "closing the stream: %s", cid, handler_name, log_get_masked_exception_string(ex));
+            # a stream that ended meanwhile, as at a stop of the server, is no error of the source
+            if (ex.err != "SSE-CLOSED") {
+                rlog.logError("cid %s: the SSE event source of handler %y failed to start; "
+                    "closing the stream: %s", cid, handler_name, log_get_masked_exception_string(ex));
+            }
             stream.close();
         }
     }
