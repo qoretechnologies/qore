@@ -76,6 +76,8 @@ class HttpServerConcurrentStopsBase inherits QUnit::Test {
         }
         foreach hash<auto> i in ((
             {"name": "a listener is deleted while its stop runs", "call": \deletedTest()},
+            {"name": "a request of a listener that was deleted while it stops stops the server",
+                "call": \deletedRequestTest()},
             {"name": "stopListenerID() stops the listener when its thread is cancelled", "call": \cancelledTest()},
             {"name": "a listener whose stop() does not call the base method", "call": \unbegunTest()},
             {"name": "the server stops a listener whose stop() does not call the base method",
@@ -182,6 +184,13 @@ class HttpServerConcurrentStopsBase inherits QUnit::Test {
         }
         check(runWorker(mode, "deleted"), "getListeners(): returned: 1,2\nlast listener: stopped\nserver: returned\n"
             "listeners: 0\n");
+    }
+
+    private deletedRequestTest(string mode) {
+        if (!Option::HAVE_LIBRARY_DEBUGGING) {
+            testSkip("needs a debug build of the library to see that the stop waits for the request");
+        }
+        check(runWorker(mode, "deleted-request"), "request: returned\nlisteners: 0\n");
     }
 
     private workerTest(string mode, string stop) {

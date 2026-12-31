@@ -596,6 +596,7 @@ log("started listener on %s", lh.desc);
     - a request that waits for the stop of a listener that
       @ref HttpServer::HttpServer::stopListenerIDNoWait() "stopListenerIDNoWait()" began no longer keeps its handler
       thread from other requests
+    - a request that stops the server no longer waits without end if its listener was deleted while the listener stopped
 
     @section http1_44 HttpServer 1.44
     - an HTTP/2 connection goes on for its other streams while a handler that reads the body of its request itself waits
@@ -2516,6 +2517,10 @@ public class HttpServer inherits HttpServer::AbstractLogger {
         #! the stops that requests of this server's listeners wait for: the count of the waiting calls by the ID of the
         #! listener whose stop is waited for, by the ID of the listener of the request (see beginListenerStopWait())
         hash<string, hash<string, int>> stop_waits = {};
+        #! tells for each listener in #own_listeners if the calling thread runs a request of it, and with @ref True ends
+        #! the counts of the request (see HttpListener::getRequestRelease()): by listener ID, also for a listener that
+        #! was deleted while its stop runs, which is no value in #listeners; written under lm
+        hash<string, code<bool(bool)>> request_releases = {};
         #! protects stop_waits; no other lock of the server is taken while it is held
         Mutex stop_waits_lck();
 
@@ -4311,6 +4316,7 @@ server.setCompressionLevels({"br": 4, "zstd": 3});
         string oid = get_object_unique_hash(l);
         own_listeners{lid} = oid;
         own_listener_ids{oid} = lid;
+        request_releases{lid} = l.getRequestRelease();
     }
 
     #! Removes a listener of this server from #own_listeners (qore#9539)
@@ -4333,6 +4339,7 @@ server.setCompressionLevels({"br": 4, "zstd": 3});
             return False;
         }
         remove own_listener_ids{oid};
+        remove request_releases{lid};
         return True;
     }
 
@@ -5180,17 +5187,9 @@ server.setCompressionLevels({"br": 4, "zstd": 3});
         longer waits for its requests
     */
     private:internal releaseRequestForListenerStops() {
-        foreach auto v in (listeners.values().iterator()) {
-            try {
-                if (*HttpListener l = v) {
-                    l.releaseCurrentRequestForStop();
-                }
-            } catch (hash<ExceptionInfo> ex) {
-                # a listener that a request deletes meanwhile does not keep the others from being released
-                if (Priv::is_interrupt_exception(ex)) {
-                    rethrow;
-                }
-            }
+        # a listener that was deleted while its stop runs waits for its requests as well
+        foreach code<bool(bool)> release in (request_releases.values()) {
+            release(True);
         }
     }
 
@@ -6191,7 +6190,8 @@ server.setCompressionLevels({"br": 4, "zstd": 3});
         foreach string lid in (keys listeners) {
             try {
                 *HttpListener l = listeners{lid};
-                if (l && l.isRequestOfListener()) {
+                *code<bool(bool)> check = request_releases{lid};
+                if (l ? l.isRequestOfListener() : (check && check(False))) {
                     push own, lid;
                 }
             } catch (hash<ExceptionInfo> ex) {
@@ -15229,20 +15229,42 @@ public class HttpListener inherits Qore::Socket, HttpServer::HttpListenerInterfa
         request's thread (see stop())
     */
     releaseCurrentRequestForStop() {
-        if (*Priv::RequestHelper own_request = Priv::current_request) {
-            own_request.releaseForStop(cThreads);
-        }
-        # the stop waits for the HTTP/1.1 dispatch of the request as well (see drainWaitDispatches()); an inline
-        # request has only the dispatch
+        getRequestRelease()(True);
+    }
+
+    #! Returns a call that tells if the calling thread runs a request of this listener; it needs no listener
+    /** The server keeps it for the stop of a listener that is deleted while its stop runs, which waits for the requests
+        of the listener as well.  With the argument @ref True, the call ends the counts of the request also
+        (see releaseCurrentRequestForStop())
+    */
+    final code<bool(bool)> getRequestRelease() {
         *Counter dispatches;
         try {
             dispatches = getDispatchCounter();
         } catch (hash<ExceptionInfo> ex) {
             # a Counter that was deleted has no count to end
         }
-        if (dispatches) {
-            HttpServerAsyncIo::HttpAsyncSocketIoController::endCallerDispatch(dispatches);
-        }
+        return HttpListener::makeRequestRelease(cThreads, dispatches);
+    }
+
+    #! Makes the call for getRequestRelease(); static, so that it does not refer to the listener
+    private static code<bool(bool)> makeRequestRelease(WaitGroup requests, *Counter dispatches) {
+        return bool sub (bool release) {
+            *Priv::RequestHelper own_request = Priv::current_request;
+            bool rv = own_request && own_request.isRequestOf(requests);
+            if (rv && release) {
+                own_request.releaseForStop(requests);
+            }
+            # the stop waits for the HTTP/1.1 dispatch of the request as well (see drainWaitDispatches()); an inline
+            # request has only the dispatch
+            if (dispatches && HttpServerAsyncIo::HttpAsyncSocketIoController::isCallerDispatch(dispatches)) {
+                rv = True;
+                if (release) {
+                    HttpServerAsyncIo::HttpAsyncSocketIoController::endCallerDispatch(dispatches);
+                }
+            }
+            return rv;
+        };
     }
     #! @endcond
 

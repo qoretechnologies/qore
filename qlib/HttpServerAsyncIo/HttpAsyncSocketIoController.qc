@@ -2036,6 +2036,11 @@ public class HttpAsyncSocketIoController {
     static endCallerDispatch(Counter dispatches) {
         HttpAsyncSocketIoController::endOwnDispatch((dispatches,));
     }
+
+    #! Returns @ref True if the given Counter counts the HTTP/1.1 dispatch that the current thread runs
+    static bool isCallerDispatch(Counter dispatches) {
+        return Priv::running_dispatch === dispatches;
+    }
     #! @endcond
 
     #! Waits for each of the given Counters to reach zero, in order, until the deadline

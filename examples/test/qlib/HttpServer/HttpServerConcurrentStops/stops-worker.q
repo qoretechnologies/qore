@@ -14,6 +14,8 @@
 #       last reference to the server was released, or the server was deleted, in another thread
 #   stops-worker.q deleted
 #       a listener is deleted while its stop runs: the server leaves it out and stops the other ones
+#   stops-worker.q deleted-request
+#       the same while a request of the listener runs, which stops the server then
 #   stops-worker.q cancelled
 #       the thread that stops a listener for stopListenerID() is cancelled before it begins: it stops the
 #       listener all the same
@@ -253,6 +255,9 @@ class StopsWorker {
                 break;
             case "deleted":
                 deletedTest();
+                break;
+            case "deleted-request":
+                deletedRequestTest();
                 break;
             case "cancelled":
                 cancelledTest();
@@ -534,6 +539,35 @@ class StopsWorker {
         go.dec();
         report("server", stops);
         printf("listeners: %d\n", server.getListeners().size());
+    }
+
+    private deletedRequestTest() {
+        CallHandler h();
+        HeldServer server(<HttpServerOptionInfo>{"drain_timeout": 100ms});
+        server.setDefaultHandler("call", h);
+        hash<auto> a = server.listen();
+        server.listen();
+        HeldListener l = server.held{a.id};
+        server.clearHeld();
+        Counter client = startRequest(h, "h1", a.port);
+        Counter waiting(1);
+        int id = a.id;
+        call_static_method("HttpServer::HttpListener", "dbgSetStopPhaseHook", sub (HttpListener x, string phase) {
+            if (x.getID() == id && phase == "connections-closed") {
+                waiting.dec();
+            }
+        });
+        on_exit call_static_method("HttpServer::HttpListener", "dbgSetStopPhaseHook");
+        server.stopListenerIDNoWait(id);
+        if (waiting.waitForZero(HangGuard)) {
+            throw "TEST-ERROR", "the stop of the listener does not wait for the request";
+        }
+        delete l;
+        h.call = sub () { server.stop(); };
+        h.go.dec();
+        report("request", h.results);
+        printf("listeners: %d\n", server.getListeners().size());
+        client.waitForZero(HangGuard);
     }
 
     private workerTest(string stop) {
