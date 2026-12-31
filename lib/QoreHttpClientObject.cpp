@@ -5797,93 +5797,92 @@ struct qore_httpclient_priv : public QoreReferenceCounter {
 
     //! Parsed auth challenge from WWW-Authenticate / Proxy-Authenticate header
     struct AuthChallenge {
-        std::string scheme;  //!< "Basic" or "Digest"
+        std::string scheme;  //!< the scheme in lower case, such as "basic" or "digest"
         std::map<std::string, std::string> params;  //!< realm, nonce, qop, algorithm, etc. (an ordered map, qore#7750)
     };
 
-    //! Parse a WWW-Authenticate or Proxy-Authenticate header value
-    /** Supports "Basic realm=..." and "Digest realm=..., nonce=..., ..." formats.
-        @param header_value the raw header value
-        @return parsed challenge with scheme and parameters
+    //! Adds the challenges of a WWW-Authenticate or Proxy-Authenticate field value to a list
+    /** A field value can have several challenges, separated by commas as their parameters are (RFC 9110 section
+        11.6.1): a name that "=" does not follow is the scheme of the next challenge.  The token of a scheme such as
+        Negotiate is read as a parameter or a scheme that is not known, and has no effect.
+        @param p the raw field value
+        @param challenges the challenges in the order of the server
     */
-    static AuthChallenge parseAuthChallenge(const char* header_value) {
-        AuthChallenge result;
-        if (!header_value || !*header_value) {
-            return result;
-        }
-
-        // Extract scheme (first token before space)
-        const char* p = header_value;
-        while (*p && *p != ' ') {
-            ++p;
-        }
-        result.scheme.assign(header_value, p - header_value);
-
-        // Normalize scheme to title case
-        if (!result.scheme.empty()) {
-            result.scheme[0] = qore_ascii_toupper(result.scheme[0]);
-            for (size_t i = 1; i < result.scheme.size(); ++i) {
-                result.scheme[i] = qore_ascii_tolower(result.scheme[i]);
-            }
-        }
-
-        // Skip whitespace after scheme
-        while (*p && *p == ' ') {
-            ++p;
-        }
-
-        // Parse key=value pairs (comma-separated)
-        while (*p) {
-            // Skip whitespace and commas
-            while (*p && (*p == ' ' || *p == ',')) {
+    static void parseAuthChallenges(const char* p, std::vector<AuthChallenge>& challenges) {
+        auto is_space = [](char c) { return c == ' ' || c == '\t'; };
+        while (true) {
+            while (is_space(*p) || *p == ',') {
                 ++p;
             }
             if (!*p) {
-                break;
+                return;
             }
 
-            // Extract key
-            const char* key_start = p;
-            while (*p && *p != '=' && *p != ' ' && *p != ',') {
+            const char* name_start = p;
+            while (*p && *p != '=' && *p != ',' && !is_space(*p)) {
                 ++p;
             }
-            std::string key(key_start, p - key_start);
-
-            // Lowercase the key
-            for (auto& c : key) {
+            std::string name(name_start, p - name_start);
+            for (auto& c : name) {
                 c = qore_ascii_tolower(c);
             }
-
+            // spaces around "=" are accepted (RFC 9110 section 5.6.3)
+            while (is_space(*p)) {
+                ++p;
+            }
             if (*p != '=') {
-                // No value — store as empty
-                result.params[key] = "";
+                challenges.push_back(AuthChallenge{std::move(name), {}});
                 continue;
             }
-            ++p;  // skip '='
+            ++p;
+            while (is_space(*p)) {
+                ++p;
+            }
 
-            // Extract value (possibly quoted)
             std::string value;
             if (*p == '"') {
-                ++p;  // skip opening quote
+                ++p;
                 while (*p && *p != '"') {
                     if (*p == '\\' && *(p + 1)) {
-                        ++p;  // skip escape
+                        ++p;
                     }
                     value += *p++;
                 }
                 if (*p == '"') {
-                    ++p;  // skip closing quote
-                }
-            } else {
-                const char* val_start = p;
-                while (*p && *p != ',' && *p != ' ') {
                     ++p;
                 }
-                value.assign(val_start, p - val_start);
+            } else {
+                const char* value_start = p;
+                while (*p && *p != ',' && !is_space(*p)) {
+                    ++p;
+                }
+                value.assign(value_start, p - value_start);
             }
-            result.params[key] = value;
+            if (!challenges.empty()) {
+                challenges.back().params[name] = std::move(value);
+            }
         }
-        return result;
+    }
+
+    //! Returns the challenges of a response in the order of the server; the field can be given more than once
+    static std::vector<AuthChallenge> getAuthChallenges(const QoreHashNode& ans, const char* header) {
+        std::vector<AuthChallenge> rv;
+        auto add = [&rv](const QoreValue& v) {
+            if (v.getType() == NT_STRING) {
+                QoreStringNodeValueHelper str(v);
+                parseAuthChallenges(str->c_str(), rv);
+            }
+        };
+        QoreValue v = ans.getKeyValue(header);
+        if (v.getType() == NT_LIST) {
+            ConstListIterator i(v.get<const QoreListNode>());
+            while (i.next()) {
+                add(i.getValue());
+            }
+        } else {
+            add(v);
+        }
+        return rv;
     }
 
     //! Compute a hex MD5 or SHA-256 digest of the input string
@@ -5915,13 +5914,31 @@ struct qore_httpclient_priv : public QoreReferenceCounter {
         return rv;
     }
 
+    //! Returns true if a list of qop values, separated by commas, has the value "auth"
+    static bool hasAuthQop(const std::string& qop) {
+        const char* const separators = ", \t";
+        size_t start = 0;
+        while ((start = qop.find_first_not_of(separators, start)) != std::string::npos) {
+            size_t end = qop.find_first_of(separators, start);
+            if (end == std::string::npos) {
+                end = qop.size();
+            }
+            if (!qore_ascii_strcasecmp(qop.substr(start, end - start).c_str(), "auth")) {
+                return true;
+            }
+            start = end;
+        }
+        return false;
+    }
+
     //! Compute Digest auth response per RFC 7616
     /** @param method HTTP method
         @param uri request URI
         @param username
         @param password
         @param ac parsed auth challenge parameters
-        @return the complete "Digest ..." header value, or nullptr on error
+        @return the complete "Digest ..." header value, or nullptr on error, or if the challenge asks for an algorithm
+        or a protection that is not supported
     */
     static QoreStringNode* computeDigestAuth(const char* method, const char* uri,
             const char* username, const char* password,
@@ -5937,15 +5954,22 @@ struct qore_httpclient_priv : public QoreReferenceCounter {
         // Check algorithm — default MD5
         bool use_sha256 = false;
         auto algo_it = ac.params.find("algorithm");
-        if (algo_it != ac.params.end()) {
+        if (algo_it != ac.params.end() && !algo_it->second.empty()) {
             if (qore_ascii_strcasecmp(algo_it->second.c_str(), "SHA-256") == 0) {
                 use_sha256 = true;
+            } else if (qore_ascii_strcasecmp(algo_it->second.c_str(), "MD5") != 0) {
+                // a challenge with another algorithm is ignored (RFC 7616 section 3.3)
+                return nullptr;
             }
         }
 
         // Check qop
         auto qop_it = ac.params.find("qop");
         bool has_qop = (qop_it != ac.params.end() && !qop_it->second.empty());
+        if (has_qop && !hasAuthQop(qop_it->second)) {
+            // only the protection "auth" is supported: a challenge without it is ignored too
+            return nullptr;
+        }
 
         // Generate cnonce (16 random bytes → hex)
         unsigned char cnonce_bytes[16];
@@ -6036,7 +6060,8 @@ struct qore_httpclient_priv : public QoreReferenceCounter {
         \c Authorization header the caller gave, also without a value, is not answered with the client's credentials
         @param nh request headers (will be modified to add auth header)
         @param xsink exception sink
-        @return true if an auth header was computed and the request should be retried
+        @return true if an auth header was computed and the request should be retried, or if an exception was raised;
+        no exception is raised if the return value is false
     */
     bool tryAuthChallenge(int code, QoreHashNode& ans, const char* meth,
             const char* mpath, const con_info& req_conn, const con_info& client_conn, const con_info& proxy_conn,
@@ -6054,15 +6079,17 @@ struct qore_httpclient_priv : public QoreReferenceCounter {
             return false;
         }
 
-        SimpleRefHolder<QoreStringNode> challenge(get_string_header_node_ref(xsink, ans, challenge_hdr));
-        if (*xsink || !challenge || challenge->empty()) {
-            return false;
-        }
-
-        AuthChallenge ac = parseAuthChallenge(challenge->c_str());
+        // the first Digest challenge that can be answered is used (RFC 7616 section 3.7), and Basic only without one
+        const std::vector<AuthChallenge> challenges = getAuthChallenges(ans, challenge_hdr);
         QoreStringNode* auth_value = nullptr;
-
-        if (ac.scheme == "Digest") {
+        bool basic = false;
+        for (const AuthChallenge& ac : challenges) {
+            if (ac.scheme == "basic") {
+                basic = true;
+            }
+            if (ac.scheme != "digest") {
+                continue;
+            }
             // the "uri" of the response is the request target as it is sent (RFC 7616 section 3.4.6; qore#9089):
             // the absolute-form for a proxy challenge to a request sent through a plain HTTP proxy
             std::string target_buf;
@@ -6074,7 +6101,11 @@ struct qore_httpclient_priv : public QoreReferenceCounter {
                 digest_uri = get_reported_request_target(meth, mpath, target_buf);
             }
             auth_value = computeDigestAuth(meth, digest_uri, creds.username.c_str(), creds.password.c_str(), ac);
-        } else if (ac.scheme == "Basic") {
+            if (auth_value) {
+                break;
+            }
+        }
+        if (!auth_value && basic) {
             QoreString tmp;
             tmp.sprintf("%s:%s", creds.username.c_str(), creds.password.c_str());
             auth_value = new QoreStringNode("Basic ");
@@ -6112,7 +6143,7 @@ struct qore_httpclient_priv : public QoreReferenceCounter {
         }
 
         nh->setKeyValue(auth_hdr, auth_holder.release(), xsink);
-        return !*xsink;
+        return true;
     }
 
     // Set additional characters to encode in the URI path
@@ -9880,24 +9911,8 @@ QoreHashNode* qore_httpclient_priv::send_internal_conn_mgr(ExceptionSink* xsink,
                             }
                         }
 
-                        // Handle 401/407 auth challenges in streaming path
-                        if (!auth_retried && !client_snapshot.error_passthru
-                                && (code == 407 || (code == 401 && chain.canAuthenticate(this_connection)))) {
-                            if (tryAuthChallenge(code, **ans, meth, msgpath, this_connection, chain.credential_origin,
-                                    client_snapshot.proxy, headers, *nh, xsink)) {
-                                if (*xsink) {
-                                    channel->close();
-                                    return nullptr;
-                                }
-                                auth_retried = true;
-                                response_ended = end_unused_response(**channel, conn, h);
-                                if (*xsink) {
-                                    return nullptr;
-                                }
-                                channel_done = true;
-                                break;
-                            }
-                        }
+                        // a 401 or 407 challenge is not answered: the callback or the input stream has given the
+                        // body, so the request cannot be sent again, and the response is the caller's
 
                         if (!client_snapshot.redirect_passthru && is_followed_redirect_status(code)) {
                             response_ended = end_unused_response(**channel, conn, h);
@@ -10162,6 +10177,8 @@ QoreHashNode* qore_httpclient_priv::send_internal_conn_mgr(ExceptionSink* xsink,
             const bool channel_kept = false;
             SwitchedConnectionGuard switched_guard(mgr, *stream_conn, *channel, code, channel_kept);
             bool channel_done = false;
+            // true if the response was a challenge that is answered with the next request
+            bool challenge_answered = false;
 
             // Channel read loop: process streaming response
             bool got_headers = false;
@@ -10379,6 +10396,19 @@ QoreHashNode* qore_httpclient_priv::send_internal_conn_mgr(ExceptionSink* xsink,
                         }
                     }
 
+                    // a 401 or 407 challenge is answered once with the client's credentials, as in the path without a
+                    // receive callback; the callback is told that another response follows
+                    if (!auth_retried && !client_snapshot.error_passthru
+                            && (code == 407 || (code == 401 && chain.canAuthenticate(this_connection)))
+                            && tryAuthChallenge(code, **ans, meth, msgpath, this_connection, chain.credential_origin,
+                                client_snapshot.proxy, headers, *nh, xsink)) {
+                        if (*xsink) {
+                            channel->close();
+                            return nullptr;
+                        }
+                        auth_retried = challenge_answered = true;
+                    }
+
                     // Invoke recv_callback with header hash (matching
                     // runHeaderCallback format: single hash arg with keys
                     // hdr, info, send_aborted, obj)
@@ -10390,6 +10420,9 @@ QoreHashNode* qore_httpclient_priv::send_internal_conn_mgr(ExceptionSink* xsink,
                             : remove_http_field_copies(ans->hashRefSelf(), xsink), xsink);
                         cb_arg->setKeyValue("info", copy_info_for_callback(info, xsink), xsink);
                         cb_arg->setKeyValue("send_aborted", false, xsink);
+                        if (challenge_answered) {
+                            cb_arg->setKeyValue("challenge_answered", true, xsink);
+                        }
                         if (obj) {
                             cb_arg->setKeyValue("obj", obj->refSelf(), xsink);
                         }
@@ -10404,25 +10437,15 @@ QoreHashNode* qore_httpclient_priv::send_internal_conn_mgr(ExceptionSink* xsink,
                         }
                     }
 
-                    // Handle 401/407 auth challenges
-                    if (!auth_retried && !client_snapshot.error_passthru
-                            && (code == 407 || (code == 401 && chain.canAuthenticate(this_connection)))) {
-                        if (tryAuthChallenge(code, **ans, meth, msgpath, this_connection, chain.credential_origin,
-                                client_snapshot.proxy, headers, *nh, xsink)) {
-                            if (*xsink) {
-                                channel->close();
-                                return nullptr;
-                            }
-                            auth_retried = true;
-                            if (end_unused_response(**channel, *stream_conn, h)) {
-                                abandon_guard.disarm();
-                            }
-                            if (*xsink) {
-                                return nullptr;
-                            }
-                            channel_done = true;
-                            break;
+                    if (challenge_answered) {
+                        // the request is sent again; the body of this response is not used
+                        if (end_unused_response(**channel, *stream_conn, h)) {
+                            abandon_guard.disarm();
                         }
+                        if (*xsink) {
+                            return nullptr;
+                        }
+                        break;
                     }
 
                     // Check for redirect
@@ -10620,6 +10643,11 @@ QoreHashNode* qore_httpclient_priv::send_internal_conn_mgr(ExceptionSink* xsink,
                 continue;
             }
 
+            // the request is sent again with the answer to the challenge
+            if (challenge_answered) {
+                continue;
+            }
+
             // If we broke out for a redirect, handle it
             if (channel_done && !client_snapshot.redirect_passthru && is_followed_redirect_status(code)) {
                 // redirect handling falls through to the redirect block below
@@ -10663,6 +10691,8 @@ QoreHashNode* qore_httpclient_priv::send_internal_conn_mgr(ExceptionSink* xsink,
             const bool channel_kept = true;
             SwitchedConnectionGuard switched_guard(mgr, *stream_conn, *channel, code, channel_kept);
             bool channel_done = false;
+            // true if the response was a challenge that is answered with the next request
+            bool challenge_answered = false;
 
             // Read only headers from the channel — body stays for later reads
             int64_t ch_start_us = event_sink ? q_get_monotonic_us() : 0;
@@ -10743,6 +10773,28 @@ QoreHashNode* qore_httpclient_priv::send_internal_conn_mgr(ExceptionSink* xsink,
                         setConnMgrResponseUri(info, h, xsink);
                     }
 
+                    // a 401 or 407 challenge is answered once with the client's credentials
+                    if (!auth_retried && !client_snapshot.error_passthru
+                            && (code == 407 || (code == 401 && chain.canAuthenticate(this_connection)))
+                            && tryAuthChallenge(code, **ans, meth, msgpath, this_connection, chain.credential_origin,
+                                client_snapshot.proxy, headers, *nh, xsink)) {
+                        if (*xsink) {
+                            channel->close();
+                            return nullptr;
+                        }
+                        auth_retried = challenge_answered = true;
+                    }
+
+                    if (challenge_answered) {
+                        if (end_unused_response(**channel, *stream_conn, h)) {
+                            abandon_guard.disarm();
+                        }
+                        if (*xsink) {
+                            return nullptr;
+                        }
+                        break;
+                    }
+
                     // Check for redirect
                     if (!client_snapshot.redirect_passthru && is_followed_redirect_status(code)) {
                         if (end_unused_response(**channel, *stream_conn, h)) {
@@ -10761,6 +10813,11 @@ QoreHashNode* qore_httpclient_priv::send_internal_conn_mgr(ExceptionSink* xsink,
                     }
                     break;
                 }
+            }
+
+            // the request is sent again with the answer to the challenge
+            if (challenge_answered) {
+                continue;
             }
 
             if (channel_done && !client_snapshot.redirect_passthru && is_followed_redirect_status(code)) {
@@ -10946,8 +11003,9 @@ QoreHashNode* qore_httpclient_priv::send_internal_conn_mgr(ExceptionSink* xsink,
         // of this request, when the response header is received — a client that monitors a response must
         // see them while the body is still being read, which an event reported here could not do.
 
-        // Handle 401/407 auth challenges — retry once with computed credentials
-        if (!auth_retried && !client_snapshot.error_passthru
+        // Handle 401/407 auth challenges — retry once with computed credentials; not for a streamed body, which
+        // cannot be sent again: the request would be repeated without it
+        if (!auth_retried && !stream_body && !client_snapshot.error_passthru
                 && (code == 407 || (code == 401 && chain.canAuthenticate(this_connection)))) {
             if (tryAuthChallenge(code, **ans, meth, msgpath, this_connection, chain.credential_origin,
                 client_snapshot.proxy, headers, *nh, xsink)) {
@@ -13838,14 +13896,43 @@ public:
     void abort(ExceptionSink* xsink) override {
         AutoLocker al(op_lock);
         done = true;
+        aborted = true;
         phase = Phase::DONE;
         clearPendingUnlocked(xsink);
         endSubmittedRequest();
         cleanup(xsink);
     }
 
+    //! Returns true if the last request ended with a result hash
+    /** This is a response, or the error of an HTTP/2 or HTTP/3 stream; called with op_lock held
+    */
+    bool hasResponse() const {
+        if (!future || !future->isDone()) {
+            return false;
+        }
+        ExceptionSink xsink;
+        ValueHolder rv(future->get(0, &xsink), &xsink);
+        if (xsink) {
+            xsink.clear();
+            return false;
+        }
+        return rv->getType() == NT_HASH;
+    }
+
     QoreValue getOutput() const override {
         AutoLocker al(op_lock);
+        // the server answered a request that failed after a redirect: the caller must know it before it repeats the
+        // request, so the redirects are given without a response; not if the caller itself ended the operation
+        if (done && !goal && !aborted && request && request->chain.hops && !hasResponse()) {
+            ExceptionSink xsink;
+            ReferenceHolder<QoreHashNode> out(new QoreHashNode(autoTypeInfo), &xsink);
+            addRequestInfo(**out, &xsink);
+            if (xsink) {
+                xsink.clear();
+                return QoreValue();
+            }
+            return out.release();
+        }
         if (!future || !future->isDone() || (!done && isFollowedRedirectResponse())) {
             return QoreValue();
         }
@@ -14021,6 +14108,8 @@ private:
     //! True if the operation has ended by reaching its goal; done is set on every terminal path, errors and abort()
     //! included
     bool goal = false;
+    //! True if the caller ended the operation with abort()
+    bool aborted = false;
     bool connect_mode = false;
     bool connect_mode_pre_notified = false;
     bool connect_mode_wait_armed = false;

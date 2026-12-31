@@ -530,6 +530,32 @@ hash<auto> resp = hc.send(NOTHING, "GET", "/data");
 
     @since %Qore 3.0
 
+    @section httpclient_challenges Authentication Challenges
+
+    A client with credentials (from its URL, its options or @ref setUserPassword()) sends them with the \c Basic scheme
+    in each request to the origin of its URL.  If the server refuses them with a \c 401 response that has a \c Digest
+    challenge (RFC 7616, with the algorithm \c MD5 or \c SHA-256 and the protection \c auth), the client sends the
+    request once more with the answer; a \c 407 response of a proxy to a request for an \c http URL is answered in the
+    same way with the credentials of the proxy URL.  If there are several \c Digest challenges, the first one that the
+    client can answer is used.  Only the response to the second request is the result of the call.  The answer is used
+    for this request only: the next request can be challenged again.
+
+    This applies to all blocking HTTP requests, also to those with a receive callback or an output stream and to
+    @ref sendAndStream(): an output stream gets nothing of the challenge's body.  A receive callback is called with the
+    header of the challenge as well, with the key \c challenge_answered set to @ref True "True"; the next call has the
+    header of the next response.
+
+    A challenge is not answered, and its response is handled as any other response, in the following cases:
+    - the request has a body from a send callback or an input stream, which cannot be read again
+    - the challenge asks for the \c Basic scheme, and the credentials were already sent with it
+    - the client has already answered a challenge to the request, also one of the proxy
+    - the caller gave an \c Authorization header (for a \c 401 response)
+    - the request was sent or redirected to another origin (for a \c 401 response)
+    - the \c error_passthru option is set
+    - the operation is a poll operation, such as from @ref startPollSendRecv()
+
+    @since %Qore 3.0
+
     @section httpclient_redirects HTTP Redirects
 
     Redirect responses with status codes 301, 302, 303, 307, and 308 are followed automatically (RFC 9110 section
@@ -1928,6 +1954,10 @@ nothing HTTPClient::closeConnections() {
         - \c status_message: the HTTP status message of the response
     - \c request-headers: a hash of headers sent in the request
     - [\c response-body]: a binary object of any response body
+    .
+    If the request fails without a response after a redirect was followed, the method returns a hash with only the
+    \c info key, with \c request-uri, \c effective-url and the keys of the redirects, so that the caller knows that a
+    server has already answered the request (since %Qore 3.0)
 
     @note
     - I/O errors, such as a refused connect or a connection that the server closes, are reported by the returned
@@ -2018,6 +2048,10 @@ AbstractPollOperation<auto> HTTPClient::startPollSendRecv(string method, *string
         - \c status_message: the HTTP status message of the response
     - \c request-headers: a hash of headers sent in the request
     - [\c response-body]: a binary object of any response body
+    .
+    If the request fails without a response after a redirect was followed, the method returns a hash with only the
+    \c info key, with \c request-uri, \c effective-url and the keys of the redirects, so that the caller knows that a
+    server has already answered the request (since %Qore 3.0)
 
     @note
     - I/O errors, such as a refused connect or a connection that the server closes, are reported by the returned
@@ -2993,6 +3027,8 @@ httpclient.sendWithRecvCallback(rcv_callback, data, "POST", "/path", {"Content-T
       - \c "charset": any character set value found in the \c "Content-Type" header
       - \c "response-headers-raw": a hash of unprocessed headers with no case conversions or additional keys
     - \c "obj": this is the owning object (so socket parameters can be changed based on headers received, such as, for example, socket character encoding)
+    - \c "challenge_answered": this is set to @ref True "True" if the header is that of an authentication challenge that
+      the client answers: another header follows (since %Qore 3.0; see @ref httpclient_challenges)
     @param body The message body to send
     @param method The name of the HTTP method (\c "GET", \c "POST", \c "HEAD", \c "OPTIONS", \c "PUT", \c "DELETE", \c "TRACE", \c "CONNECT", or \c "PATCH"). Additional methods can be added in the constructor with the a \c additional_methods option.
     @param path The path for the message (i.e. \c "/path/resource?method&param=value")
@@ -3094,6 +3130,8 @@ httpclient.sendWithRecvCallback(rcv_callback, data, "POST", "/path", {"Content-T
       - \c "charset": any character set value found in the \c "Content-Type" header
       - \c "response-headers-raw": a hash of unprocessed headers with no case conversions or additional keys
     - \c "obj": this is the owning object (so socket parameters can be changed based on headers received, such as, for example, socket character encoding)
+    - \c "challenge_answered": this is set to @ref True "True" if the header is that of an authentication challenge that
+      the client answers: another header follows (since %Qore 3.0; see @ref httpclient_challenges)
     @param body The message body to send; pass @ref nothing (no value) to send no body
     @param method The name of the HTTP method (\c "GET", \c "POST", \c "HEAD", \c "OPTIONS", \c "PUT", \c "DELETE", \c "TRACE", \c "CONNECT", or \c "PATCH"). Additional methods can be added in the constructor with the a \c additional_methods option.
     @param path The path for the message (i.e. \c "/path/resource?method&param=value")
@@ -3273,6 +3311,8 @@ httpclient.send(output_stream: output_stream, body: data, method: "POST", path: 
       - \c "charset": any character set value found in the \c "Content-Type" header
       - \c "response-headers-raw": a hash of unprocessed headers with no case conversions or additional keys
     - \c "obj": this is the owning object (so socket parameters can be changed based on headers received, such as, for example, socket character encoding)
+    - \c "challenge_answered": this is set to @ref True "True" if the header is that of an authentication challenge that
+      the client answers: another header follows (since %Qore 3.0; see @ref httpclient_challenges)
 
     @throw HTTP-CLIENT-METHOD-ERROR invalid/unknown HTTP method passed, or the method is not an HTTP token or contains a NUL, a NEL or another control character than horizontal tab in any encoding (since %Qore 3.0)
     @throw HTTP2-CONNECT-UNSUPPORTED the method is \c CONNECT and the request is sent with HTTP/2: a \c CONNECT request that is not an extended \c CONNECT is not supported on HTTP/2; the request was not sent (since %Qore 3.0; see <a href="https://github.com/qoretechnologies/qore/issues/9133">issue 9133</a>)
@@ -3411,6 +3451,8 @@ httpclient.sendChunked(output_stream: output_stream, input_stream: input_stream,
       - \c "charset": any character set value found in the \c "Content-Type" header
       - \c "response-headers-raw": a hash of unprocessed headers with no case conversions or additional keys
     - \c "obj": this is the owning object (so socket parameters can be changed based on headers received, such as, for example, socket character encoding)
+    - \c "challenge_answered": this is set to @ref True "True" if the header is that of an authentication challenge that
+      the client answers: another header follows (since %Qore 3.0; see @ref httpclient_challenges)
     @param trailers_callback An optional trailer callback for message trailers to write in the outgoing chunked message; the callback takes no arguments and must return either @ref nothing or @ref hash_type "hash" giving a hash of trailers for the final chunk
 
     @throw HTTP-CLIENT-METHOD-ERROR invalid/unknown HTTP method passed, or the method is not an HTTP token or contains a NUL, a NEL or another control character than horizontal tab in any encoding (since %Qore 3.0)

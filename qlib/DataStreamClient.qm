@@ -38,7 +38,7 @@
 %modern
 
 module DataStreamClient {
-    version = "1.25";
+    version = "1.26";
     desc = "user module implementing client support for the DataStream protocol: YAML-encoded HTTP chunked transfers "
         "where each chunk is a unique data entity";
     author = "David Nichols <david@qore.org>";
@@ -210,6 +210,10 @@ client.setMaxMessageSize(8 * 1024 * 1024);  # 8 MB
     it answers the request with the error instead, which is raised as any other error response, without parts.
 
     @section datastreamclientrelnotes Release Notes
+
+    @subsection datastreamclient_v1_26 DataStreamClient v1.26
+    - an authentication challenge that the client answers is not reported as the response to a request if the next
+      request fails
 
     @subsection datastreamclient_v1_25 DataStreamClient v1.25
     - the default headers are changed only with the methods of @ref RestClient::RestClient "RestClient", so that a
@@ -874,7 +878,8 @@ hash<auto> h = rest.sendDataStream(callback, "POST", "/path");
         bool send_aborted;
         # our top-level receive callback to save the header and set the chunked flag
         code recv_callback = sub (hash<auto> h) {
-            if (isResponseHeader(h, rhdr)) {
+            # the header of the response follows that of a challenge that the client answers
+            if (!h.challenge_answered && isResponseHeader(h, rhdr)) {
                 rhdr = h.hdr;
                 # a chunked response, or one that the server marks as a list (issue #7913), is a list
                 chunked = (h.hdr.headers ?? h.hdr)."transfer-encoding" == "chunked" || ds_is_list_response(h.hdr);
@@ -947,7 +952,8 @@ hash<auto> h = rest.sendDataStream(callback, "POST", "/path");
                 send_error = NOTHING;
                 dsrecv_callback = getStreamReceiver(False, recv_data_callback, eod_callback);
                 recv_callback = sub (hash<auto> h) {
-                    if (isResponseHeader(h, rhdr)) {
+                    # the header of the response follows that of a challenge that the client answers
+                    if (!h.challenge_answered && isResponseHeader(h, rhdr)) {
                         rhdr = h.hdr;
                         chunked = (h.hdr.headers ?? h.hdr)."transfer-encoding" == "chunked"
                             || ds_is_list_response(h.hdr);
@@ -1341,6 +1347,8 @@ hash<auto> h = rest.getRawStream(recv, "GET", uri_path, 20s);
         Header or trailer data is placed in a hash with the following keys:
         - \c "hdr": this can be assigned to @ref nothing for the trailer hash if the data was not sent chunked or no trailers were included in a chunked message
         - \c "obj": this is the owning object (so socket parameters can be changed based on headers received, such as, for example, socket character encoding)
+        - \c "challenge_answered": @ref True "True" with the header of an authentication challenge that the client
+          answers: another header follows (see @ref Qore::HTTPClient "HTTPClient")
         @param method The name of the HTTP method (\c "GET", \c "POST", \c "HEAD", \c "OPTIONS", \c "PUT", \c "DELETE", \c "TRACE", or \c "CONNECT"). Additional methods can be added in the constructor as a \c additional_methods option.
         @param path The path for the message (i.e. \c "/path/resource?method&param=value")
         @param body an optional message body to be included in the request; if a value for this parameter is passed to the method, then the body will be serialized with YAML serialization
@@ -1500,6 +1508,11 @@ rest.setContentEncoding("gzip");
         return sub (hash<auto> h) {
             if (isResponseHeader(h, rhdr)) {
                 rhdr = h.hdr;
+                if (h.challenge_answered) {
+                    # the response follows; if the next request fails, its error is reported and not the challenge
+                    answer -= ("status_code", "connect", "error_body", "error_encoding");
+                    return;
+                }
                 # nothing of a redirect that was followed is kept
                 answer -= ("connect", "error_body", "error_encoding");
                 missing_content_type = False;
@@ -1853,7 +1866,8 @@ rest.setContentEncoding("gzip");
         bool send_aborted;
         # our top-level receive callback to save the header and set the chunked flag
         code recv_callback = sub (hash<auto> h) {
-            if (isResponseHeader(h, rhdr)) {
+            # the header of the response follows that of a challenge that the client answers
+            if (!h.challenge_answered && isResponseHeader(h, rhdr)) {
                 rhdr = h.hdr;
                 # a chunked response, or one that the server marks as a list (issue #7913), is a list
                 chunked = (h.hdr.headers ?? h.hdr)."transfer-encoding" == "chunked" || ds_is_list_response(h.hdr);

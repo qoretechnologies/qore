@@ -57,7 +57,7 @@
 %requires json
 
 module RestClient {
-    version = "2.57";
+    version = "2.58";
     desc = "user module for calling REST services";
     author = "David Nichols <david@qore.org>";
     url = "http://qore.org";
@@ -515,6 +515,11 @@ auto status = rest.get("/status", NOTHING, \info, {"Authorization": NOTHING}).bo
     See @subpage restclientrelnotes "Release Notes" for the changes in each version.
 */
 /** @page restclientrelnotes Release Notes
+
+    @section restclientv2_58 RestClient v2.58
+    - if the target of a redirect cannot be reached, the error of an operation from
+      @ref RestClient::RestClient::startPollDoRequest() "RestClient::startPollDoRequest()" says with \c request_sent
+      that a server already got the request, as the errors of all other requests
 
     @section restclientv2_57 RestClient v2.57
     - @ref RestClient::RestClient::setLogger() "RestClient::setLogger()" releases the old logger, and
@@ -21456,6 +21461,8 @@ public class RestRequestPollOperation inherits Qore::AbstractPollOperation<auto>
         hash<auto> info;
         #! Inner poll operation for the HTTP I/O
         AbstractPollOperation poller;
+        #! If the inner poll operation is that of the request, and not of a token request
+        bool request_poller = False;
         #! If the server answered the request
         bool submitted = False;
         #! Goal reached flag
@@ -21535,6 +21542,12 @@ public class RestRequestPollOperation inherits Qore::AbstractPollOperation<auto>
         return goal_reached;
     }
 
+    #! Returns the redirects that a failed request followed, if any
+    private:internal *list<auto> getFailedRedirects() {
+        *hash<auto> out = poller.getOutput();
+        return out.info.redirects;
+    }
+
     #! Drives the poll operation forward
     /** @return a @ref Qore::SocketPollInfo "SocketPollInfo" hash if the operation needs more I/O,
         or @ref nothing if complete
@@ -21550,6 +21563,15 @@ public class RestRequestPollOperation inherits Qore::AbstractPollOperation<auto>
                 hash<auto> rv = rc.getSafeDiagnostic(ex, hdr);
                 return RestDiagnostics::keepErrorCodes(rc.maskDiagnosticValue(rv), rv);
             });
+            # a server that answered with a redirect got the request, also if the target could not be reached
+            bool redirected = exists (prior_redirects ?? info.redirects);
+            if (!submitted && request_poller) {
+                *list<auto> redirects = getFailedRedirects();
+                if (redirects) {
+                    info.redirects = redirects;
+                    submitted = redirected = True;
+                }
+            }
             # the information that could not be masked is not given
             info = MaskingLoggerWrapper::maskHandledValue(info, auto sub (auto i) {
                 return rc.getSafeDiagnostic(i, hdr);
@@ -21558,8 +21580,7 @@ public class RestRequestPollOperation inherits Qore::AbstractPollOperation<auto>
             set_masked_chain(safe.next);
             auto arg = safe.arg;
             if (submitted) {
-                arg = RedirectedRequest::getSentErrorArg(method, safe.err, arg,
-                    exists (prior_redirects ?? info.redirects));
+                arg = RedirectedRequest::getSentErrorArg(method, safe.err, arg, redirected);
             }
             rethrow safe.err, add_note ? RedirectedRequest::addNote(safe.desc, refused) : safe.desc, arg;
         }
@@ -21762,6 +21783,7 @@ public class RestRequestPollOperation inherits Qore::AbstractPollOperation<auto>
 
     private doStartSendRequest() {
         state = auth_refreshed ? SPS_AUTH_RETRY : SPS_SEND_REQUEST;
+        request_poller = False;
         string send_method = method;
         string send_path = path;
         *data send_body = body;
@@ -21779,6 +21801,7 @@ public class RestRequestPollOperation inherits Qore::AbstractPollOperation<auto>
             poller = pre_encoded
                 ? rc.startPollSendRecv(send_method, send_path, send_body, hdr, True)
                 : rc.startPollSendRecv(send_method, send_path, send_body, hdr);
+            request_poller = True;
         } catch (hash<ExceptionInfo> ex) {
             if (ex.err == "SOCKET-SYNC-ON-IO-THREAD-ERROR") {
                 rethrow ex.err, sprintf("%s; RestClient poll operations cannot start a follow-up request or token "
@@ -21800,6 +21823,7 @@ public class RestRequestPollOperation inherits Qore::AbstractPollOperation<auto>
 
     private doStartAuthRefresh() {
         auth_refreshed = True;
+        request_poller = False;
         state = SPS_AUTH_REFRESH;
         try {
             if (rc.hasCustomTokenAuth()) {
