@@ -4421,8 +4421,13 @@ public class OracleTable inherits SqlUtil::AbstractTable {
         @throw MISSING-ORACLE-DRIVER the \c oracle driver is used without the \c oracle module
     */
     static *string getInSql(reference<hash<QueryInfo>> info, string exp, list<auto> l, string err) {
-        # a list is no value of the "in" operator, wherever it is in the list of values
+        # a list or an object is no value of the "in" operator, wherever it is in the list of values; the class of an
+        # object can have a typeCode() method of its own
         foreach auto v in (l) {
+            if (Qore::type(v) == Type::Object) {
+                throw err, sprintf("the \"in\" operator: unexpected list element: an object of class %y; only simple "
+                    "types are supported", get_class_name(v));
+            }
             if (v.typeCode() == NT_LIST) {
                 throw err, sprintf("the \"in\" operator: unexpected list element type: %s; only simple types are "
                     "supported", v.fullType());
@@ -6619,7 +6624,7 @@ group by p.index_name", schema.upr(), name.upr());
         # encoding is described (qore#9006)
         string name = DataProvider::AbstractDataProvider::getErrorName(iname);
         # the method and the domain parameter names are written into the DDL as they are (qore#6577)
-        if (exists opt.method && (opt.method.typeCode() != NT_STRING
+        if (exists opt.method && (Qore::type(opt.method) != Type::String
                 || DataProvider::AbstractDataProvider::isEncodingInvalid(opt.method)
                 || !regex(opt.method, "\\A[A-Za-z_][A-Za-z0-9_$#]*(?:\\.[A-Za-z_][A-Za-z0-9_$#]*)?\\z"))) {
             throw "INDEX-OPTION-ERROR", sprintf("index %s: the index method %s is not bitmap, btree, normal, reverse "
@@ -6633,8 +6638,8 @@ group by p.index_name", schema.upr(), name.upr());
                     DataProvider::AbstractDataProvider::getErrorName(i.key));
             }
             # a value is one word: one with a space would add other parameters to the parameters string
-            if (!exists i.value || i.value.typeCode() == NT_HASH || i.value.typeCode() == NT_LIST
-                    || i.value.typeCode() == NT_OBJECT || DataProvider::AbstractDataProvider::isEncodingInvalid(i.value)
+            if (!exists i.value || Qore::type(i.value) == Type::Object || i.value.typeCode() == NT_HASH
+                    || i.value.typeCode() == NT_LIST || DataProvider::AbstractDataProvider::isEncodingInvalid(i.value)
                     || !regex(i.value.toString(), "\\A[A-Za-z0-9_.$#]+\\z")) {
                 throw "INDEX-OPTION-ERROR", sprintf("index %s: the value %s of the domain index parameter %s is not "
                     "one word", name, DataProvider::AbstractDataProvider::getErrorValue(i.value),
@@ -7035,7 +7040,7 @@ group by p.index_name", schema.upr(), name.upr());
     /** @since OracleSqlUtilBase 1.7
     */
     private string getCreateAsSelectInlineValueImpl(auto v) {
-        return OracleTable::getInlineSqlValue(v, v.typeCode() == NT_DATE ? OracleTable::getDatasourceTimeZone(ds)
+        return OracleTable::getInlineSqlValue(v, v instanceof date ? OracleTable::getDatasourceTimeZone(ds)
             : NOTHING);
     }
 
@@ -7095,7 +7100,7 @@ group by p.index_name", schema.upr(), name.upr());
         - other values, such as binary values and the collection that the \c "in" operator binds with the oracle
           driver, are refused
 
-        @param v the value
+        @param value the value
         @param tz the time zone of the datasource, in which a date is given (the current time zone if not given)
 
         @return the SQL literal of the value
@@ -7110,8 +7115,12 @@ group by p.index_name", schema.upr(), name.upr());
 
         @since OracleSqlUtilBase 1.7
     */
-    static string getInlineSqlValue(auto v, *TimeZone tz) {
-        switch (v.typeCode()) {
+    static string getInlineSqlValue(auto value, *TimeZone tz) {
+        # the value is read once
+        auto v;
+        v = value;
+        # an object has no literal, also if its class has a typeCode() method of its own
+        switch (Qore::type(v) == Type::Object ? NT_OBJECT : v.typeCode()) {
             case NT_NOTHING:
             case NT_NULL:
                 return "null";
@@ -7202,7 +7211,7 @@ group by p.index_name", schema.upr(), name.upr());
                 return "UNISTR('" + str + "')";
             }
         }
-        throw "VALUE-ERROR", sprintf("a value of type %y cannot be given in the SQL", v.type());
+        throw "VALUE-ERROR", sprintf("a value of type %y cannot be given in the SQL", Qore::type(v));
     }
 
     #! Returns a numeric literal, in parentheses if it is negative, so that a minus sign before it cannot make a comment
@@ -7212,7 +7221,8 @@ group by p.index_name", schema.upr(), name.upr());
 
     #! returns a string for use in SQL queries representing the DB-specific value of the argument; returns NOTHING if the type cannot be converted to an SQL string
     private *string getSqlValueImpl(auto v) {
-        switch (v.typeCode()) {
+        # an object has no literal, also if its class has a typeCode() method of its own
+        switch (Qore::type(v) == Type::Object ? NT_OBJECT : v.typeCode()) {
             case NT_FLOAT:
             case NT_NUMBER:
             case NT_INT: return v.toString();

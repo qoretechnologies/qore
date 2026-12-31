@@ -11064,7 +11064,8 @@ string sql = table.getSelectSql(sh, \args);
 
     private string doWhereExpressionIntern(reference<hash<QueryInfo>> info, string cn, auto we, *string column_name,
             *string cprefix) {
-        int wt = we.typeCode();
+        # an object is a value for the driver, also if its class has a typeCode() method of its own
+        int wt = Qore::type(we) == Type::Object ? NT_OBJECT : we.typeCode();
         if (wt == NT_HASH) {
             if (we.hasKey("cop")) {
                 *hash<auto> psm_copy = info.pseudo_column_map;
@@ -11127,7 +11128,7 @@ string sql = table.getSelectSql(sh, \args);
                     throw "WHERE-ERROR", sprintf("%s: operator hash for key %y expects a string column name; got "
                         "type %y instead", getDesc(), cn, we.arg.type());
                 we.arg = getColumnNameIntern(\info, we.arg);
-            } else if (column_name) {
+            } else if (column_name && Qore::type(we.arg) != Type::Object) {
                 *string sql = getWhereColumnComparisonIntern(\info, cn, column_name, cprefix, we.op, we.arg);
                 if (exists sql) {
                     return sql;
@@ -11146,7 +11147,7 @@ string sql = table.getSelectSql(sh, \args);
         if (we === NULL || !exists we) {
             return sprintf("%s is null", cn);
         }
-        if (column_name) {
+        if (column_name && wt != NT_OBJECT) {
             *string sql = getWhereColumnComparisonIntern(\info, cn, column_name, cprefix, OP_EQ, we);
             if (exists sql) {
                 return sql;
@@ -12821,6 +12822,12 @@ string str = table.getSqlValue(date);
         @throw VALUE-ERROR the given value cannot be converted to an SQL string (missing rules for value)
         */
     string getSqlValue(auto v) {
+        # no database has a literal for an object; its class can have a typeCode() or toString() method of its own, so
+        # it is refused before any code asks it
+        if (Qore::type(v) == Type::Object) {
+            throw "VALUE-ERROR", sprintf("%s: class %s cannot convert an object of class %y to an SQL string",
+                getDesc(), self.className(), get_class_name(v));
+        }
         *string str = getSqlValueImpl(v);
         if (!exists str)
             throw "VALUE-ERROR", sprintf("%s: class %s cannot convert type %y to an SQL string (value: %s)",

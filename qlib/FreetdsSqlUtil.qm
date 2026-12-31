@@ -302,7 +302,8 @@ public class FreetdsTable inherits MssqlSqlUtilBase::MssqlTable {
     /** returns NOTHING if the type cannot be converted to an SQL string
     */
     private *string getSqlValueImpl(auto v) {
-        switch (v.typeCode()) {
+        # an object has no literal, also if its class has a typeCode() method of its own
+        switch (Qore::type(v) == Type::Object ? NT_OBJECT : v.typeCode()) {
             case NT_FLOAT:
             case NT_INT: return v.toString();
 

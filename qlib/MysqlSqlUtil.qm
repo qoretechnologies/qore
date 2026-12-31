@@ -3836,7 +3836,8 @@ end";
 
         #! returns a string for use in SQL queries representing the DB-specific value of the argument; returns NOTHING if the type cannot be converted to an SQL string
         private static *string getSqlValueIntern(auto v) {
-            switch (v.typeCode()) {
+            # an object has no literal, also if its class has a typeCode() method of its own
+            switch (Qore::type(v) == Type::Object ? NT_OBJECT : v.typeCode()) {
                 case NT_FLOAT:
                 case NT_INT: return v.toString();
 
@@ -4441,7 +4442,8 @@ string str = table.getSqlValue(date);
         static *string getSqlValue(auto v) {
            *string str = MysqlTable::getSqlValueIntern(v);
             if (!exists str)
-                throw "VALUE-ERROR", sprintf("class MysqlTable cannot convert type %y to an SQL string (value: %y)", v.type(), v);
+                throw "VALUE-ERROR", sprintf("class MysqlTable cannot convert type %y to an SQL string (value: %y)",
+                    Qore::type(v), v);
             return str;
         }
 
