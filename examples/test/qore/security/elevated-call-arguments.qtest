@@ -105,6 +105,17 @@ int sub count_nested(hash<string, list<hash<Record>>> h) {
     return h.firstValue().size();
 }
 
+#! has methods that take values to convert
+class RecordCounter {
+    static int countStatic(list<hash<Record>> l) {
+        return count_records(l);
+    }
+
+    int count(list<hash<Record>> l) {
+        return count_records(l);
+    }
+}
+
 int sub count_soft(softlist<hash<Record>> l) {
     probe("body");
     return l.size();
@@ -389,6 +400,7 @@ auto sub call_expression(code c, string path) { return c((ReadOnlyFile::readText
         addTestCase("an object deleted by the conversion", \testDeletedObject());
         addTestCase("a reference changed by the conversion", \testChangedReference());
         addTestCase("a Program with thread handlers", \testThreadHandlers());
+        addTestCase("a reference created by a Program with thread handlers", \testCreatorThreadInit());
         addTestCase("a Program that is deleted", \testDeletedProgram());
         addTestCase("a build keeps an argument", \testKeptArgument());
         addTestCase("a kept-policy build refuses the host's conversion", \testKeptPolicyHostCall());
@@ -1020,6 +1032,45 @@ code sub get_run() { return \\run(); }
             assertEq(entered, left, kind);
         }
         p.setThreadEntryHandler();
+    }
+
+    #! a Program with thread handlers takes part in a call of a reference that it created to code of others (qore#9709)
+    testCreatorThreadInit() {
+        RecordCounter counter();
+        foreach string kind in (Undeclared) {
+            foreach string ref in ("get_function", "get_static", "get_method") {
+                string label = kind + ": " + ref;
+                Program p(PO_NEW_STYLE | PO_NO_CHILD_PO_RESTRICTIONS);
+                p.importFunction("count_records");
+                p.importClass("RecordCounter");
+                p.parse("%modern
+code sub get_function(object o) { return \\count_records(); }
+code sub get_static(object o) { return \\RecordCounter::countStatic(); }
+code sub get_method(object o) { return \\o.count(); }
+", "host library");
+                int entered = 0;
+                int left = 0;
+                p.setThreadInit(sub () { probe("thread init"); });
+                p.setThreadEntryHandler(sub () { ++entered; }, sub (auto v) { ++left; });
+                code op = elevate(kind, p.callFunction(ref, counter));
+                events = ();
+                entered = left = 0;
+                Queue result();
+                background sub () {
+                    try {
+                        int n = tenant.callFunction("call", op, ({"id": 1},));
+                        n += tenant.callFunction("call", op, ({"id": 1},));
+                        result.push(n);
+                    } catch (hash<ExceptionInfo> ex) {
+                        result.push(ex.err + ": " + ex.desc);
+                    }
+                }();
+                assertEq(2, result.get(), label);
+                assertEq(("thread init allowed",) + Converted + Converted, events, label);
+                assertGt(0, entered, label);
+                assertEq(entered, left, label);
+            }
+        }
     }
 
     testDeletedProgram() {

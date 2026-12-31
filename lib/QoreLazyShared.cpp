@@ -346,6 +346,10 @@ QoreLazySharedBase::QoreLazySharedBase(const ResolvedCallReferenceNode* b, bool 
         // detached object is refused (fails closed)
         if (!deep_publish) {
             const QoreProgram* code_pgm = qore_call_reference_code_program(b);
+            // a call of the builder enters the Program that created it if this is sandboxed (qore#9709)
+            if (!qore_program_is_sandboxed(code_pgm)) {
+                code_pgm = qore_call_reference_creator_program(b);
+            }
             if (qore_program_is_sandboxed(code_pgm)) {
                 deep_publish = true;
                 try {
@@ -363,7 +367,7 @@ QoreLazySharedBase::QoreLazySharedBase(const ResolvedCallReferenceNode* b, bool 
         if (*xsink) {
             return;
         }
-        if (rc > 0 && code_restricted) {
+        if (rc >= 0 && code_restricted) {
             shared = false;
         }
     }

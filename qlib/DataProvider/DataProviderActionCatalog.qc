@@ -1546,8 +1546,9 @@ AbstractDataProviderType output_type = action.output_type;
     when it serves a caller of the module), not to the code of a caller, of another module or of a tenant, also when
     the module's code calls that code back.  The check identifies the code that makes the call of getLazyValue(): a
     call that the module's code makes for a caller, with a callable and arguments that the caller gives it (a call
-    reference to getLazyValue() itself, for example), is the module's call, so a module does not call a callable of a
-    caller with the caller's arguments if they can include the ID of one of its values (issue #7601).
+    reference to getLazyValue() itself, for example), is the module's call unless a sandboxed %Program created the
+    callable (then it is a call of that %Program), so a module does not call a callable of a caller with the caller's
+    arguments if they can include the ID of one of its values (issue #7601).
 
     The deferred initialization of an application, pending or lazy, runs on one thread at a time: a thread that
     uses the application while another thread initializes it waits until the initialization has ended.  A thread

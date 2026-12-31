@@ -163,6 +163,7 @@
 #include "qore/intern/FileStreamIo.h"
 #include "qore/intern/qore_enum_decl_private.h"
 #include "qore/intern/QoreSandboxProvenance.h"
+#include "qore/intern/qore_dbi_private.h"
 #include "qore/intern/QoreSandboxNetworkLease.h"
 #include "qore/intern/QoreSocketObjectPrivate.h"
 #include "qore/intern/QoreValueExceptionOps.h"
@@ -44442,6 +44443,101 @@ static QoreValue f_dbg_dsp_fail_storage_growth(const QoreListNode* params, Runti
 }
 #endif
 
+//! Debug-only: the answers of the decisions about the code that makes a builtin call, for this call (qore#9709)
+/** The decisions that look at the thread's current Program, its chain of Program contexts, its stack frames and its
+    provenance frames, in one hash, so that calls made in different ways can be compared
+*/
+static QoreHashNode* dbg_caller_decisions(ExceptionSink* xsink) {
+    ReferenceHolder<QoreHashNode> h(new QoreHashNode(autoTypeInfo), xsink);
+    auto pgm_id = [](const QoreProgram* p) -> int64 {
+        return p ? static_cast<int64>(p->getProgramId()) : -1;
+    };
+    // true if the check raises an exception, which is not passed on
+    auto refused = [](const std::function<void(ExceptionSink*)>& check) -> bool {
+        ExceptionSink check_xsink;
+        check(&check_xsink);
+        const bool rv = static_cast<bool>(check_xsink);
+        check_xsink.clear();
+        return rv;
+    };
+    h->setKeyValue("caller_program", pgm_id(qore_get_caller_program()), xsink);
+    qore_program_id_t caller_id;
+    h->setKeyValue("caller_program_id", qore_get_caller_program_id(caller_id) ? -1 : static_cast<int64>(caller_id),
+        xsink);
+    h->setKeyValue("caller_program_domain", new QoreStringNode(qore_caller_program_isolation_domain()), xsink);
+    h->setKeyValue("caller_domain", new QoreStringNode(qore_caller_isolation_domain()), xsink);
+    h->setKeyValue("raw_sql_refused", refused([] (ExceptionSink* xs) { qore_check_caller_raw_sql_intern(xs); }), xsink);
+    h->setKeyValue("sql_names_refused", refused([] (ExceptionSink* xs) {
+        SimpleRefHolder<QoreStringNode> table(new QoreStringNode("a b"));
+        qore_check_caller_sql_names_intern(*table, nullptr, xs);
+    }), xsink);
+    h->setKeyValue("foreign_code_program", pgm_id(qore_foreign_calling_code_program()), xsink);
+    h->setKeyValue("calling_class_restricted", qore_calling_class_is_restricted(), xsink);
+    h->setKeyValue("scope_creator_restricted", qore_scope_creator_is_restricted(), xsink);
+    h->setKeyValue("builtin_caller_sandboxed", qore_builtin_caller_is_sandboxed(), xsink);
+    h->setKeyValue("builtin_caller_restricted", qore_builtin_caller_is_restricted(), xsink);
+    h->setKeyValue("builtin_caller_library", qore_builtin_caller_is_library_code(), xsink);
+    QoreProgram* site = qore_get_builtin_call_site_program();
+    h->setKeyValue("call_site_program", pgm_id(site), xsink);
+    h->setKeyValue("calling_code_untrusted", qore_calling_code_is_untrusted(), xsink);
+    h->setKeyValue("calling_code_untrusted_besides", qore_calling_code_is_untrusted_besides(site), xsink);
+    h->setKeyValue("calling_code_sandboxed", qore_calling_code_is_sandboxed(), xsink);
+    h->setKeyValue("calling_code_restricted", qore_calling_code_is_restricted(), xsink);
+    h->setKeyValue("own_or_host_call", site ? qore_program_own_or_host_call(site) : false, xsink);
+    h->setKeyValue("unrestricted_code_makes_call", qore_unrestricted_code_makes_call(), xsink);
+    h->setKeyValue("cancel_scope_program", static_cast<int64>(qore_dbg_cancel_scope_code_program_id()), xsink);
+    h->setKeyValue("caller_restricted", qore_caller_is_restricted(), xsink);
+    // the sandboxed Program whose code is found first; none if only a sandbox that governs the code is known
+    h->setKeyValue("sandboxed_code_program",
+        qore_caller_is_sandboxed(&caller_id) && caller_id ? static_cast<int64>(caller_id) : -1, xsink);
+    // the application that module code called here would run for
+    caller_id = runtime_get_sandboxed_call_app_id(qore_get_thread_data(), getProgram());
+    h->setKeyValue("module_call_program", caller_id && caller_id != QORE_NO_PROGRAM_ID
+        ? static_cast<int64>(caller_id) : -1, xsink);
+    h->setKeyValue("caller_untrusted", qore_caller_is_untrusted(), xsink);
+    h->setKeyValue("external_info_restricted", qore_provenance_restricts_external_info(), xsink);
+    h->setKeyValue("in_lent_state_method", qore_dbg_in_lent_state_method(), xsink);
+    // what work that is handed on here takes along
+    h->setKeyValue("work_has_lent_to_restrictions", qore_dbg_work_has_lent_to_restrictions(), xsink);
+    h->setKeyValue("work_lacks_debugger", qore_dbg_work_lacks_debugger(), xsink);
+    h->setKeyValue("current_program", pgm_id(getProgram()), xsink);
+    return h.release();
+}
+
+//! Debug-only: the answers for a call of a function
+static QoreValue f_dbg_caller_decisions(const QoreListNode* params, RuntimeConfig& rc, ExceptionSink* xsink) {
+    return dbg_caller_decisions(xsink);
+}
+
+//! the private data of a DbgCallerDecisions object
+class DLLLOCAL DbgCallerDecisionsPriv : public AbstractPrivateData {
+};
+
+static qore_classid_t dbg_caller_decisions_class_id = 0;
+
+static void f_dbg_caller_decisions_constructor(QoreObject* self, const QoreListNode* args, RuntimeConfig& rc,
+        ExceptionSink* xsink) {
+    self->setPrivate(dbg_caller_decisions_class_id, new DbgCallerDecisionsPriv);
+}
+
+//! Debug-only: the answers for a call of a method of an object
+static QoreValue f_dbg_caller_decisions_m(QoreObject* self, AbstractPrivateData* private_data,
+        const QoreListNode* args, RuntimeConfig& rc, ExceptionSink* xsink) {
+    return dbg_caller_decisions(xsink);
+}
+
+//! makes DbgCallerDecisions, whose methods dbgCallerDecisions() and dbgCallerDecisionsStatic() return the hash of
+//! dbg_caller_decisions()
+static QoreClass* dbg_make_caller_decisions_class() {
+    QoreClass* qc = new QoreClass("DbgCallerDecisions", "::Qore::DbgCallerDecisions");
+    dbg_caller_decisions_class_id = qc->getID();
+    qc->addConstructor(f_dbg_caller_decisions_constructor, Public, QCF_NO_FLAGS, QDOM_DEFAULT);
+    qc->addMethod("dbgCallerDecisions", f_dbg_caller_decisions_m, Public, QCF_NO_FLAGS, QDOM_DEFAULT, hashTypeInfo);
+    qc->addStaticMethod("dbgCallerDecisionsStatic", f_dbg_caller_decisions, Public, QCF_NO_FLAGS, QDOM_DEFAULT,
+        hashTypeInfo);
+    return qc;
+}
+
 // --- code flag oracle (debug builds only) ---
 
 /* The functions below exist so that the parser's code-flag diagnostics can be tested against every
@@ -69668,6 +69764,9 @@ static QoreValue f_dbg_buffer_string_storage_builds(const QoreListNode*, Runtime
 #endif
 
 void init_debug_functions(QoreNamespace& qns) {
+    // in no functional domain: restricted code must be able to call them, and they only give IDs and names of domains
+    qns.addBuiltinVariant("dbg_caller_decisions", f_dbg_caller_decisions, QCF_NO_FLAGS, QDOM_DEFAULT, hashTypeInfo);
+    qns.addSystemClass(dbg_make_caller_decisions_class());
     qns.addBuiltinVariant("dbg_namespace_merge_fault", f_dbg_namespace_merge_fault, QCF_NO_FLAGS, QDOM_DEBUG_HOOK,
         hashTypeInfo, 3, QC_PROGRAM->getTypeInfo(), QORE_PARAM_NO_ARG, "source", QC_PROGRAM->getTypeInfo(),
         QORE_PARAM_NO_ARG, "target", bigIntTypeInfo, QORE_PARAM_NO_ARG, "step");

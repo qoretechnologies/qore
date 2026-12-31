@@ -1,0 +1,133 @@
+# -*- mode: qore; indent-tabs-mode: nil -*-
+
+# Copyright (C) 2026 Qore Technologies, s.r.o.
+
+# minimum required Qore version
+%requires qore >= 3.0
+
+%modern
+
+module CallerQuestions {
+    version = "1.0";
+    desc = "library code that asks who calls it, for callref-creator-questions.qtest";
+    author = "Qore Technologies, s.r.o.";
+    url = "https://qore.org";
+    license = "MIT";
+}
+
+public namespace CallerQuestions {
+    #! an object of library code that asks every question about the calling code that Qore code can ask
+    public class Asked {
+        private:internal {
+            #! runs a call as a build of the library that trusts no caller
+            static code build = Asked::initBuild();
+        }
+
+        private:internal static code initBuild() {
+            return call_static_method("SandboxManager", "createTrustedBuildCall", \Asked::askFor());
+        }
+
+        private:internal static hash<auto> askFor(Asked asked) {
+            return asked.ask();
+        }
+
+        #! gives the answers for a trusted build that a caller of this object starts
+        hash<auto> askInBuild() {
+            return build(self);
+        }
+
+        #! gives the answers for a caller of this object from a thread that it starts for the call
+        hash<auto> askInThread() {
+            Queue q();
+            background sub () { pushAnswers(q); }();
+            return Asked::getAnswers(q);
+        }
+
+        #! gives the answers for a caller of this object from a task of a thread pool
+        hash<auto> askInPool() {
+            ThreadPool pool(1);
+            on_exit pool.stopWait();
+            Queue q();
+            pool.submit(sub () { pushAnswers(q); });
+            return Asked::getAnswers(q);
+        }
+
+        #! writes to the standard output
+        nothing write() {
+            print("text");
+        }
+
+        #! calls the given code
+        hash<auto> callBack(code c) {
+            return c();
+        }
+
+        private:internal pushAnswers(Queue q) {
+            try {
+                q.push(ask());
+            } catch (hash<ExceptionInfo> ex) {
+                q.push({"thread_error": ex.err});
+            }
+        }
+
+        private:internal static hash<auto> getAnswers(Queue q) {
+            hash<auto> rv = q.get(30s);
+            if (rv.thread_error) {
+                throw rv.thread_error, "the thread could not ask";
+            }
+            return rv;
+        }
+
+        #! gives the answers for a caller of this object
+        hash<auto> ask() {
+            # asked here, not in functions of their own, as the frames below the running code are part of some answers
+            *string program_domain;
+            *string domain;
+            string check_owned;
+            try {
+                program_domain = SandboxManager::getCallerProgramIsolationDomain();
+            } catch (hash<ExceptionInfo> ex) {
+                program_domain = ex.err;
+            }
+            try {
+                domain = SandboxManager::getCallerIsolationDomain();
+            } catch (hash<ExceptionInfo> ex) {
+                domain = ex.err;
+            }
+            try {
+                SandboxManager::checkObjectOwnedByCaller(self, "change");
+                check_owned = "ok";
+            } catch (hash<ExceptionInfo> ex) {
+                check_owned = ex.err;
+            }
+            return {
+                "program": SandboxManager::getCallerProgramId(),
+                "owned": SandboxManager::isObjectOwnedByCaller(self),
+                "temp_dir": SandboxManager::callerTempDir(),
+                "immediate": SandboxManager::getImmediateCaller(),
+                "immediate_past": SandboxManager::getImmediateCallerPast(("CallerQuestions",)),
+                "immediate_module": SandboxManager::isImmediateCallerModule("CallerQuestions"),
+                "isSandboxed": SandboxManager::isSandboxed(),
+                "isCallingCodeSandboxed": SandboxManager::isCallingCodeSandboxed(),
+                "isRestricted": SandboxManager::isRestricted(),
+                "isProcessWideRegistrationAllowed": SandboxManager::isProcessWideRegistrationAllowed(),
+                "recordsCreationProvenance": SandboxManager::recordsCreationProvenance(),
+                "createsSharedObjects": SandboxManager::createsSharedObjects(),
+                "isCallChainFreeOfRestrictedCode": SandboxManager::isCallChainFreeOfRestrictedCode(),
+                "callerMayReadExternalInfo": SandboxManager::callerMayReadExternalInfo(),
+                "callerMayReceiveHostSecrets": SandboxManager::callerMayReceiveHostSecrets(),
+                "isTerminalIoAllowed": SandboxManager::isTerminalIoAllowed(),
+                "isUncontrolledApiAllowed": SandboxManager::isUncontrolledApiAllowed(),
+                "isRawDatasourceCreationAllowed": SandboxManager::isRawDatasourceCreationAllowed(),
+                "isCallerRawSqlAllowed": SandboxManager::isCallerRawSqlAllowed(),
+                "isCallerRestricted": SandboxManager::isCallerRestricted(DOM_DATABASE),
+                "isCallerOrGovernedRestricted": SandboxManager::isCallerOrGovernedRestricted(DOM_DATABASE),
+                "isLentToRestricted": SandboxManager::isLentToRestricted(DOM_DATABASE),
+                "isCallerDomainDeniedAtEntry": SandboxManager::isCallerDomainDeniedAtEntry(DOM_DATABASE),
+                "program_domain": program_domain,
+                "domain": domain,
+                "check_owned": check_owned,
+            };
+        }
+    }
+}

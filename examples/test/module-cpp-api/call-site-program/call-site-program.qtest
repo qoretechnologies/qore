@@ -332,14 +332,19 @@ code sub mk_closure_background() {
             string tl = (t == tenant) ? "governed tenant: " : "restricting tenant: ";
             int tid = t.getProgramId();
             checkCallSite(tl + "direct call", -1, t.callFunction("getref_direct", p), False);
-            # a reference to a builtin static method makes its call in the Program of the code that calls it
-            checkCallSite(tl + "static method", tid, t.callFunction("getref_static", p), False);
+            # a reference to a builtin static method makes its call in the Program of the code that calls it, if the
+            # Program that it records has no sandbox
+            checkCallSite(tl + "static method", tid, t.callFunction("getref_static", getTrusted()), False);
             checkCallSite(tl + "call_function() reference", -1, t.callFunction("getref_cf", p), False);
             checkCallSite(tl + "map", -1, t.callFunction("getref_map", p), False);
             checkCallSite(tl + "call_function() of the reference", -1, t.callFunction("getref_in_cf", p), False);
             checkCallSite(tl + "Program::callFunction() of get_call_reference()", -1,
                 t.callFunction("pgm_get_call_reference", p), False);
             checkCallSite(tl + "Program::getExpression()", -1, t.callFunction("expr_ref", p), False);
+            # the tenant's code in the Program gave it a sandbox: the reference makes its call in that Program, for the
+            # code of any tenant (qore#9709), which the provenance of the tenant's code does not govern
+            checkCallSite(tl + "static method after the tenant's expression", -1, t.callFunction("getref_static", p),
+                False);
             # a closure that the tenant's expression makes in the other Program, and a background expression in it
             checkCallSite(tl + "Program::getExpression() closure", -1, t.callFunction("expr_closure", p), False);
             checkCallSite(tl + "Program::getExpression() background", -1, t.callFunction("expr_background", p),
@@ -453,22 +458,24 @@ code sub mk_closure_background() {
         }
     }
 
-    #! a reference to a builtin method or static method runs in the frame of the builtin, which records the calling
-    #! code's Program: the host's call of a tenant's such reference is not the host's call
+    #! a reference to a builtin method or static method is the code of the sandboxed Program that created it, as a
+    #! closure and a reference to a builtin function are (qore#9709): the host's call of a tenant's such reference is
+    #! not the host's call
     builtinMethodRefTest() {
         Program p = getTrusted();
         foreach Program t in ((tenant, restricted)) {
             string tl = (t == tenant) ? "governed tenant: " : "restricting tenant: ";
+            int tid = t.getProgramId();
             code r = t.callFunction("mk_bmr_own");
-            checkCallSite(tl + "method reference, the tenant's object", -1, r(), False);
+            checkCallSite(tl + "method reference, the tenant's object", tid, r(), False);
             r = t.callFunction("mk_bmr", probe);
-            checkCallSite(tl + "method reference, the host's object", -1, r());
+            checkCallSite(tl + "method reference, the host's object", tid, r());
             code hr = hash<auto> sub () { return r(); };
-            checkCallSite(tl + "method reference in a host closure", -1, hr());
+            checkCallSite(tl + "method reference in a host closure", tid, hr());
             r = t.callFunction("mk_bsr");
-            checkCallSite(tl + "static method reference", -1, r(), False);
+            checkCallSite(tl + "static method reference", tid, r(), False);
             hr = hash<auto> sub () { return r(); };
-            checkCallSite(tl + "static method reference in a host closure", -1, hr(), False);
+            checkCallSite(tl + "static method reference in a host closure", tid, hr(), False);
             r = t.callFunction("getref", p, "CallSiteProbe::CtorProbe::sreport");
             checkCallSite(tl + "another Program's static method reference", -1, r(), False);
             # control: a builtin function reference runs in the Program that the reference records

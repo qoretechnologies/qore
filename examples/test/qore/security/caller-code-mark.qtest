@@ -154,9 +154,10 @@ class CallerCodeMarkTest inherits QUnit::Test {
             int refused = 0;
             foreach hash<auto> i in (routes.pairIterator()) {
                 string label = sprintf("%s: %s", cfg.label, i.key);
-                if (i.key == "call reference") {
-                    # a call reference to a method of an object of the host's class records the restrictions of that
-                    # class's code (the host's), for the caller predicate as for the whole stack
+                if (i.key == "call reference" && !cfg.sm) {
+                    # the Program of a call reference to a method of an object of the host's class takes no part in the
+                    # call if it has no sandbox: the restrictions are those of the class's code (the host's).  With a
+                    # sandbox, the call is one of the Program, as that of its closure (qore#9709)
                     assertTrue(i.value.'stack-may-read', label + ": the whole stack");
                     assertTrue(i.value.'caller-may-read', label + ": in step with the caller predicate");
                     continue;

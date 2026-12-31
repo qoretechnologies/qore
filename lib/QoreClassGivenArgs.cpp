@@ -106,5 +106,8 @@ QoreValue qore_invoke_call_ref_given_args(const ResolvedCallReferenceNode* ref, 
         QoreSandboxProvenanceHelper provenance(ref);
         return rcr->execValueTmpArgs(args, xsink);
     }
+    // a binding of a sandboxed callback gives the list to its callback, which takes the values over; native code takes
+    // nothing over
+    QoreCallArgsOffer offer(args);
     return ref->invoke(args, xsink);
 }

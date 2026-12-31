@@ -1,0 +1,291 @@
+#!/usr/bin/env qore
+# -*- mode: qore; indent-tabs-mode: nil -*-
+
+# Copyright (C) 2026 Qore Technologies, s.r.o.
+
+# test-exec-mode: children - its checks run in child processes that set their own execution modes
+
+%modern
+%no-child-restrictions
+
+%prepend-module-path "${SCRIPT_DIR}/../../../../../qlib"
+%requires QUnit
+%requires Util
+%requires ../../../TestInterpreter.qm
+%requires ../../../ExecModeHarness.qm
+
+%exec-class CallRefCreatorDecisionsTest
+
+#! The decisions about the code that calls a builtin through a reference that another Program created (qore#9709)
+/** callref-creator-decisions/decisions.q prints the answers of all of them for creating Programs with and without
+    restrictions and thread entry handlers, callers and targets; callref-creator-decisions/decisions.expected has them
+*/
+class CallRefCreatorDecisionsTest inherits QUnit::Test {
+    public {
+        #! the targets whose call the closure of the creating Program that calls the builtin itself makes as well
+        const OwnTargets = ("builtin function", "builtin static method", "builtin method, object of the creator",
+            "own function");
+
+        #! the targets that no closure of the creating Program has a counterpart for
+        const OtherTargets = ("builtin function, reference of the library",
+            "method of a lent object, after another call");
+
+        #! answers of a reference of a sandboxed Program that can differ from its closure's: only stricter ones
+        /** The closure is code of the Program between the caller and the target; a call of the reference has no such
+            code, and what a target sees as its direct caller is then the call of the reference, which these answers
+            refuse
+        */
+        const StricterAnswers = {
+            "call_site_program": "none",
+            "calling_code_untrusted_besides": "yes",
+            "own_or_host_call": "no",
+            "builtin_caller_restricted": "yes",
+            "builtin_caller_sandboxed": "yes",
+            "unrestricted_code_makes_call": "no",
+        };
+
+        #! how a call ends, with the answers before and after it, for restored.q
+        const Ends = {
+            "returns": "returned, same, target same",
+            "target raises": "TARGET-ERROR, same, target same",
+            "calls back": "returned, same, target same",
+            "call back raises": "BACK-ERROR, same, target same",
+            "nested call": "returned, same, target same",
+            "nested call raises": "TARGET-ERROR, same, target same",
+        };
+    }
+
+    constructor() : Test("CallRefCreatorDecisions", "1.0", \ARGV) {
+        addTestCase("answers in each execution mode", \testExecModes());
+        addTestCase("the answers are as before after each end of a call", \testRestored());
+        addTestCase("references created in a detached call and in a module of the creator", \testOrigins());
+        set_return_value(main());
+    }
+
+    #! each way out of a call restores what the call changed, also after a call back into the Program of the caller
+    testRestored() {
+        if (!Option::HAVE_LIBRARY_DEBUGGING) {
+            testSkip("the answers are given by a function of debug builds");
+        }
+        hash<string, string> expected;
+        foreach string creator in (("sandboxed", "sandboxed, handlers", "handlers", "sandboxed, deleted")) {
+            foreach string caller in (("tenant", "host's")) {
+                foreach string kind in (("ref", "closure")) {
+                    map expected{sprintf("%s|%s|%s|%s", creator, caller, kind, $1.key)} =
+                        creator =~ /deleted/ ? "PROGRAM-ERROR, same" : $1.value, Ends.pairIterator();
+                }
+            }
+        }
+        foreach string mode in (ExecModeHarness::ExecModes) {
+            hash<string, string> rows = getRows(runScript("restored.q", mode));
+            assertEq(expected, rows, mode);
+        }
+    }
+
+    #! a reference has the answers of the closure that the same code creates, wherever it creates them
+    testOrigins() {
+        if (!Option::HAVE_LIBRARY_DEBUGGING) {
+            testSkip("the answers are given by a function of debug builds");
+        }
+        foreach string mode in (ExecModeHarness::ExecModes) {
+            hash<string, string> rows = getRows(runScript("origins.q", mode));
+            assertEq(8, rows.size(), mode + ": row count");
+            foreach string place in (("detached call", "module loaded by path")) {
+                foreach string caller in (("host", "tenant")) {
+                    string label = sprintf("%s: %s, %s", mode, place, caller);
+                    string row = rows{sprintf("%s|-|%s|reference", place, caller)};
+                    checkClosure(label, (), row, rows{sprintf("%s|-|%s|closure", place, caller)});
+                    if (place == "detached call") {
+                        # the sandbox of the creating Program is not the one that the detached call leaves out
+                        assertEq("creator", getAnswer(row, "caller_program_id"), label);
+                        assertEq("creator-domain", getAnswer(row, "caller_program_domain"), label);
+                    } else {
+                        # the module's code calls for the code that calls it, in the sandbox of its Program
+                        assertEq(caller, getAnswer(row, "caller_program_id"), label);
+                        assertEq("creator-domain", getAnswer(row, "caller_domain"), label);
+                        # a module is no application
+                        assertEq(caller == "tenant" ? "tenant" : "none", getAnswer(row, "module_call_program"),
+                            label);
+                    }
+                }
+            }
+        }
+    }
+
+    #! runs a script of callref-creator-decisions/ in the given execution mode and returns its output
+    private string runScript(string script, string mode) {
+        string dir = get_script_dir() + "/callref-creator-decisions";
+        string qore_bin = TestInterpreter::qore_interpreter();
+        string libqore_dir = ENV.QORE_LIBDIR ?? dirname(qore_bin);
+        return ExecModeHarness::run(sprintf("env QORE_MODULE_DIR='%s' LD_LIBRARY_PATH='%s' DYLD_LIBRARY_PATH='%s' "
+            "'%s' -b --enable-debug --exec-mode=%s '%s/%s'", dir + "/modules" + PathSep + (ENV.QORE_MODULE_DIR ?? ""),
+            libqore_dir, libqore_dir, qore_bin, mode, dir, script), ExecModeHarness::NativeCheck::None);
+    }
+
+    testExecModes() {
+        if (!Option::HAVE_LIBRARY_DEBUGGING) {
+            testSkip("the answers are given by a function of debug builds");
+        }
+        string expected = ReadOnlyFile::readTextFile(get_script_dir()
+            + "/callref-creator-decisions/decisions.expected");
+        foreach string mode in (ExecModeHarness::ExecModes) {
+            string out = runScript("decisions.q", mode);
+            hash<string, string> rows = getRows(out);
+            # 8 kinds of creators, each with and without handlers, 10 callers and 37 targets; 2 callers of a member's
+            # initializer through a reference and a closure, and 2 callers that call a builtin in an argument
+            # expression; the 5 kinds that are not deleted call the 37 targets themselves as well
+            assertEq(8 * 2 * (10 * 37 + 2 * 2 + 2) + 5 * 2 * 37, rows.size(), mode + ": row count");
+            # only the rows that differ are compared, as the output of a failure would have all rows otherwise
+            hash<string, string> expected_rows = getExpectedRows(expected);
+            assertEq(sort(keys expected_rows), sort(keys rows), mode + ": rows");
+            list<string> diff = map $1.key, rows.pairIterator(), $1.value != expected_rows{$1.key};
+            assertEq((map {$1: expected_rows{$1}}, diff) ?? {}, (map {$1: rows{$1}}, diff) ?? {}, mode);
+            checkRows(mode, rows);
+        }
+    }
+
+    #! what holds for all rows, whatever decisions.expected has
+    private checkRows(string mode, hash<string, string> rows) {
+        foreach hash<auto> i in (rows.pairIterator()) {
+            list<string> l = i.key.split("|");
+            string label = mode + ": " + i.key;
+            if (l[3] == "argument of a builtin function") {
+                if (l[0] =~ /deleted$/) {
+                    assertEq("error=PROGRAM-ERROR", i.value, label);
+                } else {
+                    assertEq(l[2], getAnswer(i.value, "caller_program_id"), label);
+                    assertEq(l[2] == "tenant" ? "tenant-domain" : "-", getAnswer(i.value, "caller_program_domain"),
+                        label);
+                }
+                continue;
+            }
+            if (l[0] =~ /deleted$/) {
+                # a reference of a sandboxed Program that was deleted is refused as its closure is
+                if (l[3] == "builtin function, reference of the library") {
+                    assertNRegex("^error=", i.value, label);
+                } else {
+                    assertEq("error=PROGRAM-ERROR", i.value, label);
+                }
+                continue;
+            }
+            if (l[1] == "-") {
+                # the handlers of the creating Program change no decision
+                assertEq(i.value, rows{(l[0], "handlers", l[2], l[3]).join("|")}, label + ": with handlers");
+            }
+            if (l[0] =~ /^(sandboxed|SQL)/ && l[3] !~ /^own closure/ && !inlist(l[3], OtherTargets)) {
+                string target = inlist(l[3], OwnTargets) ? "own closure" : "own closure, " + l[3];
+                checkClosure(label, l, i.value, rows{(l[0], l[1], l[2], target).join("|")});
+            }
+            if (i.value =~ /^error=/) {
+                # sandboxes with different domains cannot share the queue of a target that starts a thread
+                assertEq("error=SANDBOX-ISOLATION-ERROR", i.value, label);
+                assertRegex("(another thread|library function, pool)$", l[3], label);
+                assertRegex("^tenant", l[2], label);
+                continue;
+            }
+            checkCaller(label, l, i.value);
+            if (l[3] == "method of a lent object, after another call") {
+                # the call of a reference of another Program before leaves nothing behind
+                assertEq(rows{(l[0], l[1], l[2], "method of a lent object").join("|")}, i.value, label);
+            }
+            if (l[3] == "builtin function, reference of the library") {
+                # a method of a lent object that calls the library's own reference still acts in that object; work
+                # that it hands on to another thread does not
+                assertEq(l[2] =~ /lent object$/ ? "yes" : "no", getAnswer(i.value, "in_lent_state_method"), label);
+            }
+        }
+    }
+
+    #! a call of a reference of a sandboxed Program is a call that the Program makes, as its closure's is
+    private checkClosure(string label, list<string> l, string value, *string closure) {
+        assertTrue(exists closure, label + ": closure");
+        if (value =~ /^error=/ || closure =~ /^error=/) {
+            assertEq(closure, value, label);
+            return;
+        }
+        hash<string, string> answers = getAnswers(value);
+        hash<string, string> closure_answers = getAnswers(closure);
+        assertEq(keys closure_answers, keys answers, label);
+        list<string> diff = map $1.key, answers.pairIterator(), $1.value != closure_answers{$1.key}
+            && StricterAnswers{$1.key} != $1.value;
+        assertEq((map {$1: closure_answers{$1}}, diff) ?? {}, (map {$1: answers{$1}}, diff) ?? {}, label);
+    }
+
+    #! the ID and the domain of the caller are those of one Program, as library code asks for both of them
+    private checkCaller(string label, list<string> l, string value) {
+        string id = getAnswer(value, "caller_program_id");
+        string domain = getAnswer(value, "caller_program_domain");
+        # the Programs with a sandbox, whose domains have their names
+        hash<string, bool> sandboxed = {"tenant": True, "third": True};
+        if (l[0] =~ /^(sandboxed|SQL)/) {
+            sandboxed.creator = True;
+        }
+        # an unknown caller owns nothing
+        if (id != "none") {
+            if (domain == "mixed") {
+                assertTrue(sandboxed.hasKey(id), label + ": sandboxes with different domains, ID of " + id);
+            } else {
+                assertEq(sandboxed.hasKey(id) ? id + "-domain" : "-", domain, label + ": ID of " + id);
+            }
+        }
+        # host code or a tenant calls a reference that the host or a sandboxed Program made
+        if (l[3] == "method of a lent object" && inlist(l[2], ("host", "tenant"))
+            && inlist(l[0], ("unrestricted", "sandboxed"))) {
+            assertEq(l[0] == "sandboxed" ? "creator" : l[2], id, label + ": the ID of the caller");
+        }
+    }
+
+    #! returns all answers of a row
+    private static hash<string, string> getAnswers(string row) {
+        hash<string, string> rv;
+        foreach string answer in (row.split(" ")) {
+            list<string> l = answer.split("=");
+            rv{l[0]} = l[1];
+        }
+        return rv;
+    }
+
+    #! returns the answer of one decision
+    private static string getAnswer(string row, string key) {
+        *list<*string> m = regex_extract(row, "(?:^| )" + key + "=([^ ]*)");
+        if (!m) {
+            throw "NO-ANSWER", sprintf("%s: %s", key, row);
+        }
+        return m[0];
+    }
+
+    #! returns the rows of decisions.expected
+    /** The file has each different set of answers once, as "<number>=<answers>", followed by the rows that have it.  A
+        row for a creating Program with handlers is only there if its answers are not those of the row without handlers.
+    */
+    private static hash<string, string> getExpectedRows(string text) {
+        hash<string, string> rv;
+        string answers;
+        foreach string line in (text.split("\n")) {
+            if (line =~ /^[0-9]+=/) {
+                answers = regex_extract(line, "^[0-9]+=(.*)$")[0];
+            } else if (line.val()) {
+                rv{line} = answers;
+            }
+        }
+        foreach string key in (keys rv) {
+            string with_handlers = replace(key, "|-|", "|handlers|");
+            if (!rv.hasKey(with_handlers)) {
+                rv{with_handlers} = rv{key};
+            }
+        }
+        return rv;
+    }
+
+    #! returns the rows that decisions.q wrote
+    private static hash<string, string> getRows(string text) {
+        hash<string, string> rv;
+        foreach string line in (text.split("\n")) {
+            if (line.val()) {
+                list<string> l = line.split("|");
+                rv{(l[0], l[1], l[2], l[3]).join("|")} = l[4];
+            }
+        }
+        return rv;
+    }
+}

@@ -150,7 +150,7 @@ class CallReferenceFastAdmissionTest inherits QUnit::Test {
             "restricted library, update scope: \"SHARED-OBJECT-ERROR, the object: \\\"orig\\\"\"\n"
             "gate closed: 1275\n"
             "gate opened later: 1275\n"
-            "sandboxed later, cross-Program: \"changed, the object: \\\"tenant\\\"\"\n"
+            "sandboxed later, cross-Program: \"SHARED-OBJECT-ERROR, the object: \\\"orig\\\"\"\n"
             "restricted caller: \"SHARED-OBJECT-ERROR, the object: \\\"orig\\\"\"\n"
             "restricted caller, creator not restricted: \"changed, the object: \\\"tenant\\\"\"\n"
             "restricted caller, no lent gate: \"changed, the object: \\\"tenant\\\"\"\n"

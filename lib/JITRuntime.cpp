@@ -13356,6 +13356,10 @@ static bool tryExecClosureNativeLeaf(const AbstractQoreNode* node,
             && qore_background_expression_makes_call()) {
         return false;
     }
+    // nor does it run the thread entry handlers of that Program, which can refuse the call: the direct call enters it
+    if (uvb->pgm && qore_program_private::hasThreadEntryHandlers(*uvb->pgm) && thread_entry_pending(uvb->pgm)) {
+        return false;
+    }
     // (also for a closure that runs in another Program than the one that compiled it: a native leaf is a recognized
     // operation on the arguments and captured variables, evaluated by the library, which runs none of the closure's
     // compiled code and refers to nothing that its Program declares, so it needs no hold of that Program, qore#7202)
@@ -13672,6 +13676,8 @@ static uint64_t qore_rt_call_closure_fast_impl(uint64_t ref_bits, uint64_t* args
             return toBits(rcr->execValueTmpArgs(*arg_list, xsink));
         }
     }
+    // a binding of a sandboxed callback gives the values that the call gave to its callback (qore#9709)
+    QoreCallArgsOffer offer(arg_cleanups ? *arg_list : nullptr);
     if (nargs < 2) {
         // a single argument has no order
         return toBits(callref->invoke(*arg_list, xsink));
@@ -30698,6 +30704,8 @@ static uint64_t qore_rt_dot_eval_method_direct_impl(uint64_t base_bits, const Qo
                     if (clearConsumedArgCleanups(arg_cleanups, nargs, xsink) < 0) {
                         return toBits(QoreValue());
                     }
+                    // the call takes the values over that the calling code gave (qore#9709)
+                    QoreCallArgsOffer offer(arg_cleanups ? *arg_list : nullptr);
                     return toBits(reinterpret_cast<const ResolvedCallReferenceNode*>(ref)->invoke(*arg_list, xsink));
                 }
             }
@@ -30716,6 +30724,8 @@ static uint64_t qore_rt_dot_eval_method_direct_impl(uint64_t base_bits, const Qo
                     if (clearConsumedArgCleanups(arg_cleanups, nargs, xsink) < 0) {
                         return toBits(QoreValue());
                     }
+                    // the call takes the values over that the calling code gave (qore#9709)
+                    QoreCallArgsOffer offer(arg_cleanups ? *arg_list : nullptr);
                     return toBits(reinterpret_cast<const ResolvedCallReferenceNode*>(ref)->invoke(*arg_list, xsink));
                 }
             }
@@ -30935,6 +30945,8 @@ static QoreValue qore_rt_invoke_call_ref_given_list(const ResolvedCallReferenceN
         QoreSandboxProvenanceHelper provenance(callref);
         return rcr->execValueTmpArgs(args, xsink);
     }
+    // a binding of a sandboxed callback gives the values to its callback (qore#9709)
+    QoreCallArgsOffer offer(args);
     return callref->invoke(args, xsink);
 }
 #endif
