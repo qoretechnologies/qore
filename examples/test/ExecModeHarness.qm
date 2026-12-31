@@ -308,15 +308,30 @@ public hash<ModeRunResult> sub run_command(string command, *bool quiet_loader_wa
     int rc;
     string out = backquote(sprintf("(export %s; %s) 2>'%s'", env ?? TraceEnv, command,
         replace(err.path, "'", "'\"'\"'")), \rc);
-    list<string> err_lines = (ReadOnlyFile::readTextFile(err.path) ?? "").split("\n");
+    string raw = ReadOnlyFile::readTextFile(err.path) ?? "";
+    list<string> err_lines = raw.split("\n");
     # the text after the last newline is an empty element
     if (err_lines && err_lines.last() == "") {
         pop err_lines;
     }
-    list<string> trace = select err_lines, is_trace_line($1);
-    hash<auto> sw = LoaderWarnings::split_loader_warning_lines(select err_lines, !is_trace_line($1));
-    list<string> errors = sw.lines;
-    list<string> loader_warnings = sw.warnings;
+    # LLVM dumps can have thousands of lines per command. Partition once and preserve both orders.
+    list<string> trace = ();
+    list<string> errors = ();
+    foreach string line in (err_lines) {
+        if (line.startsWith("[") && is_trace_line(line)) {
+            push trace, line;
+        } else {
+            push errors, line;
+        }
+    }
+    # All three loader formats contain "warning" (plain, location header or one-line diagnostic).
+    # A report-limit notice is only removed after such a warning.
+    list<string> loader_warnings = ();
+    if (raw.find("warning") >= 0) {
+        hash<auto> sw = LoaderWarnings::split_loader_warning_lines(errors);
+        errors = sw.lines;
+        loader_warnings = sw.warnings;
+    }
     if (!quiet_loader_warnings) {
         map stderr.printf("%s\n", $1), loader_warnings;
     }
