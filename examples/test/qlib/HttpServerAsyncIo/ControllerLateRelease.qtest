@@ -3,8 +3,9 @@
 
 # Copyright (C) 2026 Qore Technologies, s.r.o.
 
-# An HttpAsyncSocketIoController that is released only when the program ends, after the static variables of its module,
-# is stopped without an error.  The program is a child process, as an error is only reported on stderr and in the exit
+# An HttpAsyncSocketIoController that a module holds when the program ends is stopped before the modules are released;
+# one that is started while they are released, and is stopped after the static variables of its module are gone, is
+# stopped without an error too.  The program is a child process, as an error is only reported on stderr and in the exit
 # code then.
 
 %modern
@@ -18,11 +19,17 @@
 %exec-class ControllerLateReleaseTest
 
 class ControllerLateReleaseTest inherits QUnit::Test {
+    private:internal {
+        const Stopping = "Async HTTP controller stopping: closing 0 connection(s)\n";
+        const Released = "the modules are released\n";
+    }
+
     constructor() : QUnit::Test("ControllerLateRelease", "1.0") {
         map addTestCase(sprintf("a controller that was %s is released at the end of the program", $1.value),
             \lateReleaseTest(), $1.key), {
                 "started": "started",
                 "new": "never started",
+                "late": "started while the modules are released",
             }.pairIterator();
         set_return_value(main());
     }
@@ -33,7 +40,9 @@ class ControllerLateReleaseTest inherits QUnit::Test {
             TestInterpreter::qore_interpreter(),
             TestInterpreter::quoted_child_interpreter_options(get_script_path()), get_script_dir(), state), \rc);
         # the controller is stopped, and no step of its stop fails, which would only be logged
-        assertEq("end of the program\nAsync HTTP controller stopping: closing 0 connection(s)\n",
+        assertEq("end of the program\n" + (state == "late"
+            ? Released + "controller started in the cleanup\n" + Stopping
+            : Stopping + Released),
             LoaderWarnings::strip_loader_warnings(out).substr(0, 4000));
         assertEq(0, rc);
     }

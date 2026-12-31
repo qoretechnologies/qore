@@ -1671,6 +1671,11 @@ public hashdecl HttpResponseInfo {
         handler returns, and with @ref False "False" for an HTTP/2 or HTTP/3 response, whose transmission the
         server cannot observe in that case.
 
+        If the handler pool cannot take the call (the server is stopping, for example) and no thread can be started for
+        the callback (a thread limit, for example), an error is logged, and the callback is not called, or it is called
+        with @ref False "False" although the response can have been sent; what it captures can then be released in any
+        thread.
+
         @since HttpServerUtil 1.6
     */
     *code<nothing(hash<auto>, bool)> after_send;
@@ -1829,6 +1834,11 @@ public hashdecl HttpHandlerResponseInfo {
         handler returns, and with @ref False "False" for an HTTP/2 or HTTP/3 response, whose transmission the
         server cannot observe in that case.
 
+        If the handler pool cannot take the call (the server is stopping, for example) and no thread can be started for
+        the callback (a thread limit, for example), an error is logged, and the callback is not called, or it is called
+        with @ref False "False" although the response can have been sent; what it captures can then be released in any
+        thread.
+
         @since HttpServerUtil 1.6
     */
     *code<nothing(hash<auto>, bool)> after_send;
@@ -1909,7 +1919,10 @@ public hashdecl HttpListenerOptionInfo {
     #! logger interface
     *LoggerInterface logger;
 
-    #! stopc stop notification closure
+    #! stop notification closure: called with the name of the listener when the listener has stopped
+    /** A call in it that stops the server or one of its listeners starts the stop and returns without waiting for it;
+        see @ref HttpServer::HttpServer::stop() "HttpServer::stop()"
+    */
     *code stopc;
 
     #! network family

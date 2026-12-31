@@ -3,9 +3,10 @@
 
 # Copyright (C) 2026 Qore Technologies, s.r.o.
 
-# An HttpServer that is released only when the program ends, after the static variables of its modules, is stopped
-# without an error and without a wait for a drain that cannot end then.  The program is a child process, as an error is
-# only reported on stderr and in the exit code then.
+# An HttpServer that a module holds when the program ends is stopped before the modules are released, without a drain;
+# one that is started while they are released, and is stopped after the static variables of its modules are gone, is
+# stopped without an error and without a wait for a drain that cannot end then.  The program is a child process, as an
+# error is only reported on stderr and in the exit code then.
 
 %modern
 
@@ -23,9 +24,10 @@ class HttpServerLateReleaseTest inherits QUnit::Test {
             $1.key), {
                 "idle": "without a connection",
                 "connection": "with an open connection",
+                "requests": "while a request runs and one waits for a thread",
             }.pairIterator();
         map addTestCase($1 + "() is called for a server at the end of the program", \lateReleaseTest(), $1),
-            ("stopNoWait", "stopListenerIDNoWait");
+            ("stopNoWait", "stopListenerIDNoWait", "stop", "stopListenerID");
         set_return_value(main());
     }
 
@@ -37,12 +39,30 @@ class HttpServerLateReleaseTest inherits QUnit::Test {
         int end = out.find("end of the program\n");
         assertTrue(end >= 0, "the program ran to its end: " + out.substr(0, 4000));
         out = out.substr(end);
-        # what the stop logs: the controller and the listener are stopped, and no step fails
+        # what the stop logs: the controller and the listener are stopped without a drain, and no step fails; a
+        # connection whose request runs or waits is not counted
         assertRegex(sprintf("Async HTTP controller stopping: closing %d connection", state == "connection" ? 1 : 0),
             out);
         assertRegex("stopped listener", out);
+        # the variables of all modules exist when a server that is left is stopped
+        int released = out.find("the modules are released\n");
+        assertTrue(released >= 0, "the modules are released: " + out);
+        assertEq(state !~ /^stop/, out.find("Async HTTP controller stopping") < released, "stopped before: " + out);
+        # the server logs this one: it is stopped itself, not only its controller
+        assertEq(state !~ /^stop/, out.find("stopped listener") < released, "listener stopped before: " + out);
+        if (state == "requests") {
+            # both requests end: the one that runs, and the one that waits for its thread
+            assertRegex("one request runs, one waits", out);
+            assertRegex("request 1 handled", out);
+            assertRegex("request 2 handled", out);
+        }
         if (state =~ /^stop/) {
+            assertRegex("server started in the cleanup", out);
             assertRegex("late call made", out);
+        }
+        if (state == "stop" || state == "stopListenerID") {
+            # code that the stop calls does not wait for the stop, which runs in its thread
+            assertRegex("stop\\(\\) in the notification returned", out);
         }
         assertEq((), (map $1, out.split("\n"), $1 =~ /unhandled|error|exception|failed|did not finish/i));
         assertEq(0, rc);

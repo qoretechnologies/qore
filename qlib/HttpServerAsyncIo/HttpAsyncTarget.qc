@@ -230,7 +230,8 @@ public class HttpAsyncTarget {
         @ref cancelPreparedHttpRequest(). The latter is called when the request is not handled: when its handler-pool
         submission fails, when @ref saveDispatchContext() raises an exception on the handler-pool thread that is
         to run the request (an HTTP/1.1 request), or when the controller was deleted before the request's task ran
-        (a handler pool that outlived its controller).
+        (a handler pool that outlived its controller).  The cancel must undo everything that the preparation did, as the
+        client can send the request again.
 
         The body of an HTTP/1.x request may not have been read yet: a chunked or a large one, or one for which there is
         no room.  If a result is returned for such a request, the connection is closed after the response, also with
@@ -262,7 +263,8 @@ public class HttpAsyncTarget {
 
         The request's connection (an HTTP/1.1 connection; not that of a request on an HTTP/3 connection) is closed
         after this callback has returned, without a response; the request still counts for a stop of its listener
-        until then.
+        until then.  If the handler-pool task of an HTTP/3 request could not run it, the request's stream is reset with
+        \c H3_REQUEST_REJECTED after this callback has returned: the client can send the request again.
 
         A target that the application deletes, also in another thread while this method runs, has no preparation to
         cancel: the request is ended all the same, and the \c OBJECT-ALREADY-DELETED exception of the call is not

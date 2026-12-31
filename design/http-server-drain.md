@@ -286,16 +286,43 @@ listener waits for the reservation's Counter, which `listenerStopped()` decremen
 it raises an exception), unless it runs in a request of the listener or of its QUIC partner
 (`HttpListener::isRequestOfListener()`: the server's request helper, or the controller's
 `isCallerRequestOf()`, which checks `running_dispatch` and `running_stream_conn` and so covers inline requests,
-request preparation and the code that runs after a handler returned), or the calling thread held `lm` already (code
-that the server's `stop()` runs for a listener under `lm`). Every stop of a listener is reserved in
-`stopListenerAccepting()`, however it started, so a later blocking stop waits for it. The server refuses upgrades on a
-draining listener while `listeners_draining` is set (`draining_lids`, filled in `stopListenerAccepting()` and emptied in
-`listenerStopped()`), so a reply pays one member read when no listener stops.
+request preparation and the code that runs after a handler returned).
+
+Code of the application that a stop calls (a stop notification, the handlers of dedicated connections, an override of
+`HttpListener::stop()`), and `listenerStarted()`, which is called with `lm` held, must not wait for a stop, which can
+wait for the calling thread. `isInStopCode()` tells: the thread has a mark in `Priv::StopCodeThreads`, one object that
+the server shares with its listeners, which `runStopIntern()`, `HttpListener::stop()` and
+`HttpListener::stopWithMark()` set, or it holds `lm`. The marks are no thread-local variable: a server that is
+released at the end of the program stops after the variables of the modules were destroyed, when those can no longer
+be assigned. The calls that stop the server or a listener start the stop there and return; `waitStop()` raises an
+exception.
+
+Servers and controllers that are left when the program ends are stopped by the `del` closures of the modules
+(`Priv::ServerExitStops`, `Priv::ControllerExitStops`), after the threads of the program have ended and while the
+variables of all modules exist: a request that arrives meanwhile is handled or refused as at any other time. That stop
+does not drain, but it waits for the handlers that run and for the dedicated connections to close. Without the closures,
+such a request could not end, as its thread can no longer set the thread-local variables that tell its stop what it
+runs, and the stop would wait for it.
+A server that is created later, while the modules are released, is not stopped by the closures but by its destructor.
+
+A request that waits for the stop of the server gives up its counts first (`releaseRequestForListenerStops()`): the
+server keeps a call for each of its listeners that does so (`request_releases`), also for a listener that was deleted
+while it stops. A request that waits for the stop of another listener keeps its count, and `beginListenerStopWait()`
+records the wait (`stop_waits`), as does `beginStopInRequest()` for a stop that runs in the request: a wait that would
+close a circle of requests and stops is not made, and the call returns. A stop that runs in the request cannot return:
+the request gives up its counts instead, as does a request of a QUIC listener that stops its TLS listener. In that
+search a request of a QUIC listener counts as one of its TCP listener too, also when one of the two was deleted
+(`quic_listener_map`).
+
+Every stop of a listener is reserved in `stopListenerAccepting()`, however it started, so a later blocking stop waits
+for it. The server refuses upgrades on a draining listener while `listeners_draining` is set (`draining_lids`, filled in
+`stopListenerAccepting()` and emptied in `listenerStopped()`), so a reply pays one member read when no listener stops.
 
 `HttpListener::stop()` calls the async I/O controller directly (it is given the controller, weakly, and the server's
 `drain_timeout` when it is registered: `setDrainController()`; the TCP listener is given its paired QUIC listener:
-`setQuicDrainPartner()`); its only calls to the server are `stopListenerAccepting()`, `removeAsyncListener()` and
-`listenerStopped()`, through `serverCall()`. Each step is wrapped: an error is logged and the next step runs.
+`setQuicDrainPartner()`); its only calls to the server are `beginStopInRequest()`,
+`stopListenerAccepting()`, `removeAsyncListener()` and `listenerStopped()`, through `serverCall()`. Each step is
+wrapped: an error is logged and the next step runs.
 
 1. `stopAccepting()` (qore#7690): the accept operations are canceled and the listening socket closed; an HTTP/3
    listener sends its sessions a GOAWAY notice, and gets its `h3_token` before its operation can end.
@@ -504,13 +531,14 @@ An HTTP/1.1 dispatch that is handed to the handler pool always ends its count, w
   save fails still cancels its preparation and releases its stream, a WebSocket drainer still ends its work, and
   terminal work still runs once. The body of an HTTP/2 or
   HTTP/3 request reads `aborting_task` after its cleanup block is armed and calls the static
-  `abortMultiplexedRequest()`: the request's handler does not run,
-  the target's preparation of the request is canceled (`cancelPreparedHttpRequest()`, which every successful
-  preparation is paired with), the connection of an HTTP/2 request is closed (no controller serves it any more), and
-  the cleanup block releases the stream. Code that must run once (the end of a stream, the result of a response's
-  transmission, the done callback of a WebSocket connection) is submitted as terminal and runs as it is; dropped, it
-  left its stream's end unreported. The user callbacks of a connection's end (`onWebSocketClose()`,
-  `onSseDisconnect()`) are ordinary work, dropped without the controller, as #8088 decided.
+  `abortMultiplexedRequest()`: the request's handler does not run, the target's preparation of the request is canceled
+  (`cancelPreparedHttpRequest()`, which every successful preparation is paired with), the connection of an HTTP/2
+  request is closed (no controller serves it any more), the stream of an HTTP/3 request, whose connection stays open,
+  is reset with `H3_REQUEST_REJECTED` (`refuseHttp3Stream()`), and the cleanup block releases the stream. Code that
+  must run once (the end of a stream, the result of a response's transmission, the done callback of a WebSocket
+  connection) is submitted as terminal and runs as it is; dropped, it left its stream's end unreported. The user
+  callbacks of a connection's end (`onWebSocketClose()`, `onSseDisconnect()`) are ordinary work, dropped without the
+  controller, as #8088 decided.
   The abort takes no lock of
   the controller, so a stop of the listener that waits for the count never blocks it. A task costs nothing more for
   this than the cancel data given to `ThreadPool::submit()` and the dispatch runner's `try` (+3.2k Ir per call,
@@ -555,19 +583,21 @@ An HTTP/1.1 dispatch that is handed to the handler pool always ends its count, w
   work item and takes it only after the save, so a save that raises leaves it there, and the handler pool's task
   error callback (`ThreadPool::setTaskErrorCallback()`, set once in `Priv::HttpHandlerPool`'s constructor to the
   static `HttpHandlerPool::taskError()`), which the pool calls in the worker only for a task that raises an exception,
-  with the task's cancel data, runs its body (`HttpTaskHandoff::runForDeletedTarget()`, which takes the pool's active
+  with the task's cancel data, runs its body (`HttpTaskHandoff::runForTaskError()`, which takes the pool's active
   count before it takes the work item out of the handoff, so that it is released within it, as in a task, qore#7792)
   and handles the exception. A task whose runner raised before `runHandlerPoolTask()` (a deleted controller) has no
-  pool identity installed then: its work item is released with the task, without running. The callback runs after
-  the task's own count has ended and takes the count again, so a stop in another task of the pool that waits for the
-  count (`peers.waitForZero()`) can return in between, before such a refusal runs; the work item is still released
-  in the worker, within the count. A task that runs costs
-  nothing for this but the cancel data: no `try` and no `on_exit` before the save (moving `runHandlerBody()`'s
-  `on_exit` before the save cost +247 Ir per HTTP/2 and HTTP/3 request). A save that raises for a target that exists
-  still skips the body, whose request gets no response; its connection is counted by the drain, which waits for it
-  until the drain timeout (not a hang). The pool's task cancel callback releases a canceled `HttpTaskHandoff` with
-  nothing done, as before, and its task error callback never runs the body of an HTTP/1.1 dispatch, whose runner
-  ends the dispatch itself (qore#7769).
+  pool identity installed then: its runner ended its work item as its kind says (`HttpTaskHandoff::runAborted()`). A
+  task whose runner the worker never called still has its work item: the callback ends it in the same way, and an
+  HTTP/1.1 dispatch without its request (`HttpHandlerHandoff::abortRefusedDispatch()`), with the pool's identity and
+  active count installed, as the work can stop the controller; the exception is reported. A run
+  whose save failed hands its count over with the work item (`kept_count`, qore#8600), so that the task counts as
+  active until the work has ended. A task whose runner was never called had no count: the callback takes it, so a stop
+  in another task of the pool that waits for the count (`peers.waitForZero()`) can return just before. The work item is
+  released in the worker, within the count. A task that runs costs nothing for this but the cancel data: no `try` and
+  no `on_exit` before the save (moving `runHandlerBody()`'s `on_exit` before the save cost +247 Ir per HTTP/2 and
+  HTTP/3 request). If a save raises for a target that exists, the work item is ended as its kind says, without the
+  dispatch context (`HttpTaskHandoff::runWithoutContext()`, qore#7011). The task error callback never runs the request
+  of an HTTP/1.1 dispatch: if the runner was called, it ends the dispatch itself (qore#7769).
 
 The HTTP/2 and HTTP/3 tasks set `running_stream_conn` and clear it in their existing cleanup.
 
@@ -619,7 +649,7 @@ If the module was initialized by code that cannot create these calls, the tokens
 `HttpServerStopFromSandbox.qtest` tests each stop with and without an interruption, the drains with HTTP/1.1, HTTP/2 and
 HTTP/3, a listener and a stop notification of another isolation domain, an interruption after the claim, and a host that
 waits for a stop in progress. `HttpServerLateRelease.qtest` calls `stopNoWait()` and `stopListenerIDNoWait()` when the
-static variables of the module have been released.
+static variables of the module have been released, for a server that was started while the modules were released.
 
 ### Test hooks
 
