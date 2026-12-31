@@ -85,6 +85,17 @@ public class ExpressionDeclarationsNotAddedTest inherits QUnit::Test {
         }
         # members of a namespace are refused with it
         checkErrors("namespace", 2, getErrors(p, "1); namespace N { const Y = 1; } namespace N { const Y = 1; }\n#"));
+        # a module definition
+        checkErrors("module definition", 1, getErrors(p, "1); module M { version = \"1.0\"; }\n#"));
+
+        # an implicit global variable that the expression uses twice, in a Program without PO_REQUIRE_OUR: each use is
+        # refused
+        Program p1(PO_NO_CHILD_PO_RESTRICTIONS | PO_ALLOW_REPARSE);
+        checkErrors("implicit global variable: two uses", 2, getErrors(p1, "$zz + $zz"));
+        # the Program can still declare the name, with a type
+        p1.parse("our int $zz; sub set() { $zz = 3; } sub get() { return $zz; }", "later");
+        p1.callFunction("set");
+        assertEq(3, p1.callFunction("get"), "implicit global variable: the name is free");
     }
 
     #! checks that there is the given number of errors and that each one is the refusal
