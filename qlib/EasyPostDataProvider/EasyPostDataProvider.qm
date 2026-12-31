@@ -36,9 +36,9 @@
 # do not require child data providers to be present
 %no-child-restrictions
 
-%requires(reexport) DataProvider >= 3.74
+%requires(reexport) DataProvider >= 3.76
 %requires(reexport) RestClient
-%requires(reexport) RestClientIo >= 1.42
+%requires(reexport) RestClientIo >= 1.43
 %requires EasyPostRestClient
 %requires json >= 3.0
 
@@ -1298,6 +1298,10 @@ module EasyPostDataProvider {
       calling code may give it to the client; the log messages of the client now appear in that logger, and
       the client has no logger once that of the data provider is cleared
       (<a href="https://github.com/qoretechnologies/qore/issues/10242">issue 10242</a>)
+    - @ref DataProvider::AbstractDataProvider::updateConnectionObjects() "updateConnectionObjects()" of a trigger
+      raises \c UPDATE-CONNECTION-UNSUPPORTED with the reason \c "webhook", as the webhook was registered with the
+      client of the start; a renewed token is taken over with
+      @ref DataProvider::AbstractDataProvider::updateConnectionToken() "updateConnectionToken()"
 
     @subsection easypostdataproviderv1_4 EasyPostDataProvider v1.4
     - a trigger that is stopped or deleted during its start deletes its webhook at EasyPost

@@ -16,6 +16,18 @@
 
 %exec-class FilePollerConnectionUpdateSandboxTest
 
+#! Records the name of each file and what became of deleting it
+class DeletingObserver inherits DataProvider::Observer {
+    public {
+        list<string> seen = ();
+    }
+
+    update(string id, hash<auto> d) {
+        unlink(d.filepath);
+        push seen, d.name;
+    }
+}
+
 nothing sub change_provider(object o, object n) {
     o.updateConnectionObjects(n, n);
 }
@@ -25,9 +37,14 @@ class FilePollerConnectionUpdateSandboxTest inherits QUnit::Test {
         TmpDir tmp();
         string one = tmp.path + "/one";
         string two = tmp.path + "/two";
+        #! loaded by trusted code first
+        string host_module_path = tmp.path + "/FileUpdateHostModule.qm";
+        #! the number of modules that sandboxed code loaded
+        int modules = 0;
 
+        #! Modules that are loaded by their path; each has the sandbox of the code that loads it first
         const PathModuleCode = "%modern
-module FileUpdatePathModule {
+module FileUpdatePath%dModule {
     version = '1.0';
     desc = 'test module';
     author = 'test';
@@ -37,6 +54,16 @@ module FileUpdatePathModule {
 public nothing sub path_change(object p, object d) { p.updateConnectionObjects(d, d); }
 public class PathChanger { change(object p, object d) { p.updateConnectionObjects(d, d); } }
 public nothing sub path_change_through(code f, object p, object d) { f(p, d); }
+";
+        const HostModuleCode = "%modern
+module FileUpdateHostModule {
+    version = '1.0';
+    desc = 'test module';
+    author = 'test';
+    url = 'http://qore.org';
+    license = 'MIT';
+}
+public nothing sub host_change(object p, object d) { p.updateConnectionObjects(d, d); }
 ";
         const Source = "
 %requires DataProvider
@@ -53,6 +80,7 @@ object sub create(string path) {
 object sub create_own(string path) { return new OwnProvider({'path': path}); }
 auto sub run(code f) { return f(); }
 nothing sub change(object p, object d) { p.updateConnectionObjects(d, d); }
+nothing sub change_by_host_module(object p, object d) { host_change(p, d); }
 code sub get_ref(object p) { return \\p.updateConnectionObjects(); }
 code sub get_closure(object p, object d) { return sub () { p.updateConnectionObjects(d, d); }; }
 class LocalChanger { change(object p, object d) { p.updateConnectionObjects(d, d); } }
@@ -73,24 +101,33 @@ nothing sub change_through_module(code f, object p, object d) { path_change_thro
         addTestCase("trusted code that sandboxed code calls", \calledTest());
         addTestCase("a provider with more access than the sandbox", \accessTest());
         addTestCase("a provider class of sandboxed code is refused", \subclassTest());
+        addTestCase("the new directory is not one of the sandbox", \folderTest(), False);
+        addTestCase("the new directory is one of the sandbox", \folderTest(), True);
         mkdir(one);
         mkdir(two);
+        makeModule(host_module_path, HostModuleCode);
         set_return_value(main());
     }
 
+    private makeModule(string module_path, string code_text) {
+        File f();
+        f.open2(module_path, O_CREAT | O_WRONLY | O_TRUNC);
+        f.write(code_text);
+    }
+
+    #! A Program of sandboxed code, which can use a module of trusted code and one that it loads itself
     private Program program(int options = PO_NEW_STYLE) {
-        string module_path = tmp.path + "/FileUpdatePathModule.qm";
-        if (!is_file(module_path)) {
-            File f();
-            f.open2(module_path, O_CREAT | O_WRONLY | O_TRUNC);
-            f.write(PathModuleCode);
-        }
+        # a module that a sandbox loaded by its path is not available to another one, so each has its own
+        ++modules;
+        string module_path = sprintf("%s/FileUpdatePath%dModule.qm", tmp.path, modules);
+        makeModule(module_path, sprintf(PathModuleCode, modules));
         SandboxManager sm();
         sm.setFilesystemDefaultPolicy(True);
         Program p(options);
+        p.loadModule(host_module_path);
+        p.setSandboxManager(sm);
         p.loadModule(module_path);
         p.parse(Source, "sandbox");
-        p.setSandboxManager(sm);
         return p;
     }
 
@@ -100,11 +137,15 @@ nothing sub change_through_module(code f, object p, object d) { path_change_thro
         return d;
     }
 
-    #! the directory that the provider polls
-    private string path(object provider) {
-        object poller = cast<Reflection::NormalMember>(
+    private object getPoller(object provider) {
+        return cast<Reflection::NormalMember>(
             Reflection::Class::forName("FilePoller::FilePollerDataProviderBase").getMember("poller"))
             .getValue(provider);
+    }
+
+    #! the directory that the provider polls
+    private string path(object provider) {
+        object poller = getPoller(provider);
         return cast<Reflection::NormalMember>(
             Reflection::Class::forName("FilePoller::FilePoller").getMember("path")).getValue(poller);
     }
@@ -125,6 +166,11 @@ nothing sub change_through_module(code f, object p, object d) { path_change_thro
         assertEq(two, path(provider));
         assertThrows("UPDATE-CONNECTION-ERROR", \provider.updateConnectionObjects(), (provider, provider));
         assertEq(two, path(provider));
+        # trusted code chose the module that makes the call
+        Program host(PO_NEW_STYLE);
+        host.loadModule(host_module_path);
+        host.callFunction("host_change", provider, dir(one));
+        assertEq(one, path(provider));
     }
 
     containerTest(int options) {
@@ -134,6 +180,44 @@ nothing sub change_through_module(code f, object p, object d) { path_change_thro
         });
         provider.updateConnectionObjects(dir(two), dir(two));
         assertEq(two, path(provider));
+    }
+
+    #! Trusted code gives a provider of the sandbox another directory, but not more access than the sandbox has
+    folderTest(bool allowed) {
+        string first = sprintf("%s/first-%d", tmp.path, allowed);
+        string second = sprintf("%s/second-%d", tmp.path, allowed);
+        foreach string folder in ((first, second)) {
+            mkdir(folder);
+            File f();
+            f.open2(folder + "/" + basename(folder), O_CREAT | O_WRONLY);
+            f.write("data");
+        }
+        SandboxManager sm();
+        sm.setFilesystemDefaultPolicy(False);
+        sm.addFilesystemAllowedPath(first, QSEC_READ | QSEC_WRITE | QSEC_DELETE);
+        if (allowed) {
+            sm.addFilesystemAllowedPath(second, QSEC_READ | QSEC_WRITE | QSEC_DELETE);
+        }
+        Program p(PO_NEW_STYLE);
+        p.parse("%requires FilePoller
+object sub create(string path) { return new FilePoller::FileDelayedPollerDataProvider({'path': path}); }", "sandbox");
+        p.setSandboxManager(sm);
+        object provider = p.callFunction("create", first);
+        DeletingObserver observer();
+        provider.registerObserver(observer);
+        # one poll in this thread
+        assertTrue(getPoller(provider).runOnce());
+        assertEq((basename(first),), observer.seen);
+        provider.updateConnectionObjects(dir(second), dir(second));
+        assertEq(second, path(provider));
+        if (allowed) {
+            assertTrue(getPoller(provider).runOnce());
+            assertEq((basename(first), basename(second)), observer.seen);
+        } else {
+            assertThrows("FILESYSTEM-ACCESS-DENIED", sub () { getPoller(provider).runOnce(); });
+            assertEq((basename(first),), observer.seen);
+            assertTrue(is_file(second + "/" + basename(second)));
+        }
     }
 
     refusedTest() {
@@ -157,6 +241,8 @@ nothing sub change_through_module(code f, object p, object d) { path_change_thro
             assertThrows("PERMISSION-DENIED", sub () { c(); }, NOTHING, i.key + " by closure");
             assertThrows("PERMISSION-DENIED", sub () { p.callFunction("path_change", o, d); }, NOTHING,
                 i.key + " by module");
+            assertThrows("PERMISSION-DENIED", sub () { p.callFunction("change_by_host_module", o, d); }, NOTHING,
+                i.key + " by a module of trusted code");
             # trusted code calls an object of the sandbox, which makes the call
             foreach string function in (("make_local_changer", "make_module_changer")) {
                 object changer = p.callFunction(function);

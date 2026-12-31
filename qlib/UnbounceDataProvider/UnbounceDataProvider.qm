@@ -30,9 +30,9 @@
 # strict argument handling
 # enable all warnings
 
-%requires(reexport) DataProvider >= 3.70
+%requires(reexport) DataProvider >= 3.76
 %requires(reexport) UnbounceRestClient
-%requires(reexport) RestClientIo >= 1.42
+%requires(reexport) RestClientIo >= 1.43
 %requires Logger >= 1.12
 
 module UnbounceDataProvider {
@@ -728,6 +728,10 @@ module UnbounceDataProvider {
       calling code may give it to the client; the log messages of the client now appear in that logger, and
       the client has no logger once that of the data provider is cleared
       (<a href="https://github.com/qoretechnologies/qore/issues/10242">issue 10242</a>)
+    - a running event source takes over a changed connection with
+      @ref DataProvider::AbstractDataProvider::updateConnectionObjects() "updateConnectionObjects()" and keeps its
+      position, and a renewed token with @ref DataProvider::AbstractDataProvider::updateConnectionToken()
+      "updateConnectionToken()"
 
     @subsection unbouncedataproviderv1_5 UnbounceDataProvider v1.5
     - guarded transport retries with @ref RestClientIo::RestClientIo::canRepeatRequest() so non-idempotent requests are not repeated after they may have reached the server (<a href="https://github.com/qoretechnologies/qore/issues/10441">issue 10441</a>)

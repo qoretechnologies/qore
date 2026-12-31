@@ -30,7 +30,8 @@
 # strict argument handling
 # enable all warnings
 
-%requires(reexport) DataProvider >= 3.74
+%requires(reexport) DataProvider >= 3.76
+%requires RestClientIo >= 1.43
 %requires Logger >= 1.7
 %requires(reexport) InstantlyRestClient
 %requires json
@@ -38,7 +39,7 @@
 module InstantlyDataProvider {
     # the module registers process-wide functionality (data provider factories, types, apps or callbacks)
     domains = "PROCESS_CONTROL";
-    version = "1.8";
+    version = "1.9";
     desc = "User module providing a data provider API for Instantly email outreach and sales automation";
     author = "Qore Technologies <info@qoretechnologies.com>";
     url = "https://qore.org";
@@ -2107,6 +2108,12 @@ printf("Created lead: %s\n", result.id);
     @endcode
 
     @section instantlydataproviderrelnotes Release Notes
+
+    @subsection instantlydataproviderv1_9 InstantlyDataProvider v1.9
+    - @ref DataProvider::AbstractDataProvider::updateConnectionObjects() "updateConnectionObjects()" of a trigger
+      raises \c UPDATE-CONNECTION-UNSUPPORTED with the reason \c "webhook", as the webhook was registered with the
+      client of the start; a renewed token is taken over with
+      @ref DataProvider::AbstractDataProvider::updateConnectionToken() "updateConnectionToken()"
 
     @subsection instantlydataproviderv1_8 InstantlyDataProvider v1.8
     - the event actions have the option for the campaign to watch, and its value reaches the event

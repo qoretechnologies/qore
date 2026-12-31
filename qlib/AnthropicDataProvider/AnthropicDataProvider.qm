@@ -30,9 +30,9 @@
 # strict argument handling
 # enable all warnings
 
-%requires(reexport) DataProvider >= 3.75
+%requires(reexport) DataProvider >= 3.76
 %requires(reexport) AnthropicRestClient
-%requires RestClientIo >= 1.42
+%requires RestClientIo >= 1.43
 # Mime 1.10 refuses a form-data part name, filename or content type with a line break (qore#9094)
 %requires Mime >= 1.10
 
@@ -673,6 +673,9 @@ if (result.tool_calls) {
       calling code may give it to the client; the log messages of the client now appear in that logger, and
       the client has no logger once that of the data provider is cleared
       (<a href="https://github.com/qoretechnologies/qore/issues/10242">issue 10242</a>)
+    - @ref DataProvider::AbstractDataProvider::updateConnectionObjects() "updateConnectionObjects()" raises
+      \c UPDATE-CONNECTION-UNSUPPORTED with the reason \c "client"; a renewed token is taken over with
+      @ref DataProvider::AbstractDataProvider::updateConnectionToken() "updateConnectionToken()"
 
     @subsection anthropicdataprovider_v1_6_0 AnthropicDataProvider v1.6
     - fixed the thread that delivers the events of a streamed response (\c AnthropicMessageStreamDataProvider):
