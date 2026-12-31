@@ -196,8 +196,8 @@ dates to a `DateTime` custom scalar (ISO-8601 via the executor coercer hook), bi
 free-form hashes to `JSON`; list types to GraphQL lists; object/hash types with declared fields to
 generated nested GraphQL object types. Recursion is bounded by the depth (`max_type_depth`)
 and by the number of generated types (`max_generated_types`, counted level by level for each provider) with a
-`JSON` fallback for unbounded/recursive types. (Note: "soft" Qore types report `isList()` true but have no
-element type, so a real list is detected by the presence of an element type.)
+`JSON` fallback for unbounded/recursive types. ("Soft" scalar types, which convert a list, and optional
+objects are no lists: `isList()` tells the type of the values.)
 
 GraphQL forbids using an output object type in input position, so a non-scalar field appearing in a
 mutation argument (`create`/`update`-`set`/`upsert`, the record `Input`) gets a *parallel* `input`
