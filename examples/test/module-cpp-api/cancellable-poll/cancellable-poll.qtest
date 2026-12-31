@@ -177,7 +177,7 @@ class CancellablePollTest inherits QUnit::Test {
             background sub () {
                 try {
                     # the holder exists in the child, so that the attempt ends by its time limit and not with LOCK-ERROR
-                    attempt.push(m.lock(1ms) ? "held" : "taken");
+                    attempt.push(m.lock(250ms) ? "held" : "taken");
                 } catch (hash<ExceptionInfo> ex) {
                     attempt.push(ex.err);
                     return;

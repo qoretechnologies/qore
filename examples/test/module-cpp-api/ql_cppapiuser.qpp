@@ -232,10 +232,27 @@ bool is_exception(ExceptionSink& sink, const char* err) {
     return v.getType() == NT_STRING && !strcmp(v.get<const QoreStringNode>()->c_str(), err);
 }
 
-// returns true if the descriptor is readable now
-bool is_readable(int fd) {
+// returns 1 if the descriptor is readable now, 0 if not, and -1 if it cannot be polled, as when it is not open: poll()
+// returns 1 for such a descriptor too
+int get_read_state(int fd) {
     struct pollfd pfd = {fd, POLLIN, 0};
-    return poll(&pfd, 1, 0) > 0;
+    int rc;
+    while ((rc = poll(&pfd, 1, 0)) < 0 && errno == EINTR) {
+    }
+    if (!rc) {
+        return 0;
+    }
+    return rc > 0 && (pfd.revents & POLLIN) && !(pfd.revents & (POLLNVAL | POLLERR)) ? 1 : -1;
+}
+
+// returns true if the descriptor is open and readable now
+bool is_readable(int fd) {
+    return get_read_state(fd) == 1;
+}
+
+// returns true if the descriptor is open and not readable now
+bool is_quiet(int fd) {
+    return !get_read_state(fd);
 }
 
 // a wait on no descriptor of the caller; returns true if it ends as expected (err: the exception, or nullptr if the
@@ -284,7 +301,7 @@ bool cancels_itself(int fd) {
 
 // a child with an inherited registration creates a child of its own; returns 0, or the number of the check that failed
 int fork_wakeup_grandchild(int fd) {
-    if (!check_gives(nullptr) || is_readable(fd)) {
+    if (!check_gives(nullptr) || !is_quiet(fd)) {
         return 2;
     }
     ExceptionSink sink;
@@ -300,7 +317,7 @@ int fork_wakeup_grandchild(int fd) {
         if (!go.waitByte()) {
             _exit(1);
         }
-        if (!check_gives(nullptr) || is_readable(fd)) {
+        if (!check_gives(nullptr) || !is_quiet(fd)) {
             _exit(2);
         }
         if (!cancels_itself(fd)) {
@@ -337,7 +354,7 @@ int fork_wakeup_lock(int fd, TestPipe& go, TestPipe& up, const ResolvedCallRefer
         return 2;
     }
     // the parent's request is not the child's
-    if (!check_gives(nullptr) || is_readable(fd)) {
+    if (!check_gives(nullptr) || !is_quiet(fd)) {
         return 3;
     }
     {
@@ -378,7 +395,7 @@ int fork_wakeup_child(ForkWakeupStep step, int fd, TestPipe& go, TestPipe& up, c
                 return 2;
             }
             // a loop that goes on waiting must not spin
-            return is_readable(fd) ? 3 : 0;
+            return is_quiet(fd) ? 0 : 3;
 
         case ForkWakeupStep::Poll:
             if (!go.waitByte()) {
@@ -401,11 +418,11 @@ int fork_wakeup_child(ForkWakeupStep step, int fd, TestPipe& go, TestPipe& up, c
             if (!check_gives(nullptr)) {
                 return 2;
             }
-            return is_readable(fd) ? 3 : 0;
+            return is_quiet(fd) ? 0 : 3;
 
         case ForkWakeupStep::Cancel:
             // the first check empties the channel, so that only the request can make it readable
-            if (!check_gives(nullptr) || is_readable(fd)) {
+            if (!check_gives(nullptr) || !is_quiet(fd)) {
                 return 3;
             }
             if (qore_cancel_thread(q_gettid(), "cpp api fork child")) {
@@ -415,7 +432,7 @@ int fork_wakeup_child(ForkWakeupStep step, int fd, TestPipe& go, TestPipe& up, c
 
         case ForkWakeupStep::Own:
             // the first check empties the channel, so that only the request can make it readable
-            if (!check_gives(nullptr) || is_readable(fd)) {
+            if (!check_gives(nullptr) || !is_quiet(fd)) {
                 return 1;
             }
             if (qore_cancel_thread(q_gettid(), "cpp api fork child")) {
@@ -435,7 +452,7 @@ int fork_wakeup_child(ForkWakeupStep step, int fd, TestPipe& go, TestPipe& up, c
             if (!wait_ends(10, nullptr)) {
                 return 1;
             }
-            if (is_readable(fd)) {
+            if (!is_quiet(fd)) {
                 return 2;
             }
             int tid = q_gettid();
@@ -472,7 +489,7 @@ int fork_wakeup_child(ForkWakeupStep step, int fd, TestPipe& go, TestPipe& up, c
             if (!check_gives(nullptr)) {
                 return 5;
             }
-            if (is_readable(fd)) {
+            if (!is_quiet(fd)) {
                 return 6;
             }
             return wait_ends(10, nullptr) ? 0 : 7;
@@ -481,7 +498,7 @@ int fork_wakeup_child(ForkWakeupStep step, int fd, TestPipe& go, TestPipe& up, c
             if (!go.waitByte()) {
                 return 1;
             }
-            if (!check_gives(nullptr) || is_readable(fd)) {
+            if (!check_gives(nullptr) || !is_quiet(fd)) {
                 return 2;
             }
             // the outer registration goes on after the end of the inner one
@@ -510,7 +527,7 @@ int fork_wakeup_child(ForkWakeupStep step, int fd, TestPipe& go, TestPipe& up, c
                 return 3;
             }
             // the next check of the outer registration creates the channel
-            if (!check_gives(nullptr) || is_readable(fd)) {
+            if (!check_gives(nullptr) || !is_quiet(fd)) {
                 return 4;
             }
             if (!cancels_itself(fd)) {
@@ -1966,12 +1983,11 @@ bool cpp_api_wakeup_fd_readable() {
     if (*xsink || cwh.fd() < 0) {
         return false;
     }
-    struct pollfd pfd = {cwh.fd(), POLLIN, 0};
-    int rc = poll(&pfd, 1, 0);
-    if (rc < 0) {
-        return xsink->raiseErrnoException("POLL-ERROR", errno, "poll() failed");
+    int state = get_read_state(cwh.fd());
+    if (state < 0) {
+        return xsink->raiseException("POLL-ERROR", "the wakeup descriptor cannot be polled");
     }
-    return rc > 0;
+    return state > 0;
 }
 
 //! creates a child process with fork() while the calling thread has an active wakeup registration
@@ -2003,7 +2019,8 @@ bool cpp_api_wakeup_fd_readable() {
     - \c readable: @ref True if the parent's wakeup descriptor is readable after the child has ended
     - \c delivered: @ref True if the parent's check then raises \c THREAD-CANCELLED
 
-    @throw FORK-WAKEUP-ERROR the step is unknown, \a locked is missing, or a system call failed
+    @throw FORK-WAKEUP-ERROR the step is unknown, \a locked is missing, the wakeup descriptor is readable
+    before the fork() with \c "lock", or a system call failed
 */
 hash<auto> cpp_api_fork_in_registration(string step, *code locked) [dom=PROCESS] {
     std::optional<ForkWakeupStep> s = get_fork_wakeup_step(step->c_str());
@@ -2019,6 +2036,10 @@ hash<auto> cpp_api_fork_in_registration(string step, *code locked) [dom=PROCESS]
     }
     if (cwh.fd() < 0) {
         return xsink->raiseException("FORK-WAKEUP-ERROR", "there is no wakeup descriptor");
+    }
+    // only a channel that the child makes can then be readable in it before the parent is cancelled
+    if (*s == ForkWakeupStep::Lock && !is_quiet(cwh.fd())) {
+        return xsink->raiseException("FORK-WAKEUP-ERROR", "the wakeup descriptor is readable before the fork()");
     }
     const bool no_channel = *s == ForkWakeupStep::NoChannel || *s == ForkWakeupStep::NestedNoChannel;
     std::optional<QoreCancelWakeupHelper> inner;
@@ -2084,8 +2105,7 @@ hash<auto> cpp_api_fork_in_registration(string step, *code locked) [dom=PROCESS]
         kill(pid, SIGKILL);
     }
     int child = wait_child(pid);
-    struct pollfd pfd = {cwh.fd(), POLLIN, 0};
-    bool readable = poll(&pfd, 1, 0) > 0;
+    const int state = get_read_state(cwh.fd());
     bool delivered = false;
     {
         ExceptionSink sink;
@@ -2098,9 +2118,12 @@ hash<auto> cpp_api_fork_in_registration(string step, *code locked) [dom=PROCESS]
     if (!ok || child == -2) {
         return xsink->raiseException("FORK-WAKEUP-ERROR", ok ? "waitpid() failed" : "the parent's step failed");
     }
+    if (state < 0) {
+        return xsink->raiseException("FORK-WAKEUP-ERROR", "the parent's wakeup descriptor cannot be polled");
+    }
     ReferenceHolder<QoreHashNode> rv(new QoreHashNode(autoTypeInfo), xsink);
     rv->setKeyValue("child", child, xsink);
-    rv->setKeyValue("readable", readable, xsink);
+    rv->setKeyValue("readable", state > 0, xsink);
     rv->setKeyValue("delivered", delivered, xsink);
     return rv.release();
 }
