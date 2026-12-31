@@ -3286,6 +3286,7 @@ void QoreModuleManager::addModule(QoreAbstractModule* m) {
     if (!m->reg_seq) {
         m->reg_seq = module_reg_seq.fetch_add(1, std::memory_order_acq_rel) + 1;
     }
+    m->reg_tid = q_gettid();
     map.insert(module_map_t::value_type(m->getName(), m));
     qore_clear_module_load_fail_cache();
     // the Program of a registered user module (source or AOT) is deleted only by cleanup: it gets module lifetime,
@@ -4258,21 +4259,32 @@ int QoreModuleManager::registerAOTStaticModuleIntern(ExceptionSink& xsink, QoreP
 
     OptLocker ol(&mutex);
 
-    // see if the module is already registered with QMM; if so skip the init path
-    // and just stitch it into the target program
-    QoreAbstractModule* mi = findModuleUnlocked(feature);
-    // as for a file load (see loadModuleIntern()): a module that code that is not trusted chose is used only by code
-    // with the same sandbox, and not by other code (issue #5986)
-    if (mi && mi->isTenantChosen() && !mayUseTenantModule(*mi, tpgm)) {
-        module_load_last_policy_refused = true;
-        module_raise_tenant_module_refused(xsink, *mi, feature, tpgm);
-        return -1;
-    }
-    if (mi && mi->isInitFailed()) {
-        mi->reportInitFailure(xsink, feature);
-        return -1;
-    }
-    if (!mi) {
+    QoreAbstractModule* mi;
+    while (true) {
+        // as for a file load (see loadModuleIntern()): wait for a load of the module in another thread; one in
+        // progress in this thread is tolerated
+        if (int rc = waitForModuleLoad(feature, tpgm, xsink)) {
+            return rc < 0 ? -1 : 0;
+        }
+
+        // see if the module is already registered with QMM; if so skip the init path
+        // and just stitch it into the target program
+        mi = findModuleUnlocked(feature);
+        // as for a file load (see loadModuleIntern()): a module that code that is not trusted chose is used only by
+        // code with the same sandbox, and not by other code (issue #5986)
+        if (mi && mi->isTenantChosen() && !mayUseTenantModule(*mi, tpgm)) {
+            module_load_last_policy_refused = true;
+            module_raise_tenant_module_refused(xsink, *mi, feature, tpgm);
+            return -1;
+        }
+        if (mi && mi->isInitFailed()) {
+            mi->reportInitFailure(xsink, feature);
+            return -1;
+        }
+        if (mi) {
+            break;
+        }
+
         // a statically linked module is not library code: its code is linked into the program, not loaded from the
         // process-wide module path, whatever path label it was given.  It is checked as a file load of the module
         // from outside the module path (see loadBinaryModuleFromPath()), for the code that calls the registration
@@ -4328,9 +4340,17 @@ int QoreModuleManager::registerAOTStaticModuleIntern(ExceptionSink& xsink, QoreP
                 aot_info.appended_module_paths, tenant_dirs);
         }
         std::string available;
-        if (!aot_info.unavailable_optional_modules.empty()
-                && findAvailableOptionalModule(xsink, aot_info.unavailable_optional_modules, tpgm,
-                    available)) {
+        const bool stale = !aot_info.unavailable_optional_modules.empty()
+            && findAvailableOptionalModule(xsink, aot_info.unavailable_optional_modules, tpgm, available);
+        if (xsink) {
+            return -1;
+        }
+        // the search releases the lock while it loads a module; it stays held from here until the name of this module
+        // is reserved by loadBinaryModuleFromDesc()
+        if (isNameTaken(feature)) {
+            continue;
+        }
+        if (stale) {
             // a statically linked module has no source module to load instead: it is used, and the missing
             // functionality is always reported, as for a .qmod without its source
             qore_report_module_load_warning(xsink, nullptr, QP_WARN_MODULES, true, "BINARY-MODULE-STALE",
@@ -4341,9 +4361,6 @@ int QoreModuleManager::registerAOTStaticModuleIntern(ExceptionSink& xsink, QoreP
             if (xsink) {
                 return -1;
             }
-        }
-        if (xsink) {
-            return -1;
         }
         // restore info hash for the descriptor handoff
         mod_info.info = info_holder.release();
@@ -4356,6 +4373,7 @@ int QoreModuleManager::registerAOTStaticModuleIntern(ExceptionSink& xsink, QoreP
         if (!mi || xsink) {
             return -1;
         }
+        break;
     }
 
     // mirror qore_check_load_module_intern: attach child modules declared with %try-child-module, then
@@ -4799,8 +4817,16 @@ QoreAbstractModule* QoreModuleManager::loadModuleIntern(ExceptionSink& xsink, Ex
 
     bool local_not_found = false;
     bool* nf_ptr = not_found ? not_found : &local_not_found;
-    QoreAbstractModule* rv = loadModuleInternBody(xsink, wsink, name, pgm, reexport, op, version, src, mpgm,
-        load_opt, warning_mask, mod_desc_func, path_pgm, nf_ptr);
+    bool name_taken = false;
+    QoreAbstractModule* rv;
+    // the load starts again if another thread took the name of the module while the lock was released: it waits for
+    // that thread, and every check is made again
+    do {
+        rv = loadModuleInternBody(xsink, wsink, name, pgm, reexport, op, version, src, mpgm, load_opt, warning_mask,
+            mod_desc_func, path_pgm, nf_ptr, name_taken);
+        // a load into a given Program, whose reference the call takes, loads no binary module
+        assert(!name_taken || (!rv && !mpgm));
+    } while (name_taken);
 
     bool this_init_failed = false;
     bool this_other_thread_failed = false;
@@ -4841,13 +4867,134 @@ QoreAbstractModule* QoreModuleManager::loadModuleIntern(ExceptionSink& xsink, Ex
     return rv;
 }
 
+int QoreModuleManager::waitForModuleLoad(const char* name, QoreProgram* ctx_pgm, ExceptionSink& xsink) {
+    while (true) {
+        module_load_map_t::iterator i = module_load_map.find(name);
+        if (i == module_load_map.end()) {
+            break;                              // NOT_LOADED: we become the single writer
+        }
+        ModuleLoadEntry& e = i->second;
+        if (e.state == MLS_INITIALIZING) {
+            if (e.owner_tid == q_gettid()) {
+                // same thread already loading this feature: in-progress recursion, tolerated as before
+                return 1;
+            }
+            // another thread is initializing this feature; detect a genuine cross-thread cycle
+            // before parking, so a real circular dependency raises instead of deadlocking silently
+            const int owner_tid = e.owner_tid;
+            if (checkModuleLoadCycle(name, owner_tid, &e, xsink)) {
+                return -1;
+            }
+            ++e.waiters;
+            ++module_load_waiting;
+#ifdef DEBUG
+            dbg_load_waiter_cond.broadcast();
+#endif
+            int wait_rc = module_load_cond.waitWithInterrupt(mutex, &xsink);
+#ifdef DEBUG
+            if (wait_rc == QORE_COND_RESULT_INTERRUPTED) {
+                const char* hold_mod = getenv("QORE_TEST_WAIT_FOR_TERMINAL_ON_CANCEL_MODULE");
+                if (hold_mod && !strcmp(hold_mod, name)) {
+                    while (true) {
+                        module_load_map_t::iterator hi = module_load_map.find(name);
+                        if (hi == module_load_map.end() || hi->second.owner_tid != owner_tid
+                                || hi->second.state == MLS_FAILED || hi->second.state == MLS_LOADED) {
+                            break;
+                        }
+                        module_load_cond.wait(mutex);
+                    }
+                }
+            }
+#endif
+            --module_load_waiting;
+            // NOTE: the entry may have been erased while we were unlocked; re-find below.  Decrement
+            // the waiter count on the (possibly still-present) entry and drop our wait-for edge.
+            module_load_map_t::iterator wi = module_load_map.find(name);
+            if (wi != module_load_map.end() && wi->second.owner_tid == owner_tid) {
+                assert(wi->second.waiters);
+                --wi->second.waiters;
+                // if this interrupted waiter was the last waiter on an already-terminal entry,
+                // clean up the entry so later loads do not observe a stale MLS_FAILED/MLS_LOADED state
+                if (wait_rc == QORE_COND_RESULT_INTERRUPTED && wi->second.waiters == 0
+                        && (wi->second.state == MLS_FAILED || wi->second.state == MLS_LOADED)) {
+                    module_load_map.erase(wi);
+                }
+            }
+            clearModuleLoadWaitEdge(q_gettid());
+            if (wait_rc == QORE_COND_RESULT_INTERRUPTED) {
+                return -1;
+            }
+            continue;                           // re-check terminal state / new owner
+        }
+        if (e.state == MLS_FAILED) {
+            if (e.owner_tid == q_gettid()) {
+                // this thread's own prior load failed and left the terminal entry for parked waiters;
+                // allow this thread to retry instead of misreporting it as another thread's failure
+                if (e.waiters == 0) {
+                    module_load_map.erase(i);
+                }
+                break;
+            }
+            // the owning thread's load failed; propagate rather than silently re-running a broken
+            // binary init in every waiter (thundering herd).  Mark thread-local flag so the waiting
+            // thread never caches another thread's failure under its own key (qore#8988 fu2 B1').
+            module_load_last_other_thread_failed = true;
+            std::string err = e.err.empty() ? std::string("LOAD-MODULE-ERROR") : e.err;
+            std::string desc = e.desc;
+            const bool err_sandboxed = e.err_sandboxed;
+            const qore_program_id_t err_pgm_id = e.err_pgm_id;
+            const bool err_host_origin = e.err_host_origin;
+            const qore_program_id_t loader_pgm_id = e.loader_pgm_id;
+            if (e.waiters == 0) {
+                module_load_map.erase(i);       // last observer GCs the terminal entry
+            }
+            // sandboxed code is told neither that the load was that of other code nor the error of that code: only
+            // the error of a load that the code of the same Program made (qore#9004)
+            if (module_msg_hides_other_loads(ctx_pgm)
+                    && !(loader_pgm_id && qore_module_load_requester_id() == loader_pgm_id)) {
+                xsink.raiseException("LOAD-MODULE-ERROR", "module '%s' failed to load", name);
+                return -1;
+            }
+            xsink.raiseException(err.c_str(), "module '%s' failed to load in another thread%s%s",
+                name, desc.empty() ? "" : ": ", desc.c_str());
+            // the text that sandboxed code chose is reported marked in every waiting thread (qore#7232)
+            if (err_sandboxed) {
+                qore_mark_last_exception_sandboxed(xsink, err_pgm_id);
+            }
+            // the paths of the host in the text of trusted code are scrubbed for restricted code (qore#9181)
+            qore_set_last_exception_host_origin(xsink, err_host_origin);
+            return -1;
+        }
+        // MLS_LOADED: the module is registered; GC the terminal entry if we are the last observer and
+        // fall through to the module-map lookup below, which returns the loaded module
+        if (e.waiters == 0) {
+            module_load_map.erase(i);
+        }
+        break;
+    }
+    return 0;
+}
+
+bool QoreModuleManager::isNameTaken(const char* name) {
+    module_load_map_t::iterator i = module_load_map.find(name);
+    // an entry that has ended without an error is left for its waiters only; the module, if any, is registered
+    if (i != module_load_map.end() && i->second.state != MLS_LOADED && i->second.owner_tid != q_gettid()) {
+        return true;
+    }
+    QoreAbstractModule* mi = findModuleUnlocked(name);
+    return mi && mi->getRegistrationTid() != q_gettid();
+}
+
 QoreAbstractModule* QoreModuleManager::loadModuleInternBody(ExceptionSink& xsink, ExceptionSink& wsink, const char* name,
         QoreProgram* pgm, bool reexport, mod_op_e op, version_list_t* version, const char* src, QoreProgram* mpgm,
         unsigned load_opt, int warning_mask, qore_binary_module_desc_t mod_desc_func, QoreProgram* path_pgm,
-        bool* not_found) {
+        bool* not_found, bool& name_taken) {
+    // true if the load starts again
+    const bool again = name_taken;
+    name_taken = false;
     assert(!version || (version && op != MOD_OP_NONE));
 #ifdef DEBUG
-    if (name) {
+    if (name && !again) {
         std::lock_guard<std::mutex> lock(dbg_mod_attempts_mtx_storage.value);
         ++dbg_mod_attempts_storage.value[name];
     }
@@ -4925,7 +5072,7 @@ QoreAbstractModule* QoreModuleManager::loadModuleInternBody(ExceptionSink& xsink
             "is already being unloaded during process shutdown", name);
         return nullptr;
     }
-    if (!findModuleUnlocked(name) && teardown_deleted.find(name) != teardown_deleted.end()) {
+    if (!again && !findModuleUnlocked(name) && teardown_deleted.find(name) != teardown_deleted.end()) {
         if (!teardown_reloaded.insert(name).second) {
             xsink.raiseExceptionArg("LOAD-MODULE-ERROR", new QoreStringNode(name), "cannot load module '%s': the "
                 "module has already been unloaded during process shutdown", name);
@@ -4933,110 +5080,9 @@ QoreAbstractModule* QoreModuleManager::loadModuleInternBody(ExceptionSink& xsink
         }
     }
 
-    // check for recursive / concurrent loads
-    while (true) {
-        module_load_map_t::iterator i = module_load_map.find(name);
-        if (i == module_load_map.end()) {
-            break;                              // NOT_LOADED: we become the single writer
-        }
-        ModuleLoadEntry& e = i->second;
-        if (e.state == MLS_INITIALIZING) {
-            if (e.owner_tid == q_gettid()) {
-                // same thread already loading this feature: in-progress recursion, tolerated as before
-                return nullptr;
-            }
-            // another thread is initializing this feature; detect a genuine cross-thread cycle
-            // before parking, so a real circular dependency raises instead of deadlocking silently
-            const int owner_tid = e.owner_tid;
-            if (checkModuleLoadCycle(name, owner_tid, &e, xsink)) {
-                return nullptr;
-            }
-            ++e.waiters;
-            ++module_load_waiting;
-#ifdef DEBUG
-            dbg_load_waiter_cond.broadcast();
-#endif
-            int wait_rc = module_load_cond.waitWithInterrupt(mutex, &xsink);
-#ifdef DEBUG
-            if (wait_rc == QORE_COND_RESULT_INTERRUPTED) {
-                const char* hold_mod = getenv("QORE_TEST_WAIT_FOR_TERMINAL_ON_CANCEL_MODULE");
-                if (hold_mod && !strcmp(hold_mod, name)) {
-                    while (true) {
-                        module_load_map_t::iterator hi = module_load_map.find(name);
-                        if (hi == module_load_map.end() || hi->second.owner_tid != owner_tid
-                                || hi->second.state == MLS_FAILED || hi->second.state == MLS_LOADED) {
-                            break;
-                        }
-                        module_load_cond.wait(mutex);
-                    }
-                }
-            }
-#endif
-            --module_load_waiting;
-            // NOTE: the entry may have been erased while we were unlocked; re-find below.  Decrement
-            // the waiter count on the (possibly still-present) entry and drop our wait-for edge.
-            module_load_map_t::iterator wi = module_load_map.find(name);
-            if (wi != module_load_map.end() && wi->second.owner_tid == owner_tid) {
-                assert(wi->second.waiters);
-                --wi->second.waiters;
-                // if this interrupted waiter was the last waiter on an already-terminal entry,
-                // clean up the entry so later loads do not observe a stale MLS_FAILED/MLS_LOADED state
-                if (wait_rc == QORE_COND_RESULT_INTERRUPTED && wi->second.waiters == 0
-                        && (wi->second.state == MLS_FAILED || wi->second.state == MLS_LOADED)) {
-                    module_load_map.erase(wi);
-                }
-            }
-            clearModuleLoadWaitEdge(q_gettid());
-            if (wait_rc == QORE_COND_RESULT_INTERRUPTED) {
-                return nullptr;
-            }
-            continue;                           // re-check terminal state / new owner
-        }
-        if (e.state == MLS_FAILED) {
-            if (e.owner_tid == q_gettid()) {
-                // this thread's own prior load failed and left the terminal entry for parked waiters;
-                // allow this thread to retry instead of misreporting it as another thread's failure
-                if (e.waiters == 0) {
-                    module_load_map.erase(i);
-                }
-                break;
-            }
-            // the owning thread's load failed; propagate rather than silently re-running a broken
-            // binary init in every waiter (thundering herd).  Mark thread-local flag so the waiting
-            // thread never caches another thread's failure under its own key (qore#8988 fu2 B1').
-            module_load_last_other_thread_failed = true;
-            std::string err = e.err.empty() ? std::string("LOAD-MODULE-ERROR") : e.err;
-            std::string desc = e.desc;
-            const bool err_sandboxed = e.err_sandboxed;
-            const qore_program_id_t err_pgm_id = e.err_pgm_id;
-            const bool err_host_origin = e.err_host_origin;
-            const qore_program_id_t loader_pgm_id = e.loader_pgm_id;
-            if (e.waiters == 0) {
-                module_load_map.erase(i);       // last observer GCs the terminal entry
-            }
-            // sandboxed code is told neither that the load was that of other code nor the error of that code: only
-            // the error of a load that the code of the same Program made (qore#9004)
-            if (module_msg_hides_other_loads(ctx_pgm)
-                    && !(loader_pgm_id && qore_module_load_requester_id() == loader_pgm_id)) {
-                xsink.raiseException("LOAD-MODULE-ERROR", "module '%s' failed to load", name);
-                return nullptr;
-            }
-            xsink.raiseException(err.c_str(), "module '%s' failed to load in another thread%s%s",
-                name, desc.empty() ? "" : ": ", desc.c_str());
-            // the text that sandboxed code chose is reported marked in every waiting thread (qore#7232)
-            if (err_sandboxed) {
-                qore_mark_last_exception_sandboxed(xsink, err_pgm_id);
-            }
-            // the paths of the host in the text of trusted code are scrubbed for restricted code (qore#9181)
-            qore_set_last_exception_host_origin(xsink, err_host_origin);
-            return nullptr;
-        }
-        // MLS_LOADED: the module is registered; GC the terminal entry if we are the last observer and
-        // fall through to the module-map lookup below, which returns the loaded module
-        if (e.waiters == 0) {
-            module_load_map.erase(i);
-        }
-        break;
+    // check for recursive / concurrent loads: a load in progress in this thread is tolerated
+    if (waitForModuleLoad(name, ctx_pgm, xsink)) {
+        return nullptr;
     }
 
     module_map_t::iterator mmi = map.find(name);
@@ -5316,7 +5362,11 @@ QoreAbstractModule* QoreModuleManager::loadModuleInternBody(ExceptionSink& xsink
             QoreModuleLoadSinkGuard binary_xsink_guard(binary_xsink);
             mi = loadBinaryModuleFromPath(binary_xsink, raw_path, name, reexport, pholder.release(), p,
                 load_opt, mod_desc_func, source_available,
-                &wsink == &xsink ? nullptr : &wsink, warning_mask, found_link.empty() ? nullptr : found_link.c_str());
+                &wsink == &xsink ? nullptr : &wsink, warning_mask, found_link.empty() ? nullptr : found_link.c_str(),
+                nullptr, name_taken);
+            if (name_taken) {
+                return nullptr;
+            }
             if (binary_xsink) {
                 if (qore_binary_load_error_can_fallback_to_source(binary_xsink) && source_available) {
                     if (separated_path.size()) {
@@ -5378,13 +5428,15 @@ QoreAbstractModule* QoreModuleManager::loadModuleInternBody(ExceptionSink& xsink
     // design/qore-module-structure.md "Module Search Path".
     // The Program's lists include those of the AOT modules whose dependencies this thread is resolving for it, as
     // the Program of each such module will have them (see QoreModulePathScope)
+    // The process-global list is copied: it can change while the lock is released.
     std::vector<const std::string*> search_paths;
     std::vector<std::string> ctx_prepended, ctx_appended;
+    const std::vector<std::string> process_dirs(moduleDirList.begin(), moduleDirList.end());
     qore_program_private::getEffectiveModulePathLists(ctx_pgm, ctx_prepended, ctx_appended);
     for (const std::string& p : ctx_prepended) {
         search_paths.push_back(&p);
     }
-    for (const std::string& p : moduleDirList) {
+    for (const std::string& p : process_dirs) {
         search_paths.push_back(&p);
     }
     for (const std::string& p : ctx_appended) {
@@ -5613,7 +5665,10 @@ QoreAbstractModule* QoreModuleManager::loadModuleInternBody(ExceptionSink& xsink
                 mi = loadBinaryModuleFromPath(binary_xsink, str.c_str(), name, reexport, pholder.release(),
                     ctx_pgm, load_opt, mod_desc_func, source_available,
                     &wsink == &xsink ? nullptr : &wsink, warning_mask,
-                    found_link.empty() ? nullptr : found_link.c_str(), &found_in);
+                    found_link.empty() ? nullptr : found_link.c_str(), &found_in, name_taken);
+                if (name_taken) {
+                    return nullptr;
+                }
                 if (binary_xsink) {
                     if (ai == qore_mod_api_list_len && qore_binary_load_error_can_fallback_to_source(binary_xsink)) {
                         bool source_found = false;
@@ -5696,7 +5751,10 @@ QoreAbstractModule* QoreModuleManager::loadModuleInternBody(ExceptionSink& xsink
                 mi = loadBinaryModuleFromPath(binary_xsink, str.c_str(), name, reexport, pholder.release(),
                     ctx_pgm, load_opt, mod_desc_func, source_available,
                     &wsink == &xsink ? nullptr : &wsink, warning_mask,
-                    found_link.empty() ? nullptr : found_link.c_str(), &found_in);
+                    found_link.empty() ? nullptr : found_link.c_str(), &found_in, name_taken);
+                if (name_taken) {
+                    return nullptr;
+                }
                 if (binary_xsink) {
                     if (ai == qore_mod_api_list_len && qore_binary_load_error_can_fallback_to_source(binary_xsink)) {
                         bool source_found = false;
@@ -9115,7 +9173,7 @@ std::string QoreModuleManager::optionalModuleVariantPath(const char* path, const
 QoreAbstractModule* QoreModuleManager::loadBinaryModuleFromPath(ExceptionSink& xsink, const char* path,
         const char* feature, bool reexport, QoreProgram* mpgm, QoreProgram* path_pgm,
         unsigned load_opt, qore_binary_module_desc_t mod_desc, bool source_available, ExceptionSink* wsink,
-        int warning_mask, const char* found_path, const QoreModuleFoundIn* found_in) {
+        int warning_mask, const char* found_path, const QoreModuleFoundIn* found_in, bool& name_taken) {
     // the feature is the module's, also for its optional-module variants, whose file names name it with a suffix
     QoreString feature_str;
     if (!feature) {
@@ -9129,8 +9187,8 @@ QoreAbstractModule* QoreModuleManager::loadBinaryModuleFromPath(ExceptionSink& x
     ReferenceHolder<QoreProgram> variant_pgm(mpgm, &xsink);
     std::string failed_dep;
     QoreAbstractModule* m = loadBinaryModuleFromPathIntern(xsink, path, feature, reexport, mpgm, path_pgm, load_opt,
-        mod_desc, source_available, wsink, warning_mask, found_path, found_in, nullptr, &failed_dep);
-    if (m || found_path) {
+        mod_desc, source_available, wsink, warning_mask, found_path, found_in, nullptr, &failed_dep, name_taken);
+    if (m || found_path || name_taken) {
         return m;
     }
     // a module that the module's code requires, which its initialization loads, is named by the exception
@@ -9198,7 +9256,13 @@ QoreAbstractModule* QoreModuleManager::loadBinaryModuleFromPath(ExceptionSink& x
         }
         QoreAbstractModule* vm = loadBinaryModuleFromPathIntern(variant_xsink, variant_path.c_str(), feature,
             reexport, vpgm, path_pgm, load_opt, nullptr, source_available, wsink, warning_mask, nullptr,
-            found_in ? &variant_found_in : nullptr, &missing, &failed_dep);
+            found_in ? &variant_found_in : nullptr, &missing, &failed_dep, name_taken);
+        if (name_taken) {
+            // the error of the module is not the result of the load, which starts again
+            assert(!vm && !variant_xsink);
+            QoreModuleLoadDroppedExceptions::drop(xsink);
+            return nullptr;
+        }
         if (vm) {
             printd(1, "QoreModuleManager::loadBinaryModuleFromPath() '%s': loaded the variant '%s'\n", path,
                 variant_path.c_str());
@@ -9224,7 +9288,7 @@ QoreAbstractModule* QoreModuleManager::loadBinaryModuleFromPathIntern(ExceptionS
         const char* feature, bool reexport, QoreProgram* mpgm, QoreProgram* path_pgm,
         unsigned load_opt, qore_binary_module_desc_t mod_desc, bool source_available, ExceptionSink* wsink,
         int warning_mask, const char* found_path, const QoreModuleFoundIn* found_in,
-        const std::set<std::string>* variant_missing, std::string* failed_dep) {
+        const std::set<std::string>* variant_missing, std::string* failed_dep, bool& name_taken) {
     ReferenceHolder<QoreProgram> pholder(mpgm, &xsink);
     QoreModuleInfo mod_info;
 
@@ -9422,7 +9486,21 @@ QoreAbstractModule* QoreModuleManager::loadBinaryModuleFromPathIntern(ExceptionS
     // module being unavailable, so it is stale once the module can be loaded
     if (have_aot_info && !aot_info.unavailable_optional_modules.empty()) {
         std::string available;
-        if (findAvailableOptionalModule(xsink, aot_info.unavailable_optional_modules, path_pgm, available)) {
+        const bool stale = findAvailableOptionalModule(xsink, aot_info.unavailable_optional_modules, path_pgm,
+            available);
+        if (xsink) {
+            return nullptr;
+        }
+        // the search releases the lock while it loads a module; it stays held from here until the name of this module
+        // is reserved below, or by the load of the source module
+        if (isNameTaken(feature)) {
+            name_taken = true;
+            return nullptr;
+        }
+        if (checkBlacklist(xsink, feature)) {
+            return nullptr;
+        }
+        if (stale) {
             if (source_available) {
                 xsink.raiseExceptionArg("AOT-MODULE-STALE", qore_msg_path_node(path), "AOT module '%s' was "
                     "compiled when optional module '%s' was not available, but it is available now; rebuild the "

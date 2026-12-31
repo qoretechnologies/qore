@@ -987,6 +987,22 @@ the locks of the outer load, such as a Program's parse lock, are still held then
 The child modules of a module loaded in a nested load are loaded by the outermost
 load, which drops their errors.
 
+### The reservation of a module's name
+
+A module's name is reserved by one thread at a time: `ModuleLoadMapHelper` enters
+it in `module_load_map`, and `waitForModuleLoad()`, at the start of a load, waits
+for a load of the name in another thread. A search for optional modules (those
+that a compiled module was compiled without) comes before the reservation, so
+that an optional module that requires the module itself can be loaded; it releases
+the module manager's lock while it loads a module. After it, `isNameTaken()`
+tells whether another thread has reserved the name or registered the module in
+between. If so, the load starts again from its first check: nothing that it read
+before is used, it waits for the other load, and it gets the module or the error
+of that load. What the search loaded stays loaded. Otherwise the lock is held
+until the name is reserved. A module that the thread itself registered during the
+search does not count. Modules linked into a program
+(`registerAOTStaticModuleIntern()`) use the same two functions.
+
 ### Teardown, cycles, and concurrency
 
 A child holds references to the parent's classes and registers data into the

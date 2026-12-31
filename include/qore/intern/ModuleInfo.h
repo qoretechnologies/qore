@@ -319,6 +319,11 @@ public:
         return reg_seq;
     }
 
+    //! returns the TID of the thread that registered the module (see QoreModuleManager::addModule())
+    DLLLOCAL int getRegistrationTid() const {
+        return reg_tid;
+    }
+
     //! returns true if code that is not trusted loaded the module from outside the directories of library code
     /** Such a module is given only to code that is not trusted and has the same sandbox (see tenantOwner()); see
         QoreModuleManager::checkShadowingLoad()
@@ -501,6 +506,8 @@ protected:
     // the sequence number of the module's registration (QoreModuleManager::addModule()): a module registered
     // before the header of a module closed was not loaded by the code after the header (qore#6351)
     uint64_t reg_seq = 0;
+    // the TID of the thread that registered the module; see QoreModuleManager::isNameTaken()
+    int reg_tid = 0;
     // true once the module's load has been recorded on it (see QoreModuleManager::addModule())
     bool load_recorded = false;
     // true if code that is not trusted chose the module; see isTenantChosen()
@@ -1815,7 +1822,26 @@ protected:
             QoreProgram* pgm, bool reexport, mod_op_e op, version_list_t* version,
             const char* src, QoreProgram* mpgm, unsigned load_opt,
             int warning_mask, qore_binary_module_desc_t mod_desc_func,
-            QoreProgram* path_pgm, bool* not_found);
+            QoreProgram* path_pgm, bool* not_found, bool& name_taken);
+
+    //! Waits until no other thread loads the module; the mutex must be held and is released while waiting
+    /** The caller looks the module up afterwards: nothing that it read before the call is valid.
+
+        @param name the name of the module
+        @param ctx_pgm the Program whose code gets the error, if any
+        @param xsink the error of the load in the other thread, a circular dependency or a cancellation of the wait
+
+        @return 0 if no load of the module is in progress, 1 if this thread is loading it already, -1 if an exception
+        was raised
+    */
+    DLLLOCAL int waitForModuleLoad(const char* name, QoreProgram* ctx_pgm, ExceptionSink& xsink);
+
+    //! Returns true if another thread has reserved the module's name, or loaded the module, since this load began
+    /** For a load that found the module neither registered nor in progress, and that has released the mutex since,
+        before it reserves the name; the mutex must be held and must stay held until the name is reserved.  The load
+        starts again then.  A module that this thread registered in between (a circular request) does not count.
+    */
+    DLLLOCAL bool isNameTaken(const char* name);
 
     //! Loads a binary module from the given path
     /** An AOT module compiled when a module requested with %try-module was unavailable is stale if the module
@@ -1829,13 +1855,13 @@ protected:
         @param found_path the path where the module was found when the loader loads another file for it: the module
         of the build of this library for a link into another build of its source tree (qore#7030); whether the
         module is library code is decided by this path (see isTrustedModulePath())
+        @param name_taken set to true if another thread took the module's name while the optional modules were looked
+        for (see isNameTaken()): nothing was loaded and no exception was raised, and the caller starts the load again
     */
     DLLLOCAL QoreAbstractModule* loadBinaryModuleFromPath(ExceptionSink& xsink, const char* path,
-            const char* feature = nullptr, bool reexport = false, QoreProgram* mpgm = nullptr,
-            QoreProgram* path_pgm = nullptr, unsigned load_opt = QMLO_NONE,
-            qore_binary_module_desc_t mod_desc = nullptr, bool source_available = false,
-            ExceptionSink* wsink = nullptr, int warning_mask = 0, const char* found_path = nullptr,
-            const QoreModuleFoundIn* found_in = nullptr);
+            const char* feature, bool reexport, QoreProgram* mpgm, QoreProgram* path_pgm, unsigned load_opt,
+            qore_binary_module_desc_t mod_desc, bool source_available, ExceptionSink* wsink, int warning_mask,
+            const char* found_path, const QoreModuleFoundIn* found_in, bool& name_taken);
 
     //! Loads a binary module from a file; see loadBinaryModuleFromPath()
     /** @param variant_missing the modules that cannot be loaded when the file is an optional-module variant of the
@@ -1847,7 +1873,7 @@ protected:
             const char* feature, bool reexport, QoreProgram* mpgm, QoreProgram* path_pgm, unsigned load_opt,
             qore_binary_module_desc_t mod_desc, bool source_available, ExceptionSink* wsink, int warning_mask,
             const char* found_path, const QoreModuleFoundIn* found_in, const std::set<std::string>* variant_missing,
-            std::string* failed_dep);
+            std::string* failed_dep, bool& name_taken);
 
     //! Returns the path of the optional-module variant of a binary module compiled without the given modules
     /** \c <module>.without-<name>[-<name>...].qmod beside the module, with the names sorted (qore#7005)
