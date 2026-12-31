@@ -39,6 +39,7 @@ extern QoreClass* QC_HASHITERATOR;
 extern QoreClass* QC_HASHKEYITERATOR;
 extern QoreClass* QC_HASHPAIRITERATOR;
 extern QoreClass* QC_HASHREVERSEITERATOR;
+extern QoreClass* QC_HASHPAIRREVERSEITERATOR;
 
 DLLLOCAL QoreObject* qore_new_hash_iterator_object(QoreProgram* pgm, const QoreHashNode* h);
 DLLLOCAL QoreObject* qore_new_hash_pair_iterator_object(QoreProgram* pgm, const QoreHashNode* h);
