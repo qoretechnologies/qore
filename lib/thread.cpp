@@ -3803,7 +3803,10 @@ static inline void qore_type_retirement_exit_scan(ThreadData* td) {
     }
 }
 
-QoreTypeEpochEntryHelper::QoreTypeEpochEntryHelper() {
+QoreTypeEpochEntryHelper::QoreTypeEpochEntryHelper(bool enter) {
+    if (!enter) {
+        return;
+    }
     ThreadData* td = thread_data.get();
     if (td && !td->type_epoch.load(std::memory_order_relaxed)) {
         qore_publish_type_epoch(td->type_epoch);
@@ -3812,8 +3815,13 @@ QoreTypeEpochEntryHelper::QoreTypeEpochEntryHelper() {
 }
 
 QoreTypeEpochEntryHelper::~QoreTypeEpochEntryHelper() {
+    leave();
+}
+
+void QoreTypeEpochEntryHelper::leave() {
     if (slot) {
         slot->store(0, std::memory_order_seq_cst);
+        slot = nullptr;
     }
 }
 

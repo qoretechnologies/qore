@@ -4217,8 +4217,10 @@ private:
     /** The last reference to an operation releases the objects that it uses.
 
         @param spop the poll operation, whose reference is released
+        @param ctx the context of the operation's submitter
     */
-    DLLLOCAL static void releasePollOperation(SocketPollOperationBase* spop, ExceptionSink* xsink);
+    DLLLOCAL static void releasePollOperation(SocketPollOperationBase* spop, ExceptionSink* xsink,
+        const AsyncIoSandboxContext& ctx);
 
     //! Hands the last reference to private data to a worker of the calling I/O thread's controller
     /** @param ctx as with releasePollable()
@@ -4535,6 +4537,17 @@ public:
         @return false if another drop is waiting for its step
     */
     DLLLOCAL static bool dbgDropSocketInStep(const SocketPollOperationBase* op, QoreSocketObject* sock, bool close);
+
+    //! Debug-only: counts the references to \a sock that async I/O threads release from now on (nullptr: none)
+    /** @param sock the pollable object, compared by address only
+    */
+    DLLLOCAL static void dbgWatchReleases(const AbstractPollableIoObjectBase* sock);
+
+    //! Debug-only: returns the number of the releases counted since dbgWatchReleases()
+    /** @param all all releases on async I/O threads, also those that did not release the last reference
+        @param sandboxed those of them made for a submitter whose code a sandbox governs
+    */
+    DLLLOCAL static void dbgGetWatchedReleases(int64& all, int64& sandboxed);
 
     //! Debug-only: returns the number of calls of callAbort() in this process
     DLLLOCAL static int64 dbgAbortCalls();
@@ -4954,6 +4967,10 @@ private:
 #ifdef DEBUG
     //! does what dbgDropSocketInStep() asked for if \a op is its operation
     DLLLOCAL void dbgRunStepSocketDrop(const SocketPollOperationBase* op);
+
+    //! counts a release for dbgWatchReleases(); \a ctx as with releasePollable()
+    DLLLOCAL static void dbgNoteWatchedRelease(const AbstractPollableIoObjectBase* sock,
+        const AsyncIoSandboxContext* ctx);
 #endif
 
     //! Wake late submissions after descriptor close removes kernel readiness registration
@@ -4993,12 +5010,14 @@ private:
         when the hold of a descriptor fails (see addSocketFd()).
 
         @param op_id the operation's ID; see OpCache
+        @param ctx the context of the operation's submitter, for which references are released, as in the functions
+        called for the registration
 
         @return the registration outcome, including a failure to allocate a socket generation wake
     */
     DLLLOCAL WaitRegistration updateEventLoopRegistration(IoThreadContext& t, uint64_t op_id,
         QoreObject* socket, const std::string& sock_hash, int events, bool force_fd_reregister,
-        ExceptionSink* xsink);
+        const AsyncIoSandboxContext& ctx, ExceptionSink* xsink);
 
     //! Has a close of the open native socket wake an operation that waits for no event of the socket
     /** A close that bypasses the controller wakes an operation that waits for events through the hold of the registered
@@ -5008,14 +5027,15 @@ private:
         @return 0 for OK, -1 if memory could not be allocated
     */
     DLLLOCAL int holdOpenSocketWake(IoThreadContext& t, uint64_t op_id, int ev_flags, QoreObject* socket,
-        const std::string& sock_hash, ExceptionSink* xsink);
+        const std::string& sock_hash, const AsyncIoSandboxContext& ctx, ExceptionSink* xsink);
 
     //! Returns the native socket that the object waits for, or nullptr if it has none (an EventNotifier, a File)
     DLLLOCAL static struct qore_socket_private* getNativePollSocket(AbstractPollableIoObjectBase* pollable);
 
     //! Changes the event loop registration of the object for the operation; see updateEventLoopRegistration()
     DLLLOCAL void updateEventLoopRegistrationIntern(IoThreadContext& t, uint64_t op_id, int ev_flags,
-        QoreObject* socket, const std::string& sock_hash, bool force_fd_reregister, ExceptionSink* xsink);
+        QoreObject* socket, const std::string& sock_hash, bool force_fd_reregister, const AsyncIoSandboxContext& ctx,
+        ExceptionSink* xsink);
 
     //! Records the outcome of registration, or retires and cancels the operation if its wake could not be allocated.
     //! Returns false when the cache entry and its poll info have been released.
@@ -5034,8 +5054,10 @@ private:
 
     //! Unregister an operation from the EventLoop
     /** @param op_id the operation's ID; see OpCache
+        @param ctx the context of the operation's submitter
     */
-    DLLLOCAL void unregisterFromEventLoop(IoThreadContext& t, uint64_t op_id, ExceptionSink* xsink);
+    DLLLOCAL void unregisterFromEventLoop(IoThreadContext& t, uint64_t op_id, const AsyncIoSandboxContext& ctx,
+        ExceptionSink* xsink);
 
     //! Publish a socket wake route
     /** @return true if this call created a provisional route that must be
@@ -5056,7 +5078,7 @@ private:
     /** @since %Qore 3.0
     */
     DLLLOCAL void updateExtraFds(IoThreadContext& t, uint64_t op_id, QoreObject* socket,
-        QoreHashNode* poll_info, ExceptionSink* xsink);
+        QoreHashNode* poll_info, const AsyncIoSandboxContext& ctx, ExceptionSink* xsink);
 
     //! Returns True if \a poll_info's extra fd set differs from what is registered for the operation
     /** The primary socket registration (socket object, events, fd generation) can be
@@ -5070,13 +5092,14 @@ private:
         @param t the I/O thread context
         @param op_id the operation's ID; see OpCache
         @param poll_info the poll info hash returned by continuePoll()
+        @param ctx the context of the operation's submitter
 
         @return True if the extra fd set or its event mask changed
 
         @since %Qore 3.0
     */
     DLLLOCAL bool extraFdsChanged(const IoThreadContext& t, uint64_t op_id,
-        const QoreHashNode* poll_info) const;
+        const QoreHashNode* poll_info, const AsyncIoSandboxContext& ctx) const;
 
     //! Unregister extra fds for an operation
     /** @since %Qore 3.0
@@ -5087,8 +5110,12 @@ private:
     /** For an operation that leaves (see retireOp()), and for one whose next step runs on a worker: the I/O thread
         cannot run it for an event meanwhile, and a level-triggered descriptor that is ready would make it poll and
         discard the event at 100% CPU until the step returns.  The step's result registers what it waits for again.
+
+        @param op_id the operation's ID, which can be that of an operation that has left the cache already
+        @param ctx the context of the operation's submitter
     */
-    DLLLOCAL void unregisterOp(IoThreadContext& t, uint64_t op_id, ExceptionSink* xsink);
+    DLLLOCAL void unregisterOp(IoThreadContext& t, uint64_t op_id, const AsyncIoSandboxContext& ctx,
+        ExceptionSink* xsink);
 
     //! Takes an operation out of the cache, with everything registered for it, and returns it
     /** The source of truth of this invariant: <b>an operation never leaves the cache with a registration in the event
@@ -5220,7 +5247,7 @@ private:
 
     //! Apply the event union for a socket
     DLLLOCAL void applyEventUnion(IoThreadContext& t, QoreObject* socket,
-        const std::string& sock_hash, ExceptionSink* xsink);
+        const std::string& sock_hash, const AsyncIoSandboxContext& ctx, ExceptionSink* xsink);
 
     //! Enqueue a command (caller must hold lock)
     /** @return true if the notifier should be signaled
@@ -5295,11 +5322,12 @@ private:
         Socket whose socket was torn down, which the caller re-polls, so that the operation is ended for it (see
         makeSocketWaitGenerationException()); a live object that is not pollable raises an exception (qore#8092)
 
+        @param ctx the context of the operation's submitter
         @param has_pending_data if not nullptr, set to AbstractPollableIoObjectBase::hasPendingData() of the object if
         \a sock_hash is set, otherwise left unchanged; taken with the same lookup (qore#8116)
     */
     DLLLOCAL static QoreObject* getSocketFromPollInfo(QoreHashNode* poll_info, std::string& sock_hash,
-        int& events, ExceptionSink* xsink, bool* has_pending_data = nullptr);
+        int& events, const AsyncIoSandboxContext& ctx, ExceptionSink* xsink, bool* has_pending_data = nullptr);
 
     //! Refuses the connection socket of a server in the poll info that an operation's step returned (qore#7338)
     /** Called on the worker that ran the step, with the submitter's sandbox context applied: the socket and the

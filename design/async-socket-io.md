@@ -66,11 +66,13 @@ destroyed by the release of any reference.  Without memory for the hand-over a r
 purpose: released on the I/O thread, it could run a destructor there, which can block every operation of the thread.
 The release runs with the context of the submitter of the operation: its C++ code has no sandbox context on the I/O
 thread, so `AsyncIoWorkScope` names the operation while its code runs, and a `CloseSocket` command that nobody waits for
-carries the context of the operation that queued it.  A
-release item is not owner-tracked, so no owner
-barrier waits for or discards it; it is released on the calling thread only when the dispatcher is stopping (after
-the I/O threads have exited) or the objects' program is shutting down.  Builtin objects whose destruction is pure
-C++ (e.g. `Promise`, `EventNotifier`) may still be released on the I/O thread.
+carries the context of the operation that queued it.  The references that the I/O thread takes itself for a short time
+(to look up what an operation waits for, to register it and to take it out of the event loop) are released with the
+context of that operation, which the functions of the registration get as a parameter: another thread can delete the
+object meanwhile, and the reference is then the last one. A release item is not owner-tracked, so no owner barrier waits
+for or discards it; it is released on the calling thread only when the dispatcher is stopping (after the I/O threads
+have exited) or the objects' program is shutting down. Builtin objects whose destruction is pure C++ (e.g. `Promise`,
+`EventNotifier`) may still be released on the I/O thread.
 
 The controller's references to an operation whose result goes to a result `Queue` are handed over before the result
 is pushed: `PollInfo::cleanup()` runs before `deliverResult()` on the completion paths, and `deliverResult()` releases

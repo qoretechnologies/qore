@@ -691,7 +691,9 @@ class LockInternalForkTest inherits QUnit::Test {
         }));
     }
 
-    #! the isolation domain of a sandbox is set in one step: another thread and a child find the whole domain or none
+    #! what a child finds of the isolation domain of a sandbox, before and after it is set
+    /** Not covered: a fork() at the moment when another thread publishes the domain
+    */
     domainTest() {
         const string Domain = "a domain that is too long to be stored inline";
 

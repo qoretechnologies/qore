@@ -8869,8 +8869,19 @@ static inline void qore_publish_type_epoch(std::atomic<uint64_t>& slot) {
 */
 class QoreTypeEpochEntryHelper {
 public:
-    DLLLOCAL QoreTypeEpochEntryHelper();
+    //! Publishes the epoch if @a enter is true
+    /** The condition is an argument, and not a reason to hold the object in a std::optional: the slot has a value in
+        any case.  Clang on aarch64 reads the slot of an empty std::optional together with its flag, without a branch,
+        which valgrind reports although the value does not matter
+    */
+    DLLLOCAL explicit QoreTypeEpochEntryHelper(bool enter = true);
     DLLLOCAL ~QoreTypeEpochEntryHelper();
+
+    DLLLOCAL QoreTypeEpochEntryHelper(const QoreTypeEpochEntryHelper&) = delete;
+    DLLLOCAL QoreTypeEpochEntryHelper& operator=(const QoreTypeEpochEntryHelper&) = delete;
+
+    //! Clears the epoch if this object published it; the destructor does nothing afterwards
+    DLLLOCAL void leave();
 
 private:
     std::atomic<uint64_t>* slot = nullptr;

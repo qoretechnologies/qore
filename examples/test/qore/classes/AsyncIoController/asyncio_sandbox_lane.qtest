@@ -66,6 +66,54 @@ auto sub submit_steps(string key, code step, int steps, *string owner) {
         'to': 60s,
     });
 }
+
+# waits for an object three times, twice with another one beside it, so that each wait changes what is registered
+class ChangingWaitOperation inherits AbstractPollOperation<auto> {
+    private {
+        EventNotifier n;
+        EventNotifier other;
+        int count = 0;
+    }
+
+    constructor(EventNotifier n, EventNotifier other) {
+        self.n = n;
+        self.other = other;
+    }
+
+    string getGoal() {
+        return 'done';
+    }
+
+    string getState() {
+        return 'running';
+    }
+
+    bool goalReached() {
+        return count > 3;
+    }
+
+    *hash<SocketPollInfo> continuePoll() {
+        if (++count > 3) {
+            return NOTHING;
+        }
+        n.notify();
+        hash<SocketPollInfo> rv = <SocketPollInfo>{'events': SOCK_POLLIN, 'socket': n};
+        if (count != 2) {
+            rv.extra_fds = (<ExtraPollFdInfo>{'pollable': other, 'events': SOCK_POLLIN},);
+        }
+        return rv;
+    }
+}
+
+auto sub submit_changing_waits(string key, EventNotifier n, EventNotifier other) {
+    return AsyncIoController::submit(<SocketPollOperationInfo>{
+        'sock': n,
+        'spop': new ChangingWaitOperation(n, other),
+        'owner': key,
+        'key': key,
+        'to': 60s,
+    });
+}
 ";
 
 #! The code of a sandbox: it uses only the queues that the host gives it
@@ -206,6 +254,10 @@ class AsyncIoSandboxLaneTest inherits QUnit::Test {
             \sandboxStepSocketTest(), False);
         addTestCase("a socket that a C++ step of a sandbox closes does not hold up the host's work",
             \sandboxStepSocketTest(), True);
+        addTestCase("the I/O thread gives back what an operation waits for as its submitter's",
+            \waitReferenceTest());
+        addTestCase("the I/O thread gives back the socket of an operation with C++ steps as its submitter's",
+            \socketWaitReferenceTest());
         addTestCase("a redirect of a sandbox's request does not hold up the host's work", \sandboxRedirectTest());
         addTestCase("a flush of the host waits for the callbacks of a sandbox", \flushTest());
         addTestCase("a flush in a callback of the host waits for the callbacks of a sandbox", \flushInCallbackTest());
@@ -371,6 +423,54 @@ class AsyncIoSandboxLaneTest inherits QUnit::Test {
         release.push(True);
         assertEq("ended", ended.get(HangTimeout), "the destructor ends");
         assertEq(0, result.size(), "the operation still waits");
+    }
+
+    #! Ends the count of the releases of references on I/O threads and checks for whom they were made
+    private checkWaitReferences(bool sandboxed, string label) {
+        hash<auto> h = call_function("dbg_async_io_watch_releases");
+        assertGt(0, h.all, label + ": references were released");
+        # a release that comes while the counts are read is counted as one of the sandbox first
+        if (sandboxed) {
+            assertEq(0, max(0, h.all - h.sandboxed), label + ": all for the sandbox");
+        } else {
+            assertEq(0, h.sandboxed, label + ": none for a sandbox");
+        }
+    }
+
+    #! The I/O thread takes a reference to what an operation waits for and gives it back: it could be the last one
+    waitReferenceTest() {
+        skipIfNoDebugging();
+        on_exit call_function("dbg_async_io_watch_releases");
+        foreach bool sandboxed in (True, False) {
+            Program p = sandboxed ? getSandbox() : host_code;
+            foreach bool other in (False, True) {
+                string label = sprintf("%s, %s", sandboxed ? "sandbox" : "host", other ? "other object" : "object");
+                EventNotifier n();
+                EventNotifier n1();
+                call_function("dbg_async_io_watch_releases", other ? n1 : n);
+                Queue result = p.callFunction("submit_changing_waits", getName("wait-reference"), n, n1);
+                hash<auto> res = result.get(HangTimeout);
+                assertFalse(res.canceled ?? False, label + ": the operation ends");
+                assertNothing(res.ex, label + ": without an error");
+                checkWaitReferences(sandboxed, label);
+            }
+        }
+    }
+
+    socketWaitReferenceTest() {
+        skipIfNoDebugging();
+        on_exit call_function("dbg_async_io_watch_releases");
+        Program p = getSandbox();
+        hash<auto> accept = p.callFunction("start_accept");
+        call_function("dbg_async_io_watch_releases", accept.sock);
+        Queue result = p.callFunction("submit_accept", accept, getName("socket-wait-reference"));
+        Socket client();
+        client.connectINET("127.0.0.1", string(accept.sock.getSocketInfo().port), HangTimeout);
+        on_exit client.close();
+        hash<auto> res = result.get(HangTimeout);
+        assertFalse(res.canceled ?? False, "the connection is accepted");
+        assertNothing(res.ex, "without an error");
+        checkWaitReferences(True, "listener");
     }
 
     #! A callback worker acquires the connection for a redirect
