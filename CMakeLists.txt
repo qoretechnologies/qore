@@ -4633,6 +4633,7 @@ qore_user_module("qlib/QLS")
 # base 2 modules
 set(QORE_DOC_EXTRA_MODULES_FileLocationHandler HttpClientIo RestClient RestClientIo)
 qore_user_module("qlib/FileLocationHandler")
+qore_user_module("qlib/Charts.qm")
 qore_user_module("qlib/Diff.qm")
 set(QORE_DOC_EXTRA_MODULES_Logger ConnectionProvider RestClient logger_bin)
 qore_user_module("qlib/Logger.qm")

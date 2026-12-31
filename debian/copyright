@@ -90,6 +90,11 @@ Files: qlib/AzureDocumentIntelligenceDataProvider/azure-document-intelligence-sw
 Copyright: 2017 Microsoft
 License: MIT
 
+Files: examples/test/qlib/Charts/vega-lite-v6.json
+       examples/test/qlib/Charts/LICENSE.vega-lite
+Copyright: 2015 University of Washington Interactive Data Lab
+License: BSD-3-Clause
+
 Files: qlib/BflRestClient/bfl-vendor-comfy*
 Copyright: 2024 black-forest-labs
 License: MIT
