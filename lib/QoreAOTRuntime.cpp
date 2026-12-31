@@ -14625,8 +14625,9 @@ static qore_ns_private* findNamespaceByPath(qore_ns_private* root, const std::st
 
 //! Walk every class in the namespace tree and force evalInit() on eligible AOT static vars.
 /** Mirrors what source-mode parseCommitRuntimeInit does. AOT-deserialized
-    QoreVarInfo entries never carry an `exp` (the init expression is compiled
-    separately as a STATIC_VAR init function). For vars that have a STATIC_VAR
+    QoreVarInfo entries carry an `exp` only for a constant list or hash whose
+    conversion to the declared type evaluates an initializer (any other init
+    expression is compiled separately as a STATIC_VAR init function). For vars that have a STATIC_VAR
     init function, the init function already ran (pass 0) and set eval_init=true.
     For vars with no init expression at all, eval_init is still false here.
 

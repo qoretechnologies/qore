@@ -66,6 +66,7 @@ class AbstractQoreZoneInfo;
 class QoreValue;
 class QoreProgram;
 class QoreTypeInfo;
+class HashDeclMemberInfo;
 class qore_class_private;
 class qore_ns_private;
 class QoreIRFunction;
@@ -407,6 +408,32 @@ const TypedHashDecl* qore_aot_resolve_hashdecl_path(QoreProgram* pgm, const char
     whose type parameters the reader resolves with the signature or the receiver that owns them (qore#6173)
 */
 DLLLOCAL std::string qore_aot_encode_expr_hashdecl_path(const TypedHashDecl* hd);
+
+//! what the conversion of a constant value to a declared type needs besides the value
+enum class QoreAOTConversionNeed : uint8_t {
+    //! only the value
+    Nothing = 0,
+    //! it evaluates an initializer
+    Initializer = 1,
+    //! it makes a hash of a hashdecl whose parent has type arguments and is not resolved yet, so that its members are
+    //! not all known; only while a binary is loaded
+    Parent = 2,
+};
+
+//! returns what the conversion of a constant value to a declared type needs besides the value
+/** It evaluates an initializer if it makes a hash of a hashdecl from a hash that has no hashdecl and no value for a
+    member whose initializer is an expression.
+
+    @param v the value
+    @param ti the declared type
+    @param depth the nesting level; the default value of a member of a hashdecl can need a hash of the same hashdecl, so
+    that the conversion has no end: QoreAOTConversionNeed::Initializer is returned above a fixed number of levels, and
+    the conversion raises the error when the program needs the value
+
+    @return the first need that is found
+*/
+DLLLOCAL QoreAOTConversionNeed qore_aot_get_conversion_need(const QoreValue& v, const QoreTypeInfo* ti,
+        unsigned depth = 0);
 
 //! Resolves a path written by qore_aot_encode_expr_hashdecl_path() when the expression is read
 /** A path with type parameters is resolved with the signature whose default value is being read (see
@@ -4846,6 +4873,22 @@ private:
     std::vector<std::pair<QoreFunction*, qore_ns_private*>> loaded_functions;
     //! the hashdecls created by the binary, which initializeLoadedHashDecls() initializes
     std::vector<TypedHashDecl*> loaded_hashdecls;
+    //! a static class variable whose initial value is a constant list or hash
+    struct PendingStaticValue {
+        const QoreClass* qc;
+        QoreVarInfo* vi;
+        std::string name;
+    };
+    //! the variables that get their initial values in convertConstantInitialValuesPhase()
+    std::vector<PendingStaticValue> pending_static_values;
+    //! the default value of a member of a hashdecl that needs a hashdecl whose parent is not resolved yet
+    struct PendingHashDeclDefault {
+        const TypedHashDecl* hd;
+        const char* name;
+        HashDeclMemberInfo* mi;
+    };
+    //! the default values that convertPendingConstantInitialValuesPhase() converts
+    std::vector<PendingHashDeclDefault> pending_hashdecl_defaults;
 
     //! Legacy owned copies used only for deterministic borrowed-blob A/B tests.
     //! The pointed-to vector buffers remain stable when the outer vector grows.
@@ -5102,6 +5145,25 @@ public:
         and after deserializeFunctionsAndMethods() so defaults can call functions and class
         static methods. */
     bool resolveMembers(std::string& error);
+
+    //! converts the constant list and hash defaults of this session's hashdecl members and static class variables
+    /** Batch mode: must wait until every session has finished resolveMembers(), as the value can be converted to a
+        hashdecl of any session.  A value whose conversion would evaluate the initializer of a member of a hashdecl is
+        not converted: the initializer is evaluated for each new hash of the hashdecl, and once for a static variable,
+        by its init function (or by the first access, if that comes first).
+
+        A value that needs a hashdecl whose parent has type arguments waits for
+        convertPendingConstantInitialValuesPhase(), as the parent is resolved by initializeLoadedHashDecls().
+    */
+    bool convertConstantInitialValuesPhase(std::string& error);
+    //! converts the values that convertConstantInitialValuesPhase() left for the parents of their hashdecls
+    /** Batch mode: must wait until every session has finished finalizePostIndex()
+    */
+    bool convertPendingConstantInitialValuesPhase(std::string& error);
+    //! converts the initial values of static class variables; see convertConstantInitialValuesPhase()
+    bool convertStaticInitialValues(std::string& error);
+    //! converts a default value; see convertConstantInitialValuesPhase()
+    void convertHashDeclDefault(const PendingHashDeclDefault& def);
 
     //! Phase-split 2a compatibility entry point — resolve base classes, types,
     //! constants, static members, functions/methods, and this session's OWN
@@ -5738,6 +5800,10 @@ public:
                     [&error](QoreAOTBinaryDeserializer& sess) {
                         return sess.resolveMembers(error);
                     })) return false;
+            if (!runSessionPhase("AOT constant initial value conversion",
+                    [&error](QoreAOTBinaryDeserializer& sess) {
+                        return sess.convertConstantInitialValuesPhase(error);
+                    })) return false;
         });
         // 2a-sml: re-propagate super-class map lists now that
         // every session has attached its direct bases.  From here on, the
@@ -5845,6 +5911,10 @@ public:
             if (!runSessionPhase("AOT post-index finalization",
                     [&error](QoreAOTBinaryDeserializer& sess) {
                         return sess.finalizePostIndex(error);
+                    })) return false;
+            if (!runSessionPhase("AOT pending constant initial value conversion",
+                    [&error](QoreAOTBinaryDeserializer& sess) {
+                        return sess.convertPendingConstantInitialValuesPhase(error);
                     })) return false;
         });
 #undef AOT_PHASE_TIME
@@ -5955,6 +6025,12 @@ public:
         if (!runSessionPhase("AOT member resolution",
                 [&error](QoreAOTBinaryDeserializer& sess) {
                     return sess.resolveMembers(error);
+                })) {
+            return false;
+        }
+        if (!runSessionPhase("AOT constant initial value conversion",
+                [&error](QoreAOTBinaryDeserializer& sess) {
+                    return sess.convertConstantInitialValuesPhase(error);
                 })) {
             return false;
         }
@@ -6099,7 +6175,11 @@ public:
         return runSessionPhase("AOT post-index finalization",
             [&error](QoreAOTBinaryDeserializer& sess) {
                 return sess.finalizePostIndex(error);
-            });
+            })
+            && runSessionPhase("AOT pending constant initial value conversion",
+                [&error](QoreAOTBinaryDeserializer& sess) {
+                    return sess.convertPendingConstantInitialValuesPhase(error);
+                });
     }
 
     //! Number of blobs currently in-session.

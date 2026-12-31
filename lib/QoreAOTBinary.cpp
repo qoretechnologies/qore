@@ -18825,7 +18825,8 @@ bool QoreAOTBinaryDeserializer::finalize(std::string& error) {
     }
     // All namespace objects have already been indexed at the type/value and function phase boundaries. Class commit
     // and finalizePreIndex() only mutate the objects behind those entries, so another index rebuild is unnecessary.
-    return finalizePostIndex(error);
+    return finalizePostIndex(error)
+        && convertPendingConstantInitialValuesPhase(error);
 }
 
 void QoreAOTBinaryMultiDeserializer::rebuildRootIndexesOnce() {
@@ -18836,6 +18837,7 @@ bool QoreAOTBinaryDeserializer::resolveAll(std::string& error) {
     // the loader resolves the signatures of the binary's functions and methods
     [[maybe_unused]] QoreAOTLoadSignatureResolveHelper resolve_helper;
     return resolveTypesAndMembers(error)
+        && convertConstantInitialValuesPhase(error)
         && rebuildBaseClassSmlPhase(error)
         && importInheritedMembersPhase(error)
         && resolveStaticsAndConstants(error)
@@ -20177,6 +20179,11 @@ bool QoreAOTBinaryDeserializer::resolveStaticMembers(std::string& error) {
                     // parseInit() has already run, so the expression is not initialized again
                     assert(vi->exp.isNothing());
                     vi->exp = v;
+                } else if (v.getType() == NT_LIST || v.getType() == NT_HASH) {
+                    // converted to the type of the variable when the members of all hashdecls are complete
+                    assert(vi->exp.isNothing());
+                    vi->exp = v;
+                    pending_static_values.push_back({qc, vi, std::string(psm.name.c_str())});
                 } else {
                     ExceptionSink xsink;
                     if (vi->assignInitFiltered(psm.name.c_str(), v, &xsink)) {
@@ -20659,55 +20666,8 @@ bool QoreAOTBinaryDeserializer::resolveHashdeclMembers(std::string& error) {
                     phm.type_path.c_str(), "hashdecl", hd->getName(),
                     phm.name.c_str(), type_error.c_str());
             }
-            // Narrow the deserialized default into the member's declared type.
-            // writeValue's NT_HASH / NT_LIST paths serialize by key/value or
-            // element without preserving the source container's declared
-            // element type — a typed hash like
-            // `hash<string, hash<MapperRuntimeKeyInfo>> mapper_keys =
-            // Mapper::MapperKeyInfo;` comes back as a plain hash<auto>.
-            // Source-parse retains the declared typing via the AST's
-            // `exp.getFullTypeInfo()`; AOT-load doesn't have that, so parse-time
-            // folding of downstream `<DataProviderInfo>{...}` constants trips
-            // the hash<auto>→typed-hash narrowing check in
-            // `acceptInputComplexHash`.  Pre-narrow the default here via
-            // `acceptInputMember` so the stored exp already carries the
-            // member's declared type info.  This matches the effective shape
-            // of source-parse without requiring a wire-format extension.
-            if (mti && !phm.default_val.needsEval() && phm.default_val.hasNode()
-                    && (phm.default_val.getType() == NT_HASH
-                        || phm.default_val.getType() == NT_LIST)) {
-                ExceptionSink xs;
-                // an error of the conversion is dropped
-                QoreUncheckedConversionHelper unchecked(true);
-                // Pre-retype nested containers recursively so inner values
-                // carry the declared hashdecl/complex-hash typing before
-                // `acceptInputMember` runs its narrowing check.
-                QoreTypeInfo::retypeValue(phm.default_val, mti, &xs);
-                if (xs.isException()) {
-                    xs.clear();  // fall through to acceptInputMember for the
-                                 // canonical diagnostic path
-                }
-                QoreTypeInfo::acceptInputMember(mti, phm.name.c_str(),
-                    phm.default_val, &xs);
-                if (xs.isException()) {
-                    // Narrowing failed — keep the original value; the hashdecl
-                    // instance will hit the same error later with the same
-                    // diagnostic.  Don't swallow silently.
-                    QoreValue e = xs.getExceptionErr();
-                    QoreValue d = xs.getExceptionDesc();
-                    QoreStringValueHelper es_str(e);
-                    QoreStringValueHelper ds_str(d);
-                    [[maybe_unused]] const char* es = e.getType() == NT_STRING
-                        ? es_str->c_str() : "(?err)";
-                    [[maybe_unused]] const char* ds = d.getType() == NT_STRING
-                        ? ds_str->c_str() : "(?desc)";
-                    printd(0, "AOT deser: hashdecl '%s' member '%s' default "
-                        "narrowing to '%s' failed: %s: %s\n",
-                        hd->getName(), phm.name.c_str(), phm.type_path.c_str(),
-                        es, ds);
-                    xs.clear();
-                }
-            }
+            // a list or hash is converted to the member's type once the members and the default values of all hashdecls
+            // are complete; see convertConstantInitialValuesPhase()
             hdp->addMember(phm.name.c_str(), mti, phm.default_val);
             // The hashdecl now owns the expression, including on later failure/cancellation.
             phm.default_val.clear();
@@ -20746,6 +20706,228 @@ bool QoreAOTBinaryDeserializer::resolveHashdeclMembers(std::string& error) {
 
     // Clear pending data
     pending_hashdecl_members.clear();
+    return true;
+}
+
+//! see qore_aot_get_conversion_need()
+static constexpr unsigned QORE_AOT_MAX_DEFAULT_DEPTH = 100;
+
+//! qore_aot_get_conversion_need() for a type that accepts one of the given types (each can be nullptr)
+/** @param soft_value_type the element type of a soft list, which also takes a value that is not a list as its element
+*/
+static QoreAOTConversionNeed qore_aot_get_conversion_need(const QoreValue& v, const TypedHashDecl* hd,
+        const QoreTypeInfo* hash_value_type, const QoreTypeInfo* list_value_type, const QoreTypeInfo* soft_value_type,
+        unsigned depth) {
+    QoreAOTConversionNeed need;
+    if (v.getType() == NT_LIST) {
+        if (list_value_type) {
+            ConstListIterator li(v.get<const QoreListNode>());
+            while (li.next()) {
+                need = qore_aot_get_conversion_need(li.getValue(), list_value_type, depth);
+                if (need != QoreAOTConversionNeed::Nothing) {
+                    return need;
+                }
+            }
+        }
+        return QoreAOTConversionNeed::Nothing;
+    }
+    assert(v.getType() == NT_HASH);
+    if (soft_value_type) {
+        need = qore_aot_get_conversion_need(v, soft_value_type, depth);
+        if (need != QoreAOTConversionNeed::Nothing) {
+            return need;
+        }
+    }
+    const QoreHashNode* h = v.get<const QoreHashNode>();
+    // a hash that was made with the hashdecl, or with one that inherits it, has all its members (qore#5895); one that
+    // was made with another hashdecl is converted to a new hash
+    if (const TypedHashDecl* vhd = h->getHashDecl()) {
+        if (!hd || typed_hash_decl_private::get(*vhd)->equal(*typed_hash_decl_private::get(*hd))
+            || typed_hash_decl_private::get(*vhd)->isDescendantOf(*typed_hash_decl_private::get(*hd))) {
+            return QoreAOTConversionNeed::Nothing;
+        }
+        return typed_hash_decl_private::hasUnresolvedParent(vhd) ? QoreAOTConversionNeed::Parent
+            : QoreAOTConversionNeed::Initializer;
+    }
+    if (hash_value_type) {
+        ConstHashIterator hi(h);
+        while (hi.next()) {
+            need = qore_aot_get_conversion_need(hi.get(), hash_value_type, depth);
+            if (need != QoreAOTConversionNeed::Nothing) {
+                return need;
+            }
+        }
+    }
+    if (typed_hash_decl_private::hasUnresolvedParent(hd)) {
+        return QoreAOTConversionNeed::Parent;
+    }
+    for (; hd; hd = typed_hash_decl_private::get(*hd)->getParentHashDecl()) {
+        for (auto& i : typed_hash_decl_private::get(*hd)->getMembers().member_list) {
+            bool exists;
+            QoreValue mv = qore_hash_private::get(*h)->getKeyValueExistenceIntern(i.first, exists);
+            if (!i.second) {
+                continue;
+            }
+            // the default value of a member that the hash does not have can need such a conversion itself
+            if (!exists) {
+                if (i.second->exp.needsEval()) {
+                    return QoreAOTConversionNeed::Initializer;
+                }
+                mv = i.second->exp;
+            }
+            need = qore_aot_get_conversion_need(mv, i.second->getTypeInfo(), depth);
+            if (need != QoreAOTConversionNeed::Nothing) {
+                return need;
+            }
+        }
+    }
+    return QoreAOTConversionNeed::Nothing;
+}
+
+QoreAOTConversionNeed qore_aot_get_conversion_need(const QoreValue& v, const QoreTypeInfo* ti, unsigned depth) {
+    if (!ti || (v.getType() != NT_HASH && v.getType() != NT_LIST)) {
+        return QoreAOTConversionNeed::Nothing;
+    }
+    if (++depth > QORE_AOT_MAX_DEFAULT_DEPTH) {
+        return QoreAOTConversionNeed::Initializer;
+    }
+    if (ti->isUnion()) {
+        for (const QoreAcceptSpec& i : ti->getAcceptSpecs()) {
+            QoreAOTConversionNeed need = qore_aot_get_conversion_need(v, i.spec.getHashDecl(),
+                i.spec.getComplexHash(), i.spec.getComplexList(), i.spec.getComplexSoftList(), depth);
+            if (need != QoreAOTConversionNeed::Nothing) {
+                return need;
+            }
+        }
+        return QoreAOTConversionNeed::Nothing;
+    }
+    return qore_aot_get_conversion_need(v, QoreTypeInfo::getTypedHash(ti), QoreTypeInfo::getComplexHashValueType(ti),
+        QoreTypeInfo::getComplexListValueType(ti), QoreTypeInfo::getReturnComplexSoftListOrNothing(ti), depth);
+}
+
+bool QoreAOTBinaryDeserializer::convertStaticInitialValues(std::string& error) {
+    std::vector<PendingStaticValue> pending;
+    pending.swap(pending_static_values);
+    size_t iterations = 0;
+    for (const PendingStaticValue& i : pending) {
+        if (++iterations % 100 == 0 && qore_check_cancel(nullptr, "AOT static member value conversion")) {
+            error = "AOT static member value conversion cancelled";
+            return false;
+        }
+        if (i.vi->eval_init) {
+            // an access has evaluated it
+            continue;
+        }
+        QoreAOTConversionNeed need = qore_aot_get_conversion_need(i.vi->exp, i.vi->getTypeInfo());
+        if (need == QoreAOTConversionNeed::Parent) {
+            pending_static_values.push_back(i);
+            continue;
+        }
+        // the compiler makes an init function for such a value (see compileNamespaceFunctions()); an access that comes
+        // first evaluates it once, as with any other initializer.  The compiler makes none if the initializer found
+        // here is only a constant, which it has folded and the loader reads when it is used: the first access converts
+        // the value then
+        if (need != QoreAOTConversionNeed::Nothing) {
+            continue;
+        }
+        // made before the value is taken, as it allocates memory
+        ExceptionSink xsink;
+        QoreValue v = i.vi->exp;
+        i.vi->exp = QoreValue();
+        if (i.vi->assignInitFiltered(i.name.c_str(), v, &xsink)) {
+            error = std::string("cannot initialize static variable ") + i.qc->getName() + "::" + i.name + ": "
+                + qoreAOTExceptionText(xsink);
+            return false;
+        }
+        i.vi->eval_init = true;
+    }
+    return true;
+}
+
+void QoreAOTBinaryDeserializer::convertHashDeclDefault(const PendingHashDeclDefault& def) {
+    HashDeclMemberInfo* mi = def.mi;
+    // the source evaluates such initializers for each new hash, so the value is left as it is written, and
+    // typed_hash_decl_private::initMembersImpl() converts it each time
+    switch (qore_aot_get_conversion_need(mi->exp, mi->getTypeInfo())) {
+        case QoreAOTConversionNeed::Parent:
+            pending_hashdecl_defaults.push_back(def);
+            return;
+        case QoreAOTConversionNeed::Initializer:
+            return;
+        case QoreAOTConversionNeed::Nothing:
+            break;
+    }
+    // the binary stores the types that the lists and hashes have themselves, and a literal does not have the declared
+    // one; the source keeps the declared type with the expression, and code parsed later that folds a constant of this
+    // hashdecl needs it (ex: a hash<string, hash<MapperRuntimeKeyInfo>> member of a constant hash<DataProviderInfo>)
+    ExceptionSink xs;
+    // an error of the conversion is dropped
+    QoreUncheckedConversionHelper unchecked(true);
+    // the value is held while a copy is converted: a conversion that fails can leave a list or a hash with its new type
+    // and elements that are not converted
+    ValueHolder converted(mi->exp.refSelf(), &xs);
+    // the nested containers first: acceptInputMember() checks the types of their elements
+    QoreTypeInfo::retypeValue(*converted, mi->getTypeInfo(), &xs);
+    if (!xs.isException()) {
+        QoreTypeInfo::acceptInputMember(mi->getTypeInfo(), def.name, *converted, &xs);
+    }
+    if (!xs.isException()) {
+        std::swap(mi->exp, *converted);
+        return;
+    }
+    // the value stays as it is; a new hash of the hashdecl raises the same error
+    QoreStringValueHelper es(xs.getExceptionErr());
+    QoreStringValueHelper ds(xs.getExceptionDesc());
+    printd(2, "AOT deser: hashdecl '%s' member '%s' default narrowing to '%s' failed: %s: %s\n",
+        def.hd->getName(), def.name, QoreTypeInfo::getName(mi->getTypeInfo()), es->c_str(), ds->c_str());
+    xs.clear();
+}
+
+bool QoreAOTBinaryDeserializer::convertConstantInitialValuesPhase(std::string& error) {
+    LexicalParsePolicyHelper semantic_scope{LexicalSemanticPolicy()};
+    if (!convertStaticInitialValues(error)) {
+        return false;
+    }
+    size_t iterations = 0;
+    for (TypedHashDecl* hd : loaded_hashdecls) {
+        for (auto& i : typed_hash_decl_private::get(*hd)->getMembers().member_list) {
+            if (++iterations % 100 == 0 && qore_check_cancel(nullptr, "AOT hashdecl member default conversion")) {
+                error = "AOT hashdecl member default conversion cancelled";
+                return false;
+            }
+            HashDeclMemberInfo* mi = i.second;
+            if (!mi || !mi->getTypeInfo() || !mi->exp.hasNode() || mi->exp.needsEval()
+                    || (mi->exp.getType() != NT_HASH && mi->exp.getType() != NT_LIST)) {
+                continue;
+            }
+            convertHashDeclDefault({hd, i.first, mi});
+        }
+    }
+    return true;
+}
+
+bool QoreAOTBinaryDeserializer::convertPendingConstantInitialValuesPhase(std::string& error) {
+    if (pending_static_values.empty() && pending_hashdecl_defaults.empty()) {
+        return true;
+    }
+    LexicalParsePolicyHelper semantic_scope{LexicalSemanticPolicy()};
+    if (!convertStaticInitialValues(error)) {
+        return false;
+    }
+    std::vector<PendingHashDeclDefault> pending;
+    pending.swap(pending_hashdecl_defaults);
+    size_t iterations = 0;
+    for (const PendingHashDeclDefault& i : pending) {
+        if (++iterations % 100 == 0 && qore_check_cancel(nullptr, "AOT hashdecl member default conversion")) {
+            error = "AOT hashdecl member default conversion cancelled";
+            return false;
+        }
+        convertHashDeclDefault(i);
+    }
+    // the parents of the hashdecls of all sessions are resolved now; a value that needs a hashdecl of the source that
+    // is parsed after the binaries stays as it is written, and is converted when it is used
+    pending_static_values.clear();
+    pending_hashdecl_defaults.clear();
     return true;
 }
 

@@ -1157,6 +1157,18 @@ public:
         parse_parent = parent;
     }
 
+    //! Returns true if the hashdecl or one of its parents has a parent that resolveParseParent() has not resolved yet
+    /** @param hd the hashdecl; can be nullptr
+    */
+    DLLLOCAL static bool hasUnresolvedParent(const TypedHashDecl* hd) {
+        for (; hd; hd = get(*hd)->parentHashDecl) {
+            if (get(*hd)->parse_parent) {
+                return true;
+            }
+        }
+        return false;
+    }
+
     //! Resolves the parse-time parent hashdecl type, if any
     DLLLOCAL int resolveParseParent();
 

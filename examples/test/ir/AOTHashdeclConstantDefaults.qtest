@@ -20,6 +20,12 @@ class AOTHashdeclConstantDefaultsTest inherits QUnit::Test {
 
     constructor() : QUnit::Test("AOTHashdeclConstantDefaultsTest", "1.0", \ARGV) {
         addTestCase("compiled hashdecl defaults bind same-module constants", \testDefaults());
+        addTestCase("the initializers of the hashes in a constant default run for each new hash",
+            \testDefaultInitializers());
+        addTestCase("a constant default without initializers has the declared type when the module is loaded",
+            \testLoadedTypes());
+        addTestCase("a constant default that cannot be converted raises its error for each new hash",
+            \testFailedConversions());
         set_return_value(main());
     }
 
@@ -120,6 +126,536 @@ printf(\"ok\\n\");
             qcc_bin, exe, options_path, constants_path, main_path));
         assertTrue(is_file(exe), "split declarations compile: " + batch_out);
         checkExecutable(sprintf("%y", exe), "ok\n", "defaults bind constants across object files");
+    }
+
+    #! a constant default value with hashes that are converted to a hashdecl whose members have initializers
+    /** the hashes are converted for each new hash, also in compiled code; the hashdecl of the elements is declared
+        after the hashdecl with the default value, and in another object file or module
+    */
+    testDefaultInitializers() {
+        TmpDir tmp("qore-aot-hashdecl-init-");
+        # the declarations: Outer needs In, Child, Mid and Plain, which are declared after it
+        string outer = "
+    public hashdecl Outer {
+        list<hash<In>> infos = ({\"a\": 20},);
+        hash<string, hash<In>> values = {\"k\": {\"a\": 1}};
+        list<list<hash<In>>> nested = (({\"a\": 2},),);
+        *list<hash<In>> opt = ({\"a\": 4},);
+        list<hash<Child>> child = ({\"b\": 3},);
+        # the default value of a member that the hash does not have needs a new hash<In>
+        list<hash<Mid>> mid = ({\"m\": 6},);
+        # only constant initializers
+        list<hash<Plain>> plain = ({\"x\": 1},);
+        # a hash that was made with its hashdecl
+        list<hash<In>> written = (<In>{\"a\": 5, \"n\": -1},);
+        # the hashdecl has an initializer in a parent with type arguments, which is found later than other parents
+        list<hash<Kid>> kids = ({\"b\": 3},);
+        # a soft list makes a list of a value that is none
+        softlist<hash<string, hash<In>>> soft = {\"k\": {\"a\": 8}};
+    }
+    public class Holder {
+        public {
+            list<hash<In>> infos = ({\"a\": 7},);
+        }
+    }
+    # static variables: the initializers of the elements run once
+    public class Statics {
+        public {
+            static list<hash<StaticIn>> items = ({\"a\": 1},);
+            static hash<string, hash<StaticIn>> values = {\"k\": {\"a\": 2}};
+            static list<hash<Plain>> plain = ({\"x\": 4},);
+            static list<hash<StaticKid>> kids = ({\"b\": 5},);
+            # a member of the parent; no initializer runs
+            static list<hash<PlainKid>> plain_kids = ({\"v\": 6},);
+        }
+    }
+";
+        string inner = "
+    public hashdecl Mid {
+        int m = 0;
+        list<hash<In>> infos = ({\"a\": 9},);
+    }
+    public hashdecl In {
+        int a = 0;
+        int n = next_number();
+    }
+    public hashdecl Child inherits In {
+        int b;
+    }
+    public hashdecl Base<T> {
+        *T v;
+        int n = next_number();
+    }
+    public hashdecl Kid inherits Base<int> {
+        int b;
+    }
+    public hashdecl StaticBase<T> {
+        *T v;
+        int n = next_kid_number();
+    }
+    public hashdecl StaticKid inherits StaticBase<int> {
+        int b;
+    }
+    public hashdecl PlainBase<T> {
+        *T v;
+        int size = 8;
+    }
+    public hashdecl PlainKid inherits PlainBase<int> {
+        int b = 1;
+    }
+    public hashdecl Plain {
+        int x;
+        string s = \"s\";
+        *int none;
+    }
+    public class Numbers {
+        public {
+            static int count = 0;
+            static int static_count = 0;
+            static int kid_count = 0;
+        }
+    }
+    public hashdecl StaticIn {
+        int a = 0;
+        int n = next_static_number();
+    }
+    public int sub next_kid_number() {
+        return ++Numbers::kid_count;
+    }
+    public int sub next_static_number() {
+        return ++Numbers::static_count;
+    }
+    public int sub next_number() {
+        return ++Numbers::count;
+    }
+";
+        string body = "    hash<HashdeclInit::Outer> x();
+    hash<HashdeclInit::Outer> y();
+    printf(\"%y\\n%y\\n\", x, y);
+    printf(\"%s %s %s %s\\n\", x.infos.fullType(), x.values.fullType(), x.plain.fullType(),
+        x.plain[0].fullType());
+    printf(\"%d\\n\", HashdeclInit::Numbers::count);
+    # a change of an instance does not change the default value
+    x.infos[0].a = 99;
+    x.plain[0].s = \"t\";
+    hash<HashdeclInit::Outer> z();
+    printf(\"%y %y\\n\", z.infos, z.plain);
+    printf(\"%s %s\n\", x.kids.fullType(), x.soft.fullType());
+    printf(\"%d %d %d %d %d\n\", HashdeclInit::Statics::kids[0].b, HashdeclInit::Statics::plain_kids[0].v,
+        HashdeclInit::Statics::plain_kids[0].size, HashdeclInit::Statics::plain_kids[0].b,
+        HashdeclInit::Statics::kids[0].n);
+    HashdeclInit::Holder h();
+    printf(\"%y %y\\n\", h.infos, (new HashdeclInit::Holder()).infos);
+    # the order of the static variables of a class is not defined, so only the sum of the numbers is known
+    printf(\"%d %d %d %y\\n\", HashdeclInit::Statics::items[0].a, HashdeclInit::Statics::values.k.a,
+        HashdeclInit::Statics::items[0].n + HashdeclInit::Statics::values.k.n, HashdeclInit::Statics::plain);
+    printf(\"%s %s %d\\n\", HashdeclInit::Statics::items.fullType(), HashdeclInit::Statics::values.fullType(),
+        HashdeclInit::Numbers::static_count);
+";
+        string expected = "{infos: [{a: 20, n: 1}], values: {k: {a: 1, n: 2}}, nested: [[{a: 2, n: 3}]], "
+            "opt: [{a: 4, n: 4}], child: [{a: 0, n: 5, b: 3}], mid: [{m: 6, infos: [{a: 9, n: 6}]}], "
+            "plain: [{x: 1, s: \"s\"}], written: [{a: 5, n: -1}], kids: [{n: 7, b: 3}], soft: [{k: {a: 8, n: 8}}]}
+{infos: [{a: 20, n: 9}], values: {k: {a: 1, n: 10}}, nested: [[{a: 2, n: 11}]], "
+            "opt: [{a: 4, n: 12}], child: [{a: 0, n: 13, b: 3}], mid: [{m: 6, infos: [{a: 9, n: 14}]}], "
+            "plain: [{x: 1, s: \"s\"}], written: [{a: 5, n: -1}], kids: [{n: 15, b: 3}], soft: [{k: {a: 8, n: 16}}]}
+list<hash<In>> hash<string, hash<In>> list<hash<Plain>> hash<Plain>
+16
+[{a: 20, n: 17}] [{x: 1, s: \"s\"}]
+list<hash<Kid>> list<hash<string, hash<In>>>
+5 6 8 1 1
+[{a: 7, n: 25}] [{a: 7, n: 26}]
+1 2 3 [{x: 4, s: \"s\"}]
+list<hash<StaticIn>> hash<string, hash<StaticIn>> 2
+";
+        string qcc_bin = TestInterpreter::require_qcc_compiler();
+
+        # one source: interpreted in each mode and compiled
+        string one = tmp.path + "/one.q";
+        string decls = "public namespace HashdeclInit {" + outer + inner + "}\n";
+        writeFile(one, "%modern\n" + decls + body);
+        foreach string mode in ("ast", "ir", "jit", "tiered") {
+            checkExecutable(sprintf("%y -b --enable-debug --exec-mode=%s %y", qore_bin, mode, one), expected,
+                mode + ": source");
+        }
+        compileAndCheck(sprintf("%y -o %y %y", qcc_bin, tmp.path + "/one", one), tmp.path + "/one", expected,
+            "one compiled source");
+
+        # the hashdecls of the elements in another object file, in both orders
+        string outer_path = tmp.path + "/outer.qc";
+        string inner_path = tmp.path + "/inner.qc";
+        string main_path = tmp.path + "/main.q";
+        writeFile(outer_path, "%modern\npublic namespace HashdeclInit {" + outer + "}\n");
+        writeFile(inner_path, "%modern\npublic namespace HashdeclInit {" + inner + "}\n");
+        writeFile(main_path, "%modern\nint sub main() {\n" + body + "    return 0;\n}\n");
+        compileAndCheck(sprintf("%y -o %y %y %y %y", qcc_bin, tmp.path + "/split1", outer_path, inner_path, main_path),
+            tmp.path + "/split1", expected, "outer hashdecl in the first object file");
+        compileAndCheck(sprintf("%y -o %y %y %y %y", qcc_bin, tmp.path + "/split2", inner_path, outer_path, main_path),
+            tmp.path + "/split2", expected, "outer hashdecl in the second object file");
+
+        # a compiled module
+        string source_dir = tmp.path + "/source";
+        string module_dir = tmp.path + "/compiled";
+        mkdir(source_dir);
+        mkdir(module_dir);
+        string source = source_dir + "/HashdeclInit.qm";
+        writeFile(source, "%modern
+module HashdeclInit {
+    version = \"1.0\";
+    desc = \"initializers of the hashes in a constant default value\";
+    author = \"Qore\";
+    license = \"MIT\";
+}
+" + decls);
+        string qmod = module_dir + "/HashdeclInit.qmod";
+        string compile_out = backquote(sprintf("%y -b --compile-module --strip-source --output %y %y 2>&1", qore_bin,
+            qmod, source));
+        assertTrue(is_file(qmod), "module compiled: " + compile_out);
+        string user = tmp.path + "/user.q";
+        writeFile(user, "%modern\n%requires HashdeclInit\n" + body);
+        # the source directory is not in the module path: the compiled module is loaded
+        foreach string mode in ("ast", "ir", "jit", "tiered") {
+            checkExecutable(sprintf("QORE_MODULE_DIR=%y:$QORE_MODULE_DIR %y -b --enable-debug --exec-mode=%s %y",
+                module_dir, qore_bin, mode, user), expected, mode + ": compiled module");
+        }
+    }
+
+    #! constant default values that no initializer needs are converted once, when the compiled module is loaded
+    /** code that is parsed later folds constants with them, so they must have the declared types then; the hashdecl of
+        the elements is declared in the same module, or in another one that is loaded first
+    */
+    testLoadedTypes() {
+        TmpDir tmp("qore-aot-hashdecl-types-");
+        string source_dir = tmp.path + "/source";
+        string module_dir = tmp.path + "/compiled";
+        mkdir(source_dir);
+        mkdir(module_dir);
+        string head = "%modern
+module %s {
+    version = \"1.0\";
+    desc = \"types of constant default values\";
+    author = \"Qore\";
+    license = \"MIT\";
+}
+";
+        writeFile(source_dir + "/HashdeclKeys.qm", sprintf(head, "HashdeclKeys") + "
+public namespace HashdeclKeys {
+    public hashdecl KeyInfo {
+        string desc;
+        *bool flag;
+        int size = 8;
+    }
+    public hashdecl RunInfo {
+        string desc;
+        int number = next_number();
+    }
+    public class Numbers {
+        public {
+            static int count = 0;
+        }
+    }
+    public int sub next_number() {
+        return ++Numbers::count;
+    }
+    # each hash is made with its hashdecl
+    public const Keys = {
+        \"a\": <KeyInfo>{\"desc\": \"first\"},
+        \"b\": <KeyInfo>{\"desc\": \"second\", \"flag\": True},
+    };
+}
+");
+        writeFile(source_dir + "/HashdeclInfo.qm", sprintf(head, "HashdeclInfo") + "
+%requires(reexport) HashdeclKeys
+public namespace HashdeclInfo {
+    public hashdecl Info {
+        string name;
+        hash<string, hash<HashdeclKeys::KeyInfo>> infos = HashdeclKeys::Keys;
+        hash<string, hash<HashdeclKeys::KeyInfo>> plain = {\"p\": {\"desc\": \"plain\"}};
+        list<hash<HashdeclKeys::KeyInfo>> items = ({\"desc\": \"one\"}, {\"desc\": \"two\", \"size\": 2});
+        hash<string, list<int>> numbers = {\"n\": (1, 2)};
+        *hash<Info> next;
+    }
+    # a type with more than one kind of value
+    public hashdecl Choice {
+        union<int, list<hash<HashdeclKeys::KeyInfo>>> value = ({\"desc\": \"choice\"},);
+    }
+    public hashdecl RunChoice {
+        union<int, list<hash<HashdeclKeys::RunInfo>>> value = ({\"desc\": \"run\"},);
+    }
+    # the parent of the elements' hashdecl is found when all other declarations of the module are complete
+    public hashdecl Base<T> {
+        *T v;
+        int size = 8;
+    }
+    public hashdecl Kid inherits Base<int> {
+        string desc;
+    }
+    public hashdecl Kids {
+        list<hash<Kid>> items = ({\"v\": 1, \"desc\": \"kid\"},);
+    }
+}
+");
+        string user = tmp.path + "/user.q";
+        writeFile(user, "%modern
+%requires reflection
+%requires HashdeclInfo
+# folded when this program is parsed: refused if the default values do not have the declared types
+const One = <HashdeclInfo::Info>{\"name\": \"one\"};
+const Two = <HashdeclInfo::Info>{\"name\": \"two\", \"next\": One};
+foreach string name in (\"infos\", \"plain\", \"items\", \"numbers\") {
+    printf(\"%s: %s %s\\n\", name, One{name}.fullType(), Two.next{name}.fullType());
+    # reflection gives a default value of a source module as it is written, and one of a compiled module as converted
+    if (name == \"plain\" || name == \"items\") {
+        continue;
+    }
+    printf(\"%s\\n\",
+        TypedHash::forName(\"HashdeclInfo::Info\").getMember(name).getDefaultValue().fullType());
+}
+printf(\"%s %s\\n\", One.infos.a.fullType(), One.plain.p.fullType());
+printf(\"%y\\n\", One);
+hash<HashdeclInfo::Choice> c();
+hash<HashdeclInfo::RunChoice> r1();
+hash<HashdeclInfo::RunChoice> r2();
+printf(\"%s %y\\n\", c.value.fullType(), c.value);
+printf(\"%s %y %y %d\\n\", r1.value.fullType(), r1.value, r2.value, HashdeclKeys::Numbers::count);
+");
+        # the interpreted modules say what is expected
+        hash<string, string> env = {"src": source_dir, "bin": module_dir};
+        string cmd = "QORE_MODULE_DIR=%y:$QORE_MODULE_DIR %y -b --enable-debug --exec-mode=%s %y";
+        hash<ExecModeHarness::ModeRunResult> src = ExecModeHarness::run_command(sprintf(cmd, env.src, qore_bin, "ast",
+            user), NOTHING, "QORE_JIT_TIMING=1");
+        assertEq(0, src.rc, "source modules: " + src.out);
+        list<string> lines = src.stdout.split("\n");
+        string infos = "hash<string, hash<KeyInfo>>";
+        assertEq(("infos: " + infos + " " + infos, infos, "plain: " + infos + " " + infos,
+            "items: list<hash<KeyInfo>> list<hash<KeyInfo>>",
+            "numbers: hash<string, list<int>> hash<string, list<int>>", "hash<string, list<int>>",
+            "hash<KeyInfo> hash<KeyInfo>"), lines[0..6], "declared types: " + src.out);
+        assertRegex("^list<hash<RunInfo>> .*number: 1.*number: 2.* 2$", lines[9], "initializers of a choice of types");
+
+        foreach string name in ("HashdeclKeys", "HashdeclInfo") {
+            string qmod = module_dir + "/" + name + ".qmod";
+            string out = backquote(sprintf("QORE_MODULE_DIR=%y:$QORE_MODULE_DIR %y -b --compile-module --strip-source "
+                "--output %y %y 2>&1", source_dir, qore_bin, qmod, source_dir + "/" + name + ".qm"));
+            assertTrue(is_file(qmod), name + " compiled: " + out);
+        }
+        # the source directory is not in the module path: the compiled modules are loaded
+        foreach string mode in ("ast", "ir", "jit", "tiered") {
+            checkExecutable(sprintf(cmd, env.bin, qore_bin, mode, user), src.stdout, mode + ": compiled modules");
+        }
+
+        # the values themselves have the declared types once the module is loaded; a new hash would not show it, as a
+        # value without them is converted for each one
+        string types = tmp.path + "/types.q";
+        writeFile(types, "%modern
+%requires reflection
+%requires HashdeclInfo
+foreach list<string> i in ((\"Info\", \"plain\"), (\"Info\", \"items\"), (\"Choice\", \"value\"),
+    (\"RunChoice\", \"value\"), (\"Kids\", \"items\")) {
+    printf(\"%s\n\",
+        TypedHash::forName(\"HashdeclInfo::\" + i[0]).getMember(i[1]).getDefaultValue().fullType());
+}
+printf(\"%y\n\", TypedHash::forName(\"HashdeclInfo::Kids\").getMember(\"items\").getDefaultValue());
+");
+        checkExecutable(sprintf(cmd, env.bin, qore_bin, "ir", types), infos + "
+list<hash<KeyInfo>>
+list<hash<KeyInfo>>
+list<hash<string, string>>
+list<hash<Kid>>
+[{v: 1, size: 8, desc: \"kid\"}]
+", "the types of the default values");
+    }
+
+    #! a value that cannot be converted to the declared type does not stop the module from loading and is not changed
+    testFailedConversions() {
+        TmpDir tmp("qore-aot-hashdecl-fail-");
+        string source_dir = tmp.path + "/source";
+        string module_dir = tmp.path + "/compiled";
+        mkdir(source_dir);
+        mkdir(module_dir);
+        string head = "%modern
+module %s {
+    version = \"1.0\";
+    desc = \"constant default values that cannot be converted\";
+    author = \"Qore\";
+    license = \"MIT\";
+}
+";
+        writeFile(source_dir + "/HashdeclFail.qm", sprintf(head, "HashdeclFail") + "
+public namespace HashdeclFail {
+    public const Names = (\"alpha\", \"beta\");
+    public hashdecl Plain {
+        int x;
+        string s = \"s\";
+    }
+    # the first element can be converted, the second one not
+    public hashdecl BadType {
+        list<hash<Plain>> items = ({\"x\": 1}, {\"x\": \"text\"});
+    }
+    public hashdecl BadKey {
+        hash<string, hash<Plain>> values = {\"a\": {\"x\": 1}, \"b\": {\"other\": 2}};
+    }
+    # the initializer of the member is only a constant
+    public hashdecl Named {
+        int a;
+        list<string> names = Names;
+    }
+    public hashdecl Good {
+        list<hash<Named>> items = ({\"a\": 1},);
+    }
+    public class Statics {
+        public {
+            static list<hash<Named>> items = ({\"a\": 2},);
+        }
+    }
+    public hashdecl Box<T> {
+        T value;
+        int size = 8;
+    }
+    public hashdecl Shelf<T> {
+        list<hash<Box<T>>> boxes = ({\"value\": 5},);
+    }
+    public hash<BadType> sub bad_type() {
+        return <BadType>{};
+    }
+    public hash<BadKey> sub bad_key() {
+        return <BadKey>{};
+    }
+}
+");
+        # reflection shows that the values are as they are written also after the errors
+        string user = tmp.path + "/user.q";
+        writeFile(user, "%modern
+%requires reflection
+%requires HashdeclFail
+sub check(string name, code make) {
+    for (int i = 0; i < 2; ++i) {
+        try {
+            printf(\"%s: no error: %y\\n\", name, make());
+        } catch (hash<ExceptionInfo> ex) {
+            printf(\"%s: %s: %s\\n\", name, ex.err, ex.desc);
+        }
+    }
+}
+check(\"type\", \\HashdeclFail::bad_type());
+check(\"key\", \\HashdeclFail::bad_key());
+printf(\"%y\\n\", TypedHash::forName(\"HashdeclFail::BadType\").getMember(\"items\").getDefaultValue());
+printf(\"%y\\n\", TypedHash::forName(\"HashdeclFail::BadKey\").getMember(\"values\").getDefaultValue());
+hash<HashdeclFail::BadType> given({\"items\": ()});
+printf(\"%y\\n\", given);
+hash<HashdeclFail::Good> g();
+printf(\"%s %y\\n\", g.items.fullType(), g);
+printf(\"%s %y\\n\", HashdeclFail::Statics::items.fullType(), HashdeclFail::Statics::items);
+hash<HashdeclFail::Shelf<int>> shelf();
+printf(\"%s %y\\n\", shelf.boxes.fullType(), shelf);
+");
+        string cmd = "QORE_MODULE_DIR=%y:$QORE_MODULE_DIR %y -b --enable-debug --exec-mode=%s %y";
+        # the interpreted module says what is expected
+        hash<ExecModeHarness::ModeRunResult> src = ExecModeHarness::run_command(sprintf(cmd, source_dir, qore_bin,
+            "ast", user), NOTHING, "QORE_JIT_TIMING=1");
+        assertEq(0, src.rc, "source module: " + src.out);
+        list<string> lines = src.stdout.split("\n");
+        assertRegex("^type: RUNTIME-TYPE-ERROR: .*'x' expects type 'int'", lines[0], "the first new hash");
+        assertEq(lines[0], lines[1], "the second new hash");
+        assertRegex("^key: HASHDECL-INIT-ERROR: .*unknown key 'other'", lines[2], "the first new hash");
+        assertEq(lines[2], lines[3], "the second new hash");
+        assertEq(("[{x: 1}, {x: \"text\"}]", "{a: {x: 1}, b: {other: 2}}", "{items: []}",
+            "list<hash<Named>> {items: [{a: 1, names: [\"alpha\", \"beta\"]}]}",
+            "list<hash<Named>> [{a: 2, names: [\"alpha\", \"beta\"]}]",
+            "list<hash<Box<int>>> {boxes: [{value: 5, size: 8}]}"), lines[4..9], "values: " + src.out);
+        compileModule(source_dir, module_dir, "HashdeclFail");
+        # the source directory is not in the module path: the compiled module is loaded
+        foreach string mode in ("ast", "ir", "jit", "tiered") {
+            checkExecutable(sprintf(cmd, module_dir, qore_bin, mode, user), src.stdout, mode + ": compiled module");
+        }
+
+        # the value of a static variable is converted when its module is parsed, so such a module cannot be compiled
+        writeFile(source_dir + "/HashdeclFailStatic.qm", sprintf(head, "HashdeclFailStatic") + "
+public namespace HashdeclFailStatic {
+    public hashdecl Plain {
+        int x;
+    }
+    public class Statics {
+        public {
+            static list<hash<Plain>> items = ({\"x\": \"text\"},);
+        }
+    }
+}
+");
+        string static_user = tmp.path + "/static.q";
+        writeFile(static_user, "%modern
+%requires HashdeclFailStatic
+printf(\"value: %y\\n\", HashdeclFailStatic::Statics::items);
+");
+        foreach string mode in ("ast", "ir", "jit", "tiered") {
+            checkLoadError(sprintf(cmd, source_dir, qore_bin, mode, static_user), "'x' expects type 'int'",
+                mode + ": source");
+        }
+        string bad_qmod = module_dir + "/HashdeclFailStatic.qmod";
+        hash<ExecModeHarness::ModeRunResult> bad = ExecModeHarness::run_command(sprintf("%y -b --compile-module "
+            "--strip-source --output %y %y", qore_bin, bad_qmod, source_dir + "/HashdeclFailStatic.qm"));
+        assertNeq(0, bad.rc, "the module is not compiled: " + bad.out);
+        assertRegex("'x' expects type 'int'", bad.stderr, "the error of the compiler");
+        assertFalse(is_file(bad_qmod), "no module is written");
+
+        # an initializer that fails only when the compiled module is loaded; another static variable reads the value
+        # in its own initializer
+        writeFile(source_dir + "/HashdeclLoad.qm", sprintf(head, "HashdeclLoad") + "
+public namespace HashdeclLoad {
+    public int sub load_number() {
+        if (getenv(\"HASHDECL_LOAD_FAIL\")) {
+            throw \"LOAD-NUMBER-ERROR\", \"there is no number\";
+        }
+        return 7;
+    }
+    public hashdecl Numbered {
+        int x;
+        int number = load_number();
+    }
+    public class Statics {
+        public {
+            static int first = Statics::items[0].number + Statics::items[1].x;
+            static list<hash<Numbered>> items = ({\"x\": 1}, {\"x\": 2});
+        }
+    }
+}
+");
+        string load_user = tmp.path + "/load.q";
+        writeFile(load_user, "%modern
+%requires HashdeclLoad
+printf(\"value: %d %y\\n\", HashdeclLoad::Statics::first, HashdeclLoad::Statics::items);
+");
+        compileModule(source_dir, module_dir, "HashdeclLoad");
+        foreach string mode in ("ast", "ir", "jit", "tiered") {
+            foreach string dir in (source_dir, module_dir) {
+                string label = sprintf("%s: %s", mode, dir == source_dir ? "source" : "compiled");
+                string run = sprintf(cmd, dir, qore_bin, mode, load_user);
+                checkExecutable(run, "value: 9 [{x: 1, number: 7}, {x: 2, number: 7}]\n", label);
+                checkLoadError("HASHDECL_LOAD_FAIL=1 " + run, "there is no number", label);
+            }
+        }
+    }
+
+    #! runs a program whose module cannot be loaded and checks its error
+    private checkLoadError(string cmd, string error, string label) {
+        hash<ExecModeHarness::ModeRunResult> r = ExecModeHarness::run_command(cmd, NOTHING, "QORE_JIT_TIMING=1");
+        assertNeq(0, r.rc, label + ": " + r.out);
+        assertEq("", r.stdout, label);
+        assertRegex(error, r.stderr, label);
+    }
+
+    #! compiles a module without its source
+    private compileModule(string source_dir, string module_dir, string name) {
+        string qmod = module_dir + "/" + name + ".qmod";
+        string out = backquote(sprintf("%y -b --compile-module --strip-source --output %y %y 2>&1", qore_bin, qmod,
+            source_dir + "/" + name + ".qm"));
+        assertTrue(is_file(qmod), name + " compiled: " + out);
+    }
+
+    #! compiles a program with the command and checks its output
+    private compileAndCheck(string cmd, string exe, string expected, string label) {
+        string out = backquote(cmd + " 2>&1");
+        assertTrue(is_file(exe), label + ": " + out);
+        checkExecutable(sprintf("%y", exe), expected, label);
     }
 
     #! runs a qcc executable in its default environment and checks its output; a warning of the module loader on
