@@ -631,6 +631,28 @@ nothing sub set_fast() { cast<SlowClient>(own).setFast(); }
         }
     }
 
+    #! Returns what a closing callback of limited code reported after a call that returned in time
+    /** The callback runs with the call's limit, so on a busy machine it can be dropped if its thread runs after the
+        call's time is over; if more than @ref ReportTimeUs remained when the connection was released, raises
+        \c NOT-REPORTED (not retried) so a real loss is never hidden, otherwise ends the attempt through checkTime()
+        so runCase() retries with more time and only the last attempt fails.
+    */
+    private auto getClosing(WebSocketClient client, Queue q, timeout wait = 30s) {
+        try {
+            return q.get(wait);
+        } catch (hash<ExceptionInfo> ex) {
+            if (ex.err == "QUEUE-TIMEOUT") {
+                *int left_us = call_object_method(client, "getReleasedLeftUs");
+                if (left_us && left_us > ReportTimeUs) {
+                    throw "NOT-REPORTED", sprintf("the connection was closed %d ms before the limit of the call "
+                        "without a report", left_us / 1000);
+                }
+                checkTime(False);
+            }
+            rethrow;
+        }
+    }
+
     #! Returns what the closing callback of limited code reports
     /** The connection must have ended with a report if the call had time left for it after the close handshake;
         without this time, the report was left out as the machine was too busy
@@ -838,13 +860,13 @@ nothing sub set_fast() { cast<SlowClient>(own).setFast(); }
         callInTime(p, "connect_again");
         cast<EchoConnection>(echo.opened.get(30s)).stop(WSCC_GoingAway);
         inTime(\echo.opened.get(), 30s);
-        assertNeq(WebSocketClient::CallLimitCause, closings.get(30s));
+        assertNeq(WebSocketClient::CallLimitCause, getClosing(client, closings, 30s));
         assertEq(WebSocketClient::CallLimitCause, getEnd(client, closings), "the end of the connection made again");
         client.disconnect();
         callInTime(p, "disconnect");
         # the next connection has the time of its own call, and no end is left after it was closed
         assertTrue(callInTime(p, "use_again"));
-        assertNeq(WebSocketClient::CallLimitCause, closings.get(60s));
+        assertNeq(WebSocketClient::CallLimitCause, getClosing(client, closings, 60s));
         assertThrows("SANDBOX-TIMEOUT", \p.callFunction(), "spin");
         assertEq(0, closings.size(), "each connection ends once");
         # a connection that was replaced does not end the new one
@@ -965,9 +987,9 @@ nothing sub set_fast() { cast<SlowClient>(own).setFast(); }
         # the next calls can end it and connect again
         p.callFunction("set_fast");
         callInTime(p, "disconnect");
-        assertNeq(WebSocketClient::CallLimitCause, closings.get(30s));
+        assertNeq(WebSocketClient::CallLimitCause, getClosing(client, closings, 30s));
         assertTrue(callInTime(p, "use_again"));
-        closings.get(30s);
+        getClosing(client, closings, 30s);
         assertEq(0, closings.size());
     }
 
