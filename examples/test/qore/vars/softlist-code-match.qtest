@@ -4,7 +4,8 @@
 #
 # The type "code" stands for closures and call references.  A soft list type matches its element type with "code" for
 # both, so a match of a soft list type with "code" matches the element type once, as for a type of one kind of value;
-# a type that takes only one of the two is still matched with each of them.
+# a type that takes only one of the two is still matched with each of them.  The same holds for a union that has a soft
+# list type as a member.
 
 %modern
 
@@ -41,7 +42,9 @@ public class SoftlistCodeMatchTest inherits QUnit::Test {
         addTestCase("values", \valueTest());
         addTestCase("lists of code", \listTest());
         addTestCase("choice of a variant", \variantTest());
+        addTestCase("unions with a soft list type", \unionTest());
         addTestCase("one match for each level", \countTest());
+        addTestCase("matches of nested unions", \unionCountTest());
         addTestCase("a type that takes only call references", \referenceTest());
         set_return_value(main());
     }
@@ -49,6 +52,15 @@ public class SoftlistCodeMatchTest inherits QUnit::Test {
     # returns the name of a soft list type with the given number of levels
     static string nested(int levels, string element) {
         return strmul("softlist<", levels) + element + strmul(">", levels);
+    }
+
+    # returns the name of a union of the type and a soft list type of such a union, with the given number of levels
+    static string nestedUnion(int levels, string member) {
+        string rv = "int";
+        for (int i = 0; i < levels; ++i) {
+            rv = "union<" + member + ", softlist<" + rv + ">>";
+        }
+        return rv;
     }
 
     # checks that a call with the value is refused because of its type
@@ -145,8 +157,33 @@ public class SoftlistCodeMatchTest inherits QUnit::Test {
         assertEq("code", over(lv));
     }
 
+    unionTest() {
+        code closure = int sub () { return 1; };
+        code reference_value = \one();
+        for (int levels = 1; levels <= 5; ++levels) {
+            foreach string member in ("list<int>", "code") {
+                Type target(nestedUnion(levels, member));
+                bool takes_code = member == "code";
+                foreach string source in ("code", "code<int()>") {
+                    assertEq(takes_code, target.isAssignableFrom(new Type(source)),
+                        target.getName() + " from " + source);
+                }
+                # a soft list type accepts NOTHING
+                assertTrue(target.isAssignableFrom(new Type("*code")), target.getName() + " from *code");
+                assertTrue(target.isAssignableFrom(new Type("int")), target.getName() + " from int");
+                assertFalse(target.isAssignableFrom(new Type("string")), target.getName() + " from string");
+
+                assertEq(takes_code, target.isAssignableFrom(closure) != QTI_NOT_EQUAL,
+                    target.getName() + " from a closure");
+                assertEq(takes_code, target.isAssignableFrom(reference_value) != QTI_NOT_EQUAL,
+                    target.getName() + " from a call reference");
+                assertNeq(QTI_NOT_EQUAL, target.isAssignableFrom(1), target.getName() + " from 1");
+            }
+        }
+    }
+
     # returns the number of matches for the types, the smallest of three, as code can be compiled during one
-    private int getMatches(string target_name, string source_name) {
+    private int getMatches(string target_name, string source_name, bool match) {
         Type target(target_name);
         Type source(source_name);
         int rv = -1;
@@ -154,7 +191,7 @@ public class SoftlistCodeMatchTest inherits QUnit::Test {
             int start = call_function("dbg_type_matches");
             bool b = target.isAssignableFrom(source);
             int count = call_function("dbg_type_matches") - start;
-            assertEq(target_name !~ /int>/, b);
+            assertEq(match, b);
             if (rv < 0 || count < rv) {
                 rv = count;
             }
@@ -168,13 +205,38 @@ public class SoftlistCodeMatchTest inherits QUnit::Test {
         }
         for (int levels = 1; levels <= 5; ++levels) {
             # a string is one kind of value
-            int expected = getMatches(nested(levels, "string"), "string");
+            int expected = getMatches(nested(levels, "string"), "string", True);
             assertTrue(expected >= levels, levels + " levels, string");
-            assertEq(expected, getMatches(nested(levels, "code"), "code"), levels + " levels, code");
-            assertEq(expected, getMatches(nested(levels, "code"), "code<int()>"), levels + " levels, code<int()>");
+            assertEq(expected, getMatches(nested(levels, "code"), "code", True), levels + " levels, code");
+            assertEq(expected, getMatches(nested(levels, "code"), "code<int()>", True),
+                levels + " levels, code<int()>");
             # also if the types do not match
-            expected = getMatches(nested(levels, "int"), "string");
-            assertEq(expected, getMatches(nested(levels, "int"), "code"), levels + " levels, int");
+            expected = getMatches(nested(levels, "int"), "string", False);
+            assertEq(expected, getMatches(nested(levels, "int"), "code", False), levels + " levels, int");
+        }
+    }
+
+    unionCountTest() {
+        if (!Option::HAVE_LIBRARY_DEBUGGING) {
+            testSkip("the library has no debugging support");
+        }
+        foreach string member in ("list<int>", "code") {
+            foreach string source in ("code", "code<int()>") {
+                string desc = "union with " + member + " from " + source;
+                int last = getMatches(nestedUnion(1, member), source, member == "code");
+                int growth = 0;
+                for (int levels = 2; levels <= 5; ++levels) {
+                    int count = getMatches(nestedUnion(levels, member), source, member == "code");
+                    # each level adds the same number of matches
+                    if (levels == 2) {
+                        growth = count - last;
+                        assertTrue(growth > 0, desc);
+                    } else {
+                        assertEq(growth, count - last, desc + ", " + levels + " levels");
+                    }
+                    last = count;
+                }
+            }
         }
     }
 

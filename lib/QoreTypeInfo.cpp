@@ -17859,18 +17859,49 @@ int64 qore_dbg_type_matches() {
 #endif
 
 bool QoreTypeInfo::matchesCallReferenceAsClosure() const {
-    for (auto& at : getAcceptSpecs()) {
+    const q_accept_vec_t& specs = getAcceptSpecs();
+    for (size_t i = 0, e = specs.size(); i < e; ++i) {
+        const QoreAcceptSpec& at = specs[i];
         switch (at.spec.getTypeSpec()) {
             // matches its element type with the type "code" for both
             case QTS_COMPLEXSOFTLIST:
                 break;
+            // the match handlers of these kinds compare a plain type only with "auto", a reference and the base type
+            // of their own values, or give one result for every plain type, so they give both the same result
+            case QTS_CLASS:
+            case QTS_HASHDECL:
+            case QTS_HARDREF:
+            case QTS_COMPLEXHASH:
+            case QTS_COMPLEXLIST:
+            case QTS_COMPLEXHARDREF:
+            case QTS_COMPLEXREF:
+            case QTS_ENUM:
+            case QTS_PARAMCLASS:
+            case QTS_TYPEPARAM:
+            case QTS_WILDCARD:
+            case QTS_COMPLEXBUFFER:
+                break;
             case QTS_TYPE: {
                 qore_type_t t = at.spec.getType();
-                if (t == NT_RUNTIME_CLOSURE || t == NT_FUNCREF) {
+                if (t == NT_FUNCREF) {
+                    // without a spec for closures before it
                     return false;
+                }
+                if (t == NT_RUNTIME_CLOSURE) {
+                    // the specs of a code type, which a union copies in the same order: together they take both
+                    if (i + 1 == e) {
+                        return false;
+                    }
+                    const QoreAcceptSpec& next = specs[i + 1];
+                    if (!next.spec.isRuntimeBaseType(NT_FUNCREF) || next.exact != at.exact
+                            || static_cast<bool>(next.map) != static_cast<bool>(at.map)) {
+                        return false;
+                    }
+                    ++i;
                 }
                 break;
             }
+            // a kind that is not known to give both the same result is matched with each of them
             default:
                 return false;
         }
@@ -17913,6 +17944,9 @@ qore_type_result_e QoreTypeInfo::parseAccepts(const QoreTypeInfo* typeInfo, bool
             if (rt.spec.getType() == NT_RUNTIME_CLOSURE) {
                 call_ref_as_closure = matchesCallReferenceAsClosure();
             } else if (call_ref_as_closure && rt.spec.getType() == NT_FUNCREF) {
+                // the match for closures has set the same result and flags already: the return specs of a type for both
+                // are not exact, so no match of either ends the loop with QTI_IDENT; the match of an exact spec could
+                assert(!rt.exact);
                 continue;
             }
         }

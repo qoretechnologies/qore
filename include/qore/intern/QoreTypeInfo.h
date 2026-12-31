@@ -2309,7 +2309,8 @@ protected:
             bool& may_need_filter, qore_type_result_e& max_result, bool known_initial_assignment = false) const;
 
     //! Returns true if the type matches a call reference of any signature with the result for a closure of any signature
-    /** A soft list type matches its element type with the type "code" for both, so one match gives the result for both
+    /** A soft list type matches its element type with the type "code" for both, so one match gives the result for both.
+        The same is true for a union with a soft list type, unless it takes only one of the two
     */
     DLLLOCAL bool matchesCallReferenceAsClosure() const;
 
