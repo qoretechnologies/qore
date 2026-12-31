@@ -105,8 +105,9 @@ public:
 
     DLLLOCAL ~ParseNarrowedTypeScope() {
         current = prev;
-        if (narrowed && prev) {
-            prev->narrowed = true;
+        if (prev) {
+            prev->narrowed |= narrowed;
+            prev->inferred |= inferred;
         }
     }
 
@@ -115,21 +116,36 @@ public:
         return narrowed;
     }
 
+    //! Returns true if the type depends on an inferred type (see QoreParseAnalysis::InferredType)
+    DLLLOCAL bool getInferred() const {
+        return inferred;
+    }
+
     //! To be called for an expression whose type is the same for operands of any type
     DLLLOCAL void clear() {
         narrowed = false;
+        inferred = false;
     }
 
     //! Notes that the type of the expression being parse-initialized depends on a narrowed type
-    DLLLOCAL static void note() {
+    /** @param is_inferred false only if the type is the target type of a reference (see
+        QoreParseAnalysis::InferredType)
+    */
+    DLLLOCAL static void note(bool is_inferred = true) {
         if (current) {
             current->narrowed = true;
+            current->inferred |= is_inferred;
         }
     }
 
     //! Returns the state of the expression being parse-initialized
     DLLLOCAL static bool isNarrowed() {
         return current && current->narrowed;
+    }
+
+    //! Returns true if the type of the expression being parse-initialized depends on an inferred type
+    DLLLOCAL static bool isInferred() {
+        return current && current->inferred;
     }
 
     ParseNarrowedTypeScope(const ParseNarrowedTypeScope&) = delete;
@@ -140,6 +156,8 @@ private:
 
     ParseNarrowedTypeScope* prev;
     bool narrowed = false;
+    //! set only with narrowed
+    bool inferred = false;
 };
 
 class ParseNode : public SimpleQoreNode {
@@ -209,11 +227,22 @@ public:
         return parse_analysis.hasFlag(QoreParseAnalysis::NarrowedType);
     }
 
+    //! Returns true if the type of the expression depends on an inferred type (see QoreParseAnalysis::InferredType)
+    DLLLOCAL bool hasInferredType() const {
+        return parse_analysis.hasFlag(QoreParseAnalysis::InferredType);
+    }
+
     //! Marks an expression as one whose type depends on a narrowed type (see hasNarrowedType()), if it is a parse node
-    DLLLOCAL static void markNarrowedType(QoreValue val);
+    /** @param val the expression
+        @param inferred true if the type also depends on an inferred type (see hasInferredType())
+    */
+    DLLLOCAL static void markNarrowedType(QoreValue val, bool inferred);
 
     //! Returns true if the value is an expression whose type depends on a narrowed type (see hasNarrowedType())
     DLLLOCAL static bool valueHasNarrowedType(const QoreValue& val);
+
+    //! Returns true if the value is an expression whose type depends on an inferred type (see hasInferredType())
+    DLLLOCAL static bool valueHasInferredType(const QoreValue& val);
 
     //! The operation's immutable compatibility semantics; zero never requests a Program lookup.
     DLLLOCAL LexicalSemanticPolicy getSemanticPolicy() const {
@@ -247,14 +276,14 @@ public:
             parse_context.typeInfo = getTypeInfo();
             parse_context.analysis = parse_analysis;
             if (hasNarrowedType()) {
-                ParseNarrowedTypeScope::note();
+                ParseNarrowedTypeScope::note(hasInferredType());
             }
             return 0;
         }
         ParseNarrowedTypeScope narrowed_scope;
         // set for an expression that replaces another one before it is parse-initialized
         if (hasNarrowedType()) {
-            narrowed_scope.note();
+            narrowed_scope.note(hasInferredType());
         }
         parse_init = true;
         captureSemanticPolicy();
@@ -271,6 +300,11 @@ public:
                 // the analysis can be that of an operand
                 parse_context.analysis.clearFlag(QoreParseAnalysis::NarrowedType);
             }
+            if (narrowed_scope.getInferred()) {
+                parse_context.analysis.setFlag(QoreParseAnalysis::InferredType);
+            } else {
+                parse_context.analysis.clearFlag(QoreParseAnalysis::InferredType);
+            }
             parse_analysis = parse_context.analysis;
         } else {
             if (narrowed_scope.get()) {
@@ -278,7 +312,7 @@ public:
                 if (node && !node->parseTypeDependsOnOperands(parse_context.typeInfo)) {
                     narrowed_scope.clear();
                 } else {
-                    markNarrowedType(val);
+                    markNarrowedType(val, narrowed_scope.getInferred());
                 }
             }
             // parseInitImpl may replace and destroy this node. Only unbound replacements inherit this

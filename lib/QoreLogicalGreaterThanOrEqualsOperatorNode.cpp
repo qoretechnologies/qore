@@ -188,7 +188,9 @@ int QoreLogicalGreaterThanOrEqualsOperatorNode::parseInitIntern(const char* name
     // (float) can be assigned if either side is a float
     // a float is not compared as a float with an operand that can be a number (ex: *number, union<int, number>), which
     // is compared as a number (qore#5875)
-    if (!QoreTypeInfo::parseReturns(lti, NT_BUFFER) && !QoreTypeInfo::parseReturns(rti, NT_BUFFER)
+    // an inferred type (ParseNode::hasInferredType()) is no fact about the value, so the values decide
+    if (!valueHasInferredType(left) && !valueHasInferredType(right)
+            && !QoreTypeInfo::parseReturns(lti, NT_BUFFER) && !QoreTypeInfo::parseReturns(rti, NT_BUFFER)
             && !QoreTypeInfo::parseReturns(lti, NT_NUMBER) && !QoreTypeInfo::parseReturns(rti, NT_NUMBER)) {
         if (QoreTypeInfo::isType(lti, NT_FLOAT) || QoreTypeInfo::isType(rti, NT_FLOAT))
             pfunc = &QoreLogicalGreaterThanOrEqualsOperatorNode::floatGreaterThanOrEquals;

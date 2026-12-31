@@ -1310,7 +1310,17 @@ handlers) and `QoreParseTypeInfo*` are globbed, and `Function.h`/`Function.cpp`
 declarations that the match handlers compare (`QoreClassIntern.h` and
 `QoreClass.cpp` for classes, `typed_hash_decl_private.h` and `TypedHashDecl.cpp`
 for hashdecls, `qore_enum_decl_private.h` and `QoreEnumDecl.cpp` for enums) are
-named. The configure fails naming any of them that is missing from
+named, as are the operators that store an int, float or bool form. The files
+that define the parse initialization of an expression or a statement
+(`parseInitImpl()`, or `parseInit()` of a literal), or that note, keep or ask for a type that is inferred or
+comes from the target of a reference (`ParseNarrowedTypeScope`,
+`LocalVar::parseSetNarrowedType()`, `ParseNode::valueHasInferredType()`), and the
+headers of nodes that return a fixed type are found by their content, so a new
+one is checked without being named. A header that only declares such a function
+or returns a stored member is not found; `VarRefNode.h` and `Variable.h`, which
+choose the type of a variable, are named. The files of
+`_qcc_format_excluded_sources`, such as the IR interpreter, are left out of this
+search, and the configure fails for a file that is in both lists. The configure fails naming any of them that is missing from
 `_qcc_format_sources` (qore#9142); `examples/test/cmake/test_parse_decision_fingerprint.py`
 runs the same check against `CMakeLists.txt` and against a list with one source
 removed. `QoreTypeSpecMatchHandlers.cpp` is `#include`d by the registry, so it
@@ -1322,9 +1332,10 @@ resolves the parent pointers of hashdecls that the match reads.
 
 Both halves of the binary format belong in the fingerprint, not just the
 writer. The reader checks that a `.qo` is within its supported version
-range. The current format is v66 (adds opcode `ReleaseIndexReceiver`, qore#9234; v65 images
-read cleanly so the minimum stays v65). Each incompatible format bump sets the minimum to the
-version that it writes: v65
+range. The current format is v67 (adds the opcodes `EqReferenceInt` to `NeReferenceBool` and the
+helpers of native code that report a failed allocation, qore#8958; v66 added opcode `ReleaseIndexReceiver`,
+qore#9234; v65 and v66 images read cleanly so the minimum stays v65). Each incompatible
+format bump sets the minimum to the version that it writes: v65
 (the parse options of a closure's own code in its record, and the marks of closures and
 variants whose parse options change inside the body; v64 had native code that gives the
 loops that read a list through the address of its values their

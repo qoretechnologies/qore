@@ -5,8 +5,9 @@
 
 # map, map with select and the hash forms over a list with a declared element type, whose expression is the call of a
 # typed code reference (qore#9916): the code has no declared return type and gives a value of another type, which is
-# converted to the type of the result or refused.  Each row stands beside its twin ("... twin"), the same code with the
-# type code, except for the refused object.  See ../declared-auto-types.qtest
+# stored as it is and decides the type of the result: it is neither converted to the declared return type ("converted")
+# nor refused ("refused").  Each row stands beside its twin ("... twin"), the same code with the type code, except for
+# the objects.  See ../declared-auto-types.qtest
 
 %modern
 
@@ -99,7 +100,7 @@ string sub refused_twin_all() {
     return refused_twin(0) + refused_twin(1) + refused_twin(2) + refused_twin(3);
 }
 
-# the refused value is an object: the place of its destructor in the trace
+# the values are objects: the place of their destructors in the trace
 string sub refused_object(int form) {
     list<int> l = (1, 2);
     code<int(int)> c = auto sub (int i) { return any(new Traced(i)); };

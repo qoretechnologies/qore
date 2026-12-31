@@ -1322,7 +1322,20 @@ enum class QoreIROpcode : uint16_t {
     //! Drop a variable receiver after the lookup only if its runtime value has no observable lifetime (#9234).
     ReleaseIndexReceiver = 455,
 
-    // NOTE: When adding new opcodes, assign the next sequential ID (456, 457, ...)
+    /** == and != in the int, float or bool form that the target type of a reference gives (a reference<int>, for
+        example), as the AST operator evaluates them: a buffer on either side gives the elementwise comparison and a
+        value of a plugin operation's type is dispatched to the operation, as for EqPlugin and NePlugin; any other
+        values are converted to the type of the form and compared.  The lvalue can hold a value of any type, so the
+        result need not be a boolean.
+    */
+    EqReferenceInt = 456,
+    EqReferenceFloat = 457,
+    EqReferenceBool = 458,
+    NeReferenceInt = 459,
+    NeReferenceFloat = 460,
+    NeReferenceBool = 461,
+
+    // NOTE: When adding new opcodes, assign the next sequential ID (462, 463, ...)
     // QORE_IR_MAX_OPCODE is derived automatically from the last enum value below.
 };
 
@@ -1331,8 +1344,8 @@ enum class QoreIROpcode : uint16_t {
 //! static_assert guards that will break when this value changes, forcing
 //! review of their dispatch switches.
 constexpr uint16_t QORE_IR_MAX_OPCODE
-    = static_cast<uint16_t>(QoreIROpcode::ReleaseIndexReceiver);
-static_assert(QORE_IR_MAX_OPCODE == 455, "QORE_IR_MAX_OPCODE changed — update this assertion and "
+    = static_cast<uint16_t>(QoreIROpcode::NeReferenceBool);
+static_assert(QORE_IR_MAX_OPCODE == 461, "QORE_IR_MAX_OPCODE changed — update this assertion and "
     "verify binary format compatibility");
 
 //! Returns the Any comparison of a plugin comparison opcode (QoreIROpcode::EqPlugin...GePlugin), or \a op itself
@@ -1361,9 +1374,16 @@ inline QoreIROpcode qore_ir_plugin_comparison_opcode(QoreIROpcode op) {
     }
 }
 
-//! Returns true for a plugin comparison opcode (QoreIROpcode::EqPlugin...GePlugin)
+//! Returns true for == or != in the form of a reference's target type (QoreIROpcode::EqReferenceInt...NeReferenceBool)
+inline bool qore_ir_is_reference_comparison_opcode(QoreIROpcode op) {
+    return op >= QoreIROpcode::EqReferenceInt && op <= QoreIROpcode::NeReferenceBool;
+}
+
+//! Returns true for a comparison that may dispatch to a plugin operation, whose result need not be a boolean
+/** QoreIROpcode::EqPlugin...GePlugin and QoreIROpcode::EqReferenceInt...NeReferenceBool
+*/
 inline bool qore_ir_is_plugin_comparison_opcode(QoreIROpcode op) {
-    return qore_ir_plugin_comparison_base_opcode(op) != op;
+    return qore_ir_plugin_comparison_base_opcode(op) != op || qore_ir_is_reference_comparison_opcode(op);
 }
 
 //! Returns true for a comparison that a try block lowers as its plain instruction with an exception target
@@ -3036,7 +3056,13 @@ enum class LVCompoundOp : uint8_t {
     AndAssign, OrAssign, XorAssign, ShlAssign, ShrAssign,
     // The right operand is a timeout. Only a date lvalue interprets its integer value as milliseconds.
     AddAssignTimeout, SubAssignTimeout,
+    //! integer arithmetic whatever value the lvalue holds, as QoreIntPlusEqualsOperatorNode and
+    //! QoreIntMinusEqualsOperatorNode make it: for an lvalue whose int type is only that of a reference
+    AddAssignInt, SubAssignInt,
 };
+
+//! The last value of LVCompoundOp
+constexpr LVCompoundOp LVCompoundOpLast = LVCompoundOp::SubAssignInt;
 
 //! Sub-operation type for LValuePathUnary
 enum class LVUnaryOp : uint8_t {
@@ -3046,6 +3072,9 @@ enum class LVUnaryOp : uint8_t {
     //! before the weak assignment of a variable, so that the weak reference designates the owner's own container
     //! (qore#5756); appended last so that the values of the other operations do not change
     EnsureUnique,
+    //! integer arithmetic whatever value the lvalue holds, as the int forms of the operators in the AST interpreter
+    //! make it (ex: QoreIntPreIncrementOperatorNode); in the order of PreInc to PostDec
+    PreIncInt, PreDecInt, PostIncInt, PostDecInt,
 };
 
 //! Sub-operation type for LValuePathBinaryMut

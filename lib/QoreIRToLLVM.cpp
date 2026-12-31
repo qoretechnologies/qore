@@ -53,7 +53,7 @@
 // Compile-time guard: forces review of LLVM lowering when opcodes change.
 // Update this value after verifying the new opcode is handled (or deliberately
 // falls through to the default case).
-static_assert(QORE_IR_MAX_OPCODE == 455,
+static_assert(QORE_IR_MAX_OPCODE == 461,
     "New IR opcode added — review QoreIRToLLVM.cpp dispatch switch "
     "and update this assertion.  Also check QoreIRInterpreter.cpp.");
 
@@ -43363,6 +43363,72 @@ bool QoreIRToLLVM::lowerInstruction(const QoreIRInstruction* inst, llvm::Functio
             assert(!native_boolean_result_values.count(inst->result.id));
             llvm::Value* result = emitAnyCmpFastPath(int_pred, float_pred, static_cast<int>(inst->opcode),
                 inst, lhs_boxed, rhs_boxed, llvm_func, module, false);
+            values[inst->result.id] = result;
+            nanboxed_values.insert(inst->result.id);
+            trackResultForCleanup(result, inst->result.id, llvm_func);
+            emitExceptionCheck(module, llvm_func, inst);
+            return true;
+        }
+        // == and != in the form of a reference's target type: two values of that type compare natively, others through
+        // qore_rt_plugin_comparison_op(), which converts them; the result is never a native boolean
+        case QoreIROpcode::EqReferenceInt:
+        case QoreIROpcode::EqReferenceFloat:
+        case QoreIROpcode::EqReferenceBool:
+        case QoreIROpcode::NeReferenceInt:
+        case QoreIROpcode::NeReferenceFloat:
+        case QoreIROpcode::NeReferenceBool: {
+            auto* lhs = getVal(inst->operands[0].id, error);
+            auto* rhs = getVal(inst->operands[1].id, error);
+            if (!lhs || !rhs) { return false; }
+            llvm::Value* lhs_boxed = boxValue(lhs, inst->operands[0].id);
+            llvm::Value* rhs_boxed = boxValue(rhs, inst->operands[1].id);
+            assert(!native_boolean_result_values.count(inst->result.id));
+            const bool is_eq = inst->opcode <= QoreIROpcode::EqReferenceBool;
+            const bool is_float = inst->opcode == QoreIROpcode::EqReferenceFloat
+                || inst->opcode == QoreIROpcode::NeReferenceFloat;
+            auto is_form_type = [&](llvm::Value* boxed) -> llvm::Value* {
+                if (is_float) {
+                    return emitIsBoxedFloat(boxed);
+                }
+                if (inst->opcode == QoreIROpcode::EqReferenceInt || inst->opcode == QoreIROpcode::NeReferenceInt) {
+                    return emitIsBoxedInt48(boxed);
+                }
+                return builder->CreateOr(
+                    builder->CreateICmpEQ(boxed, llvm::ConstantInt::get(i64_type, VAL_TRUE)),
+                    builder->CreateICmpEQ(boxed, llvm::ConstantInt::get(i64_type, VAL_FALSE)));
+            };
+            llvm::BasicBlock* fast_bb = llvm::BasicBlock::Create(ctx, "ref_cmp_fast", llvm_func);
+            llvm::BasicBlock* slow_bb = llvm::BasicBlock::Create(ctx, "ref_cmp_slow", llvm_func);
+            llvm::BasicBlock* merge_bb = llvm::BasicBlock::Create(ctx, "ref_cmp_merge", llvm_func);
+            llvm::Value* lhs_is_form = is_form_type(lhs_boxed);
+            llvm::Value* rhs_is_form = is_form_type(rhs_boxed);
+            builder->CreateCondBr(builder->CreateAnd(lhs_is_form, rhs_is_form), fast_bb, slow_bb);
+
+            builder->SetInsertPoint(fast_bb);
+            // two inline ints or two bools are equal if their boxed values are
+            llvm::Value* fast_cmp = is_float
+                ? builder->CreateFCmp(is_eq ? llvm::CmpInst::FCMP_OEQ : llvm::CmpInst::FCMP_UNE,
+                    unboxFloat(lhs_boxed), unboxFloat(rhs_boxed))
+                : builder->CreateICmp(is_eq ? llvm::CmpInst::ICMP_EQ : llvm::CmpInst::ICMP_NE, lhs_boxed, rhs_boxed);
+            llvm::Value* fast_result = boxBool(fast_cmp);
+            builder->CreateBr(merge_bb);
+            llvm::BasicBlock* fast_end = builder->GetInsertBlock();
+
+            builder->SetInsertPoint(slow_bb);
+            auto cmp_ft = llvm::FunctionType::get(i64_type,
+                {llvm::Type::getInt32Ty(ctx), i64_type, i64_type, ptr_type}, false);
+            llvm::Value* slow_result = emitMaybeInvoke(
+                module.getOrInsertFunction("qore_rt_plugin_comparison_op", cmp_ft),
+                module.getOrInsertFunction("qore_rt_plugin_comparison_op_throwing", cmp_ft),
+                {llvm::ConstantInt::get(llvm::Type::getInt32Ty(ctx), static_cast<int>(inst->opcode)), lhs_boxed,
+                    rhs_boxed, xsink_arg}, module, llvm_func, inst);
+            builder->CreateBr(merge_bb);
+            llvm::BasicBlock* slow_end = builder->GetInsertBlock();
+
+            builder->SetInsertPoint(merge_bb);
+            llvm::PHINode* result = builder->CreatePHI(i64_type, 2);
+            result->addIncoming(fast_result, fast_end);
+            result->addIncoming(slow_result, slow_end);
             values[inst->result.id] = result;
             nanboxed_values.insert(inst->result.id);
             trackResultForCleanup(result, inst->result.id, llvm_func);

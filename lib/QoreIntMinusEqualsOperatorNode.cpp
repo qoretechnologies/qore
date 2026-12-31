@@ -32,6 +32,25 @@
 #include "qore/intern/QoreStatementTemps.h"
 #include "qore/intern/QoreIRInterpreter.h"
 
+// documented in QoreIRInterpreter.h
+QoreValue qore_int_minus_equals_lvalue(LValueHelper& v, const QoreValue& right, ExceptionSink* xsink) {
+    // issue #3157: if the lvalue is a timeout, then convert any date/time value as if it were a timeout too
+    // Note: timeout type stores its value as an int (milliseconds), so this specialized int -= is used
+    if (right.getType() == NT_DATE && QoreTypeInfo::equal(v.getTypeInfo(), timeoutTypeInfo)) {
+        int64 ms = right.get<const DateTimeNode>()->getRelativeMilliseconds();
+        // do minus-equals with milliseconds
+        return v.minusEqualsBigInt(ms, "<-= operator>");
+    }
+
+    // any other lvalue is assigned the result of the binary operator, as x = x - d assigns it, so that the result
+    // does not depend on whether the operator is specialized; see qore_int_lvalue_minus_date()
+    if (right.getType() == NT_DATE) {
+        return qore_int_lvalue_minus_date(v, right, xsink);
+    }
+
+    return v.minusEqualsBigInt(right.getAsBigInt(), "<-= operator>");
+}
+
 QoreValue QoreIntMinusEqualsOperatorNode::evalImpl(bool &needs_deref, ExceptionSink *xsink) const {
     // the operand is a statement of its own where the other execution modes evaluate it so
     // a borrowed operand is pinned while the path of the lvalue is evaluated (qore#8997)
@@ -43,19 +62,5 @@ QoreValue QoreIntMinusEqualsOperatorNode::evalImpl(bool &needs_deref, ExceptionS
     if (*xsink)
         return QoreValue();
 
-    // issue #3157: if the lvalue is a timeout, then convert any date/time value as if it were a timeout too
-    // Note: timeout type stores its value as an int (milliseconds), so this specialized int -= is used
-    if (rh->getType() == NT_DATE && QoreTypeInfo::equal(v.getTypeInfo(), timeoutTypeInfo)) {
-        int64 ms = rh->get<const DateTimeNode>()->getRelativeMilliseconds();
-        // do minus-equals with milliseconds
-        return v.minusEqualsBigInt(ms, "<-= operator>");
-    }
-
-    // any other lvalue is assigned the result of the binary operator, as x = x - d assigns it, so that the result
-    // does not depend on whether the operator is specialized; see qore_int_lvalue_minus_date()
-    if (rh->getType() == NT_DATE) {
-        return qore_int_lvalue_minus_date(v, *rh, xsink);
-    }
-
-    return v.minusEqualsBigInt(rh->getAsBigInt(), "<-= operator>");
+    return qore_int_minus_equals_lvalue(v, *rh, xsink);
 }

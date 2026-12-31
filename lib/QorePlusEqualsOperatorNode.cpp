@@ -188,6 +188,10 @@ int QorePlusEqualsOperatorNode::parseInitImpl(QoreValue& val, QoreParseContext& 
         if (kind == plus_equals_lvalue_e::INT && qore_lvalue_converts_result(ti, NT_INT)) {
             kind = plus_equals_lvalue_e::KEEP;
         }
+        // an inferred type (ParseNode::hasInferredType()) is no fact about the lvalue's value, which decides at runtime
+        if (kind == plus_equals_lvalue_e::INT && valueHasInferredType(left)) {
+            kind = plus_equals_lvalue_e::GENERIC;
+        }
         if (kind == plus_equals_lvalue_e::INT) {
             parse_context.typeInfo = ti = bigIntTypeInfo;
             // the analysis left by the right operand describes that operand, not the result

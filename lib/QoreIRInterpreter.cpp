@@ -97,7 +97,7 @@
 // Compile-time guard: forces review of interpreter dispatch when opcodes change.
 // Update this value after verifying the new opcode is handled (or deliberately
 // falls through to the default case).
-static_assert(QORE_IR_MAX_OPCODE == 455,
+static_assert(QORE_IR_MAX_OPCODE == 461,
     "New IR opcode added — review QoreIRInterpreter.cpp dispatch switch "
     "and update this assertion.  Also check QoreIRToLLVM.cpp.");
 #include <qore/intern/QoreJIT.h>
@@ -880,6 +880,28 @@ static QORE_INTERN_NOINLINE QORE_INTERN_COLD QoreValue qore_ir_hash_key_access_t
         : qore_rt_hash_key_access(bits, key, xsink));
 }
 
+//! evaluates == or != in the form of a reference's target type for values that no buffer or plugin operation takes, as
+//! QoreLogicalEqualsOperatorNode::evalScalarsCommon() does
+static QoreValue evalReferenceComparison(QoreIROpcode op, const QoreValue& left, const QoreValue& right) {
+    bool equal;
+    switch (op) {
+        case QoreIROpcode::EqReferenceInt:
+        case QoreIROpcode::NeReferenceInt:
+            equal = left.getAsBigInt() == right.getAsBigInt();
+            break;
+        case QoreIROpcode::EqReferenceFloat:
+        case QoreIROpcode::NeReferenceFloat:
+            equal = left.getAsFloat() == right.getAsFloat();
+            break;
+        default:
+            // compiled code always has the default boolean conversion
+            assert(op == QoreIROpcode::EqReferenceBool || op == QoreIROpcode::NeReferenceBool);
+            equal = LexicalSemanticPolicy::getAsBoolDefault(left) == LexicalSemanticPolicy::getAsBoolDefault(right);
+            break;
+    }
+    return QoreValue(equal == (op <= QoreIROpcode::EqReferenceBool));
+}
+
 QoreValue QoreIRInterpreter::evalPluginComparison(QoreIROpcode op, const QoreValue& left, const QoreValue& right,
         ExceptionSink* xsink) {
     // the AST operator applies a buffer operation first, then a plugin operation (qore#5911); the types are those
@@ -891,8 +913,14 @@ QoreValue QoreIRInterpreter::evalPluginComparison(QoreIROpcode op, const QoreVal
                 || right_type == NT_OBJECT || right_type == NT_PLUGIN_VALUE)) {
         const char* operation_name;
         switch (op) {
-            case QoreIROpcode::EqPlugin: operation_name = "eq"; break;
-            case QoreIROpcode::NePlugin: operation_name = "ne"; break;
+            case QoreIROpcode::EqPlugin:
+            case QoreIROpcode::EqReferenceInt:
+            case QoreIROpcode::EqReferenceFloat:
+            case QoreIROpcode::EqReferenceBool: operation_name = "eq"; break;
+            case QoreIROpcode::NePlugin:
+            case QoreIROpcode::NeReferenceInt:
+            case QoreIROpcode::NeReferenceFloat:
+            case QoreIROpcode::NeReferenceBool: operation_name = "ne"; break;
             case QoreIROpcode::LtPlugin: operation_name = "lt"; break;
             case QoreIROpcode::LePlugin: operation_name = "le"; break;
             case QoreIROpcode::GtPlugin: operation_name = "gt"; break;
@@ -907,6 +935,13 @@ QoreValue QoreIRInterpreter::evalPluginComparison(QoreIROpcode op, const QoreVal
         if (matched || (xsink && *xsink)) {
             return result;
         }
+    }
+    if (qore_ir_is_reference_comparison_opcode(op)) {
+        if (left_type == NT_BUFFER || right_type == NT_BUFFER) {
+            return qore_buffer_binary_op(left, right, op <= QoreIROpcode::EqReferenceBool
+                ? QoreBufferBinaryOperation::Equal : QoreBufferBinaryOperation::NotEqual, xsink);
+        }
+        return evalReferenceComparison(op, left, right);
     }
     return evalComparison(qore_ir_plugin_comparison_base_opcode(op), left, right, xsink);
 }
@@ -11290,6 +11325,12 @@ static QoreValue evalInvoke(const QoreIRInvokeInstruction* inv,
         case QoreIROpcode::LePlugin:
         case QoreIROpcode::GtPlugin:
         case QoreIROpcode::GePlugin:
+        case QoreIROpcode::EqReferenceInt:
+        case QoreIROpcode::EqReferenceFloat:
+        case QoreIROpcode::EqReferenceBool:
+        case QoreIROpcode::NeReferenceInt:
+        case QoreIROpcode::NeReferenceFloat:
+        case QoreIROpcode::NeReferenceBool:
         case QoreIROpcode::CmpInt:
         case QoreIROpcode::CmpFloat:
         case QoreIROpcode::CmpString:
@@ -24534,6 +24575,12 @@ load_local_done:
             case QoreIROpcode::LePlugin:
             case QoreIROpcode::GtPlugin:
             case QoreIROpcode::GePlugin:
+            case QoreIROpcode::EqReferenceInt:
+            case QoreIROpcode::EqReferenceFloat:
+            case QoreIROpcode::EqReferenceBool:
+            case QoreIROpcode::NeReferenceInt:
+            case QoreIROpcode::NeReferenceFloat:
+            case QoreIROpcode::NeReferenceBool:
             case QoreIROpcode::CmpInt:
             case QoreIROpcode::CmpFloat:
             case QoreIROpcode::CmpString:
@@ -25690,6 +25737,12 @@ load_local_done:
                                 break;
                             case LVUnaryOp::PostDec:
                                 qore_rt_apply_lvalue_incdec<LVUnaryOp::PostDec>(lvh, path_inst->ref_rv, res);
+                                break;
+                            case LVUnaryOp::PreIncInt:
+                            case LVUnaryOp::PreDecInt:
+                            case LVUnaryOp::PostIncInt:
+                            case LVUnaryOp::PostDecInt:
+                                res = qore_rt_apply_lvalue_int_incdec(lvh, path_inst->unary_op);
                                 break;
                             case LVUnaryOp::EnsureUnique: {
                                 // the container of a variable that a weak reference is taken of (qore#5756); a weak
@@ -29974,6 +30027,17 @@ QoreValue QoreIRInterpreter::evalBinary(QoreIROpcode op, const QoreValue& left, 
         case QoreIROpcode::LePlugin:
         case QoreIROpcode::GtPlugin:
         case QoreIROpcode::GePlugin:
+            return evalPluginComparison(op, left, right, xsink);
+        case QoreIROpcode::EqReferenceInt:
+        case QoreIROpcode::EqReferenceFloat:
+        case QoreIROpcode::EqReferenceBool:
+        case QoreIROpcode::NeReferenceInt:
+        case QoreIROpcode::NeReferenceFloat:
+        case QoreIROpcode::NeReferenceBool:
+            // a buffer and a plugin value are nodes: two inline values are compared as scalars
+            if (!left.isPointer() && !right.isPointer()) [[likely]] {
+                return evalReferenceComparison(op, left, right);
+            }
             return evalPluginComparison(op, left, right, xsink);
         case QoreIROpcode::HashDerefDynamic: {
             // Dynamic hash/object dereference — mirrors QoreHashObjectDereferenceOperatorNode::evalImpl

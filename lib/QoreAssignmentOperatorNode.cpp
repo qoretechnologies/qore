@@ -533,7 +533,10 @@ int QoreAssignmentOperatorNode::parseInitIntern(QoreParseContext& parse_context,
         }
         // the target type of the reference is no fact about the value of the lvalue that it names
         read_analysis.setFlag(QoreParseAnalysis::NarrowedType);
-        ParseNarrowedTypeScope::note();
+        if (valueHasInferredType(right)) {
+            read_analysis.setFlag(QoreParseAnalysis::InferredType);
+        }
+        ParseNarrowedTypeScope::note(false);
         // the operand is parse-initialized: the node is not parse-initialized again
         read->setParseAnalysis(read_analysis);
         right = read;

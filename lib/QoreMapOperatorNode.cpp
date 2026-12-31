@@ -201,6 +201,11 @@ int QoreMapOperatorNode::parseInitImpl(QoreValue& val, QoreParseContext& parse_c
     }
 
     set_analysis_map(parse_context, left_analysis, right_analysis);
+    // an inferred type (ParseNode::hasInferredType()) is no fact about the values: they are stored as they are and
+    // decide the type of the result, as for an expression without a declared type
+    if (valueHasInferredType(left)) {
+        expTypeInfo = autoTypeInfo;
+    }
     if (qore_type_contains_type_parameter(expTypeInfo)) {
         // the result of a map in a generic callable has the type argument of the call in place of the type
         // parameter; other maps keep their code path (issue #5988)

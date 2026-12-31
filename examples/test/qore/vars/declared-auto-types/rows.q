@@ -44,8 +44,7 @@ auto sub any(auto v) {
     return v;
 }
 
-# the results of an operator that takes the values as they are (/ with a list or hash element), of one that the
-# parser can choose by the types of its operands (==), and of +
+# the results of /, == and +
 string sub show(auto div, auto eq, auto sum) {
     return sprintf("%y/%y/%y ", div, eq, sum);
 }
@@ -67,6 +66,17 @@ string sub show_hash(auto v) {
 
 string sub show_value(auto v) {
     return sprintf("%s:%y ", v.type(), v);
+}
+
+# the type of a list, and its element at the given index with its type; the parameter keeps the type of the list, which
+# a variable of the type auto! drops
+string sub show_result(auto v, int i) {
+    return show_list(v) + show_value(v[i]);
+}
+
+# the type of a list and its number of elements
+string sub show_size(auto v) {
+    return sprintf("%s:%d ", v.fullType(), v.size());
 }
 
 # --- a list and a hash element in a loop
@@ -203,7 +213,7 @@ string sub function_value_twin() {
     return rv + show(GlobalValueTwin / 2, GlobalValueTwin == 3, GlobalValueTwin + 1);
 }
 
-# --- map, map with select and the hash forms: a value is converted to the type of the result, or refused
+# --- map, map with select and the hash forms: the values are stored as they are and decide the type of the result
 
 string sub map_convert() {
     list<auto> l = (1.5, 2.5);
@@ -273,8 +283,250 @@ string sub map_refuse_all_twin() {
     return map_refuse_twin(0) + map_refuse_twin(1) + map_refuse_twin(2) + map_refuse_twin(3);
 }
 
-# --- an operator around the call of a typed code reference that holds code without a declared return type: the parser
-# --- chooses the int division by the declared type, which every mode uses
+string sub map_halve() {
+    list<auto> l = (3, 4);
+    string rv = "";
+    for (int i = 0; i < 2; ++i) {
+        rv += show_result((map $1 / 2, l), 0);
+        l = (3.5, 4.75);
+    }
+    return rv;
+}
+
+string sub map_halve_twin() {
+    list<auto!> l = (3, 4);
+    string rv = "";
+    for (int i = 0; i < 2; ++i) {
+        rv += show_result((map $1 / 2, l), 0);
+        l = (3.5, 4.75);
+    }
+    return rv;
+}
+
+string sub map_halve_select() {
+    list<auto> l = (3, 4);
+    string rv = "";
+    for (int i = 0; i < 2; ++i) {
+        rv += show_result((map $1 / 2, l, $1 > 0), 0);
+        l = (3.5, 4.75);
+    }
+    return rv;
+}
+
+string sub map_halve_select_twin() {
+    list<auto!> l = (3, 4);
+    string rv = "";
+    for (int i = 0; i < 2; ++i) {
+        rv += show_result((map $1 / 2, l, $1 > 0), 0);
+        l = (3.5, 4.75);
+    }
+    return rv;
+}
+
+string sub map_halve_nested() {
+    list<auto> l = (3, 4);
+    string rv = "";
+    for (int i = 0; i < 2; ++i) {
+        rv += show_result((map $1, (map $1 / 2, l)), 0);
+        l = (3.5, 4.75);
+    }
+    return rv;
+}
+
+string sub map_halve_nested_twin() {
+    list<auto!> l = (3, 4);
+    string rv = "";
+    for (int i = 0; i < 2; ++i) {
+        rv += show_result((map $1, (map $1 / 2, l)), 0);
+        l = (3.5, 4.75);
+    }
+    return rv;
+}
+
+string sub map_halve_filter() {
+    list<auto> l = (3, 4);
+    string rv = "";
+    for (int i = 0; i < 2; ++i) {
+        rv += show_result((select (map $1 / 2, l), $1 > 0), 0);
+        l = (3.5, 4.75);
+    }
+    return rv;
+}
+
+string sub map_halve_filter_twin() {
+    list<auto!> l = (3, 4);
+    string rv = "";
+    for (int i = 0; i < 2; ++i) {
+        rv += show_result((select (map $1 / 2, l), $1 > 0), 0);
+        l = (3.5, 4.75);
+    }
+    return rv;
+}
+
+string sub map_halve_store() {
+    list<auto> l = (3, 4);
+    string rv = "";
+    for (int i = 0; i < 2; ++i) {
+        try {
+            list<int> r = map $1 / 2, l;
+            rv += show_list(r) + show_value(r[0]);
+        } catch (hash<ExceptionInfo> ex) {
+            rv += ex.err + " ";
+        }
+        l = (3.5, 4.75);
+    }
+    return rv;
+}
+
+string sub map_halve_store_twin() {
+    list<auto!> l = (3, 4);
+    string rv = "";
+    for (int i = 0; i < 2; ++i) {
+        try {
+            list<int> r = map $1 / 2, l;
+            rv += show_list(r) + show_value(r[0]);
+        } catch (hash<ExceptionInfo> ex) {
+            rv += ex.err + " ";
+        }
+        l = (3.5, 4.75);
+    }
+    return rv;
+}
+
+string sub map_fold() {
+    list<auto> l = (3, 4);
+    string rv = "";
+    for (int i = 0; i < 2; ++i) {
+        rv += show_value((foldl $1 + $2, l) / 2) + show_value((foldl $1 + $2, (map $1 / 2, l)));
+        l = (3.5, 4.75);
+    }
+    return rv;
+}
+
+string sub map_fold_twin() {
+    list<auto!> l = (3, 4);
+    string rv = "";
+    for (int i = 0; i < 2; ++i) {
+        rv += show_value((foldl $1 + $2, l) / 2) + show_value((foldl $1 + $2, (map $1 / 2, l)));
+        l = (3.5, 4.75);
+    }
+    return rv;
+}
+
+string sub map_empty() {
+    list<auto> l = (3, 4);
+    string rv = "";
+    for (int i = 0; i < 2; ++i) {
+        rv += show_size((map $1 / 2, l));
+        l = ();
+    }
+    return rv;
+}
+
+string sub map_empty_twin() {
+    list<auto!> l = (3, 4);
+    string rv = "";
+    for (int i = 0; i < 2; ++i) {
+        rv += show_size((map $1 / 2, l));
+        l = ();
+    }
+    return rv;
+}
+
+string sub map_empty_store() {
+    list<auto> l = (3, 4);
+    string rv = "";
+    for (int i = 0; i < 2; ++i) {
+        list<int> r = map $1 / 2, l;
+        rv += sprintf("%s:%d ", r.fullType(), r.size());
+        l = ();
+    }
+    return rv;
+}
+
+string sub map_empty_store_twin() {
+    list<auto!> l = (3, 4);
+    string rv = "";
+    for (int i = 0; i < 2; ++i) {
+        list<int> r = map $1 / 2, l;
+        rv += sprintf("%s:%d ", r.fullType(), r.size());
+        l = ();
+    }
+    return rv;
+}
+
+string sub map_empty_return() {
+    code f = list<int> sub (bool empty) {
+        list<auto> l = (3, 4);
+        if (empty) {
+            l = ();
+        }
+        return map $1 / 2, l;
+    };
+    string rv = "";
+    for (int i = 0; i < 2; ++i) {
+        rv += show_size(f(i == 1));
+    }
+    return rv;
+}
+
+string sub map_empty_return_twin() {
+    code f = list<int> sub (bool empty) {
+        list<auto!> l = (3, 4);
+        if (empty) {
+            l = ();
+        }
+        return map $1 / 2, l;
+    };
+    string rv = "";
+    for (int i = 0; i < 2; ++i) {
+        rv += show_size(f(i == 1));
+    }
+    return rv;
+}
+
+string sub map_take() {
+    list<auto> l = (3, 4, 5);
+    string rv = "";
+    for (int i = 0; i < 3; ++i) {
+        rv += show_result((take 2, (map $1 / 2, l)), 1);
+        l = !i ? (3.5, 4.75, 5.5) : (3, 4.75, 5);
+    }
+    return rv;
+}
+
+string sub map_take_twin() {
+    list<auto!> l = (3, 4, 5);
+    string rv = "";
+    for (int i = 0; i < 3; ++i) {
+        rv += show_result((take 2, (map $1 / 2, l)), 1);
+        l = !i ? (3.5, 4.75, 5.5) : (3, 4.75, 5);
+    }
+    return rv;
+}
+
+string sub map_take_while() {
+    list<auto> l = (3, 4, 9);
+    string rv = "";
+    for (int i = 0; i < 3; ++i) {
+        rv += show_result((takewhile $1 < 4, (map $1 / 2, l)), 1);
+        l = !i ? (3.5, 4.75, 9.5) : (3, 4.75, 9);
+    }
+    return rv;
+}
+
+string sub map_take_while_twin() {
+    list<auto!> l = (3, 4, 9);
+    string rv = "";
+    for (int i = 0; i < 3; ++i) {
+        rv += show_result((takewhile $1 < 4, (map $1 / 2, l)), 1);
+        l = !i ? (3.5, 4.75, 9.5) : (3, 4.75, 9);
+    }
+    return rv;
+}
+
+# --- operators around the call of a typed code reference that holds code without a declared return type: the result can
+# --- have a value of any type, whatever the declared type is
 
 string sub typed_code() {
     code<int(int)> c = auto sub (int i) { return i ? any(3.5) : any(3); };
@@ -286,8 +538,247 @@ string sub typed_code_twin() {
     return show(c(0) / 2, c(0) == 3, c(0) + 1) + show(c(1) / 2, c(1) == 3, c(1) + 1);
 }
 
-# --- the body of a for statement, which is parsed after the iterator but runs before it: the parser chooses the float
-# --- division, which every mode uses
+string sub typed_code_order() {
+    code<int(int)> c = auto sub (int i) { return i ? any(3.5) : any(3); };
+    string rv = "";
+    for (int i = 0; i < 2; ++i) {
+        rv += sprintf("%y/%y/%y/%y/%y ", c(i) != 3, c(i) > 3, c(i) >= 4, c(i) <= 3, c(i) < 4);
+    }
+    return rv;
+}
+
+string sub typed_code_order_twin() {
+    code c = auto sub (int i) { return i ? any(3.5) : any(3); };
+    string rv = "";
+    for (int i = 0; i < 2; ++i) {
+        rv += sprintf("%y/%y/%y/%y/%y ", c(i) != 3, c(i) > 3, c(i) >= 4, c(i) <= 3, c(i) < 4);
+    }
+    return rv;
+}
+
+# the call is the right operand
+string sub typed_code_right() {
+    code<int(int)> c = auto sub (int i) { return i ? any(3.5) : any(3); };
+    string rv = "";
+    for (int i = 0; i < 2; ++i) {
+        rv += sprintf("%s/%y/%y/%y/%y/%y ", (7 / c(i)).type(), 3 == c(i), 3 != c(i), 3 < c(i), 3 >= c(i), 4 > c(i));
+    }
+    return rv;
+}
+
+string sub typed_code_right_twin() {
+    code c = auto sub (int i) { return i ? any(3.5) : any(3); };
+    string rv = "";
+    for (int i = 0; i < 2; ++i) {
+        rv += sprintf("%s/%y/%y/%y/%y/%y ", (7 / c(i)).type(), 3 == c(i), 3 != c(i), 3 < c(i), 3 >= c(i), 4 > c(i));
+    }
+    return rv;
+}
+
+# code with the declared return type float and bool
+string sub typed_code_float_bool() {
+    code<float(int)> f = auto sub (int i) { return i ? any(3.5) : any(3); };
+    code<bool(int)> b = auto sub (int i) { return i ? any(True) : any(2); };
+    string rv = "";
+    for (int i = 0; i < 2; ++i) {
+        rv += sprintf("%y/%y ", f(i) / 2, b(i) == True);
+    }
+    return rv;
+}
+
+string sub typed_code_float_bool_twin() {
+    code f = auto sub (int i) { return i ? any(3.5) : any(3); };
+    code b = auto sub (int i) { return i ? any(True) : any(2); };
+    string rv = "";
+    for (int i = 0; i < 2; ++i) {
+        rv += sprintf("%y/%y ", f(i) / 2, b(i) == True);
+    }
+    return rv;
+}
+
+# no value is not equal to a hash, and a string is compared as a string
+string sub typed_code_other() {
+    code<int(int)> c = auto sub (int i) { return i ? any("3.0") : any(NOTHING); };
+    hash<auto> h = {};
+    return sprintf("%y/%y %y/%y", c(0) == h, c(0) != h, c(1) == 3, c(1) != 3);
+}
+
+string sub typed_code_other_twin() {
+    code c = auto sub (int i) { return i ? any("3.0") : any(NOTHING); };
+    hash<auto> h = {};
+    return sprintf("%y/%y %y/%y", c(0) == h, c(0) != h, c(1) == 3, c(1) != 3);
+}
+
+# the cases with an operator of a switch statement, for an int, a float, a number and a string
+string sub typed_code_switch() {
+    code<int(int)> c = auto sub (int i) {
+        switch (i) {
+            case 0: return any(3);
+            case 1: return any(3.5);
+            case 2: return any(3.5n);
+        }
+        return any("4");
+    };
+    string rv = "";
+    for (int i = 0; i < 4; ++i) {
+        switch (c(i)) {
+            case > 3: rv += "above "; break;
+            case >= 3: rv += "three "; break;
+            default: rv += "below "; break;
+        }
+    }
+    return rv;
+}
+
+string sub typed_code_switch_twin() {
+    code c = auto sub (int i) {
+        switch (i) {
+            case 0: return any(3);
+            case 1: return any(3.5);
+            case 2: return any(3.5n);
+        }
+        return any("4");
+    };
+    string rv = "";
+    for (int i = 0; i < 4; ++i) {
+        switch (c(i)) {
+            case > 3: rv += "above "; break;
+            case >= 3: rv += "three "; break;
+            default: rv += "below "; break;
+        }
+    }
+    return rv;
+}
+
+# the value that the iterate operator makes a single-value iterator of
+string sub typed_code_iterate() {
+    code<float(int)> c = auto sub (int i) { return i ? any(True) : any(3.5); };
+    string rv = "";
+    for (int i = 0; i < 2; ++i) {
+        auto! it = iterate c(i);
+        while (it.next()) {
+            rv += show_value(it.getValue());
+        }
+    }
+    return rv;
+}
+
+string sub typed_code_iterate_twin() {
+    code c = auto sub (int i) { return i ? any(True) : any(3.5); };
+    string rv = "";
+    for (int i = 0; i < 2; ++i) {
+        auto! it = iterate c(i);
+        while (it.next()) {
+            rv += show_value(it.getValue());
+        }
+    }
+    return rv;
+}
+
+# variables declared as int
+string sub declared_int() {
+    int i = 3;
+    int j = 2;
+    return sprintf("%y/%y/%y/%y/%y/%y/%y", i / j, i == 3, i != 3, i > 3, i >= 4, i <= 3, i < 4);
+}
+
+# --- += -= ++ and -- on a member, an element and a key in a loop
+
+hashdecl Counter {
+    int n;
+}
+
+string sub lvalue_hashdecl() {
+    hash<auto> h = <Counter>{"n": 3};
+    string rv = "";
+    for (int i = 0; i < 2; ++i) {
+        rv += show_value(h.n += 1);
+        rv += show_value(h.n -= 1);
+        rv += show_value(++h.n);
+        rv += show_value(--h.n);
+        rv += show_value(h.n++);
+        rv += show_value(h.n--);
+        h = {"n": 3.5};
+    }
+    return rv;
+}
+
+string sub lvalue_hashdecl_twin() {
+    hash<auto!> h = <Counter>{"n": 3};
+    string rv = "";
+    for (int i = 0; i < 2; ++i) {
+        rv += show_value(h.n += 1);
+        rv += show_value(h.n -= 1);
+        rv += show_value(++h.n);
+        rv += show_value(--h.n);
+        rv += show_value(h.n++);
+        rv += show_value(h.n--);
+        h = {"n": 3.5};
+    }
+    return rv;
+}
+
+string sub lvalue_list() {
+    list<auto> l = (3, 4);
+    string rv = "";
+    for (int i = 0; i < 2; ++i) {
+        rv += show_value(l[0] += 1);
+        rv += show_value(l[0] -= 1);
+        rv += show_value(++l[0]);
+        rv += show_value(--l[0]);
+        rv += show_value(l[0]++);
+        rv += show_value(l[0]--);
+        l = (3.5, 4.5);
+    }
+    return rv;
+}
+
+string sub lvalue_list_twin() {
+    list<auto!> l = (3, 4);
+    string rv = "";
+    for (int i = 0; i < 2; ++i) {
+        rv += show_value(l[0] += 1);
+        rv += show_value(l[0] -= 1);
+        rv += show_value(++l[0]);
+        rv += show_value(--l[0]);
+        rv += show_value(l[0]++);
+        rv += show_value(l[0]--);
+        l = (3.5, 4.5);
+    }
+    return rv;
+}
+
+string sub lvalue_hash() {
+    hash<auto> h = {"a": 3};
+    string rv = "";
+    for (int i = 0; i < 2; ++i) {
+        rv += show_value(h.a += 1);
+        rv += show_value(h.a -= 1);
+        rv += show_value(++h.a);
+        rv += show_value(--h.a);
+        rv += show_value(h.a++);
+        rv += show_value(h.a--);
+        h = {"a": 3.5};
+    }
+    return rv;
+}
+
+string sub lvalue_hash_twin() {
+    hash<auto!> h = {"a": 3};
+    string rv = "";
+    for (int i = 0; i < 2; ++i) {
+        rv += show_value(h.a += 1);
+        rv += show_value(h.a -= 1);
+        rv += show_value(++h.a);
+        rv += show_value(--h.a);
+        rv += show_value(h.a++);
+        rv += show_value(h.a--);
+        h = {"a": 3.5};
+    }
+    return rv;
+}
+
+# --- the body of a for statement, which is parsed after the iterator but runs before it
 
 string sub for_body() {
     list<auto> l;
@@ -391,8 +882,49 @@ row("map, converted", \map_convert());
 row("map, converted, twin", \map_convert_twin());
 row("map, refused", \map_refuse_all());
 row("map, refused, twin", \map_refuse_all_twin());
+row("map, halved", \map_halve());
+row("map, halved, twin", \map_halve_twin());
+row("map, halved, with select", \map_halve_select());
+row("map, halved, with select, twin", \map_halve_select_twin());
+row("map, halved, then map", \map_halve_nested());
+row("map, halved, then map, twin", \map_halve_nested_twin());
+row("map, halved, then select", \map_halve_filter());
+row("map, halved, then select, twin", \map_halve_filter_twin());
+row("map, halved, stored in a list<int>", \map_halve_store());
+row("map, halved, stored in a list<int>, twin", \map_halve_store_twin());
+row("fold, halved", \map_fold());
+row("fold, halved, twin", \map_fold_twin());
+row("map, no element", \map_empty());
+row("map, no element, twin", \map_empty_twin());
+row("map, no element, stored in a list<int>", \map_empty_store());
+row("map, no element, stored in a list<int>, twin", \map_empty_store_twin());
+row("map, no element, returned as a list<int>", \map_empty_return());
+row("map, no element, returned as a list<int>, twin", \map_empty_return_twin());
+row("map, halved, then take", \map_take());
+row("map, halved, then take, twin", \map_take_twin());
+row("map, halved, then takewhile", \map_take_while());
+row("map, halved, then takewhile, twin", \map_take_while_twin());
 row("typed code", \typed_code());
 row("typed code, twin", \typed_code_twin());
+row("typed code, order", \typed_code_order());
+row("typed code, order, twin", \typed_code_order_twin());
+row("typed code, right operand", \typed_code_right());
+row("typed code, right operand, twin", \typed_code_right_twin());
+row("typed code, float and bool", \typed_code_float_bool());
+row("typed code, float and bool, twin", \typed_code_float_bool_twin());
+row("typed code, no value and a string", \typed_code_other());
+row("typed code, no value and a string, twin", \typed_code_other_twin());
+row("typed code, switch", \typed_code_switch());
+row("typed code, switch, twin", \typed_code_switch_twin());
+row("typed code, iterated", \typed_code_iterate());
+row("typed code, iterated, twin", \typed_code_iterate_twin());
+row("+= to --, member of a hashdecl", \lvalue_hashdecl());
+row("+= to --, member of a hashdecl, twin", \lvalue_hashdecl_twin());
+row("+= to --, list element", \lvalue_list());
+row("+= to --, list element, twin", \lvalue_list_twin());
+row("+= to --, hash key", \lvalue_hash());
+row("+= to --, hash key, twin", \lvalue_hash_twin());
+row("declared int", \declared_int());
 row("for body", \for_body());
 row("for body, twin", \for_body_twin());
 row("do condition", \do_condition());

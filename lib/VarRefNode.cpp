@@ -348,15 +348,16 @@ void VarRefNode::parseNoteNarrowedType() const {
     // target type of the reference: that type is no fact about the value, as the lvalue can have a wider type of its
     // own (an element of a list, or a variable declared as auto), by which other code assigns it
     if (type == VT_LOCAL || type == VT_CLOSURE || type == VT_LOCAL_TS) {
-        // a variable declared as auto is read with its declared type
-        if (ref.id && (QoreTypeInfo::isReference(ref.id->getTypeInfo())
-                || (ref.id->isAutoType() && ref.id->parseGetNarrowedType()
-                    && ref.id->parseGetTypeInfo() != ref.id->getTypeInfo()))) {
+        if (ref.id && QoreTypeInfo::isReference(ref.id->getTypeInfo())) {
+            ParseNarrowedTypeScope::note(false);
+        } else if (ref.id && ref.id->isAutoType() && ref.id->parseGetNarrowedType()
+                && ref.id->parseGetTypeInfo() != ref.id->getTypeInfo()) {
+            // a variable declared as auto is read with its declared type
             ParseNarrowedTypeScope::note();
         }
     } else if ((type == VT_GLOBAL || type == VT_THREAD_LOCAL) && ref.var
             && QoreTypeInfo::isReference(ref.var->parseGetTypeInfoForInitialAssignment())) {
-        ParseNarrowedTypeScope::note();
+        ParseNarrowedTypeScope::note(false);
     }
 }
 

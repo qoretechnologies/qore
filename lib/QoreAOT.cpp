@@ -20510,7 +20510,7 @@ static bool loadAOTFastEntryInfo(const QoreAOTSymbolIndexRecord& rec,
                 || info.object_compound_get_param
                     >= static_cast<int>(info.num_params)
                 || info.object_compound_get_op
-                    > static_cast<uint8_t>(LVCompoundOp::SubAssignTimeout))) {
+                    > static_cast<uint8_t>(LVCompoundOpLast))) {
         return false;
     }
     if (!info.object_set_get_member.empty()

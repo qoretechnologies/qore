@@ -572,6 +572,13 @@ constexpr AOTOpcodeLayout aot_opcode_layouts[] = {
     {O::PinMemberCallTarget, {G::Base, G::Expr}, true},
     {O::IteratorElementType, {G::Base}},
     {O::ReleaseIndexReceiver, {G::Base}},
+    // == and != in the form of a reference's target type
+    {O::EqReferenceInt, {G::Base, G::Expr}, true},
+    {O::EqReferenceFloat, {G::Base, G::Expr}, true},
+    {O::EqReferenceBool, {G::Base, G::Expr}, true},
+    {O::NeReferenceInt, {G::Base, G::Expr}, true},
+    {O::NeReferenceFloat, {G::Base, G::Expr}, true},
+    {O::NeReferenceBool, {G::Base, G::Expr}, true},
 };
 
 constexpr bool aotOpcodeLayoutsIndexed() {

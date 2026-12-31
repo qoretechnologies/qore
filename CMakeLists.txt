@@ -3851,6 +3851,33 @@ set(_qcc_format_sources
     ${CMAKE_SOURCE_DIR}/lib/QoreSelectOperatorNode.cpp
     # The declared type of a slice decides the same.
     ${CMAKE_SOURCE_DIR}/lib/QoreSquareBracketsRangeOperatorNode.cpp
+    # The element type or value type of the result of a map, which compiled code creates its list or hash with.
+    ${CMAKE_SOURCE_DIR}/lib/QoreMapOperatorNode.cpp
+    ${CMAKE_SOURCE_DIR}/lib/QoreMapSelectOperatorNode.cpp
+    ${CMAKE_SOURCE_DIR}/lib/QoreHashMapOperatorNode.cpp
+    ${CMAKE_SOURCE_DIR}/lib/QoreHashMapSelectOperatorNode.cpp
+    # Operators whose parse initialization stores a form for the types of the operands (int, float or bool), or takes
+    # the int form of the node in place of the general one: compiled code makes the operation of that form.  An operator
+    # that gets such a form belongs here.
+    ${CMAKE_SOURCE_DIR}/lib/QoreDivisionOperatorNode.cpp
+    ${CMAKE_SOURCE_DIR}/lib/QoreLogicalEqualsOperatorNode.cpp
+    ${CMAKE_SOURCE_DIR}/lib/QoreLogicalLessThanOperatorNode.cpp
+    ${CMAKE_SOURCE_DIR}/lib/QoreLogicalLessThanOrEqualsOperatorNode.cpp
+    ${CMAKE_SOURCE_DIR}/lib/QoreLogicalGreaterThanOperatorNode.cpp
+    ${CMAKE_SOURCE_DIR}/lib/QoreLogicalGreaterThanOrEqualsOperatorNode.cpp
+    ${CMAKE_SOURCE_DIR}/lib/QorePlusEqualsOperatorNode.cpp
+    ${CMAKE_SOURCE_DIR}/lib/QoreMinusEqualsOperatorNode.cpp
+    ${CMAKE_SOURCE_DIR}/lib/QorePreIncrementOperatorNode.cpp
+    ${CMAKE_SOURCE_DIR}/lib/QorePreDecrementOperatorNode.cpp
+    ${CMAKE_SOURCE_DIR}/lib/QorePostIncrementOperatorNode.cpp
+    ${CMAKE_SOURCE_DIR}/lib/QorePostDecrementOperatorNode.cpp
+    # The headers name the stored form for the lowering.
+    ${CMAKE_SOURCE_DIR}/include/qore/intern/QoreDivisionOperatorNode.h
+    ${CMAKE_SOURCE_DIR}/include/qore/intern/QoreLogicalEqualsOperatorNode.h
+    ${CMAKE_SOURCE_DIR}/include/qore/intern/QoreLogicalLessThanOperatorNode.h
+    ${CMAKE_SOURCE_DIR}/include/qore/intern/QoreLogicalLessThanOrEqualsOperatorNode.h
+    ${CMAKE_SOURCE_DIR}/include/qore/intern/QoreLogicalGreaterThanOperatorNode.h
+    ${CMAKE_SOURCE_DIR}/include/qore/intern/QoreLogicalGreaterThanOrEqualsOperatorNode.h
     ${CMAKE_SOURCE_DIR}/lib/QoreIRBuilder.cpp
     ${CMAKE_SOURCE_DIR}/lib/QoreIRAnalysis.cpp
     ${CMAKE_SOURCE_DIR}/lib/QoreIRIntrinsic.cpp
@@ -3864,6 +3891,162 @@ set(_qcc_format_sources
     # the analysis of the parameters that take their arguments over, compiled from QoreIRVerifier.cpp
     ${CMAKE_SOURCE_DIR}/lib/QoreIRTakeOver.cpp
     ${CMAKE_SOURCE_DIR}/qcc-main.cpp
+    # The type and the value of a constant, which replace its name.
+    ${CMAKE_SOURCE_DIR}/lib/ConstantList.cpp
+    # The type of a variable by its kind, and the declared type of a global variable.
+    ${CMAKE_SOURCE_DIR}/include/qore/intern/VarRefNode.h
+    ${CMAKE_SOURCE_DIR}/include/qore/intern/Variable.h
+    # The parse initialization of the other expressions and statements, the code that keeps the types that it finds for
+    # variables, and the headers of nodes that name a fixed type: they decide the type of an expression, the node that
+    # replaces it and whether its type is inferred or comes from the target of a reference, and compiled code follows
+    # each of these.  The configure finds these files by their content (cmake/QoreParseDecisionSources.cmake) and fails
+    # when one is missing here.
+    ${CMAKE_SOURCE_DIR}/include/qore/intern/BackgroundLValueRootNode.h
+    ${CMAKE_SOURCE_DIR}/include/qore/intern/BackquoteNode.h
+    ${CMAKE_SOURCE_DIR}/include/qore/intern/BreakStatement.h
+    ${CMAKE_SOURCE_DIR}/include/qore/intern/CaseNodeWithOperator.h
+    ${CMAKE_SOURCE_DIR}/include/qore/intern/ConstantList.h
+    ${CMAKE_SOURCE_DIR}/include/qore/intern/ContextRowNode.h
+    ${CMAKE_SOURCE_DIR}/include/qore/intern/ContinueStatement.h
+    ${CMAKE_SOURCE_DIR}/include/qore/intern/FunctionCallNode.h
+    ${CMAKE_SOURCE_DIR}/include/qore/intern/NewComplexTypeNode.h
+    ${CMAKE_SOURCE_DIR}/include/qore/intern/ObjectMethodReferenceNode.h
+    ${CMAKE_SOURCE_DIR}/include/qore/intern/QoreAmbientDateLiteral.h
+    ${CMAKE_SOURCE_DIR}/include/qore/intern/QoreAssignmentOperatorNode.h
+    ${CMAKE_SOURCE_DIR}/include/qore/intern/QoreBackgroundOperatorNode.h
+    ${CMAKE_SOURCE_DIR}/include/qore/intern/QoreBinaryLValueOperatorNode.h
+    ${CMAKE_SOURCE_DIR}/include/qore/intern/QoreBinaryNotOperatorNode.h
+    ${CMAKE_SOURCE_DIR}/include/qore/intern/QoreClosureParseNode.h
+    ${CMAKE_SOURCE_DIR}/include/qore/intern/QoreDeleteOperatorNode.h
+    ${CMAKE_SOURCE_DIR}/include/qore/intern/QoreDotEvalOperatorNode.h
+    ${CMAKE_SOURCE_DIR}/include/qore/intern/QoreElementsOperatorNode.h
+    ${CMAKE_SOURCE_DIR}/include/qore/intern/QoreExistsOperatorNode.h
+    ${CMAKE_SOURCE_DIR}/include/qore/intern/QoreImplicitElementNode.h
+    ${CMAKE_SOURCE_DIR}/include/qore/intern/QoreInstanceOfOperatorNode.h
+    ${CMAKE_SOURCE_DIR}/include/qore/intern/QoreIntPostIncrementOperatorNode.h
+    ${CMAKE_SOURCE_DIR}/include/qore/intern/QoreIterateOperatorNode.h
+    ${CMAKE_SOURCE_DIR}/include/qore/intern/QoreKeysOperatorNode.h
+    ${CMAKE_SOURCE_DIR}/include/qore/intern/QoreLogicalAbsoluteEqualsOperatorNode.h
+    ${CMAKE_SOURCE_DIR}/include/qore/intern/QoreLogicalAbsoluteNotEqualsOperatorNode.h
+    ${CMAKE_SOURCE_DIR}/include/qore/intern/QoreLogicalAndOperatorNode.h
+    ${CMAKE_SOURCE_DIR}/include/qore/intern/QoreLogicalComparisonOperatorNode.h
+    ${CMAKE_SOURCE_DIR}/include/qore/intern/QoreLogicalNotOperatorNode.h
+    ${CMAKE_SOURCE_DIR}/include/qore/intern/QoreMapOperatorNode.h
+    ${CMAKE_SOURCE_DIR}/include/qore/intern/QoreMultiplyEqualsOperatorNode.h
+    ${CMAKE_SOURCE_DIR}/include/qore/intern/QoreOperatorNode.h
+    ${CMAKE_SOURCE_DIR}/include/qore/intern/QoreParseAnalysis.h
+    ${CMAKE_SOURCE_DIR}/include/qore/intern/QorePostIncrementOperatorNode.h
+    ${CMAKE_SOURCE_DIR}/include/qore/intern/QorePreIncrementOperatorNode.h
+    ${CMAKE_SOURCE_DIR}/include/qore/intern/QoreProgramObjectLockOps.h
+    ${CMAKE_SOURCE_DIR}/include/qore/intern/QoreRegexExtractOperatorNode.h
+    ${CMAKE_SOURCE_DIR}/include/qore/intern/QoreRegexMatchOperatorNode.h
+    ${CMAKE_SOURCE_DIR}/include/qore/intern/QoreRegexNMatchOperatorNode.h
+    ${CMAKE_SOURCE_DIR}/include/qore/intern/QoreSelectOperatorNode.h
+    ${CMAKE_SOURCE_DIR}/include/qore/intern/QoreSquareBracketsRangeOperatorNode.h
+    ${CMAKE_SOURCE_DIR}/include/qore/intern/ScopedObjectCallNode.h
+    ${CMAKE_SOURCE_DIR}/include/qore/intern/ThreadExitStatement.h
+    ${CMAKE_SOURCE_DIR}/include/qore/intern/qore_thread_intern.h
+    ${CMAKE_SOURCE_DIR}/lib/AbstractQoreNode.cpp
+    ${CMAKE_SOURCE_DIR}/lib/AbstractStatement.cpp
+    ${CMAKE_SOURCE_DIR}/lib/AssertStatement.cpp
+    ${CMAKE_SOURCE_DIR}/lib/BarewordNode.cpp
+    ${CMAKE_SOURCE_DIR}/lib/BinaryNode.cpp
+    ${CMAKE_SOURCE_DIR}/lib/CallReferenceNode.cpp
+    ${CMAKE_SOURCE_DIR}/lib/ClassRefNode.cpp
+    ${CMAKE_SOURCE_DIR}/lib/ComplexContextrefNode.cpp
+    ${CMAKE_SOURCE_DIR}/lib/ContextRowNode.cpp
+    ${CMAKE_SOURCE_DIR}/lib/ContextStatement.cpp
+    ${CMAKE_SOURCE_DIR}/lib/ContextrefNode.cpp
+    ${CMAKE_SOURCE_DIR}/lib/DateTimeNode.cpp
+    ${CMAKE_SOURCE_DIR}/lib/DebugStatement.cpp
+    ${CMAKE_SOURCE_DIR}/lib/DoWhileStatement.cpp
+    ${CMAKE_SOURCE_DIR}/lib/ExpressionStatement.cpp
+    ${CMAKE_SOURCE_DIR}/lib/FindNode.cpp
+    ${CMAKE_SOURCE_DIR}/lib/ForEachStatement.cpp
+    ${CMAKE_SOURCE_DIR}/lib/ForStatement.cpp
+    ${CMAKE_SOURCE_DIR}/lib/FunctionCallNode.cpp
+    ${CMAKE_SOURCE_DIR}/lib/IfStatement.cpp
+    ${CMAKE_SOURCE_DIR}/lib/NewComplexTypeNode.cpp
+    ${CMAKE_SOURCE_DIR}/lib/OnBlockExitStatement.cpp
+    ${CMAKE_SOURCE_DIR}/lib/QoreAndEqualsOperatorNode.cpp
+    ${CMAKE_SOURCE_DIR}/lib/QoreAssignmentOperatorNode.cpp
+    ${CMAKE_SOURCE_DIR}/lib/QoreBackgroundOperatorNode.cpp
+    ${CMAKE_SOURCE_DIR}/lib/QoreBinaryAndOperatorNode.cpp
+    ${CMAKE_SOURCE_DIR}/lib/QoreBinaryNotOperatorNode.cpp
+    ${CMAKE_SOURCE_DIR}/lib/QoreBinaryOrOperatorNode.cpp
+    ${CMAKE_SOURCE_DIR}/lib/QoreBinaryXorOperatorNode.cpp
+    ${CMAKE_SOURCE_DIR}/lib/QoreChompOperatorNode.cpp
+    ${CMAKE_SOURCE_DIR}/lib/QoreClosureParseNode.cpp
+    ${CMAKE_SOURCE_DIR}/lib/QoreDeleteOperatorNode.cpp
+    ${CMAKE_SOURCE_DIR}/lib/QoreDivideEqualsOperatorNode.cpp
+    ${CMAKE_SOURCE_DIR}/lib/QoreDotEvalOperatorNode.cpp
+    ${CMAKE_SOURCE_DIR}/lib/QoreElementsOperatorNode.cpp
+    ${CMAKE_SOURCE_DIR}/lib/QoreEllipsesNode.cpp
+    ${CMAKE_SOURCE_DIR}/lib/QoreExistsOperatorNode.cpp
+    ${CMAKE_SOURCE_DIR}/lib/QoreExtractOperatorNode.cpp
+    ${CMAKE_SOURCE_DIR}/lib/QoreHashNode.cpp
+    ${CMAKE_SOURCE_DIR}/lib/QoreHashObjectDereferenceOperatorNode.cpp
+    ${CMAKE_SOURCE_DIR}/lib/QoreImplicitArgumentNode.cpp
+    ${CMAKE_SOURCE_DIR}/lib/QoreInstanceOfOperatorNode.cpp
+    ${CMAKE_SOURCE_DIR}/lib/QoreIterateOperatorNode.cpp
+    ${CMAKE_SOURCE_DIR}/lib/QoreKeysOperatorNode.cpp
+    ${CMAKE_SOURCE_DIR}/lib/QoreLib.cpp
+    ${CMAKE_SOURCE_DIR}/lib/QoreListAssignmentOperatorNode.cpp
+    ${CMAKE_SOURCE_DIR}/lib/QoreListNode.cpp
+    ${CMAKE_SOURCE_DIR}/lib/QoreLogicalAbsoluteEqualsOperatorNode.cpp
+    ${CMAKE_SOURCE_DIR}/lib/QoreLogicalAndOperatorNode.cpp
+    ${CMAKE_SOURCE_DIR}/lib/QoreLogicalComparisonOperatorNode.cpp
+    ${CMAKE_SOURCE_DIR}/lib/QoreLogicalNotOperatorNode.cpp
+    ${CMAKE_SOURCE_DIR}/lib/QoreMinusOperatorNode.cpp
+    ${CMAKE_SOURCE_DIR}/lib/QoreModuloEqualsOperatorNode.cpp
+    ${CMAKE_SOURCE_DIR}/lib/QoreModuloOperatorNode.cpp
+    ${CMAKE_SOURCE_DIR}/lib/QoreMultiplicationOperatorNode.cpp
+    ${CMAKE_SOURCE_DIR}/lib/QoreMultiplyEqualsOperatorNode.cpp
+    ${CMAKE_SOURCE_DIR}/lib/QoreNothingNode.cpp
+    ${CMAKE_SOURCE_DIR}/lib/QoreNullCoalescingOperatorNode.cpp
+    ${CMAKE_SOURCE_DIR}/lib/QoreNullNode.cpp
+    ${CMAKE_SOURCE_DIR}/lib/QoreNumberNode.cpp
+    ${CMAKE_SOURCE_DIR}/lib/QoreObject.cpp
+    ${CMAKE_SOURCE_DIR}/lib/QoreOrEqualsOperatorNode.cpp
+    ${CMAKE_SOURCE_DIR}/lib/QoreParseContext.cpp
+    ${CMAKE_SOURCE_DIR}/lib/QoreParseHashNode.cpp
+    ${CMAKE_SOURCE_DIR}/lib/QorePlusOperatorNode.cpp
+    ${CMAKE_SOURCE_DIR}/lib/QoreQuestionMarkOperatorNode.cpp
+    ${CMAKE_SOURCE_DIR}/lib/QoreRangeOperatorNode.cpp
+    ${CMAKE_SOURCE_DIR}/lib/QoreReadReferenceOperatorNode.cpp
+    ${CMAKE_SOURCE_DIR}/lib/QoreRegexExtractOperatorNode.cpp
+    ${CMAKE_SOURCE_DIR}/lib/QoreRegexMatchOperatorNode.cpp
+    ${CMAKE_SOURCE_DIR}/lib/QoreRegexSubstOperatorNode.cpp
+    ${CMAKE_SOURCE_DIR}/lib/QoreRemoveOperatorNode.cpp
+    ${CMAKE_SOURCE_DIR}/lib/QoreShiftLeftEqualsOperatorNode.cpp
+    ${CMAKE_SOURCE_DIR}/lib/QoreShiftLeftOperatorNode.cpp
+    ${CMAKE_SOURCE_DIR}/lib/QoreShiftOperatorNode.cpp
+    ${CMAKE_SOURCE_DIR}/lib/QoreShiftRightEqualsOperatorNode.cpp
+    ${CMAKE_SOURCE_DIR}/lib/QoreShiftRightOperatorNode.cpp
+    ${CMAKE_SOURCE_DIR}/lib/QoreSpliceOperatorNode.cpp
+    ${CMAKE_SOURCE_DIR}/lib/QoreSquareBracketsOperatorNode.cpp
+    ${CMAKE_SOURCE_DIR}/lib/QoreStreamingOperatorNode.cpp
+    ${CMAKE_SOURCE_DIR}/lib/QoreStringNode.cpp
+    ${CMAKE_SOURCE_DIR}/lib/QoreTransliterationOperatorNode.cpp
+    ${CMAKE_SOURCE_DIR}/lib/QoreTrimOperatorNode.cpp
+    ${CMAKE_SOURCE_DIR}/lib/QoreUnaryMinusOperatorNode.cpp
+    ${CMAKE_SOURCE_DIR}/lib/QoreUnaryPlusOperatorNode.cpp
+    ${CMAKE_SOURCE_DIR}/lib/QoreUnshiftOperatorNode.cpp
+    ${CMAKE_SOURCE_DIR}/lib/QoreValueCoalescingOperatorNode.cpp
+    ${CMAKE_SOURCE_DIR}/lib/QoreXorEqualsOperatorNode.cpp
+    ${CMAKE_SOURCE_DIR}/lib/ReferenceNode.cpp
+    ${CMAKE_SOURCE_DIR}/lib/RethrowStatement.cpp
+    ${CMAKE_SOURCE_DIR}/lib/ReturnStatement.cpp
+    ${CMAKE_SOURCE_DIR}/lib/ScopedRefNode.cpp
+    ${CMAKE_SOURCE_DIR}/lib/SelfVarrefNode.cpp
+    ${CMAKE_SOURCE_DIR}/lib/StaticClassVarRefNode.cpp
+    ${CMAKE_SOURCE_DIR}/lib/SummarizeStatement.cpp
+    ${CMAKE_SOURCE_DIR}/lib/SwitchStatement.cpp
+    ${CMAKE_SOURCE_DIR}/lib/ThrowStatement.cpp
+    ${CMAKE_SOURCE_DIR}/lib/TryStatement.cpp
+    ${CMAKE_SOURCE_DIR}/lib/VarRefNode.cpp
+    ${CMAKE_SOURCE_DIR}/lib/Variable.cpp
+    ${CMAKE_SOURCE_DIR}/lib/WhileStatement.cpp
 )
 
 # AOT/IR sources deliberately kept OUT of the fingerprint above.
@@ -3949,6 +4132,12 @@ endif ()
 # The same for the sources that decide parse-time choices (type matching, overload scoring) that qcc bakes into its
 # objects: a change to one of them must change the fingerprint, or stale qmods are reused (qore#9142)
 include(${CMAKE_SOURCE_DIR}/cmake/QoreParseDecisionSources.cmake)
+qore_find_common_sources(_qcc_format_in_both _qcc_format_sources _qcc_format_excluded_sources)
+if (_qcc_format_in_both)
+    message(FATAL_ERROR "in _qcc_format_sources and in _qcc_format_excluded_sources: ${_qcc_format_in_both}")
+endif ()
+# the excluded sources give no code to an object, whatever they contain
+set(QORE_PARSE_DECISION_EXCLUDED_SOURCES ${_qcc_format_excluded_sources})
 qore_check_parse_decision_sources(_qcc_parse_decision_missing ${CMAKE_SOURCE_DIR} ${_qcc_format_sources})
 if (_qcc_parse_decision_missing)
     string(REPLACE ";" "\n  " _qcc_parse_decision_missing_text "${_qcc_parse_decision_missing}")
