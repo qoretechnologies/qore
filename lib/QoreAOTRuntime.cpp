@@ -15670,7 +15670,9 @@ static int executeInitFunctions(
             initialized_constants.push_back(ce);
         }
     };
-    auto materialize_initialized_constants = [&initialized_constants]() {
+    // returns false if memory was missing for a value, which is an error of the load (a safeguard: no known module
+    // reaches it, as the compiler converts the values before it writes them)
+    auto materialize_initialized_constants = [&initialized_constants, failure_sink]() -> bool {
         ExceptionSink mxs;
         for (ConstantEntry* ce : initialized_constants) {
             if (!ce) {
@@ -15678,9 +15680,18 @@ static int executeInitFunctions(
             }
             ce->materializeRuntimeRefs(&mxs);
             if (mxs) {
+                if (qore_list_private::isAllocationError(&mxs)) {
+                    if (failure_sink && !*failure_sink) {
+                        failure_sink->assimilate(mxs);
+                    } else {
+                        mxs.clear();
+                    }
+                    return false;
+                }
                 mxs.clear();
             }
         }
+        return true;
     };
     bool pass0_aborted = false;
     for (int pass = 0; pass < 2; ++pass) {
@@ -16252,7 +16263,12 @@ static int executeInitFunctions(
         }
     }
     if (!run_module_init) {
-        materialize_initialized_constants();
+        if (!materialize_initialized_constants()) {
+            // all initializers have run, so that no other place counts this failure; the module is initialized again,
+            // with its init closure, at the next load
+            ++failed;
+            pass0_aborted = true;
+        }
     }
     // If no descriptor advanced this round, a real dep cycle or unresolvable
     // pending constant exists; stop retrying — the next round would do the
