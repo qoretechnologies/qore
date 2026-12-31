@@ -11,6 +11,7 @@
 class IndexReceiverLifetime inherits QUnit::Test {
     constructor() : QUnit::Test("IndexReceiverLifetime", "1.0", \ARGV) {
         addTestCase("receiver copies", \copies());
+        addTestCase("loop receiver copies", \loopCopies());
         addTestCase("repeated reads and writes", \reads());
         addTestCase("observable receivers", \observable());
         addTestCase("replacement and exceptions", \replace());
@@ -61,6 +62,67 @@ class IndexReceiverLifetime inherits QUnit::Test {
                     int limit = receiver == "localNested{\"a\"}{k}" && mode == EM_AST ? 2 : 0;
                     assertLe(limit, p.callFunction("countCopies"), sprintf("%s mode %y", expr, mode));
                 }
+            }
+        }
+    }
+
+    loopCopies() {
+        if (!Option::HAVE_LIBRARY_DEBUGGING) {
+            testSkip("container copy counts require a debug library");
+        }
+        foreach string shape in ("local-keys", "member-keys", "local-pair-iter", "member-pair-iter") {
+            foreach auto mode in (EM_AST, EM_IR, EM_JIT, EM_TIERED) {
+                Program p();
+                p.setExecMode(mode);
+                p.parse("%modern
+                    class Holder {
+                        public {
+                            hash<string, int> member;
+                        }
+                        int run(string shape) {
+                            hash<string, int> h;
+                            for (int i = 0; i < 32; ++i) {
+                                string k = \"k\" + i;
+                                h{k} = i;
+                                member{k} = i;
+                            }
+                            int before = dbg_get_container_copy_count();
+                            if (shape == \"local-keys\") {
+                                foreach string k in (keys h) {
+                                    h{k} += 1;
+                                }
+                            } else if (shape == \"member-keys\") {
+                                foreach string k in (keys member) {
+                                    member{k} += 1;
+                                }
+                            } else if (shape == \"local-pair-iter\") {
+                                foreach hash<auto> e in (h.pairIterator()) {
+                                    h{e.key} += 1;
+                                }
+                            } else {
+                                foreach hash<auto> e in (member.pairIterator()) {
+                                    member{e.key} += 1;
+                                }
+                            }
+                            int copies = dbg_get_container_copy_count() - before;
+                            if (shape =~ /^local/) {
+                                if (h.k0 != 1 || h.k31 != 32) {
+                                    throw \"BAD-RESULT\", h.k0;
+                                }
+                            } else {
+                                if (member.k0 != 1 || member.k31 != 32) {
+                                    throw \"BAD-RESULT\", member.k0;
+                                }
+                            }
+                            return copies;
+                        }
+                    }
+                    int sub countCopies(string shape) { return new Holder().run(shape); }
+                ", "loop-receiver");
+                # keys h does 0 copies in ir/jit/tiered (1 in ast); pairIterator() holds one snapshot copy (<= 1),
+                # never O(n) hash copies (#9234)
+                int limit = (shape =~ /pair-iter$/ || mode == EM_AST) ? 1 : 0;
+                assertLe(limit, p.callFunction("countCopies", shape), sprintf("%s mode %y", shape, mode));
             }
         }
     }
