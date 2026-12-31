@@ -1,0 +1,14 @@
+type: hash<string, *int>:integer hash<string, *int>:nothing
+type, twin: hash<string, *int>:integer hash<string, *int>:nothing
+later store: hash<string, *int>:nothing RUNTIME-TYPE-ERROR
+later store, twin: hash<string, *int>:nothing RUNTIME-TYPE-ERROR
+converted: hash<string, *float>:float
+converted, twin: hash<string, int>:integer
+refused: RUNTIME-TYPE-ERROR
+refused, twin: hash<string, string>:string
+literal in a literal: hash<string, hash<string, *int>> hash<string, *int>
+literal in a literal, twin: hash<string, hash<string, *int>> hash<string, *int>
+list of literals: list<hash<string, *int>> integer nothing
+list of literals, twin: list<hash<string, *int>> integer nothing
+map body: list<hash<string, *int>> integer nothing
+map body, twin: list<hash<string, *int>> integer nothing

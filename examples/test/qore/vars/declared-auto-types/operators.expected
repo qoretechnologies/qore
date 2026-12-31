@@ -1,0 +1,28 @@
+list + list: 1/4 1.75/4.5
+list + list, twin: 1/4 1.75/4.5
+list + int: 1/4 1.75/4.5
+list + int, twin: 1/4 1.75/4.5
+int + list: 1/4 1.75/4.5
+int + list, twin: 1/4 1.75/4.5
+hash + hash: 1/4 1.75/4.5
+hash + hash, twin: 1/4 1.75/4.5
+hash + literal: 1/4 1.75/4.5
+hash + literal, twin: 1/4 1.75/4.5
+range slice: 1/4 1.75/4.5
+range slice, twin: 1/4 1.75/4.5
+list of selectors: 1/4 1.75/4.5
+list of selectors, twin: 1/4 1.75/4.5
+iterate in map: integer:4 integer:5 float:4.5 float:5.5
+iterate in map, twin: integer:4 integer:5 float:4.5 float:5.5
+iterator object: integer:4 integer:5 float:4.5 float:5.5
+iterator object, twin: integer:4 integer:5 float:4.5 float:5.5
+list + list passed on: 4 elements refused
+list + list passed on, twin: 4 elements refused
+list + int passed on: 3 elements refused
+list + int passed on, twin: 3 elements refused
+range slice passed on: 2 elements refused
+range slice passed on, twin: 2 elements refused
+list of selectors passed on: 2 elements refused
+list of selectors passed on, twin: 2 elements refused
+iterated value passed on: 3 4 refused
+iterated value passed on, twin: 3 4 refused

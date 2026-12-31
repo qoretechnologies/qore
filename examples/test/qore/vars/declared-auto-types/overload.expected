@@ -1,0 +1,4 @@
+loop, list: int string
+loop, list, twin: int string
+closure, hash: int string
+closure, hash, twin: int string
