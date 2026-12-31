@@ -36,12 +36,17 @@ list<B> objs = (new B(), new C1(), new C2(), new C3(), new C4(), new C5(), new C
 Counter done(8);
 Mutex m();
 hash<string, int> bad;
+list<int> per_thread = (0, 0, 0, 0, 0, 0, 0, 0);
 int n = 0;
 for (int t = 0; t < 8; ++t) {
+    # a closure sees the last value of a loop variable (qore#6636)
+    int tid = t;
     background sub () {
         on_exit done.dec();
+        hash<string, bool> seen();
         for (int i = 0; i < 4000; ++i) {
-            B o = objs[(i * (t + 1) + t) % objs.size()];
+            B o = objs[(i * (tid + 1) + tid) % objs.size()];
+            seen{o.className()} = True;
             string v = o.read();
             if (v != o.className() + "/B") {
                 m.lock();
@@ -51,8 +56,9 @@ for (int t = 0; t < 8; ++t) {
         }
         m.lock();
         on_exit m.unlock();
+        per_thread[tid] = seen.size();
         ++n;
     }();
 }
 done.waitForZero();
-printf("threads %d bad %y\n", n, bad);
+printf("threads %d classes %y bad %y\n", n, per_thread, bad);

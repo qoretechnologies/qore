@@ -400,24 +400,25 @@ class ThreadLocalDataBreakpointTest inherits QUnit::Test {
                 q.push({"tid": gettid(), "v": v});
             }();
         }
-        hash<string, int> written = {};
+        hash<string, list<int>> written = {};
         for (int i = 0; i < 10; ++i) {
             hash<auto> h = q.get();
-            written{h.tid} = h.v;
+            written{h.tid} += (h.v,);
         }
         map assertTrue(thread_join($1, 30s)), tids;
 
         list<hash<auto>> ev = d.dataEvents();
         assertEq(10, ev.size(), sprintf("%y", ev));
-        hash<string, bool> seen = {};
+        list<int> event_vals = ();
         foreach hash<auto> e in (ev) {
-            assertFalse(exists seen{e.tid}, "one stop per thread");
-            seen{e.tid} = True;
             assertNothing(e.hits[0].old_value);
-            assertEq(written{e.tid}, e.hits[0].new_value, "the thread's own value");
+            assertTrue(inlist(e.hits[0].new_value, written{e.tid}),
+                sprintf("tid %d value %y in written %y", e.tid, e.hits[0].new_value, written{e.tid}));
             assertEq(lines.after_tl, e.line);
+            push event_vals, e.hits[0].new_value;
         }
-        assertEq(10, seen.size());
+        assertEq((100, 101, 102, 103, 104, 105, 106, 107, 108, 109), sort(event_vals),
+            "each thread's value reported once");
         assertEq((), d.foreignEvents());
     }
 

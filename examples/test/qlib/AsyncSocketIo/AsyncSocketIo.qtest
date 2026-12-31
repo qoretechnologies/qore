@@ -1563,6 +1563,8 @@ public class AsyncSocketIoTest inherits QUnit::Test {
         Counter cb_cnt(num_ops);
 
         for (int i = 0; i < num_ops; ++i) {
+            # a closure sees the last value of a loop variable (qore#6636)
+            int idx = i;
             RestClient rest({"url": "http://127.0.0.1:" + port});
             AbstractPollOperation spop = rest.startPollSendRecv("GET", "/api_text");
             auto wrapped = new DelegatingPollOperation(spop,
@@ -1570,7 +1572,7 @@ public class AsyncSocketIoTest inherits QUnit::Test {
                     {
                         AutoLock al(cb_m);
                         push callback_results, {
-                            "index": i,
+                            "index": idx,
                             "ok": !result.ex,
                             "tid": gettid(),
                         };
@@ -1581,7 +1583,7 @@ public class AsyncSocketIoTest inherits QUnit::Test {
                 "sock": rest,
                 "spop": wrapped,
                 "to": 10s,
-                "owner": sprintf("cb-concurrent-%d", i),
+                "owner": sprintf("cb-concurrent-%d", idx),
             });
         }
 
@@ -1592,6 +1594,8 @@ public class AsyncSocketIoTest inherits QUnit::Test {
                 "all callback operations should complete");
             int ok_count = (select callback_results, $1.ok).size();
             assertEq(num_ops, ok_count, "all callbacks should report success");
+            assertEq((map $1, xrange(num_ops)), sort(map $1.index, callback_results),
+                "each submitted operation should run its own callback");
         }
     }
 
