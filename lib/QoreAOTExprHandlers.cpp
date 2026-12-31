@@ -1990,6 +1990,8 @@ static QoreValue read_expr_closure_create(AOTExprReadCtx& ctx) {
         return QoreValue();
     };
     // an older form of the record, without flags, has no parse options
+    static_assert(QORE_AOT_BINARY_MIN_VERSION >= QORE_AOT_BODY_PARSE_OPTIONS_VERSION,
+        "the reader requires the parse options in each closure record");
     if (!(ctx.reader.getHeader().feature_flags & QORE_AOT_FEAT_CLOSURE_VARARGS_FLAGS)) {
         return fail_malformed("no closure flags");
     }

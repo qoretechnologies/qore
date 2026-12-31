@@ -6525,6 +6525,8 @@ static QoreAOTContext* buildContextFromSlotMap(
                     return ptr <= slot_boundary && n <= static_cast<size_t>(slot_boundary - ptr);
                 };
                 // an older form of the record, without flags, has no parse options
+                static_assert(QORE_AOT_BINARY_MIN_VERSION >= QORE_AOT_BODY_PARSE_OPTIONS_VERSION,
+                    "the reader requires the parse options in each closure record");
                 if (!(reader.getHeader().feature_flags & QORE_AOT_FEAT_CLOSURE_VARARGS_FLAGS)) {
                     for (QoreValue& v : defaults) {
                         v.discard(nullptr);

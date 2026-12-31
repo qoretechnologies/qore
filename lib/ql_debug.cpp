@@ -48556,10 +48556,12 @@ static void ut_aot_value_reader_bounds(UnitTestCounters& c) {
         UT_ASSERT(c, a_cf.finish(), "AOT closure flags: v57 craft image opens");
 
         // the headers of the batches before the format floor are refused: v56 (AOT5), v57 (AOT6, whose closure
-        // records have no implicit-arguments bit, qore#8613), v58 (AOT7) and v59 (AOT8)
+        // records have no implicit-arguments bit, qore#8613), v58 (AOT7), v59 (AOT8) and v64, whose closure records
+        // have the flags but no parse options: it is refused by its version, before a record is read
         for (uint16_t old_version : {QORE_AOT_BATCH_AOT5_VERSION, QORE_AOT_BATCH_AOT6_VERSION,
-                QORE_AOT_BATCH_AOT7_VERSION, QORE_AOT_BATCH_AOT8_VERSION}) {
-            static_assert(QORE_AOT_BATCH_AOT8_VERSION < QORE_AOT_BINARY_MIN_VERSION,
+                QORE_AOT_BATCH_AOT7_VERSION, QORE_AOT_BATCH_AOT8_VERSION, QORE_AOT_LOOP_LIST_SOURCE_VERSION}) {
+            static_assert(QORE_AOT_BATCH_AOT8_VERSION < QORE_AOT_BINARY_MIN_VERSION
+                && QORE_AOT_LOOP_LIST_SOURCE_VERSION < QORE_AOT_BINARY_MIN_VERSION,
                 "the old versions of the case are below the format floor");
             QoreAOTBinaryWriter w_old;
             uint32_t sec_old = w_old.beginSection(QoreAOTSectionType::TYPEDEFS);
@@ -48580,7 +48582,8 @@ static void ut_aot_value_reader_bounds(UnitTestCounters& c) {
                 + " image is refused by the v" + std::to_string(QORE_AOT_BINARY_MIN_VERSION) + " format floor";
             UT_ASSERT(c, w_old.finalize(hdr_old, img_old)
                 && !r_old.open(img_old.data(), static_cast<uint32_t>(img_old.size()), err_old)
-                && err_old.find(expected) != std::string::npos, label.c_str());
+                && err_old.find(expected) != std::string::npos
+                && err_old.find("rebuild the artifact with this version of qcc") != std::string::npos, label.c_str());
         }
 
         // Minimal valid closure IR payload

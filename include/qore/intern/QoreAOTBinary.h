@@ -970,6 +970,15 @@ constexpr uint16_t QORE_AOT_WEAK_CONTAINER_READ_VERSION = 63;
 //!        QoreIRIteratorValueFlag::WeakTargets
 //!        (a v63 reader refuses a v64 image by its version first)
 constexpr uint16_t QORE_AOT_LOOP_LIST_SOURCE_VERSION = 64;
+//! v65 (the parse options of compiled code; the reader refuses v64 and older images, also those that a qcc executable
+//! embeds):
+//!      - each CLOSURE_CREATE record has the parse options of the closure's own code
+//!        (QORE_AOT_CLOSURE_FLAG_PARSE_OPTIONS), and a record without them is refused
+//!      - closure records and the signatures of user variants mark code whose parse options change inside its body
+//!        (QORE_AOT_CLOSURE_FLAG_PARSE_OPTIONS_VARY, QORE_AOT_SIG_FLAG_PARSE_OPTIONS_VARY); in an earlier image a
+//!        missing mark says nothing
+//!        (a v64 reader refuses a v65 image by its version first)
+constexpr uint16_t QORE_AOT_BODY_PARSE_OPTIONS_VERSION = 65;
 //! First format version whose IR and native code check the limits of sandboxed code between the elements of an operator
 //! (see v60 above, qore#10192)
 constexpr uint16_t QORE_AOT_ELEMENT_LIMITS_VERSION = QORE_AOT_BATCH_AOT9_VERSION;
@@ -1106,7 +1115,10 @@ constexpr uint16_t QORE_AOT_TYPED_RELEASE_OWNED_TEMP_VERSION = QORE_AOT_BATCH_AO
 //! the same way; the native code of a v64 image gives the loops that read a list through the address of its values
 //! their source with qore_rt_list_loop_source(), and its IteratorCreateSource instructions can have
 //! QoreIRIteratorValueFlag::WeakTargets
-constexpr uint16_t QORE_AOT_BINARY_MIN_VERSION = QORE_AOT_LOOP_LIST_SOURCE_VERSION;
+//! Old compiled artifacts must be rebuilt (see v65 above): the reader refuses v64 and older images the same way; the
+//! closure records of a v65 image have the parse options of the closure's code, and its closures and variants are
+//! marked when these options change inside them
+constexpr uint16_t QORE_AOT_BINARY_MIN_VERSION = QORE_AOT_BODY_PARSE_OPTIONS_VERSION;
 //! Member-flags bit of an instance member of a CLASSES record: the member's initialization expression needs an object
 //! (it refers to self, a member or a method of the object, or starts a background expression in its context; see
 //! QoreParseObjectUseRecorder, qore#8987)
@@ -1340,7 +1352,7 @@ static_assert(QORE_AOT_TEMP_SCOPES_VERSION == QORE_AOT_BATCH_AN_VERSION,
 constexpr uint16_t QORE_AOT_LOCAL_UNWIND_LOCATIONS_VERSION = 51;
 static_assert(QORE_AOT_LOCAL_UNWIND_LOCATIONS_VERSION == QORE_AOT_BATCH_AO_VERSION,
     "the format changes of batch AO share one format version (v51)");
-constexpr uint16_t QORE_AOT_BINARY_VERSION = QORE_AOT_LOOP_LIST_SOURCE_VERSION;
+constexpr uint16_t QORE_AOT_BINARY_VERSION = QORE_AOT_BODY_PARSE_OPTIONS_VERSION;
 static_assert(QORE_AOT_EXIT_RESTORE_VERSION == QORE_AOT_BATCH_AOT_IDENTITY2_VERSION
     && QORE_AOT_TYPED_RELEASE_OWNED_TEMP_VERSION == QORE_AOT_BATCH_AOT_IDENTITY2_VERSION,
     "the format changes of the second AOT-identity batch share one format version (v53)");
@@ -1370,9 +1382,11 @@ static_assert(QORE_AOT_ELEMENT_LIMITS_VERSION == QORE_AOT_BATCH_AOT9_VERSION
 static_assert(QORE_AOT_CLASS_CONSTANT_SIGNATURE_VERSION < QORE_AOT_DECLARED_TYPE_CHECKS_VERSION
     && QORE_AOT_DECLARED_TYPE_CHECKS_VERSION < QORE_AOT_WEAK_CONTAINER_READ_VERSION
     && QORE_AOT_WEAK_CONTAINER_READ_VERSION < QORE_AOT_LOOP_LIST_SOURCE_VERSION
-    && QORE_AOT_BINARY_MIN_VERSION == QORE_AOT_LOOP_LIST_SOURCE_VERSION
-    && QORE_AOT_BINARY_VERSION == QORE_AOT_LOOP_LIST_SOURCE_VERSION,
-    "rebuild images whose loops read a list through the address of its values without their source (v64), those "
+    && QORE_AOT_LOOP_LIST_SOURCE_VERSION < QORE_AOT_BODY_PARSE_OPTIONS_VERSION
+    && QORE_AOT_BINARY_MIN_VERSION == QORE_AOT_BODY_PARSE_OPTIONS_VERSION
+    && QORE_AOT_BINARY_VERSION == QORE_AOT_BODY_PARSE_OPTIONS_VERSION,
+    "rebuild images whose closures have no parse options of their own (v65), those whose loops read a list through "
+    "the address of its values without their source (v64), those "
     "whose native code calls the helpers of member reads with their earlier arguments (v63), whose code takes the "
     "declared type of a value as proven (v62), and those whose class hashes depend on constant "
     "initialization order (v61)");
