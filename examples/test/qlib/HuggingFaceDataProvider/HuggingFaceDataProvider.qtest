@@ -552,6 +552,26 @@ class HuggingFaceDataProviderTest inherits QUnit::Test {
         assertTrue(chat_resp_fields.hasKey("choices"), "chat response has choices field");
         assertTrue(chat_resp_fields.hasKey("usage"), "chat response has usage field");
         assertTrue(chat_resp_fields.hasKey("output_text"), "chat response has output_text field");
+        {
+            hash<auto> base_resp = {
+                "id": "hf-chat-1",
+                "object": "chat.completion",
+                "created": 1711000000,
+                "model": "meta-llama/Llama-3.3-70B-Instruct",
+                "choices": ({
+                    "index": 0,
+                    "message": {"role": "assistant", "content": "ok"},
+                    "finish_reason": "stop",
+                },),
+            };
+            hash<auto> no_usage = chat_resp_type.acceptsValue(base_resp);
+            assertFalse(no_usage.hasKey("usage"));
+            hash<auto> with_usage = chat_resp_type.acceptsValue(base_resp + {
+                "usage": {"prompt_tokens": 4, "completion_tokens": 6, "total_tokens": 10},
+            });
+            assertEq(10, with_usage.usage.total_tokens);
+            assertEq(NT_HASH, with_usage.usage.typeCode());
+        }
 
         # Chat message type
         HuggingFaceDataProvider::HuggingFaceChatMessageDataType msg_type();

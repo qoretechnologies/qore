@@ -688,6 +688,26 @@ public class GrokDataProviderTest inherits QUnit::Test {
         assertTrue(GrokChatCompletionResponseType.getFields().hasKey("choices"));
         assertTrue(GrokChatCompletionResponseType.getFields().hasKey("usage"));
         assertTrue(GrokChatCompletionResponseType.getFields().hasKey("output_files"));
+        {
+            hash<auto> base_resp = {
+                "id": "chatcmpl-grok-1",
+                "object": "chat.completion",
+                "created": 1711000000,
+                "model": "grok-3",
+                "choices": ({
+                    "index": 0,
+                    "message": {"role": "assistant", "content": "ok"},
+                    "finish_reason": "stop",
+                },),
+            };
+            hash<auto> no_usage = GrokChatCompletionResponseType.acceptsValue(base_resp);
+            assertFalse(no_usage.hasKey("usage"));
+            hash<auto> with_usage = GrokChatCompletionResponseType.acceptsValue(base_resp + {
+                "usage": {"prompt_tokens": 2, "completion_tokens": 3, "total_tokens": 5},
+            });
+            assertEq(5, with_usage.usage.total_tokens);
+            assertEq(NT_HASH, with_usage.usage.typeCode());
+        }
 
         # Verify simple chat response type has flattened fields
         assertEq(Type::Hash, GrokSimpleChatCompletionResponseType.getFields().type());
@@ -697,6 +717,20 @@ public class GrokDataProviderTest inherits QUnit::Test {
         assertFalse(GrokSimpleChatCompletionResponseType.getFields().hasKey("choices"));
         assertFalse(GrokSimpleChatCompletionResponseType.getFields().hasKey("choice"));
         assertTrue(GrokSimpleChatCompletionResponseType.getFields().hasKey("usage"));
+        {
+            hash<auto> simple_base = {
+                "role": "assistant",
+                "content": "ok",
+                "finish_reason": "stop",
+                "model": "grok-3",
+            };
+            hash<auto> no_usage = GrokSimpleChatCompletionResponseType.acceptsValue(simple_base);
+            assertFalse(no_usage.hasKey("usage"));
+            hash<auto> with_usage = GrokSimpleChatCompletionResponseType.acceptsValue(simple_base + {
+                "usage": {"prompt_tokens": 2, "completion_tokens": 3, "total_tokens": 5},
+            });
+            assertEq(5, with_usage.usage.total_tokens);
+        }
 
         assertEq(Type::Hash, GrokResponseCreateRequestType.getFields().type());
         assertTrue(GrokResponseCreateRequestType.getFields().hasKey("input"));

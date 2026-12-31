@@ -244,6 +244,15 @@ public class GroqDataProviderTest inherits QUnit::Test {
         assertEq(0.005, resp.usage.queue_time);
         # x_groq metadata preserved
         assertEq("req_abc123", resp.x_groq.id);
+
+        # GroqChatCompletionResponseDataType accepts responses with and without usage
+        AbstractDataProviderType rtype = prov.getResponseType();
+        hash<auto> validated = rtype.acceptsValue(resp);
+        assertEq(15, validated.usage.total_tokens);
+        assertEq(0.025, validated.usage.prompt_time);
+        assertEq(NT_HASH, validated.usage.typeCode());
+        hash<auto> validated_no_usage = rtype.acceptsValue(resp - "usage");
+        assertFalse(validated_no_usage.hasKey("usage"));
     }
 
     private listModelsTest() {

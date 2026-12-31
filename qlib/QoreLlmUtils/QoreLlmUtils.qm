@@ -32,7 +32,7 @@
 %requires json
 
 module QoreLlmUtils {
-    version = "1.7";
+    version = "1.8";
     desc = "user module providing a pluggable LLM backend abstraction for chat "
         "completions across OpenAI-compatible, vendor-native, and callback LLM providers";
     author = "Qore Technologies, s.r.o.";
@@ -261,6 +261,10 @@ hash<LlmCompletionResult> res = complete_with_failover((
     @endcode
 
     @section qorellmutilsrelnotes QoreLlmUtils Module Release Notes
+
+    @subsection qorellmutils_1_8 QoreLlmUtils Module Version 1.8
+    - non-streaming \c complete() and \c chat() end-telemetry now emit @ref nothing for \c usage and \c raw_usage when
+      the provider omits token usage, matching streaming and error telemetry
 
     @subsection qorellmutils_1_7 QoreLlmUtils Module Version 1.7
     - @ref QoreLlmUtils::CitationValidator "CitationValidator" and

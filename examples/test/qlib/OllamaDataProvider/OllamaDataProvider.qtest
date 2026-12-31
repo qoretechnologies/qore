@@ -163,6 +163,16 @@ public class OllamaDataProviderTest inherits QUnit::Test {
         assertEq("/v1/chat/completions", fake.last_path);
         assertEq("Hi", resp.choices[0].message.content);
         assertEq(NT_DATE, resp.created.typeCode());
+
+        # OllamaChatCompletionResponseDataType accepts responses with and without usage
+        AbstractDataProviderType rtype = prov.getResponseType();
+        hash<auto> validated_no_usage = rtype.acceptsValue(resp);
+        assertFalse(validated_no_usage.hasKey("usage"));
+        hash<auto> validated_with_usage = rtype.acceptsValue(resp + {
+            "usage": {"prompt_tokens": 3, "completion_tokens": 2, "total_tokens": 5},
+        });
+        assertEq(5, validated_with_usage.usage.total_tokens);
+        assertEq(NT_HASH, validated_with_usage.usage.typeCode());
     }
 
     private embeddingPathTest() {

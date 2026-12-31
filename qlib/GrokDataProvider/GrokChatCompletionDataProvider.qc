@@ -921,7 +921,7 @@ public class GrokChatCompletionResponseType inherits HashDataType {
                 "display_name": "Usage",
                 "short_desc": "Usage statistics for the completion request",
                 "desc": "Usage statistics for the completion request",
-                "type": GrokChatCompletionUsageDataType,
+                "type": GrokChatCompletionUsageDataType.getOrNothingType(),
             },
             "citations": {
                 "display_name": "Citations",
