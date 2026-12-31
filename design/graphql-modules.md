@@ -229,7 +229,8 @@ whose type accepts other fields keeps them as they are given.
   the child provider and builds a fresh spec at call time (the child may be request-scoped). A child that
   cannot be mapped is left out and listed with its reason by `getSkippedChildren()`: it cannot be opened, has no
   record type, has two fields with the same GraphQL name, or has itself the GraphQL name of another child (then
-  all of them are left out) or of the `search` field. The list is for the program that makes the schema and is in
+  all of them are left out) or of the `search` field, or one of its types has the name of a type that the schema
+  already has (type names are joined from the names of the child and the field: `a` + `b` and `aB`). The list is for the program that makes the schema and is in
   no response.
 
 **Filtering** uses DPQL (Data Provider Query Language) as the where-condition mechanism, since the

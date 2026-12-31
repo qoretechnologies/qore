@@ -125,6 +125,10 @@ public class DataProviderGraphQLSchema {
         #! a child provider was left out because its GraphQL name is also that of another child provider, or of the
         #! \c search field
         const SKIPPED_CHILD_NAME = "child-name";
+
+        #! a child provider was left out because one of its types would have the name of a type that the schema already
+        #! has for the provider itself or for a child provider before it
+        const SKIPPED_TYPE_NAME = "type-name";
     }
 
     private {
@@ -162,6 +166,8 @@ public class DataProviderGraphQLSchema {
         hash<auto> output_field_resolvers();
         #! the child providers that are left out
         list<hash<GraphQLSkippedChildInfo>> skipped_children = ();
+        #! the names of the types that the schema has before those of the current child provider
+        *hash<string, bool> used_type_names;
         #! the maximum child-provider traversal depth
         int max_provider_depth = 1;
         #! the generated SDL
@@ -242,7 +248,9 @@ public class DataProviderGraphQLSchema {
     /** A child provider is left out if it cannot be opened, if it has no record type, if two fields of its record or of
         an object in it have the same GraphQL name, or if its own GraphQL name is not unique: of several child providers
         whose GraphQL names differ at most in the case of the first letter, all are left out, as each of them would have
-        the same type names.
+        the same type names.  A child provider is also left out if one of its types would have the name of a type that
+        the schema already has: type names are made of the names of the child provider and the field, so the type of
+        the field \c "b" of the child provider \c "a" has the same name as the type of the child provider \c "aB".
 
         @par Example:
         @code{.py}
@@ -402,35 +410,39 @@ map log(LoggerLevel::WARN, "table %y is not in the GraphQL schema: %s", $1.name,
                 # nothing of a child that is left out stays in the schema
                 hash<string, string> type_defs = extra_type_defs;
                 hash<auto> field_resolvers = output_field_resolvers;
+                hash<string, string> input_defs = extra_input_defs;
                 hash<string, bool> scalars = needed_scalars;
+                used_type_names = map {$1: True}, keys (type_defs + input_defs);
+                # child mutations (gated on the child provider's own capabilities). The child
+                # provider is re-fetched per call (it may be request-scoped), so the resolvers
+                # build a fresh child spec via makeChildSpec(). update/delete use the raw DPQL
+                # "where" selector (validated against the child schema) rather than a typed filter,
+                # keeping the per-provider filter-operator gating unambiguous.
+                hash<auto> cm;
                 try {
                     buildObjectType(childTypeName, crt, 0);
+                    object_type_depth = child_depth;
+                    cm = generateChildMutations(cn, childField, childTypeName, crt, cinfo, provider, allow_templates,
+                        return_records);
                 } catch (hash<ExceptionInfo> ex) {
                     if (ex.err != GRAPHQL_SCHEMA_ERROR) {
                         rethrow;
                     }
-                    skipChild(cn, SKIPPED_FIELD_NAMES, ex.desc);
+                    skipChild(cn, ex.arg == SKIPPED_TYPE_NAME ? SKIPPED_TYPE_NAME : SKIPPED_FIELD_NAMES, ex.desc);
                     extra_type_defs = type_defs;
+                    extra_input_defs = input_defs;
                     output_field_resolvers = field_resolvers;
                     needed_scalars = scalars;
                     object_type_depth = record_depth;
                     continue;
                 }
-                object_type_depth = child_depth;
+                object_type_depth = record_depth;
                 queryFields += sprintf("  %s(limit: Int, offset: Int): [%s!]!", childField, childTypeName);
                 string cnCapture = cn;
                 AbstractDataProvider parentP = provider;
                 child_resolvers{childField} = auto sub (auto parent, hash<auto> args, auto ctx) {
                     return DataProviderGraphQLSchema::searchChild(parentP, cnCapture, args);
                 };
-                # child mutations (gated on the child provider's own capabilities). The child
-                # provider is re-fetched per call (it may be request-scoped), so the resolvers
-                # build a fresh child spec via makeChildSpec(). update/delete use the raw DPQL
-                # "where" selector (validated against the child schema) rather than a typed filter,
-                # keeping the per-provider filter-operator gating unambiguous.
-                hash<auto> cm = generateChildMutations(cn, childField, childTypeName, crt, cinfo,
-                    parentP, allow_templates, return_records);
-                object_type_depth = record_depth;
                 child_mutation_fields += cm.fields;
                 child_mut_resolvers += cm.resolvers;
                 defs += cm.defs;
@@ -1568,11 +1580,20 @@ map log(LoggerLevel::WARN, "table %y is not in the GraphQL schema: %s", $1.name,
         return mapScalarType(t);
     }
 
+    #! checks that a type of a child provider does not have the name of a type that the schema already has
+    private checkTypeName(string type_name) {
+        if (used_type_names{type_name}) {
+            throw GRAPHQL_SCHEMA_ERROR, sprintf("the GraphQL type name %y is already that of a type of the provider "
+                "itself or of another child provider", type_name), SKIPPED_TYPE_NAME;
+        }
+    }
+
     #! generates (once) a nested GraphQL object type for a hash of fields and returns its name
     /** @throw GRAPHQL-SCHEMA-ERROR two fields have the same GraphQL name; the input type of the same fields is
         generated after this one
     */
     private string buildObjectType(string type_name, hash<string, AbstractDataField> fields, int depth) {
+        checkTypeName(type_name);
         if (!exists extra_type_defs{type_name}) {
             # register a placeholder first so a recursive type does not loop indefinitely
             extra_type_defs{type_name} = "";
@@ -1606,6 +1627,7 @@ map log(LoggerLevel::WARN, "table %y is not in the GraphQL schema: %s", $1.name,
         (driven by the provider record type), so no per-field resolver registration is needed here.
     */
     private string buildInputType(string type_name, hash<string, AbstractDataField> fields, int depth) {
+        checkTypeName(type_name);
         if (!exists extra_input_defs{type_name}) {
             # register a placeholder first so a recursive type does not loop indefinitely
             extra_input_defs{type_name} = "";

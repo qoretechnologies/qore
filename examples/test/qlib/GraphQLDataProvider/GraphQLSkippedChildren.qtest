@@ -95,6 +95,7 @@ class GraphQLSkippedChildrenTest inherits QUnit::Test {
         addTestCase("two fields with the same GraphQL name", \fieldNamesTest());
         addTestCase("child providers with the same GraphQL name", \childNamesTest());
         addTestCase("a child provider with the name of the search field", \searchTest());
+        addTestCase("types with the same name", \typeNamesTest());
         addTestCase("all kinds together", \allTest());
         addTestCase("the record of the provider itself", \rootTest());
         set_return_value(main());
@@ -162,6 +163,32 @@ class GraphQLSkippedChildrenTest inherits QUnit::Test {
         assertRegex("search\\(limit: Int, offset: Int\\): \\[sourceRecordChildSearch!\\]!", schema.getSdl());
     }
 
+    private typeNamesTest() {
+        # the type of the field "b" of "a" has the same name as the type of "aB"
+        hash<string, TableProvider> tables = {
+            "a": new TableProvider("a", getObjectRecord("b", "street")),
+            "aB": getTable("aB"),
+        };
+        foreach list<string> names in ((("a", "aB"), ("aB", "a"))) {
+            DataProviderGraphQLSchema schema = check(((names[1], DataProviderGraphQLSchema::SKIPPED_TYPE_NAME,
+                "sourceRecordChildAB"),), names, tables, names[0]);
+            # the first one has its own fields
+            assertRegex(names[0] == "a"
+                ? "type sourceRecordChildAB \\{\n  street: String\n\\}"
+                : "type sourceRecordChildAB \\{\n  id: String\n\\}", schema.getSdl());
+        }
+
+        # an object in the record of the provider itself
+        SourceProvider provider(("item", "good"), {"item": getTable("item"), "good": getTable("good")},
+            getObjectRecord("childItem", "street"));
+        DataProviderGraphQLSchema schema = getSchema(provider);
+        assertEq((("item", DataProviderGraphQLSchema::SKIPPED_TYPE_NAME),),
+            (map ($1.name, $1.code), schema.getSkippedChildren()));
+        assertRegex("type sourceRecordChildItem \\{\n  street: String\n\\}", schema.getSdl());
+        assertRegex("type sourceRecordChildGood \\{\n  id: String\n\\}", schema.getSdl());
+        assertEq(("search", "good"), getQueryFields(schema));
+    }
+
     private allTest() {
         check((
             ("locked", DataProviderGraphQLSchema::SKIPPED_NOT_ACCESSIBLE, "OPEN-ERROR"),
@@ -183,9 +210,10 @@ class GraphQLSkippedChildrenTest inherits QUnit::Test {
     }
 
     # makes the schema of a data source with a good table and the given ones, and checks the ones that are left out;
-    # skipped has the name, the code and a pattern for the text of each
+    # skipped has the name, the code and a pattern for the text of each; other is the name of a further table that is
+    # there
     private DataProviderGraphQLSchema check(list<auto> skipped, list<string> names,
-            hash<string, TableProvider> tables) {
+            hash<string, TableProvider> tables, *string other) {
         TableProvider good = getTable("good");
         good.data = ({"id": "1"},);
         SourceProvider provider(names + "good", tables + {"good": good}, getRecord(("id",)));
@@ -199,9 +227,12 @@ class GraphQLSkippedChildrenTest inherits QUnit::Test {
         # the good table is there, and the others are neither in the schema nor in a response
         GraphQLExecutor ex = schema.getExecutor();
         assertEq({"good": ({"id": "1"},)}, ex.execute("{ good { id } }").data);
-        assertEq(("search", "good"), getQueryFields(schema));
-        list<auto> known = map $1.name, ex.execute("{ __schema { types { name } } }").data."__schema".types;
-        assertEq(("sourceRecordChildGood",), (select known, $1 =~ /Child/));
+        assertEq(("search",) + (other ? (other,) : ()) + ("good",), getQueryFields(schema));
+        assertRegex("type sourceRecordChildGood \\{\n  id: String\n\\}", schema.getSdl());
+        if (!other) {
+            list<auto> known = map $1.name, ex.execute("{ __schema { types { name } } }").data."__schema".types;
+            assertEq(("sourceRecordChildGood",), (select known, $1 =~ /Child/));
+        }
         return schema;
     }
 
@@ -217,6 +248,15 @@ class GraphQLSkippedChildrenTest inherits QUnit::Test {
 
     private TableProvider getTable(string name, list<string> fields = ("id",)) {
         return new TableProvider(name, getRecord(fields));
+    }
+
+    # returns a record with an object that has one field
+    private hash<string, AbstractDataField> getObjectRecord(string name, string field) {
+        HashDataType type("object");
+        type.addField(new QoreDataField(field, field, AbstractDataProviderTypeMap."*string"));
+        hash<string, AbstractDataField> rv = {};
+        rv{name} = new QoreDataField(name, name, type);
+        return rv;
     }
 
     private hash<string, AbstractDataField> getRecord(list<string> fields) {
