@@ -1128,6 +1128,27 @@ public class AbstractDataField inherits Qore::Serializable {
         desc =~ s/\*\*([^*]+)\*\*/$1/g;
         desc =~ s/(^|[[:space:]])_([^_]+)_(?=[[:space:][:punct:]]|$)/$1$2/g;
 
+        # Most field descriptions contain no quotes. Only scan character by character when a
+        # quoted span could hide punctuation, after backquotes have been converted above.
+        string masked = desc =~ /['"]/ ? AbstractDataField::maskQuotedSpans(desc) : desc;
+
+        # end after the first sentence or newline, if any
+        int end = AbstractDataField::findSentenceEnd(masked);
+        if (end >= 0) {
+            splice desc, end;
+        }
+        trim desc;
+
+        if (maxlen > 0 && char_width(desc) > maxlen) {
+            desc = AbstractDataField::truncateShortDescription(desc,
+                maxlen);
+        }
+
+        return desc;
+    }
+
+    #! Masks quoted spans for sentence detection while preserving character offsets
+    private static string maskQuotedSpans(string desc) {
         # Mask complete quoted spans without changing character offsets. Replacing their contents with
         # numbered markers can alter ordinary words (a quoted "k" also occurs in "tokens"), and quoted
         # digits can overwrite the markers themselves. Keep the original text for the final slice.
@@ -1153,21 +1174,7 @@ public class AbstractDataField inherits Qore::Serializable {
             offset = close + 1;
             i = close;
         }
-        masked += desc.substr(offset);
-
-        # end after the first sentence or newline, if any
-        int end = AbstractDataField::findSentenceEnd(masked);
-        if (end >= 0) {
-            splice desc, end;
-        }
-        trim desc;
-
-        if (maxlen > 0 && char_width(desc) > maxlen) {
-            desc = AbstractDataField::truncateShortDescription(desc,
-                maxlen);
-        }
-
-        return desc;
+        return masked + desc.substr(offset);
     }
 
     #! Truncates plain presentation text on a safe display boundary
@@ -1401,6 +1408,10 @@ public class AbstractDataField inherits Qore::Serializable {
         # detected below, as case transitions carry no information in an all upper-case word
         if (name =~ /\p{Lu}/) {
             name = AbstractDataField::foldUpperCaseWords(name, extra_acronyms, function_words, locale);
+        } else if (name.val() && name !~ /[. ]/) {
+            # Without upper-case letters or separators there is exactly one word. Still apply the
+            # caller's acronym overrides, canonical spelling and locale rules.
+            return AbstractDataField::renderWord(name, True, True, extra_acronyms, style, function_words, locale);
         }
         list<string> words = AbstractDataField::splitWords(name);
         list<string> rv = ();

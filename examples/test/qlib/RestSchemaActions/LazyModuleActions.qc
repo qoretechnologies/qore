@@ -162,7 +162,7 @@ class LazyModuleActionsBase inherits QUnit::Test {
 
         # the module builds one action set
         assertEq(before + 1, RestSchemaActionSet::getConstructionCount(), "the action set is built once");
-        list<string> expected = map $1.action, DataProviderActionCatalog::getActions(app, False);
+        list<string> expected = map $1.action, DataProviderActionCatalog::getActions(app, False, False);
         assertTrue(expected.size() > 1);
         assertEq(threads, results.size());
         while (results.size()) {
@@ -176,7 +176,7 @@ class LazyModuleActionsBase inherits QUnit::Test {
         foreach string app in (Modules{mod}) {
             assertTrue(DataProviderActionCatalog::hasLazyAppActions(app), app + " is lazy after loading");
             int before = RestSchemaActionSet::getConstructionCount();
-            list<hash<DataProviderActionInfo>> actions = DataProviderActionCatalog::getActions(app, False);
+            list<hash<DataProviderActionInfo>> actions = DataProviderActionCatalog::getActions(app, False, False);
             assertFalse(DataProviderActionCatalog::hasLazyAppActions(app), app + " is complete after reading");
             assertTrue(actions.size() > 1, app + " has its actions");
             if (!NoActionSets{mod}) {
@@ -185,7 +185,7 @@ class LazyModuleActionsBase inherits QUnit::Test {
             }
             assertEq((), DataProviderActionCatalog::getInitializationFailures((app,)));
             int after = RestSchemaActionSet::getConstructionCount();
-            DataProviderActionCatalog::getActions(app, False);
+            DataProviderActionCatalog::getActions(app, False, False);
             assertEq(after, RestSchemaActionSet::getConstructionCount(), app + ": a second read builds nothing");
         }
     }
@@ -196,7 +196,7 @@ class LazyModuleActionsBase inherits QUnit::Test {
         try {
             ready.dec();
             go.waitForZero();
-            results.push(map $1.action, DataProviderActionCatalog::getActions(app, False));
+            results.push(map $1.action, DataProviderActionCatalog::getActions(app, False, False));
         } catch (hash<ExceptionInfo> ex) {
             results.push(ex);
         }
