@@ -1,0 +1,36 @@
+#!/usr/bin/env qore
+%modern
+%prepend-module-path "${SCRIPT_DIR}/../../../../qlib"
+%requires QUnit
+%requires QoreTokenizerUtils
+
+%exec-class SemanticDocumentChunkerTest
+
+class SemanticDocumentChunkerTest inherits QUnit::Test {
+    constructor() : Test("SemanticDocumentChunker", "1.0", \ARGV) {
+        addTestCase("empty text needs no embeddings", \emptyText());
+        addTestCase("zero sentences per segment is invalid", \invalid());
+        set_return_value(main());
+    }
+
+    private {
+        const Config = {
+            "version": "1.0",
+            "model": {"type": "WordPiece", "vocab": {"[UNK]": 0, "One": 1, "Two": 2}, "unk_token": "[UNK]"},
+            "pre_tokenizer": {"type": "WhitespaceSplit"},
+        };
+    }
+
+    emptyText() {
+        SemanticDocumentChunker c(Config, <EmbeddingConfig>{"mode": "http", "url": "https://unused.invalid"},
+            {"chunk_size": 8, "chunk_overlap": 0, "segment_size": 3});
+        assertEq((), c.chunkTextSemantic(""));
+    }
+
+    invalid() {
+        assertThrows("DOCUMENT-CHUNKER-ERROR", sub() {
+            SemanticDocumentChunker c(Config, <EmbeddingConfig>{"mode": "http", "url": "https://unused.invalid"},
+                {"segment_size": 0});
+        });
+    }
+}
