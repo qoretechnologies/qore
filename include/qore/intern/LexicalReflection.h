@@ -89,4 +89,9 @@ DLLEXPORT QoreValue qore_lexical_reflection_function(LexicalSemanticPolicy polic
     const QoreExternalFunction& function, const QoreExternalVariant* variant, const QoreListNode* args,
     QoreProgram* pgm, const QoreNamespace* ns, const QoreReflectionCaller& caller, ExceptionSink* xsink);
 
+//! QoreExternalStaticMember::getValue() that reports an exception of the variable's initializer
+/** The initializer is run if this is the first access to the variable and it was left to it
+*/
+DLLEXPORT QoreValue qore_reflection_static_member_value(const QoreExternalStaticMember& member, ExceptionSink* xsink);
+
 #endif

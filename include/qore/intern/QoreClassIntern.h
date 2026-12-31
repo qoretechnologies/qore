@@ -2515,6 +2515,9 @@ public:
     */
     DLLLOCAL int evalInit(const char* name, ExceptionSink* xsink, bool defer_pending = false);
 
+    //! see initForRead()
+    DLLLOCAL int initForReadIntern(ExceptionSink* xsink);
+
     //! assigns the initial value after applying the declared type's input conversion
     /** takes ownership of the value in all cases
 
@@ -2697,8 +2700,25 @@ public:
         return domain ? qore_check_builtin_member_code_domain(domain, *cb_cls, nullptr, xsink) : 0;
     }
 
+    //! Runs the initializer if no access to the variable has run it yet, for a read that does not know its name
+    /** The initializer of a variable is run when its class is committed or loaded, but it can be left to the first
+        access: if it uses a symbol that is linked later, or if the loader of a compiled class finds a constant whose
+        conversion to the declared type evaluates other constants (see
+        QoreAOTBinaryDeserializer::convertStaticInitialValues()).  getRuntimeReferencedValue() only reads the value, so
+        it has to be called after this function in code that can make the first access.
+
+        An initializer that has not been parse-initialized cannot run yet, so the variable has no value then.
+
+        @return 0 for OK, -1 if the initializer raised an exception; the variable is not initialized then
+    */
+    DLLLOCAL int initForRead(ExceptionSink* xsink) {
+        return !exp || get_cb || eval_init.load(std::memory_order_acquire) || !isParseInitDone()
+            || isOwnerReleasedForCaller() ? 0 : initForReadIntern(xsink);
+    }
+
     //! returns the value without raising exceptions: NOTHING if the calling Program cannot access the variable
-    /** See checkOwnerReleased() for the variant raising an exception
+    /** It does not run the initializer of the variable; see initForRead().  See checkOwnerReleased() for the variant
+        raising an exception
     */
     DLLLOCAL QoreValue getRuntimeReferencedValue() const {
         if (isOwnerReleasedForCaller()) {

@@ -29,6 +29,8 @@ class StaticVarDeferredInitTest inherits QUnit::Test {
         addTestCase("one initializer's exception does not decide another's outcome", \isolatedInitializers());
         addTestCase("a successful initializer runs once", \successRunsOnce());
         addTestCase("an initializer reading its own variable does not recurse", \selfReference());
+        addTestCase("the first read by reflection or serialization runs the initializer", \indirectFirstRead());
+        addTestCase("reflection and serialization report a failed initializer", \indirectReadFails());
         set_return_value(main());
     }
 
@@ -191,5 +193,77 @@ class R {
 int sub read() { return R::k; }
 ");
         assertEq("value 7", outcome(p, "read"), "the initializer sees its variable unassigned and completes");
+    }
+
+    #! Returns a Program whose class R has a static variable that is still pending after parse commit.
+    /** @param later the statement of the second and any later run of the initializer
+    */
+    private Program parsePending(string later) {
+        return parse("
+%requires reflection
+class C {
+    public {
+        static int calls = 0;
+    }
+}
+class R inherits Serializable {
+    public {
+        static hash<auto> k = R::f();
+    }
+    static hash<auto> f() {
+        if (++C::calls == 1) {
+            throw \"AOT-PENDING-CLASS\", \"still pending\";
+        }
+        " + later + "
+    }
+}
+# its serialized variable is merged into the one of the same name in R
+class Other inherits Serializable {
+    public {
+        static hash<auto> k = {\"b\": 2};
+    }
+}
+auto sub reflect() {
+    return Class::forName(\"R\").getStaticMember(\"k\").getValue();
+}
+auto sub serialize() {
+    return Serializable::serializeToData(new R(), QSF_INCLUDE_STATIC_CLASS_VARS)._sdata.firstValue().k;
+}
+auto sub merge() {
+    hash<SerializationInfo> info = Serializable::serializeToData(new Other(), QSF_INCLUDE_STATIC_CLASS_VARS);
+    info._sdata = {\"R\": info._sdata.Other};
+    Serializable::deserialize(info, QDF_MERGE_STATIC_CLASS_VARS);
+    return R::k;
+}
+auto sub read() { return R::k; }
+int sub calls() { return C::calls; }
+");
+    }
+
+    indirectFirstRead() {
+        foreach hash<auto> i in ({"func": "reflect", "value": "{a: 1}"}, {"func": "merge", "value": "{a: 1, b: 2}"}) {
+            Program p = parsePending("return {\"a\": 1};");
+            assertEq("value " + i.value, outcome(p, i.func), i.func + ": the variable has its initial value");
+            assertEq("value " + i.value, outcome(p, "read"), i.func + ": an ordinary read gives the same value");
+            assertEq(2, p.callFunction("calls"), i.func + ": the initializer is not run again");
+        }
+        Program p = parsePending("return {\"a\": 1};");
+        assertRegex("^value (?!null)", outcome(p, "serialize"), "serialize: the variable is serialized");
+        assertEq("value {a: 1}", outcome(p, "read"), "serialize: an ordinary read gives the initial value");
+        assertEq(2, p.callFunction("calls"), "serialize: the initializer is not run again");
+
+        # an initializer that reads its own variable with reflection sees it unassigned
+        p = parsePending("return {\"own\": reflect()};");
+        assertEq("value {own: null}", outcome(p, "reflect"), "the initializer does not recurse");
+        assertEq(2, p.callFunction("calls"), "the initializer ran once more");
+    }
+
+    indirectReadFails() {
+        foreach string func in ("reflect", "serialize", "merge") {
+            Program p = parsePending("throw \"INIT-FAILED\", \"initializer failed\";");
+            assertEq("INIT-FAILED", outcome(p, func), func + ": the first read reports the failure");
+            assertEq("INIT-FAILED", outcome(p, func), func + ": and so does the next one");
+            assertEq(3, p.callFunction("calls"), func + ": each read runs the initializer once");
+        }
     }
 }

@@ -32,6 +32,7 @@
 #include "qore/Qore.h"
 #include "qore/intern/AbstractIteratorHelper.h"
 #include "qore/intern/QoreNeverDestroyed.h"
+#include "qore/intern/LexicalReflection.h"
 #include "qore/intern/QoreSerializable.h"
 #include "qore/intern/QC_Serializable.h"
 #include "qore/intern/QoreClassIntern.h"
@@ -494,7 +495,12 @@ int QoreInternalSerializationContext::serializeStaticVars(const QoreClass& cls, 
     QoreClassStaticMemberIterator mi(cls);
     while (mi.next()) {
         const QoreExternalStaticMember& m = mi.getMember();
-        ValueHolder v(m.getValue(), xsink);
+        // this can be the first access to the variable, which runs its initializer
+        ValueHolder v(qore_reflection_static_member_value(m, xsink), xsink);
+        if (*xsink) {
+            xsink->appendLastDescription(" (while serializing static var '%s::%s')", cls.getName(), mi.getName());
+            return -1;
+        }
         if (!v) {
             continue;
         }
@@ -2267,7 +2273,11 @@ int QoreSerializable::deserializeStaticClassVars(ExceptionSink* xsink, const Qor
             // QDF_MERGE_STATIC_CLASS_VARS includes the QDF_STATIC_CLASS_VARS bit, so all its bits must be set
             if ((context.flags & QDF_MERGE_STATIC_CLASS_VARS) == QDF_MERGE_STATIC_CLASS_VARS
                 && v->getType() == NT_HASH) {
-                ValueHolder vh(m->getValue(), xsink);
+                ValueHolder vh(qore_reflection_static_member_value(*m, xsink), xsink);
+                if (*xsink) {
+                    xsink->appendLastDescription(" (while merging static var '%s::%s')", cname, ci.getKey());
+                    return -1;
+                }
                 if (vh->getType() == NT_HASH) {
                     ReferenceHolder<QoreHashNode> h(vh->get<const QoreHashNode>()->realCopy(), xsink);
                     h->merge(v->get<const QoreHashNode>(), xsink);
