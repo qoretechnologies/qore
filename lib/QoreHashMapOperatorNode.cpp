@@ -177,6 +177,11 @@ int QoreHashMapOperatorNode::parseInitImpl(QoreValue& val, QoreParseContext& par
         iteratorTypeInfo, expected_hint);
     // the analysis left by the value expression describes the values, not the hash
     qore_set_result_parse_analysis(parse_context, parse_context.typeInfo);
+    // an inferred type (ParseNode::hasInferredType()) is no fact about the values: they are stored as they are and
+    // decide the type of the result, as for an expression without a declared type
+    if (valueHasInferredType(e[1])) {
+        setReturnTypeInfo(returnTypeInfo, nullptr, iteratorTypeInfo, expected_hint);
+    }
     if (qore_type_contains_type_parameter(returnTypeInfo)) {
         // the result of a hash map in a generic callable has the type argument of the call in place of the type
         // parameter; other hash maps keep their code path (issue #5988)

@@ -10,9 +10,9 @@ called function, list: 1/True/4 1.75/False/4.5
 called function, list, twin: 1/True/4 1.75/False/4.5
 called function, value: 1/True/4 1.75/False/4.5
 called function, value, twin: 1/True/4 1.75/False/4.5
-map, converted: list<float>:float list<float>:float hash<string, float>:float hash<string, float>:float list<float>:float list<float>:float hash<string, float>:float hash<string, float>:float
+map, converted: list<float>:float list<float>:float hash<string, float>:float hash<string, float>:float list<int>:integer list<int>:integer hash<string, int>:integer hash<string, int>:integer
 map, converted, twin: list<float>:float list<float>:float hash<string, float>:float hash<string, float>:float list<int>:integer list<int>:integer hash<string, int>:integer hash<string, int>:integer
-map, refused: list<int>:integer RUNTIME-TYPE-ERROR list<int>:integer RUNTIME-TYPE-ERROR hash<string, int>:integer RUNTIME-TYPE-ERROR hash<string, int>:integer RUNTIME-TYPE-ERROR
+map, refused: list<int>:integer list<string>:string list<int>:integer list<string>:string hash<string, int>:integer hash<string, string>:string hash<string, int>:integer hash<string, string>:string
 map, refused, twin: list<int>:integer list<string>:string list<int>:integer list<string>:string hash<string, int>:integer hash<string, string>:string hash<string, int>:integer hash<string, string>:string
 typed code: 1/True/4 1/True/4.5
 typed code, twin: 1/True/4 1.75/False/4.5
