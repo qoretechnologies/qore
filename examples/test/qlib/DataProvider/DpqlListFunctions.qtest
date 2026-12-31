@@ -23,6 +23,7 @@ public class DpqlListFunctionsTest inherits QUnit::Test {
         addTestCase("flatten and distinct count across invoices", \invoiceTests());
         addTestCase("original records with extreme keys", \keyedExtremaTests());
         addTestCase("percentiles and median agreement", \percentileTests());
+        addTestCase("sort_by multi-key stable record sort (qore#9495)", \sortByTests());
         set_return_value(main());
     }
 
@@ -139,8 +140,9 @@ public class DpqlListFunctionsTest inherits QUnit::Test {
         checkValue("1,,,2", "join(@rows, ',')", (1, NOTHING, NULL, 2));
         assertEq(DP_OP_JOIN, DP_FUNC_JOIN);
         foreach hash<auto> pair in ({
-            DP_FUNC_COUNT_IF: "int", DP_FUNC_SORT: "list", DP_FUNC_DISTINCT: "list", DP_FUNC_GROUP_BY: "hash",
-            DP_FUNC_JOIN: "string", DP_FUNC_GREATEST: "date", DP_FUNC_LEAST: "date", DP_FUNC_MEDIAN: "number",
+            DP_FUNC_COUNT_IF: "int", DP_FUNC_SORT: "list", DP_FUNC_SORT_BY: "list", DP_FUNC_DISTINCT: "list",
+            DP_FUNC_GROUP_BY: "hash", DP_FUNC_JOIN: "string", DP_FUNC_GREATEST: "date", DP_FUNC_LEAST: "date",
+            DP_FUNC_MEDIAN: "number",
         }.pairIterator()) {
             hash<DataProviderExpressionInfo> info = DataProviderGenericExpressions{pair.key};
             assertTrue(info.return_type.getReturnTypeHash(True).hasKey(pair.value), pair.key);
@@ -245,5 +247,183 @@ public class DpqlListFunctionsTest inherits QUnit::Test {
         assertThrows("DATA-PROVIDER-EXPRESSION-ERROR", "sum.*hash", \evaluate(), ("sum(@rows)", {}));
         assertThrows("DATA-PROVIDER-EXPRESSION-ERROR", "sum.*int", \evaluate(),
             ("sum(@rows.values, @rows.path)", {"values": (1,), "path": 4}));
+    }
+
+    sortByTests() {
+        # Registry metadata
+        hash<DataProviderExpressionInfo> info = DataProviderGenericExpressions{DP_FUNC_SORT_BY};
+        assertEq(DET_Function, info.type);
+        assertEq(2, AbstractDataProvider::getRequiredArgCount(info));
+        assertTrue(info.return_type.getReturnTypeHash(True).hasKey("list"));
+
+        # Helper to evaluate DP_FUNC_SORT_BY directly with Qore list/hash literal keys
+        code eval_sort_by = auto sub (auto records, auto sort_keys) {
+            return AbstractDataProvider::evalGenericExpressionValue({"records": records}, <DataProviderExpression>{
+                "exp": DP_FUNC_SORT_BY,
+                "args": (<DataProviderFieldReference>{"field": "records"}, sort_keys),
+            });
+        };
+
+        # Empty list and single record
+        assertEq((), eval_sort_by((), ("a",)));
+        assertEq(({"id": 1, "a": 5},), eval_sort_by(({"id": 1, "a": 5},), ("a",)));
+
+        # ISO UTC date asc + integer source_sequence asc (numeric 2 before 10)
+        list<hash<auto>> events = (
+            {"id": "e1", "updated_at": "2026-01-02T00:00:00Z", "source_sequence": 10},
+            {"id": "e2", "updated_at": "2026-01-01T12:00:00Z", "source_sequence": 2},
+            {"id": "e3", "updated_at": "2026-01-02T00:00:00Z", "source_sequence": 2},
+            {"id": "e4", "updated_at": "2026-01-01T12:00:00Z", "source_sequence": 10},
+        );
+        list<auto> res = eval_sort_by(events, ("updated_at", "source_sequence"));
+        assertEq(("e2", "e4", "e3", "e1"), (map $1.id, res));
+
+        # Both directions together (group asc, score desc) + nested path
+        list<hash<auto>> scored = (
+            {"id": 1, "g": "b", "meta": {"score": 10}},
+            {"id": 2, "g": "a", "meta": {"score": 5}},
+            {"id": 3, "g": "a", "meta": {"score": 20}},
+            {"id": 4, "g": "b", "meta": {"score": 30}},
+            {"id": 5, "g": "a", "meta": {"score": 20}},
+        );
+        res = eval_sort_by(scored, ({"field": "g", "direction": "asc"}, {"field": "meta.score", "direction": "desc"}));
+        # Stability: id 3 stays before id 5 on tie
+        assertEq((3, 5, 2, 4, 1), (map $1.id, res));
+
+        # Ties (stability): all keys equal preserves input order in both asc and desc
+        list<hash<auto>> tied = (
+            {"id": "first", "k": 1},
+            {"id": "second", "k": 1},
+            {"id": "third", "k": 1},
+        );
+        assertEq(("first", "second", "third"), (map $1.id, eval_sort_by(tied, ("k",))));
+        assertEq(("first", "second", "third"),
+            (map $1.id, eval_sort_by(tied, ({"field": "k", "direction": "desc"},))));
+
+        # Shuffled input with distinct keys gives identical output
+        list<hash<auto>> distinct_a = (
+            {"k1": "b", "k2": 2}, {"k1": "a", "k2": 10}, {"k1": "a", "k2": 2}, {"k1": "b", "k2": 1},
+        );
+        list<hash<auto>> distinct_b = (
+            {"k1": "a", "k2": 2}, {"k1": "b", "k2": 1}, {"k1": "b", "k2": 2}, {"k1": "a", "k2": 10},
+        );
+        list<hash<auto>> distinct_c = (
+            {"k1": "b", "k2": 1}, {"k1": "a", "k2": 10}, {"k1": "b", "k2": 2}, {"k1": "a", "k2": 2},
+        );
+        list<auto> sort_keys = ({"field": "k1", "direction": "asc"}, {"field": "k2", "direction": "desc"});
+        list<auto> expected_distinct = eval_sort_by(distinct_a, sort_keys);
+        assertEq(expected_distinct, eval_sort_by(distinct_b, sort_keys));
+        assertEq(expected_distinct, eval_sort_by(distinct_c, sort_keys));
+        assertEq((
+            {"k1": "a", "k2": 10}, {"k1": "a", "k2": 2}, {"k1": "b", "k2": 2}, {"k1": "b", "k2": 1},
+        ), expected_distinct);
+
+        # Missing / NOTHING / NULL key in half of the records: absent always sorts last in both directions,
+        # and ties on absent fall through to the next key
+        list<hash<auto>> half_missing = (
+            {"id": "m1", "k2": 3},
+            {"id": "p1", "k1": 20, "k2": 1},
+            {"id": "m2", "k1": NULL, "k2": 1},
+            {"id": "p2", "k1": 10, "k2": 2},
+            {"id": "m3", "k1": NOTHING, "k2": 2},
+            {"id": "p3", "k1": 30, "k2": 3},
+        );
+        assertEq(("p2", "p1", "p3", "m2", "m3", "m1"),
+            (map $1.id, eval_sort_by(half_missing, ({"field": "k1", "direction": "asc"}, "k2"))));
+        assertEq(("p3", "p1", "p2", "m2", "m3", "m1"),
+            (map $1.id, eval_sort_by(half_missing, ({"field": "k1", "direction": "desc"}, "k2"))));
+
+        # Numeric promotion (int + float + number) and dates
+        list<hash<auto>> mixed_num = (
+            {"id": "n", "v": 2.5n}, {"id": "i", "v": 2}, {"id": "f", "v": 2.25},
+        );
+        assertEq(("i", "f", "n"), (map $1.id, eval_sort_by(mixed_num, ("v",))));
+        list<hash<auto>> dates = (
+            {"id": 2, "d": 2026-01-02}, {"id": 1, "d": 2026-01-01},
+        );
+        assertEq((1, 2), (map $1.id, eval_sort_by(dates, ("d",))));
+
+        # Boundary: 32 keys accepted, 33 keys rejected
+        list<string> keys32 = map sprintf("k%d", $1), xrange(32);
+        assertEq(({"k0": 1}, {"k0": 2}), eval_sort_by(({"k0": 2}, {"k0": 1}), keys32));
+        list<string> keys33 = map sprintf("k%d", $1), xrange(33);
+        assertThrows("DATA-PROVIDER-EXPRESSION-ERROR", "at most 32", eval_sort_by, (({"k0": 1},), keys33));
+
+        # 10,000 records multi-key stable sort
+        list<hash<auto>> big = ();
+        for (int i = 0; i < 10000; ++i) {
+            push big, {"bucket": i % 100, "seq": 9999 - i, "orig": i};
+        }
+        list<auto> big_sorted = eval_sort_by(big, (
+            {"field": "bucket", "direction": "asc"},
+            {"field": "seq", "direction": "asc"},
+        ));
+        assertEq(10000, big_sorted.size());
+        assertEq({"bucket": 0, "seq": 99, "orig": 9900}, big_sorted[0]);
+        assertEq({"bucket": 0, "seq": 199, "orig": 9800}, big_sorted[1]);
+        assertEq({"bucket": 99, "seq": 9900, "orig": 99}, big_sorted[9999]);
+        for (int i = 1; i < big_sorted.size(); ++i) {
+            assertTrue(big_sorted[i - 1].bucket < big_sorted[i].bucket
+                || (big_sorted[i - 1].bucket == big_sorted[i].bucket
+                    && big_sorted[i - 1].seq <= big_sorted[i].seq));
+        }
+
+        # Negative / error tests
+        assertThrows("DATA-PROVIDER-EXPRESSION-ERROR", "sort_by.*hash", eval_sort_by, ({}, ("a",)));
+        assertThrows("DATA-PROVIDER-EXPRESSION-ERROR", "hash records.*int", eval_sort_by, ((1, 2), ("a",)));
+        assertThrows("DATA-PROVIDER-EXPRESSION-ERROR", "non-empty list", eval_sort_by, (({"a": 1},), ()));
+        assertThrows("DATA-PROVIDER-EXPRESSION-ERROR", "non-empty list", eval_sort_by, ((), ()));
+        assertThrows("DATA-PROVIDER-EXPRESSION-ERROR", "non-empty list", eval_sort_by, (({"a": 1},), "a"));
+        assertThrows("DATA-PROVIDER-EXPRESSION-ERROR", "string or hash", eval_sort_by, (({"a": 1},), (7,)));
+        assertThrows("DATA-PROVIDER-EXPRESSION-ERROR", "cannot be empty", eval_sort_by, (({"a": 1},), ("",)));
+        assertThrows("DATA-PROVIDER-EXPRESSION-ERROR", "unknown option", eval_sort_by,
+            (({"a": 1},), ({"field": "a", "bogus": 1},)));
+        assertThrows("DATA-PROVIDER-EXPRESSION-ERROR", "'field' must be a string", eval_sort_by,
+            (({"a": 1},), ({"field": 42},)));
+        assertThrows("DATA-PROVIDER-EXPRESSION-ERROR", "direction must be asc or desc", eval_sort_by,
+            (({"a": 1},), ({"field": "a", "direction": "up"},)));
+        # Incompatible types: error names the key AND both types
+        assertThrows("DATA-PROVIDER-EXPRESSION-ERROR", "\"k\".*int.*string", eval_sort_by,
+            (({"k": 1}, {"k": "two"}), ("k",)));
+        assertThrows("DATA-PROVIDER-EXPRESSION-ERROR", "\"d\".*date.*string", eval_sort_by,
+            (({"d": 2026-01-01}, {"d": "2026-01-02"}), ("d",)));
+        # Unsupported types (bool, hash)
+        assertThrows("DATA-PROVIDER-EXPRESSION-ERROR", "\"b\".*bool", eval_sort_by,
+            (({"b": True}, {"b": False}), ("b",)));
+        assertThrows("DATA-PROVIDER-EXPRESSION-ERROR", "\"h\".*hash", eval_sort_by,
+            (({"h": {"x": 1}},), ("h",)));
+
+        # Exact numeric comparison across mixed int (> 2^53), float, and number without %.15g rounding
+        list<hash<auto>> exact_mix = (
+            {"id": "i93", "v": 9007199254740993},
+            {"id": "f92", "v": 9007199254740992.0},
+            {"id": "n1", "v": 1.0n},
+            {"id": "i91", "v": 9007199254740991},
+            {"id": "i92", "v": 9007199254740992},
+        );
+        # f92 and i92 are equal -> tie stability preserves f92 before i92
+        assertEq(("n1", "i91", "f92", "i92", "i93"), (map $1.id, eval_sort_by(exact_mix, ("v",))));
+        assertEq(("i93", "f92", "i92", "i91", "n1"),
+            (map $1.id, eval_sort_by(exact_mix, ({"field": "v", "direction": "desc"},))));
+
+        # NaN (@nan@ and @nan@n): equal to each other (stable), after +Inf and before NULL in asc,
+        # first (before +Inf) and before NULL in desc; mixing NaN with string/date still refused
+        list<hash<auto>> nan_rows = (
+            {"id": "null", "v": NULL},
+            {"id": "nan_f", "v": @nan@},
+            {"id": "pinf", "v": @inf@},
+            {"id": "miss"},
+            {"id": "nan_n", "v": @nan@n},
+            {"id": "ninf", "v": -@inf@},
+            {"id": "one", "v": 1},
+        );
+        assertEq(("ninf", "one", "pinf", "nan_f", "nan_n", "null", "miss"),
+            (map $1.id, eval_sort_by(nan_rows, ("v",))));
+        assertEq(("nan_f", "nan_n", "pinf", "one", "ninf", "null", "miss"),
+            (map $1.id, eval_sort_by(nan_rows, ({"field": "v", "direction": "desc"},))));
+        assertThrows("DATA-PROVIDER-EXPRESSION-ERROR", "\"f\".*float.*string", eval_sort_by,
+            (({"f": @nan@}, {"f": "abc"}), ("f",)));
+        assertThrows("DATA-PROVIDER-EXPRESSION-ERROR", "\"f\".*number.*date", eval_sort_by,
+            (({"f": @nan@n}, {"f": 2026-01-01}), ("f",)));
     }
 }

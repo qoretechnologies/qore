@@ -1,0 +1,961 @@
+#!/usr/bin/env qore
+# -*- mode: qore; indent-tabs-mode: nil -*-
+
+/*  DbTableDataProviderQuery.qtest Copyright 2026 Qore Technologies, s.r.o.
+
+    Permission is hereby granted, free of charge, to any person obtaining a
+    copy of this software and associated documentation files (the "Software"),
+    to deal in the Software without restriction, including without limitation
+    the rights to use, copy, modify, merge, publish, distribute, sublicense,
+    and/or sell copies of the Software, and to permit persons to whom the
+    Software is furnished to do so, subject to the following conditions:
+
+    The above copyright notice and this permission notice shall be included in
+    all copies or substantial portions of the Software.
+
+    THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR
+    IMPLIED, INCLUDING BUT NOT LIMITED TO THE WARRANTIES OF MERCHANTABILITY,
+    FITNESS FOR A PARTICULAR PURPOSE AND NONINFRINGEMENT. IN NO EVENT SHALL THE
+    AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER
+    LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING
+    FROM, OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER
+    DEALINGS IN THE SOFTWARE.
+*/
+
+%modern
+
+%prepend-module-path "${SCRIPT_DIR}/../../../../qlib"
+
+%requires QUnit
+%requires DataProvider
+%requires SqlUtil
+%requires DbDataProvider
+
+%try-module sqlite3
+%define NoSqlite3
+%endtry
+
+%try-module pgsql
+%define NoPgsql
+%endtry
+
+%exec-class DbTableDataProviderQueryTest
+
+class ReferenceMemoryProvider inherits AbstractDataProvider {
+    private {
+        list<hash<auto>> data;
+    }
+
+    constructor(list<hash<auto>> data) {
+        self.data = data;
+    }
+
+    string getName() {
+        return "ref-mem";
+    }
+
+    private hash<DataProviderInfo> getStaticInfoImpl() {
+        return <DataProviderInfo>{
+            "type": "ReferenceMemoryProvider",
+            "supports_read": True,
+            "has_record": True,
+        };
+    }
+
+    private *hash<string, AbstractDataField> getRecordTypeImpl(*hash<auto> search_options) {
+        return NOTHING;
+    }
+
+    private hash<DataProviderQueryCapabilities> getQueryCapabilitiesImpl(*hash<DataProviderQuery> query,
+            *hash<DataProviderQueryOptions> query_opts) {
+        return <DataProviderQueryCapabilities>{"complete_results": True};
+    }
+
+    private AbstractDataProviderRecordIterator searchRecordsImpl(*hash<auto> where_cond,
+            *hash<auto> search_options) {
+        return new DefaultRecordIterator(data.iterator(), where_cond, search_options);
+    }
+}
+
+public class DbTableDataProviderQueryTest inherits QUnit::Test {
+    private {
+        *Datasource ds;
+        *AbstractTable at;
+        *DbTableDataProvider prov;
+        list<hash<auto>> seed_rows;
+    }
+
+    constructor() : Test("DbTableDataProviderQueryTest", "1.0") {
+        addTestCase("native SQL pushdown without allow_local (where, output, order NULLS LAST, limit, offset)",
+            \testNativeSqlPushdown());
+        addTestCase("native SQL grouping and aggregates (Count, CountValues, Min, Max) with safe aliases",
+            \testNativeGroupingAndSafeAliases());
+        addTestCase("bind-value safety against SQL injection payloads", \testBindValueSafety());
+        addTestCase("hybrid pushdown + local exact decimal Sum/Avg/having/text vs reference",
+            \testHybridAndDifferentialReference());
+        addTestCase("negative cases: allow_local=False refusals and conflicting options",
+            \testNegativeRefusals());
+        addTestCase("SQL review R2/R3: shadowing, offset, Min(text), computed outputs, untyped/float/timestamp",
+            \testSqlReviewR2Cases());
+        addTestCase("randomized differential SQLite vs ReferenceMemoryProvider (250 fixed-seed queries)",
+            \testRandomizedDifferentialSqlite());
+        addTestCase("PostgreSQL native pushdown, date/time separation, and stored numeric NaN rule",
+            \testPostgresqlPushdownAndNan());
+        set_return_value(main());
+    }
+
+    globalSetUp() {
+%ifdef NoSqlite3
+        return;
+%else
+        ds = new Datasource("sqlite3:@:memory:");
+        ds.exec("create table items (id integer primary key, grp integer, label text, qty integer, ts timestamp)");
+        seed_rows = (
+            {"id": 1, "grp": 10, "label": "Alpha", "qty": 15, "ts": 2026-01-01T10:00:00Z},
+            {"id": 2, "grp": 10, "label": "alpha", "qty": 25, "ts": 2026-01-01T10:30:00+01:00},
+            {"id": 3, "grp": 20, "label": "Beta", "qty": NULL, "ts": 2026-01-01T10:00:00.500Z},
+            {"id": 4, "grp": NULL, "label": "Gamma", "qty": 5, "ts": 2026-01-01T11:00:00+01:00},
+            {"id": 5, "grp": NULL, "label": "' OR 1=1 --", "qty": 30, "ts": NULL},
+            {"id": 6, "grp": 30, "label": "Delta", "qty": 10, "ts": 2026-01-01T09:00:00-02:00},
+        );
+        foreach hash<auto> r in (seed_rows) {
+            ds.exec("insert into items (id, grp, label, qty, ts) values (%v, %v, %v, %v, %v)",
+                r.id, r.grp, r.label, r.qty, r.ts);
+        }
+        ds.commit();
+        Table t(ds, "items");
+        at = t.getTable();
+        prov = new DbTableDataProvider(at);
+%endif
+    }
+
+    globalTearDown() {
+        delete prov;
+        delete at;
+        if (ds) {
+            ds.close();
+            delete ds;
+        }
+    }
+
+    private list<hash<auto>> collect(AbstractDataProviderRecordIterator it) {
+        list<hash<auto>> rv = ();
+        while (it.next()) {
+            push rv, it.getValue();
+        }
+        return rv;
+    }
+
+    testNativeSqlPushdown() {
+%ifdef NoSqlite3
+        testSkip("sqlite3 module not available");
+%endif
+        # Pure numeric filter + projection + NULLS LAST order (asc & desc) + limit/offset with allow_local=False!
+        hash<DataProviderQuery> q_asc = <DataProviderQuery>{
+            "where_cond": <DataProviderExpression>{"exp": DP_SEARCH_OP_GE, "args": (<DataProviderFieldReference>{"field": "id"}, 1)},
+            "output": (
+                <DataProviderQueryOutput>{"name": "id", "expression": <DataProviderFieldReference>{"field": "id"}},
+                <DataProviderQueryOutput>{"name": "qty", "expression": <DataProviderFieldReference>{"field": "qty"}},
+            ),
+            "order_by": (
+                <DataProviderQueryOrder>{"name": "qty", "desc": False},
+                <DataProviderQueryOrder>{"name": "id", "desc": False},
+            ),
+            "limit": 4,
+            "offset": 1,
+        };
+        # allow_local is False (default); must be 100% native source execution!
+        hash<DataProviderQueryPlan> plan = prov.planQuery(q_asc);
+        assertTrue(plan.executable);
+        assertEq(0, (select plan.steps, $1.location == "local").size());
+
+        list<hash<auto>> res_asc = collect(prov.searchQuery(q_asc));
+        # Sorted by qty asc NULLS LAST: 4(5), 6(10), 1(15), 2(25), 5(30), 3(NULL) -> offset 1, limit 4 -> 6, 1, 2, 5
+        assertEq((6, 1, 2, 5), (map $1.id, res_asc));
+
+        # Descending NULLS LAST: 5(30), 2(25), 1(15), 6(10), 4(5), 3(NULL)
+        hash<DataProviderQuery> q_desc = <DataProviderQuery>{
+            "output": (
+                <DataProviderQueryOutput>{"name": "id", "expression": <DataProviderFieldReference>{"field": "id"}},
+                <DataProviderQueryOutput>{"name": "qty", "expression": <DataProviderFieldReference>{"field": "qty"}},
+            ),
+            "order_by": (
+                <DataProviderQueryOrder>{"name": "qty", "desc": True},
+                <DataProviderQueryOrder>{"name": "id", "desc": False},
+            ),
+        };
+        list<hash<auto>> res_desc = collect(prov.searchQuery(q_desc));
+        assertEq((5, 2, 1, 6, 4, 3), (map $1.id, res_desc));
+
+        # == NULL pushes natively
+        list<hash<auto>> res_null = collect(prov.searchQuery(<DataProviderQuery>{
+            "where_cond": <DataProviderExpression>{"exp": DP_SEARCH_OP_EQ, "args": (<DataProviderFieldReference>{"field": "qty"}, NULL)},
+            "output": (<DataProviderQueryOutput>{"name": "id", "expression": <DataProviderFieldReference>{"field": "id"}},),
+        }));
+        assertEq((3,), (map $1.id, res_null));
+
+        # limit 0 returns empty without reading
+        assertEq((), collect(prov.searchQuery(<DataProviderQuery>{"limit": 0})));
+    }
+
+    testNativeGroupingAndSafeAliases() {
+%ifdef NoSqlite3
+        testSkip("sqlite3 module not available");
+%endif
+        # Native SQL group_by with mixed-case / punctuation output names (mapped via safe generated aliases!)
+        hash<DataProviderQuery> q = <DataProviderQuery>{
+            "group_by": (<DataProviderFieldReference>{"field": "grp"},),
+            "output": (
+                <DataProviderQueryOutput>{"name": "Group.Key", "expression": <DataProviderFieldReference>{"field": "grp"}},
+                <DataProviderQueryOutput>{"name": "Row Count", "aggregate": DataProviderAggregate::Count},
+                <DataProviderQueryOutput>{"name": "NonNull;Drop", "expression": <DataProviderFieldReference>{"field": "qty"}, "aggregate": DataProviderAggregate::CountValues},
+                <DataProviderQueryOutput>{"name": "MaxQty", "expression": <DataProviderFieldReference>{"field": "qty"}, "aggregate": DataProviderAggregate::Max},
+            ),
+            "order_by": (<DataProviderQueryOrder>{"name": "Group.Key", "desc": False},),
+        };
+        # Numeric grouping with source_text=True (or allow_local=True) -> test source_text=True native execution!
+        hash<DataProviderQueryPlan> plan = prov.planQuery(q, <DataProviderQueryOptions>{"source_text": True});
+        assertTrue(plan.executable);
+        assertEq(0, (select plan.steps, $1.location == "local").size());
+
+        list<hash<auto>> res = collect(prov.searchQuery(q, <DataProviderQueryOptions>{"source_text": True}));
+        assertEq(4, res.size());
+        # Groups ordered asc NULLS LAST: 10, 20, 30, NULL
+        assertEq({"Group.Key": 10, "Row Count": 2, "NonNull;Drop": 2, "MaxQty": 25}, res[0]);
+        assertEq({"Group.Key": 20, "Row Count": 1, "NonNull;Drop": 0, "MaxQty": NULL}, res[1]);
+        assertEq({"Group.Key": 30, "Row Count": 1, "NonNull;Drop": 1, "MaxQty": 10}, res[2]);
+        assertEq({"Group.Key": NULL, "Row Count": 2, "NonNull;Drop": 2, "MaxQty": 30}, res[3]);
+    }
+
+    testBindValueSafety() {
+%ifdef NoSqlite3
+        testSkip("sqlite3 module not available");
+%endif
+        # SQL injection string in where_cond must match ONLY row 5 via bind parameter, never execute as SQL
+        hash<DataProviderQuery> q = <DataProviderQuery>{
+            "where_cond": <DataProviderExpression>{
+                "exp": DP_SEARCH_OP_EQ,
+                "args": (<DataProviderFieldReference>{"field": "label"}, "' OR 1=1 --"),
+            },
+            "output": (<DataProviderQueryOutput>{"name": "id", "expression": <DataProviderFieldReference>{"field": "id"}},),
+        };
+        list<hash<auto>> res = collect(prov.searchQuery(q, <DataProviderQueryOptions>{"source_text": True}));
+        assertEq(({"id": 5},), res);
+    }
+
+    testHybridAndDifferentialReference() {
+%ifdef NoSqlite3
+        testSkip("sqlite3 module not available");
+%endif
+        ReferenceMemoryProvider ref_prov(seed_rows);
+        hash<DataProviderQueryOptions> opts = <DataProviderQueryOptions>{"allow_local": True, "max_scan_records": 100};
+
+        # Hybrid: numeric filter pushed to SQLite, exact decimal Sum + Avg + having + order run locally
+        hash<DataProviderQuery> q = <DataProviderQuery>{
+            "where_cond": <DataProviderExpression>{"exp": DP_SEARCH_OP_GE, "args": (<DataProviderFieldReference>{"field": "id"}, 1)},
+            "group_by": (<DataProviderFieldReference>{"field": "grp"},),
+            "output": (
+                <DataProviderQueryOutput>{"name": "grp", "expression": <DataProviderFieldReference>{"field": "grp"}},
+                <DataProviderQueryOutput>{"name": "cnt", "aggregate": DataProviderAggregate::Count},
+                <DataProviderQueryOutput>{"name": "tot", "expression": <DataProviderFieldReference>{"field": "qty"}, "aggregate": DataProviderAggregate::Sum},
+                <DataProviderQueryOutput>{"name": "avg_q", "expression": <DataProviderFieldReference>{"field": "qty"}, "aggregate": DataProviderAggregate::Avg},
+            ),
+            "having": <DataProviderExpression>{"exp": DP_SEARCH_OP_GT, "args": (<DataProviderFieldReference>{"field": "cnt"}, 1)},
+            "order_by": (<DataProviderQueryOrder>{"name": "tot", "desc": True},),
+        };
+        hash<DataProviderQueryPlan> plan = prov.planQuery(q, opts);
+        assertTrue(plan.executable);
+        assertEq(1, (select plan.steps, $1.location == "source" && $1.kind == "condition").size());
+        assertEq(1, (select plan.steps, $1.location == "local" && $1.kind == "group").size());
+
+        list<hash<auto>> db_res = collect(prov.searchQuery(q, opts));
+        list<hash<auto>> ref_res = collect(ref_prov.searchQuery(q, opts));
+        assertEq(ref_res, db_res);
+        assertEq(2, db_res.size());
+        assertEq(10, db_res[0].grp);
+        assertEq(40n, db_res[0].tot);
+        assertEq(NULL, db_res[1].grp);
+        assertEq(35n, db_res[1].tot);
+
+        # Exact code-point text filter ("Alpha" != "alpha") matches reference
+        hash<DataProviderQuery> q_txt = <DataProviderQuery>{
+            "where_cond": <DataProviderExpression>{"exp": DP_SEARCH_OP_EQ, "args": (<DataProviderFieldReference>{"field": "label"}, "Alpha")},
+            "output": (<DataProviderQueryOutput>{"name": "id", "expression": <DataProviderFieldReference>{"field": "id"}},),
+        };
+        assertEq(collect(ref_prov.searchQuery(q_txt, opts)), collect(prov.searchQuery(q_txt, opts)));
+    }
+
+    testNegativeRefusals() {
+%ifdef NoSqlite3
+        testSkip("sqlite3 module not available");
+%endif
+        # 1. Exact decimal Sum without allow_local is refused (SQLite SUM is not exact decimal)
+        hash<DataProviderQueryPlan> p_sum = prov.planQuery(<DataProviderQuery>{
+            "output": (<DataProviderQueryOutput>{"name": "tot", "expression": <DataProviderFieldReference>{"field": "qty"}, "aggregate": DataProviderAggregate::Sum},),
+        });
+        assertFalse(p_sum.executable);
+        assertTrue((select p_sum.problems, $1.code == "LOCAL-WORK-NOT-ALLOWED").size() > 0);
+        assertThrows("QUERY-NOT-EXECUTABLE", sub () {
+            prov.searchQuery(<DataProviderQuery>{
+                "output": (<DataProviderQueryOutput>{"name": "tot", "expression": <DataProviderFieldReference>{"field": "qty"}, "aggregate": DataProviderAggregate::Sum},),
+            });
+        });
+
+        # 2. Conflicting search_options refused
+        hash<DataProviderQueryPlan> p_conf = prov.planQuery(<DataProviderQuery>{}, NOTHING, {"limit": 5});
+        assertFalse(p_conf.executable);
+        assertTrue((select p_conf.problems, $1.code == "CONFLICTING-SEARCH-OPTION").size() > 0);
+    }
+
+    testSqlReviewR2Cases() {
+%ifdef NoSqlite3
+        testSkip("sqlite3 module not available");
+%endif
+        ReferenceMemoryProvider ref_prov(seed_rows);
+        hash<DataProviderQueryOptions> local_opts = <DataProviderQueryOptions>{"allow_local": True, "max_scan_records": 100};
+
+        # MUST 1a: Output id := grp, grp := id (swapped column names!)
+        hash<DataProviderQuery> q1 = <DataProviderQuery>{
+            "output": (
+                <DataProviderQueryOutput>{"name": "id", "expression": <DataProviderFieldReference>{"field": "grp"}},
+                <DataProviderQueryOutput>{"name": "grp", "expression": <DataProviderFieldReference>{"field": "id"}},
+            ),
+            "order_by": (<DataProviderQueryOrder>{"name": "grp", "desc": False},),
+        };
+        assertEq(collect(ref_prov.searchQuery(q1, local_opts)), collect(prov.searchQuery(q1)));
+
+        # MUST 1b: Output qty := id, x := qty (later column references column shadowed by earlier output alias!)
+        hash<DataProviderQuery> q2 = <DataProviderQuery>{
+            "output": (
+                <DataProviderQueryOutput>{"name": "qty", "expression": <DataProviderFieldReference>{"field": "id"}},
+                <DataProviderQueryOutput>{"name": "x", "expression": <DataProviderFieldReference>{"field": "qty"}},
+            ),
+            "order_by": (<DataProviderQueryOrder>{"name": "qty", "desc": False},),
+        };
+        assertEq(collect(ref_prov.searchQuery(q2, local_opts)), collect(prov.searchQuery(q2)));
+
+        # MUST 1c: Output g := grp, qty := Count, m := Max(qty) (aggregate output shadows column used by later Max!)
+        hash<DataProviderQuery> q3 = <DataProviderQuery>{
+            "group_by": (<DataProviderFieldReference>{"field": "grp"},),
+            "output": (
+                <DataProviderQueryOutput>{"name": "g", "expression": <DataProviderFieldReference>{"field": "grp"}},
+                <DataProviderQueryOutput>{"name": "qty", "aggregate": DataProviderAggregate::Count},
+                <DataProviderQueryOutput>{"name": "m", "expression": <DataProviderFieldReference>{"field": "qty"}, "aggregate": DataProviderAggregate::Max},
+            ),
+            "order_by": (<DataProviderQueryOrder>{"name": "g", "desc": False},),
+        };
+        assertEq(collect(ref_prov.searchQuery(q3, local_opts)), collect(prov.searchQuery(q3)));
+
+        # MUST 1d: Output grp := Count, g := grp, grouped by grp (aggregate alias shadows GROUP BY column!)
+        hash<DataProviderQuery> q4 = <DataProviderQuery>{
+            "group_by": (<DataProviderFieldReference>{"field": "grp"},),
+            "output": (
+                <DataProviderQueryOutput>{"name": "grp", "aggregate": DataProviderAggregate::Count},
+                <DataProviderQueryOutput>{"name": "g", "expression": <DataProviderFieldReference>{"field": "grp"}},
+            ),
+            "order_by": (<DataProviderQueryOrder>{"name": "g", "desc": False},),
+        };
+        assertEq(collect(ref_prov.searchQuery(q4, local_opts)), collect(prov.searchQuery(q4)));
+
+        # MUST 2a: offset alone (without limit) must NOT be pushed (SqlUtil refuses offset without limit)
+        hash<DataProviderQuery> q_off_only = <DataProviderQuery>{
+            "output": (<DataProviderQueryOutput>{"name": "id", "expression": <DataProviderFieldReference>{"field": "id"}},),
+            "order_by": (<DataProviderQueryOrder>{"name": "id", "desc": False},),
+            "offset": 2,
+        };
+        assertFalse(prov.getQueryCapabilities(q_off_only).supports_offset);
+        assertFalse(prov.planQuery(q_off_only).executable);
+        assertEq((3, 4, 5, 6), (map $1.id, collect(prov.searchQuery(q_off_only, local_opts))));
+
+        # MUST 2b: limit + offset without order_by on a table with NO primary key must NOT push offset
+        ds.exec("create table no_pk_tbl (a integer, b integer)");
+        ds.exec("insert into no_pk_tbl values (1, 10), (2, 20), (3, 30)");
+        ds.commit();
+        Table no_pk_t(ds, "no_pk_tbl");
+        DbTableDataProvider no_pk_prov(no_pk_t.getTable());
+        hash<DataProviderQuery> q_nopk = <DataProviderQuery>{"limit": 1, "offset": 1};
+        assertFalse(no_pk_prov.getQueryCapabilities(q_nopk).supports_offset);
+        assertFalse(no_pk_prov.planQuery(q_nopk).executable);
+        assertEq(1, collect(no_pk_prov.searchQuery(q_nopk, local_opts)).size());
+
+        # MUST 3: Min(label) over a text column without order_by and source_text=False -> supports_group_by == False
+        hash<DataProviderQuery> q_min_txt = <DataProviderQuery>{
+            "output": (<DataProviderQueryOutput>{"name": "m", "expression": <DataProviderFieldReference>{"field": "label"}, "aggregate": DataProviderAggregate::Min},),
+        };
+        assertFalse(prov.getQueryCapabilities(q_min_txt).supports_group_by);
+        assertFalse(prov.planQuery(q_min_txt).executable);
+        assertEq("'", collect(prov.searchQuery(q_min_txt, local_opts))[0].m.substr(0, 1));
+
+        # Reserved word output name ("order") + user output named "__dpq_0" alongside "Group.Key"
+        hash<DataProviderQuery> q_res = <DataProviderQuery>{
+            "output": (
+                <DataProviderQueryOutput>{"name": "Group.Key", "expression": <DataProviderFieldReference>{"field": "grp"}},
+                <DataProviderQueryOutput>{"name": "__dpq_0", "expression": <DataProviderFieldReference>{"field": "id"}},
+                <DataProviderQueryOutput>{"name": "order", "expression": <DataProviderFieldReference>{"field": "qty"}},
+            ),
+            "order_by": (<DataProviderQueryOrder>{"name": "__dpq_0", "desc": False},),
+        };
+        assertEq(collect(ref_prov.searchQuery(q_res, local_opts)), collect(prov.searchQuery(q_res)));
+
+        # Grouped limit without order_by on a table WITH primary key -> must NOT push limit (would inject ORDER BY pk)
+        hash<DataProviderQuery> q_grp_lim = <DataProviderQuery>{
+            "group_by": (<DataProviderFieldReference>{"field": "grp"},),
+            "output": (
+                <DataProviderQueryOutput>{"name": "grp", "expression": <DataProviderFieldReference>{"field": "grp"}},
+                <DataProviderQueryOutput>{"name": "cnt", "aggregate": DataProviderAggregate::Count},
+            ),
+            "limit": 2,
+        };
+        assertFalse(prov.getQueryCapabilities(q_grp_lim).supports_limit);
+        assertFalse(prov.planQuery(q_grp_lim).executable);
+        assertEq(2, collect(prov.searchQuery(q_grp_lim, local_opts)).size());
+
+        # PK-less table limit without order_by -> must NOT push limit
+        hash<DataProviderQuery> q_nopk_lim = <DataProviderQuery>{"limit": 1};
+        assertFalse(no_pk_prov.getQueryCapabilities(q_nopk_lim).supports_limit);
+        assertFalse(no_pk_prov.planQuery(q_nopk_lim).executable);
+        assertEq(1, collect(no_pk_prov.searchQuery(q_nopk_lim, local_opts)).size());
+
+        # NaN literal in where_cond must NOT be pushed to SQLite (SQLite binds NaN as NULL -> diverges from 3VL)
+        hash<DataProviderQuery> q_nan = <DataProviderQuery>{
+            "where_cond": <DataProviderExpression>{"exp": DP_SEARCH_OP_NOT, "args": (
+                <DataProviderExpression>{"exp": DP_SEARCH_OP_EQ, "args": (<DataProviderFieldReference>{"field": "qty"}, @nan@)},
+            )},
+            "output": (<DataProviderQueryOutput>{"name": "id", "expression": <DataProviderFieldReference>{"field": "id"}},),
+            "order_by": (<DataProviderQueryOrder>{"name": "id", "desc": False},),
+        };
+        assertFalse(prov.getQueryCapabilities(q_nan).supports_where);
+        assertEq(collect(ref_prov.searchQuery(q_nan, local_opts)), collect(prov.searchQuery(q_nan, local_opts)));
+
+        # R3 point A: whole type name allowlist rejects interval, ranges, arrays, floats, empty, SQLite dates, MSSQL/Sybase timestamp
+        foreach string bad_type in ((
+            "interval", "interval day to second", "int4range", "int8multirange",
+            "daterange", "integer[]", "date[]", "float8", "double precision", "text", "",
+        )) {
+            assertFalse(DbTableDataProvider::isExactOrderableTypeName(bad_type, "pgsql"),
+                sprintf("expected not exact on pgsql: %y", bad_type));
+        }
+        foreach string sqlite_dt in (("date", "time", "datetime", "timestamp", "timestamp with time zone")) {
+            assertFalse(DbTableDataProvider::isExactOrderableTypeName(sqlite_dt, "sqlite3"),
+                sprintf("expected not exact on sqlite3: %y", sqlite_dt));
+        }
+        foreach string rowver_drv in (("mssql", "freetds", "sybase")) {
+            assertFalse(DbTableDataProvider::isExactOrderableTypeName("timestamp", rowver_drv),
+                sprintf("expected timestamp not exact on %s", rowver_drv));
+        }
+        assertTrue(DbTableDataProvider::isExactOrderableTypeName("integer", "sqlite3"));
+        assertTrue(DbTableDataProvider::isExactOrderableTypeName("int(11) unsigned", "mysql"));
+        assertTrue(DbTableDataProvider::isExactOrderableTypeName("numeric(10, 2)", "oracle"));
+        assertTrue(DbTableDataProvider::isExactOrderableTypeName("numeric(10, 2)", "pgsql"));
+        assertFalse(DbTableDataProvider::isExactOrderableTypeName("numeric(10, 2)", "sqlite3"));
+        assertTrue(DbTableDataProvider::isExactOrderableTypeName("timestamp with time zone", "pgsql"));
+        assertTrue(DbTableDataProvider::isExactOrderableTypeName("timestamp(6) without time zone", "pgsql"));
+        # L3/L4: date and time are distinct classes (date vs time and time vs date-literal stay local)
+        assertEq("exact_date", DbTableDataProvider::columnTypePushClass("date", "pgsql"));
+        assertEq("exact_time", DbTableDataProvider::columnTypePushClass("time", "pgsql"));
+        assertEq("exact_time", DbTableDataProvider::columnTypePushClass("timetz", "pgsql"));
+        assertEq("exact_date", DbTableDataProvider::columnTypePushClass("timestamp with time zone", "pgsql"));
+        {
+            # Verify date vs time column (L3) and date literal beside a time column (L4) stay local on pgsql
+            ds.exec("create table time_tbl (id integer primary key, t time, d date)");
+            ds.commit();
+            Table tt(ds, "time_tbl");
+            Columns tcols = tt.getTable().describe();
+            bool u = False;
+            assertFalse(DbTableDataProvider::exprCanPush(<DataProviderExpression>{
+                "exp": DP_SEARCH_OP_EQ,
+                "args": (<DataProviderFieldReference>{"field": "t"}, <DataProviderFieldReference>{"field": "d"}),
+            }, tcols, "pgsql", False, \u));
+            assertFalse(DbTableDataProvider::exprCanPush(<DataProviderExpression>{
+                "exp": DP_SEARCH_OP_EQ,
+                "args": (<DataProviderFieldReference>{"field": "t"}, 2026-01-01T10:00:00Z),
+            }, tcols, "pgsql", False, \u));
+            assertTrue(DbTableDataProvider::exprCanPush(<DataProviderExpression>{
+                "exp": DP_SEARCH_OP_EQ,
+                "args": (<DataProviderFieldReference>{"field": "d"}, 2026-01-01T10:00:00Z),
+            }, tcols, "pgsql", False, \u));
+        }
+
+        # R3 point B: SQLite date/timestamp with two UTC offsets (10:00Z == 11:00+01:00; 10:30+01:00 < 10:00Z < 10:00.500Z)
+        hash<DataProviderQuery> q_ts_ord = <DataProviderQuery>{
+            "output": (
+                <DataProviderQueryOutput>{"name": "id", "expression": <DataProviderFieldReference>{"field": "id"}},
+                <DataProviderQueryOutput>{"name": "ts", "expression": <DataProviderFieldReference>{"field": "ts"}},
+            ),
+            "order_by": (
+                <DataProviderQueryOrder>{"name": "ts", "desc": False},
+                <DataProviderQueryOrder>{"name": "id", "desc": False},
+            ),
+        };
+        assertFalse(prov.getQueryCapabilities(q_ts_ord).supports_order_by);
+        assertFalse(prov.getQueryCapabilities(q_ts_ord, <DataProviderQueryOptions>{"source_text": True}).supports_order_by);
+        assertEq(collect(ref_prov.searchQuery(q_ts_ord, local_opts)), collect(prov.searchQuery(q_ts_ord, local_opts)));
+
+        hash<DataProviderQuery> q_ts_eq = <DataProviderQuery>{
+            "where_cond": <DataProviderExpression>{"exp": DP_SEARCH_OP_EQ, "args": (
+                <DataProviderFieldReference>{"field": "ts"}, 2026-01-01T11:00:00+01:00,
+            )},
+            "output": (<DataProviderQueryOutput>{"name": "id", "expression": <DataProviderFieldReference>{"field": "id"}},),
+            "order_by": (<DataProviderQueryOrder>{"name": "id", "desc": False},),
+        };
+        assertEq((1, 4), (map $1.id, collect(prov.searchQuery(q_ts_eq, local_opts))));
+        assertEq(collect(ref_prov.searchQuery(q_ts_eq, local_opts)), collect(prov.searchQuery(q_ts_eq, local_opts)));
+
+        # R3 point C: string literals inside IN list (qty IN ("10", "5")) must not be pushed to SQLite (which coerces)
+        hash<DataProviderQuery> q_in_str = <DataProviderQuery>{
+            "where_cond": <DataProviderExpression>{"exp": DP_SEARCH_OP_IN, "args": (
+                <DataProviderFieldReference>{"field": "qty"}, ("10", "5"),
+            )},
+            "output": (<DataProviderQueryOutput>{"name": "id", "expression": <DataProviderFieldReference>{"field": "id"}},),
+        };
+        assertFalse(prov.getQueryCapabilities(q_in_str).supports_where);
+        assertEq((), collect(prov.searchQuery(q_in_str, local_opts)));
+        assertEq(collect(ref_prov.searchQuery(q_in_str, local_opts)), collect(prov.searchQuery(q_in_str, local_opts)));
+
+        # R3 point D: computed output {name: "neg_qty", expression: qty * -1} + order_by neg_qty vs ReferenceMemoryProvider
+        hash<DataProviderQuery> q_comp = <DataProviderQuery>{
+            "output": (
+                <DataProviderQueryOutput>{"name": "id", "expression": <DataProviderFieldReference>{"field": "id"}},
+                <DataProviderQueryOutput>{
+                    "name": "neg_qty",
+                    "expression": <DataProviderExpression>{
+                        "exp": DP_OP_MULT,
+                        "args": (<DataProviderFieldReference>{"field": "qty"}, -1),
+                    },
+                },
+            ),
+            "order_by": (
+                <DataProviderQueryOrder>{"name": "neg_qty", "desc": False},
+                <DataProviderQueryOrder>{"name": "id", "desc": False},
+            ),
+        };
+        assertFalse(prov.getQueryCapabilities(q_comp).supports_output);
+        hash<DataProviderQueryPlan> p_comp = prov.planQuery(q_comp, local_opts);
+        assertTrue(p_comp.executable);
+        assertEq(1, (select p_comp.steps, $1.location == "local" && $1.kind == "order").size());
+        assertEq(collect(ref_prov.searchQuery(q_comp, local_opts)), collect(prov.searchQuery(q_comp, local_opts)));
+
+        # R3 point E: shadowing computed output {name: "qty", expression: qty * -1} + order_by qty + limit 3
+        hash<DataProviderQuery> q_shadow_comp = <DataProviderQuery>{
+            "output": (
+                <DataProviderQueryOutput>{"name": "id", "expression": <DataProviderFieldReference>{"field": "id"}},
+                <DataProviderQueryOutput>{
+                    "name": "qty",
+                    "expression": <DataProviderExpression>{
+                        "exp": DP_OP_MULT,
+                        "args": (<DataProviderFieldReference>{"field": "qty"}, -1),
+                    },
+                },
+            ),
+            "order_by": (
+                <DataProviderQueryOrder>{"name": "qty", "desc": False},
+                <DataProviderQueryOrder>{"name": "id", "desc": False},
+            ),
+            "limit": 3,
+        };
+        assertFalse(prov.getQueryCapabilities(q_shadow_comp).supports_output);
+        hash<DataProviderQueryPlan> p_shadow_comp = prov.planQuery(q_shadow_comp, local_opts);
+        assertTrue(p_shadow_comp.executable);
+        assertEq(1, (select p_shadow_comp.steps, $1.location == "local" && $1.kind == "order").size());
+        assertEq(1, (select p_shadow_comp.steps, $1.location == "local" && $1.kind == "limit").size());
+        assertEq(collect(ref_prov.searchQuery(q_shadow_comp, local_opts)),
+            collect(prov.searchQuery(q_shadow_comp, local_opts)));
+
+        # R3 point F: untyped SQLite column (x), REAL float column (f), and SQLite numeric column (d) stay local
+        ds.exec("create table mixed_tbl (id integer primary key, x, f real, d numeric(10, 2))");
+        list<hash<auto>> mixed_rows = (
+            {"id": 1, "x": "alpha", "f": 1.5, "d": 1.5},
+            {"id": 2, "x": 10, "f": 10.5, "d": 10.5},
+            {"id": 3, "x": 2, "f": 2.5, "d": 2.5},
+            {"id": 4, "x": NULL, "f": NULL, "d": NULL},
+        );
+        foreach hash<auto> mr in (mixed_rows) {
+            ds.exec("insert into mixed_tbl (id, x, f, d) values (%v, %v, %v, %v)", mr.id, mr.x, mr.f, mr.d);
+        }
+        ds.commit();
+        Table mixed_t(ds, "mixed_tbl");
+        DbTableDataProvider mixed_prov(mixed_t.getTable());
+        ReferenceMemoryProvider mixed_ref(mixed_rows);
+        hash<DataProviderQueryOptions> src_text_opts = <DataProviderQueryOptions>{"source_text": True};
+        foreach string mcol in (("x", "f", "d")) {
+            hash<DataProviderQuery> q_m = <DataProviderQuery>{
+                "where_cond": <DataProviderExpression>{
+                    "exp": DP_SEARCH_OP_GT,
+                    "args": (<DataProviderFieldReference>{"field": mcol}, 5),
+                },
+                "output": (
+                    <DataProviderQueryOutput>{"name": "id", "expression": <DataProviderFieldReference>{"field": "id"}},
+                    <DataProviderQueryOutput>{"name": mcol, "expression": <DataProviderFieldReference>{"field": mcol}},
+                ),
+                "order_by": (<DataProviderQueryOrder>{"name": "id", "desc": False},),
+            };
+            assertFalse(mixed_prov.getQueryCapabilities(q_m).supports_where,
+                sprintf("expected supports_where=False for %s with source_text=False", mcol));
+            assertFalse(mixed_prov.getQueryCapabilities(q_m, src_text_opts).supports_where,
+                sprintf("expected supports_where=False for %s with source_text=True", mcol));
+            assertFalse(mixed_prov.planQuery(q_m, src_text_opts).executable,
+                sprintf("expected non-executable without allow_local for %s with source_text=True", mcol));
+            assertEq(collect(mixed_ref.searchQuery(q_m, local_opts)),
+                collect(mixed_prov.searchQuery(q_m, local_opts)));
+        }
+
+        # L2: comparison without any table column is never pushed
+        hash<DataProviderQuery> q_lit_only = <DataProviderQuery>{
+            "where_cond": <DataProviderExpression>{
+                "exp": DP_SEARCH_OP_EQ,
+                "args": (2026-01-01T10:00:00Z, 2026-01-01T11:00:00+01:00),
+            },
+            "output": (<DataProviderQueryOutput>{"name": "id", "expression": <DataProviderFieldReference>{"field": "id"}},),
+            "order_by": (<DataProviderQueryOrder>{"name": "id", "desc": False},),
+        };
+        assertFalse(prov.getQueryCapabilities(q_lit_only).supports_where);
+        assertEq(collect(ref_prov.searchQuery(q_lit_only, local_opts)),
+            collect(prov.searchQuery(q_lit_only, local_opts)));
+
+        # Infinite NT_NUMBER literal and NT_NUMBER literal on sqlite3 stay local
+        foreach auto num_lit in ((-@inf@n, @inf@n, 10n)) {
+            hash<DataProviderQuery> q_nlit = <DataProviderQuery>{
+                "where_cond": <DataProviderExpression>{
+                    "exp": DP_SEARCH_OP_GT,
+                    "args": (<DataProviderFieldReference>{"field": "qty"}, num_lit),
+                },
+                "output": (<DataProviderQueryOutput>{"name": "id", "expression": <DataProviderFieldReference>{"field": "id"}},),
+                "order_by": (<DataProviderQueryOrder>{"name": "id", "desc": False},),
+            };
+            assertFalse(prov.getQueryCapabilities(q_nlit).supports_where,
+                sprintf("expected supports_where=False for qty > %y on sqlite3", num_lit));
+            assertEq(collect(ref_prov.searchQuery(q_nlit, local_opts)),
+                collect(prov.searchQuery(q_nlit, local_opts)));
+        }
+    }
+
+    testRandomizedDifferentialSqlite() {
+%ifdef NoSqlite3
+        testSkip("sqlite3 module not available");
+%endif
+        # Dedicated table exercising every column push class:
+        # exact int (id, grp, qty), text (label), SQLite timestamp with mixed UTC offsets (ts),
+        # REAL float (f), and untyped mixed-value column (u)
+        ds.exec("create table rand_items (id integer primary key, grp integer, label text, qty integer, ts timestamp, f real, u)");
+        list<hash<auto>> rand_rows = (
+            {"id": 1, "grp": 10, "label": "Alpha", "qty": 15, "ts": 2026-01-01T10:00:00Z, "f": 1.5, "u": "alpha"},
+            {"id": 2, "grp": 10, "label": "alpha", "qty": 25, "ts": 2026-01-01T10:30:00+01:00, "f": 10.5, "u": 10},
+            {"id": 3, "grp": 20, "label": "Beta", "qty": NULL, "ts": 2026-01-01T10:00:00.500Z, "f": NULL, "u": 2},
+            {"id": 4, "grp": NULL, "label": "Gamma", "qty": 5, "ts": 2026-01-01T11:00:00+01:00, "f": 5.0, "u": NULL},
+            {"id": 5, "grp": NULL, "label": "' OR 1=1 --", "qty": 30, "ts": NULL, "f": 30.25, "u": "5"},
+            {"id": 6, "grp": 30, "label": "Delta", "qty": 10, "ts": 2026-01-01T09:00:00-02:00, "f": 2.5, "u": 20},
+        );
+        foreach hash<auto> r in (rand_rows) {
+            ds.exec("insert into rand_items (id, grp, label, qty, ts, f, u) values (%v, %v, %v, %v, %v, %v, %v)",
+                r.id, r.grp, r.label, r.qty, r.ts, r.f, r.u);
+        }
+        ds.commit();
+        Table rand_t(ds, "rand_items");
+        DbTableDataProvider rand_prov(rand_t.getTable());
+        ReferenceMemoryProvider ref_prov(rand_rows);
+
+        int iters = int(ENV.DPQ_RAND_ITERS ?? 250);
+
+        # Deterministic LCG PRNG (fixed seed 10458) comparing SQLite vs ReferenceMemoryProvider
+        int rng = 10458;
+        code<int(int)> next_rand = int sub (int mod) {
+            rng = (rng * 1103515245 + 12345) & 0x7fffffff;
+            return rng % mod;
+        };
+
+        list<string> cols = ("id", "grp", "qty", "label", "ts", "f", "u");
+        list<string> num_cols = ("id", "grp", "qty");
+        list<string> alias_pool = ("id", "grp", "qty", "label", "ts", "f", "u", "order", "__DPQ_0", "__dpq_0", "Group.Key", "out_a", "out_b");
+        list<auto> num_vals = (1, 5, 10, 15, 20, 25, 30, NULL);
+        list<string> cmp_ops = (DP_SEARCH_OP_EQ, DP_SEARCH_OP_NE, DP_SEARCH_OP_LT, DP_SEARCH_OP_LE, DP_SEARCH_OP_GT, DP_SEARCH_OP_GE);
+        list<date> ts_vals = (2026-01-01T10:00:00Z, 2026-01-01T11:00:00+01:00, 2026-01-01T10:30:00+01:00);
+
+        for (int iter = 0; iter < iters; ++iter) {
+            hash<DataProviderQuery> q = <DataProviderQuery>{};
+            hash<DataProviderQueryOptions> ref_opts = <DataProviderQueryOptions>{
+                "allow_local": True,
+                "max_scan_records": 100,
+            };
+            hash<DataProviderQueryOptions> run_opts = <DataProviderQueryOptions>{
+                "allow_local": True,
+                "max_scan_records": 100,
+                "source_text": next_rand(2) == 1,
+            };
+
+            # 1. Random where_cond (0..2 conjuncts)
+            int nconds = next_rand(3);
+            if (nconds > 0) {
+                list<hash<DataProviderExpression>> c_list = ();
+                for (int ci = 0; ci < nconds; ++ci) {
+                    int ckind = next_rand(9);
+                    string col = num_cols[next_rand(num_cols.size())];
+                    if (ckind == 0) {
+                        # col ==/!= NULL
+                        push c_list, <DataProviderExpression>{
+                            "exp": next_rand(2) == 0 ? DP_SEARCH_OP_EQ : DP_SEARCH_OP_NE,
+                            "args": (<DataProviderFieldReference>{"field": col}, NULL),
+                        };
+                    } else if (ckind == 1) {
+                        # col <op> num_val
+                        push c_list, <DataProviderExpression>{
+                            "exp": cmp_ops[next_rand(cmp_ops.size())],
+                            "args": (<DataProviderFieldReference>{"field": col}, num_vals[next_rand(num_vals.size())]),
+                        };
+                    } else if (ckind == 2) {
+                        # col IN (v1, v2)
+                        push c_list, <DataProviderExpression>{
+                            "exp": DP_SEARCH_OP_IN,
+                            "args": (<DataProviderFieldReference>{"field": col},
+                                (num_vals[next_rand(num_vals.size())], num_vals[next_rand(num_vals.size())])),
+                        };
+                    } else if (ckind == 3) {
+                        # label == "Alpha" or "alpha" (tests exact local vs source)
+                        push c_list, <DataProviderExpression>{
+                            "exp": DP_SEARCH_OP_EQ,
+                            "args": (<DataProviderFieldReference>{"field": "label"}, next_rand(2) == 0 ? "Alpha" : "alpha"),
+                        };
+                    } else if (ckind == 4) {
+                        # !(col == val)
+                        push c_list, <DataProviderExpression>{
+                            "exp": DP_SEARCH_OP_NOT,
+                            "args": (<DataProviderExpression>{
+                                "exp": DP_SEARCH_OP_EQ,
+                                "args": (<DataProviderFieldReference>{"field": col}, num_vals[next_rand(num_vals.size())]),
+                            },),
+                        };
+                    } else if (ckind == 5) {
+                        # col IN ("10", "5") (string literals against numeric column)
+                        push c_list, <DataProviderExpression>{
+                            "exp": DP_SEARCH_OP_IN,
+                            "args": (<DataProviderFieldReference>{"field": col}, ("10", "5")),
+                        };
+                    } else if (ckind == 6) {
+                        # f <op> num_val (REAL float column)
+                        push c_list, <DataProviderExpression>{
+                            "exp": cmp_ops[next_rand(cmp_ops.size())],
+                            "args": (<DataProviderFieldReference>{"field": "f"}, num_vals[next_rand(num_vals.size())]),
+                        };
+                    } else if (ckind == 7) {
+                        # u <op> 5 (untyped mixed column)
+                        push c_list, <DataProviderExpression>{
+                            "exp": cmp_ops[next_rand(cmp_ops.size())],
+                            "args": (<DataProviderFieldReference>{"field": "u"}, 5),
+                        };
+                    } else {
+                        # ts <op> ts_val (SQLite timestamp with mixed UTC offsets)
+                        push c_list, <DataProviderExpression>{
+                            "exp": cmp_ops[next_rand(cmp_ops.size())],
+                            "args": (<DataProviderFieldReference>{"field": "ts"}, ts_vals[next_rand(ts_vals.size())]),
+                        };
+                    }
+                }
+                q.where_cond = c_list.size() == 1
+                    ? c_list[0]
+                    : <DataProviderExpression>{"exp": DP_OP_AND, "args": c_list};
+            }
+
+            int mode = next_rand(3);
+            if (mode == 0) {
+                # Group by grp (unique group keys -> deterministic order by group output name)
+                string g_alias = alias_pool[next_rand(alias_pool.size())];
+                string a1_alias = alias_pool[next_rand(alias_pool.size())];
+                if (a1_alias == g_alias) {
+                    a1_alias = "agg_1";
+                }
+                string a2_alias = alias_pool[next_rand(alias_pool.size())];
+                if (a2_alias == g_alias || a2_alias == a1_alias) {
+                    a2_alias = "agg_2";
+                }
+                q.group_by = (<DataProviderFieldReference>{"field": "grp"},);
+                list<enum<DataProviderAggregate>> aggs = (
+                    DataProviderAggregate::Count,
+                    DataProviderAggregate::CountValues,
+                    DataProviderAggregate::Min,
+                    DataProviderAggregate::Max,
+                    DataProviderAggregate::Sum,
+                );
+                enum<DataProviderAggregate> ag1 = aggs[next_rand(aggs.size())];
+                enum<DataProviderAggregate> ag2 = aggs[next_rand(aggs.size())];
+                q.output = (
+                    <DataProviderQueryOutput>{"name": g_alias, "expression": <DataProviderFieldReference>{"field": "grp"}},
+                    <DataProviderQueryOutput>{
+                        "name": a1_alias,
+                        "expression": ag1 == DataProviderAggregate::Count ? NOTHING : <DataProviderFieldReference>{"field": "qty"},
+                        "aggregate": ag1,
+                    },
+                    <DataProviderQueryOutput>{
+                        "name": a2_alias,
+                        "expression": ag2 == DataProviderAggregate::Count ? NOTHING : <DataProviderFieldReference>{"field": "id"},
+                        "aggregate": ag2,
+                    },
+                );
+                q.order_by = (
+                    <DataProviderQueryOrder>{"name": a1_alias, "desc": next_rand(2) == 1},
+                    <DataProviderQueryOrder>{"name": g_alias, "desc": next_rand(2) == 1},
+                );
+            } else if (mode == 1) {
+                # Non-grouped: 2 projected columns with possible shadowing/reserved aliases + id tie-breaker
+                string id_alias = alias_pool[next_rand(alias_pool.size())];
+                string c1 = cols[next_rand(cols.size())];
+                string c1_alias = alias_pool[next_rand(alias_pool.size())];
+                if (c1_alias == id_alias) {
+                    c1_alias = "col_1";
+                }
+                q.output = (
+                    <DataProviderQueryOutput>{"name": c1_alias, "expression": <DataProviderFieldReference>{"field": c1}},
+                    <DataProviderQueryOutput>{"name": id_alias, "expression": <DataProviderFieldReference>{"field": "id"}},
+                );
+                q.order_by = (
+                    <DataProviderQueryOrder>{"name": c1_alias, "desc": next_rand(2) == 1},
+                    <DataProviderQueryOrder>{"name": id_alias, "desc": False},
+                );
+            } else {
+                # Non-grouped with computed output (either fresh name or shadowing "qty") + order_by + optional limit
+                string comp_alias = next_rand(2) == 0 ? "qty" : "neg_qty";
+                q.output = (
+                    <DataProviderQueryOutput>{
+                        "name": comp_alias,
+                        "expression": <DataProviderExpression>{
+                            "exp": DP_OP_MULT,
+                            "args": (<DataProviderFieldReference>{"field": "qty"}, -1),
+                        },
+                    },
+                    <DataProviderQueryOutput>{"name": "id", "expression": <DataProviderFieldReference>{"field": "id"}},
+                );
+                q.order_by = (
+                    <DataProviderQueryOrder>{"name": comp_alias, "desc": next_rand(2) == 1},
+                    <DataProviderQueryOrder>{"name": "id", "desc": False},
+                );
+            }
+
+            # Optional limit & offset
+            int slice_mode = next_rand(4);
+            if (slice_mode == 1) {
+                q.limit = next_rand(5);
+            } else if (slice_mode == 2) {
+                q.limit = next_rand(4) + 1;
+                q.offset = next_rand(3);
+            } else if (slice_mode == 3) {
+                q.offset = next_rand(3);
+            }
+
+            list<hash<auto>> expected = collect(ref_prov.searchQuery(q, ref_opts));
+            # If source_text=True conflicts with local text work (e.g., local group/order), fall back to exact ref_opts
+            hash<DataProviderQueryPlan> plan = rand_prov.planQuery(q, run_opts);
+            list<hash<auto>> actual = collect(rand_prov.searchQuery(q, plan.executable ? run_opts : ref_opts));
+            assertEq(expected, actual, sprintf("random differential query #%d (source_text=%y) failed: %y",
+                iter, plan.executable && run_opts.source_text, q));
+        }
+    }
+
+    testPostgresqlPushdownAndNan() {
+%ifdef NoPgsql
+        testSkip("pgsql module not available");
+%endif
+        *string connstr = ENV.QORE_DB_CONNSTR_PGSQL;
+        if (!connstr) {
+            testSkip("QORE_DB_CONNSTR_PGSQL is not set");
+        }
+        Datasource pgds(connstr);
+        string tname = sprintf("dpq_pg_%d_%d", getpid(), rand() % 1000000);
+        pgds.exec("create table %s (id integer primary key, grp integer, price numeric(10, 2), "
+            "label text, ts timestamptz, d date, t time)", tname);
+        on_exit {
+            try {
+                pgds.exec("drop table if exists %s", tname);
+                pgds.commit();
+            } catch () {
+            }
+            pgds.close();
+        }
+        pgds.exec("insert into %s (id, grp, price, label, ts, d, t) values "
+            "(1, 10, 15.50, 'Alpha', '2026-01-01T10:00:00Z', '2026-01-01', '10:00:00'), "
+            "(2, 10, 25.00, 'alpha', '2026-01-01T11:00:00+01:00', '2026-01-02', '11:00:00'), "
+            "(3, 20, NULL, 'Beta', NULL, NULL, NULL), "
+            "(4, 30, 'NaN'::numeric, 'Gamma', '2026-01-01T09:00:00-02:00', '2026-01-03', '09:00:00')", tname);
+        pgds.commit();
+
+        Table pgt(pgds, tname);
+        DbTableDataProvider pgprov(pgt.getTable());
+        hash<DataProviderQueryOptions> local_opts = <DataProviderQueryOptions>{
+            "allow_local": True,
+            "max_scan_records": 100,
+        };
+
+        # 1. PG numeric(10, 2) stays pushed natively (allow_local=False); stored 'NaN'::numeric follows PG's rule
+        #    (in PG, 'NaN'::numeric > 20n is TRUE, sorting after all finite numbers and before NULL)
+        hash<DataProviderQuery> q_num = <DataProviderQuery>{
+            "where_cond": <DataProviderExpression>{
+                "exp": DP_SEARCH_OP_GT,
+                "args": (<DataProviderFieldReference>{"field": "price"}, 20n),
+            },
+            "output": (
+                <DataProviderQueryOutput>{"name": "id", "expression": <DataProviderFieldReference>{"field": "id"}},
+                <DataProviderQueryOutput>{"name": "price", "expression": <DataProviderFieldReference>{"field": "price"}},
+            ),
+            "order_by": (
+                <DataProviderQueryOrder>{"name": "price", "desc": False},
+                <DataProviderQueryOrder>{"name": "id", "desc": False},
+            ),
+        };
+        hash<DataProviderQueryPlan> p_num = pgprov.planQuery(q_num);
+        assertTrue(p_num.executable, "PG numeric query executes natively without allow_local");
+        assertEq(0, (select p_num.steps, $1.location == "local").size());
+        # Row 2 (25.00) and Row 4 ('NaN'::numeric, which PG considers > 20)
+        assertEq((2, 4), (map $1.id, collect(pgprov.searchQuery(q_num))));
+
+        # 2. PG timestamptz with mixed UTC offsets pushes natively (10:00Z == 11:00+01:00 -> rows 1 & 2)
+        hash<DataProviderQuery> q_ts = <DataProviderQuery>{
+            "where_cond": <DataProviderExpression>{
+                "exp": DP_SEARCH_OP_EQ,
+                "args": (<DataProviderFieldReference>{"field": "ts"}, 2026-01-01T10:00:00Z),
+            },
+            "output": (
+                <DataProviderQueryOutput>{"name": "id", "expression": <DataProviderFieldReference>{"field": "id"}},
+                <DataProviderQueryOutput>{"name": "price", "expression": <DataProviderFieldReference>{"field": "price"}},
+            ),
+            "order_by": (<DataProviderQueryOrder>{"name": "id", "desc": False},),
+        };
+        assertTrue(pgprov.planQuery(q_ts).executable);
+        assertEq((1, 2), (map $1.id, collect(pgprov.searchQuery(q_ts))));
+
+        # 3. L3/L4 live on PG: date vs time and time vs date literal stay local (avoiding PG type errors)
+        hash<DataProviderQuery> q_dt = <DataProviderQuery>{
+            "where_cond": <DataProviderExpression>{
+                "exp": DP_SEARCH_OP_EQ,
+                "args": (<DataProviderFieldReference>{"field": "t"}, <DataProviderFieldReference>{"field": "d"}),
+            },
+        };
+        assertFalse(pgprov.getQueryCapabilities(q_dt).supports_where, "PG date vs time stays local");
+        hash<DataProviderQuery> q_tl = <DataProviderQuery>{
+            "where_cond": <DataProviderExpression>{
+                "exp": DP_SEARCH_OP_EQ,
+                "args": (<DataProviderFieldReference>{"field": "t"}, 2026-01-01T10:00:00Z),
+            },
+        };
+        assertFalse(pgprov.getQueryCapabilities(q_tl).supports_where, "PG time vs date literal stays local");
+
+        # 4. Differential non-NaN rows against ReferenceMemoryProvider on PG
+        list<hash<auto>> finite_rows = collect(pgprov.searchRecords({"id": op_le(3)}, {"orderby": "id"}));
+        ReferenceMemoryProvider pg_ref(finite_rows);
+        hash<DataProviderQuery> q_grp = <DataProviderQuery>{
+            "where_cond": <DataProviderExpression>{
+                "exp": DP_SEARCH_OP_LE,
+                "args": (<DataProviderFieldReference>{"field": "id"}, 3),
+            },
+            "group_by": (<DataProviderFieldReference>{"field": "grp"},),
+            "output": (
+                <DataProviderQueryOutput>{"name": "grp", "expression": <DataProviderFieldReference>{"field": "grp"}},
+                <DataProviderQueryOutput>{"name": "cnt", "aggregate": DataProviderAggregate::Count},
+                <DataProviderQueryOutput>{
+                    "name": "tot",
+                    "expression": <DataProviderFieldReference>{"field": "price"},
+                    "aggregate": DataProviderAggregate::Sum,
+                },
+            ),
+            "order_by": (<DataProviderQueryOrder>{"name": "grp", "desc": False},),
+        };
+        assertEq(collect(pg_ref.searchQuery(q_grp, local_opts)),
+            collect(pgprov.searchQuery(q_grp, local_opts)));
+    }
+}

@@ -395,6 +395,404 @@ public class MongoDbCollectionDataProvider inherits DataProvider::AbstractDataPr
         return new MongoDbRecordIterator(coll, where_cond, search_options);
     }
 
+    #! Declares exact native query capabilities for this MongoDB collection (qore#10458)
+    /** Every capability starts @ref False and is enabled only when this query is proven to execute with exact
+        @ref DataProvider::DataProviderQuery "DataProviderQuery" three-valued logic on MongoDB. Values are passed as
+        typed BSON values (never interpolated as text); anything not proven exact runs locally (or is refused when
+        @c allow_local is @ref False).
+
+        @note Setting \c source_text to @ref True asserts that the collection has no collation whose equality or
+        ordering differs from Unicode code-point order, and that text values are stored as BSON strings (not
+        deprecated BSON symbol or JavaScript code types). Regular expression operators (\c =~, \c !~) always stay
+        local.
+
+        @since MongoDbDataProvider 1.5
+    */
+    private hash<DataProviderQueryCapabilities> getQueryCapabilitiesImpl(*hash<DataProviderQuery> query,
+            *hash<DataProviderQueryOptions> query_opts) {
+        hash<string, bool> ops = {
+            DP_OP_AND: True,
+            DP_OP_OR: True,
+            DP_SEARCH_OP_NOT: True,
+            DP_OP_EXISTS: True,
+            DP_SEARCH_OP_EQ: True,
+            DP_SEARCH_OP_NE: True,
+            DP_SEARCH_OP_LT: True,
+            DP_SEARCH_OP_LE: True,
+            DP_SEARCH_OP_GT: True,
+            DP_SEARCH_OP_GE: True,
+            DP_SEARCH_OP_IN: True,
+            DP_SEARCH_OP_BETWEEN: True,
+        };
+
+        if (!query) {
+            return <DataProviderQueryCapabilities>{
+                "complete_results": True,
+                "supported_operators": ops,
+            };
+        }
+
+        bool allow_text = boolean(query_opts && query_opts.source_text);
+        bool is_grouped = boolean(query.group_by);
+        if (!is_grouped && query.output) {
+            foreach hash<DataProviderQueryOutput> o in (query.output) {
+                if (exists o.aggregate) {
+                    is_grouped = True;
+                    break;
+                }
+            }
+        }
+
+        # Default every capability to False; prove each one True for this specific query
+        bool can_where = False;
+        bool where_uses_text = False;
+        if (!query.where_cond) {
+            can_where = True;
+        } else if (exists translateDpqlToMongo(query.where_cond, allow_text, \where_uses_text)) {
+            can_where = True;
+        }
+
+        # Output, group_by, having, and order_by stay local (MongoDB is schemaless, lacks NULLS LAST on ascending
+        # sort, and compares mixed types/arrays differently in $sort)
+        bool no_local_blocking = !query.order_by && !is_grouped && !query.having
+            && (!query.where_cond || can_where);
+        bool can_limit = !exists query.limit || query.limit == 0 || no_local_blocking;
+        bool can_offset = !exists query.offset || query.offset == 0 || no_local_blocking;
+
+        return <DataProviderQueryCapabilities>{
+            "complete_results": True,
+            "supports_where": can_where,
+            "supports_output": False,
+            "supports_group_by": False,
+            "supports_having": False,
+            "supports_order_by": False,
+            "supports_mixed_order_direction": False,
+            "supports_nulls_last": False,
+            "supports_limit": can_limit,
+            "supports_offset": can_offset,
+            "supports_exact_text": !where_uses_text,
+            "supports_exact_decimal_sum": False,
+            "supports_count_requests": False,
+            "supported_operators": ops,
+        };
+    }
+
+    #! Executes pushed @ref DataProvider::DataProviderQuery "DataProviderQuery" clauses natively on MongoDB
+    /** @since MongoDbDataProvider 1.5
+    */
+    private AbstractDataProviderRecordIterator searchQueryImpl(hash<DataProviderQueryPlan> plan) {
+        hash<auto> spec = plan.execution_spec;
+        hash<DataProviderQuery> query = spec.query;
+        hash<auto> mongo_opts = spec.search_options ?? {};
+        # MongoDB treats limit=0 as unlimited; short-circuit before touching the cursor
+        if (spec.limit_zero || (spec.push_limit && query.limit === 0)) {
+            return new DefaultRecordIterator(().iterator());
+        }
+        bool allow_text = boolean(spec.query_opts && spec.query_opts.source_text);
+
+        *hash<auto> mongo_filter;
+        if (spec.source_where) {
+            bool uses_text = False;
+            mongo_filter = translateDpqlToMongo(spec.source_where, allow_text, \uses_text);
+            if (!exists mongo_filter) {
+                throw "QUERY-INTERNAL-ERROR", sprintf("pushed MongoDB where_cond could not be translated: %y",
+                    spec.source_where);
+            }
+        }
+
+        if (spec.push_limit && exists query.limit) {
+            mongo_opts.limit = query.limit;
+        }
+        if (spec.push_offset && exists query.offset) {
+            mongo_opts.skip = query.offset;
+        }
+
+        AbstractDataProviderRecordIterator src = new MongoDbRecordIterator(coll, mongo_filter, mongo_opts);
+        return new DataProviderQueryRecordIterator(src, spec);
+    }
+
+    #! Maximum expression nesting depth pushed to MongoDB (stays well below MongoDB's ~100-level BSON filter limit)
+    const MaxMongoFilterDepth = 32;
+
+    #! Returns @ref True if a decoded single-segment field key can be pushed directly to a MongoDB filter
+    /** Rejects empty names, names starting with \c $, names containing \c . (nested paths traverse arrays in
+        MongoDB, differing from local evaluation), and names containing NUL bytes.
+    */
+    static bool isPushableMongoField(string field) {
+        return field.val() && !field.startsWith("$") && field.find(".") < 0 && field.find("\0") < 0;
+    }
+
+    #! Resolves a @ref DataProvider::DataProviderFieldReference "DataProviderFieldReference" the same way as
+    #! @ref DataProvider::DataProviderQueryEvaluator "DataProviderQueryEvaluator" and returns its single key if pushable
+    static *string resolvePushableMongoField(hash<DataProviderFieldReference> ref) {
+        list<string> path = ref.field_path ?? AbstractDataProvider::getFieldPath(ref.field);
+        if (path.size() != 1) {
+            return NOTHING;
+        }
+        string key = path[0];
+        return isPushableMongoField(key) ? key : NOTHING;
+    }
+
+    #! Returns the BSON \c $type name for a scalar literal that can be compared with exact 3VL semantics in MongoDB,
+    #! or @ref nothing if the comparison must stay local
+    /** Exact safe integers (\c [-2^53, 2^53]) compare identically across BSON \c int32, \c int64, \c double, and
+        \c decimal128. \c NT_FLOAT, \c NT_NUMBER (Decimal128 vs IEEE-754 double / >34-digit precision), integers
+        outside \c [-2^53, 2^53], dates with sub-millisecond microseconds, and strings when \a allow_text is
+        @ref False all stay local.
+    */
+    static *string mongoLiteralBsonType(auto val, bool allow_text) {
+        int tc = val.typeCode();
+        if (tc == NT_INT) {
+            # Safe IEEE-754 integer range: exact against int32, int64, double, and Decimal128
+            if (val >= -9007199254740992 && val <= 9007199254740992) {
+                return "number";
+            }
+            return NOTHING;
+        }
+        if (tc == NT_BOOLEAN) {
+            return "bool";
+        }
+        if (tc == NT_DATE) {
+            # BSON Date stores absolute UTC milliseconds only (reject relative dates and sub-millisecond precision)
+            if (val.relative() || (val.microseconds() % 1000) != 0) {
+                return NOTHING;
+            }
+            return "date";
+        }
+        if (tc == NT_STRING) {
+            return allow_text ? "string" : NOTHING;
+        }
+        return NOTHING;
+    }
+
+    #! Translates a DPQL @ref DataProvider::DataProviderExpression "DataProviderExpression" into an exact MongoDB
+    #! filter hash, or returns @ref nothing if any node cannot be pushed with exact 3VL semantics
+    /** Every pushed field comparison includes \c {"$type": <bson_type>, "$not": {"$type": "array"}} so MongoDB never
+        matches array elements or values of incompatible types, and numeric inequality/ordering excludes \c NaN.
+    */
+    static *hash<auto> translateDpqlToMongo(hash<DataProviderExpression> exp, bool allow_text,
+            reference<bool> uses_text, int depth = 0) {
+        if (depth > MaxMongoFilterDepth) {
+            return NOTHING;
+        }
+        string op = exp.exp;
+        list<auto> args = exp.args;
+
+        # Logical AND / OR
+        if (op == DP_OP_AND || op == DP_OP_OR) {
+            if (!args) {
+                return NOTHING;
+            }
+            list<hash<auto>> sub_filters = ();
+            foreach auto a in (args) {
+                if (!(a instanceof hash<DataProviderExpression>)) {
+                    return NOTHING;
+                }
+                *hash<auto> sf = translateDpqlToMongo(cast<hash<DataProviderExpression>>(a), allow_text, \uses_text,
+                    depth + 1);
+                if (!exists sf) {
+                    return NOTHING;
+                }
+                push sub_filters, sf;
+            }
+            if (sub_filters.size() == 1) {
+                return sub_filters[0];
+            }
+            return {(op == DP_OP_AND ? "$and" : "$or"): sub_filters};
+        }
+
+        # Field existence (top-level non-dotted single-segment field only)
+        if (op == DP_OP_EXISTS) {
+            if (args.size() != 1 || !(args[0] instanceof hash<DataProviderFieldReference>)) {
+                return NOTHING;
+            }
+            *string field = resolvePushableMongoField(cast<hash<DataProviderFieldReference>>(args[0]));
+            if (!exists field) {
+                return NOTHING;
+            }
+            return {(field): {"$exists": True}};
+        }
+
+        # Logical NOT: only push 2-valued operators (!(exists), !(== NULL), !(!= NULL)); never $nor (which makes
+        # missing True), and never !(f op lit) on a schemaless collection because a document may hold NaN in f
+        # (under 3VL, NaN op lit is False so !(NaN op lit) is True)
+        if (op == DP_SEARCH_OP_NOT) {
+            if (args.size() != 1 || !(args[0] instanceof hash<DataProviderExpression>)) {
+                return NOTHING;
+            }
+            hash<DataProviderExpression> inner = cast<hash<DataProviderExpression>>(args[0]);
+            string iop = inner.exp;
+            if (iop == DP_OP_EXISTS) {
+                if (inner.args.size() != 1 || !(inner.args[0] instanceof hash<DataProviderFieldReference>)) {
+                    return NOTHING;
+                }
+                *string field = resolvePushableMongoField(cast<hash<DataProviderFieldReference>>(inner.args[0]));
+                if (!exists field) {
+                    return NOTHING;
+                }
+                return {(field): {"$exists": False}};
+            }
+            if ((iop == DP_SEARCH_OP_EQ || iop == DP_SEARCH_OP_NE)
+                    && inner.args.size() == 2
+                    && (inner.args[0].typeCode() == NT_NULL || inner.args[1].typeCode() == NT_NULL)) {
+                hash<DataProviderExpression> flipped = <DataProviderExpression>{
+                    "exp": iop == DP_SEARCH_OP_EQ ? DP_SEARCH_OP_NE : DP_SEARCH_OP_EQ,
+                    "args": inner.args,
+                };
+                return translateDpqlToMongo(flipped, allow_text, \uses_text, depth + 1);
+            }
+            return NOTHING;
+        }
+
+        # Scalar comparisons: ==, !=, <, <=, >, >=
+        if (op == DP_SEARCH_OP_EQ || op == DP_SEARCH_OP_NE
+                || op == DP_SEARCH_OP_LT || op == DP_SEARCH_OP_LE
+                || op == DP_SEARCH_OP_GT || op == DP_SEARCH_OP_GE) {
+            if (args.size() != 2) {
+                return NOTHING;
+            }
+            *string field;
+            auto lit;
+            string eff_op = op;
+            if (args[0] instanceof hash<DataProviderFieldReference>
+                    && !(args[1] instanceof hash<DataProviderFieldReference>)
+                    && !(args[1] instanceof hash<DataProviderExpression>)) {
+                field = resolvePushableMongoField(cast<hash<DataProviderFieldReference>>(args[0]));
+                lit = args[1];
+            } else if (args[1] instanceof hash<DataProviderFieldReference>
+                    && !(args[0] instanceof hash<DataProviderFieldReference>)
+                    && !(args[0] instanceof hash<DataProviderExpression>)) {
+                field = resolvePushableMongoField(cast<hash<DataProviderFieldReference>>(args[1]));
+                lit = args[0];
+                if (op == DP_SEARCH_OP_LT) {
+                    eff_op = DP_SEARCH_OP_GT;
+                } else if (op == DP_SEARCH_OP_LE) {
+                    eff_op = DP_SEARCH_OP_GE;
+                } else if (op == DP_SEARCH_OP_GT) {
+                    eff_op = DP_SEARCH_OP_LT;
+                } else if (op == DP_SEARCH_OP_GE) {
+                    eff_op = DP_SEARCH_OP_LE;
+                }
+            } else {
+                return NOTHING;
+            }
+            if (!exists field) {
+                return NOTHING;
+            }
+            # Explicit NULL comparisons: match null, missing, and deprecated BSON undefined (which Qore maps to
+            # NOTHING and MongoDB 8.0+ no longer matches via $eq: null), while never matching arrays containing null
+            # or undefined
+            if (lit.typeCode() == NT_NULL) {
+                if (eff_op == DP_SEARCH_OP_EQ) {
+                    return {"$or": (
+                        {(field): {"$eq": NULL, "$not": {"$type": "array"}}},
+                        {(field): {"$type": "undefined", "$not": {"$type": "array"}}},
+                    )};
+                }
+                if (eff_op == DP_SEARCH_OP_NE) {
+                    return {"$or": (
+                        {(field): {"$type": "array"}},
+                        {(field): {"$ne": NULL, "$not": {"$type": "undefined"}}},
+                    )};
+                }
+                return NOTHING;
+            }
+            *string btype = mongoLiteralBsonType(lit, allow_text);
+            if (!exists btype) {
+                return NOTHING;
+            }
+            if (btype == "string") {
+                uses_text = True;
+            }
+            if (eff_op == DP_SEARCH_OP_EQ) {
+                return {(field): {"$eq": lit, "$type": btype, "$not": {"$type": "array"}}};
+            }
+            if (eff_op == DP_SEARCH_OP_NE) {
+                if (btype == "number") {
+                    return {(field): {"$nin": (lit, @nan@), "$type": "number", "$not": {"$type": "array"}}};
+                }
+                return {(field): {"$ne": lit, "$type": btype, "$not": {"$type": "array"}}};
+            }
+            hash<string, string> mop_map = {
+                DP_SEARCH_OP_LT: "$lt",
+                DP_SEARCH_OP_LE: "$lte",
+                DP_SEARCH_OP_GT: "$gt",
+                DP_SEARCH_OP_GE: "$gte",
+            };
+            hash<auto> cond = {
+                mop_map{eff_op}: lit,
+                "$type": btype,
+                "$not": {"$type": "array"},
+            };
+            if (btype == "number") {
+                cond."$ne" = @nan@;
+            }
+            return {(field): cond};
+        }
+
+        # IN list: non-empty homogeneous scalar literals
+        if (op == DP_SEARCH_OP_IN) {
+            if (args.size() < 2 || !(args[0] instanceof hash<DataProviderFieldReference>)) {
+                return NOTHING;
+            }
+            *string field = resolvePushableMongoField(cast<hash<DataProviderFieldReference>>(args[0]));
+            if (!exists field) {
+                return NOTHING;
+            }
+            list<auto> items = (args.size() == 2 && args[1].typeCode() == NT_LIST) ? args[1] : args[1..];
+            if (!items) {
+                return NOTHING;
+            }
+            *string common_btype;
+            foreach auto item in (items) {
+                *string bt = mongoLiteralBsonType(item, allow_text);
+                if (!exists bt) {
+                    return NOTHING;
+                }
+                if (!exists common_btype) {
+                    common_btype = bt;
+                } else if (common_btype != bt) {
+                    return NOTHING;
+                }
+            }
+            if (common_btype == "string") {
+                uses_text = True;
+            }
+            return {(field): {"$in": items, "$type": common_btype, "$not": {"$type": "array"}}};
+        }
+
+        # BETWEEN lo AND hi: homogeneous scalar literals
+        if (op == DP_SEARCH_OP_BETWEEN) {
+            if (args.size() != 3 || !(args[0] instanceof hash<DataProviderFieldReference>)) {
+                return NOTHING;
+            }
+            *string field = resolvePushableMongoField(cast<hash<DataProviderFieldReference>>(args[0]));
+            if (!exists field) {
+                return NOTHING;
+            }
+            *string lo_type = mongoLiteralBsonType(args[1], allow_text);
+            *string hi_type = mongoLiteralBsonType(args[2], allow_text);
+            if (!exists lo_type || !exists hi_type || lo_type != hi_type) {
+                return NOTHING;
+            }
+            if (lo_type == "string") {
+                uses_text = True;
+            }
+            hash<auto> cond = {
+                "$gte": args[1],
+                "$lte": args[2],
+                "$type": lo_type,
+                "$not": {"$type": "array"},
+            };
+            if (lo_type == "number") {
+                cond."$ne" = @nan@;
+            }
+            return {(field): cond};
+        }
+
+        return NOTHING;
+    }
+
     #! Creates the given record to the data provider
     /** @param rec a hash representing a single input record
         @param create_options the create options after processing by validateCreateOptions()
