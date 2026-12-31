@@ -53,6 +53,10 @@
 #include "qore/intern/QoreClosureNode.h"
 #include "qore/intern/QoreQueueIntern.h"
 #include "qore/intern/QC_TreeMap.h"
+#include "qore/intern/QC_Socket.h"
+#include "qore/QoreHttpClientObject.h"
+#include "qore/intern/QC_HTTPClient.h"
+#include "qore/intern/QoreMiscMembersOps.h"
 #include "qore/intern/QC_SocketPollOperationBase.h"
 #include "qore/intern/QC_Http2ClientPollOperationBase.h"
 #include "qore/intern/QC_DelegatingPollOperation.h"
@@ -788,6 +792,15 @@ void KeyList::releaseWithoutDestructor(QoreObject* obj, ExceptionSink* xsink) co
             // done for one that has ended or that is already marked (see qoreOpObjectDeleted())
             release_without_destructor(xsink, [obj] (ExceptionSink*) {
                 qore_poll_op_qore_object_deleted(obj);
+            });
+        } else if (i.first == CID_SOCKET) {
+            // threads that use the socket get their exception, and the connection is closed
+            release_without_destructor(xsink, [obj, pd] (ExceptionSink* own) {
+                qore_socket_object_ended(obj, static_cast<QoreSocketObject*>(pd), own);
+            });
+        } else if (i.first == CID_HTTPCLIENT) {
+            release_without_destructor(xsink, [pd] (ExceptionSink* own) {
+                qore_http_client_object_ops(static_cast<QoreHttpClientObject*>(pd)).cleanup(own);
             });
         }
         if (AbstractDestructorPrivateData* d = dynamic_cast<AbstractDestructorPrivateData*>(pd)) {

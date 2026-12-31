@@ -1,0 +1,55 @@
+#!/usr/bin/env qore
+# -*- mode: qore; indent-tabs-mode: nil -*-
+# Copyright (C) 2026 Qore Technologies, s.r.o.
+# test-exec-mode: children - its checks run in child processes that set their own execution modes
+# test-platform: macos - the end of a socket that another thread reads
+
+%modern
+
+%prepend-module-path "${SCRIPT_DIR}/../../../../../qlib"
+%requires QUnit
+%requires ../../../TestInterpreter.qm
+%requires ../../../ExecModeHarness.qm
+
+%exec-class ReleasedSocketTest
+
+#! A Socket, HTTPClient or FtpClient is closed if its object is deleted and its destructor is not run
+/** The program released-socket/probes.q deletes objects while another thread waits in a call of them for a server that
+    never answers.  The call and the connection end in the same way if the destructor ran, was refused, or is not called
+    as the constructor of the object failed.  The alias of a server's connection socket gives that socket up, too.
+*/
+class ReleasedSocketTest inherits QUnit::Test {
+    constructor() : QUnit::Test("ReleasedSocket", "1.0", \ARGV) {
+        addTestCase("execution modes", \modesTest());
+        set_return_value(main());
+    }
+
+    modesTest() {
+        if (!Option::HAVE_LIBRARY_DEBUGGING) {
+            testSkip("needs a debug build of the library: it refuses the call of a destructor");
+        }
+        string qore_bin = TestInterpreter::qore_interpreter();
+        string libqore_dir = ENV.QORE_LIBDIR ?? dirname(qore_bin);
+        string file = get_script_dir() + DirSep + "released-socket" + DirSep + "probes.q";
+        string env = sprintf("LD_LIBRARY_PATH=%s DYLD_LIBRARY_PATH=%s", libqore_dir, libqore_dir);
+        foreach string mode in (ExecModeHarness::ExecModes) {
+            string out = ExecModeHarness::run(sprintf("%s %s --exec-mode=%s %s", env, qore_bin, mode, file));
+            hash<auto> results = map {$1[0]: $1[1]},
+                (map $1.split(": "), trim(out).split("\n"), $1.find(": ") >= 0);
+            assertEq(11, results.size(), mode + ": the number of results");
+            foreach string name in ("socket", "HTTP client", "FTP client", "alias") {
+                string deleted = results{name + ", deleted"} ?? "none";
+                # the call ends with the exception of the deletion, and the peer sees the end of the connection
+                assertRegex("^no exception /", deleted, sprintf("%s: %s", mode, name));
+                assertFalse(deleted =~ /TIMEOUT|not ended|no exception$|data$/, sprintf("%s: %s: %s", mode, name,
+                    deleted));
+                assertEq(regex_subst(deleted, "^no exception", "DBG-DESTRUCTOR-REFUSED"),
+                    results{name + ", destructor refused"}, sprintf("%s: %s, destructor refused", mode, name));
+                if (name != "alias") {
+                    assertEq(deleted, results{name + ", constructor failed"},
+                        sprintf("%s: %s, constructor failed", mode, name));
+                }
+            }
+        }
+    }
+}

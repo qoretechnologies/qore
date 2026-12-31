@@ -1175,8 +1175,8 @@ public:
     //! Calls AbstractDestructorPrivateData::objectReleased() for each private data that has it; the destructor of a
     //! builtin class takes the private data of the class from the list, so what is still there was not told: no
     //! destructor was run (the constructor failed), or the call of the destructor was refused
-    /** Does the same for a poll operation, whose public base class has no such interface: a controller that continues the
-        operation cancels it, as after the destructor
+    /** Does the same for the classes whose private data has a public type without this interface: a controller that
+        continues a poll operation cancels it, and a Socket or an HTTPClient is closed, as after the destructor
 
         @param obj the object, which is marked as deleted; no lock of it is held
         @param xsink for the exceptions of the values that are released
