@@ -2644,11 +2644,14 @@ auto v = limit.acceptsValue(NOTHING);  # NOTHING, not 20
       @ref DataProvider::AbstractWatchDataProviderBase::setWatchRestartedHandler()
       "AbstractWatchDataProviderBase::setWatchRestartedHandler()" for account-marked watch checkpoints and
       refused-position recovery
-    - tenant-isolated code (sandboxed, tenant-isolated, with one isolation domain) sees only its own per-tenant data
-      provider types and the types the host marks as built-in, never the host's other process-wide types: the host
-      registers a per-tenant type cache with @ref DataProvider::DataProvider::setTenantTypeCache() "setTenantTypeCache()"
-      and marks the built-in types with @ref DataProvider::DataProvider::markBuiltinTypes() "markBuiltinTypes()"; an
-      unmarked type is hidden from tenant-isolated code, never shown
+    - the reads of data provider types by path (@ref DataProvider::DataProvider::getType() "getType()",
+      @ref DataProvider::DataProvider::listTypes() "listTypes()" and
+      @ref DataProvider::DataProvider::getTypeCache() "getTypeCache()") show tenant-isolated code (sandboxed,
+      tenant-isolated, with one isolation domain) only its own per-tenant types and the types that the host marks as
+      built-in: the host registers a per-tenant type cache with
+      @ref DataProvider::DataProvider::setTenantTypeCache() "setTenantTypeCache()" and marks the built-in types with
+      @ref DataProvider::DataProvider::markBuiltinTypes() "markBuiltinTypes()"; the information of an action contains
+      the types of its options and of its output, also types of the host that are not marked
       (<a href="https://github.com/qoretechnologies/qore/issues/10127">issue 10127</a>)
     - options that are made from fields keep their \c messages, \c default_ref_data, \c readonly and \c disabled, and
       the messages of an option with a \c presentation_id can be translated (see @ref dataprovider_apps_option_fields)

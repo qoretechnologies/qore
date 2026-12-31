@@ -70,6 +70,9 @@ public namespace DataProvider {
     information together with its built-in mark under the source cache's read lock, so an in-place host registration
     running after the snapshot cannot place its type in the built tree; the lazy build stores the tree only when it is
     complete.
+
+    The view covers the reads of types.  The information of an action contains the types of its options and of its
+    output, also types of the host that are not marked as built-in.
 */
 public class DataProviderTypeReadView inherits DataProviderTypeCache {
     private:internal {

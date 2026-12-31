@@ -1857,13 +1857,14 @@ class MyProvider {
     /** Tenant-isolated code (sandboxed, tenant-isolated, with exactly one isolation domain) then sees, through
         @ref DataProvider::DataProvider::getTypeCache() "getTypeCache()" and the other type reads, a read-only view of
         the per-tenant cache the callback returns and of the built-in types only (see
-        @ref DataProvider::DataProvider::markBuiltinTypes() "markBuiltinTypes()"); it never sees the host-owned,
-        non-built-in entries of the process-wide cache.  The callback returns a live, host-owned
-        @ref DataProvider::DataProviderTypeCache "DataProviderTypeCache" (it may return the process-wide cache itself)
-        or @ref nothing; the library calls no mutator on it and freezes the type objects it exposes where it may (see
-        @ref DataProvider::DataProviderTypeReadView "DataProviderTypeReadView").  May be set only once; the host sets
-        it before the first tenant-isolated type read, so that no tenant-isolated caller sees the process-wide cache
-        before the per-tenant store is in place.
+        @ref DataProvider::DataProvider::markBuiltinTypes() "markBuiltinTypes()"); these reads do not show it the
+        host-owned, non-built-in entries of the process-wide cache.  The information of an action contains the types
+        of its options and of its output, also types of the host that are not marked.  The callback returns a live,
+        host-owned @ref DataProvider::DataProviderTypeCache "DataProviderTypeCache" (it may return the process-wide
+        cache itself) or @ref nothing; the library calls no mutator on it and freezes the type objects it exposes where
+        it may (see @ref DataProvider::DataProviderTypeReadView "DataProviderTypeReadView"). May be set only once; the
+        host sets it before the first tenant-isolated type read, so that no tenant-isolated caller sees the
+        process-wide cache before the per-tenant store is in place.
 
         @param callback the callback; it is called on the thread of the tenant-isolated reader, with that reader's
         isolation domain, and must return that tenant's cache
@@ -1898,10 +1899,11 @@ class MyProvider {
 
     #! Marks the types at the given paths as built-in types visible to tenant-isolated code (qore#10127)
     /** Built-in types are the types that every tenant-isolated caller sees, in addition to its own per-tenant types
-        (see @ref DataProvider::DataProvider::setTenantTypeCache() "setTenantTypeCache()").  A type is hidden from
-        tenant-isolated code until it is marked here by the host module that registers it, so that a type the host
-        forgets to mark is hidden, never shown (qore#10127).  The mark sits on the registered entry: replacing,
-        removing or registering a type again at a marked path loses the mark, and the host marks the new type again.
+        (see @ref DataProvider::DataProvider::setTenantTypeCache() "setTenantTypeCache()").  The type reads do not
+        show a type to tenant-isolated code until it is marked here by the host module that registers it, also if the
+        host forgets to mark it (qore#10127); the information of an action contains the types of its options and of its
+        output, marked or not.  The mark sits on the registered entry: replacing, removing or registering a type again
+        at a marked path loses the mark, and the host marks the new type again.
 
         @param paths the \c "/" separated paths of the types to mark
 
