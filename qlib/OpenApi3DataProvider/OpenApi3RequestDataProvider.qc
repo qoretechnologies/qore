@@ -126,34 +126,8 @@ public class OpenApi3RequestDataProvider inherits OpenApi3DataProviderBase {
         that is just a template (\c "{id}"), is replaced with that segment, so that a request can give its value
     */
     private setupPathParams() {
-        list<string> tsegs = OpenApi3::PathComponent::splitPath(op.path);
-        list<string> usegs = OpenApi3::PathComponent::splitPath(uri_path);
-        if (tsegs.size() != usegs.size()) {
-            return;
-        }
-        bool changed;
-        foreach string tseg in (tsegs) {
-            if (index(tseg, "{") < 0) {
-                continue;
-            }
-            int i = $#;
-            if (usegs[i] == "*" && tseg =~ /^\{[^{}]+\}$/) {
-                usegs[i] = tseg;
-                changed = True;
-            }
-            if (usegs[i] != tseg) {
-                continue;
-            }
-            foreach string name in (tseg =~ x/\{([^{}]+)\}/g) {
-                *ParameterObject param = op.parameters{name} ?? pio.parameters{name};
-                if (param && param.inLoc == "path") {
-                    request_path_params{name} = True;
-                }
-            }
-        }
-        if (changed) {
-            uri_path = usegs.join("/");
-        }
+        request_path_params = RestSchemaValidator::RestSchemaPathParams::findOpenPathParams(op.path, \uri_path,
+            op.getParameters(), pio.getParameters());
     }
 
     #! Returns the data provider name
@@ -199,46 +173,11 @@ public class OpenApi3RequestDataProvider inherits OpenApi3DataProviderBase {
     */
     auto doRequest(auto req, *hash<auto> request_options) {
         if (!disable_request_type_check) {
-            push oa3_raw_req_stack, extractRawParamStrings(req);
+            push oa3_raw_req_stack, RestSchemaValidator::RestSchemaPathParams::extractRawParamStrings(req);
             on_exit pop oa3_raw_req_stack;
             return AbstractDataProvider::doRequest(req, request_options);
         }
         return doRequestImpl(req, validateRequestOptions(request_options));
-    }
-
-    private static *hash<string, auto> extractRawParamStrings(auto req) {
-        if (req.typeCode() != NT_HASH) {
-            return;
-        }
-        *hash<string, auto> rv;
-        foreach string section in (("path", "query")) {
-            if (req{section}.typeCode() == NT_HASH) {
-                foreach hash<auto> i in (req{section}.pairIterator()) {
-                    if (i.value.typeCode() == NT_STRING
-                        || ((i.value.typeCode() == NT_LIST || i.value.typeCode() == NT_HASH) && i.value)) {
-                        rv{section}{i.key} = i.value;
-                    }
-                }
-            }
-        }
-        return rv;
-    }
-
-    private static auto preserveRawParamValue(auto v, auto raw_v) {
-        if (!exists raw_v) {
-            return v;
-        }
-        if (raw_v.typeCode() == NT_STRING) {
-            return raw_v;
-        }
-        if (raw_v.typeCode() == NT_LIST && v.typeCode() == NT_LIST && raw_v.size() == v.size()) {
-            list<auto> rv = ();
-            for (int idx = 0; idx < v.size(); ++idx) {
-                push rv, raw_v[idx].typeCode() == NT_STRING ? raw_v[idx] : v[idx];
-            }
-            return rv;
-        }
-        return v;
     }
 
     # process-wide registry getter (qore#8245)
@@ -518,40 +457,16 @@ public class OpenApi3RequestDataProvider inherits OpenApi3DataProviderBase {
         *hash<string, auto> raw_req = oa3_raw_req_stack ? oa3_raw_req_stack.last() : NOTHING;
         # the path parameters that the URI path leaves open; each is one segment, so every reserved character in a
         # value is escaped
-        bool had_path_subst = False;
-        if (exists req.path) {
-            had_path_subst = True;
-            foreach hash<auto> i in (req.path.pairIterator()) {
-                if (!request_path_params{i.key}) {
-                    throw "INVALID-REQUEST", sprintf("%s %s: %y is not a path parameter that the URI path leaves "
-                        "open; path parameters of the request: %y", op.method.upr(), self.uri_path, i.key,
-                        keys request_path_params);
+        *hash<auto> req_path = remove req.path;
+        uri_path = RestSchemaValidator::RestSchemaPathParams::applyPathParams(uri_path, self.uri_path, op.method,
+            request_path_params, req_path, options.path_vars, raw_req.path,
+            string sub (string name, auto value, auto raw_value, bool from_path_vars) {
+                *ParameterObject param = op.parameters{name} ?? pio.parameters{name};
+                if (from_path_vars && param.style && param.style != "simple") {
+                    return value.toString();
                 }
-                uri_path = replace(uri_path, "{" + i.key + "}", getUriPathArg(i.key, i.value, raw_req.path{i.key}));
-            }
-            remove req.path;
-        }
-        if (options.path_vars) {
-            had_path_subst = True;
-            foreach hash<auto> i in (options.path_vars.pairIterator()) {
-                *ParameterObject param = op.parameters{i.key} ?? pio.parameters{i.key};
-                string encoded = (param.style && param.style != "simple")
-                    ? i.value.toString()
-                    : getUriPathArg(i.key, i.value, NOTHING);
-                uri_path = replace(uri_path, "{" + i.key + "}", encoded);
-            }
-        }
-        if (had_path_subst) {
-            checkPathDotSegments(uri_path, op.method);
-        }
-        # a request without the value of an open path parameter would be sent to the template's path
-        foreach string name in (keys request_path_params) {
-            if (uri_path.find("{" + name + "}") >= 0) {
-                throw "INVALID-REQUEST", sprintf("%s %s: missing a value for path parameter %y; give it in the "
-                    "\"path\" field of the request or in the \"path_vars\" request option", op.method.upr(),
-                    self.uri_path, name);
-            }
-        }
+                return getUriPathArg(name, value, raw_value);
+            });
         # Keep the original query separate. Exploded objects add keys that are not parameter names.
         hash<UriQueryInfo> uri_info = parse_uri_query(uri_path);
         if (req.query) {
@@ -642,82 +557,13 @@ public class OpenApi3RequestDataProvider inherits OpenApi3DataProviderBase {
         }
     }
 
-    #! Returns the declared wire format for an OpenAPI 3 schema object
-    private *string getSchemaFormat(*SchemaObject s) {
-        if (!s) {
-            return NOTHING;
-        }
-        if (s.format.val()) {
-            return s.format;
-        }
-        list<SchemaObject> branches = s.oneOf + s.anyOf;
-        if (branches) {
-            *string rv;
-            foreach SchemaObject branch in (branches) {
-                if (branch.nullType) {
-                    continue;
-                }
-                *string bf = getSchemaFormat(branch);
-                if (!bf.val()) {
-                    return NOTHING;
-                }
-                if (exists rv && rv != bf) {
-                    return NOTHING;
-                }
-                rv = bf;
-            }
-            return rv;
-        }
-        return NOTHING;
-    }
-
     #! Returns the declared wire format for a parameter (or its array items)
     private *string getParamFormat(*ParameterObject param, bool array_item = False) {
         *SchemaObject s = param.schema;
         if (array_item) {
             s = s.items;
         }
-        return getSchemaFormat(s);
-    }
-
-    #! Formats a path parameter value declared with format \c "date" or \c "date-time" as one escaped URI segment
-    /** A date given as a string is sent unchanged regardless of the process time zone and \c utc_dates.
-        For a real date value the value's own zone decides the day; with \c utc_dates it is converted to UTC first.
-        \c query_date_format never applies to path parameters.
-    */
-    private string formatPathDateValue(auto v, string fmt) {
-        if (v.typeCode() == NT_STRING) {
-            return encode_url(v, True);
-        }
-        if (v.typeCode() == NT_DATE) {
-            if (schema.getUtcDates()) {
-                TimeZone utc(0);
-                v = utc.date(v);
-            }
-            return encode_url(v.format(fmt == "date" ? "YYYY-MM-DD" : "IF"), True);
-        }
-        return encode_url(v.toString(), True);
-    }
-
-    #! Rejects dot segments ("." or "..", including percent-encoded forms) produced by path parameter substitution
-    private checkPathDotSegments(string uri_path, string method) {
-        int qpos = uri_path.find("?");
-        string path_only = qpos >= 0 ? uri_path.substr(0, qpos) : uri_path;
-        foreach string seg in (path_only.split("/")) {
-            string decoded = decode_url(seg);
-            if (seg == "." || seg == ".." || decoded == "." || decoded == "..") {
-                throw "INVALID-REQUEST", sprintf("%s %s: path parameter value resolves to dot segment %y, which "
-                    "would alter the request path", method.upr(), self.uri_path, seg);
-            }
-        }
-    }
-
-    #! Escapes a single path value, including any dot that could separate label items
-    private string pathItem(auto value, auto raw_value, *string fmt, bool label) {
-        string part = fmt == "date" || fmt == "date-time"
-            ? formatPathDateValue(preserveRawParamValue(value, raw_value), fmt)
-            : encode_url(value.typeCode() == NT_BOOLEAN ? (value ? "true" : "false") : value.toString(), True);
-        return label ? replace(part, ".", "%2E") : part;
+        return ParameterObject::getSchemaFormat(s);
     }
 
     #! Returns a path parameter in its declared style
@@ -734,41 +580,11 @@ public class OpenApi3RequestDataProvider inherits OpenApi3DataProviderBase {
     */
     private string getUriPathArg(string name, auto value, auto raw_value) {
         *ParameterObject param = op.parameters{name} ?? pio.parameters{name};
-        if (param.content) {
-            return encode_url(param.serializeContent(value), True);
+        if (param) {
+            return param.serializePathValue(value, raw_value, schema.getUtcDates());
         }
-        bool label = param.style == "label";
-        bool matrix = param.style == "matrix";
-        bool obj = value.typeCode() == NT_HASH;
-        string prefix = label ? "." : matrix ? ";" : "";
-        if (matrix && !(obj && param.explode)) {
-            prefix += encode_url(name, True) + "=";
-        }
-        string sep = param.explode ? (label ? "." : matrix ? (obj ? ";" : prefix) : ",") : ",";
-        list<string> parts = ();
-        if (obj) {
-            foreach hash<auto> i in (value.pairIterator()) {
-                if (!exists i.value || i.value.typeCode() == NT_LIST || i.value.typeCode() == NT_HASH) {
-                    throw "INVALID-REQUEST", sprintf("Path parameter %y requires a non-null scalar for property %y",
-                        name, i.key);
-                }
-                string key = pathItem(i.key, NOTHING, NOTHING, label);
-                *string fmt = getSchemaFormat(param.schema.properties{i.key});
-                string part = pathItem(i.value, raw_value{i.key}, fmt, label);
-                parts += key + (param.explode ? "=" : ",") + part;
-            }
-        } else if (value.typeCode() == NT_LIST) {
-            *string fmt = getParamFormat(param, True);
-            foreach auto item in (value) {
-                parts += pathItem(item, raw_value[$#], fmt, label);
-            }
-        } else {
-            return prefix + pathItem(value, raw_value, getParamFormat(param), False);
-        }
-        if (!prefix && !parts) {
-            throw "INVALID-REQUEST", sprintf("Path parameter %y would produce an empty path segment", name);
-        }
-        return prefix + parts.join(sep);
+        return RestSchemaValidator::RestSchemaPathParams::encodePathSegment(name, value, raw_value, NOTHING,
+            schema.getUtcDates());
     }
 
     #! Serializes a query parameter using the content, allowReserved, or array style declared by its schema
@@ -780,15 +596,16 @@ public class OpenApi3RequestDataProvider inherits OpenApi3DataProviderBase {
         }
         if (param && value.typeCode() == NT_HASH) {
             return param.writeQueryObject(value, "&", string sub (string key, auto v, *SchemaObject s) {
-                *string fmt = getSchemaFormat(s);
+                *string fmt = ParameterObject::getSchemaFormat(s);
                 return getUriArgValue((fmt == "date" || fmt == "date-time")
-                    ? preserveRawParamValue(v, raw_value{key}) : v, fmt);
+                    ? RestSchemaValidator::RestSchemaPathParams::preserveRawParamValue(v, raw_value{key}) : v, fmt);
             });
         }
         bool allow_reserved = param.allowReserved ?? False;
         if (value.typeCode() != NT_LIST) {
             *string fmt = getParamFormat(param);
-            auto ser_val = (fmt == "date" || fmt == "date-time") ? preserveRawParamValue(value, raw_value) : value;
+            auto ser_val = (fmt == "date" || fmt == "date-time")
+                ? RestSchemaValidator::RestSchemaPathParams::preserveRawParamValue(value, raw_value) : value;
             return encoded_name + "=" + getUriArgValue(ser_val, fmt, allow_reserved);
         }
         if (param) {
@@ -803,7 +620,7 @@ public class OpenApi3RequestDataProvider inherits OpenApi3DataProviderBase {
         }
         *string item_format = getParamFormat(param, True);
         auto ser_list = (item_format == "date" || item_format == "date-time")
-            ? preserveRawParamValue(value, raw_value) : value;
+            ? RestSchemaValidator::RestSchemaPathParams::preserveRawParamValue(value, raw_value) : value;
         list<string> parts = map getUriArgValue($1, item_format, allow_reserved), ser_list;
         if (repeated) {
             return join("&", map encoded_name + "=" + $1, parts);

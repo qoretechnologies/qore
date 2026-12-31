@@ -33,7 +33,7 @@
 %allow-weak-references
 
 %requires(reexport) DataProvider >= 3.67
-%requires RestSchemaValidator >= 2.22
+%requires RestSchemaValidator >= 2.26
 %requires(reexport) OpenApi3 >= 1.24
 %requires(reexport) RestClientIo >= 1.9
 %requires HttpClientIo >= 1.6
@@ -106,6 +106,9 @@ module OpenApi3DataProvider {
     @section openapi3dataprovider_relnotes Release Notes
 
     @subsection openapi3dataprovider_v1_14 OpenApi3DataProvider v1.14
+    - an empty string value for a path parameter and unencoded \c "?" or \c "#" delimiters in \c label/\c matrix
+      \c path_vars values raise \c INVALID-REQUEST, and shared path-parameter handling now uses
+      @ref RestSchemaValidator::RestSchemaPathParams "RestSchemaPathParams"
     - objects in query parameters are sent for every schema that accepts them, without their properties with the value
       @ref null, and with the date formats of the schema
     - \c INVALID-REQUEST is raised for a query value that the OpenAPI Specification has no form for, for a key of an

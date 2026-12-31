@@ -34,10 +34,10 @@
 
 %requires(reexport) DataProvider >= 3.67
 %requires Logger >= 1.12
-%requires(reexport) RestSchemaValidator >= 2.22
+%requires(reexport) RestSchemaValidator >= 2.26
 %requires(reexport) RestClientIo >= 1.9
 %requires HttpClientIo >= 1.6
-%requires(reexport) Swagger >= 2.20
+%requires(reexport) Swagger >= 2.32
 %requires(reexport) OpenApi3 >= 1.24
 
 module RestSchemaDataProvider {
@@ -73,6 +73,17 @@ module RestSchemaDataProvider {
       - results in a
         @ref RestSchemaDataProvider::RestSchemaRequestDataProvider "RestSchemaRequestDataProvider" object where the
         request and response messages can be queried and requests can be sent to the server
+    - a templated segment of a URI path (\c "{id}" in \c "/pets/{id}") is given as the wildcard \c "*" (as the
+      data provider lists it), as the template segment itself, or as a value:
+      - ex: <tt><b>pets/1/GET</b></tt>: a request for \c "/pets/1"
+      - ex: <tt><b>pets/&#42;/GET</b></tt> or <tt><b>pets/{id}/GET</b></tt>: the request gives the value of the
+        path parameter in its \c path field (ex: <tt>{"path": {"id": 1}}</tt>), or in the \c path_vars request
+        option. For OpenAPI 3 schemas, the \c path field serializes scalars, arrays and objects in the declared
+        \c simple, \c label or \c matrix style (or media type for \c content), while a string in \c path_vars for
+        \c label or \c matrix style supplies the serialized value directly (see @ref openapi3_path_parameters). For
+        Swagger schemas, each value is percent-encoded as a single URI path segment (arrays use their
+        \c collectionFormat separator). Values that would produce an empty segment or resolve to a dot segment
+        (\c "." or \c "..") are rejected with \c INVALID-REQUEST
 
     Requests are sent with @ref RestClientIo::RestClientIo "RestClientIo", which supports HTTP/1.x, HTTP/2, and
     HTTP/3 with concurrent request multiplexing; operation bodies that are already serialized are sent with
@@ -96,6 +107,15 @@ module RestSchemaDataProvider {
     @section restschemamdataprovider_relnotes Release Notes
 
     @subsection restschemamdataprovider_v2_17 RestSchemaDataProvider v2.17
+    - @ref RestSchemaDataProvider::RestSchemaRequestDataProvider "RestSchemaRequestDataProvider" now exposes open path
+      parameters in the \c path field of its request type for both Swagger 2.0 and OpenAPI 3 schemas (matching
+      @ref OpenApi3DataProvider::OpenApi3RequestDataProvider "OpenApi3RequestDataProvider"), serializing each value as
+      a single percent-encoded URI path segment (or in the declared OpenAPI 3 style) and refusing missing values, empty
+      segments, dot segments, and unencoded \c "?" or \c "#" delimiters in \c label/\c matrix \c path_vars with
+      \c INVALID-REQUEST
+    - for Swagger documents, a list in \c path or \c path_vars is now joined with the separator of its
+      \c collectionFormat (instead of always \c ","), and a boolean path parameter is sent as \c "true" or \c "false"
+      (instead of \c toString())
     - objects in query parameters of OpenAPI 3 operations are sent in the style of the parameter, and refused with
       \c INVALID-REQUEST if the OpenAPI Specification has no form for them (see
       @ref OpenApi3::ParameterObject::writeQueryObject() "ParameterObject::writeQueryObject()")

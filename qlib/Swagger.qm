@@ -49,7 +49,7 @@ module Swagger {
     # SwaggerSchema::setTimeZoneLocaleImpl() and getTimeZoneLocaleImpl() call set_thread_tz() and get_thread_tz();
     # the public entry points on AbstractRestSchemaValidator declare [dom=LOCALE_CONTROL]
     domains = "LOCALE_CONTROL";
-    version = "2.31";
+    version = "2.32";
     desc = "Swagger module providing functionality for Swagger 2.0 schema definitions";
     author = "Ondrej Musil <ondrej.musil@qoretechnologies.com>, David Nichols <david.nichols@qoretechnologies.com>";
     url = "http://qore.org";
@@ -152,6 +152,10 @@ RestHandler handler(NOTHING, swagger);
 */
 /** @page swagger_relnotes Swagger Module Release Notes
 
+
+    @section swagger_2_32 Swagger v2.32
+    - @ref Swagger::SwaggerSchema::addFieldsFromParameters() "SwaggerSchema::addFieldsFromParameters()" can add open
+      path parameters to a request type
 
     @section swagger_2_31 Swagger v2.31
     - operation headers override inherited headers regardless of case and boolean query and header values are sent as
@@ -2255,9 +2259,18 @@ public class SwaggerSchema inherits ParameterGroup, AbstractRestSchemaValidator 
     }
 
     #! Adds field definitions to a hash type from Swagger parameters
+    /** @param rv the hash type to add fields to
+        @param parameters the parameters to add
+        @param required set to @ref True if any required parameter is added
+        @param path_params the names of the path parameters whose values a request can give (in its \c path field),
+        as its URI path leaves them open; other path parameters are not added.  The \c path field is not required, as
+        the values can be given in another way, but each parameter in it is
+
+        @since Swagger 2.32 \a path_params
+    */
     addFieldsFromParameters(HashDataType rv, hash<string, AbstractSwaggerParameterObject> parameters,
-            reference<bool> required) {
-        addFieldsFromParametersIntern(rv, parameters, \required);
+            reference<bool> required, *hash<string, bool> path_params) {
+        addFieldsFromParametersIntern(rv, parameters, \required, path_params);
     }
 
     #! Returns a field of header fields
@@ -2314,7 +2327,7 @@ public class SwaggerSchema inherits ParameterGroup, AbstractRestSchemaValidator 
 
     #! Adds field definitions from Swagger parameters
     private addFieldsFromParametersIntern(HashDataType rv, hash<string, AbstractSwaggerParameterObject> parameters,
-            reference<bool> required) {
+            reference<bool> required, *hash<string, bool> path_params) {
         # temporary hash for fields: loc -> name -> field
         hash<string, hash<string, AbstractDataField>> params;
         # required flag map for type: loc -> bool
@@ -2350,6 +2363,18 @@ public class SwaggerSchema inherits ParameterGroup, AbstractRestSchemaValidator 
                         if (!required) {
                             required = True;
                         }
+                    }
+                    break;
+                }
+
+                # only the path parameters that the request can give are added; a path parameter is required, but
+                # the field itself is not, as a caller can also give the value in another way (for example the
+                # "path_vars" option of a data provider request)
+                case "path": {
+                    if (path_params{i.value.name}) {
+                        params{i.value.inLoc}{i.value.name} = getFieldFromParameter("!path/" + i.value.name,
+                            i.value.name, i.value.type, i.value.format, i.value.items, i.value.desc, True,
+                            NOTHING, NOTHING, i.value.getDefaultValue());
                     }
                     break;
                 }
