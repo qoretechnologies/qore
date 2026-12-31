@@ -357,7 +357,8 @@ class HasAclTest inherits QUnit::Test {
         }
 
         # non-UTF-8 encoding (ISO-8859-1) is converted to the default encoding in the error description
-        string latin1_path = dir + DirSep + binary_to_string(<636166e9>, "ISO-8859-1");
+        string latin1_path = convert_encoding(dir + DirSep, "ISO-8859-1") + binary_to_string(<636166e9>, "ISO-8859-1");
+        assertEq("ISO-8859-1", latin1_path.encoding(), "input path must remain ISO-8859-1 before has_acl()");
         try {
             has_acl(latin1_path);
             fail("expected FILE-ACL-ERROR for missing ISO-8859-1 path");
@@ -366,6 +367,7 @@ class HasAclTest inherits QUnit::Test {
             assertEq("UTF-8", ex.desc.encoding());
             assertTrue(ex.desc.length() > 0);
             assertTrue(ex.desc.find("café") >= 0, "converted UTF-8 path appears in error description");
+            assertEq(-1, ex.desc.find("\\xe9"), "converted path must not show escaped ISO-8859-1 byte");
         }
 
         # %no-filesystem rejects has_acl() at parse time
