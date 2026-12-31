@@ -52,6 +52,11 @@ public class SubstituteEnvVarsTest inherits QUnit::Test {
     */
     private list<hash<auto>> runChild(hash<string, *string> vars, list<string> inputs,
             string func = "substitute_env_vars") {
+        return runFunctions(vars, inputs, (func,)){func};
+    }
+
+    # Both variants can share startup when their inputs and environment are identical.
+    private hash<auto> runFunctions(hash<string, *string> vars, list<string> inputs, list<string> functions) {
         hash<string, *string> saved = {};
         foreach hash<auto> i in (vars.pairIterator()) {
             saved{i.key} = getenv(i.key);  # live-provider-optin: saved and restored
@@ -81,13 +86,17 @@ public class SubstituteEnvVarsTest inherits QUnit::Test {
 
         string script = "%modern\n%requires Util\n%requires json\n"
             + 'list<auto> inputs = parse_json(ARGV[0]);
-list<hash<auto>> out = ();
-foreach string s in (inputs) {
-    try {
-        push out, {"ok": True, "val": call_function(ARGV[1], s)};
-    } catch (hash<ExceptionInfo> ex) {
-        push out, {"ok": False, "err": ex.err, "desc": ex.desc};
+hash<auto> out = {};
+foreach string func in (ARGV[1].split(",")) {
+    list<hash<auto>> results = ();
+    foreach string s in (inputs) {
+        try {
+            push results, {"ok": True, "val": call_function(func, s)};
+        } catch (hash<ExceptionInfo> ex) {
+            push results, {"ok": False, "err": ex.err, "desc": ex.desc};
+        }
     }
+    out{func} = results;
 }
 printf("%s\n", make_json(out));';
         string inputs_json = make_json(inputs);
@@ -95,11 +104,15 @@ printf("%s\n", make_json(out));';
         string sq_script = replace(script, "'", "'\\''");
         string sq_inputs = replace(inputs_json, "'", "'\\''");
         string cmd = sprintf("'%s' --enable-debug -ne '%s' '%s' %s",
-            TestInterpreter::qore_interpreter(), sq_script, sq_inputs, func);
+            TestInterpreter::qore_interpreter(), sq_script, sq_inputs, functions.join(","));
         int rc;
         string out = backquote(cmd, \rc);
-        assertEq(0, rc, sprintf("child process exited with %d: %s", rc, out));
-        return parse_json(out);
+        hash<auto> results = rc ? {} : parse_json(out);
+        foreach string func in (functions) {
+            assertEq((0, inputs.size()), (rc, results{func}.size()),
+                sprintf("child process for %s exited with %d: %s", func, rc, rc ? out : ""));
+        }
+        return results;
     }
 
     test_basic() {
@@ -579,8 +592,10 @@ printf("%s\n", make_json(res));';
             for (int i = 0; i < 100; ++i) {
                 push inputs, gen(1 + rand() % 5);
             }
-            foreach string func in (("substitute_env_vars", "substitute_env_vars_with_escape")) {
-                list<hash<auto>> actual = runChild(env, inputs, func);
+            list<string> functions = ("substitute_env_vars", "substitute_env_vars_with_escape");
+            hash<auto> batch = runFunctions(env, inputs, functions);
+            foreach string func in (functions) {
+                list<hash<auto>> actual = batch{func};
                 for (int i = 0; i < inputs.size(); ++i) {
                     string s = inputs[i];
                     bool legacy_endless = False;

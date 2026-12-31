@@ -255,6 +255,8 @@ public class DataStreamClientIoFailedSourceTest inherits QUnit::Test {
 
         #! a time after which a send that waits for the server fails
         const SendLimit = 3s;
+        # All stalled uploads send the same bytes. Build the oversized part just once.
+        const LargePart = strmul("x", 2 * 1024 * 1024);
         const Yaml = "text/yaml";
         const ConnectType = "application/connect+yaml";
     }
@@ -542,7 +544,7 @@ public class DataStreamClientIoFailedSourceTest inherits QUnit::Test {
                 tids.push(gettid());
             }
             # an end, so that a client that does not wait for the server does not send forever
-            return calls > 16 ? NOTHING : strmul("x", 2 * 1024 * 1024);
+            return calls > 16 ? NOTHING : LargePart;
         };
     }
 

@@ -111,6 +111,10 @@ public class FrameCheckQccO3Test inherits QUnit::Test {
             dir = new TmpDir("qore-frame-check-qcc-o3-");
         }
         string file = dir.path + (typed ? "/typed.q" : "/big.q");
+        # The executable and interpreter use the same source, whichever case runs first.
+        if (is_file(file)) {
+            return file;
+        }
         File f();
         f.open2(file, O_CREAT | O_WRONLY | O_TRUNC);
         f.write(script(typed));
