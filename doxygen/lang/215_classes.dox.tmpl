@@ -1022,11 +1022,16 @@ while (i.next) {}  # parse exception: the call is i.next()
     a transient member is evaluated after the serialized members of its class and of the parent classes have been
     restored, so it can use their values; it is not evaluated for a class that has its own
     @ref Qore::Serializable::deserializeMembers() "deserializeMembers()" method.  If the serialized data have a value for
-    a transient member of a class without such a method, the value is ignored; a class whose
+    a transient member of a class without such a method, the value is ignored.  A class whose
+    own member must never be restored from serialized data declares it \c transient itself; if the class has a
+    \c deserializeMembers() method, the method must also leave the member out, as it decides on all members of its class.
+    Declaring a public or private member of a parent class again with \c transient in a
+    derived class (possible only for a member without a type) is not enough: the parent class restores its member, and
+    the initialization expression in the derived class, if any, is evaluated afterwards.  A class whose
     @ref Qore::Serializable::serializeMembers() "serializeMembers()" method returns values for transient members needs a
     \c deserializeMembers() method to restore them.  A \c deserializeMembers() method of a class without a
-    \c serializeMembers() method does not get values for transient members of classes that its class does not inherit,
-    such as those of a derived class.
+    \c serializeMembers() method does not get values for public or private transient members of classes that its class
+    does not inherit, such as those of a derived class.
 
     @subsection referencing_members Class Member References
     When defining a class when using the old style syntax, members of instantiated objects are referred to with a special syntax as follows:\n

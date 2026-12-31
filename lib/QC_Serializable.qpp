@@ -512,7 +512,9 @@ class MyClass inherits Qore::Serializable {
     members of a particular class in a class hierarchy.
 
     @param members locally-defined deserialized members to assign to the local class to be
-    assigned manually in this method; this hash will be empty if no members were serialized
+    assigned manually in this method; this hash will be empty if no members were serialized; for a class without a
+    @ref serializeMembers() method, it has no values for public or private @ref transient "transient" members of
+    classes that the class does not inherit, such as those of a derived class
 
     @note If this method is defined, then the class must assign its own members including
     transient members, as automatic member initialization will not be performed for the
