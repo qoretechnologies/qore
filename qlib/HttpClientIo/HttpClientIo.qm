@@ -36,7 +36,7 @@
 %requires Util >= 3.10
 
 module HttpClientIo {
-    version = "1.54";
+    version = "1.55";
     desc = "Unified HTTP/1.1, HTTP/2, and HTTP/3 client I/O";
     author = "Qore Technologies, s.r.o.";
     url = "https://qore.org";
@@ -336,6 +336,14 @@ if (state == HttpClientConnectionState::Draining) {
     attempt of its own.
 
     @section httpclientio_relnotes Release Notes
+
+    @subsection httpclientio_v1_55 Version 1.55
+    - a @ref HttpClientIo::HttpClientConnectionManager "HttpClientConnectionManager" is deleted, and its connections
+      are closed, when its last holder releases it, in the thread that does so; before, an open connection kept its
+      manager until the connection had been idle for the idle timeout
+    - an @ref HttpClientIo::HttpClientConnection "HttpClientConnection" does not keep its manager: code that keeps only
+      the connection must also keep the manager or the stream handle; a connection whose socket was taken over after a
+      \c 101 response stays open
 
     @subsection httpclientio_v1_54 Version 1.54
     - added per-request physical HTTP attempt reporting via @ref HttpClientIo::HttpClientAttemptInfo

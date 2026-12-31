@@ -109,8 +109,16 @@ public class HttpClientConnection inherits HttpClientConnectionBase {
         #! If GET requests can have a body; see @ref setAllowGetBody()
         bool allow_get_body = False;
 
-        #! Reference to the connection manager (for completion dispatch)
+        #! Weak reference to the connection manager (for completion dispatch)
+        /** The manager holds the connection in its pool, and the I/O controller holds it while it is open: a strong
+            reference would keep a manager that nobody uses any more until its last connection is closed.  The stream
+            handles of the connection hold the manager (see @ref HttpClientStreamHandle::setManager()).
+        */
         *HttpClientConnectionManager manager_ref;
+
+        #! True once the manager processes the result that handleCompletion() gave it last
+        /** The results of a connection are processed one after the other */
+        bool manager_has_result = False;
 
         #! Pool key in the connection manager
         *string pool_key;
@@ -468,24 +476,69 @@ public class HttpClientConnection inherits HttpClientConnectionBase {
     }
 
     #! Sets the connection manager context for completion dispatch
-    /** @param mgr the connection manager that owns this connection
+    /** The connection does not keep the manager.
+
+        @param mgr the connection manager that owns this connection
         @param key the pool key for this connection
         @note Called once during connection setup, before submission to the controller.
     */
     setManagerContext(HttpClientConnectionManager mgr, string key) {
-        manager_ref = mgr;
+        manager_ref := mgr;
         pool_key = key;
     }
 
     #! Called by the poll operation when onComplete fires
-    /** Forwards to the connection manager's handleConnectionResult().
+    /** Forwards to the connection manager's handleConnectionResult().  If the manager was deleted, or is being deleted
+        in another thread, the connection serves no request any more, and is closed.
+
         @param result the poll result hash
         @note Called from a worker thread (dispatched by AsyncIoControllerPriv).
     */
     handleCompletion(hash<SocketPollResultInfo> result) {
-        if (manager_ref) {
-            manager_ref.handleConnectionResult(pool_key, self, result);
+        if (!exists pool_key) {
+            return;
         }
+        # held by this call, so that the manager is not deleted during it when its last holder releases it
+        if (*HttpClientConnectionManager mgr = manager_ref) {
+            manager_has_result = False;
+            try {
+                mgr.handleConnectionResult(pool_key, self, result);
+                return;
+            } catch (hash<ExceptionInfo> ex) {
+                # the manager refuses the call only while it is being deleted
+                if (manager_has_result || ex.err != "OBJECT-ALREADY-DELETED") {
+                    rethrow;
+                }
+            }
+        }
+        # the code that took the socket over closes the connection
+        if (isTakenOver()) {
+            return;
+        }
+        defer_thread_cancel(sub () {
+            setCloseReason("its connection manager was deleted");
+            try {
+                close();
+            } catch () {
+            }
+        });
+    }
+
+    #! Records that the connection manager processes the result of the operation; for the code of this module
+    /** @param access the token of the module
+    */
+    final setManagerHasResultFor(object access) {
+        HttpClientIoSocketAccess::check(access);
+        manager_has_result = True;
+    }
+
+    #! Returns @ref True if other code than the connection manager took the connection or its socket over
+    /** That is code restricted by a sandbox that took the connection out of the pool (see @ref isTaken()) or the caller
+        of an HTTP/1.1 upgrade request.  That code closes the connection: it stays open when the connection manager is
+        deleted.
+    */
+    bool isTakenOver() {
+        return isTaken();
     }
 
     #! Returns True if the connection can accept a new stream (advisory, no side effects)
@@ -790,12 +843,19 @@ public class HttpClientConnection inherits HttpClientConnectionBase {
         @param reason why the connection is closed
     */
     private closeRecordedWithManager(string reason) {
-        if (manager_ref) {
-            HttpClientIoSocketAccess::closeRecorded(manager_ref, self, reason);
-        } else {
-            setCloseReason(reason);
-            try { close(); } catch () {}
+        if (*HttpClientConnectionManager mgr = manager_ref) {
+            try {
+                HttpClientIoSocketAccess::closeRecorded(mgr, self, reason);
+                return;
+            } catch (hash<ExceptionInfo> ex) {
+                # the manager is being deleted
+                if (ex.err != "OBJECT-ALREADY-DELETED") {
+                    rethrow;
+                }
+            }
         }
+        setCloseReason(reason);
+        try { close(); } catch () {}
     }
 
     #! Records why the connection is closed; the first reason recorded is kept (qore#7443)
