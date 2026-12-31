@@ -1738,10 +1738,10 @@
     and raises \c SQLSTATEMENT-DESCRIBE-ERROR when the driver can only describe executed results.
 
     @par A Statement Whose Bind Failed Is Not Executed
-    After an error of a bind, also of placeholder specifications alone, an
-    @ref Qore::SQL::SQLStatement "SQLStatement" raises \c SQLSTATEMENT-BIND-ERROR until it is bound again; see
-    @ref sqlstatement_failed_bind "A Bind That Fails".  The output and the rows are those of the last execution:
-    reading the output after a new bind or a failed execution, or anything after a lost connection, raises an error.
+    After an error of a bind, an @ref Qore::SQL::SQLStatement "SQLStatement" raises \c SQLSTATEMENT-BIND-ERROR until it
+    is bound again.  An error is also raised by reading the output after a new bind or a failed execution, and by
+    reading the output, the rows or @ref Qore::SQL::SQLStatement::affectedRows() "affectedRows()" after a lost
+    connection; see @ref sqlstatement_failed_bind "A Bind That Fails".
 
     @par SQLStatement::prepareRaw() Does Not Parse the Text
     @ref Qore::SQL::SQLStatement::prepareRaw() "SQLStatement::prepareRaw()" now leaves value and placeholder
