@@ -6192,10 +6192,12 @@ try {
     after the time of @ref sandbox_limit_cleanup.  So a function or method of the host that
     sandboxed code calls can go on for a bounded time after the limit.  Loops and waits in it raise the exception at
     once, as in sandboxed code, but for those of its exit blocks and destructors: these go on for a time of their own,
-    in which their calls are not counted (see @ref sandbox_limit_cleanup).  Cleanup code of the host must not leave its
-    work to another thread: a task or a thread that it starts for sandboxed code after an interrupt does not run.  The
-    task cancel callback and the task error callback that code of the host sets for a thread pool have calls of their
-    own for each task (see
+    in which their calls are not counted (see @ref sandbox_limit_cleanup).  A thread that code of the host starts for
+    its own code with the @ref background "background operator" after a limit or an interrupt shares the calls and the
+    time that the starting code has left; if nothing is left, the start raises the exception.  Cleanup code of the host
+    must not leave its work to a thread pool: a task that it submits for sandboxed code after an interrupt does not
+    run.  The task cancel callback and the task error callback that code of the host sets for a thread pool have calls
+    of their own for each task (see
     @ref Qore::Thread::ThreadPool::setTaskCancelCallback() "ThreadPool::setTaskCancelCallback()"); a cancel callback
     that is submitted with a task has none.  Cleanup code of the host that needs more calls than that, for example
     because sandboxed code decides how much there is to release, runs completely in

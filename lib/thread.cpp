@@ -2681,9 +2681,33 @@ public:
     DLLLOCAL void leaveContinuation(const QoreSandboxContext& ctx, QoreLimitCallState& saved, const void* owner);
 
     //! Returns the switch through which sandboxed code called the code of the host that runs now
-    /** @return nullptr if sandboxed code runs
+    /** @param root set to true if no sandboxed code called it, in a thread that code of the host started and paid for
+        (see QoreLimitCallState::root_rest)
+
+        @return nullptr if sandboxed code runs, or if \a root is set
     */
-    DLLLOCAL const ProgramThreadCountContextHelper* findHostSegment() const;
+    DLLLOCAL const ProgramThreadCountContextHelper* findHostSegment(bool& root) const;
+
+    //! Returns true if the code that the thread runs is that of a sandboxed Program
+    DLLLOCAL bool runsSandboxedCode() const;
+
+    //! Takes over what the thread shares with the code of the host that started it (QoreLimitCallState::root_rest)
+    /** Called once the thread has its sandbox and before it runs any code
+    */
+    DLLLOCAL void setRootRest(QoreLimitCallState::HostThreadRest&& rest);
+
+    //! Returns the rest of the code of the host in the given switch
+    DLLLOCAL std::shared_ptr<QoreLimitCallState::HostRest>& getHostRest(const ProgramThreadCountContextHelper* ch);
+
+    //! Takes a thread that code of the host starts from the rest of this code, which the thread shares from then on
+    /** @param deadline_us the monotonic time at which the time of the code of the host ends
+        @param rest set to the rest of the starting code
+        @param pay takes the call of the sandboxed code that called the code of the host, if it was not paid for yet
+
+        @return false if nothing is left
+    */
+    template <typename F>
+    DLLLOCAL bool takeHostThread(int64 deadline_us, QoreLimitCallState::HostThreadRest& rest, F pay);
 
     //! Notes that the thread has found an interrupt of its sandbox pending
     /** The code of the host that is on the stack when an interrupt or a limit is found has calls and a second of its
@@ -5412,6 +5436,10 @@ public:
     //! true if the starting thread runs the module cleanup or work that it handed over; the new thread is then part
     //! of the cleanup (see qore_module_cleanup_delegation())
     bool module_cleanup_delegate = qore_module_cleanup_delegation();
+    //! what the thread shares with the code of the host that started it, if a limit is exceeded or an interrupt pending
+    QoreLimitCallState::HostThreadRest host_rest;
+    //! see QoreLimitCallState::paid_calls
+    int paid_calls = 0;
     int tid;
     const QoreProgramLocation* loc;
     //! the identity of the thread for its Program's lifecycle events
@@ -23588,7 +23616,9 @@ void ThreadData::enterContinuation(const QoreSandboxContext& ctx, QoreLimitCallS
     std::swap(limits, saved);
     // the code of the host that runs on this thread has the calls that it had, and not again for each continuation
     limits.host_rests.swap(saved.host_rests);
+    limits.root_rest.swap(saved.root_rest);
     limits.outer_ctx = saved.limit_pending_seen ? current_pgm_ctx : saved.outer_ctx;
+    limits.in_outer = saved.limit_pending_seen || saved.in_outer || limits.root_rest;
     limits.started_serial = ctx.interrupt_serial;
     if (saved.started_serial != UINT64_MAX
             && (limits.started_serial == UINT64_MAX || limits.started_serial < saved.started_serial)) {
@@ -23634,6 +23664,7 @@ void ThreadData::leaveContinuation(const QoreSandboxContext& ctx, QoreLimitCallS
     // would drop it
     sandbox_budgets.leave(tid, owner);
     limits.host_rests.swap(saved.host_rests);
+    limits.root_rest.swap(saved.root_rest);
     std::swap(limits, saved);
     checkLimitPending();
 }
@@ -26331,28 +26362,45 @@ static void raise_background_expression_call(ExceptionSink* xsink) {
         "by code that may not control threads (PO_NO_THREAD_CONTROL), so it cannot be run in another thread");
 }
 
+static bool qore_check_program_interrupt(ExceptionSink* xsink, const char* operation);
+static bool qore_check_sandbox_limits(ThreadData* td, int tid, ExceptionSink* xsink, const char* operation);
+
+//! Refuses sandboxed code that is known only in a thread that code of the host started for its own code
+/** @return 0 if the limit or the interrupt has ended, -1 if an exception was raised
+*/
+static int check_background_limited_call(const ThreadData* td, ExceptionSink* xsink) {
+    return qore_check_program_interrupt(xsink, "call")
+        || qore_check_sandbox_limits(thread_data.get(), td->tid, xsink, "call") ? -1 : 0;
+}
+
+//! The part of qore_check_background_direct_entry() for a thread that runs the expression of a background operator
+static QORE_INTERN_NOINLINE int check_background_direct_entry(const ThreadData* td, const QoreProgram* code_pgm,
+        bool callee_frame_pushed, ExceptionSink* xsink) {
+    const bool restricted = static_cast<bool>(qore_program_authored_restrictions_po(code_pgm)
+        & QoreParseOptions(QDOM_THREAD_CONTROL));
+    // the calls of a thread that code of the host started when a limit was exceeded or an interrupt pending are for its
+    // own code: sandboxed code that is known only now (a method of a subclass, an imported function) does not run
+    const bool sandboxed = !restricted && td->limits.root_rest && qore_program_is_sandboxed(code_pgm);
+    if (!(restricted || sandboxed) || !qore_background_expression_call(td, callee_frame_pushed)) {
+        return 0;
+    }
+    if (restricted) {
+        raise_background_expression_call(xsink);
+        return -1;
+    }
+    return check_background_limited_call(td, xsink);
+}
+
 // a body of its own, not a call of the overload with the thread's data, so that its callers are compiled as before
 int qore_check_background_direct_entry(const QoreProgram* code_pgm, bool callee_frame_pushed, ExceptionSink* xsink) {
     const ThreadData* td = thread_data.get();
-    if (!td->bg_expr_frame
-            || !(qore_program_authored_restrictions_po(code_pgm) & QoreParseOptions(QDOM_THREAD_CONTROL))
-            || !qore_background_expression_call(td, callee_frame_pushed)) {
-        return 0;
-    }
-    raise_background_expression_call(xsink);
-    return -1;
+    return td->bg_expr_frame ? check_background_direct_entry(td, code_pgm, callee_frame_pushed, xsink) : 0;
 }
 
 int qore_check_background_direct_entry(const ThreadData* td, const QoreProgram* code_pgm, bool callee_frame_pushed,
         ExceptionSink* xsink) {
     assert(td == thread_data.get());
-    if (!td->bg_expr_frame
-            || !(qore_program_authored_restrictions_po(code_pgm) & QoreParseOptions(QDOM_THREAD_CONTROL))
-            || !qore_background_expression_call(td, callee_frame_pushed)) {
-        return 0;
-    }
-    raise_background_expression_call(xsink);
-    return -1;
+    return td->bg_expr_frame ? check_background_direct_entry(td, code_pgm, callee_frame_pushed, xsink) : 0;
 }
 
 bool qore_background_expression_makes_call() {
@@ -26375,7 +26423,7 @@ int qore_check_background_direct_callable(const QoreValue v, ExceptionSink* xsin
         return 0;
     }
     if (!(qore_callable_authored_restrictions_po(v) & QoreParseOptions(QDOM_THREAD_CONTROL))) {
-        return 0;
+        return td->limits.root_rest && qore_callable_is_sandboxed(v) ? check_background_limited_call(td, xsink) : 0;
     }
     raise_background_expression_call(xsink);
     return -1;
@@ -29313,6 +29361,10 @@ namespace {
                 os_charge = sandbox->takeOsCharge();
             }
             QoreInheritedSandboxHelper sandbox_helper(sandbox ? &sandbox->ctx : nullptr);
+            if (btp->host_rest) {
+                thread_data.get()->setRootRest(std::move(btp->host_rest));
+            }
+            thread_data.get()->limits.paid_calls = btp->paid_calls;
             // the thread runs with the run-time parse options of the starting code, including the restrictions that
             // apply to it, for everything it runs: its Program's thread entry handler and initialization, the
             // background expression and its teardown (qore#6208)
@@ -29660,6 +29712,33 @@ static int q_check_background_start_allowed(ExceptionSink* xsink) {
     return qore_check_thread_start_isolation(xsink);
 }
 
+//! Checks the start of a background thread when a limit is exceeded or an interrupt is pending for the starting code
+/** Called after the sandbox of the new thread was captured: a limit or an interrupt that comes later finds a thread
+    that was started before it.
+
+    A thread that code of the host starts for its own code gets nothing new: it shares what the starting code has left
+    (QoreLimitCallState::HostRest), as all threads do that it starts in turn, so that all of them together have no more
+    than a direct call.  The start takes the first calls of the thread, so that its code, on whose end the starting code
+    can wait, runs.  It counts also where the calls of the starting code do not: in a critical section and in the
+    destructor of a trusted class.  If nothing is left, or if the thread's code would get no call as it is sandboxed, no
+    thread is started: the starting code gets the exception, and does not wait for code that never runs.
+
+    @param sandboxed_callee true if the thread calls a closure or call reference that is sandboxed code's, as far as it
+    is known before the thread runs
+    @param rest set to what the thread shares, if a limit is exceeded or an interrupt pending
+    @param paid_calls set to 1 if the first call of a thread of sandboxed code was taken from what is left to this code
+
+    @return 0 to start the thread, -1 if an exception was raised
+*/
+static int qore_check_limited_thread_start(bool sandboxed_callee, QoreLimitCallState::HostThreadRest& rest,
+        int& paid_calls, ExceptionSink* xsink);
+
+//! Returns true if a limit can be exceeded or an interrupt pending: only then is the start checked further
+static bool qore_thread_start_may_be_limited() {
+    const ThreadData* td = thread_data.get();
+    return td && (td->mayHaveLimitPending() || td->limits.limit_pending_seen);
+}
+
 //! creates the parameters of a background thread with the arguments given
 /** @return the parameters, or nullptr if they could not be created: \c MEMORY-ALLOCATION-ERROR is raised in \a xsink
     then, and the thread entry \a tid is released; the caller still holds all that it gave (qore#8324)
@@ -29712,6 +29791,13 @@ QoreValue do_op_background(RuntimeConfig& rc, const QoreValue left, ExceptionSin
             return QoreValue();
         }
     }
+    QoreLimitCallState::HostThreadRest host_rest;
+    int paid_calls = 0;
+    if (qore_thread_start_may_be_limited() && qore_check_limited_thread_start(nl->getType() == NT_FUNCREFCALL
+            && qore_callable_is_sandboxed(nl->get<const CallReferenceCallNode>()->getExp()), host_rest, paid_calls,
+            xsink)) {
+        return QoreValue();
+    }
 
     // the thread runs for the starting code, whose tenant it belongs to (qore#6750)
     QoreThreadCreator creator;
@@ -29734,6 +29820,9 @@ QoreValue do_op_background(RuntimeConfig& rc, const QoreValue left, ExceptionSin
         deregister_thread(tid);
         return QoreValue();
     }
+
+    tp->host_rest = std::move(host_rest);
+    tp->paid_calls = paid_calls;
 
     // the reaper joins the thread when it ends (issue #6412)
     external_thread_reaper.ensureStartedQuiet();
@@ -29808,6 +29897,21 @@ QoreValue do_op_background_helper(const QoreBackgroundHelperCode& code, LocalVar
             return QoreValue();
         }
     }
+    QoreLimitCallState::HostThreadRest host_rest;
+    int paid_calls = 0;
+    if (qore_thread_start_may_be_limited()) {
+        // every value can be the callee if the starting code does not say which one is, as above
+        bool sandboxed_callee = false;
+        for (size_t i = 0; i < num; ++i) {
+            if ((callee == QBH_CALLEE_UNKNOWN || callee == static_cast<int>(i))
+                    && qore_callable_is_sandboxed(helper->values[i])) {
+                sandboxed_callee = true;
+            }
+        }
+        if (qore_check_limited_thread_start(sandboxed_callee, host_rest, paid_calls, xsink)) {
+            return QoreValue();
+        }
+    }
 
     // the thread runs for the starting code, whose tenant it belongs to (qore#6750)
     QoreThreadCreator creator;
@@ -29831,6 +29935,9 @@ QoreValue do_op_background_helper(const QoreBackgroundHelperCode& code, LocalVar
         deregister_thread(tid);
         return QoreValue();
     }
+
+    tp->host_rest = std::move(host_rest);
+    tp->paid_calls = paid_calls;
 
     // the reaper joins the thread when it ends (issue #6412)
     external_thread_reaper.ensureStartedQuiet();
@@ -33798,6 +33905,17 @@ public:
         return visit([](qore_sandbox_manager_ops ops) { return ops.takeInterruptRestCall(); });
     }
 
+    //! Raises the interrupt of one of them, which counts for all; returns false if none is requested any more
+    bool raise(ExceptionSink* xsink, const char* operation) const {
+        const bool rv = !visit([xsink, operation](qore_sandbox_manager_ops ops) {
+            return !ops.raiseInterrupt(xsink, operation);
+        });
+        if (rv) {
+            startRests();
+        }
+        return rv;
+    }
+
     //! Returns true if one of the interrupts has been reported to the thread
     bool isReported() const {
         return !visit([](qore_sandbox_manager_ops ops) { return !ops.isInterruptReported(); });
@@ -34418,26 +34536,36 @@ static bool qore_check_cancel_impl(ThreadData* td, ExceptionSink* xsink, const c
     return qore_check_cancel_pending<check_sandbox, check_limits>(td, xsink, operation);
 }
 
-const ProgramThreadCountContextHelper* ThreadData::findHostSegment() const {
-    // code compiled in a sandboxed Program that runs in another one is sandboxed code (qore#7202)
-    if (qore_calling_code_is_sandboxed()) {
+const ProgramThreadCountContextHelper* ThreadData::findHostSegment(bool& root) const {
+    root = false;
+    if (runsSandboxedCode()) {
         return nullptr;
-    }
-    // a switch without a context, made by sandboxed code: there is no context for the calls
-    if (size_t n = programContextSaveCount()) {
-        const ProgramContextSave& save = programContextSave(n - 1);
-        if (save.ctx == current_pgm_ctx && save.pgm && qore_program_is_sandboxed(save.pgm)) {
-            return nullptr;
-        }
     }
     const ProgramThreadCountContextHelper* segment = nullptr;
     for (const ProgramThreadCountContextHelper* ch = current_pgm_ctx; ch; ch = ch->getOldContext()) {
         segment = ch;
         if (ch->getOldProgram() && qore_program_is_sandboxed(ch->getOldProgram())) {
-            break;
+            return segment;
         }
     }
-    return segment;
+    // no sandboxed code is on the stack: the thread's own code runs, or code that it calls
+    root = static_cast<bool>(limits.root_rest);
+    return root ? nullptr : segment;
+}
+
+bool ThreadData::runsSandboxedCode() const {
+    // code compiled in a sandboxed Program that runs in another one is sandboxed code (qore#7202)
+    if (qore_calling_code_is_sandboxed()) {
+        return true;
+    }
+    // a switch without a context, made by sandboxed code: there is no context for the calls
+    if (size_t n = programContextSaveCount()) {
+        const ProgramContextSave& save = programContextSave(n - 1);
+        if (save.ctx == current_pgm_ctx && save.pgm && qore_program_is_sandboxed(save.pgm)) {
+            return true;
+        }
+    }
+    return false;
 }
 
 bool ThreadData::mayHaveLimitPending() const {
@@ -34446,8 +34574,11 @@ bool ThreadData::mayHaveLimitPending() const {
 }
 
 void ThreadData::noteRunningCode() {
-    if (!limits.outer_ctx) {
+    if (!limits.in_outer) {
         limits.host_rests.clear();
+        limits.unswitched_rest = nullptr;
+        // what the thread has not used is given back when the temporary object ends
+        QoreLimitCallState::HostThreadRest().swap(limits.root_rest);
     }
     for (const ProgramThreadCountContextHelper* ch = current_pgm_ctx; ch && ch != limits.outer_ctx;
             ch = ch->getOldContext()) {
@@ -34459,8 +34590,15 @@ int64 ThreadData::noteInterruptPending(const QoreInterruptedSandboxes& sandboxes
     bool added = false;
     const int64 rv = sandboxes.noteFound(known, added);
     // no new calls if something was pending already
-    if (added && !known && !limits.limit_pending_seen) {
-        noteRunningCode();
+    if (added && !known) {
+        if (!limits.limit_pending_seen) {
+            noteRunningCode();
+        }
+        // also in a continuation, where noteRunningCode() keeps what the code around it has: what the thread shares
+        // since an earlier interrupt is not for this one
+        if (!limits.root_rest.limited || !limits.limit_pending_seen) {
+            QoreLimitCallState::HostThreadRest().swap(limits.root_rest);
+        }
     }
     return rv;
 }
@@ -34499,12 +34637,20 @@ int64 ThreadData::noteLimitPending() {
 }
 
 int ThreadData::takeHostRestCall(int64 deadline_us, const ProgramThreadCountContextHelper*& segment) {
-    const ProgramThreadCountContextHelper* ch = findHostSegment();
-    if (!ch) {
+    if (limits.paid_calls) {
+        // the first call of a thread of sandboxed code
+        --limits.paid_calls;
+        return 1;
+    }
+    // the calls of the code at the root of a thread that code of the host started are counted without a switch (see
+    // QoreLimitCallState::root_rest)
+    bool root;
+    const ProgramThreadCountContextHelper* ch = findHostSegment(root);
+    if (!ch && !root) {
         return -1;
     }
     typedef ProgramThreadCountContextHelper::HostRestState HostRestState;
-    if (ch->getHostRestState() != HostRestState::Counted) {
+    if (ch && ch->getHostRestState() != HostRestState::Counted) {
         // the destructor of a trusted class runs whatever the code did that released the object
         if (ch->getHostRestState() == HostRestState::Unpaid && !inTrustedDestructor()) {
             segment = ch;
@@ -34515,22 +34661,82 @@ int ThreadData::takeHostRestCall(int64 deadline_us, const ProgramThreadCountCont
         limits.host_rests.erase(ch);
     }
     try {
-        QoreLimitCallState::HostRest& rest = limits.host_rests[ch];
-        if (rest.calls) {
-            --rest.calls;
-            return 1;
-        }
-        if (q_get_monotonic_us() < deadline_us) {
-            return 1;
-        }
-        if (!rest.cleanup) {
-            rest.cleanup = true;
-            rest.calls = QORE_SANDBOX_REST_CALLS;
-        }
+        return root ? limits.root_rest.take(deadline_us) : getHostRest(ch)->take(deadline_us);
     } catch (const std::bad_alloc&) {
         // no memory for the count: the call is refused
     }
     return 0;
+}
+
+std::shared_ptr<QoreLimitCallState::HostRest>& ThreadData::getHostRest(const ProgramThreadCountContextHelper* ch) {
+    std::shared_ptr<QoreLimitCallState::HostRest>& rv = limits.host_rests[ch];
+    if (!rv) {
+        rv = std::make_shared<QoreLimitCallState::HostRest>();
+    }
+    return rv;
+}
+
+template <typename F>
+bool ThreadData::takeHostThread(int64 deadline_us, QoreLimitCallState::HostThreadRest& rest, F pay) {
+    bool root;
+    const ProgramThreadCountContextHelper* ch = findHostSegment(root);
+    typedef ProgramThreadCountContextHelper::HostRestState HostRestState;
+    if (ch && ch->getHostRestState() != HostRestState::Counted) {
+        if (ch->getHostRestState() == HostRestState::Unpaid && !cancel_defer_count && !inTrustedDestructor()
+                && !pay()) {
+            return false;
+        }
+        ch->setHostRestState(HostRestState::Counted);
+        limits.host_rests.erase(ch);
+    }
+    std::shared_ptr<QoreLimitCallState::HostRest> r;
+    if (root) {
+        r = limits.root_rest.get();
+        // the time of a thread that shares the rest is that of the code that started it
+        deadline_us = std::min(deadline_us, r->getThreadEnd());
+    } else if (ch) {
+        r = getHostRest(ch);
+    } else {
+        // also in a critical section: a task that was started after an interrupt has nothing to pay with
+        if (!limits.unswitched_rest) {
+            if (!inTrustedDestructor() && !pay()) {
+                return false;
+            }
+            limits.unswitched_rest = std::make_shared<QoreLimitCallState::HostRest>();
+        }
+        r = limits.unswitched_rest;
+    }
+    return rest.start(r, deadline_us);
+}
+
+int QoreLimitCallState::HostRest::takeThread(int64 end_us) {
+    int64 no_end = 0;
+    thread_end_us.compare_exchange_strong(no_end, end_us, std::memory_order_acq_rel);
+    uint32_t old = state.load(std::memory_order_acquire);
+    while (true) {
+        const int calls = old & CallMask;
+        if (calls >= HostThreadRest::Calls || q_get_monotonic_us() < end_us) {
+            const int rv = std::min(calls, HostThreadRest::Calls);
+            if (state.compare_exchange_weak(old, old - rv, std::memory_order_acq_rel)) {
+                return rv;
+            }
+        } else if (startCleanup(old)) {
+            return -1;
+        }
+    }
+}
+
+void ThreadData::setRootRest(QoreLimitCallState::HostThreadRest&& rest) {
+    // what the starting code found is not new to this thread, and has no time of its own here
+    if (rest.limited) {
+        limits.limit_pending_seen = true;
+        limits.host_deadline_us = rest.get()->getThreadEnd();
+        qore_sb_pass_on_over_limit();
+    }
+    // also an interrupt that came after the sandbox was captured
+    limits.started_serial = rest.serial;
+    limits.root_rest = std::move(rest);
+    limits.root_rest.setStarted();
 }
 
 //! How a call that is made after a limit or an interrupt was found is decided
@@ -34652,6 +34858,90 @@ QoreDestructorProgramHelper::~QoreDestructorProgramHelper() {
         // the entry may have failed before it took the mark
         thread_data.get()->destructor_pgm = nullptr;
     }
+}
+
+// documented at the declaration
+static int qore_check_limited_thread_start(bool sandboxed_callee, QoreLimitCallState::HostThreadRest& rest,
+        int& paid_calls, ExceptionSink* xsink) {
+    // another thread can clear the interrupt meanwhile: nothing is found then
+    ThreadData* td = thread_data.get();
+    static const char* operation = "the start of a thread";
+    const bool host = !sandboxed_callee && !td->runsSandboxedCode();
+    try {
+        int64 deadline_us = INT64_MAX;
+        int64 limit_deadline_us = INT64_MAX;
+        // also while the cleanup of trusted code goes on after the limit: the work that it starts does not
+        bool superseded = false;
+        const QoreSandboxCallBudget* budget = td->sandbox_budgets.findExpired(&superseded);
+        QoreSandboxMemoryAccount* account = qore_sb_find_over_limit();
+        if (budget || account || superseded) {
+            deadline_us = limit_deadline_us = td->noteLimitPending();
+            // the time of the code of the host is that of its calls (check_user_call_limits_pending())
+            if (host && budget) {
+                deadline_us = std::min(deadline_us, td->sandbox_budgets.findTimeRests(qore_thread_in_cleanup(td)));
+            }
+            if (host && account) {
+                td->sandbox_budgets.findMemoryRests();
+                deadline_us = std::min(deadline_us, td->sandbox_budgets.getMemoryRestDeadline());
+            }
+        }
+        std::optional<QoreInterruptedSandboxes> sandboxes;
+        bool interrupted = false;
+        if (qore_sandbox_interrupt_count.load(std::memory_order_seq_cst)) {
+            // all of them: code that is started after an interrupt gets no calls, also if the cleanup that starts it
+            // goes on
+            sandboxes.emplace(td, true);
+            interrupted = static_cast<bool>(*sandboxes);
+            if (interrupted && host) {
+                bool known = false;
+                deadline_us = std::min({deadline_us, td->noteInterruptPending(*sandboxes, known),
+                    sandboxes->getRestDeadline()});
+            }
+        }
+        if (!budget && !account && !superseded && !interrupted) {
+            return 0;
+        }
+        // takes a call from what is left to the sandboxed code, as check_user_call_limits_pending() does
+        auto pay = [&]() -> bool {
+            return (!budget || (td->sandbox_budgets.takeTimeRestCall(false)
+                    && (budget->getTimeRest() || td->takeLostRestCall(limit_deadline_us))))
+                && (!account || td->sandbox_budgets.takeMemoryRestCall())
+                && (!interrupted || sandboxes->takeRestCall());
+        };
+        if (host) {
+            if (td->takeHostThread(deadline_us, rest, pay)) {
+                rest.limited = budget || account || superseded;
+                rest.serial = qore_sandbox_interrupt_serial.load(std::memory_order_seq_cst);
+                return 0;
+            }
+        } else if (!interrupted && pay()) {
+            // nothing was taken if a cleanup budget stands in for the limit
+            paid_calls = budget || account ? 1 : 0;
+            return 0;
+        }
+        if (interrupted) {
+            sandboxes->raise(xsink, operation);
+        }
+        if (!*xsink && budget) {
+            qore_report_time_limit(td, budget, xsink, operation);
+        } else if (!*xsink && account) {
+            qore_report_memory_limit(td, account, xsink, operation);
+        } else if (!*xsink && superseded) {
+            xsink->raiseException("SANDBOX-TIMEOUT", "%s: the time limit of the sandbox is exceeded, and nothing is "
+                "left for the cleanup of the code that started it", operation);
+        }
+    } catch (const std::bad_alloc&) {
+        if (!*xsink) {
+            qore_raise_allocation_failure(xsink, "the start of a background thread");
+        }
+    }
+    if (*xsink) {
+        ++td->cancel_found_count;
+        ++td->cancel_raise_count;
+        return -1;
+    }
+    // the interrupt has been cleared
+    return 0;
 }
 
 //! the check of a call of user code when a limit or an interrupt may be pending (see check_user_call_limits())

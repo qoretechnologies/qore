@@ -4677,6 +4677,11 @@ bool qore_sandbox_manager_ops::takeInterruptRestCallImpl(const QoreSandboxManage
     });
 }
 
+bool qore_sandbox_manager_ops::raiseInterruptImpl(const QoreSandboxManager* b, ExceptionSink* xsink,
+        const char* operation) {
+    return b->checkIOInterrupt(xsink, operation);
+}
+
 //! The registrations of cancel callbacks at the sandboxes that enclose the governing one
 /** By the context of the callback, which is unique; the governing sandbox is no part of the key, as a composition of
     several sandboxes can be another object when the callback is removed.  Process-wide, as the sandbox's public class

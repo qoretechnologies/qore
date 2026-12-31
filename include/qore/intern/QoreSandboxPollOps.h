@@ -225,6 +225,12 @@ public:
         return takeInterruptRestCallImpl(b);
     }
 
+    //! Raises the interrupt if it is requested; returns true if it was raised
+    DLLLOCAL static bool raiseInterruptImpl(const QoreSandboxManager* b, ExceptionSink* xsink, const char* operation);
+    DLLLOCAL bool raiseInterrupt(ExceptionSink* xsink, const char* operation) {
+        return raiseInterruptImpl(b, xsink, operation);
+    }
+
     //! Calls \a f with the rest of the current thread for the requested interrupt, or nullptr if it has none
     /** The rest exists only during the call: another thread can clear the interrupt afterwards.  For a composition,
         \a f is called for each member with an interrupt requested until it returns false

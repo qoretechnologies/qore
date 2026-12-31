@@ -253,7 +253,8 @@ pending, see "Destructors" in [cooperative-cancellation.md](cooperative-cancella
   give the calls of one. A report has no call stack if the interrupt of one of them was reported before. The rest is
   held by the interrupted manager: a Program with a sandbox of its own that other callers use as well has no limit for
   their calls.
-  A thread that started after the interrupt was requested has nothing to clean up and gets no calls. For a
+  A thread that started after the interrupt was requested has nothing to clean up and gets no calls, but for a thread
+  that code of the host starts for its own code ("Threads of the host's code" below). For a
   thread or a task that sandboxed code starts, the time at which it was started counts
   (`QoreSandboxContext::interrupt_serial`), not the time at which it runs, nor the age of the pool or I/O thread that
   runs it. So the calls after an interrupt that sandboxed code pays for are bounded by the number of threads and tasks
@@ -305,7 +306,7 @@ pending, see "Destructors" in [cooperative-cancellation.md](cooperative-cancella
   operation, a call in a call context) is a call that the sandboxed code pays for, also when code of the host started
   it: the context does not record who did. Where the Program is entered before the sandbox of the work is applied, the
   answer of the entry is taken again (`ProgramThreadCountContextHelper::noteSandboxApplied()`). So a task that code of
-  the host submits after an interrupt does not run, as with `background`. The cleanup of the owner of such work is the
+  the host submits after an interrupt does not run. The cleanup of the owner of such work is the
   exception, as the answer of the entry is kept: the `abort()` and `onComplete()` methods of an operation, and the
   cancel callback and the error callback of a thread pool that code of the host set (`ThreadTask::CallbackScope`). They
   have calls of their own if they are code of the host: on a worker, for each operation or task; when one thread
@@ -316,6 +317,34 @@ pending, see "Destructors" in [cooperative-cancellation.md](cooperative-cancella
   sandboxed code that a call reference of the pool's owner was lent to. Code of the host that sandboxed code called
   through a reference or closure that this code made counts as sandboxed here: the callback is then paid for, and has
   no calls of its own after a limit. Who created the pool does not tell, as a Program can get its sandbox afterwards.
+- <a id="threads-of-the-hosts-code"></a>Threads of the host's code: a thread that code of the host starts with
+  `background` after a limit or an interrupt runs, as that code can wait for its end (`HttpServer` stops its handler
+  pool on such a thread, and waits). It gets nothing new. It shares what the starting code has left
+  (`QoreLimitCallState::HostRest`, held by a `shared_ptr` in `QoreLimitCallState::root_rest`), as do the threads that
+  it starts in turn, so that all of them together have no more calls than a direct call, in the time of the starting
+  code. The start is decided in the starting thread (`qore_check_limited_thread_start()`):
+  - It takes the first calls of the thread (`HostThreadRest::Calls`), so that a thread that was started runs its code
+    and the exit blocks of this code, also after a thread entry handler. What the thread does not use is given back when
+    it ends, or if it cannot be created, but for one call of a thread that ran. A start counts also in a critical
+    section and in the destructor of a trusted class, where other calls do not, or a function that starts its successor
+    there would never end; the time of the host's code then starts there.
+  - If nothing is left, the starting code gets the exception, and no thread is started: nobody waits for code that
+    never ran.
+  - A thread that calls a closure or a call reference that runs sandboxed code, or that such code made, as it chose
+    the call (`qore_callable_is_sandboxed()`), is one of the sandboxed code: after an interrupt the start raises the
+    exception, and after another limit it takes the first call from what is left to the sandboxed code
+    (`QoreLimitCallState::paid_calls`), or raises it, also in a cleanup of
+    trusted code that goes on after the limit, as the thread is not part of it. The same goes for a thread that
+    sandboxed code starts.
+  - Sandboxed code that is known only in the new thread (a method of a derived class) is refused there
+    (`qore_check_background_direct_entry()`): code of the host must not wait without an end for something that only a
+    method does that sandboxed code can replace, as this method can leave it out at any time. Sandboxed code that the
+    thread calls later has no calls after an interrupt, and those that are left to the sandbox call after another limit.
+  - Code of the host at the root of a thread that ran before has no switch that tells who pays for it: its calls are
+    those of the sandboxed code. It pays with one of them for what it shares with the threads that it starts
+    (`QoreLimitCallState::unswitched_rest`), as sandboxed code does that calls code of the host.
+  - What is shared belongs to one limit or interrupt. For a later one, the thread is one that ran before
+    (`ThreadData::noteRunningCode()`, `noteInterruptPending()` in a continuation).
 - Cleanup blocks themselves are no calls: each one runs, also when the rest is used up, and what it does with builtin
   code (releasing a lock, rolling back a transaction, closing a file) is done.
 - The parts of a compiled body that were outlined to functions of their own, which can be parts of a catch block, are

@@ -908,6 +908,11 @@ DLLLOCAL int qore_sandbox_check_post_expiry_for_deleted_program(const QoreProgra
 //! Checks whether post-expiry thread creation is refused for any expired sandbox on the current thread (qore#9788)
 DLLLOCAL bool qore_sandbox_check_post_expiry_thread(ExceptionSink* xsink);
 
+//! Returns true if the closure or call reference runs the code of a sandboxed Program, or if such code made it
+/** @return false for any other value
+*/
+DLLLOCAL bool qore_callable_is_sandboxed(const QoreValue v);
+
 //! Suppresses duplicate SANDBOX-TIMEOUT in destructor sink \a de when its budget was already reported (qore#9788)
 DLLLOCAL void qore_sandbox_suppress_duplicate_timeout(ExceptionSink* de, ExceptionSink* xsink);
 
@@ -3634,13 +3639,175 @@ struct QoreLimitCallState {
     //! The calls that are left to code of the host that sandboxed code called, by the switch to its Program
     /** Only while a limit or an interrupt of the thread's sandbox is pending; see ThreadData::takeHostRestCall()
     */
-    struct HostRest {
-        //! the calls that are left
-        int calls = QORE_SANDBOX_REST_CALLS;
-        //! true once the calls were used up and an exception was raised: the calls are those of its cleanup
-        bool cleanup = false;
+    class HostRest {
+    public:
+        //! Takes a call; returns false if nothing is left: the calls that follow are those of the cleanup
+        /** @param end_us the monotonic time until which any number of calls can be made
+        */
+        DLLLOCAL bool take(int64 end_us) {
+            uint32_t old = state.load(std::memory_order_acquire);
+            while (true) {
+                if (old & CallMask) {
+                    if (state.compare_exchange_weak(old, old - 1, std::memory_order_acq_rel)) {
+                        return true;
+                    }
+                    continue;
+                }
+                if (q_get_monotonic_us() < end_us) {
+                    return true;
+                }
+                if (startCleanup(old)) {
+                    return false;
+                }
+            }
+        }
+
+        //! Takes the calls of a new thread (HostThreadRest::Calls)
+        /** @param end_us the time of the starting code, which is that of all threads that share the rest
+
+            @return the number of counted calls that were taken: fewer in the time in which any number can be made, or
+            -1 if nothing is left
+        */
+        DLLLOCAL int takeThread(int64 end_us);
+
+        //! Gives back counted calls that a thread has not used
+        DLLLOCAL void giveBack(int n) {
+            state.fetch_add(n, std::memory_order_acq_rel);
+        }
+
+        //! Returns the monotonic time at which the time of the threads that share the rest ends
+        DLLLOCAL int64 getThreadEnd() const {
+            return thread_end_us.load(std::memory_order_acquire);
+        }
+
+    private:
+        //! the calls that are left, in the low bits
+        static constexpr uint32_t CallMask = 0xffff;
+        //! set once the calls were used up and an exception was raised: the calls are those of its cleanup
+        static constexpr uint32_t Cleanup = 0x10000;
+        static_assert(2 * QORE_SANDBOX_REST_CALLS <= CallMask);
+
+        //! Gives the calls of the cleanup when nothing is left, once
+        /** @param old the state found; set to the current one if it has changed
+
+            @return false if the state has changed
+        */
+        DLLLOCAL bool startCleanup(uint32_t& old) {
+            return (old & Cleanup) || state.compare_exchange_weak(old, Cleanup | QORE_SANDBOX_REST_CALLS,
+                std::memory_order_acq_rel);
+        }
+
+        //! the threads that the code starts share the rest with it (qore_check_limited_thread_start())
+        /** No lock: a process that is forked while another thread takes a call could not take one
+        */
+        std::atomic<uint32_t> state{QORE_SANDBOX_REST_CALLS};
+        //! see getThreadEnd(); 0 if no thread shares it
+        std::atomic<int64> thread_end_us{0};
     };
-    std::map<const ProgramThreadCountContextHelper*, HostRest> host_rests;
+    std::map<const ProgramThreadCountContextHelper*, std::shared_ptr<HostRest>> host_rests;
+
+    //! What a thread shares with the code of the host that started it when a limit was exceeded or an interrupt pending
+    /** The start takes the first calls of the thread, so that code on whose end the starting code waits runs, with the
+        calls of its exit blocks and after those of the thread entry handler.  What the thread does not use, as it was
+        not started or has ended, is given back, but for one call of a thread that ran: where calls are not counted (in
+        a critical section), a thread that starts its successor would never end otherwise
+    */
+    class HostThreadRest {
+    public:
+        //! the calls that a start takes
+        static constexpr int Calls = 10;
+
+        DLLLOCAL HostThreadRest() = default;
+        DLLLOCAL HostThreadRest(HostThreadRest&& old) noexcept {
+            swap(old);
+        }
+        DLLLOCAL HostThreadRest& operator=(HostThreadRest&& old) noexcept {
+            swap(old);
+            return *this;
+        }
+
+        DLLLOCAL ~HostThreadRest() {
+            const int unused = counted - std::max(Calls - own, started ? 1 : 0);
+            if (rest && unused > 0) {
+                rest->giveBack(unused);
+            }
+        }
+
+        DLLLOCAL explicit operator bool() const {
+            return static_cast<bool>(rest);
+        }
+
+        DLLLOCAL void swap(HostThreadRest& other) noexcept {
+            rest.swap(other.rest);
+            std::swap(own, other.own);
+            std::swap(counted, other.counted);
+            std::swap(started, other.started);
+            std::swap(limited, other.limited);
+            std::swap(serial, other.serial);
+        }
+
+        //! Takes the calls of a new thread from the rest of the starting code; returns false if nothing is left
+        DLLLOCAL bool start(const std::shared_ptr<HostRest>& from, int64 end_us) {
+            assert(!rest);
+            const int n = from->takeThread(end_us);
+            if (n < 0) {
+                return false;
+            }
+            rest = from;
+            own = Calls;
+            counted = n;
+            return true;
+        }
+
+        //! Notes that the thread runs
+        DLLLOCAL void setStarted() {
+            started = true;
+        }
+
+        //! Takes a call of the thread
+        DLLLOCAL bool take(int64 end_us) {
+            if (own) {
+                --own;
+                return true;
+            }
+            return rest->take(std::min(end_us, rest->getThreadEnd()));
+        }
+
+        DLLLOCAL const std::shared_ptr<HostRest>& get() const {
+            return rest;
+        }
+
+        //! true if a time or memory limit was exceeded at the start
+        bool limited = false;
+        //! the serial of the interrupts at the start: those before it are the ones that the starting code found
+        uint64_t serial = 0;
+
+    private:
+        std::shared_ptr<HostRest> rest;
+        //! the calls that the start took for the thread and that are left
+        int own = 0;
+        //! the number of them that were counted
+        int counted = 0;
+        //! true once the thread runs
+        bool started = false;
+    };
+
+    //! What the thread shares with the code of the host that started it, for the code of the host at its root
+    /** It is that of one limit or interrupt: with a later one the thread is one that ran before
+        (ThreadData::noteRunningCode()).  Set before the thread runs any code
+    */
+    HostThreadRest root_rest;
+    //! The rest that code of the host at the root of an older thread shares with the threads that it starts
+    /** The calls of this code are those of the sandboxed code that it runs for, so the code pays for this rest with
+        one of them, as sandboxed code does that calls code of the host (ThreadData::takeHostThread())
+    */
+    std::shared_ptr<HostRest> unswitched_rest;
+    //! the calls of a thread of sandboxed code that the starting thread took from what is left to this code
+    int paid_calls = 0;
+    //! true in a continuation for whose caller a limit was pending: what is found in it gives that code no new calls
+    /** \c outer_ctx does not say so if the caller has no context
+    */
+    bool in_outer = false;
     //! the innermost context when a continuation started for whose caller a limit was pending, or nullptr
     /** The code of the host in this context and those around it has the calls that are left to it, also if the limits
         of the continuation are others; see ThreadData::noteRunningCode()

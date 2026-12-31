@@ -907,6 +907,7 @@ public:
         // the initializers have changed
         code_init.store(-1, std::memory_order_relaxed);
         hier_code_init.store(-1, std::memory_order_relaxed);
+        parent_code_init.store(-1, std::memory_order_relaxed);
         if (parameterized_base) {
             // a concrete declaration holds no cache, and its lock is a stripe that its generic's loop below holds
             // (qore#7554)
@@ -920,6 +921,7 @@ public:
                 imi->setDeferredDefault(mi->exp.refSelf(), p->thd->getTypeInfo());
                 p->code_init.store(-1, std::memory_order_relaxed);
                 p->hier_code_init.store(-1, std::memory_order_relaxed);
+                p->parent_code_init.store(-1, std::memory_order_relaxed);
             }
         }
     }
@@ -1088,14 +1090,23 @@ public:
     }
 
     //! returns true if a parent has a member initializer that is code
+    /** Computed once, as hasCodeInit().  Only a hint, not for a decision about security: a parent whose initializers
+        or whose own parent change later does not tell its children
+    */
     DLLLOCAL bool parentHasCodeInit() const {
-        for (const typed_hash_decl_private* hd = this; hd->parentHashDecl;) {
-            hd = get(*hd->parentHashDecl);
-            if (hd->hasCodeInit()) {
-                return true;
+        int8_t rv = parent_code_init.load(std::memory_order_relaxed);
+        if (rv < 0) {
+            rv = 0;
+            for (const typed_hash_decl_private* hd = this; hd->parentHashDecl;) {
+                hd = get(*hd->parentHashDecl);
+                if (hd->hasCodeInit()) {
+                    rv = 1;
+                    break;
+                }
             }
+            parent_code_init.store(rv, std::memory_order_relaxed);
         }
-        return false;
+        return rv;
     }
 
     //! returns true if the hashdecl or a parent has a member initializer that is code and a source Program
@@ -1195,6 +1206,7 @@ public:
         parentHashDeclName.swap(parent_name);
         // the initializers of the hierarchy have changed
         hier_code_init.store(-1, std::memory_order_relaxed);
+        parent_code_init.store(-1, std::memory_order_relaxed);
         if (parent) {
             // see releaseParentHashDecl()
             qore_release_parent_hashdecl(const_cast<typed_hash_decl_private*>(get(*parent)));
@@ -1210,6 +1222,7 @@ public:
         std::swap(parentHashDecl, parent);
         // the initializers of the hierarchy have changed
         hier_code_init.store(-1, std::memory_order_relaxed);
+        parent_code_init.store(-1, std::memory_order_relaxed);
     }
 
     //! Releases the reference to the parent hashdecl, if any, and clears it
@@ -1426,6 +1439,8 @@ protected:
     mutable std::atomic<bool> src_pgm_module_lifetime{false};
     //! the cached result of hasCodeInit(): -1 if not yet computed, 0 or 1
     mutable std::atomic<int8_t> code_init{-1};
+    //! the cached result of parentHasCodeInit(): -1 if not yet computed, 0 or 1
+    mutable std::atomic<int8_t> parent_code_init{-1};
     //! the cached result of computeInitEntry(): -1 if not yet computed
     mutable std::atomic<int8_t> hier_code_init{-1};
     //! true if the hashdecl is a copy of a hashdecl of \a src_pgm in another Program (inherited or imported)

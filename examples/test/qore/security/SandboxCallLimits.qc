@@ -95,6 +95,208 @@ class LimitWait {
     }
 }
 
+#! code of the host that starts threads after a limit or an interrupt of the code that calls it
+/** The threads that are started push "ran"; the exception that ends a start is pushed by its name
+*/
+class HostStarter {
+    private {
+        #! the threads that were started
+        Counter threads();
+    }
+
+    #! a thread for code of the host, whose end the starting code could wait for
+    host(code<nothing()> stop, Queue q) {
+        stop();
+        start(q);
+    }
+
+    #! the same from a critical section
+    deferred(code<nothing()> stop, Queue q) {
+        stop();
+        defer_thread_cancel(sub () { start(q); });
+    }
+
+    #! a thread for a value that the caller gives
+    given(code<nothing()> stop, Queue q, code c) {
+        stop();
+        try {
+            background c();
+        } catch (hash<ExceptionInfo> ex) {
+            q.push(ex.err);
+        }
+    }
+
+    #! the same with the queue as the argument
+    givenArg(code<nothing()> stop, Queue q, code c) {
+        stop();
+        try {
+            background c(q);
+        } catch (hash<ExceptionInfo> ex) {
+            q.push(ex.err);
+        }
+    }
+
+    #! a thread whose first call is a method that a derived class can replace; the queue gets a value when it ended
+    replaced(code<nothing()> stop, Queue q) {
+        stop();
+        ReleaseSignal signal(q);
+        background work(q, signal);
+    }
+
+    #! a thread for code of the host that calls a method that a derived class can replace
+    calls(code<nothing()> stop, Queue q) {
+        stop();
+        background callWork(q);
+    }
+
+    #! uses up all calls and the time before the start
+    exhausted(code<nothing()> stop, Queue q) {
+        stop();
+        try {
+            endless(60);
+        } catch (hash<ExceptionInfo> ex) {
+        }
+        try {
+            endless(60);
+        } catch (hash<ExceptionInfo> ex) {
+        }
+        # no call of a method, which would be refused itself
+        try {
+            background note(q);
+        } catch (hash<ExceptionInfo> ex) {
+            q.push(ex.err);
+        }
+    }
+
+    #! a thread for a value that the caller gives, after code of the caller used up what is left to the caller
+    spent(code<nothing()> stop, Queue q, code spend, code c) {
+        stop();
+        useUp(spend);
+        given(nothing sub () { }, q, c);
+    }
+
+    #! the same in an exit block, which goes on after the limit
+    spentInExit(code<nothing()> stop, Queue q, code spend, code c) {
+        on_exit given(nothing sub () { }, q, c);
+        stop();
+        useUp(spend);
+        while (True) {
+        }
+    }
+
+    #! a thread that starts its successor, without an end of its own
+    chain(code<nothing()> stop, Queue q, string kind) {
+        stop();
+        next(q, kind);
+    }
+
+    #! one thread for each call
+    one() {
+        threads.inc();
+        background none();
+    }
+
+    #! a thread that calls as many methods of the host as it is asked to when it is told to go on
+    waiting(code<nothing()> stop, Queue go, Queue q) {
+        stop();
+        background spendLater(go, q);
+    }
+
+    #! uses up what is left to code of the caller: before and after the first report
+    /** Without a loop, which would end the calling method after a time limit
+    */
+    private useUp(code spend) {
+        try {
+            spend();
+        } catch (hash<ExceptionInfo> ex) {
+        }
+        try {
+            spend();
+        } catch (hash<ExceptionInfo> ex) {
+        }
+    }
+
+    note(Queue q) {
+        q.push("ran");
+    }
+
+    int getCount() {
+        return threads.getCount();
+    }
+
+    private start(Queue q) {
+        try {
+            background sub () {
+                on_exit note(q);
+            }();
+        } catch (hash<ExceptionInfo> ex) {
+            q.push(ex.err);
+        }
+    }
+
+    private work(Queue q, ReleaseSignal signal) {
+        note(q);
+    }
+
+    private callWork(Queue q) {
+        note(q);
+        try {
+            work(q, new ReleaseSignal(new Queue()));
+        } catch (hash<ExceptionInfo> ex) {
+            q.push(ex.err);
+        }
+    }
+
+    private int endless(int n) {
+        return n ? endless(n - 1) + endless(n - 1) : 0;
+    }
+
+    private next(Queue q, string kind) {
+        threads.inc();
+        try {
+            switch (kind) {
+                case "call":
+                    background next(q, kind);
+                    break;
+                case "start in a critical section":
+                    defer_thread_cancel(sub () { background next(q, kind); });
+                    break;
+                case "all in a critical section":
+                    # no call of the thread is counted
+                    background defer_thread_cancel(sub () { next(q, kind); });
+                    break;
+            }
+        } catch (hash<ExceptionInfo> ex) {
+            q.push(ex.err);
+        }
+    }
+
+    private none() {
+    }
+
+    private spendLater(Queue go, Queue q) {
+        int calls = 0;
+        on_exit q.push(calls);
+        int n;
+        defer_thread_cancel(sub () {
+            q.push("started");
+            n = go.get(60s);
+        });
+        spend(n, \calls);
+    }
+
+    private spend(int n, reference<int> calls) {
+        ++calls;
+        if (n > 1) {
+            int half = (n - 1) / 2;
+            if (half) {
+                spend(half, \calls);
+            }
+            spend(n - 1 - half, \calls);
+        }
+    }
+}
+
 class HostLock {
     private {
         RWLock l();
@@ -736,6 +938,12 @@ public class SandboxCallLimitsBase inherits QUnit::Test {
             Modes.pairIterator();
         map addPartCase(2, $1.key + ": running code of the host", \runningTest(), ($1.value,)),
             Modes.pairIterator();
+        foreach hash<auto> m in (Modes.pairIterator()) {
+            addPartCase(3, m.key + ": threads that code of the host starts", \hostThreadTest(), (m.value,));
+            addPartCase(3, m.key + ": threads of the host for sandboxed code", \hostThreadCodeTest(), (m.value,));
+            addPartCase(3, m.key + ": the threads of the host share what is left", \hostThreadShareTest(),
+                (m.value,));
+        }
         map addPartCase(3, $1.key + ": a limit after a trusted build", \afterBuildTest(), ($1.value,)),
             Modes.pairIterator();
         map addPartCase(3, $1.key + ": contexts of code of the host", \hostContextTest(), ($1.value,)),
@@ -1569,6 +1777,163 @@ public class SandboxCallLimitsBase inherits QUnit::Test {
         foreach Queue q in (used) {
             assertGt(least, q.size());
             assertLt(1010, q.size());
+        }
+    }
+
+    #! a Program whose code calls a method of the host's object with code that ends the calling code's time or sandbox
+    private static Program starterTenant(ExecMode mode, SandboxManager sm) {
+        Program p(PO_NEW_STYLE);
+        p.setExecMode(mode);
+        p.setSandboxManager(sm);
+        p.importClass("HostStarter");
+        p.importClass("ReleaseSignal");
+        p.parse("class Derived inherits HostStarter { private work(Queue q, ReleaseSignal signal) {"
+            " q.push('sandboxed'); } }"
+            " sub t(object h, string m, code stop, Queue q) { call_object_method(h, m, stop, q); }"
+            " sub own(code stop, Queue q) { stop(); try { background sub () { q.push('ran'); }(); }"
+            " catch (hash<ExceptionInfo> ex) { q.push(ex.err); } }"
+            " sub given(object h, string kind, code stop, Queue q) { code c = kind == 'closure'"
+            " ? sub () { q.push('sandboxed'); } : (kind == 'method' ? \\h.note() : \\f()); if (kind == 'method') {"
+            " h.givenArg(stop, q, c); } else { h.given(stop, q, c); } }"
+            + SpendSrc + " sub spent(object h, string m, code stop, Queue q) {"
+            " call_object_method(h, m, stop, q, sub () { spend(3000); }, sub () { q.push('sandboxed'); }); }"
+            " sub f() { } object sub derived() { return new Derived(); }"
+            " sub many(object h, code stop) { stop(); " + strmul("try { h.one(); } catch () { } ", 3000) + "}"
+            " sub chain(object h, code stop, Queue q, string kind) { h.chain(stop, q, kind); }"
+            " sub waiting(object h, code stop, Queue go, Queue q) { h.waiting(stop, go, q); }"
+            " sub inner(Program ip, object h, string m, code stop, Queue q) {"
+            " ip.callFunction('t', h, m, stop, q); }", "tenant");
+        return p;
+    }
+
+    #! what a call left on the queue, in the order in which it was pushed; the exception of the call does not matter
+    private static list<auto> started(Program p, string func, list<auto> args, Queue q, int n = 1) {
+        try {
+            p.callFunctionArgs(func, args);
+        } catch (hash<ExceptionInfo> ex) {
+        }
+        return map q.get(Guard), xrange(n);
+    }
+
+    hostThreadTest(ExecMode mode) {
+        foreach string limit in ("interrupt", "time", "enclosing") {
+            string err = limit == "time" ? "SANDBOX-TIMEOUT" : "PROGRAM-INTERRUPTED";
+            SandboxManager sm();
+            Program p = starterTenant(mode, sm);
+            Program ip = starterTenant(mode, new SandboxManager());
+            code<nothing()> stop = sub () { sm.requestInterrupt(); };
+            if (limit == "time") {
+                stop = LimitWait::get(WallMs);
+                sm.setWallTimeLimit(WallMs);
+            }
+            foreach hash<auto> i in ({"host": "ran", "deferred": "ran", "exhausted": err}.pairIterator()) {
+                Queue q();
+                HostStarter h();
+                list<auto> l = limit == "enclosing"
+                    ? started(p, "inner", (ip, h, i.key, stop, q), q)
+                    : started(p, "t", (h, i.key, stop, q), q);
+                sm.clearInterrupt();
+                assertEq((i.value,), l, limit + ": " + i.key);
+                assertEq(0, q.size(), limit + ": " + i.key);
+            }
+            Queue q();
+            assertEq((err,), started(p, "own", (stop, q), q), limit + ": started by sandboxed code");
+            sm.clearInterrupt();
+            assertEq(0, q.size(), limit);
+        }
+        # sandboxed code in a thread after a time limit: its first call is taken from what is left to this code, and
+        # no thread is started if nothing is left
+        foreach hash<auto> i in ({
+            "given": "sandboxed",
+            "spent": "SANDBOX-TIMEOUT",
+            "spentInExit": "SANDBOX-TIMEOUT",
+        }.pairIterator()) {
+            SandboxManager sm();
+            Program p = starterTenant(mode, sm);
+            code<nothing()> stop = LimitWait::get(WallMs);
+            sm.setWallTimeLimit(WallMs);
+            Queue q();
+            HostStarter h();
+            list<auto> l = i.key == "given"
+                ? started(p, "given", (h, "closure", stop, q), q)
+                : started(p, "spent", (h, i.key, stop, q), q);
+            assertEq((i.value,), l, "time: " + i.key);
+            assertEq(0, q.size(), "time: " + i.key);
+        }
+    }
+
+    hostThreadCodeTest(ExecMode mode) {
+        SandboxManager sm();
+        Program p = starterTenant(mode, sm);
+        code<nothing()> stop = sub () { sm.requestInterrupt(); };
+        # code that sandboxed code wrote, or a call of the host's code that it chose
+        foreach string kind in ("closure", "method", "function") {
+            Queue q();
+            assertEq(("PROGRAM-INTERRUPTED",), started(p, "given", (new HostStarter(), kind, stop, q), q), kind);
+            sm.clearInterrupt();
+            assertEq(0, q.size(), kind);
+        }
+        # a method of a derived class: known only in the thread, which ends without having called it
+        object h = p.callFunction("derived");
+        {
+            Queue q();
+            assertEq((True,), started(p, "t", (h, "replaced", stop, q), q), "a method of a derived class");
+            sm.clearInterrupt();
+            assertEq(0, q.size());
+        }
+        # the method of the host runs, the one that it calls does not
+        {
+            Queue q();
+            assertEq(("ran", "PROGRAM-INTERRUPTED"), started(p, "t", (h, "calls", stop, q), q, 2), "called back");
+            sm.clearInterrupt();
+            assertEq(0, q.size());
+        }
+        # without an interrupt, all of them run
+        {
+            Queue q();
+            assertEq(("sandboxed", True), started(p, "t", (h, "replaced", sub () { }, q), q, 2));
+        }
+    }
+
+    hostThreadShareTest(ExecMode mode) {
+        SandboxManager sm();
+        Program p = starterTenant(mode, sm);
+        code<nothing()> stop = sub () { sm.requestInterrupt(); };
+        # each call of the host's code is one of the sandboxed code, also if it starts a thread
+        {
+            HostStarter h();
+            Queue q();
+            started(p, "many", (h, stop), q, 0);
+            sm.clearInterrupt();
+            assertGe(1, h.getCount());
+            # the calls that are left before and after the first report
+            assertLe(2000, h.getCount(), "threads started one after the other");
+        }
+        # a thread that starts its successor, which goes on when the starting thread has ended: it would not end if a
+        # thread got calls or time of its own
+        foreach string kind in ("call", "start in a critical section", "all in a critical section") {
+            HostStarter h();
+            Queue q();
+            assertEq(("PROGRAM-INTERRUPTED",), started(p, "chain", (h, stop, q, kind), q), kind);
+            sm.clearInterrupt();
+            assertGe(90, h.getCount(), kind);
+        }
+        # what a thread shares belongs to one interrupt: after a later one it is a thread that ran before, and takes
+        # nothing from the threads that are started then
+        {
+            HostStarter h();
+            Queue go();
+            Queue q();
+            assertEq(("started",), started(p, "waiting", (h, stop, go, q), q));
+            sm.clearInterrupt();
+            Queue go2();
+            Queue q2();
+            assertEq(("started",), started(p, "waiting", (h, stop, go2, q2), q2));
+            go.push(5000);
+            assertLe(1000, q.get(Guard), "the thread from before the interrupt");
+            go2.push(100);
+            assertEq(100, q2.get(Guard), "the thread from after the interrupt");
+            sm.clearInterrupt();
         }
     }
 
@@ -2640,9 +3005,10 @@ public class SandboxCallLimitsBase inherits QUnit::Test {
             " background (x = with_call_context(c1, \\l2())); }"
             " sub l2() { background (c2 = get_call_context()); while (!exists c2) { usleep(1ms); } ready.push(True); }"
             " sub f(int i) { calls.inc(); if (i) { try { f(i - 1); } catch () { } try { f(i - 1); } catch () { } } }"
-            " sub chain() { if (left-- > 0) { background (x = with_call_context(c2, \\chain())); }"
+            # a start that is refused is an exception in the starting code
+            " sub chain() { if (left-- > 0) { try { background (x = with_call_context(c2, \\chain())); } catch () { } }"
             " try { f(13); } catch () { } }"
-            " sub t(code pass) { pass(); background (x = with_call_context(c2, \\chain()));"
+            " sub t(code pass) { pass(); try { background (x = with_call_context(c2, \\chain())); } catch () { }"
             " try { f(13); } catch () { } }", sm);
         Counter calls();
         Queue ready();

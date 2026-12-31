@@ -485,6 +485,37 @@ static QoreParseOptions qore_callable_restrictions_po(const QoreValue v, bool re
     return rv & restricting;
 }
 
+bool qore_callable_is_sandboxed(const QoreValue v) {
+    qore_type_t t = v.getType();
+    if (t != NT_FUNCREF && t != NT_RUNTIME_CLOSURE) {
+        return false;
+    }
+    const ResolvedCallReferenceNode* rcr = v.get<const ResolvedCallReferenceNode>();
+    // the code that made it, which chose the call; the code of a module makes its own calls, also when it runs for
+    // sandboxed code.  The Program of the reference is that of its creator, but for a reference to a method, which
+    // keeps the creator's Program apart (captureCreatorView())
+    if (const ResolvedCallReferenceNodeIntern* intern = dynamic_cast<const ResolvedCallReferenceNodeIntern*>(rcr)) {
+        if (intern->getNonModuleCreatorParseOptions()) {
+            const QoreProgram* creator = intern->getCreatorParseOptions()->creator_pgm;
+            if (qore_program_is_sandboxed(creator ? creator : rcr->getProgram())) {
+                return true;
+            }
+        }
+    }
+    // the Program whose code it runs, as in qore_callable_restrictions_po()
+    const QoreMethod* m = qore_call_reference_code_method(rcr);
+    if (!m) {
+        return qore_program_is_sandboxed(qore_call_reference_code_program(rcr));
+    }
+    const QoreClass* cls = m->getClass();
+    if (QoreProgram* code_pgm = qore_class_private::get(*cls)->getReferencedSourceProgram()) {
+        const bool rv = qore_program_is_sandboxed(code_pgm);
+        code_pgm->deref();
+        return rv;
+    }
+    return qore_program_is_sandboxed(cls->getProgram());
+}
+
 QoreParseOptions qore_callable_origin_restrictions_po(const QoreValue v) {
     return qore_callable_restrictions_po(v, true);
 }
