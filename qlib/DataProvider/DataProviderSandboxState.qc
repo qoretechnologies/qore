@@ -1111,6 +1111,12 @@ class DataProviderSandboxState {
         });
     }
 
+    #! Returns the statement about the declarations of a module's pending app; nothing if the app is not pending there
+    static *bool getAppStatement(string module_name, string app) {
+        AutoLock al(lck);
+        return pending_modules{module_name}{app}.sandbox_allowed;
+    }
+
     #! The app is no longer pending in one module
     /** No cancellation point; see setModuleUncontrolled()
     */
