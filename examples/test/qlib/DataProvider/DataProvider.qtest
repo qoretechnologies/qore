@@ -1512,6 +1512,17 @@ public class DataProviderTest inherits QUnit::Test {
     }
 
     getDisplayNameLocaleTest() {
+        # A single word renders the same whether or not a leading separator forces word splitting.
+        foreach string word in (("auto", "id", "api", "and", "işlem", "東京", "é")) {
+            foreach string locale in (("en", "ja", "tr")) {
+                assertEq(AbstractDataField::getDisplayName("." + word, NOTHING, locale),
+                    AbstractDataField::getDisplayName(word, NOTHING, locale));
+            }
+        }
+        assertEq(AbstractDataField::getDisplayName(".api", {"API": False}),
+            AbstractDataField::getDisplayName("api", {"API": False}));
+
+
         # a display name rendered without a locale must be byte-identical to one rendered for English:
         # every checked-in presentation catalog is keyed on the English source string, so any drift here
         # silently invalidates them
@@ -5874,6 +5885,15 @@ public class DataProviderTest inherits QUnit::Test {
         the end of "request".
     */
     shortDescriptionTest() {
+        assertEq(NOTHING, AbstractDataField::getShortDescription(NOTHING));
+        assertEq("", AbstractDataField::getShortDescription(""));
+        assertEq("東京 [é]", AbstractDataField::getShortDescription("東京 [é]. Next.", 8),
+            "wide characters and a combining accent fit exactly at the display limit");
+        assertEq("Keep 'a. b' here", AbstractDataField::getShortDescription("Keep `a. b` here. Next."),
+            "backquotes protect punctuation after conversion");
+        assertEq("Keep \"a. b\" here", AbstractDataField::getShortDescription("Keep \"a. b\" here. Next."));
+        assertEq("First line", AbstractDataField::getShortDescription("First line\n'quoted. text'"));
+
         # the first sentence is taken, and markdown is rendered away: a short description is plain text
         assertEq("A simple summary", AbstractDataField::getShortDescription("A simple summary. More here."));
         assertEq("Use the 'id' field", AbstractDataField::getShortDescription("Use the `id` field"));
