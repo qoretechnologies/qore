@@ -1,0 +1,46 @@
+#!/usr/bin/env qore
+# -*- mode: qore; indent-tabs-mode: nil -*-
+# Copyright 2026 Qore Technologies, s.r.o.
+
+%modern
+%prepend-module-path "${SCRIPT_DIR}/../../../../qlib"
+%requires QUnit
+%requires Hl7v2Util
+%requires DataProvider
+%include ../ProviderRecordChecks.qc
+%exec-class Hl7v2RecordsTest
+
+class Hl7v2RecordsTest inherits ProviderRecordChecks {
+    constructor() : ProviderRecordChecks("Hl7v2Records") {
+        addTestCase("message and its parts", \messageTest());
+        addTestCase("write and schema results", \resultTest());
+        addTestCase("read and write factories", \factoryTest());
+        set_return_value(main());
+    }
+
+    messageTest() {
+        checkRecord(Hl7v2DelimiterInfoDataType, {
+            "field_separator": "|", "component_separator": "^", "repetition_separator": "~",
+            "escape_character": "\\", "subcomponent_separator": "&",
+        });
+        hash<auto> field = {"raw": "1", "repetitions": (("1",),)};
+        checkRecord(Hl7v2FieldDataType, field);
+        hash<auto> segment = {"tag": "PID", "index": 1, "fields": (field,), "raw": "PID|1"};
+        checkRecord(Hl7v2SegmentDataType, segment);
+        checkRecord(Hl7v2MessageDataType, {"segments": (segment,)}, ("delimiters",),
+            {"segments": ({"tag": "PID"},)});
+    }
+
+    resultTest() {
+        checkRecord(Hl7v2WriteResultDataType, {"path": "out.hl7", "characters": 6, "segments": 1});
+        checkRecord(Hl7v2SchemaResultDataType, {
+            "version": "2.5", "meta": {}, "counts": {"segments": 1}, "segment_tags": ("PID",),
+            "summary_only": False, "schema": {"PID": {}},
+        });
+    }
+
+    factoryTest() {
+        checkFactory(new Hl7v2ReadDataProviderFactory(), "hl7v2read");
+        checkFactory(new Hl7v2WriteDataProviderFactory(), "hl7v2write");
+    }
+}
