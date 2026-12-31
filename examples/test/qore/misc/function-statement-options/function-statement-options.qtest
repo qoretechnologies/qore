@@ -32,6 +32,12 @@ class FunctionStatementOptionsTest inherits QUnit::Test {
             "do while: 101000\n"
             "for: 010010000\n"
             "foreach: 0101 [11, 12] 00\n"
+            "foreach with a return: 0[[1, 2], [13, 4]] 0\n"
+            "foreach to its end: 00[[1, 2], [13, 14]] 0\n"
+            "other foreach with a return: 1[[1, 2], [13, 4]] 0\n"
+            "other foreach to its end: 11[[1, 2], [13, 14]] 0\n"
+            "context: 1011000\n"
+            "pipeline: 0100101000\n"
             "nested loops: 0100100\n"
             "switch 1: 0100\n"
             "switch 2: 100\n"
@@ -44,7 +50,11 @@ class FunctionStatementOptionsTest inherits QUnit::Test {
             "return 1: 12 0\n"
             "return 2: 04 0\n"
             "class: 0101100\n"
-            "closure: 0100\n";
+            "closure: 0100\n"
+            "closure options: 10100\n"
+            "closure value: 210 0\n"
+            "closure immediate: 210 0\n"
+            "closure capture: 230 0\n";
 
         #! a module with a function whose options change inside; it gives the restriction that it runs with
         const ModuleSource = "%new-style

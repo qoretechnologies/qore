@@ -10483,6 +10483,11 @@ static bool tryExecuteInterpreterInlineIRClosure(QoreValue ref_val, QoreProgram*
         return true;
     }
     // the closure's call stack frame, from the call site, as an AST call of a closure pushes it
+    // the closure runs with the options of the code that calls it here: a closure with others, or whose options change
+    // inside it, is called through the runtime, which sets and restores them
+    if (const QoreParseOptions* po = uvb->getUniformParseOptions(); !po || !runtime_parse_options_match(*po)) {
+        return false;
+    }
     QoreIRInlineCallStackLocation stack_loc(call_loc ? call_loc : sig->getParseLocation(), uvb,
         CT_USER, nullptr, true);
     ClosureTlpdEnsureHelper tlpd_helper(xsink, uvb->pgm);

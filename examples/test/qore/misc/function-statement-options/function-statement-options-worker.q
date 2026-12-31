@@ -116,6 +116,72 @@ sub foreach_loops() {
     rec(Program::hasParseOption("negative-offsets"));
 }
 
+# the loop variable is stored, and the list written back, with the options of the loop also when the body returns
+sub foreach_return(reference<list<auto>> ll, bool leave) {
+%negative-offsets
+    foreach int i in (\ll[1]) {
+%no-negative-offsets
+        rec(Program::hasParseOption("negative-offsets"));
+        i += 10;
+        if (leave) {
+            return;
+        }
+%negative-offsets
+    }
+%no-negative-offsets
+}
+
+# the same with the options exchanged
+sub foreach_return_other(reference<list<auto>> ll, bool leave) {
+    foreach int i in (\ll[1]) {
+%negative-offsets
+        rec(Program::hasParseOption("negative-offsets"));
+        i += 10;
+        if (leave) {
+            return;
+        }
+%no-negative-offsets
+    }
+}
+
+sub foreach_returns(code c, bool leave) {
+    list<auto> ll = ((1, 2), (3, 4));
+    try {
+        c(\ll, leave);
+    } catch (hash<ExceptionInfo> ex) {
+        out += ex.err + " ";
+    }
+    out += sprintf("%y ", ll);
+}
+
+sub context_loop() {
+    hash<auto> h = {"a": (1, 2, 3)};
+    context (h) {
+%negative-offsets
+        rec(Program::hasParseOption("negative-offsets"));
+        if (%a == 2) {
+            continue;
+        }
+%no-negative-offsets
+        rec(Program::hasParseOption("negative-offsets"));
+    }
+    rec(Program::hasParseOption("negative-offsets"));
+}
+
+# the stages of the source run between the iterations, with the options of the loop
+sub pipeline_loop() {
+    foreach int i in (map $1 + (rec(Program::hasParseOption("negative-offsets")) ? 1 : 1), (1, 2, 3, 4), $1 != 2) {
+%negative-offsets
+        rec(Program::hasParseOption("negative-offsets"));
+        if (i == 4) {
+            continue;
+        }
+%no-negative-offsets
+        rec(Program::hasParseOption("negative-offsets"));
+    }
+    rec(Program::hasParseOption("negative-offsets"));
+}
+
 sub nested_loops() {
     foreach int i in (1, 2) {
         while (rec(Program::hasParseOption("negative-offsets"))) {
@@ -241,6 +307,56 @@ sub closures() {
     rec(Program::hasParseOption("negative-offsets"));
 }
 
+# closures whose code has other options than all of the code that makes and calls them
+sub closure_options() {
+    code c = sub () {
+%negative-offsets
+        rec(Program::hasParseOption("negative-offsets"));
+    }
+%no-negative-offsets
+    ;
+    c();
+    rec(Program::hasParseOption("negative-offsets"));
+    code<bool(bool)> d = bool sub (bool b) {
+%negative-offsets
+        return rec(Program::hasParseOption("negative-offsets") && b);
+    }
+%no-negative-offsets
+    ;
+    d(True);
+    rec(Program::hasParseOption("negative-offsets"));
+}
+
+int sub closure_value(int i) {
+    code<int(int)> c = int sub (int n) {
+%negative-offsets
+        return n * 10 + (Program::hasParseOption("negative-offsets") ? 1 : 0);
+    }
+%no-negative-offsets
+    ;
+    return c(i) * 10 + (Program::hasParseOption("negative-offsets") ? 1 : 0);
+}
+
+int sub closure_immediate(int i) {
+    return (int sub (int n) {
+%negative-offsets
+        return n * 10 + (Program::hasParseOption("negative-offsets") ? 1 : 0);
+    }
+%no-negative-offsets
+    )(i) * 10 + (Program::hasParseOption("negative-offsets") ? 1 : 0);
+}
+
+int sub closure_capture(int i) {
+    int k = i;
+    code<int(int)> c = int sub (int n) {
+%negative-offsets
+        return n * 10 + k + (Program::hasParseOption("negative-offsets") ? 1 : 0);
+    }
+%no-negative-offsets
+    ;
+    return c(i) * 10 + (Program::hasParseOption("negative-offsets") ? 1 : 0);
+}
+
 #! runs a case, and records the option of this function after it
 sub run(string name, code c) {
     out = "";
@@ -262,6 +378,12 @@ sub main() {
         ("do while", sub () { do_while_loop(); }),
         ("for", sub () { for_loop(); }),
         ("foreach", sub () { foreach_loops(); }),
+        ("foreach with a return", sub () { foreach_returns(\foreach_return(), True); }),
+        ("foreach to its end", sub () { foreach_returns(\foreach_return(), False); }),
+        ("other foreach with a return", sub () { foreach_returns(\foreach_return_other(), True); }),
+        ("other foreach to its end", sub () { foreach_returns(\foreach_return_other(), False); }),
+        ("context", sub () { context_loop(); }),
+        ("pipeline", sub () { pipeline_loop(); }),
         ("nested loops", sub () { nested_loops(); }),
         ("switch 1", sub () { switches(1); }),
         ("switch 2", sub () { switches(2); }),
@@ -275,6 +397,10 @@ sub main() {
         ("return 2", sub () { out += returned(2) + " "; }),
         ("class", sub () { C c(); c.method(); C::smethod(); }),
         ("closure", sub () { closures(); }),
+        ("closure options", sub () { closure_options(); }),
+        ("closure value", sub () { out += closure_value(2) + " "; }),
+        ("closure immediate", sub () { out += closure_immediate(2) + " "; }),
+        ("closure capture", sub () { out += closure_capture(2) + " "; }),
     );
     # each case runs often enough to run on every tier; every run gives the same
     foreach list<auto> i in (cases) {

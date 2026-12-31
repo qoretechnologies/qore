@@ -9153,6 +9153,11 @@ __attribute__((noinline, cold)) void set_toplevel_code_parse_options(const QoreP
     rc_get_tls_ref().setParseOptions(po);
 }
 
+bool runtime_parse_options_match(const QoreParseOptions& po) {
+    ThreadData* td = thread_data.get();
+    return td->runtime_po_state.po == apply_runtime_po_override(td, po);
+}
+
 __attribute__((noinline, cold)) void set_function_parse_options(const QoreParseOptions& po) {
     ThreadData* td = thread_data.get();
     assert(td->current_pgm);

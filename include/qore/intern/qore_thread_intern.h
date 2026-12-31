@@ -1389,6 +1389,10 @@ DLLLOCAL void swap_toplevel_code_parse_options(const QoreParseOptions& po, const
 */
 DLLLOCAL void set_toplevel_code_parse_options(const QoreParseOptions& po);
 
+//! Returns true if code with the given options can run in the current frame: the thread's runtime options are those
+//! that entering the code would set (enter_compiled_body_options())
+DLLLOCAL bool runtime_parse_options_match(const QoreParseOptions& po);
+
 //! Sets the runtime parse options of the thread for the lowered code of a function, method or closure that follows
 //! (QoreIROpcode::SetCodeParseOptions)
 /** The code of a module compiled ahead of time also keeps the restrictions that the module inherited from the Program

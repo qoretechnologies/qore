@@ -2160,6 +2160,11 @@ static bool qore_ir_native_closure_call_eligible(bool call_gives_args,
         int arg_start, int nargs,
         const std::vector<BatchCalleeParamKind>& param_kinds,
         const std::vector<QoreIRValueFacts>* lowered_facts = nullptr) {
+    // the native code of a closure runs with the options of the code that calls it; the callers that call it without
+    // the facts of its body (no captured variables) have not asked for them with findBatchCallee()
+    if (!ir_func || !qore_ir_call_keeps_parse_options(*ir_func, variant)) {
+        return false;
+    }
     // the native code of a closure takes a reference of its own to each argument; whether a parameter of the closure
     // takes its argument over is known only from its IR, which the AOT compiler does not cache for a closure: a call
     // that gives the closure an argument is made by the consume path then (issue #6262)
@@ -45422,6 +45427,8 @@ bool QoreIRToLLVM::lowerInstruction(const QoreIRInstruction* inst, llvm::Functio
                         if (aot_direct_closure_fast_entry && aot_debugger_checks != AOTDebuggerChecks::All
                                 && current_ir_func && closure && !closure->isInMethod()
                                 && (!captures || captures->empty()) && variant
+                                // the entry runs the closure with the options of the calling code
+                                && qore_ir_call_keeps_parse_options(*current_ir_func, variant)
                                 && !QORE_ENV_IS_SET("QORE_DISABLE_AOT_DIRECT_CLOSURE_FAST_ENTRY")
                                 && shortcutTakesArguments(immediate_closure_info, variant, closure_call->expr,
                                     inst->operands, 1, nargs, call_gives_args)) {

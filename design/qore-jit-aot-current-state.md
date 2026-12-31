@@ -100,7 +100,8 @@ an AOT image with the function, never those of its Program, which each parse can
 They are not known if a parse directive changes them inside the body
 (`StatementBlock::parse_options_vary`).  The native entry of a call through a reference
 compares the options of the body with those in effect
-(`qore_rt_try_call_jit_callref_entry_t()`).  The entry of a function of another module sets
+(`qore_rt_try_call_jit_callref_entry_t()`), as does a closure that the IR interpreter runs
+inline (`runtime_parse_options_match()`).  The entry of a function of another module sets
 them, and the entries that run only operations on numbers need none (native leaves, the
 call-reference entries of AOT code).
 
