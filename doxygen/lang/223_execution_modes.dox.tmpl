@@ -400,11 +400,11 @@ qore --exec-mode=tiered --jit-jit-threshold=500 script.qr
     it and no reference is taken to it.  Such a variable has no entry in the hash that \c get_local_vars()
     returns.  Which variables appear on the stack can depend on how the function was called.
 
-    A call can also have no frame of its own on the stack of local variables.  A frame number obtained by
-    counting calls can then select a different call.  In that case \c get_local_vars() can show another call's
-    variables and \c set_local_var_value() can change a variable of the same name in that call.  The latter
-    raises \c UNKNOWN-VARIABLE if the name is absent from the frame it searches.  Use the variable directly
-    when possible.
+    A call can also have no frame of its own on the stack of local variables, as when the IR interpreter runs
+    the function inline or native code calls it directly.  A frame number selects the same call in every mode:
+    if the frame, or a frame before it, is such a call, both functions raise \c AOT-FRAME-ERROR instead of
+    showing or changing the variables of another call.  \c set_local_var_value() raises \c UNKNOWN-VARIABLE if
+    the name is absent from the frame.  Use the variable directly when possible.
 
     In all four modes, @ref Qore::PO_ALLOW_DEBUGGER "PO_ALLOW_DEBUGGER" in the %Program that contains the
     function gives each call a complete frame, even when no debugger is attached.  For code compiled with
@@ -697,14 +697,10 @@ warning: a debugger is attached while code compiled without debugging (qcc -g) i
         variables that the native code keeps on the stack are read and set as in
         interpreted code
 
-    The frames are matched with the calls on the call stack of the thread up to
-    the first frame of top-level code, the first call of a builtin function,
-    such as @ref Qore::Program::run() "Program::run()" or
-    @ref Qore::call_function() "call_function()", or the first call made from
-    another @ref Qore::Program "Program" (as when the code of a child Program
-    calls get_local_vars() from a closure called by AOT-compiled code): calls
-    without a frame beyond it are not recognized, and the frames found there
-    can be those of other calls.  The local variables of the top-level code of a
+    The frames are matched with the calls on the call stack of the thread, also with
+    those that builtin functions make, such as @ref Qore::Program::run() "Program::run()" or
+    @ref Qore::call_function() "call_function()", and those made from another
+    @ref Qore::Program "Program".  The local variables of the top-level code of a
     @ref Qore::Program "Program" are on the stack and can be read and set also
     from AOT-compiled code.
 
@@ -714,8 +710,8 @@ warning: a debugger is attached while code compiled without debugging (qcc -g) i
     code; a call that native code makes directly runs native code without a
     frame also then.  These functions tell such a frame by the location where
     it runs, which in native code is a location constant of the compiled image;
-    a frame whose location is not known (past the end of the matching
-    described above) is taken to run native code.
+    a frame whose location is not known (past the first call made by a builtin
+    function or from another @ref Qore::Program "Program") is taken to run native code.
 
     Where the AOT metadata does not tell which variables are kept in native
     code (AOT binaries compiled before they were recorded, AOT binary format

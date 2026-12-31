@@ -7588,6 +7588,14 @@ public:
         return stmt;
     }
 
+    //! an inlined call has no frame on the stack of local variables (qore#10307)
+    /** A closure gets one if a variable that it captured needs it (interpreterInlineClosureNeedsFrame()); it holds the
+        captured variables only, so that it is not one that can be inspected either
+    */
+    DLLLOCAL bool hasLocalVarFrame() const override {
+        return false;
+    }
+
 private:
     const QoreProgramLocation* loc = nullptr;
     //! the called user variant, which outlives the location (supplies call name and compiled code Program)

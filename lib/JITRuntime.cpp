@@ -17217,7 +17217,8 @@ struct QoreFrameCode {
     }
 };
 
-// Stack location for JIT/AOT-executed frames.
+// Stack location for JIT/AOT-executed frames; the helper that makes the call pushes a frame on the stack of local
+// variables for it (ThreadFrameBoundaryHelper, or ThreadCallFrameHelper for a method)
 class QoreJITStackLocation : public QoreInternalStackLocation {
 public:
     //! \a call_name must outlive the location: the variant's name (UserVariantBase::getCallName()), built once, or a
@@ -17317,9 +17318,14 @@ public:
         pop();
     }
 
+    //! A native entry keeps its local variables in native code, and the call pushes no frame boundary (qore#10307)
+    DLLLOCAL bool hasLocalVarFrame() const override {
+        return false;
+    }
+
     //! Pops the frame (see the destructor), for qore_rt_pop_native_call_frame()
-    /** Not virtual: QoreAOTNativeCallStackLocation, the only class derived from this one, adds no member, and the
-        destructors of both do nothing beyond the pop (their members and those of QoreStackLocation are pointers and a
+    /** Not virtual: the classes derived from this one add no member, and the destructors of all of them do nothing
+        beyond the pop (their members and those of QoreStackLocation are pointers and a
         reference), so the storage of either frame can be reused once it is popped; a virtual destructor call through
         the base class was an out-of-line call for every native call frame (#5578)
     */
@@ -17470,6 +17476,16 @@ public:
             : QoreNativeCallStackLocation(thread_data, call_name, statements, nullptr) {
         // the frame of a native cross-module call records the caller's Program (qore#7101)
         pushAot(call_loc, callee_loc);
+    }
+};
+
+//! The call stack frame of a direct native call whose caller pushed a frame boundary for it (qore#10307)
+class QoreNativeCallWithFrameStackLocation final : public QoreNativeCallStackLocation {
+public:
+    using QoreNativeCallStackLocation::QoreNativeCallStackLocation;
+
+    DLLLOCAL bool hasLocalVarFrame() const override {
+        return true;
     }
 };
 
@@ -28721,7 +28737,7 @@ static uint64_t qore_rt_call_self_recursive_aot_impl(AotFunctionPtr self_fn,
     // runtime location, as the frames that the other call helpers push; the frame stays on the stack until the
     // parameters, which hold the arguments, have been released, so that their destructors see the call, as in the
     // AST interpreter (qore#9978)
-    std::optional<QoreNativeCallStackLocation> frame;
+    std::optional<QoreNativeCallWithFrameStackLocation> frame;
     frame.emplace(get_thread_data_for_native_calls(), uvb->getCallName(), QoreFrameCode::fromVariant(uvb));
     uint64_t result_bits = 0;
     if (body_locals_ok) {
