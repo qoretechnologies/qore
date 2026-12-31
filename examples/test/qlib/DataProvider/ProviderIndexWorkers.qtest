@@ -48,6 +48,8 @@ public class ProviderIndexWorkersTest inherits QUnit::Test {
         addTestCase("a worker setup error is reported and no further workers are started", \setupErrorTest());
         addTestCase("without MessagePack, a worker build is run in the calling process", \noMessagePackTest());
         addTestCase("cancelled workers are stopped and publish nothing", \cancelTest());
+        addTestCase("failed worker thread start aborts and waits for already-started workers",
+            \workerThreadStartFailureTest());
 
         set_return_value(main());
     }
@@ -562,5 +564,248 @@ exit(ProviderIndex::runIndexWorker(ARGV[0], sub () {
         assertEq(expected_mode, actual_mode,
             sprintf("setup-error worker exec mode must match requested mode (expected=%s actual=%y)",
                 expected_mode, actual_mode));
+    }
+
+    workerThreadStartFailureTest() {
+        checkModules(True);
+        if (PlatformOS == "Windows") {
+            testSkip("FIFOs are not used on Windows");
+        }
+
+        string dir = make_tmp_dir();
+        on_exit remove_tree(dir);
+        on_exit restoreEnv();
+
+        string index_dir = dir + "/index";
+        mkdir(index_dir, 0700);
+        string started_fifo = dir + "/started.fifo";
+        string tripped_fifo = dir + "/tripped.fifo";
+        string release_fifo = dir + "/release.fifo";
+        mkfifo(started_fifo, 0600);
+        mkfifo(tripped_fifo, 0600);
+        mkfifo(release_fifo, 0600);
+        string flag_file = dir + "/first-batch.flag";
+        string started_log = dir + "/started.log";
+        string done_log = dir + "/done.log";
+
+        # worker script: batch 1 signals started_fifo, blocks on release_fifo, then records whether
+        # its staging directory is still present before exiting; any later batch records extra_batch
+        string worker_script = dir + "/worker.q";
+        {
+            File f();
+            f.open2(worker_script, O_CREAT | O_TRUNC | O_WRONLY, 0700);
+            f.write(sprintf("%%modern
+{
+    File lf();
+    lf.open2(%y, O_CREAT | O_APPEND | O_WRONLY, 0600);
+    lf.write(ARGV[0] + \"\\n\");
+    lf.close();
+}
+bool first = False;
+try {
+    File ff();
+    ff.open2(%y, O_CREAT | O_EXCL | O_WRONLY, 0600);
+    ff.write(\"1\\n\");
+    ff.close();
+    first = True;
+} catch () {
+}
+if (first) {
+    File sf();
+    sf.open2(%y, O_WRONLY);
+    sf.write(\"started\\n\");
+    sf.close();
+    ReadOnlyFile rf(%y);
+    rf.readLine();
+    rf.close();
+    File df();
+    df.open2(%y, O_CREAT | O_APPEND | O_WRONLY, 0600);
+    df.write(sprintf(\"staging_exists:%%d\\n\", is_dir(dirname(ARGV[0])) ? 1 : 0));
+    df.close();
+} else {
+    File df();
+    df.open2(%y, O_CREAT | O_APPEND | O_WRONLY, 0600);
+    df.write(\"extra_batch\\n\");
+    df.close();
+}
+exit(0);
+", started_log, flag_file, started_fifo, release_fifo, done_log, done_log));
+            f.close();
+        }
+
+        string qore = TestInterpreter::qore_interpreter();
+        if (qore.find(DirSep) >= 0) {
+            qore = normalize_dir(qore);
+        }
+        list<string> worker_cmd = (qore,) + TestInterpreter::child_interpreter_options(get_script_path())
+            + (worker_script,);
+        string qlib_dir = normalize_dir(get_script_dir() + "/../../../../qlib");
+        string helper_path = normalize_dir(get_script_dir() + "/../../ProviderIndexTestHelper.qm");
+
+        # driver script: attaches a DebugProgram breakpoint on ProviderIndex.qc's worker background
+        # statement; on hit 2, waits for worker 0 to start batch 1 (started_fifo), forces worker 1
+        # to fail with THREAD-CREATION-FAILURE, and signals tripped_fifo when the exception fires
+        string driver_script = dir + "/driver.q";
+        {
+            File f();
+            f.open2(driver_script, O_CREAT | O_TRUNC | O_WRONLY, 0700);
+            f.write(sprintf("%%modern
+%%allow-debugger
+%%prepend-module-path %s
+%%requires DataProvider
+%%requires ProviderIndex
+%%requires %s
+
+class FailSecondWorker inherits DebugProgram {
+    public {
+        int saved = get_default_thread_stack_size();
+        int hits = 0;
+        bool tripped = False;
+        bool notified = False;
+        Breakpoint bp;
+    }
+    onStep(ProgramControl pgm, int bsid, *int sid, *int bpid, reference flow, reference rs, reference rtid) {
+        if (exists bpid) {
+            ++hits;
+            if (hits == 2 && !tripped) {
+                tripped = True;
+                # wait until worker 0 is running batch 1 before failing worker 1
+                ReadOnlyFile sr(%y);
+                sr.readLine();
+                sr.close();
+                set_default_thread_stack_size(1 << 50);
+            }
+        }
+        rs = DebugRun;
+    }
+    onAttach(ProgramControl pgm, reference rs, reference rtid) { rs = DebugRun; }
+    onDetach(ProgramControl pgm, reference rs, reference rtid) { rs = DebugRun; }
+    onException(ProgramControl pgm, int sid, hash<auto> ex, reference dismiss, reference rs, reference rtid) {
+        if (tripped && !notified && ex.err == \"THREAD-CREATION-FAILURE\") {
+            notified = True;
+            set_default_thread_stack_size(saved);
+            if (bp) {
+                bp.setEnabled(False);
+            }
+            File tf();
+            tf.open2(%y, O_WRONLY);
+            tf.write(\"tripped\\n\");
+            tf.close();
+        }
+        rs = DebugRun;
+    }
+    onExit(ProgramControl pgm, int sid, reference rv, reference rs, reference rtid) { rs = DebugRun; }
+    onFunctionEnter(ProgramControl pgm, int sid, reference rs, reference rtid) { rs = DebugRun; }
+    onFunctionExit(ProgramControl pgm, int sid, reference rv, reference rs, reference rtid) { rs = DebugRun; }
+}
+
+string pi_path = %y;
+list<string> lines = ReadOnlyFile::readTextFile(pi_path).split(\"\\n\");
+int target_line = 0;
+for (int i = 0; i < lines.size(); ++i) {
+    if (lines[i].find(\"background sub () {\") >= 0) {
+        target_line = i + 1;
+        break;
+    }
+}
+if (!target_line) {
+    throw \"TEST-ERROR\", \"ProviderIndex worker background line not found\";
+}
+
+*ProgramControl pi_pc;
+int stmt_id = 0;
+foreach ProgramControl pc in (ProgramControl::getAllPrograms()) {
+    try {
+        int id = pc.findStatementId(pi_path, target_line);
+        if (id > 0) {
+            pi_pc = pc;
+            stmt_id = id;
+            break;
+        }
+    } catch () {
+    }
+}
+if (!pi_pc) {
+    throw \"TEST-ERROR\", \"ProviderIndex ProgramControl not found for \" + pi_path;
+}
+
+FailSecondWorker dbg();
+dbg.addProgram(pi_pc);
+Breakpoint bp();
+bp.setEnabled(True);
+pi_pc.assignBreakpoint(bp);
+bp.assignStatement(stmt_id);
+dbg.bp = bp;
+
+code<nothing()> restore_index_dir = ProviderIndexTestHelper::use_provider_index_dir(%y, True);
+on_exit restore_index_dir();
+
+hash<ProviderIndexCreateOptions> opts = <ProviderIndexCreateOptions>{
+    \"load_known_factories\": False,
+    \"load_typescript_actions\": False,
+    \"workers\": 2,
+    \"worker_command\": (%s,),
+};
+
+string caught = \"\";
+{
+    on_exit {
+        set_default_thread_stack_size(dbg.saved);
+        bp.setEnabled(False);
+        dbg.removeProgram(pi_pc);
+    }
+    try {
+        ProviderIndex::createDataProviderIndex(NOTHING, %y, opts);
+    } catch (hash<ExceptionInfo> ex) {
+        caught = ex.err;
+    }
+}
+bool done_exists = is_file(%y);
+string done_text = done_exists ? trim(ReadOnlyFile::readTextFile(%y)) : \"MISSING\";
+int started_count = is_file(%y) ? trim(ReadOnlyFile::readTextFile(%y)).split(\"\\n\").size() : 0;
+printf(\"RESULT:caught=%%s:tripped=%%d:done=%%s:started=%%d\\n\", caught, dbg.tripped ? 1 : 0, done_text, started_count);
+", qlib_dir, helper_path, started_fifo, tripped_fifo, qlib_dir + "/ProviderIndex/ProviderIndex.qc", index_dir,
+                (map sprintf("%y", $1), worker_cmd).join(", "), index_dir,
+                done_log, done_log, started_log, started_log));
+            f.close();
+        }
+
+        # three batches so worker 0 would pick up another batch if abort were not set
+        setEnv("QORE_DATA_PROVIDERS", registration_module + PathSep + registration_module + PathSep
+            + registration_module + PathSep);
+        setEnv("QORE_PROVIDER_INDEX_FIXTURE_MODULE", provider_module);
+
+        TestFifoGuard::FifoGuard tripped_guard(tripped_fifo, False);
+        Queue driver_out();
+        background sub () {
+            string out;
+            int rc;
+            on_exit {
+                tripped_guard.peerExited("driver exited before tripping worker 1 failure: " + out);
+            }
+            string cmd = sprintf("QORE_MODULE_DIR=%s %s %s 2>&1",
+                qlib_dir, qore, driver_script);
+            out = backquote(cmd, \rc);
+            driver_out.push({"out": out, "rc": rc});
+        }();
+
+        # wait until worker 0 is running batch 1 and worker 1 has thrown THREAD-CREATION-FAILURE,
+        # then release worker 0 so it can finish batch 1
+        ReadOnlyFile tr = tripped_guard.openForRead();
+        assertEq("tripped", trim(tr.readLine()), "worker 1 start failed while worker 0 was running");
+        tr.close();
+        {
+            File rf();
+            rf.open2(release_fifo, O_WRONLY);
+            rf.write("go\n");
+            rf.close();
+        }
+
+        hash<auto> res = driver_out.get(30s);
+        assertEq(0, res.rc, "driver exited cleanly: " + res.out);
+        assertRegex("RESULT:caught=THREAD-CREATION-FAILURE:tripped=1:done=staging_exists:1:started=1",
+            res.out, "driver must wait for worker 0 while staging dir exists and abort remaining batches: " + res.out);
+        assertEq((), (map $1, readIndexFiles(index_dir).keyIterator(), $1 =~ /^\./) ?? (),
+            "no staging files left after worker thread start failure");
     }
 }
