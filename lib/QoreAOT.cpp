@@ -38545,6 +38545,21 @@ void buildAOTSlotMap(const QoreIRFunction& func, AOTSlotMap& slots, bool seed_ir
             }
         }
     }
+
+    // A variable that only the instructions that instantiate and release it name, as its value is stored and read by an
+    // expression that the runtime evaluates whole (one that the head of a context statement in top-level code declares;
+    // #10240), needs a slot for them.  A variable of another statement that the code declares and never uses can get
+    // one here as well.  They are assigned after all others, whose slots do not depend on them.
+    for (const auto& block : func.blocks) {
+        for (const auto& inst : block->instructions) {
+            if (inst->opcode == QoreIROpcode::InstantiateLocal || inst->opcode == QoreIROpcode::UninstantiateLocal) {
+                const auto* li = static_cast<const QoreIRLocalInstruction*>(inst.get());
+                if (li->local && (li->local->closureUse() || inst->opcode == QoreIROpcode::UninstantiateLocal)) {
+                    slots.getLocalSlot(reinterpret_cast<const void*>(li->local));
+                }
+            }
+        }
+    }
 }
 
 QoreAOTContext* buildAOTContext(const QoreIRFunction& func, int num_locals, int num_globals, int num_exprs, int num_stmts, int num_regex_cases) {
