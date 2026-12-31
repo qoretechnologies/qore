@@ -1061,6 +1061,7 @@ class ColumnarExpressionFilterTest inherits QUnit::Test {
             "m": new buffer<*int64>((5, NOTHING, 12, 300, 0)),
             "s": ("5", "0.5", "abc", "0.30000000000000000", "3e2"),
             "t": ("5", "0.5", NOTHING, "0.30000000000000000", "3e2"),
+            "u": ("0.50", "0.3", "5", "123456789.12", "abc"),
         };
         # by hand: what a record gives
         hash<string, list<auto>> known = {
@@ -1078,6 +1079,23 @@ class ColumnarExpressionFilterTest inherits QUnit::Test {
             "a text column with an exponent": (e("==", (f("s"), 300)), (5,)),
             "a text column with longer text": (e("==", (f("s"), 0.3)), (4,)),
             "a column of numbers and one of text": (e("==", (f("n"), f("s"))), (1,)),
+            "an integer and text with another form": (e("==", (f("n"), "5.0")), (1,)),
+            "an integer and text with a fraction": (e("==", (f("n"), "5.5")), ()),
+            "absolute equality has no conversion": (e("===", (f("x"), "5")), ()),
+            "absolute inequality has no conversion": (e("!==", (f("x"), "5")), (1, 2, 3, 4, 5)),
+            "short text is a float": (e("==", (f("x"), "123456789.12")), (4,)),
+            "short text with another form": (e("==", (f("x"), "0.50")), (1,)),
+            "short text is not equal to a near float": (e("==", (f("x"), "0.3")), ()),
+            "not equal to short text": (e("!=", (f("x"), "0.3")), (1, 2, 3, 4, 5)),
+            "short text, missing value": (e("==", (f("y"), "5")), (4,)),
+            "not equal to short text, missing value": (e("!=", (f("y"), "5")), (1, 2, 5)),
+            "text that is not a number": (e("!=", (f("x"), "abc")), (1, 2, 3, 4, 5)),
+            "in, floats": (e("in", (f("x"), ("0.50", "5"))), (1, 3)),
+            "not in, floats, missing value": (e(DP_OP_NOT_IN, (f("y"), ("0.50", "5"))), (2, 5)),
+            "a calculation with floats": (e("==", (e("+", (f("x"), 0.5)), "5.50")), (3,)),
+            "a text column and a float": (e("==", (f("s"), 5.0)), (1,)),
+            "a text column and a float, missing value": (e("!=", (f("t"), 5.0)), (2, 4, 5)),
+            "a column of floats and one of short text": (e("==", (f("x"), f("u"))), (1, 3, 4)),
         };
         foreach hash<auto> i in (known.pairIterator()) {
             assertEq(i.value[1], recordIds(columns, i.value[0]), i.key + ": record");
@@ -1095,12 +1113,13 @@ class ColumnarExpressionFilterTest inherits QUnit::Test {
             assertEq(NT_STRING, result.typeCode(), sprintf("date column, %s: %y", expr.exp, result));
         }
 
-        list<auto> texts = ("5", "5.0", "0.5", "0.3", "0.30000000000000000", "3e2", "1e400", "abc", "");
-        list<auto> numbers = (0, 5, 300, 0.3, 0.5, 5.0, 0.3n, 5n);
+        list<auto> texts = ("5", "5.0", "0.5", "0.50", "0.3", "123456789.12", "0.30000000000000000", "3e2", "1e400",
+            "abc", "");
+        list<auto> numbers = (0, 5, 300, 0.3, 0.5, 5.0, 123456789.12, 0.3n, 5n);
         # the number of conditions that found some records but not all
         int found = 0;
-        foreach string c in (("x", "y", "n", "m", "s", "t")) {
-            bool text = c == "s" || c == "t";
+        foreach string c in (("x", "y", "n", "m", "s", "t", "u")) {
+            bool text = inlist(c, ("s", "t", "u"));
             foreach auto v in (text ? numbers : texts) {
                 hash<string, hash<DataProviderExpression>> conditions = {
                     "in": e("in", (f(c), (v, text ? 12 : "12"))),
@@ -1120,7 +1139,7 @@ class ColumnarExpressionFilterTest inherits QUnit::Test {
                 }
                 found += checkRecordResults(columns, conditions, sprintf("%s, %s %y", c, v.type(), v));
             }
-            foreach string other in (text ? ("x", "y", "n", "m") : ("s", "t")) {
+            foreach string other in (text ? ("x", "y", "n", "m") : ("s", "t", "u")) {
                 found += checkRecordResults(columns, (map {$1: e($1, (f(c), f(other)))},
                     ("==", "!=", "<", "<=", ">", ">=")), sprintf("%s, column %s", c, other));
             }

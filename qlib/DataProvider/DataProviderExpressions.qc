@@ -567,17 +567,111 @@ auto sub dp_cmp_operand(auto value, auto other) {
     return dp_num_operand(value, other);
 }
 
-#! Returns a string as a number if it is compared with a number that its conversion could change
+#! Returns @ref True if a string has up to 15 characters and no exponent, so that a float holds each number in it
+bool sub dp_is_short_text(string value) {
+    return value.size() <= 15 && value.find("e") < 0 && value.find("E") < 0;
+}
+
+#! Returns the numbers that a string stands for in a comparison with a number, or @ref nothing if it is not a number
+/** Short text (see dp_is_short_text()) is a number if it has nothing but an optional sign, digits and a decimal point;
+    longer text and text with an exponent can also have white space around the number.
+
+    @return a hash with the following keys, or @ref nothing for other text, and for a number that is outside of the
+    range of an arbitrary-precision number (see dp_range_order()):
+    - \c exact: the number to compare with an integer or a decimal number; an integer if short text has a whole number
+    - \c floating: the number to compare with a float: a float for short text
+*/
+*hash<auto> sub dp_text_numbers(string value) {
+    # a search in text with an invalid encoding raises an error
+    if (!value.isEncodingValid()) {
+        return;
+    }
+    if (!dp_is_short_text(value)) {
+        if (!DataProvider::isNumberText(value) || DataProvider::isOutsideNumberRange(value)) {
+            return;
+        }
+        number n = number(trim(value));
+        return {"exact": n, "floating": n};
+    }
+    if (value !~ /^[+-]?([0-9]+(\.[0-9]*)?|\.[0-9]+)\z/) {
+        return;
+    }
+    if (value.find(".") < 0) {
+        return {"exact": int(value), "floating": float(value)};
+    }
+    number n = number(value);
+    return {"exact": n == floor(n) ? int(n) : n, "floating": float(value)};
+}
+
+#! Returns a string as the number that it stands for in a comparison with a number; otherwise the string
 auto sub dp_cmp_text(string value, auto other) {
     switch (other.typeCode()) {
         case NT_INT:
-        case NT_FLOAT:
         case NT_NUMBER:
-            # a float holds each number with 15 digits
-            if ((value.size() > 15 || value.find("e") >= 0 || value.find("E") >= 0)
-                    && DataProvider::isNumberText(value)) {
-                return number(trim(value));
+            return dp_text_numbers(value).exact ?? value;
+        case NT_FLOAT:
+            return dp_text_numbers(value).floating ?? value;
+    }
+    return value;
+}
+
+#! The key of the evaluation context with the numbers of the texts in a condition; template callbacks do not get it
+/** The value is a hash with the texts as keys and the results of dp_text_numbers() as values
+*/
+const DpTextNumbersKey = "dp-text-numbers";
+
+#! Returns the texts in a condition or in a part of one
+list<auto> sub dp_get_texts(auto cond) {
+    list<auto> rv = ();
+    switch (cond.typeCode()) {
+        case NT_STRING:
+            push rv, cond;
+            break;
+        case NT_LIST:
+            foreach auto value in (cond) {
+                if (value.typeCode() == NT_STRING) {
+                    push rv, value;
+                } else {
+                    rv += dp_get_texts(value);
+                }
             }
+            break;
+        case NT_HASH:
+            if (!(cond instanceof hash<DataProviderFieldReference>)) {
+                foreach hash<auto> i in (cond.pairIterator()) {
+                    rv += dp_get_texts(i.value);
+                }
+            }
+            break;
+    }
+    return rv;
+}
+
+#! Returns the evaluation context for a condition that is evaluated for many records
+/** Each text that is a number is converted here, once, and not for each record.  The numbers do not change a result: a
+    text that is not found in the context is converted when it is compared.
+*/
+*hash<auto> sub dp_add_text_numbers(*hash<auto> tc, auto cond) {
+    hash<auto> numbers = {};
+    foreach string text in (dp_get_texts(cond)) {
+        *hash<auto> known = dp_text_numbers(text);
+        if (known) {
+            numbers{text} = known;
+        }
+    }
+    return numbers ? (tc ?? {}) + {DpTextNumbersKey: numbers} : tc;
+}
+
+#! Returns a text as the number from the evaluation context that it is compared as; any other value unchanged
+auto sub dp_known_number(auto value, auto other, *hash<auto> tc) {
+    if (value.typeCode() == NT_STRING) {
+        switch (other.typeCode()) {
+            case NT_INT:
+            case NT_NUMBER:
+                return tc{DpTextNumbersKey}{value}.exact ?? value;
+            case NT_FLOAT:
+                return tc{DpTextNumbersKey}{value}.floating ?? value;
+        }
     }
     return value;
 }
@@ -596,7 +690,7 @@ auto sub dp_cmp_text(string value, auto other) {
         *int order = dp_range_order(b, a);
         return exists order ? -order : NOTHING;
     }
-    if (a.typeCode() != NT_STRING || (a.find("e") < 0 && a.find("E") < 0)
+    if (a.typeCode() != NT_STRING || !a.isEncodingValid() || (a.find("e") < 0 && a.find("E") < 0)
             || !DataProvider::isNumberText(a) || !DataProvider::isOutsideNumberRange(a)) {
         return;
     }
@@ -700,7 +794,9 @@ const DpCmpTypeCodes = {
     NT_STRING: True,
 };
 
-#! Compares two values for equality, converting a float to a number when the other value is a number
+#! Returns True if a == b, comparing text with a number as the number that it stands for
+/** A float is converted to a number when the other value is a number (see dp_cmp_operand())
+*/
 bool sub dp_eq(auto a, auto b) {
     if (a.typeCode() == b.typeCode() || !DpCmpTypeCodes{a.typeCode()} || !DpCmpTypeCodes{b.typeCode()}) {
         return a == b;
@@ -710,11 +806,22 @@ bool sub dp_eq(auto a, auto b) {
         if (exists order) {
             return False;
         }
+        if (a.typeCode() == NT_STRING) {
+            a = dp_cmp_text(a, b);
+        } else {
+            b = dp_cmp_text(b, a);
+        }
+        # the operators of the language compare text that is not a number
+        if (a.typeCode() == NT_STRING || b.typeCode() == NT_STRING) {
+            return a == b;
+        }
     }
     return dp_cmp_operand(a, b) == dp_cmp_operand(b, a);
 }
 
-#! Returns True if a < b, converting a float to a number when the other value is a number
+#! Returns True if a < b
+/** A float is converted to a number when the other value is a number (see dp_cmp_operand())
+*/
 bool sub dp_lt(auto a, auto b) {
     if (a.typeCode() == b.typeCode() || !DpCmpTypeCodes{a.typeCode()} || !DpCmpTypeCodes{b.typeCode()}) {
         return a < b;
@@ -724,11 +831,22 @@ bool sub dp_lt(auto a, auto b) {
         if (exists order) {
             return order < 0;
         }
+        if (a.typeCode() == NT_STRING) {
+            a = dp_cmp_text(a, b);
+        } else {
+            b = dp_cmp_text(b, a);
+        }
+        # the operators of the language compare text that is not a number
+        if (a.typeCode() == NT_STRING || b.typeCode() == NT_STRING) {
+            return a < b;
+        }
     }
     return dp_cmp_operand(a, b) < dp_cmp_operand(b, a);
 }
 
-#! Returns True if a <= b, converting a float to a number when the other value is a number
+#! Returns True if a <= b
+/** A float is converted to a number when the other value is a number (see dp_cmp_operand())
+*/
 bool sub dp_le(auto a, auto b) {
     if (a.typeCode() == b.typeCode() || !DpCmpTypeCodes{a.typeCode()} || !DpCmpTypeCodes{b.typeCode()}) {
         return a <= b;
@@ -738,11 +856,22 @@ bool sub dp_le(auto a, auto b) {
         if (exists order) {
             return order < 0;
         }
+        if (a.typeCode() == NT_STRING) {
+            a = dp_cmp_text(a, b);
+        } else {
+            b = dp_cmp_text(b, a);
+        }
+        # the operators of the language compare text that is not a number
+        if (a.typeCode() == NT_STRING || b.typeCode() == NT_STRING) {
+            return a <= b;
+        }
     }
     return dp_cmp_operand(a, b) <= dp_cmp_operand(b, a);
 }
 
-#! Returns True if a > b, converting a float to a number when the other value is a number
+#! Returns True if a > b
+/** A float is converted to a number when the other value is a number (see dp_cmp_operand())
+*/
 bool sub dp_gt(auto a, auto b) {
     if (a.typeCode() == b.typeCode() || !DpCmpTypeCodes{a.typeCode()} || !DpCmpTypeCodes{b.typeCode()}) {
         return a > b;
@@ -752,11 +881,22 @@ bool sub dp_gt(auto a, auto b) {
         if (exists order) {
             return order > 0;
         }
+        if (a.typeCode() == NT_STRING) {
+            a = dp_cmp_text(a, b);
+        } else {
+            b = dp_cmp_text(b, a);
+        }
+        # the operators of the language compare text that is not a number
+        if (a.typeCode() == NT_STRING || b.typeCode() == NT_STRING) {
+            return a > b;
+        }
     }
     return dp_cmp_operand(a, b) > dp_cmp_operand(b, a);
 }
 
-#! Returns True if a >= b, converting a float to a number when the other value is a number
+#! Returns True if a >= b
+/** A float is converted to a number when the other value is a number (see dp_cmp_operand())
+*/
 bool sub dp_ge(auto a, auto b) {
     if (a.typeCode() == b.typeCode() || !DpCmpTypeCodes{a.typeCode()} || !DpCmpTypeCodes{b.typeCode()}) {
         return a >= b;
@@ -766,12 +906,23 @@ bool sub dp_ge(auto a, auto b) {
         if (exists order) {
             return order > 0;
         }
+        if (a.typeCode() == NT_STRING) {
+            a = dp_cmp_text(a, b);
+        } else {
+            b = dp_cmp_text(b, a);
+        }
+        # the operators of the language compare text that is not a number
+        if (a.typeCode() == NT_STRING || b.typeCode() == NT_STRING) {
+            return a >= b;
+        }
     }
     return dp_cmp_operand(a, b) >= dp_cmp_operand(b, a);
 }
 
 #! Returns True if the value equals an element of the list, as with inlist(), comparing with dp_eq()
-bool sub dp_inlist(auto value, auto values) {
+/** @param tc the evaluation context, which can have the numbers of the texts in the list
+*/
+bool sub dp_inlist(auto value, auto values, *hash<auto> tc) {
     # Prepare the left operand only at the first numeric comparison. Text against text still compares the
     # original strings, and a match before the first numeric element needs no conversion (#10228).
     int value_kind = value.typeCode();
@@ -780,6 +931,9 @@ bool sub dp_inlist(auto value, auto values) {
     bool large_whole = floating && value.abs() >= 1e15 && value - value == 0.0 && value == floor(value);
     auto prepared;
     bool outside;
+    # the numbers that the text stands for, looked for at the first number
+    bool text_checked = False;
+    *hash<auto> text_numbers;
     foreach auto v in (values) {
         int kind = v.typeCode();
         if (kind == value_kind) {
@@ -787,13 +941,17 @@ bool sub dp_inlist(auto value, auto values) {
                 return True;
             }
         } else if (text && (kind == NT_INT || kind == NT_NUMBER || kind == NT_FLOAT)) {
-            if (!exists prepared) {
+            if (!text_checked) {
+                text_checked = True;
                 outside = exists dp_range_order(value, v);
-                prepared = outside ? value : dp_cmp_text(value, v);
+                text_numbers = outside ? NOTHING : dp_text_numbers(value);
             }
-            # A string left unchanged by dp_cmp_text() leaves the other operand unchanged too.
-            if (!outside && (prepared.typeCode() == NT_STRING ? prepared == v
-                    : prepared == dp_cmp_operand(v, prepared))) {
+            if (outside) {
+                continue;
+            }
+            auto operand = !text_numbers ? value : (kind == NT_FLOAT ? text_numbers.floating : text_numbers.exact);
+            # text that is not a number is compared with the operator of the language
+            if (operand == (text_numbers ? dp_cmp_operand(v, operand) : v)) {
                 return True;
             }
         } else if (large_whole && (kind == NT_INT || kind == NT_NUMBER)) {
@@ -818,7 +976,7 @@ bool sub dp_inlist(auto value, auto values) {
                     return True;
                 }
             }
-        } else if (dp_eq(value, v)) {
+        } else if (dp_eq(value, dp_known_number(v, value, tc))) {
             return True;
         }
     }
@@ -847,27 +1005,32 @@ bool sub dp_is_missing(auto value) {
 /** @param a the first value
     @param b the second value
     @param asked @ref True if "no value" is written in the condition, which then asks if the other value is missing
+    @param tc the evaluation context, which can have the numbers of the texts in the condition
 */
-*bool sub dp_eq3(auto a, auto b, bool asked = False) {
+*bool sub dp_eq3(auto a, auto b, bool asked = False, *hash<auto> tc) {
     bool a_missing = !exists a || a === NULL;
     bool b_missing = !exists b || b === NULL;
     if (a_missing || b_missing) {
         return asked ? a_missing && b_missing : NOTHING;
     }
-    return dp_eq(a, b);
+    return tc{DpTextNumbersKey} ? dp_eq(dp_known_number(a, b, tc), dp_known_number(b, a, tc)) : dp_eq(a, b);
 }
 
 #! Returns the result of \c nullif: no value if both values are equal, otherwise the first one
 /** A missing value is not equal to any other, as in SQL
 */
-auto sub dp_nullif(auto value, auto other) {
-    return dp_eq3(value, other) ? NOTHING : value;
+auto sub dp_nullif(auto value, auto other, *hash<auto> tc) {
+    return dp_eq3(value, other, False, tc) ? NOTHING : value;
 }
 
 #! Returns if two values are in the given order, or @ref nothing "NOTHING" (unknown) if one of them is missing
-*bool sub dp_order3(string op, auto a, auto b) {
+*bool sub dp_order3(string op, auto a, auto b, *hash<auto> tc) {
     if (!exists a || !exists b || a === NULL || b === NULL) {
         return;
+    }
+    if (tc{DpTextNumbersKey}) {
+        a = dp_known_number(a, b, tc);
+        b = dp_known_number(b, a, tc);
     }
     switch (op) {
         case DP_SEARCH_OP_LT: return dp_lt(a, b);
@@ -882,7 +1045,7 @@ auto sub dp_nullif(auto value, auto other) {
 /** Nothing is in an empty list; otherwise the result is unknown if the value is missing, and if it is not found but
     the list has a missing value.  It is also unknown if there is no list.
 */
-*bool sub dp_in3(auto value, auto values) {
+*bool sub dp_in3(auto value, auto values, *hash<auto> tc) {
     # without a list there is no answer
     if (!exists values || values === NULL) {
         return;
@@ -895,7 +1058,7 @@ auto sub dp_nullif(auto value, auto other) {
         return;
     }
     list<auto> known = select l, exists $1 && $1 !== NULL;
-    if (dp_inlist(value, known)) {
+    if (dp_inlist(value, known, tc)) {
         return True;
     }
     return known.size() < l.size() ? NOTHING : False;
@@ -943,10 +1106,10 @@ hash<auto> sub dp_condition_context(*hash<auto> tc) {
 
 #! Returns the evaluation context that a template callback gets
 *hash<auto> sub dp_callback_context(*hash<auto> tc) {
-    if (!tc{DpConditionKey}) {
+    if (!tc{DpConditionKey} && !tc{DpTextNumbersKey}) {
         return tc;
     }
-    tc -= DpConditionKey;
+    tc -= (DpConditionKey, DpTextNumbersKey);
     return tc ? tc : NOTHING;
 }
 
@@ -1096,7 +1259,8 @@ auto sub dp_eval_in_condition(hash<auto> rec, auto arg, hash<auto> tc) {
 *bool sub dp_cond_eq(hash<auto> rec, hash<DataProviderExpression> exp, *hash<auto> tc) {
     auto arg0 = dp_eval_arg3(rec, exp, 0, tc);
     auto arg1 = dp_eval_arg3(rec, exp, 1, tc);
-    return dp_eq3(arg0, arg1, dp_asks_for_missing(exp.args[0], arg0) || dp_asks_for_missing(exp.args[1], arg1));
+    return dp_eq3(arg0, arg1, dp_asks_for_missing(exp.args[0], arg0) || dp_asks_for_missing(exp.args[1], arg1),
+        tc);
 }
 
 #! Evaluates "===" as a condition: values of different types are not equal
@@ -1115,7 +1279,7 @@ auto sub dp_eval_in_condition(hash<auto> rec, auto arg, hash<auto> tc) {
 #! Evaluates "<", "<=", ">" or ">=" as a condition
 *bool sub dp_cond_order(string op, hash<auto> rec, hash<DataProviderExpression> exp, *hash<auto> tc) {
     auto arg0 = dp_eval_arg3(rec, exp, 0, tc);
-    return dp_order3(op, arg0, dp_eval_arg3(rec, exp, 1, tc));
+    return dp_order3(op, arg0, dp_eval_arg3(rec, exp, 1, tc), tc);
 }
 
 #! Evaluates a range as a condition; the upper bound is not evaluated if the value is less than the lower one
@@ -1125,12 +1289,13 @@ auto sub dp_eval_in_condition(hash<auto> rec, auto arg, hash<auto> tc) {
     auto arg0 = dp_eval_arg3(rec, exp, 0, tc);
     # the bounds are constants in most conditions
     auto bound = exp.args[1];
-    *bool lower = dp_order3(DP_SEARCH_OP_GE, arg0, bound.typeCode() == NT_HASH ? dp_eval_arg3(rec, exp, 1, tc) : bound);
+    *bool lower = dp_order3(DP_SEARCH_OP_GE, arg0, bound.typeCode() == NT_HASH ? dp_eval_arg3(rec, exp, 1, tc) : bound,
+        tc);
     if (exists lower && !lower) {
         return False;
     }
     bound = exp.args[2];
-    *bool upper = dp_order3(upper_op, arg0, bound.typeCode() == NT_HASH ? dp_eval_arg3(rec, exp, 2, tc) : bound);
+    *bool upper = dp_order3(upper_op, arg0, bound.typeCode() == NT_HASH ? dp_eval_arg3(rec, exp, 2, tc) : bound, tc);
     # with an unknown lower bound, only a value beyond the upper one decides
     return exists lower || (exists upper && !upper) ? upper : NOTHING;
 }
@@ -1148,7 +1313,7 @@ auto sub dp_eval_in_condition(hash<auto> rec, auto arg, hash<auto> tc) {
         push values, arg.typeCode() == NT_HASH ? dp_eval_arg3(rec, exp, i, tc) : arg;
     }
     # one argument that is a list has the values
-    return dp_in3(value, values.size() == 1 && values[0].typeCode() == NT_LIST ? values[0] : values);
+    return dp_in3(value, values.size() == 1 && values[0].typeCode() == NT_LIST ? values[0] : values, tc);
 }
 
 #! Evaluates a comparison of text as a condition: unknown if the text or what it is compared with is missing
@@ -5850,7 +6015,7 @@ public const hash<auto> ExtendedExpressionImplementations = {
         },
         "impl": auto sub (hash<auto> rec, hash<DataProviderExpression> exp, *hash<auto> tc) {
             auto val = dp_eval_arg(rec, exp, 0, tc);
-            return dp_nullif(val, dp_eval_arg(rec, exp, 1, tc));
+            return dp_nullif(val, dp_eval_arg(rec, exp, 1, tc), tc);
         },
     },
 

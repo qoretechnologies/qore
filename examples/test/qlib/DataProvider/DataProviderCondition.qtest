@@ -983,7 +983,7 @@ public class DataProviderConditionTest inherits QUnit::Test {
                 }
             }
         }
-        # short text stands for its number in an update and a delete; a search compares it as text for equality
+        # short text stands for its number in an update, a delete and a search
         foreach hash<auto> i in ((
             {"val": 0.1 + 0.2, "arg": "0.3", "order": 1},
             {"val": 3.0000000000000004, "arg": "3", "order": 1},
@@ -1002,11 +1002,8 @@ public class DataProviderConditionTest inherits QUnit::Test {
                 hash<auto> cond = {"f": op.value(i.arg)};
                 string label = sprintf("%y %s %y", i.val, op.key, i.arg);
                 assertEq(expected{op.key}, fits(cond, i.val), label);
-                # the order of a number and text is that of two numbers in a search as well
-                if (inlist(op.key, ("<", "<=", ">", ">="))) {
-                    assertEq(expected{op.key}, AbstractDataProviderRecordIterator::matchGeneric({"f": i.val}, cond),
-                        "search " + label);
-                }
+                assertEq(expected{op.key}, AbstractDataProviderRecordIterator::matchGeneric({"f": i.val}, cond),
+                    "search " + label);
             }
         }
         list<hash<auto>> rows = map Row + {"rate": $1}, (0.1 + 0.2, 0.3, 0.2, 0.5);
@@ -1018,6 +1015,37 @@ public class DataProviderConditionTest inherits QUnit::Test {
             MemoryProvider p(rows);
             assertEq(i.n, p.updateRecords({"name": "x"}, cond), "update " + i.op);
             assertEq(i.n, p.deleteRecords(cond), "delete " + i.op);
+        }
+        # a search finds the records that an update and a delete with the same condition change; the records by hand
+        list<auto> rates = (0.1 + 0.2, 0.3, 5.0, 1.0 / 3, 123456789.12, 0.0, -0.5);
+        foreach hash<auto> i in ((
+            {"text": "0.3", "equal": 1, "less": (5, 6)}, {"text": "0.30", "equal": 1, "less": (5, 6)},
+            {"text": ".3", "equal": 1, "less": (5, 6)}, {"text": "5", "equal": 2, "less": (0, 1, 3, 5, 6)},
+            {"text": "+5.0", "equal": 2, "less": (0, 1, 3, 5, 6)}, {"text": "0", "equal": 5, "less": (6,)},
+            {"text": "-0.50", "equal": 6, "less": ()}, {"text": "0.333333333", "less": (0, 1, 5, 6)},
+            {"text": "123456789.12", "equal": 4, "less": (0, 1, 2, 3, 5, 6)},
+            {"text": "123456789", "less": (0, 1, 2, 3, 5, 6)},
+        )) {
+            list<int> all = map $1, xrange(0, rates.size() - 1);
+            list<int> equal = exists i.equal ? (i.equal,) : ();
+            list<int> different = select all, !inlist($1, equal);
+            hash<auto> found = {
+                "==": equal, "in": equal, "!=": different, "not ==": different, "not in": different,
+                "<": i.less, "<=": (select all, inlist($1, i.less) || inlist($1, equal)),
+                ">": (select different, !inlist($1, i.less)), ">=": (select all, !inlist($1, i.less)),
+            };
+            foreach hash<auto> op in (ops.pairIterator()) {
+                hash<auto> cond = {"rate": op.value(i.text)};
+                string label = sprintf("rate %s %y", op.key, i.text);
+                assertEq(found{op.key}, (map $#, rates,
+                    AbstractDataProviderRecordIterator::matchGeneric({"rate": $1}, cond)), "search " + label);
+                foreach auto rate in (rates) {
+                    MemoryProvider p((Row + {"rate": rate},));
+                    int n = inlist($#, found{op.key}) ? 1 : 0;
+                    assertEq(n, p.updateRecords({"name": "x"}, cond), sprintf("update %y: %s", rate, label));
+                    assertEq(n, p.deleteRecords(cond), sprintf("delete %y: %s", rate, label));
+                }
+            }
         }
         # one record that is near to the number refuses the whole condition
         MemoryProvider near_provider(rows);
@@ -1065,7 +1093,7 @@ public class DataProviderConditionTest inherits QUnit::Test {
         assertThrows("WHERE-ERROR", "field \"f\"", fits, ({"f": dp_op_eq(0)}, "1e-999999999"));
     }
 
-    #! A text field that accepts numbers compares the text of a number with all its digits
+    #! A text field that accepts numbers compares its text with a number as a number with all its digits
     numberTextFieldTest() {
         hash<string, AbstractDataField> fields = {
             "ref": new QoreDataField("ref", "ref", AbstractDataProviderType::get(SoftStringOrNothingType)),

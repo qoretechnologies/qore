@@ -713,6 +713,9 @@ public class ColumnarExpressionFilter {
                 if (value.typeCode() == NT_NUMBER) {
                     return;
                 }
+                if (value.typeCode() == NT_STRING) {
+                    value = getDataFrameTextValue(df, field, value);
+                }
                 if (isComparedByValue(df, field, value)) {
                     return makeDataFrameRowMaskFromMask(compareVectorToMask(df.getColumn(field), op, value, True));
                 }
@@ -721,19 +724,59 @@ public class ColumnarExpressionFilter {
         return;
     }
 
+    #! Returns the number that short text stands for if it is compared with a column of numbers; otherwise the text
+    /** The text is converted once, and the column is compared in native code
+    */
+    private static auto getDataFrameTextValue(auto df, string field, string value) {
+        *hash<auto> numbers = dp_text_numbers(value);
+        if (!numbers) {
+            return value;
+        }
+        *string type = getDataFrameColumnType(df, field);
+        if (type != "float64" && type != "int64") {
+            return value;
+        }
+        auto n = getColumnNumber(numbers, type == "float64");
+        return n.typeCode() == NT_NUMBER ? value : n;
+    }
+
+    #! Returns the number to compare with a column of floats or integers
+    /** Short text has too few digits to be a whole number as a float if it has a fraction, so a column of integers can
+        be compared with the float
+
+        @param numbers the result of dp_text_numbers()
+        @param floating @ref True for a column of floats
+    */
+    private static auto getColumnNumber(hash<auto> numbers, bool floating) {
+        return floating || (numbers.exact.typeCode() == NT_NUMBER && numbers.floating.typeCode() == NT_FLOAT)
+            ? numbers.floating
+            : numbers.exact;
+    }
+
+    #! Returns the name of the type of a column of a DataFrame, or @ref nothing if there is no such column
+    private static *string getDataFrameColumnType(auto df, string field) {
+        list<string> types = df.dtypes();
+        return (map {$1: types[$#]}, df.columnNames()){field};
+    }
+
     #! Returns @ref True if a DataFrame would compare a column with a value differently from a single record
     /** A DataFrame compares text with a number as the operators of the language do.  A single record takes longer text
-        and text with an exponent as a number; such text can be the value, or be in the column.
+        and text with an exponent as a number, and short text as the number that it stands for; such text can be the
+        value, or be in the column.  A column of numbers is compared with short text in native code (see
+        getDataFrameTextValue()).
     */
     private static bool isComparedByValue(auto df, string field, auto value) {
         bool text = value.typeCode() == NT_STRING;
-        if (text ? dp_cmp_text(value, 0).typeCode() == NT_STRING
+        if (text ? !DataProvider::isNumberText(value)
             : (value.typeCode() != NT_INT && value.typeCode() != NT_FLOAT)) {
             return False;
         }
-        list<string> types = df.dtypes();
-        *string type = (map {$1: types[$#]}, df.columnNames()){field};
-        return text ? inlist(type, ("float64", "int64", "auto")) : type == "string";
+        *string type = getDataFrameColumnType(df, field);
+        if (!text) {
+            return type == "string";
+        }
+        return type == "auto" || (dp_cmp_text(value, 0).typeCode() != NT_STRING
+            && (type == "float64" || type == "int64"));
     }
 
     #! Builds a DataFrame row mask for one between expression, if supported
@@ -1656,6 +1699,17 @@ public class ColumnarExpressionFilter {
 
     #! Compares a vector against a scalar and returns a dense boolean mask
     private static *auto compareVectorToMask(auto vector, string op, auto value, bool by_value) {
+        # text is compared with numbers as the number that it stands for: it is converted once
+        *hash<auto> numbers;
+        if (value.typeCode() == NT_STRING && isNativeBufferComparisonOperator(op)
+                && (by_value || vector.typeCode() == NT_LIST)) {
+            numbers = dp_text_numbers(value);
+            if (numbers && vector.typeCode() == NT_BUFFER) {
+                value = isDecimalOperand(vector) ? numbers.exact : getColumnNumber(numbers, isFloatBuffer(vector));
+                numbers = NOTHING;
+                by_value = False;
+            }
+        }
         # A missing decimal or float has DPQL null semantics even for !=. A native comparison would leave
         # a missing bit in the result and could not supply a boolean DataFrame row mask.
         if (vector.typeCode() == NT_BUFFER && isNativeBufferComparisonOperator(op)
@@ -1684,7 +1738,19 @@ public class ColumnarExpressionFilter {
         }
         list<bool> mask = ();
         foreach auto raw in (vector) {
-            push mask, compareScalar(raw, op, value);
+            auto operand = value;
+            if (numbers) {
+                switch (raw.typeCode()) {
+                    case NT_INT:
+                    case NT_NUMBER:
+                        operand = numbers.exact;
+                        break;
+                    case NT_FLOAT:
+                        operand = numbers.floating;
+                        break;
+                }
+            }
+            push mask, compareScalar(raw, op, operand);
         }
         return new buffer<bool>(mask);
     }

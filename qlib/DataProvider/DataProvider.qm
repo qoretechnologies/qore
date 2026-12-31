@@ -1391,6 +1391,18 @@ pipeline.append(new QoreFilterRecordsProcessor({
     - in a comparison, a number with a fraction and the digits of the float written with 16 or 17 digits is equal to the
       float too, such as <tt>number(0.1)</tt>, which is \c 0.10000000000000001n; a whole float from \c 1e15 is compared
       with its exact value, also with an integer, and a string with an exponent or more than 15 characters as a number
+    - a string with a number is compared with a number as the number that it stands for, in searches, updates and
+      deletes: \c "5", \c "5.0" and \c "05" are equal to \c 5, \c "0.30" is equal to a decimal field of \c 0.3n, and
+      \c "10" is greater than \c 9.  A string of up to 15 characters without an exponent is a number if it has only an
+      optional sign, digits and an optional decimal point; a longer one or one with an exponent can also have white
+      space around the number.  Other text, such as \c "abc", <tt>" 5"</tt> or an empty string, is not equal to any
+      number; an update or a delete that compares its order with a number is refused.  Two strings are compared as text
+    - with \c ==, \c !=, \c in, <tt>not in</tt> and \c nullif, a value that was calculated is not found if it is only
+      near to the number of the string: the binary sum of \c 0.1 and \c 0.2 in a record is not equal to \c "0.3", nor is
+      a decimal number that has more digits.  To find a float, use a range, such as
+      <tt>\@x between 0.2999 and 0.3001</tt>, or a decimal number, which is compared by 15 digits:
+      <tt>\@x == toNumber("0.3")</tt>.  A search condition \c in with a hash still looks for the text of the number
+      among the keys
     - for a float with a float or integer, <tt>+</tt>, <tt>-</tt>, <tt>*</tt>, <tt>/</tt> and <tt>%</tt>
       calculate with the shortest decimal values that reproduce the inputs and round once to a float.
       Thus <tt>0.1 + 0.2 == 0.3</tt> and <tt>0.3 % 0.1 == 0.0</tt>. If either input needs more than
@@ -2691,6 +2703,10 @@ auto v = limit.acceptsValue(NOTHING);  # NOTHING, not 20
       @ref DataProvider::AbstractDataProvider::evalGenericConditionOperand() "evalGenericConditionOperand()" and
       @ref DataProvider::AbstractDataProvider::getUnknownField() "getUnknownField()"
       (<a href="https://github.com/qoretechnologies/qore/issues/10169">issue 10169</a>)
+    - behaviour change, also against %Qore 2.x: conditions compare a number with a string as the number that the string
+      stands for: \c 5 finds \c "5.0", \c 0.3n finds \c "0.30", and a calculated number is compared by its exact value,
+      also a text field in an update or a delete (see @ref dpql_number_float "Numbers and Floats")
+      (<a href="https://github.com/qoretechnologies/qore/issues/10434">issue 10434</a>)
     - behaviour change: \c nullif() gives its first argument if one of the arguments is missing, as in SQL; it gave no
       value for \c 0, @ref False or an empty string with a missing second argument
       (<a href="https://github.com/qoretechnologies/qore/issues/10434">issue 10434</a>)

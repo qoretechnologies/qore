@@ -89,8 +89,11 @@ private int deleteRecordsImpl(*hash<auto> where_cond, *hash<auto> search_options
       floating-point number as a floating-point number; a search compares these two by 15 digits, so the condition is
       refused if the record's number is so near to the given one that a search with the same operator has another
       result.  One such record refuses the whole update or delete, also with \c "<" and \c ">".  Text stands for the
-      number that it holds, but text with up to 15 characters and without an exponent is not refused, although a search
-      compares it with a floating-point number as text with \c "==", \c "!=" and \c "in", and can have another result
+      number that it holds, as in a search (see @ref dpql_number_float).  Text with up to 15 characters and without an
+      exponent stands for the same floating-point number in both and is not refused
+    - a text field that accepts numbers is compared with a number as a number: the text \c "5.0" is equal to \c 5, and
+      \c "10" is not less than \c 9.  Text that is not a number is not equal to one, and has no order to it: the update
+      or delete is refused.  Two texts are compared as text
     - a boolean value is compared with a boolean value; the numbers \c 1 and \c 0 and the text \c "true" and
       \c "false" in a record are the values of a boolean field that is stored in another type
     - a value of a record that cannot be read as the type of the field, such as text that is not a number in a number
@@ -946,9 +949,9 @@ public final class DataProviderCondition {
                 if (any || numeric) {
                     return val;
                 }
-                # a text field that accepts numbers holds them as text
+                # a text field that accepts numbers holds them as text, which is compared with a number as a number
                 if (codes{NT_STRING} && type.getAcceptTypeHash(){val.type()}) {
-                    return DataProviderCondition::getNumericText(val);
+                    return val;
                 }
                 break;
             case NT_LIST:
@@ -983,7 +986,15 @@ public final class DataProviderCondition {
     */
     private static auto checkElement(string field, string op, auto val, *AbstractDataProviderType type) {
         if (val.typeCode() != NT_HASH) {
-            return DataProviderCondition::checkValue(field, op, val, type);
+            auto rv = DataProviderCondition::checkValue(field, op, val, type);
+            if (DataProviderCondition::isNumeric(rv)) {
+                hash<string, bool> codes = DataProviderCondition::getTypeCodes(type);
+                # an element of a list is the same only with the same type, and a text field holds text
+                if (codes{NT_STRING} && !codes{NT_INT} && !codes{NT_FLOAT} && !codes{NT_NUMBER} && !codes{NT_ALL}) {
+                    return DataProviderCondition::getNumericText(rv);
+                }
+            }
+            return rv;
         }
         DataProviderCondition::checkHash(field, val, type);
         *hash<string, AbstractDataField> fields = type ? type.getFields() : NOTHING;
@@ -1270,16 +1281,16 @@ public final class DataProviderCondition {
 
     #! Returns the result of a comparison after checking that a search with the given value has the same one
     /** Only a float and a decimal number are checked, also one that is given as longer text or with an exponent: a
-        search compares them by 15 digits.  An integer has an exact value in both.  Shorter text is not checked: a
-        search compares it with a float as text for equality, and here it stands for its number.
+        search compares them by 15 digits.  An integer has an exact value in both.  Shorter text is not checked: it
+        stands for the same number in a search and here (see dp_text_numbers()).
     */
     private static bool checkSearch(string op, string field, auto val, auto arg, auto given, bool result) {
         if (!((val.typeCode() == NT_FLOAT && (arg.typeCode() == NT_NUMBER || arg.typeCode() == NT_STRING))
             || (arg.typeCode() == NT_FLOAT && (val.typeCode() == NT_NUMBER || val.typeCode() == NT_STRING)))) {
             return result;
         }
-        if ((val.typeCode() == NT_STRING && dp_cmp_text(val, given).typeCode() == NT_STRING)
-            || (given.typeCode() == NT_STRING && dp_cmp_text(given, val).typeCode() == NT_STRING)) {
+        if ((val.typeCode() == NT_STRING && dp_cmp_text(val, given).typeCode() != NT_NUMBER)
+            || (given.typeCode() == NT_STRING && dp_cmp_text(given, val).typeCode() != NT_NUMBER)) {
             return result;
         }
         bool search;
@@ -1330,8 +1341,10 @@ public final class DataProviderCondition {
             return;
         }
         if (val.typeCode() == NT_STRING) {
-            if (arg_number && DataProviderCondition::isNumberText(val) && !DataProvider::isOutsideNumberRange(val)) {
-                return DataProviderCondition::getComparableNumbers(field, number(val), arg);
+            # the text that a search reads as a number
+            *hash<auto> numbers = arg_number ? dp_text_numbers(val) : NOTHING;
+            if (numbers) {
+                return DataProviderCondition::getComparableNumbers(field, numbers.exact, arg);
             }
             if (arg.typeCode() == NT_DATE && exists (*date d = DataProviderCondition::getDate(val))) {
                 return DataProviderCondition::getComparableDates(field, d, arg);
@@ -1339,8 +1352,9 @@ public final class DataProviderCondition {
             return;
         }
         if (arg.typeCode() == NT_STRING) {
-            if (val_number && DataProviderCondition::isNumberText(arg)) {
-                return DataProviderCondition::getComparableNumbers(field, val, number(arg));
+            *hash<auto> numbers = val_number ? dp_text_numbers(arg) : NOTHING;
+            if (numbers) {
+                return DataProviderCondition::getComparableNumbers(field, val, numbers.exact);
             }
             if (val.typeCode() == NT_DATE && exists (*date d = DataProviderCondition::getDate(arg))) {
                 return DataProviderCondition::getComparableDates(field, val, d);

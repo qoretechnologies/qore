@@ -7749,6 +7749,10 @@ if (provider.supportsRequestObservation()) {
             }
             return;
         }
+        if (tc{DpTextNumbersKey}) {
+            a = dp_known_number(a, b, tc);
+            b = dp_known_number(b, a, tc);
+        }
         switch (op) {
             case DP_SEARCH_OP_EQ: return dp_eq(a, b);
             case DP_SEARCH_OP_NE: return !dp_eq(a, b);

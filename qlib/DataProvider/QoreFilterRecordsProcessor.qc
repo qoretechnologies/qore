@@ -68,6 +68,11 @@ public class QoreFilterRecordsProcessor inherits AbstractDataProvider {
         hash<DataProviderExpression> where_expr;
     }
 
+    private:internal {
+        #! The evaluation context with the numbers of the texts in the expression, which are converted once
+        *hash<auto> where_context;
+    }
+
     #! Creates the object with no options (for data provider navigation)
     constructor() {
     }
@@ -85,6 +90,7 @@ public class QoreFilterRecordsProcessor inherits AbstractDataProvider {
         } else if (copts.dpql_where) {
             where_expr = AbstractDataProvider::prepareExpression(DataProvider::parseDpqlExpression(copts.dpql_where));
         }
+        where_context = dp_add_text_numbers(NOTHING, where_expr);
     }
 
     #! Returns the name of this data provider
@@ -153,7 +159,7 @@ public class QoreFilterRecordsProcessor inherits AbstractDataProvider {
         if (record.typeCode() == NT_HASH && record.firstValue().typeCode() == NT_LIST) {
             return filterBulk(record);
         }
-        return AbstractDataProvider::evalGenericCondition(record, where_expr) ? record : NOTHING;
+        return AbstractDataProvider::evalGenericCondition(record, where_expr, where_context) ? record : NOTHING;
     }
 
     #! Processes data in an explicitly negotiated shape
@@ -183,7 +189,9 @@ public class QoreFilterRecordsProcessor inherits AbstractDataProvider {
             case DataProviderShape::HashOfLists:
                 return filterBulk(records);
             case DataProviderShape::RowRecords:
-                return AbstractDataProvider::evalGenericCondition(records, where_expr) ? records : NOTHING;
+                return AbstractDataProvider::evalGenericCondition(records, where_expr, where_context)
+                    ? records
+                    : NOTHING;
         }
         return processRecordImpl(records);
     }

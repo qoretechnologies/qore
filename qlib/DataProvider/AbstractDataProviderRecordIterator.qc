@@ -1408,17 +1408,23 @@ public class AbstractDataProviderRecordIterator<RecT> [legacy_raw] inherits Abst
         switch (name) {
             # "no value" in the condition asks if the field has no value
             case DP_SEARCH_OP_EQ:
-                return dp_eq3(field_value, resolved_cmd.arg, dp_is_missing(resolved_cmd.arg));
+                return dp_eq3(field_value, resolved_cmd.arg, dp_is_missing(resolved_cmd.arg), template_context);
             case DP_SEARCH_OP_NE:
-                return dp_not3(dp_eq3(field_value, resolved_cmd.arg, dp_is_missing(resolved_cmd.arg)));
+                return dp_not3(dp_eq3(field_value, resolved_cmd.arg, dp_is_missing(resolved_cmd.arg),
+                    template_context));
             case DP_SEARCH_OP_LT:
             case DP_SEARCH_OP_LE:
             case DP_SEARCH_OP_GT:
             case DP_SEARCH_OP_GE:
-                return dp_order3(name, field_value, resolved_cmd.arg);
+                return dp_order3(name, field_value, resolved_cmd.arg, template_context);
             case DP_SEARCH_OP_BETWEEN:
-                return dp_and3(dp_order3(DP_SEARCH_OP_GE, field_value, resolved_cmd.arg[0]),
-                    dp_order3(DP_SEARCH_OP_LE, field_value, resolved_cmd.arg[1]));
+                return dp_and3(dp_order3(DP_SEARCH_OP_GE, field_value, resolved_cmd.arg[0], template_context),
+                    dp_order3(DP_SEARCH_OP_LE, field_value, resolved_cmd.arg[1], template_context));
+            case DP_SEARCH_OP_IN:
+                if (resolved_cmd.arg.typeCode() == NT_LIST) {
+                    return dp_in3(field_value, resolved_cmd.arg, template_context);
+                }
+                break;
             case DP_SEARCH_OP_REGEX:
                 if (dp_is_missing(field_value)) {
                     # an invalid pattern is an error also for a record without a value
@@ -1482,7 +1488,7 @@ public class AbstractDataProviderRecordIterator<RecT> [legacy_raw] inherits Abst
             return True;
         }
         # "no value" in the condition asks if the field has no value
-        return dp_eq3(expects, val, dp_is_missing(val)) ?? False;
+        return dp_eq3(expects, val, dp_is_missing(val), template_context) ?? False;
     }
 }
 }
