@@ -2487,6 +2487,9 @@ public class HttpServer inherits HttpServer::AbstractLogger {
         #! protected by lm, which the stop itself does not hold (qore#7692)
         hash<string, Counter> stop_reserved = {};
 
+        #! The thread that stops the listeners for the stop of the server, if any (see stopListeners()); protected by lm
+        *int listeners_stop_tid;
+
         #! The threads that stop a listener whose accepts the async I/O controller stopped on its own (see
         #! startControllerStop()); started only while the server is not stopping (under stop_m), and waited for by
         #! runStop(), so that none outlives the server (qore#8666)
@@ -5018,6 +5021,99 @@ server.setCompressionLevels({"br": 4, "zstd": 3});
         runStopIntern(drain, False);
     }
 
+    #! Stops all listeners for the stop of the server; returns when each has been stopped and removed
+    /** lm is not held while a listener stops or is waited for: the stop waits for the requests of the listener, whose
+        handlers can call the server, also to stop another listener, whose stop needs lm to end.  Each stop is
+        reserved, as with stopListenerID(), so that one that another call has reserved is left to that call and waited
+        for.  Code that a listener's stop runs in this thread (its stop notification) neither starts a thread for the
+        stop of another listener nor waits for one: see runsListenersStop()
+    */
+    private:internal stopListeners() {
+        # pinned for the scope: see @ref httpserver_lock_pin
+        Gate lm_pin = lm;
+        on_exit defer_thread_cancel(sub () {
+            AutoGate ag(lm_pin);
+            remove listeners_stop_tid;
+        });
+        # the listeners that this call stopped, and the reservations that it waited for: each once, so that a listener
+        # that cannot be removed does not keep the server's stop from ending
+        hash<string, bool> stopped_ids = {};
+        hash<string, Counter> waited = {};
+        while (True) {
+            *string lid;
+            *HttpListener l;
+            *Counter reservation;
+            bool own;
+            {
+                AutoGate ag(lm_pin);
+                listeners_stop_tid = gettid();
+                foreach hash<auto> i in (listeners.pairIterator()) {
+                    # a listener that was deleted while its stop runs is no value (qore#7760): its stop thread ends the
+                    # stop by its ID (endDeletedListenerStop(), qore#8017)
+                    *HttpListener v = i.value;
+                    if (!v) {
+                        continue;
+                    }
+                    *Counter reserved = stop_reserved{i.key};
+                    if (reserved) {
+                        # the stops of other calls are waited for when no listener is left to stop here
+                        if (!l && waited{i.key} !== reserved) {
+                            (lid, l, reservation) = (i.key, v, reserved);
+                        }
+                        continue;
+                    }
+                    if (stopped_ids{i.key}) {
+                        continue;
+                    }
+                    (lid, l, own) = (i.key, v, True);
+                    break;
+                }
+                if (own) {
+                    defer_thread_cancel(sub () {
+                        reservation = stop_reserved{lid} = Priv::StopReservation::make();
+                        l.setStopReservation(reservation);
+                    });
+                }
+            }
+            if (!l) {
+                break;
+            }
+            # a request deletes the listener after the test above: its stop thread ends the stop then
+            try {
+                if (own) {
+                    stopped_ids{lid} = True;
+                    # nobody waits for a stop that was not started
+                    on_error if (l && !l.isStopStarted()) {
+                        endListenerStopReservation(lid.toInt());
+                    }
+                    l.stop();
+                } else {
+                    waited{lid} = reservation;
+                    # the other call's stop waits for a request of the listener, or of its paired QUIC listener, that
+                    # runs this stop
+                    foreach auto v in (listeners.values().iterator()) {
+                        if (*HttpListener rl = v) {
+                            rl.releaseCurrentRequestForStop();
+                        }
+                    }
+                    waitListenerStop(lid.toInt(), reservation);
+                }
+            } catch (hash<ExceptionInfo> ex) {
+                if (ex.err != "OBJECT-ALREADY-DELETED") {
+                    rethrow;
+                }
+            }
+        }
+    }
+
+    #! Returns @ref True if the calling thread stops the listeners of the server; lm must be held
+    /** Code that such a stop runs (a stop notification) does not wait for the stop of a listener: the server's stop
+        ends it.  This is so as well for code that called the server with lm held
+    */
+    private:internal bool runsListenersStop() {
+        return lm.numInside() > 1 || (exists listeners_stop_tid && listeners_stop_tid == gettid());
+    }
+
     #! Internal implementation of runStop()
     /** @param drain if @ref True, drain active connections up to drain_timeout before closing
         @param from_destructor if @ref True, skip remaining drain if interrupted and defer cancellation across
@@ -5167,28 +5263,7 @@ server.setCompressionLevels({"br": 4, "zstd": 3});
                 td.stopped_async_io = True;
             }
             if (!td.stopped_listeners) {
-                {
-                    # pinned for the scope: see @ref httpserver_lock_pin
-                    Gate lm_pin = lm;
-                    AutoGate ag(lm_pin);
-
-                    # a listener that was deleted while its stop runs is no value (qore#7760): its stop thread ends the
-                    # stop by its ID (endDeletedListenerStop(), qore#8017); so does one that a request deletes after
-                    # the test
-                    foreach auto v in (listeners.iterator()) {
-                        *HttpListener l = v;
-                        if (!l) {
-                            continue;
-                        }
-                        try {
-                            l.stop();
-                        } catch (hash<ExceptionInfo> ex) {
-                            if (ex.err != "OBJECT-ALREADY-DELETED") {
-                                rethrow;
-                            }
-                        }
-                    }
-                }
+                stopListeners();
                 td.stopped_listeners = True;
             }
             if (!td.waited_c) {
@@ -5307,7 +5382,7 @@ server.setCompressionLevels({"br": 4, "zstd": 3});
             # for lm remains interruptible (qore#10345)
             Gate lm_pin = lm;
             AutoGate ag(lm_pin);
-            bool caller_holds_lm = lm_pin.numInside() > 1;
+            bool caller_holds_lm = runsListenersStop();
             defer_thread_cancel(sub () {
                 # the ID of the first listener is 0: it is tested for existence, not for truth (qore#8055)
                 id = smap{bind} ?? nmap{bind};
@@ -5336,6 +5411,7 @@ server.setCompressionLevels({"br": 4, "zstd": 3});
                         in_cb = AsyncIoController::inCallback();
                     } catch () {
                     }
+                    Counter reservation = stop_reserved{id};
                     if (caller_holds_lm || in_cb || l.isRequestOfListener()) {
                         run_inline = True;
                     } else {
@@ -5344,7 +5420,12 @@ server.setCompressionLevels({"br": 4, "zstd": 3});
                         w.addWaiter();
                         callStopClaimedHook();
                         try {
-                            hash<auto> box = {"listener": l, "waiter": w, "logger": logger};
+                            hash<auto> box = {
+                                "listener": l,
+                                "waiter": w,
+                                "logger": logger,
+                                "reservation": reservation,
+                            };
                             if (!Priv::ListenerStop::start(l, False, box)) {
                                 ticket = new Priv::StopTicket(\Priv::run_listener_stop_thread(), remove box);
                                 background HttpServer::runListenerStopThread(ticket);
@@ -5433,9 +5514,9 @@ server.setCompressionLevels({"br": 4, "zstd": 3});
         B stops A, or a cycle of more listeners) wait forever: each stop waits for the requests of its listener
 
         A call for a listener whose stop is in progress (started by any means) waits for that stop to end, unless it
-        runs in a request of the listener or of its paired QUIC listener, or in a thread that holds the server's lock
-        of its listeners (code that the server's stop() runs for a listener, such as its stop notification), where
-        it returns at once.  A stop that has started but has not yet stopped accepting connections is not waited for.
+        runs in a request of the listener or of its paired QUIC listener, or in code that the server's stop() runs for
+        a listener, such as its stop notification, where it returns at once.  A stop that has started but has not yet
+        stopped accepting connections is not waited for.
         When called inside a callback of the async I/O controller, the stop runs inline to avoid callback-flush
         deadlocks, so an interruption or exhausted sandbox limit finishes teardown (including waiting for running
         requests) before raising.
@@ -5458,7 +5539,7 @@ server.setCompressionLevels({"br": 4, "zstd": 3});
             # for lm remains interruptible (qore#10345)
             Gate lm_pin = lm;
             AutoGate ag(lm_pin);
-            bool caller_holds_lm = lm_pin.numInside() > 1;
+            bool caller_holds_lm = runsListenersStop();
             defer_thread_cancel(sub () {
                 l = reserveListenerStopUnlocked(id, \in_progress);
                 if (in_progress) {
@@ -5476,6 +5557,7 @@ server.setCompressionLevels({"br": 4, "zstd": 3});
                         in_cb = AsyncIoController::inCallback();
                     } catch () {
                     }
+                    Counter reservation = stop_reserved{id};
                     if (caller_holds_lm || in_cb || l.isRequestOfListener()) {
                         run_inline = True;
                     } else {
@@ -5484,7 +5566,12 @@ server.setCompressionLevels({"br": 4, "zstd": 3});
                         w.addWaiter();
                         callStopClaimedHook();
                         try {
-                            hash<auto> box = {"listener": l, "waiter": w, "logger": logger};
+                            hash<auto> box = {
+                                "listener": l,
+                                "waiter": w,
+                                "logger": logger,
+                                "reservation": reservation,
+                            };
                             if (!Priv::ListenerStop::start(l, False, box)) {
                                 ticket = new Priv::StopTicket(\Priv::run_listener_stop_thread(), remove box);
                                 background HttpServer::runListenerStopThread(ticket);
@@ -5625,9 +5712,9 @@ server.setCompressionLevels({"br": 4, "zstd": 3});
         if (stop_reserved{id}) {
             # a call in a request of the listener (or of its paired QUIC listener) does not wait for the stop, which
             # waits for that request; nor does a call in a thread that held lm already (the stop's end needs it, see
-            # listenerStopped())
+            # listenerStopped()), or that runs the server's stop of its listeners (see runsListenersStop())
             # a listener that was deleted cannot tell: a call in any request does not wait then (qore#8017)
-            if (lm.numInside() == 1 && (l ? !l.isRequestOfListener() : !Priv::current_request)) {
+            if (!runsListenersStop() && (l ? !l.isRequestOfListener() : !Priv::current_request)) {
                 in_progress = stop_reserved{id};
             }
             return;
@@ -14798,6 +14885,13 @@ public class HttpListener inherits Qore::Socket, HttpServer::HttpListenerInterfa
     }
     #! @endcond
 
+    #! @cond nodoc
+    #! Returns @ref True once a stop of the listener has begun; internal
+    final bool isStopStarted() {
+        return exit || stopped;
+    }
+    #! @endcond
+
     #! Returns @ref True if the calling thread runs a request of this listener or of its paired QUIC listener
     /** A call that would wait for the stop of the listener does not wait then: the stop waits for that request
         (qore#7692)
@@ -23014,6 +23108,7 @@ nothing sub run_listener_stop_thread(hash<auto> box) {
     *HttpListener l = remove box.listener;
     *StopWaiter waiter = remove box.waiter;
     *LoggerInterface lg = remove box.logger;
+    *Counter reservation = remove box.reservation;
     remove box;
     if (waiter) {
         waiter.setFlusherTid(gettid());
@@ -23022,6 +23117,12 @@ nothing sub run_listener_stop_thread(hash<auto> box) {
     try {
         if (l) {
             l.stop();
+            # another call had begun the stop directly (HttpListener::stop(), or the stop of the TCP listener that a
+            # QUIC listener is paired with): the call above returned at once, and the listener is stopped and removed
+            # when the reservation ends
+            if (reservation) {
+                reservation.waitForZero();
+            }
         }
     } catch (hash<ExceptionInfo> ex) {
         err = ex;

@@ -1,0 +1,21 @@
+#!/usr/bin/env qore
+# -*- mode: qore; indent-tabs-mode: nil -*-
+# Copyright (C) 2026 Qore Technologies, s.r.o.
+# test-exec-mode: children - the stops run in worker processes that set their execution mode
+# test-platform: macos - closing listening sockets and connections in threads that stop a server at the same time
+
+%modern
+
+%requires QUnit
+%requires Util
+%requires ../../ExecModeHarness.qm
+%requires ../../TestInterpreter.qm
+%include HttpServerConcurrentStops.qc
+
+%exec-class HttpServerConcurrentStopsPart2
+
+#! runs part 2 of 4 of the cases of HttpServerConcurrentStopsBase: --exec-mode=ir
+class HttpServerConcurrentStopsPart2 inherits HttpServerConcurrentStopsBase {
+    constructor() : HttpServerConcurrentStopsBase("HttpServerConcurrentStopsPart2", 2) {
+    }
+}
