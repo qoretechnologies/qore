@@ -83,12 +83,14 @@ public class CsvWriteDataProvider inherits DataProvider::AbstractDataProvider {
                     "for local `file://` locations, environment variables (`$VAR`, `${VAR}`, `$(VAR)`) are "
                     "substituted with `Util::substitute_env_vars()`, where an undefined variable becomes an empty "
                     "string and `$` has no escape syntax",
+                "exclusive_with": ("stream",),
             },
             "stream": <DataProviderOptionInfo>{
                 "display_name": "Output stream",
                 "short_desc": "An output stream object for the CSV data",
                 "type": AbstractDataProviderType::get(new Type("OutputStream")),
                 "desc": "An output stream for CSV data; mutually exclusive with \"path\"",
+                "exclusive_with": ("path",),
             },
             "block": <DataProviderOptionInfo>{
                 "display_name": "Block size",

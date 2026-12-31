@@ -84,12 +84,14 @@ public class JsonFileReadDataProvider inherits DataProvider::AbstractDataProvide
                     "class_file_location_handler_1_1_file_location_handler.html"
                     "#a29c2338efc901a6b8f24542505e2a094)",
                 "example_value": "/tmp/data.json",
+                "exclusive_with": ("stream", "data"),
             },
             "stream": <DataProviderOptionInfo>{
                 "display_name": "Input stream",
                 "short_desc": "The input stream to read from",
                 "type": AbstractDataProviderType::get(new Type("InputStream")),
                 "desc": "An input stream to read JSON data from; mutually exclusive with `path` and `data`",
+                "exclusive_with": ("path", "data"),
             },
             "data": <DataProviderOptionInfo>{
                 "display_name": "Data",
@@ -97,6 +99,7 @@ public class JsonFileReadDataProvider inherits DataProvider::AbstractDataProvide
                 "type": AbstractDataProviderTypeMap."string",
                 "desc": "JSON data provided directly as a string; mutually exclusive with `path` and `stream`",
                 "example_value": "[{\"name\": \"Alice\", \"age\": 30}]",
+                "exclusive_with": ("path", "stream"),
             },
             "encoding": <DataProviderOptionInfo>{
                 "display_name": "Encoding",

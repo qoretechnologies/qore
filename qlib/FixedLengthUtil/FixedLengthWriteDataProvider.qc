@@ -76,12 +76,14 @@ public class FixedLengthWriteDataProvider inherits DataProvider::AbstractDataPro
                     "is handled by a call to [FileLocationHandler::getOutputStreamForLocation()]("
                     "https://qoretechnologies.com/manual/qorus/current/qore/modules/FileLocationHandler/html/"
                     "class_file_location_handler_1_1_file_location_handler.html#a9d1ca411ea23126280b9d2e4b4b3ede9",
+                "exclusive_with": ("stream",),
             },
             "stream": <DataProviderOptionInfo>{
                 "display_name": "Output stream",
                 "short_desc": "An output stream object for the fixed-length data",
                 "type": AbstractDataProviderType::get(new Type("OutputStream")),
                 "desc": "an output stream for fixed-length data; mutually exclusive with \"path\"",
+                "exclusive_with": ("path",),
             },
             "spec": <DataProviderOptionInfo>{
                 "display_name": "Record descriptions",
