@@ -82,6 +82,7 @@ class AsyncApiNotTest inherits QUnit::Test {
         addTestCase("values", \valueTest());
         addTestCase("not in not", \nestedTest());
         addTestCase("published document", \publishedTest());
+        addTestCase("places of a \"not\"", \placeTest());
         addTestCase("values as they are sent and received", \convertedTest());
         addTestCase("dates without a format", \dateTest());
         addTestCase("alternatives with not", \alternativeTest());
@@ -171,6 +172,19 @@ class AsyncApiNotTest inherits QUnit::Test {
         SandboxManager::freezePublishedObjects(api, ());
         assertEq(("#/components/schemas/text",), keys api.getNotSchemas());
         assertEq(NotSchemaRows::Invalid, check(schema, False, "a"));
+    }
+
+    #! A "not" is found wherever it is in the document
+    private placeTest() {
+        # each document has only one "not", so that no other one makes the schema known that it refers to
+        SchemaObject schema = load({
+            "text": {"type": "string"},
+            "a": {"allOf": ({"not": {"$ref": "#/components/schemas/text"}},)},
+        }).components.schemas.a;
+        foreach bool send in (True, False) {
+            assertEq(NotSchemaRows::Valid, check(schema, send, 5), sprintf("in a list, send: %y", send));
+            assertEq(NotSchemaRows::Invalid, check(schema, send, "a"), sprintf("in a list, send: %y", send));
+        }
     }
 
     #! A single value for an array is a list with one element, once for each schema

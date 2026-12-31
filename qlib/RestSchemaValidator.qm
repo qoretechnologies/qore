@@ -118,6 +118,9 @@ module RestSchemaValidator {
     - added @ref RestSchemaValidator::RestSchemaPathParams "RestSchemaPathParams" for shared open path parameter
       discovery, single-segment serialization, dot-segment, empty-segment, and query/fragment delimiter (\c "?" and
       \c "#") refusal, and raw parameter string preservation across REST schema data providers
+    - checking a value takes less work if its schema has no \c enum or \c not
+    - added @ref RestSchemaValidator::NotSchemaHandOver "NotSchemaHandOver", which only the modules that check values
+      use
 
     @subsection restschemavalidator_2_25 RestSchemaValidator v2.25
     - added shared boolean formatting for query and header parameters and case-insensitive header override checks
@@ -596,8 +599,8 @@ public namespace RestSchemaValidator {
     #! as dates, and not as the text that is sent
     thread_local *bool unsent_result;
 
-    #! The value that a \c "not" is about, for the next method that the thread calls (see NotSchemaValue::give())
-    thread_local *hash<auto> given_not_value;
+    #! The object with the value that a \c "not" is about in this thread (see NotSchemaValue::getPlace())
+    thread_local *NotSchemaHandOver not_hand_over;
 
     #! Thread-local staging cache for deferred type builds in an active catalog publication batch
     /** Scoped to the current thread's @ref DataProvider::DataProvider::getPublicationBatchId() "getPublicationBatchId()";
@@ -1732,26 +1735,30 @@ public namespace RestSchemaValidator {
 
         #! Checks the text of a value
         private checkStringIntern(string path, string method, string name, string value) {
-            string pl = getPathLabel();
-            string ml = getMethodLabel();
             # minLength and maxLength are based on the number of characters in the string, not bytes
             if (exists maxLength && value.length() > maxLength)
                 throw "SCHEMA-VALIDATION-ERROR",
                     sprintf("Parameter %y for %s %y and %s %y is too long (maxLength: %d, actual: %d)",
-                        name, pl, path, ml, method, maxLength, value.length());
+                        name, getPathLabel(), path, getMethodLabel(), method, maxLength, value.length());
             if (exists minLength && value.length() < minLength)
                 throw "SCHEMA-VALIDATION-ERROR",
                     sprintf("Parameter %y for %s %y and %s %y is too short (minLength: %d, actual: %d)",
-                        name, pl, path, ml, method, minLength, value.length());
+                        name, getPathLabel(), path, getMethodLabel(), method, minLength, value.length());
             if (exists pattern && !getPatternRegex(pattern).match(value))
                 throw "SCHEMA-VALIDATION-ERROR",
                     sprintf("Parameter %y for %s %y and %s %y does not fit the parameter string pattern "
-                        "(pattern: %y)", name, pl, path, ml, method, pattern);
-            if ((enumValues || enumValueList) && !enumValues{value}
-                && (unsent_result || !(select enumDates, NotSchemaCheck::isSentDate(value, $1))))
+                        "(pattern: %y)", name, getPathLabel(), path, getMethodLabel(), method, pattern);
+            if ((enumValues || enumValueList) && !enumValues{value}) {
+                checkEnumDates(path, method, name, value);
+            }
+        }
+
+        #! Refuses a text that is not in the enumeration, unless it is the text of a date in the enumeration
+        private:internal checkEnumDates(string path, string method, string name, string value) {
+            if (unsent_result || !(select enumDates, NotSchemaCheck::isSentDate(value, $1)))
                 throw "SCHEMA-VALIDATION-ERROR",
                     sprintf("Parameter %y for %s %y and %s %y does not fit the enumerated values (enum: %y)",
-                        name, pl, path, ml, method, enumValueList ?? keys enumValues);
+                        name, getPathLabel(), path, getMethodLabel(), method, enumValueList ?? keys enumValues);
         }
 
         private checkIntern(bool serialize, bool request, string type, *string format, string path, string method,
@@ -1820,21 +1827,18 @@ public namespace RestSchemaValidator {
                 }
             }
 
-            string pl = getPathLabel();
-            string ml = getMethodLabel();
-
             # Check maximum constraint (boolean exclusiveMax)
             if (exists maximum) {
                 if (exclusiveMax) {
                     if (value >= maximum)
                         throw "SCHEMA-VALIDATION-ERROR",
                             sprintf("Parameter %y for %s %y and %s %y is too big (maximum: %f)",
-                                name, pl, path, ml, method, maximum);
+                                name, getPathLabel(), path, getMethodLabel(), method, maximum);
                 } else {
                     if (value > maximum)
                         throw "SCHEMA-VALIDATION-ERROR",
                             sprintf("Parameter %y for %s %y and %s %y is too big (maximum: %f)",
-                                name, pl, path, ml, method, maximum);
+                                name, getPathLabel(), path, getMethodLabel(), method, maximum);
                 }
             }
 
@@ -1843,7 +1847,7 @@ public namespace RestSchemaValidator {
                 if (value >= exclusiveMaxValue)
                     throw "SCHEMA-VALIDATION-ERROR",
                         sprintf("Parameter %y for %s %y and %s %y is too big (exclusiveMaximum: %f)",
-                            name, pl, path, ml, method, exclusiveMaxValue);
+                            name, getPathLabel(), path, getMethodLabel(), method, exclusiveMaxValue);
             }
 
             # Check minimum constraint (boolean exclusiveMin)
@@ -1852,12 +1856,12 @@ public namespace RestSchemaValidator {
                     if (value <= minimum)
                         throw "SCHEMA-VALIDATION-ERROR",
                             sprintf("Parameter %y for %s %y and %s %y is too small (minimum: %f)",
-                                name, pl, path, ml, method, minimum);
+                                name, getPathLabel(), path, getMethodLabel(), method, minimum);
                 } else {
                     if (value < minimum)
                         throw "SCHEMA-VALIDATION-ERROR",
                             sprintf("Parameter %y for %s %y and %s %y is too small (minimum: %f)",
-                                name, pl, path, ml, method, minimum);
+                                name, getPathLabel(), path, getMethodLabel(), method, minimum);
                 }
             }
 
@@ -1866,13 +1870,13 @@ public namespace RestSchemaValidator {
                 if (value <= exclusiveMinValue)
                     throw "SCHEMA-VALIDATION-ERROR",
                         sprintf("Parameter %y for %s %y and %s %y is too small (exclusiveMinimum: %f)",
-                            name, pl, path, ml, method, exclusiveMinValue);
+                            name, getPathLabel(), path, getMethodLabel(), method, exclusiveMinValue);
             }
 
             if ((enumValues || enumValueList) && !enumValues{value})
                 throw "SCHEMA-VALIDATION-ERROR",
                     sprintf("Parameter %y for %s %y and %s %y does not fit the enumerated values (enum: %y)",
-                        name, pl, path, ml, method, enumValueList ?? keys enumValues);
+                        name, getPathLabel(), path, getMethodLabel(), method, enumValueList ?? keys enumValues);
         }
 
         private checkIntern(bool serialize, bool request, string type, *string format, string path, string method,
@@ -1890,9 +1894,6 @@ public namespace RestSchemaValidator {
             if (type != "number" && type != "any")
                 throwInvalidType(name, "number", type, v);
 
-            string pl = getPathLabel();
-            string ml = getMethodLabel();
-
             # Compare the original decimal value, before the transport's final float conversion.
             value = decimalBound(v);
 
@@ -1902,12 +1903,12 @@ public namespace RestSchemaValidator {
                     if (value >= maximum)
                         throw "SCHEMA-VALIDATION-ERROR",
                             sprintf("Parameter %y for %s %y and %s %y is too big (maximum: %f)",
-                                name, pl, path, ml, method, maximum);
+                                name, getPathLabel(), path, getMethodLabel(), method, maximum);
                 } else {
                     if (value > maximum)
                         throw "SCHEMA-VALIDATION-ERROR",
                             sprintf("Parameter %y for %s %y and %s %y is too big (maximum: %f)",
-                                name, pl, path, ml, method, maximum);
+                                name, getPathLabel(), path, getMethodLabel(), method, maximum);
                 }
             }
 
@@ -1916,7 +1917,7 @@ public namespace RestSchemaValidator {
                 if (value >= exclusiveMaxValue)
                     throw "SCHEMA-VALIDATION-ERROR",
                         sprintf("Parameter %y for %s %y and %s %y is too big (exclusiveMaximum: %f)",
-                            name, pl, path, ml, method, exclusiveMaxValue);
+                            name, getPathLabel(), path, getMethodLabel(), method, exclusiveMaxValue);
             }
 
             # Check minimum constraint (boolean exclusiveMin)
@@ -1925,12 +1926,12 @@ public namespace RestSchemaValidator {
                     if (value <= minimum)
                         throw "SCHEMA-VALIDATION-ERROR",
                             sprintf("Parameter %y for %s %y and %s %y is too small (minimum: %f)",
-                                name, pl, path, ml, method, minimum);
+                                name, getPathLabel(), path, getMethodLabel(), method, minimum);
                 } else {
                     if (value < minimum)
                         throw "SCHEMA-VALIDATION-ERROR",
                             sprintf("Parameter %y for %s %y and %s %y is too small (minimum: %f)",
-                                name, pl, path, ml, method, minimum);
+                                name, getPathLabel(), path, getMethodLabel(), method, minimum);
                 }
             }
 
@@ -1939,15 +1940,15 @@ public namespace RestSchemaValidator {
                 if (value <= exclusiveMinValue)
                     throw "SCHEMA-VALIDATION-ERROR",
                         sprintf("Parameter %y for %s %y and %s %y is too small (exclusiveMinimum: %f)",
-                            name, pl, path, ml, method, exclusiveMinValue);
+                            name, getPathLabel(), path, getMethodLabel(), method, exclusiveMinValue);
             }
 
             # the keys of the enumeration are the texts of its values, in which a float is rounded
-            number key = number(v.typeCode() == NT_FLOAT ? v.toString() : v);
-            if ((enumValues || enumValueList) && !enumValues{key}) {
+            if ((enumValues || enumValueList)
+                && !enumValues{number(v.typeCode() == NT_FLOAT ? v.toString() : v)}) {
                 throw "SCHEMA-VALIDATION-ERROR",
                     sprintf("Parameter %y for %s %y and %s %y does not fit the enumerated values (enum: %y)",
-                        name, pl, path, ml, method, enumValueList ?? keys enumValues);
+                        name, getPathLabel(), path, getMethodLabel(), method, enumValueList ?? keys enumValues);
             }
 
             switch (format) {
@@ -1960,7 +1961,7 @@ public namespace RestSchemaValidator {
                 default:
                     throw "SCHEMA-VALIDATION-ERROR",
                     sprintf("Parameter %y for %s %y and %s %y has an invalid format: %y; expecting (\"float\", "
-                        "\"double\", or no value)", name, pl, path, ml, method, format);
+                        "\"double\", or no value)", name, getPathLabel(), path, getMethodLabel(), method, format);
             }
         }
 
@@ -1993,9 +1994,6 @@ public namespace RestSchemaValidator {
                 throwInvalidType(name, "string", type, v);
             }
 
-            string pl = getPathLabel();
-            string ml = getMethodLabel();
-
             if (serialize) {
                 switch (format) {
                     case "byte":
@@ -2020,7 +2018,7 @@ public namespace RestSchemaValidator {
                             value = parse_base64_string(v);
                         } catch (hash<ExceptionInfo> ex) {
                             throw "SCHEMA-VALIDATION-ERROR", sprintf("Parameter %y for %s %y and %s %y of type %y "
-                                "is invalid (%s)", name, pl, path, ml, method, format,
+                                "is invalid (%s)", name, getPathLabel(), path, getMethodLabel(), method, format,
                                 ex.err);
                         }
                         break;
@@ -2030,7 +2028,7 @@ public namespace RestSchemaValidator {
                             value = binary(v);
                         } catch (hash<ExceptionInfo> ex) {
                             throw "SCHEMA-VALIDATION-ERROR", sprintf("Parameter %y for %s %y and %s %y of type %y "
-                                "is invalid (%s)", name, pl, path, ml, method, format,
+                                "is invalid (%s)", name, getPathLabel(), path, getMethodLabel(), method, format,
                                 ex.err);
                         }
                         break;
@@ -2042,7 +2040,7 @@ public namespace RestSchemaValidator {
                             value = date(v);
                         } catch (hash<ExceptionInfo> ex) {
                             throw "SCHEMA-VALIDATION-ERROR", sprintf("Parameter %y for %s %y and %s %y of type %y "
-                                "is invalid (%s)", name, pl, path, ml, method, format,
+                                "is invalid (%s)", name, getPathLabel(), path, getMethodLabel(), method, format,
                                 ex.err);
                         }
                         break;
@@ -2102,18 +2100,16 @@ public namespace RestSchemaValidator {
         #! Validates the value against the schema definition
         private checkArrayParam(bool serialize, bool request, *AbstractSchemaObject items, string path, string method,
                 string name, reference<list<auto>> value) {
-            *NotSchemaValue not_value = NotSchemaValue::take(self).not_value;
-            string pl = getPathLabel();
-            string ml = getMethodLabel();
+            *NotSchemaValue not_value = not_hand_over.given ? NotSchemaValue::take(self).not_value : NOTHING;
             if (exists maxItems && value.size() > maxItems) {
                 throw "SCHEMA-VALIDATION-ERROR",
                     sprintf("Parameter %y for %s %y and %s %y has too many items (maxItems: %d, actual: %d)",
-                        name, pl, path, ml, method, maxItems, value.size());
+                        name, getPathLabel(), path, getMethodLabel(), method, maxItems, value.size());
             }
             if (exists minItems && value.size() < minItems) {
                 throw "SCHEMA-VALIDATION-ERROR",
                     sprintf("Parameter %y for %s %y and %s %y has too few items (minItems: %d, actual: %d)",
-                        name, pl, path, ml, method, minItems, value.size());
+                        name, getPathLabel(), path, getMethodLabel(), method, minItems, value.size());
             }
 
             if (!value) {
@@ -3297,6 +3293,19 @@ public namespace RestSchemaValidator {
         }
     }
 
+    #! Holds what a schema hands over to the method that it calls next in the same thread; see NotSchemaValue::give()
+    /** A method can see here without a call that there is nothing to take, as for nearly all values.  Each thread has
+        one object, which only the modules that check values get.
+
+        @since RestSchemaValidator 2.26
+    */
+    public final class NotSchemaHandOver {
+        public {
+            #! The schema, the object with the value and the sender, if there is something to take
+            *hash<auto> given;
+        }
+    }
+
     #! The value that a \c "not" is about, while more than one schema checks the value
     /** Each schema of a composition can convert the value for the next one.  A \c "not" is about the value as it is
         received, or as the outermost schema of the composition sends it.  That value is made when the first \c "not"
@@ -3350,15 +3359,36 @@ public namespace RestSchemaValidator {
         */
         static give(object schema, *NotSchemaValue not_value, *object sender) {
             if (not_value) {
-                given_not_value = {"schema": schema, "not_value": not_value, "sender": sender};
-            } else {
-                remove given_not_value;
+                NotSchemaHandOver place = NotSchemaValue::getPlace();
+                place.given = {"schema": schema, "not_value": not_value, "sender": sender};
+            } else if (not_hand_over) {
+                remove not_hand_over.given;
             }
+        }
+
+        #! Returns the object that holds what is handed over in this thread; a module can keep it for the thread
+        /** @param access the access to the count of the checks, which only the modules that check values have; the
+            object must not be given to other code
+
+            @since RestSchemaValidator 2.26
+        */
+        static NotSchemaHandOver getHandOver(ValueCheckAccess access) {
+            return NotSchemaValue::getPlace();
+        }
+
+        private:internal static NotSchemaHandOver getPlace() {
+            if (!not_hand_over) {
+                not_hand_over = new NotSchemaHandOver();
+            }
+            return not_hand_over;
         }
 
         #! Returns the object given to a schema in the key \c not_value, and the \c sender, for one call
         static hash<auto> take(object schema) {
-            *hash<auto> given = remove given_not_value;
+            *hash<auto> given;
+            if (not_hand_over) {
+                given = remove not_hand_over.given;
+            }
             return given && given.schema == schema ? given : {};
         }
 
