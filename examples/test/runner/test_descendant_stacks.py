@@ -244,7 +244,7 @@ class StacksCase(unittest.TestCase):
         label = re.search(r"^\*\*\* native call stacks of process %d \(a process of test (\d+)\): (.*) \*\*\*$"
                           % pid, output, re.M)
         self.assertIsNotNone(label, output)
-        self.assertIn("python", label.group(2), output)
+        self.assertIn("python", label.group(2).lower(), output)
         self.assertNotIn("stuck_child.py", label.group(2), output)
         self.assertFalse(label.group(2).endswith(" "), output)
         rest = output[label.end():]

@@ -78,18 +78,73 @@ EOF
     done
 }
 
-# Retained for compatibility with CI scripts that call it at job start; leftover detection relies on private PID
-# namespace facts or owned tree/session inspection instead of reading /proc/*/environ.
+# Retained for compatibility with CI scripts that call it at job start; also snapshots pre-existing processes
+# (pid:starttime on Linux, pid on macOS) into QORE_CI_JOB_PREEXISTING so qore_ci_end_job_processes() spares anything
+# that already existed before the job started without reading /proc/*/environ.
 qore_ci_mark_job_processes() {
     QORE_CI_JOB_MARK="qore-ci-job.$$"
     export QORE_CI_JOB_MARK
+    _qore_ci_proc=${QORE_CI_PROC:-/proc}
+    if [ -r "${_qore_ci_proc}/self/stat" ]; then
+        QORE_CI_JOB_PREEXISTING=$(awk -v proc="${_qore_ci_proc}" 'BEGIN {
+            for (i = 1; i < ARGC; ++i) {
+                f = ARGV[i]
+                if ((getline line < f) > 0) {
+                    last = 0
+                    while ((j = index(substr(line, last + 1), ")")) > 0) {
+                        last += j
+                    }
+                    n = split(substr(line, last + 2), field, " ")
+                    if (n >= 20) {
+                        pid = substr(f, length(proc) + 2)
+                        sub(/\/stat$/, "", pid)
+                        printf "%s:%s ", pid, field[20]
+                    }
+                }
+                close(f)
+            }
+            exit
+        }' "${_qore_ci_proc}"/[0-9]*/stat 2>/dev/null)
+    else
+        QORE_CI_JOB_PREEXISTING=$(ps -A -o pid= 2>/dev/null | tr '\n' ' ')
+    fi
+}
+
+# Pure helper: returns 0 only if the given /proc/<pid>/ns/pid symlink target ($1) is a valid PID namespace distinct
+# from the Linux initial PID namespace inode (PROC_PID_INIT_INO = 4026531836, or $2 if overridden for testing).
+qore_ci_pid_ns_is_private() {
+    _qore_ci_ns_link=${1:-}
+    _qore_ci_init_ino=${2:-4026531836}
+    case "${_qore_ci_ns_link}" in
+        pid:\[[0-9]*\])
+            _qore_ci_ns_ino=${_qore_ci_ns_link#pid:\[}
+            _qore_ci_ns_ino=${_qore_ci_ns_ino%\]}
+            case "${_qore_ci_ns_ino}" in
+                ''|*[!0-9]*) return 1 ;;
+            esac
+            [ "${_qore_ci_ns_ino}" != "${_qore_ci_init_ino}" ]
+            return $?
+            ;;
+    esac
+    return 1
 }
 
 # Returns 0 only when verifiable system facts prove this job runs inside a private PID namespace of its own (never by
 # a CI environment variable alone; when in doubt, returns 1 so foreign processes are never touched).
 qore_ci_in_own_pid_namespace() {
     _qore_ci_proc=${QORE_CI_PROC:-/proc}
+    _qore_ci_self=${QORE_CI_SELF_PID:-$$}
     if [ ! -r "${_qore_ci_proc}/1/stat" ]; then
+        return 1
+    fi
+    # Primary kernel proof: /proc/<self>/ns/pid must exist and differ from the initial PID namespace (4026531836).
+    _qore_ci_ns_link=""
+    if [ -L "${_qore_ci_proc}/${_qore_ci_self}/ns/pid" ]; then
+        _qore_ci_ns_link=$(readlink "${_qore_ci_proc}/${_qore_ci_self}/ns/pid" 2>/dev/null) || _qore_ci_ns_link=""
+    elif [ -L "${_qore_ci_proc}/self/ns/pid" ]; then
+        _qore_ci_ns_link=$(readlink "${_qore_ci_proc}/self/ns/pid" 2>/dev/null) || _qore_ci_ns_link=""
+    fi
+    if ! qore_ci_pid_ns_is_private "${_qore_ci_ns_link}"; then
         return 1
     fi
     _qore_ci_pid1_stat=$(cat "${_qore_ci_proc}/1/stat" 2>/dev/null) || return 1
@@ -100,26 +155,13 @@ qore_ci_in_own_pid_namespace() {
             return 1
             ;;
     esac
-    if [ "$$" -eq 1 ]; then
+    if [ "${_qore_ci_self}" -eq 1 ]; then
         return 0
     fi
     # PID 1 must be an ancestor of this job shell (passed in $1 as space-separated ancestor PIDs).
     case " $1 " in
-        *" 1 "*) ;;
-        *) return 1 ;;
+        *" 1 "*) return 0 ;;
     esac
-    # Additional verifiable container or user-owned PID namespace proof.
-    if [ -f /.dockerenv ] || [ -f /run/.containerenv ]; then
-        return 0
-    fi
-    if [ -r "${_qore_ci_proc}/1/cgroup" ] \
-            && grep -qE '/(docker|kubepods|containerd|libpod|lxc)' "${_qore_ci_proc}/1/cgroup" 2>/dev/null; then
-        return 0
-    fi
-    _qore_ci_pid1_uid=$(stat -c %u "${_qore_ci_proc}/1" 2>/dev/null) || _qore_ci_pid1_uid=""
-    if [ -n "${_qore_ci_pid1_uid}" ] && [ "${_qore_ci_pid1_uid}" = "$(id -u)" ]; then
-        return 0
-    fi
     return 1
 }
 
@@ -132,12 +174,21 @@ qore_ci_in_own_pid_namespace() {
 #   escaped processes outside the job's tree and session cannot be detected here.
 qore_ci_end_job_processes() {
     unset QORE_CI_JOB_MARK
+    _qore_ci_preexisting=${QORE_CI_JOB_PREEXISTING:-}
+    unset QORE_CI_JOB_PREEXISTING
     _qore_ci_proc=${QORE_CI_PROC:-/proc}
     _qore_ci_self=${QORE_CI_SELF_PID:-$$}
     if [ ! -r "${_qore_ci_proc}/${_qore_ci_self}/stat" ]; then
         # macOS / non-/proc host: inspect only descendants of this shell and its process group; never ps -E or command=.
         echo "CI-LEFTOVER: outside a private PID namespace; checking only job tree and group (escaped processes that left both tree and group cannot be detected here${QORE_CI_ESCAPED_TESTS:+; tests: ${QORE_CI_ESCAPED_TESTS}})"
-        _qore_ci_job_left=$(ps -A -o pid= -o ppid= -o pgid= -o stat= -o comm= 2>/dev/null | awk -v root="${_qore_ci_self}" '
+        _qore_ci_job_left=$(ps -A -o pid= -o ppid= -o pgid= -o stat= -o comm= 2>/dev/null | awk -v root="${_qore_ci_self}" \
+                -v pre="${_qore_ci_preexisting}" '
+            BEGIN {
+                np = split(pre, plist, " ")
+                for (i = 1; i <= np; ++i) {
+                    if (plist[i] != "") pre_pid[plist[i]] = 1
+                }
+            }
             {
                 pid = $1; ppid = $2; pgid = $3; st = $4
                 $1 = $2 = $3 = $4 = ""
@@ -168,7 +219,7 @@ qore_ci_end_job_processes() {
                 anc[1] = 1
                 for (p in parent) {
                     if ((p in found) || (root_pgid != "" && group[p] == root_pgid)) {
-                        if (!(p in anc) && state[p] !~ /^[ZXx]/) {
+                        if (!(p in anc) && !(p in pre_pid) && state[p] !~ /^[ZXx]/) {
                             c = comm[p]
                             sub(/^.*\//, "", c)
                             printf "%s %s\n", p, c
@@ -228,12 +279,17 @@ EOF
 
     # Scan /proc/[0-9]*/stat only (never /proc/*/environ, never foreign /proc/*/cmdline).
     _qore_ci_job_left=$(awk -v root="${_qore_ci_self}" -v own="${_qore_ci_job_own}" -v own_ns="${_qore_ci_own_ns}" \
-            -v helper_sid="${QORE_CI_STACK_CAPTURE_PID:-}" -v proc="${_qore_ci_proc}" 'BEGIN {
+            -v helper_sid="${QORE_CI_STACK_CAPTURE_PID:-}" -v proc="${_qore_ci_proc}" \
+            -v pre="${_qore_ci_preexisting}" 'BEGIN {
         n = split(own, list, " ")
         for (i = 1; i <= n; ++i) {
             skip[list[i]] = 1
         }
         skip["1"] = 1
+        np = split(pre, plist, " ")
+        for (i = 1; i <= np; ++i) {
+            if (plist[i] != "") pre_tok[plist[i]] = 1
+        }
         for (i = 1; i < ARGC; ++i) {
             f = ARGV[i]
             if ((getline line < f) > 0) {
@@ -241,12 +297,13 @@ EOF
                 while ((j = index(substr(line, last + 1), ")")) > 0) {
                     last += j
                 }
-                split(substr(line, last + 2), field, " ")
+                nf = split(substr(line, last + 2), field, " ")
                 pid = substr(f, length(proc) + 2)
                 sub(/\/stat$/, "", pid)
                 state[pid] = field[1]
                 parent[pid] = field[2]
                 sid[pid] = field[4]
+                start[pid] = (nf >= 20 ? field[20] : "")
                 if (pid == root) {
                     root_sid = field[4]
                 }
@@ -258,12 +315,11 @@ EOF
                 if ((p in skip) || (helper_sid != "" && sid[p] == helper_sid)) {
                     continue
                 }
-                if (state[p] == "Z" || state[p] == "X" || state[p] == "x") {
+                if (start[p] != "" && ((p ":" start[p]) in pre_tok)) {
                     continue
                 }
-                # Exclude this awk subshell itself (a direct child of root or subshell of root running right now)
-                if (parent[p] == root && p != root) {
-                    # Let qore_ci_running_processes filter exited awk after this pipeline returns
+                if (state[p] == "Z" || state[p] == "X" || state[p] == "x") {
+                    continue
                 }
                 printf "%s ", p
             }
@@ -280,6 +336,9 @@ EOF
             } while (added)
             for (p in parent) {
                 if ((p in skip) || (helper_sid != "" && sid[p] == helper_sid)) {
+                    continue
+                }
+                if (start[p] != "" && ((p ":" start[p]) in pre_tok)) {
                     continue
                 }
                 if (state[p] == "Z" || state[p] == "X" || state[p] == "x") {

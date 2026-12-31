@@ -102,7 +102,8 @@ class CiJobProcessesBehaviorTest(unittest.TestCase):
             self.assertNotIn("SECRET_ARG_123", res.stdout)
             self.assertNotIn("/private/dir", res.stdout)
 
-    @unittest.skipUnless(has_user_pid_ns(), "unshare user+PID namespace required")
+    @unittest.skipUnless(has_user_pid_ns(),
+                         "unshare -U --map-current-user -p -f --mount-proc not permitted here (likely unprivileged CI container)")
     def test_private_pid_namespace_finds_and_kills_setsid_double_fork_orphan(self):
         # Spinster MUST: a child that calls setsid() and whose parent ends MUST be found and killed in a private PID
         # namespace, listed by PID and comm only (no cmdline args), with no CI-LEFTOVER outside-namespace notice.
@@ -174,6 +175,105 @@ fi
             self.assertNotIn("foreign", out)
             self.assertNotIn("pid 99", out)
             self.assertIn("-- no process the job started is still running --", out)
+
+    def test_pid_ns_is_private_compares_links(self):
+        # MUST 3: pure link comparison against initial PID namespace inode (4026531836).
+        cases = [
+            ("pid:[4026531836]", "", 1),
+            ("pid:[4026532999]", "", 0),
+            ("", "", 1),
+            ("mnt:[4026532999]", "", 1),
+            ("pid:[]", "", 1),
+            ("pid:[notanumber]", "", 1),
+            ("garbage", "", 1),
+            ("pid:[999]", "999", 1),
+            ("pid:[1000]", "999", 0),
+        ]
+        for link, init_ino, expect_rc in cases:
+            with self.subTest(link=link, init_ino=init_ino):
+                cmd = '. "$1"; qore_ci_pid_ns_is_private "$2"' + (' "$3"' if init_ino else '')
+                args = ["sh", "-c", cmd, "sh", str(CI_JOB_PROCESSES), link]
+                if init_ino:
+                    args.append(init_ino)
+                res = subprocess.run(args, capture_output=True, text=True, timeout=10)
+                self.assertEqual(expect_rc, res.returncode, f"link={link!r} init_ino={init_ino!r}")
+
+    def test_custom_host_pid1_with_init_ns_inode_leaves_foreign_untouched(self):
+        # MUST 3: even if host PID 1 has a name not in the blacklist and shares our UID, init ns inode
+        # pid:[4026531836] proves we are NOT in a private PID namespace, so foreign PID 99 is never touched.
+        with tempfile.TemporaryDirectory(prefix="qore-ci-initns-") as d:
+            proc = Path(d)
+            (proc / "1").mkdir()
+            (proc / "1" / "stat").write_text("1 (custom-host-init) S 0 1 1 0 -1 0 0 0 0 0 0 0 0 20 0 1 0 1\n")
+            (proc / "50" / "ns").mkdir(parents=True)
+            (proc / "50" / "stat").write_text("50 (sh) S 1 50 50 0 -1 0 0 0 0 0 0 0 0 20 0 1 0 10\n")
+            (proc / "50" / "ns" / "pid").symlink_to("pid:[4026531836]")
+            (proc / "99").mkdir()
+            (proc / "99" / "stat").write_text("99 (foreign) S 1 99 99 0 -1 0 0 0 0 0 0 0 0 20 0 1 0 20\n")
+
+            res = subprocess.run(
+                ["sh", "-c", '. "$1"; qore_ci_end_job_processes', "sh", str(CI_JOB_PROCESSES)],
+                env=dict(os.environ, QORE_CI_PROC=str(proc), QORE_CI_SELF_PID="50"),
+                capture_output=True, text=True, timeout=15
+            )
+            out = res.stdout + res.stderr
+            self.assertEqual(0, res.returncode, out)
+            self.assertIn("CI-LEFTOVER:", out)
+            self.assertNotIn("foreign", out)
+            self.assertNotIn("pid 99", out)
+
+    @unittest.skipUnless(has_user_pid_ns(),
+                         "unshare -U --map-current-user -p -f --mount-proc not permitted here (likely unprivileged CI container)")
+    def test_private_pid_namespace_spares_preexisting_processes(self):
+        # MUST 3: processes that already existed before qore_ci_mark_job_processes() are spared even inside a
+        # private PID namespace, while post-mark leaked orphans are still found and killed.
+        script = r'''
+set -e
+. "$1"
+# Pre-existing process started BEFORE qore_ci_mark_job_processes:
+/bin/sleep 600 </dev/null >/dev/null 2>&1 &
+pre_pid=$!
+qore_ci_mark_job_processes
+# Post-mark leaked setsid() orphan:
+python3 -I -S -c '
+import os, subprocess
+if os.fork() == 0:
+    os.setsid()
+    p = subprocess.Popen(["/bin/sleep", "600"], stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+    open("orphan.pid", "w").write(str(p.pid))
+    os._exit(0)
+'
+i=0
+while [ $i -lt 50 ] && [ ! -s orphan.pid ]; do sleep 0.02; i=$((i + 1)); done
+sleep 0.05
+rc=0
+qore_ci_end_job_processes || rc=$?
+echo "END_RC=$rc"
+opid=$(cat orphan.pid)
+if kill -0 "$pre_pid" 2>/dev/null; then
+    echo "PRE_ALIVE=1"
+else
+    echo "PRE_ALIVE=0"
+fi
+if kill -0 "$opid" 2>/dev/null; then
+    echo "ORPHAN_ALIVE=1"
+else
+    echo "ORPHAN_ALIVE=0"
+fi
+kill -KILL "$pre_pid" 2>/dev/null || true
+wait "$pre_pid" 2>/dev/null || true
+'''
+        with tempfile.TemporaryDirectory(prefix="qore-ci-pre-") as d:
+            res = subprocess.run(
+                ["unshare", "-U", "--map-current-user", "-p", "-f", "--mount-proc",
+                 "sh", "-c", script, "sh", str(CI_JOB_PROCESSES)],
+                cwd=d, capture_output=True, text=True, timeout=30
+            )
+            out = res.stdout + res.stderr
+            self.assertIn("END_RC=1", out)
+            self.assertIn("PRE_ALIVE=1", out)
+            self.assertIn("ORPHAN_ALIVE=0", out)
+            self.assertNotIn("CI-LEFTOVER:", out)
 
 
 if __name__ == "__main__":

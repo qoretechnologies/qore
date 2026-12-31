@@ -2992,7 +2992,8 @@ remove_runner_files() {
         rm -f "$TEST_EVENT_DIR/unhandled" "$TEST_EVENT_DIR/summary" "$TEST_EVENT_DIR/stdout" "$TEST_EVENT_DIR/stderr" \
             "$TEST_EVENT_DIR/out" "$TEST_EVENT_DIR/err" "$TEST_EVENT_DIR/test-pid" "$TEST_EVENT_DIR/test-pid.tmp" \
             "$TEST_EVENT_DIR/survivors" "$TEST_EVENT_DIR/survivors.tmp" "$TEST_EVENT_DIR/excused" \
-            "$TEST_EVENT_DIR/excused.tmp" "$TEST_EVENT_DIR/timed-out"
+            "$TEST_EVENT_DIR/excused.tmp" "$TEST_EVENT_DIR/helper-done" "$TEST_EVENT_DIR/helper-done.tmp" \
+            "$TEST_EVENT_DIR/timed-out"
         rmdir "$TEST_EVENT_DIR" 2>/dev/null
     fi
 }
@@ -3026,6 +3027,7 @@ if IS_LINUX:
     _libc.prctl.argtypes = [ctypes.c_int, ctypes.c_ulong, ctypes.c_ulong, ctypes.c_ulong, ctypes.c_ulong]
     _libc.prctl.restype = ctypes.c_int
     PR_SET_PDEATHSIG = 1
+    PR_SET_DUMPABLE = 4
     PR_SET_CHILD_SUBREAPER = 36
 elif IS_MACOS:
     import select
@@ -3033,9 +3035,12 @@ elif IS_MACOS:
 pid_file = os.environ.pop("_QORE_HELPER_PID_FILE", "")
 surv_file = os.environ.pop("_QORE_HELPER_SURV_FILE", "")
 exc_file = os.environ.pop("_QORE_HELPER_EXC_FILE", "")
+done_file = os.environ.pop("_QORE_HELPER_DONE_FILE", "")
 timed_out_file = os.environ.pop("_QORE_HELPER_TIMED_OUT_FILE", "")
 test_path = os.environ.pop("_QORE_HELPER_TEST_PATH", "")
 outputs_raw = os.environ.pop("_QORE_HELPER_OUTPUTS", "")
+lc_ctype_set = os.environ.pop("_QORE_HELPER_LC_CTYPE_SET", "")
+lc_ctype_orig = os.environ.pop("_QORE_HELPER_LC_CTYPE", "")
 test_outputs = set(outputs_raw.split()) if outputs_raw else set()
 
 argv = sys.argv[1:]
@@ -3072,6 +3077,19 @@ if child_pid == 0:
         if os.getppid() != helper_pid:
             os._exit(137)
     os.environ["QORE_TEST_SIGNAL_PARENT"] = str(helper_pid)
+    # Restore LC_CTYPE to pre-Python state (PEP 538 coerces C/POSIX locales in Python startup).
+    if lc_ctype_set == "1":
+        os.environ["LC_CTYPE"] = lc_ctype_orig
+    elif lc_ctype_set == "0":
+        os.environ.pop("LC_CTYPE", None)
+    # Restore Python-ignored signals to SIG_DFL so the test inherits default dispositions.
+    for _sig_name in ("SIGPIPE", "SIGXFSZ"):
+        _s = getattr(signal, _sig_name, None)
+        if _s is not None:
+            try:
+                signal.signal(_s, signal.SIG_DFL)
+            except OSError:
+                pass
     signal.pthread_sigmask(signal.SIG_SETMASK, orig_mask)
     try:
         os.execvp(argv[0], argv)
@@ -3091,6 +3109,9 @@ try:
     resource.setrlimit(resource.RLIMIT_CORE, (0, 0))
 except OSError:
     pass
+if IS_LINUX:
+    # Prevent a piped core_pattern from writing a second core when the helper repeats the child signal.
+    _libc.prctl(PR_SET_DUMPABLE, 0, 0, 0, 0)
 
 def write_atomic(path, text):
     if not path:
@@ -3100,6 +3121,26 @@ def write_atomic(path, text):
         with open(tmp, "w") as f:
             f.write(text)
         os.replace(tmp, path)
+    except OSError:
+        pass
+
+kq = None
+kq_child_ok = False
+if IS_MACOS:
+    # Register NOTE_EXIT before releasing the child so child_pid cannot exit before registration,
+    # allowing us to keep child_pid as an unreaped zombie throughout cleanup.
+    kq = select.kqueue()
+    try:
+        kq.control([select.kevent(child_pid, filter=select.KQ_FILTER_PROC,
+                                  flags=select.KQ_EV_ADD | select.KQ_EV_ONESHOT,
+                                  fflags=select.KQ_NOTE_EXIT)], 0, 0)
+        kq_child_ok = True
+    except OSError:
+        kq_child_ok = False
+    try:
+        kq.control([select.kevent(shell_pid, filter=select.KQ_FILTER_PROC,
+                                  flags=select.KQ_EV_ADD | select.KQ_EV_ONESHOT,
+                                  fflags=select.KQ_NOTE_EXIT)], 0, 0)
     except OSError:
         pass
 
@@ -3115,6 +3156,9 @@ for _fd in (0, 1, 2):
         pass
 if devnull > 2:
     os.close(devnull)
+_keep_fds = {0, 1, 2}
+if kq is not None:
+    _keep_fds.add(kq.fileno())
 _fd_dir = "/proc/self/fd" if IS_LINUX else ("/dev/fd" if os.path.isdir("/dev/fd") else "")
 if _fd_dir:
     try:
@@ -3122,14 +3166,23 @@ if _fd_dir:
     except OSError:
         _open_fds = list(range(3, 1024))
     for _fd in _open_fds:
+        if _fd in _keep_fds:
+            continue
         try:
             os.close(_fd)
         except OSError:
             pass
 else:
-    os.closerange(3, 1024)
+    for _fd in range(3, 1024):
+        if _fd in _keep_fds:
+            continue
+        try:
+            os.close(_fd)
+        except OSError:
+            pass
 
 def kill_group(sig):
+    # child_pid is kept unreaped until cleanup finishes, so its PGID cannot be reused.
     try:
         os.killpg(child_pid, sig)
     except OSError:
@@ -3161,58 +3214,54 @@ if os.getppid() != shell_pid:
     kill_group(signal.SIGTERM)
 
 child_status = None
+child_exited = False
 if IS_LINUX:
     parent_kill_deadline = None
-    while child_status is None:
+    while not child_exited:
         if parent_died[0]:
             if parent_kill_deadline is None:
                 parent_kill_deadline = time.monotonic() + 0.5
                 kill_group(signal.SIGTERM)
             try:
-                p, st = os.waitpid(-1, os.WNOHANG)
+                si = os.waitid(os.P_ALL, 0, os.WEXITED | os.WNOWAIT | os.WNOHANG)
             except ChildProcessError:
                 break
-            if p == child_pid:
-                child_status = st
-                break
-            if p == 0:
+            if si is None:
                 if time.monotonic() >= parent_kill_deadline:
                     kill_group(signal.SIGKILL)
                     parent_kill_deadline = time.monotonic() + 0.5
                 time.sleep(0.02)
+                continue
+            if si.si_pid == child_pid:
+                child_exited = True
+                break
+            try:
+                os.waitpid(si.si_pid, os.WNOHANG)
+            except ChildProcessError:
+                pass
             continue
         try:
-            p, st = os.waitpid(-1, 0)
+            si = os.waitid(os.P_ALL, 0, os.WEXITED | os.WNOWAIT)
         except InterruptedError:
             continue
         except ChildProcessError:
             break
-        if p == child_pid:
-            child_status = st
-elif IS_MACOS:
-    kq = select.kqueue()
-    for _ev in (
-        select.kevent(child_pid, filter=select.KQ_FILTER_PROC, flags=select.KQ_EV_ADD | select.KQ_EV_ONESHOT,
-                      fflags=select.KQ_NOTE_EXIT),
-        select.kevent(shell_pid, filter=select.KQ_FILTER_PROC, flags=select.KQ_EV_ADD | select.KQ_EV_ONESHOT,
-                      fflags=select.KQ_NOTE_EXIT),
-    ):
+        if si is None:
+            continue
+        if si.si_pid == child_pid:
+            # Keep child_pid as a zombie until all descendants and its group are cleaned up.
+            child_exited = True
+            break
         try:
-            kq.control([_ev], 0, 0)
-        except OSError:
+            os.waitpid(si.si_pid, os.WNOHANG)
+        except ChildProcessError:
             pass
+elif IS_MACOS and kq is not None and kq_child_ok:
     if os.getppid() != shell_pid:
         parent_died[0] = True
         kill_group(signal.SIGTERM)
     parent_kill_deadline = None
-    while child_status is None:
-        try:
-            p, st = os.waitpid(child_pid, os.WNOHANG)
-            if p == child_pid:
-                child_status = st
-                break
-        except ChildProcessError:
-            break
+    while not child_exited:
         timeout = None
         if parent_died[0]:
             if parent_kill_deadline is None:
@@ -3234,35 +3283,46 @@ elif IS_MACOS:
                 parent_died[0] = True
                 kill_group(signal.SIGTERM)
             elif ev.ident == child_pid:
-                try:
-                    p, st = os.waitpid(child_pid, 0)
-                    if p == child_pid:
-                        child_status = st
-                except ChildProcessError:
-                    child_status = 0
+                # Keep child_pid as a zombie until cleanup finishes.
+                child_exited = True
                 break
     kq.close()
+    kq = None
 else:
-    while child_status is None:
-        try:
-            p, st = os.waitpid(child_pid, 0)
-            if p == child_pid:
-                child_status = st
-        except InterruptedError:
+    if kq is not None:
+        kq.close()
+        kq = None
+    if hasattr(os, "waitid") and hasattr(os, "WNOWAIT"):
+        while not child_exited:
+            try:
+                si = os.waitid(os.P_PID, child_pid, os.WEXITED | os.WNOWAIT)
+            except InterruptedError:
+                continue
+            except ChildProcessError:
+                break
+            if si is not None and si.si_pid == child_pid:
+                child_exited = True
+                break
+    else:
+        while child_status is None:
+            try:
+                p, st = os.waitpid(child_pid, 0)
+                if p == child_pid:
+                    child_status = st
+                    child_exited = True
+            except InterruptedError:
+                continue
+            except ChildProcessError:
+                break
+
+def reap_other_children(pids):
+    for p in pids:
+        if p == child_pid:
             continue
-        except ChildProcessError:
-            break
-
-def reap_all():
-    while True:
         try:
-            p, _ = os.waitpid(-1, os.WNOHANG)
+            os.waitpid(p, os.WNOHANG)
         except ChildProcessError:
-            break
-        if p <= 0:
-            break
-
-reap_all()
+            pass
 
 def qore_script_basename(pid):
     try:
@@ -3285,6 +3345,7 @@ def scan_owned():
     to_kill = {}
     watchers = []
     excused = {}
+    other_zombies = []
     if IS_LINUX:
         stats = {}
         children = {}
@@ -3297,23 +3358,26 @@ def scan_owned():
                 continue
             pid = int(entry)
             try:
-                with open("/proc/%d/stat" % pid, "r") as f:
+                with open("/proc/%d/stat" % pid, "rb") as f:
                     raw = f.read()
             except OSError:
                 continue
-            lpar = raw.find("(")
-            rpar = raw.rfind(")")
+            lpar = raw.find(b"(")
+            rpar = raw.rfind(b")")
             if lpar < 0 or rpar <= lpar:
                 continue
-            comm = raw[lpar + 1:rpar]
-            fields = raw[rpar + 2:].split()
+            comm = raw[lpar + 1:rpar].decode("utf-8", "replace")
+            fields = raw[rpar + 2:].decode("ascii", "replace").split()
             if len(fields) < 20:
                 continue
-            state = fields[0]
-            ppid = int(fields[1])
-            pgid = int(fields[2])
-            flags = int(fields[6])
-            starttime = int(fields[19])
+            try:
+                state = fields[0]
+                ppid = int(fields[1])
+                pgid = int(fields[2])
+                flags = int(fields[6])
+                starttime = int(fields[19])
+            except ValueError:
+                continue
             stats[pid] = (comm, state, ppid, pgid, flags, starttime)
             children.setdefault(ppid, []).append(pid)
         owned = set()
@@ -3334,9 +3398,9 @@ def scan_owned():
         except OSError:
             self_ns = ""
         try:
-            with open("/proc/uptime", "r") as f:
+            with open("/proc/uptime", "r", errors="replace") as f:
                 uptime = float(f.read().split()[0])
-        except OSError:
+        except (OSError, ValueError, IndexError):
             uptime = 0.0
         try:
             hz = os.sysconf("SC_CLK_TCK")
@@ -3348,6 +3412,8 @@ def scan_owned():
                 continue
             comm, state, ppid, pgid, flags, starttime = info
             if state in ("Z", "X", "x") or (flags & 4):
+                if ppid == helper_pid and state in ("Z", "X", "x"):
+                    other_zombies.append(pid)
                 continue
             # Check output holders ONLY among our own descendants.
             holds_out = False
@@ -3399,13 +3465,20 @@ def scan_owned():
     else:
         # macOS / non-proc: group and parent chain only, never ps -E or command=
         ps_pid = -1
+        proc = None
         try:
             proc = subprocess.Popen(["ps", "-A", "-o", "pid=,ppid=,pgid=,stat=,etime=,comm="],
-                                    stdout=subprocess.PIPE, stderr=subprocess.DEVNULL, text=True)
+                                    stdout=subprocess.PIPE, stderr=subprocess.DEVNULL, text=True, errors="replace")
             ps_pid = proc.pid
             out, _ = proc.communicate(timeout=5)
             lines = out.splitlines() if proc.returncode == 0 else []
-        except OSError:
+        except (OSError, subprocess.TimeoutExpired):
+            if proc is not None:
+                try:
+                    proc.kill()
+                    proc.wait()
+                except OSError:
+                    pass
             lines = []
         stats = {}
         children = {}
@@ -3439,7 +3512,7 @@ def scan_owned():
             if state.startswith(("Z", "X", "x")):
                 continue
             to_kill[pid] = "  pid %d (ppid %d, age %s, comm %s, test %s)\n" % (pid, ppid, etime, comm, test_path or "?")
-    return to_kill, watchers, excused
+    return to_kill, watchers, excused, other_zombies
 
 timed_out = bool(timed_out_file and os.path.exists(timed_out_file))
 suppress_report = bool(forwarded_sig[0] or parent_died[0] or timed_out)
@@ -3448,9 +3521,11 @@ if suppress_report:
 
 reported = {}
 excused_all = {}
+cleanup_exhausted = False
+remaining_pids = []
 for _round in range(200):
-    reap_all()
-    to_kill, watchers, new_exc = scan_owned()
+    to_kill, watchers, new_exc, other_zombies = scan_owned()
+    reap_other_children(other_zombies)
     for _p, _line in new_exc.items():
         if _p not in excused_all:
             excused_all[_p] = _line
@@ -3467,15 +3542,40 @@ for _round in range(200):
             os.kill(_p, signal.SIGKILL)
         except OSError:
             pass
-    reap_all()
+    reap_other_children(kill_pids)
     time.sleep(0.01)
-reap_all()
+else:
+    to_kill, watchers, _, other_zombies = scan_owned()
+    reap_other_children(other_zombies)
+    remaining_pids = sorted(list(to_kill.keys()) + watchers)
+    if remaining_pids:
+        cleanup_exhausted = True
+
+# One last reap of any adopted non-test zombies before finally reaping child_pid.
+_, _, _, _final_zombies = scan_owned()
+reap_other_children(_final_zombies)
+
+# Reap child_pid LAST so its PID and process group could never be reused during cleanup.
+if child_status is None:
+    try:
+        _, child_status = os.waitpid(child_pid, 0)
+    except ChildProcessError:
+        pass
 
 if excused_all:
     write_atomic(exc_file, "".join(excused_all[p] for p in sorted(excused_all)))
+surv_lines = []
 if reported and not suppress_report:
-    write_atomic(surv_file, "".join(reported[p] for p in sorted(reported)))
+    surv_lines.extend(reported[p] for p in sorted(reported))
+if cleanup_exhausted:
+    surv_lines.append("  *** cleanup round limit (200) reached with processes still alive: %s ***\n"
+                      % ", ".join(str(p) for p in remaining_pids))
+if surv_lines:
+    write_atomic(surv_file, "".join(surv_lines))
+write_atomic(done_file, "ok\n")
 
+if cleanup_exhausted:
+    os._exit(1)
 if child_status is None:
     os._exit(1)
 if os.WIFEXITED(child_status):
@@ -3521,6 +3621,8 @@ if [ -z "$TEST_HELPER_TOOL" ]; then
     if [ "${LIST_TESTS:-0}" -eq 0 ] && { [ -r /proc/self/stat ] || [ "`uname -s 2>/dev/null`" = Darwin ]; }; then
         echo "*** NOTE: per-test subreaper helper unavailable (python3 or prctl missing); escaped process detection is weaker ***" >&2
     fi
+elif [ "${MEASURE_TIME:-0}" -eq 1 ] && [ "${LIST_TESTS:-0}" -eq 0 ]; then
+    echo "*** NOTE: timed runs (-t) do not use the per-test subreaper helper; escaped process detection is weaker ***" >&2
 fi
 
 # Prints the real test PID (written by the per-test helper to TEST_EVENT_DIR/test-pid), or the fallback PID given.
@@ -3540,18 +3642,34 @@ resolve_real_test_pid() {
 # group of its own.
 exec_in_test_group() {
     if [ "$TEST_HELPER_TOOL" = python3 ]; then
+        if [ -n "$TEST_EVENT_DIR" ]; then
+            rm -f "$TEST_EVENT_DIR/helper-done" "$TEST_EVENT_DIR/helper-done.tmp" \
+                "$TEST_EVENT_DIR/survivors" "$TEST_EVENT_DIR/survivors.tmp" \
+                "$TEST_EVENT_DIR/excused" "$TEST_EVENT_DIR/excused.tmp" \
+                "$TEST_EVENT_DIR/test-pid" "$TEST_EVENT_DIR/test-pid.tmp" \
+                "$TEST_EVENT_DIR/timed-out"
+        fi
         _QORE_HELPER_PID_FILE="${TEST_EVENT_DIR:+$TEST_EVENT_DIR/test-pid}"
         _QORE_HELPER_SURV_FILE="${TEST_EVENT_DIR:+$TEST_EVENT_DIR/survivors}"
         _QORE_HELPER_EXC_FILE="${TEST_EVENT_DIR:+$TEST_EVENT_DIR/excused}"
+        _QORE_HELPER_DONE_FILE="${TEST_EVENT_DIR:+$TEST_EVENT_DIR/helper-done}"
         _QORE_HELPER_TIMED_OUT_FILE="${TEST_EVENT_DIR:+$TEST_EVENT_DIR/timed-out}"
         _QORE_HELPER_TEST_PATH="$test"
+        if [ "${LC_CTYPE+set}" = set ]; then
+            _QORE_HELPER_LC_CTYPE_SET=1
+            _QORE_HELPER_LC_CTYPE="$LC_CTYPE"
+        else
+            _QORE_HELPER_LC_CTYPE_SET=0
+            _QORE_HELPER_LC_CTYPE=""
+        fi
         if [ -n "$TEST_LOG" ]; then
             _QORE_HELPER_OUTPUTS="$TEST_LOG"
         else
             _QORE_HELPER_OUTPUTS="$TEST_OUTPUT_PIPES"
         fi
-        export _QORE_HELPER_PID_FILE _QORE_HELPER_SURV_FILE _QORE_HELPER_EXC_FILE _QORE_HELPER_TIMED_OUT_FILE \
-            _QORE_HELPER_TEST_PATH _QORE_HELPER_OUTPUTS
+        export _QORE_HELPER_PID_FILE _QORE_HELPER_SURV_FILE _QORE_HELPER_EXC_FILE _QORE_HELPER_DONE_FILE \
+            _QORE_HELPER_TIMED_OUT_FILE _QORE_HELPER_TEST_PATH _QORE_HELPER_OUTPUTS \
+            _QORE_HELPER_LC_CTYPE_SET _QORE_HELPER_LC_CTYPE
         exec python3 -I -S -c "$TEST_HELPER_SCRIPT" "$@"
     fi
     case "$TEST_GROUP_TOOL" in
@@ -3595,7 +3713,7 @@ signal_test_group() {
     if [ "$TEST_HELPER_TOOL" = python3 ]; then
         if [ "$1" = KILL ]; then
             sig_real_pid=`resolve_real_test_pid ""`
-            if [ -n "$sig_real_pid" ]; then
+            if [ -n "$sig_real_pid" ] && test_is_shell_child "$sig_real_pid" "$2"; then
                 kill -KILL -$sig_real_pid 2>/dev/null
                 kill -KILL $sig_real_pid 2>/dev/null
             fi
@@ -4040,7 +4158,8 @@ process_command_line() {
         fi
     else
         pcl_comm=`$TIMEOUT_CMD -s KILL $TEST_STACK_SCAN_WAIT ps -o comm= -p $1 2>/dev/null`
-        printf '%s\n' "${pcl_comm##*/}"
+        pcl_comm=`printf '%s' "${pcl_comm##*/}" | sed 's/^[[:space:]]*//;s/[[:space:]]*$//'`
+        printf '%s\n' "$pcl_comm"
     fi
 }
 
@@ -4726,8 +4845,9 @@ does not handle SIGUSR1, which would end it without its call stacks or a core du
             ;;
     esac
     # The test exceeded its time limit, and the watchdog has ended it (SIGUSR1 for its call stacks, then SIGABRT): the
-    # processes it started are ended too, as nothing else would end them.
-    if [ $WATCHDOG_TIMED_OUT -eq 1 ]; then
+    # processes it started are ended too, as nothing else would end them.  When the per-test helper ran, it already
+    # ended the test's group before reaping the test process; do not signal TEST_PID after it has been reaped.
+    if [ $WATCHDOG_TIMED_OUT -eq 1 ] && [ "$TEST_HELPER_TOOL" != python3 ]; then
         end_test_group $TEST_PID
     fi
     test_group=""
@@ -4953,11 +5073,19 @@ run_test() {
 
     # A test must end every process it starts: one still running keeps the output of the tests open, so that a CI job
     # running them does not end until its time limit, and it can interfere with the tests that follow.
-    # When the per-test helper ran, it already listed, killed, and reaped all non-excused survivors before exiting.
+    # When the per-test helper ran, it already listed, killed, and reaped all non-excused survivors before exiting
+    # (note: timed runs (-t / MEASURE_TIME=1) bypass run_with_watchdog() and the per-test helper; their check is weaker).
     TEST_LEFTOVERS=""
     TEST_LEFTOVER_LINES=""
     print_helper_excused
     if [ "$TEST_HELPER_TOOL" = python3 ] && [ $PLAIN_TIMEOUT -eq 0 ] && [ $MEASURE_TIME -eq 0 ] && [ -n "$TIMEOUT_CMD" ]; then
+        if [ -n "$TEST_EVENT_DIR" ] && [ ! -s "$TEST_EVENT_DIR/helper-done" ]; then
+            TEST_LEFTOVERS=helper-killed
+            echo "*** FAILURE: the per-test helper did not finish cleanup (it was killed or aborted); processes the test started may still be running ***"
+            if [ $test_exit -eq 0 ]; then
+                test_exit=1
+            fi
+        fi
         if [ -n "$TEST_EVENT_DIR" ] && [ -s "$TEST_EVENT_DIR/survivors" ]; then
             TEST_LEFTOVERS=helper
             echo "*** FAILURE: the test left processes running; they are killed: ***"
@@ -4967,7 +5095,8 @@ run_test() {
             fi
         fi
         if [ -n "$TEST_EVENT_DIR" ]; then
-            rm -f "$TEST_EVENT_DIR/survivors" "$TEST_EVENT_DIR/test-pid" "$TEST_EVENT_DIR/timed-out"
+            rm -f "$TEST_EVENT_DIR/survivors" "$TEST_EVENT_DIR/test-pid" "$TEST_EVENT_DIR/timed-out" \
+                "$TEST_EVENT_DIR/helper-done"
         fi
     else
         find_test_survivors "$TEST_PROCESS_MARK"

@@ -103,13 +103,224 @@ class PerTestHelperBehaviorTest(unittest.TestCase):
                         self.assertIn(expect_text, res.output)
 
     def test_missing_qore_returns_127_via_helper(self):
+        # SHOULD 8: verify exact exit code 127 from the per-test helper on ENOENT, not merely != 0.
         with tempfile.TemporaryDirectory(prefix="qore-helper-127-") as directory:
             tree = RunnerTree(directory)
-            tree.add_test("ok.qtest", "print('never')\n")
-            missing = str(tree.root / "no-such-qore")
-            # Run run_with_watchdog directly against a missing executable to confirm helper returns 127.
-            res = tree.run(QORE_BINARY=missing)
-            self.assertNotEqual(0, res.returncode, res.output)
+            missing = str(tree.root / "no-such-executable")
+            # Invoke the helper script directly via run_tests.sh's embedded TEST_HELPER_SCRIPT.
+            script_text = RUN_TESTS.read_text()
+            m = re.search(r"^TEST_HELPER_SCRIPT='\n(.*?)\n'$", script_text, re.M | re.S)
+            self.assertIsNotNone(m, "TEST_HELPER_SCRIPT not found in run_tests.sh")
+            done_file = tree.root / "helper-done"
+            env = dict(os.environ, _QORE_HELPER_DONE_FILE=str(done_file))
+            res = subprocess.run(
+                ["python3", "-I", "-S", "-c", m.group(1), missing],
+                env=env, capture_output=True, text=True, timeout=15
+            )
+            self.assertEqual(127, res.returncode, res.stderr)
+            self.assertTrue(done_file.is_file(), "helper-done should be written after ENOENT exit")
+            # Also verify run_tests.sh propagates exit code 127 from a test whose exec fails with ENOENT.
+            tree.add_test("exec_enoent.qtest", f"import os\nos.execvp({missing!r}, [{missing!r}])\n")
+            run_res = tree.run()
+            self.assertEqual(1, run_res.returncode, run_res.output)
+            self.assertIn("exec_enoent.qtest", run_res.output)
+
+    def test_child_signal_dispositions_and_lc_ctype_restored(self):
+        # MUST 2: child must inherit SIG_DFL for SIGPIPE and SIGXFSZ (not Python's SIG_IGN) and exact caller
+        # LC_CTYPE even under C / POSIX locales where Python's PEP 538 coerces LC_CTYPE.
+        if not shutil.which("perl"):
+            self.skipTest("perl required to inspect inherited SIGPIPE/SIGXFSZ without Python's SIG_IGN")
+        probe_perl = (
+            'use POSIX;'
+            'for my $s (qw(PIPE XFSZ)) {'
+            '  my $sa = POSIX::SigAction->new();'
+            '  POSIX::sigaction(eval("POSIX::SIG$s"), undef, $sa);'
+            '  print "$s=", $sa->handler, "\\n";'
+            '}'
+            'print "LC_CTYPE=", (exists $ENV{LC_CTYPE} ? $ENV{LC_CTYPE} : "<unset>"), "\\n";'
+        )
+        cases = [
+            ("C_unset", {"LANG": "C"}, "<unset>"),
+            ("C_explicit", {"LANG": "C", "LC_CTYPE": "C"}, "C"),
+            ("POSIX_unset", {"LANG": "POSIX"}, "<unset>"),
+        ]
+        for label, loc_env, expected_ctype in cases:
+            with self.subTest(locale=label):
+                with tempfile.TemporaryDirectory(prefix="qore-helper-sigdisp-") as directory:
+                    tree = RunnerTree(directory)
+                    # Replace fake qore with /bin/sh -> perl so Python does not alter SIGPIPE/SIGXFSZ before probing.
+                    qore = tree.bin / "qore"
+                    qore.write_text(
+                        "#!/bin/sh\n"
+                        "if [ \"$1\" = --version ]; then echo 'QORE fake'; exit 0; fi\n"
+                        f"exec perl -MPOSIX -e '{probe_perl}'\n"
+                    )
+                    qore.chmod(0o755)
+                    tree.add_test("probe.qtest", "# unused\n")
+                    env = tree.env(QORE_TEST_ALLOW_BUILD_MISMATCH="1")
+                    for k in ("LC_ALL", "LC_CTYPE", "LANG"):
+                        env.pop(k, None)
+                    env.update(loc_env)
+                    res = subprocess.run(["sh", str(RUN_TESTS)], cwd=tree.root, env=env,
+                                         capture_output=True, text=True, timeout=30)
+                    out = res.stdout + res.stderr
+                    self.assertEqual(0, res.returncode, out)
+                    self.assertIn("PIPE=DEFAULT", out)
+                    self.assertIn("XFSZ=DEFAULT", out)
+                    self.assertIn(f"LC_CTYPE={expected_ctype}", out)
+
+    @unittest.skipUnless(IS_LINUX, "Linux /proc/<pid>/stat byte parsing check")
+    def test_truncated_utf8_process_name_does_not_crash_helper(self):
+        # MUST 1: a process whose 15-byte comm ends in an incomplete UTF-8 sequence must never crash the helper
+        # with UnicodeDecodeError, whether it is an unrelated sibling or an owned survivor.
+        set_bad_comm = (
+            "import ctypes, os, time\n"
+            "libc = ctypes.CDLL(None)\n"
+            "libc.prctl(15, b'abcdefghijklm\\xc3\\x00', 0, 0, 0)\n"
+            "open(%r, 'w').write(str(os.getpid()))\n"
+            "time.sleep(60)\n"
+        )
+        with tempfile.TemporaryDirectory(prefix="qore-helper-utf8comm-") as directory:
+            tree = RunnerTree(directory)
+            # Case A: sibling process in the same session has truncated UTF-8 comm -> clean test must still pass.
+            sib_ready = tree.root / "sib.pid"
+            sib = subprocess.Popen(
+                ["python3", "-I", "-S", "-c", set_bad_comm % str(sib_ready)],
+                stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL,
+            )
+            try:
+                deadline = time.monotonic() + 10
+                while not sib_ready.is_file() and time.monotonic() < deadline:
+                    time.sleep(0.01)
+                self.assertTrue(sib_ready.is_file(), "sibling with truncated UTF-8 comm did not start")
+                tree.add_test("clean.qtest", "print('utf8-sibling-ok')\n")
+                res = tree.run()
+                self.assertEqual(0, res.returncode, res.output)
+                self.assertIn("utf8-sibling-ok", res.output)
+                self.assertIsNone(sib.poll(), "sibling process was touched")
+            finally:
+                sib.kill()
+                sib.wait()
+
+            # Case B: owned survivor has truncated UTF-8 comm -> helper reports, kills, and reaps it cleanly.
+            surv_ready = tree.root / "surv.pid"
+            (Path(directory) / "sub").mkdir()
+            tree2 = RunnerTree(Path(directory) / "sub")
+            tree2.add_test("bad_comm_leak.qtest", f"""\
+                import os, subprocess, time
+                subprocess.Popen(
+                    ["python3", "-I", "-S", "-c", {set_bad_comm % str(surv_ready)!r}],
+                    start_new_session=True,
+                    stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL,
+                )
+                deadline = time.monotonic() + 10
+                while not os.path.exists({str(surv_ready)!r}) and time.monotonic() < deadline:
+                    time.sleep(0.01)
+                """)
+            res2 = tree2.run()
+            self.assertEqual(1, res2.returncode, res2.output)
+            self.assertIn("*** FAILURE: the test left processes running; they are killed: ***", res2.output)
+            spid = int(surv_ready.read_text().strip())
+            self.assertFalse(process_alive(spid), f"truncated-UTF-8 survivor {spid} still alive")
+
+    def test_test_process_kept_as_zombie_until_cleanup_finishes(self):
+        # MUST 4: helper must keep child_pid as an unreaped zombie while cleaning up the test's own child,
+        # reaping child_pid only after cleanup finishes (no PID/PGID reuse window).
+        script_text = RUN_TESTS.read_text()
+        m = re.search(r"^TEST_HELPER_SCRIPT='\n(.*?)\n'$", script_text, re.M | re.S)
+        self.assertIsNotNone(m, "TEST_HELPER_SCRIPT not found in run_tests.sh")
+        helper_src = m.group(1)
+
+        with tempfile.TemporaryDirectory(prefix="qore-helper-zombie-") as directory:
+            d = Path(directory)
+            pid_file = d / "test-pid"
+            surv_file = d / "survivors"
+            done_file = d / "helper-done"
+            surv_pid_file = d / "surv.pid"
+            # Test spawns a child in its own process group (a survivor the helper must kill in its cleanup loop,
+            # which sleeps 10ms per round) and then immediately exits with status 0.
+            test_code = (
+                "import os, subprocess, time\n"
+                "p = subprocess.Popen(['/bin/sleep', '60'], "
+                "stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)\n"
+                f"tmp = {str(surv_pid_file) + '.tmp'!r}\n"
+                "with open(tmp, 'w') as f:\n"
+                "    f.write(str(p.pid) + '\\n')\n"
+                f"os.replace(tmp, {str(surv_pid_file)!r})\n"
+            )
+            env = dict(
+                os.environ,
+                _QORE_HELPER_PID_FILE=str(pid_file),
+                _QORE_HELPER_SURV_FILE=str(surv_file),
+                _QORE_HELPER_DONE_FILE=str(done_file),
+                _QORE_HELPER_TEST_PATH="zombie_check.qtest",
+            )
+            helper = subprocess.Popen(
+                ["python3", "-I", "-S", "-c", helper_src, "python3", "-I", "-S", "-c", test_code],
+                env=env, stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL,
+            )
+            try:
+                deadline = time.monotonic() + 10
+                while not (pid_file.is_file() and surv_pid_file.is_file()) and time.monotonic() < deadline:
+                    time.sleep(0.002)
+                self.assertTrue(pid_file.is_file(), "helper did not write test-pid")
+                self.assertTrue(surv_pid_file.is_file(), "test did not start its child")
+                tpid = int(pid_file.read_text().strip())
+                spid = int(surv_pid_file.read_text().strip())
+
+                saw_zombie_while_helper_running = False
+                reaped_while_helper_cleaning = False
+                poll_end = time.monotonic() + 10
+                while helper.poll() is None and time.monotonic() < poll_end:
+                    if IS_LINUX:
+                        try:
+                            raw = Path(f"/proc/{tpid}/stat").read_bytes()
+                            fields = raw[raw.rindex(b")") + 2:].decode("ascii", "replace").split()
+                            st, pp = fields[0], int(fields[1])
+                            if st == "Z" and pp == helper.pid:
+                                saw_zombie_while_helper_running = True
+                        except OSError:
+                            # If test_pid vanished while survivor is STILL alive and helper is still running,
+                            # child_pid was reaped prematurely before cleanup finished.
+                            if process_alive(spid) and helper.poll() is None:
+                                reaped_while_helper_cleaning = True
+                                break
+                    else:
+                        out = subprocess.run(["ps", "-o", "stat=,ppid=", "-p", str(tpid)],
+                                             capture_output=True, text=True).stdout.strip()
+                        if out:
+                            parts = out.split()
+                            if len(parts) >= 2 and parts[0].startswith("Z") and int(parts[1]) == helper.pid:
+                                saw_zombie_while_helper_running = True
+                        elif process_alive(spid) and helper.poll() is None:
+                            reaped_while_helper_cleaning = True
+                            break
+                    time.sleep(0.001)
+
+                rc = helper.wait(timeout=10)
+                self.assertEqual(0, rc)
+                self.assertFalse(reaped_while_helper_cleaning,
+                                 f"test {tpid} was reaped while its child {spid} was still alive")
+                self.assertTrue(saw_zombie_while_helper_running,
+                                f"test {tpid} was never observed kept as zombie under helper {helper.pid} during cleanup")
+                self.assertTrue(done_file.is_file(), "helper-done must be written at completion")
+                self.assertTrue(surv_file.is_file(), "survivors must record the test's child")
+                self.assertFalse(process_alive(spid), f"survivor {spid} still alive after helper exit")
+                self.assertFalse(process_alive(tpid), f"test {tpid} still alive after helper exit")
+            finally:
+                if helper.poll() is None:
+                    helper.kill()
+                    helper.wait()
+
+    def test_timed_run_prints_weaker_helper_notice(self):
+        # SHOULD 4: timed runs (-t) bypass the per-test helper and must explicitly say so.
+        with tempfile.TemporaryDirectory(prefix="qore-helper-timed-") as directory:
+            tree = RunnerTree(directory)
+            tree.add_test("ok.qtest", "print('timed-ok')\n")
+            res = tree.run_shell('exec sh "$RUN_TESTS" -t')
+            out = res.stdout + res.stderr
+            self.assertEqual(0, res.returncode, out)
+            self.assertIn("timed runs (-t) do not use the per-test subreaper helper", out)
 
     def test_child_inherits_clean_signal_mask(self):
         # H4: HUP, INT, TERM must not remain blocked in the test process.
@@ -220,6 +431,7 @@ class PerTestHelperBehaviorTest(unittest.TestCase):
                 """)
             res = tree.run()
             self.assertNotEqual(0, res.returncode, res.output)
+            self.assertIn("per-test helper did not finish cleanup", res.output)
             time.sleep(0.3)
             self.assertFalse(survived_marker.exists(), "test ran on after killing its helper")
 
@@ -292,7 +504,8 @@ class PerTestHelperBehaviorTest(unittest.TestCase):
                 sibling.kill()
                 sibling.wait()
 
-    @unittest.skipUnless(has_user_pid_ns(), "unshare user+PID namespace required")
+    @unittest.skipUnless(has_user_pid_ns(),
+                         "unshare -U --map-current-user -p -f --mount-proc not permitted here (likely unprivileged CI container)")
     def test_nested_run_tests_in_own_pid_namespace(self):
         with tempfile.TemporaryDirectory(prefix="qore-helper-nested-ns-") as directory:
             outer = RunnerTree(directory)
