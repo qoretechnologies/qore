@@ -85,6 +85,9 @@
 #include <fcntl.h>
 #ifdef __linux__
 #include <sys/vfs.h>
+#ifndef PROC_SUPER_MAGIC
+#define PROC_SUPER_MAGIC 0x9fa0
+#endif
 #endif
 #include <map>
 #include <memory>
@@ -13556,6 +13559,85 @@ int q_sandbox_pinned_stat(QoreSandboxManager& sm, const char* name, bool follow,
         return fstat(pin.dirfd, &sbuf) ? -1 : 0;
     }
     return fstatat(pin.dirfd, pin.leaf.c_str(), &sbuf, AT_SYMLINK_NOFOLLOW) ? -1 : 0;
+#endif
+}
+
+int q_sandbox_pinned_has_acl(QoreSandboxManager& sm, const char* name, bool follow, bool& has_acl,
+        ExceptionSink* xsink) {
+    has_acl = false;
+#ifdef _Q_WINDOWS
+    errno = ENOSYS;
+    return -1;
+#elif defined(__linux__)
+    QoreSandboxPinnedPath pin;
+    if (q_sandbox_pin_path(sm, name, QSEC_READ, !follow, pin, xsink, true)) {
+        return -1;
+    }
+    if (pin.alias) {
+        return q_fd_has_acl(pin.dirfd, has_acl);
+    }
+#ifdef O_PATH
+    // reach the pinned entry without following a link and without opening the object
+    // (same pattern as q_fchmodat_nofollow(); avoids side effects on devices and FIFOs)
+    int fd;
+    do {
+        fd = qore_move_internal_descriptor(openat(pin.dirfd, pin.leaf.c_str(), O_PATH | O_NOFOLLOW | O_CLOEXEC));
+    } while (fd < 0 && errno == EINTR);
+    if (fd < 0) {
+        return -1;
+    }
+    ON_BLOCK_EXIT(close, fd);
+    struct stat sbuf;
+    if (fstat(fd, &sbuf)) {
+        return -1;
+    }
+    if (S_ISLNK(sbuf.st_mode)) {
+        if (follow) {
+            // the object was replaced by a link after it was pinned
+            errno = ELOOP;
+            return -1;
+        }
+        // symbolic links cannot hold POSIX ACLs on Linux
+        return 0;
+    }
+    // without procfs /proc/self/fd, refuse rather than race or open the object for reading
+    struct statfs sfs;
+    if (statfs("/proc/self/fd", &sfs) || sfs.f_type != PROC_SUPER_MAGIC) {
+        errno = ENOTSUP;
+        return -1;
+    }
+    char proc_path[64];
+    snprintf(proc_path, sizeof proc_path, "/proc/self/fd/%d", fd);
+    return q_linux_path_xattr_has_acl(proc_path, S_ISDIR(sbuf.st_mode), true, has_acl);
+#else
+    // without O_PATH, refuse rather than race or open the object for reading
+    errno = ENOTSUP;
+    return -1;
+#endif
+#elif defined(__APPLE__)
+    QoreSandboxPinnedPath pin;
+    if (q_sandbox_pin_path(sm, name, QSEC_READ, !follow, pin, xsink, true)) {
+        return -1;
+    }
+    if (pin.alias) {
+        return q_fd_has_acl(pin.dirfd, has_acl);
+    }
+    // O_EVTONLY queries metadata without requiring read permission or blocking on FIFOs;
+    // O_NOFOLLOW refuses a link swap when follow is true, O_SYMLINK opens a link itself when follow is false
+    int flags = O_EVTONLY | O_CLOEXEC | (follow ? O_NOFOLLOW : O_SYMLINK);
+    int fd;
+    do {
+        fd = qore_move_internal_descriptor(openat(pin.dirfd, pin.leaf.c_str(), flags));
+    } while (fd < 0 && errno == EINTR);
+    if (fd < 0) {
+        return -1;
+    }
+    ON_BLOCK_EXIT(close, fd);
+    return q_fd_has_acl(fd, has_acl);
+#else
+    // other platforms: perform the same sandbox-pinned existence check as hstat(), then return false
+    struct stat sbuf;
+    return q_sandbox_pinned_stat(sm, name, follow, sbuf, xsink);
 #endif
 }
 

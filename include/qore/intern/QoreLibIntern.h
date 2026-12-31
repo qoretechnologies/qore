@@ -5289,6 +5289,33 @@ DLLLOCAL int q_pinned_faccessat(int dirfd, const char* leaf, int amode);
 DLLLOCAL int q_sandbox_pinned_stat(QoreSandboxManager& sm, const char* name, bool follow, struct stat& sbuf,
         ExceptionSink* xsink);
 
+//! checks whether an open file descriptor has a non-trivial access control list inspected on this platform (qore#10326)
+/** @return 0 for OK (result in @a has_acl), -1 for an error (errno is set)
+*/
+DLLLOCAL int q_fd_has_acl(int fd, bool& has_acl);
+
+//! checks whether a path has a non-trivial access control list inspected on this platform (qore#10326)
+/** @param follow true to follow symbolic links, false to inspect the link itself
+
+    @return 0 for OK (result in @a has_acl), -1 for an error (errno is set)
+*/
+DLLLOCAL int q_path_has_acl(const char* path, bool follow, bool& has_acl);
+
+#ifdef __linux__
+//! inspects Linux POSIX ACL extended attributes on @a path (qore#10326)
+/** @return 0 for OK (result in @a has_acl), -1 for an error (errno is set)
+*/
+DLLLOCAL int q_linux_path_xattr_has_acl(const char* path, bool is_dir, bool follow, bool& has_acl);
+#endif
+
+//! checks whether a path allowed by the sandbox policy has an access control list, pinned against concurrent changes (qore#10326)
+/** @param follow true for the object that the name reaches, false for the entry itself
+
+    @return 0 for OK (result in @a has_acl), -1 for an error (an exception is raised, or errno is set)
+*/
+DLLLOCAL int q_sandbox_pinned_has_acl(QoreSandboxManager& sm, const char* name, bool follow, bool& has_acl,
+        ExceptionSink* xsink);
+
 #ifdef Q_HAVE_STATVFS
 //! gets the file system status of a path that the sandbox policy allows, pinned against a concurrent change
 /** @return 0 for OK, -1 for an error (an exception is raised, or errno is set)
