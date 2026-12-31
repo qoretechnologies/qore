@@ -96,10 +96,10 @@ class Http3DrainEndTest inherits QUnit::Test {
         op.shutdown(session_id);
         assertEq("draining", op.getState());
         assertFalse(udp.getQuicSessionGoawayState(session_id).goaway_sent, "the final GOAWAY is not submitted yet");
-        if (fail) {
+        if (fail && Option::HAVE_LIBRARY_DEBUGGING) {
             call_function("dbg_quic_fail_sends", port, False, (map $1, xrange(1, 8)), Qore::Err::EBADF);
         }
-        on_exit if (fail) {
+        on_exit if (fail && Option::HAVE_LIBRARY_DEBUGGING) {
             call_function("dbg_quic_fail_sends_end");
         }
         runUntil(op, bool sub () { return op.isClosed(); });
