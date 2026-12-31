@@ -11314,7 +11314,8 @@ static thread_local QoreProgram* aot_module_init_loader_pgm = nullptr;
     description and its code here, and qore_aot_raise_init_error() raises that description with the code.  An error
     for a module that the module requires and that cannot be loaded records the name of that module, which
     qore_aot_raise_init_error() raises as the argument of the exception, so that the module loader can name the
-    missing module when it loads the source module instead (qore#7004).
+    missing module when it loads the source module instead (qore#7004).  A module whose initialization failed is named,
+    too, unless code with restrictions loads the requiring module: the loader looks for the variant without it.
 
     The codes:
     - \c LOAD-MODULE-ERROR: a loaded dependency fails a version requirement (qore#9750)
@@ -11333,7 +11334,7 @@ struct QoreAOTModuleInitError {
     const char* err = nullptr;
     //! owned error code string for dynamic exception codes propagated from dependency initializers (qore#9747)
     std::string err_storage;
-    //! the module that the module requires and that could not be loaded, if that is the error (qore#7004)
+    //! the module that the module requires and that could not be loaded or initialized, if that is the error
     std::string dep;
 };
 namespace {
@@ -11347,9 +11348,10 @@ DLLLOCAL QoreAOTModuleInitError& aot_module_init_error() {
 }
 }
 
-//! Returns the description of the error for a module that the module requires and that could not be loaded
+//! Returns the description of the error for a module that the module requires and that cannot be used
 /** Records the name of the module for qore_aot_raise_init_error(), which raises it as the argument of the
-    \c MODULE-LOAD-ERROR exception (see QoreAOTModuleInitError; qore#7004)
+    \c MODULE-LOAD-ERROR exception (see QoreAOTModuleInitError; qore#7004): the module could not be loaded, or its
+    initialization failed
 */
 static QoreStringNode* aotMissingDependencyInitError(QoreStringNode* err, const std::string& dep) {
     aot_module_init_error().desc = err;
@@ -17142,6 +17144,14 @@ extern "C" DLLEXPORT QoreStringNode* qore_aot_module_init_v3(
             err = new QoreStringNodeMaker("AOT module '%s' (%s) requires module '%s', whose initialization "
                 "failed (%s)", mod_name ? mod_name : "<unknown>", module_context_desc.c_str(),
                 load_result.dependency.c_str(), load_result.init_error.c_str());
+            // the module is loaded from its variant without the dependency, if it has one, as from its source; not when
+            // code with restrictions loads it: the initialization can have failed because of them, and the module
+            // must not be another one for this reason
+            const QoreParseOptions restricting = QoreParseOptions(QDOM_ALL)
+                & ~QoreParseOptions::POSITIVE_OPTIONS & ~QoreParseOptions(QDOM_IN_MODULE);
+            if (!(inherited_po & restricting) && !qore_caller_is_restricted_or_untrusted()) {
+                aotMissingDependencyInitError(err, load_result.dependency);
+            }
         } else {
             err = aotMissingDependencyInitError(new QoreStringNodeMaker(
                 "AOT module '%s' (%s) requires module '%s', which could not be loaded; the module "

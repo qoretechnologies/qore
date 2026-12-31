@@ -42,14 +42,25 @@ ordinary one are never taken for each other.
 
 ## Loading a variant
 
-`QoreModuleManager::loadBinaryModuleFromPath()` loads the module (`loadBinaryModuleFromPathIntern()`).  When that
-fails because a module that the module requires cannot be loaded (`loadAOTBinaryModuleDependencies()` reports which,
-or the module's initialization names it in its exception, `qore_binary_load_error_missing_module()`), and the variant
-for the set of missing modules exists beside the module, the variant is loaded instead.  The variant is accepted only if
-its recorded `unavailable_optional_modules` are **exactly** the missing modules; otherwise it is another module than
-the one that the source is now (`AOT-MODULE-STALE`), and the error of the module stands: the source is loaded, as
-without a variant.  When the variant also fails because one more module is missing, the variant for both is tried; so a
-module that requests two optional modules has a variant for each non-empty set of them.
+`QoreModuleManager::loadBinaryModuleFromPath()` loads the module (`loadBinaryModuleFromPathIntern()`).  When that fails
+because a module that the module requires cannot be loaded (`loadAOTBinaryModuleDependencies()` reports which, or the
+module's initialization names it in its exception, `qore_binary_load_error_missing_module()`: a module that could not
+be loaded, or whose initialization failed, which `%try-module` treats alike), and the variant for the set of missing
+modules exists beside the module, the variant is loaded instead.  The variant is accepted only if its recorded
+`unavailable_optional_modules` are **exactly** the missing modules; otherwise it is another module than the one that
+the source is now (`AOT-MODULE-STALE`), and the error of the module stands: the source is loaded, as without a
+variant.  When the variant also fails because one more module is missing, the variant for both is tried; so a module
+that requests two optional modules has a variant for each non-empty set of them.  When no variant can be loaded, the
+error of the module itself is raised.
+
+A failed initialization leads to the variant only if the module is loaded without restrictions (neither its Program
+inherits any nor does restricted code load it).  Otherwise the initialization can have failed because of the
+restrictions, and the error of the module stands.  A module that is refused for its own code (`AOT-MODULE-RESTRICTED`)
+is not loaded from a variant either.
+
+An optional module that a restriction refuses before it is registered (its own code uses what the restriction forbids)
+could not be loaded: the variant without it is loaded, with restrictions too.  The module's source does the same:
+`%try-module` takes the branch without the refused module.  The refused module is not loaded in either case.
 
 A variant of a build tree is checked like the module itself (`qore_build_aot_module_is_stale()`): it has a dependency
 file of its own, and when one of the sources that it lists has changed since the variant was compiled, the variant is

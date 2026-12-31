@@ -800,11 +800,12 @@ warning: a debugger is attached while code compiled without debugging (qcc -g) i
     requests for them fail, and it takes the branch without them.  Compiled to
     <em>module</em><tt>.without-</tt><em>name</em><tt>[-</tt><em>name</em><tt>...].qmod</tt> beside the module's
     \c .qmod (the names sorted), it is the module's optional-module variant: when the module cannot be loaded because
-    exactly those modules are missing, the loader loads the variant instead of parsing the module's source.  A variant
-    that was not compiled without exactly the missing modules is not used, and a variant is never used when the
-    optional modules are available.  The build of %Qore compiles and installs the variants of the modules of its user
-    module library that request \c xml or \c msgpack (the CMake options \c QORE_QMOD_OPTIONAL_VARIANTS, on by
-    default, and \c QORE_QMOD_OPTIONAL_VARIANT_MODULES).
+    exactly those modules are missing or cannot be initialized, the loader loads the variant instead of parsing the
+    module's source.  A variant that was not compiled without exactly these modules is not used, and a variant is never
+    used when the optional modules are available.  A variant is not loaded for a failed initialization when code with
+    restrictions loads the module; the error is raised then.  The build of %Qore compiles and installs the variants of
+    the modules of its user module library that request \c xml or \c msgpack (the CMake options
+    \c QORE_QMOD_OPTIONAL_VARIANTS, on by default, and \c QORE_QMOD_OPTIONAL_VARIANT_MODULES).
 
     @since %Qore 3.0
 

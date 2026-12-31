@@ -77,6 +77,28 @@ public namespace Two {
 }
 ";
 
+        # a module that uses thread control only with the optional module
+        const OwnSource = "%modern
+%try-module Opt
+%define NoOpt
+%endtry
+
+module Own { version = \"1.0\"; desc = \"uses thread control\"; author = \"Qore\"; license = \"MIT\"; }
+
+public namespace Own {
+    public int sub run() {
+%ifdef NoOpt
+        return 1;
+%else
+        Counter c(1);
+        background sub () { c.dec(); }();
+        c.waitForZero();
+        return Opt::version().size();
+%endif
+    }
+}
+";
+
         # a module that requires Uses and does not request the optional module itself
         const TopSource = "%modern
 %requires Uses
@@ -102,6 +124,11 @@ public namespace Top {
             \availableVariantPathTest());
         addTestCase("a binary module is loaded with a mask by its path", \binaryPathTest());
         addTestCase("the module is loaded when the optional module is available", \availableTest());
+        addTestCase("the variant is loaded when the optional module cannot be initialized", \initFailureTest());
+        addTestCase("the module's error is raised when its variants cannot be loaded either", \variantFailureTest());
+        addTestCase("no variant is loaded because of a restriction", \restrictionTest());
+        addTestCase("a module whose optional module is refused works without it, compiled as from its source",
+            \refusedOptionalTest());
         addTestCase("a variant compiled without other modules is not used", \mismatchTest());
         addTestCase("a variant compiled from a source that has changed is not used", \staleVariantTest());
         addTestCase("a module with two optional modules has a variant for each set", \twoTest());
@@ -153,6 +180,31 @@ public namespace Top {
             artifact_dir, opt_dir, qcc_bin, opts ?? "", artifact_dir, out_file, artifact_dir, out_file, src));
         assertTrue(is_file(artifact_dir + "/" + out_file), "compiled " + out_file + ": " + out);
         return out;
+    }
+
+    # compiles a module as one that is installed, without a dependency file
+    private compileInstalled(string name, string source, string out_path, *string opts) {
+        string src = tmp_dir + "/" + name + ".qm";
+        write(src, source);
+        string out = run(sprintf("%s QORE_MODULE_DIR=%s %s -m %s -o %s %s", env, opt_dir,
+            TestInterpreter::require_qcc_compiler(), opts ?? "", out_path, src));
+        assertTrue(is_file(out_path), "compiled " + out_path + ": " + out);
+    }
+
+    # returns the source of an optional module with an initialization
+    private string optWithInit(string name, string init) {
+        return sprintf("%%modern\nmodule %s { version = \"2.0\"; desc = \"optional\"; author = \"Qore\"; "
+            "license = \"MIT\"; init = sub () { %s }; }\n"
+            "public namespace %s { public string sub version() { return \"2.0\"; } }\n", name, init, name);
+    }
+
+    # runs a script in every execution mode with the given module directories and checks its output
+    private runModes(string label, string dirs, string script, string expected) {
+        foreach string mode in ("ast", "ir", "jit", "tiered") {
+            string out = trim(run(sprintf("%s QORE_MODULE_DIR=%s %s --exec-mode=%s -ne %s", env, dirs, qore_bin,
+                mode, shellQuote(script))));
+            assertEq(expected, out, sprintf("%s, %s", label, mode));
+        }
     }
 
     # returns the output of a script run with the artifact directory and, if given, the optional module directory
@@ -302,6 +354,167 @@ public namespace Top {
         compileUses();
         string out = runScript(UsesScript, True);
         assertEq("with Opt 2.0|Uses.qmod", out, "the module is loaded with Opt: " + out);
+    }
+
+    #! a module whose optional module cannot be initialized is loaded without it, compiled as from its source
+    initFailureTest() {
+        TmpDir tmp = initDirs();
+        installOpt("Opt");
+        # installed modules: without a dependency file, which has the files of the modules of a build tree
+        string lib_dir = tmp_dir + "/lib";
+        string only_dir = tmp_dir + "/only";
+        map mkdir($1), (lib_dir, only_dir);
+        compileInstalled("Uses", UsesSource, lib_dir + "/Uses.qmod");
+        compileInstalled("Uses", UsesSource, lib_dir + "/Uses.without-Opt.qmod", "--without-module=Opt");
+        compileInstalled("Uses", UsesSource, only_dir + "/Uses.qmod");
+        # an optional module whose initialization fails
+        string fail_dir = tmp_dir + "/fail";
+        string source_dir = tmp_dir + "/source";
+        map mkdir($1), (fail_dir, source_dir);
+        string opt = optWithInit("Opt", "throw \"INIT-ERROR\", \"no initialization\";");
+        write(fail_dir + "/Opt.qm", opt);
+        write(source_dir + "/Uses.qm", UsesSource);
+        runModes("source", source_dir + ":" + fail_dir, UsesScript, "without Opt|Uses.qm");
+        runModes("compiled", lib_dir + ":" + fail_dir, UsesScript, "without Opt|Uses.without-Opt.qmod");
+        # the initialization has failed before the module is loaded
+        string after_failure = "try { load_module(\"Opt\"); } catch (hash<ExceptionInfo> ex) { "
+            "print(ex.err + \"|\"); }\nload_module(\"Uses\"); print(call_function(\"Uses::mode\"));";
+        runModes("source, failed before", source_dir + ":" + fail_dir, after_failure, "INIT-ERROR|without Opt");
+        runModes("compiled, failed before", lib_dir + ":" + fail_dir, after_failure, "INIT-ERROR|without Opt");
+
+        # the optional module is compiled, too
+        string qmod_dir = tmp_dir + "/fail-qmod";
+        mkdir(qmod_dir);
+        compileInstalled("Opt", opt, qmod_dir + "/Opt.qmod");
+        runModes("both compiled", lib_dir + ":" + qmod_dir, UsesScript, "without Opt|Uses.without-Opt.qmod");
+
+        # no variant: the error names the module and why it cannot be used, and has the module as its argument
+        runModes("no variant", only_dir + ":" + fail_dir, "try { load_module(\"Uses\"); } "
+            "catch (hash<ExceptionInfo> ex) { printf(\"%s|%y|%y\", ex.err, ex.arg, "
+            "ex.desc =~ /requires module 'Opt', whose initialization failed \\(INIT-ERROR: no initialization/); }",
+            "MODULE-LOAD-ERROR|\"Opt\"|True");
+        # no variant, but the source: the warning has the error of the initialization
+        write(only_dir + "/Uses.qm", UsesSource);
+        string out = run(sprintf("%s QORE_MODULE_DIR=%s:%s %s -ne %s", env, only_dir, fail_dir, qore_bin,
+            shellQuote(UsesScript)));
+        assertRegex("without Opt\\|Uses.qm", out, "the source is loaded: " + out);
+        assertRegex("whose initialization failed \\(INIT-ERROR: no initialization", out, "the warning: " + out);
+    }
+
+    #! the error of the module stays when none of its variants can be loaded
+    variantFailureTest() {
+        TmpDir tmp = initDirs();
+        map installOpt($1), ("Opt", "Opt2");
+        string lib_dir = tmp_dir + "/lib";
+        string fail_dir = tmp_dir + "/fail";
+        map mkdir($1), (lib_dir, fail_dir);
+        compileInstalled("Two", TwoSource, lib_dir + "/Two.qmod");
+        compileInstalled("Two", TwoSource, lib_dir + "/Two.without-Opt.qmod", "--without-module=Opt");
+        foreach string name in ("Opt", "Opt2") {
+            write(fail_dir + "/" + name + ".qm", optWithInit(name, sprintf("throw \"INIT-ERROR\", \"no %s\";", name)));
+        }
+        string script = "try { load_module(\"Two\"); print(call_function(\"Two::mode\")); } "
+            "catch (hash<ExceptionInfo> ex) { printf(\"%s|%y|%y|%y\", ex.err, ex.arg, "
+            "ex.desc =~ /requires module 'Opt', whose initialization failed \\(INIT-ERROR: no Opt\\)/, "
+            "get_module_hash().hasKey(\"Two\")); }";
+        string error = "MODULE-LOAD-ERROR|\"Opt\"|True|False";
+        string dirs = lib_dir + ":" + fail_dir;
+        # the variant without Opt requires Opt2, and there is no variant without both
+        runModes("no variant without both", dirs, script, error);
+        # the last variant is no module
+        write(lib_dir + "/Two.without-Opt-Opt2.qmod", "no module");
+        runModes("damaged variant", dirs, script, error);
+        # the last variant is one that was compiled without one module only
+        compileInstalled("Two", TwoSource, lib_dir + "/Two.without-Opt-Opt2.qmod", "--without-module=Opt2");
+        runModes("other variant", dirs, script, error);
+        compileInstalled("Two", TwoSource, lib_dir + "/Two.without-Opt-Opt2.qmod",
+            "--without-module=Opt --without-module=Opt2");
+        runModes("variant without both", dirs, script, "- -");
+    }
+
+    #! a restriction of the code that loads a module does not make the module another one
+    restrictionTest() {
+        TmpDir tmp = initDirs();
+        installOpt("Opt");
+        string lib_dir = tmp_dir + "/lib";
+        string fail_dir = tmp_dir + "/fail";
+        string control_dir = tmp_dir + "/control";
+        map mkdir($1), (lib_dir, fail_dir, control_dir);
+        foreach hash<auto> i in (("Uses": UsesSource, "Own": OwnSource).pairIterator()) {
+            compileInstalled(i.key, i.value, sprintf("%s/%s.qmod", lib_dir, i.key));
+            compileInstalled(i.key, i.value, sprintf("%s/%s.without-Opt.qmod", lib_dir, i.key), "--without-module=Opt");
+        }
+        write(fail_dir + "/Opt.qm", optWithInit("Opt", "throw \"INIT-ERROR\", \"no initialization\";"));
+        # the initialization uses thread control
+        write(control_dir + "/Opt.qm", optWithInit("Opt", "call_function(\"remove_thread_resource\", sub () {});"));
+
+        string mask = "set_module_parse_option_mask(0, PO_NO_THREAD_CONTROL);\n";
+        code load = string sub (string name, string how) {
+            return sprintf("try { %s } catch (hash<ExceptionInfo> ex) { printf(\"%%s|%%y|\", ex.err, "
+                "ex.desc =~ /requires module 'Opt', whose initialization failed/); }\n"
+                "print(basename(get_module_hash().%s.filename ?? \"not loaded\"));", how, name);
+        };
+        string load_uses = load("Uses", "load_module(\"Uses\");");
+        # the optional module is initialized without the restriction, and its initialization fails with it
+        runModes("no restriction", lib_dir + ":" + control_dir, load_uses, "Uses.qmod");
+        runModes("restricted initialization", lib_dir + ":" + control_dir, mask + load_uses,
+            "MODULE-LOAD-ERROR|True|not loaded");
+        # a Program with restrictions loads the module
+        runModes("restricted Program", lib_dir + ":" + fail_dir, load("Uses", "Program p(PO_NEW_STYLE | "
+            "PO_NO_THREAD_CONTROL); p.loadModule(\"Uses\");"), "MODULE-LOAD-ERROR|True|not loaded");
+        runModes("code of a restricted Program", lib_dir + ":" + fail_dir, load("Uses", "Program p(PO_NEW_STYLE | "
+            "PO_NO_THREAD_CONTROL); p.parse(\"sub f() { load_module(\\\"Uses\\\"); }\", \"f\"); "
+            "p.callFunction(\"f\");"), "MODULE-LOAD-ERROR|True|not loaded");
+        # the module itself is refused, and its variant would not be
+        string load_own = load("Own", "load_module(\"Own\");");
+        runModes("module, no restriction", lib_dir + ":" + opt_dir, load_own, "Own.qmod");
+        runModes("refused module", lib_dir + ":" + opt_dir, mask + load_own, "AOT-MODULE-RESTRICTED|False|not loaded");
+        # its own code is refused before its modules are looked for, also when the optional module is missing
+        runModes("refused module, missing module", lib_dir, mask + load_own,
+            "AOT-MODULE-RESTRICTED|False|not loaded");
+        # a missing module leads to the variant with the restriction, too
+        runModes("missing module", lib_dir, mask + load_uses, "Uses.without-Opt.qmod");
+    }
+
+    #! an optional module that a restriction refuses is not loaded, and the module is the same one as from its source
+    refusedOptionalTest() {
+        TmpDir tmp = initDirs();
+        installOpt("Opt");
+        string lib_dir = tmp_dir + "/lib";
+        string source_dir = tmp_dir + "/source";
+        string opt_source_dir = tmp_dir + "/opt-source";
+        string opt_qmod_dir = tmp_dir + "/opt-qmod";
+        map mkdir($1), (lib_dir, source_dir, opt_source_dir, opt_qmod_dir);
+        compileInstalled("Uses", UsesSource, lib_dir + "/Uses.qmod");
+        compileInstalled("Uses", UsesSource, lib_dir + "/Uses.without-Opt.qmod", "--without-module=Opt");
+        write(source_dir + "/Uses.qm", UsesSource);
+        # the code of the optional module uses thread control: with the restriction, the module is refused
+        string opt = "%modern\nmodule Opt { version = \"2.0\"; desc = \"optional\"; author = \"Qore\"; "
+            "license = \"MIT\"; }\npublic namespace Opt {\n    public string sub version() { return \"2.0\"; }\n"
+            "    public sub start() { background sub () {}(); }\n}\n";
+        write(opt_source_dir + "/Opt.qm", opt);
+        compileInstalled("Opt", opt, opt_qmod_dir + "/Opt.qmod");
+
+        string mask = "set_module_parse_option_mask(0, PO_NO_THREAD_CONTROL);\n";
+        string load_opt = "try { load_module(\"Opt\"); print(\"loaded\"); } catch (hash<ExceptionInfo> ex) { "
+            "print(\"refused\"); }\nprintf(\"|%y\", get_module_hash().hasKey(\"Opt\"));";
+        # what the module does, the file it was loaded from, and if the optional module is loaded
+        string load_uses = "load_module(\"Uses\");\nprintf(\"%s|%s|%y\", call_function(\"Uses::mode\"), "
+            "basename(get_module_hash().Uses.filename), get_module_hash().hasKey(\"Opt\"));";
+        foreach hash<auto> i in (("Opt.qm": opt_source_dir, "Opt.qmod": opt_qmod_dir).pairIterator()) {
+            runModes(i.key + ", no restriction", i.value, load_opt, "loaded|True");
+            runModes(i.key + ", restriction", i.value, mask + load_opt, "refused|False");
+            foreach hash<auto> j in ((
+                {"dir": source_dir, "file": "Uses.qm", "without": "Uses.qm"},
+                {"dir": lib_dir, "file": "Uses.qmod", "without": "Uses.without-Opt.qmod"},
+            )) {
+                string dirs = j.dir + ":" + i.value;
+                string label = sprintf("%s with %s", j.file, i.key);
+                runModes(label + ", no restriction", dirs, load_uses, sprintf("with Opt 2.0|%s|True", j.file));
+                runModes(label + ", restriction", dirs, mask + load_uses,
+                    sprintf("without Opt|%s|False", j.without));
+            }
+        }
     }
 
     mismatchTest() {

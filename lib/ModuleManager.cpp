@@ -843,8 +843,14 @@ static void qore_report_module_load_warning(ExceptionSink& xsink, ExceptionSink*
     not builtin and that no module provides) or if an AOT module that was compiled against it could not load it (the
     \c MODULE-LOAD-ERROR of the AOT runtime, whose argument is the module; see qore_aot_raise_init_error()).  The
     other errors, which a missing module does not explain, are reported in a warning of their own (qore#7004).
+
+    @param binary_xsink the error of the binary module
+    @param name the name of the binary module
+    @param init_failed if true, also a module that was found and whose initialization failed is returned: it cannot be
+    used either
 */
-static std::string qore_binary_load_error_missing_module(ExceptionSink& binary_xsink, const char* name) {
+static std::string qore_binary_load_error_missing_module(ExceptionSink& binary_xsink, const char* name,
+        bool init_failed = false) {
     QoreValue arg = binary_xsink.getExceptionArg();
     if (arg.getType() != NT_STRING) {
         return std::string();
@@ -862,7 +868,11 @@ static std::string qore_binary_load_error_missing_module(ExceptionSink& binary_x
     }
     if (!strcmp(err->c_str(), "MODULE-LOAD-ERROR")) {
         std::string text = "requires module '" + dep + "', which could not be loaded";
-        return strstr(desc->c_str(), text.c_str()) ? dep : std::string();
+        if (strstr(desc->c_str(), text.c_str())) {
+            return dep;
+        }
+        text = "requires module '" + dep + "', whose initialization failed";
+        return init_failed && strstr(desc->c_str(), text.c_str()) ? dep : std::string();
     }
     return std::string();
 }
@@ -9193,7 +9203,7 @@ QoreAbstractModule* QoreModuleManager::loadBinaryModuleFromPath(ExceptionSink& x
     }
     // a module that the module's code requires, which its initialization loads, is named by the exception
     if (failed_dep.empty()) {
-        failed_dep = qore_binary_load_error_missing_module(xsink, feature);
+        failed_dep = qore_binary_load_error_missing_module(xsink, feature, true);
         if (failed_dep.empty()) {
             return nullptr;
         }
@@ -9272,7 +9282,7 @@ QoreAbstractModule* QoreModuleManager::loadBinaryModuleFromPath(ExceptionSink& x
         // the variant also requires a module that cannot be loaded: the variant without both is tried; any other
         // error of the variant leaves the error of the module, and the module's source is loaded instead, if any
         if (failed_dep.empty()) {
-            failed_dep = qore_binary_load_error_missing_module(variant_xsink, feature);
+            failed_dep = qore_binary_load_error_missing_module(variant_xsink, feature, true);
         }
         printd(1, "QoreModuleManager::loadBinaryModuleFromPath() '%s': variant '%s' not loaded\n", path,
             variant_path.c_str());
