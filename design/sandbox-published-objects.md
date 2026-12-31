@@ -703,7 +703,15 @@ busy).
     the thread runs afterwards, and another thread that gets its TID, do not wait for that job;
   - a worker that ends can leave only workers that wait for the reader of a queued job, as each of them waited because
     the one that ended could have run it.  `settleBlockedJobs()` looks for such jobs after the worker was removed, and
-    starts another worker for them, or ends the wait of the reader with an error if none can start;
+    starts another worker for them.  If none can start, it withdraws the job from the workers, and the reader has a host
+    thread run it.  It reads the waits and handles the jobs in two steps, as `init_lck` and `lazy_worker_lck` are never
+    held together, and a worker can get free or start between them.  So each job is claimed once, with `lazy_worker_lck`
+    held: by the worker that took it from the queue (`claimJob()`), by the withdrawal, or by `settleLazyJobs()` when no
+    worker is left.  A worker drops the queue entry of a withdrawn job (`lazy_jobs_withdrawn`).  The job keeps its ID
+    and its output types until the host thread has ended, so that no other job attempts them; they are released if no
+    host thread runs it, as when the reader has ended its wait.  From the withdrawal until the host thread has started,
+    the reader is recorded as the thread that runs the job, so that a wait of another reader for these types leads to
+    it, also while it waits for an earlier job of its own on a host thread;
   - nothing sticks because of the reader: a registration that fails by itself fails as it does for every reader (as
     before #8245: it is removed, and its error is retained, see `reportInitializationFailure()` and
     `getInitializationFailures()`), as the worker runs it as trusted code; a transient failure (the reader's thread

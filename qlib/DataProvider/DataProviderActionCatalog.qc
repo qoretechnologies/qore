@@ -2085,8 +2085,8 @@ public class DataProviderActionCatalog {
         #! Signalled when the catalog worker has ended a job
         static Condition lazy_job_cond();
 
-        #! The jobs whose readers still wait: job ID -> True; removed by the reader, however its wait ends
-        static hash<string, bool> lazy_job_waiting = {};
+        #! The jobs whose readers still wait: job ID -> the TID of the reader; removed by it, however its wait ends
+        static hash<string, int> lazy_job_waiting = {};
 
         #! The results of the jobs whose readers wait: job ID -> \c error (@ref NOTHING if it succeeded)
         static hash<string, hash<auto>> lazy_job_results = {};
@@ -2158,11 +2158,25 @@ public class DataProviderActionCatalog {
 %endif
 
         #! The jobs that catalog workers run: job ID -> the TID of the worker; set under @ref init_lck
+        /** For a job on a host thread, the TID of that thread; for one that was withdrawn from the workers (see
+            settleBlockedJobs()), the TID of its reader until its host thread has started: a wait for the job leads
+            there
+        */
         static hash<string, int> lazy_job_running = {};
 
-        #! The jobs in the queue of the catalog workers or taken from it: job ID -> the workers that ended without
-        #! running it (see @ref MaxJobWorkerEnds); set under @ref lazy_worker_lck
+        #! The jobs in the queue of the catalog workers that nobody has claimed: job ID -> the workers that ended
+        #! without running it (see @ref MaxJobWorkerEnds); set under @ref lazy_worker_lck
+        /** A job is claimed once: by the worker that took it from the queue (see claimJob()), or by
+            settleBlockedJobs(), which withdraws it
+        */
         static hash<string, int> lazy_job_worker_ends = {};
+
+        #! The jobs withdrawn from the workers whose entry is still in the queue: job ID -> @ref True; set under
+        #! @ref lazy_worker_lck
+        /** The entry in the queue is dropped by the worker that takes it (see claimJob()), or when no worker is left
+            (see settleLazyJobs())
+        */
+        static hash<string, bool> lazy_jobs_withdrawn = {};
 
         #! Raised with each catalog worker that ended or could not register, with @ref lazy_worker_lck held; see
         #! runOnWorker()
@@ -2229,6 +2243,15 @@ public class DataProviderActionCatalog {
         #! the test hook of a catalog worker that starts, before it takes the reservation of its start (DEBUG builds
         #! only; qore#9682); see dbgSetWorkerStartHook()
         static *code dbg_worker_start_hook;
+        #! the test hook of a thread that found jobs that no catalog worker can run, before it settles them (DEBUG
+        #! builds only); see dbgSetWorkerJobHooks()
+        static *code dbg_blocked_jobs_hook;
+        #! the test hook of a catalog worker that took a job from the queue, before it claims it (DEBUG builds only);
+        #! see dbgSetWorkerJobHooks()
+        static *code dbg_job_taken_hook;
+        #! the test hook of a reader that is about to queue a job for the catalog workers (DEBUG builds only); see
+        #! dbgSetWorkerJobHooks()
+        static *code dbg_job_queue_hook;
         #! the test hook of a delivery of catalog changes, after it marked its revision as delivered (DEBUG builds
         #! only; qore#9682); see dbgSetDeliveryMarkHook()
         static *code dbg_delivery_mark_hook;
@@ -9598,6 +9621,7 @@ DataProviderActionCatalog::checkSandboxAccess(app_name, True);
         lazy_output_types = {};
         lazy_output_type_jobs = {};
         lazy_job_worker_ends = {};
+        lazy_jobs_withdrawn = {};
         lazy_host_jobs = {};
         lazy_worker_fork_gen = fork_gen;
     }
@@ -9612,6 +9636,15 @@ DataProviderActionCatalog::checkSandboxAccess(app_name, True);
             }
             lazy_job_cond.broadcast();
         }
+    }
+
+    #! Ends a job that was withdrawn from the workers and that no thread runs, as its reader ends
+    /** In the same order as endJob()
+    */
+    private:internal static endWithdrawnJob(string id) {
+        on_exit remove lazy_job_running{id};
+        AutoLock al(lazy_worker_lck);
+        DataProviderActionCatalog::releaseOutputTypes(id);
     }
 
     #! Throws the \c ACTION-OUTPUT-TYPE-ERROR exception for the failures of output-type callbacks
@@ -10978,7 +11011,8 @@ DataProviderActionCatalog::checkSandboxAccess(app_name, True);
             }
         } catch (hash<ExceptionInfo> ex) {
             # STACK-LIMIT-EXCEEDED: a frame left behind can only make a later read of the same value raise
-            # SHARED-INIT-CYCLE on this thread
+            # SHARED-INIT-CYCLE on this thread, and keep the ID of an unfinished job below, for whose end a later
+            # request of this thread then waits
         }
         # no other thread waits for what this one ran: its next read has nothing to do with an unfinished job
         if (!Priv::_lazy_frames && !Priv::_static_init_running && !Priv::_in_job) {
@@ -11148,7 +11182,8 @@ DataProviderActionCatalog::checkSandboxAccess(app_name, True);
         thread, which waits for it, initializes or builds: the wait is recorded as the one for a worker, so that the
         cycle checks follow it (see waitReaches()) (qore#6947, qore#8970).  The job of a reader that a worker waits
         for, directly or through others, is run in the same way: a refusal would end a pending registration that needs
-        the job for good (qore#10132)
+        the job for good (qore#10132).  So is a job that was withdrawn from the workers, as none of them could run it
+        (see settleBlockedJobs())
 
         The host thread is not ended with the wait of the reader: it runs the job to its end, as a worker does.  A
         reader has at most one host thread: if a job of an earlier wait still runs on one, the reader first waits for
@@ -11189,13 +11224,20 @@ DataProviderActionCatalog::checkSandboxAccess(app_name, True);
         on_exit {
             remove init_waits{tkey};
             remove lazy_job_waiting{id};
+            # the job was withdrawn from the workers, and no host thread runs it: nobody else ends it
+            if (lazy_job_results{id}.withdrawn) {
+                defer_thread_cancel(\DataProviderActionCatalog::endWithdrawnJob(), id);
+            }
             remove lazy_job_results{id};
         }
         # the wait for the worker is registered before the job is queued, so that a worker, which can read an app
         # that this thread initializes, sees it in its cycle check (see initWaitCycle())
         bool on_host_thread;
+        # set when the job was withdrawn from the workers: a host thread runs it, so this happens once at most
+        bool withdrawn;
+        hash<auto> result;
         while (True) {
-            on_host_thread = DataProviderActionCatalog::isLazyWorker();
+            on_host_thread = withdrawn || DataProviderActionCatalog::isLazyWorker();
             *string unfinished;
             # no worker takes the job for a host thread: that wait is recorded when the thread is known (see
             # startHostThread())
@@ -11217,74 +11259,92 @@ DataProviderActionCatalog::checkSandboxAccess(app_name, True);
 %endif
                 }
             }
-            if (!unfinished) {
+            if (unfinished) {
+                DataProviderActionCatalog::waitForHostJob(unfinished);
+                # decided again: the workers can have ended their waits meanwhile
+                remove init_waits{tkey};
+                continue;
+            }
+%ifdef QoreDebug
+            if (!on_host_thread) {
+                DataProviderActionCatalog::runWorkerJobHook("queue", job.app);
+            }
+%endif
+            {
+                AutoLock al(lazy_worker_lck);
+                # output types that another job attempts already are not attempted again: the reader waits for that job;
+                # in the child of a fork(), the parent's jobs attempt none
+                DataProviderActionCatalog::resetLazyWorkerAfterFork();
+                # no thread is started for a withdrawn job after the exit hook stopped the workers
+                if (withdrawn && lazy_worker_shutdown) {
+                    hash<ExceptionInfo> stopped = DataProviderActionCatalog::stoppedError(job);
+                    throw stopped.err, stopped.desc;
+                }
+                if (job.output_keys) {
+                    # a withdrawn job has kept its own
+                    job.output_keys = map $1, job.output_keys, (lazy_output_types{$1} ?? id) == id;
+                    # nothing attempted by this job: the reader waits for the others
+                    if (!job.output_keys) {
+                        return ();
+                    }
+                }
+                if (!on_host_thread && !DataProviderActionCatalog::startLazyWorker(job)) {
+                    throw "DATA-PROVIDER-LAZY-INIT-ERROR", sprintf("%s cannot be initialized on a thread that may not "
+                        "publish what it builds (a thread that a sandbox governs, whose creations record restrictions "
+                        "or that may not change a process-wide registry): the catalog worker %s",
+                        DataProviderActionCatalog::describeJob(job),
+                        lazy_worker_shutdown ? "has been stopped" : "is not available");
+                }
+                # a hash of any values: the job given can be narrowed to the type of its values
+                hash<auto> queued;
+                queued.id = id;
+                queued += job;
+                # tell the thread that runs the job if this one, which waits for it, runs the static initializers,
+                # itself or through others (qore#10036)
+                queued.static_init_running = Priv::_static_init_running || Priv::_host_static_init;
+                # nothing is recorded if the thread cannot start; it ends the job with this lock (see finishJob())
+                if (on_host_thread) {
+                    DataProviderActionCatalog::startHostThread(queued, tkey);
+                    # the withdrawal of the job, if it was in the queue before; the thread stores its result next
+                    remove lazy_job_results{id};
+                }
+                lazy_job_waiting{id} = gettid();
+                if (job.output_keys) {
+                    map lazy_output_types{$1} = id, job.output_keys;
+                    lazy_output_type_jobs{id} = job.output_keys;
+                }
+                if (!on_host_thread) {
+                    lazy_job_worker_ends{id} = 0;
+%ifdef QoreDebug
+                    # before a worker can take the job, which it does without this lock
+                    ++lazy_jobs_submitted;
+                    lazy_queue_cond.broadcast();
+%endif
+                    lazy_jobs.push(queued);
+                    ++lazy_pending;
+                }
+                worker_ends = lazy_worker_end_count - worker_ends;
+            }
+            # a worker that ended, or could not register, after the wait was recorded and before the job was queued did
+            # not find the job; deferred, as the jobs of other readers are handled too: a stop of this thread is raised
+            # in its wait below
+            if (worker_ends && !on_host_thread) {
+                defer_thread_cancel(\DataProviderActionCatalog::settleBlockedJobs(), False);
+            }
+            {
+                AutoLock al(lazy_worker_lck);
+                # an interrupt or limit of the reader ends its wait; the worker runs the job to its end
+                while (!exists lazy_job_results{id}) {
+                    lazy_job_cond.wait(lazy_worker_lck);
+                }
+                result = lazy_job_results{id};
+            }
+            if (!result.withdrawn) {
                 break;
             }
-            DataProviderActionCatalog::waitForHostJob(unfinished);
-            # decided again: the workers can have ended their waits meanwhile
-            remove init_waits{tkey};
-        }
-        {
-            AutoLock al(lazy_worker_lck);
-            # output types that another job attempts already are not attempted again: the reader waits for that job;
-            # in the child of a fork(), the parent's jobs attempt none
-            DataProviderActionCatalog::resetLazyWorkerAfterFork();
-            if (job.output_keys) {
-                job.output_keys = map $1, job.output_keys, !exists lazy_output_types{$1};
-                # nothing attempted by this job: the reader waits for the others
-                if (!job.output_keys) {
-                    return ();
-                }
-            }
-            if (!on_host_thread && !DataProviderActionCatalog::startLazyWorker(job)) {
-                throw "DATA-PROVIDER-LAZY-INIT-ERROR", sprintf("%s cannot be initialized on a thread that may not "
-                    "publish what it builds (a thread that a sandbox governs, whose creations record restrictions "
-                    "or that may not change a process-wide registry): the catalog worker %s",
-                    DataProviderActionCatalog::describeJob(job),
-                    lazy_worker_shutdown ? "has been stopped" : "is not available");
-            }
-            # a hash of any values: the job given can be narrowed to the type of its values
-            hash<auto> queued;
-            queued.id = id;
-            queued += job;
-            # tell the thread that runs the job if this one, which waits for it, runs the static initializers, itself or
-            # through others (qore#10036)
-            queued.static_init_running = Priv::_static_init_running || Priv::_host_static_init;
-            # nothing is recorded if the thread cannot start; it ends the job with this lock (see finishJob())
-            if (on_host_thread) {
-                DataProviderActionCatalog::startHostThread(queued, tkey);
-            }
-            lazy_job_waiting{id} = True;
-            if (job.output_keys) {
-                map lazy_output_types{$1} = id, job.output_keys;
-                lazy_output_type_jobs{id} = job.output_keys;
-            }
-            if (!on_host_thread) {
-                lazy_job_worker_ends{id} = 0;
-%ifdef QoreDebug
-                # before a worker can take the job, which it does without this lock
-                ++lazy_jobs_submitted;
-                lazy_queue_cond.broadcast();
-%endif
-                lazy_jobs.push(queued);
-                ++lazy_pending;
-            }
-            worker_ends = lazy_worker_end_count - worker_ends;
-        }
-        # a worker that ended, or could not register, after the wait was recorded and before the job was queued did not
-        # find the job; deferred, as the jobs of other readers are handled too: a stop of this thread is raised in its
-        # wait below
-        if (worker_ends && !on_host_thread) {
-            defer_thread_cancel(\DataProviderActionCatalog::settleBlockedJobs(), False);
-        }
-        hash<auto> result;
-        {
-            AutoLock al(lazy_worker_lck);
-            # an interrupt or limit of the reader ends its wait; the worker runs the job to its end
-            while (!exists lazy_job_results{id}) {
-                lazy_job_cond.wait(lazy_worker_lck);
-            }
-            result = lazy_job_results{id};
+            # the ID stays: a thread that waits for the keys of this job waits for this thread, which was recorded for
+            # the job when it was withdrawn and can wait for an earlier job above, and then for the host thread
+            withdrawn = True;
         }
         # the worker delivered the changes that it made, or queued their delivery (see deliverCatalogChanges())
         if (result.error) {
@@ -11730,6 +11790,28 @@ DataProviderActionCatalog::checkSandboxAccess(app_name, True);
         lazy_job_running{id} = tid;
     }
 
+    #! Claims a job that a catalog worker took from the queue, and records the worker that runs it
+    /** In one call, which runs with the cancellation of the thread deferred: a job that was claimed and has no thread
+        would never end.  The two locks are not held together
+
+        @param id the job
+        @param tid the worker
+
+        @return @ref False if the job was withdrawn from the workers (see settleBlockedJobs()): it is not run here, and
+        there is nothing to end
+    */
+    private:internal static bool claimJob(string id, int tid) {
+        {
+            AutoLock al(lazy_worker_lck);
+            if (remove lazy_jobs_withdrawn{id}) {
+                return False;
+            }
+            remove lazy_job_worker_ends{id};
+        }
+        DataProviderActionCatalog::startJob(id, tid);
+        return True;
+    }
+
     #! Delivers the result of a job, and then removes the thread that ran it; never throws
     /** In this order: a thread that finds no thread for a job whose keys are still attempted knows that none has taken
         it (see keyJobWaitsFor())
@@ -11920,6 +12002,57 @@ DataProviderActionCatalog::checkSandboxAccess(app_name, True);
                 }
                 if (hook) {
                     call_function(hook);
+                }
+            } catch (hash<ExceptionInfo> ex) {
+            }
+        });
+    }
+
+    #! Test hooks of the jobs of the catalog workers; pass @ref nothing to remove them (DEBUG builds only)
+    /** @param blocked_hook called by a thread that found jobs that no worker can run (see settleBlockedJobs()), before
+        it settles them, without a lock held
+        @param taken_hook called by a catalog worker with the app of the job, if it has one, after it took the job from
+        the queue and before it claims it (see claimJob())
+        @param queue_hook called by a reader with the app of its job, if it has one, after it decided that a worker is
+        to run the job and before it queues it (see runOnWorker()), without a lock held
+
+        They run with the cancellation of the thread deferred, and an exception that they raise is ignored
+
+        For tests that order the steps of several threads without waiting for a time
+
+        @throw PERMISSION-DENIED the caller is restricted with @ref Qore::PO_NO_PROCESS_CONTROL or is sandboxed
+    */
+    static dbgSetWorkerJobHooks(*code blocked_hook, *code taken_hook, *code queue_hook) [dom=PROCESS_CONTROL] {
+        if ((Program::getCallerCapabilityMask() & PO_NO_PROCESS_CONTROL)
+                || SandboxManager::isCallerRestricted(DOM_PROCESS_CONTROL)) {
+            throw "PERMISSION-DENIED", "cannot set the catalog's test hooks from a context with restricted process "
+                "control";
+        }
+        DataProviderActionCatalog::checkTestHookCaller();
+        AutoLock al(lazy_worker_lck);
+        dbg_blocked_jobs_hook = blocked_hook;
+        dbg_job_taken_hook = taken_hook;
+        dbg_job_queue_hook = queue_hook;
+    }
+
+    #! Runs a test hook of the jobs of the catalog workers (see dbgSetWorkerJobHooks()); never throws
+    /** @param step the step: \c "blocked", \c "taken" or \c "queue"
+        @param app the app of the job, if it has one
+    */
+    private:internal static runWorkerJobHook(string step, *string app) {
+        defer_thread_cancel(sub () {
+            try {
+                *code hook;
+                {
+                    AutoLock al(lazy_worker_lck);
+                    hook = {
+                        "blocked": dbg_blocked_jobs_hook,
+                        "taken": dbg_job_taken_hook,
+                        "queue": dbg_job_queue_hook,
+                    }{step};
+                }
+                if (hook) {
+                    call_function_args(hook, step == "blocked" ? () : (app,));
                 }
             } catch (hash<ExceptionInfo> ex) {
             }
@@ -12293,9 +12426,14 @@ DataProviderActionCatalog::checkSandboxAccess(app_name, True);
                     }
                     continue;
                 }
+%ifdef QoreDebug
+                DataProviderActionCatalog::runWorkerJobHook("taken", job.app);
+%endif
                 # with the cancellation of the thread deferred, as the block below, which releases the reader, is not
                 # set yet
-                defer_thread_cancel(\DataProviderActionCatalog::startJob(), job.id, tid);
+                if (!defer_thread_cancel(\DataProviderActionCatalog::claimJob(), job.id, tid)) {
+                    continue;
+                }
                 # the reader is released however the job ends, also when a registration ends this thread
                 hash<auto> result = {"error": DataProviderActionCatalog::stoppedError(job)};
                 # set when the job ran to its end, with or without an error
@@ -12354,7 +12492,6 @@ DataProviderActionCatalog::checkSandboxAccess(app_name, True);
             AutoLock al(lazy_worker_lck);
             if (!host) {
                 --lazy_pending;
-                remove lazy_job_worker_ends{id};
             } else if (lazy_host_jobs{id}) {
                 # the reader can start another one; it can wait for the end of this one (see waitForHostJob())
                 remove lazy_host_jobs{id};
@@ -12417,8 +12554,11 @@ DataProviderActionCatalog::checkSandboxAccess(app_name, True);
     /** Called without a lock after a worker was removed.  A worker that waits for a thread, directly or through others,
         does so because another worker could run the job that this thread waits for (see enterStaticInitWaitLocked() and
         initWaitCycle()); when that worker ends, no thread would run the job.  Another worker is started for it, with
-        the same bound as in settleLazyJobs(); if none can start, the wait of the reader ends with an error, so that
-        the workers that wait for it go on.
+        the same bound as in settleLazyJobs(); if none can start, the job is withdrawn from the workers, and its reader
+        has a host thread run it (see runOnWorker()).
+
+        A worker can get free, or start for another reader, after the waits were read: a job that a worker has claimed
+        meanwhile is left to it, and one that is withdrawn here is not run by a worker any more (see claimJob()).
 
         The worker is removed before the waits are read here with init_lck held: a wait recorded before is found here,
         and the check of a later one finds the worker gone.  The two locks are never held together.  A reader whose
@@ -12446,9 +12586,12 @@ DataProviderActionCatalog::checkSandboxAccess(app_name, True);
         if (!blocked) {
             return;
         }
+%ifdef QoreDebug
+        DataProviderActionCatalog::runWorkerJobHook("blocked");
+%endif
         AutoLock al(lazy_worker_lck);
-        # those that have not ended, and that no worker has started, meanwhile
-        list<string> ended = map $1, keys blocked, exists lazy_job_worker_ends{$1} && !exists lazy_job_running{$1};
+        # those that no worker has claimed meanwhile
+        list<string> ended = map $1, keys blocked, exists lazy_job_worker_ends{$1};
         list<string> kept = ();
         if (!refused && !lazy_worker_shutdown) {
             kept = map $1, ended, lazy_job_worker_ends{$1} < MaxJobWorkerEnds;
@@ -12464,19 +12607,24 @@ DataProviderActionCatalog::checkSandboxAccess(app_name, True);
                 ended = map $1, ended, !inlist($1, kept);
             }
         }
-        # the job stays in the queue: a worker runs it when the reader no longer waits, as for an interrupted reader
         foreach string id in (ended) {
-            DataProviderActionCatalog::releaseOutputTypes(id);
-            if (lazy_job_waiting{id}) {
-                lazy_job_results{id} = {"error": <ExceptionInfo>{
-                    "err": "DATA-PROVIDER-LAZY-WORKER-STOPPED",
-                    "desc": "the catalog worker ended before it ran the job, the other workers wait for this thread, "
-                        "and no further worker could be started",
-                }};
-                # An interrupted reader removes its wait without this lock (see finishJob()).
-                if (!lazy_job_waiting{id}) {
-                    remove lazy_job_results{id};
-                }
+            # its entry stays in the queue, where only the mark tells that the job is not to be run
+            lazy_jobs_withdrawn{id} = True;
+            remove lazy_job_worker_ends{id};
+            --lazy_pending;
+            # the reader keeps its output types for its host thread, or releases them (see runOnWorker()); it is
+            # recorded for the job in the same step, as a host thread is (see startHostThread()): a job that was
+            # withdrawn is never without a thread, and the waits for its output types lead to the reader
+            if (*int reader = lazy_job_waiting{id}) {
+                lazy_job_running{id} = reader;
+                lazy_job_results{id} = {"withdrawn": True};
+            }
+            # An interrupted reader removes its wait without this lock (see finishJob()): other readers that wait for
+            # the output types look again
+            if (!lazy_job_waiting{id}) {
+                remove lazy_job_results{id};
+                DataProviderActionCatalog::releaseOutputTypes(id);
+                remove lazy_job_running{id};
             }
         }
         if (ended) {
@@ -12507,6 +12655,10 @@ DataProviderActionCatalog::checkSandboxAccess(app_name, True);
             }
             if (job.deliver) {
                 deliver = True;
+                continue;
+            }
+            # its reader has a host thread run it
+            if (remove lazy_jobs_withdrawn{job.id}) {
                 continue;
             }
             if (!refused && !lazy_worker_shutdown && (lazy_job_worker_ends{job.id} ?? 0) < MaxJobWorkerEnds) {
