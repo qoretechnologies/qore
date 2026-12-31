@@ -14,7 +14,7 @@ const fs = require('fs');
 const http2 = require('http2');
 
 if (process.argv.length < 4) {
-  console.error('Usage: http2-silent-connect-server.js <cert.pem> <key.pem>');
+  console.error('Usage: http2-silent-connect-server.js <cert.pem> <key.pem> [port]');
   process.exit(2);
 }
 
@@ -44,6 +44,6 @@ server.on('upgrade', (req, socket) => {
   socket.on('error', () => {});
 });
 
-server.listen(0, '127.0.0.1', () => {
+server.listen(Number(process.argv[4] || 0), '127.0.0.1', () => {
   console.log('READY ' + server.address().port);
 });
