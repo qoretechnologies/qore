@@ -998,8 +998,18 @@ constexpr uint16_t QORE_AOT_RELEASE_INDEX_RECEIVER_VERSION = 66;
 //!      - native code reads the size and the elements of a list itself, at the offsets that the list_length_offset
 //!        and list_entry_offset fields of qore_rt_value_layout give; a libqore of an earlier format has no such
 //!        fields
+//!      - every image has a CONTAINED_MODULES section with the sorted names of the modules that were compiled into
+//!        an executable; it is empty if there are none and for the other artifacts.  The executable's compiled code
+//!        takes the declarations of these modules from the executable's own Program only.  An image without the section
+//!        or with one that cannot be read is refused (qore#10145)
+//!      - a reference to a global variable has the variable's path from the root namespace instead of its name, and a
+//!        hashdecl with type arguments in an expression has the full paths of its arguments instead of their names, so
+//!        that own and builtin declarations with one name stay apart; a function outside of a namespace that is called
+//!        with a leading "::" is recorded with it (qore#10145)
 //!        (a v66 reader refuses a v67 image by its version first)
 constexpr uint16_t QORE_AOT_REFERENCE_COMPARISONS_VERSION = 67;
+//! First format version whose images name the modules that were compiled into an executable (see v67 above, qore#10145)
+constexpr uint16_t QORE_AOT_CONTAINED_MODULES_VERSION = QORE_AOT_REFERENCE_COMPARISONS_VERSION;
 //! First format version whose native code reads the size and the elements of a list itself (see v67 above)
 constexpr uint16_t QORE_AOT_LIST_LENGTH_OFFSET_VERSION = QORE_AOT_REFERENCE_COMPARISONS_VERSION;
 //! First format version whose IR and native code check the limits of sandboxed code between the elements of an operator
@@ -1142,7 +1152,8 @@ constexpr uint16_t QORE_AOT_TYPED_RELEASE_OWNED_TEMP_VERSION = QORE_AOT_BATCH_AO
 //! closure records of a v65 image have the parse options of the closure's code, and its closures and variants are
 //! marked when these options change inside them
 //! Old compiled artifacts must be rebuilt (see v67 above): the reader refuses v66 and older images the same way; the
-//! native code of a v67 image checks for a failed allocation after the calls of helpers that report it as an exception
+//! native code of a v67 image checks for a failed allocation after the calls of helpers that report it as an exception,
+//! and every v67 image has the CONTAINED_MODULES section
 constexpr uint16_t QORE_AOT_BINARY_MIN_VERSION = QORE_AOT_REFERENCE_COMPARISONS_VERSION;
 //! Member-flags bit of an instance member of a CLASSES record: the member's initialization expression needs an object
 //! (it refers to self, a member or a method of the object, or starts a background expression in its context; see
@@ -1410,7 +1421,7 @@ static_assert(QORE_AOT_CLASS_CONSTANT_SIGNATURE_VERSION < QORE_AOT_DECLARED_TYPE
     && QORE_AOT_LOOP_LIST_SOURCE_VERSION < QORE_AOT_BODY_PARSE_OPTIONS_VERSION
     && QORE_AOT_BODY_PARSE_OPTIONS_VERSION < QORE_AOT_RELEASE_INDEX_RECEIVER_VERSION
     && QORE_AOT_RELEASE_INDEX_RECEIVER_VERSION < QORE_AOT_REFERENCE_COMPARISONS_VERSION
-    && QORE_AOT_BINARY_MIN_VERSION == QORE_AOT_REFERENCE_COMPARISONS_VERSION
+    && QORE_AOT_BINARY_MIN_VERSION == QORE_AOT_CONTAINED_MODULES_VERSION
     && QORE_AOT_BINARY_VERSION == QORE_AOT_REFERENCE_COMPARISONS_VERSION,
     "rebuild images whose native code was not made for helpers that report a failed allocation as an exception "
     "(v67), those whose closures have no parse options of their own (v65), those whose loops read a list through "
