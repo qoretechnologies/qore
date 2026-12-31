@@ -29,6 +29,7 @@ class ControllerLateReleaseTest inherits QUnit::Test {
             \lateReleaseTest(), $1.key), {
                 "started": "started",
                 "new": "never started",
+                "copied": "to be copied",
                 "late": "started while the modules are released",
             }.pairIterator();
         set_return_value(main());
@@ -40,7 +41,7 @@ class ControllerLateReleaseTest inherits QUnit::Test {
             TestInterpreter::qore_interpreter(),
             TestInterpreter::quoted_child_interpreter_options(get_script_path()), get_script_dir(), state), \rc);
         # the controller is stopped, and no step of its stop fails, which would only be logged
-        assertEq("end of the program\n" + (state == "late"
+        assertEq((state == "copied" ? "COPY-ERROR\n" : "") + "end of the program\n" + (state == "late"
             ? Released + "controller started in the cleanup\n" + Stopping
             : Stopping + Released),
             LoaderWarnings::strip_loader_warnings(out).substr(0, 4000));

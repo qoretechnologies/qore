@@ -314,6 +314,9 @@ module HttpServerAsyncIo {
       (<a href="https://github.com/qoretechnologies/qore/issues/9937">issue 9937</a>)
     - an HTTP/1.1 event stream refuses an event that is queued after its end with \c SSE-CLOSED, as HTTP/2 and HTTP/3
       streams do (<a href="https://github.com/qoretechnologies/qore/issues/9937">issue 9937</a>)
+    - an @ref HttpServerAsyncIo::HttpAsyncSocketIoController "HttpAsyncSocketIoController" and the object of an SSE
+      stream (@ref HttpServerAsyncIo::AbstractSseConnection "AbstractSseConnection") cannot be copied; an attempt raises
+      \c COPY-ERROR
 
     @subsection httpserverasyncio_v1_26 Version 1.26
     - HTTP/1.1 WebSocket frame processing now enters the handler's per-frame thread-local context

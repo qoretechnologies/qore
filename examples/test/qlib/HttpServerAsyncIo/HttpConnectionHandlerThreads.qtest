@@ -257,7 +257,7 @@ class GateTarget inherits HttpAsyncTarget {
         Queue deregistered();
         #! gets an entry for each request whose collected body was discarded
         Queue aborted();
-        #! gets an entry when the body of a request is going to be collected before its dispatch
+        #! gets the path of a request when its body is going to be collected before its dispatch
         Queue collected();
         #! the socket and the session of the last request
         *Socket conn_sock;
@@ -319,7 +319,7 @@ class GateTarget inherits HttpAsyncTarget {
         # the handler of an upload runs while the body arrives
         bool rv = info.hdr.path !~ /^\/late\/upload/ && d.canDeferRequestBody(info);
         if (rv) {
-            collected.push(True);
+            collected.push(info.hdr.path);
         }
         return rv;
     }
@@ -957,7 +957,7 @@ class HttpConnectionHandlerThreadsTest inherits QUnit::Test {
     #! Starts a request and sends its body when the server is going to collect it before the dispatch
     private HttpClientIo::HttpClientStreamHandle startWithCollectedBody(string path) {
         HttpClientIo::HttpClientStreamHandle s = start("POST", path, NOTHING, NOTHING, True);
-        gate.collected.get(HangGuard);
+        assertEq(path, gate.collected.get(HangGuard), "the body is going to be collected");
         s.sendData(strmul("x", CollectedBodySize), True);
         return s;
     }
@@ -1835,7 +1835,8 @@ sub start(object producer, *code at_end) {
             reference<hash<string, HttpClientIo::HttpClientStreamHandle>> h) {
         string path = "/gate/" + ++seq;
         HttpClientIo::HttpClientStreamHandle s = start("POST", path, NOTHING, NOTHING, True);
-        # the server has the header section of that request before these, so that it collects the body
+        # a body that is complete before this is not collected: it stays with its stream
+        assertEq(path, gate.collected.get(HangGuard), "the body is going to be collected");
         h = startRunning(Limit);
         s.sendData(strmul("x", 1000), True);
         expect("wait");
@@ -1926,6 +1927,9 @@ sub start(object producer, *code at_end) {
             foreach bool wait in (False, True) {
                 HttpClientIo::HttpClientStreamHandle s = start("POST", "/late/collect/prepared", NOTHING, NOTHING,
                     True);
+                # a body that is complete before this is not collected: it stays with its stream
+                assertEq("/late/collect/prepared", gate.collected.get(HangGuard),
+                    "the body is going to be collected");
                 s.sendData(strmul("x", 1000));
                 hash<string, HttpClientIo::HttpClientStreamHandle> h;
                 if (wait) {
@@ -1952,7 +1956,7 @@ sub start(object producer, *code at_end) {
             HttpClientIo::HttpClientStreamHandle s = start("POST", "/late/collect", NOTHING, NOTHING, True);
             s.sendData(strmul("x", 1000));
             # a stream that is reset before this is given to a handler, which finds that out itself
-            gate.collected.get(HangGuard);
+            assertEq("/late/collect", gate.collected.get(HangGuard), "the body is going to be collected");
             checkServed();
             s.cancel();
             # the end of the stream is reported here; the dispatch callback runs after that in the canceled thread
@@ -1968,7 +1972,7 @@ sub start(object producer, *code at_end) {
         gate.at_return = \cancelThis();
         HttpClientIo::HttpClientStreamHandle s = start("POST", "/late/collect", NOTHING, NOTHING, True);
         # a body that is complete before this stays with its stream, and its end is not reported
-        gate.collected.get(HangGuard);
+        assertEq("/late/collect", gate.collected.get(HangGuard), "the body is going to be collected");
         hash<string, HttpClientIo::HttpClientStreamHandle> h = startRunning(Limit);
         s.sendData(strmul("x", 1000), True);
         expect("wait");

@@ -521,6 +521,7 @@ class MyHandler inherits AbstractHttpRequestHandler {
     @section httputil1_35 HttpServerUtil 1.35
     - documented what happens to the \c after_send callback of a response if no thread can be started for it, and what a
       call that stops the server does in the \c stopc closure of a listener
+    - a @ref HttpServer::PendingRequestBody "PendingRequestBody" cannot be copied; an attempt raises \c COPY-ERROR
 
     @section httputil1_34 HttpServerUtil 1.34
     - documented how the body of a request over HTTP/2 or HTTP/3 is read in parts and how much of it can wait in memory
@@ -8065,6 +8066,15 @@ public class PendingRequestBody {
         self.size = size;
         bound = new RequestBodyBound(PendingRequestBody::getLimits(listener).limits,
             get_duration_milliseconds(ReadTimeout), start);
+    }
+
+    #! Raises an exception: the body cannot be copied
+    /** @throw COPY-ERROR always
+
+        @since HttpServerUtil 1.35
+    */
+    copy() {
+        throw "COPY-ERROR", "this object cannot be copied";
     }
 
     #! Releases the room of a body whose request no thread got

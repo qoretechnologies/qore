@@ -609,6 +609,7 @@ log("started listener on %s", lh.desc);
       (<a href="https://github.com/qoretechnologies/qore/issues/9937">issue 9937</a>)
     - a handler that sends an event over HTTP/1.1 after a stop has ended the stream gets \c SSE-CLOSED, as over HTTP/2
       and HTTP/3 (<a href="https://github.com/qoretechnologies/qore/issues/9937">issue 9937</a>)
+    - a refused copy of a server or a listener (\c COPY-ERROR) leaves the original running
 
     @section http1_44 HttpServer 1.44
     - an HTTP/2 connection goes on for its other streams while a handler that reads the body of its request itself waits
@@ -14752,6 +14753,9 @@ public class HttpListener inherits Qore::Socket, HttpServer::HttpListenerInterfa
         return socket_info;
     }
 
+    #! Raises an exception: a listener cannot be copied
+    /** @throw COPY-ERROR always
+    */
     copy() {
         throw "COPY-ERROR", "this object cannot be copied";
     }
