@@ -68,6 +68,7 @@ public namespace GraphQLHandler {
 
     @par Example:
     @code{.py}
+%requires GraphQLHandler
 # generate a transport-agnostic executor from any data provider
 GraphQLExecutor executor = DataProviderGraphQLSchema::createExecutor(my_data_provider);
 # expose it over HTTP with a GraphQLHandler (from the GraphQLHandler module)
