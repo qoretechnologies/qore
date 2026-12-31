@@ -555,21 +555,33 @@ class DataStreamDecompressedSizeTest inherits QUnit::Test {
         assertEq((), errors, "the limit is no error of the remote end");
     }
 
+    # returns the default argument of each parameter of a function by the name of the parameter
+    private hash<auto> getDefaults(string name) {
+        AbstractVariant v = Function::forName("DataStreamUtil::" + name).getVariants()[0];
+        list<string> names = v.getParamNames();
+        list<auto> args = v.getDefaultArgs();
+        assertEq(names.size(), args.size(), name + ": one default for each parameter");
+        return map {$1: args[$#]}, names;
+    }
+
     private defaultTest() {
+        # the parameters are found by their names, so that a function can have further ones
         foreach string name in ("ds_get_content_decode", "ds_decode_content_streams") {
-            list<auto> args = Function::forName("DataStreamUtil::" + name).getVariants()[0].getDefaultArgs();
-            assertEq(DataStreamDefaultMaxDecodedSize, args.last(), name);
+            assertEq(DataStreamDefaultMaxDecodedSize, getDefaults(name).max_decoded_size, name);
         }
-        # followed by the maximum of each message, which is not limited by default, and by the end record of a Connect
-        # stream, which is not required by default
-        foreach hash<auto> i in (
-            {"name": "ds_get_recv", "rest": ()},
-            {"name": "connect_get_recv", "rest": (False, NOTHING)},
-        ) {
-            list<auto> args = Function::forName("DataStreamUtil::" + i.name).getVariants()[0].getDefaultArgs();
-            list<auto> expected = (DataStreamDefaultMaxDecodedSize, 0) + i.rest;
-            assertEq(expected, args[args.size() - expected.size()..], i.name);
+        # the maximum of each message is not limited by default
+        foreach string name in ("ds_get_recv", "connect_get_recv") {
+            hash<auto> defaults = getDefaults(name);
+            assertEq(DataStreamDefaultMaxDecodedSize, defaults.max_decoded_size, name);
+            assertEq(0, defaults.max_record_size, name + ": max_record_size");
         }
+        # the data are given as sent by default
+        assertEq(False, getDefaults("ds_get_recv").content_decoded);
+        # the end record of a Connect stream is not required by default
+        hash<auto> connect = getDefaults("connect_get_recv");
+        assertEq(False, connect.require_end_record);
+        assertTrue(connect.hasKey("note_error"));
+        assertNothing(connect.note_error);
         assertEq(DefaultMaxDecodedBodySize, DataStreamDefaultMaxDecodedSize);
         foreach auto cls in ((new Class("DefaultClient"), new Class("DefaultClientIo"))) {
             code<int(hash<auto>)> run = int sub (hash<auto> opts) {
