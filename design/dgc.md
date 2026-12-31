@@ -1505,6 +1505,8 @@ The object can be deleted while a method of the class still runs in another thre
 
 The classes that threads wait on (`Counter`, `Semaphore`, `WaitGroup`, `Mutex`, `RWLock`, `Gate`, `Queue`, `Channel` and `FutureImpl`) wake the waiting threads there as their `destructor()` does, so each waiting call ends with the exception that it raises when the object is deleted; a second call of either finds the work done.  `Counter`, `SmartMutex`, `RWLock`, `Queue` and `QoreFuture` are types of the public API and keep their layout: the objects made by the library use a derived type (`QoreObjectPrivateData<T>`, `QoreObjectQueue` and `qore_future_private::ObjectFuture`).  An object that a module makes itself with one of the public types has no such type; its destructor does the work, as before.
 
+`ThreadPool` stops its threads there (`ThreadPool::objectEnded()`), as releasing its private data alone would wait for them: without an end in a task of the pool, which would wait for itself, and in a child process created with `fork()`, which has no threads of the pool.  In a task, the manager thread stops the pool; in a child process, the pool is kept.
+
 ## Deleting long chains
 
 Deleting an object releases the objects and closures it references, and deleting a closure-bound variable releases

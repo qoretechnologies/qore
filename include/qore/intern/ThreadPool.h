@@ -558,7 +558,7 @@ public:
     }
 };
 
-class ThreadPool : public AbstractPrivateData {
+class ThreadPool : public AbstractPrivateData, public AbstractDestructorPrivateData {
 protected:
     //! true if the manager thread holds a reference to the pool, which it releases at the end of worker() (qore#6253)
     bool manager_ref = false;
@@ -1492,6 +1492,28 @@ public:
             stopflag = true;
             cond.signal();
         }
+    }
+
+    //! Stops the pool when its object ends; the caller releases the reference of the object afterwards
+    /** In a child process created with fork() the pool is kept: its threads run only in the parent, so there is nothing
+        to stop, and the destructor of the pool would wait for them without an end (see inForkedChild())
+    */
+    DLLLOCAL void objectEnded(ExceptionSink* xsink) {
+        if (inForkedChild()) {
+            ref();
+        } else if (isOwnWorker()) {
+            // a task of the pool released the last reference to the object: stopping the pool here would wait for the
+            // worker running that task, so the manager thread stops it, as it would for a stop from another thread
+            // (qore#6253)
+            stopFromOwnWorker();
+        } else {
+            stop(xsink);
+        }
+    }
+
+    //! Does what the destructor does for an object whose destructor is not run (its constructor failed, for example)
+    DLLLOCAL virtual void objectReleased(ExceptionSink* xsink) override {
+        objectEnded(xsink);
     }
 
     //! Reports a worker that could not be allocated, like reportWorkerStartFailure(), without allocating; \a m must

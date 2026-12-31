@@ -1477,8 +1477,8 @@
       @ref Qore::Thread::ThreadPool::stopWait() "ThreadPool::stopWait()" called from a task of the same pool raise
       \c THREADPOOL-ERROR; they waited for the worker running the calling task and never returned (issue #6242)
     - a task of a @ref Qore::Thread::ThreadPool "ThreadPool" that releases the last reference to the pool no longer
-      hangs: the pool's manager thread stops the pool instead of the task's worker, which waited for itself
-      (issue #6253)
+      hangs: the pool's manager thread stops the pool instead of the task's worker, which waited for itself, also if
+      the constructor of the pool's object failed (issue #6253)
     - a list or hash nested more deeply than the thread's stack allows no longer crashes the process when it is passed
       to a parameter of type \c list or \c hash, removed or deleted from a container, or given to
       @ref Qore::auto_cast() "auto_cast()", @ref Qore::get_value_byte_size() "get_value_byte_size()" or
