@@ -1888,6 +1888,9 @@ public namespace RestHandler {
         gives it to a handler that hosts its class: while the server has a response filter, the socket sends no
         response (see @ref HttpServer::HttpServer::setResponseFilter() "HttpServer::setResponseFilter()"; qore#9253)
 
+        The callers ask first if the object is of a restricted Program, which saves the call for any other object; the
+        function asks as well, so that it is right without that.
+
         @param obj the object, before any code of it gets the request
         @param s the socket that it gets
 
@@ -2338,8 +2341,10 @@ public namespace RestHandler {
             # of a connection is refused where this module hands it on, and is not given to the class below
             bool request_socket = HttpServer::AbstractHttpRequestHandler::isRequestSocket(s);
             if (request_socket) {
-                if (*hash<HttpHandlerResponseInfo> refused = rest_prepare_socket(self, s)) {
-                    return refused;
+                if (SandboxManager::isFromRestrictedProgram(self)) {
+                    if (*hash<HttpHandlerResponseInfo> refused = rest_prepare_socket(self, s)) {
+                        return refused;
+                    }
                 }
             }
             # the raw socket of an HTTP/1.1 request is given only to the code of a REST class of a Program that no
@@ -2392,8 +2397,10 @@ public namespace RestHandler {
                 }
 
                 # decided when the class is handed the request, whatever the handler hosted when the request started
-                if (*hash<HttpHandlerResponseInfo> refused = rest_prepare_socket(cls, s)) {
-                    return refused;
+                if (SandboxManager::isFromRestrictedProgram(cls)) {
+                    if (*hash<HttpHandlerResponseInfo> refused = rest_prepare_socket(cls, s)) {
+                        return refused;
+                    }
                 }
                 bool filtered = rh.filtersRequestsFor(cls);
                 if (filtered) {
@@ -2638,8 +2645,10 @@ public namespace RestHandler {
                 return refused;
             }
             # the same for the stream handler that a class returned, before streamError() can be called
-            if (*hash<HttpHandlerResponseInfo> refused = rest_prepare_socket(rsh, s)) {
-                return refused;
+            if (SandboxManager::isFromRestrictedProgram(rsh)) {
+                if (*hash<HttpHandlerResponseInfo> refused = rest_prepare_socket(rsh, s)) {
+                    return refused;
+                }
             }
             try {
                 # For HTTP/2/3 with Connect protocol streaming (content-type
@@ -3921,8 +3930,10 @@ public namespace RestHandler {
             }
 
             # decided when the class is handed the request, whatever the handler hosted when the request started
-            if (*hash<HttpHandlerResponseInfo> refused = rest_prepare_socket(rcls, s)) {
-                return refused;
+            if (SandboxManager::isFromRestrictedProgram(rcls)) {
+                if (*hash<HttpHandlerResponseInfo> refused = rest_prepare_socket(rcls, s)) {
+                    return refused;
+                }
             }
             bool filtered = filtersRequestsFor(rcls);
             return rcls.handleRequest(listener, self, s, class_list, method_name,
