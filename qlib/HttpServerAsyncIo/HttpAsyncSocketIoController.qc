@@ -233,6 +233,8 @@ public class HttpAsyncSocketIoController {
         #! the key of this controller's registration in Priv::HttpTargetRegistry (see replaceDestroyedTarget(),
         #! qore#8116)
         *string target_registry_key;
+        #! the key of the controller's entry in Priv::ControllerExitStops
+        *string exit_stop_key;
 
         #! the target that takes the place of a destroyed target in the entries of connections (see
         #! replaceDestroyedTarget(), qore#8116); created when a target is first replaced
@@ -656,13 +658,6 @@ public class HttpAsyncSocketIoController {
             query_log_mask = cast<HttpQueryLogMask>(opts.request_query_log_mask);
         }
         self.handler_pool = new Priv::HttpHandlerPool(opts);
-        # a target that is destroyed replaces itself in the entries of this controller (qore#8116); the registration
-        # holds the controller by a weak reference, so that it does not keep the controller alive, and a call made
-        # while the controller is destroyed raises an exception, which the registry ignores
-        HttpAsyncSocketIoController weak_self := self;
-        target_registry_key = Priv::HttpTargetRegistry::add(sub (HttpAsyncTarget target) {
-            weak_self.replaceDestroyedTarget(target);
-        });
         if (exists opts.max_body_queue_size) {
             max_body_queue_size = opts.max_body_queue_size;
             if (max_body_queue_size == 0 || max_body_queue_size < -1) {
@@ -694,6 +689,16 @@ public class HttpAsyncSocketIoController {
                 }
             }
         }
+
+        # last, as no destructor removes the entries if the constructor raises an exception
+        # a target that is destroyed replaces itself in the entries of this controller (qore#8116); the registration
+        # holds the controller by a weak reference, so that it does not keep the controller alive, and a call made
+        # while the controller is destroyed raises an exception, which the registry ignores
+        HttpAsyncSocketIoController weak_self := self;
+        target_registry_key = Priv::HttpTargetRegistry::add(sub (HttpAsyncTarget target) {
+            weak_self.replaceDestroyedTarget(target);
+        });
+        exit_stop_key = Priv::ControllerExitStops::add(self, sub () { weak_self.stop(); });
     }
 
     #! Registers a server-owned request body Queue on an HTTP/2 stream with the server's own authority when this
@@ -1560,6 +1565,9 @@ public class HttpAsyncSocketIoController {
         }
         if (target_registry_key) {
             Priv::HttpTargetRegistry::del(target_registry_key);
+        }
+        if (exit_stop_key) {
+            Priv::ControllerExitStops::del(exit_stop_key);
         }
         # the stop that the destructor runs never returns before a stop in progress has ended (see joinStop())
         destructor_tid = gettid();
@@ -16840,6 +16848,53 @@ class HttpTargetRegistry {
                 }
             }
         } catch () {
+        }
+    }
+}
+
+#! The stops of the controllers that exist, which are called when the program ends
+/** As Priv::ServerExitStops of the HttpServer module, for the controllers that no server has: a controller that a
+    module holds is released after the variables of the modules were destroyed, when the tasks of its handler pool can
+    no longer set the thread-local variables that end their requests.  The controller of a server is normally stopped
+    with it before; if it is stopped here first, the stop of the server finds it stopped.  Each stop holds its
+    controller by a weak reference
+*/
+class ControllerExitStops {
+    private:internal {
+        #! the stops, by the key that add() returns; each change is a single operation, which needs no Mutex: a thread
+        #! of the parent process could hold one for ever in a child process made with fork()
+        static hash<string, code<nothing()>> stops = {};
+    }
+
+    #! Adds the stop of an object; returns the key of the entry
+    static string add(object obj, code<nothing()> stop) {
+        string key = get_fork_generation() + "." + get_object_unique_hash(obj);
+        stops{key} = stop;
+        return key;
+    }
+
+    #! Removes an entry; does nothing if the static variables of this class are gone
+    static del(string key) {
+        if (stops{key}) {
+            remove stops{key};
+        }
+    }
+
+    #! Stops the controllers that are left, one after the other; raises no exception
+    /** A child process made with fork() leaves out those of its parent, whose threads it does not have
+    */
+    static stopAll() {
+        string process = get_fork_generation() + ".";
+        foreach hash<auto> i in (stops.pairIterator()) {
+            if (!i.key.startsWith(process)) {
+                continue;
+            }
+            code<nothing()> stop = i.value;
+            try {
+                stop();
+            } catch () {
+                # the controller is being destroyed, which stops it
+            }
         }
     }
 }

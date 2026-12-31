@@ -49,6 +49,10 @@ module HttpServer {
     author = "David Nichols <david@qore.org>";
     url = "http://qore.org";
     license = "MIT";
+    # the servers that are left when the program ends are stopped while the variables of the modules exist
+    del = sub () {
+        Priv::ServerExitStops::stopAll();
+    };
 }
 
 /** @mainpage HttpServer Module
@@ -450,8 +454,10 @@ class DecoupledReplyHandler inherits AbstractHttpRequestHandler {
     @ref HttpServer::HttpServer::stop() "stop()" does, without waiting for the request that runs it: its drain sends
     the responses that are queued, the last request's too (with a \c drain_timeout of zero or less, which means no
     drain, they can be lost).  A request that releases the last reference itself destroys the server in the same way
-    when it ends.  There is no drain if the server is released only when the program ends, after the static variables of
-    the modules: a response that is still being sent then is cut off.
+    when it ends.  A server that is left when the program ends, as a module holds it, is stopped without a drain before
+    the modules are released: a response that is still being sent then is cut off.  The stop waits for the requests that
+    run.  A module that uses such a server in its own \c del closure can find it stopped already, and a handler must not
+    wait for something that only such a closure does.
 
     As long as requests keep arriving before the requests in progress have ended, the server is held: a server under
     sustained load is destroyed only when there is a moment without requests in progress.  To stop a server at once,
@@ -604,6 +610,9 @@ log("started listener on %s", lh.desc);
       server is deleted meanwhile; before, it could raise \c OBJECT-ALREADY-DELETED, which a request can still get, and
       a request could wait without end for the stop of a deleted server
     - a request that stops the server no longer waits without end if its listener was deleted while the listener stopped
+    - a server that still exists when the program ends (one that a module holds) is stopped before the modules are
+      released, so that the stop does not wait for a request that arrives meanwhile; a module's own \c del closure can
+      find it stopped (see @ref httpserver_lifetime)
 
     @section http1_44 HttpServer 1.44
     - an HTTP/2 connection goes on for its other streams while a handler that reads the body of its request itself waits
@@ -2532,6 +2541,8 @@ public class HttpServer inherits HttpServer::AbstractLogger {
         Mutex stop_waits_lck();
         #! the threads that run a stop of the server or of one of its listeners, which share it (see isInStopCode())
         Priv::StopCodeThreads stop_code_threads();
+        #! the key of the server's entry in Priv::ServerExitStops
+        *string exit_stop_key;
 
         #! The threads that stop a listener whose accepts the async I/O controller stopped on its own (see
         #! startControllerStop()); started only while the server is not stopping (under stop_m), and waited for by
@@ -2978,6 +2989,9 @@ if (!server.acceptsHttpMethod("PROPFIND")) {
         @ref httpserver_lifetime)
     */
     destructor() {
+        if (exit_stop_key) {
+            Priv::ServerExitStops::del(exit_stop_key);
+        }
         stopInternImpl(True, True, True);
     }
 
@@ -4834,6 +4848,17 @@ server.setCompressionLevels({"br": 4, "zstd": 3});
     */
     private stopIntern(bool drain, bool wait_in_progress) {
         stopInternImpl(drain, wait_in_progress, False);
+    }
+
+    #! Stops a server that is left when the program ends (see Priv::ServerExitStops); an error is only logged
+    private:internal stopAtExit() {
+        try {
+            stopInternImpl(False, True, True);
+        } catch (hash<ExceptionInfo> ex) {
+            # an error of a subclass that reimplements logError(), whose code can be gone, is dropped
+            logErrorIntern("error in the stop of the server at the end of the program: %s",
+                log_get_masked_exception_string(ex));
+        }
     }
 
     #! Internal implementation of stopIntern()
@@ -8488,6 +8513,10 @@ printf("/ready answered %d requests; %d took the normal path because a cell was 
         # the calls that it gave are bound to it: they are used only while it is the server's controller
         dispatch_loan_controller = asyncIo;
         asyncIo.start();
+        # as the destructor stops the server, but without a drain, for which the end of the process would wait; a weak
+        # reference, so that the entry does not keep the server
+        HttpServer weak_self := self;
+        exit_stop_key = Priv::ServerExitStops::add(self, sub () { weak_self.stopAtExit(); });
     }
 
     #! Sets the server's logger on the global async I/O controller
@@ -15353,9 +15382,14 @@ public class HttpListener inherits Qore::Socket, HttpServer::HttpListenerInterfa
         stop_code_threads = threads;
     }
 
-    # the threads that run a stop of the server or of one of its listeners (see Priv::run_reserved_listener_stop())
-    final Priv::StopCodeThreads getStopCodeThreads() {
-        return stop_code_threads;
+    # calls stop() with the thread marked as one that runs a stop, also for the code of an override of stop() (see
+    # Priv::run_reserved_listener_stop())
+    final stopWithMark() {
+        Priv::StopCodeThreads stop_code = stop_code_threads;
+        *int stop_code_depth = stop_code.getDepth();
+        on_exit defer_thread_cancel(sub () { stop_code.restore(stop_code_depth); });
+        stop_code.enter();
+        stop();
     }
     #! @endcond
 
@@ -23724,18 +23758,13 @@ bool sub is_interrupt_exception(hash<ExceptionInfo> ex) {
     @throw HTTP-SERVER-ERROR the stop did not begin; the listener runs, and it can be stopped again
 */
 nothing sub run_reserved_listener_stop(HttpListener l) {
-    # here as well as in HttpListener::stop(), for the code of an override of that method
-    StopCodeThreads stop_code = l.getStopCodeThreads();
-    *int stop_code_depth = stop_code.getDepth();
-    on_exit defer_thread_cancel(sub () { stop_code.restore(stop_code_depth); });
-    stop_code.enter();
     try {
-        l.stop();
+        l.stopWithMark();
     } catch (hash<ExceptionInfo> ex) {
         # a listener that was deleted meanwhile is no value: its destructor stopped it
         if (l && Priv::is_interrupt_exception(ex) && !l.hasStopBegun()) {
             try {
-                defer_thread_cancel(sub () { l.stop(); });
+                defer_thread_cancel(sub () { l.stopWithMark(); });
             } catch (hash<ExceptionInfo> ex1) {
                 # the first interruption is raised
             }
@@ -24464,6 +24493,53 @@ class ExternalConnectionKeeper {
 */
 thread_local *RequestHelper current_request;
 
+#! The stops of the servers that exist, which are called when the program ends
+/** A server that a module or an object of a module holds is released after the variables of the modules were destroyed.
+    Threads that serve requests can no longer set their thread-local variables then, so a request that runs or waits
+    for a thread could not end, and the stop would wait for it.  The module calls stopAll() before, when all variables
+    exist; such a server is stopped already when it is released.  A server that is created later, while the modules are
+    released, has no such stop.  Each stop holds its server by a weak reference, and logs its own error
+*/
+class ServerExitStops {
+    private:internal {
+        #! the stops, by the key that add() returns; each change is a single operation, which needs no Mutex: a thread
+        #! of the parent process could hold one for ever in a child process made with fork()
+        static hash<string, code<nothing()>> stops = {};
+    }
+
+    #! Adds the stop of an object; returns the key of the entry
+    static string add(object obj, code<nothing()> stop) {
+        string key = get_fork_generation() + "." + get_object_unique_hash(obj);
+        stops{key} = stop;
+        return key;
+    }
+
+    #! Removes an entry; does nothing if the static variables of this class are gone
+    static del(string key) {
+        if (stops{key}) {
+            remove stops{key};
+        }
+    }
+
+    #! Stops the servers that are left, one after the other; raises no exception
+    /** A child process made with fork() leaves out those of its parent, whose threads it does not have
+    */
+    static stopAll() {
+        string process = get_fork_generation() + ".";
+        foreach hash<auto> i in (stops.pairIterator()) {
+            if (!i.key.startsWith(process)) {
+                continue;
+            }
+            code<nothing()> stop = i.value;
+            try {
+                stop();
+            } catch () {
+                # the server is being destroyed, which stops it
+            }
+        }
+    }
+}
+
 #! The threads that run a stop of a server or of one of its listeners
 /** The code of the application that a stop calls (a stop notification, the handlers of dedicated connections, an
     override of HttpListener::stop()) cannot wait for a stop of the server or of its listeners, which can wait for the
@@ -24472,30 +24548,38 @@ thread_local *RequestHelper current_request;
 
     The server has one object, which its listeners share.  The marks are no thread-local variable, as those can no
     longer be assigned when a server is released at the end of the program, after the variables of the modules: the
-    stop runs then as at any other time.  Each thread reads and changes only its own entry, and no call here waits
+    stop runs then as at any other time.  Each thread reads and changes only its own entry; the lock of the object
+    makes each access of the hash atomic, and no call here waits.  The key has the number of the forks, so that the
+    marks that a child process made with fork() takes over from the threads of its parent are not those of its own
+    threads
 */
 class StopCodeThreads {
     private:internal {
-        #! the number of the stops that run in a thread, one in the other, by thread ID
+        #! the number of the stops that run in a thread, one in the other, by the number of the forks and the thread ID
         hash<string, int> threads = {};
+    }
+
+    #! Returns the key of the current thread; sandboxed code that stops a server can call it, unlike getpid()
+    private:internal static string getKey() {
+        return get_fork_generation() + "." + gettid();
     }
 
     #! Returns the number of the stops that the current thread runs; @ref nothing for none
     *int getDepth() {
-        return threads{string(gettid())};
+        return threads{StopCodeThreads::getKey()};
     }
 
     #! Marks the current thread as one that runs a stop; restore() ends it
     enter() {
-        ++threads{string(gettid())};
+        ++threads{StopCodeThreads::getKey()};
     }
 
     #! Sets the mark of the current thread again as getDepth() returned it before enter()
     restore(*int depth) {
         if (exists depth) {
-            threads{string(gettid())} = depth;
+            threads{StopCodeThreads::getKey()} = depth;
         } else {
-            remove threads{string(gettid())};
+            remove threads{StopCodeThreads::getKey()};
         }
     }
 }

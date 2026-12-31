@@ -1,0 +1,49 @@
+# -*- mode: qore; indent-tabs-mode: nil -*-
+
+# Copyright (C) 2026 Qore Technologies, s.r.o.
+
+# Fixture of ControllerLateRelease.qtest: tells when the modules are released, before HttpServerAsyncIo is, and can
+# start a controller then, when those that exist were stopped; it keeps it in LateReleaseStore, which is released after
+# HttpServerAsyncIo
+
+%modern
+
+%requires HttpServerAsyncIo
+%requires AsyncSocketIo
+%requires LateReleaseStore
+
+module LateReleaseController {
+    version = "1.0";
+    desc = "tells when the modules are released, and can start a controller then";
+    author = "Qore Technologies, s.r.o.";
+    url = "https://qore.org";
+    license = "MIT";
+}
+
+#! Tells when it is released with the data of this module, before HttpServerAsyncIo is released
+public class LateReleaseController {
+    private:internal {
+        bool start;
+        static *LateReleaseController marker;
+    }
+
+    #! @param start start a controller then
+    constructor(bool start) {
+        self.start = start;
+    }
+
+    static set(bool start) {
+        marker = new LateReleaseController(start);
+    }
+
+    destructor() {
+        print("the modules are released\n");
+        if (start) {
+            AsyncSocketIoController io();
+            HttpAsyncSocketIoController controller(io, new LateReleaseLogger());
+            controller.start();
+            LateReleaseStore::set(controller);
+            print("controller started in the cleanup\n");
+        }
+    }
+}

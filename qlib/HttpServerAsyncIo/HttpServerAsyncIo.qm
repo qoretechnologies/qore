@@ -46,6 +46,10 @@ module HttpServerAsyncIo {
     init = sub () {
         # Module initialization
     };
+    # the controllers that are left when the program ends are stopped while the variables of the modules exist
+    del = sub () {
+        Priv::ControllerExitStops::stopAll();
+    };
 }
 
 /** @mainpage HttpServerAsyncIo Module
@@ -301,6 +305,8 @@ module HttpServerAsyncIo {
     - a connection is handled to its end also if no thread can be started for the \c after_send callback of its response
     - the stream of an HTTP/3 request that the handler pool could not run is reset, so that the client does not wait
       for a response
+    - a controller that still exists when the program ends (one that a module holds) is stopped before the modules are
+      released, so that the stop does not wait for a request that arrives meanwhile
 
     @subsection httpserverasyncio_v1_26 Version 1.26
     - HTTP/1.1 WebSocket frame processing now enters the handler's per-frame thread-local context

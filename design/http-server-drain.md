@@ -292,10 +292,18 @@ Code of the application that a stop calls (a stop notification, the handlers of 
 `HttpListener::stop()`), and `listenerStarted()`, which is called with `lm` held, must not wait for a stop, which can
 wait for the calling thread. `isInStopCode()` tells: the thread has a mark in `Priv::StopCodeThreads`, one object that
 the server shares with its listeners, which `runStopIntern()`, `HttpListener::stop()` and
-`run_reserved_listener_stop()` set, or it holds `lm`. The marks are no thread-local variable: a server that is
+`HttpListener::stopWithMark()` set, or it holds `lm`. The marks are no thread-local variable: a server that is
 released at the end of the program stops after the variables of the modules were destroyed, when those can no longer
 be assigned. The calls that stop the server or a listener start the stop there and return; `waitStop()` raises an
 exception.
+
+Servers and controllers that are left when the program ends are stopped by the `del` closures of the modules
+(`Priv::ServerExitStops`, `Priv::ControllerExitStops`), after the threads of the program have ended and while the
+variables of all modules exist: a request that arrives meanwhile is handled or refused as at any other time. That stop
+does not drain, but it waits for the handlers that run and for the dedicated connections to close. Without the closures,
+such a request could not end, as its thread can no longer set the thread-local variables that tell its stop what it
+runs, and the stop would wait for it.
+A server that is created later, while the modules are released, is not stopped by the closures but by its destructor.
 
 A request that waits for the stop of the server gives up its counts first (`releaseRequestForListenerStops()`): the
 server keeps a call for each of its listeners that does so (`request_releases`), also for a listener that was deleted
@@ -641,7 +649,7 @@ If the module was initialized by code that cannot create these calls, the tokens
 `HttpServerStopFromSandbox.qtest` tests each stop with and without an interruption, the drains with HTTP/1.1, HTTP/2 and
 HTTP/3, a listener and a stop notification of another isolation domain, an interruption after the claim, and a host that
 waits for a stop in progress. `HttpServerLateRelease.qtest` calls `stopNoWait()` and `stopListenerIDNoWait()` when the
-static variables of the module have been released.
+static variables of the module have been released, for a server that was started while the modules were released.
 
 ### Test hooks
 
