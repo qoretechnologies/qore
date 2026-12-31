@@ -343,14 +343,29 @@ class HasAclTest inherits QUnit::Test {
             assertEq(ENOTDIR, ex.arg);
         }
 
-        # invalid UTF-8 bytes in path must yield a valid UTF-8 error message
-        string bad_utf8 = dir + DirSep + binary_to_string(<fffe>, "ISO-8859-1");
+        # invalid UTF-8 bytes in path must yield a valid UTF-8 error message with escaped bytes
+        string bad_utf8 = dir + DirSep + binary_to_string(<fffe>, "UTF-8");
         try {
             has_acl(bad_utf8);
-            fail("expected FILE-ACL-ERROR for missing non-UTF-8 path");
+            fail("expected FILE-ACL-ERROR for missing invalid UTF-8 path");
         } catch (hash<ExceptionInfo> ex) {
             assertEq("FILE-ACL-ERROR", ex.err);
-            assertTrue(ex.desc.size() > 0);
+            assertEq("UTF-8", ex.desc.encoding());
+            # length() validates UTF-8 character sequences and throws INVALID-ENCODING on raw invalid bytes
+            assertTrue(ex.desc.length() > 0);
+            assertTrue(ex.desc.find("\\xff\\xfe") >= 0, "invalid UTF-8 bytes are escaped in error description");
+        }
+
+        # non-UTF-8 encoding (ISO-8859-1) is converted to the default encoding in the error description
+        string latin1_path = dir + DirSep + binary_to_string(<636166e9>, "ISO-8859-1");
+        try {
+            has_acl(latin1_path);
+            fail("expected FILE-ACL-ERROR for missing ISO-8859-1 path");
+        } catch (hash<ExceptionInfo> ex) {
+            assertEq("FILE-ACL-ERROR", ex.err);
+            assertEq("UTF-8", ex.desc.encoding());
+            assertTrue(ex.desc.length() > 0);
+            assertTrue(ex.desc.find("café") >= 0, "converted UTF-8 path appears in error description");
         }
 
         # %no-filesystem rejects has_acl() at parse time

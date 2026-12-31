@@ -1406,7 +1406,7 @@ bool has_acl(string path, bool follow_symlinks = True) [flags=NAMED_ARGS;dom=FIL
 
    if (rc) {
       return xsink->raiseErrnoException("FILE-ACL-ERROR", errno, "has_acl('%s') failed",
-         qore_msg_path(*path).c_str());
+         qore_msg_path(**npath).c_str());
    }
    return result;
 }
