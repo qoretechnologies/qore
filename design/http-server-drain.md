@@ -290,9 +290,12 @@ request preparation and the code that runs after a handler returned).
 
 Code of the application that a stop calls (a stop notification, the handlers of dedicated connections, an override of
 `HttpListener::stop()`), and `listenerStarted()`, which is called with `lm` held, must not wait for a stop, which can
-wait for the calling thread. `isInStopCode()` tells: the thread has the mark that `Priv::begin_stop_code()` sets for the
-server in `runStopIntern()`, `HttpListener::stop()` and `run_reserved_listener_stop()`, or it holds `lm`. The calls that
-stop the server or a listener start the stop there and return; `waitStop()` raises an exception.
+wait for the calling thread. `isInStopCode()` tells: the thread has a mark in `Priv::StopCodeThreads`, one object that
+the server shares with its listeners, which `runStopIntern()`, `HttpListener::stop()` and
+`run_reserved_listener_stop()` set, or it holds `lm`. The marks are no thread-local variable: a server that is
+released at the end of the program stops after the variables of the modules were destroyed, when those can no longer
+be assigned. The calls that stop the server or a listener start the stop there and return; `waitStop()` raises an
+exception.
 
 A request that waits for the stop of the server gives up its counts first (`releaseRequestForListenerStops()`): the
 server keeps a call for each of its listeners that does so (`request_releases`), also for a listener that was deleted

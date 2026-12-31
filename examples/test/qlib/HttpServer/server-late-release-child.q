@@ -31,13 +31,25 @@ class ServerLateReleaseChild {
     constructor() {
         HttpServer server(<HttpServerOptionInfo>{"logger": new LateReleaseLogger()});
         server.setDefaultHandler("late", new LateReleaseHandler());
-        int port = server.addListener(<HttpListenerOptionInfo>{"node": "127.0.0.1", "service": 0}).port;
-        *Socket client;
+        LateReleaseNotification notification();
+        notification.setServer(server);
+        hash<HttpListenerOptionInfo> opts = <HttpListenerOptionInfo>{"node": "127.0.0.1", "service": 0};
         string state = shift ARGV;
+        # a stop that waits: its notification stops the server as well
+        if (state == "stop") {
+            opts.stopc = \notification.stopped();
+        }
+        int port = server.addListener(opts).port;
+        *Socket client;
         if (state =~ /^stop/) {
             # another listener, so that the stop of one is not that of the last
-            int id = server.addListener(<HttpListenerOptionInfo>{"node": "127.0.0.1", "service": 0}).id;
-            LateReleaseStore::set(new LateReleaseCall(server, state, state =~ /ID/ ? id : NOTHING));
+            if (state == "stopListenerID") {
+                # only for the listener that the call stops: the other one is stopped when the notification is gone
+                opts.stopc = \notification.stopped();
+            }
+            int id = server.addListener(opts).id;
+            # released in this order: the notification has no reference to its object
+            LateReleaseStore::set((new LateReleaseCall(server, state, state =~ /ID/ ? id : NOTHING), notification));
             print("end of the program\n");
             return;
         }

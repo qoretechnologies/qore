@@ -2530,6 +2530,8 @@ public class HttpServer inherits HttpServer::AbstractLogger {
         hash<string, code<bool(bool)>> request_releases = {};
         #! protects stop_waits; no other lock of the server is taken while it is held
         Mutex stop_waits_lck();
+        #! the threads that run a stop of the server or of one of its listeners, which share it (see isInStopCode())
+        Priv::StopCodeThreads stop_code_threads();
 
         #! The threads that stop a listener whose accepts the async I/O controller stopped on its own (see
         #! startControllerStop()); started only while the server is not stopping (under stop_m), and waited for by
@@ -3706,6 +3708,7 @@ server.setCompressionLevels({"br": 4, "zstd": 3});
             }
         });
         http_listener.setServerStopWaitGroup(c_pin);
+        http_listener.setStopCodeThreads(stop_code_threads);
 
         # the fast routes of the server, if any, are answered for the HTTP/3 requests of the listener's sessions; the
         # socket is kept so that routes created later are attached to it as well; a listener that serves only its
@@ -5265,12 +5268,12 @@ server.setCompressionLevels({"br": 4, "zstd": 3});
 
     #! Returns @ref True if the calling thread must not wait for a stop of the server or of one of its listeners
     /** The thread runs code that a stop of this server or of one of its listeners calls (see
-        Priv::begin_stop_code()), or code that is called with lm held (listenerStarted(), for example): a stop can wait
+        Priv::StopCodeThreads), or code that is called with lm held (listenerStarted(), for example): a stop can wait
         for such a thread, so the calls that stop the server or a listener start the stop there and return.  The
         calling method must not hold lm itself; this method does not wait for it
     */
     private:internal bool isInStopCode() {
-        if (Priv::stop_code_servers{get_object_unique_hash(self)}) {
+        if (exists stop_code_threads.getDepth()) {
             return True;
         }
         # pinned for the scope: see @ref httpserver_lock_pin; -1: another thread holds it, 0: this one did not
@@ -5291,8 +5294,11 @@ server.setCompressionLevels({"br": 4, "zstd": 3});
     */
     private:internal runStopIntern(bool drain, bool from_destructor) {
         # the code of the application that the stop calls does not wait for a stop (see isInStopCode())
-        *hash<string, bool> stop_code = Priv::begin_stop_code(get_object_unique_hash(self));
-        on_exit Priv::stop_code_servers = stop_code;
+        # pinned: the mark ends after the last block below, when a waiting destructor can have freed the members
+        Priv::StopCodeThreads stop_code = stop_code_threads;
+        *int stop_code_depth = stop_code.getDepth();
+        on_exit defer_thread_cancel(sub () { stop_code.restore(stop_code_depth); });
+        stop_code.enter();
         # pinned: the release of the lock in the last on_exit block below lets a destructor that waits for the stop
         # return and free the members, also the lock (qore#8166, qore#8244)
         Mutex stop_m_pin = stop_m;
@@ -8885,6 +8891,7 @@ printf("/ready answered %d requests; %d took the normal path because a cell was 
             # says (qore#6851)
             l.setHttpFieldsAtTopLevel(http_fields_at_top_level);
             l.setServerStopWaitGroup(c_pin);
+            l.setStopCodeThreads(stop_code_threads);
 
             # Register listener in maps BEFORE adding to async I/O controller
             # This prevents a race where an accept could arrive before registration is complete
@@ -13955,8 +13962,9 @@ public class HttpListener inherits Qore::Socket, HttpServer::HttpListenerInterfa
         #! the server's count of its listeners that have not stopped (see setServerStopWaitGroup())
         *WaitGroup server_stop_wg;
 
-        #! the server's unique hash, which names it also when it is gone (see Priv::begin_stop_code())
-        string server_hash;
+        #! the threads that run a stop of the server or of one of its listeners (see setStopCodeThreads()); shared with
+        #! the server, and here also when the server is gone
+        Priv::StopCodeThreads stop_code_threads();
 
         bool exit = False;
         bool stopped = False;
@@ -14112,7 +14120,6 @@ public class HttpListener inherits Qore::Socket, HttpServer::HttpListenerInterfa
 
         # save a weak reference to the server object
         serv := server;
-        server_hash = get_object_unique_hash(server);
 
         # set other params
         self.id = id;
@@ -15340,10 +15347,17 @@ public class HttpListener inherits Qore::Socket, HttpServer::HttpListenerInterfa
         });
     }
 
-    #! Returns the unique hash of the server
-    final string getServerHash() {
-        return server_hash;
+    #! @cond nodoc
+    # only called by the server that creates the listener
+    final setStopCodeThreads(Priv::StopCodeThreads threads) {
+        stop_code_threads = threads;
     }
+
+    # the threads that run a stop of the server or of one of its listeners (see Priv::run_reserved_listener_stop())
+    final Priv::StopCodeThreads getStopCodeThreads() {
+        return stop_code_threads;
+    }
+    #! @endcond
 
     #! Calls the stop of this class, also if a subclass overrides it
     final stopWithBaseMethod(*bool silent) {
@@ -15606,8 +15620,10 @@ public class HttpListener inherits Qore::Socket, HttpServer::HttpListenerInterfa
     */
     stop(*bool silent) {
         # the code of the application that the stop calls does not wait for a stop (see HttpServer::isInStopCode())
-        *hash<string, bool> stop_code = Priv::begin_stop_code(server_hash);
-        on_exit Priv::stop_code_servers = stop_code;
+        Priv::StopCodeThreads stop_code = stop_code_threads;
+        *int stop_code_depth = stop_code.getDepth();
+        on_exit defer_thread_cancel(sub () { stop_code.restore(stop_code_depth); });
+        stop_code.enter();
         # A stop that runs in a thread that runs a request of this listener does not wait for that request, which
         # ends only when the stop has returned to it: the request released the last reference to the server, whose
         # destructor stops it (the program released the server while the request ran), or it stopped the server.
@@ -23709,8 +23725,10 @@ bool sub is_interrupt_exception(hash<ExceptionInfo> ex) {
 */
 nothing sub run_reserved_listener_stop(HttpListener l) {
     # here as well as in HttpListener::stop(), for the code of an override of that method
-    *hash<string, bool> stop_code = begin_stop_code(l.getServerHash());
-    on_exit stop_code_servers = stop_code;
+    StopCodeThreads stop_code = l.getStopCodeThreads();
+    *int stop_code_depth = stop_code.getDepth();
+    on_exit defer_thread_cancel(sub () { stop_code.restore(stop_code_depth); });
+    stop_code.enter();
     try {
         l.stop();
     } catch (hash<ExceptionInfo> ex) {
@@ -24446,25 +24464,40 @@ class ExternalConnectionKeeper {
 */
 thread_local *RequestHelper current_request;
 
-#! The servers whose stop, or the stop of a listener of which, the current thread runs, by get_object_unique_hash()
+#! The threads that run a stop of a server or of one of its listeners
 /** The code of the application that a stop calls (a stop notification, the handlers of dedicated connections, an
     override of HttpListener::stop()) cannot wait for a stop of the server or of its listeners, which can wait for the
-    calling thread: the calls that stop them start the stop and return (see HttpServer::isInStopCode()).  The mark is
-    set by begin_stop_code() and ends with the stop, and a thread that the code starts does not have it
-*/
-thread_local *hash<string, bool> stop_code_servers;
+    calling thread: the calls that stop them start the stop and return (see HttpServer::isInStopCode()).  A thread is
+    marked while it runs the stop, and a thread that the code starts is not.
 
-#! Marks the current thread as one that runs a stop of a server or of one of its listeners
-/** @param server the unique hash of the server
-
-    @return the marks to set again when the stop has ended, also if it raises an exception
+    The server has one object, which its listeners share.  The marks are no thread-local variable, as those can no
+    longer be assigned when a server is released at the end of the program, after the variables of the modules: the
+    stop runs then as at any other time.  Each thread reads and changes only its own entry, and no call here waits
 */
-*hash<string, bool> sub begin_stop_code(string server) {
-    *hash<string, bool> previous = stop_code_servers;
-    if (!previous{server}) {
-        stop_code_servers = previous + {server: True};
+class StopCodeThreads {
+    private:internal {
+        #! the number of the stops that run in a thread, one in the other, by thread ID
+        hash<string, int> threads = {};
     }
-    return previous;
+
+    #! Returns the number of the stops that the current thread runs; @ref nothing for none
+    *int getDepth() {
+        return threads{string(gettid())};
+    }
+
+    #! Marks the current thread as one that runs a stop; restore() ends it
+    enter() {
+        ++threads{string(gettid())};
+    }
+
+    #! Sets the mark of the current thread again as getDepth() returned it before enter()
+    restore(*int depth) {
+        if (exists depth) {
+            threads{string(gettid())} = depth;
+        } else {
+            remove threads{string(gettid())};
+        }
+    }
 }
 
 #! Helper class for managing HTTP request lifecycle and thread counter tracking

@@ -6,6 +6,7 @@
 # that the program loads later; also a logger that still works then
 
 %modern
+%allow-weak-references
 
 %requires Logger
 
@@ -47,6 +48,27 @@ public class LateReleaseCall {
             print("late call made\n");
         } catch (hash<ExceptionInfo> ex) {
             print(sprintf("late call: error %s: %s\n", ex.err, ex.desc));
+        }
+    }
+}
+
+#! A stop notification of a listener that stops the server, and prints that the call returned
+public class LateReleaseNotification {
+    private:internal {
+        *object server;
+    }
+
+    setServer(object server) {
+        # weak, so that the notification does not keep the server
+        self.server := server;
+    }
+
+    stopped(string name) {
+        try {
+            server.stop();
+            print("stop() in the notification returned\n");
+        } catch (hash<ExceptionInfo> ex) {
+            print(sprintf("stop() in the notification raised %s\n", ex.err));
         }
     }
 }

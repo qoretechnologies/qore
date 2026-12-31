@@ -25,7 +25,7 @@ class HttpServerLateReleaseTest inherits QUnit::Test {
                 "connection": "with an open connection",
             }.pairIterator();
         map addTestCase($1 + "() is called for a server at the end of the program", \lateReleaseTest(), $1),
-            ("stopNoWait", "stopListenerIDNoWait");
+            ("stopNoWait", "stopListenerIDNoWait", "stop", "stopListenerID");
         set_return_value(main());
     }
 
@@ -43,6 +43,10 @@ class HttpServerLateReleaseTest inherits QUnit::Test {
         assertRegex("stopped listener", out);
         if (state =~ /^stop/) {
             assertRegex("late call made", out);
+        }
+        if (state == "stop" || state == "stopListenerID") {
+            # code that the stop calls does not wait for the stop, which runs in its thread
+            assertRegex("stop\\(\\) in the notification returned", out);
         }
         assertEq((), (map $1, out.split("\n"), $1 =~ /unhandled|error|exception|failed|did not finish/i));
         assertEq(0, rc);
