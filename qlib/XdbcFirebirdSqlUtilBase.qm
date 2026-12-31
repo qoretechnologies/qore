@@ -135,6 +135,8 @@ string sql = table.getCreateTableSql();
 
     @par Example:
     @code{.py}
+%requires SqlUtil
+%requires DataProvider
 # alter table order_lines add constraint fk_order_lines_order foreign key (order_id) references orders (id)
 #   on delete cascade
 string sql;
@@ -184,6 +186,8 @@ table.addForeignConstraint("fk_order_lines_order", "order_id", "orders", "id", {
 
     @par Example:
     @code{.py}
+%requires SqlUtil
+%requires DataProvider
 # select cast(%v as bigint) - cast(%v as bigint) as "diff" from orders where id = %v
 *hash<auto> row = table.selectRow({
     "columns": (<DataProviderExpression>{"exp": COP_AS, "args": (
@@ -211,6 +215,8 @@ table.addForeignConstraint("fk_order_lines_order", "order_id", "orders", "id", {
 
     @par Example:
     @code{.py}
+%requires SqlUtil
+%requires DataProvider
 # select id from orders where created > dateadd(-(cast(%v as bigint)) day to current_timestamp)
 *list<hash<auto>> rows = table.selectRows({
     "columns": ("id",),

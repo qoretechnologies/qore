@@ -253,7 +253,7 @@ hash<auto> schema = {
     logic in this module needs to be update to provide more flexibility (please raise an issue here:
     https://github.com/qoretechnologies/qore/issue).  Until the module can be enhanced, try the format as
     in the following example:
-    @code{.py}
+    @code{.sql}
 update_queue_data(qkey varchar, qdata text) returns integer language plpgsql as $function$
 declare
   rowcount integer;
