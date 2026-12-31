@@ -82,6 +82,7 @@ sub rewrite() {
         addTestCase("allocation failures", \allocFailureTest());
         addTestCase("a part of a chain that a weak reference designates is copied by the call only", \copiesTest());
         addTestCase("a chain is not changed after it was given", \changedLaterTest());
+        addTestCase("a chain with a weak reference to a part of itself", \ownReferenceTest());
         addTestCase("an invalid value at each level", \invalidLevelTest());
         addTestCase("the most levels", \levelsTest());
         addTestCase("one level more than the most is an error", \aboveLimitTest());
@@ -219,6 +220,22 @@ sub rewrite() {
         }
     }
 
+    #! changes a part of the chain through the weak reference to it
+    private static change(reference<hash<auto>> weak, string part) {
+        switch (part) {
+            case "list":
+            case "next list":
+                weak.v[0] = <CallStackInfo>{"function": "changed"};
+                break;
+            case "next":
+                weak.v.desc = "changed";
+                break;
+            default:
+                weak.v.function = "changed";
+                break;
+        }
+    }
+
 %ifdef QoreDebug
     #! returns the number of containers that the call of a builtin function that reads none of them copies for the value
     /** What a weak reference designates, or did before, and the way down to it are copied before any builtin function
@@ -325,23 +342,40 @@ sub rewrite() {
                     if (before) {
                         SetExceptionChainInProcessTest::designate(\weak, \h, part);
                     }
-                    switch (part) {
-                        case "list":
-                        case "next list":
-                            weak.v[0] = <CallStackInfo>{"function": "changed"};
-                            break;
-                        case "next":
-                            weak.v.desc = "changed";
-                            break;
-                        default:
-                            weak.v.function = "changed";
-                            break;
-                    }
+                    SetExceptionChainInProcessTest::change(\weak, part);
                 });
                 assertEq(expected, SetExceptionChainInProcessTest::texts(ex), label);
                 # the premise: the change is one of the hash that was given
                 assertRegex("changed", sprintf("%y", h), label);
             }
+        }
+    }
+
+    #! INVARIANT: a weak reference in "arg" to a part of the same chain does not change the chain either
+    /** The copy that the call makes of the part is designated by the copy of that weak reference.  Only an entry of a
+        call stack is kept by the exception, so only that is copied once more
+    */
+    ownReferenceTest() {
+        list<string> expected = ("N1: first [\"f1\"]", "N2: second [\"f2\"]");
+        foreach string part in (Parts) {
+            hash<auto> h = SetExceptionChainInProcessTest::newChain();
+            hash<auto> weak = {};
+            SetExceptionChainInProcessTest::designate(\weak, \h, part);
+            h.arg = weak;
+%ifdef QoreDebug
+            int call_copies = SetExceptionChainInProcessTest::callCopies(h);
+            assertGt(0, call_copies, part);
+%endif
+            int copies;
+            hash<ExceptionInfo> ex = SetExceptionChainInProcessTest::setChain(\h, sub () {
+                SetExceptionChainInProcessTest::change(\weak, part);
+            }, \copies);
+%ifdef QoreDebug
+            assertEq(call_copies + (part =~ /entry$/ ? 1 : 0), copies, part);
+%endif
+            assertEq(expected, SetExceptionChainInProcessTest::texts(ex), part);
+            # the premise: the change is one of the hash that was given
+            assertRegex("changed", sprintf("%y", h), part);
         }
     }
 
@@ -420,7 +454,7 @@ sub rewrite() {
 
     #! INVARIANT: a level above the limit is an error, for which the function makes no copy, and the chain is unchanged
     /** The call copies the whole value before the function runs, also the level above the limit; the function then
-        refuses that level before it holds it, which nothing here can show
+        refuses that level before it reads it, which nothing here can show
     */
     aboveLimitTest() {
         const int Levels = 21;
