@@ -72,6 +72,7 @@ public class ServiceClockTest inherits QUnit::Test {
         addTestCase("no header", \noHeaderTest());
         addTestCase("equal clocks", \equalTest());
         addTestCase("clocks that differ", \differTest());
+        addTestCase("a clock that is set back by a moment", \setBackTest());
         addTestCase("age", \ageTest());
         addTestCase("headers that cannot be used", \badHeaderTest());
         addTestCase("a header that cannot be used after a right one", \badLaterTest());
@@ -147,15 +148,18 @@ public class ServiceClockTest inherits QUnit::Test {
         # clocks are possible as well, but the time of the service would be too late then
         date now = now_us();
         checkClock(-microseconds(get_microseconds(now)));
-        rest = new MovingClient({"url": server.url});
-        # the header lacks the part of a second, so the time of the service can be too early, but never too late
-        date last = -1D;
-        for (int i = 0; i < 5; ++i) {
-            checkClock(0s);
-            # each answer can only make it more exact
-            assertTrue(rest.getServiceClockOffset() >= last, sprintf("%y", last));
-            last = rest.getServiceClockOffset();
-        }
+    }
+
+    setBackTest() {
+        # the later answer has the same second: the service has set its clock back by a moment.  What the first answer
+        # gave is still possible, but would be too late
+        date service = date(http_date(now_us() + 10s));
+        headers.Date = http_date(service);
+        doRequest();
+        assertTrue(rest.getServiceClockOffset() > 8s);
+        date before = now_us();
+        doRequest();
+        assertTrue(rest.getServiceClockOffset() < service - before);
     }
 
     differTest() {

@@ -2866,7 +2866,8 @@ RestClientIo rest2({"url": "https://api.example.com", "data": "xml"}, shared_mgr
             synchronous requests of this client.  The header has whole seconds and an answer takes its time, so the
             clock of the service is only known to be in a range, and the earliest time that is possible is taken.  So
             the time of the service is never too late by it, but it can be too early by one second and the time that the
-            request took, also if both clocks are equal.
+            request took, also if both clocks are equal.  Only the last answer counts, so the value can change a little
+            with each answer.
 
             The answer of another server, after a redirect, does not count, and neither does a date that cannot be read
             or that is more than a day away from the local time.
@@ -2883,11 +2884,10 @@ RestClientIo rest2({"url": "https://api.example.com", "data": "xml"}, shared_mgr
 
         #! Takes the time of the service from an answer; never raises an exception
         /** @param response the raw response
-            @param sent the local time just before the request
 
             @see getServiceClockOffset()
         */
-        private:internal noteServiceClock(hash<auto> response, date sent) {
+        private:internal noteServiceClock(hash<auto> response) {
             date received = now_us();
             try {
                 auto header = response.headers.date;
@@ -2910,15 +2910,11 @@ RestClientIo rest2({"url": "https://api.example.com", "data": "xml"}, shared_mgr
                     }
                     return;
                 }
-                # the service answered between the two local times, within the second that the header gives
-                int earliest = (answered - received).durationMicroseconds();
-                int latest = (answered + 1s - sent).durationMicroseconds();
-                *hash<auto> clock = service_clock;
-                *int known = clock && HttpRedirectFollower::isSameOrigin(clock.url, url) ? clock.offset : NOTHING;
-                # what an earlier answer gave is nearer to the right time if it is later and still possible
+                # the service answered before the answer was received, and the header lacks the part of a second.  What
+                # an earlier answer gave does not count: the service can have set its clock back since then
                 service_clock = {
                     "url": url,
-                    "offset": exists known && known >= earliest && known <= latest ? known : earliest,
+                    "offset": (answered - received).durationMicroseconds(),
                 };
             } catch (hash<ExceptionInfo> ex) {
                 # the answer itself is right, whatever its header is
@@ -5592,7 +5588,6 @@ hash<RestClient::RestResponseInfo> resp = client.restDoRequestWithResponseLimit(
                 allow_resume = call_opts.redirect_passthru ?? mgr.getRedirectPassthru();
                 req_opts.redirect_passthru = True;
             }
-            date sent = now_us();
             hash<auto> raw_resp = keep_stream
                 ? startStreamedRequest(method, path, hdr, prepared.serialized_body, req_to, req_opts)
                 : mgr.request(url, method, path, hdr, prepared.serialized_body, req_to, False, req_opts);
@@ -5600,7 +5595,7 @@ hash<RestClient::RestResponseInfo> resp = client.restDoRequestWithResponseLimit(
                 on_error remove raw_resp.body_stream;
                 RestClientIo::checkWriteRedirect(raw_resp, allow_resume);
             }
-            noteServiceClock(raw_resp, sent);
+            noteServiceClock(raw_resp);
 
             refused = RestClient::RedirectedRequest::getRefused(method, raw_resp.redirects);
             add_note = refused && isRefusedResponse(raw_resp);
@@ -5877,7 +5872,6 @@ hash<RestClient::RestResponseInfo> resp = client.restDoRequestWithResponseLimit(
                 hdr -= (select keys hdr, $1.lwr() == shdr.lwr());
                 hdr{shdr} = signer({"path": send_path, "body": send_body, "hdr": hdr});
             }
-            date sent = now_us();
             hash<auto> rv = keep_stream
                 ? startStreamedRequest(send_method, send_path, hdr, send_body, timeout_ms, req_opts)
                 : mgr.request(url, send_method, send_path, hdr, send_body, timeout_ms, decode_text, req_opts);
@@ -5885,7 +5879,7 @@ hash<RestClient::RestResponseInfo> resp = client.restDoRequestWithResponseLimit(
                 on_error remove rv.body_stream;
                 RestClientIo::checkWriteRedirect(rv, allow_resume);
             }
-            noteServiceClock(rv, sent);
+            noteServiceClock(rv);
             if (refused) {
                 rv.redirects = response.redirects + (rv.redirects ?? ());
             } else {
@@ -8510,12 +8504,11 @@ hash<RestClient::RestResponseInfo> resp = client.restDoRequestWithResponseLimit(
                 req_opts.redirect_passthru = True;
                 allow_resume = mgr.getRedirectPassthru();
             }
-            date sent = now_us();
             hash<auto> raw = mgr.request(url, method, path, hdr, prepared.serialized_body, NOTHING, False, req_opts);
             if (exists allow_resume) {
                 RestClientIo::checkWriteRedirect(raw, allow_resume);
             }
-            noteServiceClock(raw, sent);
+            noteServiceClock(raw);
 
             refused = RestClient::RedirectedRequest::getRefused(method, raw.redirects);
             add_note = refused && isRefusedResponse(raw);
