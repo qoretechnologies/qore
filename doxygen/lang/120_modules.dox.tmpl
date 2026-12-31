@@ -2096,8 +2096,8 @@ public class Lookup {
     A <b>library module</b>, a user module found in a directory of the process-wide module path (\c QORE_MODULE_DIR
     (see @ref environment_variables) and the built-in module directories, not a directory that a
     @ref Qore::Program "Program" adds with @ref append-module-path "%append-module-path" or
-    @ref prepend-module-path "%prepend-module-path", nor a module loaded by a path outside them, nor a module that
-    restricted code names by its path), is parsed and initialized with
+    @ref prepend-module-path "%prepend-module-path", nor a module loaded by a path outside them), is parsed and
+    initialized with
     its own options: those that its source sets, without the @ref parse_options "parse options" of the
     %Program that loads it (only @ref Qore::PO_ENABLE_DEBUG "PO_ENABLE_DEBUG" is inherited, from a %Program that may
     control the process).  It is therefore
@@ -2114,6 +2114,14 @@ public class Lookup {
     builtins of the \c DEBUGGER domain, as QUnit does).  Since %Qore 3.0; before, a library module inherited the restrictions of the
     %Program that loaded it first, so whether a restricted %Program could load it depended on which %Program had
     loaded it first.
+
+    A module given by its path is the same library module if the path leads to the file that the module search loads
+    for its name or, if that is an AOT module, to the source in the same directory.  Any other file beneath a directory
+    of the process-wide module path is loaded with the restrictions of the code that names it, or of the %Program with
+    a @ref Qore::SandboxManager "SandboxManager" that this code loads it into; if the code that names it is
+    sandboxed (@ref Qore::SandboxManager::isRestricted()), the file is that
+    code's own module, as a file elsewhere is: it cannot have the name of a library module, which raises
+    \c LOAD-MODULE-ERROR (load the module by its name, or give the file another name), and no other code can use it.
 
     Any other user module (a module loaded by a path outside the process-wide module path, found in a directory
     that a %Program added, or loaded into a Program container with Program::loadApplyToUserModule() or

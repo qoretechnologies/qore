@@ -7,7 +7,8 @@
 # Copyright (C) 2026 Qore Technologies, s.r.o.
 
 # args: <exec mode of the Programs> <order: restricted-first | unrestricted-first | container | container-importer
-#       | dispatch-plain-first | dispatch-debugger-first> <module: name or path>
+#       | dispatch-plain-first | dispatch-debugger-first | code-load | path-<loader>-<code | directive | host>>
+#       <module: name or path>
 #       <namespace whose wait() and view() are called> <namespace of hand_out(), or "-">
 # prints one line per Program, the restricted one first, then one for a restricted Program that loads the module
 # after both
@@ -112,6 +113,53 @@ if (order =~ /^dispatch-/) {
         printf("code-load: %s\n", p.callFunction("t", mod, wait_ns));
     } catch (hash<ExceptionInfo> ex) {
         printf("code-load: %s\n", ex.err);
+    }
+} else if (order =~ /^path-/) {
+    # a module loaded by the path or name given: by code in a Program that is sandboxed, that a sandbox that trusts its
+    # code governs ("governed"), or that only parse options restrict ("options"), or that is sandboxed and allowed no
+    # access to files ("closed"); in its own code, in a parse directive of its source, or by the host into that
+    # Program.  Then the host loads the module by its name for itself
+    (*string kind, *string how) = (order =~ x/^path-([a-z]+)-([a-z]+)$/);
+    Program p(PO_NEW_STYLE | PO_NO_PROCESS_CONTROL);
+    p.setExecMode(Modes{mode});
+    if (kind != "options") {
+        SandboxManager sm();
+        sm.setFilesystemDefaultPolicy(kind != "closed");
+        sm.setNetworkDefaultPolicy(True);
+        if (kind == "governed") {
+            sm.setUncontrolledApiPolicy(True);
+        }
+        p.setSandboxManager(sm);
+    }
+    string view = "string sub v(string ns) { return call_function(ns + \"::view\"); }";
+    try {
+        switch (how) {
+            case "code":
+                p.parse("sub l(string m) { load_module(m); } " + view, "code");
+                p.callFunction("l", mod);
+                break;
+            case "directive":
+                p.parse("%requires " + mod + "\n" + view, "code");
+                break;
+            case "host":
+                p.loadModule(mod);
+                p.parse(view, "code");
+                break;
+        }
+        printf("load: %s\n", p.callFunction("v", wait_ns));
+    } catch (hash<ExceptionInfo> ex) {
+        # the refusal of a file that the module search does not load says what to do instead
+        printf("load: %s%s\n", ex.err, ex.desc =~ /load the module by its name '[^']+', or give the file another name/
+            ? " with advice" : "");
+    }
+    Program h(PO_NEW_STYLE);
+    h.setExecMode(Modes{mode});
+    try {
+        h.loadModule(hand_ns);
+        h.parse(view, "host");
+        printf("host: %s\n", h.callFunction("v", hand_ns));
+    } catch (hash<ExceptionInfo> ex) {
+        printf("host: %s\n", ex.err);
     }
 } else if (order == "container-importer") {
     # a Program container given with Program::loadUserModuleWithProgram(): the module keeps the previous rule, with the

@@ -1158,6 +1158,39 @@ public:
     DLLLOCAL bool isTrustedModulePath(const char* path, std::string* load_path = nullptr,
             const QoreModuleFoundIn* found_in = nullptr) const;
 
+    //! Decides whether the module that a load starts for \a feature from \a path is library code for the loading code
+    /** A module that the module search found is judged by isTrustedModulePath().  A path that code gives leads to
+        library code
+        - for all code, if it leads to the module that the search for the name loads (isSearchedModulePath()): the
+          module is the same as when it is named;
+        - otherwise, if it is in a directory of library code and the code that gives it is not sandboxed.  For
+          sandboxed code (qore_caller_is_restricted(), where a state that cannot be told counts as sandboxed), and for
+          a parse directive of a restricted target Program, any other file there is that code's own choice, as a file
+          elsewhere is
+
+        @param path the module's file or directory
+        @param feature the module's feature name
+        @param load_path set to the path to load a library file from (see isTrustedModulePath())
+        @param found_in where the module search found the module, if it searched for it by its name
+        @param library_file set to true if the file is in a directory of library code, whoever loads it, except for a
+        file that such a parse directive chose
+        @param searched set to true if a path that code gave leads to the module that the search loads
+        @param variant_missing for an optional-module variant, the modules that it was compiled without
+
+        @return true if the module is library code
+    */
+    DLLLOCAL bool isLibraryModuleLoad(const char* path, const char* feature, std::string& load_path,
+            const QoreModuleFoundIn* found_in, bool& library_file, bool& searched,
+            const std::set<std::string>* variant_missing = nullptr) const;
+
+    //! Returns true if \a path leads to the module that the module search loads for \a feature from library code
+    /** The module that findTrustedModule() finds as the search does, or, if that is an AOT module, the source in the
+        same directory of library code, which the search loads when the AOT module cannot be used; with
+        \a variant_missing, the variant of that AOT module.  Links and \c ".." are resolved on both sides
+    */
+    DLLLOCAL bool isSearchedModulePath(const char* path, const char* feature,
+            const std::set<std::string>* variant_missing = nullptr) const;
+
     //! Returns true if a directory of the module search is a directory of library code itself, in any spelling
     /** By its canonical path, as isTrustedModulePath() judges it: a directory with a \c ".." in its path or one that
         is reached through a link is the same directory (qore#10198); false for a directory below one of library code
@@ -1221,12 +1254,16 @@ public:
         @param kind the kind of load: a load into a Program container of that code that is not private cannot have
         the name of a library module either; a private one has a name of its own
         @param found_in where the module search found the module, if it searched for it by its name
+        @param library_file true if the module's file is in a directory of library code (see isLibraryModuleLoad()): if
+        the module is not library code (\a trusted is false), a load that is not into a container is that of a file that
+        sandboxed code chose there
 
         @return 0 if the load is allowed, -1 if \c LOAD-MODULE-ERROR was raised
     */
     DLLLOCAL int checkShadowingLoad(ExceptionSink& xsink, const char* path, const char* feature, bool trusted,
             bool& tenant_chosen, QoreSandboxManager*& owner, qore_program_id_t& owner_pgm_id,
-            qore_shadow_load_e kind = QSL_LOAD, const QoreModuleFoundIn* found_in = nullptr) const;
+            qore_shadow_load_e kind = QSL_LOAD, const QoreModuleFoundIn* found_in = nullptr,
+            bool library_file = false) const;
 
     //! Returns true if the code running on the current thread may use a module that code that is not trusted chose
     /** Only code that is not trusted, with the same sandbox as the code that loaded the module, or, if that code has
@@ -1804,6 +1841,12 @@ protected:
 
     // list of module directories
     UniqueDirectoryList moduleDirList;
+
+    //! Returns true if the module at \a path is in a directory of library code, whoever gives the path
+    /** see isTrustedModulePath(), which also looks at the code that gives the path
+    */
+    DLLLOCAL bool isTrustedModuleLocation(const char* path, std::string* load_path,
+            const QoreModuleFoundIn* found_in) const;
 
     //! a directory of library code; see isTrustedModulePath()
     struct TrustedModuleDir {

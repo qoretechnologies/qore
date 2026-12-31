@@ -551,11 +551,11 @@ public namespace Top {
             string load = loadScript(name);
             string error = (name == "Uses" ? "MODULE-LOAD-ERROR" : "LOAD-MODULE-ERROR") + "|True|not loaded";
             string dirs = lib_dir + ":" + control_dir;
-            # restricted code names the file of the optional module: the module takes the restriction, and fails
-            runModes(name + ", restricted by path", dirs, restrictedScript(control_dir + "/Opt.qm") + load,
-                "failed|" + error);
-            # by its name, the same code gets the module initialized with its own options
-            runModes(name + ", restricted by name", dirs, restrictedScript("Opt") + load, "loaded|" + name + ".qmod");
+            # restricted code gets the module initialized with its own options, by its name and by its path
+            foreach string what in ("Opt", control_dir + "/Opt.qm") {
+                runModes(sprintf("%s, restricted, %s", name, basename(what)), dirs, restrictedScript(what) + load,
+                    "loaded|" + name + ".qmod");
+            }
             # without restrictions, the path makes no difference
             runModes(name + ", by path", dirs, sprintf(load_opt, control_dir + "/Opt.qm") + load,
                 "loaded|" + name + ".qmod");

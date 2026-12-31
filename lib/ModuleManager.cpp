@@ -3196,9 +3196,16 @@ bool qore_module_load_has_own_options() {
 
 //! decides whether a library module is parsed with its own options; called before the module initialization barrier
 //! is set, which hides the code that loads it (see QoreModuleLoadFrame::own_options)
-bool qore_module_load_gets_own_options(bool trusted, const QoreModuleFoundIn* found_in) {
+/** @param searched true if the module was given by a path that leads to the module that the search for its name loads
+    (see QoreModuleManager::isLibraryModuleLoad()): it is the same module, so it has its own options as when it is
+    named
+*/
+bool qore_module_load_gets_own_options(bool trusted, const QoreModuleFoundIn* found_in, bool searched) {
     if (!trusted) {
         return false;
+    }
+    if (searched) {
+        return true;
     }
     if (found_in && found_in->process_path) {
         return true;
@@ -4125,9 +4132,11 @@ static void module_raise_tenant_module_refused(ExceptionSink& xsink, const QoreA
         return;
     }
     xsink.raiseExceptionArg("LOAD-MODULE-ERROR", new QoreStringNode(name), "cannot use module '%s' (%s): it was "
-        "loaded from outside the module path by code that a sandbox governs or whose functional domains are "
+        "loaded %s by code that a sandbox governs or whose functional domains are "
         "restricted, and cannot be used by other code, nor by code with another sandbox", name,
-        qore_msg_path(mi.getFileName()).c_str());
+        qore_msg_path(mi.getFileName()).c_str(), QMM.isTrustedModulePath(mi.getFileName())
+            ? "from a file of the module path that the module search does not load for this name"
+            : "from outside the module path");
 }
 
 // Check both when recording a failure and when reporting it. A masked load also covers its dependencies.
@@ -5289,6 +5298,14 @@ QoreAbstractModule* QoreModuleManager::loadModuleInternBody(ExceptionSink& xsink
             raw_path = modulePath.c_str();
         }
 
+        // the entry source of a separated module leads to the module, which the search finds as its directory
+        auto leads_to_searched_module = [this, name] (const char* path) -> bool {
+            QoreString separated_path;
+            return isSearchedModulePath(path, name) || ((std::string(name) + ".qm") == q_basenameptr(path)
+                && qore_explicit_source_is_separated_main(path, name, separated_path)
+                && isSearchedModulePath(separated_path.c_str(), name));
+        };
+
         if (is_bin) {
             if (mpgm) {
                 xsink.raiseException("LOAD-MODULE-ERROR", "cannot load a binary module with a Program container");
@@ -5410,7 +5427,8 @@ QoreAbstractModule* QoreModuleManager::loadModuleInternBody(ExceptionSink& xsink
                     xsink.assimilate(binary_xsink);
                 }
             }
-        } else if (!isTrustedModulePath(raw_path) && check_module_source_policy(raw_path, xsink)) {
+        } else if (!isTrustedModulePath(raw_path) && !leads_to_searched_module(raw_path)
+                && check_module_source_policy(raw_path, xsink)) {
             // under a sandbox policy, a path that the policy denies is denied before anything about it is told
             // (qore#7518)
             return nullptr;
@@ -5985,12 +6003,17 @@ bool QoreModuleManager::isTrustedModuleDir(const char* dir) const {
 
 bool QoreModuleManager::isTrustedModulePath(const char* path, std::string* load_path,
         const QoreModuleFoundIn* found_in) const {
-    if (!path || !*path) {
+    // a path that a parse directive of a restricted target Program gives is that Program's choice, wherever it points
+    // (qore#7908), except a path to the module that the search for the name loads (see isLibraryModuleLoad())
+    if (!found_in && qore_module_path_is_target_directive_choice()) {
         return false;
     }
-    // a path that a parse directive of a restricted target Program gives is that Program's choice, never library
-    // code, wherever it points (qore#7908)
-    if (!found_in && qore_module_path_is_target_directive_choice()) {
+    return isTrustedModuleLocation(path, load_path, found_in);
+}
+
+bool QoreModuleManager::isTrustedModuleLocation(const char* path, std::string* load_path,
+        const QoreModuleFoundIn* found_in) const {
+    if (!path || !*path) {
         return false;
     }
     auto within = [] (const char* name, size_t nlen, const std::string& dir) -> bool {
@@ -6149,9 +6172,73 @@ std::string QoreModuleManager::findTrustedModule(const char* name, std::string* 
 //! the module's initialization (see qore_module_load_is_library_aot_dependency(); qore#6874)
 static bool qore_module_next_load_is_library_aot_dependency(const char* feature);
 
+//! Returns true if both paths lead to the same module: to the same entry (see qore_module_canonical_location()) or to
+//! the same existing file or directory
+static bool qore_module_paths_are_same(const char* path1, const char* path2) {
+    std::string l1, l2;
+    if (qore_module_canonical_location(path1, l1) && qore_module_canonical_location(path2, l2) && l1 == l2) {
+        return true;
+    }
+    std::unique_ptr<char, decltype(&free)> r1(realpath(path1, nullptr), &free);
+    std::unique_ptr<char, decltype(&free)> r2(realpath(path2, nullptr), &free);
+    return r1 && r2 && !strcmp(r1.get(), r2.get());
+}
+
+bool QoreModuleManager::isSearchedModulePath(const char* path, const char* feature,
+        const std::set<std::string>* variant_missing) const {
+    std::string dir;
+    std::string found = findTrustedModule(feature, &dir, true);
+    if (found.empty()) {
+        return false;
+    }
+    if (variant_missing) {
+        return qore_module_paths_are_same(path, optionalModuleVariantPath(found.c_str(), *variant_missing).c_str());
+    }
+    if (qore_module_paths_are_same(path, found.c_str())) {
+        return true;
+    }
+    // the source that the search loads in place of an AOT module that cannot be used, if it is in the same directory of
+    // library code; a binary module with an API suffix has none, and a source in another directory is another file
+    if (strcmp(q_basenameptr(found.c_str()), (std::string(feature) + ".qmod").c_str())) {
+        return false;
+    }
+    QoreString source_path;
+    bool separated = false;
+    return qore_find_user_module_source(dir, feature, source_path, separated)
+        && qore_module_paths_are_same(path, source_path.c_str());
+}
+
+bool QoreModuleManager::isLibraryModuleLoad(const char* path, const char* feature, std::string& load_path,
+        const QoreModuleFoundIn* found_in, bool& library_file, bool& searched,
+        const std::set<std::string>* variant_missing) const {
+    searched = false;
+    library_file = isTrustedModuleLocation(path, &load_path, found_in);
+    if (!library_file || found_in) {
+        return library_file;
+    }
+    // the path judged is the one that the module is loaded from, so a link that is changed meanwhile has no effect
+    searched = isSearchedModulePath(load_path.c_str(), feature, variant_missing);
+    if (searched) {
+        return true;
+    }
+    // any other file beneath a directory of library code: the choice of the code that gives the path.  A parse
+    // directive of a restricted target Program is that Program's own (qore#7908)
+    if (qore_module_path_is_target_directive_choice()) {
+        library_file = false;
+        return false;
+    }
+    // a dependency of a library AOT module is required by the library module's code, not by the code that loads it
+    if (qore_module_next_load_is_library_aot_dependency(feature)) {
+        return true;
+    }
+    // only sandboxed code is restricted from it: code that a trusted (governed) sandbox governs, and code that only
+    // parse options restrict, load it as trusted code does
+    return !qore_module_path_chooser_is_restricted(qore_directive_load_pgm);
+}
+
 int QoreModuleManager::checkShadowingLoad(ExceptionSink& xsink, const char* path, const char* feature,
         bool trusted, bool& tenant_chosen, QoreSandboxManager*& owner, qore_program_id_t& owner_pgm_id,
-        qore_shadow_load_e kind, const QoreModuleFoundIn* found_in) const {
+        qore_shadow_load_e kind, const QoreModuleFoundIn* found_in, bool library_file) const {
     tenant_chosen = false;
     owner = nullptr;
     owner_pgm_id = QORE_NO_PROGRAM_ID;
@@ -6179,7 +6266,9 @@ int QoreModuleManager::checkShadowingLoad(ExceptionSink& xsink, const char* path
     const bool target_choice = !untrusted && kind == QSL_LOAD
         && (found_in ? found_in->tenant_path && qore_switch_target_is_untrusted_module_loader()
             : qore_module_path_is_target_directive_choice());
-    if (!untrusted && !target_choice) {
+    // a file in a directory of library code that sandboxed code chose (see isLibraryModuleLoad())
+    const bool library_file_choice = library_file && kind == QSL_LOAD;
+    if (!untrusted && !target_choice && !library_file_choice) {
         return 0;
     }
     // a private module is registered under a name of its own, which no other code requests
@@ -6191,6 +6280,16 @@ int QoreModuleManager::checkShadowingLoad(ExceptionSink& xsink, const char* path
             "a module into a Program container of its own under the name of module '%s' in the module path, which it "
             "would replace for every later user; load it into a private container instead", feature,
             qore_msg_path(library.c_str()).c_str());
+        return -1;
+    }
+    if (!library.empty() && library_file_choice) {
+        // the module search does not load this file for the name
+        module_load_last_policy_refused = true;
+        xsink.raiseExceptionArg("LOAD-MODULE-ERROR", new QoreStringNode(feature), "cannot load module '%s' from "
+            "path '%s': the module search loads module '%s' for this name, and code that a sandbox governs cannot "
+            "load another file of the module path under it, which would replace the module for every later user; "
+            "load the module by its name '%s', or give the file another name", feature, qore_msg_path(path).c_str(),
+            qore_msg_path(library.c_str()).c_str(), feature);
         return -1;
     }
     if (!library.empty()) {
@@ -6756,8 +6855,11 @@ QoreAbstractModule* QoreModuleManager::loadSeparatedModule(ExceptionSink& xsink,
     // a module from the process-wide module path is library code: it is initialized with no sandbox provenance
     std::string trusted_path;
     // a module in a directory of library code is read as library code, also into a container (qore#7518)
-    const bool sep_library_file = isTrustedModulePath(path, &trusted_path, found_in);
-    const bool trusted = !untrusted_container && sep_library_file;
+    bool sep_library_file;
+    // whether the path leads to the module that the search for the name loads
+    bool searched;
+    const bool library_load = isLibraryModuleLoad(path, feature, trusted_path, found_in, sep_library_file, searched);
+    const bool trusted = !untrusted_container && library_load;
     // a trusted build of library code loads only library code: the walk of the restrictions of the calling code stops
     // at its barrier, so it would add none to a module that is not library code (qore#7860)
     if (!trusted && qore_runtime_in_library_trusted_build()) {
@@ -6779,13 +6881,13 @@ QoreAbstractModule* QoreModuleManager::loadSeparatedModule(ExceptionSink& xsink,
     qore_program_id_t owner_pgm_id;
     if (checkShadowingLoad(xsink, path, feature, trusted, tenant_chosen, owner, owner_pgm_id,
             untrusted_container ? ((load_opt & QMLO_PRIVATE) ? QSL_PRIVATE_CONTAINER : QSL_CONTAINER) : QSL_LOAD,
-            found_in)) {
+            found_in, sep_library_file)) {
         return nullptr;
     }
     // recorded on the module when it is registered
     QoreModuleLoadFrameHelper load_frame(feature, trusted, tenant_chosen, owner, owner_pgm_id);
     // whether the module is parsed with its own options (qore#6874), decided before the barrier below hides the loader
-    const bool own_options = qore_module_load_gets_own_options(trusted, found_in);
+    const bool own_options = qore_module_load_gets_own_options(trusted, found_in, searched);
     load_frame.setOwnOptions(own_options);
     // the modules that a library module requires inherit nothing from the code loading it (qore#6874); a module loaded
     // into a Program container keeps the previous rule (see get_masked_module_parse_options())
@@ -8335,8 +8437,11 @@ QoreAbstractModule* QoreModuleManager::loadUserModuleFromPath(ExceptionSink& xsi
     std::string trusted_path;
     // a module in a directory of library code is read as library code, also when it is loaded into a container of
     // code that is not trusted, where it is not library code (qore#7518)
-    const bool library_file = isTrustedModulePath(path, &trusted_path, found_in);
-    const bool trusted = !untrusted_container && library_file;
+    bool library_file;
+    // whether the path leads to the module that the search for the name loads
+    bool searched;
+    const bool library_load = isLibraryModuleLoad(path, feature, trusted_path, found_in, library_file, searched);
+    const bool trusted = !untrusted_container && library_load;
     // a trusted build of library code loads only library code: the walk of the restrictions of the calling code stops
     // at its barrier, so it would add none to a module that is not library code (qore#7860)
     if (!trusted && qore_runtime_in_library_trusted_build()) {
@@ -8358,13 +8463,13 @@ QoreAbstractModule* QoreModuleManager::loadUserModuleFromPath(ExceptionSink& xsi
     qore_program_id_t owner_pgm_id;
     if (checkShadowingLoad(xsink, path, feature, trusted, tenant_chosen, owner, owner_pgm_id,
             untrusted_container ? ((load_opt & QMLO_PRIVATE) ? QSL_PRIVATE_CONTAINER : QSL_CONTAINER) : QSL_LOAD,
-            found_in)) {
+            found_in, library_file)) {
         return nullptr;
     }
     // recorded on the module when it is registered
     QoreModuleLoadFrameHelper load_frame(feature, trusted, tenant_chosen, owner, owner_pgm_id);
     // whether the module is parsed with its own options (qore#6874), decided before the barrier below hides the loader
-    const bool own_options = qore_module_load_gets_own_options(trusted, found_in);
+    const bool own_options = qore_module_load_gets_own_options(trusted, found_in, searched);
     load_frame.setOwnOptions(own_options);
     // the modules that a library module requires inherit nothing from the code loading it (qore#6874); a module loaded
     // into a Program container keeps the previous rule (see get_masked_module_parse_options())
@@ -9337,7 +9442,11 @@ QoreAbstractModule* QoreModuleManager::loadBinaryModuleFromPathIntern(ExceptionS
     // qore#7030) is library code if the module found is: it is chosen by the build of the library, not by the code
     // loading it, and its path is canonical
     std::string trusted_path;
-    const bool trusted = isTrustedModulePath(found_path ? found_path : path, &trusted_path, found_in);
+    bool library_file;
+    // whether the path leads to the module that the search for the name loads, or to its variant
+    bool searched;
+    const bool trusted = isLibraryModuleLoad(found_path ? found_path : path, feature, trusted_path, found_in,
+        library_file, searched, variant_missing);
     // a trusted build of library code loads only library code: the walk of the restrictions of the calling code stops
     // at its barrier, so it would add none to a module that is not library code (qore#7860)
     if (!trusted && qore_runtime_in_library_trusted_build()) {
@@ -9357,7 +9466,8 @@ QoreAbstractModule* QoreModuleManager::loadBinaryModuleFromPathIntern(ExceptionS
     bool tenant_chosen;
     QoreSandboxManager* owner;
     qore_program_id_t owner_pgm_id;
-    if (checkShadowingLoad(xsink, path, feature, trusted, tenant_chosen, owner, owner_pgm_id, QSL_LOAD, found_in)) {
+    if (checkShadowingLoad(xsink, path, feature, trusted, tenant_chosen, owner, owner_pgm_id, QSL_LOAD, found_in,
+            library_file)) {
         return nullptr;
     }
     // the reference to the sandbox that checkShadowingLoad() returns is handed over to the load frame below; it is
@@ -9377,7 +9487,7 @@ QoreAbstractModule* QoreModuleManager::loadBinaryModuleFromPathIntern(ExceptionS
     // recorded on the module when it is registered; takes over the reference of owner
     QoreModuleLoadFrameHelper load_frame(feature, trusted, tenant_chosen, owner_holder.release(), owner_pgm_id);
     // whether the module is parsed with its own options (qore#6874), decided before the barrier hides the loader
-    const bool own_options = qore_module_load_gets_own_options(trusted, found_in);
+    const bool own_options = qore_module_load_gets_own_options(trusted, found_in, searched);
     load_frame.setOwnOptions(own_options);
     // the modules that a library module requires inherit nothing from the code loading it (qore#6874)
     QoreLibraryModuleLoadScope library_scope(own_options);
