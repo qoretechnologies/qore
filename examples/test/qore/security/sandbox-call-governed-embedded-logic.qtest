@@ -421,7 +421,7 @@ printf(\"%%y\\n%%y\\n%%y\\n\", call_function(\"GovInitBefore::initRestricted\"),
                 # the detached call runs in the governed call's scope
                 assertEq("PERMISSION-DENIED", tryCall(auto sub () {
                     return SandboxManager::callGoverned(auto sub () {
-                        return SandboxManager::callDetached(auto sub () { return parse_to_qore_value(EvalText); });
+                        return SandboxManager::callDetached(auto sub () { return compile_text(EvalText); });
                     }, dtenant);
                 }), kind + ": evaluation in the detached call");
                 # what it creates is not in the scope later
@@ -431,7 +431,7 @@ printf(\"%%y\\n%%y\\n%%y\\n\", call_function(\"GovInitBefore::initRestricted\"),
                 assertEq(EvalValue, obj.parse(EvalText), kind + ": object created in the detached call, later");
                 code c = SandboxManager::callGoverned(code sub () {
                     return SandboxManager::callDetached(code sub () {
-                        return auto sub () { return parse_to_qore_value(EvalText); };
+                        return auto sub () { return compile_text(EvalText); };
                     });
                 }, dtenant);
                 assertEq(EvalValue, c(), kind + ": closure created in the detached call, later");
