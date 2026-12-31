@@ -1300,6 +1300,11 @@ pipeline.append(new QoreFilterRecordsProcessor({
     In a search, a template reference without a value is the same as a written \c null; in an update or a delete it is
     refused before anything is changed.
 
+    A value that was looked up elsewhere and not found is written as an expression without a value, not as \c null:
+    <tt>\@n == coalesce(null, null)</tt> is unknown for every record, also in a \c !, while <tt>\@n == null</tt> finds
+    the records without \c n, which can be the wrong ones for an update or a delete.  A hash of field values as the
+    condition has no form for this: a missing value in it always finds the records without a value.
+
     The strict comparisons \c === and \c !== follow the rules of \c == and \c != and compare the types as well.
     \c exists is always \c true or \c false.  So are \c any and \c all for a list, where an item for which the condition
     is unknown is not accepted; without a list they are unknown.  An expression that is evaluated for its value, such
