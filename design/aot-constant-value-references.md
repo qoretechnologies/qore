@@ -472,6 +472,38 @@ nodes as ordinary container values. Once a hashdecl takes ownership of a default
 the pending record is cleared so a later failure or cancellation cannot free the
 expression twice.
 
+The binary stores the lists and hashes of a constant default with the types that they
+have themselves; a literal does not have the declared type of the member.
+`convertConstantInitialValuesPhase()` gives them their declared types once the
+members of all hashdecls of the batch are complete, so that code parsed later finds,
+for example, a `hash<string, hash<MapperRuntimeKeyInfo>>`. A
+default stays as it is written if the conversion would run an initializer (a hash in
+it has no value for a member whose initializer is an expression), as the source runs
+such initializers for each new hash: `typed_hash_decl_private::initMembersImpl()`
+converts the default then. A default whose conversion fails stays as it is written,
+too, and the first new hash of the hashdecl raises the error. Only missing memory
+during the conversion is an error of the load, as for the values of constants.
+
+The constant list or hash of a static class variable is converted in the same phase.
+If its conversion would run an initializer
+(`qore_aot_get_conversion_need()`), the compiler makes an init function for the
+variable, as for a value that is an expression, and the loader keeps the value as the
+variable's initializer until the function, or an earlier access, evaluates it once.
+An initializer that is only a constant has been folded when the compiler looks at the
+value, while the loader keeps a reference to the constant: such a variable has no init
+function, and its first access converts the value.  A read through reflection
+or by the serialization of the class can be that first access, too
+(`QoreVarInfo::initForRead()`); both raise an exception of the conversion.
+
+The parents of the hashdecls of all sessions are set before their types are resolved
+(`resolveHashdeclParents()`), those with type arguments (`inherits Base<int>`) with the
+members (`QoreAOTHashDeclLoad`), so the phase finds all members of the hashdecls of the
+binaries, in whatever order they were read. A hashdecl of the source that is compiled
+against the binaries, which can be the parent of one of theirs, is committed after the
+phase, and its members are not all known before. A value that needs such a hashdecl
+waits for `convertPendingConstantInitialValuesPhase()`, which runs when all sessions
+have finished `finalizePostIndex()`.
+
 `AOTHashdeclConstantDefaults.qtest` compares source behavior with source-stripped
 module loading in AST, IR, JIT, and tiered modes, and with a linked executable whose
 constants and hashdecls are in separate objects. It covers class and namespace

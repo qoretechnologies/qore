@@ -2565,19 +2565,30 @@ static std::string qore_ir_get_cast_type_path(QoreIROpcode opcode, const QoreCas
 }
 
 //! Returns the type of a cast that compiled code resolves when it runs
-/** The type of a cast to a class in generic code is only needed if it has type parameters after specialization: the
-    value is checked against the class
+/** The type of a cast to a class has its type arguments, which the object is checked against
 */
 static const QoreTypeInfo* qore_ir_get_cast_type(const QoreIRFunction* func, const QoreCastOperatorNode* cast_node) {
     const QoreTypeInfo* ti = cast_node->getRuntimeCastTypeInfo();
-    if (ti != cast_node->getCastTypeInfo()) {
-        ti = func ? func->specializeType(ti) : ti;
-        if (qore_type_contains_type_parameter(ti)) {
-            return ti;
-        }
-    }
-    ti = cast_node->getCastTypeInfo();
     return func ? func->specializeType(ti) : ti;
+}
+
+//! Returns the name of the runtime helper that casts to a type path in compiled code
+/** @param opcode the opcode of the cast
+    @param ti the type of the cast
+    @param type_path the path of the type
+    @param throwing true for the variant that throws the exception raised
+*/
+static const char* qore_ir_get_cast_helper(QoreIROpcode opcode, const QoreTypeInfo* ti, const std::string& type_path,
+        bool throwing) {
+    // a class with type arguments is resolved once, not for each cast
+    if (opcode == QoreIROpcode::CastObject && QoreTypeInfo::getParameterizedClassType(ti)) {
+        return throwing ? "qore_rt_cast_by_class_type_path_aot_throwing" : "qore_rt_cast_by_class_type_path_aot";
+    }
+    // a path with type parameters is resolved with the instantiation of the call (qore#5661)
+    if (qore_ir_is_generic_type_path(type_path)) {
+        return throwing ? "qore_rt_cast_by_generic_type_path_aot_throwing" : "qore_rt_cast_by_generic_type_path_aot";
+    }
+    return throwing ? "qore_rt_cast_by_type_path_aot_throwing" : "qore_rt_cast_by_type_path_aot";
 }
 
 llvm::Value* QoreIRToLLVM::getTypePathArg(const QoreTypeInfo* ti) {
@@ -36542,9 +36553,8 @@ bool QoreIRToLLVM::lowerInstruction(const QoreIRInstruction* inst, llvm::Functio
                     llvm::Value* type_path_ptr = qore_ir_create_global_string_ptr(builder, type_path);
                         llvm::Value* or_nothing_val = llvm::ConstantInt::get(i64_type,
                                 cast_node->isOrNothing() ? 1 : 0);
-                        // a path with type parameters is resolved with the instantiation of the call (qore#5661)
-                        auto helper = module.getOrInsertFunction(qore_ir_is_generic_type_path(type_path)
-                                    ? "qore_rt_cast_by_generic_type_path_aot" : "qore_rt_cast_by_type_path_aot",
+                        auto helper = module.getOrInsertFunction(
+                                qore_ir_get_cast_helper(inv->invoke_opcode, ti, type_path, false),
                                 llvm::FunctionType::get(i64_type,
                                     {ptr_type, i64_type, ptr_type, i64_type, ptr_type}, false));
                         result = builder->CreateCall(helper,
@@ -50436,13 +50446,10 @@ bool QoreIRToLLVM::lowerInstruction(const QoreIRInstruction* inst, llvm::Functio
                             cast_node->isOrNothing() ? 1 : 0);
                     auto cbtp_ft = llvm::FunctionType::get(i64_type,
                             {ptr_type, i64_type, ptr_type, i64_type, ptr_type}, false);
-                    // a path with type parameters is resolved with the instantiation of the call (qore#5661)
-                    const bool generic = qore_ir_is_generic_type_path(type_path);
-                    auto helper = module.getOrInsertFunction(generic
-                            ? "qore_rt_cast_by_generic_type_path_aot" : "qore_rt_cast_by_type_path_aot", cbtp_ft);
-                    auto helper_throwing = module.getOrInsertFunction(generic
-                            ? "qore_rt_cast_by_generic_type_path_aot_throwing"
-                            : "qore_rt_cast_by_type_path_aot_throwing", cbtp_ft);
+                    auto helper = module.getOrInsertFunction(
+                            qore_ir_get_cast_helper(inst->opcode, ti, type_path, false), cbtp_ft);
+                    auto helper_throwing = module.getOrInsertFunction(
+                            qore_ir_get_cast_helper(inst->opcode, ti, type_path, true), cbtp_ft);
                     result = emitMaybeInvoke(helper, helper_throwing,
                             {aot_ctx_arg, inner_boxed, type_path_ptr, or_nothing_val, xsink_arg},
                             module, llvm_func, inst);

@@ -1,0 +1,26 @@
+# -*- mode: qore; indent-tabs-mode: nil -*-
+# Copyright (C) 2026 Qore Technologies, s.r.o.
+# module of enum-or-nothing-types.qtest: exports an enum and typedefs of it
+
+%modern
+
+module EnumOrNothingTypesMod {
+    version = "1.0";
+    desc = "test module: exports an enum and typedefs of it";
+    author = "Qore Technologies, s.r.o.";
+    url = "https://qore.org";
+    license = "MIT";
+}
+
+public namespace EnumOrNothingTypes {
+    public enum Mode : string {
+        Read = "r",
+        Write = "w",
+    }
+
+    public typedef ModeAlias = Mode;
+
+    public string sub mode_type(*ModeAlias m) {
+        return m.fullType();
+    }
+}

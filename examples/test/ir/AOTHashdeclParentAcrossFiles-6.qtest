@@ -1,0 +1,24 @@
+#!/usr/bin/env qore
+# -*- mode: qore; indent-tabs-mode: nil -*-
+# test-exec-mode: children - its checks run qcc and the programs that it links in child processes
+
+# Copyright (C) 2026 Qore Technologies, s.r.o.
+
+%modern
+
+%prepend-module-path "${SCRIPT_DIR}/../../../qlib"
+%requires QUnit
+%requires ../TestInterpreter.qm
+%requires ../ExecModeHarness.qm
+%requires ../QoreBuildTree.qm
+%requires FsUtil
+
+%include AOTHashdeclParentAcrossFiles.qc
+
+%exec-class AOTHashdeclParentAcrossFilesPart6
+
+#! runs part 6 of 6 of the cases of AOTHashdeclParentAcrossFilesBase
+class AOTHashdeclParentAcrossFilesPart6 inherits AOTHashdeclParentAcrossFilesBase {
+    constructor() : AOTHashdeclParentAcrossFilesBase("AOTHashdeclParentAcrossFilesPart6", 6) {
+    }
+}

@@ -6618,6 +6618,39 @@ static QORE_INTERN_ALWAYS_INLINE QoreValue qore_rt_cast_normalize_weak_ref(const
 static const QoreTypeInfo* qore_rt_resolve_call_type_path(QoreAOTTypeResolver& resolver, const char* type_path,
     const QoreTypeInfo* receiver_type_info, std::string& error);
 
+//! Casts to a class: checks if the value is an object of the class, and of the type arguments of the type, if any
+/** @param qc the class of the type, or nullptr for a cast to any object
+*/
+static QORE_INTERN_ALWAYS_INLINE uint64_t qore_rt_cast_to_class(const QoreValue& inner, const QoreClass* qc,
+        const QoreTypeInfo* ti, int64_t or_nothing, ExceptionSink* xsink) {
+    if (inner.isNothing() && or_nothing) {
+        return toBits(QoreValue());
+    }
+    if (inner.getType() != NT_OBJECT) {
+        xsink->raiseException("RUNTIME-CAST-ERROR", "cannot cast from type '%s' to %s'%s'",
+            inner.getTypeName(), qc ? "class " : "", qc ? qc->getName() : "object");
+        return toBits(QoreValue());
+    }
+    if (qc) {
+        const QoreObject* obj = inner.get<const QoreObject>();
+        const QoreClass* oc = obj->getClass();
+        bool priv;
+        const QoreClass* tc = oc->getClass(*qc, priv);
+        if (!tc) {
+            qore_class_private::raiseCastError(xsink, *oc, *qc, false);
+            return toBits(QoreValue());
+        }
+        if (priv && !qore_class_private::runtimeCheckPrivateClassAccess(*tc)) {
+            qore_class_private::raiseCastError(xsink, *oc, *qc, true);
+            return toBits(QoreValue());
+        }
+        if (qore_check_class_cast_type_args(xsink, ti, inner)) {
+            return toBits(QoreValue());
+        }
+    }
+    return toBits(inner.refSelf());
+}
+
 // Cast by type path: resolves the cast type at runtime from a string path,
 // then performs the cast on the pre-evaluated inner value.
 // Eliminates the need for EXPR_TREE serialization of cast operator nodes.
@@ -6700,30 +6733,7 @@ static uint64_t qore_rt_cast_by_type_path_in_program(uint64_t inner_bits,
     // Try class cast first
     const QoreClass* qc = ti ? QoreTypeInfo::getUniqueReturnClass(ti) : nullptr;
     if (qc || (ti && QoreTypeInfo::isType(ti, NT_OBJECT))) {
-        // Class cast: check if value is an object of the right class
-        if (inner.isNothing() && or_nothing) {
-            return toBits(QoreValue());
-        }
-        if (inner.getType() != NT_OBJECT) {
-            xsink->raiseException("RUNTIME-CAST-ERROR", "cannot cast from type '%s' to %s'%s'",
-                inner.getTypeName(), qc ? "class " : "", qc ? qc->getName() : "object");
-            return toBits(QoreValue());
-        }
-        if (qc) {
-            const QoreObject* obj = inner.get<const QoreObject>();
-            const QoreClass* oc = obj->getClass();
-            bool priv;
-            const QoreClass* tc = oc->getClass(*qc, priv);
-            if (!tc) {
-                qore_class_private::raiseCastError(xsink, *oc, *qc, false);
-                return toBits(QoreValue());
-            }
-            if (priv && !qore_class_private::runtimeCheckPrivateClassAccess(*tc)) {
-                qore_class_private::raiseCastError(xsink, *oc, *qc, true);
-                return toBits(QoreValue());
-            }
-        }
-        return toBits(inner.refSelf());
+        return qore_rt_cast_to_class(inner, qc, ti, or_nothing, xsink);
     }
 
     // Try hashdecl cast
@@ -6942,6 +6952,25 @@ extern "C" DLLEXPORT uint64_t qore_rt_cast_by_generic_type_path_aot(QoreAOTConte
         const char* type_path, int64_t or_nothing, ExceptionSink* xsink) {
     QoreProgram* pgm = ctx && ctx->pgm ? ctx->pgm : getProgram();
     return qore_rt_cast_by_type_path_dispatch<true>(inner_bits, type_path, or_nothing, xsink, pgm);
+}
+
+static const QoreTypeInfo* qore_rt_resolve_full_type_path_cached(QoreAOTContext* ctx,
+        const char* type_path, const char* op, ExceptionSink* xsink);
+
+extern "C" DLLEXPORT uint64_t qore_rt_cast_by_class_type_path_aot(QoreAOTContext* ctx, uint64_t inner_bits,
+        const char* type_path, int64_t or_nothing, ExceptionSink* xsink) {
+    // the type of an or-nothing cast is resolved without its "*" (see qore_rt_cast_by_type_path_in_program())
+    const char* path = or_nothing && type_path && *type_path == '*' ? type_path + 1 : type_path;
+    const QoreTypeInfo* ti = qore_rt_resolve_full_type_path_cached(ctx, path, "cast", nullptr);
+    const QoreClass* qc = ti && !QoreTypeInfo::isRefused(ti) && !qore_type_info_contains_aot_deferred(ti)
+        ? QoreTypeInfo::getUniqueReturnClass(ti) : nullptr;
+    if (!qc) [[unlikely]] {
+        // resolves the type again and raises the error of the cast if it is not declared or cannot be made
+        return qore_rt_cast_by_generic_type_path_aot(ctx, inner_bits, type_path, or_nothing, xsink);
+    }
+    ValueHolder inner_holder(xsink);
+    return qore_rt_cast_to_class(qore_rt_cast_normalize_weak_ref(fromBits(inner_bits), inner_holder), qc, ti,
+        or_nothing, xsink);
 }
 
 // --- Call reference creation helper ---
@@ -23259,6 +23288,16 @@ extern "C" DLLEXPORT __attribute__((noinline)) uint64_t qore_rt_cast_by_generic_
         QoreAOTContext* ctx, uint64_t inner_bits, const char* type_path, int64_t or_nothing,
         ExceptionSink* xsink) {
     uint64_t result = qore_rt_cast_by_generic_type_path_aot(ctx, inner_bits, type_path, or_nothing, xsink);
+    if (xsink && *xsink) {
+        throw QoreJITException();
+    }
+    return result;
+}
+
+extern "C" DLLEXPORT __attribute__((noinline)) uint64_t qore_rt_cast_by_class_type_path_aot_throwing(
+        QoreAOTContext* ctx, uint64_t inner_bits, const char* type_path, int64_t or_nothing,
+        ExceptionSink* xsink) {
+    uint64_t result = qore_rt_cast_by_class_type_path_aot(ctx, inner_bits, type_path, or_nothing, xsink);
     if (xsink && *xsink) {
         throw QoreJITException();
     }
