@@ -20,6 +20,17 @@ hashdecl ListedAddress {
     *int number;
 }
 
+# hashdecls with the names of a private and of a public hashdecl of the DataProvider module, and with other members
+namespace Mine {
+hashdecl TypeRestoreState {
+    string street;
+}
+
+hashdecl NameDescInfo {
+    string street;
+}
+}
+
 class ListOfHashdeclTypesTest inherits QUnit::Test {
     constructor() : Test("ListOfHashdeclTypes", "1.0") {
         addTestCase("a list", \listTest());
@@ -28,6 +39,8 @@ class ListOfHashdeclTypesTest inherits QUnit::Test {
         addTestCase("another element type", \otherElementTest());
         addTestCase("element types whose name is known", \knownTest());
         addTestCase("restored from its description", \restoredTest());
+        addTestCase("a hashdecl with the name of one of the module", \sameNameTest());
+        addTestCase("a given name", \givenNameTest());
         set_return_value(main());
     }
 
@@ -125,6 +138,60 @@ class ListOfHashdeclTypesTest inherits QUnit::Test {
         checkRefused(r, (1,));
         # the soft type has the soft type of the element type
         assertEq(("5",), map $1.street, t.getSoftType().acceptsValue(({"street": 5},)));
+    }
+
+    private sameNameTest() {
+        foreach string name in ("TypeRestoreState", "NameDescInfo") {
+            Type element(sprintf("hash<Mine::%s>", name));
+            string element_name = element.getName();
+            foreach ListDataType t in ((new ListDataType(element), new SoftListDataType(element),
+                    new ListDataType(element, True), new SoftListDataType(element, True),
+                    new ListDataType(AbstractDataProviderType::get(element)),
+                    new SoftListDataType(AbstractDataProviderType::get(element)),
+                    new ListDataType(AbstractDataProviderType::get("int"))
+                        .copyWithElementType(AbstractDataProviderType::get(element)))) {
+                assertRegex("^\\*?(soft)?list<auto>$", t.getValueType().getName(), t.getName());
+                assertEq(replace(t.getValueType().getName(), "auto", element_name), t.getName());
+                list<auto> rv = t.acceptsValue(({"street": "x"},));
+                assertEq(("x",), map $1.street, rv, t.getName());
+                assertTrue(new Type(sprintf("hash<Mine::%s>", name)).isEqual(Type::getType(rv[0])), t.getName());
+                checkRefused(t, (1,));
+                checkRefused(t, ({"name": "x"},), "HASHDECL-INIT-ERROR");
+            }
+            # where the hashdecl is a part of the element type
+            ListDataType t(new Type(sprintf("hash<string, hash<Mine::%s>>", name)));
+            assertEq("list<auto>", t.getValueType().getName());
+            assertEq(sprintf("list<hash<string, %s>>", element_name), t.getName());
+            assertEq("x", t.acceptsValue(({"a": {"street": "x"}},))[0].a.street);
+        }
+        # the hashdecl of the module itself
+        ListDataType own(new Type("hash<DataProvider::NameDescInfo>"));
+        assertEq("list<hash<NameDescInfo>>", own.getValueType().getName());
+        assertEq("list<hash<NameDescInfo>>", own.getName());
+        assertEq(("x",), map $1.name, own.acceptsValue(({"name": "x"},)));
+    }
+
+    private givenNameTest() {
+        hash<DataProvider::NameDescInfo> attr = <DataProvider::NameDescInfo>{
+            "name": "Given",
+            "display_name": "Given display",
+        };
+        AbstractDataProviderType union_type = AbstractDataProviderType::get("int|string");
+        foreach AbstractDataProviderType element in ((getType(), AbstractDataProviderType::get("int"), union_type)) {
+            foreach ListDataType t in ((new ListDataType(element, False, NOTHING, NOTHING, NOTHING, attr),
+                    new SoftListDataType(element, False, NOTHING, NOTHING, NOTHING, attr))) {
+                assertEq("Given", t.getName(), element.getName());
+                assertEq("Given display", t.getDisplayName(), element.getName());
+                # a given name stays with another element type
+                assertEq("Given", t.copyWithElementType(AbstractDataProviderType::get("bool")).getName());
+            }
+        }
+        foreach Type element in ((new Type("hash<ListedAddress>"), new Type("int"))) {
+            assertEq("Given", new ListDataType(element, False, NOTHING, NOTHING, NOTHING, attr).getName());
+            assertEq("Given", new SoftListDataType(element, False, NOTHING, NOTHING, NOTHING, attr).getName());
+        }
+        # without a name, it is made of the element type
+        assertEq(sprintf("list<%s>", union_type.getName()), new ListDataType(union_type).getName());
     }
 
     private checkRefused(AbstractDataProviderType t, auto value, string err = "TYPE-VALUE-ERROR") {
