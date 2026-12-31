@@ -36,7 +36,7 @@
 %requires Util >= 3.10
 
 module HttpClientIo {
-    version = "1.50";
+    version = "1.52";
     desc = "Unified HTTP/1.1, HTTP/2, and HTTP/3 client I/O";
     author = "Qore Technologies, s.r.o.";
     url = "https://qore.org";
@@ -336,6 +336,16 @@ if (state == HttpClientConnectionState::Draining) {
     attempt of its own.
 
     @section httpclientio_relnotes Release Notes
+
+    @subsection httpclientio_v1_52 Version 1.52
+    - a connect error after a redirected write carries \c request_sent set to @ref True in its argument.
+      A non-hash argument such as an error number is available under \c original_arg (qore#10441).
+
+    @subsection httpclientio_v1_51 Version 1.51
+    - @ref HttpClientIo::HttpClientConnectionManager::checkLimitedTarget()
+      "HttpClientConnectionManager::checkLimitedTarget()" also checks the target in a thread that has no caller, such as
+      one that renews the login for an asynchronous request
+      (<a href="https://github.com/qoretechnologies/qore/issues/10156">issue 10156</a>)
 
     @subsection httpclientio_v1_50 Version 1.50
     - the cancellation of a request resets its HTTP/2 or HTTP/3 stream also if the calling thread is cancelled or a

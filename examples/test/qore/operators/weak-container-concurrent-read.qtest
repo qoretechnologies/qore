@@ -1,0 +1,678 @@
+#!/usr/bin/env qore
+# -*- mode: qore; indent-tabs-mode: nil -*-
+
+# Copyright (C) 2026 Qore Technologies, s.r.o.
+
+%modern
+%allow-weak-references
+
+%prepend-module-path "${SCRIPT_DIR}/../../../../qlib"
+
+%requires QUnit
+
+%exec-class WeakContainerConcurrentReadTest
+
+#! the containers that two threads change through weak references while others read their elements
+our hash<auto> ghash;
+our list<auto> glist;
+our list<int> gints;
+our list<float> gfloats;
+
+#! a hash with declared members, which are read in a form of their own
+hashdecl WeakContainerRecord {
+    int i = 1;
+    string s = "a stored string value";
+    auto v = 1;
+    list<int> l = (10, 11, 12);
+}
+
+#! a declared hash that a thread changes through a weak reference while others read its members
+our hash<WeakContainerRecord> grecord;
+
+#! holds the same containers in members
+class WeakContainerBox {
+    public {
+        hash<auto> h;
+        list<auto> l;
+    }
+}
+
+#! elements are read from lists and hashes that other threads change through weak references (qore#9670)
+/** Every value read must be one that the element had at some time.
+*/
+public class WeakContainerConcurrentReadTest inherits QUnit::Test {
+    private {
+        #! the number of reads of each form that each reading thread makes
+        const Rounds = 3000;
+
+        #! the values that the writers store
+        const Nested1 = (10, 11, 12);
+        const Nested2 = {"a": "the first string value", "b": 2};
+    }
+
+    constructor() : Test("WeakContainerConcurrentReadTest", "1.0", \ARGV) {
+        addTestCase("elements of a global hash", \globalHashTest());
+        addTestCase("elements of a global list", \globalListTest());
+        addTestCase("elements of members", \memberTest());
+        addTestCase("the text of an object", \objectTextTest());
+        addTestCase("members of a hashdecl", \hashdeclTest());
+        addTestCase("elements of captured containers", \closureTest());
+        addTestCase("a code member is replaced while it is called", \callTest());
+        addTestCase("a code member removes itself", \removeSelfTest());
+        addTestCase("comparisons of a hash", \compareHashTest());
+        addTestCase("comparisons of a list", \compareListTest());
+        addTestCase("operands of operators that change another value", \operandTest());
+        addTestCase("loops over lists of numbers", \numberTest());
+        addTestCase("a loop with an index over a local list", \localIndexTest());
+        addTestCase("lists and hashes that have one of two sizes", \sizeTest());
+        addTestCase("a list assignment changes the list that it reads", \listAssignmentTest());
+        addTestCase("a value holds a weak reference to a part of it", \innerReferenceTest());
+        addTestCase("containers that are converted to another type", \conversionTest());
+
+        set_return_value(main());
+    }
+
+    #! runs the writers until the readers have finished, and returns the first error of a thread
+    private *string runThreads(list<code> writers, list<code> readers) {
+        bool stop = False;
+        Counter started(writers.size());
+        Counter writing(writers.size());
+        Counter reading(readers.size());
+        Queue errors();
+        # called for each thread, as each needs a variable of its own for its code
+        code start_writer = sub (code w) {
+            background sub () {
+                on_exit writing.dec();
+                try {
+                    {
+                        on_exit started.dec();
+                        w();
+                    }
+                    while (!stop) {
+                        w();
+                    }
+                } catch (hash<ExceptionInfo> ex) {
+                    errors.push(sprintf("writer: %s: %s", ex.err, ex.desc));
+                }
+            }();
+        };
+        map start_writer($1), writers;
+        started.waitForZero();
+        # called for each thread, as each needs a variable of its own for its code
+        code start_reader = sub (code r) {
+            background sub () {
+                on_exit reading.dec();
+                try {
+                    for (int i = 0; i < Rounds; ++i) {
+                        r();
+                    }
+                } catch (hash<ExceptionInfo> ex) {
+                    errors.push(sprintf("reader: %s: %s", ex.err, ex.desc));
+                }
+            }();
+        };
+        map start_reader($1), readers;
+        reading.waitForZero();
+        stop = True;
+        writing.waitForZero();
+        return errors.empty() ? NOTHING : errors.get();
+    }
+
+    #! raises an exception if \a v is not one of the values that the writers store
+    private static check(auto v) {
+        if (!exists v) {
+            throw "NO-VALUE", "the element is there at any time";
+        }
+        checkIfAny(v);
+    }
+
+    #! as check(), for an element that the writers also remove
+    private static checkIfAny(auto v) {
+        if (!exists v || v == 1 || v == Nested1 || v == Nested2 || v == "a stored string value") {
+            return;
+        }
+        throw "INCONSISTENT-VALUE", sprintf("%y", v);
+    }
+
+    #! changes the hash that the weak reference \a w designates
+    private static writeHash(reference<auto> w) {
+        w.v = Nested1;
+        w.v = "a stored " + "string value";
+        w.v = Nested2 + {};
+        w.n = 1;
+        remove w.n;
+        w.v = 1;
+    }
+
+    #! changes the list that the weak reference \a w designates, also its length
+    private static writeList(reference<auto> w) {
+        push w, Nested1;
+        push w, "a stored " + "string value";
+        push w, Nested2 + {};
+        w[1] = "a stored " + "string value";
+        # the element at index 1 is there at any time
+        splice w, 2;
+        w[1] = 1;
+    }
+
+    globalHashTest() {
+        ghash = {"x": 1, "q": "a constant string", "v": 1};
+        auto w := ghash;
+        list<code> writers = (sub () { writeHash(\w); },);
+        string key = "v";
+        hash<string, code> forms = {
+            "key": sub () { check(ghash.v); },
+            "key expression": sub () { check(ghash{key}); },
+            "at()": sub () { check(ghash.at(key)); },
+            "get()": sub () { check(ghash.get(key, 1)); },
+            "nested key": sub () {
+                auto v = ghash.v.a;
+                if (exists v && v != Nested2.a) {
+                    throw "INCONSISTENT-VALUE", sprintf("%y", v);
+                }
+            },
+            "condition": sub () { if (!ghash.v) { throw "NO-VALUE"; } },
+            "int": sub () { if (ghash.x + 1 != 2) { throw "INCONSISTENT-INT"; } },
+            "through the weak reference": sub () { check(w.v); },
+        };
+        foreach hash<auto> form in (forms.pairIterator()) {
+            assertEq(NOTHING, runThreads(writers, (form.value, form.value)), form.key);
+        }
+    }
+
+    globalListTest() {
+        glist = ("a stored string value", 1);
+        auto w := glist;
+        list<code> writers = (sub () { writeList(\w); },);
+        int i = 1;
+        hash<string, code> forms = {
+            "index": sub () { check(glist[1]); },
+            "index expression": sub () { check(glist[i]); checkIfAny(glist[i + 1]); },
+            "negative index": sub () { check(glist[-1]); },
+            "first()": sub () { check(glist.first()); },
+            "last()": sub () { check(glist.last()); },
+            "destructuring": sub () { (auto a, auto b) = glist; check(a); check(b); },
+            "through the weak reference": sub () { check(w[1]); },
+        };
+        foreach hash<auto> form in (forms.pairIterator()) {
+            assertEq(NOTHING, runThreads(writers, (form.value, form.value)), form.key);
+        }
+    }
+
+    memberTest() {
+        WeakContainerBox box();
+        box.h = {"q": "a constant string", "v": 1};
+        box.l = ("a stored string value", 1);
+        auto w1 := box.h;
+        auto w2 := box.l;
+        assertEq(NOTHING, runThreads(
+            (sub () { writeHash(\w1); }, sub () { writeList(\w2); }),
+            (sub () { check(box.h.v); }, sub () { check(box.l[1]); })));
+    }
+
+    #! the members of an object are formatted while other threads change them
+    objectTextTest() {
+        WeakContainerBox box();
+        box.h = {"q": "a constant string", "v": "a stored string value"};
+        box.l = ("a constant string", (10, 11, 12));
+        auto w1 := box.h;
+        auto w2 := box.l;
+        list<code> writers = (
+            sub () { w1.v = "a stored " + "string value"; },
+            sub () { w2[1] = map $1, Nested1; },
+        );
+        hash<string, code> forms = {
+            "%y": string sub () { return sprintf("%y", box); },
+            "%N": string sub () { return sprintf("%N", box); },
+            "%n": string sub () { return sprintf("%n", box); },
+            "in a list": string sub () { return sprintf("%y", (1, box)); },
+            # a list that is stored between its two walks over the object is marked as one that can occur again
+            "format_bounded()": string sub () { return regex_subst(format_bounded(box), "&[0-9]+ ", ""); },
+        };
+        foreach hash<auto> form in (forms.pairIterator()) {
+            code text = form.value;
+            string expected = text();
+            assertRegex("a stored string value", expected, form.key);
+            code reader = sub () {
+                string str = text();
+                if (str != expected) {
+                    throw "INCONSISTENT-TEXT", str;
+                }
+            };
+            assertEq(NOTHING, runThreads(writers, (reader, reader)), form.key);
+        }
+    }
+
+    #! changes the members of the declared hash that the weak reference \a w designates; \c s and \c l keep their values
+    private static writeRecord(reference<auto> w) {
+        w.v = Nested1;
+        w.s = "a stored " + "string value";
+        w.v = Nested2 + {};
+        w.l = cast<list<int>>(map $1, Nested1);
+        w.v = 1;
+    }
+
+    hashdeclTest() {
+        grecord = <WeakContainerRecord>{};
+        auto w := grecord;
+        list<code> writers = (sub () { writeRecord(\w); },);
+        code reader = sub () { check(grecord.v); check(grecord.s); check(w.v); };
+        assertEq(NOTHING, runThreads(writers, (reader, reader)));
+        checkEqual(writers, {
+            "int": bool sub () { return grecord.i + 1 == 2; },
+            "string ==": bool sub () { return grecord.s == "a stored string value"; },
+            "string ===": bool sub () { return grecord.s === "a stored string value"; },
+            "string !=": bool sub () { return !(grecord.s != "a stored string value"); },
+            "two members": bool sub () { return grecord.s == grecord.s; },
+            "list": bool sub () { return grecord.l == Nested1; },
+            "list element": bool sub () { return grecord.l[1] == 11; },
+            "whole": bool sub () { return (grecord - "v") == (<WeakContainerRecord>{} - "v"); },
+        });
+    }
+
+    closureTest() {
+        hash<auto> h = {"q": "a constant string", "v": 1};
+        list<auto> l = ("a stored string value", 1);
+        auto w1 := h;
+        auto w2 := l;
+        assertEq(NOTHING, runThreads(
+            (sub () { writeHash(\w1); }, sub () { writeList(\w2); }),
+            (sub () { check(h.v); }, sub () { check(l[1]); })));
+    }
+
+    #! returns a new closure each time
+    private static code newCode(string value) {
+        return string sub () { return value + " value"; };
+    }
+
+    callTest() {
+        ghash = {"x": 1, "f": newCode("a stored string")};
+        auto w := ghash;
+        assertEq(NOTHING, runThreads(
+            (sub () { w.f = newCode("a stored string"); },),
+            (sub () { check(ghash.f()); }, sub () { check(ghash.f()); })));
+    }
+
+    #! the code that is called is held for the call: it can remove itself from the hash
+    removeSelfTest() {
+        ghash = {"x": 1, "q": "a constant string"};
+        auto w := ghash;
+        string value = "a stored string";
+        w.f = string sub () {
+            remove w.f;
+            return value + " value";
+        };
+        assertEq("a stored string value", ghash.f());
+        assertFalse(ghash.hasKey("f"));
+    }
+
+    #! runs comparisons that must be true at any time, as the writers store only values equal to the ones replaced
+    private checkEqual(list<code> writers, hash<string, code> forms) {
+        foreach hash<auto> form in (forms.pairIterator()) {
+            code compare = form.value;
+            code reader = sub () {
+                if (!compare()) {
+                    throw "NOT-EQUAL";
+                }
+            };
+            assertEq(NOTHING, runThreads(writers, (reader, reader)), form.key);
+        }
+    }
+
+    compareHashTest() {
+        hash<auto> expected = {"i": 1, "s": "a stored string value", "l": Nested1, "n": {"i": 1, "l": Nested1}};
+        ghash = {"i": 1, "s": "a stored " + "string value", "l": Nested1, "n": {"i": 1, "l": Nested1}};
+        auto w := ghash;
+        # the nested hash is designated itself, so it is changed in place also while a copy of the outer one holds it
+        auto wn := ghash.n;
+        list<code> writers = (
+            sub () {
+                w.s = "a stored " + "string value";
+                w.l = map $1, Nested1;
+            },
+            sub () { wn.l = map $1, Nested1; },
+        );
+        checkEqual(writers, {
+            "==": bool sub () { return ghash == expected; },
+            "== with the hash on the right": bool sub () { return expected == ghash; },
+            "== with itself": bool sub () { return ghash == ghash; },
+            "===": bool sub () { return ghash === expected; },
+            "=== with the hash on the right": bool sub () { return expected === ghash; },
+            "!=": bool sub () { return !(ghash != expected); },
+            "nested": bool sub () { return ghash.n == expected.n; },
+            "inlist()": bool sub () { return inlist(ghash, (1, expected)); },
+            "in a new list": bool sub () { return (1, ghash) == (1, expected); },
+            "through the weak reference": bool sub () { return w == expected; },
+        });
+    }
+
+    compareListTest() {
+        list<auto> expected = (1, "a stored string value", Nested1, (1, "text", Nested1));
+        glist = (1, "a stored " + "string value", Nested1, (1, "text", Nested1));
+        auto w := glist;
+        auto wn := glist[3];
+        list<code> writers = (
+            sub () {
+                w[1] = "a stored " + "string value";
+                w[2] = map $1, Nested1;
+            },
+            sub () { wn[2] = map $1, Nested1; },
+        );
+        checkEqual(writers, {
+            "==": bool sub () { return glist == expected; },
+            "== with the list on the right": bool sub () { return expected == glist; },
+            "== with itself": bool sub () { return glist == glist; },
+            "===": bool sub () { return glist === expected; },
+            "=== with the list on the right": bool sub () { return expected === glist; },
+            "!=": bool sub () { return !(glist != expected); },
+            "nested": bool sub () { return glist[3] == expected[3]; },
+            "contains()": bool sub () { return glist.contains("a stored string value"); },
+            "inlist()": bool sub () { return inlist("a stored string value", glist); },
+            "through the weak reference": bool sub () { return w == expected; },
+        });
+    }
+
+    # the lists always have the first 100 numbers, and zeros follow them, which change no result
+    numberTest() {
+        gints = map $1, xrange(0, 100);
+        gfloats = map float($1), xrange(0, 100);
+        auto wi := gints;
+        auto wf := gfloats;
+        list<code> writers = (
+            sub () {
+                map (push wi, 0), xrange(0, 200);
+                splice wi, 100;
+            },
+            sub () {
+                map (push wf, 0.0), xrange(0, 200);
+                splice wf, 100;
+            },
+        );
+        checkEqual(writers, {
+            "foldl + int": bool sub () { return (foldl $1 + $2, gints) == 4950; },
+            "foldl + float": bool sub () { return (foldl $1 + $2, gfloats) == 4950.0; },
+            "foldr + int": bool sub () { return (foldr $1 + $2, gints) == 4950; },
+            "foldl - int": bool sub () { return (foldl $1 - $2, gints) == -4950; },
+            "foldl max": bool sub () { return (foldl $1 > $2 ? $1 : $2, gints) == 99; },
+            "foldl min": bool sub () { return (foldl $1 < $2 ? $1 : $2, gints) == 0; },
+            "foldl of map *": bool sub () { return (foldl $1 + $2, (map $1 * 3, gints)) == 14850; },
+            "foldl of map * float": bool sub () { return (foldl $1 + $2, (map $1 * 2.0, gfloats)) == 9900.0; },
+            "map": bool sub () { return (foldl $1 + $2, (map $1 + $1, gints)) == 9900; },
+            "select": bool sub () { return (foldl $1 + $2, (select gints, $1 > 0)) == 4950; },
+            "indexes": bool sub () { return (foldl $1 + $2, gints[1, 2, 99]) == 102; },
+            "ranges": bool sub () { return (foldl $1 + $2, (map $1, gints[0..9, 90..99])) == 990; },
+            "slice": bool sub () { return (foldl $1 + $2, (map $1, gints[0..99])) == 4950; },
+            "foreach": bool sub () {
+                int sum = 0;
+                foreach int i in (gints) {
+                    sum += i;
+                }
+                return sum == 4950;
+            },
+        });
+    }
+
+    # the variable is a plain local variable; only the weak reference to its list is known to the other thread
+    localIndexTest() {
+        list<int> l = map $1, xrange(0, 100);
+        auto w := l;
+        bool stop = False;
+        Counter started(1);
+        Counter done(1);
+        background sub () {
+            on_exit done.dec();
+            started.dec();
+            while (!stop) {
+                map (push w, 0), xrange(0, 200);
+                splice w, 100;
+            }
+        }();
+        started.waitForZero();
+        int errors = 0;
+        for (int round = 0; round < Rounds; ++round) {
+            int sum = 0;
+            int size = l.size();
+            for (int i = 0; i < size; ++i) {
+                sum += l[i] ?? 0;
+            }
+            if (sum != 4950) {
+                ++errors;
+            }
+            sum = 0;
+            for (int i = 0; i < l.size(); ++i) {
+                sum += l[i] ?? 0;
+            }
+            if (sum != 4950) {
+                ++errors;
+            }
+        }
+        stop = True;
+        done.waitForZero();
+        assertEq(0, errors);
+    }
+
+    # the keys, the offsets and the values are read while the changed variable is locked
+    operandTest() {
+        glist = ("the first key", "the second key", "the third key");
+        ghash = {
+            "offsets": (0, 2),
+            "members": {"the first key": "a stored " + "string value", "the second key": 2},
+        };
+        auto wk := glist;
+        auto wo := ghash.offsets;
+        auto wm := ghash.members;
+        list<code> writers = (
+            sub () {
+                wk[1] = "the second" + " key";
+                push wk, "a key that no value " + "has";
+                splice wk, 3;
+            },
+            sub () {
+                push wo, 20;
+                splice wo, 2;
+            },
+            sub () {
+                wm."the first key" = "a stored " + "string value";
+                wm.other = 1;
+                remove wm.other;
+            },
+        );
+        hash<auto> all = {"the first key": 1, "the second key": 2, "the third key": 3, "more": 4};
+        hash<auto> removed = all - "more";
+        checkEqual(writers, {
+            "remove from a hash": bool sub () {
+                hash<auto> h = all;
+                return (remove h{glist}) == removed && h == {"more": 4};
+            },
+            "delete from a hash": bool sub () {
+                hash<auto> h = all;
+                delete h{glist};
+                return h == {"more": 4};
+            },
+            "-= with a hash": bool sub () {
+                hash<auto> h = all;
+                h -= glist;
+                return h == {"more": 4};
+            },
+            "- with a hash": bool sub () { return (all - glist) == {"more": 4}; },
+            "remove from an object": bool sub () {
+                WeakContainerBox box();
+                box.h = all;
+                auto r = remove box{("h", "l")};
+                return r.h == all && (remove r.h{glist}) == removed;
+            },
+            "remove from a list": bool sub () {
+                list<auto> l = (1, 2, 3, 4);
+                # the third offset, which a writer adds for a moment, is after the end of the list: it gives NOTHING
+                auto r = remove l[ghash.offsets];
+                return (r == (1, 3) || r == (1, 3, NOTHING)) && l == (2, 4);
+            },
+            "remove from a string": bool sub () {
+                string str = "abcd";
+                return (remove str[ghash.offsets]) == "ac" && str == "bd";
+            },
+            "remove from a binary value": bool sub () {
+                binary bin = <01020304>;
+                return (remove bin[ghash.offsets]) == <0103> && bin == <0204>;
+            },
+            "add to a list": bool sub () {
+                list<string> l = ();
+                l += glist;
+                return l[0..2] == ("the first key", "the second key", "the third key");
+            },
+            "add to a hash": bool sub () {
+                hash<auto> h = {};
+                h += ghash.members;
+                return h."the first key" == "a stored string value" && h."the second key" == 2;
+            },
+            "add to an object": bool sub () {
+                WeakContainerBox box();
+                box += {"h": ghash.members};
+                return box.h."the first key" == "a stored string value";
+            },
+        });
+    }
+
+    #! an element that is there with each size is found, and a comparison sees one of the sizes
+    sizeTest() {
+        glist = (1, 2, 3, 4, 5);
+        ghash = {"a": 1, "b": 2, "c": 3};
+        auto wl := glist;
+        auto wh := ghash;
+        list<code> writers = (
+            sub () {
+                push wl, 6;
+                pop wl;
+            },
+            sub () {
+                map (wh{"k" + $1} = $1), xrange(0, 50);
+                map (remove wh{"k" + $1}), xrange(0, 50);
+            },
+        );
+        # keys that are never there together
+        hash<auto> never = {"a": 1, "b": 2, "c": 3, "k0": 0, "k49": 49};
+        checkEqual(writers, {
+            "last()": bool sub () { return inlist(glist.last(), (5, 6)); },
+            "[-1]": bool sub () { return inlist(glist[-1], (5, 6)); },
+            "at(-1)": bool sub () { return inlist(glist.at(-1), (5, 6)); },
+            "get(-1)": bool sub () { return inlist(glist.get(-1, NOTHING), (5, 6)); },
+            "[-1..]": bool sub () { return inlist(glist[-1..], ((5,), (6,))); },
+            "[-1..-2]": bool sub () { return inlist(glist[-1..-2], ((5, 4), (6, 5))); },
+            "[3..]": bool sub () { return inlist(glist[3..], ((4, 5), (4, 5, 6))); },
+            "[..-5]": bool sub () { return inlist(glist[..-5], ((1,), (1, 2))); },
+            "firstKey()": bool sub () { return ghash.firstKey() == "a"; },
+            "compareKeys()": bool sub () { return !ghash.compareKeys(never); },
+        });
+    }
+
+    #! the elements assigned are the ones that the list has before the first store, in one thread as well
+    listAssignmentTest() {
+        auto l = map $1, ("first", "second");
+        auto w := l;
+        (w[1], w[0]) = l;
+        assertEq(("second", "first"), l);
+        (w[0], auto v) = l;
+        assertEq(("second", "first"), l);
+        assertEq("first", v);
+        hash<auto> h = {"l": ("first", "second")};
+        auto wl := h.l;
+        (wl[1], wl[0]) = h.l;
+        assertEq(("second", "first"), h.l);
+    }
+
+    #! a weak reference in a value given to builtin code designates the same part of the value there
+    innerReferenceTest() {
+        hash<auto> inner = {"n": 1};
+        auto h = {"part": inner, "l": (1, 2)};
+        auto w := h.part;
+        h.again := h.part;
+        assertEq("{\"part\": {\"n\": 1}, \"l\": [1, 2], \"again\": {\"n\": 1}}", make_json_text(h));
+        # a copy that a builtin function returns: a change through its weak reference changes its own part only
+        auto r = reverse((h, 1))[1];
+        r.again.n = 2;
+        assertEq(2, r.part.n, "the part of the copy");
+        assertEq(1, h.part.n, "the part of the original");
+        w.n = 3;
+        assertEq(3, h.again.n, "the original's weak reference");
+        assertEq(2, r.part.n, "the copy is separate");
+        # the value has weak references to it after its last strong reference is gone
+        auto d = Serializable::deserialize(Serializable::serialize(h));
+        assertEq(3, d.part.n);
+    }
+
+    #! converts a list between two types while \a w designates it
+    private static convertList(reference<auto> w) {
+        list<softint> l1;
+        list<softstring> l2 = ("1", "2", "3");
+        w := l2;
+        for (int i = 0; i < 50; ++i) {
+            l1 = remove l2;
+            l2 = remove l1;
+        }
+    }
+
+    #! as convertList() with a hash
+    private static convertHash(reference<auto> w) {
+        hash<string, softint> h1;
+        hash<string, softstring> h2 = {"a": "1", "b": "2", "c": "3"};
+        w := h2;
+        for (int i = 0; i < 50; ++i) {
+            h1 = remove h2;
+            h2 = remove h1;
+        }
+    }
+
+    #! as convertList() with a list in the list that is converted
+    private static convertInnerList(reference<auto> w) {
+        list<list<softint>> l1;
+        list<list<softstring>> l2 = (("1", "2", "3"), ("4",));
+        w := l2[0];
+        for (int i = 0; i < 50; ++i) {
+            l1 = remove l2;
+            l2 = remove l1;
+        }
+    }
+
+    #! a container with one holder is converted while other threads read it through a weak reference
+    /** They see all elements, each with the old or the new type.  While a reader holds the container too, a copy is
+        converted: the weak reference then has an empty container until the next round
+    */
+    conversionTest() {
+        code list_text = string sub (auto v) { return (foldl $1 + "," + $2, (map $1.toString(), v)) ?? ""; };
+        code hash_text = string sub (auto v) {
+            return (foldl $1 + "," + $2, (map $1.value.toString(), v.pairIterator())) ?? "";
+        };
+        hash<string, list<code>> forms = {
+            "list": (sub (reference<auto> w) { convertList(\w); }, list_text),
+            "hash": (sub (reference<auto> w) { convertHash(\w); }, hash_text),
+            "list in a list": (sub (reference<auto> w) { convertInnerList(\w); }, list_text),
+        };
+        foreach hash<auto> form in (forms.pairIterator()) {
+            (code convert, code read) = form.value;
+            auto w;
+            Sequence found();
+            code reader = sub () {
+                string str = read(w);
+                if (str == "1,2,3") {
+                    found.next();
+                } else if (str != "") {
+                    throw "INCOMPLETE-VALUE", sprintf("%y", str);
+                }
+            };
+            assertEq(NOTHING, runThreads((sub () { convert(\w); },), (reader, reader)), form.key);
+            assertGt(0, found.getCurrent(), form.key + ": reads that found the container");
+        }
+    }
+
+    #! the text of a value with lists, hashes and numbers
+    private static string make_json_text(auto v) {
+        switch (v.typeCode()) {
+            case NT_HASH:
+                return "{" + (foldl $1 + ", " + $2, (map sprintf("\"%s\": %s", $1.key, make_json_text($1.value)),
+                    v.pairIterator())) + "}";
+            case NT_LIST:
+                return "[" + (foldl $1 + ", " + $2, (map make_json_text($1), v)) + "]";
+        }
+        return v.toString();
+    }
+}

@@ -317,26 +317,37 @@ void qore_value_ops::opaqueDeregisterImpl(QoreValue* b) {
     qore_program_private::deregisterOpaqueTarget(reinterpret_cast<AbstractQoreNode*>(b->payload()));
 }
 
+//! registers a new opaque value; its reference is released if the registration cannot allocate memory
+static void qore_register_new_opaque(QoreValue& v) {
+    try {
+        qore_value_ops(v).opaqueRegister();
+    } catch (...) {
+        // not the last reference: the caller holds the target
+        v.getInternalNode()->deref(nullptr);
+        throw;
+    }
+}
+
 QoreValue QoreValue::makeOpaqueObject(QoreObject* o) {
     assert(o);
     QoreValue rv = qore_value_ops::makeOpaqueIntern(o, TAG_OPAQUE_OBJECT);
     // register with the owning Program so teardown can break any cycle this edge holds up; the
     // target is the key, so the matching release finds the same Program
-    qore_value_ops(rv).opaqueRegister();
+    qore_register_new_opaque(rv);
     return rv;
 }
 
 QoreValue QoreValue::makeOpaqueHash(QoreHashNode* h) {
     assert(h);
     QoreValue rv = qore_value_ops::makeOpaqueIntern(h, TAG_OPAQUE_HASH);
-    qore_value_ops(rv).opaqueRegister();
+    qore_register_new_opaque(rv);
     return rv;
 }
 
 QoreValue QoreValue::makeOpaqueList(QoreListNode* l) {
     assert(l);
     QoreValue rv = qore_value_ops::makeOpaqueIntern(l, TAG_OPAQUE_LIST);
-    qore_value_ops(rv).opaqueRegister();
+    qore_register_new_opaque(rv);
     return rv;
 }
 

@@ -86,6 +86,8 @@ class BlockScopeUnwindTest inherits QUnit::Test {
 
             # the shape the defect was first reported in
             "defer-cancel": "RELEASED",
+            "defer-cancel-pending": "True",
+            "defer-cancel-err": "BOOM",
             "defer-cancel-after": "RELEASED",
         };
 

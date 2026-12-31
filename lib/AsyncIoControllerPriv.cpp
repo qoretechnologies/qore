@@ -55,6 +55,7 @@
 #include "qore/intern/QoreValueExceptionOps.h"
 #include "qore/intern/QoreMiscMembersOps.h"
 #include "qore/intern/QoreAllocFailure.h"
+#include "qore/intern/qore_list_private.h"
 
 #include <algorithm>
 #include <cerrno>
@@ -1160,6 +1161,10 @@ QoreHashNode* SocketPollOperationBase::getSocketPollInfoHash(ExceptionSink* xsin
         return info;
     }
     ReferenceHolder<QoreHashNode> new_info(new QoreHashNode(hashdeclSocketPollInfo, xsink), xsink);
+    // no hash is returned with an exception; see above
+    if (*xsink) {
+        return nullptr;
+    }
     new_info->setKeyValue("events", events, xsink);
     // a socket deleted while it is polled is kept as it is: the operation sees it closed (qore#7779)
     qore_hash_private::setKeyValueAsStored(**new_info, "socket", sock.release(), xsink);
@@ -1173,6 +1178,9 @@ QoreHashNode* SocketPollOperationBase::getSocketPollInfoHash(ExceptionSink* xsin
         list = new QoreListNode(hashdeclExtraPollFdInfo->getTypeInfo());
         for (auto& [fd, ev] : extra_fds) {
             ReferenceHolder<QoreHashNode> h(new QoreHashNode(hashdeclExtraPollFdInfo, xsink), xsink);
+            if (*xsink) {
+                return nullptr;
+            }
             h->setKeyValue("fd", fd, xsink);
             h->setKeyValue("events", ev, xsink);
             list->push(h.release(), xsink);
@@ -1191,6 +1199,10 @@ QoreHashNode* SocketPollOperationBase::getSocketPollInfoHash(ExceptionSink* xsin
         return info;
     }
     ReferenceHolder<QoreHashNode> new_info(new QoreHashNode(hashdeclSocketPollInfo, xsink), xsink);
+    // no hash is returned with an exception; see above
+    if (*xsink) {
+        return nullptr;
+    }
     new_info->setKeyValue("events", events, xsink);
     // a socket deleted while it is polled is kept as it is: the operation sees it closed (qore#7779)
     qore_hash_private::setKeyValueAsStored(**new_info, "socket", sock.release(), xsink);
@@ -5765,7 +5777,9 @@ void QoreCallDispatchLane::workerLoop(ExceptionSink* xsink) {
                             if (forked_here()) {
                                 return;
                             }
-                            if (!stream_xsink && streams_val->getType() == NT_LIST) {
+                            // a list that weak references designate is read as a copy (qore#9670)
+                            if (!stream_xsink && !qore_weak_read_value(*streams_val, &stream_xsink)
+                                    && streams_val->getType() == NT_LIST) {
                                 const QoreListNode* sl = streams_val->get<const QoreListNode>();
                                 if (sl && sl->size() > 0) {
                                     for (size_t i = 0; i < sl->size(); ++i) {
@@ -16560,7 +16574,10 @@ static void qore_poll_info_take(QoreHashNode*& poll_info, ExceptionSink* xsink) 
         return;
     }
     ValueHolder extra(stored.resolveIndirectRef(), xsink);
-    const QoreListNode* l = extra->getType() == NT_LIST ? extra->get<const QoreListNode>() : nullptr;
+    // other threads can change the list through weak references meanwhile (qore#9670)
+    QoreWeakReadSnapshot<QoreListNode, qore_list_private> snapshot(extra->getType() == NT_LIST
+        ? extra->get<const QoreListNode>() : nullptr, xsink);
+    const QoreListNode* l = *snapshot;
     ReferenceHolder<QoreListNode> list(new QoreListNode(hashdeclExtraPollFdInfo->getTypeInfo()), xsink);
     for (size_t i = 0, e = l ? l->size() : 0; i < e && !*xsink; ++i) {
         ValueHolder entry(l->retrieveEntry(i).resolveIndirectRef(), xsink);

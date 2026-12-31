@@ -86,13 +86,17 @@ enum QoreForkLockRank : int {
     QFLR_MODULE_MANAGER = 50,
     //! module locks held while user code runs or while a thread waits for input (QFR_MODULE_RESET): reset only
     QFLR_MODULE_RESET = 60,
-    //! the stripes of the locks that serialize the writes through weak references to one list or hash (see
+    //! the lock that serializes the writes through weak references to lists and hashes and the copies of these (see
     //! qore_weak_write_lock()): held by a lvalue helper while it changes the container, with the lock of the lvalue
-    //! that holds the weak reference held, and while code of the change runs; reset only (never acquired)
+    //! that holds the weak reference held; no Qore code runs meanwhile; reset only (never acquired)
     QFLR_WEAK_WRITE = 70,
     //! the lock that serializes the deferred initialization of closures: held while a closure is initialized, which can
     //! take any lock; reset only (never acquired)
     QFLR_DEFERRED_CLOSURE_INIT = 80,
+    //! the gate of the interpreter's analysis of IR functions (see ensureInterpreterLocalAnalysis()): held shared while
+    //! a function is analyzed, which runs no Qore code and can take any lock below, but none above; no lock above is
+    //! acquired before fork(), so that a fork() that waits for the analyses with its handlers' locks cannot deadlock
+    QFLR_IR_ANALYSIS = 90,
     //! the signal manager (QSM.mutex): starting the signal thread takes the thread list and the signal thread counter
     QFLR_SIGNAL_MANAGER = 100,
     //! the signal manager's thread counter (QSM.tcount)
@@ -136,8 +140,11 @@ enum QoreForkLockRank : int {
     //! published (qore_class_private::markReachable()), when the data of classes are completed, when abstract methods
     //! are resolved and when the map of abstract methods of a class whose data are not final is read; its holders take
     //! the lock of the member additions (QFLR_CLASS_MEMBER_ADD), the class data locks and leaf locks, and the lock of
-    //! the registry of ancestries (not registered)
+    //! the registry of ancestries (QFLR_CLASS_ANCESTRY_REGISTRY)
     QFLR_CLASS_DATA_REGISTRY = 940,
+    //! the lock of the registry of the subclasses of classes whose ancestries are not final (AncestryRegistry::lck,
+    //! qore#7614): its holders take the class data locks and no other lock
+    QFLR_CLASS_ANCESTRY_REGISTRY = 945,
     //! the lock that serializes the member additions of classes with their publication (qore_class_private::
     //! addMemberApi()): its holders add the member, which creates types and takes leaf locks
     QFLR_CLASS_MEMBER_ADD = 950,
@@ -169,8 +176,8 @@ enum QoreForkLockRank : int {
     //! the stripes of the locks of the caches of generics that belong to one object each (the cache of the concrete
     //! declarations of a generic hashdecl, the specialized IR of a user variant, the extended type counts of an IR type
     //! profile; see qore_cache_stripe_lock()): taken with the generic cache registry's lock held; also of the changes of
-    //! a TreeMap; their holders take no other registered lock, and only the lock of the reference counts of an object
-    //! besides (RObject::rlck, not registered)
+    //! a TreeMap and of the other caches of one object listed in design/fork-handlers.md; their holders take no other
+    //! registered lock, and only the lock of the reference counts of an object besides (RObject::rlck, not registered)
     QFLR_CACHE_STRIPES = 1025,
     //! the registry of the armed epoch holds of type retirement (QoreTypeEpochHold): taken with the JIT's background
     //! queue lock held; its holders take no other lock
@@ -230,6 +237,8 @@ enum QoreForkLockRank : int {
     QFLR_ALLOC_TRACKING = 1950,
 };
 
+// defined when libqore is built with ThreadSanitizer: GCC defines __SANITIZE_THREAD__, clang 21 has only the feature
+// test, so code that depends on ThreadSanitizer tests this macro
 #if defined(__SANITIZE_THREAD__)
 #define QORE_FORK_TSAN 1
 #elif defined(__has_feature)
@@ -266,23 +275,41 @@ DLLLOCAL std::mutex& qore_cache_stripe_lock(const void* obj);
 DLLLOCAL std::mutex* qore_cache_stripe_dbg_lock(size_t i);
 #endif
 
-//! returns the lock that serializes the changes of the list or hash \a container that are made through weak references
-//! to it (qore#9641), one of a striped array that the fork handlers only re-initialize in the child
+//! the type of the lock of the changes through weak references (qore_weak_write_lock()): a recursive mutex whose lock()
+//! tries a bounded number of times before the thread sleeps
+/** The lock is held for a change or a copy of one container, mostly for less time than it takes to put a thread to
+    sleep and to wake it.
+*/
+class QoreWeakWriteLock {
+public:
+    DLLLOCAL void lock();
+
+    DLLLOCAL bool try_lock() {
+        return m.try_lock();
+    }
+
+    DLLLOCAL void unlock() {
+        m.unlock();
+    }
+
+private:
+    std::recursive_mutex m;
+};
+
+//! returns the lock that serializes the changes of lists and hashes that are made through weak references to them
+//! (qore#9641) and the copies of such containers (QoreWeakReadGuard, qore#9670); the fork handlers only re-initialize
+//! it in the child
 /** The container has no lock of its own, and the locks of the lvalues that hold the weak references differ, so two
-    threads changing the container through two weak references would otherwise change it at once.  A container uses the
-    stripe its address selects.  The lock is recursive: a thread that changes a container through a weak reference can
-    change it again through another one while it does (the code of a conversion).  See LValueHelper::lockWeakWrite().
+    threads changing the container through two weak references would otherwise change it at once.  There is one lock for
+    all containers: a change can store a copy of another container that a weak reference designates, or go on to one,
+    while it holds the lock, so that two threads could wait for each other with a lock for each container.  The lock is
+    recursive for the same reason.  Containers that no weak reference designates never use it.  See
+    LValueHelper::lockWeakWrite().
 
     A change of a container of a registered graph is made in a copy, without the lock, which is only held while the
     copy is made and while the change is applied to the container (qore#9670, qore#9701).
 */
-DLLLOCAL std::recursive_mutex& qore_weak_write_lock(const void* container);
-
-//! takes the lock of \a container (qore_weak_write_lock()) in \a l for a short read (qore#9701)
-/** No thread waits for such a lock while it holds one (see LValueHelper::lockWeakWrite()): returns false, without the
-    lock, if a lvalue helper of the thread holds one and another thread holds this one
-*/
-DLLLOCAL bool qore_weak_write_lock_to_read(const void* container, std::unique_lock<std::recursive_mutex>& l);
+DLLLOCAL QoreWeakWriteLock& qore_weak_write_lock();
 
 #ifdef DEBUG
 //! true if the calling thread holds the lock of the changes through weak references of a lvalue helper
@@ -412,11 +439,12 @@ private:
 */
 DLLLOCAL extern std::atomic<void (*)(const char* name)> qore_fork_prepare_hook;
 
-//! a test hook called when a fork prepare handler tries to lock a std::mutex and finds it contended
+//! a test hook called when a fork prepare handler tries to lock a std::mutex or std::shared_mutex and finds it
+//! contended
 /** The hook runs in the forking thread with the registry lock and all fork locks taken so far held, so it must not
     take any fork-registered lock; see the fork unit tests in ql_debug.cpp
 */
-DLLLOCAL extern std::atomic<void (*)(const std::mutex* m) noexcept> qore_fork_contended_hook;
+DLLLOCAL extern std::atomic<void (*)(const void* m) noexcept> qore_fork_contended_hook;
 
 //! returns the registered handler with the given name, or nullptr; for tests
 DLLLOCAL QoreForkHandler* qore_fork_find_handler(const char* name);

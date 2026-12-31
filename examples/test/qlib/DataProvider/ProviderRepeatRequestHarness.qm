@@ -1,0 +1,328 @@
+# -*- mode: qore; indent-tabs-mode: nil -*-
+#! Shared loopback harness for verifying provider POST/PATCH/GET repeat behaviour (qore#10441)
+
+/*  Copyright 2026 Qore Technologies, s.r.o.
+
+    Permission is hereby granted, free of charge, to any person obtaining a
+    copy of this software and associated documentation files (the "Software"),
+    to deal in the Software without restriction, including without limitation
+    the rights to use, copy, modify, merge, publish, distribute, sublicense,
+    and/or sell copies of the Software, and to permit persons to whom the
+    Software is furnished to do so, subject to the following conditions:
+
+    The above copyright notice and this permission notice shall be included in
+    all copies or substantial portions of the Software.
+
+    THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR
+    IMPLIED, INCLUDING BUT NOT LIMITED TO THE WARRANTIES OF MERCHANTABILITY,
+    FITNESS FOR A PARTICULAR PURPOSE AND NONINFRINGEMENT. IN NO EVENT SHALL THE
+    AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER
+    LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING
+    FROM, OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER
+    DEALINGS IN THE SOFTWARE.
+*/
+
+%modern
+
+%requires QUnit
+%requires json
+%requires RestClientIo
+%requires DataProvider
+
+module ProviderRepeatRequestHarness {
+    version = "1.0";
+    desc = "Shared loopback test harness for provider request repeat safety (qore#10441)";
+    author = "Qore Technologies, s.r.o.";
+    url = "https://qore.org";
+    license = "MIT";
+}
+
+public namespace ProviderRepeatRequestHarness {
+
+#! A real loopback HTTP/1.1 test server that serves a scripted sequence of actions on accepted connections
+public class ScriptedLoopbackServer {
+    private {
+        Socket listener();
+        int port;
+        Mutex m();
+        Condition done_cond();
+        bool stopping = False;
+        bool stopped = False;
+        list<string> actions;
+        int request_count = 0;
+        list<hash<auto>> requests = ();
+        *string redirect_location;
+    }
+
+    #! Creates and starts the server on 127.0.0.1:0 with a list of per-request actions:
+    #! - \c "close": read the full HTTP request and close without answering
+    #! - \c "ok": read the full HTTP request and answer HTTP 200 with JSON \c {"ok": true}
+    #! - \c "redirect": read the full HTTP request and answer HTTP 302 to \a redirect_location
+    constructor(list<string> actions, *string redirect_location) {
+        self.actions = actions;
+        self.redirect_location = redirect_location;
+        listener.bind("127.0.0.1:0");
+        listener.listen();
+        port = listener.getSocketInfo().port;
+        background run();
+    }
+
+    string getUrl() {
+        return sprintf("http://127.0.0.1:%d", port);
+    }
+
+    int getRequestCount() {
+        AutoLock al(m);
+        return request_count;
+    }
+
+    list<hash<auto>> getRequests() {
+        AutoLock al(m);
+        return requests;
+    }
+
+    stop() {
+        {
+            AutoLock al(m);
+            if (stopping) {
+                while (!stopped) {
+                    done_cond.wait(m);
+                }
+                return;
+            }
+            stopping = True;
+        }
+        try {
+            listener.close();
+        } catch () {
+        }
+        AutoLock al(m);
+        while (!stopped) {
+            done_cond.wait(m);
+        }
+    }
+
+    private run() {
+        on_exit {
+            AutoLock al(m);
+            stopped = True;
+            done_cond.broadcast();
+        }
+        while (True) {
+            {
+                AutoLock al(m);
+                if (stopping) {
+                    break;
+                }
+            }
+            *Socket peer;
+            try {
+                peer = listener.accept(200ms);
+            } catch () {
+                break;
+            }
+            if (!peer) {
+                continue;
+            }
+            handlePeer(peer);
+        }
+    }
+
+    private handlePeer(Socket peer) {
+        on_exit {
+            try {
+                peer.close();
+            } catch () {
+            }
+        }
+        while (True) {
+            hash<auto> hdr;
+            try {
+                hdr = peer.readHTTPHeader(5s);
+            } catch () {
+                return;
+            }
+            if (!hdr) {
+                return;
+            }
+            *string body;
+            int clen = int(hdr."content-length" ?? 0);
+            if (clen > 0) {
+                body = peer.recvBinary(clen, 5s).toString("UTF-8");
+            }
+            # Transparently answer Tableau PAT sign-in without consuming a scripted action
+            if (hdr.path =~ /\/auth\/signin$/) {
+                string signin = "{\"credentials\":{\"token\":\"test-tok\",\"site\":{\"id\":\"site-1\"}}}";
+                peer.send(sprintf("HTTP/1.1 200 OK\r\nContent-Type: application/json\r\n"
+                    "Content-Length: %d\r\nConnection: close\r\n\r\n%s",
+                    signin.size(), signin), 5s);
+                return;
+            }
+            string action;
+            {
+                AutoLock al(m);
+                int idx = request_count;
+                ++request_count;
+                push requests, {
+                    "method": hdr.method,
+                    "path": hdr.path,
+                    "body": body,
+                };
+                action = idx < actions.size() ? actions[idx] : "close";
+            }
+            switch (action) {
+                case "close":
+                    return;
+                case "ok": {
+                    string resp_body = "{\"ok\":true,\"data\":[],\"results\":[],\"items\":[],\"contacts\":[],"
+                        "\"subscribers\":[],\"customers\":[],\"invoices\":[],\"orders\":[],\"error\":false,"
+                        "\"code\":0}";
+                    peer.send(sprintf("HTTP/1.1 200 OK\r\nContent-Type: application/json\r\n"
+                        "Content-Length: %d\r\nConnection: close\r\n\r\n%s",
+                        resp_body.size(), resp_body), 5s);
+                    return;
+                }
+                case "redirect": {
+                    string loc = redirect_location ?? "http://127.0.0.1:1/never";
+                    peer.send(sprintf("HTTP/1.1 302 Found\r\nLocation: %s\r\n"
+                        "Content-Length: 0\r\nConnection: close\r\n\r\n", loc), 5s);
+                    return;
+                }
+                case "redirect_303": {
+                    string loc = redirect_location ?? sprintf("http://127.0.0.1:%d/after-post", port);
+                    peer.send(sprintf("HTTP/1.1 303 See Other\r\nLocation: %s\r\n"
+                        "Content-Length: 0\r\nConnection: close\r\n\r\n", loc), 5s);
+                    return;
+                }
+                case "429": {
+                    string resp_body = "{\"error\":\"rate_limited\"}";
+                    peer.send(sprintf("HTTP/1.1 429 Too Many Requests\r\nRetry-After: 0\r\n"
+                        "Content-Type: application/json\r\nContent-Length: %d\r\nConnection: close\r\n\r\n%s",
+                        resp_body.size(), resp_body), 5s);
+                    return;
+                }
+            }
+        }
+    }
+}
+
+#! RestClientIo subclass that fails the first request with a pre-send transport error (\c request_sent: False) and
+#! forwards subsequent attempts to the real loopback server (deterministically testing "pre-send failure, then
+#! accepted" without races)
+public class RefuseFirstRestClientIo inherits RestClientIo::RestClientIo {
+    private {
+        int calls = 0;
+        string first_err;
+    }
+
+    constructor(hash<auto> opts, string first_err = "SOCKET-CONNECT-ERROR") : RestClientIo(opts) {
+        self.first_err = first_err;
+    }
+
+    int getCalls() {
+        return calls;
+    }
+
+    hash<RestClient::RestResponseInfo> restDoRequest(string method, string path, auto body, *hash<auto> hdr) {
+        if (++calls == 1) {
+            throw first_err, "Pre-send connection failure", {"request_sent": False};
+        }
+        return RestClientIo::restDoRequest(method, path, body, hdr);
+    }
+}
+
+#! Runs the standard #10441 loopback checks for a provider module:
+#! 1. POST read by server then closed -> fails, server saw exactly 1 request (no duplicate write)
+#! 2. GET read by server then closed on attempt 1, 200 OK on attempt 2 -> succeeds, server saw 2 requests
+#! 3. Optional refused-first-then-accepted POST -> client makes 2 attempts, server sees exactly 1 request
+#! 4. Optional replay_safe POST (e.g. Square idempotency_key, Tavily search/extract) -> retries and sees 2 requests
+#! 5. Optional POST answered 302 to a closed port -> fails, server saw exactly 1 request (no duplicate write)
+public sub verify_provider_repeat_rules(QUnit::Test t, string name,
+        code<auto(string)> call_post,
+        *code<auto(string)> call_get,
+        *code<auto(RestClientIo::RestClientIo)> call_post_with_client,
+        *code<auto(string)> call_replay_safe_post,
+        bool check_redirect = False,
+        string refused_err = "SOCKET-CONNECT-ERROR") {
+    DataProvider::DataProviderRetryUtil::setTransportRetryDelayUnit(1ms);
+    on_exit DataProvider::DataProviderRetryUtil::setTransportRetryDelayUnit(1s);
+
+    # 1. Server reads POST and closes without answering -> must NOT repeat
+    {
+        ScriptedLoopbackServer srv(("close", "ok"));
+        on_exit srv.stop();
+        bool threw = False;
+        try {
+            call_post(srv.getUrl());
+        } catch () {
+            threw = True;
+        }
+        t.assertTrue(threw, name + ": POST closed after read must throw");
+        t.assertEq(1, srv.getRequestCount(), name + ": POST closed after read must arrive exactly once");
+    }
+
+    # 2. GET closed on attempt 1, 200 OK on attempt 2 -> MUST repeat and succeed
+    if (call_get) {
+        ScriptedLoopbackServer srv(("close", "ok"));
+        on_exit srv.stop();
+        call_get(srv.getUrl());
+        t.assertEq(2, srv.getRequestCount(), name + ": GET closed on attempt 1 must repeat and succeed");
+    }
+
+    # 3. Pre-send failure (connection refused / closed before send), then accepted -> retries and server receives POST once
+    if (call_post_with_client) {
+        ScriptedLoopbackServer srv(("ok",));
+        on_exit srv.stop();
+        RefuseFirstRestClientIo client({"url": srv.getUrl(), "data": "json", "timeout": 10000}, refused_err);
+        on_exit client.getConnectionManager().closeAll();
+        call_post_with_client(client);
+        t.assertEq(2, client.getCalls(), name + ": refused-first POST must make 2 client attempts");
+        t.assertEq(1, srv.getRequestCount(), name + ": refused-first POST must arrive at server exactly once");
+    }
+
+    # 4. Replay-safe POST (stable idempotency key or read-only POST) -> MUST repeat and succeed
+    if (call_replay_safe_post) {
+        ScriptedLoopbackServer srv(("close", "ok"));
+        on_exit srv.stop();
+        call_replay_safe_post(srv.getUrl());
+        t.assertEq(2, srv.getRequestCount(), name + ": replay_safe POST must repeat and succeed");
+    }
+
+    # 5. POST answered 302 to a closed port -> must NOT repeat POST
+    if (check_redirect) {
+        Socket closed_target();
+        closed_target.bind("127.0.0.1:0");
+        string target_url = sprintf("http://127.0.0.1:%d/target", closed_target.getSocketInfo().port);
+        ScriptedLoopbackServer srv(("redirect", "ok"), target_url);
+        on_exit srv.stop();
+        bool threw = False;
+        try {
+            call_post(srv.getUrl());
+        } catch () {
+            threw = True;
+        }
+        t.assertTrue(threw, name + ": POST redirected to closed port must throw");
+        t.assertEq(1, srv.getRequestCount(), name + ": POST redirected to closed port must arrive exactly once");
+    }
+}
+
+#! Verifies that POST -> 303 See Other -> GET -> HTTP 429 does NOT send a second POST
+public sub verify_post_303_get_429_no_repeat(QUnit::Test t, string name, code<auto(string)> call_post) {
+    DataProvider::DataProviderRetryUtil::setTransportRetryDelayUnit(1ms);
+    on_exit DataProvider::DataProviderRetryUtil::setTransportRetryDelayUnit(1s);
+
+    ScriptedLoopbackServer srv(("redirect_303", "429", "ok"));
+    on_exit srv.stop();
+    bool threw = False;
+    try {
+        call_post(srv.getUrl());
+    } catch () {
+        threw = True;
+    }
+    t.assertTrue(threw, name + ": POST -> 303 -> GET -> 429 must throw");
+    list<hash<auto>> reqs = srv.getRequests();
+    list<hash<auto>> posts = select reqs, $1.method == "POST";
+    t.assertEq(1, posts.size(), name + ": POST -> 303 -> GET -> 429 must send POST exactly once");
+}
+
+} # namespace ProviderRepeatRequestHarness

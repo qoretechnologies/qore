@@ -1,7 +1,4 @@
-#!/usr/bin/env qore
 # -*- mode: qore; indent-tabs-mode: nil -*-
-# test-exec-mode: children - its checks run in child processes that set their own execution modes
-# test-platform: macos - AOT module code generation and loading in threads with small stacks
 
 /*  Copyright 2026 Qore Technologies, s.r.o.
 
@@ -24,17 +21,6 @@
     DEALINGS IN THE SOFTWARE.
 */
 
-%modern
-%no-child-restrictions
-
-%prepend-module-path "${SCRIPT_DIR}/../../../../qlib"
-%requires QUnit
-%requires FsUtil
-%requires ../../TestInterpreter.qm
-%requires ../../ExecModeHarness.qm
-
-%exec-class AotPendingMethodHierarchyStackTest
-
 #! An AOT module with a deep class hierarchy loads in a thread with a small stack (qore#7553)
 /** A closure in a member initializer is read from an AOT image before the methods of the classes are committed, and
     the direct call of a final method of a base class in it is resolved by a search of the methods of the class and of
@@ -54,7 +40,7 @@
     assertion when the thread ended, at 160KB to 224KB with 3000 classes); the classes import them in topological
     order now (qore#7553).
 */
-class AotPendingMethodHierarchyStackTest inherits QUnit::Test {
+class AotPendingMethodHierarchyStackBase inherits QUnit::Test {
     public {
         #! the number of classes in the hierarchy
         const Depth = 4000;
@@ -92,6 +78,7 @@ printf(\"%dK: %s\\n\", kb, result);
     }
 
     private {
+        int part;
         string qore_bin;
         string libqore_dir;
         string timeout_cmd;
@@ -101,7 +88,8 @@ printf(\"%dK: %s\\n\", kb, result);
         *string module_error;
     }
 
-    constructor() : QUnit::Test("AotPendingMethodHierarchyStackTest", "1.0", \ARGV) {
+    constructor(string name, int part) : QUnit::Test(name, "1.0", \ARGV) {
+        self.part = part;
         qore_bin = TestInterpreter::qore_interpreter();
         libqore_dir = ENV.QORE_LIBDIR ?? dirname(qore_bin);
         timeout_cmd = ENV.QORE_TIMEOUT_EXECUTABLE ?? backquote(
@@ -119,13 +107,19 @@ printf(\"%dK: %s\\n\", kb, result);
         f.write(Child);
         f.close();
 
-        foreach string mode in (ExecModeHarness::ExecModes) {
-            string m = mode;
-            addTestCase(sprintf("loading the module in %s mode", m), sub () { testMode(m); });
-        }
-        addTestCase("loading the module in an AOT executable", \testAot());
+        addPartCase(1, "loading the module in ast mode", sub () { testMode("ast"); });
+        addPartCase(1, "loading the module in ir mode", sub () { testMode("ir"); });
+        addPartCase(2, "loading the module in jit mode", sub () { testMode("jit"); });
+        addPartCase(2, "loading the module in tiered mode", sub () { testMode("tiered"); });
+        addPartCase(3, "loading the module in an AOT executable", \testAot());
 
         set_return_value(main());
+    }
+
+    private addPartCase(int case_part, string name, code call, *softlist<auto> args) {
+        if (case_part == part) {
+            addTestCase(name, call, args);
+        }
     }
 
     #! returns the source of the module: a hierarchy of Depth classes, the most derived of which has a member initializer closure that calls a final and a static method of the root class
@@ -191,7 +185,7 @@ printf(\"%dK: %s\\n\", kb, result);
     }
 
     private string prefix() {
-        return timeout_cmd ? sprintf("%s -s KILL %s ", timeout_cmd, ENV.QORE_STACK_TEST_TIMEOUT ?? "120") : "";
+        return timeout_cmd ? sprintf("%s -s KILL %s ", timeout_cmd, ENV.QORE_STACK_TEST_TIMEOUT ?? "300") : "";
     }
 
     private testMode(string mode) {

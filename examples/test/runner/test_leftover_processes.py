@@ -137,8 +137,9 @@ class LeftoverProcessesTest(unittest.TestCase):
                 """)
             runner = None
             try:
+                # Append for the two tee writers, as in test_descendant_stacks.stack_runner().
                 output_path = tree.root / "runner.out"
-                with open(output_path, "wb") as output_file:
+                with open(output_path, "ab") as output_file:
                     runner = subprocess.Popen(["sh", str(RUN_TESTS)], cwd=tree.root, env=tree.env(),
                                               stdout=output_file, stderr=subprocess.STDOUT, pass_fds=(ready_fd,),
                                               preexec_fn=no_core_dumps)

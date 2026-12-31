@@ -38,7 +38,7 @@
 module HttpServerAsyncIo {
     # NOTE: this module is new in Qore 3.0 and has not been in a release yet; its version counts the changes that
     # callers may need to require (%requires HttpServerAsyncIo >= <version>) until then
-    version = "1.24";
+    version = "1.25";
     desc = "Async I/O support for HttpServer";
     author = "Qore Technologies, s.r.o.";
     url = "https://qore.org";
@@ -295,6 +295,14 @@ module HttpServerAsyncIo {
     So the requests that wait in their connections, and their bodies, are bounded for each connection only.
 
     @section httpserverasyncio_relnotes Release Notes
+
+    @subsection httpserverasyncio_v1_25 Version 1.25
+    - @ref HttpServerAsyncIo::HttpAcceptPollOperation "HttpAcceptPollOperation" uses the TLS settings that it is given
+      also if the listener has a certificate or the caller runs the handshake, and those of the listener if they are
+      not given (\c ssl_accept_all_certs and \c http_version had defaults that replaced them), and it does not change
+      the listener
+    - an @ref HttpServerAsyncIo::HttpAcceptPollOperation "HttpAcceptPollOperation" that runs the TLS handshake refuses
+      a private key that is not that of the certificate when it is created
 
     @subsection httpserverasyncio_v1_24 Version 1.24
     - stopping a server or a listener no longer waits for unrelated callbacks of sandboxed code

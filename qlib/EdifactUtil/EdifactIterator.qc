@@ -138,6 +138,22 @@ while (i.next()) {
             return new FileInputStream(path);
         }
 
+        #! Returns @ref True if the data of the file or location can be read only once, as those of a named pipe
+        /** @param path the path or location, which has been opened
+
+            @return @ref True if the data can be read only once
+
+            @since %EdifactUtil 1.7
+        */
+        static bool isReadOnce(string path) {
+            if (path =~ /^[a-z]+:\/\//) {
+                return FileLocationHandler::isReadOnceLocation(path);
+            }
+            check_creator_file_access("the path of an EDIFACT file iterator");
+            *string type = hstat(path).type;
+            return exists type && type != "REGULAR" && type != "DIRECTORY";
+        }
+
         #! Returns the file path
         string getPath() {
             return m_path;

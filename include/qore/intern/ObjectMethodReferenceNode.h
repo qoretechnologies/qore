@@ -33,6 +33,7 @@
 
 #define _QORE_OBJECTMETHODREFERENCE_H
 
+#include "qore/intern/QoreRetryableOnce.h"
 #include <atomic>
 #include <string>
 
@@ -110,7 +111,7 @@ private:
     //! true if the reference to the method of the cached class is made with the method, false if by name
     mutable bool rt_resolved = false;
     //! serializes filling the cache
-    mutable QoreThreadLock lck;
+    mutable QoreForkSafeMutex lck;
 
     DLLLOCAL virtual ~ParseObjectMethodReferenceNode();
 

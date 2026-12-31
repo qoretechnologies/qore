@@ -358,6 +358,7 @@ public class HttpClientIoSharedOwnerBase inherits QUnit::Test {
             addPartCase(4, "a race of protocols that goes on in the background", \raceInBackground());
             addPartCase(4, "the policy of a caller that may only use UDP", \raceUdpOnly());
             addPartCase(4, "the policy changes before HTTP/2 starts", \racePolicyHttp2());
+            addPartCase(4, "the policy changes while HTTP/2 may start", \racePolicyHttp2Changed());
             addPartCase(4, "the policy changes before HTTP/1.1 starts", \racePolicyHttp1());
         }
         set_return_value(main());
@@ -906,32 +907,82 @@ public class HttpClientIoSharedOwnerBase inherits QUnit::Test {
     }
 
     private racePolicyHttp2() {
+        # HappyEyeballsStaggerMs is a fixed client-side timer that no server event can delay without either
+        # completing or failing HTTP/3 early, so only the debug race-step hook can guarantee that the policy changes
+        # before the next step starts HTTP/2; racePolicyHttp2Changed() below checks the final state in every build
+        if (!Option::HAVE_LIBRARY_DEBUGGING) {
+            testSkip("needs a debug build of the library to hold the race before HTTP/2 starts");
+        }
         hash<auto> race = getRace(tls_port, {"connect_timeout": PolicyConnectMs});
+        SandboxManager manager();
+        manager.setNetworkDefaultPolicy(True);
+        Program p = getPolicyProgram(manager);
+        bool policy_changed = False;
+        # closeAll() drains in-flight race steps before locals are destroyed, also on early failure
+        on_exit race.mgr.closeAll();
+        on_exit setStepHook();
+        string path = nextPath("now");
+        string race_key = HttpClientConnectionManager::getPoolKey(parse_url(race.url));
+        # mutate the policy directly inside the non-blocking "step" hook (which runs under async_race_lock) instead of
+        # waiting on a Counter from the main thread, avoiding any AB-BA deadlock with heWatchAsyncRaceIntern()
+        setStepHook(nothing sub (string key, string point) {
+            if (key == race_key && point == "step" && !policy_changed) {
+                policy_changed = True;
+                manager.addNetworkDeniedIPRange("127.0.0.0/8");
+            }
+        });
+        auto f = p.callFunction("run", auto sub () { return race.mgr.requestAsync(race.url, "GET", path); });
+        assertThrows("NETWORK-ACCESS-DENIED", \f.get());
+        assertTrue(policy_changed, "policy changed before HTTP/2 started");
+        assertEq(0, race.relay.getAccepted(), "no TCP connection was made");
+        assertEq(0, race.mgr.getStats().total_usable_connections, "no usable connection was pooled");
+    }
+
+    #! The policy changes concurrently with the HTTP/3 head start: whether HTTP/2 was denied before connecting,
+    #! connected before the policy changed and was denied on acquisition, or served the first request before the
+    #! change, the caller is denied afterwards and the owner still gets a single pooled connection
+    private racePolicyHttp2Changed() {
+        # use TimeoutMs so a slow TLS handshake under load cannot time out (qore#9971), and RefusedUdpPort so HTTP/3
+        # settles immediately via Version Negotiation without waiting on a timer or releasing the UDP port
+        hash<auto> race = getRace(tls_port, NOTHING, True);
+        on_exit race.udp_guard.close();
+        on_exit race.mgr.closeAll();
         string path = nextPath("now");
         SandboxManager manager();
         manager.setNetworkDefaultPolicy(True);
         Program p = getPolicyProgram(manager);
-        # HTTP/3 has a head start: the next step of the race starts HTTP/2; without the hook of a debug build, the
-        # policy must change before
-        Counter changed(1);
-        if (Option::HAVE_LIBRARY_DEBUGGING) {
-            setStepHook(nothing sub (string key, string point) {
-                if (point == "step") {
-                    changed.waitForZero();
-                }
-            });
+        auto f = p.callFunction("run", auto sub () { return race.mgr.requestAsync(race.url, "GET", path); });
+        manager.addNetworkDeniedIPRange("127.0.0.0/8");
+        bool denied = False;
+        try {
+            hash<auto> res = f.get();
+            assertEq(200, res.status_code, "if HTTP/2 ran before the policy changed, the request succeeded");
+        } catch (hash<ExceptionInfo> ex) {
+            assertEq("NETWORK-ACCESS-DENIED", ex.err, "otherwise the changed policy refused the request");
+            denied = True;
         }
-        on_exit if (Option::HAVE_LIBRARY_DEBUGGING) {
-            setStepHook();
+        int accepted = race.relay.getAccepted();
+        if (denied) {
+            assertTrue(accepted == 0 || accepted == 1, "at most one TCP connection was made");
+        } else {
+            assertEq(1, accepted, "one TCP connection served the request");
         }
-        auto f;
-        {
-            on_exit changed.dec();
-            f = p.callFunction("run", auto sub () { return race.mgr.requestAsync(race.url, "GET", path); });
-            manager.addNetworkDeniedIPRange("127.0.0.0/8");
-        }
-        assertThrows("NETWORK-ACCESS-DENIED", \f.get());
-        assertEq(0, race.relay.getAccepted(), "no TCP connection was made");
+        # a refused connection is closed before the error is reported and leaves the pool asynchronously afterwards,
+        # so compare against total_usable_connections
+        assertEq(accepted, race.mgr.getStats().total_usable_connections, "usable pooled count matches the outcome");
+        # in every order, the caller is denied afterwards without opening another connection
+        assertThrows("NETWORK-ACCESS-DENIED", \p.callFunction(), ("run",
+            auto sub () { return SharedRequests::request(race.mgr, race.url, path); }));
+        assertThrows("NETWORK-ACCESS-DENIED", \p.callFunction(), ("run",
+            auto sub () { return SharedRequests::async(race.mgr, race.url, path); }));
+        assertEq(accepted, race.relay.getAccepted(), "denied caller opens no new connection");
+        # the owner is not affected and uses one connection in total (new if denied before connect, reused otherwise)
+        assertEq(200, SharedRequests::Call(race.mgr, race.url, path));
+        assertEq(1, race.relay.getAccepted(), "one connection serves the owner");
+        assertEq(1, race.mgr.getStats().total_usable_connections, "one usable connection is pooled");
+        # and the caller is still denied with that pooled connection open
+        assertThrows("NETWORK-ACCESS-DENIED", \p.callFunction(), ("run",
+            auto sub () { return SharedRequests::request(race.mgr, race.url, path); }));
     }
 
     private setStepHook(*code hook) {

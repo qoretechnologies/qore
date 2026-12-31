@@ -421,9 +421,15 @@ module StripeDataProvider {
     - a delivery that comes while the trigger is stopped has no event, and starting a trigger that is active does
       nothing
     - a trigger does not start if the answer to the registration has no ID that can be used; the error has the reason
-      that Stripe gives, without the address of the webhook and the login
+      that Stripe gives, without the address of the webhook and the login, and does not name the event any more
     - a delivery that comes before Stripe's answer with the signing secret is refused with an error, so that Stripe
       sends it again; before, it was dropped, and its event was lost
+    - for classes that inherit @ref StripeDataProvider::StripeBaseEventDataProvider "StripeBaseEventDataProvider":
+      \c handleWebhookEvent() and \c verifyAndParse() have the signing secret as their second argument, the members
+      \c webhook_info, \c endpoint_id and \c webhook_secret are replaced by \c state, and
+      \c registerStripeEndpoint(), \c getRawBody() and \c getSignatureHeader() are gone;
+      \c stopEventsIntern() has the argument \c last, with which the destructor calls it
+    - a delivery with two signature headers has no event: it is dropped with a line in the log
 
     @subsection stripedataproviderv1_6 StripeDataProvider v1.6
     - a delivery whose signed time is not a number of seconds is refused with a line in the log; before, a number that

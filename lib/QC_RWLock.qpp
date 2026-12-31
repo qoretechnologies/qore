@@ -33,6 +33,7 @@
 #include <qore/QoreSandboxManager.h>
 #include "qore/intern/QC_RWLock.h"
 #include "qore/intern/QC_AbstractSmartLock.h"
+#include "qore/intern/QoreProgramObjectLockOps.h"
 
 //! The RWLock class implements a read-write thread lock
 /** @par Overview
@@ -63,6 +64,16 @@
     inherit @ref Qore::Thread::AbstractThreadResource "AbstractThreadResource" explicitly as a part of the exported API,
     and the internal @ref Qore::Thread::AbstractThreadResource::cleanup() "AbstractThreadResource::cleanup()" method
     cannot be overridden or suppressed.
+
+    @note
+    In a child process created with @ref Qore::fork() "fork()", a lock that a thread of the parent process held at that
+    moment is never released, as that thread does not exist in the child: a thread there that would wait
+    for it gets a \c LOCK-ERROR exception at once, with or without a timeout.  A read lock can still be shared with such
+    a reader, but the write lock cannot be taken any more.
+    The one exception is a lock that a thread of the parent was just taking or releasing at that moment: a thread of
+    the child can wait for it for ever.
+    The locks that the thread that called @ref Qore::fork() "fork()" holds are held by it in the child as well, and it
+    can release them there.
 
     @note This class is not available with the @ref PO_NO_THREAD_CLASSES parse option.
  */
@@ -314,7 +325,7 @@ int num = rwl.getReadWaiting();
     @endcode
 */
 int RWLock::getReadWaiting() [flags=CONSTANT] {
-    return rwl->getReadWaiting();
+    return qore_rwlock_intern_ops(rwl).getWaiting(true);
 }
 
 //! Returns the number of threads waiting on the write lock
@@ -326,7 +337,7 @@ int num = rwl.getWriteWaiting();
     @endcode
 */
 int RWLock::getWriteWaiting() [flags=CONSTANT] {
-    return rwl->getWriteWaiting();
+    return qore_rwlock_intern_ops(rwl).getWaiting(false);
 }
 
 //! Returns @ref True if the current thread is holding either the read lock or the write lock, @ref False if not

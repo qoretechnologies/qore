@@ -35,6 +35,8 @@ public class ZohoInventoryWatchDataProviderBase inherits ZohoInventoryDataProvid
         #! Constructor options for watch providers
         const WatchConstructorOptions = BaseConstructorOptions + {
             "organization_id": <DataProviderOptionInfo>{
+                "preselected": True,
+                "ref_data": "organizations",
                 "display_name": "Organization",
                 "short_desc": "Zoho Inventory organization",
                 "type": AbstractDataProviderTypeMap."*softstring",

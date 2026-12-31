@@ -583,6 +583,7 @@ class RestHandlerSessionBasesTest inherits QUnit::Test {
         checkOther(c, tid, "b", "b");
         assertEq(("early", tid, True), get(c, "early"), "the session continues on its thread");
     }
+
     #! the first parent class gives the object to a server, and the handler has a schema validator and a REST class: no
     #! class is served before the constructor of RestHandler has run
     earlyClassTest() {

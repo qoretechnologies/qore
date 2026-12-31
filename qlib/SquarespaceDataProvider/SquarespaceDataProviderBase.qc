@@ -351,7 +351,7 @@ public class SquarespaceDataProviderBase inherits DataProvider::AbstractDataProv
                 checkResponse(response);
                 return response.body ?? {};
             } catch (hash<ExceptionInfo> ex) {
-                if (retryRequest(ex, \retries)) {
+                if (retryRequest(method, ex, \retries, hdr && hdr{IdempotencyKeyHeader}.val())) {
                     continue;
                 }
                 rethrow;
@@ -360,11 +360,17 @@ public class SquarespaceDataProviderBase inherits DataProvider::AbstractDataProv
     }
 
     #! Checks if a request should be retried
-    /** @param ex the exception info
+    /** @param method the HTTP method
+        @param ex the exception info
         @param retries reference to retry counter
+        @param replay_safe whether doPostOnce() supplied a stable idempotency key
         @return True if the request should be retried
     */
-    private bool retryRequest(hash<ExceptionInfo> ex, reference<int> retries) {
+    private bool retryRequest(string method, hash<ExceptionInfo> ex, reference<int> retries,
+            bool replay_safe) {
+        if (!RestClientIo::RestClientIo::canRepeatRequest(method, ex, replay_safe)) {
+            return False;
+        }
         if (retries >= MaxRetries || DataProviderRetryUtil::retriesSuppressed()) {
             return False;
         }

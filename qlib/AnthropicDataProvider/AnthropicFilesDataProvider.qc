@@ -328,7 +328,7 @@ public class AnthropicFileUploadDataProvider inherits AnthropicDataProviderCommo
                 }
                 return parse_json(raw.body, json_peer_parse_options());
             } catch (hash<ExceptionInfo> ex) {
-                if (retry(ex, \retries)) {
+                if (retry(ex, \retries, "POST")) {
                     continue;
                 }
                 rethrow;

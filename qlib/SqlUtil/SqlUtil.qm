@@ -45,7 +45,7 @@
 # enable all warnings
 
 module SqlUtil {
-    version = "3.41";
+    version = "3.42";
     desc = "user module for working with SQL data";
     author = "David Nichols <david@qore.org>";
     url = "http://qore.org";
@@ -814,6 +814,12 @@ SandboxManager::transferObjectToProgram(ds, tenant_pgm);
     @ref TableMapper::RawSqlStatementOutboundMapper "RawSqlStatementOutboundMapper" (qore#9135).
 */
 /** @page sqlutil_relnotes Release Notes for the SqlUtil Module
+
+    @section sqlutilv3_42 SqlUtil v3.42
+    - added @ref SqlUtil::AbstractTable::describeForeignConstraints() "AbstractTable::describeForeignConstraints()"
+      (and @ref SqlUtil::ForeignConstraintInfo / @ref SqlUtil::ForeignConstraintColumnPairInfo) to return read-only
+      catalog descriptions of foreign constraints with owners, referenced key names, ordered column pairs, and
+      enforcement/validation metadata (<a href="https://github.com/qoretechnologies/qore/issues/9931">issue 9931</a>)
 
     @section sqlutilv3_41 SqlUtil v3.41
     - qualified column references in join conditions and queries now resolve aliases starting with an underscore
@@ -14931,6 +14937,84 @@ AbstractForeignConstraint ix = fcs.fk_jobs_job_defs;
         bool equal(ForeignConstraintTarget targ) {
             return table != targ.table || (columns.keys() != targ.columns.keys()) ? False : True;
         }
+    }
+
+    #! Describes one ordered column pair of a foreign constraint
+    /** @since SqlUtil 3.42
+    */
+    public hashdecl ForeignConstraintColumnPairInfo {
+        #! Name of the referencing column on the source table
+        string source_column;
+
+        #! Name of the referenced column on the target table, or @ref nothing if the catalog does not expose it
+        *string target_column;
+    }
+
+    #! Catalog description of a foreign constraint on a table
+    /** Returned by @ref SqlUtil::AbstractTable::describeForeignConstraints() "AbstractTable::describeForeignConstraints()".
+
+        @par Identifier Case Conventions by Driver
+        Identifiers (\c name, \c source_owner, \c source_table, \c target_owner, \c target_table,
+        \c referenced_key_owner, \c referenced_key, and column names in \c columns) follow each driver's own catalog
+        convention symmetrically for source and target:
+        - PostgreSQL (@ref PgsqlSqlUtilBase::PgsqlTable "PgsqlTable"): exact unquoted catalog names as stored in
+          \c pg_catalog (preserves mixed-case quoted identifiers).
+        - Oracle (@ref OracleSqlUtilBase::OracleTable "OracleTable"): respects the table's \c native_case option
+          (\c True returns exact catalog case; \c False returns lower case) identically across all fields.
+        - SQL Server (@ref MssqlSqlUtilBase::MssqlTable "MssqlTable"): lower-cased catalog names symmetrically for
+          source and target; Sybase raises \c UNSUPPORTED-OPERATION.
+        - MySQL / MariaDB (@ref MysqlSqlUtil::MysqlTable "MysqlTable"): exact catalog names as stored in
+          \c information_schema.
+        - Firebird (@ref XdbcFirebirdSqlUtilBase::XdbcFirebirdTable "XdbcFirebirdTable"): lower-cased trimmed catalog
+          names symmetrically for source and target; owner fields are @ref nothing.
+        - SQLite 3 (@ref Sqlite3SqlUtil::Sqlite3Table "Sqlite3Table"): exact catalog names as reported by
+          \c pragma \c foreign_key_list; SQLite's catalog does not store foreign constraint names, so \c name is
+          @ref nothing while the returned hash key is the synthetic name \c "sqlite_fk_<id>".
+
+        @since SqlUtil 3.42
+    */
+    public hashdecl ForeignConstraintInfo {
+        #! Constraint name as stored in the catalog, or @ref nothing when the catalog has no constraint name (SQLite)
+        *string name;
+
+        #! Source table schema or owner, or @ref nothing when the database has no schema/owner
+        *string source_owner;
+
+        #! Source table name
+        string source_table;
+
+        #! Target table schema or owner, or @ref nothing when the database has no schema/owner or the catalog does not expose it
+        *string target_owner;
+
+        #! Target table name, or @ref nothing if the catalog does not expose the referenced table (for example, an inaccessible cross-schema key in Oracle)
+        *string target_table;
+
+        #! Owner or schema of the referenced primary key, unique constraint, or unique index, or @ref nothing if unavailable
+        *string referenced_key_owner;
+
+        #! Name of the referenced primary key, unique constraint, or unique index, or @ref nothing if unavailable
+        *string referenced_key;
+
+        #! Ordered referencing-to-referenced column pairs in key position order
+        list<hash<ForeignConstraintColumnPairInfo>> columns;
+
+        #! Whether the constraint is enforced, or @ref nothing if the server version or catalog does not track enforcement
+        *bool enforced;
+
+        #! Whether existing rows are validated or trusted against the constraint, or @ref nothing if the server version or catalog does not track validation
+        *bool validated;
+
+        #! Whether the constraint is deferrable, or @ref nothing if the database does not support or expose deferrability
+        *bool deferrable;
+
+        #! Whether the constraint is initially deferred, or @ref nothing if the database does not support or expose deferrability
+        *bool initially_deferred;
+
+        #! Canonical upper-case \c ON \c DELETE referential action (see @ref fk_actions), or @ref nothing for the default (\c NO \c ACTION)
+        *string on_delete;
+
+        #! Canonical upper-case \c ON \c UPDATE referential action (see @ref fk_actions), or @ref nothing for the default (\c NO \c ACTION)
+        *string on_update;
     }
 
     /** @defgroup fk_actions Foreign Constraint Referential Actions

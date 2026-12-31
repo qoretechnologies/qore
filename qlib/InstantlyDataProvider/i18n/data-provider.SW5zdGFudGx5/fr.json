@@ -4083,6 +4083,18 @@
           "source": "This event is triggered when a reply is received to a campaign email.",
           "message": "Cet événement est déclenché lorsqu'une réponse à un e-mail de campagne est reçue."
         },
+        "app.SW5zdGFudGx5.action.cmVwbHktcmVjZWl2ZWQ.option.Y2FtcGFpZ25faWQ.display_name": {
+          "source": "Campaign ID",
+          "message": "ID de la campagne"
+        },
+        "app.SW5zdGFudGx5.action.cmVwbHktcmVjZWl2ZWQ.option.Y2FtcGFpZ25faWQ.short_desc": {
+          "source": "The campaign to watch for events",
+          "message": "Campagne dont les événements sont surveillés"
+        },
+        "app.SW5zdGFudGx5.action.cmVwbHktcmVjZWl2ZWQ.option.Y2FtcGFpZ25faWQ.desc": {
+          "source": "The Instantly campaign ID to monitor for events. If not specified, watches all campaigns.",
+          "message": "Identifiant de la campagne Instantly dont les événements sont surveillés. À défaut, toutes les campagnes sont surveillées."
+        },
         "app.SW5zdGFudGx5.action.ZW1haWwtYm91bmNlZA.display_name": {
           "source": "Email bounced",
           "message": "E-mail rejeté"
@@ -4094,6 +4106,18 @@
         "app.SW5zdGFudGx5.action.ZW1haWwtYm91bmNlZA.desc": {
           "source": "This event is triggered when a campaign email bounces.",
           "message": "Cet événement est déclenché lorsqu'un e-mail de campagne est rejeté (bounce)."
+        },
+        "app.SW5zdGFudGx5.action.ZW1haWwtYm91bmNlZA.option.Y2FtcGFpZ25faWQ.display_name": {
+          "source": "Campaign ID",
+          "message": "ID de la campagne"
+        },
+        "app.SW5zdGFudGx5.action.ZW1haWwtYm91bmNlZA.option.Y2FtcGFpZ25faWQ.short_desc": {
+          "source": "The campaign to watch for events",
+          "message": "Campagne dont les événements sont surveillés"
+        },
+        "app.SW5zdGFudGx5.action.ZW1haWwtYm91bmNlZA.option.Y2FtcGFpZ25faWQ.desc": {
+          "source": "The Instantly campaign ID to monitor for events. If not specified, watches all campaigns.",
+          "message": "Identifiant de la campagne Instantly dont les événements sont surveillés. À défaut, toutes les campagnes sont surveillées."
         },
         "app.SW5zdGFudGx5.action.bGVhZC1pbnRlcmVzdGVk.display_name": {
           "source": "Lead interested",
@@ -4107,6 +4131,18 @@
           "source": "This event is triggered when a lead's interest status changes to interested.",
           "message": "Cet événement est déclenché lorsque le statut d'intérêt d'un prospect passe à intéressé."
         },
+        "app.SW5zdGFudGx5.action.bGVhZC1pbnRlcmVzdGVk.option.Y2FtcGFpZ25faWQ.display_name": {
+          "source": "Campaign ID",
+          "message": "ID de la campagne"
+        },
+        "app.SW5zdGFudGx5.action.bGVhZC1pbnRlcmVzdGVk.option.Y2FtcGFpZ25faWQ.short_desc": {
+          "source": "The campaign to watch for events",
+          "message": "Campagne dont les événements sont surveillés"
+        },
+        "app.SW5zdGFudGx5.action.bGVhZC1pbnRlcmVzdGVk.option.Y2FtcGFpZ25faWQ.desc": {
+          "source": "The Instantly campaign ID to monitor for events. If not specified, watches all campaigns.",
+          "message": "Identifiant de la campagne Instantly dont les événements sont surveillés. À défaut, toutes les campagnes sont surveillées."
+        },
         "app.SW5zdGFudGx5.action.Y2FtcGFpZ24tY29tcGxldGVk.display_name": {
           "source": "Campaign completed",
           "message": "Campagne terminée"
@@ -4118,6 +4154,18 @@
         "app.SW5zdGFudGx5.action.Y2FtcGFpZ24tY29tcGxldGVk.desc": {
           "source": "This event is triggered when a campaign finishes sending all its emails.",
           "message": "Cet événement est déclenché lorsqu'une campagne a terminé l'envoi de tous ses e-mails."
+        },
+        "app.SW5zdGFudGx5.action.Y2FtcGFpZ24tY29tcGxldGVk.option.Y2FtcGFpZ25faWQ.display_name": {
+          "source": "Campaign ID",
+          "message": "ID de la campagne"
+        },
+        "app.SW5zdGFudGx5.action.Y2FtcGFpZ24tY29tcGxldGVk.option.Y2FtcGFpZ25faWQ.short_desc": {
+          "source": "The campaign to watch for events",
+          "message": "Campagne dont les événements sont surveillés"
+        },
+        "app.SW5zdGFudGx5.action.Y2FtcGFpZ24tY29tcGxldGVk.option.Y2FtcGFpZ25faWQ.desc": {
+          "source": "The Instantly campaign ID to monitor for events. If not specified, watches all campaigns.",
+          "message": "Identifiant de la campagne Instantly dont les événements sont surveillés. À défaut, toutes les campagnes sont surveillées."
         }
       }
     }

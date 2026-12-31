@@ -286,9 +286,27 @@ public class FixedLengthAbstractWriter inherits FixedLengthBase {
                 return float(s) == value && s.find("e") < 0 ? s : getFloatText(value, length, enc);
             case NT_NUMBER:
                 checkFinite(field, value.infp() || value.nanp());
-                return number(s) == value
-                    ? s
-                    : DataProvider::getNumberText(value) ?? DataProvider::getExactNumberText(value);
+                if (number(s) == value) {
+                    return s;
+                }
+                string text = DataProvider::getNumberText(value) ?? DataProvider::getExactNumberText(value);
+                # Decimal inputs recreate their precision. A sum can instead have a short decimal
+                # spelling at its own precision (1 + 1e-21), even if parsing it adds precision.
+                if (text.size() >= s.size() + 10 && text =~ /0{10}|9{10}/) {
+                    number parsed = number(text);
+                    # A 128-bit operand can introduce a relative error of about 3e-39.
+                    # Keep the longer text if it is within a few such errors of the result.
+                    if (parsed.prec() > value.prec() && abs(number(s) - value) <= abs(value) * 1e-20n
+                            && abs(parsed - value) > abs(value) * 1e-38n) {
+                        return s;
+                    }
+                    # Repeated addition can reach the precision limit with a much longer exact
+                    # spelling of the accumulated error. Only omit errors below the output precision.
+                    if (parsed.prec() < value.prec() && abs(number(s) - value) <= abs(value) * 1e-36n) {
+                        return s;
+                    }
+                }
+                return text;
         }
         return s;
     }

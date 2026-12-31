@@ -6427,13 +6427,33 @@
           "source": "Zoho Invoice organization",
           "message": "Organizacja Zoho Invoice"
         },
+        "app.Wm9ob0ludm9pY2U.action.bmV3LWludm9pY2U.option.b3JnYW5pemF0aW9uX2lk.desc": {
+          "source": "The ID of the organization to watch; without it, the requests have the organization of the REST client, if it has one",
+          "message": "Identyfikator monitorowanej organizacji. Jeśli go pominięto, używana jest organizacja klienta REST, o ile ją ustawiono."
+        },
         "app.Wm9ob0ludm9pY2U.action.bmV3LWludm9pY2U.option.cG9sbF9pbnRlcnZhbA.display_name": {
           "source": "Poll interval",
           "message": "Interwał skanowania"
         },
         "app.Wm9ob0ludm9pY2U.action.bmV3LWludm9pY2U.option.cG9sbF9pbnRlcnZhbA.short_desc": {
-          "source": "How often to check for new invoices (seconds)",
-          "message": "Jak często sprawdzać nowe faktury (w sekundach)"
+          "source": "How often to poll for new records (seconds)",
+          "message": "Jak często sprawdzać nowe rekordy (sekundy)"
+        },
+        "app.Wm9ob0ludm9pY2U.action.bmV3LWludm9pY2U.option.cG9sbF9pbnRlcnZhbA.desc": {
+          "source": "Polling interval in seconds (minimum 30)",
+          "message": "Interwał odpytywania w sekundach (minimum 30)"
+        },
+        "app.Wm9ob0ludm9pY2U.action.bmV3LWludm9pY2U.option.c3RhcnRfZGF0ZQ.display_name": {
+          "source": "Start date",
+          "message": "Data rozpoczęcia"
+        },
+        "app.Wm9ob0ludm9pY2U.action.bmV3LWludm9pY2U.option.c3RhcnRfZGF0ZQ.short_desc": {
+          "source": "Only detect records created after this date",
+          "message": "Wykrywaj tylko rekordy utworzone po tej dacie"
+        },
+        "app.Wm9ob0ludm9pY2U.action.bmV3LWludm9pY2U.option.c3RhcnRfZGF0ZQ.desc": {
+          "source": "Only detect records created after this date/time",
+          "message": "Wykrywaj tylko rekordy utworzone po tej dacie i godzinie"
         },
         "app.Wm9ob0ludm9pY2U.action.bmV3LWNvbnRhY3Q.display_name": {
           "source": "New contact",
@@ -6455,13 +6475,33 @@
           "source": "Zoho Invoice organization",
           "message": "Organizacja Zoho Invoice"
         },
+        "app.Wm9ob0ludm9pY2U.action.bmV3LWNvbnRhY3Q.option.b3JnYW5pemF0aW9uX2lk.desc": {
+          "source": "The ID of the organization to watch; without it, the requests have the organization of the REST client, if it has one",
+          "message": "Identyfikator monitorowanej organizacji. Jeśli go pominięto, używana jest organizacja klienta REST, o ile ją ustawiono."
+        },
         "app.Wm9ob0ludm9pY2U.action.bmV3LWNvbnRhY3Q.option.cG9sbF9pbnRlcnZhbA.display_name": {
           "source": "Poll interval",
           "message": "Interwał skanowania"
         },
         "app.Wm9ob0ludm9pY2U.action.bmV3LWNvbnRhY3Q.option.cG9sbF9pbnRlcnZhbA.short_desc": {
-          "source": "How often to check for new contacts (seconds)",
-          "message": "Jak często sprawdzać nowe kontakty (w sekundach)"
+          "source": "How often to poll for new records (seconds)",
+          "message": "Jak często sprawdzać nowe rekordy (sekundy)"
+        },
+        "app.Wm9ob0ludm9pY2U.action.bmV3LWNvbnRhY3Q.option.cG9sbF9pbnRlcnZhbA.desc": {
+          "source": "Polling interval in seconds (minimum 30)",
+          "message": "Interwał odpytywania w sekundach (minimum 30)"
+        },
+        "app.Wm9ob0ludm9pY2U.action.bmV3LWNvbnRhY3Q.option.c3RhcnRfZGF0ZQ.display_name": {
+          "source": "Start date",
+          "message": "Data rozpoczęcia"
+        },
+        "app.Wm9ob0ludm9pY2U.action.bmV3LWNvbnRhY3Q.option.c3RhcnRfZGF0ZQ.short_desc": {
+          "source": "Only detect records created after this date",
+          "message": "Wykrywaj tylko rekordy utworzone po tej dacie"
+        },
+        "app.Wm9ob0ludm9pY2U.action.bmV3LWNvbnRhY3Q.option.c3RhcnRfZGF0ZQ.desc": {
+          "source": "Only detect records created after this date/time",
+          "message": "Wykrywaj tylko rekordy utworzone po tej dacie i godzinie"
         },
         "app.Wm9ob0ludm9pY2U.action.bmV3LWVzdGltYXRl.display_name": {
           "source": "New estimate",
@@ -6483,13 +6523,33 @@
           "source": "Zoho Invoice organization",
           "message": "Organizacja Zoho Invoice"
         },
+        "app.Wm9ob0ludm9pY2U.action.bmV3LWVzdGltYXRl.option.b3JnYW5pemF0aW9uX2lk.desc": {
+          "source": "The ID of the organization to watch; without it, the requests have the organization of the REST client, if it has one",
+          "message": "Identyfikator monitorowanej organizacji. Jeśli go pominięto, używana jest organizacja klienta REST, o ile ją ustawiono."
+        },
         "app.Wm9ob0ludm9pY2U.action.bmV3LWVzdGltYXRl.option.cG9sbF9pbnRlcnZhbA.display_name": {
           "source": "Poll interval",
           "message": "Interwał skanowania"
         },
         "app.Wm9ob0ludm9pY2U.action.bmV3LWVzdGltYXRl.option.cG9sbF9pbnRlcnZhbA.short_desc": {
-          "source": "How often to check for new estimates (seconds)",
-          "message": "Jak często sprawdzać nowe kosztorysy (w sekundach)"
+          "source": "How often to poll for new records (seconds)",
+          "message": "Jak często sprawdzać nowe rekordy (sekundy)"
+        },
+        "app.Wm9ob0ludm9pY2U.action.bmV3LWVzdGltYXRl.option.cG9sbF9pbnRlcnZhbA.desc": {
+          "source": "Polling interval in seconds (minimum 30)",
+          "message": "Interwał odpytywania w sekundach (minimum 30)"
+        },
+        "app.Wm9ob0ludm9pY2U.action.bmV3LWVzdGltYXRl.option.c3RhcnRfZGF0ZQ.display_name": {
+          "source": "Start date",
+          "message": "Data rozpoczęcia"
+        },
+        "app.Wm9ob0ludm9pY2U.action.bmV3LWVzdGltYXRl.option.c3RhcnRfZGF0ZQ.short_desc": {
+          "source": "Only detect records created after this date",
+          "message": "Wykrywaj tylko rekordy utworzone po tej dacie"
+        },
+        "app.Wm9ob0ludm9pY2U.action.bmV3LWVzdGltYXRl.option.c3RhcnRfZGF0ZQ.desc": {
+          "source": "Only detect records created after this date/time",
+          "message": "Wykrywaj tylko rekordy utworzone po tej dacie i godzinie"
         },
         "app.Wm9ob0ludm9pY2U.action.bmV3LWV4cGVuc2U.display_name": {
           "source": "New expense",
@@ -6511,13 +6571,33 @@
           "source": "Zoho Invoice organization",
           "message": "Organizacja Zoho Invoice"
         },
+        "app.Wm9ob0ludm9pY2U.action.bmV3LWV4cGVuc2U.option.b3JnYW5pemF0aW9uX2lk.desc": {
+          "source": "The ID of the organization to watch; without it, the requests have the organization of the REST client, if it has one",
+          "message": "Identyfikator monitorowanej organizacji. Jeśli go pominięto, używana jest organizacja klienta REST, o ile ją ustawiono."
+        },
         "app.Wm9ob0ludm9pY2U.action.bmV3LWV4cGVuc2U.option.cG9sbF9pbnRlcnZhbA.display_name": {
           "source": "Poll interval",
           "message": "Interwał skanowania"
         },
         "app.Wm9ob0ludm9pY2U.action.bmV3LWV4cGVuc2U.option.cG9sbF9pbnRlcnZhbA.short_desc": {
-          "source": "How often to check for new expenses (seconds)",
-          "message": "Jak często sprawdzać nowe wydatki (w sekundach)"
+          "source": "How often to poll for new records (seconds)",
+          "message": "Jak często sprawdzać nowe rekordy (sekundy)"
+        },
+        "app.Wm9ob0ludm9pY2U.action.bmV3LWV4cGVuc2U.option.cG9sbF9pbnRlcnZhbA.desc": {
+          "source": "Polling interval in seconds (minimum 30)",
+          "message": "Interwał odpytywania w sekundach (minimum 30)"
+        },
+        "app.Wm9ob0ludm9pY2U.action.bmV3LWV4cGVuc2U.option.c3RhcnRfZGF0ZQ.display_name": {
+          "source": "Start date",
+          "message": "Data rozpoczęcia"
+        },
+        "app.Wm9ob0ludm9pY2U.action.bmV3LWV4cGVuc2U.option.c3RhcnRfZGF0ZQ.short_desc": {
+          "source": "Only detect records created after this date",
+          "message": "Wykrywaj tylko rekordy utworzone po tej dacie"
+        },
+        "app.Wm9ob0ludm9pY2U.action.bmV3LWV4cGVuc2U.option.c3RhcnRfZGF0ZQ.desc": {
+          "source": "Only detect records created after this date/time",
+          "message": "Wykrywaj tylko rekordy utworzone po tej dacie i godzinie"
         },
         "app.Wm9ob0ludm9pY2U.action.bmV3LWl0ZW0.display_name": {
           "source": "New item",
@@ -6539,13 +6619,33 @@
           "source": "Zoho Invoice organization",
           "message": "Organizacja Zoho Invoice"
         },
+        "app.Wm9ob0ludm9pY2U.action.bmV3LWl0ZW0.option.b3JnYW5pemF0aW9uX2lk.desc": {
+          "source": "The ID of the organization to watch; without it, the requests have the organization of the REST client, if it has one",
+          "message": "Identyfikator monitorowanej organizacji. Jeśli go pominięto, używana jest organizacja klienta REST, o ile ją ustawiono."
+        },
         "app.Wm9ob0ludm9pY2U.action.bmV3LWl0ZW0.option.cG9sbF9pbnRlcnZhbA.display_name": {
           "source": "Poll interval",
           "message": "Interwał skanowania"
         },
         "app.Wm9ob0ludm9pY2U.action.bmV3LWl0ZW0.option.cG9sbF9pbnRlcnZhbA.short_desc": {
-          "source": "How often to check for new items (seconds)",
-          "message": "Jak często sprawdzać nowe pozycje (w sekundach)"
+          "source": "How often to poll for new records (seconds)",
+          "message": "Jak często sprawdzać nowe rekordy (sekundy)"
+        },
+        "app.Wm9ob0ludm9pY2U.action.bmV3LWl0ZW0.option.cG9sbF9pbnRlcnZhbA.desc": {
+          "source": "Polling interval in seconds (minimum 30)",
+          "message": "Interwał odpytywania w sekundach (minimum 30)"
+        },
+        "app.Wm9ob0ludm9pY2U.action.bmV3LWl0ZW0.option.c3RhcnRfZGF0ZQ.display_name": {
+          "source": "Start date",
+          "message": "Data rozpoczęcia"
+        },
+        "app.Wm9ob0ludm9pY2U.action.bmV3LWl0ZW0.option.c3RhcnRfZGF0ZQ.short_desc": {
+          "source": "Only detect records created after this date",
+          "message": "Wykrywaj tylko rekordy utworzone po tej dacie"
+        },
+        "app.Wm9ob0ludm9pY2U.action.bmV3LWl0ZW0.option.c3RhcnRfZGF0ZQ.desc": {
+          "source": "Only detect records created after this date/time",
+          "message": "Wykrywaj tylko rekordy utworzone po tej dacie i godzinie"
         },
         "app.Wm9ob0ludm9pY2U.action.bmV3LXByb2plY3Q.display_name": {
           "source": "New project",
@@ -6567,13 +6667,33 @@
           "source": "Zoho Invoice organization",
           "message": "Organizacja Zoho Invoice"
         },
+        "app.Wm9ob0ludm9pY2U.action.bmV3LXByb2plY3Q.option.b3JnYW5pemF0aW9uX2lk.desc": {
+          "source": "The ID of the organization to watch; without it, the requests have the organization of the REST client, if it has one",
+          "message": "Identyfikator monitorowanej organizacji. Jeśli go pominięto, używana jest organizacja klienta REST, o ile ją ustawiono."
+        },
         "app.Wm9ob0ludm9pY2U.action.bmV3LXByb2plY3Q.option.cG9sbF9pbnRlcnZhbA.display_name": {
           "source": "Poll interval",
           "message": "Interwał skanowania"
         },
         "app.Wm9ob0ludm9pY2U.action.bmV3LXByb2plY3Q.option.cG9sbF9pbnRlcnZhbA.short_desc": {
-          "source": "How often to check for new projects (seconds)",
-          "message": "Jak często sprawdzać nowe projekty (w sekundach)"
+          "source": "How often to poll for new records (seconds)",
+          "message": "Jak często sprawdzać nowe rekordy (sekundy)"
+        },
+        "app.Wm9ob0ludm9pY2U.action.bmV3LXByb2plY3Q.option.cG9sbF9pbnRlcnZhbA.desc": {
+          "source": "Polling interval in seconds (minimum 30)",
+          "message": "Interwał odpytywania w sekundach (minimum 30)"
+        },
+        "app.Wm9ob0ludm9pY2U.action.bmV3LXByb2plY3Q.option.c3RhcnRfZGF0ZQ.display_name": {
+          "source": "Start date",
+          "message": "Data rozpoczęcia"
+        },
+        "app.Wm9ob0ludm9pY2U.action.bmV3LXByb2plY3Q.option.c3RhcnRfZGF0ZQ.short_desc": {
+          "source": "Only detect records created after this date",
+          "message": "Wykrywaj tylko rekordy utworzone po tej dacie"
+        },
+        "app.Wm9ob0ludm9pY2U.action.bmV3LXByb2plY3Q.option.c3RhcnRfZGF0ZQ.desc": {
+          "source": "Only detect records created after this date/time",
+          "message": "Wykrywaj tylko rekordy utworzone po tej dacie i godzinie"
         }
       }
     }

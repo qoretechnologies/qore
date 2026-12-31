@@ -33,6 +33,7 @@
 #include "qore/intern/qore_program_private.h"
 #include "qore/intern/QoreForkHandlers.h"
 #include "qore/intern/QoreHashNodeIntern.h"
+#include "qore/intern/qore_list_private.h"
 #include "qore/intern/QoreThreadList.h"
 #include "qore/intern/QoreWeakContainer.h"
 #include "qore/intern/StatementBlock.h"
@@ -1095,7 +1096,7 @@ static void qore_dbg_host_path_scrub_hold_point() {
 
     A list or hash that a weak reference designates is changed in place for all its holders, also while it is read
     here, and one that a weak reference designated before can be designated again: a copy of it is scrubbed, and the
-    receiving code gets a copy in any case, or no value if the copy cannot be made, so that no later change through a
+    receiving code gets a copy in any case, made with the lock of these changes, so that no later change through a
     weak reference reaches it.  A weak reference to a list or hash itself gives no value: it can lead back to a value
     that it is in.
 
@@ -1304,7 +1305,7 @@ private:
         // made with the lock of the changes through weak references
         ValueHolder copy(qore_weak_designated_snapshot(n, false, &xs), &xs);
         if (xs) {
-            // this thread cannot wait for the lock now: no value is given
+            // no value is given for one that could not be copied
             xs.clear();
             return QoreValue();
         }
@@ -1569,7 +1570,10 @@ private:
     /** The copy is a list of \c auto values, so that any value can replace an element of a typed list (a string for a
         value of another type, no value for a list or hash beyond the depth limit)
     */
-    DLLLOCAL QoreValue scrubList(const QoreListNode& l, unsigned depth, bool& changed) {
+    DLLLOCAL QoreValue scrubList(const QoreListNode& list, unsigned depth, bool& changed) {
+        // the list is read twice; one that can change is a copy already (scrubDesignated()): none is made here
+        QoreWeakReadSnapshot<QoreListNode, qore_list_private> snapshot(&list, &release_xsink);
+        const QoreListNode& l = **snapshot;
         ReferenceHolder<QoreListNode> rv(&release_xsink);
         for (size_t i = 0, e = l.size(); i < e; ++i) {
             bool ch = false;
@@ -1628,7 +1632,10 @@ private:
     };
 
     //! returns a copy of the hash with its keys and strings scrubbed if any changes
-    DLLLOCAL QoreValue scrubHash(const QoreHashNode& h, unsigned depth, bool& changed) {
+    DLLLOCAL QoreValue scrubHash(const QoreHashNode& hash, unsigned depth, bool& changed) {
+        // see scrubList()
+        QoreWeakReadSnapshot<QoreHashNode, qore_hash_private> snapshot(&hash, &release_xsink);
+        const QoreHashNode& h = **snapshot;
         std::vector<HashItem> items;
         items.reserve(h.size());
         bool any = false;
@@ -1740,16 +1747,13 @@ struct QoreOriginBudget {
 
     The elements are taken from the budget, and the keys if they are copied, before anything else is done.
 
-    @return false if the budget does not suffice, or if \a c cannot be read as another thread changes it
+    @return false if the budget does not suffice
 */
 template <typename T>
 static bool qore_origin_read(const T& c, QoreOriginBudget& budget, QoreOriginHeldValues& held,
         std::vector<std::string>& keys, bool& stable) {
-    std::unique_lock<std::recursive_mutex> l;
     stable = !qore_stable_view_needs_copy(c);
-    if (!stable && !qore_weak_write_lock_to_read(&c, l)) {
-        return false;
-    }
+    QoreWeakReadGuard guard(!stable);
     if (!QoreOriginBudget::take(budget.elements, c.size())) {
         return false;
     }
@@ -1802,8 +1806,8 @@ static bool qore_origin_read(const T& c, QoreOriginBudget& budget, QoreOriginHel
     @param depth the depth of the value
     @param budget what can still be visited and copied; nothing more is if it does not suffice
     @param held gets the elements that were read of lists and hashes that weak references can change
-    @param withheld set to true if it did not, or if a list or hash cannot be read: the value returned is incomplete,
-    and the whole value is to be withheld
+    @param withheld set to true if it did not: the value returned is incomplete, and the whole value is to be
+    withheld
     @param changed set to true if the value returned is a new one; otherwise NOTHING is returned and \a v is kept
 */
 static QoreValue qore_without_restricted_code(const QoreValue& v, unsigned depth, QoreOriginBudget& budget,

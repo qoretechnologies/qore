@@ -52,7 +52,7 @@ module OpenApi3 {
     # OpenApi3Schema::setTimeZoneLocaleImpl() and getTimeZoneLocaleImpl() call set_thread_tz() and get_thread_tz();
     # the public entry points on AbstractRestSchemaValidator declare [dom=LOCALE_CONTROL]
     domains = "LOCALE_CONTROL";
-    version = "1.22";
+    version = "1.23";
     desc = "OpenApi3 module providing functionality for OpenApi 3 schema definitions";
     author = "David Nichols <david@qore.org>";
     url = "http://qore.org";
@@ -575,6 +575,9 @@ OpenApi3Schema doc = OpenApi3Loader::fromFile(path, {
 */
 /** @page openapi3_relnotes OpenApi3 Module Release Notes
 
+
+    @section openapi3_1_23 OpenApi3 v1.23
+    - an empty array before an object in the query leaves no separator without a value (issue #10355)
 
     @section openapi3_1_22 OpenApi3 v1.22
     - scalar oneOf and anyOf parameters are converted before validation. Object query parameters retain their
@@ -3452,8 +3455,11 @@ SchemaObject op = schema.getSchemaObjectAt("#/components/schemas/FilterCondition
             }
             rv.uri_path = makeQueryPath(h, query_arg_separator, querySeparators(pio, op, h, True));
             if (object_args) {
-                rv.uri_path += (rv.uri_path.find("?") < 0 ? "?" : query_arg_separator)
-                    + join(query_arg_separator, object_args);
+                # An empty array may leave just the query marker.
+                if (rv.uri_path !~ /\?$/) {
+                    rv.uri_path += rv.uri_path.find("?") < 0 ? "?" : query_arg_separator;
+                }
+                rv.uri_path += join(query_arg_separator, object_args);
             }
         }
 

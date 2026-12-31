@@ -1,0 +1,242 @@
+#!/usr/bin/env qore
+# -*- mode: qore; indent-tabs-mode: nil -*-
+
+/*  CheckDocumentation.qtest Copyright 2026 Qore Technologies, s.r.o.
+
+    Permission is hereby granted, free of charge, to any person obtaining a
+    copy of this software and associated documentation files (the "Software"),
+    to deal in the Software without restriction, including without limitation
+    the rights to use, copy, modify, merge, publish, distribute, sublicense,
+    and/or sell copies of the Software, and to permit persons to whom the
+    Software is furnished to do so, subject to the following conditions:
+
+    The above copyright notice and this permission notice shall be included in
+    all copies or substantial portions of the Software.
+
+    THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR
+    IMPLIED, INCLUDING BUT NOT LIMITED TO THE WARRANTIES OF MERCHANTABILITY,
+    FITNESS FOR A PARTICULAR PURPOSE AND NONINFRINGEMENT. IN NO EVENT SHALL THE
+    AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER
+    LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING
+    FROM, OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER
+    DEALINGS IN THE SOFTWARE.
+*/
+
+# the command qdx --check: options, output and exit codes (#10428); DocumentationChecker.qtest checks the rules
+
+%prepend-module-path "${SCRIPT_DIR}/../../../../qlib"
+%requires QUnit
+%requires FsUtil
+%requires Util
+%requires json
+%requires ../../TestInterpreter.qm
+
+%exec-class CheckDocumentationTest
+
+class CheckDocumentationTest inherits QUnit::Test {
+    private:internal {
+        #! The repository
+        const Root = normalize_dir(get_script_dir() + "../../../..");
+
+        const Good = "#! text\npublic const A = 1;\n";
+        const Bad = "#! text\npublic const A = 1;\n\npublic const B = 1;\n#! text\npublic int sub f(int i) {}\n";
+
+        #! The findings in Bad
+        const BadLines = (
+            ":4: constant B has no documentation comment [comment]",
+            ":6: function f() has no @param text for \"i\" [param]",
+            ":6: function f() has no @return text for the type \"int\" [return]",
+        );
+    }
+
+    constructor() : QUnit::Test("CheckDocumentation", "1.0", \ARGV) {
+        addTestCase("text output and exit codes", \textTest());
+        addTestCase("JSON output", \jsonTest());
+        addTestCase("directories", \directoryTest());
+        addTestCase("rules", \ruleTest());
+        addTestCase("conditional parsing", \defineTest());
+        addTestCase("errors", \errorTest());
+        addTestCase("without --check", \otherModesTest());
+        set_return_value(main());
+    }
+
+    #! Writes a file and returns its path
+    private string writeFile(TmpDir tmp, string name, string text) {
+        string path = tmp.path + DirSep + name;
+        File f();
+        f.open2(path, O_CREAT | O_TRUNC | O_WRONLY);
+        f.write(text);
+        return path;
+    }
+
+    #! Runs qdx and returns the exit code and the output
+    private hash<auto> qdx(string args, string env = "") {
+        TmpDir tmp();
+        string err = tmp.path + DirSep + "stderr";
+        int rc;
+        string out = backquote(sprintf("%s QORE_MODULE_DIR='%s/qlib%s' '%s' '%s/doxygen/qdx' %s 2>'%s'", env, Root,
+            ENV.QORE_MODULE_DIR ? ":" + ENV.QORE_MODULE_DIR : "", TestInterpreter::qore_interpreter(), Root, args, err),
+            \rc);
+        return {"rc": rc, "out": out, "err": File::readTextFile(err)};
+    }
+
+    textTest() {
+        TmpDir tmp();
+        string good = writeFile(tmp, "good.qm", Good);
+        string bad = writeFile(tmp, "bad.qm", Bad);
+
+        hash<auto> result = qdx("--check " + good);
+        assertEq({"rc": 0, "out": "", "err": "1 public declaration in 1 file checked: 0 findings\n"}, result);
+
+        string expected = (map bad + $1 + "\n", BadLines).join("");
+        foreach string args in ("--check " + bad, "-c " + good + " " + bad, "-c " + bad + " " + good + " " + bad) {
+            result = qdx(args);
+            assertEq(2, result.rc, args);
+            assertEq(expected, result.out, args);
+        }
+        assertEq("4 public declarations in 2 files checked: 3 findings\n", result.err);
+
+        # nothing is public in a script; the summary shows it
+        result = qdx("-c " + writeFile(tmp, "script.qr", "sub f() {}\n"));
+        assertEq({"rc": 0, "out": "", "err": "0 public declarations in 1 file checked: 0 findings\n"}, result);
+    }
+
+    jsonTest() {
+        TmpDir tmp();
+        string good = writeFile(tmp, "good.qm", Good);
+        string bad = writeFile(tmp, "bad.qm", Bad);
+        string invalid = writeFile(tmp, "invalid.qm", "public class {\n");
+
+        hash<auto> result = qdx("-c --json " + good);
+        assertEq(0, result.rc);
+        assertEq({"files": 1, "checked": 1, "unknown_overrides": 0, "findings": (), "errors": ()},
+            parse_json(result.out));
+
+        result = qdx("-c -j " + bad);
+        assertEq(2, result.rc);
+        hash<auto> report = parse_json(result.out);
+        assertEq(3, report.checked);
+        assertEq({
+            "file": bad,
+            "line": 6,
+            "kind": "function",
+            "name": "f()",
+            "rule": "param",
+            "item": "i",
+            "message": "has no @param text for \"i\"",
+        }, report.findings[1]);
+        assertEq(("comment", "param", "return"), (map $1.rule, report.findings));
+
+        # an error takes precedence, and the other files are checked
+        result = qdx(sprintf("-c -j %s %s", invalid, bad));
+        assertEq(1, result.rc);
+        report = parse_json(result.out);
+        assertEq(3, report.findings.size());
+        assertEq((invalid,), (map $1.file, report.errors));
+        assertEq("PARSE-ERROR", report.errors[0].err);
+        assertRegex("invalid.qm", report.errors[0].desc);
+    }
+
+    directoryTest() {
+        TmpDir tmp();
+        writeFile(tmp, "M.qm", "#! class\npublic class A {\n #! text\n f() {}\n}\n");
+        string derived = writeFile(tmp, "B.qc", "#! class\npublic class B inherits A {\n f() {}\n}\n");
+        string lib = writeFile(tmp, "C.ql", "public const X = 1;\n");
+        writeFile(tmp, "other.txt", "public const Y = 1;\n");
+
+        hash<auto> result = qdx("-c " + tmp.path);
+        assertEq(2, result.rc);
+        assertEq(lib + ":1: constant X has no documentation comment [comment]\n", result.out);
+        assertEq("5 public declarations in 3 files checked: 1 finding\n", result.err);
+
+        # a file of the directory is checked only once
+        assertEq(result, qdx(sprintf("-c %s %s", tmp.path, tmp.path)));
+
+        # the base class is not in the given files
+        result = qdx("-c " + derived);
+        assertEq(0, result.rc);
+        assertEq("", result.out);
+        assertRegex("\n1 method without a comment may override .*\"override\"", result.err);
+    }
+
+    ruleTest() {
+        TmpDir tmp();
+        string file = writeFile(tmp, "t.qm", Bad + "#! class\npublic class C {\n constructor() {}\n}\n");
+        hash<string, list<string>> rules = {
+            "param": ("param",),
+            "return,comment": ("comment", "return"),
+            "'throw, param'": ("param",),
+            "throw": (),
+            "default": ("comment", "param", "return"),
+            "default,constructor": ("comment", "param", "return", "constructor"),
+            "all": ("comment", "param", "return", "constructor"),
+        };
+        foreach hash<auto> rule in (rules.pairIterator()) {
+            hash<auto> result = qdx(sprintf("-c -j --check-rules=%s %s", rule.key, file));
+            assertEq(rule.value ? 2 : 0, result.rc, rule.key);
+            assertEq(rule.value, (map $1.rule, parse_json(result.out).findings) ?? (), rule.key);
+        }
+    }
+
+    defineTest() {
+        TmpDir tmp();
+        string file = writeFile(tmp, "t.qm", "%ifdef FOO\npublic const A = 1;\n%endif\n");
+        assertEq(0, qdx("-c " + file).rc);
+        assertEq(2, qdx("-c -DFOO " + file).rc);
+        assertEq(2, qdx("-c " + file, "QORE_DOC_DEFINES=BAR,FOO").rc);
+    }
+
+    errorTest() {
+        TmpDir tmp();
+        string bad = writeFile(tmp, "bad.qm", Bad);
+        hash<auto> result = qdx(sprintf("-c %s/none.qm %s", tmp.path, bad));
+        assertEq(1, result.rc);
+        assertEq((map bad + $1 + "\n", BadLines).join(""), result.out);
+        assertRegex("^ERROR: .*none.qm: FILE-OPEN2-ERROR: ", result.err);
+
+        mkdir(tmp.path + DirSep + "empty");
+        result = qdx(sprintf("-c %s/empty", tmp.path));
+        assertEq(1, result.rc);
+        assertRegex("^ERROR: .*empty: NO-SOURCE-FILES: ", result.err);
+
+        result = qdx("-c -R parm " + bad);
+        assertEq(1, result.rc);
+        assertEq("", result.out);
+        assertRegex("^OPTION-ERROR: --check-rules: unknown documentation rule \"parm\"", result.err);
+
+        # the options of the check without it
+        foreach string option in ("--json", "--check-rules=param") {
+            result = qdx(sprintf("%s %s %s/out", option, bad, tmp.path));
+            assertEq(1, result.rc, option);
+            assertRegex("^OPTION-ERROR: .*--check\n", result.err, option);
+            assertFalse(is_file(tmp.path + "/out"), option);
+        }
+
+        # no files
+        result = qdx("-c");
+        assertEq(1, result.rc);
+        assertRegex("^usage: .*\n +.* --check \\[options\\] <file", result.out);
+    }
+
+    otherModesTest() {
+        TmpDir tmp();
+        string bad = writeFile(tmp, "bad.qm", Bad);
+        string out = tmp.path + DirSep + "bad.dox.h";
+        assertEq({"rc": 0, "out": sprintf("processing %y -> %y\n", bad, out), "err": ""},
+            qdx(sprintf("%s %s", bad, out)));
+        assertEq("//! text\nconst int A = ...;\nconst int B = ...;\n//! text\nint f(int i);\n\n",
+            File::readTextFile(out));
+
+        # a directory
+        mkdir(tmp.path + DirSep + "module");
+        writeFile(tmp, "module/M.qm", Good);
+        writeFile(tmp, "module/other.txt", Good);
+        assertEq(0, qdx(sprintf("%s/module %s/M.dox.h", tmp.path, tmp.path)).rc);
+        assertEq((tmp.path + "/M.qm.dox.h", out), glob(tmp.path + "/*.dox.h"));
+        assertEq("//! text\nconst int A = ...;\n", File::readTextFile(tmp.path + "/M.qm.dox.h"));
+
+        # a directory without source files
+        mkdir(tmp.path + DirSep + "empty");
+        assertEq({"rc": 0, "out": "", "err": ""}, qdx(sprintf("%s/empty %s/E.dox.h", tmp.path, tmp.path)));
+    }
+}

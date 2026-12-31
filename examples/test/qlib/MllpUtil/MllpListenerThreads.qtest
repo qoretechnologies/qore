@@ -1,0 +1,341 @@
+#!/usr/bin/env qore
+# -*- mode: qore; indent-tabs-mode: nil -*-
+
+# Copyright (C) 2026 Qore Technologies, s.r.o.
+
+%modern
+%enable-all-warnings
+
+%prepend-module-path "${SCRIPT_DIR}/../../../../qlib"
+%requires Util
+%requires QUnit
+%requires FsUtil
+%requires MllpUtil
+
+%exec-class MllpListenerThreadsTest
+
+#! Holds a thread after it has reported its end
+class HoldingCounter inherits Counter {
+    public {
+        #! Released when a thread has reported its end
+        Counter held(1);
+        #! Released when the thread may go on
+        Counter go(1);
+    }
+
+    int dec() {
+        int rv = Counter::dec();
+        held.dec();
+        defer_thread_cancel(sub () {
+            go.waitForZero(30s);
+        });
+        return rv;
+    }
+}
+
+#! Holds a thread before it reports its end
+class LateCounter inherits Counter {
+    public {
+        #! Released when a thread is about to report its end
+        Counter held(1);
+        #! Released when the thread may go on
+        Counter go(1);
+    }
+
+    int dec() {
+        held.dec();
+        defer_thread_cancel(sub () {
+            go.waitForZero(30s);
+        });
+        return Counter::dec();
+    }
+}
+
+#! Its accepting thread waits after it has counted a client
+class LimitedListener inherits MllpListener {
+    private {
+        Queue tids;
+        Counter go;
+        Queue errors;
+    }
+
+    constructor(Queue tids, Counter go, Queue errors) : MllpListener() {
+        self.tids = tids;
+        self.go = go;
+        self.errors = errors;
+    }
+
+    private int addClient(Socket client) {
+        int rv = MllpListener::addClient(client);
+        tids.push(gettid());
+        defer_thread_cancel(sub () {
+            go.waitForZero(30s);
+        });
+        return rv;
+    }
+
+    private startClient(Socket client, code<*string(string)> handler) {
+        on_error errors.push($1.err);
+        MllpListener::startClient(client, handler);
+    }
+
+    int countClients() {
+        return clients.size();
+    }
+}
+
+#! Records the thread that it ends in
+class EndingListener inherits MllpListener {
+    private {
+        Queue ends;
+    }
+
+    constructor(Queue ends, *Counter accept_threads, *Counter client_threads, *hash<auto> opts)
+            : MllpListener("127.0.0.1:0", opts) {
+        self.ends = ends;
+        if (accept_threads) {
+            listener_done = accept_threads;
+        }
+        if (client_threads) {
+            active_clients = client_threads;
+        }
+    }
+
+    destructor() {
+        ends.push(gettid());
+    }
+}
+
+public class MllpListenerThreadsTest inherits QUnit::Test {
+    private {
+        #! a self-signed certificate and its key
+        string cert;
+        string key;
+
+        const Message = "MSH|^~\\&|ADT|HOSP|EHR|HOSP|202605261200||ADT^A01|MSG0001|P|2.5.1\r";
+    }
+
+    constructor() : Test("MllpListenerThreads", "1.0", \ARGV) {
+        makeCertificate();
+        addTestCase("the accepting thread does not hold a stopped listener", \testAcceptThread());
+        addTestCase("the thread of a client does not hold a stopped listener", \testClientThread());
+        addTestCase("the error handler stops the listener", \testStopInErrorHandler());
+        addTestCase("the message handler stops the listener", \testStopInMessageHandler());
+        addTestCase("the listener waits for its accepting thread, which has failed", \testWaitFailedThread());
+        addTestCase("the listener waits for the thread of a client that has gone", \testWaitClientThread());
+        addTestCase("the thread of a client cannot be started", \testCancelledStart());
+        # the thread keeps the listener from its start on, also if it has not run yet when the listener is released
+        for (int i = 1; i <= 10; ++i) {
+            addTestCase(sprintf("the listener ends in its own thread, run %d", i), \testEndInThread());
+        }
+        set_return_value(main());
+    }
+
+    testAcceptThread() {
+        HoldingCounter threads();
+        # the thread ends also if an assertion fails
+        on_exit threads.go.dec();
+        Queue ends();
+        {
+            EndingListener listener(ends, threads);
+            listener.start(*string sub (string msg) { return msg; });
+            listener.stop();
+        }
+        assertEq(0, threads.held.waitForZero(30s));
+        assertEq(1, ends.size());
+        assertEq(gettid(), ends.get(30s));
+    }
+
+    testClientThread() {
+        HoldingCounter threads();
+        on_exit threads.go.dec();
+        Queue ends();
+        {
+            EndingListener listener(ends, NOTHING, threads);
+            listener.start(*string sub (string msg) { return msg; });
+            Socket client();
+            client.connectINET("127.0.0.1", string(listener.getPort()), 30s);
+            mllp_send_message(client, Message, 30s);
+            assertEq(Message, mllp_read_message(client, 30s));
+            listener.stop();
+        }
+        assertEq(0, threads.held.waitForZero(30s));
+        assertEq(1, ends.size());
+        assertEq(gettid(), ends.get(30s));
+    }
+
+    testStopInErrorHandler() {
+        Queue ends();
+        Queue result();
+        Queue listeners();
+        {
+            EndingListener listener = getFailingListener(ends, sub (hash<ExceptionInfo> ex) {
+                try {
+                    listeners.get(30s).stop(2s);
+                    result.push("stopped");
+                } catch (hash<ExceptionInfo> ex1) {
+                    result.push(ex1.err);
+                }
+            });
+            listeners.push(listener);
+            sendNoTls(listener);
+            assertEq("stopped", result.get(30s));
+            # another thread waits
+            listener.stop();
+            assertFalse(listener.isRunning());
+        }
+        assertEq(1, ends.size());
+        assertEq(gettid(), ends.get(30s));
+    }
+
+    testStopInMessageHandler() {
+        Queue ends();
+        Queue result();
+        Queue listeners();
+        {
+            EndingListener listener(ends);
+            listener.start(*string sub (string msg) {
+                try {
+                    listeners.get(30s).stop(2s);
+                    result.push("stopped");
+                } catch (hash<ExceptionInfo> ex) {
+                    result.push(ex.err);
+                }
+            });
+            listeners.push(listener);
+            Socket client();
+            client.connectINET("127.0.0.1", string(listener.getPort()), 30s);
+            mllp_send_message(client, Message, 30s);
+            assertEq("stopped", result.get(30s));
+            listener.stop();
+        }
+        # the thread of the client can still hold the listener, as it was closed before that thread had ended
+        assertEq(Type::Int, ends.get(30s).type());
+    }
+
+    #! The accepting thread has closed the socket and has not reported its end yet
+    testWaitFailedThread() {
+        LateCounter threads();
+        on_exit if (threads.go.getCount()) {
+            threads.go.dec();
+        }
+        Queue ends();
+        EndingListener listener = getFailingListener(ends, sub (hash<ExceptionInfo> ex) {}, threads);
+        sendNoTls(listener);
+        assertEq(0, threads.held.waitForZero(30s));
+        assertFalse(listener.isRunning());
+        assertThrows("MLLP-LISTENER-ERROR", \listener.stop(), 50ms);
+        threads.go.dec();
+        listener.stop();
+        assertEq(0, threads.getCount());
+    }
+
+    #! The thread of the client has removed the client and has not reported its end yet
+    testWaitClientThread() {
+        LateCounter threads();
+        on_exit if (threads.go.getCount()) {
+            threads.go.dec();
+        }
+        Queue ends();
+        EndingListener listener(ends, NOTHING, threads);
+        listener.start(*string sub (string msg) { return msg; });
+        Socket client();
+        client.connectINET("127.0.0.1", string(listener.getPort()), 30s);
+        mllp_send_message(client, Message, 30s);
+        assertEq(Message, mllp_read_message(client, 30s));
+        client.close();
+        assertEq(0, threads.held.waitForZero(30s));
+        # the second call finds a closed listener without clients
+        assertThrows("MLLP-LISTENER-ERROR", \listener.stop(), 50ms);
+        assertThrows("MLLP-LISTENER-ERROR", \listener.stop(), 50ms);
+        threads.go.dec();
+        listener.stop();
+        assertEq(0, threads.getCount());
+    }
+
+    #! The client is not counted any more if its thread cannot be started, also when the accepting thread is cancelled
+    testCancelledStart() {
+        # the accepting thread is the only one that the sandbox allows
+        SandboxManager sm();
+        sm.setNetworkDefaultPolicy(True);
+        sm.setNetworkBindDefaultPolicy(True);
+        sm.setMaxThreads(1);
+        Program p(PO_NEW_STYLE);
+        p.setSandboxManager(sm);
+        p.loadModule("MllpUtil");
+        p.parse("%modern
+            sub startListener(MllpListener listener) {
+                listener.start(*string sub (string msg) { return msg; });
+            }
+        ", "limited");
+        Queue tids();
+        Counter go(1);
+        on_exit if (go.getCount()) {
+            go.dec();
+        }
+        Queue errors();
+        LimitedListener listener(tids, go, errors);
+        p.callFunction("startListener", listener);
+        Socket client();
+        client.connectINET("127.0.0.1", string(listener.getPort()), 30s);
+        cancel_thread(tids.get(30s));
+        go.dec();
+        listener.stop(10s);
+        assertFalse(listener.isRunning());
+        assertEq(0, listener.countClients());
+        # the thread could not be started
+        assertEq("THREAD-CREATION-FAILURE", errors.get(30s));
+    }
+
+    testEndInThread() {
+        Queue ends();
+        Queue result();
+        Counter go(1);
+        Counter threads();
+        {
+            EndingListener listener = getFailingListener(ends, sub (hash<ExceptionInfo> ex) {
+                result.push(gettid());
+                go.waitForZero(30s);
+            }, threads);
+            sendNoTls(listener);
+        }
+        int tid = result.get(30s);
+        assertEq(0, ends.size());
+        go.dec();
+        assertEq(tid, ends.get(30s));
+        assertEq(0, threads.waitForZero(30s));
+    }
+
+    #! Returns a listener with TLS, whose accepting thread ends with an error when a client does not use TLS
+    private EndingListener getFailingListener(Queue ends, code<nothing(hash<ExceptionInfo>)> error_handler,
+            *Counter threads) {
+        EndingListener rv(ends, threads, NOTHING, {
+            "tls": True,
+            "cert": cert,
+            "key": key,
+            "error_handler": error_handler,
+        });
+        rv.start(*string sub (string msg) { return msg; });
+        return rv;
+    }
+
+    #! Makes a connection without TLS, which cannot be accepted
+    private sendNoTls(EndingListener listener) {
+        Socket client();
+        client.connectINET("127.0.0.1", string(listener.getPort()), 30s);
+        client.send("no TLS\r\n\r\n");
+        client.close();
+    }
+
+    private makeCertificate() {
+        TmpDir dir();
+        int rc;
+        backquote(sprintf("openssl req -x509 -newkey rsa:2048 -nodes -days 1 -subj /CN=127.0.0.1 -keyout %s/key.pem "
+            "-out %s/cert.pem 2>/dev/null", dir.path, dir.path), \rc);
+        if (rc) {
+            throw "CERT-GEN-ERROR", sprintf("openssl cannot make a certificate: status %d", rc);
+        }
+        cert = ReadOnlyFile::readTextFile(dir.path + "/cert.pem");
+        key = ReadOnlyFile::readTextFile(dir.path + "/key.pem");
+    }
+}

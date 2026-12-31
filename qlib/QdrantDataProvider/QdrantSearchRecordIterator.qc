@@ -111,18 +111,22 @@ public class QdrantSearchRecordIterator inherits DataProvider::AbstractDataProvi
 
     #! Processes a DataProvider expression argument and returns the Qdrant filter hash
     /** @param exp the expression to process
+        @param negate negate this predicate, keeping comparisons with missing fields unknown
         @return the Qdrant filter hash for the expression
     */
-    hash<auto> processExpressionArg(hash<DataProviderExpression> exp) {
+    hash<auto> processExpressionArg(hash<DataProviderExpression> exp, bool negate = False) {
         *hash<auto> expinfo = QdrantExpressions{exp.exp};
         if (!expinfo) {
             throw "WHERE-ERROR", sprintf("expression references unknown operator %y; known operators: %y",
                 exp.exp, keys QdrantExpressions);
         }
 
-        # Handle logical operators (AND, OR, NOT) - pass all args to impl
+        # Push NOT down to the comparisons. Negating a whole filter would also select missing fields.
         if (exp.exp == DP_OP_AND || exp.exp == DP_OP_OR || exp.exp == DP_SEARCH_OP_NOT) {
-            return call_function_args(expinfo.impl, (self, exp.args));
+            if (!exp.args) {
+                throw "WHERE-ERROR", sprintf("expression %y requires a non-empty argument list", exp.exp);
+            }
+            return call_function_args(expinfo.impl, (self, exp.args, negate));
         }
 
         # For comparison operators, first argument must be a field reference
@@ -135,6 +139,26 @@ public class QdrantSearchRecordIterator inherits DataProvider::AbstractDataProvi
         # character that the syntax uses, is quoted
         string field = QdrantSearchRecordIterator::getPayloadKey(field_ref.field, field_ref.field_path);
 
+        string op = exp.exp;
+        if ((op == DP_SEARCH_OP_EQ || op == DP_SEARCH_OP_NE) && exp.args.size() == 2
+                && (!exists exp.args[1] || exp.args[1] === NULL)) {
+            op = op == DP_SEARCH_OP_EQ ? DP_OP_IS_NULL : DP_OP_IS_NOT_NULL;
+        }
+        if (op == DP_OP_IS_NULL || op == DP_OP_IS_NOT_NULL) {
+            if (negate) {
+                op = op == DP_OP_IS_NULL ? DP_OP_IS_NOT_NULL : DP_OP_IS_NULL;
+            }
+            return call_function_args(QdrantExpressions{op}.impl, (field,));
+        }
+        if (negate && (op == DP_SEARCH_OP_EQ || op == DP_SEARCH_OP_NE)) {
+            expinfo = QdrantExpressions{op == DP_SEARCH_OP_EQ ? DP_SEARCH_OP_NE : DP_SEARCH_OP_EQ};
+            negate = False;
+        }
+        hash<auto> filter = comparison(exp, field, expinfo.impl);
+        return negate ? {"must_not": ({"is_empty": {"key": field}}, filter)} : filter;
+    }
+
+    private hash<auto> comparison(hash<DataProviderExpression> exp, string field, code impl) {
         # For IN operator, collect all values into a single list
         if (exp.exp == DP_SEARCH_OP_IN) {
             list<auto> values = ();
@@ -145,7 +169,10 @@ public class QdrantSearchRecordIterator inherits DataProvider::AbstractDataProvi
                     push values, exp.args[j];
                 }
             }
-            return call_function_args(expinfo.impl, (field, values));
+            foreach auto value in (values) {
+                checkOperand(exp.exp, value);
+            }
+            return call_function_args(impl, (field, values));
         }
 
         # For BETWEEN, pass field + lo + hi
@@ -154,7 +181,9 @@ public class QdrantSearchRecordIterator inherits DataProvider::AbstractDataProvi
                 throw "WHERE-ERROR", sprintf("expression %y requires 3 arguments (field reference + lo + hi), "
                     "but got %d", exp.exp, exp.args.size());
             }
-            return call_function_args(expinfo.impl, (field, exp.args[1], exp.args[2]));
+            checkOperand(exp.exp, exp.args[1]);
+            checkOperand(exp.exp, exp.args[2]);
+            return call_function_args(impl, (field, exp.args[1], exp.args[2]));
         }
 
         # Standard comparison operators: field + value
@@ -162,7 +191,14 @@ public class QdrantSearchRecordIterator inherits DataProvider::AbstractDataProvi
             throw "WHERE-ERROR", sprintf("expression %y requires at least 2 arguments (field reference + value), "
                 "but got %d", exp.exp, exp.args.size());
         }
-        return call_function_args(expinfo.impl, (field, exp.args[1]));
+        checkOperand(exp.exp, exp.args[1]);
+        return call_function_args(impl, (field, exp.args[1]));
+    }
+
+    private checkOperand(string op, auto value) {
+        if (!exists value || value === NULL) {
+            throw "WHERE-ERROR", sprintf("Qdrant operator %y does not accept a missing argument", op);
+        }
     }
 
     #! Returns the Qdrant payload key path for a field path
@@ -231,10 +267,14 @@ public class QdrantSearchRecordIterator inherits DataProvider::AbstractDataProvi
         # Plain hash: convert each key: value pair to equality conditions; each key is a field path
         list<auto> conditions;
         foreach hash<auto> pair in (where_cond.pairIterator()) {
-            push conditions, {
-                "key": QdrantSearchRecordIterator::getPayloadKey(pair.key),
-                "match": {"value": pair.value},
-            };
+            if (pair.value.typeCode() == NT_HASH && pair.value.hasKey("op")) {
+                throw "WHERE-ERROR", sprintf("use searchRecords() for operator %y on field %y",
+                    pair.value.op, pair.key);
+            }
+            push conditions, processExpressionArg(<DataProviderExpression>{
+                "exp": DP_SEARCH_OP_EQ,
+                "args": (<DataProviderFieldReference>{"field": pair.key}, pair.value),
+            });
         }
         if (conditions.size() == 1) {
             return conditions[0];

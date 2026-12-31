@@ -295,6 +295,9 @@ public class HttpClientRequestPollOperation inherits Qore::AbstractPollOperation
         int body_size = 0;
         #! True if the current response is a redirect to follow
         bool redirecting = False;
+
+        #! An earlier hop or attempt submitted the request, even if the current connection fails.
+        bool previous_submission = False;
         #! True if the whole response was received when the stream was handed over
         bool stream_complete = False;
 
@@ -556,6 +559,7 @@ public class HttpClientRequestPollOperation inherits Qore::AbstractPollOperation
                 if (stream && !done && rf && resendAfter(ex)) {
                     # the error of every earlier attempt is kept, so that the request names the first cause
                     # (qore#9114); resendRequest() forgets it, as for a new request
+                    previous_submission = previous_submission || stream.isSubmitted();
                     *hash<auto> before = retried_error;
                     cancelStream();
                     resendRequest();
@@ -568,6 +572,9 @@ public class HttpClientRequestPollOperation inherits Qore::AbstractPollOperation
                 # (qore#9114)
                 if (retried_error) {
                     ex = HttpClientRequestPollOperation::withRetriedError(ex, retried_error);
+                }
+                if (previous_submission && !HttpClientConnectionManager::isIdempotentMethodStatic(method)) {
+                    ex.arg = HttpClientConnectionManager::afterSubmission(ex.err, ex.arg);
                 }
                 cancelStream();
                 state = ST_ABORTED;
@@ -1240,6 +1247,7 @@ hash<HttpClientResponseInfo> resp = f.get(30s);
 
     #! Sends the current request of the redirect state again
     private resendRequest() {
+        previous_submission = previous_submission || exists response;
         remove stream;
         remove response;
         body_chunks = ();

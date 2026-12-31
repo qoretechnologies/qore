@@ -40,6 +40,9 @@
 #include <atomic>
 #include <string>
 
+// see QoreForkHandlers.h
+DLLLOCAL unsigned qore_fork_get_generation();
+
 class qore_object_private;
 class QoreStoredValueCheck;
 class RSetHelper;
@@ -120,6 +123,13 @@ private:
     int max;   // the maximum size of the queue (or -1 for unlimited); set only when the queue is created
     std::atomic<unsigned> read_waiting,   // number of threads waiting on reads
                 write_waiting;  // number of threads waiting on writes
+
+    //! the process in which the waiting threads were counted (see qore_fork_get_generation())
+    /** The threads that wait in a parent process do not exist in a child of fork(), and the thread that calls fork()
+        waits for no queue then, so counts of another process are of no thread of this one (qore#9941).  Written with
+        the lock held before the first thread of this process is counted, and read without it like the counts
+    */
+    std::atomic<unsigned> waiting_generation{qore_fork_get_generation()};
 
     // issue #3101: maintain a count of all scanable objects in the queue
     /* While the count is not zero, the Queue object's private data scan count includes the queue, so the collector
@@ -226,22 +236,37 @@ private:
         setLenIntern(getLenIntern() + delta);
     }
 
-    DLLLOCAL static void incWaitingIntern(std::atomic<unsigned>& waiting) {
+    //! Counts the current thread as waiting; called with the lock held
+    DLLLOCAL void incWaitingIntern(std::atomic<unsigned>& waiting) {
+        if (waiting_generation.load(std::memory_order_relaxed) != qore_fork_get_generation()) [[unlikely]] {
+            read_waiting.store(0, std::memory_order_relaxed);
+            write_waiting.store(0, std::memory_order_relaxed);
+            // released after the counts, so that a reader without the lock that sees it sees them too
+            waiting_generation.store(qore_fork_get_generation(), std::memory_order_release);
+        }
         waiting.store(waiting.load(std::memory_order_relaxed) + 1, std::memory_order_relaxed);
     }
 
+    //! Ends the count of the current thread, which waited in this process; called with the lock held
     DLLLOCAL static void decWaitingIntern(std::atomic<unsigned>& waiting) {
         unsigned current = waiting.load(std::memory_order_relaxed);
         assert(current);
         waiting.store(current - 1, std::memory_order_relaxed);
     }
 
+    //! Returns the number of threads of this process that are counted
+    DLLLOCAL unsigned getWaitingCount(const std::atomic<unsigned>& waiting) const {
+        return waiting_generation.load(std::memory_order_acquire) == qore_fork_get_generation()
+            ? waiting.load(std::memory_order_relaxed)
+            : 0;
+    }
+
     DLLLOCAL unsigned getReadWaitingIntern() const {
-        return read_waiting.load(std::memory_order_relaxed);
+        return getWaitingCount(read_waiting);
     }
 
     DLLLOCAL unsigned getWriteWaitingIntern() const {
-        return write_waiting.load(std::memory_order_relaxed);
+        return getWaitingCount(write_waiting);
     }
 
     //! Wakes the writers that can store a value now; called with the lock held after entries became free
@@ -403,12 +428,12 @@ public:
 
     // returns a snapshot of the number of threads waiting to read; does not take the lock
     DLLLOCAL unsigned getReadWaiting() const {
-        return read_waiting.load(std::memory_order_relaxed);
+        return getWaitingCount(read_waiting);
     }
 
     // returns a snapshot of the number of threads waiting to write; does not take the lock
     DLLLOCAL unsigned getWriteWaiting() const {
-        return write_waiting.load(std::memory_order_relaxed);
+        return getWaitingCount(write_waiting);
     }
 
     DLLLOCAL void clear(ExceptionSink* xsink, QoreObject* self = nullptr);

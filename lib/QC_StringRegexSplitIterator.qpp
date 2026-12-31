@@ -92,7 +92,7 @@ bool StringRegexSplitIterator::next(ExceptionSink* xsink) {
         return false;
     }
     if (!matches) {
-        matches = std::make_unique<QoreRegexGlobalMatch>(regex->getPattern(), subject->c_str(), subject->size(), md);
+        matches = std::make_unique<QoreRegexGlobalMatch>(*regex, subject->c_str(), subject->size(), md);
     }
     m_valid = matches->nextPiece(piece_off, piece_len, with_separator, xsink) > 0;
     return m_valid;

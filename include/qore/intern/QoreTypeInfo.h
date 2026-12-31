@@ -40,6 +40,8 @@
 #include <utility>
 #include <functional>
 #include "qore/intern/QoreTypeOwner.h"
+#include "qore/intern/QoreForkHandlers.h"
+#include "qore/intern/QoreRetryableOnce.h"
 #include <atomic>
 #include <memory>
 #include <unordered_set>
@@ -584,7 +586,8 @@ public:
     //! returns true if the check of \a n for a store into an lvalue of type \a ti would read an iterator (qore#9672)
     /** \a n is an object that is an iterator, or a list or hash that is not of the type \a ti and that holds one, and
         the type converts an iterator to a list there; it can also be true for an iterator that the type keeps.  Runs
-        no code and takes no lock.
+        no code, and takes no lock but the one of the changes through weak references, if one designates a container
+        that is looked at (qore#9670).
     */
     DLLLOCAL QORE_INTERN_NOINLINE static bool storeReadsIterator(const QoreTypeInfo* ti, const QoreValue& n);
 
@@ -597,15 +600,21 @@ public:
     */
     DLLLOCAL QORE_INTERN_NOINLINE static bool storeMayReadIterator(const QoreTypeInfo* ti, const QoreValue& n);
 
-    //! storeMayReadIterator() for all other types and values
+    //! storeMayReadIterator() for all other types and values; true for a container that a weak reference designates
     /** @param depth the number of levels of containers to look at; true is returned for a value with more
+        @param nested the number of entries to look at in the containers inside the value, reduced by those looked at;
+        true is returned for a value with more: one that holds a container many times counts it each time
     */
     DLLLOCAL QORE_INTERN_NOINLINE static bool storeMayReadIteratorIntern(const QoreTypeInfo* ti, const QoreValue& n,
-            unsigned depth);
+            unsigned depth, size_t& nested);
+
+    //! storeMayReadIteratorIntern() for a container inside the value
+    DLLLOCAL QORE_INTERN_NOINLINE static bool storeMayReadIteratorNested(const QoreTypeInfo* ti, const QoreValue& n,
+            unsigned depth, size_t& nested);
 
     //! storeMayReadIterator() for a hash whose members are stored into the hashdecl \a hd
     DLLLOCAL QORE_INTERN_NOINLINE static bool storeMayReadIteratorHashDecl(const TypedHashDecl* hd,
-            const QoreHashNode& h, unsigned depth);
+            const QoreHashNode& h, unsigned depth, size_t& nested);
 
     //! returns the hashdecl of a hashdecl type or of its or-nothing type, else nullptr
     DLLLOCAL QORE_INTERN_NOINLINE static const TypedHashDecl* storeHashDecl(const QoreTypeInfo* ti);
@@ -626,6 +635,12 @@ public:
 
     //! returns true if storeValueIsPlain() is true for each member of the hash
     DLLLOCAL QORE_INTERN_NOINLINE static bool storeValuesArePlain(const QoreHashNode& h);
+
+    //! the number of entries that storeMayReadIterator() looks at in the containers inside a value
+    static constexpr size_t StoreNestedEntriesMax = 1000000;
+
+    //! storeReadsIterator() remembers the containers that it finds in a value after this number
+    static constexpr size_t StoreContainersCounted = 1000;
 
     //! the number of entries that valueMayHoldIterator() looks at for one value
     static constexpr unsigned StoreEntriesMax = 256;
@@ -669,16 +684,33 @@ public:
     DLLLOCAL QORE_INTERN_NOINLINE static bool storeNeedsProbeIntern(const QoreTypeInfo* ti, const QoreTypeInfo* cti,
             const QoreValue& operand, bool merge, bool no_value);
 
-    //! checks and converts \a n as the check of a store does, with no lvalue lock held (qore#9672)
-    /** @param policy the lexical semantic policy of the store, or nullptr
-        @param native true for the native policy (acceptAssignmentNative())
-        @param weak true for a weak assignment, whose conversion makes no new list (acceptAssignmentWeak())
-        @param opaque true for an opaque assignment, likewise
-        @param vts where the type of the target comes from
+    //! what the conversion of a value for a type can run (qore#9670)
+    enum : signed char {
+        //! member initializers of a hashdecl that are code
+        ConvertRunsInitializer = 1,
+        //! the methods of an iterator, whose values make a list
+        ConvertReadsIterator = 2,
+    };
+
+    //! returns whether converting a value for the type can run Qore code: ConvertRunsInitializer, ConvertReadsIterator
+    /** A hash that is converted to a hashdecl, as an element of a container, gets the default values of the members
+        that it does not give, and an iterator is read for a list type.  A store that holds the lock of the changes
+        through weak references does not run such code (see QoreReferenceBind.h).  Cached in the type, as
+        mayBindReference() is.
     */
-    DLLLOCAL QORE_INTERN_COLD static void convertForStore(const QoreTypeInfo* ti, const char* text, QoreValue& n,
-            ExceptionSink* xsink, const LexicalSemanticPolicy* policy, bool native, bool weak, bool opaque,
-            q_lvalue_vts_e vts);
+    DLLLOCAL static signed char convertMayRunCode(const QoreTypeInfo* ti) {
+        if (!ti) {
+            return 0;
+        }
+        const signed char c = ti->convert_runs_code_cache.load(std::memory_order_relaxed);
+        return c >= 0 ? c : convertMayRunCodeIntern(ti);
+    }
+
+    //! computes and caches the value of convertMayRunCode()
+    DLLLOCAL QORE_INTERN_NOINLINE QORE_INTERN_COLD static signed char convertMayRunCodeIntern(const QoreTypeInfo* ti);
+
+    //! returns what converting a value for \a ti can run; \a seen holds the types and hashdecls being walked
+    DLLLOCAL static signed char convertMayRunCodeWalk(const QoreTypeInfo* ti, std::vector<const void*>& seen);
 
     //! returns the list type whose element type is the or-nothing type of the element type of the complex list type
     //! \a lti (list<*int> for list<int>), or \a lti if its element type takes NOTHING; cached in the list type
@@ -1275,6 +1307,27 @@ public:
             ti->acceptInputIntern(xsink, "lvalue", false, -1, text, n, policy, nullptr, vts);
         } else if (ti != autoTypeInfo) {
             stripTypeInfo(n, xsink, lvhelper);
+        }
+    }
+
+    //! As acceptAssignment(), for the operand of a store that is converted with no lock held (qore#9670)
+    /** The lvalue is not there any more: the store read from it what the diagnostics need.
+
+        @param name the description of the assignment or the name of the hash key
+        @param vts the source of the type
+        @param native true for an assignment by native code
+        @param policy the lexical semantic policy, or nullptr
+    */
+    DLLLOCAL static void acceptDeferredAssignment(const QoreTypeInfo* ti, const char* name, QoreValue& n,
+            q_lvalue_vts_e vts, bool native, const LexicalSemanticPolicy* policy, ExceptionSink* xsink) {
+        assert(hasType(ti));
+        if (native) {
+            ti->acceptInputIntern(xsink, "lvalue", false, -1, name, n, qore_get_native_semantic_policy(), nullptr,
+                vts);
+        } else if (policy) {
+            ti->acceptInputIntern(xsink, "lvalue", false, -1, name, n, *policy, nullptr, vts);
+        } else {
+            ti->acceptInputIntern(xsink, "lvalue", false, -1, name, n, nullptr, vts);
         }
     }
 
@@ -1923,6 +1976,7 @@ public:
         list_elem_takes_nothing_cache.store(-1, std::memory_order_relaxed);
         store_check_cache.store(-1, std::memory_order_relaxed);
         store_entries_cache.store(0, std::memory_order_relaxed);
+        convert_runs_code_cache.store(-1, std::memory_order_relaxed);
     }
 
     //! Returns the identity serial of the type; see qore_get_type_identity_serial()
@@ -2372,6 +2426,8 @@ private:
     //! which containers of the type have entries of which only an iterator itself is read, as far as
     //! known; see StoreEntriesMask
     mutable std::atomic<unsigned char> store_entries_cache {0};
+    //! what converting a value for the type can run: -1 = not known yet; see convertMayRunCode()
+    mutable std::atomic<signed char> convert_runs_code_cache {-1};
     //! for a builtin type: the index of its or-nothing type + 1, otherwise 0; see getBuiltinOrNothingIndex()
     mutable uint16_t builtin_or_nothing_index = 0;
     //! for a complex list type: its list<*T> type; see getOrNothingListType()
@@ -2750,9 +2806,9 @@ DLLLOCAL extern std::atomic<uint64_t> qore_decl_location_generation;
 //! Generation-tracked dynamic path cache for derived container/wrapper types (qore#8847)
 /** Fast path is two lock-free atomic loads; slow path runs only when a binary-module hashdecl or enum publishes its
     located namespace path. Retired strings are owned until destruction so prior const char* views remain valid.
+    A new path is published with the lock of qore_cache_stripe_lock() held, which a child process of fork() gets free.
 */
 struct QoreDynamicPathCache {
-    mutable std::mutex lock;
     mutable std::vector<std::unique_ptr<std::string>> retired;
     mutable std::atomic<const std::string*> current{nullptr};
     mutable std::atomic<uint64_t> generation;
@@ -2764,10 +2820,10 @@ struct QoreDynamicPathCache {
     DLLLOCAL const char* get(const char* initial_path, MakePath&& make_path) const {
         uint64_t cur_gen = qore_decl_location_generation.load(std::memory_order_acquire);
         if (generation.load(std::memory_order_acquire) != cur_gen) {
-            std::lock_guard<std::mutex> lck(lock);
-            cur_gen = qore_decl_location_generation.load(std::memory_order_acquire);
-            if (generation.load(std::memory_order_relaxed) != cur_gen) {
-                std::string next = make_path();
+            // made without the lock, as it takes other locks; dropped if another thread published it or a later one
+            std::string next = make_path();
+            std::lock_guard<std::mutex> lck(qore_cache_stripe_lock(this));
+            if (generation.load(std::memory_order_relaxed) < cur_gen) {
                 const std::string* prev = current.load(std::memory_order_relaxed);
                 const char* cur_cstr = prev ? prev->c_str() : initial_path;
                 if (next != cur_cstr) {
@@ -3477,7 +3533,7 @@ public:
             return ref_type;
         }
 
-        AutoLocker al(ref_lock);
+        std::lock_guard<QoreForkSafeMutex> al(ref_lock);
         // check again in the lock
         if (ref_type) {
             return ref_type;
@@ -3490,14 +3546,14 @@ public:
     /** Read in the lock after the type's specs were orphaned: one made afterwards is made from the orphaned specs
     */
     DLLLOCAL const QoreTypeInfo* getCreatedHardReference() const {
-        AutoLocker al(ref_lock);
+        std::lock_guard<QoreForkSafeMutex> al(ref_lock);
         return ref_type;
     }
 
 protected:
     QoreString pname;
     QoreDynamicPathCache dynamic_path{qore_decl_location_generation.load(std::memory_order_acquire)};
-    mutable QoreThreadLock ref_lock;
+    mutable QoreForkSafeMutex ref_lock;
     mutable const QoreTypeInfo* ref_type = nullptr;
 
     DLLLOCAL QoreComplexReferenceTypeInfo(const q_accept_vec_t&& a_vec, const q_return_vec_t&& r_vec,
@@ -3614,6 +3670,11 @@ public:
 
     DLLLOCAL const QoreTypeInfo* get() const {
         return reinterpret_cast<const QoreTypeInfo*>(v & ~COUNTED);
+    }
+
+    //! exchanges the types, and the references to them, of two slots
+    DLLLOCAL void swap(QoreTypeRefSlot& other) noexcept {
+        std::swap(v, other.v);
     }
 
     //! Sets the type; takes a reference to a mortal derived type and releases the reference held, if any

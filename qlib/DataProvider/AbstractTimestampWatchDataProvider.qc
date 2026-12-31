@@ -920,7 +920,7 @@ constructor(RestClientIo::RestClientIo rest, *hash<auto> options)
         the provider leaves out both, and the next look lists both.
 
         @param record the record as returned by the service
-        @param start the local time before the first request; since DataProvider 3.75, the time of the service at that
+        @param start the local time before the first request; since DataProvider 3.77, the time of the service at that
         moment is used, if it is known (see @ref getServiceClockOffset()), so call the method after the requests
 
         @return @ref False if the date of the record is later than \a start minus @ref LookMargin; always @ref True for

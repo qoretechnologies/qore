@@ -488,7 +488,9 @@ public class CustomTokenAuthErrorTest inherits QUnit::Test {
                 assertEq("Shared-client 401 message", r.msg);
             }
         }
-        assertEq(4, handler.getTokenHits(), "each shared-client thread hit token endpoint once");
+        # a thread that waited for the token request of another one uses its answer
+        assertGe(1, handler.getTokenHits());
+        assertLe(4, handler.getTokenHits(), "no thread makes more than one token request");
 
         # 2. Shared single RestClientIo across 4 threads
         handler.configure(401, MimeTypeJson, make_json({"message": "Shared-async 401 message"}), NOTHING, 4);
@@ -519,7 +521,9 @@ public class CustomTokenAuthErrorTest inherits QUnit::Test {
                 assertEq("Shared-async 401 message", r.msg);
             }
         }
-        assertEq(4, handler.getTokenHits(), "each shared-async thread hit token endpoint once");
+        # a thread that waited for the token request of another one uses its answer
+        assertGe(1, handler.getTokenHits());
+        assertLe(4, handler.getTokenHits(), "no thread makes more than one token request");
 
         # 3. Recovery: once server returns 200 with a valid token, both shared clients succeed
         handler.configure(200, MimeTypeJson, make_json("valid-token-42"));

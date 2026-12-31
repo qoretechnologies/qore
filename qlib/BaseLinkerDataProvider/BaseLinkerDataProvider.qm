@@ -27,9 +27,9 @@
 # assume local scope for variables, do not use "$" signs
 %modern
 
-%requires(reexport) DataProvider >= 3.75
+%requires(reexport) DataProvider >= 3.77
 %requires(reexport) BaseLinkerRestClient
-%requires RestClientIo
+%requires RestClientIo >= 1.44
 %requires json
 %requires Util
 %requires Logger >= 1.12
@@ -38,7 +38,7 @@
 module BaseLinkerDataProvider {
     # the module registers process-wide functionality (data provider factories, types, apps or callbacks)
     domains = "PROCESS_CONTROL";
-    version = "1.5";
+    version = "1.7";
     desc = "BaseLinker e-commerce multichannel integration data provider";
     author = "Qore Technologies <info@qoretechnologies.com>";
     url = "https://qore.org";
@@ -1263,7 +1263,7 @@ module BaseLinkerDataProvider {
 
     @section baselinker_dataprovider_relnotes Release Notes
 
-    @subsection baselinker_dataprovider_v1_5 BaseLinkerDataProvider v1.5
+    @subsection baselinker_dataprovider_v1_7 BaseLinkerDataProvider v1.7
     - a new trigger without a start date starts at the time of the service, if its answers give it; before, it
       started at the local time, and with a local clock that is ahead, what happened in the first time after the start
       was not reported

@@ -4626,6 +4626,8 @@ run_test_attempt() {
     # A previous attempt can still have a writer open. Give each attempt its own pair of pipes.
     rm -f "$TEST_EVENT_DIR/stdout" "$TEST_EVENT_DIR/stderr" || exit 1
     mkfifo "$TEST_EVENT_DIR/stdout" "$TEST_EVENT_DIR/stderr" || exit 1
+    # Callers merging both streams into a regular file should open it in append mode (>>log 2>&1).
+    # On Linux the two tee processes can splice to the same offset and overwrite each other.
     (trap '' HUP INT TERM; exec tee "$TEST_EVENT_DIR/out") < "$TEST_EVENT_DIR/stdout" &
     out_pid=$!
     (trap '' HUP INT TERM; exec tee "$TEST_EVENT_DIR/err") < "$TEST_EVENT_DIR/stderr" >&2 &

@@ -38,12 +38,41 @@
 
 %exec-class RestClientIoResendTest
 
+#! A client that records the login in the headers of each request that it prepares
+class RecordingClient inherits RestClientIo {
+    private {
+        Mutex m();
+        list<string> logins = ();
+    }
+
+    constructor(hash<auto> opts) : RestClientIo(opts) {
+    }
+
+    #! Returns the paths and logins of the requests
+    list<string> getLogins() {
+        AutoLock al(m);
+        return logins;
+    }
+
+    hash<auto> prepareAsyncRequestAttempt(string method, reference<string> path, auto body,
+            reference<*hash<auto>> hdr, bool raw, reference<*auto> negotiate_context, *string shdr, *code signer,
+            *hash<RestClient::RestRequestContext> request_context) {
+        hash<auto> prepared = RestClientIo::prepareAsyncRequestAttempt(method, \path, body, \hdr, raw,
+            \negotiate_context, shdr, signer, request_context);
+        AutoLock al(m);
+        logins += sprintf("%s %s", path, hdr.authorization ?? "none");
+        return prepared;
+    }
+}
+
 public class RestClientIoResendTest inherits QUnit::Test {
     constructor() : Test("RestClientIoResendTest", "1.0") {
         addTestCase("a refused request with a timeout is sent again", \refusedWithTimeoutTest());
         addTestCase("a refused async request is sent again", \refusedAsyncTest());
         addTestCase("a request with a timeout that GOAWAY excludes is sent again on a new connection",
             \goawayExcludedWithTimeoutTest());
+        addTestCase("an async request that is sent again uses a login that was renewed meanwhile",
+            \renewedMeanwhileTest());
         set_return_value(main());
     }
 
@@ -133,5 +162,59 @@ public class RestClientIoResendTest inherits QUnit::Test {
         hash<auto> resp = getResponse(q);
         assertEq(200, resp.status_code);
         assertEq({"result": "new connection"}, resp.body);
+    }
+
+    renewedMeanwhileTest() {
+        RawHttp2Listener tokens();
+        on_exit tokens.close();
+        RawHttp2Listener srv();
+        on_exit srv.close();
+        RecordingClient rest({
+            "url": srv.getUrl(),
+            "data": "json",
+            "protocol": "h2",
+            "connect_timeout": 10s,
+            "timeout": 20s,
+            "token": "given",
+            "oauth2_grant_type": "authorization_code",
+            "oauth2_auth_url": tokens.getUrl() + "/auth",
+            "oauth2_redirect_url": "http://127.0.0.1/redirect",
+            "oauth2_client_id": "client",
+            "oauth2_client_secret": "invented",
+            "oauth2_token_url": tokens.getUrl() + "/token",
+            "oauth2_refresh_token": "refresh",
+            "skip_login": True,
+        });
+
+        RestFuture first = rest.restDoRequestAsync("GET", "/first");
+        RawHttp2Connection conn = srv.accept();
+        on_exit conn.close();
+        int stream = conn.readRequest();
+
+        # another request renews the login
+        RestFuture second = rest.restDoRequestAsync("GET", "/second");
+        refuse(conn, conn.readRequest());
+        RawHttp2Connection token_conn = tokens.accept();
+        on_exit token_conn.close();
+        token_conn.respond(token_conn.readRequest(), "{\"access_token\":\"token-1\",\"token_type\":\"Bearer\"}",
+            "application/json");
+        conn.respond(conn.readRequest(), "{\"result\":\"second\"}", "application/json");
+        assertEq({"result": "second"}, second.get(20s).body);
+        assertEq("token-1", rest.getToken());
+
+        # the first request is sent again with its login, which is refused
+        conn.rstStream(stream, RefusedStream);
+        refuse(conn, conn.readRequest());
+        conn.respond(conn.readRequest(), "{\"result\":\"first\"}", "application/json");
+        assertEq({"result": "first"}, first.get(20s).body);
+        assertEq(("/first Bearer given", "/second Bearer given", "/second Bearer token-1", "/first Bearer given",
+            "/first Bearer token-1"), rest.getLogins());
+    }
+
+    #! Refuses the login of a request
+    private static refuse(RawHttp2Connection conn, int stream_id) {
+        # ":status: 401" and "x-a: b" without indexing; the name ":status" is entry 8 of the static table (RFC 7541)
+        conn.sendFrame(FrameHeaders, FlagEndHeaders | FlagEndStream, stream_id,
+            <0803> + binary("401") + <0003> + binary("x-a") + <01> + binary("b"));
     }
 }

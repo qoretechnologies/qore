@@ -64,6 +64,7 @@ public class CsvWriteValuesTest inherits QUnit::Test {
         addTestCase("values that cannot be converted to a number", \notNumericTest());
         addTestCase("lists of one type", \typedListTest());
         addTestCase("the last field of a line", \lastFieldTest());
+        addTestCase("decimal amounts after arithmetic", \amountTest());
         set_return_value(main());
     }
 
@@ -135,6 +136,42 @@ public class CsvWriteValuesTest inherits QUnit::Test {
             }
         }
         assertTrue(True, "random values");
+    }
+
+    private amountTest() {
+        number total = 0n;
+        for (int i = 0; i < 100000; ++i) {
+            total += 1.01n;
+        }
+        foreach hash<auto> item in ({
+            "0.1": 1000.1n - 1000n,
+            "-0.1": 1000n - 1000.1n,
+            "98.28": 79094.15n - 78995.87n,
+            "0.000001": 10000000000000.000001n - 10000000000000n,
+            "101000": total,
+            # The long text reads back at the precision of the sum even when parsing it adds precision.
+            "1.100000000000000000001": 1.1n + number("1e-21"),
+            "1.000000000000000000001": 1n + number("1e-21"),
+            "2.00000000000000000000000000000000001": 2n + number("1e-35"),
+            "-1.00000000000000000000000000000000001": -1n - number("1e-35"),
+            "0.9999999999999999999999999": 1n - number("1e-25"),
+            "1.00000000000001": 1.00000000000001n,
+            "1.00000000000000000000000000000000001": 1.00000000000000000000000000000000001n,
+            "2.000000000000000000000000000001": 1.000000000000000000000000000001n + 1n,
+            "2.000000000000000000000000000002": 1.000000000000000000000000000001n * 2n,
+            "0": 0n,
+            "5.00000000000000001": 5.00000000000000001n,
+            "1.000000000000000000000000000001": 1.000000000000000000000000000001n,
+            "-0.9999999999999999999999999999999999999999": -0.9999999999999999999999999999999999999999n,
+        }.pairIterator()) {
+            foreach bool quoted in ((False, True)) {
+                string line = write("number", item.value, {"optimal_quotes": !quoted});
+                assertEq(quoted ? sprintf("\"1\",\"%s\",\"2\"\n", item.key) : "1," + item.key + ",2\n", line);
+                CsvDataIterator reader(line, {"fields": {"a": "int", "v": "number", "z": "int"}});
+                assertTrue(reader.next());
+                assertEq(number(item.key), reader.getValue().v);
+            }
+        }
     }
 
     private numberTest() {

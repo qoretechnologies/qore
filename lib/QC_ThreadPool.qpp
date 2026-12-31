@@ -437,7 +437,7 @@ void ThreadPool::reportWorkerStartFailure(ExceptionSink* xsink, size_t queued) {
     if (queued) {
         fprintf(stderr, "WARNING: ThreadPool %p: a worker thread could not be started for %zu queued task%s, "
             "which wait%s; the start is retried within %d ms: %s%s: %s\n", this, queued, queued == 1 ? "" : "s",
-            queued == 1 ? "s" : "", release_ms ? release_ms : QTP_DEFAULT_RELEASE_MS, mark.c_str(), err.c_str(),
+            queued == 1 ? "s" : "", retry_ms, mark.c_str(), err.c_str(),
             desc.c_str());
     } else {
         fprintf(stderr, "WARNING: ThreadPool %p: an idle worker thread could not be started; the start is retried "
@@ -538,14 +538,23 @@ void ThreadPool::worker(ExceptionSink* xsink) {
         while (!q.empty()) {
             size_t task_pos = 0;
             ThreadPoolThread* tpt;
+            bool allocation_failed = false;
             try {
                 tpt = getThreadUnlocked(sl, search, xsink, task_pos);
             } catch (std::bad_alloc&) {
                 // the slot and the registrations were released; the tasks stay queued and the start is retried
-                reportWorkerAllocationFailure();
+                allocation_failed = true;
                 tpt = nullptr;
             }
             if (!tpt) {
+                // Retry a transient failure promptly, but bound the rate for a sustained shortage.
+                const int cap = release_ms > 0 ? release_ms : QTP_DEFAULT_RELEASE_MS;
+                if (!retry_ms) {
+                    retry_ms = std::min(25, cap);
+                }
+                if (allocation_failed) {
+                    reportWorkerAllocationFailure(true);
+                }
                 // a slot released for a worker that could not be started wakes the pools waiting for one
                 flushSlotNotification(sl);
                 // the pool was stopped while waiting for a worker: stop without waiting to retry
@@ -559,13 +568,19 @@ void ThreadPool::worker(ExceptionSink* xsink) {
                 // release the lock and wait before retrying to avoid a livelock;
                 // this allows worker threads to call done() and submit() to proceed
                 printd(1, "ThreadPool::worker() this: %p failed to get thread; waiting %d ms before retry "
-                    "(q: %ld fh: %ld ah: %ld)\n", this, release_ms ? release_ms : QTP_DEFAULT_RELEASE_MS,
+                    "(q: %ld fh: %ld ah: %ld)\n", this, retry_ms,
                     q.size(), fh.size(), ah.size());
-                cond.wait(m, release_ms ? release_ms : QTP_DEFAULT_RELEASE_MS);
+                // A burst of submissions wakes the pool repeatedly. Only a full wait increases the delay.
+                if (cond.wait(m, retry_ms)) {
+                    retry_ms = static_cast<int>(std::min<int64>(cap, 2LL * retry_ms));
+                }
                 break;
             }
             tpt->submit(q[task_pos]);
             q.erase(q.begin() + task_pos);
+            if (q.empty()) {
+                retry_ms = 0;
+            }
             search.removed(task_pos);
             releaseUnusedReservationUnlocked();
             // wake the pools waiting for a slot that was released here, also while more tasks can start; the lock is
@@ -868,7 +883,10 @@ ThreadPool tp(max_threads: 10, min_idle_threads: 2, max_idle_threads: 4);
     process or of the system is reached), the pool handles the failure, and no exception is raised in any caller:
     - a worker for a queued task: the task stays queued, and the start is retried the next time the pool is woken (when
       a task is submitted or a worker becomes free), at the latest after \a idle_release_timeout (5 seconds if it is
-      0), until a worker starts or the pool stops; the task runs on the next worker that starts or becomes free
+      0). The delay starts at 25 ms and doubles after each full wait, always capped by this limit.
+      Waking the pool early leaves the delay unchanged.
+      Starting a worker or emptying the queue resets the delay.
+      The task runs on the next worker that starts or becomes free
     - an idle worker (\a min_idle_threads): the start is retried the next time the pool is woken (when a task is
       submitted or a worker becomes free)
 
@@ -876,7 +894,7 @@ ThreadPool tp(max_threads: 10, min_idle_threads: 2, max_idle_threads: 4);
     the pool (as @ref Qore::Thread::ThreadPool::toString() "ThreadPool::toString()" does), the work that waits and the
     error, for example:
     @verbatim
-WARNING: ThreadPool 0x55d0c8e4a2c0: a worker thread could not be started for 1 queued task, which waits; the start is retried within 5000 ms: THREAD-CREATION-FAILURE: could not create thread: Resource temporarily unavailable
+WARNING: ThreadPool 0x55d0c8e4a2c0: a worker thread could not be started for 1 queued task, which waits; the start is retried within 25 ms: THREAD-CREATION-FAILURE: could not create thread: Resource temporarily unavailable
     @endverbatim
     The failures of the retries are not reported again until a worker has been started.  Tasks that still wait when
     the pool stops are canceled as other queued tasks are.

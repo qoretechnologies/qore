@@ -26,8 +26,8 @@
 public namespace FixedLengthUtil {
 #! Provides a data provider for reading fixed-length files
 /** Supports generic record search operators and options. A path is opened at construction and reopened for
-    each search in the searching thread. A stream can be searched only once. A second search raises
-    \c FIXEDLENGTHREADDATAPROVIDER-ERROR.
+    each search in the searching thread. A stream can be searched only once, and so can a path that can be read only
+    once, such as a named pipe, which is not reopened. A second search raises \c FIXEDLENGTHREADDATAPROVIDER-ERROR.
 
     A search of a supplied stream from another thread raises \c ITERATOR-THREAD-ERROR and leaves the
     stream available for the thread that created the provider.
@@ -131,6 +131,9 @@ public class FixedLengthReadDataProvider inherits DataProvider::AbstractDataProv
     private {
         *code new_iterator;
         *FixedLengthAbstractIterator stream_iterator;
+        # makes the iterator over the stream that the constructor opened on a path that can be read only once, in the
+        # thread that searches
+        *code<FixedLengthAbstractIterator()> make_stream_iterator;
         int stream_tid;
         *string object_name;
         *hash<string, AbstractDataField> record_type;
@@ -147,10 +150,22 @@ public class FixedLengthReadDataProvider inherits DataProvider::AbstractDataProv
         # the path is the creator's input (qore#7806)
         check_creator_file_access("the path of a fixed-length read data provider");
         object_name = path;
+        InputStream is = new FileInputStream(path);
+        code<FixedLengthAbstractIterator()> make = FixedLengthAbstractIterator sub () {
+            # as FixedLengthFileIterator reads the path
+            return new FixedLengthIterator(new InputStreamLineIterator(is, opts.encoding, opts.eol, True,
+                DefaultStreamBufferSize, opts.encoding_errors), spec, opts - "encoding");
+        };
+        record_type = make().getRecordType();
+        *string type = hstat(path).type;
+        if (exists type && type != "REGULAR" && type != "DIRECTORY") {
+            # opening a pipe again would wait for another writer and lose what was written to this stream
+            make_stream_iterator = make;
+            return;
+        }
         new_iterator = FixedLengthAbstractIterator sub () {
             return new FixedLengthFileIterator(path, spec, opts);
         };
-        setInputInfo(new_iterator());
     }
 
     #! Creates the FixedLengthReadDataProvider with the string input data stream, the record specifications, and optionally an option hash
@@ -184,14 +199,23 @@ public class FixedLengthReadDataProvider inherits DataProvider::AbstractDataProv
                 error("CONSTRUCTOR-ERROR", "cannot provide both \"stream\" and \"path\" options; use either one or the other");
             }
             UrlParseMode creator_url_mode = get_url_parse_mode();
-            new_iterator = FixedLengthAbstractIterator sub () {
-                InputStream input = call_with_url_parse_mode_floor(creator_url_mode, InputStream sub () {
+            code<InputStream()> open = InputStream sub () {
+                return call_with_url_parse_mode_floor(creator_url_mode, InputStream sub () {
                     return FileLocationHandler::getBinaryStreamFromLocation(copts.path);
                 });
+            };
+            code make = FixedLengthAbstractIterator sub (InputStream input) {
                 return new FixedLengthIterator(input, copts.encoding, copts.spec,
                     copts{FixedLengthReadOptionList} - "encoding");
             };
-            setInputInfo(new_iterator());
+            InputStream is = open();
+            record_type = make(is).getRecordType();
+            if (FileLocationHandler::isReadOnceLocation(copts.path)) {
+                # opening a pipe again would wait for another writer and lose what was written to this stream
+                make_stream_iterator = FixedLengthAbstractIterator sub () { return make(is); };
+                return;
+            }
+            new_iterator = FixedLengthAbstractIterator sub () { return make(open()); };
             return;
         }
         if (copts.stream) {
@@ -215,6 +239,10 @@ public class FixedLengthReadDataProvider inherits DataProvider::AbstractDataProv
     }
 
     private synchronized FixedLengthAbstractIterator takeStreamIterator() {
+        if (make_stream_iterator) {
+            code<FixedLengthAbstractIterator()> make = remove make_stream_iterator;
+            return make();
+        }
         if (!stream_iterator) {
             throw "FIXEDLENGTHREADDATAPROVIDER-ERROR", sprintf("%s was made from a stream, which can be searched only once",
                 getName());

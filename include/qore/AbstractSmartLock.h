@@ -48,6 +48,7 @@ class QoreCondition;
 typedef std::map<QoreCondition*, int> cond_map_t;
 
 class AbstractSmartLock : public AbstractThreadResource {
+    friend class qore_smart_lock_ops;
 public:
     mutable QoreThreadLock asl_lock;
     QoreCondition asl_cond;

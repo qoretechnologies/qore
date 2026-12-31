@@ -85,8 +85,12 @@ public class ServerSentEventConnection {
     /** Called from
         @ref ServerSentEventHandler::ServerSentEventHandler::getConnectionImpl() "ServerSentEventHandler::getConnectionImpl()", which
         can be overridden in subclasses to allow a subclass of this class to be used as the connection object
+
+        @throw SSE-HANDLER-ERROR the class of the object is of a restricted %Program, and the class of the handler is
+        not
     */
     constructor(ServerSentEventHandler handler, Socket sock, hash<auto> cx, hash<auto> hdr, string cid) {
+        HttpServer::AbstractHttpSocketHandlerInterface::checkConnectionClass(handler, self, "SSE-HANDLER-ERROR");
         self.handler := handler;
         self.cx = cx;
         self.hdr = hdr;

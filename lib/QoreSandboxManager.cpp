@@ -37,6 +37,8 @@
 #include "qore/intern/qore_program_private.h"
 #include "qore/intern/QoreClassIntern.h"
 #include "qore/intern/QoreObjectIntern.h"
+#include "qore/intern/QoreHashNodeIntern.h"
+#include "qore/intern/qore_list_private.h"
 #include "qore/intern/QoreThreadList.h"
 #include "qore/intern/qore_thread_intern.h"
 #include "qore/intern/qore_dbi_private.h"
@@ -7494,7 +7496,7 @@ public:
                 if (collect) {
                     qore_container_mark_registered(l);
                 }
-                ConstListIterator i(l);
+                ConstListIterator i(static_cast<const QoreListNode*>(readable(l)));
                 while (i.next()) {
                     if (!check(i.getValue(), depth + 1)) {
                         return false;
@@ -7517,7 +7519,7 @@ public:
                 if (collect) {
                     qore_container_mark_registered(h);
                 }
-                ConstHashIterator i(h);
+                ConstHashIterator i(static_cast<const QoreHashNode*>(readable(h)));
                 while (i.next()) {
                     if (!check(i.get(), depth + 1)) {
                         return false;
@@ -7629,6 +7631,19 @@ private:
         }
         weak_targets.push_back(n);
         return true;
+    }
+
+    //! returns the list or hash \a n, or a copy of it, held until the check is destroyed, if weak references designate
+    //! it: another thread can remove the values in it that the check visits (qore#9670); may throw std::bad_alloc
+    const AbstractQoreNode* readable(const AbstractQoreNode* n) {
+        if (!qore_weak_designated_container(n)) [[likely]] {
+            return n;
+        }
+        // the entry first, so that a failed allocation leaves no reference behind
+        held.values.push_back(QoreValue());
+        QoreValue copy = qore_weak_designated_snapshot(n, false, nullptr);
+        held.values.back() = copy;
+        return copy.getInternalNode();
     }
 
     //! checks the values held from index \a start to \a end
@@ -9572,6 +9587,9 @@ private:
     //! std::bad_alloc
     bool readHolders(const qore_object_private* o, std::unordered_set<const void*>& held,
             std::unordered_set<const void*>& dropped, std::unordered_set<const void*>* designated = nullptr) {
+        // the values are borrowed, also from lists and hashes that weak references designate: other threads change none
+        // of those meanwhile (qore#9670); the walk runs no code, and takes no lock
+        QoreWeakReadGuard guard(qore_weak_ever_pinned.load(std::memory_order_seq_cst));
         std::vector<std::pair<const AbstractQoreNode*, size_t>> todo;
         std::vector<std::pair<const AbstractQoreNode*, size_t>> todo_dropped;
         auto add = [this, &todo, &todo_dropped, designated] (const QoreHashNode* h) {
@@ -9602,6 +9620,8 @@ private:
     //! through weak references, in themselves or in the lists and hashes that they hold through strong references, to
     //! \a targets; false if they are nested too deeply or too many (refused, fail-closed); may throw std::bad_alloc
     bool readOriginalWeakTargets(std::unordered_set<const void*>& targets) {
+        // as in readHolders()
+        QoreWeakReadGuard guard(qore_weak_ever_pinned.load(std::memory_order_seq_cst));
         std::vector<std::pair<const AbstractQoreNode*, size_t>> todo;
         auto add = [&todo, &targets] (const QoreValue v) {
             if (v.getType() == NT_LIST || v.getType() == NT_HASH) {
@@ -9687,6 +9707,19 @@ private:
         keep.push_back(QoreValue());
         keep.back() = v.refSelf();
         return false;
+    }
+
+    //! returns the list or hash \a n, or a copy of it, kept with the values visited, if weak references designate it:
+    //! another thread can remove the values in it that the walk visits later (qore#9670); may throw std::bad_alloc
+    const AbstractQoreNode* readable(const AbstractQoreNode* n) {
+        if (!qore_weak_designated_container(n)) [[likely]] {
+            return n;
+        }
+        // the entry first, so that a failed allocation leaves no reference behind
+        keep.push_back(QoreValue());
+        QoreValue copy = qore_weak_designated_snapshot(n, false, nullptr);
+        keep.back() = copy;
+        return copy.getInternalNode();
     }
 
     //! moves a value that a closure captured to the visited nodes, unless an attempt that stopped for a lock kept it
@@ -9973,7 +10006,8 @@ private:
                     // marked as the objects are: code that a sandbox governs cannot change it through a weak reference
                     // (qore#6948)
                     qore_container_mark_registered(v.getInternalNode());
-                    ConstListIterator i(v.get<const QoreListNode>());
+                    // read after it was marked: a change through a weak reference that starts later applies the rule
+                    ConstListIterator i(static_cast<const QoreListNode*>(readable(v.getInternalNode())));
                     while (i.next()) {
                         work.push_back(i.getValue());
                         if (qore_registered_mark_trace) [[unlikely]] {
@@ -9990,7 +10024,7 @@ private:
                     // as for a list
                     qore_weak_target_mark_registered_if_pinned(v);
                     qore_container_mark_registered(v.getInternalNode());
-                    ConstHashIterator i(v.get<const QoreHashNode>());
+                    ConstHashIterator i(static_cast<const QoreHashNode*>(readable(v.getInternalNode())));
                     while (i.next()) {
                         work.push_back(i.get());
                         if (qore_registered_mark_trace) [[unlikely]] {
@@ -10876,6 +10910,9 @@ bool qore_registered_object_is_detached(const QoreObject* obj, std::string* desc
     refused: an object that is not registered (also through a weak reference), a closure or call reference, a
     reference, a weak reference to a list or hash, and a value that is nested too deeply or holds too many values to
     be checked (fails closed).
+
+    The values are read in place: no weak reference designates a list or a hash that they hold, as the callers copy
+    those first (qore_weak_target_detach(), QoreBuiltinArgs), so no other thread changes them meanwhile (qore#9670).
 */
 class QoreRegisteredValueCheck {
 public:
@@ -11182,7 +11219,7 @@ private:
     QoreValueLimit exceeded_kind = QoreValueLimit::Depth;
 
     //! Returns the list or hash to read for \a n: \a n itself, or a copy of one that a weak reference designates (see
-    //! the constructor), or nullptr if it cannot be copied now, which stops the collection as a limit does
+    //! the constructor), or nullptr if it cannot be copied, which stops the collection as a limit does
     const AbstractQoreNode* getReadable(const AbstractQoreNode* n) {
         if (!held || !qore_weak_designated_container(n)) [[likely]] {
             return n;
@@ -11355,6 +11392,9 @@ int qore_registered_changes_check(const QoreValue* old_values, const QoreValue* 
         // the values that the current values of the members before this one hold
         size_t old_count_before = old_count;
         {
+            // the values are borrowed, also from lists and hashes that weak references designate: other threads change
+            // none of those meanwhile (qore#9670); a copy could not be released here, as the caller can hold a lock
+            QoreWeakReadGuard guard(qore_weak_ever_pinned.load(std::memory_order_seq_cst));
             QoreRegisteredHeldCollector c(old_nodes, xsink, &old_count);
             c.collect(old_values[i], 0);
             if (c.stoppedByLimit()) {
@@ -11374,6 +11414,7 @@ int qore_registered_changes_check(const QoreValue* old_values, const QoreValue* 
                     // check whether the member's current value alone exceeds MaxValues, with the same cancellation
                     // and sandbox-limit checks as the other walks
                     std::unordered_set<const void*> alone;
+                    QoreWeakReadGuard guard(qore_weak_ever_pinned.load(std::memory_order_seq_cst));
                     QoreRegisteredHeldCollector c(alone, xsink);
                     c.collect(old_values[i], 0);
                     if (c.stoppedByLimit()) {
@@ -11405,6 +11446,7 @@ int qore_registered_changes_check(const QoreValue* old_values, const QoreValue* 
         bool new_exceeded;
         QoreValueLimit new_limit;
         {
+            QoreWeakReadGuard guard(qore_weak_ever_pinned.load(std::memory_order_seq_cst));
             QoreRegisteredHeldCollector c(new_nodes, xsink, &new_count);
             c.collect(nv, 0);
             if (c.stoppedByLimit()) {
@@ -13001,23 +13043,43 @@ thread_local bool qore_dbg_registration_walk_busy = false;
 //! the code that the next lvalue write of a registered object of the thread runs while it waits, see
 //! qore_dbg_set_registered_write_wait_hook()
 thread_local ResolvedCallReferenceNode* qore_dbg_registered_write_wait_hook = nullptr;
+//! see qore_dbg_set_registered_write_commit_hook()
+thread_local ResolvedCallReferenceNode* qore_dbg_registered_write_commit_hook = nullptr;
+
+//! sets a hook, which owns \a hook
+void qore_dbg_set_write_hook(ResolvedCallReferenceNode*& var, ResolvedCallReferenceNode* hook) {
+    if (var) {
+        ExceptionSink xsink;
+        var->deref(&xsink);
+        xsink.clear();
+    }
+    var = hook;
+}
+
+//! runs a hook once
+void qore_dbg_run_write_hook(ResolvedCallReferenceNode*& var, ExceptionSink* xsink) {
+    if (var) {
+        ReferenceHolder<ResolvedCallReferenceNode> hook(var, xsink);
+        var = nullptr;
+        hook->execValue(nullptr, xsink).discard(xsink);
+    }
+}
 }
 
 void qore_dbg_set_registered_write_wait_hook(ResolvedCallReferenceNode* hook) {
-    if (qore_dbg_registered_write_wait_hook) {
-        ExceptionSink xsink;
-        qore_dbg_registered_write_wait_hook->deref(&xsink);
-        xsink.clear();
-    }
-    qore_dbg_registered_write_wait_hook = hook;
+    qore_dbg_set_write_hook(qore_dbg_registered_write_wait_hook, hook);
 }
 
 void qore_dbg_run_registered_write_wait_hook(ExceptionSink* xsink) {
-    if (qore_dbg_registered_write_wait_hook) {
-        ReferenceHolder<ResolvedCallReferenceNode> hook(qore_dbg_registered_write_wait_hook, xsink);
-        qore_dbg_registered_write_wait_hook = nullptr;
-        hook->execValue(nullptr, xsink).discard(xsink);
-    }
+    qore_dbg_run_write_hook(qore_dbg_registered_write_wait_hook, xsink);
+}
+
+void qore_dbg_set_registered_write_commit_hook(ResolvedCallReferenceNode* hook) {
+    qore_dbg_set_write_hook(qore_dbg_registered_write_commit_hook, hook);
+}
+
+void qore_dbg_run_registered_write_commit_hook(ExceptionSink* xsink) {
+    qore_dbg_run_write_hook(qore_dbg_registered_write_commit_hook, xsink);
 }
 
 void qore_dbg_set_registration_walk_busy_once() {

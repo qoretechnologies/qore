@@ -1395,7 +1395,7 @@ void qore_ir_build_exception_release_groups(const QoreIRFunction& func, std::vec
                 for (const QoreIRValue& operand : inst->operands) {
                     set_class(operand, QORE_IR_RELEASE_RECEIVER);
                 }
-            } else if (op == QoreIROpcode::CopyCallArg && !inst->operands.empty()) {
+            } else if (op == QoreIROpcode::CopyCallArg && inst->operands.size() == 1) {
                 // the original of a call's value that an argument took a copy of, which the statement holds until it
                 // ends (qore_list_eval_entry(), qore#7426); when the argument took no copy, ReleaseCallArgSource
                 // releases it at once
@@ -1703,6 +1703,12 @@ bool qore_ir_find_local_reads_overwritten_before_use(const QoreIRFunction& func,
                 case QoreIROpcode::Phi:
                 case QoreIROpcode::PinMemberCallTarget:
                     forwarders.push_back(inst);
+                    break;
+                case QoreIROpcode::CopyCallArg:
+                    // the capture of the list of a loop can be the source itself
+                    if (inst->operands.size() == 2) {
+                        forwarders.push_back(inst);
+                    }
                     break;
                 case QoreIROpcode::Invoke:
                     if (static_cast<const QoreIRInvokeInstruction*>(inst)->invoke_opcode
@@ -10839,6 +10845,11 @@ static size_t qore_ir_specialize_bounded_typed_list_reads(QoreIRFunction& func,
                 || index_local->isTopLevel() || index_local->closureUse()) {
             continue;
         }
+        // the list of a variable that a weak assignment uses can be changed by any code that has the weak reference,
+        // also in another thread: the size that bounds the loop does not make its reads safe (qore#9670)
+        if (list_local->isWeakAssigned() || list_local->isWeakSource()) {
+            continue;
+        }
 
         size_t assignment_block = cfg.blocks.size();
         size_t assignment_offset = 0;
@@ -14842,7 +14853,7 @@ private:
             }
             return 1;
         }
-        if (isElementOpcode(opcode) || isValueOperatorOpcode(opcode)) {
+        if (isElementOpcode(opcode) || isValueOperatorOpcode(opcode) || isLoopListCapture(inst)) {
             return -1;
         }
         switch (opcode) {
@@ -14881,6 +14892,13 @@ private:
             default:
                 return false;
         }
+    }
+
+    //! true for the capture of the list of a loop (a CopyCallArg with the source as its second operand), which gives
+    //! the source or a copy of it, so it holds what the source holds; the capture of a call argument (one operand) goes
+    //! to a call that can change it in place
+    static bool isLoopListCapture(const QoreIRInstruction* inst) {
+        return inst->opcode == QoreIROpcode::CopyCallArg && inst->operands.size() == 2;
     }
 
     //! true for an operator whose result is made of its operands' values (+, -, etc. of any type), which holds what
@@ -15067,7 +15085,7 @@ private:
                     break;
                 }
                 default:
-                    if (isElementOpcode(opcode)) {
+                    if (isElementOpcode(opcode) || isLoopListCapture(inst)) {
                         rv = inst->operands.empty() || !inst->operands[0].isValid()
                             || valueMayHoldObject(inst->operands[0]);
                     } else if (isValueOperatorOpcode(opcode)) {

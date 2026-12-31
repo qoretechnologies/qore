@@ -38,6 +38,7 @@
 #include "qore/intern/StringReaderHelper.h"
 #include "qore/intern/QoreAsciiCompatStringHelper.h"
 #include "qore/intern/QoreHashKeyHelper.h"
+#include "qore/intern/QoreSharedCopies.h"
 #include "qore/intern/qore_string_private.h"
 
 #include <memory>
@@ -46,7 +47,7 @@
 // the nesting depth from which auto_cast() continues without recursion (qore#6117)
 static constexpr unsigned QORE_AUTO_CAST_RECURSION_LIMIT = 64;
 
-static QoreValue auto_cast(const QoreValue v, unsigned depth);
+static QoreValue auto_cast(const QoreValue v, unsigned depth, QoreSharedCopies& shared);
 
 namespace {
 // dereferences a node owned by the work stack of auto_cast()
@@ -60,7 +61,7 @@ struct AutoCastNodeDeref {
 // auto_cast_list() do
 class AutoCastFrame {
 public:
-    explicit AutoCastFrame(const AbstractQoreNode* src) {
+    explicit AutoCastFrame(const AbstractQoreNode* src) : src(src) {
         if (get_node_type(src) == NT_LIST) {
             src_list = static_cast<const QoreListNode*>(src);
             dst.reset(new QoreListNode(autoTypeInfo));
@@ -130,7 +131,13 @@ public:
         return dst.release();
     }
 
+    // returns the container that is copied
+    const AbstractQoreNode* source() const {
+        return src;
+    }
+
 private:
+    const AbstractQoreNode* src;
     const QoreListNode* src_list = nullptr;
     size_t list_pos = 0;
     std::unique_ptr<ConstHashIterator> hash_iter;
@@ -140,12 +147,19 @@ private:
 };
 }
 
+// returns the number of elements of a list or hash
+static size_t auto_cast_size(const AbstractQoreNode* n) {
+    return get_node_type(n) == NT_LIST ? static_cast<const QoreListNode*>(n)->size()
+        : static_cast<const QoreHashNode*>(n)->size();
+}
+
 // auto_cast() of a deeply nested list or hash, with a work stack instead of recursion (qore#6117)
 /** each container is added to the container it is in once it is complete, when its type is known
 */
 // cold and not inlined: it must not change how the recursive conversion, which converts the values met in practice, is
 // compiled
-__attribute__((cold, noinline)) static AbstractQoreNode* auto_cast_without_recursion(const AbstractQoreNode* n) {
+__attribute__((cold, noinline)) static AbstractQoreNode* auto_cast_without_recursion(const AbstractQoreNode* n,
+        QoreSharedCopies& shared) {
     std::vector<AutoCastFrame> stack;
     stack.emplace_back(n);
     while (true) {
@@ -154,6 +168,10 @@ __attribute__((cold, noinline)) static AbstractQoreNode* auto_cast_without_recur
             QoreValue v = stack.back().current();
             qore_type_t type = v.getType();
             if (type == NT_LIST || type == NT_HASH) {
+                if (AbstractQoreNode* copy = shared.find(v.getInternalNode(), auto_cast_size(v.getInternalNode()))) {
+                    stack.back().add(QoreValue(copy));
+                    continue;
+                }
                 stack.emplace_back(v.getInternalNode());
                 descended = true;
                 break;
@@ -163,7 +181,9 @@ __attribute__((cold, noinline)) static AbstractQoreNode* auto_cast_without_recur
         if (descended) {
             continue;
         }
+        const AbstractQoreNode* src = stack.back().source();
         std::unique_ptr<AbstractQoreNode, AutoCastNodeDeref> done(stack.back().finish());
+        shared.add(src, done.get());
         stack.pop_back();
         if (stack.empty()) {
             return done.release();
@@ -172,7 +192,7 @@ __attribute__((cold, noinline)) static AbstractQoreNode* auto_cast_without_recur
     }
 }
 
-static QoreHashNode* auto_cast_hash(const QoreHashNode* h, unsigned depth) {
+static QoreHashNode* auto_cast_hash(const QoreHashNode* h, unsigned depth, QoreSharedCopies& shared) {
     ReferenceHolder<QoreHashNode> rv(new QoreHashNode(autoTypeInfo), nullptr);
 
     qore_hash_private* hash_priv = qore_hash_private::get(**rv);
@@ -190,7 +210,7 @@ static QoreHashNode* auto_cast_hash(const QoreHashNode* h, unsigned depth) {
         // longer matches what is actually stored (e.g. hash<auto>), and
         // shape-preserving iterators / typed assignments downstream fail
         // strict type checks
-        QoreValue new_val = auto_cast(val, depth + 1);
+        QoreValue new_val = auto_cast(val, depth + 1, shared);
         const QoreTypeInfo* ctype = new_val.getTypeInfo();
         hash_priv->setKeyValueIntern(key, new_val);
 
@@ -212,7 +232,7 @@ static QoreHashNode* auto_cast_hash(const QoreHashNode* h, unsigned depth) {
     return rv.release();
 }
 
-static QoreListNode* auto_cast_list(const QoreListNode* l, unsigned depth) {
+static QoreListNode* auto_cast_list(const QoreListNode* l, unsigned depth, QoreSharedCopies& shared) {
     ReferenceHolder<QoreListNode> rv(new QoreListNode(autoTypeInfo), nullptr);
 
     qore_list_private* list_priv = qore_list_private::get(**rv);
@@ -228,7 +248,7 @@ static QoreListNode* auto_cast_list(const QoreListNode* l, unsigned depth) {
     ConstListIterator i(l);
     while (i.next()) {
         const QoreValue val = i.getValue();
-        QoreValue new_val = auto_cast(val, depth + 1);
+        QoreValue new_val = auto_cast(val, depth + 1, shared);
         const QoreTypeInfo* ctype = new_val.getTypeInfo();
         list_priv->pushIntern(new_val);
 
@@ -250,24 +270,23 @@ static QoreListNode* auto_cast_list(const QoreListNode* l, unsigned depth) {
     return rv.release();
 }
 
-static QoreValue auto_cast(const QoreValue v, unsigned depth) {
-    switch (v.getType()) {
-        case NT_HASH: {
-            // a deeply nested value is copied without recursion, so that it cannot overflow the stack (qore#6117)
-            if (depth >= QORE_AUTO_CAST_RECURSION_LIMIT) {
-                return auto_cast_without_recursion(v.getInternalNode());
-            }
-            return auto_cast_hash(v.get<QoreHashNode>(), depth);
-        }
-        case NT_LIST: {
-            if (depth >= QORE_AUTO_CAST_RECURSION_LIMIT) {
-                return auto_cast_without_recursion(v.getInternalNode());
-            }
-            return auto_cast_list(v.get<QoreListNode>(), depth);
-        }
-        default:
-            return v.refSelf();
+static QoreValue auto_cast(const QoreValue v, unsigned depth, QoreSharedCopies& shared) {
+    qore_type_t type = v.getType();
+    if (type != NT_HASH && type != NT_LIST) {
+        return v.refSelf();
     }
+    const AbstractQoreNode* n = v.getInternalNode();
+    if (AbstractQoreNode* copy = shared.find(n, auto_cast_size(n))) {
+        return copy;
+    }
+    // a deeply nested value is copied without recursion, so that it cannot overflow the stack (qore#6117)
+    std::unique_ptr<AbstractQoreNode, AutoCastNodeDeref> copy(depth >= QORE_AUTO_CAST_RECURSION_LIMIT
+        ? auto_cast_without_recursion(n, shared)
+        : type == NT_HASH
+            ? static_cast<AbstractQoreNode*>(auto_cast_hash(static_cast<const QoreHashNode*>(n), depth, shared))
+            : static_cast<AbstractQoreNode*>(auto_cast_list(static_cast<const QoreListNode*>(n), depth, shared)));
+    shared.add(n, copy.get());
+    return copy.release();
 }
 
 /** @defgroup string_type_constants String Type Constants
@@ -760,6 +779,7 @@ list<int> int_list = auto_cast(tmp);
     @since %Qore 0.9.3
  */
 auto auto_cast(auto value) [flags=CONSTANT,NAMED_ARGS] {
-    return auto_cast(value, 0);
+    QoreSharedCopies shared;
+    return auto_cast(value, 0, shared);
 }
 ///@}
