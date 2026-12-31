@@ -969,7 +969,7 @@
     - @ref sqlutilintro "SqlUtil" module
       - a column's data field supplies the literal default value without SQL quotes or casts (see
         @ref sqlutilv3_36 "SqlUtil v3.36", <a href="https://github.com/qoretechnologies/qore/issues/10274">issue 10274</a>)
-      - a mapper can omit a nullable column of a database-specific type such as `uuid` from a batch (see
+      - a mapper can omit a nullable column of a database-specific type such as \c uuid from a batch (see
         @ref sqlutilv3_38 "SqlUtil v3.38", <a href="https://github.com/qoretechnologies/qore/issues/10216">issue 10216</a>)
       - fixed the data types of columns in a sandboxed Program that cannot use reflection (see
         @ref sqlutilv3_33 "SqlUtil v3.33"; <a href="https://github.com/qoretechnologies/qore/issues/9939">issue
@@ -1043,7 +1043,7 @@
         between batches (see @ref tablemapperv1_11 "TableMapper v1.11", <a href="https://github.com/qoretechnologies/qore/issues/10261">issue 10261</a>)
       - when the input omits a field, the database computes the column's default expression (see
         @ref tablemapper_missing_fields "missing fields", <a href="https://github.com/qoretechnologies/qore/issues/10278">issue 10278</a>)
-      - a mapping can specify the `mand` option for a column (see @ref tablemapperv1_12 "TableMapper v1.12")
+      - a mapping can specify the \c mand option for a column (see @ref tablemapperv1_12 "TableMapper v1.12")
       - @ref tablemapperv1_10 "Input record discovery" executes a generated select only when required by the driver
         and skips validation of raw SQL input fields when prepared metadata is unavailable
       - code whose sandbox refuses SQL text creates no mapper subclass of its own (see
