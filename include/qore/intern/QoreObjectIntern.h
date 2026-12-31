@@ -1152,6 +1152,11 @@ public:
     }
 
     //! Releases the private data that the destructors have not taken, when the object is deleted
+    /** The list is empty at the ordinary deletion, as the default destructor of a builtin class takes the private data
+        too (except for QoreClass::setReleasePrivateDataAfterDestructors()).  The list is searched, instead of a flag
+        for a destructor that was not run, as a constructor can still set private data while another thread deletes the
+        object and the turn of the class's destructor has passed.
+    */
     DLLLOCAL void derefAll(ExceptionSink* xsink) const {
         for (const auto& i : keymap) {
             if (!i.second.second && i.second.first) {
