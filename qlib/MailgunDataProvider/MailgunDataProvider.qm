@@ -41,7 +41,7 @@
 module MailgunDataProvider {
     # the module registers process-wide functionality (data provider factories, types, apps or callbacks)
     domains = "PROCESS_CONTROL";
-    version = "1.11";
+    version = "1.12";
     desc = "User module providing a data provider API for Mailgun email services";
     author = "Qore Technologies <info@qoretechnologies.com>";
     url = "https://qore.org";
@@ -103,10 +103,13 @@ module MailgunDataProvider {
             "data_provider_info": MailgunSendEmailDataProvider::ProviderInfo,
             "output_type": new MailgunSendEmailResponseDataType(),
             "options": DataProviderActionCatalog::getActionOptionFromFields(
-                MailgunSendEmailRequestDataType::Fields{"from", "to", "subject", "text", "html"}, {
+                MailgunSendEmailRequestDataType::Fields{"from", "to", "subject"}, {
                     "preselected": True,
                     "required": True,
                 }
+            ) + DataProviderActionCatalog::getActionOptionFromFields(
+                # one of the two is required
+                MailgunSendEmailRequestDataType::Fields{"text", "html"}, {"preselected": True}
             ) + DataProviderActionCatalog::getActionOptionFromFields(
                 MailgunSendEmailRequestDataType::Fields{"cc", "bcc", "o:tag", "o:tracking",
                     "o:tracking-clicks", "o:tracking-opens", "h:Reply-To"}
@@ -634,6 +637,10 @@ printf("Sent: %s\n", result.id);
     @endcode
 
     @section mailgundataproviderrelnotes Release Notes
+
+    @subsection mailgundataproviderv1_12 MailgunDataProvider v1.12
+    - the form of the action \c send-email asks for a text or an HTML text; it required both
+    - a request to send an email with neither of the two is refused before anything is sent
 
     @subsection mailgundataproviderv1_11 MailgunDataProvider v1.11
     - @ref DataProvider::AbstractDataProvider::updateConnectionObjects() "updateConnectionObjects()" of a trigger
